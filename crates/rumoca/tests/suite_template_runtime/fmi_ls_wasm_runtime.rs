@@ -132,7 +132,7 @@ fn prepare_build_publish(
     result: &rumoca::CompilationResult,
     model: &str,
 ) -> (PathBuf, PathBuf, PathBuf) {
-    let prepared = rumoca::prepare_packaged_target(result, model, "fmi-ls-wasm")
+    let prepared = rumoca::prepare_packaged_target(result, model, "fmi-ls-wasm-kernel")
         .expect("prepare checked component metadata and build inputs");
     let crate_root = work.join("generated").join(model);
     prepared
@@ -156,7 +156,7 @@ fn prepare_build_publish(
     )
     .expect("warning-clean exact-inventory component build and validation");
     let output = work.join("artifact");
-    let foreign = rumoca::prepare_packaged_target(result, model, "fmi-ls-wasm").unwrap();
+    let foreign = rumoca::prepare_packaged_target(result, model, "fmi-ls-wasm-kernel").unwrap();
     let error = rumoca::publish_wasm_component(foreign, built, &output).unwrap_err();
     assert!(error.to_string().contains("foreign prepared inventory"));
     assert!(
@@ -519,9 +519,9 @@ fn fmi_ls_wasm_admits_input_dependent_call_assertions_without_external_tools() {
             .model(model)
             .compile_str(source, model)
             .expect("compile authored assertion counterexample");
-        rumoca::prepare_packaged_target(&result, model, "fmi-ls-wasm").unwrap_or_else(|error| {
-            panic!("{model} admits its input-dependent assertion: {error:#}")
-        });
+        rumoca::prepare_packaged_target(&result, model, "fmi-ls-wasm-kernel").unwrap_or_else(
+            |error| panic!("{model} admits its input-dependent assertion: {error:#}"),
+        );
     }
 }
 
@@ -1248,7 +1248,7 @@ fn fmi_ls_wasm_fourbar1_publishes_its_strings() {
         .collect::<std::collections::BTreeMap<_, _>>();
     assert_eq!(actual.len(), 27);
     assert_eq!(actual, expected);
-    let prepared = rumoca::prepare_packaged_target(&result, "Fourbar1Wrap", "fmi-ls-wasm")
+    let prepared = rumoca::prepare_packaged_target(&result, "Fourbar1Wrap", "fmi-ls-wasm-kernel")
         .expect("the complete public inventory, Strings included, is deployable");
     let request = prepared.build_request("component").unwrap();
     let xml =
@@ -1347,7 +1347,7 @@ fn fmi_ls_wasm_ci_lane_provisions_its_prerequisites_and_runs_strict() {
         .split("- name: Ensure MSL (")
         .skip(1)
         .filter_map(|step| step.split("- name:").next())
-        .find(|step| step.starts_with("fmi-ls-wasm Fourbar1 check"))
+        .find(|step| step.starts_with("fmi-ls-wasm-kernel Fourbar1 check"))
         .expect("the template-runtime job stages MSL for the Fourbar1 check");
     assert!(
         ensure_msl.lines().any(|line| {
@@ -1502,8 +1502,8 @@ end FmiLsStrings;
         .expect("compile String fixture");
     let work = tempdir().expect("sanitizer work");
     let crate_root = work.path().join("generated").join(model);
-    rumoca::prepare_packaged_target(&result, model, "fmi-ls-wasm")
-        .expect("prepare the fmi-ls-wasm build inputs")
+    rumoca::prepare_packaged_target(&result, model, "fmi-ls-wasm-kernel")
+        .expect("prepare the fmi-ls-wasm-kernel build inputs")
         .write_build_inputs(&crate_root)
         .expect("write the kernel sources");
     let csrc = crate_root.join("csrc");

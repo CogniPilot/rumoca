@@ -56,8 +56,12 @@ process-control = ["rumoca-sim/process-control"]
 native-allocator = ["dep:rumoca-allocator"]
 fmi = ["rumoca-sim/fmi"]
 fmu-packaging = ["dep:zip", "dep:rumoca-exec-wasm", "fmi"]
-component-build = ["native-fmi-ls-build", "rumoca-exec-wasm/component-build"]
-native-fmi-ls-build = ["fmu-packaging", "rumoca-sim/native-fmi-ls-build"]
+component-build = ["fmu-packaging", "rumoca-exec-wasm/component-build"]
+# The direct `fmi-ls-wasm` export. Not a default: its fixed guest is built from
+# the workspace's own source, which `rumoca-exec-wasm`'s build script embeds
+# whole (every crate's `src/`, the manifests and the lockfile), and that would
+# put tens of MiB into every `rumoca` binary.
+native-fmi-ls-build = ["component-build", "rumoca-sim/native-fmi-ls-build"]
 examples-smoke-tests = []
 msl-sim-tests = []
 # Opt-in RDD2 metric gates inside `suite_gates` (`tests/rdd2_perf_guard.rs`,

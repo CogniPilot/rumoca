@@ -9,7 +9,8 @@ use rumoca_compile::compile::{
 };
 use rumoca_compile::parsing::parse_files_parallel_lenient;
 use rumoca_sim::sim_trace_compare::{
-    ModelDeviationMetric, SimTrace, SimTraceVariableMeta, compare_model_traces, load_trace_json,
+    ModelDeviationMetric, SimTrace, SimTraceVariableMeta, TraceTermination, compare_model_traces,
+    load_trace_json,
 };
 use rumoca_sim::simulate_dae;
 use rumoca_sim::web::{uplot_css, uplot_js};
@@ -312,6 +313,7 @@ fn trace_from_sim_result(model_name: &str, sim: &SimResult) -> SimTrace {
         data,
         variable_meta,
         certification_profile: None,
+        termination: sim.termination.as_ref().map(TraceTermination::of),
     }
 }
 
@@ -457,6 +459,7 @@ fn load_omc_csv_as_trace(model_name: &str, csv_path: &Path) -> Result<SimTrace> 
         data,
         variable_meta: None,
         certification_profile: None,
+        termination: None,
     })
 }
 
@@ -915,6 +918,7 @@ mod tests {
                 .collect(),
             variable_meta: None,
             certification_profile: None,
+            termination: None,
         }
     }
 

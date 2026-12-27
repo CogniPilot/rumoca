@@ -79,6 +79,7 @@ omit_if_empty = true
 [[files]]
 path = "extra/org.modelica.fmi-ls-wasm/manifest.xml"
 template = "manifest.xml.jinja"
+shared_as = "fmi-ls-wasm-manifest.xml.jinja"
 
 [[assets]]
 source = "upstream"

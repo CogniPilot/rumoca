@@ -356,16 +356,21 @@ fn ensure_required_source_roots_loaded(
         }
         for source_root_path in plan.load_paths {
             let source_root_key = source_root_source_set_key(&source_root_path);
+            // A root's documents take their names from the path it is loaded
+            // by. A loaded file is named by its canonical path, so a root is
+            // loaded by its canonical path too: a file reached both ways is
+            // then one document, not two copies that the merge has to compare.
+            let canonical = canonical_path_key(&source_root_path);
             let report = session.load_source_root_tolerant(
                 &source_root_key,
                 SourceRootKind::External,
-                Path::new(&source_root_path),
+                Path::new(&canonical),
                 None,
             );
             if !report.diagnostics.is_empty() {
                 return Err(PyRuntimeStringError(report.diagnostics.join("\n")));
             }
-            completed.insert(canonical_path_key(&source_root_path));
+            completed.insert(canonical);
         }
     }
 

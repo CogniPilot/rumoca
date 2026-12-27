@@ -1,6 +1,8 @@
 use super::*;
 use crate::msl_tools::common::write_pretty_json;
-use rumoca_sim::sim_trace_compare::{TraceRandomOpKind, compare_model_traces, load_trace_json};
+use rumoca_sim::sim_trace_compare::{
+    TraceRandomOpKind, TraceTermination, compare_model_traces, load_trace_json,
+};
 use std::path::PathBuf;
 
 /// Limits with blocks of `block_bytes` and no disk reserve.
@@ -22,7 +24,8 @@ fn meta(name: &str, variability: &str) -> SimTraceVariableMeta {
 
 /// A small trace with a missing sample, metadata for a channel it has and
 /// for one it has not, and optionally a certification profile and (with it)
-/// the experiment it ran under and its required channels, so a round trip
+/// the experiment it ran under, the model's own end of the run and its
+/// required channels, so a round trip
 /// covers every optional field present and absent.
 fn small_trace(profile: Option<TraceCertificationProfile>) -> SimTrace {
     SimTrace {
@@ -45,6 +48,10 @@ fn small_trace(profile: Option<TraceCertificationProfile>) -> SimTrace {
             vec![None, None, Some(0.0), Some(-0.0)],
         ],
         variable_meta: Some(vec![meta("y[2]", "discrete"), meta("gone", "continuous")]),
+        termination: profile.as_ref().map(|_| TraceTermination {
+            time: 1.5,
+            message: "End condition reached".to_string(),
+        }),
         certification_profile: profile,
     }
 }
@@ -156,6 +163,7 @@ fn a_csv_reads_the_same_across_every_block_boundary() {
         ],
         variable_meta: None,
         certification_profile: None,
+        termination: None,
     };
     // Blocks of one, two and three rows, and one block for everything.
     for block_bytes in [1, 96, 144, 1 << 20] {
@@ -193,6 +201,7 @@ fn the_settled_row_rule_holds_across_block_boundaries() {
             data: vec![vec![Some(1.0), Some(1.0), Some(0.0), Some(0.0), Some(0.0)]],
             variable_meta: None,
             certification_profile: None,
+            termination: None,
         },
     )
     .expect("write cached trace");
@@ -324,6 +333,7 @@ fn comparison_pair() -> (SimTrace, SimTrace) {
         ],
         variable_meta: Some(vec![meta("d", "discrete")]),
         certification_profile: None,
+        termination: None,
     };
     let rumoca = SimTrace {
         required_channels: Vec::new(),
@@ -341,6 +351,7 @@ fn comparison_pair() -> (SimTrace, SimTrace) {
         ],
         variable_meta: Some(vec![meta("d", "discrete")]),
         certification_profile: None,
+        termination: None,
     };
     (rumoca, omc)
 }

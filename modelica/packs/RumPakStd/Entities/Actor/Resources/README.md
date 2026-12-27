@@ -17,6 +17,6 @@ The dressed mesh, hair and textures are in `Resources/Visualization/Momentum/Per
 
 ## Try the City example
 
-Compile `RumPakStd.Worlds.City.PedestrianWalk` and `RumPakStd.Entities.Actor.Momentum.SurfaceSample` with the `fmi-ls-wasm` target. Transpile each FMU with `packages/sim/build-runtime.mjs`. From the repository root run `node packages/sim/stage-actor-preview.mjs PEDESTRIAN_RUNTIME OUTPUT_DIRECTORY SURFACE_RUNTIME`, serve the output over HTTP and open `pedestrian.html`.
+Compile `RumPakStd.Worlds.City.PedestrianWalk` and `RumPakStd.Entities.Actor.Momentum.SurfaceSample` with the `fmi-ls-wasm-kernel` target. Transpile each FMU with `packages/sim/build-runtime.mjs`. From the repository root run `node packages/sim/stage-actor-preview.mjs PEDESTRIAN_RUNTIME OUTPUT_DIRECTORY SURFACE_RUNTIME`, serve the output over HTTP and open `pedestrian.html`.
 
 Open `pedestrian.html?create=1` to start directly in the creator, or choose **Spawn actor** to configure a character, preview poses or copy the Modelica declaration. W/S walks forward and backward, A/D turns and Q/E sidesteps. Drag to look around. V switches to first person. Other library examples include `Worlds.Ocean.Scenarios.KeeperWalk`, `HobieCrew` and `SeaRayPassenger`. Boat seat offsets are approximate.

@@ -36,13 +36,13 @@ struct Launch {
     capacity: usize,
 }
 
-pub(super) struct Trace {
+pub(crate) struct Trace {
     launch: Launch,
     records: BufReader<File>,
 }
 
 impl Trace {
-    pub(super) fn open(
+    pub(crate) fn open(
         root: &Path,
         manifest: &serde_json::Value,
         worlds: usize,
@@ -86,7 +86,7 @@ impl Trace {
         }))
     }
 
-    pub(super) fn load_buffers(
+    pub(crate) fn load_buffers(
         &self,
         driver: &CudaDriver,
         root: &Path,
@@ -125,7 +125,7 @@ impl Trace {
         Ok(())
     }
 
-    pub(super) fn schedule(&self, buffers: &Buffers) -> [Stage; 2] {
+    pub(crate) fn schedule(&self, buffers: &Buffers) -> [Stage; 2] {
         self.schedule_for(buffers, "SonicResidentBroadphase")
     }
 
@@ -145,7 +145,7 @@ impl Trace {
         ]
     }
 
-    pub(super) fn check(
+    pub(crate) fn check(
         &mut self,
         driver: &CudaDriver,
         buffers: &Buffers,
@@ -189,7 +189,7 @@ impl Trace {
         Ok(actual_count)
     }
 
-    pub(super) fn finish(&mut self) -> Result<()> {
+    pub(crate) fn finish(&mut self) -> Result<()> {
         if self.records.read(&mut [0; 1])? != 0 {
             return Err("unexpected trailing SONIC 089 broadphase records".into());
         }
@@ -197,7 +197,7 @@ impl Trace {
     }
 }
 
-pub(super) struct Paired<'device> {
+pub(crate) struct Paired<'device> {
     stock_trace: Trace,
     stock: CudaGraph<'device>,
     candidate: CudaGraph<'device>,
@@ -207,7 +207,7 @@ pub(super) struct Paired<'device> {
 }
 
 impl<'device> Paired<'device> {
-    pub(super) fn open(
+    pub(crate) fn open(
         driver: &'device CudaDriver,
         buffers: &Buffers,
         cubins: &Path,
@@ -238,7 +238,7 @@ impl<'device> Paired<'device> {
         })
     }
 
-    pub(super) fn sample(
+    pub(crate) fn sample(
         &mut self,
         driver: &CudaDriver,
         buffers: &Buffers,
@@ -278,7 +278,7 @@ impl<'device> Paired<'device> {
         Ok(())
     }
 
-    pub(super) fn finish(mut self) -> Result<()> {
+    pub(crate) fn finish(mut self) -> Result<()> {
         self.stock_trace.finish()?;
         let stock = median_microseconds(&mut self.stock_time) / LAUNCHES_PER_TIMING as f64;
         let candidate = median_microseconds(&mut self.candidate_time) / LAUNCHES_PER_TIMING as f64;

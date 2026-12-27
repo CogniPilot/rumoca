@@ -191,7 +191,9 @@ pub(super) trait ReductionObserver {
     fn observe(&mut self, event: ReductionEvent<'_>);
 
     /// Whether this observer keeps what it is shown, so the reduction must
-    /// show it events in their sequential order. Only `()` keeps nothing.
+    /// show it events in their sequential order. `()` keeps nothing, and
+    /// [`super::ReductionTally`] keeps only counts of the events the running
+    /// thread shows it.
     fn records_events(&self) -> bool {
         true
     }

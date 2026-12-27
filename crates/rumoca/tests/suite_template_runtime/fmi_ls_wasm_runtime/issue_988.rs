@@ -9,7 +9,7 @@ fn write_component(work: &Path, source: &str) {
         .model("Issue09")
         .compile_str(source, "Issue09.mo")
         .expect("compile the discrete array fixture");
-    rumoca::prepare_packaged_target(&compiled, "Issue09", "fmi-ls-wasm")
+    rumoca::prepare_packaged_target(&compiled, "Issue09", "fmi-ls-wasm-kernel")
         .expect("admit the checked component")
         .write_build_inputs(work)
         .expect("write the FMI-LS-Wasm component sources");
@@ -110,7 +110,7 @@ fn fmi_ls_wasm_issue_988_checks_the_source_storage_role() {
         .model("Issue09")
         .compile_str(&source, "Issue09.mo")
         .expect("compile the structured input-copy control");
-    let error = rumoca::prepare_packaged_target(&compiled, "Issue09", "fmi-ls-wasm")
+    let error = rumoca::prepare_packaged_target(&compiled, "Issue09", "fmi-ls-wasm-kernel")
         .err()
         .expect("the fixed-source copy view requires a parameter");
     assert!(format!("{error:#}").contains("requires a contiguous parameter copy"));

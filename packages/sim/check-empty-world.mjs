@@ -77,18 +77,21 @@ async function addModels(page) {
   assert.match(await page.locator('.explorer-properties').innerText(), /Entities\s+2/);
 }
 
+// The one address the setup page starts a world at: it names the renderer, and the system and start point, chosen there.
+const started = (path, system = '') => url => url.href === new URL(path + '?renderer=three' + system, base).href;
+
 async function drive(page) {
   await page.getByRole('link', {name: 'Choose world'}).click();
   await page.waitForSelector('#vehiclePicker[open]');
   await page.waitForFunction(() => document.getElementById('vehicleType').value === 'none');
-  await Promise.all([page.waitForURL(base.href), page.click('#launchFleet')]);
+  await Promise.all([page.waitForURL(started('./')), page.click('#launchFleet')]);
   await page.waitForSelector('#view[data-ready="true"]');
 
   await page.getByRole('link', {name: 'Choose world'}).click();
   await page.waitForSelector('#vehiclePicker[open]');
   await page.selectOption('#vehicleType', 'defender');
   const mesh = page.waitForResponse(response => response.url().endsWith('/defender-110.glb.gz') && response.ok());
-  await Promise.all([page.waitForURL('**/empty.html?system=defender'), page.click('#launchFleet'), mesh]);
+  await Promise.all([page.waitForURL(started('./empty.html', '&system=defender&spawn=origin')), page.click('#launchFleet'), mesh]);
   await page.waitForFunction(() => Number(document.getElementById('readout').dataset.time) > .1);
   await page.getByText('Model Explorer', {exact: true}).click();
   await page.getByRole('button', {name: 'Defender 110'}).click();
@@ -121,7 +124,7 @@ async function unavailableCatalog(page) {
   await page.getByRole('link', {name: 'Choose world'}).click();
   await page.waitForSelector('#vehiclePicker[open]');
   await page.waitForFunction(() => document.getElementById('vehicleType').value === 'none');
-  await Promise.all([page.waitForURL(base.href), page.click('#launchFleet')]);
+  await Promise.all([page.waitForURL(started('./')), page.click('#launchFleet')]);
   await page.waitForSelector('#view[data-ready="true"]');
 }
 

@@ -3,7 +3,7 @@
 //!
 //! The component owns the default step plan. An export target can opt into
 //! a different adaptive pair or a fixed step for the shared C executor used
-//! by FMI 2, FMI 3 and fmi-ls-wasm.
+//! by FMI 2, FMI 3 and fmi-ls-wasm-kernel.
 //!
 //! # References
 //!

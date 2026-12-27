@@ -1,9 +1,7 @@
 //! Exercise the generated policy buffer handoff inside the archived rigid-body replay.
 
-mod mapping;
-
 use super::{Arg, Buffers, DOFS, Kernel, QPOS, Result, Stage, WORD, resident::MOTORS};
-use mapping::{ACTIONS, Mapping, upload_indices};
+use crate::sonic_resident::mapping::{ACTIONS, Mapping, upload_indices};
 use rumoca_exec_cuda::{CUdeviceptr, CudaDriver};
 use std::{io::Read, path::Path};
 
@@ -69,7 +67,7 @@ impl Ports {
     }
 }
 
-pub(super) struct Bridge {
+pub(crate) struct Bridge {
     ports: Ports,
     mapping: Mapping,
     parameters: CUdeviceptr,
@@ -82,7 +80,7 @@ pub(super) struct Bridge {
 }
 
 impl Bridge {
-    pub(super) fn prepare(
+    pub(crate) fn prepare(
         driver: &CudaDriver,
         archive: &Path,
         worlds: usize,
@@ -107,7 +105,7 @@ impl Bridge {
         })
     }
 
-    pub(super) fn schedule(&self, buffers: &Buffers) -> [Stage; 2] {
+    pub(crate) fn schedule(&self, buffers: &Buffers) -> [Stage; 2] {
         use Arg::{Address, Unsigned};
         let worlds = buffers.worlds as u32;
         let kernel = |symbol, workers: u32, arguments| {
@@ -150,7 +148,7 @@ impl Bridge {
         ]
     }
 
-    pub(super) fn stage_controls(
+    pub(crate) fn stage_controls(
         &mut self,
         driver: &CudaDriver,
         buffers: &Buffers,
@@ -178,7 +176,7 @@ impl Bridge {
         Ok(())
     }
 
-    pub(super) fn expect_state(&mut self, driver: &CudaDriver, buffers: &Buffers) -> Result<()> {
+    pub(crate) fn expect_state(&mut self, driver: &CudaDriver, buffers: &Buffers) -> Result<()> {
         let mut qpos = vec![0.0f32; buffers.worlds * QPOS];
         let mut qvel = vec![0.0f32; buffers.worlds * DOFS];
         let mut time = vec![0.0f32; buffers.worlds];
@@ -212,7 +210,7 @@ impl Bridge {
         Ok(())
     }
 
-    pub(super) fn check(
+    pub(crate) fn check(
         &self,
         driver: &CudaDriver,
         buffers: &Buffers,

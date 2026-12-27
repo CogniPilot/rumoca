@@ -2,31 +2,13 @@
 
 #![allow(unsafe_code)]
 
-#[path = "common"]
-mod common {
-    pub(super) mod scatter;
-}
+mod common;
+mod convex_shapes;
 mod estimate;
+mod learner;
 mod mjlab_learner;
-#[path = "hosted_policy_actor"]
-mod hosted_policy_actor {
-    pub(super) mod learner;
-}
 mod resident_limits;
-#[path = "sonic_convex_gjk"]
-mod sonic_convex_gjk {
-    pub(super) mod geometry;
-    pub(super) mod launch;
-}
-#[path = "sonic_free_prefix"]
-mod sonic_free_prefix {
-    pub(super) mod inertia_abi;
-    pub(super) mod policy_bridge {
-        pub(crate) mod mapping;
-    }
-    pub(super) mod resident;
-    pub(super) mod warp_abi;
-}
+mod sonic_resident;
 mod sonic_newton_init {
     pub(super) mod actuation;
     pub(super) mod collision;
@@ -52,20 +34,19 @@ mod sonic_newton_init {
     pub(super) mod warp_release;
 }
 
-use hosted_policy_actor::learner;
 use rumoca_exec_cuda::{
     CUdeviceptr, CUmodule, CUstream, CudaDriver, CudaGraph, CudaGraphSection, CudaGraphStage,
     CudaKernelArgument as Arg, CudaKernelStage,
-};
-use sonic_free_prefix::{
-    inertia_abi,
-    resident::{self, DOFS, MASS_ENTRIES as MASS},
-    warp_abi,
 };
 use sonic_newton_init::{
     actuation, collision, contact_rows, convergence, cooperative_search, dynamics, euler,
     force_transpose, gradient, gradient_scatter, gradient_update, hessian, iteration, line, policy,
     ray, rollout, row_update, scatter_capacity, search, setup, warp_release::WarpRelease,
+};
+use sonic_resident::{
+    inertia_abi,
+    resident::{self, DOFS, MASS_ENTRIES as MASS},
+    warp_abi,
 };
 use std::{error::Error, ffi::OsString, fs, path::Path};
 

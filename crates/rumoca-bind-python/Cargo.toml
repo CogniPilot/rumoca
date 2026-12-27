@@ -16,7 +16,7 @@ crate-type = ["cdylib"]
 doc = false
 
 [dependencies]
-# FMI rendering backs the fmi2/fmi3/fmi-ls-wasm targets `targets()` lists.
+# FMI rendering backs the fmi2/fmi3/fmi-ls-wasm/fmi-ls-wasm-kernel targets `targets()` lists.
 rumoca = { workspace = true, features = ["fmi"] }
 rumoca-core = { workspace = true }
 rumoca-tool-build-info = { workspace = true }

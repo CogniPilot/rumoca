@@ -11,13 +11,13 @@ use rumoca_exec_cuda::CudaDriver;
 use std::{fs::File, io::BufReader, path::Path};
 
 const INPUTS: Layout = &[("qvel", DOFS), ("ctrl", MOTORS), ("qfrc_applied", DOFS)];
-pub(super) struct Trace {
+pub(crate) struct Trace {
     inputs: BufReader<File>,
     outputs: BufReader<File>,
 }
 
 impl Trace {
-    pub(super) fn open(
+    pub(crate) fn open(
         root: &Path,
         manifest: &serde_json::Value,
         worlds: usize,
@@ -36,7 +36,7 @@ impl Trace {
         }
     }
 
-    pub(super) fn upload(
+    pub(crate) fn upload(
         &mut self,
         driver: &CudaDriver,
         buffers: &Buffers,
@@ -59,7 +59,7 @@ impl Trace {
         Ok(compared)
     }
 
-    pub(super) fn check(
+    pub(crate) fn check(
         &mut self,
         driver: &CudaDriver,
         buffers: &Buffers,
@@ -69,7 +69,7 @@ impl Trace {
     }
 }
 
-pub(super) fn load_buffers(driver: &CudaDriver, root: &Path, buffers: &mut Buffers) -> Result<()> {
+pub(crate) fn load_buffers(driver: &CudaDriver, root: &Path, buffers: &mut Buffers) -> Result<()> {
     load_constants(driver, root, FORCE_CONSTANTS, buffers)?;
     for layout in [INPUTS, FORCE_OUTPUTS, FORCE_SCRATCH] {
         init_state(driver, layout, buffers)?;

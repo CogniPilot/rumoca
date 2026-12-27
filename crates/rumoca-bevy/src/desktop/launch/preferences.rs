@@ -1,4 +1,4 @@
-use rumoca_bevy::hud::{Choice, Id};
+use rumoca_view::actions::{Choice, Id};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io, path::PathBuf};
 

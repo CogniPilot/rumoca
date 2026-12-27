@@ -38,16 +38,20 @@ end Example;
 | Package | |
 |---|---|
 | `Actuators` | Motor, drive, and transmission models |
+| `Astronomy` | Ephemerides, celestial reference frames and observer coordinates |
+| `Atmosphere` | Atmospheric composition and optical transport |
 | `Avionics` | Pure-Modelica sensor and navigation contracts |
 | `Benchmarks` | Reference implementations for performance benchmarks |
 | `CFD` | Computational fluid dynamics for volume meshes and lifting surfaces |
 | `Collision` | Rigid-shape queries and balanced contact wrenches |
+| `Communications` | Complex-baseband channel models and signal processing |
 | `Control` | Reusable control algorithms |
 | `DifferentialEquations` | Numerical integration of ordinary differential equations |
 | `Estimation` | Aided inertial filters and delayed fusion |
 | `GeneralRelativity` | Metric curvature, stress-energy, weak-field perturbation theory, geodesics and field solvers in the (-+++) convention |
 | `Geodesy` | Local-frame and geodetic conversion helpers |
 | `GNSS` | Satellite geometry and receiver observations for a local world |
+| `GUI` | Shared host actions for simulation viewers |
 | `Hardware` | Execution time estimates for prepared work groups |
 | `LieGroups` | Lie group library for rigid body mechanics |
 | `FEA` | Structural finite elements |
@@ -69,6 +73,7 @@ end Example;
 | `Simulation` | Entities, Components, Systems and Resources: a domain-neutral core and a robotics layer |
 | `Tests` | Assertion-based tests for the reusable Modelica libraries |
 | `Vision` | Calibrated visual acquisition, matching and registration |
+| `Weather` | Evaluate decoded weather snapshots using the simulation clock |
 
 Each package documents its own classes.
 

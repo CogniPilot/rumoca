@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     WarpRelease,
-    sonic_convex_gjk::{geometry, launch},
+    convex_shapes::{geometry, launch},
     world_count, worlds,
 };
 

@@ -6,24 +6,15 @@ impl<'dae> ExpressionAt<'_, 'dae> {
         elements: impl IntoIterator<Item = ExprId<'dae>>,
     ) -> Result<ExprId<'dae>, DaeConstructionError> {
         let elements = elements.into_iter().collect::<Vec<_>>();
-        let Some(first) = elements.first().copied() else {
+        if elements.is_empty() {
             return Err(DaeConstructionError::EmptyArray {
                 span: self.provenance.span(),
             });
-        };
-        let mut element_ty = self.storage.expr_type(first, self.provenance)?.clone();
-        let mut variability = self.storage.expr_variability(first, self.provenance)?;
+        }
         let binder_domain =
             merged_binder_domain(self.storage, elements.iter().copied(), self.provenance)?;
-        for element in &elements[1..] {
-            element_ty = common_value_type(
-                &element_ty,
-                self.storage.expr_type(*element, self.provenance)?,
-                self.provenance,
-            )?;
-            variability =
-                variability.max(self.storage.expr_variability(*element, self.provenance)?);
-        }
+        let element_ty = common_type(self.storage, &elements, self.provenance)?;
+        let variability = max_variability(self.storage, &elements, self.provenance)?;
         let mut dimensions = Vec::with_capacity(element_ty.dimensions().len() + 1);
         dimensions.push(checked_u32(
             elements.len(),
@@ -48,15 +39,9 @@ impl<'dae> ExpressionAt<'_, 'dae> {
         operands: &[ExprId<'dae>],
     ) -> Result<ExprId<'dae>, DaeConstructionError> {
         let at = self.provenance;
-        let Some((&first, rest)) = operands.split_first() else {
-            return Err(invalid_arity(1, 0, at));
-        };
-        let mut ty = self.storage.expr_type(first, at)?.clone();
+        let ty = common_type(self.storage, operands, at)?;
         if ty.dimensions() != [0] {
             return Err(DaeConstructionError::ShapeMismatch { span: at.span() });
-        }
-        for &operand in rest {
-            ty = common_value_type(&ty, self.storage.expr_type(operand, at)?, at)?;
         }
         let value_type = self.storage.intern_type(ty, at)?;
         self.empty_array(value_type)

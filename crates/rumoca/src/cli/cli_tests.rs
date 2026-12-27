@@ -1142,3 +1142,32 @@ end Lib;
         other => panic!("expected compile command, got {other:?}"),
     }
 }
+
+/// The line that ends a simulation says when the model itself ended the run,
+/// with the model's message; otherwise it reports a complete run.
+#[test]
+fn the_simulation_end_line_names_a_models_own_terminate() {
+    let mut sim = rumoca_sim::SimResult {
+        times: vec![0.0, 1.0, 1.498],
+        names: vec!["x".to_string()],
+        data: vec![vec![0.0, 1.0, 1.5]],
+        n_states: 1,
+        variable_meta: Vec::new(),
+        termination: None,
+        diagnostics: Vec::new(),
+        work_counts: None,
+    };
+    assert_eq!(
+        simulation_end_line(&sim),
+        "Simulation complete: 3 time points, 1 variables"
+    );
+    sim.termination = Some(rumoca_solver::SimTermination {
+        time: 1.498,
+        message: "End condition reached".to_string(),
+    });
+    assert_eq!(
+        simulation_end_line(&sim),
+        "Simulation ended by the model's terminate at t=1.498: End condition reached \
+         (3 time points, 1 variables)"
+    );
+}

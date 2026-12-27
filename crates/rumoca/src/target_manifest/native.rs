@@ -17,11 +17,18 @@ pub(super) fn declared(manifest: &TargetManifest) -> bool {
 pub(super) struct NativeTarget {
     pub(super) renderer: NativeFmiTemplateRenderer,
     pub(super) artifact: ArtifactSession,
-    #[cfg(all(not(target_arch = "wasm32"), feature = "component-build"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-fmi-ls-build"))]
     program: Program,
+    /// The target named in the refusal of a build without the feature.
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        feature = "component-build",
+        not(feature = "native-fmi-ls-build")
+    ))]
+    target: Option<String>,
 }
 
-#[cfg(all(not(target_arch = "wasm32"), feature = "component-build"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "native-fmi-ls-build"))]
 struct Program {
     deployment: rumoca_ir_solve::fmi::FmiDeploymentView,
     inputs: rumoca_ir_solve::RetainedNativePreparation,
@@ -46,16 +53,22 @@ impl NativeTarget {
         Ok(Self {
             renderer: NativeFmiTemplateRenderer::new(access.clone())?,
             artifact: ArtifactSession::new(&manifest.files)?,
-            #[cfg(all(not(target_arch = "wasm32"), feature = "component-build"))]
+            #[cfg(all(not(target_arch = "wasm32"), feature = "native-fmi-ls-build"))]
             program: Program {
                 deployment,
                 inputs,
                 access,
             },
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                feature = "component-build",
+                not(feature = "native-fmi-ls-build")
+            ))]
+            target: manifest.name.clone(),
         })
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), feature = "component-build"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-fmi-ls-build"))]
     pub(super) fn publish(
         self,
         package: crate::packaging::PreparedTargetPackage,
@@ -72,5 +85,26 @@ impl NativeTarget {
         let core = crate::component_delivery::fixed_guest()?;
         crate::native_fmi_ls::NativeFmiLsPackage::link(model, core, access, package)?
             .publish_products(output)
+    }
+
+    /// Without the export's own feature there is no fixed guest to link to.
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        feature = "component-build",
+        not(feature = "native-fmi-ls-build")
+    ))]
+    pub(super) fn publish(
+        self,
+        _package: crate::packaging::PreparedTargetPackage,
+        _output: &std::path::Path,
+    ) -> Result<crate::packaging::PublishedPackage> {
+        let target = self.target.map_or_else(
+            || "the direct Wasm export".to_owned(),
+            |name| format!("`{name}`"),
+        );
+        anyhow::bail!(
+            "{target} needs a rumoca built with `--features native-fmi-ls-build`; \
+             `fmi-ls-wasm-kernel` packages the model without it"
+        )
     }
 }

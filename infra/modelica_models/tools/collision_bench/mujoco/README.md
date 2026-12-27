@@ -52,9 +52,9 @@ The comparison was developed against MicroDuck Web revision
 ```sh
 fixture=infra/modelica_models/tools/collision_bench/mujoco
 rumoca compile "$fixture/DampedContactProbe.mo" --source-root modelica \
-  --target fmi-ls-wasm -o /tmp/rumoca-mechanical-step
+  --target fmi-ls-wasm-kernel -o /tmp/rumoca-mechanical-step
 rumoca compile "$fixture/CoupledContactProbe.mo" --source-root modelica \
-  --target fmi-ls-wasm -o /tmp/rumoca-coupled-contact
+  --target fmi-ls-wasm-kernel -o /tmp/rumoca-coupled-contact
 node "$fixture/compare-integration.mjs" \
   /tmp/rumoca-mechanical-step/DampedContactProbe.fmu \
   "$MUJOCO_PACKAGE" "$MICRODUCK_WEB" "$JCO_MODULE" \
@@ -136,13 +136,13 @@ solver inputs and outputs.
 ```sh
 node "$fixture/capture-pollen-constraints.cjs" /tmp/microduck-constraints.json
 rumoca compile "$fixture/ArticulatedContactProbe.mo" --source-root modelica \
-  --target fmi-ls-wasm -o /tmp/rumoca-articulated-contact
+  --target fmi-ls-wasm-kernel -o /tmp/rumoca-articulated-contact
 rumoca compile "$fixture/ArticulatedStepProbe.mo" --source-root modelica \
-  --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-articulated-step
+  --source-root "$fixture" --target fmi-ls-wasm-kernel -o /tmp/rumoca-articulated-step
 rumoca compile "$fixture/MicroDuckTreeProbe.mo" --source-root modelica \
-  --target fmi-ls-wasm -o /tmp/rumoca-articulated-tree
+  --target fmi-ls-wasm-kernel -o /tmp/rumoca-articulated-tree
 rumoca compile "$fixture/MicroDuckConstraintSystemProbe.mo" --source-root modelica \
-  --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-constraint-system
+  --source-root "$fixture" --target fmi-ls-wasm-kernel -o /tmp/rumoca-constraint-system
 node "$fixture/compare-integration.mjs" \
   /tmp/rumoca-mechanical-step/DampedContactProbe.fmu \
   "$MUJOCO_PACKAGE" "$MICRODUCK_WEB" "$JCO_MODULE" \
@@ -195,9 +195,9 @@ system archive in the comparison command, before `--time`.
 
 ```sh
 rumoca compile "$fixture/MicroDuckFreeMotionProbe.mo" --source-root modelica \
-  --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-free-motion
+  --source-root "$fixture" --target fmi-ls-wasm-kernel -o /tmp/rumoca-free-motion
 rumoca compile "$fixture/MicroDuckConstraintAssemblyProbe.mo" --source-root modelica \
-  --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-constraint-assembly
+  --source-root "$fixture" --target fmi-ls-wasm-kernel -o /tmp/rumoca-constraint-assembly
 ```
 
 ```text
@@ -229,7 +229,7 @@ to the same comparison command.
 
 ```sh
 rumoca compile "$fixture/MicroDuckInertiaMotionProbe.mo" --source-root modelica \
-  --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-fused-motion
+  --source-root "$fixture" --target fmi-ls-wasm-kernel -o /tmp/rumoca-fused-motion
 ```
 
 In six alternating trials, the warm replay measured 0.836 ms per step
@@ -293,12 +293,12 @@ The graph and tolerance are part of the geometry inputs.
 
 ```sh
 rumoca compile "$fixture/MeshPlaneProbe.mo" --source-root modelica \
-  --target fmi-ls-wasm -o /tmp/rumoca-plane-mesh
+  --target fmi-ls-wasm-kernel -o /tmp/rumoca-plane-mesh
 node "$fixture/compare-plane-mesh.mjs" /tmp/rumoca-plane-mesh/MeshPlaneProbe.fmu \
   /tmp/microduck-constraints.json "$MICRODUCK_WEB" "$JCO_MODULE"
 
 rumoca compile "$fixture/MicroDuckPackedGroundProbe.mo" --source-root modelica \
-  --target fmi-ls-wasm -o /tmp/rumoca-packed-ground
+  --target fmi-ls-wasm-kernel -o /tmp/rumoca-packed-ground
 node "$fixture/compare-packed-plane-mesh.mjs" \
   /tmp/rumoca-packed-ground/MicroDuckPackedGroundProbe.fmu \
   /tmp/microduck-constraints.json "$MICRODUCK_WEB" "$JCO_MODULE"
@@ -329,7 +329,7 @@ Modelica call, build the ground-row fixture:
 
 ```sh
 rumoca compile "$fixture/MicroDuckPackedGroundConstraintProbe.mo" --source-root modelica \
-  --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-ground-rows
+  --source-root "$fixture" --target fmi-ls-wasm-kernel -o /tmp/rumoca-ground-rows
 ```
 
 Pass `--ground-rows=/tmp/rumoca-ground-rows/MicroDuckPackedGroundConstraintProbe.fmu`
@@ -345,7 +345,7 @@ For the two-stage replay, build the combined ground and integration fixture.
 
 ```sh
 rumoca compile "$fixture/MicroDuckGroundStepProbe.mo" --model MicroDuckGroundStepProbe \
-  --source-root modelica --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-ground-step
+  --source-root modelica --source-root "$fixture" --target fmi-ls-wasm-kernel -o /tmp/rumoca-ground-step
 ```
 
 Pass `--ground-and-step=/tmp/rumoca-ground-step/MicroDuckGroundStepProbe.fmu`
@@ -366,7 +366,7 @@ to the comparison command.
 
 ```sh
 rumoca compile "$fixture/MicroDuckControlIntervalProbe.mo" --model MicroDuckControlIntervalProbe \
-  --source-root modelica --source-root "$fixture" --target fmi-ls-wasm -o /tmp/rumoca-interval
+  --source-root modelica --source-root "$fixture" --target fmi-ls-wasm-kernel -o /tmp/rumoca-interval
 ```
 
 Before timing, the harness switches the same FMU to one substep and checks
@@ -391,7 +391,7 @@ Build the Modelica observation and servo-command component with
 
 ```sh
 rumoca compile "$fixture/MicroDuckArenaPolicyProbe.mo" --source-root modelica \
-  --target fmi-ls-wasm -o /tmp/rumoca-arena-policy
+  --target fmi-ls-wasm-kernel -o /tmp/rumoca-arena-policy
 ```
 
 Add `--arena-policy=/tmp/rumoca-arena-policy/MicroDuckArenaPolicyProbe.fmu`,
@@ -746,12 +746,12 @@ exports=/tmp/rumoca-ocean-boardwalk-fmu
 
 rumoca compile "$world/MicroDuckSolidBoardwalkSystem.mo" \
   --model RumPakStd.Worlds.Ocean.MicroDuckSolidBoardwalkSystem \
-  --source-root /tmp/rumoca-boardwalk-library --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
+  --source-root /tmp/rumoca-boardwalk-library --source-root "$MSL" --target fmi-ls-wasm-kernel -o "$exports"
 rumoca compile "$world/MicroDuckWalkingSignals.mo" \
   --model RumPakStd.Worlds.Ocean.MicroDuckWalkingSignals \
-  --source-root /tmp/rumoca-boardwalk-library --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
+  --source-root /tmp/rumoca-boardwalk-library --source-root "$MSL" --target fmi-ls-wasm-kernel -o "$exports"
 rumoca compile "$fixture/MicroDuckSolidBoardwalkOneStep.mo" --model MicroDuckSolidBoardwalkOneStep \
-  --source-root /tmp/rumoca-boardwalk-library --source-root "$MSL" --target fmi-ls-wasm -o "$exports"
+  --source-root /tmp/rumoca-boardwalk-library --source-root "$MSL" --target fmi-ls-wasm-kernel -o "$exports"
 
 taskset -c "$CPU" node "$fixture/compare-ocean-boardwalk.mjs" \
   --glb "$BOARDWALK_GLB" --pollen-mjlab "$POLLEN_MJLAB" --reference "$POLLEN_REFERENCE_MJB" \

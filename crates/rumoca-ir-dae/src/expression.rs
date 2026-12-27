@@ -29,7 +29,9 @@ use crate::{
     FunctionValueId, InputId, ParameterId, PeriodicClockId, PositiveParameter, StateId,
     ValueTypeId,
 };
-use derived_facts::{definition_type, max_variability, merge_binder_domain, merged_binder_domain};
+use derived_facts::{
+    common_type, definition_type, max_variability, merge_binder_domain, merged_binder_domain,
+};
 use function_facts::{FunctionCallFact, node_function_facts};
 use function_nodes::function_fold_entry;
 pub(crate) use type_rules::QuotientScope;

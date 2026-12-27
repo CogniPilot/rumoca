@@ -17,20 +17,10 @@ fn main() -> Result<()> {
     let mut count = 0;
     let args: Vec<_> = env::args().skip(1).collect();
     for layer in LAYERS {
-        let name = layer
-            .world
-            .split('.')
-            .nth(2)
-            .ok_or("expected pack.Worlds.name.model")?;
-        if !args.is_empty() && !args.iter().any(|a| a == name) {
+        let (name, folder) = scene(&root, layer.world)?;
+        if !args.is_empty() && !args.contains(&name) {
             continue;
         }
-        let pack = layer.world.split('.').next().ok_or("Missing chart pack")?;
-        let folder = root
-            .join(pack)
-            .join("Worlds")
-            .join(name)
-            .join("Resources/Visualization");
         let mut files = fs::read_dir(&folder)?
             .map(|f| f.map(|f| f.path()))
             .collect::<std::io::Result<Vec<_>>>()?;
@@ -63,6 +53,27 @@ fn main() -> Result<()> {
         return Err("no matching worlds".into());
     }
     Ok(())
+}
+
+/// The folder name and visualization assets of the world a chart covers: the
+/// one whose pack and folder spell the start of the world's qualified name.
+fn scene(packs: &Path, world: &str) -> Result<(String, PathBuf)> {
+    for pack in fs::read_dir(packs)? {
+        let pack = pack?;
+        let worlds = pack.path().join("Worlds");
+        if !worlds.is_dir() {
+            continue;
+        }
+        let pack = pack.file_name();
+        for folder in fs::read_dir(worlds)? {
+            let folder = folder?;
+            let name = folder.file_name().to_string_lossy().into_owned();
+            if world.starts_with(&format!("{}.Worlds.{name}.", pack.to_string_lossy())) {
+                return Ok((name, folder.path().join("Resources/Visualization")));
+            }
+        }
+    }
+    Err(format!("No pack folder holds {world}").into())
 }
 
 struct Chart<'a> {

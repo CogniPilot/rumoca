@@ -7,6 +7,9 @@ mod known_errors;
 mod loop_closure_tests;
 mod preferences;
 mod solved_errors;
+pub(crate) mod trace;
+#[cfg(test)]
+mod trace_tests;
 
 use std::collections::HashMap;
 
@@ -23,6 +26,8 @@ use rumoca_phase_structural::{
     inline_formal_calls, prepare_for_solve_from_source, quotient_aliases, quotient_formal_aliases,
     unread_input_derivatives,
 };
+use rumoca_phase_structural::{ReductionTally, prepare_for_solve_from_source_tallied};
+use trace::{SelectionCause, SelectionOutcome};
 
 use crate::lower::typed_functions::formal_stages::lower_state_selection_stages;
 
@@ -100,12 +105,15 @@ fn prepare_admitted<'source>(
     overrides: &HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,
 ) -> Result<PreparedSelection<'source>, StructuralError> {
+    trace::begin_selection();
     let folded = fold_evaluable_parameters(model)?;
     let inlined = inline_annotated_calls(folded.as_ref().unwrap_or(model))?.or(folded);
     let quotient = quotient_aliases(inlined.as_ref().unwrap_or(model))?.or(inlined);
     let selection = match fold_constant_values(quotient.as_ref().unwrap_or(model))?.or(quotient) {
         None => prepare_source(model, overrides, input_policy)?,
-        Some(transformed) => prepare_quotient(transformed, overrides, input_policy)?,
+        Some(transformed) => {
+            prepare_quotient(transformed, overrides, input_policy, SelectionCause::Source)?
+        }
     };
     require_always_states(model, &selection)?;
     own_selection_loop_guards(selection)
@@ -175,9 +183,10 @@ fn prepare_quotient(
     quotient: dae::Dae,
     overrides: &HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,
+    cause: SelectionCause,
 ) -> Result<PreparedSelection<'static>, StructuralError> {
     let budget = rumoca_phase_structural::repairable_owner_count(&quotient);
-    prepare_quotient_within(quotient, overrides, input_policy, budget)
+    prepare_quotient_within(quotient, overrides, input_policy, budget, cause)
 }
 
 /// [`prepare_quotient`] with at most `budget` hidden-dependence repairs left.
@@ -186,6 +195,7 @@ fn prepare_quotient_within(
     overrides: &HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,
     budget: usize,
+    cause: SelectionCause,
 ) -> Result<PreparedSelection<'static>, StructuralError> {
     let PreparedSelection {
         primary,
@@ -193,7 +203,7 @@ fn prepare_quotient_within(
         exchanges,
         formal_aliases,
         withheld_preferences,
-    } = prepare_source_within(&quotient, overrides, input_policy, budget)?;
+    } = prepare_source_within(&quotient, overrides, input_policy, budget, cause)?;
     let primary = match primary {
         PreparedDae::Borrowed {
             pins, structural, ..
@@ -237,7 +247,13 @@ fn prepare_source<'source>(
     input_policy: dae::InputInitializationPolicy,
 ) -> Result<PreparedSelection<'source>, StructuralError> {
     let budget = rumoca_phase_structural::repairable_owner_count(model);
-    prepare_source_within(model, overrides, input_policy, budget)
+    prepare_source_within(
+        model,
+        overrides,
+        input_policy,
+        budget,
+        SelectionCause::Source,
+    )
 }
 
 /// Select states for `model`, then repair the hidden constraints the selected
@@ -255,13 +271,20 @@ fn prepare_source_within<'source>(
     overrides: &HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,
     budget: usize,
+    cause: SelectionCause,
 ) -> Result<PreparedSelection<'source>, StructuralError> {
-    let selection = select_source(model, overrides, input_policy)?;
+    let selection = select_source(model, overrides, input_policy, cause)?;
     if budget == 0 {
         return Ok(selection);
     }
     match rumoca_phase_structural::repair_hidden_dependence(model, &selection.primary)? {
-        Some(repaired) => prepare_quotient_within(repaired, overrides, input_policy, budget - 1),
+        Some(repaired) => prepare_quotient_within(
+            repaired,
+            overrides,
+            input_policy,
+            budget - 1,
+            SelectionCause::HiddenDependenceRepaired,
+        ),
         None => Ok(selection),
     }
 }
@@ -270,15 +293,49 @@ fn select_source<'source>(
     model: &'source dae::Dae,
     overrides: &HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,
+    cause: SelectionCause,
 ) -> Result<PreparedSelection<'source>, StructuralError> {
+    let reducer = trace::start_reducer(cause);
+    let finish = |outcome, tally| trace::finish(reducer, cause, outcome, tally);
+    let failed = |error: StructuralError, tally| {
+        finish(SelectionOutcome::Failed(error.code()), tally);
+        error
+    };
     // One structural analysis of the source serves the early loop-closure
     // decision and the reducer's first round (SPEC_0053 §1).
     let source = SourceStructuralAnalysis::of(model);
-    if let Some(reduced) = reduce_loop_closure(&source, overrides, input_policy)? {
-        return Ok(reduced);
+    match reduce_loop_closure(&source, overrides, input_policy) {
+        Ok(Some(reduced)) => {
+            finish(
+                SelectionOutcome::LoopClosureFormal,
+                ReductionTally::default(),
+            );
+            return Ok(reduced);
+        }
+        Ok(None) => {}
+        Err(error) => return Err(failed(error, ReductionTally::default())),
     }
-    match prepare_for_solve_from_source(source) {
-        Ok(prepared) => reduce_or_retain(model, prepared, overrides, input_policy),
+    // The tally keeps no event, so the reduction runs as it does without it;
+    // it is taken only for an installed observer.
+    let (prepared, tally) = if trace::observed() {
+        prepare_for_solve_from_source_tallied(source)
+    } else {
+        (
+            prepare_for_solve_from_source(source),
+            ReductionTally::default(),
+        )
+    };
+    match prepared {
+        Ok(prepared) => match reduce_or_retain(model, prepared, overrides, input_policy) {
+            Ok((selection, outcome)) => {
+                finish(outcome, tally);
+                Ok(selection)
+            }
+            Err(error) => {
+                finish(SelectionOutcome::DecisionFailed(error.code()), tally);
+                Err(error)
+            }
+        },
         // The ordinary reducer cannot desingularize every constrained system: a
         // buried orientation lock (a quaternion body under a loop joint) leaves
         // an unmatched acceleration residual it reports as structurally
@@ -292,16 +349,33 @@ fn select_source<'source>(
         // reducer leaves singular is prepared again with those states declared
         // algebraic before the formal path.
         Err(error) if matches!(error, StructuralError::Singular { .. }) => {
+            finish(SelectionOutcome::Singular, tally);
             if let Some(demoted) = demote_inert_states(model)? {
-                return prepare_quotient(demoted, overrides, input_policy);
+                return prepare_quotient(
+                    demoted,
+                    overrides,
+                    input_policy,
+                    SelectionCause::InertStatesDemoted,
+                );
             }
             if let Some(prepared) = prepare_with_input_derivatives(model, overrides, input_policy)?
             {
                 return Ok(prepared);
             }
-            recover_singular_via_formal(model, overrides, input_policy)?.ok_or(error)
+            let none = ReductionTally::default();
+            match recover_singular_via_formal(model, overrides, input_policy) {
+                Ok(Some(recovered)) => {
+                    finish(SelectionOutcome::FormalDelivered, none);
+                    Ok(recovered)
+                }
+                Ok(None) => {
+                    finish(SelectionOutcome::FormalDeclined, none);
+                    Err(error)
+                }
+                Err(formal) => Err(failed(formal, none)),
+            }
         }
-        Err(error) => Err(error),
+        Err(error) => Err(failed(error, tally)),
     }
 }
 
@@ -323,13 +397,24 @@ fn prepare_with_input_derivatives(
     let Some(extended) = add_input_derivatives(model, &[])? else {
         return Ok(None);
     };
-    let prepared = prepare_quotient(extended, overrides, input_policy)?;
+    let prepared = prepare_quotient(
+        extended,
+        overrides,
+        input_policy,
+        SelectionCause::InputDerivativesAdded,
+    )?;
     let unread = unread_input_derivatives(prepared.primary.as_dae());
     if unread.is_empty() {
         return Ok(Some(prepared));
     }
     match add_input_derivatives(model, &unread)? {
-        Some(trimmed) => prepare_quotient(trimmed, overrides, input_policy).map(Some),
+        Some(trimmed) => prepare_quotient(
+            trimmed,
+            overrides,
+            input_policy,
+            SelectionCause::InputDerivativesAdded,
+        )
+        .map(Some),
         None => Ok(Some(prepared)),
     }
 }
@@ -361,12 +446,23 @@ fn reduce_or_retain<'source>(
     prepared: PreparedDae<'source>,
     overrides: &HashMap<String, f64>,
     input_policy: dae::InputInitializationPolicy,
-) -> Result<PreparedSelection<'source>, StructuralError> {
+) -> Result<(PreparedSelection<'source>, SelectionOutcome), StructuralError> {
     if prepared.inspect(|system| system.manifold.is_empty()) {
-        return prefer_or_retain(model, prepared, overrides, input_policy);
+        let outcome = match prepared {
+            PreparedDae::Borrowed { .. } => SelectionOutcome::NotSingular,
+            PreparedDae::Transformed { .. } => SelectionOutcome::SortedDirect,
+        };
+        return prefer_or_retain(model, prepared, overrides, input_policy)
+            .map(|selection| (selection, outcome));
     }
+    let retained = |prepared| {
+        Ok((
+            PreparedSelection::retained(prepared),
+            SelectionOutcome::SortedHolonomicRetained,
+        ))
+    };
     let Some(formal) = formal_below_retained_dimension(model, &prepared)? else {
-        return Ok(PreparedSelection::retained(prepared));
+        return retained(prepared);
     };
     // Construct the reduced candidate first so an infeasible request (an
     // over-constrained `StateSelect.always`, a singular stage Jacobian) still
@@ -383,9 +479,11 @@ fn reduce_or_retain<'source>(
             .as_dae()
             .inspect(|view| integrates_preferred_value(model, &basis, view))
     {
-        return Ok(PreparedSelection::retained(prepared));
+        return retained(prepared);
     }
-    reduced.finish(&formal)
+    reduced
+        .finish(&formal)
+        .map(|selection| (selection, SelectionOutcome::SortedHolonomicReduced))
 }
 
 /// SPEC_0053 §1: decide reduction from the source when it holds a redundant

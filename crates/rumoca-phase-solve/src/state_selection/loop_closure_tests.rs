@@ -99,7 +99,8 @@ fn a_redundant_loop_closure_reduces_to_the_basis_the_reducer_selects() {
         &overrides,
         dae::InputInitializationPolicy::default(),
     )
-    .unwrap();
+    .unwrap()
+    .0;
     let decided = reduce_loop_closure(
         &SourceStructuralAnalysis::of(&model),
         &overrides,

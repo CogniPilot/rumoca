@@ -256,10 +256,10 @@ async function run() {
     if (!map?.spawns?.length) return openRuntime(world, undefined, runtimeProgress);
     const point = map.spawns.find(spawn => spawn.id === address.searchParams.get('spawn')) ?? map.spawns[0];
     return openRuntime(world, {
-      'system.initialState[1]': point.east,
-      'system.initialState[2]': point.north,
-      'system.initialState[3]': point.heading,
-      'system.initialState[7]': point.up,
+      'positionENU[1]': point.east,
+      'positionENU[2]': point.north,
+      'positionENU[3]': point.up,
+      heading: point.heading,
     }, runtimeProgress);
   });
   const [{session, index}, {signals, updateTraffic, metadata: worldMetadata, map, model, environment, sun}, createVisual] = await Promise.all([

@@ -160,6 +160,7 @@ impl ProgressLog {
             event,
             elapsed_secs: self.started_at.elapsed().as_secs_f64(),
             memory: None,
+            selection: None,
         };
         self.write_payload(&payload);
     }
@@ -179,6 +180,19 @@ impl ProgressLog {
             event: WorkerProgressEventKind::Snapshot,
             elapsed_secs: self.started_at.elapsed().as_secs_f64(),
             memory: Some(current_memory_snapshot(label)),
+            selection: None,
+        };
+        self.write_payload(&payload);
+    }
+
+    fn selection(&self, line: String) {
+        let payload = WorkerProgressEvent {
+            model_name: self.model_name.clone(),
+            phase: WorkerProgressPhase::Solve,
+            event: WorkerProgressEventKind::Snapshot,
+            elapsed_secs: self.started_at.elapsed().as_secs_f64(),
+            memory: None,
+            selection: Some(line),
         };
         self.write_payload(&payload);
     }
@@ -313,6 +327,9 @@ struct SimTraceArtifact<'a> {
     variable_meta: Option<Vec<rumoca_sim::sim_trace_compare::SimTraceVariableMeta>>,
     /// The time range the run was asked to cover (#1002).
     experiment: rumoca_sim::sim_trace_compare::TraceExperiment,
+    /// The model's own `terminate`, when it ended the run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    termination: Option<rumoca_sim::sim_trace_compare::TraceTermination>,
     /// The channels the model requires the trace to record (#1002).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     required_channels: Vec<String>,
@@ -541,6 +558,10 @@ fn write_sim_trace_artifact(
             start_time: opts.t_start,
             stop_time: opts.t_end,
         },
+        termination: result
+            .termination
+            .as_ref()
+            .map(rumoca_sim::sim_trace_compare::TraceTermination::of),
         required_channels,
     };
     let file = File::create(&trace_path).map_err(|error| {
@@ -887,6 +908,10 @@ fn classify_success(
     } else {
         row.sim_status = Some("sim_ok".to_string());
     }
+    row.sim_termination = result
+        .termination
+        .as_ref()
+        .map(rumoca_sim::sim_trace_compare::TraceTermination::of);
     row.ic_status = Some("ic_ok".to_string());
     row.ic_seconds = Some(ic_seconds);
     row.sim_seconds = Some(elapsed);
@@ -1211,6 +1236,69 @@ fn run_model_request(
         &request.model_name,
         artifact_path(request, "progress.jsonl"),
     );
+    let trace = Rc::new(RefCell::new(SelectionTrace::new(progress.clone())));
+    let sink = Rc::clone(&trace);
+    let observer = rumoca_phase_solve::install_selection_observer(move |event| {
+        sink.borrow_mut().observe(event);
+    });
+    let mut row = run_model_request_stages(session, request, &progress, flush_subnormals);
+    drop(observer);
+    row.selection_trace = std::mem::take(&mut trace.borrow_mut().lines);
+    row
+}
+
+/// Every reducer step of one model's state selections, one line each with the
+/// seconds since the event before it: a reducer's own time from its start, and
+/// for the formal path after a singular reducer, the time after that end. Each
+/// start and end also goes to the progress log at once, so a killed worker
+/// still shows which reducer it was in.
+struct SelectionTrace {
+    progress: ProgressLog,
+    lines: Vec<String>,
+    last: Option<Instant>,
+}
+
+impl SelectionTrace {
+    fn new(progress: ProgressLog) -> Self {
+        Self {
+            progress,
+            lines: Vec::new(),
+            last: None,
+        }
+    }
+
+    fn observe(&mut self, event: &rumoca_phase_solve::SelectionEvent) {
+        let now = Instant::now();
+        let since = self.last.map(|last| now.duration_since(last));
+        self.last = Some(now);
+        match (event, since) {
+            (
+                rumoca_phase_solve::SelectionEvent::Started {
+                    selection,
+                    reducer,
+                    cause,
+                },
+                _,
+            ) => self.progress.selection(format!(
+                "{}selection={selection} reducer={reducer} cause={cause}",
+                rumoca_worker::SELECTION_STARTED_PREFIX
+            )),
+            (rumoca_phase_solve::SelectionEvent::Finished(step), Some(since)) => {
+                let line = format!("{step} seconds={:.3}", since.as_secs_f64());
+                self.progress.selection(line.clone());
+                self.lines.push(line);
+            }
+            (rumoca_phase_solve::SelectionEvent::Finished(_), None) => {}
+        }
+    }
+}
+
+fn run_model_request_stages(
+    session: &mut Session,
+    request: &ModelWorkerRequest,
+    progress: &ProgressLog,
+    flush_subnormals: bool,
+) -> WorkerModelResult {
     progress.memory("before_model");
     progress.event(
         WorkerProgressPhase::Compile,
@@ -1235,7 +1323,7 @@ fn run_model_request(
             row.compile_seconds = Some(compile_seconds);
             apply_compile_phase_durations(&mut row, phase_timer.borrow().durations());
             progress.memory("after_compile_failure");
-            write_compile_artifacts(session, request, &mut row, None, &progress);
+            write_compile_artifacts(session, request, &mut row, None, progress);
             progress.event(
                 WorkerProgressPhase::Compile,
                 WorkerProgressEventKind::Failed,
@@ -1252,7 +1340,7 @@ fn run_model_request(
     let mut row = summarize_dae_success(&request.model_name, &result, compile_seconds);
     apply_compile_phase_durations(&mut row, phase_timer.borrow().durations());
     write_partial_compile_success(request, &row, compile_seconds);
-    write_compile_artifacts(session, request, &mut row, Some(&result), &progress);
+    write_compile_artifacts(session, request, &mut row, Some(&result), progress);
     progress.memory("after_artifact_write");
     if !should_simulate(request, &result) {
         return row;
@@ -1275,7 +1363,7 @@ fn run_model_request(
         request,
         &result,
         &opts,
-        &progress,
+        progress,
         flush_subnormals,
     );
     apply_solve_stage_diagnostic_code(&mut row);

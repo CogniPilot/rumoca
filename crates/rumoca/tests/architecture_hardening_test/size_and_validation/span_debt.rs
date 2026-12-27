@@ -91,6 +91,27 @@ fn test_rs_files_stay_under_spec_0021_hard_limit() {
     );
 }
 
+/// The source gates walk `crates/` on disk, so nothing may be built inside it.
+/// Four crates there are their own workspace, and Cargo would give each a
+/// `target` folder of its own beside its manifest; the repository's Cargo
+/// configuration sends every build to the one folder at the root instead.
+#[test]
+fn every_cargo_run_builds_into_the_one_target_folder_at_the_root() {
+    let root = workspace_root();
+    let config =
+        fs::read_to_string(root.join(".cargo/config.toml")).expect("read .cargo/config.toml");
+    let config = toml::from_str::<toml::Table>(&config).expect("parse .cargo/config.toml");
+    assert_eq!(
+        config
+            .get("build")
+            .and_then(|build| build.get("target-dir"))
+            .and_then(toml::Value::as_str),
+        Some("target"),
+        "a crate that is its own workspace builds into crates/<name>/target without this, \
+         where the SPEC_0021 file-size gate counts generated files"
+    );
+}
+
 #[test]
 fn file_size_ceilings_refuse_growth_unlisted_files_and_stale_rows() {
     let ceilings = file_size_ceilings(

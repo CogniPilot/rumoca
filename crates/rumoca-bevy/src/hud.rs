@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-pub use rumoca_view::actions::{Choice, Id, Role, Widget};
+use rumoca_view::actions::{Id, Widget};
 
 #[derive(Clone, Copy, Component, Message, PartialEq, Eq)]
 pub enum ViewerAction {

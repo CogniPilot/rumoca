@@ -108,8 +108,16 @@ pub(crate) const COVERAGE_TEST_FEATURES: &[&str] = &[
 /// crates, features and MSL-sweep filter either way, so a partitioned run
 /// tests exactly a part of what the whole run tests. With `timings`, Cargo
 /// also writes its build report; the build and the tests are the same.
+///
+/// The run goes on past a failing test: one run then reports every failure,
+/// where stopping at the first hides the rest until it is fixed and the whole
+/// run is repeated. It still fails if any test failed.
 fn workspace_nextest_args(linux: bool, partition: Option<&str>, timings: bool) -> Vec<String> {
-    let mut args = vec!["nextest".to_string(), "run".to_string()];
+    let mut args = vec![
+        "nextest".to_string(),
+        "run".to_string(),
+        "--no-fail-fast".to_string(),
+    ];
     args.extend(workspace_test_selection(linux));
     args.extend(["-E".to_string(), MSL_SWEEP_DRIVERS_EXCLUDED.to_string()]);
     if let Some(partition) = partition {
@@ -306,6 +314,17 @@ mod tests {
             let selection = workspace_test_selection(linux);
             assert!(whole.windows(selection.len()).any(|args| args == selection));
             assert!(whole.iter().any(|item| item == MSL_SWEEP_DRIVERS_EXCLUDED));
+        }
+    }
+
+    /// One run reports every failing test, whole or partitioned.
+    #[test]
+    fn the_run_goes_on_past_a_failing_test() {
+        for linux in [false, true] {
+            for partition in [None, Some("2/4")] {
+                let args = workspace_nextest_args(linux, partition, false);
+                assert_eq!(args[..3], ["nextest", "run", "--no-fail-fast"]);
+            }
         }
     }
 

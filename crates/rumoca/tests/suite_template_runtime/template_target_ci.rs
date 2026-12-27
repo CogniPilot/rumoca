@@ -60,6 +60,18 @@ equation
 end DiscreteSmoke;
 "#;
 
+/// One evaluation determines every value of this model.
+const STATELESS_SMOKE_MODEL: &str = "StatelessSmoke";
+const STATELESS_SMOKE_SOURCE: &str = r#"
+model StatelessSmoke
+  input Real u(start = 1.0);
+  parameter Real gain = 2.0;
+  output Real y;
+equation
+  y = gain * u;
+end StatelessSmoke;
+"#;
+
 /// Every way to write `fixed`: on a scalar, on all elements, per element, and
 /// on a parameter that an initial equation determines.
 const FIXED_MODEL: &str = "Fixed";
@@ -159,10 +171,11 @@ fn compile_fixture(model_name: &'static str, source: &str) -> Fixture {
     }
 }
 
-/// Both render fixtures, compiled once for the whole target sweep.
+/// The render fixtures, compiled once for the whole target sweep.
 struct Fixtures {
     continuous: Fixture,
     discrete: Fixture,
+    stateless: Fixture,
 }
 
 impl Fixtures {
@@ -170,22 +183,24 @@ impl Fixtures {
         Self {
             continuous: compile_fixture(SMOKE_MODEL, SMOKE_SOURCE),
             discrete: compile_fixture(DISCRETE_SMOKE_MODEL, DISCRETE_SMOKE_SOURCE),
+            stateless: compile_fixture(STATELESS_SMOKE_MODEL, STATELESS_SMOKE_SOURCE),
         }
     }
 
     /// A target that declares it cannot take continuous states renders
-    /// against the discrete fixture; everything else keeps the continuous
-    /// one. Driven by the manifest capability, not by target name, so new
-    /// discrete-only targets are routed automatically.
+    /// against the discrete fixture, or against the stateless one when it
+    /// takes no clocks either; everything else keeps the continuous one.
+    /// Driven by the manifest capabilities, not by target name, so new
+    /// targets of either kind are routed automatically.
     fn for_manifest(&self, manifest: &TargetManifest) -> &Fixture {
-        let rejects_continuous = manifest
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.continuous_states == Some(false));
-        if rejects_continuous {
-            &self.discrete
-        } else {
-            &self.continuous
+        let capabilities = manifest.capabilities.as_ref();
+        let no_states =
+            capabilities.is_some_and(|capabilities| capabilities.continuous_states == Some(false));
+        let no_clocks = capabilities.is_some_and(|capabilities| capabilities.clocks == Some(false));
+        match (no_states, no_clocks) {
+            (true, true) => &self.stateless,
+            (true, false) => &self.discrete,
+            (false, _) => &self.continuous,
         }
     }
 }
@@ -324,7 +339,7 @@ fn fmi_terminal_files_include_only_nonempty_signals() {
     "#;
     let empty = compile_fixture("EmptyCommand", source);
     let mut mixed = compile_fixture("EmptyLinks", source);
-    let targets = ["fmi3", "fmi-ls-wasm"];
+    let targets = ["fmi3", "fmi-ls-wasm-kernel"];
     for target in targets {
         let empty_files = render_target_files(&empty.compiled, empty.model_name, target, None)
             .unwrap_or_else(|err| panic!("{target} should export empty command: {err:#}"));
@@ -935,6 +950,7 @@ fn shared_template_names_are_globally_unique_and_target_owned() {
             "fmi-c-kernel.jinja <- fmi3/scalar_kernel.jinja".to_string(),
             "fmi-dae-mode.jinja <- fmi3/dae_mode.jinja".to_string(),
             "fmi-loop-program.c.jinja <- fmi3/loop_program.c.jinja".to_string(),
+            "fmi-ls-wasm-manifest.xml.jinja <- fmi-ls-wasm/manifest.xml.jinja".to_string(),
             "fmi-matrix-product.jinja <- fmi3/matrix_product.jinja".to_string(),
             "fmi-me-projection.jinja <- fmi3/me_projection.jinja".to_string(),
             "fmi-ordered-arithmetic.c.jinja <- fmi3/ordered_arithmetic.c.jinja".to_string(),

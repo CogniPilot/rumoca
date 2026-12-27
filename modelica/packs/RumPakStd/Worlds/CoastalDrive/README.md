@@ -26,9 +26,9 @@ with `--source-root` when they are outside the compiler's search path.
 ```sh
 node modelica/packs/assemble-library.mjs /tmp/coastal-library --builtin
 rumoca compile /tmp/coastal-library/RumPakStd/Worlds/CoastalDrive/Drive.mo \
-  --source-root /tmp/coastal-library -m RumPakStd.Worlds.CoastalDrive.Drive --target fmi-ls-wasm -o /tmp/coastal-fmu
+  --source-root /tmp/coastal-library -m RumPakStd.Worlds.CoastalDrive.Drive --target fmi-ls-wasm-kernel -o /tmp/coastal-fmu
 rumoca compile /tmp/coastal-library/RumPakStd/Worlds/CoastalDrive/Surface.mo \
-  --source-root /tmp/coastal-library -m RumPakStd.Worlds.CoastalDrive.Surface --target fmi-ls-wasm -o /tmp/coastal-fmu
+  --source-root /tmp/coastal-library -m RumPakStd.Worlds.CoastalDrive.Surface --target fmi-ls-wasm-kernel -o /tmp/coastal-fmu
 node packages/sim/build-runtime.mjs /tmp/coastal-fmu/RumPakStd_Worlds_CoastalDrive_Drive.fmu \
   /tmp/coastal-runtime --built-from "$(git rev-parse HEAD)" --library /tmp/coastal-library
 node packages/sim/build-runtime.mjs /tmp/coastal-fmu/RumPakStd_Worlds_CoastalDrive_Surface.fmu \

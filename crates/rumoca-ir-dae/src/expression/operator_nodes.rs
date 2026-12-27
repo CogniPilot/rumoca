@@ -73,8 +73,6 @@ impl<'dae> ExpressionAt<'_, 'dae> {
             return Err(invalid_arity(1, 0, self.provenance));
         }
         let mut result = self.storage.expr_type(fallback, self.provenance)?.clone();
-        let mut variability = self.storage.expr_variability(fallback, self.provenance)?;
-        let mut binder_domain = self.storage.expr_binder_domain(fallback, self.provenance)?;
         for (condition, value) in &branches {
             let condition_ty = self.storage.expr_type(*condition, self.provenance)?;
             if !condition_ty.is_scalar() || condition_ty.scalar_type() != ScalarType::Boolean {
@@ -89,30 +87,19 @@ impl<'dae> ExpressionAt<'_, 'dae> {
                 self.storage.expr_type(*value, self.provenance)?,
                 self.provenance,
             )?;
-            variability =
-                variability.max(self.storage.expr_variability(*condition, self.provenance)?);
-            variability = variability.max(self.storage.expr_variability(*value, self.provenance)?);
-            binder_domain = merge_binder_domain(
-                self.storage,
-                binder_domain,
-                self.storage
-                    .expr_binder_domain(*condition, self.provenance)?,
-                self.provenance,
-            )?;
-            binder_domain = merge_binder_domain(
-                self.storage,
-                binder_domain,
-                self.storage.expr_binder_domain(*value, self.provenance)?,
-                self.provenance,
-            )?;
         }
-        let operands = self.storage.expressions.push_operands(
-            branches
-                .into_iter()
-                .flat_map(|(condition, value)| [condition.index(), value.index()])
-                .chain(std::iter::once(fallback.index())),
-            self.provenance,
-        )?;
+        let operands = branches
+            .into_iter()
+            .flat_map(|(condition, value)| [condition, value])
+            .chain(std::iter::once(fallback))
+            .collect::<Vec<_>>();
+        let variability = max_variability(self.storage, &operands, self.provenance)?;
+        let binder_domain =
+            merged_binder_domain(self.storage, operands.iter().copied(), self.provenance)?;
+        let operands = self
+            .storage
+            .expressions
+            .push_operands(operands.into_iter().map(ExprId::index), self.provenance)?;
         let ty = self.storage.intern_type(result, self.provenance)?;
         self.insert(
             ExprNode::Conditional { operands },

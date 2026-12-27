@@ -47,9 +47,48 @@ const edits = new Map([
   ]],
   // The name of the application in a message.
   ['fleet-repository-catalog.mjs', [['an Ocean Web', 'a Rumoca Sim']]],
-  // The radio plays the library's copy of each recording the library publishes.
-  ['music-radio.mjs', [["    media.src=new URL('./assets/audio/'+track.file,import.meta.url).href;",
-    "    // The library publishes the same recordings, so /sim does not publish them again. One track is only here.\n    media.src=new URL((track.file==='Pirate1_Theme1.mp3'?'./assets/audio/':'../library/audio/Music/')+track.file,import.meta.url).href;"]]],
+  // The radio plays the library's copy of each recording the library publishes, and turns itself
+  // down while a model's sound has priority (model-audio.mjs).
+  ['music-radio.mjs', [
+    ["    media.src=new URL('./assets/audio/'+track.file,import.meta.url).href;",
+      "    // The library publishes the same recordings, so /sim does not publish them again. One track is only here.\n    media.src=new URL((track.file==='Pirate1_Theme1.mp3'?'./assets/audio/':'../library/audio/Music/')+track.file,import.meta.url).href;"],
+    ['  let context,gain,render,effects,measure;\n',
+      '  let priorityAudio=false;\n  let context,gain,render,effects,measure;\n'],
+    ['        level.gain.value=muted?0:volume/100;\n',
+      '        level.gain.value=outputVolume();\n'],
+    ['  function applyVolume(){gain?.gain.setTargetAtTime(muted?0:volume/100,context.currentTime,.025);}\n',
+      '  function outputVolume(){return muted ? 0 : volume/100*(priorityAudio ? .16 : 1);}\n  function applyVolume(ramp=.025){gain?.gain.setTargetAtTime(outputVolume(),context.currentTime,ramp);}\n'],
+    ['  return {mount,connectEffects,spectrum(){\n',
+      '  return {mount,connectEffects,setPriorityAudio(value){\n    priorityAudio=value;\n    applyVolume(value ? .035 : .22);\n  },spectrum(){\n'],
+  ]],
+  // The relays and STUN servers are the package's defaults (fleet-defaults.json).
+  ['fleet-network.mjs', [
+    ["import {mpLog} from './fleet-debug.mjs';\n",
+      "import settings from './fleet-defaults.json' with {type:'json'};\nimport {mpLog} from './fleet-debug.mjs';\n"],
+    ["export const defaultDiscoveryRelays=Object.freeze([\n  'wss://relay.primal.net','wss://relay.ditto.pub','wss://relay.nostr.net','wss://yabu.me/v2'\n]);\n",
+      'export const defaultDiscoveryRelays=Object.freeze(settings.discoveryRelays);\n'],
+    ["  stunServers:['stun:stun.l.google.com:19302','stun:stun.cloudflare.com:3478'],\n",
+      '  stunServers:settings.stunServers,\n'],
+  ]],
+  // The ray-traced scene asks which models were spawned (modelica-ray-scene.mjs).
+  ['model-spawn.mjs', [
+    ['const revealed=new WeakSet();\n',
+      'const spawnedModels=new WeakSet();\nconst revealed=new WeakSet();\n'],
+    ['\nexport function addSpawnedModel(scene,root,{replaces}={}){\n',
+      '\nexport function isSpawnedModel(root){\n  return spawnedModels.has(root);\n}\n\nexport function addSpawnedModel(scene,root,{replaces}={}){\n'],
+    ['  scene.add(root);\n',
+      '  spawnedModels.add(root);\n  scene.add(root);\n'],
+  ]],
+  // A page that does not draw with WebGL has no GPU timer.
+  ['responsiveness.mjs', [
+    ["  const extension=gl.getExtension('EXT_disjoint_timer_query_webgl2');\n",
+      "  const extension=gl?.getExtension('EXT_disjoint_timer_query_webgl2');\n"],
+  ]],
+  // The timing categories are the phases the performance timeline names (gui-actions.mjs).
+  ['worker-profile.mjs', [
+    ["// Shared wire identifiers for the main thread and model workers.\nexport const timingCategories = Object.freeze({\n  input: 'Setup & inputs', control: 'Control & AI', solve: 'Physics & solvers',\n  waves: 'Water & waves', graphics: 'Graphics & UI', audio: 'Audio',\n  io: 'Readback & network', other: 'Other work',\n});\n",
+      "import {timeline} from './gui-actions.mjs';\n\nexport const timingCategories = Object.freeze(Object.fromEntries(\n  timeline.phases.map(({phase, label}) => [phase, label]),\n));\n"],
+  ]],
   // A room is named within the page's world.
   ['fleet-room.mjs', [
     ["import {mpLog,", "import {pageWorld,worldChannel} from './worlds.mjs';\nimport {mpLog,"],

@@ -298,3 +298,57 @@ fn default_absolute_tolerance_preserves_small_event_roots() {
 
     assert_eq!(sim_options(&settings, 100, 10.0).atol, 1.0e-10);
 }
+
+/// A run the model ended with `terminate` is a success, and its row says how
+/// it ended; a run that reached its stop time records nothing.
+#[test]
+fn a_successful_row_records_the_models_own_terminate() {
+    let classified = |termination| {
+        let mut row = WorkerModelResult::phase_failure(
+            "Modelica.Test.Examples.Terminates".to_string(),
+            "Success",
+            "",
+            None,
+        );
+        let result = SimResult {
+            times: vec![0.0, 1.498],
+            names: vec!["x".to_string()],
+            data: vec![vec![0.0, 1.0]],
+            n_states: 1,
+            variable_meta: Vec::new(),
+            termination,
+            diagnostics: Vec::new(),
+            work_counts: None,
+        };
+        classify_success(
+            &mut row,
+            &result,
+            2.0,
+            BuildSimulationTimings::default(),
+            1.0,
+            0.5,
+            0.25,
+        );
+        row
+    };
+    let row = classified(Some(rumoca_solver::SimTermination {
+        time: 1.498,
+        message: "End condition reached".to_string(),
+    }));
+    assert_eq!(row.sim_status.as_deref(), Some("sim_ok"));
+    assert_eq!(
+        row.sim_termination,
+        Some(rumoca_sim::sim_trace_compare::TraceTermination {
+            time: 1.498,
+            message: "End condition reached".to_string(),
+        })
+    );
+    let row = classified(None);
+    assert_eq!(row.sim_status.as_deref(), Some("sim_ok"));
+    assert_eq!(row.sim_termination, None);
+    assert!(
+        !serde_json::to_string(&row)
+            .expect("row")
+            .contains("sim_termination")
+    );
+}

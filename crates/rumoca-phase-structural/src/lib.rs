@@ -46,7 +46,10 @@ pub use dae_transform::{
     own_loop_guarded_relations, prepare_for_solve, quotient_aliases, quotient_formal_aliases,
     unlocalizable_loop_guards, unread_input_derivatives,
 };
-pub use dae_transform::{SourceStructuralAnalysis, prepare_for_solve_from_source};
+pub use dae_transform::{
+    ReductionTally, SourceStructuralAnalysis, prepare_for_solve_from_source,
+    prepare_for_solve_from_source_tallied,
+};
 pub use dae_transform::{repair_hidden_dependence, repairable_owner_count};
 pub use diagnostic_codes::STRUCTURAL_DIAGNOSTIC_CODES;
 pub use diagnostics::{AlgebraicLoop, StructuralDiagnostics};

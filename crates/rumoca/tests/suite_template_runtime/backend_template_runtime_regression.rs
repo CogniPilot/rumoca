@@ -81,7 +81,7 @@ end ImplicitAlgebraic;
     for (target, model_c_path) in [
         ("fmi2", "sources/model.c"),
         ("fmi3", "sources/model.c"),
-        ("fmi-ls-wasm", "csrc/model.c"),
+        ("fmi-ls-wasm-kernel", "csrc/model.c"),
         // Not an FMI target: each lane embeds the same kernel's device build.
         ("cuda-ode", "ImplicitAlgebraic_ode.cu"),
     ] {
@@ -174,11 +174,12 @@ end ExactAlgebraic;
         execute_emitted_algebraic_refresh(&model_c, &model_h, &assign_c, target);
     }
 
-    // fmi-ls-wasm renders the same C kernel as fmi3, so it consumes the exact
+    // fmi-ls-wasm-kernel renders the same C kernel as fmi3, so it consumes the exact
     // schedule through the identical translation units under csrc/.
     {
-        let files = rumoca::render_target_files(&compiled, "ExactAlgebraic", "fmi-ls-wasm", None)
-            .expect("fmi-ls-wasm consumes the checked exact-assignment schedule");
+        let files =
+            rumoca::render_target_files(&compiled, "ExactAlgebraic", "fmi-ls-wasm-kernel", None)
+                .expect("fmi-ls-wasm-kernel consumes the checked exact-assignment schedule");
         let model_c = source_unit(&files, "csrc/model.c");
         let assign_c = source_unit(&files, "csrc/rmc_assign.c");
         assert!(model_c.contains("refresh_algebraics"));

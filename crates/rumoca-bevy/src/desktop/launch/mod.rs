@@ -80,14 +80,14 @@ enum Action {
     Shirt,
     Color,
     Skin,
-    Hud(rumoca_bevy::hud::Id),
+    Hud(rumoca_view::actions::Id),
     MapZoom(i8),
     MapFit,
     MapFollow,
     Bars,
     Hold,
     ControlPage(usize),
-    Pin(rumoca_bevy::hud::Id),
+    Pin(rumoca_view::actions::Id),
     Relocate(usize),
 }
 impl Picker {
@@ -165,7 +165,7 @@ impl Picker {
 }
 fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut picker: ResMut<Picker>, catalog: Res<Catalog>) {
     use bevy::reflect::enums::Enum;
-    use rumoca_bevy::hud::Id;
+    use rumoca_view::actions::Id;
     for &key in keys.get_just_pressed() {
         if let Some(id) = Id::key_binding(key.variant_name()) {
             if id == Id::Respawn

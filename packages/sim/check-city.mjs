@@ -35,15 +35,20 @@ try {
   page.on('requestfailed', request => failures.push('failed ' + request.url()));
   page.on('pageerror', error => failures.push('page error ' + error.message));
 
-  // The setup page offers City with its one system, and starts it on City's page.
+  // The setup page offers City with its one system, and starts it on City's page. Below that system
+  // it lists every other entity of the library's catalog, each as a preview, and a world without one.
   await page.goto(new URL('./ocean.html', trial).href);
   await page.waitForSelector('#vehiclePicker[open]');
   await page.waitForFunction(() => !document.getElementById('scenario-download').disabled, null, {timeout: 60000});
   assert.equal(await page.locator('#worldType option[value="city"]').textContent(), 'City');
+  const catalog = await page.evaluate(async () => (await fetch('../library/catalog.json')).json());
+  const previews = catalog.filter(entry => entry.kind === 'Entities' && entry.key && entry.key !== 'Defender110')
+    .map(({key, name}) => [key === 'Actor' ? 'actor' : key, name + ' (preview)', false]);
+  assert.ok(previews.length > 0, 'the library publishes other entities');
   await page.selectOption('#worldType', 'city');
   await page.waitForFunction(() => document.getElementById('vehicleType').value === 'defender');
   assert.deepEqual(await page.$$eval('#vehicleType option', options => options.map(option => [option.value, option.textContent, option.disabled])),
-    [['defender', 'Defender 110', false]]);
+    [['defender', 'Defender 110', false], ...previews, ['none', 'None (preview)', false]]);
   assert.equal(await page.$eval('#pickFleet', button => button.disabled), false, 'City offers multiplayer');
   record = true;
   await Promise.all([page.waitForURL(url => url.pathname.endsWith('/sim/city.html')), page.click('#launchFleet')]);

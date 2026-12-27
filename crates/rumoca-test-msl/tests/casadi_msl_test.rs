@@ -272,6 +272,7 @@ fn casadi_simulate(
         data,
         variable_meta: None,
         certification_profile: None,
+        termination: None,
     })
 }
 
@@ -289,6 +290,7 @@ fn sim_result_to_trace(sim: &SimResult, model_name: &str) -> SimTrace {
             .collect(),
         variable_meta: None,
         certification_profile: None,
+        termination: None,
     }
 }
 

@@ -92,7 +92,11 @@ fn load(component_path: &str, token: &str) -> Result<Fmu> {
     let engine = Engine::new(&config)?;
     let component = Component::from_file(&engine, component_path)?;
     let mut linker = Linker::new(&engine);
-    wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
+    // The pinned toolchain's C library imports `wasi:cli/exit.exit-with-code`,
+    // which this Wasmtime links only on request.
+    let mut wasi = wasmtime_wasi::p2::bindings::sync::LinkOptions::default();
+    wasi.cli_exit_with_code(true);
+    wasmtime_wasi::p2::add_to_linker_with_options_sync(&mut linker, &wasi)?;
     CoSimulationFmu::add_to_linker::<HostState, wasmtime::component::HasSelf<HostState>>(
         &mut linker,
         |state| state,

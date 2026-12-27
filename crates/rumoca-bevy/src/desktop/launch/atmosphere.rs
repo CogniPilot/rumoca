@@ -1,6 +1,7 @@
 use super::{Catalog, Picker, Screen, view::Subject};
 use bevy::{light::NotShadowCaster, prelude::*};
-use rumoca_bevy::{hud::Id, ocean_water::OceanWaterMaterial};
+use rumoca_bevy::ocean_water::OceanWaterMaterial;
+use rumoca_view::actions::Id;
 
 #[derive(Component)]
 pub(super) struct Axes;

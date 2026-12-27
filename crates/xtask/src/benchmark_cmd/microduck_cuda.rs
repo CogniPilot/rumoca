@@ -677,6 +677,23 @@ impl Benchmark {
     }
 }
 
+/// The point between the major and the minor number of a CUDA compute
+/// capability as `nvidia-smi` prints it, "8.6". A decimal point of a version,
+/// not a separator of a Modelica name.
+const COMPUTE_CAPABILITY_POINT: char = '.';
+
+/// The major and minor number of a compute capability such as "8.6".
+fn compute_capability(text: &str) -> Result<(u16, u8)> {
+    let (major, minor) = text
+        .trim()
+        .split_once(COMPUTE_CAPABILITY_POINT)
+        .context("invalid compute capability")?;
+    let major = major.parse::<u16>()?;
+    let minor = minor.parse::<u8>()?;
+    ensure!(major > 0 && minor < 10, "invalid compute capability");
+    Ok((major, minor))
+}
+
 fn native_arch(description: &str) -> Result<String> {
     ensure!(
         description.trim().lines().count() == 1,
@@ -686,13 +703,7 @@ fn native_arch(description: &str) -> Result<String> {
         .trim()
         .rsplit_once(',')
         .context("missing compute capability")?;
-    let (major, minor) = capability
-        .trim()
-        .split_once('.')
-        .context("invalid compute capability")?;
-    let major = major.parse::<u16>()?;
-    let minor = minor.parse::<u8>()?;
-    ensure!(major > 0 && minor < 10, "invalid compute capability");
+    let (major, minor) = compute_capability(capability)?;
     Ok(format!("sm_{major}{minor}"))
 }
 

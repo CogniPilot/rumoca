@@ -1,4 +1,4 @@
-# FMI co-simulation accuracy for the sailing scenes, appended to the fmi-ls-wasm
+# FMI co-simulation accuracy for the sailing scenes, appended to the fmi-ls-wasm-kernel
 # target.toml when they are exported. Moved from Ocean Web compiler/sailing-solver.toml.
 
 [fmi_co_simulation_accuracy]

@@ -7,6 +7,14 @@ PYO3_PYTHON = "/usr/bin/python3"
 # Default MSL cache directory at workspace root for all Cargo invocations.
 RUMOCA_MSL_CACHE_DIR = "target/msl"
 
+# One build folder for every Cargo run in this repository. The crates that are
+# their own workspace (rumoca-view, rumoca-lab, rumoca-bevy, rumoca-mjcf)
+# would otherwise build into crates/<name>/target, inside the tree the source
+# gates scan, where a dependency's generated file then counts as ours.
+# CARGO_TARGET_DIR and --target-dir still override this.
+[build]
+target-dir = "target"
+
 # Enable getrandom wasm_js backend for WASM builds (required by rand/diffsol)
 [target.wasm32-unknown-unknown]
 rustflags = ['--cfg', 'getrandom_backend="wasm_js"']

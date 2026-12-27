@@ -8,7 +8,7 @@ use rumoca_exec_cuda::CudaDriver;
 use std::{fs::File, io::BufReader, path::Path};
 
 const INPUTS: Layout = &[("qacc", DOFS), ("step_acceleration", DOFS), ("overflow", 1)];
-pub(super) const OUTPUTS: Layout = &[
+pub(crate) const OUTPUTS: Layout = &[
     ("damping_derivative", DOFS),
     ("damped_mass", MASS_ENTRIES),
     ("qpos", super::QPOS),
@@ -23,14 +23,14 @@ const EULER_STATE: Layout = &[
     ("euler_status", 1),
 ];
 
-pub(super) struct Trace {
+pub(crate) struct Trace {
     inputs: BufReader<File>,
     outputs: BufReader<File>,
-    pub(super) warn_badqacc: bool,
+    pub(crate) warn_badqacc: bool,
 }
 
 impl Trace {
-    pub(super) fn open(
+    pub(crate) fn open(
         root: &Path,
         manifest: &serde_json::Value,
         worlds: usize,
@@ -52,7 +52,7 @@ impl Trace {
         }
     }
 
-    pub(super) fn upload(
+    pub(crate) fn upload(
         &mut self,
         driver: &CudaDriver,
         buffers: &Buffers,
@@ -67,7 +67,7 @@ impl Trace {
         upload_inputs(driver, buffers, &mut self.inputs, INPUTS)
     }
 
-    pub(super) fn check(
+    pub(crate) fn check(
         &mut self,
         driver: &CudaDriver,
         buffers: &Buffers,
@@ -82,13 +82,13 @@ impl Trace {
     }
 }
 
-pub(super) fn load_buffers(driver: &CudaDriver, root: &Path, buffers: &mut Buffers) -> Result<()> {
+pub(crate) fn load_buffers(driver: &CudaDriver, root: &Path, buffers: &mut Buffers) -> Result<()> {
     load_constants(driver, root, &[("timestep", 1)], buffers)?;
     init_state(driver, INPUTS, buffers)?;
     init_state(driver, EULER_STATE, buffers)
 }
 
-pub(super) fn schedule(buffers: &Buffers, warn: bool) -> [Stage; 6] {
+pub(crate) fn schedule(buffers: &Buffers, warn: bool) -> [Stage; 6] {
     let p = |field| Arg::Address(buffers[field]);
     let count = || Arg::Unsigned(1);
     let workspace = || Arg::Address(0);

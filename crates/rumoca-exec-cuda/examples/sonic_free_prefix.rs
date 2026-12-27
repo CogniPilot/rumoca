@@ -2,20 +2,25 @@
 
 #![allow(unsafe_code)]
 
-mod broadphase;
-mod euler;
-mod forces;
-mod geometry;
-mod inertia;
-mod inertia_abi;
-mod policy_bridge;
-mod resident;
+mod sonic_free_prefix {
+    // The modules below name the items of this file as `super::`.
+    use super::*;
+
+    pub(super) mod broadphase;
+    pub(super) mod euler;
+    pub(super) mod forces;
+    pub(super) mod geometry;
+    pub(super) mod inertia;
+    pub(super) mod policy_bridge;
+}
+mod sonic_resident;
+use sonic_free_prefix::{broadphase, euler, forces, geometry, inertia, policy_bridge};
+use sonic_resident::{inertia_abi, resident, warp_abi};
+
 use resident::{
     BODIES, BRANCH_ENTRIES, Buffers, CONSTANTS, DOFS, JOINTS, Kernel, MASS_ENTRIES, QPOS, STATE,
     init_state, kernel, load_constants, prepare_kernels, upload_initial_buffer,
 };
-mod warp_abi;
-
 use rumoca_exec_cuda::{
     CUdeviceptr, CUstream, CudaDriver, CudaGraph, CudaGraphStage, CudaKernelArgument as Arg,
     CudaKernelStage,

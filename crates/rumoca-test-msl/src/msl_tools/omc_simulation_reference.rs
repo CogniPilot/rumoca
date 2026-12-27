@@ -1431,12 +1431,18 @@ fn compare_one_candidate(
             },
         )
     })?;
-    let omc_trace = TraceStore::from_trace_json(&omc_trace_path, &spill_dir).map_err(|error| {
-        TraceExitRecord::new(
-            TraceExitKind::OmcTraceMissing,
-            format!("failed to load omc trace: {error:#}"),
-        )
-    })?;
+    let mut omc_trace =
+        TraceStore::from_trace_json(&omc_trace_path, &spill_dir).map_err(|error| {
+            TraceExitRecord::new(
+                TraceExitKind::OmcTraceMissing,
+                format!("failed to load omc trace: {error:#}"),
+            )
+        })?;
+    // OMC's result file does not say how the run ended; its log does.
+    omc_trace.termination = omc_model
+        .omc_diagnostics
+        .as_deref()
+        .and_then(simulation_result::model_termination);
     let omc_tight = tight_reference::required_tight_reference(paths, omc_model, &omc_trace)
         .map_err(|why| TraceExitRecord::new(TraceExitKind::TightReferenceMissing, why))?;
     let metric = trace_store::compare_stored_traces(

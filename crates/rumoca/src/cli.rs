@@ -1821,6 +1821,23 @@ struct SimulationRun<'a> {
     workspace_root: Option<&'a Path>,
 }
 
+/// The line that reports how a simulation run ended: at its stop time, or
+/// earlier by the model's own `terminate`, with the model's message.
+fn simulation_end_line(sim: &rumoca_sim::SimResult) -> String {
+    let size = format!(
+        "{} time points, {} variables",
+        sim.times.len(),
+        sim.names.len()
+    );
+    match &sim.termination {
+        Some(termination) => format!(
+            "Simulation ended by the model's terminate at t={}: {} ({size})",
+            termination.time, termination.message
+        ),
+        None => format!("Simulation complete: {size}"),
+    }
+}
+
 fn run_simulation(run: SimulationRun<'_>) -> Result<()> {
     // Validate the report path before spending a full solve on it: `sim`'s
     // --output is the HTML report *file*, not a directory.
@@ -1843,11 +1860,7 @@ fn run_simulation(run: SimulationRun<'_>) -> Result<()> {
     // offending variable(s) are named for the user.
     let sim = projection_report::simulate(run.dae, &opts)
         .map_err(|error| simulation_failure_error(error, Some(run.dae.source_map())))?;
-    eprintln!(
-        "Simulation complete: {} time points, {} variables",
-        sim.times.len(),
-        sim.names.len()
-    );
+    eprintln!("{}", simulation_end_line(&sim));
     for diagnostic in &sim.diagnostics {
         eprintln!(
             "warning[{}]: t={}: {}",

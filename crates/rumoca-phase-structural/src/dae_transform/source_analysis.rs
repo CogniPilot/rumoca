@@ -44,3 +44,20 @@ pub fn prepare_for_solve_from_source(
 ) -> Result<PreparedDae<'_>, StructuralError> {
     super::lc_repair::prepare_with_dependence_repair(source.model, Some(source.round), &mut ())
 }
+
+/// [`prepare_for_solve_from_source`], with the steps it took. The reduction
+/// runs as it does without the tally.
+pub fn prepare_for_solve_from_source_tallied(
+    source: SourceStructuralAnalysis<'_>,
+) -> (
+    Result<PreparedDae<'_>, StructuralError>,
+    super::ReductionTally,
+) {
+    let mut tally = super::ReductionTally::default();
+    let prepared = super::lc_repair::prepare_with_dependence_repair(
+        source.model,
+        Some(source.round),
+        &mut tally,
+    );
+    (prepared, tally)
+}

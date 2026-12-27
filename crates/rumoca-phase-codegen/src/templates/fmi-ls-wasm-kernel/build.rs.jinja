@@ -1,0 +1,56 @@
+//! Compile the shared FMI 3 C kernel into the WebAssembly component.
+//!
+//! The C sources under `csrc/` are the same translation units the `fmi3`
+//! target renders; the Rust crate links against their prefixed FMI 3 ABI. The
+//! `wasm32-wasip2` C compiler is supplied through the standard cargo/cc
+//! environment (`CC_wasm32_wasip2` and `AR_wasm32_wasip2`).
+
+fn main() {
+    require_default_cflags();
+    let sources = [
+        "csrc/model.c",
+        "csrc/rmc_rows.c",
+        "csrc/rmc_isolators.c",
+        "csrc/rmc_functions.c",
+        "csrc/rmc_assign.c",
+        "csrc/rmc_jacobian.c",
+    ];
+    // The kernel's units call one another on every step; link-time
+    // optimization lets the linker inline across them, as the units are
+    // compiled with the same floating-point flags.
+    cc::Build::new()
+        .include("csrc")
+        .std("c11")
+        .flag("-flto")
+        .flag("-msimd128")
+        .flag("-fno-fast-math")
+        .flag("-ffp-contract=off")
+        .warnings(true)
+        .warnings_into_errors(true)
+        .files(sources)
+        .compile("rumoca_fmi3_kernel");
+    for source in sources {
+        println!("cargo:rerun-if-changed={source}");
+    }
+    println!("cargo:rerun-if-changed=csrc/model.h");
+    println!("cargo:rerun-if-changed=csrc/fmi3Functions.h");
+    println!("cargo:rerun-if-changed=csrc/fmi3FunctionTypes.h");
+    println!("cargo:rerun-if-changed=csrc/fmi3PlatformTypes.h");
+}
+
+fn require_default_cflags() {
+    // cc appends these after Build::flag, where they could change the
+    // kernel's numerical semantics or disable its SIMD instructions.
+    for name in [
+        "CFLAGS",
+        "TARGET_CFLAGS",
+        "CFLAGS_wasm32_wasip2",
+        "CFLAGS_wasm32-wasip2",
+    ] {
+        println!("cargo:rerun-if-env-changed={name}");
+        assert!(
+            std::env::var_os(name).is_none_or(|flags| flags.is_empty()),
+            "FMI-LS-Wasm uses fixed kernel compiler flags; unset {name}"
+        );
+    }
+}

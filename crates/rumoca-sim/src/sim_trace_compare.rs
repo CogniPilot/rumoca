@@ -29,7 +29,8 @@ pub use excursion::{
 pub use phasor::PhasorChannelEvidence;
 pub use reference_spikes::ReferenceDefect;
 pub use trace_coverage::{
-    CoverageGap, TraceExperiment, TraceSide, missing_required_channels, scoring_window,
+    CoverageGap, TraceExperiment, TraceSide, TraceTermination, missing_required_channels,
+    scoring_window,
 };
 
 const GRID_DEDUP_EPS: f64 = 1.0e-12;
@@ -84,6 +85,10 @@ pub struct SimTrace {
     /// The time range the run was asked to cover (see `trace_coverage`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub experiment: Option<TraceExperiment>,
+    /// The model's own `terminate`, when it ended the run (see
+    /// `trace_coverage`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub termination: Option<TraceTermination>,
     /// The model's required channels, from the model (see `trace_coverage`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_channels: Vec<String>,

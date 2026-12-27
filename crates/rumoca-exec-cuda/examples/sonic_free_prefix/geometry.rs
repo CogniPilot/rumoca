@@ -8,17 +8,17 @@ use rumoca_exec_cuda::CudaDriver;
 use std::{fs, fs::File, io::BufReader, path::Path};
 
 use super::resident::collision::GEOMETRIES;
-pub(super) use super::resident::collision::geometry as schedule;
+pub(crate) use super::resident::collision::geometry as schedule;
 const CONSTANTS: Layout = &[("geom_pos", GEOMETRIES * 3), ("geom_quat", GEOMETRIES * 4)];
 const OUTPUTS: Layout = &[
     ("geom_xpos", GEOMETRIES * 3),
     ("geom_xquat", GEOMETRIES * 4),
 ];
 
-pub(super) struct Trace(BufReader<File>);
+pub(crate) struct Trace(BufReader<File>);
 
 impl Trace {
-    pub(super) fn open(
+    pub(crate) fn open(
         root: &Path,
         manifest: &serde_json::Value,
         worlds: usize,
@@ -35,7 +35,7 @@ impl Trace {
         }
     }
 
-    pub(super) fn check(
+    pub(crate) fn check(
         &mut self,
         driver: &CudaDriver,
         buffers: &Buffers,
@@ -45,7 +45,7 @@ impl Trace {
     }
 }
 
-pub(super) fn load_buffers(driver: &CudaDriver, root: &Path, buffers: &mut Buffers) -> Result<()> {
+pub(crate) fn load_buffers(driver: &CudaDriver, root: &Path, buffers: &mut Buffers) -> Result<()> {
     let body_ids = fs::read(root.join("geom_bodyid.bin"))?;
     let (words, tail) = body_ids.as_chunks::<WORD>();
     if !tail.is_empty()
