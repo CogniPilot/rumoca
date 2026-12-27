@@ -1176,7 +1176,8 @@ fn lower_binary_expression<'dae>(
     rhs: &Expression,
     provenance: dae::DaeProvenance,
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
-    let lhs = lower_expression_scoped(construction, symbols, binders, lhs, None)?;
+    let lhs =
+        logical_values::lower_left_operand(construction, symbols, binders, operator, lhs, rhs)?;
     if logical_values::is_scalar_boolean_operation(construction, operator, lhs, provenance)? {
         return logical_values::lower_logical_value(
             construction,
