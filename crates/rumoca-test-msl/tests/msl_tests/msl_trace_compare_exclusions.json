@@ -28,20 +28,6 @@
       }
     },
     {
-      "model_name": "Modelica.Electrical.Analog.Examples.ControlledSwitchWithArc",
-      "kind": "comparator_limitation",
-      "reason": "Only switch1.LossPower is non-high (67/68 channels and all initial conditions are high). The ideal switch defines LossPower=v*i and produces the same 2.3247705375e8 W opening spike in both traces, but the independently located sine zero crossing is recorded at t=0.416666833851481 by Rumoca and t=0.416666666694237 by OMC. Pointwise interpolation converts that sub-microsecond coordinate difference on a discontinuous algebraic spike into a severe integral error even though its value and the state trajectories agree, so OMC pointwise comparison is non-identifying for this event-local observable.",
-      "evidence": {
-        "facts": [
-          "67/68 channels and all initial conditions high",
-          "only non-high channel: switch1.LossPower",
-          "opening spike 2.3247705375e8 W in both traces",
-          "sine zero crossing recorded at t=0.416666833851481 (Rumoca) and t=0.416666666694237 (OMC)"
-        ]
-      },
-      "retired_by": "event_instant_alignment"
-    },
-    {
       "model_name": "Modelica.Electrical.Analog.Examples.OpAmps.Multivibrator",
       "kind": "model_issue",
       "reason": "This autonomous relaxation oscillator deliberately wraps the op-amp saturation branch in noEvent, so the MLS does not require event localization at its discontinuous right-hand side. Both traces start from the same state and preserve the analytic 30 V amplitude, but solver-dependent crossing phase accumulates over ten periods (Rumoca's default half-period is about 0.0472 s and OMC's about 0.0495 s); tightening Rumoca converges toward 0.05 s, while OMC at 1e-8 and 1e-10 fails at the hidden discontinuity instead of providing a converged reference. Same-time pointwise comparison is therefore non-identifying; this model requires limit-cycle amplitude/period and phase-aligned waveform obligations.",
@@ -68,20 +54,6 @@
         ],
         "artifact": "msl:Modelica.Electrical.Analog.Examples.OpAmps.SignalGenerator"
       }
-    },
-    {
-      "model_name": "Modelica.Electrical.Analog.Examples.SwitchWithArc",
-      "kind": "comparator_limitation",
-      "reason": "Only switch1.LossPower is non-high (57/58 channels and all initial conditions are high). The ideal switch defines LossPower=v*i and both traces produce the same approximately 2.466374e8 W opening spike, but Rumoca records the scheduled opening at the exact t=0.5 coordinate while OMC records it at t=0.500000000200003. Pointwise interpolation turns this 2.0e-10 s event-coordinate convention into a deviation on the discontinuous algebraic spike although the state trajectories agree, so OMC pointwise comparison is non-identifying for this event-local observable.",
-      "evidence": {
-        "facts": [
-          "57/58 channels and all initial conditions high",
-          "only non-high channel: switch1.LossPower",
-          "opening spike about 2.466374e8 W in both traces",
-          "scheduled opening recorded at t=0.5 (Rumoca) and t=0.500000000200003 (OMC)"
-        ]
-      },
-      "retired_by": "event_instant_alignment"
     },
     {
       "model_name": "Modelica.Electrical.Digital.Examples.Counter",
