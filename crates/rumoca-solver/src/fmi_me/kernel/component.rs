@@ -169,8 +169,8 @@ impl SolveMeKernel {
         // A dynamic-time deadline needs a settled coordinate of its own, and
         // between events a root refresh starts from the committed seed
         // (SPEC_0044 ME-PROJ-005), never from the declared start values; a
-        // root-only inventory without a seed keeps the root search's own
-        // restricted refresh.
+        // root-only inventory without a committed seed starts its restricted
+        // refresh from a private copy of the integrator's current guess.
         let needs_settled = self.indicator_plan.reads_deadlines() || self.seed_active();
         if needs_settled && settled_guess.is_none() {
             *settled_guess = Some(SettledIndicatorCoordinate {
@@ -321,9 +321,9 @@ impl SolveMeKernel {
             }
             None => {
                 execution
-                    .eval_root_search_conditions_into(
+                    .eval_root_search_conditions_from_seed_into(
                         time,
-                        &self.states,
+                        (&self.states, &self.solver_y_guess.borrow()),
                         params,
                         ALGEBRAIC_REFRESH_TOL,
                         UPDATE_MAX_ITERS,

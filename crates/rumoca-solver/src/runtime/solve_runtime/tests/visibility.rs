@@ -741,6 +741,63 @@ fn root_condition_plan_keeps_state_dependent_algebraic_outputs_dynamic() {
 }
 
 #[test]
+fn a_root_probe_reconstructs_the_selected_branch_without_committing_a_trial_guess() {
+    use solve::BinaryOp::{Mul, Sub};
+    use solve::LinearOp::{Binary, Const, LoadSeed, LoadY, StoreOutput};
+    // The declared start selects the positive root of y² = x. The integrator
+    // can be on the other branch when it asks for an interior indicator.
+    let mut model = algebraic_output_root_model(nonlinear_target_residual_row(1, 0));
+    let tangent = vec![
+        LoadY { dst: 0, index: 1 },
+        LoadSeed { dst: 1, index: 1 },
+        Const { dst: 2, value: 2.0 },
+        Binary {
+            dst: 3,
+            op: Mul,
+            lhs: 0,
+            rhs: 1,
+        },
+        Binary {
+            dst: 4,
+            op: Mul,
+            lhs: 2,
+            rhs: 3,
+        },
+        LoadSeed { dst: 5, index: 0 },
+        Binary {
+            dst: 6,
+            op: Sub,
+            lhs: 4,
+            rhs: 5,
+        },
+        StoreOutput { src: 6 },
+    ];
+    set_test_implicit_jvp(
+        &mut model,
+        vec![affine_seed_row(&[]), tangent],
+        "root_probe.mo",
+    );
+    derive_test_structural_artifacts(&mut model);
+    let runtime = SolveRuntime::new_fixture(&model).unwrap();
+    let execution = runtime.scalar_execution().unwrap();
+    let mut indicator = [0.0];
+    for branch in [-1.0, 1.0, -1.0] {
+        let seed = [4.0, branch * 2.0];
+        execution
+            .eval_root_search_conditions_from_seed_into(
+                0.0,
+                (&[9.0], &seed),
+                &[],
+                1e-12,
+                32,
+                &mut indicator,
+            )
+            .unwrap();
+        assert!((indicator[0] - branch * 3.0).abs() < 1e-10, "{indicator:?}");
+    }
+}
+
+#[test]
 fn parameter_static_refresh_cache_invalidates_with_parameter_snapshot() {
     let mut model = solve::SolveModel {
         problem: solve::SolveProblem {
