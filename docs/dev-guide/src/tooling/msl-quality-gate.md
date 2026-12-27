@@ -490,6 +490,16 @@ The harness refuses to replace existing simulation flags or to change
 integrators. The OMC report includes same-tolerance control commands
 with the default Jacobian. Keep those controls separate from MSL proposals.
 
+For an OMC internal error in `makeEquationToResidualExp`, a reviewed
+`openmodelica` row can set `"disable_pre_optimization": "simplify_if_equations"`.
+This requests a fresh compilation without the implicated transformation,
+using exactly the reported solver, tolerance, time range and interval count.
+The setting cannot be combined with solver overrides. The worker discards
+the modified OMC session after the run. The primary error stays in the
+manifest and supplies no speed sample. Only a successful independent run
+can supply the comparison trace. A newer OMC that succeeds on the first
+attempt bypasses the workaround.
+
 The audit requests an independent OMC confirmation at one hundredth of
 the selected tolerance, including for models with a trace exception. It
 compares successive maximum absolute changes at the same regular grid

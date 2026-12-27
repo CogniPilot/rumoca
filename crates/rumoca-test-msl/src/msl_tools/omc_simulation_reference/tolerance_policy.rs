@@ -1,7 +1,9 @@
 //! Class-keyed OMC reference settings. The timed run and the comparison
 //! run have distinct identities. Only the latter can be replaced here.
 
-use super::reference_rerun::{self, Jacobian, Purpose, ReferenceTrace, Request};
+use super::reference_rerun::{
+    self, Control, Jacobian, PreOptimization, Purpose, ReferenceTrace, Request,
+};
 use super::{
     Args, MslPaths, SimModelResult, resolve_declared_omc_trace_path, resolve_optional_path,
 };
@@ -43,9 +45,41 @@ pub(super) struct Target {
     pub(super) tolerance: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) jacobian: Option<Jacobian>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) disable_pre_optimization: Option<PreOptimization>,
     pub(super) channel: String,
     pub(super) investigation: Investigation,
     pub(super) reason: String,
+}
+
+impl Target {
+    fn control(&self) -> Option<Control> {
+        self.disable_pre_optimization
+            .map(Control::Disable)
+            .or_else(|| self.jacobian.map(Control::Jacobian))
+    }
+
+    fn applies_to(&self, result: &SimModelResult) -> bool {
+        self.disable_pre_optimization.map_or_else(
+            || result.status == "success",
+            |module| module.implicated(result),
+        )
+    }
+
+    fn requested_tolerance(&self, result: &SimModelResult) -> Option<f64> {
+        match self.disable_pre_optimization {
+            Some(_) => result.omc_settings.as_ref()?.tolerance,
+            None => self.tolerance,
+        }
+    }
+
+    pub(super) fn comparison_request(&self, result: &SimModelResult) -> Option<Request> {
+        let settings = result.omc_settings.as_ref()?;
+        match self.disable_pre_optimization {
+            Some(module) => Request::recompile(settings, module),
+            None => Request::tighter(settings, self.tolerance?, self.control()),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -80,12 +114,17 @@ fn parse(text: &str) -> Result<BTreeMap<String, Target>> {
             target
                 .tolerance
                 .is_none_or(|tol| tol.is_finite() && tol > 0.0)
-                && (target.tolerance.is_some() || target.jacobian.is_some()),
+                && (target.tolerance.is_some() || target.control().is_some()),
             "{model}: expected a finite positive reference tolerance"
         );
         ensure!(
-            target.jacobian.is_none() || target.investigation == Investigation::Openmodelica,
-            "{model}: a DASSL setting must be investigated separately from MSL experiment tolerances"
+            target.control().is_none() || target.investigation == Investigation::Openmodelica,
+            "{model}: solver and compiler settings require an OpenModelica investigation"
+        );
+        ensure!(
+            target.disable_pre_optimization.is_none()
+                || (target.jacobian.is_none() && target.tolerance.is_none()),
+            "{model}: a compiler workaround must preserve all experiment and solver settings"
         );
         ensure!(
             !target.channel.trim().is_empty() && !target.reason.trim().is_empty(),
@@ -127,35 +166,62 @@ impl SimModelResult {
             .or_else(|| self.omc_settings.as_ref()?.tolerance)
     }
 
-    pub(super) fn rerun_jacobian(&self) -> Option<Jacobian> {
-        self.comparison_reference.as_ref()?.target.jacobian
+    pub(super) fn rerun_control(&self) -> Option<Control> {
+        self.comparison_reference.as_ref()?.target.control()
+    }
+
+    pub(super) fn check_comparison_source(&self, model: &str) -> Result<(), String> {
+        let eligible = self.comparison_reference.as_ref().map_or_else(
+            || self.status == "success",
+            |r| r.target.model_name == model && r.target.applies_to(self),
+        );
+        if !eligible {
+            return Err(format!(
+                "OMC attempt status `{}` is not successful; stale trace artifacts are ineligible",
+                self.status
+            ));
+        }
+        Ok(())
+    }
+
+    fn timed_path(&self, paths: &MslPaths, model: &str) -> Result<PathBuf, String> {
+        let normal = resolve_declared_omc_trace_path(paths, model, self)
+            .ok_or("successful OMC attempt did not declare a trace file")?;
+        normal
+            .is_file()
+            .then_some(normal)
+            .ok_or_else(|| "declared OMC trace file does not exist".into())
     }
 
     pub(super) fn comparison_path(&self, paths: &MslPaths, model: &str) -> Result<PathBuf, String> {
-        let normal = resolve_declared_omc_trace_path(paths, model, self)
-            .ok_or("successful OMC attempt did not declare a trace file")?;
-        if !normal.is_file() {
-            return Err("declared OMC trace file does not exist".to_string());
-        }
-        match &self.comparison_reference {
-            None => Ok(normal),
-            Some(reference)
-                if reference.target.tolerance.is_none()
-                    && matches!(reference.outcome, ReferenceTrace::Timed) =>
-            {
-                Ok(normal)
-            }
-            Some(reference) => reference
+        self.check_comparison_source(model)?;
+        let normal = (self.status == "success")
+            .then(|| self.timed_path(paths, model))
+            .transpose()?;
+        if let Some(reference) = &self.comparison_reference
+            && let Some(tolerance) = reference.target.requested_tolerance(self)
+        {
+            let path = reference
                 .outcome
-                .path(
-                    paths,
-                    reference
-                        .target
-                        .tolerance
-                        .ok_or("selected rerun lacks a tolerance")?,
-                )
-                .map_err(|why| format!("OMC comparison reference unavailable: {why}")),
+                .path(paths, tolerance)
+                .map_err(|why| format!("OMC comparison reference unavailable: {why}"))?;
+            let expected =
+                Purpose::Comparison.relative(model, tolerance, reference.target.control());
+            if path != paths.results_dir.join(expected) {
+                return Err(
+                    "declared comparison trace belongs to another reference profile".into(),
+                );
+            }
+            return Ok(path);
         }
+        if self
+            .comparison_reference
+            .as_ref()
+            .is_some_and(|r| !matches!(r.outcome, ReferenceTrace::Timed))
+        {
+            return Err("selected comparison rerun lacks a verified tolerance".into());
+        }
+        normal.ok_or_else(|| "failed timed attempt is ineligible for comparison".into())
     }
 
     pub(super) fn comparison_diagnostics(&self) -> Option<&str> {
@@ -183,11 +249,11 @@ impl SimModelResult {
         target: Option<&Target>,
         current: &serde_json::Value,
     ) -> Option<Request> {
-        let Some(target) = target.filter(|_| self.status == "success") else {
+        let Some(target) = target.filter(|t| t.applies_to(self)) else {
             self.replace_reference(None);
             return None;
         };
-        let Some(tolerance) = target.tolerance else {
+        if target.tolerance.is_none() && target.disable_pre_optimization.is_none() {
             if !self.comparison_reference.as_ref().is_some_and(|prior| {
                 prior.target == *target && matches!(prior.outcome, ReferenceTrace::Timed)
             }) {
@@ -198,10 +264,12 @@ impl SimModelResult {
             }
             return None;
         };
-        let settings = self.omc_settings.as_ref();
-        if settings
-            .and_then(|s| s.tolerance)
-            .is_some_and(|t| t > 0.0 && t <= tolerance)
+        if let Some(tolerance) = target.tolerance
+            && self
+                .omc_settings
+                .as_ref()
+                .and_then(|s| s.tolerance)
+                .is_some_and(|t| t > 0.0 && t <= tolerance)
         {
             // A new tool or library may already supply a stricter experiment.
             self.replace_reference(None);
@@ -210,19 +278,11 @@ impl SimModelResult {
         if let Some(prior) = &self.comparison_reference
             && prior.target == *target
             && (prior.outcome.attempted(current)
-                || self
-                    .comparison_path(paths, &target.model_name)
-                    .is_ok_and(|path| {
-                        path == paths.results_dir.join(Purpose::Comparison.relative(
-                            &target.model_name,
-                            tolerance,
-                            target.jacobian,
-                        ))
-                    }))
+                || self.comparison_path(paths, &target.model_name).is_ok())
         {
             return None;
         }
-        let request = settings.and_then(|s| Request::tighter(s, tolerance, target.jacobian));
+        let request = target.comparison_request(self);
         self.replace_reference(Some(ComparisonReference {
             target: target.clone(),
             outcome: ReferenceTrace::Unavailable {

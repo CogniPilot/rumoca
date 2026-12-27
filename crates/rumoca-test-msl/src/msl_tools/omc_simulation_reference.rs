@@ -1412,15 +1412,9 @@ fn compare_one_candidate(
             reason.clone(),
         ));
     }
-    if omc_model.status != "success" {
-        return Err(TraceExitRecord::new(
-            TraceExitKind::OmcTraceMissing,
-            format!(
-                "OMC attempt status `{}` is not successful; stale trace artifacts are ineligible",
-                omc_model.status
-            ),
-        ));
-    }
+    omc_model
+        .check_comparison_source(model_name)
+        .map_err(|reason| TraceExitRecord::new(TraceExitKind::OmcTraceMissing, reason))?;
     let rumoca_trace_path =
         resolve_rumoca_trace_path(paths, model_name, omc_model).ok_or_else(|| {
             TraceExitRecord::new(

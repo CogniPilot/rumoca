@@ -32,6 +32,52 @@ impl Jacobian {
     }
 }
 
+/// The one transformation whose diagnostic and workaround have been
+/// reproduced in isolation. Only a matching failed run can select it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum PreOptimization {
+    SimplifyIfEquations,
+}
+
+impl PreOptimization {
+    pub(super) fn implicated(self, result: &SimModelResult) -> bool {
+        let diagnostic = match self {
+            Self::SimplifyIfEquations => {
+                "Error: Internal error - BackendDAEOptimize.makeEquationToResidualExp failed to transform equation:"
+            }
+        };
+        result.status == "error"
+            && result.omc_diagnostics.as_deref().is_some_and(|text| {
+                text.lines()
+                    .any(|line| line.trim_start().starts_with(diagnostic))
+            })
+    }
+
+    pub(super) fn command(self) -> &'static str {
+        match self {
+            Self::SimplifyIfEquations => {
+                r#"setCommandLineOptions("--preOptModules-=simplifyIfEquations")"#
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Control {
+    Jacobian(Jacobian),
+    Disable(PreOptimization),
+}
+
+impl Control {
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Jacobian(method) => method.method(),
+            Self::Disable(PreOptimization::SimplifyIfEquations) => "withoutSimplifyIfEquations",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Purpose {
     Comparison,
@@ -52,13 +98,8 @@ impl Purpose {
 
     /// A different tolerance must not overwrite the trace named by the last
     /// completed manifest if this process stops before publishing its own.
-    pub(super) fn relative(
-        self,
-        model: &str,
-        tolerance: f64,
-        jacobian: Option<Jacobian>,
-    ) -> PathBuf {
-        let profile = jacobian.map_or_else(String::new, |j| format!(".{}", j.method()));
+    pub(super) fn relative(self, model: &str, tolerance: f64, control: Option<Control>) -> PathBuf {
+        let profile = control.map_or_else(String::new, |c| format!(".{}", c.suffix()));
         PathBuf::from("sim_traces/omc").join(format!(
             "{model}.{}.{tolerance:e}{profile}.json",
             self.suffix()
@@ -112,7 +153,7 @@ impl ReferenceTrace {
 pub(super) struct Request {
     settings: OmcSimSettings,
     options: String,
-    jacobian: Option<Jacobian>,
+    control: Option<Control>,
 }
 
 impl Request {
@@ -121,14 +162,33 @@ impl Request {
     pub(super) fn tighter(
         settings: &OmcSimSettings,
         tolerance: f64,
-        jacobian: Option<Jacobian>,
+        control: Option<Control>,
+    ) -> Option<Self> {
+        if tolerance >= settings.tolerance? {
+            return None;
+        }
+        Self::on_grid(settings, tolerance, control)
+    }
+
+    pub(super) fn recompile(settings: &OmcSimSettings, module: PreOptimization) -> Option<Self> {
+        Self::on_grid(
+            settings,
+            settings.tolerance?,
+            Some(Control::Disable(module)),
+        )
+    }
+
+    fn on_grid(
+        settings: &OmcSimSettings,
+        tolerance: f64,
+        control: Option<Control>,
     ) -> Option<Self> {
         let base = settings.tolerance?;
         let intervals = settings.number_of_intervals?;
         let (start, stop) = (settings.start_time?, settings.stop_time?);
         if !(base.is_finite()
             && 0.0 < tolerance
-            && tolerance < base
+            && tolerance <= base
             && start.is_finite()
             && stop.is_finite()
             && start < stop
@@ -143,7 +203,7 @@ impl Request {
         let mut options = format!(
             ", tolerance={tolerance:e}, startTime={start}, stopTime={stop}, numberOfIntervals={intervals}"
         );
-        if let Some(method) = jacobian {
+        if let Some(Control::Jacobian(method)) = control {
             if settings.method.as_deref() != Some("dassl")
                 || settings.simflags.as_deref() != Some("")
             {
@@ -156,8 +216,12 @@ impl Request {
         Some(Self {
             settings,
             options,
-            jacobian,
+            control,
         })
+    }
+
+    pub(super) fn with_default_jacobian(&self, original: &OmcSimSettings) -> Option<Self> {
+        Self::tighter(original, self.settings.tolerance?, None)
     }
 
     pub(super) fn options(&self) -> &str {
@@ -207,6 +271,21 @@ impl SessionJob for Simulation<'_> {
         let Some(request) = self.requests.get(model) else {
             return (self.unavailable("missing rerun request".into()), false);
         };
+        // OMC options persist for the lifetime of a session. Never send a
+        // subsequent job to a process whose compiler flags were changed.
+        let retire = if let Some(Control::Disable(module)) = request.control {
+            match session.eval(module.command(), self.sim_timeout) {
+                Ok(response) if response.trim() == "true" => true,
+                other => {
+                    return (
+                        self.unavailable(format!("cannot set OMC pre-optimization: {other:?}")),
+                        true,
+                    );
+                }
+            }
+        } else {
+            false
+        };
         match session.simulate_with_options(
             model,
             request.options(),
@@ -218,7 +297,7 @@ impl SessionJob for Simulation<'_> {
                 (
                     self.declare(model, request, result)
                         .unwrap_or_else(|reason| self.unavailable(reason)),
-                    false,
+                    retire,
                 )
             }
             Err(error) => (self.unavailable(format!("{error:?}")), true),
@@ -252,7 +331,7 @@ impl Simulation<'_> {
         let tolerance = request.validate(result.omc_settings.as_ref())?;
         let csv = resolve_result_file_path(self.paths, model, result.result_file.as_deref())
             .ok_or("the rerun declared no result file")?;
-        let relative = self.purpose.relative(model, tolerance, request.jacobian);
+        let relative = self.purpose.relative(model, tolerance, request.control);
         TraceStore::from_omc_csv(model, &csv, &trace_store::spill_dir(self.paths))
             .and_then(|trace| trace.write_trace_json(&self.paths.results_dir.join(&relative)))
             .map_err(|error| format!("failed to write the rerun trace: {error:#}"))?;

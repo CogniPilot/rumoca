@@ -39,11 +39,11 @@ pub(super) fn tight_tolerance(result: &SimModelResult) -> Option<f64> {
     Some(result.comparison_tolerance()? / TIGHT_TOLERANCE_DIVISOR)
 }
 
-fn tight_request(result: &SimModelResult) -> Option<Request> {
+pub(super) fn tight_request(result: &SimModelResult) -> Option<Request> {
     Request::tighter(
         result.omc_settings.as_ref()?,
         tight_tolerance(result)?,
-        result.rerun_jacobian(),
+        result.rerun_control(),
     )
 }
 
@@ -77,7 +77,7 @@ fn tight_rerun_options(
     current: &Value,
     audit: bool,
 ) -> Option<Request> {
-    if result.status != "success" {
+    if result.check_comparison_source(model).is_err() {
         return None;
     }
     if result

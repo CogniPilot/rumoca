@@ -125,7 +125,7 @@ fn a_tight_rerun_without_a_result_declares_why() {
 #[test]
 fn a_dassl_control_must_be_confirmed_and_cannot_overwrite_another_profile() {
     let base = settings();
-    let method = Some(Jacobian::InternalNumerical);
+    let method = Some(Control::Jacobian(Jacobian::InternalNumerical));
     let request = Request::tighter(&base, 1e-8, method).unwrap();
     assert_eq!(base.simflags.as_deref(), Some(""));
     assert!(
@@ -147,4 +147,45 @@ fn a_dassl_control_must_be_confirmed_and_cannot_overwrite_another_profile() {
     reply.simflags = Some(String::new());
     reply.method = Some("ida".into());
     assert!(Request::tighter(&reply, 1e-10, method).is_none());
+}
+
+#[test]
+fn a_session_with_a_compiler_override_is_always_retired() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = paths_in(temp.path());
+    let mut job = tight_job(&paths, "M", Duration::from_secs(5));
+    let module = PreOptimization::SimplifyIfEquations;
+    job.purpose = Purpose::Comparison;
+    job.requests
+        .insert("M".into(), Request::recompile(&settings(), module).unwrap());
+    for accept in [false, true] {
+        let finish = omc_session::finishing_omc(&paths.sim_work_dir);
+        let (mut session, server) =
+            omc_session::fake_session(&paths.sim_work_dir, move |request| {
+                if !accept && request == module.command() {
+                    return Some("false".into());
+                }
+                finish(request)
+            });
+        let (declared, retire) = job.run(&mut session, "M");
+        assert!(retire);
+        drop(session);
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0], module.command());
+        if accept {
+            assert!(requests[1].starts_with("simulate(M, tolerance=1e-6,"));
+            let path = declared.path(&paths, 1e-6).unwrap();
+            assert_eq!(
+                path,
+                paths.results_dir.join(Purpose::Comparison.relative(
+                    "M",
+                    1e-6,
+                    Some(Control::Disable(module))
+                ))
+            );
+        } else {
+            assert!(matches!(declared, ReferenceTrace::Unavailable { .. }));
+            assert!(requests.iter().all(|r| !r.starts_with("simulate(")));
+        }
+    }
 }

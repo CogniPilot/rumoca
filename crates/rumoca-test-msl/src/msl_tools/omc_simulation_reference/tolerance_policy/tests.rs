@@ -9,6 +9,7 @@ fn target() -> Target {
         model_name: "Modelica.Examples.A".to_string(),
         tolerance: Some(1e-8),
         jacobian: None,
+        disable_pre_optimization: None,
         channel: "x".into(),
         reason: "Observe the displacement.".into(),
         investigation: Investigation::Unresolved,
@@ -253,7 +254,7 @@ fn changing_the_confirmation_method_invalidates_only_the_untimed_evidence() {
     assert_eq!(result.comparison_tolerance(), Some(1e-6));
     assert_eq!(tight_tolerance(&result), Some(1e-8));
     assert_eq!(result.comparison_diagnostics(), Some("timed diagnostics"));
-    assert_eq!(result.rerun_jacobian(), target.jacobian);
+    assert_eq!(result.rerun_control(), target.control());
     assert_eq!(
         result.comparison_path(&paths, &target.model_name).unwrap(),
         dir.path().join("original.json")
@@ -263,6 +264,135 @@ fn changing_the_confirmation_method_invalidates_only_the_untimed_evidence() {
     assert_eq!(result.tight_reference, Some(failed));
     assert!(result.plan_reference(&paths, None, &run).is_none());
     assert!(result.tight_reference.is_none());
-    assert!(result.rerun_jacobian().is_none());
+    assert!(result.rerun_control().is_none());
     assert_eq!(result.sim_system_seconds, Some(0.123));
+}
+
+fn compiler_target() -> Target {
+    Target {
+        disable_pre_optimization: Some(PreOptimization::SimplifyIfEquations),
+        investigation: Investigation::Openmodelica,
+        tolerance: None,
+        ..target()
+    }
+}
+
+#[test]
+fn compiler_controls_are_closed_and_orthogonal_to_solver_controls() {
+    let read = |row| {
+        parse(
+            &json!({
+                "schema": "msl_omc_reference_tolerances_v1", "overrides": [row],
+            })
+            .to_string(),
+        )
+    };
+    let row = json!(compiler_target());
+    assert!(read(row.clone()).is_ok());
+    for (key, value) in [
+        ("tolerance", json!(1e-8)),
+        ("jacobian", json!("internal_numerical")),
+        ("investigation", json!("msl_experiment")),
+        ("disable_pre_optimization", json!("anything --more-flags")),
+    ] {
+        let mut changed = row.clone();
+        changed[key] = value;
+        assert!(read(changed).is_err(), "{key}");
+    }
+}
+
+fn internal_error(paths: &MslPaths) -> SimModelResult {
+    SimModelResult {
+        status: "error".into(),
+        omc_diagnostics: Some(
+            "Error: Internal error - BackendDAEOptimize.makeEquationToResidualExp failed to transform equation: b = true to residual form!".into()
+        ),
+        ..timed(paths)
+    }
+}
+
+#[test]
+fn only_the_matching_failure_can_select_a_separate_compiler_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = MslPaths::current().with_results_dir(dir.path());
+    let target = compiler_target();
+    let name = &target.model_name;
+    let mut result = internal_error(&paths);
+    let current = json!("run");
+    let request = result
+        .plan_reference(&paths, Some(&target), &current)
+        .unwrap();
+    assert_eq!(
+        request.options(),
+        ", tolerance=1e-6, startTime=0, stopTime=1, numberOfIntervals=500"
+    );
+    assert!(result.comparison_path(&paths, name).is_err());
+    assert!(
+        result
+            .plan_reference(&paths, Some(&target), &current)
+            .is_none()
+    );
+    let mut selected = result.comparison_reference.take().unwrap();
+    selected.outcome = ReferenceTrace::Trace {
+        file: "original.json".into(),
+        tolerance: 1e-6,
+        diagnostics: None,
+    };
+    result.comparison_reference = Some(selected);
+    assert!(result.comparison_path(&paths, name).is_err());
+    let relative = Purpose::Comparison.relative(name, 1e-6, target.control());
+    let artifact = paths.results_dir.join(&relative);
+    std::fs::write(&artifact, "recompiled").unwrap();
+    result.comparison_reference.as_mut().unwrap().outcome = ReferenceTrace::Trace {
+        file: relative.to_string_lossy().into_owned(),
+        tolerance: 1e-6,
+        diagnostics: None,
+    };
+    assert_eq!(result.comparison_path(&paths, name).unwrap(), artifact);
+    assert!(result.comparison_path(&paths, "Modelica.Other").is_err());
+    assert_eq!(result.status, "error");
+    assert!(
+        result
+            .omc_diagnostics
+            .as_ref()
+            .unwrap()
+            .contains("Internal error")
+    );
+    assert_eq!(result.sim_system_seconds, Some(0.123));
+    result.status = "success".into();
+    assert!(
+        result
+            .plan_reference(&paths, Some(&target), &current)
+            .is_none()
+    );
+    assert!(result.comparison_reference.is_none());
+    assert_eq!(
+        result.comparison_path(&paths, name).unwrap(),
+        dir.path().join("original.json")
+    );
+}
+
+#[test]
+fn unrelated_diagnostics_and_unknown_settings_cannot_supply_a_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = MslPaths::current().with_results_dir(dir.path());
+    let target = compiler_target();
+    let attempt = |result: &mut SimModelResult| {
+        assert!(
+            result
+                .plan_reference(&paths, Some(&target), &Value::Null)
+                .is_none()
+        );
+        assert!(result.comparison_path(&paths, &target.model_name).is_err());
+    };
+    let mut result = internal_error(&paths);
+    result.omc_settings = None;
+    attempt(&mut result);
+    let mut result = internal_error(&paths);
+    result.omc_diagnostics = Some("Error: Internal error - index reduction".into());
+    attempt(&mut result);
+    assert!(result.comparison_reference.is_none());
+    let mut result = internal_error(&paths);
+    result.status = "timeout".into();
+    attempt(&mut result);
 }

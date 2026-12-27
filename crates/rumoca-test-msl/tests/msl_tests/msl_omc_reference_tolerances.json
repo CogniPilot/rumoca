@@ -2,6 +2,20 @@
   "schema": "msl_omc_reference_tolerances_v1",
   "overrides": [
     {
+      "model_name": "Modelica.Clocked.Examples.Elementary.BooleanSignals.TickBasedPulse",
+      "disable_pre_optimization": "simplify_if_equations",
+      "channel": "pulse.y",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake reports an internal error converting a clocked Boolean equation to residual form. Disabling simplifyIfEquations clears the error and produces a byte-identical CSV at the original tolerance."
+    },
+    {
+      "model_name": "Modelica.Clocked.Examples.Elementary.RealSignals.TickBasedSine",
+      "disable_pre_optimization": "simplify_if_equations",
+      "channel": "sine.y",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake reports an internal error converting a clocked Boolean equation to residual form. Disabling simplifyIfEquations clears the error and produces a byte-identical CSV at the original tolerance."
+    },
+    {
       "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMS_Start",
       "tolerance": 1e-8,
       "channel": "idealCloser.v[2]",

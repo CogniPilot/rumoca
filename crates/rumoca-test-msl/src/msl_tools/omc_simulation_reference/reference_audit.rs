@@ -9,8 +9,7 @@ mod source;
 mod tests;
 
 use super::omc_session::{OmcSimSettings, simulation_expression, simulation_options};
-use super::reference_rerun::{Purpose, ReferenceTrace, Request};
-use super::tight_reference::tight_tolerance;
+use super::reference_rerun::{Purpose, ReferenceTrace};
 use super::tolerance_policy::{Investigation, Target};
 use super::{Args, MSL_VERSION, MslPaths, SimModelResult, msl_load_lines, write_pretty_json};
 use anyhow::{Context, Result};
@@ -46,7 +45,7 @@ fn destination(
     {
         return Destination::OmcInternalError;
     }
-    if result.rerun_jacobian().is_some() {
+    if result.rerun_control().is_some() {
         // Varying a solver control confounds an experiment-only study.
         return Destination::OmcInvestigation;
     }
@@ -88,20 +87,25 @@ fn commands(args: &Args, model: &str, result: &SimModelResult) -> Vec<String> {
     else {
         return lines;
     };
-    let jacobian = result.rerun_jacobian();
+    if let Some(module) = selected.target.disable_pre_optimization {
+        lines.push(module.command().to_owned());
+    }
     let mut controls = Vec::new();
-    for (purpose, tolerance) in [
-        (Purpose::Comparison, selected.target.tolerance),
-        (Purpose::Tight, tight_tolerance(result)),
+    for (purpose, request) in [
+        (
+            Purpose::Comparison,
+            selected.target.comparison_request(result),
+        ),
+        (
+            Purpose::Tight,
+            super::tight_reference::tight_request(result),
+        ),
     ] {
-        let Some(tol) = tolerance else { continue };
-        let Some(request) = Request::tighter(settings, tol, jacobian) else {
-            continue;
-        };
+        let Some(request) = request else { continue };
         let prefix = purpose.prefix(model);
         lines.push(simulation_expression(model, request.options(), &prefix));
-        if jacobian.is_some()
-            && let Some(control) = Request::tighter(settings, tol, None)
+        if selected.target.jacobian.is_some()
+            && let Some(control) = request.with_default_jacobian(settings)
         {
             controls.push(simulation_expression(
                 model,
