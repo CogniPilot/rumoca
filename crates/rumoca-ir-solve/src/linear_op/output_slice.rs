@@ -574,6 +574,7 @@ mod tests {
             LinearOp::StoreOutput { src: 0 },
             LinearOp::Const { dst: 1, value: 0.0 },
             LinearOp::TableLookup {
+                quantity: rumoca_core::table_runtime::TableQuantity::Value,
                 dst: 4,
                 table_id: 1,
                 column: 1,

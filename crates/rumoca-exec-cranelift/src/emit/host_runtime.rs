@@ -142,6 +142,10 @@ pub(super) fn register_math_symbols(builder: &mut JITBuilder) {
         rumoca_host_table_lookup_slope as *const u8,
     );
     builder.symbol(
+        "rumoca_host_table_lookup_curvature",
+        rumoca_host_table_lookup_curvature as *const u8,
+    );
+    builder.symbol(
         "rumoca_host_table_next_event",
         rumoca_host_table_next_event as *const u8,
     );
@@ -338,6 +342,21 @@ pub(super) unsafe extern "C" fn rumoca_host_table_lookup_slope(
 ) -> u8 {
     let value = with_current_external_tables(|tables| {
         eval_table_lookup_slope_value_in(table_id, column, input, tables)
+    });
+    // SAFETY: the emitted ABI supplies the result cell described above.
+    unsafe { publish_table_result(out, value) }
+}
+
+/// # Safety
+/// `out` addresses the emitted call's single writable result cell.
+pub(super) unsafe extern "C" fn rumoca_host_table_lookup_curvature(
+    table_id: f64,
+    column: f64,
+    input: f64,
+    out: *mut f64,
+) -> u8 {
+    let value = with_current_external_tables(|tables| {
+        rumoca_core::table_runtime::eval_table_curvature(table_id, column, input, tables)
     });
     // SAFETY: the emitted ABI supplies the result cell described above.
     unsafe { publish_table_result(out, value) }

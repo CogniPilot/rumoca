@@ -4005,6 +4005,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 let column = self.native_table_argument(arguments, 1, span)?;
                 let input = self.native_table_argument(arguments, 2, span)?;
                 self.emit(solve::LinearOp::TableLookup {
+                    quantity: rumoca_core::table_runtime::TableQuantity::Value,
                     dst,
                     table_id,
                     column,
@@ -4017,7 +4018,8 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 let derivative =
                     self.native_table_argument(arguments, arguments.len() - 1, span)?;
                 let slope = self.register(span)?;
-                self.emit(solve::LinearOp::TableLookupSlope {
+                self.emit(solve::LinearOp::TableLookup {
+                    quantity: rumoca_core::table_runtime::TableQuantity::Slope,
                     dst: slope,
                     table_id,
                     column,

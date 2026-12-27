@@ -71,7 +71,6 @@ impl SolveVisitor for FixedCoordinate {
             }
             | LinearOp::TableBounds { .. }
             | LinearOp::TableLookup { .. }
-            | LinearOp::TableLookupSlope { .. }
             | LinearOp::TableNextEvent { .. } => false,
             // The visitor checks every operation in each nested region.
             LinearOp::FunctionConditional { .. }

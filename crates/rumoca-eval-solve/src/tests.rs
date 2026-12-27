@@ -462,6 +462,7 @@ fn eval_row_supports_solve_ir_table_lookup_ops() {
         LinearOp::Const { dst: 1, value: 1.0 },
         LinearOp::Const { dst: 2, value: 1.0 },
         LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
             column: 1,
@@ -587,6 +588,7 @@ fn table_lookup_value(
             value: abscissa,
         },
         LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
             column: 1,
@@ -775,6 +777,7 @@ fn eval_row_uses_context_external_tables() {
         LinearOp::Const { dst: 1, value: 1.0 },
         LinearOp::Const { dst: 2, value: 2.0 },
         LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
             column: 1,
@@ -811,6 +814,7 @@ fn eval_row_table_lookup_failure_is_error_not_silent_zero() {
         LinearOp::Const { dst: 1, value: 1.0 },
         LinearOp::Const { dst: 2, value: 1.0 },
         LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
             column: 1,
@@ -897,6 +901,7 @@ fn eval_row_table_lookup_invalid_column_is_error_not_clamped() {
         LinearOp::Const { dst: 1, value: 2.0 },
         LinearOp::Const { dst: 2, value: 1.0 },
         LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
             column: 1,
@@ -950,6 +955,7 @@ fn eval_row_table_lookup_invalid_table_column_metadata_is_error_not_clamped() {
         LinearOp::Const { dst: 1, value: 1.0 },
         LinearOp::Const { dst: 2, value: 0.0 },
         LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
             column: 1,
@@ -995,6 +1001,7 @@ fn eval_row_table_lookup_invalid_table_id_is_error_not_saturating_cast() {
         LinearOp::Const { dst: 1, value: 1.0 },
         LinearOp::Const { dst: 2, value: 1.0 },
         LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
             column: 1,

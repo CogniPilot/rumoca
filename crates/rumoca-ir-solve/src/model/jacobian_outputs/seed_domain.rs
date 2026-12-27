@@ -152,7 +152,6 @@ fn seed_operation_fits(operation: &crate::LinearOp, active: &[usize]) -> bool {
         | L::TensorIdentity { .. }
         | L::TableBounds { .. }
         | L::TableLookup { .. }
-        | L::TableLookupSlope { .. }
         | L::TableNextEvent { .. }
         | L::RandomInitialState { .. }
         | L::RandomResult { .. }

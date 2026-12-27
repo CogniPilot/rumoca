@@ -146,7 +146,6 @@ pub(super) fn op_can_fail(op: &LinearOp) -> bool {
         | LinearOp::PureCallDirectional { .. }
         | LinearOp::TableBounds { .. }
         | LinearOp::TableLookup { .. }
-        | LinearOp::TableLookupSlope { .. }
         | LinearOp::TableNextEvent { .. }
         | LinearOp::RandomInitialState { .. }
         | LinearOp::RandomResult { .. }

@@ -303,7 +303,6 @@ fn op_reads_solver_or_time(op: &solve::LinearOp) -> bool {
         solve::LinearOp::LoadY { .. }
         | solve::LinearOp::LoadTime { .. }
         | solve::LinearOp::TableLookup { .. }
-        | solve::LinearOp::TableLookupSlope { .. }
         | solve::LinearOp::TableNextEvent { .. }
         | solve::LinearOp::TensorLoad {
             input: solve::TensorInputKind::Y,

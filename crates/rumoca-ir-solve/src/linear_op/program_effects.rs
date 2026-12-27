@@ -87,7 +87,6 @@ fn operation_is_repeatable(op: &LinearOp, silent: bool) -> bool {
         | LinearOp::TensorLoad { .. }
         | LinearOp::TableBounds { .. }
         | LinearOp::TableLookup { .. }
-        | LinearOp::TableLookupSlope { .. }
         | LinearOp::TableNextEvent { .. }
         | LinearOp::RandomInitialState { .. }
         | LinearOp::RandomResult { .. }

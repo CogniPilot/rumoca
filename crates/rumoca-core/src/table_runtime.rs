@@ -107,15 +107,50 @@ pub fn eval_table_bound_value_in(
         .map(|(min, upper)| if max { upper } else { min })
 }
 
+/// Quantity read from the active interval of an external table.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum TableQuantity {
+    Value,
+    Slope,
+    Curvature,
+}
+
+impl TableQuantity {
+    /// The table and column are discrete. Only the abscissa has a tangent.
+    #[must_use]
+    pub const fn derivative(self) -> Option<Self> {
+        match self {
+            Self::Value => Some(Self::Slope),
+            Self::Slope => Some(Self::Curvature),
+            Self::Curvature => None,
+        }
+    }
+
+    pub fn evaluate(
+        self,
+        table_id: f64,
+        column: f64,
+        x: f64,
+        tables: &[ExternalTableData],
+    ) -> Result<f64, TableRuntimeError> {
+        let table = lookup_external_table(table_id, tables)?;
+        let column = table_col_index(table, column)?;
+        let result = eval_table_1d_lookup(table, column, x)?;
+        Ok(match self {
+            Self::Value => result.value,
+            Self::Slope => result.slope,
+            Self::Curvature => result.curvature,
+        })
+    }
+}
+
 pub fn eval_table_lookup_value_in(
     table_id: f64,
     col_arg: f64,
     x: f64,
     tables: &[ExternalTableData],
 ) -> Result<f64, TableRuntimeError> {
-    let table = lookup_external_table(table_id, tables)?;
-    let col_idx = table_col_index(table, col_arg)?;
-    Ok(eval_table_1d_lookup(table, col_idx, x)?.value)
+    TableQuantity::Value.evaluate(table_id, col_arg, x, tables)
 }
 
 pub fn eval_table_lookup_slope_value_in(
@@ -124,9 +159,7 @@ pub fn eval_table_lookup_slope_value_in(
     x: f64,
     tables: &[ExternalTableData],
 ) -> Result<f64, TableRuntimeError> {
-    let table = lookup_external_table(table_id, tables)?;
-    let col_idx = table_col_index(table, col_arg)?;
-    Ok(eval_table_1d_lookup(table, col_idx, x)?.slope)
+    TableQuantity::Slope.evaluate(table_id, col_arg, x, tables)
 }
 
 pub fn eval_table_curvature(
@@ -135,9 +168,7 @@ pub fn eval_table_curvature(
     x: f64,
     tables: &[ExternalTableData],
 ) -> Result<f64, TableRuntimeError> {
-    let table = lookup_external_table(table_id, tables)?;
-    let col_idx = table_col_index(table, col_arg)?;
-    Ok(eval_table_1d_lookup(table, col_idx, x)?.curvature)
+    TableQuantity::Curvature.evaluate(table_id, col_arg, x, tables)
 }
 
 pub fn eval_time_table_next_event_value_in(

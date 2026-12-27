@@ -453,7 +453,6 @@ fn forward_instruction(
         }
         LinearOp::TableBounds { .. }
         | LinearOp::TableLookup { .. }
-        | LinearOp::TableLookupSlope { .. }
         | LinearOp::TableNextEvent { .. } => {
             crate::apply_table_op(regs, &mut vec![true; regs.len()], op, inputs.context, None)?;
         }
@@ -609,12 +608,7 @@ fn reverse_row_adjoints(
                 take_adj(adj, dst);
             }
             LinearOp::TableLookup {
-                dst,
-                table_id,
-                column,
-                input,
-            }
-            | LinearOp::TableLookupSlope {
+                quantity,
                 dst,
                 table_id,
                 column,
@@ -624,20 +618,21 @@ fn reverse_row_adjoints(
                 if skips_untaken(untaken, adj, dst, weight, [input]) {
                     continue;
                 }
-                let lookup = if matches!(op, LinearOp::TableLookup { .. }) {
-                    rumoca_core::table_runtime::eval_table_lookup_slope_value_in
-                } else {
-                    rumoca_core::table_runtime::eval_table_curvature
-                };
+                let lookup = quantity
+                    .derivative()
+                    .ok_or_else(|| unsupported("table lookup requires a third derivative"))?;
                 let id = reg(regs, table_id);
                 let col = reg(regs, column);
-                let derivative = lookup(
-                    id,
-                    col,
-                    reg(regs, input),
-                    context.external_tables.unwrap_or(&[]),
-                )
-                .map_err(|e| crate::external_table_error("lookup derivative", id, Some(col), e))?;
+                let derivative = lookup
+                    .evaluate(
+                        id,
+                        col,
+                        reg(regs, input),
+                        context.external_tables.unwrap_or(&[]),
+                    )
+                    .map_err(|e| {
+                        crate::external_table_error("lookup derivative", id, Some(col), e)
+                    })?;
                 add_adj(adj, input, weight * derivative);
             }
             LinearOp::LoadSeed { dst, index } => accumulate(cot.seed, index, take_adj(adj, dst)),

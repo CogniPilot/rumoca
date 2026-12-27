@@ -47,4 +47,5 @@
 /// (`SolveEventPartition::pass_fixed_relation_roots`), a required list that
 /// validation derives again.
 /// 108 carries a required binary scale on each periodic clock lattice.
-pub const SOLVE_SCHEMA_VERSION: u16 = 108;
+/// 109 carries the interpolation quantity on each table read.
+pub const SOLVE_SCHEMA_VERSION: u16 = 109;

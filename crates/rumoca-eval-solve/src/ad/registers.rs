@@ -191,28 +191,14 @@ impl<'a> AdBuilder<'a> {
 
     pub(super) fn emit_table_lookup(
         &mut self,
+        quantity: rumoca_core::table_runtime::TableQuantity,
         table_id: Reg,
         column: Reg,
         input: Reg,
     ) -> Result<Reg, SolveDerivationError> {
         let dst = self.alloc_reg()?;
         self.ops.push(LinearOp::TableLookup {
-            dst,
-            table_id,
-            column,
-            input,
-        });
-        Ok(dst)
-    }
-
-    pub(super) fn emit_table_lookup_slope(
-        &mut self,
-        table_id: Reg,
-        column: Reg,
-        input: Reg,
-    ) -> Result<Reg, SolveDerivationError> {
-        let dst = self.alloc_reg()?;
-        self.ops.push(LinearOp::TableLookupSlope {
+            quantity,
             dst,
             table_id,
             column,

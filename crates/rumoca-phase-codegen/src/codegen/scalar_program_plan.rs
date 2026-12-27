@@ -1203,12 +1203,6 @@ fn stateful_field(op: &solve::LinearOp, key: &str) -> Option<Value> {
             column,
             input,
             ..
-        }
-        | LinearOp::TableLookupSlope {
-            table_id,
-            column,
-            input,
-            ..
         } => match key {
             "table_id" => Some(Value::from(table_id as usize)),
             "column" => Some(Value::from(column as usize)),
@@ -1447,9 +1441,7 @@ pub(super) fn op_keys(op: &solve::LinearOp) -> &'static [&'static str] {
             "output_span",
         ],
         LinearOp::TableBounds { .. } => &["kind", "dst", "table_id", "max"],
-        LinearOp::TableLookup { .. } | LinearOp::TableLookupSlope { .. } => {
-            &["kind", "dst", "table_id", "column", "input"]
-        }
+        LinearOp::TableLookup { .. } => &["kind", "dst", "table_id", "column", "input"],
         LinearOp::TableNextEvent { .. } => &["kind", "dst", "table_id", "time"],
         LinearOp::RandomInitialState { .. } => &[
             "kind",

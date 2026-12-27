@@ -113,8 +113,7 @@ use random_runtime::{
     projected_random_value, random_result_and_state, read_reg_range,
 };
 use rumoca_core::table_runtime::{
-    TableRuntimeError, eval_table_bound_value_in, eval_table_lookup_slope_value_in,
-    eval_table_lookup_value_in, eval_time_table_next_event_value_in,
+    TableRuntimeError, eval_table_bound_value_in, eval_time_table_next_event_value_in,
 };
 pub use runtime_state::{
     SimulationRuntimeState, SimulationRuntimeStateSnapshot, clear_runtime_state,
@@ -2416,7 +2415,6 @@ impl CheckedRowEvaluator<'_, '_, '_, '_> {
             }
             LinearOp::TableBounds { .. }
             | LinearOp::TableLookup { .. }
-            | LinearOp::TableLookupSlope { .. }
             | LinearOp::TableNextEvent { .. } => {
                 self.eval_table_op(&op)?;
             }
@@ -2939,7 +2937,6 @@ fn eval_row_prepared_fast(
             }
             LinearOp::TableBounds { .. }
             | LinearOp::TableLookup { .. }
-            | LinearOp::TableLookupSlope { .. }
             | LinearOp::TableNextEvent { .. } => {
                 eval_fast_table_op(regs, &mut scratch.initialized, input, op)?
             }
@@ -3429,6 +3426,7 @@ fn apply_table_op(
             set(regs, initialized, dst, value, span)?;
         }
         LinearOp::TableLookup {
+            quantity,
             dst,
             table_id,
             column,
@@ -3438,23 +3436,9 @@ fn apply_table_op(
             let column = get(regs, initialized, column, span)?;
             let input = get(regs, initialized, input, span)?;
             let tables = context.external_tables.unwrap_or(&[]);
-            let value = eval_table_lookup_value_in(table_id, column, input, tables)
+            let value = quantity
+                .evaluate(table_id, column, input, tables)
                 .map_err(|error| external_table_error("lookup", table_id, Some(column), error))?;
-            set(regs, initialized, dst, value, span)?;
-        }
-        LinearOp::TableLookupSlope {
-            dst,
-            table_id,
-            column,
-            input,
-        } => {
-            let table_id = get(regs, initialized, table_id, span)?;
-            let column = get(regs, initialized, column, span)?;
-            let input = get(regs, initialized, input, span)?;
-            let tables = context.external_tables.unwrap_or(&[]);
-            let value = eval_table_lookup_slope_value_in(table_id, column, input, tables).map_err(
-                |error| external_table_error("lookup slope", table_id, Some(column), error),
-            )?;
             set(regs, initialized, dst, value, span)?;
         }
         LinearOp::TableNextEvent {
@@ -3472,7 +3456,7 @@ fn apply_table_op(
         _ => {
             return Err(EvalSolveError::InvalidLinearOp {
                 helper: "table",
-                op: linear_op_name(op),
+                op: op.kind_name(),
             });
         }
     }
@@ -3593,70 +3577,11 @@ fn apply_random_op(
         _ => {
             return Err(EvalSolveError::InvalidLinearOp {
                 helper: "random",
-                op: linear_op_name(op),
+                op: op.kind_name(),
             });
         }
     }
     Ok(())
-}
-
-fn linear_op_name(op: &LinearOp) -> &'static str {
-    match op {
-        LinearOp::Const { .. } => "Const",
-        LinearOp::LoadTime { .. } => "LoadTime",
-        LinearOp::LoadY { .. } => "LoadY",
-        LinearOp::LoadP { .. } => "LoadP",
-        LinearOp::LoadIndexedP { .. } => "LoadIndexedP",
-        LinearOp::LoadIndexedRegister { .. } => "LoadIndexedRegister",
-        LinearOp::LoadIndexedFoldCarried { .. } => "LoadIndexedFoldCarried",
-        LinearOp::LoadIndexedFoldCapture { .. } => "LoadIndexedFoldCapture",
-        LinearOp::LoadSeed { .. } => "LoadSeed",
-        LinearOp::LoadIndexedSeed { .. } => "LoadIndexedSeed",
-        LinearOp::LoadFoldCarried { .. } => "LoadFoldCarried",
-        LinearOp::LoadFoldIndex { .. } => "LoadFoldIndex",
-        LinearOp::LoadFoldCapture { .. } => "LoadFoldCapture",
-        LinearOp::LoadFunctionConditionalCapture { .. } => "LoadFunctionConditionalCapture",
-        LinearOp::LoadFunctionConditionalCaptureRange { .. } => {
-            "LoadFunctionConditionalCaptureRange"
-        }
-        LinearOp::Move { .. } => "Move",
-        LinearOp::LinearSolveComponent { .. } => "LinearSolveComponent",
-        LinearOp::DotProduct { .. } => "DotProduct",
-        LinearOp::MatrixMultiply { .. } => "MatrixMultiply",
-        LinearOp::TensorBinary { .. } => "TensorBinary",
-        LinearOp::TensorIntegerPower { .. } => "TensorIntegerPower",
-        LinearOp::TensorCross { .. } => "TensorCross",
-        LinearOp::TensorTranspose { .. } => "TensorTranspose",
-        LinearOp::TensorConcatenate { .. } => "TensorConcatenate",
-        LinearOp::TensorUpdate { .. } => "TensorUpdate",
-        LinearOp::TensorFill { .. } => "TensorFill",
-        LinearOp::TensorIdentity { .. } => "TensorIdentity",
-        LinearOp::TensorLoad { .. } => "TensorLoad",
-        LinearOp::TableBounds { .. } => "TableBounds",
-        LinearOp::TableLookup { .. } => "TableLookup",
-        LinearOp::TableLookupSlope { .. } => "TableLookupSlope",
-        LinearOp::TableNextEvent { .. } => "TableNextEvent",
-        LinearOp::RandomInitialState { .. } => "RandomInitialState",
-        LinearOp::RandomResult { .. } => "RandomResult",
-        LinearOp::RandomState { .. } => "RandomState",
-        LinearOp::ImpureRandomInit { .. } => "ImpureRandomInit",
-        LinearOp::ImpureRandom { .. } => "ImpureRandom",
-        LinearOp::ImpureRandomInteger { .. } => "ImpureRandomInteger",
-        LinearOp::Unary { .. } => "Unary",
-        LinearOp::Binary { .. } => "Binary",
-        LinearOp::Compare { .. } => "Compare",
-        LinearOp::Select { .. } => "Select",
-        LinearOp::FunctionFold { .. } => "FunctionFold",
-        LinearOp::GuardedFunctionFold { .. } => "GuardedFunctionFold",
-        LinearOp::FunctionConditional { .. } => "FunctionConditional",
-        LinearOp::PureCall { .. } => "PureCall",
-        LinearOp::PureCallObservation { .. } => "PureCallObservation",
-        LinearOp::PureCallDirectional { .. } => "PureCallDirectional",
-        LinearOp::StoreOutputFoldTensorUpdate { .. } => "StoreOutputFoldTensorUpdate",
-        LinearOp::StoreOutputFunctionFold { .. } => "StoreOutputFunctionFold",
-        LinearOp::StoreOutputRange { .. } => "StoreOutputRange",
-        LinearOp::StoreOutput { .. } => "StoreOutput",
-    }
 }
 
 fn eval_observation_payload(

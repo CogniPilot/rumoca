@@ -513,12 +513,7 @@ fn max_reg_in_op(
             table_id,
             column,
             input,
-        }
-        | LinearOp::TableLookupSlope {
-            dst,
-            table_id,
-            column,
-            input,
+            ..
         } => dst.max(table_id).max(column).max(input),
         LinearOp::TableNextEvent {
             dst,

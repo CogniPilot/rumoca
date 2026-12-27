@@ -275,12 +275,6 @@ pub(crate) fn visit_operands(op: &mut LinearOp, visit: &mut impl FnMut(&mut Reg,
             column,
             input,
             ..
-        }
-        | LinearOp::TableLookupSlope {
-            table_id,
-            column,
-            input,
-            ..
         } => {
             visit(table_id, Operand::Single);
             visit(column, Operand::Single);
@@ -363,7 +357,6 @@ pub(crate) fn destination(op: &mut LinearOp) -> Option<&mut Reg> {
         | LinearOp::DotProduct { dst, .. }
         | LinearOp::TableBounds { dst, .. }
         | LinearOp::TableLookup { dst, .. }
-        | LinearOp::TableLookupSlope { dst, .. }
         | LinearOp::TableNextEvent { dst, .. }
         | LinearOp::RandomInitialState { dst, .. }
         | LinearOp::RandomResult { dst, .. }
