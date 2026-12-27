@@ -1018,11 +1018,11 @@ impl MeSimulationSession<'_, '_> {
         if let Some(stop) = self.host.options.stop_time()
             && stop - now <= roundoff
         {
-            // The defined experiment is complete.  FMI termination is a real
-            // component lifecycle transition, not merely a host-side flag;
-            // perform it here after the final coincident observation/event has
-            // been materialized and before reporting success.
-            self.host.terminate_component(None)?;
+            // A batch owns Terminate after the last observation. An importer
+            // owns it after reading the final communication point.
+            if self.host.options.terminates_at_stop() {
+                self.host.terminate_component(None)?;
+            }
             return Ok(LoopStep::Finished(MeAdvanceOutcome::ReachedStop));
         }
         if yield_time - now <= roundoff {

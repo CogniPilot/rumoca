@@ -480,6 +480,15 @@ impl FmiMetadata {
         &self.state_variable_indices
     }
 
+    /// Each published state declaration has one derivative reference. Its
+    /// scalars occupy the same interval in the derivative and state vectors.
+    #[must_use]
+    pub fn derivative_storage_fmi3(&self, reference: u32) -> Option<FmiStorageRun> {
+        let ordinal = reference.checked_sub(self.derivative_value_reference_base_fmi3())?;
+        let index = *self.state_variable_indices.get(ordinal as usize)?;
+        self.variables[index].storage()
+    }
+
     /// The enumeration types the inventory's variables declare, each once, in
     /// the order the inventory first uses them: the type definitions of the
     /// model description.

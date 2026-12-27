@@ -46,9 +46,30 @@ pub struct MeSessionOptions {
     max_wall_seconds: Option<f64>,
     records_trace: bool,
     output_variables: Option<Vec<String>>,
+    termination_owner: TerminationOwner,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TerminationOwner {
+    Session,
+    Importer,
 }
 
 impl MeSessionOptions {
+    /// An importing master must be able to read the last communication
+    /// point before it explicitly calls Terminate or Reset.
+    pub(in crate::fmi_me) fn for_importer(
+        input: MeSessionOptionsInput,
+    ) -> Result<Self, MeSessionError> {
+        let mut options = Self::new(input)?;
+        options.termination_owner = TerminationOwner::Importer;
+        Ok(options)
+    }
+
+    pub(super) fn terminates_at_stop(&self) -> bool {
+        self.termination_owner == TerminationOwner::Session
+    }
+
     /// Prove every host option before a session can exist.
     pub fn new(input: MeSessionOptionsInput) -> Result<Self, MeSessionError> {
         let reject = |reason: String| MeSessionError::Options { reason };
@@ -94,6 +115,7 @@ impl MeSessionOptions {
             )));
         }
         Ok(Self {
+            termination_owner: TerminationOwner::Session,
             start_time: input.start_time,
             stop_time: input.stop_time,
             relative_tolerance: input.relative_tolerance,

@@ -34,10 +34,7 @@ impl SolveMeKernel {
         // Preflight typed references before the standard coordinate setters.
         self.set_time(MeTime::new(time, event_boundary))?;
         self.set_continuous_states(states)?;
-        if self.native_transport.is_some() {
-            return self.get_native_float64(references, values);
-        }
-        self.read_public_float64(&members, values)
+        self.read_checked_float64(&members, values)
     }
 
     pub(super) fn float64_inventory_root(&self) -> Result<RetainedAssertionRoot, MeError> {
@@ -63,6 +60,14 @@ impl SolveMeKernel {
         // One complete observation supplies this synchronous ordinary request;
         // no component cache or coordinate is published by these copies.
         let observation = self.observe()?;
+        let mut derivatives = Vec::new();
+        if members
+            .iter()
+            .any(|member| matches!(member, ReadMember::Derivative(_)))
+        {
+            derivatives.resize(self.state_count, 0.0);
+            self.continuous_state_derivatives_into(&mut derivatives)?;
+        }
         let mut result = Vec::new();
         result
             .try_reserve_exact(values.len())
@@ -73,6 +78,9 @@ impl SolveMeKernel {
         for member in members {
             match member {
                 ReadMember::Time => result.push(observation.time),
+                ReadMember::Derivative(range) => {
+                    result.extend_from_slice(&derivatives[range.clone()])
+                }
                 ReadMember::Variable(variable) => {
                     result.extend_from_slice(public_values(variable, &observation)?);
                 }

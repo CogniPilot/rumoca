@@ -1079,6 +1079,10 @@ impl SolveMeKernel {
         settle: AlgebraicSettle,
         derivatives: &mut [f64],
     ) -> Result<(), MeError> {
+        #[cfg(feature = "native-wasm")]
+        if self.native_transport.is_some() {
+            return self.native_state_derivatives(time, parameters, derivatives);
+        }
         self.with_callback_solver_y(time, |guess, settled| {
             if let Some(settled) = settled {
                 derivatives.copy_from_slice(settled);

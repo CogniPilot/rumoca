@@ -107,13 +107,14 @@ fn lookup(
 
 pub(super) enum ReadMember<'inventory> {
     Time,
+    Derivative(std::ops::Range<usize>),
     Variable(&'inventory FmiVariable),
 }
 
 impl<'inventory> ReadMember<'inventory> {
     pub(super) fn variable(&self) -> Option<&'inventory FmiVariable> {
         match self {
-            Self::Time => None,
+            Self::Time | Self::Derivative(_) => None,
             Self::Variable(variable) => Some(*variable),
         }
     }
@@ -121,6 +122,7 @@ impl<'inventory> ReadMember<'inventory> {
     pub(super) fn scalar_count(&self) -> usize {
         match self {
             Self::Time => 1,
+            Self::Derivative(range) => range.len(),
             Self::Variable(variable) => variable
                 .storage()
                 .expect("original storage checked")
@@ -148,6 +150,11 @@ pub(super) fn read_request<'inventory>(
                 ));
             }
             ReadMember::Time
+        } else if let Some(state) = metadata.derivative_storage_fmi3(reference) {
+            if kind != SolveVariableValueKind::Real || pending {
+                return Err(contract("derivatives require an active Float64 request"));
+            }
+            ReadMember::Derivative(state.base()..state.base() + state.scalar_count())
         } else {
             ReadMember::Variable(lookup(
                 metadata,

@@ -349,6 +349,7 @@ pub(crate) fn stage_source(
         rumoca_ir_solve::NativeStageSource::Continuous { node } => {
             serde_json::json!({ "continuous_node": node })
         }
+        rumoca_ir_solve::NativeStageSource::Derivatives => serde_json::json!({"derivatives": true}),
         rumoca_ir_solve::NativeStageSource::Discrete { row } => {
             serde_json::json!({ "discrete_row": row })
         }

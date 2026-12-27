@@ -227,6 +227,33 @@ impl SolveMeKernel {
         y: &[f64],
         p: &[f64],
     ) -> Result<Vec<f64>, MeError> {
+        self.with_native_values(time, y, p, |outcome| outcome.y().to_vec())
+    }
+
+    pub(super) fn native_state_derivatives(
+        &self,
+        time: f64,
+        p: &[f64],
+        derivatives: &mut [f64],
+    ) -> Result<(), MeError> {
+        self.native_transport
+            .as_ref()
+            .ok_or_else(|| contract("native derivatives require the prepared component entry"))?
+            .borrow_mut()
+            .enter()
+            .map_err(transport_error)?
+            .evaluate_fmi_derivatives(time, &self.states, p, derivatives)
+            .map_err(crate::runtime::native_wasm_error::execution_error)?;
+        Ok(())
+    }
+
+    fn with_native_values<T>(
+        &self,
+        time: f64,
+        y: &[f64],
+        p: &[f64],
+        read: impl FnOnce(&rumoca_exec_wasm::NativeInvocationOutcome<'_>) -> T,
+    ) -> Result<T, MeError> {
         let mut transport = self
             .native_transport
             .as_ref()
@@ -236,11 +263,11 @@ impl SolveMeKernel {
         let outcome = transport
             .enter()
             .map_err(transport_error)?
-            .execute(time)
+            .execute_fmi(time, &self.states)
             .map_err(crate::runtime::native_wasm_error::execution_error)?;
-        let y = outcome.y().to_vec();
+        let result = read(&outcome);
         outcome.commit_buffers();
-        Ok(y)
+        Ok(result)
     }
 
     pub(super) fn native_parameter_is_real(&self, index: usize) -> bool {

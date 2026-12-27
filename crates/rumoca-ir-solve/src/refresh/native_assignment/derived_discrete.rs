@@ -221,6 +221,9 @@ pub(super) fn classify(
     inputs: &super::typed_inputs::TypedInputs,
     guards: Option<&super::assigned_reads::AssignedReadActions<'_>>,
 ) -> Result<DerivedDiscrete, NativeEvaluationRefusal> {
+    if problem.solve_layout.state_scalar_count() != 0 {
+        return Err(NativeEvaluationRefusal::ContinuousStates);
+    }
     refuse_event_owners(problem, guards)?;
     let discrete = &problem.discrete;
     let rhs = &discrete.rhs;
@@ -321,7 +324,7 @@ pub(super) fn work_range(
     &outputs[start..end.max(start)]
 }
 
-fn refuse_event_owners(
+pub(super) fn refuse_event_owners(
     problem: &SolveProblem,
     guards: Option<&super::assigned_reads::AssignedReadActions<'_>>,
 ) -> Result<(), NativeEvaluationRefusal> {
@@ -330,7 +333,6 @@ fn refuse_event_owners(
     let discrete = &problem.discrete;
     let events = &problem.events;
     let checks = [
-        (layout.state_scalar_count() != 0, R::ContinuousStates),
         (
             crate::solve_has_initialization(problem),
             R::InitializationEquations,

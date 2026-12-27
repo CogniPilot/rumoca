@@ -77,7 +77,7 @@ pub fn receive_fixed_native_guest_model() -> Result<LinkedNativeGuestModel, Wasm
     let inputs = component
         .runtime_view()
         .retain_assertion_root()
-        .native_preparation()
+        .fmi_native_preparation()
         .map_err(|error| WasmCompileError::Input(error.to_string()))?;
     // Derive the current inventory once from this exact replay. These bytes are
     // not instantiated: execution uses the graph's original emitted core slot.

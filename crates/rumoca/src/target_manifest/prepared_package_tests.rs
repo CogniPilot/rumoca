@@ -58,10 +58,8 @@ fn packaging_refuses_raw_templates_and_targets_without_a_package() {
     );
 }
 
-/// The direct Wasm target evaluates a value schedule: a model with a state is
-/// refused there with the reason, and packaged by the general target.
 #[test]
-fn the_direct_wasm_target_refuses_a_state_that_the_general_target_packages() {
+fn the_direct_wasm_target_publishes_a_continuous_derivative_without_model_sources() {
     let result = Compiler::new()
         .model("Tank")
         .compile_str(
@@ -69,15 +67,43 @@ fn the_direct_wasm_target_refuses_a_state_that_the_general_target_packages() {
             "Tank.mo",
         )
         .unwrap();
-    let error = prepare_packaged_target(&result, "Tank", "fmi-ls-wasm")
-        .err()
-        .expect("Tank has a state");
+    let prepared = prepare_packaged_target(&result, "Tank", "fmi-ls-wasm").unwrap();
+    assert_eq!(prepared.build_slots(), ["component"]);
+    let request = prepared.build_request("component").unwrap();
+    let files = request.files();
     assert!(
-        format!("{error:#}").contains("unsupported-feature:continuous_states"),
-        "{error:#}"
+        files
+            .keys()
+            .all(|path| !path.starts_with("csrc") && !path.starts_with("sources"))
     );
+    assert!(!files.contains_key(Path::new("Cargo.toml")));
+    let xml = std::str::from_utf8(&files[Path::new("modelDescription.xml")]).unwrap();
+    assert!(xml.contains(r#"name="der(x)""#), "{xml}");
+    assert!(
+        xml.contains(r#"<ContinuousStateDerivative valueReference="#),
+        "{xml}"
+    );
+    assert!(xml.contains("<CoSimulation "));
+    assert!(!xml.contains("<ModelExchange"));
     prepare_packaged_target(&result, "Tank", "fmi-ls-wasm-kernel").unwrap();
-    prepare_packaged_target(&decay(), "Decay", "fmi-ls-wasm").unwrap();
+}
+
+#[test]
+fn direct_wasm_keeps_an_implicit_algebraic_constraint_out_of_the_explicit_schedule() {
+    let result = Compiler::new().model("Implicit").compile_str(
+        "model Implicit Real x(start=1); Real a(start=1); equation der(x)=a; a*a=x; end Implicit;",
+        "Implicit.mo",
+    ).unwrap();
+    let error = prepare_packaged_target(&result, "Implicit", "fmi-ls-wasm")
+        .err()
+        .expect("projection is not an exact assignment");
+    let reason = format!("{error:#}");
+    assert!(
+        reason.contains("residual_equations")
+            || reason.contains("requires projection")
+            || reason.contains("exact causal refresh"),
+        "{reason}"
+    );
 }
 
 /// The direct Wasm target has no clock partitions either: a clocked model

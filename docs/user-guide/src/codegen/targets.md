@@ -32,13 +32,15 @@ Built-in targets include:
 | `galec-production` | algorithm-block | eFMI | Production Code eFMU container, rendered from the checked `SolveAlgorithmBlock` |
 | `embedded-c-galec` | algorithm-block | compiled | GALEC-derived embedded C from the checked `SolveAlgorithmBlock`, without an eFMI container |
 
-The direct `fmi-ls-wasm` target needs a `rumoca` built with
-`--features native-fmi-ls-build`; a default build refuses to publish it.
-It currently accepts stateless assignments.
-It rejects continuous states; `fmi-ls-wasm-kernel` packages such a model.
-It rejects clocks too. `fmi-ls-wasm-kernel` packages a clocked model whose
-equations read no `previous()`; the FMI C profile does not execute clocked
-`previous()` history yet, so a clocked counter is refused there with that reason.
+Build `rumoca` with `--features native-fmi-ls-build` to export a direct
+`fmi-ls-wasm` component. Rumoca emits Wasm from Solve IR and links the
+shared FMI runtime. The target supports stateless assignments and continuous
+states with explicit derivatives and exact algebraic assignments. Models
+that need algebraic projection, initialization equations or event iteration
+remain outside this profile. The direct target also rejects clocks.
+`fmi-ls-wasm-kernel` packages a clocked model whose equations read no
+`previous()`. The FMI C profile cannot yet execute clocked `previous()`
+history, so it refuses a clocked counter.
 
 A `fmi-ls-wasm-kernel` component may import, besides its FMI contract, only
 the 17 WASI 0.2.12 interfaces that the pinned Rust toolchain links in:

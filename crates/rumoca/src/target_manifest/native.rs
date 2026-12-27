@@ -47,7 +47,7 @@ impl NativeTarget {
             .context("missing Wasm deployment")?;
         let deployment = component.into_codegen_view().try_deployment(requested)?;
         let root = deployment.runtime_view().retain_assertion_root();
-        let inputs = root.native_preparation()?;
+        let inputs = root.fmi_native_preparation()?;
         let access = FmiNativeDeploymentView::from_preparation(&inputs)?
             .with_terminal_declarations(&result.flat.terminal_declarations)?;
         Ok(Self {

@@ -211,15 +211,17 @@ fn linked_imports(
 }
 
 /// The layout stages address: the host Y scalars followed by one private slot
-/// per derived output, issued with the schedule for this host layout.
+/// per derived output or state derivative, issued for this host layout.
 fn work_layout<'a>(
     schedule: &'a solve::NativeRefreshAssignmentSchedule,
     layout: &VarLayout,
 ) -> Result<&'a VarLayout, String> {
     let work = schedule.work_layout();
-    if work.p_scalars() != layout.p_scalars()
-        || work.y_scalars() != layout.y_scalars() + schedule.derived_outputs().len()
-    {
+    let slots = layout
+        .y_scalars()
+        .checked_add(schedule.derived_outputs().len())
+        .and_then(|n| n.checked_add(schedule.derivative_count()));
+    if work.p_scalars() != layout.p_scalars() || slots != Some(work.y_scalars()) {
         return Err("native schedule was issued for a different layout".into());
     }
     Ok(work)
@@ -233,6 +235,7 @@ fn require_checked_entry(
     programs: &[Vec<LinearOp>],
 ) -> Result<(), String> {
     if sites.is_empty()
+        && schedule.derivative_count() == 0
         && schedule.derived_outputs().is_empty()
         && schedule.input_runs().is_empty()
         && !has_checked_model_operations(programs.iter().flatten())

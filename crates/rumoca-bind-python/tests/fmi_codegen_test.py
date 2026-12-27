@@ -135,23 +135,23 @@ def test_codegen_fmi_ls_wasm_component_metadata() -> None:
     assert layered.attrib[ns + "fmi-ls-version"] == "0.1.0"
 
 
-def test_direct_wasm_rejects_unsupported_continuous_dynamics() -> None:
-    model = rm.Session(roots=[str(FIXTURE_ROOT / "Lib")]).load(
-        FIXTURE_ROOT / "UsesLib.mo"
-    )
-    try:
-        model.codegen("fmi-ls-wasm")
-    except RuntimeError as error:
-        assert "unsupported-feature:continuous_states" in str(error)
-    else:
-        raise AssertionError("The component must account for the state derivative")
+def test_direct_wasm_declares_the_continuous_state_derivative() -> None:
+    manifest = "extra/org.modelica.fmi-ls-wasm/manifest.xml"
+    files = _render("fmi-ls-wasm", {"modelDescription.xml", manifest})
+    root = ET.fromstring(files["modelDescription.xml"])
+    variables = {v.attrib["name"]: v.attrib for v in root.findall("ModelVariables/Float64")}
+    derivative = variables["der(x)"]
+    assert derivative["derivative"] == variables["x"]["valueReference"]
+    assert [v.attrib["valueReference"] for v in root.findall(
+        "ModelStructure/ContinuousStateDerivative"
+    )] == [derivative["valueReference"]]
 
 
 def main() -> None:
     test_codegen_fmi2_sources_and_metadata()
     test_codegen_fmi3_sources_and_metadata()
     test_codegen_fmi_ls_wasm_component_metadata()
-    test_direct_wasm_rejects_unsupported_continuous_dynamics()
+    test_direct_wasm_declares_the_continuous_state_derivative()
     print("fmi_codegen_test: OK (3 required FMI targets)")
 
 

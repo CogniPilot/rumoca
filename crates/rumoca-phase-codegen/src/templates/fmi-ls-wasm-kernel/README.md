@@ -8,9 +8,8 @@ It is intended for sandboxed simulation services and portable component hosts,
 including browser hosts that transpile the component ABI; it is not a
 `wasm-bindgen` module.
 
-The direct `fmi-ls-wasm` target packages the same layered standard without the C
-kernel, for a model without states, events, clocks, initialization equations or
-Strings. Use this target for every other model.
+The direct [`fmi-ls-wasm`](../fmi-ls-wasm/README.md) target emits Wasm from
+Solve IR for stateless assignments and explicit continuous dynamics.
 
 ## Contract
 
