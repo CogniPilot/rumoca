@@ -314,6 +314,12 @@ pub(super) fn apply_extends_redeclarations(
                 let short_name = path_utils::class_name_leaf(new_type_name);
                 tree.name_map.get(short_name).copied()
             });
+            comp.type_package_def_id = comp
+                .type_def_id
+                .filter(|_| comp.type_name.name.len() > 1)
+                .and_then(|type_def_id| {
+                    crate::nested_scope::declaring_class_def_id(tree, type_def_id)
+                });
 
             // MLS §7.3.2: the replacement keeps the constraining-clause modifiers,
             // not the replaced declaration's own (#1001).

@@ -211,6 +211,7 @@ impl Resolver {
         {
             comp.type_name.def_id = Some(root_def_id);
             comp.type_def_id = None;
+            comp.type_package_def_id = None;
             // The declared class is only known once instantiation applies the
             // redeclare, so this declaration's own member set is
             // instance-dependent too. Recording it keeps a qualified tail such
@@ -225,6 +226,8 @@ impl Resolver {
         let resolved = self
             .resolve_qualified_name(&comp.type_name, class_scope)
             .or_else(|| self.resolve_type_name_with_inheritance(&comp.type_name, class_scope));
+        comp.type_package_def_id = resolved
+            .and_then(|type_def_id| self.resolve_type_package(comp, type_def_id, class_scope));
         if let Some(type_def_id) = resolved {
             comp.type_name.def_id = Some(type_def_id);
             comp.type_def_id = Some(type_def_id);
@@ -764,6 +767,43 @@ impl Resolver {
         }
 
         Some(current_def_id)
+    }
+
+    /// The package whose redeclarations a qualified type name sees, found from
+    /// the scope that writes it with the lookups that found the type (MLS §5.3,
+    /// §7.3). Instantiation reads that package through this identity, never
+    /// through the written text.
+    ///
+    /// Recorded when the package part names the package from the top level,
+    /// or when the package inherits the type, so that the type is elaborated
+    /// in the package that redeclares the base's replaceable classes. A type
+    /// the package declares itself already sees the package's redeclarations
+    /// through its own enclosing scope, so a relative or imported package name
+    /// needs no record there.
+    fn resolve_type_package(
+        &self,
+        comp: &ast::Component,
+        type_def_id: DefId,
+        scope: ScopeId,
+    ) -> Option<DefId> {
+        let (_, package_parts) = comp.type_name.name.split_last()?;
+        if package_parts.is_empty() {
+            return None;
+        }
+        let package = ast::Name {
+            name: package_parts.to_vec(),
+            def_id: None,
+        };
+        let found = self
+            .resolve_qualified_name(&package, scope)
+            .or_else(|| self.resolve_type_name_with_inheritance(&package, scope))?;
+        let named_from_top =
+            self.resolve_qualified_name(&package, self.scope_tree.global()) == Some(found);
+        let inherits_type = self
+            .class_def_scopes
+            .get(&found)
+            .is_some_and(|package_scope| !self.scope_tree.declares(*package_scope, type_def_id));
+        (named_from_top || inherits_type).then_some(found)
     }
 
     /// Resolve references in a list of subscripts.

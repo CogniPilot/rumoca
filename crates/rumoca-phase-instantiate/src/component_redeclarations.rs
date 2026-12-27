@@ -176,6 +176,7 @@ fn replace_component_type(
     replacement.type_def_id = Some(type_id);
     replacement.type_name = ast::Name::from_string(type_name);
     replacement.type_name.def_id = Some(type_id);
+    replacement.type_package_def_id = crate::nested_scope::declaring_class_def_id(tree, type_id);
     replacement.redeclared_by_modification = true;
     drop_replaced_declaration_modifiers(&mut replacement);
     activate_constrainedby_defaults(tree, &mut replacement)?;

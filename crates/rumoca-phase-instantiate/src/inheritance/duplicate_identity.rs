@@ -128,6 +128,7 @@ fn normalized_component(component: &ast::Component, merged: &HashSet<String>) ->
 
     if type_name_is_merged(&normalized.type_name, merged) {
         normalized.type_def_id = None;
+        normalized.type_package_def_id = None;
     }
     normalized
 }

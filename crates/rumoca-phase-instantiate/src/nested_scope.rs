@@ -355,6 +355,9 @@ pub(super) fn resolve_component_nested_type_overrides(
     ))
 }
 
+/// The package whose redeclarations a qualified type name sees (MLS §5.3,
+/// §7.3): the one an active alias selects, else the one Resolve found from
+/// the scope that writes the name (`Component::type_package_def_id`).
 fn exposed_type_package<'a>(
     tree: &'a ast::ClassTree,
     comp: &ast::Component,
@@ -371,9 +374,18 @@ fn exposed_type_package<'a>(
     {
         return Some(selected);
     }
-    let package_path =
-        rumoca_core::ComponentPath::from_parts(package_parts.iter().map(|part| part.text.as_ref()));
-    tree.get_class_by_qualified_name(&package_path.to_flat_string())
+    tree.get_class_by_def_id(comp.type_package_def_id?)
+}
+
+/// The class that declares `type_def_id`: the package part of the fully
+/// qualified name a component is written with once its type is replaced by
+/// that class, so `Component::type_package_def_id` follows the new type.
+pub(crate) fn declaring_class_def_id(
+    tree: &ast::ClassTree,
+    type_def_id: rumoca_core::DefId,
+) -> Option<rumoca_core::DefId> {
+    let (package, _) = crate::path_utils::class_scope_split(tree.def_map.get(&type_def_id)?)?;
+    tree.name_map.get(package).copied()
 }
 
 #[cfg(test)]

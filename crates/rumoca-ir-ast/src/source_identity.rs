@@ -193,7 +193,8 @@ struct_source!(ForIndex {
 });
 
 struct_source!(Component {
-    type_id, type_def_id, name, name_token, type_name, variability, causality, connection,
+    type_id, type_def_id, type_package_def_id, name, name_token, type_name, variability,
+    causality, connection,
     description, start, start_is_modification, start_has_each, has_explicit_binding,
     binding, shape, shape_expr, shape_is_modification, annotation, source_modifications,
     source_modification_each_flags, source_modification_final_flags,
