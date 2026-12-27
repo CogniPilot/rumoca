@@ -7,6 +7,7 @@ mod connection_array_element_identity;
 mod connector_quantity_policy;
 mod continuous_algebraic_families;
 mod delay_family_materialization;
+mod dependent_loop_ranges;
 mod derivative_annotations;
 mod derived_predefined_start_identity;
 mod effective_type_identity;
