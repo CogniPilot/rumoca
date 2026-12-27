@@ -20,19 +20,6 @@ pub(super) struct RegisteredExpressionAssertion<'dae, Scope> {
     pub(super) slot_start: usize,
 }
 
-/// Whether a call targets a native `ModelicaStandardTables` interpolation
-/// operator, which lowers to a solver table operator rather than a pure call.
-fn is_native_table_operator<'dae>(
-    view: dae::DaeView<'dae>,
-    function: dae::FunctionId<'dae>,
-) -> bool {
-    view.function(function)
-        .and_then(|definition| definition.external())
-        .is_some_and(|external| {
-            dae::NativeTableOperator::from_symbol(external.symbol().as_str()).is_some()
-        })
-}
-
 type RegisteredExpressionCalls<'dae, Scope> = (
     HashMap<dae::ExprId<'dae>, CalleeInterface<'dae>>,
     HashMap<dae::ExprId<'dae>, Range<usize>>,
@@ -58,12 +45,15 @@ impl<'dae> PureCallRegistry<'dae> {
         for &(expression, scope) in &expressions {
             projected |= projection.visit(view, [expression], |expression_id, node| {
                 let dae::ExpressionOperation::Call {
-                    owner, function, ..
+                    owner,
+                    function,
+                    arguments,
+                    ..
                 } = node.operation()
                 else {
                     return;
                 };
-                if is_native_table_operator(view, function) {
+                if dae::NativeTableCall::bind(view, function, arguments).is_some() {
                     // A native table interpolation (MLS §12.9) lowers to a
                     // solver table operator, not a pure call, so it is never
                     // registered in the pure-call table.

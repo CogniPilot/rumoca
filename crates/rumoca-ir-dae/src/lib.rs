@@ -221,7 +221,7 @@ pub use model_event_transactions::{
     ModelEventDefinition, ModelEventDefinitionView, ModelEventStep, ModelEventStepView,
     ModelEventTarget, ModelEventTransactionView, ModelEventTransactions,
 };
-pub use native_table::NativeTableOperator;
+pub use native_table::{NativeTableCall, NativeTableOperator};
 pub use provenance::{DaeGeneration, DaeProvenance, DaeProvenanceOrigin};
 pub use temporal::{
     DelayCoordinate, DelayOperation, DelayView, PositiveParameter, PositiveParameterView,

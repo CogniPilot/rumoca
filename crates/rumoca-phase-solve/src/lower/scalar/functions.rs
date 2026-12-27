@@ -6,6 +6,7 @@
 
 // SPEC_0021 file-size exception - split plan: extract record projection lowering into lower/scalar/functions/records.rs and function-loop lowering into lower/scalar/functions/loops.rs; tracked as RDD2/GALEC cleanup debt (SPEC_0021 follow-up).
 mod call_expansion;
+mod native_table;
 
 use super::conditional_emission::{
     ConditionalOutcome, PendingConditionalEmission, PreparedConditional,
@@ -3965,109 +3966,6 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         self.function_arguments.append(&mut suspended_frames);
         self.resume_context(context);
         lowered
-    }
-
-    /// Lower a call to a native `ModelicaStandardTables` interpolation function
-    /// (MLS §12.9) onto the solver's native table operators, so the opaque
-    /// ExternalObject table handle is never handed to foreign C code.
-    ///
-    /// The `getValue` family becomes a table lookup and `getDerValue` its slope
-    /// times the abscissa derivative (MLS §12.7); the abscissa/time bounds and
-    /// the next time event become their dedicated operators. Every other
-    /// external function returns `None` and stays on the existing path.
-    fn try_native_table_call(
-        &mut self,
-        function: dae::FunctionId<'dae>,
-        arguments: dae::ExpressionOperands<'dae>,
-        scalar: usize,
-        span: Span,
-    ) -> Result<Option<solve::Reg>, LowerError> {
-        let Some(external) = self
-            .view
-            .function(function)
-            .and_then(|definition| definition.external())
-        else {
-            return Ok(None);
-        };
-        let Some(op) = dae::NativeTableOperator::from_symbol(external.symbol().as_str()) else {
-            return Ok(None);
-        };
-        if scalar != 0 {
-            return Err(LowerError::non_computable(
-                "a native table operator returns a scalar value",
-                span,
-            ));
-        }
-        let table_id = self.native_table_argument(arguments, 0, span)?;
-        let dst = self.register(span)?;
-        match op {
-            dae::NativeTableOperator::Lookup => {
-                let column = self.native_table_argument(arguments, 1, span)?;
-                let input = self.native_table_argument(arguments, 2, span)?;
-                self.emit(solve::LinearOp::TableLookup {
-                    quantity: rumoca_core::table_runtime::TableQuantity::Value,
-                    dst,
-                    table_id,
-                    column,
-                    input,
-                })?;
-            }
-            dae::NativeTableOperator::Slope => {
-                let column = self.native_table_argument(arguments, 1, span)?;
-                let input = self.native_table_argument(arguments, 2, span)?;
-                let derivative =
-                    self.native_table_argument(arguments, arguments.len() - 1, span)?;
-                let slope = self.register(span)?;
-                self.emit(solve::LinearOp::TableLookup {
-                    quantity: rumoca_core::table_runtime::TableQuantity::Slope,
-                    dst: slope,
-                    table_id,
-                    column,
-                    input,
-                })?;
-                self.emit(solve::LinearOp::Binary {
-                    dst,
-                    op: solve::BinaryOp::Mul,
-                    lhs: slope,
-                    rhs: derivative,
-                })?;
-            }
-            dae::NativeTableOperator::BoundsMin => {
-                self.emit(solve::LinearOp::TableBounds {
-                    dst,
-                    table_id,
-                    max: false,
-                })?;
-            }
-            dae::NativeTableOperator::BoundsMax => {
-                self.emit(solve::LinearOp::TableBounds {
-                    dst,
-                    table_id,
-                    max: true,
-                })?;
-            }
-            dae::NativeTableOperator::NextEvent => {
-                let time = self.native_table_argument(arguments, 1, span)?;
-                self.emit(solve::LinearOp::TableNextEvent {
-                    dst,
-                    table_id,
-                    time,
-                })?;
-            }
-        }
-        Ok(Some(dst))
-    }
-
-    fn native_table_argument(
-        &mut self,
-        arguments: dae::ExpressionOperands<'dae>,
-        index: usize,
-        span: Span,
-    ) -> Result<solve::Reg, LowerError> {
-        let expression = arguments.get(index).ok_or_else(|| {
-            LowerError::contract("native table operator argument is out of range", span)
-        })?;
-        self.expression(expression, 0)
     }
 
     pub(super) fn function_call(

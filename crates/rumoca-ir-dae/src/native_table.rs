@@ -6,6 +6,8 @@
 //! their declared C symbol so the interpolation is projected and lowered onto
 //! the solver's native table operators instead of foreign C code.
 
+use crate::{DaeView, ExprId, ExpressionOperands, FunctionId, FunctionView};
+
 const COMBI_TABLE_1D_PREFIX: &str = "ModelicaStandardTables_CombiTable1D_";
 const COMBI_TIME_TABLE_PREFIX: &str = "ModelicaStandardTables_CombiTimeTable_";
 
@@ -54,16 +56,28 @@ impl NativeTableOperator {
         }
     }
 
-    /// MLS §12.9.7. The table constructor has already replaced the external
-    /// object with an Integer handle. Check each operand's formal identity since
-    /// swapping the two Integer arguments would silently select a different cell.
-    pub fn is_direct_lookup<'dae>(
-        view: crate::DaeView<'dae>,
-        function: crate::FunctionView<'dae>,
-    ) -> bool {
+    /// A one-dimensional lookup suitable for nominal evaluation and
+    /// differentiation with a single independent input.
+    pub fn is_direct_lookup<'dae>(view: DaeView<'dae>, function: FunctionView<'dae>) -> bool {
+        function.parameters().len() == 3 && Self::direct(view, function) == Some(Self::Lookup)
+    }
+
+    /// MLS §12.9.7. The constructor replaces the external object with an
+    /// Integer handle. Verify each scalar formal's identity, including the
+    /// scheduling arguments that a native time-table operation does not load.
+    fn direct<'dae>(view: DaeView<'dae>, function: FunctionView<'dae>) -> Option<Self> {
         use crate::ScalarType::{Integer, Real};
-        let Some(external) = function.external() else {
-            return false;
+        let external = function.external()?;
+        let symbol = external.symbol();
+        let operator = Self::from_symbol(symbol.as_str())?;
+        let timed = symbol.as_str().starts_with(COMBI_TIME_TABLE_PREFIX);
+        let inputs: &[_] = match operator {
+            Self::Lookup if timed => &[Integer, Integer, Real, Real, Real],
+            Self::Lookup => &[Integer, Integer, Real],
+            Self::Slope if timed => &[Integer, Integer, Real, Real, Real, Real],
+            Self::Slope => &[Integer, Integer, Real, Real],
+            Self::BoundsMin | Self::BoundsMax => &[Integer],
+            Self::NextEvent => &[Integer, Real],
         };
         let result = function
             .result_types()
@@ -71,33 +85,118 @@ impl NativeTableOperator {
             .and_then(|id| view.value_type(id));
         if external.language() != crate::ExternalLanguage::C
             || !external.purity().is_pure()
-            || Self::from_table_1d_symbol(external.symbol().as_str()) != Some(Self::Lookup)
-            || function.parameters().len() != 3
+            || function.parameters().len() != inputs.len()
             || external.result().is_none()
             || function.result_types().len() != 1
             || !result.is_some_and(|ty| ty.is_scalar() && ty.scalar_type() == Real)
-            || external.argument_count() != 3
+            || external.argument_count() != inputs.len()
         {
-            return false;
+            return None;
         }
-        external
-        .arguments()
-        .zip(function.parameters())
-        .zip([Integer, Integer, Real])
-        .all(|((argument, parameter), expected)| {
+        for ((argument, parameter), &expected) in
+            external.arguments().zip(function.parameters()).zip(inputs)
+        {
             let crate::ExternalArgumentView::Input(id) = argument else {
-                return false;
+                return None;
             };
-            let Some(node) = view.expression(id) else {
-                return false;
+            let node = view.expression(id)?;
+            let crate::ExpressionOperation::Coordinate(crate::CoordinateView::FunctionParameter(
+                id,
+            )) = node.operation()
+            else {
+                return None;
             };
-            node.value_type().is_scalar()
-                && node.value_type().scalar_type() == expected
-                && matches!(
-                    node.operation(),
-                    crate::ExpressionOperation::Coordinate(crate::CoordinateView::FunctionParameter(id))
-                        if id == parameter.id()
-                )
+            if parameter.id() != id
+                || !node.value_type().is_scalar()
+                || node.value_type().scalar_type() != expected
+            {
+                return None;
+            }
+        }
+        Some(operator)
+    }
+}
+
+/// Operands consumed by a native scalar table operation. A time table's C
+/// interface also takes two event cursors. The native lookup selects its
+/// segment by the abscissa and the solver schedules knots separately. The
+/// two cursors are therefore absent from both the scalar code and its reads.
+#[derive(Clone, Copy)]
+pub enum NativeTableCall<T> {
+    Interpolate {
+        table_id: T,
+        column: T,
+        input: T,
+        derivative: Option<T>,
+    },
+    Bounds {
+        table_id: T,
+        max: bool,
+    },
+    NextEvent {
+        table_id: T,
+        time: T,
+    },
+}
+
+impl<'dae> NativeTableCall<ExprId<'dae>> {
+    pub fn bind(
+        view: DaeView<'dae>,
+        function: FunctionId<'dae>,
+        arguments: ExpressionOperands<'dae>,
+    ) -> Option<Self> {
+        let definition = view.function(function)?;
+        let operator = NativeTableOperator::direct(view, definition)?;
+        if arguments.len() != definition.parameters().len() {
+            return None;
+        }
+        let table_id = arguments.get(0)?;
+        Some(match operator {
+            NativeTableOperator::Lookup | NativeTableOperator::Slope => Self::Interpolate {
+                table_id,
+                column: arguments.get(1)?,
+                input: arguments.get(2)?,
+                derivative: match operator {
+                    NativeTableOperator::Slope => Some(arguments.get(arguments.len() - 1)?),
+                    _ => None,
+                },
+            },
+            NativeTableOperator::BoundsMin | NativeTableOperator::BoundsMax => Self::Bounds {
+                table_id,
+                max: operator == NativeTableOperator::BoundsMax,
+            },
+            NativeTableOperator::NextEvent => Self::NextEvent {
+                table_id,
+                time: arguments.get(1)?,
+            },
+        })
+    }
+
+    /// Traverse the exact operands in execution order for incidence or emission.
+    pub fn try_map<T, E>(
+        self,
+        mut read: impl FnMut(ExprId<'dae>) -> Result<T, E>,
+    ) -> Result<NativeTableCall<T>, E> {
+        Ok(match self {
+            Self::Interpolate {
+                table_id,
+                column,
+                input,
+                derivative,
+            } => NativeTableCall::Interpolate {
+                table_id: read(table_id)?,
+                column: read(column)?,
+                input: read(input)?,
+                derivative: derivative.map(read).transpose()?,
+            },
+            Self::Bounds { table_id, max } => NativeTableCall::Bounds {
+                table_id: read(table_id)?,
+                max,
+            },
+            Self::NextEvent { table_id, time } => NativeTableCall::NextEvent {
+                table_id: read(table_id)?,
+                time: read(time)?,
+            },
         })
     }
 }
