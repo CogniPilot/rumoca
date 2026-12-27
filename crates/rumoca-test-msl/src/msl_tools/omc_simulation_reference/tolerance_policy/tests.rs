@@ -85,6 +85,7 @@ fn integration_investigations_require_one_checked_profile() {
     row["investigation"] = json!("openmodelica");
     for profile in [
         json!("dassl_hybrid"),
+        json!({"dassl_hybrid_max_step_seconds": 1e-4}),
         json!("gbode"),
         json!({"max_step_seconds": 2.5e-6}),
         json!({"gbode_max_step_seconds": 1e-4}),
@@ -96,7 +97,11 @@ fn integration_investigations_require_one_checked_profile() {
         assert!(read(combined).is_err());
     }
     for invalid in [json!(0), json!(-1e-6), json!("1e-6 -otherFlag")] {
-        for key in ["max_step_seconds", "gbode_max_step_seconds"] {
+        for key in [
+            "max_step_seconds",
+            "dassl_hybrid_max_step_seconds",
+            "gbode_max_step_seconds",
+        ] {
             row["integration"] = json!({(key): invalid});
             assert!(read(row.clone()).is_err());
         }

@@ -54,6 +54,7 @@ impl TryFrom<f64> for MaxStep {
 pub(super) enum Integration {
     MaxStepSeconds(MaxStep),
     DasslHybrid,
+    DasslHybridMaxStepSeconds(MaxStep),
     Gbode,
     GbodeMaxStepSeconds(MaxStep),
 }
@@ -122,6 +123,9 @@ impl Control {
                 format!("maxStep{step:e}")
             }
             Self::Integration(Integration::DasslHybrid) => "dasslHybrid".into(),
+            Self::Integration(Integration::DasslHybridMaxStepSeconds(MaxStep(step))) => {
+                format!("dasslHybridMaxStep{step:e}")
+            }
             Self::Integration(Integration::Gbode) => "gbode".into(),
             Self::Integration(Integration::GbodeMaxStepSeconds(MaxStep(step))) => {
                 format!("gbodeMaxStep{step:e}")
@@ -142,8 +146,9 @@ impl Control {
             Self::Integration(Integration::MaxStepSeconds(step)) => {
                 Some(SolverOption::Dassl(step.flag()))
             }
-            Self::Integration(Integration::DasslHybrid) => {
-                Some(SolverOption::Dassl("-nls=hybrid".into()))
+            Self::Integration(Integration::DasslHybrid) => Some(SolverOption::hybrid(None)),
+            Self::Integration(Integration::DasslHybridMaxStepSeconds(step)) => {
+                Some(SolverOption::hybrid(Some(step)))
             }
             Self::Integration(Integration::Gbode) => Some(SolverOption::Gbode(None)),
             Self::Integration(Integration::GbodeMaxStepSeconds(step)) => {
@@ -174,6 +179,15 @@ enum SolverOption {
 }
 
 impl SolverOption {
+    fn hybrid(step: Option<MaxStep>) -> Self {
+        let mut flags = String::from("-nls=hybrid");
+        if let Some(step) = step {
+            flags.push(' ');
+            flags.push_str(&step.flag());
+        }
+        Self::Dassl(flags)
+    }
+
     fn apply(self, settings: &mut OmcSimSettings, options: &mut String) -> Option<()> {
         if settings.method.as_deref() != Some("dassl") || settings.simflags.as_deref() != Some("") {
             return None;

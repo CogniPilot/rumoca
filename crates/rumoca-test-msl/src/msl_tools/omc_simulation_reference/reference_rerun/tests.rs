@@ -129,6 +129,11 @@ fn integration_controls_preserve_the_grid_and_require_the_reported_settings() {
     base.number_of_intervals = Some(4);
     for (profile, method, flags) in [
         (Integration::DasslHybrid, "dassl", "-nls=hybrid"),
+        (
+            Integration::DasslHybridMaxStepSeconds(MaxStep::try_from(1e-4).unwrap()),
+            "dassl",
+            "-nls=hybrid -maxStepSize=1e-4",
+        ),
         (Integration::Gbode, "gbode", ""),
         (
             Integration::GbodeMaxStepSeconds(MaxStep::try_from(1e-4).unwrap()),
