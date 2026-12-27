@@ -6,6 +6,7 @@
 //! side. Ambiguous aliases, duplicate targets, self-dependencies, structured
 //! families, and cycles remain residual owners.
 
+mod alias_order;
 pub(crate) mod families;
 #[cfg(test)]
 mod indexed_alias_tests;
@@ -440,36 +441,21 @@ pub(crate) fn exact_row_major_family_body<'dae>(
 /// one deterministic root, and the later dependency proof rejects cycles.
 fn append_oriented_aliases<'dae>(
     candidates: &mut Vec<DefinitionCandidate<'dae>>,
-    mut aliases: Vec<AliasCandidate<'dae>>,
+    aliases: Vec<AliasCandidate<'dae>>,
 ) {
-    let mut claimed = candidates
+    if aliases.is_empty() {
+        return;
+    }
+    let claimed = candidates.iter().map(|(_, target, _)| target.index());
+    let endpoints = aliases
         .iter()
-        .map(|(_, target, _)| target.index())
-        .collect::<HashSet<_>>();
-    while !aliases.is_empty() {
-        let oriented = aliases.iter().position(|(_, (lhs, _, rhs, _))| {
-            claimed.contains(&lhs.index()) != claimed.contains(&rhs.index())
+        .map(|(_, (left, _, right, _))| (left.index(), right.index()));
+    for (index, target) in alias_order::AliasOrder::new(claimed, endpoints) {
+        let (equation, (lhs, lhs_expression, rhs, rhs_expression)) = aliases[index];
+        candidates.push(match target {
+            alias_order::Target::Left => (equation, lhs, rhs_expression),
+            alias_order::Target::Right => (equation, rhs, lhs_expression),
         });
-        let index = oriented.unwrap_or_else(|| {
-            aliases
-                .iter()
-                .position(|(_, (lhs, _, rhs, _))| {
-                    !claimed.contains(&lhs.index()) && !claimed.contains(&rhs.index())
-                })
-                .unwrap_or(0)
-        });
-        let (equation, (lhs, lhs_expression, rhs, rhs_expression)) = aliases.swap_remove(index);
-        let lhs_claimed = claimed.contains(&lhs.index());
-        let rhs_claimed = claimed.contains(&rhs.index());
-        let candidate = match (lhs_claimed, rhs_claimed) {
-            (true, false) => Some((equation, rhs, lhs_expression)),
-            (false, true) | (false, false) => Some((equation, lhs, rhs_expression)),
-            (true, true) => None,
-        };
-        if let Some(candidate) = candidate {
-            claimed.insert(candidate.1.index());
-            candidates.push(candidate);
-        }
     }
 }
 
