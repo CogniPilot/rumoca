@@ -266,7 +266,8 @@ impl<'facts, 'dae> HolonomicProofWalk<'facts, 'dae> {
         on_residual: bool,
     ) -> bool {
         match coordinate {
-            dae::CoordinateView::Parameter(_) | dae::CoordinateView::Time => true,
+            value if super::super::differentiation::held_between_events(value) => true,
+            dae::CoordinateView::Time => true,
             dae::CoordinateView::Input(input) => {
                 self.facts.input_derivative(input.index(), order).is_some()
             }

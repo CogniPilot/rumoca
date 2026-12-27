@@ -1,0 +1,198 @@
+//! Build the external reference only for an explicit work–precision comparison.
+
+use crate::{run_status, verify_cmd::cargo_target_dir};
+use anyhow::{Context, Result};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Args {
+    /// Use an existing Rumoca executable instead of building the release CLI.
+    #[arg(long)]
+    rumoca: Option<PathBuf>,
+    /// Use an existing production BDF benchmark executable.
+    #[arg(long)]
+    runtime: Option<PathBuf>,
+    /// Compare only production BDF and Diffsol BDF on heat equations of these sizes.
+    #[arg(long, num_args = 1.., value_parser = clap::value_parser!(u32).range(2..), conflicts_with_all = ["rumoca", "julia"])]
+    bdf_sizes: Vec<u32>,
+    /// Number of solves per timed sample.
+    #[arg(long)]
+    repeats: Option<std::num::NonZeroU32>,
+    /// Independent rounds with alternating method order (default 3).
+    #[arg(long)]
+    rounds: Option<std::num::NonZeroU32>,
+    /// Override the tolerance sweep, for example --tolerances 1e-4 1e-6.
+    #[arg(long, num_args = 1.., value_parser = tolerance)]
+    tolerances: Vec<String>,
+    /// Include OrdinaryDiffEq Tsit5 using this Julia executable.
+    #[arg(long)]
+    julia: Option<PathBuf>,
+}
+
+fn tolerance(value: &str) -> Result<String, String> {
+    if value.parse::<f64>().is_ok_and(|v| v.is_finite() && v > 0.0) {
+        Ok(value.to_owned())
+    } else {
+        Err("expected a finite positive tolerance".to_owned())
+    }
+}
+
+pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
+    let source = root.join("benches/solvers");
+    let target = cargo_target_dir(root);
+    let work = target.join("bench/solvers");
+    let runtime = match &args.runtime {
+        Some(path) => path
+            .canonicalize()
+            .with_context(|| format!("resolve {}", path.display()))?,
+        None => build(
+            root,
+            &target,
+            "rumoca-solver-bdf",
+            "rumoca-bdf-benchmark",
+            Product::Example,
+        )?,
+    };
+    let reference = build(
+        &source.join("diffsol"),
+        &work.join("diffsol"),
+        "diffsol-benchmark",
+        "diffsol-benchmark",
+        Product::Binary,
+    )?;
+    let mut comparison = Command::new("python3");
+    comparison
+        .current_dir(root)
+        .arg(source.join("compare_steps.py"))
+        .arg("--runtime")
+        .arg(runtime)
+        .arg("--diffsol")
+        .arg(reference);
+    if args.bdf_sizes.is_empty() {
+        build_step_benches(root, &target, &work, args)?;
+        comparison
+            .arg("--stiff")
+            .arg(work.join("Stiff/step_bench"))
+            .arg("--oscillator")
+            .arg(work.join("Oscillator/step_bench"));
+    } else {
+        comparison
+            .arg("--bdf-sizes")
+            .args(args.bdf_sizes.iter().map(u32::to_string));
+    }
+    if let Some(count) = args.repeats {
+        comparison.arg("--repeats").arg(count.to_string());
+    }
+    if let Some(count) = args.rounds {
+        comparison.arg("--rounds").arg(count.to_string());
+    }
+    if !args.tolerances.is_empty() {
+        comparison.arg("--tolerances").args(&args.tolerances);
+    }
+    if let Some(julia) = &args.julia {
+        comparison.arg("--julia").arg(julia);
+    }
+    run_status(comparison)
+}
+
+fn build_step_benches(root: &Path, target: &Path, work: &Path, args: &Args) -> Result<()> {
+    let rumoca = match &args.rumoca {
+        Some(path) => path
+            .canonicalize()
+            .with_context(|| format!("resolve {}", path.display()))?,
+        None => build(root, target, "rumoca", "rumoca", Product::Binary)?,
+    };
+    for problem in ["Stiff", "Oscillator"] {
+        let mut step = Command::new("bash");
+        step.current_dir(root)
+            .env("RUMOCA", &rumoca)
+            .arg(root.join("benches/solvers").join("build-step-bench.sh"))
+            .arg(problem)
+            .arg(work.join(problem));
+        run_status(step)?;
+    }
+    Ok(())
+}
+
+enum Product {
+    Binary,
+    Example,
+}
+
+fn build(
+    root: &Path,
+    target: &Path,
+    package: &str,
+    name: &str,
+    product: Product,
+) -> Result<PathBuf> {
+    let (kind, output) = match product {
+        Product::Binary => ("--bin", target.join("release")),
+        Product::Example => ("--example", target.join("release/examples")),
+    };
+    let mut build = Command::new("cargo");
+    build
+        .current_dir(root)
+        .args([
+            "build",
+            "--release",
+            "--locked",
+            "--package",
+            package,
+            kind,
+            name,
+        ])
+        .arg("--target-dir")
+        .arg(target);
+    run_status(build)?;
+    Ok(output.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        Cli, Commands,
+        verify_cmd::{VerifyArgs, VerifyCommand},
+    };
+    use clap::Parser;
+
+    #[test]
+    fn solver_benchmark_selects_the_reference_only_on_explicit_invocation() {
+        let invocation = ["xtask", "verify", "solver-benchmark"];
+        let args = [
+            "--repeats",
+            "3",
+            "--rounds",
+            "5",
+            "--bdf-sizes",
+            "8",
+            "32",
+            "--tolerances",
+            "1e-4",
+            "1e-7",
+        ];
+        let cli = Cli::try_parse_from(invocation.into_iter().chain(args)).unwrap();
+        let Commands::Verify(VerifyArgs {
+            command: VerifyCommand::SolverBenchmark(benchmark),
+        }) = cli.command
+        else {
+            panic!("expected the solver benchmark");
+        };
+        assert_eq!(benchmark.repeats.unwrap().get(), 3);
+        assert_eq!(benchmark.rounds.unwrap().get(), 5);
+        assert_eq!(benchmark.bdf_sizes, [8, 32]);
+        assert_eq!(benchmark.tolerances, ["1e-4", "1e-7"]);
+        for bad in [
+            ["--repeats", "0"],
+            ["--rounds", "0"],
+            ["--bdf-sizes", "1"],
+            ["--bdf-sizes", "-2"],
+            ["--tolerances", "0"],
+            ["--tolerances", "NaN"],
+            ["--tolerances", "inf"],
+        ] {
+            assert!(Cli::try_parse_from(invocation.into_iter().chain(bad)).is_err());
+        }
+    }
+}

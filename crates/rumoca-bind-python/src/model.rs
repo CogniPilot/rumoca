@@ -467,7 +467,7 @@ impl Model {
         // Release the GIL for the solve; `attach` is cheap when already held.
         // Bind `&Dae` before the closure so it captures a `Send` reference, not
         // the `!Send` `Rc`. The solver-neutral dispatcher honors `solver_mode`
-        // (auto/bdf via diffsol, rk-like via rk45), applying overrides identically.
+        // (auto/bdf via bdf, rk-like via rk45), applying overrides identically.
         let dae = &self.result.dae;
         let started = Instant::now();
         let sim = Python::attach(|py| py.detach(|| simulate_with_diagnostics(dae, &opts)))

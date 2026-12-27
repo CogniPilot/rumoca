@@ -3,9 +3,11 @@
 use super::*;
 
 mod condition_batches;
+mod guarded;
 mod root_batches;
 #[cfg(test)]
 mod tests;
+mod unchanged;
 
 #[derive(Clone)]
 pub(super) struct CompiledPrograms {
@@ -53,6 +55,19 @@ impl ProgramExecution {
             Self::Numeric(_) | Self::Direct(_) => None,
             Self::Observed(code) => code.observed_message(action),
         }
+    }
+}
+
+impl CompiledProgram {
+    fn call(
+        &self,
+        point: RowEvalPoint<'_>,
+        tables: &[rumoca_core::ExternalTableData],
+        values: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        self.expression
+            .call(point, tables, values)
+            .map_err(|error| admitted_compiled_error("lifecycle program", &[self.span], error))
     }
 }
 
@@ -192,6 +207,19 @@ impl CompiledPrograms {
                 &source.model().problem.events.action_conditions
             }
         };
+        // Only numeric actions can use a shared entry. Retained assertions
+        // bind a message and condition to the same observed invocation.
+        if matches!(which, solve::RetainedAssertionSource::ActionConditions)
+            && block.row_count() > 1
+            && backend.selects_programs()
+            && (0..block.row_count()).all(|index| {
+                source
+                    .event_program(which, index)
+                    .is_some_and(|program| !program.has_observations())
+            })
+        {
+            return Self::new("event_action_conditions", block, backend);
+        }
         let mut programs = Vec::new();
         for index in 0..block.row_count() {
             let program =
@@ -265,9 +293,7 @@ impl CompiledPrograms {
             0.0,
             "compiled lifecycle outputs",
         )?;
-        code.expression
-            .call(point, tables, &mut values)
-            .map_err(|error| admitted_compiled_error("lifecycle program", &[code.span], error))?;
+        code.call(point, tables, &mut values)?;
         copy_runtime_values_into(out, &values, "compiled lifecycle output commit")
     }
 
@@ -309,8 +335,10 @@ pub(super) struct CompiledLifecycle {
     dynamic_deadlines: CompiledPrograms,
     runtime_assignments: CompiledPrograms,
     post_commit_assignments: CompiledPrograms,
-    pub(super) guarded: Box<[Rc<dyn CompiledSolveExpression>]>,
-    pub(super) condition_memory: Option<condition_batches::ConditionMemoryBatch>,
+    pub(super) guarded: guarded::GuardedPrograms,
+    pub(super) settle: condition_batches::SettleBatches,
+    pub(super) structured_settle: condition_batches::SettleBatches,
+    pub(super) condition_memory: Option<condition_batches::DiscreteBatch>,
 }
 
 impl CompiledLifecycle {
@@ -321,7 +349,7 @@ impl CompiledLifecycle {
         source: &solve::SolveExecutionSource,
         (visible, visible_plan): (&solve::ScalarProgramBlock, Option<&VisibleValuePlan>),
         root_plan: Option<&RootConditionPlan>,
-        structured: &solve::ScalarProgramBlock,
+        structured: &PreparedStructuredDiscreteRows,
         guarded: &[PreparedGuardedAssignmentProgram],
         backend: &dyn SolveExecutionBackend,
         (discrete_rhs, coverage): (
@@ -332,28 +360,7 @@ impl CompiledLifecycle {
         let model = source.model();
         let discrete = &model.problem.discrete;
         let compile = |label, block| CompiledPrograms::new(label, block, backend);
-        let guarded = guarded
-            .iter()
-            .enumerate()
-            .map(|(index, prepared)| {
-                let block = solve::ScalarProgramBlock::with_program_spans(
-                    vec![prepared.program().to_vec()],
-                    vec![prepared.span()],
-                )
-                .map_err(|error| EvalSolveError::InvalidRow {
-                    message: error.to_string(),
-                    span: Some(prepared.span()),
-                })?;
-                backend.compile_expression(&block).map_err(|message| {
-                    EvalSolveError::CompiledExecution {
-                        message: format!(
-                            "required guarded assignment {index} could not be lowered: {message}"
-                        ),
-                        span: Some(prepared.span()),
-                    }
-                })
-            })
-            .collect::<Result<Box<[_]>, _>>()?;
+        let guarded = guarded::GuardedPrograms::prepare(discrete, coverage, guarded, backend)?;
         let roots = Rc::new(CompiledPrograms::event(
             source,
             solve::RetainedAssertionSource::RootConditions,
@@ -377,8 +384,9 @@ impl CompiledLifecycle {
             values: RefCell::default(),
             staged: RefCell::default(),
         });
+        let discrete_code = compile("discrete_rhs", &discrete.rhs)?;
+        let structured_code = compile("structured_discrete_rhs", structured.rhs.block())?;
         Ok(Self {
-            discrete: compile("discrete_rhs", &discrete.rhs)?,
             clock_intermediates: compile(
                 "clock_intermediates",
                 &discrete.clock_partition_intermediates,
@@ -392,7 +400,14 @@ impl CompiledLifecycle {
             roots,
             root_selections,
             root_expression,
-            structured: compile("structured_discrete_rhs", structured)?,
+            structured_settle: condition_batches::SettleBatches::structured(
+                discrete,
+                structured,
+                coverage,
+                &structured_code,
+                backend,
+            )?,
+            structured: structured_code,
             initialization_updates: compile(
                 "initialization_updates",
                 model.problem.initialization.update_rhs(),
@@ -407,12 +422,21 @@ impl CompiledLifecycle {
                 &discrete.post_commit_assignment_rhs,
             )?,
             guarded,
-            condition_memory: condition_batches::ConditionMemoryBatch::prepare(
+            settle: condition_batches::SettleBatches::prepare(
                 model,
                 discrete_rhs,
                 coverage,
+                &discrete_code,
                 backend,
             )?,
+            condition_memory: condition_batches::DiscreteBatch::prepare(
+                model,
+                discrete_rhs,
+                coverage,
+                &discrete_code,
+                backend,
+            )?,
+            discrete: discrete_code,
         })
     }
 }
@@ -480,6 +504,24 @@ impl ScalarExecutionView<'_> {
             &selections.evaluated
         };
         Some(selection.as_ref()?.call(self, &lifecycle.roots, point, out))
+    }
+
+    /// A complete observation may use the numeric whole-block entry unless
+    /// its instance or parameter receipts need individual program visits.
+    pub(super) fn eval_complete_action_conditions(
+        &self,
+        point: RowEvalPoint<'_>,
+        out: &mut [f64],
+    ) -> Option<Result<(), RuntimeSolveError>> {
+        let code = &self.scalar.lifecycle()?.event_conditions;
+        if matches!(
+            self.instance_parameter_access,
+            InstanceParameterAccess::Observe(_)
+        ) || !self.scalar.parameter_assertion_receipts.borrow().is_empty()
+        {
+            return None;
+        }
+        code.call_whole(point, self.model.external_tables.as_slice(), out)
     }
 
     pub(super) fn event_action_message(

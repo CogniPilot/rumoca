@@ -6,7 +6,7 @@
 //! order and rejects a deliberately degraded sampler.
 //!
 //! [`HermiteStepIntegrator`] is that unrelated solver. It shares no type with
-//! Diffsol or RK45: it is a classical four-stage Runge-Kutta step with a cubic
+//! Bdf or RK45: it is a classical four-stage Runge-Kutta step with a cubic
 //! Hermite continuous extension, written against nothing but
 //! [`MeIntegratorBackend`] and the retained [`MeDerivativeHandle`]. Because it
 //! is test-only it can never become a production path, and because it knows no

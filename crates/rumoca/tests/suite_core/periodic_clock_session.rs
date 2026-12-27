@@ -243,3 +243,37 @@ fn the_hello_event_carries_the_engine_receipt_on_the_wire() {
         serde_json::json!({"engine": "cranelift", "refusal": null, "declined": []})
     );
 }
+
+const SCHEDULED_ENTRY: &str = r#"
+model ScheduledEntry
+  Real stamp(start=0.5, fixed=true);
+  parameter Real divisor=0;
+  output Real x;
+equation
+  when sample(0.5, 3) then
+    stamp = time;
+  end when;
+  x = if time < 0.5 then 0 else if time < stamp + 0.1 then time - stamp else 1/divisor;
+end ScheduledEntry;
+"#;
+
+#[test]
+fn a_time_event_can_activate_a_guarded_relation_in_batch_and_live_sessions() {
+    let dae = dae_of(SCHEDULED_ENTRY, "ScheduledEntry");
+    let batch = simulate_with_diagnostics(&dae, &options(0.55)).unwrap();
+    let x = batch.names.iter().position(|name| name == "x").unwrap();
+    let last = *batch.data[x].last().unwrap();
+    assert!((last - 0.05).abs() < 1e-12, "x={last}");
+
+    let mut live = SimulationSession::new(&dae, options(1.0)).unwrap();
+    live.advance_to(0.55).unwrap();
+    assert!((get(&live, "x") - last).abs() < 1e-12);
+}
+
+#[test]
+fn event_entry_cannot_hide_a_division_in_the_settled_arm() {
+    let dae = dae_of(SCHEDULED_ENTRY, "ScheduledEntry");
+    let error = simulate_with_diagnostics(&dae, &options(0.7))
+        .expect_err("the division is selected after the second crossing");
+    assert!(error.to_string().contains("non-finite"), "{error}");
+}

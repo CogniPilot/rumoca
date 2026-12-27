@@ -114,8 +114,8 @@ pub(crate) fn list_targets() -> Vec<Target> {
 }
 
 /// Solvers available in this build. The Python extension always compiles
-/// `rumoca-sim` with the `solver-diffsol` feature (see `Cargo.toml`), so the
-/// implicit (diffsol) family is present alongside the always-available explicit
+/// `rumoca-sim` with the `solver-bdf` feature (see `Cargo.toml`), so the
+/// implicit (bdf) family is present alongside the always-available explicit
 /// `rk-like` solver.
 pub(crate) fn list_solvers() -> Vec<SolverInfo> {
     let implicit = |id: &str| SolverInfo {

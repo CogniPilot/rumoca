@@ -1900,12 +1900,8 @@ mod tests {
         let tree = ClassTree::default();
         let class_index = ast::ClassDefIndex::from_tree(&tree);
 
-        let packages = component_type_alias_packages(
-            &overlay,
-            &tree,
-            &class_index,
-            &rustc_hash::FxHashSet::default(),
-        );
+        let packages =
+            component_type_alias_packages(&overlay, &tree, &class_index, &Context::new());
         assert!(
             matches!(packages, Err(FlattenError::MissingSourceContext { .. })),
             "the type-alias lookup must refuse the component, not skip it"

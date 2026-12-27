@@ -2,7 +2,7 @@
 //! reader's browser calls: `prepare_gpu_simulation` for the default GPU path,
 //! the live-input rewrite of the Interactive toggle, and `simulate_model` for
 //! the CPU path offered when WebGPU is unavailable.
-#![cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#![cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 
 use super::user_guide_samples::{finite_sample_grid, finite_vector};
 use super::*;

@@ -5,6 +5,7 @@ symmetrize
 quadraticForm
 quadraticFormDerivative
 contractionResidual
+LU2
 factorDense
 solveFactoredDense
 solve

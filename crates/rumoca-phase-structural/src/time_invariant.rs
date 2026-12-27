@@ -72,11 +72,6 @@ impl TimeInvariance {
         &self.algebraics
     }
 
-    /// Whether any algebraic variable is parameter-constant.
-    pub(crate) fn has_invariant_algebraic(&self) -> bool {
-        self.algebraics.iter().any(|&flag| flag)
-    }
-
     /// Whether `expression` holds the same value at every instant.
     pub(crate) fn expression<'dae>(
         &self,
@@ -130,13 +125,7 @@ fn expression_is_time_invariant<'dae>(
     let invariant = |operand| expression_is_time_invariant(view, operand, scope);
     let all = |operands: dae::ExpressionOperands<'dae>| operands.iter().all(invariant);
     match node.operation() {
-        dae::ExpressionOperation::Literal(
-            dae::DaeLiteral::Real(_)
-            | dae::DaeLiteral::Integer(_)
-            | dae::DaeLiteral::Boolean(_)
-            | dae::DaeLiteral::Enumeration(_),
-        )
-        | dae::ExpressionOperation::Range(_) => true,
+        dae::ExpressionOperation::Literal(_) | dae::ExpressionOperation::Range(_) => true,
         dae::ExpressionOperation::Coordinate(coordinate) => {
             coordinate_is_time_invariant(coordinate, scope.algebraics)
         }

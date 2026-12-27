@@ -10,7 +10,7 @@ pub(super) fn eval_scoped_string_condition_with_depth(
         return None;
     }
 
-    if let Some(val) = expr_to_bool(condition) {
+    if let Some(val) = expr_to_bool(condition).or_else(|| env.outer_boolean(condition)) {
         return Some(val);
     }
 

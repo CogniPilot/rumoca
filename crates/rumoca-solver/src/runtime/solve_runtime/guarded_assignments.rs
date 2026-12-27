@@ -1,4 +1,5 @@
 use super::ScalarExecutionView;
+use super::support::publish_changed_range;
 use rumoca_eval_solve as solve_eval;
 use rumoca_ir_solve as solve;
 
@@ -10,35 +11,47 @@ use super::event_update::DiscretePreSnapshot;
 /// execution reads a preceding row's writes. Check complete execution reads
 /// (including branch guards and checked effects), not only output dependencies.
 pub(super) fn can_read_frozen_event_entry(discrete: &solve::DiscreteSolveSystem) -> bool {
-    let mut prior_y = solve::IndexIntervals::default();
-    let mut prior_p = solve::IndexIntervals::default();
     let ordered_clocked = !discrete.clock_partition_order.is_empty();
-    for owner in &discrete.guarded_assignments {
-        if ordered_clocked && owner.is_clock_owned() {
-            continue;
-        }
-        if !prior_y.is_empty()
+    let mut writes = GuardedWrites::default();
+    discrete
+        .guarded_assignments
+        .iter()
+        .filter(|owner| !(ordered_clocked && owner.is_clock_owned()))
+        .all(|owner| writes.admit(owner))
+}
+
+#[derive(Default)]
+pub(super) struct GuardedWrites {
+    prior_y: solve::IndexIntervals,
+    prior_p: solve::IndexIntervals,
+}
+
+impl GuardedWrites {
+    /// Extend the independent prefix only while every executed read is
+    /// disjoint from its writes. A failed proof ends this prefix.
+    pub(super) fn admit(&mut self, owner: &solve::GuardedAssignmentProgram) -> bool {
+        if !self.prior_y.is_empty()
             && !solve::StructuralPattern::derive_execution_y_dependency_ranges(
                 owner.program(),
                 Some(owner.span()),
             )
-            .is_ok_and(|reads| reads.intersection(&prior_y).is_empty())
+            .is_ok_and(|reads| reads.intersection(&self.prior_y).is_empty())
         {
             return false;
         }
-        if !prior_p.is_empty()
+        if !self.prior_p.is_empty()
             && !solve::StructuralPattern::derive_execution_p_dependency_ranges(
                 owner.program(),
                 Some(owner.span()),
             )
-            .is_ok_and(|reads| reads.intersection(&prior_p).is_empty())
+            .is_ok_and(|reads| reads.intersection(&self.prior_p).is_empty())
         {
             return false;
         }
         for range in owner.target_ranges() {
             let (writes, start) = match range.base() {
-                solve::ScalarSlot::Y { index, .. } => (&mut prior_y, index),
-                solve::ScalarSlot::P { index, .. } => (&mut prior_p, index),
+                solve::ScalarSlot::Y { index, .. } => (&mut self.prior_y, index),
+                solve::ScalarSlot::P { index, .. } => (&mut self.prior_p, index),
                 _ => return false,
             };
             let Some(end) = start.checked_add(range.count()) else {
@@ -46,8 +59,8 @@ pub(super) fn can_read_frozen_event_entry(discrete: &solve::DiscreteSolveSystem)
             };
             *writes = writes.union(&solve::IndexIntervals::range(start, end));
         }
+        true
     }
-    true
 }
 
 impl ScalarExecutionView<'_> {
@@ -106,18 +119,12 @@ impl ScalarExecutionView<'_> {
                 ))
             })?;
         if let Some(lifecycle) = self.scalar.lifecycle() {
-            let compiled = lifecycle.guarded.get(program_index).ok_or_else(|| {
-                RuntimeSolveError::solve_ir("guarded assignment has no prepared source")
-            })?;
-            let mut values =
-                super::zero_runtime_values(prepared.output_count(), "guarded assignment outputs")?;
-            compiled
-                .call(y, p, t, self.model.external_tables.as_slice(), &mut values)
-                .map_err(|error| {
-                    super::admitted_compiled_error("guarded assignment", &[prepared.span()], error)
-                })?;
-            *out = values;
-            return Ok(());
+            return lifecycle.guarded.one(
+                program_index,
+                super::RowEvalPoint { y, p, t },
+                self.model.external_tables.as_slice(),
+                out,
+            );
         }
         if let Some(compiled) = self
             .scalar
@@ -276,19 +283,6 @@ impl ScalarExecutionView<'_> {
     }
 }
 
-/// Copy `source` into `target` when any lane's bits differ, and say whether
-/// they did.
-fn publish_changed_range(target: &mut [f64], source: &[f64]) -> bool {
-    let changed = target
-        .iter()
-        .zip(source)
-        .any(|(target, source)| target.to_bits() != source.to_bits());
-    if changed {
-        target.copy_from_slice(source);
-    }
-    changed
-}
-
 fn guarded_destination_range<'a>(
     range: solve::GuardedAssignmentTargetRange,
     y: &'a mut [f64],
@@ -332,11 +326,14 @@ fn guarded_relation_override(
 }
 
 #[cfg(test)]
-mod frozen_event_entry_tests {
+pub(super) mod frozen_event_entry_tests {
     use super::*;
     use crate::SolveRuntime;
 
-    fn reads_parameter(index: usize, destination: usize) -> solve::GuardedAssignmentProgram {
+    pub(in crate::runtime::solve_runtime) fn reads_parameter(
+        index: usize,
+        destination: usize,
+    ) -> solve::GuardedAssignmentProgram {
         let span = rumoca_core::Span::from_offsets(
             rumoca_core::SourceId::from_source_name("guarded_event_read.mo"),
             1,

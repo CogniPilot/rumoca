@@ -66,7 +66,7 @@ fmi-derivative-operation = ["precompiled-runtime", "rumoca-sim/fmi-derivative-op
 browser-profile = ["rumoca-core/browser-profile"]
 default = ["console_error_panic_hook"]
 # The full web build is the browser-safe simulation build: explicit rk45 only.
-# Diffsol must NOT be added here — it pulls the Pulp relaxed-SIMD graph, which
+# Bdf must NOT be added here — it pulls the Pulp relaxed-SIMD graph, which
 # is not safe in all browsers (guarded by
 # architecture_hardening_test::test_bind_wasm_full_web_uses_browser_safe_solver_graph).
 full-web = ["precompiled-runtime", "sim-rk45", "native-assignments"]
@@ -77,7 +77,7 @@ native-assignments = ["dep:rumoca-sim", "rumoca-sim/native-fmi-ls", "dep:rumoca-
 # once-built product and the existing browser graph does not enable this.
 native-fmi-ls-build = ["native-assignments", "rumoca-sim/native-fmi-ls-build"]
 sim-wasm = ["dep:rumoca-sim", "rumoca-sim/wasm-solvers"]
-sim-diffsol = ["dep:rumoca-sim", "rumoca-sim/solver-diffsol", "dep:sha2"]
+sim-bdf = ["dep:rumoca-sim", "rumoca-sim/solver-bdf", "dep:sha2"]
 precompiled-runtime = ["sim-rk45", "rumoca-sim/precompiled-runtime"]
 sim-rk45 = ["dep:rumoca-sim", "rumoca-sim/solver-rk45", "dep:sha2"]
 wasm-rayon = ["dep:wasm-bindgen-rayon"]

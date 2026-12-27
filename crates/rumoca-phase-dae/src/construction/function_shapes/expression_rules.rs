@@ -277,20 +277,12 @@ fn field_access_shape(
                 concrete_dimensions(shape, span, "record field coordinate")
             }
             RecordArrayFieldPlan::Projection {
-                coordinates,
+                extents,
                 shape,
                 subscripts,
                 ..
             } => {
-                let extent = u32::try_from(coordinates.len()).map_err(|_| {
-                    ToDaeError::unsupported_flat(
-                        "function shape proof",
-                        "record-array projection extent exceeds the DAE shape domain",
-                        span,
-                    )
-                })?;
-                let mut projected = Vec::with_capacity(shape.len() + 1);
-                projected.push(extent);
+                let mut projected = extents.dimensions().to_vec();
                 projected.extend(concrete_dimensions(
                     shape,
                     span,
@@ -545,6 +537,21 @@ fn builtin_shape(
         return shape;
     }
     match function {
+        BuiltinFunction::Initial if arguments.is_empty() => Ok(Vec::new()),
+        BuiltinFunction::Edge | BuiltinFunction::Change if arguments.len() == 1 => {
+            // The history-operator certificate independently proves the
+            // selected reference, role and primitive type (MLS §3.7.5).
+            let shape = expression_shape(&arguments[0], values, function_result)?;
+            if shape.is_empty() {
+                Ok(shape)
+            } else {
+                Err(ToDaeError::unsupported_flat(
+                    "function shape proof",
+                    format!("{} requires a scalar argument", function.name()),
+                    span,
+                ))
+            }
+        }
         BuiltinFunction::Vector => vector_shape(arguments, values, function_result, span),
         BuiltinFunction::Transpose => transpose_shape(arguments, values, function_result, span),
         BuiltinFunction::Diagonal => diagonal_shape(arguments, values, function_result, span),

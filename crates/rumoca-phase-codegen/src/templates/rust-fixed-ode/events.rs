@@ -559,8 +559,13 @@ fn locate(
 // Time events: static instants and periodic clock ticks.
 // ---------------------------------------------------------------------------
 
+fn ev_time_tolerance(a: f64, b: f64) -> f64 {
+    let scale = a.abs().max(b.abs());
+    (TIME_MATCH_TOLERANCE * (1.0 + scale)).min(f64::EPSILON.sqrt() * scale)
+}
+
 fn ev_time_match(a: f64, b: f64) -> bool {
-    (a - b).abs() <= TIME_MATCH_TOLERANCE * (1.0 + a.abs().max(b.abs()))
+    a == b || (a.is_finite() && b.is_finite() && (a - b).abs() <= ev_time_tolerance(a, b))
 }
 
 fn time_in_window(event: f64, current: f64, target: f64) -> bool {
@@ -572,12 +577,12 @@ fn clock_tick_time(clock: &Clock, tick: f64) -> f64 {
 }
 
 fn clock_active(clock: &Clock, t: f64) -> bool {
-    if !clock.period.is_finite() || !clock.phase.is_finite() || clock.period <= 0.0 || t + clock.period < clock.phase {
+    if !clock.period.is_finite() || !clock.phase.is_finite() || clock.period <= 0.0 || !t.is_finite() {
         return false;
     }
     let ticks = (t - clock.phase) / clock.period;
     let tick = ticks.round();
-    tick >= 0.0 && ev_time_match(ticks, tick)
+    tick >= 0.0 && tick.is_finite() && ev_time_match(clock_tick_time(clock, tick), t)
 }
 
 /// The first tick of `clock` after `current` and within `target`.
@@ -594,7 +599,7 @@ fn clock_next(clock: &Clock, current: f64, target: f64) -> Result<Option<f64>, S
         if at > target && !ev_time_match(at, target) {
             return Ok(None);
         }
-        let first_distinct = current + TIME_MATCH_TOLERANCE * (1.0 + at.abs().max(current.abs()));
+        let first_distinct = current + ev_time_tolerance(at, current);
         let next = (((first_distinct - clock.phase) / clock.period).floor() + 1.0).max(tick + 1.0).max(0.0);
         if !next.is_finite() || next <= tick {
             return Ok(None);
@@ -1114,7 +1119,7 @@ fn ev_relation_settle(
             }
         }
         if let Some(surface) = history.repeats(y, p) {
-            if !ev_mode_search(events, surface, time, y, p)? {
+            if !ev_mode_search(events, surface, time, y, p, false)? {
                 return Ok(());
             }
             history.clear();
@@ -1207,10 +1212,11 @@ impl EvHistory {
 /// The relations to search: those whose memory changed over the recorded
 /// passes, and every relation reading a coordinate one of them reads, less
 /// the relations Solve IR lists in `PASS_FIXED_ROOTS`.
-fn ev_mode_candidates(surface: &EvSurface, p: &Parameters, candidates: &mut [usize; MODE_SLOTS]) -> usize {
+fn ev_mode_candidates(surface: &EvSurface, p: &Parameters, candidates: &mut [usize; ROOT_SLOTS], committed: bool) -> usize {
     let mut cycling = [false; ROOT_SLOTS];
     let mut joined = [false; ROOT_SLOTS];
     for root in 0..N_ROOTS {
+        if committed && !ROOT_ALGEBRAIC[root] { continue; }
         if let Some(memory) = ROOT_MEMORY[root] {
             cycling[root] = (0..surface.count).any(|k| surface.p[k][SURFACE_ROOT_OFFSETS[root]].to_bits() != p[memory].to_bits());
         }
@@ -1230,14 +1236,17 @@ fn ev_mode_candidates(surface: &EvSurface, p: &Parameters, candidates: &mut [usi
     }
     let mut count = 0;
     for root in 0..N_ROOTS {
-        if joined[root] && ROOT_MEMORY[root].is_some() {
-            if count < MODE_LIMIT {
-                candidates[count] = root;
-            }
+        if joined[root] && ROOT_MEMORY[root].is_some() && (!committed || ROOT_ALGEBRAIC[root]) {
+            candidates[count] = root;
             count += 1;
         }
     }
     count
+}
+
+/// The all-false mode also covers neighborhoods wider than a machine word.
+fn ev_mode_side(mode: usize, k: usize) -> f64 {
+    if mode != 0 && mode >> k & 1 == 1 { 1.0 } else { 0.0 }
 }
 
 /// Whether assigning `mode`'s sides to the candidates gives a coordinate on
@@ -1249,52 +1258,65 @@ fn ev_mode_consistent(
     p: &mut Parameters,
     candidates: &[usize],
     mode: usize,
+    committed: bool,
 ) -> Result<bool, SimError> {
-    let side = |k: usize| if mode >> k & 1 == 1 { 1.0 } else { 0.0 };
     for (k, &root) in candidates.iter().enumerate() {
         if let Some(memory) = ROOT_MEMORY[root] {
-            p[memory] = side(k);
+            p[memory] = ev_mode_side(mode, k);
         }
     }
     // The runtime assignments alias relation memory; evaluate them in this
     // mode before projecting it (relation_memory.rs mode_is_consistent).
-    if ev_runtime_assignments(time, y, p).is_err() || refresh_algebraics(time, y, p).is_err() {
+    if committed {
+        if ev_project_committed(time, y, p).is_err() {
+            return Ok(false);
+        }
+    } else if ev_runtime_assignments(time, y, p).is_err() || refresh_algebraics(time, y, p).is_err() {
         return Ok(false);
     }
     let roots = ev_roots(time, y, p)?;
     Ok(candidates.iter().enumerate().all(|(k, &root)| {
         let value = ev_orient_root(roots[root], ROOT_ZERO[root]);
-        value == 0.0 || ev_memory_value(value) == side(k)
+        value == 0.0 || ev_memory_value(value) == ev_mode_side(mode, k)
     }))
 }
 
 /// The first joint mode of the cycling relations that is consistent, pinned
-/// as overrides; `false` when none is, which keeps the current side.
+/// as overrides. Only an exhaustive search may keep the current side.
 fn ev_mode_search(
     events: &mut EventMemory,
     surface: &EvSurface,
     time: Scalar,
     y: &mut State,
     p: &mut Parameters,
+    committed: bool,
 ) -> Result<bool, SimError> {
-    let mut candidates = [0; MODE_SLOTS];
-    let count = ev_mode_candidates(surface, p, &mut candidates);
-    if count == 0 || count > MODE_LIMIT {
-        // The iteration cycles among more relations than the search covers.
+    let mut candidates = [0; ROOT_SLOTS];
+    let count = ev_mode_candidates(surface, p, &mut candidates, committed);
+    if count == 0 || MODE_LIMIT == 0 {
         return Err(SimError::EventIteration);
     }
+    let exhaustive = count <= MODE_LIMIT && count < usize::BITS as usize;
+    let attempts = if exhaustive { 1_usize << count } else { 1 };
     let candidates = &candidates[..count];
     let (base_y, base_p) = (*y, *p);
-    for mode in 0..(1_usize << count) {
-        if ev_mode_consistent(time, y, p, candidates, mode)? {
+    for mode in 0..attempts {
+        if ev_mode_consistent(time, y, p, candidates, mode, committed)? {
             events.overrides.retain(|root, _| !candidates.contains(&root));
             for (c, &root) in candidates.iter().enumerate() {
-                events.overrides.push(root, if mode >> c & 1 == 1 { 1.0 } else { 0.0 });
+                events.overrides.push(root, ev_mode_side(mode, c));
             }
             return Ok(true);
         }
         *y = base_y;
         *p = base_p;
+    }
+    // Keeping the current side after pre advances is valid only on a common
+    // projected coordinate. A discontinuous oscillation has no committed view.
+    if !exhaustive || (committed && surface.y[..surface.count].iter().any(|prior| {
+        prior.iter().zip(y.iter()).any(|(a, b)| ev_value_changed(*a, *b))
+    })) {
+        return Err(SimError::EventIteration);
     }
     Ok(false)
 }
@@ -1368,7 +1390,7 @@ fn ev_iterate_passes(
             break;
         }
         if let Some(surface) = history.repeats(y, p) {
-            if !ev_mode_search(events, surface, time, y, p)? {
+            if !ev_mode_search(events, surface, time, y, p, false)? {
                 settled = true;
                 break;
             }
@@ -1386,19 +1408,47 @@ fn ev_iterate_passes(
     ev_check_assertions(time, y, &held)?;
     ev_release_pulses(time, y, p)?;
     let committed_p = *p;
-    let mut history = false;
+    let mut advanced = false;
     for lane in 0..PRE_LANES.len() {
         let value = ev_pre_source(y, &committed_p, lane);
-        history |= ev_value_changed(p[PRE_LANES[lane].dest], value);
+        advanced |= ev_value_changed(p[PRE_LANES[lane].dest], value);
         p[PRE_LANES[lane].dest] = value;
     }
-    if !canonicalize || !history {
+    if !canonicalize || !advanced {
         return Ok(());
     }
+    ev_settle_committed(events, &mut history, time, y, p)
+}
+
+fn ev_project_committed(time: Scalar, y: &mut State, p: &mut Parameters) -> Result<(), SimError> {
+    ev_rows(post_commit_values, POST_COMMIT_TARGETS, time, y, p)?;
+    ev_projection(time, y, p)?;
+    Ok(())
+}
+
+fn ev_settle_committed(
+    events: &mut EventMemory,
+    history: &mut EvHistory,
+    time: Scalar,
+    y: &mut State,
+    p: &mut Parameters,
+) -> Result<(), SimError> {
+    history.clear();
+    let mut relations = false;
     for _ in 0..FIXED_POINT_CAP {
-        ev_rows(post_commit_values, POST_COMMIT_TARGETS, time, y, p)?;
-        ev_projection(time, y, p)?;
-        let relations = ev_relation_refresh(events, time, y, p, true)?;
+        ev_project_committed(time, y, p)?;
+        if relations {
+            if let Some(surface) = history.repeats(y, p) {
+                if !ev_mode_search(events, surface, time, y, p, true)?
+                    && !ev_rows(post_commit_values, POST_COMMIT_TARGETS, time, y, p)? {
+                    return Ok(());
+                }
+                history.clear();
+                relations = false;
+                continue;
+            }
+        }
+        relations = ev_relation_refresh(events, time, y, p, true)?;
         // The coordinate is certified; its derived rows must agree with it.
         let changed = ev_rows(post_commit_values, POST_COMMIT_TARGETS, time, y, p)?;
         if !changed && !relations {

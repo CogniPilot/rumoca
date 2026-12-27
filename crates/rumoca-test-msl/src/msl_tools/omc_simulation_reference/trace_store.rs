@@ -439,10 +439,10 @@ impl TraceStore {
         Ok(values)
     }
 
-    /// Write the store as the pretty JSON of the [`SimTrace`] it holds,
-    /// byte for byte, one channel in memory at a time.
-    pub(super) fn write_pretty_json(&self, path: &Path) -> Result<()> {
-        crate::msl_tools::common::write_pretty_json(path, self)
+    /// Emit compact [`SimTrace`] JSON one channel at a time. Indentation at
+    /// every sample competes with the spill needed to score the same trace.
+    pub(super) fn write_trace_json(&self, path: &Path) -> Result<()> {
+        crate::msl_tools::common::write_compact_json(path, self)
     }
 }
 

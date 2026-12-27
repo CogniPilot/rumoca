@@ -706,7 +706,7 @@ impl ScalarExecutionView<'_> {
         project_algebraics: &mut ProjectAlgebraics<'_>,
     ) -> Result<ModeSearch, RuntimeSolveError> {
         let limit = self.event_schedule().mode_search_relations();
-        let candidates = self.mode_candidates(history, input.p)?;
+        let candidates = self.mode_candidates(history, input.p, pass)?;
         if candidates.is_empty() {
             let roots = changed_pass_fixed_roots(&self.model.problem.events, history, input.p);
             if !roots.is_empty() {
@@ -717,11 +717,12 @@ impl ScalarExecutionView<'_> {
         for (root, _) in &candidates {
             roots.push(*root);
         }
-        if candidates.is_empty() || candidates.len() > limit {
-            return Ok(ModeSearch::Unsearched { roots, limit });
+        let attempts = mode_attempts(candidates.len(), limit);
+        if attempts == 0 {
+            return Ok(ModeSearch::Incomplete { roots, limit });
         }
         let (base_y, base_p) = (input.y.to_vec(), input.p.to_vec());
-        for mode in 0..(1usize << candidates.len()) {
+        for mode in 0..attempts {
             let sides = mode_sides(mode, candidates.len());
             // The overrides that hold this mode while it is tested are the
             // ones that pin it when it is taken.
@@ -738,6 +739,11 @@ impl ScalarExecutionView<'_> {
             }
             input.y.copy_from_slice(&base_y);
             input.p.copy_from_slice(&base_p);
+        }
+        // A failed first candidate alone proves nothing about the other
+        // modes. Only exhaustive failure authorizes a surface settle.
+        if attempts == 1 {
+            return Ok(ModeSearch::Incomplete { roots, limit });
         }
         Ok(ModeSearch::NoneConsistent { roots })
     }
@@ -766,10 +772,22 @@ impl ScalarExecutionView<'_> {
         match search {
             ModeSearch::Found => Ok(true),
             ModeSearch::NoneConsistent { roots } => {
+                // A discontinuous oscillation has no canonical post-event
+                // view. Exhausting the search alone cannot certify one.
+                if matches!(pass, RelationPass::Committed)
+                    && history
+                        .iter()
+                        .any(|(prior, _)| crate::runtime_values_changed(prior, input.y, input.tol))
+                {
+                    return Err(RuntimeSolveError::solve_ir(format!(
+                        "committed relation cycle {roots:?} has distinct projected coordinates at t={}",
+                        input.t
+                    )));
+                }
                 crate::runtime::fallbacks::note_relation_surface(&roots);
                 Ok(false)
             }
-            ModeSearch::Unsearched { roots, limit } => Err(RuntimeSolveError::solve_ir(format!(
+            ModeSearch::Incomplete { roots, limit } => Err(RuntimeSolveError::solve_ir(format!(
                 "event iteration at t={} cycles among relations {roots:?}, which the \
                  mode search (limit {limit} relations) cannot cover",
                 input.t
@@ -792,6 +810,7 @@ impl ScalarExecutionView<'_> {
         &self,
         history: &std::collections::VecDeque<(Vec<f64>, Vec<f64>)>,
         p: &[f64],
+        pass: RelationPass,
     ) -> Result<Vec<(usize, usize)>, RuntimeSolveError> {
         let events = &self.model.problem.events;
         let fixed = &events.pass_fixed_relation_roots;
@@ -800,7 +819,11 @@ impl ScalarExecutionView<'_> {
             .iter()
             .enumerate()
             .filter_map(|(root, target)| match target {
-                Some(solve::ScalarSlot::P { index, .. }) if fixed.binary_search(&root).is_err() => {
+                Some(solve::ScalarSlot::P { index, .. })
+                    if fixed.binary_search(&root).is_err()
+                        && (!matches!(pass, RelationPass::Committed)
+                            || self.algebraic_relation(root)) =>
+                {
                     Some((root, *index))
                 }
                 _ => None,
@@ -827,6 +850,90 @@ impl ScalarExecutionView<'_> {
             .collect())
     }
 
+    // Settle only the owners allowed to read the selected mode in this phase.
+    // After pre advances, replaying the event's discrete rows would fire edges twice.
+    fn project_mode(
+        &self,
+        pass: RelationPass,
+        input: &mut DiscreteRowsSettleInput<'_>,
+        overrides: &mut Vec<(usize, f64)>,
+        project: &mut ProjectAlgebraics<'_>,
+    ) -> Result<(), RuntimeSolveError> {
+        match pass {
+            RelationPass::Event {
+                row_filter,
+                event_iteration,
+            } => {
+                self.run_runtime_assignments(input)?;
+                self.settle_discrete_step(input, row_filter, event_iteration, overrides, project)?;
+            }
+            RelationPass::Committed => {
+                self.settle_derived_rows(input)?;
+            }
+        }
+        project(input.y, input.p)?;
+        Ok(())
+    }
+
+    fn settle_derived_rows(
+        &self,
+        input: &mut DiscreteRowsSettleInput<'_>,
+    ) -> Result<bool, RuntimeSolveError> {
+        self.apply_post_commit_assignments_until_stable(
+            input.y,
+            input.p,
+            input.t,
+            input.tol,
+            input.max_iters,
+        )
+    }
+
+    /// After history advances, certify the projection *under* the current
+    /// relation memories before testing them. A cycle must retain a projected
+    /// point and its own side, never the next side with the preceding point.
+    pub(super) fn settle_committed_event_view(
+        &self,
+        input: &mut DiscreteRowsSettleInput<'_>,
+        overrides: &mut Vec<(usize, f64)>,
+        project: &mut ProjectAlgebraics<'_>,
+    ) -> Result<(), RuntimeSolveError> {
+        let mut history = std::collections::VecDeque::new();
+        let window = self.event_schedule().relation_surface_window();
+        let mut relations_changed = false;
+        for _ in 0..input.max_iters {
+            self.project_mode(RelationPass::Committed, input, overrides, project)?;
+            let pinned_mode = if relations_changed
+                && on_relation_surface(&mut history, window, input.y, input.p, input.tol)
+            {
+                let pinned = self.resolve_relation_cycle(
+                    &history,
+                    input,
+                    RelationPass::Committed,
+                    overrides,
+                    project,
+                )?;
+                history.clear();
+                relations_changed = false;
+                pinned
+            } else {
+                relations_changed = self
+                    .update_algebraic_relation_memory_from_solver_y_except_overrides(
+                        input.t, input.y, input.p, overrides,
+                    )?;
+                false
+            };
+            // The projection may have changed a coordinate read by a derived
+            // row. Any new parameter value needs its own projection.
+            if !pinned_mode && !self.settle_derived_rows(input)? && !relations_changed {
+                return Ok(());
+            }
+        }
+        Err(RuntimeSolveError::solve_ir(format!(
+            "post-commit derived event view did not converge at t={}",
+            input.t
+        )))
+    }
+
     /// Run what a relation pass runs with `mode` assigned, and report whether
     /// every candidate relation then takes its assigned side. The discrete
     /// rows settle under the assigned sides before the projection: a row
@@ -849,28 +956,10 @@ impl ScalarExecutionView<'_> {
         for ((_, index), side) in candidates.iter().zip(sides) {
             input.p[*index] = *side;
         }
-        // Candidate relation memory feeds runtime aliases used by the projection.
-        // Evaluate those aliases in this mode before certifying its coordinates.
-        match self.run_runtime_assignments(input) {
+        match self.project_mode(pass, input, &mut overrides, project_algebraics) {
             Err(error @ RuntimeSolveError::CompiledExecution { .. }) => return Err(error),
             Err(_) => return Ok(false),
-            Ok(_) => {}
-        }
-        match self.settle_discrete_step(
-            input,
-            pass.row_filter,
-            pass.event_iteration,
-            &mut overrides,
-            project_algebraics,
-        ) {
-            Err(error @ RuntimeSolveError::CompiledExecution { .. }) => return Err(error),
-            Err(_) => return Ok(false),
-            Ok(_) => {}
-        }
-        match project_algebraics(input.y, input.p) {
-            Err(error @ RuntimeSolveError::CompiledExecution { .. }) => return Err(error),
-            Err(_) => return Ok(false),
-            Ok(_) => {}
+            Ok(()) => {}
         }
         let roots = self.eval_root_conditions_from_solver_y(input.t, input.y, input.p)?;
         let domains = &self.model.problem.events.root_zero_domains;
@@ -1070,6 +1159,15 @@ impl ScalarExecutionView<'_> {
         Ok(released || changed)
     }
 
+    fn algebraic_relation(&self, root: usize) -> bool {
+        self.model
+            .problem
+            .events
+            .root_relation_refresh_roles
+            .get(root)
+            == Some(&solve::RootRelationRefreshRole::AlgebraicDependent)
+    }
+
     pub(crate) fn update_algebraic_relation_memory_from_solver_y_except_overrides(
         &self,
         t: f64,
@@ -1078,14 +1176,7 @@ impl ScalarExecutionView<'_> {
         root_relation_overrides: &mut Vec<(usize, f64)>,
     ) -> Result<bool, RuntimeSolveError> {
         let roots = self.eval_root_conditions_from_solver_y(t, y, p)?;
-        let algebraic = |root_index| {
-            self.model
-                .problem
-                .events
-                .root_relation_refresh_roles
-                .get(root_index)
-                .is_some_and(|role| *role == solve::RootRelationRefreshRole::AlgebraicDependent)
-        };
+        let algebraic = |index| self.algebraic_relation(index);
         let released =
             self.release_reversed_relation_overrides(&roots, root_relation_overrides, algebraic)?;
         let changed = self.update_root_relation_memory_from_values_where(
@@ -1696,14 +1787,17 @@ fn on_relation_surface(
 
 /// The relation pass a cycle was found in: how it settles its discrete rows.
 #[derive(Clone, Copy)]
-struct RelationPass {
-    row_filter: EventUpdateRowFilter,
-    event_iteration: usize,
+enum RelationPass {
+    Event {
+        row_filter: EventUpdateRowFilter,
+        event_iteration: usize,
+    },
+    Committed,
 }
 
 impl RelationPass {
     const fn new(row_filter: EventUpdateRowFilter, event_iteration: usize) -> Self {
-        Self {
+        Self::Event {
             row_filter,
             event_iteration,
         }
@@ -1737,9 +1831,8 @@ enum ModeSearch {
     Found,
     /// Every joint mode of these roots was projected and none was consistent.
     NoneConsistent { roots: Vec<usize> },
-    /// The cycle has no relation candidates, or more than `limit`, so it was
-    /// not searched.
-    Unsearched { roots: Vec<usize>, limit: usize },
+    /// No consistent mode was found within a non-exhaustive search.
+    Incomplete { roots: Vec<usize>, limit: usize },
     /// Every relation that changed across the cycle is fixed for a pass: the
     /// values change only as `pre` advances, so no mode of a pass settles them.
     PreDriven { roots: Vec<usize> },
@@ -1777,12 +1870,25 @@ fn drop_overrides_of(overrides: &mut Vec<(usize, f64)>, roots: &[usize]) {
     *overrides = kept;
 }
 
+/// With at least one candidate there are at least two joint modes.
+/// Above the exhaustive limit the first can still be checked in full.
+fn mode_attempts(count: usize, limit: usize) -> usize {
+    if count == 0 || limit == 0 {
+        0
+    } else if count > limit || count >= usize::BITS as usize {
+        1
+    } else {
+        1usize << count
+    }
+}
+
 /// The relation sides one joint mode assigns: bit `k` of `mode` picks the
 /// upper side for candidate `k`.
-fn mode_sides(mode: usize, count: usize) -> Vec<f64> {
+fn mode_sides(mut mode: usize, count: usize) -> Vec<f64> {
     let mut sides = Vec::with_capacity(count);
-    for bit in 0..count {
-        sides.push(if mode >> bit & 1 == 1 { 1.0 } else { 0.0 });
+    for _ in 0..count {
+        sides.push((mode & 1) as f64);
+        mode >>= 1;
     }
     sides
 }
@@ -1826,5 +1932,27 @@ mod override_tests {
             vec![(3, 1.0), (5, 1.0), (1, 1.0), (4, 0.0)]
         );
         assert_eq!(mode_overrides(&[], &[7], &[1.0]), vec![(7, 1.0)]);
+    }
+}
+
+#[cfg(test)]
+mod mode_tests {
+    use super::{mode_attempts, mode_sides};
+
+    #[test]
+    fn the_search_budget_distinguishes_empty_partial_and_exhaustive() {
+        assert_eq!(mode_attempts(0, 4), 0);
+        assert_eq!(mode_attempts(3, 0), 0);
+        assert_eq!(mode_attempts(1, 4), 2);
+        assert_eq!(mode_attempts(4, 4), 16);
+        assert_eq!(mode_sides(5, 4), [1.0, 0.0, 1.0, 0.0]);
+        assert_eq!(mode_attempts(5, 4), 1);
+    }
+
+    #[test]
+    fn the_first_mode_covers_a_neighborhood_wider_than_a_machine_word() {
+        let count = usize::BITS as usize + 10;
+        assert_eq!(mode_attempts(count, 4), 1);
+        assert_eq!(mode_sides(0, count), vec![0.0; count]);
     }
 }

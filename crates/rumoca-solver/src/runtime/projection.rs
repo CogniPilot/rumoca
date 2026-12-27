@@ -6,6 +6,7 @@ mod converged_correction;
 mod homotopy;
 mod initial;
 mod initial_diagnostics;
+mod initial_directions;
 mod manifold;
 mod plan;
 mod scaling;
@@ -34,10 +35,11 @@ use block_step::{
 };
 use converged_correction::Correction;
 use initial_diagnostics::initial_projection_error;
+pub(crate) use initial_directions::{InitialDirections, InitialProductSink};
 use scaling::{
     CertificateScales, OriginRowScales, algebraic_block_measures, algebraic_block_scales,
-    algebraic_plan_row_scales, fallback_targets, initial_block_fallback_scales,
-    initial_residual_scales, jacobian_row_scales, model_variable_scale,
+    algebraic_plan_row_scales, fallback_targets, initial_block_coordinate_scales,
+    initial_block_row_scales, initial_residual_scales, jacobian_row_scales, model_variable_scale,
     origin_bounded_residual_converged, scaled_residual_converged, scaled_residual_norm,
     scaled_tolerance,
 };
@@ -311,11 +313,14 @@ pub(crate) trait ImplicitProjectionModel {
         scaled_newton_delta(system)
     }
 
+    /// On success overwrite every entry in the block's correction vector.
+    /// The caller discards its contents when the torn solve declines.
     fn solve_affine_torn_delta(
         &self,
         _block_index: usize,
         _system: ScaledNewtonSystem<'_>,
-    ) -> Option<DVector<f64>> {
+        _: &mut DVector<f64>,
+    ) -> Option<()> {
         None
     }
 
@@ -512,36 +517,6 @@ pub(crate) enum KernelAnswer {
     TornJacobianSingular,
 }
 
-/// Receives one Jacobian column, with its position among the requested
-/// columns.
-pub(crate) type JacobianColumnSink<'a> =
-    dyn FnMut(usize, &[f64]) -> Result<(), RuntimeSolveError> + 'a;
-
-/// Evaluate `eval(seed, out)` along each unit direction `y_indices[column]` of
-/// a `seed_len`-value seed into an `out_len`-value buffer, handing each result
-/// to `column` in order.
-pub(crate) fn unit_jacobian_columns(
-    (seed_len, out_len): (usize, usize),
-    y_indices: &[usize],
-    mut eval: impl FnMut(&[f64], &mut [f64]) -> Result<(), RuntimeSolveError>,
-    column: &mut JacobianColumnSink<'_>,
-) -> Result<(), RuntimeSolveError> {
-    let mut seed = vec![0.0; seed_len];
-    let mut jvp = vec![0.0; out_len];
-    for (col, y_idx) in y_indices.iter().copied().enumerate() {
-        if y_idx >= seed.len() {
-            return Err(RuntimeSolveError::solve_ir(format!(
-                "initial projection Jacobian references y index {y_idx}, but the model has only {seed_len} variables"
-            )));
-        }
-        seed[y_idx] = 1.0;
-        eval(&seed, &mut jvp)?;
-        seed[y_idx] = 0.0;
-        column(col, &jvp)?;
-    }
-    Ok(())
-}
-
 pub(crate) trait AlgebraicProjectionModel: ImplicitProjectionModel {
     /// The initialization residual at `(y, p, t)`. With `rows`, only those
     /// entries are exact and the others unspecified: a model evaluating its
@@ -558,6 +533,17 @@ pub(crate) trait AlgebraicProjectionModel: ImplicitProjectionModel {
 
     fn initial_residual_len(&self) -> usize;
     fn initial_target(&self, row_idx: usize) -> Option<solve::ScalarSlot>;
+
+    /// Solver coordinate directly constrained in its own units by this row.
+    fn initial_coordinate_constraint(&self, _row: usize) -> Option<usize> {
+        None
+    }
+
+    /// Whether a successful block scale measurement may be used for the
+    /// final residual at the same point, with no intervening writes.
+    fn initial_scales_repeatable(&self) -> bool {
+        false
+    }
 
     /// Compiler-derived structure for one initialization projection block.
     fn initial_projection_block_structure(
@@ -591,24 +577,19 @@ pub(crate) trait AlgebraicProjectionModel: ImplicitProjectionModel {
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError>;
 
-    /// The initialization residual's Jacobian columns at one point: for each
-    /// `y_indices[column]`, the directional derivative along that unit
-    /// direction of a `seed_len`-value seed, exact on `rows` (every row when
-    /// `None`), handed to `column` in order. Each column is [`Self::eval_initial_jacobian_v`]
-    /// along that direction; a model that prepares the point before
-    /// differentiating can prepare it once for every column.
-    fn eval_initial_jacobian_columns(
+    /// Evaluate a batch of directions at one point. The batch owns the
+    /// translation from each directional product to its requested columns.
+    fn eval_initial_products(
         &self,
         (y, p, t): (&[f64], &[f64], f64),
         seed_len: usize,
-        (rows, y_indices): (Option<&[usize]>, &[usize]),
-        column: &mut JacobianColumnSink<'_>,
+        directions: InitialDirections<'_>,
+        sink: &mut InitialProductSink<'_>,
     ) -> Result<(), RuntimeSolveError> {
-        unit_jacobian_columns(
+        directions.evaluate(
             (seed_len, self.initial_residual_len()),
-            y_indices,
-            |seed, out| self.eval_initial_jacobian_v(y, p, t, seed, rows, out),
-            column,
+            |seed, out| self.eval_initial_jacobian_v(y, p, t, seed, directions.rows(), out),
+            sink,
         )
     }
 
@@ -707,52 +688,7 @@ fn project_algebraic_seed_with_plan_inner<M: ImplicitProjectionModel>(
             seed[y_index] = 0.0;
         }
     }
-    let mut row_scales = Vec::new();
-    for (block_index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
-        let block_residual = block_jacobian_v_rows(
-            model,
-            (y, args.parameters, args.time),
-            seed,
-            (block_index, block),
-            "algebraic seed projection",
-        )?;
-        let linearization = model.algebraic_seed_linearization(block_index, block, y, args)?;
-        let rhs = DVector::from_iterator(
-            block.rows.len(),
-            block_residual.into_iter().map(|value| -value),
-        );
-        let Some(solution) = linearization.solve(&rhs) else {
-            linearization.trace_singular(model, block_index, block, y, args, &rhs);
-            if let Some((unknowns, mode)) = singular_mode(block, args.parameters) {
-                return Err(RuntimeSolveError::SingularActiveMode { unknowns, mode });
-            }
-            return Err(RuntimeSolveError::DirectionalDerivativeUnavailable {
-                reason: singular_block_reason(model, block),
-            });
-        };
-        for (y_index, value) in block
-            .y_indices
-            .iter()
-            .copied()
-            .zip(solution.iter().copied())
-        {
-            if !value.is_finite() {
-                return Err(RuntimeSolveError::DirectionalDerivativeUnavailable {
-                    reason: format!(
-                        "algebraic projection produced a non-finite sensitivity for y[{y_index}]"
-                    ),
-                });
-            }
-            seed[y_index] = value;
-        }
-        row_scales.extend(linearization.row_scales(
-            model,
-            block_index,
-            (block, Some(&plan.blocks)),
-            seed,
-        ));
-    }
-    seed_linearization::certify_with_refinement(model, plan, y, args, seed, row_scales)
+    seed_linearization::solve_direction(model, plan, y, (args, singular_mode), seed)
 }
 
 pub(crate) fn project_algebraics_with_plan<M: ImplicitProjectionModel>(
@@ -957,8 +893,8 @@ fn begin_block_call(site: Option<usize>, rows: usize) -> Option<super::fallbacks
 
 /// Solve a coupled block by its constructor-provided tearing when one is
 /// present. The torn solve iterates Newton over the tear variables and recovers
-/// the rest by exact back-substitution; it either converges the block or
-/// declines and restores `y`, so the dense path stays a faithful fallback.
+/// the rest by exact back-substitution. An unsettled update needs a
+/// correction in the complete system. A decline restores the incoming point.
 fn try_torn_algebraic_block<M: ImplicitProjectionModel>(
     model: &M,
     y: &mut [f64],
@@ -1054,7 +990,7 @@ fn project_algebraic_block<M: ImplicitProjectionModel>(
     // and corpus-pin gates rather than by any runtime cross-check (there is no
     // second ground truth to compare against, and re-solving densely would give
     // back the cost the tearing removes).
-    if let Some(update) = try_torn_algebraic_block(
+    let reduced = try_torn_algebraic_block(
         model,
         y,
         p,
@@ -1062,7 +998,8 @@ fn project_algebraic_block<M: ImplicitProjectionModel>(
         (block_index, block),
         tol,
         certify_coordinates,
-    )? {
+    )?;
+    if let Some(update) = reduced.filter(|update| update.settled) {
         return Ok(update);
     }
     if block.tearing.is_some() {
@@ -1081,7 +1018,7 @@ fn project_algebraic_block<M: ImplicitProjectionModel>(
     {
         return Ok(update);
     }
-    project_algebraic_residual_block(
+    let mut update = project_algebraic_residual_block(
         model,
         y,
         p,
@@ -1089,7 +1026,9 @@ fn project_algebraic_block<M: ImplicitProjectionModel>(
         (block, block_index),
         policy,
         declined_residual,
-    )
+    )?;
+    update.changed |= reduced.is_some_and(|prior| prior.changed);
+    Ok(update)
 }
 
 /// `known` is the one-row residual a declined singleton assignment already
@@ -1161,7 +1100,7 @@ fn project_algebraic_residual_block<M: ImplicitProjectionModel>(
             ProjectionFallback::JacobianDeclined,
         );
         if !residual_converged
-            && nudge_singular_zero_seed(y, block, &jacobian.as_dense(), &variable_scales)
+            && nudge_singular_zero_seed(y, &block.y_indices, &jacobian.as_dense(), &variable_scales)
         {
             return Ok(ProjectionBlockUpdate {
                 changed: true,
@@ -1200,7 +1139,7 @@ fn project_algebraic_residual_block<M: ImplicitProjectionModel>(
     // regular iterate instead of reporting a false non-convergence.
     if !update.changed
         && !residual_converged
-        && nudge_singular_zero_seed(y, block, &jacobian.as_dense(), &variable_scales)
+        && nudge_singular_zero_seed(y, &block.y_indices, &jacobian.as_dense(), &variable_scales)
     {
         return Ok(ProjectionBlockUpdate {
             changed: true,
@@ -1229,18 +1168,18 @@ fn project_algebraic_residual_block<M: ImplicitProjectionModel>(
 /// non-stalled block is left unchanged. Returns whether any unknown moved.
 fn nudge_singular_zero_seed(
     y: &mut [f64],
-    block: &solve::AlgebraicProjectionBlock,
+    y_indices: &[usize],
     jacobian: &DMatrix<f64>,
     variable_scales: &[f64],
 ) -> bool {
-    if jacobian.ncols() != block.y_indices.len() {
+    if jacobian.ncols() != y_indices.len() {
         return false;
     }
     let vanished_row = jacobian
         .row_iter()
         .any(|row| row.iter().all(|entry| *entry == 0.0));
     let mut nudged = false;
-    for (column, y_index) in block.y_indices.iter().copied().enumerate() {
+    for (column, y_index) in y_indices.iter().copied().enumerate() {
         let Some(slot) = y.get_mut(y_index) else {
             continue;
         };
@@ -1627,22 +1566,33 @@ fn implicit_selected_residuals<M: ImplicitProjectionModel + ?Sized>(
     context: &str,
 ) -> Result<Vec<f64>, RuntimeSolveError> {
     let mut selected = vec![0.0; rows.len()];
-    if model.eval_implicit_residual_rows(rows, (y, p, t), &mut selected)? {
-        return Ok(selected);
+    write_selected_residual_rows(model, (y, p, t), rows, context, &mut selected)?;
+    Ok(selected)
+}
+
+fn write_selected_residual_rows<M: ImplicitProjectionModel + ?Sized>(
+    model: &M,
+    (y, p, t): (&[f64], &[f64], f64),
+    rows: &[usize],
+    context: &str,
+    selected: &mut [f64],
+) -> Result<(), RuntimeSolveError> {
+    assert_eq!(rows.len(), selected.len());
+    if model.eval_implicit_residual_rows(rows, (y, p, t), selected)? {
+        return Ok(());
     }
-    selected.clear();
-    for row in rows {
-        let Some(value) = model.eval_implicit_residual_row(*row, y, p, t)? else {
+    for (slot, &row) in selected.iter_mut().zip(rows) {
+        let Some(value) = model.eval_implicit_residual_row(row, y, p, t)? else {
             let mut residual = vec![0.0; y.len()];
             model.eval_residual(y, p, t, &mut residual)?;
-            return rows
-                .iter()
-                .map(|row| residual_at(&residual, *row, context))
-                .collect();
+            for (slot, &row) in selected.iter_mut().zip(rows) {
+                *slot = residual_at(&residual, row, context)?;
+            }
+            return Ok(());
         };
-        selected.push(value);
+        *slot = value;
     }
-    Ok(selected)
+    Ok(())
 }
 
 fn implicit_selected_jacobian_v_rows(
@@ -1654,19 +1604,32 @@ fn implicit_selected_jacobian_v_rows(
     rows: &[usize],
     context: &str,
 ) -> Result<Vec<f64>, RuntimeSolveError> {
-    let mut selected = Vec::with_capacity(rows.len());
-    for row in rows {
-        let Some(value) = model.eval_implicit_jacobian_v_row(*row, y, p, t, v)? else {
+    let mut selected = vec![0.0; rows.len()];
+    write_selected_jacobian_rows(model, (y, p, t), v, rows, context, &mut selected)?;
+    Ok(selected)
+}
+
+fn write_selected_jacobian_rows(
+    model: &dyn ImplicitProjectionModel,
+    (y, p, t): (&[f64], &[f64], f64),
+    v: &[f64],
+    rows: &[usize],
+    context: &str,
+    selected: &mut [f64],
+) -> Result<(), RuntimeSolveError> {
+    assert_eq!(rows.len(), selected.len());
+    for (slot, &row) in selected.iter_mut().zip(rows) {
+        let Some(value) = model.eval_implicit_jacobian_v_row(row, y, p, t, v)? else {
             let mut jvp = vec![0.0; y.len()];
             model.eval_jacobian_v(y, p, t, v, &mut jvp)?;
-            return rows
-                .iter()
-                .map(|row| residual_at(&jvp, *row, context))
-                .collect();
+            for (slot, &row) in selected.iter_mut().zip(rows) {
+                *slot = residual_at(&jvp, row, context)?;
+            }
+            return Ok(());
         };
-        selected.push(value);
+        *slot = value;
     }
-    Ok(selected)
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1806,8 +1769,9 @@ impl<M: AlgebraicProjectionModel> ImplicitProjectionModel
         &self,
         block_index: usize,
         system: ScaledNewtonSystem<'_>,
-    ) -> Option<DVector<f64>> {
-        self.model.solve_affine_torn_delta(block_index, system)
+        out: &mut DVector<f64>,
+    ) -> Option<()> {
+        self.model.solve_affine_torn_delta(block_index, system, out)
     }
 }
 
@@ -1824,6 +1788,14 @@ impl<M: AlgebraicProjectionModel> AlgebraicProjectionModel
     ) -> Result<(), RuntimeSolveError> {
         let (y, p) = self.split_values(values)?;
         self.model.eval_initial_residual(y, p, t, rows, out)
+    }
+
+    fn initial_scales_repeatable(&self) -> bool {
+        self.model.initial_scales_repeatable()
+    }
+
+    fn initial_coordinate_constraint(&self, row: usize) -> Option<usize> {
+        self.model.initial_coordinate_constraint(row)
     }
 
     fn initial_residual_len(&self) -> usize {
@@ -1858,16 +1830,16 @@ impl<M: AlgebraicProjectionModel> AlgebraicProjectionModel
         self.model.eval_initial_jacobian_v(y, p, t, v, rows, out)
     }
 
-    fn eval_initial_jacobian_columns(
+    fn eval_initial_products(
         &self,
         (values, _p, t): (&[f64], &[f64], f64),
         seed_len: usize,
-        selection: (Option<&[usize]>, &[usize]),
-        column: &mut JacobianColumnSink<'_>,
+        directions: InitialDirections<'_>,
+        sink: &mut InitialProductSink<'_>,
     ) -> Result<(), RuntimeSolveError> {
         let (y, p) = self.split_values(values)?;
         self.model
-            .eval_initial_jacobian_columns((y, p, t), seed_len, selection, column)
+            .eval_initial_products((y, p, t), seed_len, directions, sink)
     }
 
     fn eval_initial_target_value(
@@ -1957,31 +1929,4 @@ pub(super) fn assert_same_bits(left: &[f64], right: &[f64], context: &str) {
             assert_eq!(a.to_bits(), b.to_bits(), "{context}: scalar {index}");
         }
     }
-}
-
-/// Block `block_index`'s rows' directional derivatives along `v`, in
-/// block row order: the fused block entry when the model has one, else the
-/// per-row evaluation.
-pub(super) fn block_jacobian_v_rows(
-    model: &dyn ImplicitProjectionModel,
-    (y, p, t): (&[f64], &[f64], f64),
-    v: &[f64],
-    (block_index, block): (usize, &solve::AlgebraicProjectionBlock),
-    context: &str,
-) -> Result<Vec<f64>, RuntimeSolveError> {
-    let mut fused = vec![0.0; block.rows.len()];
-    if model.eval_block_jacobian_v(block_index, (y, p, t), v, &mut fused) {
-        #[cfg(debug_assertions)]
-        {
-            let rows = implicit_selected_jacobian_v_rows(model, y, p, t, v, &block.rows, context)?;
-
-            assert_same_bits(
-                &fused,
-                &rows,
-                "a fused block directional derivative is its rows' bit for bit",
-            );
-        }
-        return Ok(fused);
-    }
-    implicit_selected_jacobian_v_rows(model, y, p, t, v, &block.rows, context)
 }

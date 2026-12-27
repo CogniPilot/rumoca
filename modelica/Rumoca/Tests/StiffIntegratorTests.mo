@@ -27,6 +27,14 @@ model StiffIntegratorTests "Published integrator orders, error control, and hist
     dx := -10*x;
   end linearDecay;
 
+  function affineTracking
+    extends DE.RightHandSide;
+  algorithm
+    dx := {1-1000*(x[1]-t)};
+  end affineTracking;
+
+  Real tracked[1], trackingError[1];
+  Boolean trackingSolved;
   Real rosEnd[1], rosEstimate[1];
   Boolean rosSolved;
   Real rejected[1], rejectedStep, retrySize;
@@ -41,6 +49,17 @@ model StiffIntegratorTests "Published integrator orders, error control, and hist
   Real ndfBase[1], ndfPredictor[1], ndfScale, ndfErrorCoefficient;
   Real bdfBase[1], bdfScale;
 equation
+  assert(max(abs(DE.BackwardDifferences.firstStep(1,0.2,1e-6)-{0.5,0.5})) < 1e-14
+    and max(abs(DE.BackwardDifferences.firstStep(1,5000,1e-6)-{0.01,1.0})) < 1e-14,
+    "The first step and grid safety use the same weighted rate probe");
+  assert(DE.BackwardDifferences.growthLimit(8,1,2,1) == 0.0625
+    and DE.BackwardDifferences.growthLimit(8,3,4,1) == 0
+    and DE.BackwardDifferences.growthLimit(8,0,0,5) == 0,
+    "Only an isolated expanding mode bounds the step");
+  assert(abs(DE.BackwardDifferences.gridStep(0.5, 1.1)-0.5) < 1e-14
+    and abs(DE.BackwardDifferences.gridStep(0.5, 1.25)-0.625) < 1e-14
+    and abs(DE.BackwardDifferences.gridStep(0.5, 1.8)-0.9) < 1e-14,
+    "Small increases keep the current grid and larger ones use the permitted spacing");
   (explicitEnd,explicitError,explicitDense) = DE.Tsitouras.trial(
     function polynomial(),1,{1,0.2},0.5);
   explicitMiddle = DE.interpolateStep({1,0.2},0.5,explicitDense,0.4);
@@ -57,6 +76,10 @@ equation
     {0,-1,-2},[0;1;4],{0},1,false);
   (rosEnd,rosEstimate,rosSolved) = DE.Rosenbrock2.trial(
     function linearDecay(),0,{1},0.2,{-10},[-10]);
+  (tracked,trackingError,trackingSolved) = DE.Rosenbrock2.trial(
+    function affineTracking(),0,{0},0.25,{1},[-1000],{1000});
+  assert(trackingSolved and abs(tracked[1]-0.25) < 1e-12 and abs(trackingError[1]) < 1e-12,
+    "The augmented Rosenbrock stages exactly track an affine solution");
   (rejected,rejectedStep,retrySize,,,rejectedDerivativeAvailable) = DE.ESDIRK34.step(
     function stiff(),0,{2},0.1,{1e-12},1e-12,maxTrials=1,linearize=function jacobian());
   (restartedEnd,restartedStep) = DE.NumericalDifferentiation.step(

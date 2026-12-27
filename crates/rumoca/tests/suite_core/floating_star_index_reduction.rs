@@ -6,8 +6,8 @@
 //! sets write that balance as a sum of negated flows, and after the alias
 //! quotient it reads the inductor currents through double negations and the
 //! pinned current. The reducer differentiates it directly, so a model that
-//! also resets a state with `reinit` (which the formal-derivative route does
-//! not carry) still reduces, and the currents keep summing to zero.
+//! also resets a state with `reinit` still reduces, and the currents keep
+//! summing to zero.
 
 use rumoca::Compiler;
 use rumoca_sim::{SimOptions, SimSolverMode, simulate_dae_with_diagnostics};

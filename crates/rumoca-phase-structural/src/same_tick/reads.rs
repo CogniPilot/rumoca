@@ -286,41 +286,11 @@ pub(super) fn visit_condition_expressions<'dae, E>(
     view: dae::DaeView<'dae>,
     root: dae::ConditionId<'dae>,
     excluded: &BTreeSet<dae::ConditionId<'dae>>,
-    mut visit: impl FnMut(dae::ExprId<'dae>) -> Result<(), E>,
+    visit: impl FnMut(dae::ExprId<'dae>) -> Result<(), E>,
 ) -> Result<(), E> {
-    let mut pending = vec![root];
-    let mut seen = BTreeSet::new();
-    while let Some(condition) = pending.pop() {
-        if excluded.contains(&condition) || !seen.insert(condition.index()) {
-            continue;
-        }
-        match view
-            .condition(condition)
-            .expect("checked condition identity resolves")
-            .operation()
-        {
-            dae::ConditionOperation::Initial
-            | dae::ConditionOperation::Always
-            | dae::ConditionOperation::Clock(_) => {}
-            dae::ConditionOperation::Relation(relation) => {
-                let expression = view
-                    .relation(relation)
-                    .expect("checked relation identity resolves")
-                    .expression();
-                visit(expression)?;
-            }
-            dae::ConditionOperation::Discrete(expression) => {
-                visit(expression)?;
-            }
-            dae::ConditionOperation::Not(inner) => pending.push(inner),
-            dae::ConditionOperation::And(lhs, rhs)
-            | dae::ConditionOperation::Or(lhs, rhs)
-            | dae::ConditionOperation::AnyRise(lhs, rhs) => {
-                pending.extend([lhs, rhs]);
-            }
-        }
-    }
-    Ok(())
+    let mut seen = excluded.clone();
+    view.condition_expressions(root, &mut seen)
+        .try_for_each(visit)
 }
 
 /// Whole residuals whose every scalar row is already assigned to a derivative.

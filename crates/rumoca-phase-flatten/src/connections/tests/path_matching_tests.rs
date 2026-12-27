@@ -697,3 +697,56 @@ fn test_find_sub_variables_indexed_prefix_does_not_cross_match_connector_members
     assert!(!subs.contains(&rumoca_core::VarName::new("resistor.p.v")));
     assert!(!subs.contains(&rumoca_core::VarName::new("resistor.p.i")));
 }
+
+fn array_bus_connection(cells: &[(usize, usize)]) -> Result<flat::Model, FlattenError> {
+    let mut flat = flat::Model::new();
+    for &(i, j) in cells {
+        add_expandable_member(&mut flat, &format!("bus.cells[{i},{j}].v"));
+    }
+    for i in 1..=2 {
+        for j in 1..=2 {
+            let name = rumoca_core::VarName::new(format!("gain[{i},{j}].u"));
+            flat.add_variable(
+                name.clone(),
+                flat::Variable {
+                    name,
+                    is_primitive: true,
+                    ..flat::Variable::empty_with_span(test_span())
+                },
+            );
+        }
+    }
+    let mut overlay = expandable_connector_test_overlay();
+    let connection = &mut overlay.classes.values_mut().next().unwrap().connections[0];
+    connection.a = ast::QualifiedName::from_dotted("gain.u");
+    connection.b = ast::QualifiedName::from_dotted("bus.cells.v");
+    overlay.add_component(ast::InstanceData {
+        instance_id: rumoca_core::InstanceId(1),
+        qualified_name: ast::QualifiedName::from_ident("bus"),
+        is_expandable_connector_type: true,
+        ..Default::default()
+    });
+    let mut forest = crate::vcg::OverconstrainedEquationForest::empty();
+    process_connections(&mut flat, &overlay, false, &mut forest)?;
+    Ok(flat)
+}
+
+#[test]
+fn declared_expandable_array_leaves_connect_at_every_index() {
+    let flat = array_bus_connection(&[(2, 2), (1, 2), (1, 1), (2, 1)]).unwrap();
+    assert_eq!(flat.equations.len(), 4);
+    assert!(flat.variables.values().all(|variable| variable.connected));
+}
+
+#[test]
+fn an_absent_expandable_array_leaf_still_requires_augmentation() {
+    for cells in [
+        &[(1, 1), (2, 1), (2, 2)][..],
+        &[(1, 1), (1, 2), (2, 1), (2, 3)],
+    ] {
+        assert!(matches!(
+            array_bus_connection(cells),
+            Err(FlattenError::UnsupportedExpandableConnectorAugmentation { .. })
+        ));
+    }
+}

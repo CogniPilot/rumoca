@@ -75,6 +75,31 @@ fn reads_only_fixed(
     })
 }
 
+pub(super) fn references_binder(
+    reference: &rumoca_core::Reference,
+    binder: rumoca_core::IndexBinderProvenance,
+    ident: &str,
+) -> bool {
+    match binder {
+        rumoca_core::IndexBinderProvenance::Source(id) => reference.target_def_id() == Some(id),
+        rumoca_core::IndexBinderProvenance::Generated => {
+            reference.is_generated() && reference.as_str() == ident
+        }
+    }
+}
+
+pub(super) fn indexes_axis(index: &rumoca_core::ForIndex, subscript: &Subscript) -> bool {
+    matches!(
+        subscript,
+        Subscript::Expr { expr, .. }
+            if matches!(
+                expr.as_ref(),
+                Expression::VarRef { name, subscripts, .. }
+                    if references_binder(name, index.binder, &index.ident) && subscripts.is_empty()
+            )
+    )
+}
+
 /// Replaces one loop index by its iteration value; a nested loop that rebinds
 /// the same name keeps its own binding.
 pub(super) struct IndexBinding<'name> {

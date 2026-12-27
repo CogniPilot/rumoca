@@ -61,10 +61,15 @@ pub(super) fn type_alias_subscripts(
             subscripts.extend(class.array_subscripts.clone());
         }
 
-        // A record with its own components cannot inherit array dimensions
-        // (MLS §4.6.2). Its bases contribute fields, even with multiple
-        // inheritance. Keep any dimensions from aliases that led here.
-        if class.class_type == rumoca_core::ClassType::Record && !class.components.is_empty() {
+        // MLS §4.6.2: a class with components or behavior cannot
+        // extend an array class. Its bases contribute no further axes,
+        // even with multiple inheritance. Preserve any outer aliases.
+        if !class.components.is_empty()
+            || !class.equations.is_empty()
+            || !class.initial_equations.is_empty()
+            || !class.algorithms.is_empty()
+            || !class.initial_algorithms.is_empty()
+        {
             resolved = single_base;
             break;
         }

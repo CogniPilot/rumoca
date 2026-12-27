@@ -84,10 +84,10 @@ fn rk45_session_uses_the_trait_defaults_for_batched_reads() {
 }
 
 #[test]
-fn diffsol_session_forwards_the_trait_and_leaves_the_schedule_uncapped() {
+fn bdf_session_forwards_the_trait_and_leaves_the_schedule_uncapped() {
     let (artifact, backend, opts) = artifact(SimSolverMode::Bdf);
     let mut session =
-        crate::diffsol::SimulationSession::from_artifact(artifact, opts, backend).unwrap();
+        crate::bdf::SimulationSession::from_artifact(artifact, opts, backend).unwrap();
     drive(&mut session);
     assert_eq!(
         SimulationSessionApi::max_schedule_advance_dt(&session),

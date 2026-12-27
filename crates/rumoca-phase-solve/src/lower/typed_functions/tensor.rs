@@ -326,10 +326,6 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         if let Some(value) = self.runtime_tensor_builtin(value_type, builtin, arguments, at)? {
             return Ok(value);
         }
-        if let Some(actual) = self.eager.homotopy.actual(builtin, arguments) {
-            let value = self.expression(actual)?;
-            return self.coerce_value(value, value_type, at);
-        }
         // Function bodies have no event generation (MLS 3.7 §3.7.2), so
         // `smooth` and `noEvent` are value-transparent here just as they are
         // in scalar lowering. Preserve the compact operand instead of

@@ -1,9 +1,9 @@
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 use super::*;
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 use crate::target_render_api::render_target_files;
 
-#[cfg(any(feature = "sim-wasm", feature = "sim-diffsol", feature = "sim-rk45"))]
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn solve_render_replays_checked_assignments_and_retains_coupled_loops() {
     let _guard = session_test_guard();

@@ -3,7 +3,9 @@
 use rumoca_eval_solve::{TypedValue, eval_pure_call, eval_pure_call_directional};
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve::{SolveValueKind, SolveValueType};
-use rumoca_phase_solve::{FormalDerivativePrograms, lower_formal_derivative_stages};
+use rumoca_phase_solve::{
+    FormalDerivativePrograms, FormalResidualProgram, lower_formal_derivative_stages,
+};
 use rumoca_phase_structural::{FormalDerivativeView, construct_formal_derivatives};
 
 fn compile(source: &str, model: &str) -> std::sync::Arc<dae::Dae> {
@@ -62,6 +64,27 @@ fn source_coordinate<'a>(
         .unwrap()
 }
 
+fn stage_inputs<'source, 'formal>(
+    formal: FormalDerivativeView<'_, 'source, 'formal>,
+    equation: &FormalResidualProgram<'source, 'formal>,
+    point: impl Fn(Option<(&str, usize)>, usize) -> (f64, f64),
+) -> (Vec<TypedValue>, Vec<TypedValue>) {
+    let mut args = Vec::new();
+    let mut directions = Vec::new();
+    for (&coordinate, kind) in equation.inputs().iter().zip(equation.site().inputs()) {
+        let source = variable(coordinate).map(|id| source_coordinate(formal, id));
+        let named =
+            source.map(|(id, order)| (formal.source.variable(id).unwrap().name().as_str(), order));
+        let (values, seeds): (Vec<_>, Vec<_>) = (0..kind.scalar_count() as usize)
+            .map(|i| point(named, i))
+            .unzip();
+        let primal = value(kind, values);
+        args.push(primal.clone());
+        directions.extend([primal, value(kind, seeds)]);
+    }
+    (args, directions)
+}
+
 fn evaluate(
     programs: &FormalDerivativePrograms<'_, '_, '_>,
     point: impl Fn(Option<(&str, usize)>, usize) -> (f64, f64),
@@ -71,19 +94,7 @@ fn evaluate(
     let mut tangents = Vec::new();
     let mut assertions = Vec::new();
     for equation in programs.stages().iter().flat_map(|stage| stage.equations()) {
-        let mut args = Vec::new();
-        let mut directions = Vec::new();
-        for (&coordinate, kind) in equation.inputs().iter().zip(equation.site().inputs()) {
-            let source = variable(coordinate).map(|id| source_coordinate(formal, id));
-            let named = source
-                .map(|(id, order)| (formal.source.variable(id).unwrap().name().as_str(), order));
-            let (values, seeds): (Vec<_>, Vec<_>) = (0..kind.scalar_count() as usize)
-                .map(|i| point(named, i))
-                .unzip();
-            let primal = value(kind, values);
-            args.push(primal.clone());
-            directions.extend([primal, value(kind, seeds)]);
-        }
+        let (args, directions) = stage_inputs(formal, equation, &point);
         let values = eval_pure_call(programs.table(), equation.site().owner(), &args).unwrap();
         let derivatives =
             eval_pure_call_directional(programs.table(), equation.site().owner(), &directions)
@@ -295,21 +306,75 @@ fn loop_tensor_bodies_preserve_binder_prefix_and_row_major_axes() {
     });
 }
 
+fn check_asserting_map(kernels: &FormalDerivativePrograms<'_, '_, '_>, broken: Option<usize>) {
+    use rumoca_eval_solve::{
+        TypedProgramEvalError, eval_pure_call_checked, eval_pure_call_directional_checked,
+    };
+    let equation = &kernels.stages()[1].equations()[0];
+    let site = equation.site();
+    let (inputs, directions) = stage_inputs(kernels.formal(), equation, |source, i| {
+        let x = match source {
+            Some(("x", 0)) if broken == Some(i) => -2.,
+            Some(("x", 0)) => 2.,
+            Some(("x", 1)) => 5.,
+            other => panic!("unexpected map input {other:?}"),
+        };
+        (x, 1.)
+    });
+    let primal = eval_pure_call_checked(kernels.table(), site.owner(), &inputs);
+    let ad = eval_pure_call_directional_checked(kernels.table(), site.owner(), &directions);
+    if broken.is_some() {
+        for result in [primal, ad] {
+            let Err(TypedProgramEvalError::AssertionFailed { failure }) = result else {
+                panic!("point {broken:?} did not stop the call: {result:?}");
+            };
+            assert_eq!(
+                failure.source_span(),
+                equation.assertions()[0].provenance().span()
+            );
+        }
+    } else {
+        let primal = primal.unwrap();
+        let ad = ad.unwrap();
+        assert_eq!(reals(&primal[0]), [1.; 3]);
+        assert_eq!(ad[0], primal[0]);
+        assert_eq!(reals(&ad[1]), [-3.; 3]);
+    }
+}
+
 #[test]
-fn map_scoped_assertions_are_refused_instead_of_discarded() {
+fn an_asserting_map_checks_each_point_in_the_primal_and_directional_fold() {
     let source = compile(
-        "function positive input Real u; output Real y; algorithm assert(u>0, \"positive\"); y:=u*u; end positive; model LoopAssertion Real x[3]; equation for i in 1:3 loop der(x[i])=positive(x[i]); end for; end LoopAssertion;",
+        r#"function positive
+             input Real u;
+             output Real y;
+           algorithm
+             assert(u > 0, "positive");
+             y := u*u;
+           end positive;
+           model LoopAssertion
+             Real x[3];
+           equation
+             for i in 1:3 loop
+               der(x[i]) = positive(x[i]);
+             end for;
+           end LoopAssertion;"#,
         "LoopAssertion",
     );
     let formal = construct_formal_derivatives(&source).unwrap();
     formal.inspect(|formal| {
-        let Err(rumoca_phase_solve::CallLoweringError::Construction(
-            rumoca_ir_solve::SolveProgramConstructionError::InvalidCallInterface { provenance },
-        )) = lower_formal_derivative_stages(formal)
-        else {
-            panic!("map assertion execution needs a checked region owner");
-        };
-        assert_ne!(provenance, rumoca_core::Span::DUMMY);
+        let kernels = lower_formal_derivative_stages(formal).unwrap();
+        let equation = &kernels.stages()[1].equations()[0];
+        let site = equation.site();
+        assert!(site.has_source_assertion_flow());
+        let assertion = &equation.assertions()[0];
+        assert_eq!(
+            assertion.message().literal(formal.view).as_deref(),
+            Some("positive")
+        );
+        for broken in [None, Some(0), Some(1), Some(2)] {
+            check_asserting_map(&kernels, broken);
+        }
     });
 }
 

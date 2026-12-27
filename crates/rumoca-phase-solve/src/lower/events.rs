@@ -246,6 +246,7 @@ fn lower_delays<'dae>(
     let mut delay_max_rhs = ScalarRows::default();
     let mut value_parameter_indices = Vec::new();
     let mut source_is_discrete = Vec::new();
+    let owners = std::cell::OnceCell::new();
     for index in 0..view.delay_count() {
         let id = view.delay_id(index).expect("dense delay identity resolves");
         let delay = view.delay(id).expect("checked delay identity resolves");
@@ -259,6 +260,20 @@ fn lower_delays<'dae>(
                 delay_max,
             } => (delay_time, delay_max.expression()),
         };
+        let held = delay.variability() != dae::ExpressionVariability::Continuous
+            || match view.expression(delay.source()).map(|node| node.operation()) {
+                Some(dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(
+                    variable,
+                ))) => {
+                    let owners = owners.get_or_init(|| rumoca_eval_dae::owner_bindings(view));
+                    owners[dae::VariableId::from(variable).index() as usize]
+                        .and_then(|binding| view.expression(binding.value))
+                        .is_some_and(|node| {
+                            node.variability() != dae::ExpressionVariability::Continuous
+                        })
+                }
+                _ => false,
+            };
         let scalar_count = delay
             .value_type()
             .scalar_count()
@@ -287,7 +302,7 @@ fn lower_delays<'dae>(
                 unreachable!("delay values always occupy runtime-managed P slots")
             };
             value_parameter_indices.push(index);
-            source_is_discrete.push(delay.variability() != dae::ExpressionVariability::Continuous);
+            source_is_discrete.push(held);
         }
     }
     Ok(solve::SolveDelayPartition {

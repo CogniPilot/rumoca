@@ -143,12 +143,14 @@ fn a_converged_correction_settles_without_marking_a_change() {
 /// A nonlinear torn block driven by `p[0]`: the tear `y[0]` meets the
 /// residual row 1 once the causal step of row 0 recovers `y[1]` exactly.
 struct DrivenTornBlock {
+    linear: f64,
     plan: solve::AlgebraicProjectionPlan,
 }
 
 impl DrivenTornBlock {
     fn new() -> Self {
         Self {
+            linear: 1.0,
             plan: solve::AlgebraicProjectionPlan {
                 blocks: (vec![solve::AlgebraicProjectionBlock {
                     rows: vec![0, 1],
@@ -179,7 +181,7 @@ impl ImplicitProjectionModel for DrivenTornBlock {
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
         out[0] = y[1] - (p[0] - 0.5 * y[0]);
-        out[1] = y[0] + 0.1 * y[0] * y[0] * y[0] - y[1];
+        out[1] = self.linear * y[0] + 0.1 * y[0] * y[0] * y[0] - y[1];
         Ok(())
     }
 
@@ -204,7 +206,7 @@ impl ImplicitProjectionModel for DrivenTornBlock {
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
         out[0] = v[1] + 0.5 * v[0];
-        out[1] = (1.0 + 0.3 * y[0] * y[0]) * v[0] - v[1];
+        out[1] = (self.linear + 0.3 * y[0] * y[0]) * v[0] - v[1];
         Ok(())
     }
 
@@ -233,6 +235,40 @@ impl ImplicitProjectionModel for DrivenTornBlock {
             .implicit_target_assignment_is_exact(row, target)
             .then(|| p[0] - 0.5 * y[0]))
     }
+}
+
+#[test]
+fn a_zero_slope_visible_only_after_causal_recovery_can_leave_the_seed() {
+    // Both dense columns are nonzero. After substituting the causal row
+    // the linear terms cancel, leaving 0.1 x^3 = drive.
+    let model = DrivenTornBlock {
+        linear: -0.5,
+        ..DrivenTornBlock::new()
+    };
+    let tearing = model.algebraic_projection_plan().blocks.scalar_blocks()[0]
+        .tearing
+        .as_ref()
+        .expect("the block is torn");
+    let project = |y: &mut [f64], drive| {
+        tearing::project_torn_algebraic_block(
+            &model,
+            y,
+            &[drive],
+            0.0,
+            TornBlock { index: 0, tearing },
+            TOLERANCE,
+            true,
+        )
+        .expect("the torn block projects")
+    };
+    let mut y = [0.0, 5.0];
+    // A satisfied residual with a singular sensitivity cannot certify.
+    assert!(project(&mut y, 0.0).is_none());
+    assert_eq!(y, [0.0, 5.0]);
+    let result = project(&mut y, 0.8).expect("the open residual drives a fresh sweep");
+    assert!(result.settled);
+    assert!((y[0] - 2.0).abs() < 1.0e-6);
+    assert!((y[1] + 0.2).abs() < 1.0e-6);
 }
 
 /// Settle the torn block at `drive`, then again from that point at

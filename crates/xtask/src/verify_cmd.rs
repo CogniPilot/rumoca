@@ -594,6 +594,8 @@ pub(crate) enum VerifyCommand {
     EstimatorSources { destination: PathBuf },
     /// Record source, capture, and result provenance for a native estimator comparison.
     EstimatorManifest(bench::manifest::Args),
+    /// Compare Rumoca's Modelica time integrators with the isolated Diffsol reference.
+    SolverBenchmark(bench::solvers::Args),
     /// Benchmark the Modelica DE440s reader against Ephemerides.jl.
     EphemerisBenchmark(bench::ephemeris::Args),
     /// Screen reference implementations and confirm paired neural-network timings.
@@ -862,6 +864,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::EstimatorSources { destination } => bench::estimator_sources(&destination),
         VerifyCommand::NeuralBenchmark { config, output } => bench::neural::run(&config, &output),
         VerifyCommand::EstimatorManifest(args) => bench::manifest::run(root, &args),
+        VerifyCommand::SolverBenchmark(args) => bench::solvers::run(root, &args),
         VerifyCommand::EphemerisBenchmark(args) => bench::ephemeris::run(root, &args),
         VerifyCommand::GpuExecutionTime(args) => bench::gpu_execution_time::run(root, &args),
         VerifyCommand::MicroduckCuda(args) => bench::microduck_cuda::run(root, *args),

@@ -146,3 +146,35 @@ fn the_rule_one_selector_is_not_a_state_event_owner() {
         assert_eq!(view.time_event_count(), 1, "only the `time < 1.0` driver");
     });
 }
+
+#[test]
+fn the_zero_flow_selector_carries_the_whole_upstream_composition() {
+    const MODEL: &str = r"
+model Composition
+  parameter Integer n = 2;
+  Real ma, mb;
+  Real a[n], b[n], node[n], ya[n], yb[n];
+equation
+  ma = if time < 0.5 then -1.0 else 0.0;
+  ma + mb = 0;
+  ya + yb = zeros(n);
+  ya = semiLinear(ma, node, a);
+  yb = semiLinear(mb, node, b);
+  a = {2.0 + i*time for i in 1:n};
+  b = {5.0 - i*time for i in 1:n};
+end Composition;
+";
+    for n in [1, 2] {
+        let source = MODEL.replace("n = 2", &format!("n = {n}"));
+        let simulation = simulate(&source, "Composition", 1.0);
+        for index in 1..=n {
+            let name = format!("node[{index}]");
+            let values = samples(&simulation, &name, |time| time > 0.55);
+            assert!(!values.is_empty());
+            for (time, node) in values {
+                let expected = 2.0 + f64::from(index) * time;
+                assert!((node - expected).abs() < 1e-7, "{name} at {time} = {node}");
+            }
+        }
+    }
+}

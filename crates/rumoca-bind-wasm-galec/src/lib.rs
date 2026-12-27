@@ -4,8 +4,8 @@
 //! rumoca WASM binary (Modelica / template / simulation workflows) must NOT
 //! grow the GALEC → eFMI Algorithm Code + embedded-C projection, so this
 //! module carries it on its own and is loaded on demand only when a user
-//! selects a GALEC codegen target. It mirrors the repo's lazy-diffsol-addon
-//! (`rumoca-bind-wasm-diffsol`) and the layered core/rumoca/viz/live
+//! selects a GALEC codegen target. It mirrors the repo's lazy-bdf-addon
+//! (`rumoca-bind-wasm-bdf`) and the layered core/rumoca/viz/live
 //! packaging direction.
 //!
 //! It is a thin wasm boundary: [`render_galec`] compiles Modelica in-memory to
@@ -40,7 +40,7 @@ pub fn set_numerics(enabled: bool) {
 }
 
 /// Initialize the panic hook for readable console errors (mirrors the core
-/// binding and the diffsol addon).
+/// binding and the bdf addon).
 #[wasm_bindgen(start)]
 pub fn init() {
     #[cfg(feature = "console_error_panic_hook")]

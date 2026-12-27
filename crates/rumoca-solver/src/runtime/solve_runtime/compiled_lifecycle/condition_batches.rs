@@ -1,41 +1,85 @@
-//! Issue one private call for successive scalar condition buffers at one settled point.
+//! Issue one private call for ordered writes sharing the same event snapshot.
 use super::root_batches::NumericBatch;
 use super::*;
 
 #[derive(Clone)]
-pub(in crate::runtime::solve_runtime) struct ConditionMemoryBatch(NumericBatch);
+pub(in crate::runtime::solve_runtime) struct DiscreteBatch {
+    batch: NumericBatch,
+    targets: Box<[solve::ScalarSlot]>,
+}
 
-impl ConditionMemoryBatch {
+#[derive(Clone, Copy)]
+struct Write {
+    program: usize,
+    offset: usize,
+    target: solve::ScalarSlot,
+    pre: solve::DiscreteEventPreMode,
+}
+
+impl Write {
+    fn scalar(
+        discrete: &solve::DiscreteSolveSystem,
+        rhs: &PreparedScalarProgramBlock,
+        row: usize,
+    ) -> Option<Self> {
+        let (program, offset) = rhs.row_output_position(row)?;
+        Some(Self {
+            program,
+            offset,
+            target: discrete.update_targets[row],
+            pre: discrete.pre_modes[row],
+        })
+    }
+
+    fn follows(&self) -> bool {
+        self.pre == solve::DiscreteEventPreMode::FollowCurrent
+    }
+}
+
+impl DiscreteBatch {
     pub(super) fn prepare(
         model: &solve::SolveModel,
         rhs: &PreparedScalarProgramBlock,
         coverage: &PreparedEventTransactionCoverage,
+        code: &CompiledPrograms,
         backend: &dyn SolveExecutionBackend,
     ) -> Result<Option<Self>, EvalSolveError> {
         let discrete = &model.problem.discrete;
-        let mut groups: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
-        for row in 0..discrete.rhs.len() {
-            if coverage.discrete_rows[row]
-                || !discrete_rows::advances_between_passes(
+        let rows = (0..discrete.rhs.len()).filter(|&row| {
+            !coverage.discrete_rows[row]
+                && discrete_rows::advances_between_passes(
                     discrete.row_roles[row],
                     discrete.clock_owners[row],
                 )
-            {
-                continue;
-            }
-            // This mode is admitted by every event filter that advances any
-            // of these buffers. A mixed selection keeps the per-row path.
-            if discrete.pre_modes[row] != solve::DiscreteEventPreMode::FollowCurrent {
-                return Ok(None);
-            }
-            let Some((program, offset)) = rhs.row_output_position(row) else {
-                return Ok(None);
-            };
-            // Match row traversal, including repeated owners that are not
-            // consecutive, so the first checked fault stays in source order.
+        });
+        let Some(writes) = rows
+            .map(|row| Write::scalar(discrete, rhs, row))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Ok(None);
+        };
+        // Only this mode is admitted by every filter that advances buffers.
+        if !writes.iter().all(Write::follows) {
+            return Ok(None);
+        }
+        Self::from_rows(rhs, writes, code, backend)
+    }
+
+    fn from_rows(
+        rhs: &PreparedScalarProgramBlock,
+        writes: impl IntoIterator<Item = Write>,
+        code: &CompiledPrograms,
+        backend: &dyn SolveExecutionBackend,
+    ) -> Result<Option<Self>, EvalSolveError> {
+        let mut groups: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
+        let mut targets = Vec::new();
+        for write in writes {
+            let selected = (targets.len(), write.offset);
+            targets.push(write.target);
+            // Preserve visitation order even when the same owner recurs.
             match groups.last_mut() {
-                Some((last, selected)) if *last == program => selected.push((row, offset)),
-                _ => groups.push((program, vec![(row, offset)])),
+                Some((last, group)) if *last == write.program => group.push(selected),
+                _ => groups.push((write.program, vec![selected])),
             }
         }
         if groups.len() < 2 {
@@ -45,7 +89,11 @@ impl ConditionMemoryBatch {
             .into_iter()
             .map(|(program, selected)| (program, selected.into_boxed_slice()))
             .collect::<Vec<_>>();
-        NumericBatch::prepare(&groups, &discrete.rhs, backend).map(|batch| batch.map(Self))
+        let batch = NumericBatch::prepare(&groups, rhs.block(), code, backend)?;
+        Ok(batch.map(|batch| Self {
+            batch,
+            targets: targets.into(),
+        }))
     }
 
     pub(in crate::runtime::solve_runtime) fn evaluate(
@@ -68,83 +116,128 @@ impl ConditionMemoryBatch {
             snapshot.root_relation_overrides,
             point.p,
         )?;
-        self.0.for_each_value(
+        self.batch.for_each_value(
             RowEvalPoint { p: params, ..point },
             view.model.external_tables.as_slice(),
-            |row, value| writes.push((view.model.problem.discrete.update_targets[row], value)),
+            |row, value| writes.push((self.targets[row], value)),
         )
+    }
+}
+
+/// Unclocked scalar equations settle simultaneously from pass entry. The
+/// right limit can admit only the rows following the current iterate.
+#[derive(Clone, Default)]
+pub(in crate::runtime::solve_runtime) struct SettleBatches {
+    all: Option<DiscreteBatch>,
+    following: Option<DiscreteBatch>,
+    all_follow: bool,
+}
+
+impl SettleBatches {
+    pub(super) fn prepare(
+        model: &solve::SolveModel,
+        rhs: &PreparedScalarProgramBlock,
+        coverage: &PreparedEventTransactionCoverage,
+        code: &CompiledPrograms,
+        backend: &dyn SolveExecutionBackend,
+    ) -> Result<Self, EvalSolveError> {
+        let discrete = &model.problem.discrete;
+        // A clock without an issued partition still needs per-row tick checks.
+        if discrete.clock_partition_order.is_empty()
+            && discrete.clock_owners.iter().any(Option::is_some)
+        {
+            return Ok(Self::default());
+        }
+        let rows = (0..discrete.rhs.len()).filter(|&row| {
+            !coverage.discrete_rows[row]
+                && discrete.clock_owners[row].is_none()
+                && !discrete_rows::advances_between_passes(discrete.row_roles[row], None)
+        });
+        let Some(writes) = rows
+            .map(|row| Write::scalar(discrete, rhs, row))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Ok(Self::default());
+        };
+        Self::from_writes(rhs, writes, code, backend)
+    }
+
+    pub(super) fn structured(
+        discrete: &solve::DiscreteSolveSystem,
+        structured: &PreparedStructuredDiscreteRows,
+        coverage: &PreparedEventTransactionCoverage,
+        code: &CompiledPrograms,
+        backend: &dyn SolveExecutionBackend,
+    ) -> Result<Self, EvalSolveError> {
+        let mut writes = Vec::new();
+        for row in structured.rows() {
+            if coverage.structured_updates[row.update_index]
+                || discrete_rows::advances_between_passes(row.role, row.clock_owner)
+            {
+                continue;
+            }
+            if row.clock_owner.is_some() && discrete.clock_partition_order.is_empty() {
+                return Ok(Self::default());
+            }
+            if row.clock_owner.is_some() {
+                continue;
+            }
+            // The adapter already resolved each source lane to exactly one
+            // single-output program, in assignment order.
+            writes.push(Write {
+                program: row.source_row,
+                offset: 0,
+                target: row.target,
+                pre: row.pre_mode,
+            });
+        }
+        Self::from_writes(&structured.rhs, writes, code, backend)
+    }
+
+    fn from_writes(
+        rhs: &PreparedScalarProgramBlock,
+        writes: Vec<Write>,
+        code: &CompiledPrograms,
+        backend: &dyn SolveExecutionBackend,
+    ) -> Result<Self, EvalSolveError> {
+        let all_follow = writes.iter().all(Write::follows);
+        let all = DiscreteBatch::from_rows(rhs, writes.iter().copied(), code, backend)?;
+        let following = if all_follow {
+            None
+        } else {
+            DiscreteBatch::from_rows(
+                rhs,
+                writes.into_iter().filter(Write::follows),
+                code,
+                backend,
+            )?
+        };
+        Ok(Self {
+            all,
+            following,
+            all_follow,
+        })
+    }
+
+    pub(in crate::runtime::solve_runtime) fn select(
+        &self,
+        filter: event_update::EventUpdateRowFilter,
+    ) -> Option<&DiscreteBatch> {
+        use event_update::EventUpdateRowFilter as Filter;
+        match filter {
+            Filter::Hold => None,
+            Filter::FollowCurrentOnly if !self.all_follow => self.following.as_ref(),
+            _ => self.all.as_ref(),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::test_kernels::event_batches::EventBatchBackend as Backend;
     use super::*;
-    use std::cell::Cell;
 
-    #[derive(Default)]
-    struct Backend {
-        batch_order: RefCell<Vec<rumoca_core::Span>>,
-        calls: Rc<Cell<usize>>,
-        fault: Option<rumoca_core::Span>,
-    }
-
-    struct Batch {
-        calls: Rc<Cell<usize>>,
-        fault: Option<rumoca_core::Span>,
-        code: Rc<dyn CompiledSolveExpression>,
-    }
-
-    impl SolveExecutionBackend for Backend {
-        fn compile_expression(
-            &self,
-            block: &solve::ScalarProgramBlock,
-        ) -> Result<Rc<dyn CompiledSolveExpression>, crate::CompileRefusal> {
-            super::super::super::test_kernels::expression(block).map_err(Into::into)
-        }
-
-        fn compile_jacobian_expression(
-            &self,
-            block: &solve::ScalarProgramBlock,
-        ) -> Result<Rc<dyn CompiledSolveJacobianExpression>, crate::CompileRefusal> {
-            super::super::super::test_kernels::jacobian(block).map_err(Into::into)
-        }
-
-        fn compile_expression_batch(
-            &self,
-            block: solve::ScalarProgramBlock,
-        ) -> Result<Option<Rc<dyn CompiledSolveExpression>>, crate::CompileRefusal> {
-            self.batch_order.replace(block.program_spans().to_vec());
-            Ok(Some(Rc::new(Batch {
-                calls: self.calls.clone(),
-                fault: self.fault,
-                code: self.compile_expression(&block)?,
-            })))
-        }
-    }
-
-    impl CompiledSolveExpression for Batch {
-        fn call(
-            &self,
-            y: &[f64],
-            p: &[f64],
-            t: f64,
-            tables: &[rumoca_core::ExternalTableData],
-            out: &mut [f64],
-        ) -> Result<(), RuntimeSolveError> {
-            self.calls.set(self.calls.get() + 1);
-            if let Some(span) = self.fault {
-                out[0] = 91.0;
-                return Err(RuntimeSolveError::SourceFault {
-                    message: "second condition faulted".into(),
-                    span: Some(span),
-                });
-            }
-            self.code.call(y, p, t, tables, out)
-        }
-    }
-
-    #[test]
-    fn condition_batch_uses_row_order_and_publishes_only_on_success() {
+    fn swapping_rows() -> (solve::SolveModel, [rumoca_core::Span; 2]) {
         let spans = ["second.mo", "first.mo"].map(|name| {
             rumoca_core::Span::from_offsets(rumoca_core::SourceId::from_source_name(name), 1, 2)
         });
@@ -174,6 +267,12 @@ mod tests {
             clock_owners: vec![None; 2],
             ..Default::default()
         };
+        (model, spans)
+    }
+
+    #[test]
+    fn condition_batch_uses_row_order_and_publishes_only_on_success() {
+        let (model, spans) = swapping_rows();
         for fault in [None, Some(spans[0])] {
             let backend = Rc::new(Backend {
                 fault,
@@ -205,5 +304,64 @@ mod tests {
             }
             assert_eq!(backend.calls.get(), 1);
         }
+    }
+
+    #[test]
+    fn settle_batches_keep_source_placement_and_follow_the_entry_filter() {
+        let (mut model, spans) = swapping_rows();
+        model
+            .problem
+            .events
+            .condition_memory_parameter_indices
+            .clear();
+        model
+            .problem
+            .discrete
+            .row_roles
+            .fill(solve::DiscreteRowRole::Equation);
+        model.problem.discrete.pre_modes[0] = solve::DiscreteEventPreMode::Fixed;
+        let backend = Rc::new(Backend::default());
+        let runtime = SolveRuntime::new_fixture_with_backend(&model, backend.clone()).unwrap();
+        let scalar = runtime.scalar_execution().unwrap();
+        let settle = &scalar.scalar.lifecycle().unwrap().settle;
+        assert!(settle.select(EventUpdateRowFilter::Hold).is_none());
+        // The sole following row retains its individual program entry.
+        assert!(
+            settle
+                .select(EventUpdateRowFilter::FollowCurrentOnly)
+                .is_none()
+        );
+        for row_filter in [EventUpdateRowFilter::All, EventUpdateRowFilter::UnownedOnly] {
+            let mut writes = Vec::new();
+            let snapshot = event_update::DiscretePreSnapshot {
+                row_filter,
+                root_relation_overrides: &[],
+                event_iteration: 1,
+            };
+            settle
+                .select(row_filter)
+                .unwrap()
+                .evaluate(
+                    &scalar,
+                    &snapshot,
+                    RowEvalPoint {
+                        y: &[],
+                        p: &[3.0, 7.0],
+                        t: 0.0,
+                    },
+                    &mut event_update::EventEvalParamCache::default(),
+                    &mut writes,
+                )
+                .unwrap();
+            assert_eq!(
+                writes,
+                [
+                    (solve::scalar_slot_p(0), 7.0),
+                    (solve::scalar_slot_p(1), 3.0)
+                ]
+            );
+        }
+        assert_eq!(*backend.batch_order.borrow(), [spans[1], spans[0]]);
+        assert_eq!(backend.calls.get(), 2);
     }
 }

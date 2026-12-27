@@ -19,6 +19,8 @@
 //! value that does not fit the representation reports a spanned error instead of
 //! wrapping, saturating or substituting an approximation.
 
+use num_rational::BigRational;
+use num_traits::ToPrimitive;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::fmt;
@@ -444,16 +446,21 @@ fn compare_positive_fractions(
     }
 }
 
-/// Decompose a finite non-zero `f64` into the exact fraction `num / den`.
-fn exact_binary_fraction(value: f64) -> LatticeResult<(i128, i128)> {
+/// Decompose the magnitude of a finite nonzero value as significand × 2^exponent.
+fn binary_parts(value: f64) -> (u64, i32) {
     let bits = value.to_bits();
     let raw_exponent = ((bits >> 52) & 0x7ff) as i32;
     let raw_mantissa = bits & 0x000f_ffff_ffff_ffff;
-    let (mantissa, exponent) = if raw_exponent == 0 {
+    if raw_exponent == 0 {
         (raw_mantissa, -1074i32)
     } else {
         (raw_mantissa | 0x0010_0000_0000_0000, raw_exponent - 1075)
-    };
+    }
+}
+
+/// Decompose a finite non-zero `f64` into the exact fraction `num / den`.
+fn exact_binary_fraction(value: f64) -> LatticeResult<(i128, i128)> {
+    let (mantissa, exponent) = binary_parts(value);
     let removable_twos = mantissa.trailing_zeros().min(exponent.unsigned_abs());
     let magnitude = u128::from(mantissa >> removable_twos);
     let exponent = exponent
@@ -534,9 +541,31 @@ fn round_tripping_candidate(
 /// clock identity and tick simultaneity never depend on a floating-point
 /// epsilon.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "ClockLatticeWire")]
 pub struct ClockLattice {
     period: ClockRational,
     phase: ClockRational,
+    period_shift: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClockLatticeWire {
+    period: ClockRational,
+    phase: ClockRational,
+    period_shift: u16,
+}
+
+impl TryFrom<ClockLatticeWire> for ClockLattice {
+    type Error = ClockLatticeErrorKind;
+
+    fn try_from(raw: ClockLatticeWire) -> LatticeResult<Self> {
+        Self::from_scaled_period(
+            ClockRational::new(raw.period.num, raw.period.den)?,
+            ClockRational::new(raw.phase.num, raw.phase.den)?,
+            raw.period_shift,
+        )
+    }
 }
 
 /// The runtime anchor of a periodic schedule's phase.
@@ -570,7 +599,7 @@ impl PeriodicClockSchedule {
     /// Construct an absolute periodic schedule.
     pub fn absolute(lattice: ClockLattice) -> LatticeResult<Self> {
         Ok(Self {
-            lattice: ClockLattice::new(lattice.period(), lattice.phase())?,
+            lattice: lattice.with_phase(lattice.phase())?,
             anchor: ClockPhaseAnchor::Absolute,
         })
     }
@@ -578,7 +607,7 @@ impl PeriodicClockSchedule {
     /// Construct a schedule whose phase is relative to simulation start.
     pub fn simulation_start_relative(lattice: ClockLattice) -> LatticeResult<Self> {
         Ok(Self {
-            lattice: ClockLattice::new(lattice.period(), lattice.phase())?,
+            lattice: lattice.with_phase(lattice.phase())?,
             anchor: ClockPhaseAnchor::SimulationStart,
         })
     }
@@ -591,8 +620,8 @@ impl PeriodicClockSchedule {
         self.anchor
     }
 
-    /// Exact interval retained by this schedule.
-    pub const fn period(self) -> ClockRational {
+    /// Exact interval when it fits the signed 128-bit ratio domain.
+    pub const fn period(self) -> LatticeResult<ClockRational> {
         self.lattice.period()
     }
 
@@ -618,7 +647,7 @@ impl PeriodicClockSchedule {
         }
         let start = ClockRational::from_seconds(start_time)?;
         let phase = start.checked_add(self.lattice.phase())?;
-        Self::absolute(ClockLattice::new(self.lattice.period(), phase)?)
+        Self::absolute(self.lattice.with_phase(phase)?)
     }
 }
 
@@ -636,7 +665,40 @@ impl ClockLattice {
         if !period.is_positive() {
             return Err(ClockLatticeErrorKind::NonPositivePeriod);
         }
-        Ok(Self { period, phase })
+        Ok(Self {
+            period,
+            phase,
+            period_shift: 0,
+        })
+    }
+
+    /// Decode an exact interval expressed as `period * 2^shift`. Only periods
+    /// outside the ordinary rational domain can have a binary scale. Those
+    /// are integers with a unique normalized binary64 significand.
+    pub fn from_scaled_period(
+        period: ClockRational,
+        phase: ClockRational,
+        shift: u16,
+    ) -> LatticeResult<Self> {
+        if shift == 0 {
+            return Self::new(period, phase);
+        }
+        // 2^127 <= significand * 2^shift <= f64::MAX.
+        if !(75..=971).contains(&shift)
+            || period.den != 1
+            || !((1i128 << 52)..(1i128 << 53)).contains(&period.num)
+        {
+            return Err(ClockLatticeErrorKind::NotRationallyRepresentable);
+        }
+        Ok(Self {
+            period,
+            phase,
+            period_shift: shift,
+        })
+    }
+
+    fn with_phase(self, phase: ClockRational) -> LatticeResult<Self> {
+        Self::from_scaled_period(self.period, phase, self.period_shift)
     }
 
     /// MLS §16.3 `Clock(intervalCounter, resolution)`: an exact rational period
@@ -656,18 +718,42 @@ impl ClockLattice {
         )
     }
 
-    /// Recover the exact lattice of a clock whose timing survived only as
-    /// seconds. Both values must round-trip to a reduced rational.
+    /// Recover a lattice from seconds. The interval and phase must round-trip
+    /// exactly, including binary64 intervals too large for a signed numerator.
     pub fn from_seconds(period_seconds: f64, phase_seconds: f64) -> LatticeResult<Self> {
-        Self::new(
-            ClockRational::from_seconds(period_seconds)?,
-            ClockRational::from_seconds(phase_seconds)?,
-        )
+        let phase = ClockRational::from_seconds(phase_seconds)?;
+        if period_seconds.is_finite() && period_seconds >= i128::MAX as f64 {
+            let (significand, exponent) = binary_parts(period_seconds);
+            let shift =
+                u16::try_from(exponent).map_err(|_| ClockLatticeErrorKind::IntegerOverflow)?;
+            return Self::from_scaled_period(
+                ClockRational::integer(significand.into()),
+                phase,
+                shift,
+            );
+        }
+        Self::new(ClockRational::from_seconds(period_seconds)?, phase)
     }
 
-    /// Exact tick period.
-    pub const fn period(self) -> ClockRational {
-        self.period
+    /// Exact tick period for consumers limited to signed 128-bit ratios.
+    pub const fn period(self) -> LatticeResult<ClockRational> {
+        if self.period_shift == 0 {
+            Ok(self.period)
+        } else {
+            Err(ClockLatticeErrorKind::IntegerOverflow)
+        }
+    }
+
+    /// Exact numerator and denominator for target-language integer literals.
+    pub fn period_decimal_parts(self) -> (String, String) {
+        let period = self.exact_period();
+        (period.numer().to_string(), period.denom().to_string())
+    }
+
+    fn exact_period(self) -> BigRational {
+        let mut numerator = self.period.num.into();
+        numerator <<= usize::from(self.period_shift);
+        BigRational::new(numerator, self.period.den.into())
     }
 
     /// Exact phase of tick zero.
@@ -677,7 +763,10 @@ impl ClockLattice {
 
     /// Tick period in seconds.
     pub fn period_seconds(self) -> f64 {
-        self.period.to_f64()
+        if self.period_shift == 0 {
+            return self.period.to_f64();
+        }
+        self.period.num as f64 * 2.0_f64.powi(i32::from(self.period_shift))
     }
 
     /// Phase in seconds.
@@ -692,7 +781,7 @@ impl ClockLattice {
         if factor <= 0 {
             return Err(ClockLatticeErrorKind::NonPositiveFactor);
         }
-        Self::new(self.period.checked_mul_integer(factor)?, self.phase)
+        Self::new(self.period()?.checked_mul_integer(factor)?, self.phase)
     }
 
     /// MLS §16.5.2 `superSample(u, factor)`: tick `factor` times per tick of
@@ -702,7 +791,7 @@ impl ClockLattice {
         if factor <= 0 {
             return Err(ClockLatticeErrorKind::NonPositiveFactor);
         }
-        Self::new(self.period.checked_div_integer(factor)?, self.phase)
+        Self::new(self.period()?.checked_div_integer(factor)?, self.phase)
     }
 
     /// MLS §16.5.2 `shiftSample(u, shiftCounter, resolution)`: shift the phase
@@ -713,7 +802,7 @@ impl ClockLattice {
         resolution: impl Into<i128>,
     ) -> LatticeResult<Self> {
         let offset = self.shift_offset(shift_counter, resolution)?;
-        Self::new(self.period, self.phase.checked_add(offset)?)
+        self.with_phase(self.phase.checked_add(offset)?)
     }
 
     /// MLS §16.5.2 `backSample(u, backCounter, resolution)`: shift the phase
@@ -732,7 +821,7 @@ impl ClockLattice {
         if phase.numerator() < 0 {
             return Err(ClockLatticeErrorKind::ClockStartsBeforeBaseClock);
         }
-        Self::new(self.period, phase)
+        self.with_phase(phase)
     }
 
     fn shift_offset(
@@ -745,25 +834,40 @@ impl ClockLattice {
         if counter < 0 || resolution <= 0 {
             return Err(ClockLatticeErrorKind::NonPositiveFactor);
         }
-        self.period
+        self.period()?
             .checked_mul(ClockRational::new(counter, resolution)?)
     }
 
     /// Exact instant of tick `index`: `phase + index * period` (MLS §16.3).
     pub fn tick_time(self, index: impl Into<i128>) -> LatticeResult<ClockRational> {
+        let index = index.into();
+        if index == 0 {
+            return Ok(self.phase);
+        }
         self.phase
-            .checked_add(self.period.checked_mul_integer(index)?)
+            .checked_add(self.period()?.checked_mul_integer(index)?)
     }
 
     /// Instant of tick `index` in seconds, rounded exactly once.
     pub fn tick_time_seconds(self, index: impl Into<i128>) -> LatticeResult<f64> {
-        Ok(self.tick_time(index)?.to_f64())
+        let index = index.into();
+        if self.period_shift == 0 || index == 0 {
+            return Ok(self.tick_time(index)?.to_f64());
+        }
+        let phase = BigRational::new(self.phase.num.into(), self.phase.den.into());
+        let time = phase + self.exact_period() * BigRational::from_integer(index.into());
+        time.to_f64()
+            .filter(|seconds| seconds.is_finite())
+            .ok_or(ClockLatticeErrorKind::IntegerOverflow)
     }
 }
 
 impl fmt::Display for ClockLattice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "period={} phase={}", self.period, self.phase)
+        if self.period_shift == 0 {
+            return write!(f, "period={} phase={}", self.period, self.phase);
+        }
+        write!(f, "period={} phase={}", self.exact_period(), self.phase)
     }
 }
 

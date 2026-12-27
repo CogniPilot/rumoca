@@ -19,19 +19,21 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// long is not an alias the lookup relies on).
 const MAX_ALIAS_DEPTH: usize = 16;
 
+#[derive(Clone, Copy)]
+struct LexicalPackage {
+    id: DefId,
+    unqualified_member: bool,
+}
+
 /// For each component whose qualified type has no recorded root, the package
 /// its type name is spelled through.
 pub(crate) fn component_type_alias_packages(
     overlay: &ast::InstanceOverlay,
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
-    package_def_ids: &FxHashSet<DefId>,
+    ctx: &super::Context,
 ) -> Result<FxHashMap<InstanceId, DefId>, crate::FlattenError> {
-    let class_scopes: FxHashMap<DefId, rumoca_core::ScopeId> = tree
-        .scope_to_class
-        .iter()
-        .map(|(scope, class)| (*class, *scope))
-        .collect();
+    let package_def_ids = &ctx.package_def_ids;
     // A class instance no component owns (the model being flattened, and any
     // other such instance in the overlay) reads its constants through the
     // package that declares its class (`TwoPhaseWater.ExtendedProperties`
@@ -46,44 +48,126 @@ pub(crate) fn component_type_alias_packages(
             let package = class_index.parent_def_id(model)?;
             (package_def_ids.contains(&package)
                 && declares_or_inherits(class_index, package, model))
-            .then_some((class.instance_id, package))
+            .then_some((
+                class.instance_id,
+                LexicalPackage {
+                    id: package,
+                    unqualified_member: false,
+                },
+            ))
         });
-    let mut packages: FxHashMap<InstanceId, DefId> = FxHashMap::default();
-    for component in overlay
-        .components
-        .values()
-        .filter(|component| component.type_reference_root_def_id.is_none())
-    {
-        let (Some(type_class), Some(declared_in)) =
-            (component.type_def_id, component.declaration_scope())
-        else {
+    let mut packages = lexical_packages(overlay, tree, class_index, package_def_ids)?;
+    packages.extend(root);
+    let mut result = FxHashMap::default();
+    for (&id, &lexical) in &packages {
+        let Some(component) = overlay.get_component(id) else {
+            result.insert(id, lexical.id);
             continue;
         };
-        let scope = class_index.qualified_name(declared_in).ok_or_else(|| {
+        let package = enclosing_exposure(overlay, class_index, ctx, &packages, id);
+        // Check the selected type after following its enclosing instance:
+        // the type may be a redeclaration absent from the lexical base.
+        if component
+            .type_def_id
+            .is_some_and(|ty| declares_or_inherits(class_index, package, ty))
+        {
+            result.insert(id, package);
+        }
+    }
+    Ok(result)
+}
+
+/// The packages named by the original type paths, and the subset of their
+/// components whose types are unqualified members of those packages.
+fn lexical_packages(
+    overlay: &ast::InstanceOverlay,
+    tree: &ast::ClassTree,
+    class_index: &ast::ClassDefIndex<'_>,
+    package_def_ids: &FxHashSet<DefId>,
+) -> Result<FxHashMap<InstanceId, LexicalPackage>, crate::FlattenError> {
+    let class_scopes: FxHashMap<DefId, rumoca_core::ScopeId> = tree
+        .scope_to_class
+        .iter()
+        .map(|(scope, class)| (*class, *scope))
+        .collect();
+    let mut packages = FxHashMap::default();
+    for component in overlay.components.values().filter(|component| {
+        component.type_reference_root_def_id.is_none() && component.type_def_id.is_some()
+    }) {
+        let Some(declared_in) = component.declaration_scope() else {
+            continue;
+        };
+        class_index.get(declared_in).ok_or_else(|| {
             crate::FlattenError::missing_source_context(format!(
                 "component `{}` is declared in {}, a class the class tree does not hold",
                 component.qualified_name.to_flat_string(),
                 ast::UnknownScope(ast::SourceScope::Lexical(declared_in))
             ))
         })?;
+        let Some(&scope) = class_scopes.get(&declared_in) else {
+            continue;
+        };
         let type_path = rumoca_core::ComponentPath::from_flat_path(&component.type_name);
         let package = match type_path.len() {
             0 => None,
-            1 => member_package(tree, &class_scopes, class_index, scope, &type_path),
+            1 => member_package(tree, scope, &type_path),
             _ => type_path.prefix(1).and_then(|head| {
-                resolved_class(tree, &class_scopes, class_index, scope, &head)
+                tree.scope_tree
+                    .lookup(scope, &head)
                     .and_then(|spelled| alias_target(class_index, spelled))
             }),
         };
-        if let Some(package) = package.filter(|package| {
-            package_def_ids.contains(package)
-                && declares_or_inherits(class_index, *package, type_class)
-        }) {
-            packages.insert(component.instance_id, package);
+        if let Some(package) = package.filter(|package| package_def_ids.contains(package)) {
+            packages.insert(
+                component.instance_id,
+                LexicalPackage {
+                    id: package,
+                    unqualified_member: type_path.len() == 1,
+                },
+            );
         }
     }
-    packages.extend(root);
     Ok(packages)
+}
+
+/// An unqualified type declared alongside the enclosing class is inherited
+/// through the same package (MLS §7.3). Explicit paths, imports and
+/// encapsulated boundaries end the walk. Consult the original lexical map
+/// throughout so neither alias selection nor a redeclaration depends on
+/// the order of components in the instance overlay.
+fn enclosing_exposure(
+    overlay: &ast::InstanceOverlay,
+    index: &ast::ClassDefIndex<'_>,
+    ctx: &super::Context,
+    packages: &FxHashMap<InstanceId, LexicalPackage>,
+    mut component: InstanceId,
+) -> DefId {
+    let mut package = packages[&component].id;
+    while packages
+        .get(&component)
+        .is_some_and(|lexical| lexical.unqualified_member)
+    {
+        let Some(owner) = overlay
+            .get_component(component)
+            .and_then(|data| data.owner_class_id)
+            .and_then(|class| ctx.constant_owner_for_class(class))
+        else {
+            break;
+        };
+        let Some(parent) = ctx
+            .component_type_package(owner)
+            .map(|(id, _)| id)
+            .or_else(|| packages.get(&owner).map(|lexical| lexical.id))
+        else {
+            break;
+        };
+        if !inherits_package(index, parent, package) {
+            break;
+        }
+        component = owner;
+        package = parent;
+    }
+    package
 }
 
 /// For a type named by one identifier (`ExtendedProperties medium` written
@@ -94,13 +178,10 @@ pub(crate) fn component_type_alias_packages(
 /// no enclosing package to read constants through, so there is no answer.
 fn member_package(
     tree: &ast::ClassTree,
-    class_scopes: &FxHashMap<DefId, rumoca_core::ScopeId>,
-    class_index: &ast::ClassDefIndex<'_>,
-    scope: &str,
+    scope: rumoca_core::ScopeId,
     name: &rumoca_core::ComponentPath,
 ) -> Option<DefId> {
-    let declaring = class_index.def_id_by_qualified_name(scope)?;
-    let mut current = Some(*class_scopes.get(&declaring)?);
+    let mut current = Some(scope);
     while let Some(scope_id) = current {
         let scope = tree.scope_tree.get(scope_id)?;
         if tree.scope_tree.lookup_member(scope_id, name).is_some() {
@@ -117,22 +198,6 @@ fn member_package(
         current = scope.parent;
     }
     None
-}
-
-/// The class `name` denotes where the component was declared, by Resolve's own
-/// lookup from that class's scope (MLS 3.7 section 5.3: inherited elements and
-/// imports before enclosing scopes). A second, separate lookup could disagree
-/// with what Resolve resolved the type through.
-fn resolved_class(
-    tree: &ast::ClassTree,
-    class_scopes: &FxHashMap<DefId, rumoca_core::ScopeId>,
-    class_index: &ast::ClassDefIndex<'_>,
-    scope: &str,
-    name: &rumoca_core::ComponentPath,
-) -> Option<DefId> {
-    let declaring = class_index.def_id_by_qualified_name(scope)?;
-    let class_scope = *class_scopes.get(&declaring)?;
-    tree.scope_tree.lookup(class_scope, name)
 }
 
 /// The class a chain of short class definitions without modifications ends
@@ -166,6 +231,14 @@ fn declares_or_inherits(
     let Some(declaring) = class_index.parent_def_id(type_class) else {
         return false;
     };
+    inherits_package(class_index, package, declaring)
+}
+
+fn inherits_package(
+    class_index: &ast::ClassDefIndex<'_>,
+    package: DefId,
+    declaring: DefId,
+) -> bool {
     let mut pending = vec![package];
     let mut seen = FxHashSet::default();
     while let Some(class) = pending.pop() {

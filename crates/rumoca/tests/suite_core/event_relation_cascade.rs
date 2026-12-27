@@ -63,3 +63,38 @@ fn bdf_event_relation_cascade_settles() {
 fn rk_event_relation_cascade_settles() {
     check_event_relation(SimSolverMode::RkLike);
 }
+
+#[test]
+fn a_discrete_dot_product_settles_with_each_input_relation() {
+    let compiled = Compiler::new()
+        .model("RootDot")
+        .compile_str(
+            r#"
+            model RootDot
+              Integer v[3];
+              Integer y;
+              parameter Integer k[3] = {1,2,3};
+            equation
+              v[1] = if sin(time) > 0.01 then 1 else 0;
+              v[2] = if sin(time) > 0.02 then 2 else 0;
+              v[3] = 3;
+              y = k*v;
+            end RootDot;
+            "#,
+            "root_dot.mo",
+        )
+        .unwrap();
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.03,
+            dt: Some(0.001),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let y = &result.data[result.names.iter().position(|n| n == "y").unwrap()];
+    assert_eq!(y.first(), Some(&9.0));
+    assert!(y.contains(&10.0));
+    assert_eq!(y.last(), Some(&14.0));
+}

@@ -8,6 +8,7 @@ mod assertions;
 mod assigned_state;
 #[cfg(test)]
 mod assigned_state_tests;
+mod cell_copy;
 mod control;
 mod elementwise;
 mod expansion;
@@ -25,6 +26,7 @@ mod layout;
 #[cfg(test)]
 mod layout_tests;
 mod linear_solve;
+mod literal_table;
 mod native;
 mod observation;
 mod operators;
@@ -1077,11 +1079,17 @@ impl ProgramLowerer<'_, '_> {
     #[allow(clippy::too_many_lines)]
     fn lower_operation(
         &mut self,
+        program: &solve::TypedProgram,
         operation: &solve::SolveOperation,
         bindings: &[solve::SolveBooleanInput],
     ) -> Result<(), CompileError> {
         let mut destination = None;
         operation.visit_output_registers(|register| destination = Some(register));
+        if let Some(destination) = destination
+            && let Some(initialization) = program.literal_initialization(destination)
+        {
+            return self.lower_literal_table(destination, initialization);
+        }
         if let Some(destination) = destination
             && self
                 .layout
@@ -1654,87 +1662,6 @@ impl ProgramLowerer<'_, '_> {
             self.carrier_event(super::observation_carrier::CALL_EXIT, input, 0, None)?;
         }
         Ok(status)
-    }
-
-    fn copy(
-        &mut self,
-        source: &ValueLocation,
-        destination: &ValueLocation,
-    ) -> Result<(), CompileError> {
-        if source.base == StorageBase::Scalar || destination.base == StorageBase::Scalar {
-            if source.value_type != destination.value_type || source.value_type.scalar_count() != 1
-            {
-                return Err(CompileError::Backend(
-                    "issued scalar copy type mismatch".into(),
-                ));
-            }
-            let zero = self.builder.ins().iconst(types::I64, 0);
-            let value = self.load_scalar(source, zero)?;
-            return self.store_scalar(destination, zero, value);
-        }
-        // A placed region can hold a source and its destination on the same
-        // cells under different bases; copying them onto themselves is a no-op.
-        if source.value_type == destination.value_type
-            && self.physical(source)? == self.physical(destination)?
-        {
-            crate::expansion::moved(
-                0,
-                "physical-alias",
-                std::ptr::from_ref(&*self.builder.func) as usize,
-            );
-            return Ok(());
-        }
-        self.copy_between_bases(
-            source,
-            destination,
-            self.base(source)?,
-            self.base(destination)?,
-        )
-    }
-
-    fn copy_between_bases(
-        &mut self,
-        source: &ValueLocation,
-        destination: &ValueLocation,
-        source_base: Value,
-        destination_base: Value,
-    ) -> Result<(), CompileError> {
-        if source.value_type != destination.value_type {
-            return Err(CompileError::Backend(
-                "typed native copy type mismatch".into(),
-            ));
-        }
-        if source.base == destination.base
-            && source.cell == destination.cell
-            && source_base == destination_base
-        {
-            return Ok(());
-        }
-        let count = source.value_type.scalar_count();
-        crate::expansion::moved(
-            u64::from(count),
-            if count > 16 { "memmove" } else { "static-copy" },
-            std::ptr::from_ref(&*self.builder.func) as usize,
-        );
-        if count > 16 {
-            // Cells are 64-bit whatever the element type, so a value is one
-            // contiguous byte range; a block move beats the scalar loop.
-            let source_address = cell_pointer(self.builder, source_base, source.cell, "copy")?;
-            let destination_address =
-                cell_pointer(self.builder, destination_base, destination.cell, "copy")?;
-            let bytes = self
-                .builder
-                .ins()
-                .iconst(self.pointer_type, i64::from(count) * CELL_BYTES as i64);
-            let config = self.module.target_config();
-            self.builder
-                .call_memmove(config, destination_address, source_address, bytes);
-            return Ok(());
-        }
-        self.for_each_element(source.value_type.scalar_count(), |this, index| {
-            let value = this.load_scalar_from(source, source_base, index)?;
-            this.store_scalar_to(destination, destination_base, index, value)
-        })
     }
 
     fn for_each_element(

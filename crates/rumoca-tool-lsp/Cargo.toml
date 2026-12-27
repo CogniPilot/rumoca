@@ -47,7 +47,7 @@ default = ["server"]
 # server handler exposes the simulate_dae request. Light/WASM consumers
 # that only need completions/hover/diagnostics use `default-features = false`
 # to drop both server and simulation, keeping concrete solver backends
-# (e.g. diffsol) out of the transitive graph.
+# (e.g. bdf) out of the transitive graph.
 server = ["dep:tower-lsp", "dep:tokio", "dep:uuid", "simulation"]
 # Enables the simulate_dae entry points and pulls in rumoca-sim.
 simulation = ["dep:rumoca-sim"]

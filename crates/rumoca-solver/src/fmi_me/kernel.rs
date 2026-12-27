@@ -14,7 +14,7 @@ pub(in crate::fmi_me) use component::fail_initialization_entry;
 pub(in crate::fmi_me) use input_transaction::AcceptedInputWrite;
 #[cfg(test)]
 pub(in crate::fmi_me) use input_transaction::fail_input_restore;
-#[cfg(all(test, feature = "native-wasm"))]
+#[cfg(test)]
 pub(in crate::fmi_me) use input_transaction::snapshot_count;
 #[cfg(feature = "native-wasm")]
 mod native_typed;
@@ -259,7 +259,6 @@ pub struct SolveMeKernel {
     continuous_linearization_cache: RefCell<Option<CachedContinuousLinearization>>,
 
     initial_observations: Vec<MeObservation>,
-    max_step_duration: Option<f64>,
     max_step_duration_value_reference: Option<u32>,
     last_projection_changed: bool,
     termination: Option<SimTermination>,
@@ -307,7 +306,6 @@ pub(crate) struct MeKernelSnapshot {
     root_cache: Option<CachedRootConditions>,
     continuous_linearization_cache: Option<CachedContinuousLinearization>,
     initial_observations: Vec<MeObservation>,
-    max_step_duration: Option<f64>,
     last_projection_changed: bool,
     termination: Option<SimTermination>,
     settled_initialization_y: Option<Vec<f64>>,
@@ -1299,7 +1297,8 @@ impl SolveMeKernel {
                 MeFloat64Backing::MaxStepDuration(value_reference)
                     if self.max_step_duration_value_reference == Some(value_reference) =>
                 {
-                    self.max_step_duration
+                    self.runtime
+                        .committed_delay_bound()
                         .unwrap_or(rumoca_ir_solve::fmi::MAX_STEP_DURATION_UNCONSTRAINED)
                 }
                 MeFloat64Backing::MaxStepDuration(_) => {
@@ -1353,7 +1352,6 @@ impl SolveMeKernel {
                 root_cache: self.root_cache.borrow().clone(),
                 continuous_linearization_cache: self.snapshot_settled_coordinate(),
                 initial_observations: snapshot_values(&self.initial_observations)?,
-                max_step_duration: self.max_step_duration,
                 last_projection_changed: self.last_projection_changed,
                 termination: self.termination.clone(),
                 settled_initialization_y: self
@@ -1436,7 +1434,6 @@ impl SolveMeKernel {
         self.restore_settled_coordinate(state.continuous_linearization_cache.as_ref());
         self.initial_observations
             .clone_from(&state.initial_observations);
-        self.max_step_duration = state.max_step_duration;
         self.last_projection_changed = state.last_projection_changed;
         self.termination.clone_from(&state.termination);
         self.settled_initialization_y

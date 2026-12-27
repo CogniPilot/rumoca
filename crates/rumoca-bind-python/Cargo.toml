@@ -37,7 +37,7 @@ rumoca-sim = { workspace = true, features = [
     "transport-zenoh",
     "viewer-web",
     "process-control",
-    "solver-diffsol",
+    "solver-bdf",
     "solver-rk45",
 ] }
 # `abi3-py310` builds against CPython's stable ABI: one wheel per platform works

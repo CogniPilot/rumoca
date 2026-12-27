@@ -106,7 +106,7 @@ impl<'dae> PhasorSources<'dae> {
             .continuous_owners()
             .filter_map(|owner| match owner {
                 dae::ContinuousOwnerView::Residual { equation, .. } => {
-                    crate::model_values::equation_sides(view, equation.residual())
+                    rumoca_phase_structural::equation_sides(view, equation.residual())
                 }
                 dae::ContinuousOwnerView::Structured { .. } => None,
             })

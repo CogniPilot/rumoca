@@ -6,6 +6,37 @@ use std::rc::Rc;
 
 use super::{ParamEvalContext, ParamEvaluator, Value};
 
+/// Dimension requests over one immutable parameter and dimension inventory.
+/// The borrowed indexes live until the next change to that inventory, while
+/// local scalar indices and expression-specific literals belong to one request.
+pub struct DimensionInference<'a> {
+    parameters: ParamEvalContext<'a>,
+    evaluator: Rc<OnceCell<RefCell<ParamEvaluator<'a>>>>,
+}
+
+impl<'a> DimensionInference<'a> {
+    pub fn new(parameters: ParamEvalContext<'a>) -> Self {
+        Self {
+            parameters,
+            evaluator: Rc::default(),
+        }
+    }
+
+    /// Infer the array dimensions of a binding in its declaration scope.
+    pub fn infer(&mut self, expression: &Expression, name: Option<&'a str>) -> Option<Vec<i64>> {
+        self.parameters.var_context = name;
+        if let Some(evaluator) = self.evaluator.get() {
+            evaluator.borrow_mut().eval_ctx.literals = crate::constant::EvalContext::new();
+        }
+        let scope = DimensionScope {
+            parameters: &self.parameters,
+            evaluator: Rc::clone(&self.evaluator),
+            indices: Vec::new(),
+        };
+        super::infer_dimensions_scoped(expression, &scope).filter(|shape| !shape.is_empty())
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct DimensionScope<'a, 'b> {
     parameters: &'a ParamEvalContext<'b>,

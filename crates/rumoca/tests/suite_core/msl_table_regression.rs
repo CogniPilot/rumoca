@@ -39,3 +39,41 @@ end TableUse;
          'ModelicaStandardTables.CombiTable1D.getTable1DValue'",
     );
 }
+
+/// Each cell inherits the same 29-row parameter table through the stack
+/// record. Passing that record through a component must preserve both the
+/// dimensions and the values of the inner table.
+#[test]
+fn nested_cell_arrays_preserve_the_complete_ocv_table() {
+    let root = rumoca_core::required_msl_root(env!("CARGO_MANIFEST_DIR"));
+    let compiled = rumoca::Compiler::new()
+        .model("CellTable")
+        .source_root(root.to_string_lossy().as_ref())
+        .compile_str_dae(include_str!("../fixtures/CellTable.mo"), "CellTable.mo")
+        .expect("the battery cell table resolves through both parameter bindings");
+    let result = rumoca_sim::simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &rumoca_sim::SimOptions {
+            t_end: 0.9,
+            dt: Some(0.05),
+            ..Default::default()
+        },
+    )
+    .expect("both tables can be evaluated");
+
+    // MSL TransientData.ExampleData knots at SOC = 0.10, 0.50 and 1.00.
+    for path in ["direct", "group.cells"] {
+        for i in 1..=2 {
+            let name = format!("{path}[{i},1].fraction");
+            let column = result.names.iter().position(|v| v == &name).unwrap();
+            for (index, expected) in [(0, 0.761), (8, 0.835), (18, 1.0)] {
+                let actual = result.data[column][index];
+                assert!(
+                    (actual - expected).abs() < 1e-12,
+                    "{name} at {} returned {actual}, expected {expected}",
+                    result.times[index]
+                );
+            }
+        }
+    }
+}

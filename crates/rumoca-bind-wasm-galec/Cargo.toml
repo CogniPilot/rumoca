@@ -29,7 +29,7 @@ console_error_panic_hook = { workspace = true, optional = true }
 [features]
 default = ["console_error_panic_hook"]
 
-# Size-optimize the published addon (mirrors rumoca-bind-wasm and the diffsol
+# Size-optimize the published addon (mirrors rumoca-bind-wasm and the bdf
 # addon); this GALEC codegen surface is carried only by users who select a
 # GALEC target, so it stays out of the core rumoca WASM binary.
 [package.metadata.wasm-pack.profile.release]

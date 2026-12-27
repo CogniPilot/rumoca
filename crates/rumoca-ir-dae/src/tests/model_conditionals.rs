@@ -365,6 +365,17 @@ fn arm_relation_binds_its_exact_guard_and_replay_requires_closed_authority() {
         let relation = view.relation(view.relation_id(0).unwrap()).unwrap();
         let guard = view.model_activation_guard(relation.expression()).unwrap();
         assert_eq!(guard, view.model_conditional_at(0).unwrap().guards()[0]);
+        let (condition, _) = view.conditions().next().unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        let reads = view
+            .condition_expressions(condition, &mut seen)
+            .collect::<Vec<_>>();
+        assert_eq!(reads, [relation.expression()]);
+        assert!(
+            view.condition_expressions(condition, &mut seen)
+                .next()
+                .is_none()
+        );
         assert_eq!(view.root_count(), 1);
     };
     model.inspect(check);
@@ -445,4 +456,39 @@ fn model_arm_visibility_follows_the_issued_scope_without_moving_it() {
         Ok(())
     })
     .expect("visibility is a query: an arm value stays invisible to its parent and sibling");
+}
+
+#[test]
+fn condition_reads_expand_shared_operands_once_and_respect_excluded_roots() {
+    let source = TestSource::new("initial() or (a and not a)");
+    let at = source.source("initial() or (a and not a)", 0);
+    let model = Dae::construct(source.map, |dae| {
+        let a = dae.expressions(|e| e.at(at).literal(DaeLiteral::Boolean(true)))?;
+        dae.conditions(|builder| {
+            let mut add = |input| {
+                let id = builder.reserve(at)?;
+                builder.define(id, input, at)?;
+                Ok::<_, DaeConstructionError>(id)
+            };
+            let initial = add(ConditionInput::Initial)?;
+            let operand = add(ConditionInput::Discrete(a))?;
+            let negated = add(ConditionInput::Not(operand))?;
+            let both = add(ConditionInput::And(operand, negated))?;
+            add(ConditionInput::Or(initial, both))?;
+            Ok(())
+        })
+    })
+    .unwrap();
+    model.inspect(|view| {
+        let ids = view.conditions().map(|(id, _)| id).collect::<Vec<_>>();
+        let [_, operand, _, both, root] = ids.as_slice() else {
+            panic!("expected all five condition owners");
+        };
+        let mut seen = std::collections::BTreeSet::from([*both]);
+        assert_eq!(view.condition_expressions(*root, &mut seen).count(), 0);
+        assert!(!seen.contains(operand));
+        seen.clear();
+        assert_eq!(view.condition_expressions(*root, &mut seen).count(), 1);
+        assert_eq!(seen.len(), ids.len());
+    });
 }

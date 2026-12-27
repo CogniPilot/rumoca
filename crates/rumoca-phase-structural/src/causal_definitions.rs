@@ -45,12 +45,17 @@ impl<'dae> CausalDefinitions<'dae> {
         #[cfg(test)]
         CAUSAL_DERIVATIONS.with(|count| count.set(count.get() + 1));
         let (candidates, total_owners) = collect_definition_candidates(view);
+        let buffered = view
+            .roots()
+            .filter_map(|(_, root)| view.relation(root.relation()))
+            .map(|relation| relation.expression().index())
+            .collect::<HashSet<_>>();
         let CausalOrder {
             emitted,
             order,
             closed,
             mut event_held,
-        } = acyclic_target_order(view, &candidates);
+        } = acyclic_target_order(view, &candidates, &buffered);
 
         let definitions: HashMap<_, _> = candidates
             .iter()
@@ -87,6 +92,7 @@ impl<'dae> CausalDefinitions<'dae> {
                 &definitions,
                 &closed,
                 &event_held,
+                &buffered,
                 &consumed_equations,
             );
         event_held.extend(scalar_event_held);
@@ -282,6 +288,7 @@ struct CausalOrder<'dae> {
 fn acyclic_target_order<'dae>(
     view: dae::DaeView<'dae>,
     candidates: &[DefinitionCandidate<'dae>],
+    buffered: &HashSet<u32>,
 ) -> CausalOrder<'dae> {
     let dependencies = candidates
         .iter()
@@ -292,7 +299,7 @@ fn acyclic_target_order<'dae>(
     let mut event_held = HashSet::default();
     let mut order = Vec::with_capacity(candidates.len());
     for position in order::candidate_order(candidates, &dependencies) {
-        let (_, target, _) = &candidates[position];
+        let (_, target, value) = &candidates[position];
         let target_dependencies = &dependencies[&target.index()];
         // Topological emission permits externally solved algebraics. Only a
         // transitively closed definition can safely seed component coverage.
@@ -303,12 +310,7 @@ fn acyclic_target_order<'dae>(
         {
             closed.insert(target.index());
         }
-        if !target_dependencies.has_continuous_source
-            && target_dependencies
-                .algebraic
-                .iter()
-                .all(|dependency| event_held.contains(dependency))
-        {
+        if target_dependencies.event_held(view, *value, &event_held, buffered) {
             event_held.insert(target.index());
         }
         emitted.insert(target.index());
@@ -326,6 +328,36 @@ fn acyclic_target_order<'dae>(
 struct ExpressionDependencies {
     algebraic: HashSet<u32>,
     has_continuous_source: bool,
+    reads_time: bool,
+}
+
+impl ExpressionDependencies {
+    fn event_held<'dae>(
+        &self,
+        view: dae::DaeView<'dae>,
+        value: dae::ExprId<'dae>,
+        held: &HashSet<u32>,
+        buffered: &HashSet<u32>,
+    ) -> bool {
+        if self.has_continuous_source || !self.algebraic.is_subset(held) {
+            return false;
+        }
+        if !self.reads_time || buffered.is_empty() {
+            return !self.reads_time;
+        }
+        // A root's buffered truth can change only at an event (MLS §8.5).
+        // Cut these edges only in the time proof. Causality and coverage
+        // still see every algebraic dependency of the relation.
+        let mut unbuffered = false;
+        dae::for_each_expression_pruned(view, value, |id, node| {
+            unbuffered |= matches!(
+                node.operation(),
+                dae::ExpressionOperation::Coordinate(dae::CoordinateView::Time)
+            );
+            !unbuffered && !buffered.contains(&id.index())
+        });
+        !unbuffered
+    }
 }
 
 fn expression_dependencies<'dae>(
@@ -337,6 +369,9 @@ fn expression_dependencies<'dae>(
         match node.operation() {
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(variable)) => {
                 dependencies.algebraic.insert(variable.index());
+            }
+            dae::ExpressionOperation::Coordinate(dae::CoordinateView::Time) => {
+                dependencies.reads_time = true;
             }
             dae::ExpressionOperation::Coordinate(coordinate) => {
                 dependencies.has_continuous_source |=

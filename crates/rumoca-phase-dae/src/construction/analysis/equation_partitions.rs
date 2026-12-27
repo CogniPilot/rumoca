@@ -811,11 +811,47 @@ pub(in crate::construction) fn discrete_value_assignment<'flat>(
                 ordered_scalar_self_dependencies: false,
             }))
         }
+        Expression::Array {
+            elements,
+            kind: rumoca_core::ArrayConstructor::Array,
+            ..
+        } if !elements.is_empty()
+            && elements
+                .iter()
+                .all(|element| continuous_field_residual(calls, element, roles)) =>
+        {
+            Ok(None)
+        }
         _ if expression_mentions_discrete_value(calls, expression, roles) => {
             Err(invalid_discrete_lhs(owner))
         }
         _ => Ok(None),
     }
+}
+
+/// Flat can represent an operator-record equality as an array of field
+/// residuals (MLS §8.3.1). Each continuous field equation may read a
+/// discrete value on its right side (Appendix B.1a).
+fn continuous_field_residual(
+    calls: &dyn rumoca_core::CallResultTable,
+    expression: &Expression,
+    roles: &HashMap<VarName, PlannedRole>,
+) -> bool {
+    let Expression::Binary {
+        op: OpBinary::Sub,
+        lhs,
+        ..
+    } = expression
+    else {
+        return false;
+    };
+    // As for a standalone residual, an operator call on the left is an
+    // expression, not a receiver. Only the left side can define a discrete
+    // coordinate, even when the right side switches between two values.
+    !assignment_side_mentions_discrete_value(calls, lhs, roles)
+        && assignment_target_names(lhs)
+            .into_iter()
+            .all(|name| roles.get(name).copied().is_some_and(is_continuous_unknown))
 }
 
 pub(in crate::construction) fn structured_discrete_assignments<'flat>(

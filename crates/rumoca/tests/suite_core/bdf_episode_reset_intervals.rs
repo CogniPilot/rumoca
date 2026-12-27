@@ -77,7 +77,7 @@ fn fixed_grid() -> impl Iterator<Item = f64> {
 
 #[test]
 fn bdf_episode_resets_keep_every_interval_anchored() {
-    // Before the accepted-extension correction to Diffsol this failed with
+    // Before the accepted-extension correction to Bdf this failed with
     // "accepted-interval left endpoint sampler state …" once BDF changed order
     // and step size together.
     let session = run(fixed_grid());

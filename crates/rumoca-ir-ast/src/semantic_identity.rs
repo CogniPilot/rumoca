@@ -30,7 +30,48 @@ pub fn classes_are_semantically_compatible(existing: &ClassDef, incoming: &Class
         return true;
     }
 
+    if let (Some(left), Some(right)) = (package_alias(existing), package_alias(incoming)) {
+        return left == right
+            && existing.name.text == incoming.name.text
+            && existing.is_protected == incoming.is_protected
+            && existing.is_final == incoming.is_final
+            && existing.is_replaceable == incoming.is_replaceable
+            && existing.is_inner == incoming.is_inner
+            && existing.is_outer == incoming.is_outer
+            && existing.encapsulated == incoming.encapsulated
+            && existing.partial == incoming.partial;
+    }
     existing.to_modelica("") == incoming.to_modelica("")
+}
+
+/// The contents of an unmodified short package alias are its resolved
+/// target (MLS §§5.6.1.4, 7.1). Its description and the redeclaration menu
+/// do not select a different class. Leave other annotations to the full
+/// declaration comparison.
+fn package_alias(class: &ClassDef) -> Option<DefId> {
+    let [base] = class.extends.as_slice() else {
+        return None;
+    };
+    if class.class_type != rumoca_core::ClassType::Package
+        || class.end_name_token.is_some()
+        || class.is_redeclare
+        || class.constrainedby.is_some()
+        || !class.constraining_modifications.is_empty()
+        || !class.array_subscripts.is_empty()
+        || !base.modifications.is_empty()
+        || !base.break_names.is_empty()
+        || !base.annotation.is_empty()
+        || !class.annotation.iter().all(is_choice_menu)
+    {
+        return None;
+    }
+    base.base_def_id
+}
+
+fn is_choice_menu(annotation: &Expression) -> bool {
+    matches!(annotation, Expression::Modification { target, .. }
+        if matches!(target.parts.as_slice(), [part]
+            if part.ident.text.as_ref() == "choicesAllMatching" && part.subs.is_none()))
 }
 
 fn component_types_are_equivalent(existing: &Component, incoming: &Component) -> bool {

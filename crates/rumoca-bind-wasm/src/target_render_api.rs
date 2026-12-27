@@ -38,7 +38,7 @@ use crate::{WasmRenderedTarget, serialize_js_value, with_singleton_session};
 /// cannot render Solve targets.
 const SOLVE_TARGETS_AVAILABLE: bool = cfg!(any(
     feature = "sim-wasm",
-    feature = "sim-diffsol",
+    feature = "sim-bdf",
     feature = "sim-rk45",
     feature = "native-assignments"
 ));
@@ -214,7 +214,7 @@ fn render_manifest_files(
 /// problem both pass the target's capability table before anything renders.
 #[cfg(any(
     feature = "sim-wasm",
-    feature = "sim-diffsol",
+    feature = "sim-bdf",
     feature = "sim-rk45",
     feature = "native-assignments"
 ))]
@@ -271,7 +271,7 @@ fn render_solve_target_files(
 
 #[cfg(not(any(
     feature = "sim-wasm",
-    feature = "sim-diffsol",
+    feature = "sim-bdf",
     feature = "sim-rk45",
     feature = "native-assignments"
 )))]
@@ -595,7 +595,7 @@ mod tests {
 
     #[cfg(any(
         feature = "sim-wasm",
-        feature = "sim-diffsol",
+        feature = "sim-bdf",
         feature = "sim-rk45",
         feature = "native-assignments"
     ))]
@@ -662,7 +662,7 @@ mod tests {
 
     #[cfg(any(
         feature = "sim-wasm",
-        feature = "sim-diffsol",
+        feature = "sim-bdf",
         feature = "sim-rk45",
         feature = "native-assignments"
     ))]

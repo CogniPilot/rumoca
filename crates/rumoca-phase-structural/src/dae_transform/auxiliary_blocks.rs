@@ -60,6 +60,7 @@ pub(super) struct AuxiliaryBlock {
     pub(super) variable: u32,
     pub(super) extent: u32,
     system: AuxiliarySystem,
+    operands: Box<[SourceValue]>,
     pub(super) state_anchors: Box<[u32]>,
 }
 
@@ -100,9 +101,17 @@ impl AuxiliaryBlock {
         }
     }
 
-    pub(super) fn operands(&self) -> std::vec::IntoIter<&SourceValue> {
+    /// Gather the leaves and prove their anchors on the same source block.
+    /// Every differentiation proof sees that exact traversal, including the
+    /// call path of each leaf in a shared tensor expression.
+    fn derive(
+        sources: &mut linear_map::MaterializedSources<'_, '_>,
+        variable: u32,
+        extent: u32,
+        system: AuxiliarySystem,
+    ) -> Option<Self> {
         let mut operands = Vec::new();
-        match &self.system {
+        match &system {
             AuxiliarySystem::DotRows(rows) => {
                 for row in rows {
                     operands.extend([&row.coefficient, &row.rhs]);
@@ -115,7 +124,24 @@ impl AuxiliaryBlock {
                 rhs.operands(&mut operands);
             }
         }
-        operands.into_iter()
+        let mut anchors = Vec::new();
+        for operand in &operands {
+            anchors.extend_from_slice(&operand.state_anchors(sources)?);
+        }
+        anchors.sort_unstable();
+        anchors.dedup();
+        let operands = operands.into_iter().cloned().collect();
+        Some(Self {
+            variable,
+            extent,
+            system,
+            operands,
+            state_anchors: anchors.into_boxed_slice(),
+        })
+    }
+
+    pub(super) fn operands(&self) -> std::slice::Iter<'_, SourceValue> {
+        self.operands.iter()
     }
 }
 
@@ -185,26 +211,13 @@ fn derive_blocks_from<'dae>(
         {
             continue;
         }
-        let Some(mut state_anchors) =
-            candidate
-                .rows
-                .iter()
-                .try_fold(Vec::new(), |mut states, row| {
-                    states.extend(sources.value_anchors(row.coefficient.expression)?.iter());
-                    states.extend(sources.value_anchors(row.rhs.expression)?.iter());
-                    Some(states)
-                })
-        else {
-            continue;
-        };
-        state_anchors.sort_unstable();
-        state_anchors.dedup();
-        blocks[variable as usize] = Some(Arc::new(AuxiliaryBlock {
+        blocks[variable as usize] = AuxiliaryBlock::derive(
+            &mut sources,
             variable,
-            extent: candidate.extent,
-            system: AuxiliarySystem::DotRows(candidate.rows.into_boxed_slice()),
-            state_anchors: state_anchors.into_boxed_slice(),
-        }));
+            candidate.extent,
+            AuxiliarySystem::DotRows(candidate.rows.into_boxed_slice()),
+        )
+        .map(Arc::new);
     }
     linear_map::derive_maps(&mut sources, &mut blocks);
     let supports = scalar_system::derive_systems(&mut sources, &mut blocks, supports);

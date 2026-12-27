@@ -8,14 +8,16 @@
 //! that reaches a stateful entry point is specialized to take the cell as its
 //! last input and return the updated cell as its last output, each call passes
 //! the cell along in statement order, and the model holds the cell as one
-//! discrete variable that the single algorithm section drawing from it
-//! updates. A parameter binding, or an initial equation defining a parameter,
+//! discrete variable updated by one algorithm section or when-equation.
+//! A parameter binding, or an initial equation defining a parameter,
 //! that initializes the library state becomes the cell's start value. The specialized functions are pure:
 //! their effect is a data dependence, so re-evaluating an event iteration reads the cell's
 //! `pre` value again instead of advancing the state twice.
 //!
 //! Any position that would make the order of state accesses unspecified (two
-//! algorithm sections, an equation, an expression operand) is refused.
+//! algorithm sections, simultaneous draws, an expression operand) is refused.
+
+mod when_equations;
 
 use super::*;
 use rumoca_core::native_body::{ForeignStateCell, NativeBody};
@@ -521,8 +523,7 @@ impl FallibleStatementRewriter for Threader<'_> {
     }
 }
 
-/// Thread the cells through the model: the one algorithm section reaching
-/// each cell, the parameter binding initializing it, and its variable.
+/// Give each reached cell a single writer, an initializer and storage.
 fn thread_model(
     flat: &mut flat::Model,
     threaded: &IndexMap<VarName, Threaded>,
@@ -555,6 +556,7 @@ fn thread_model(
             algorithm.outputs.push(Reference::new(cell.name()));
         }
     }
+    when_equations::thread(&mut flat.when_chains, threaded, &mut drawn)?;
     let mut initializers = thread_parameter_bindings(flat, threaded, owners)?;
     thread_initial_equations(flat, threaded, owners, &mut initializers)?;
     reject_other_positions(flat, threaded)?;
@@ -803,31 +805,6 @@ fn cell_projection_call(
     })
 }
 
-/// The effective type of a scalar Integer instance, issued when the model has
-/// none; the shape is interned when Flat effective types are finalized.
-fn scalar_integer_type(flat: &mut flat::Model) -> Result<rumoca_core::TypeId, FlattenError> {
-    let integer = flat.predefined_types.integer;
-    let scalar = rumoca_core::EffectiveType::new(integer, integer, [])
-        .map_err(|error| FlattenError::internal(format!("Integer effective type: {error:?}")))?;
-    if let Some((id, _)) = flat
-        .effective_types
-        .iter()
-        .find(|(_, effective)| **effective == scalar)
-    {
-        return Ok(*id);
-    }
-    let id = rumoca_core::TypeId::new(
-        flat.effective_types
-            .keys()
-            .map(|id| id.index())
-            .chain([integer.index()])
-            .max()
-            .map_or(0, |max| max + 1),
-    );
-    flat.effective_types.insert(id, scalar);
-    Ok(id)
-}
-
 fn add_cell_variable(
     flat: &mut flat::Model,
     owner: Cell,
@@ -841,38 +818,16 @@ fn add_cell_variable(
             span,
         ));
     }
-    let instance = flat
-        .variables
-        .values()
-        .map(|variable| variable.instance_id.0)
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let type_id = scalar_integer_type(flat)?;
+    let mut variable = protected_integer(flat, name.clone(), start, span)?;
     let extent = owner.cell.extent() as usize;
-    flat.variables.insert(
-        name.clone(),
-        flat::Variable {
-            instance_id: rumoca_core::InstanceId::new(instance),
-            name: name.clone(),
-            type_id,
-            dims: vec![extent as i64],
-            start: Some(start),
-            fixed: Some(vec![true; extent]),
-            is_discrete_type: true,
-            is_primitive: true,
-            is_protected: true,
-            ..flat::Variable::empty_with_span(span)
-        },
-    );
-    flat.variable_type_names.insert(name, "Integer".to_string());
+    variable.dims = vec![extent as i64];
+    variable.fixed = Some(vec![true; extent]);
+    flat.variables.insert(name, variable);
     Ok(())
 }
 
-/// Every model position other than an algorithm statement or a parameter
-/// binding leaves the order of state accesses unspecified. The reaching
-/// functions are replaced by their specializations first, so any call of one
-/// that remains is in such a position.
+/// All ordered calls now refer to the specialization. Any original
+/// call that remains is in an unsupported context.
 fn reject_other_positions(
     flat: &mut flat::Model,
     threaded: &IndexMap<VarName, Threaded>,

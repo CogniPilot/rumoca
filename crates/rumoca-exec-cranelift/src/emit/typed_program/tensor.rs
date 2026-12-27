@@ -1,10 +1,12 @@
 mod matrix;
+mod view;
 
 use super::super::status;
 use super::{CompileError, ProgramLowerer, ValueLocation, scalar_cranelift_type};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{InstBuilder, Value, types};
 use rumoca_ir_solve as solve;
+use view::{Transfer, slice_axes};
 
 impl ProgramLowerer<'_, '_> {
     pub(super) fn lower_project_element(
@@ -44,21 +46,8 @@ impl ProgramLowerer<'_, '_> {
         aggregate: solve::SolveRegisterId,
         origin: &[u32],
     ) -> Result<(), CompileError> {
-        let destination = self.register(destination)?.clone();
-        let aggregate = self.register(aggregate)?.clone();
-        let destination_dimensions = destination.value_type.dimensions().to_vec();
-        let aggregate_dimensions = aggregate.value_type.dimensions().to_vec();
-        self.for_each_element(destination.value_type.scalar_count(), |this, output| {
-            let source = remap_offset(
-                this,
-                output,
-                &destination_dimensions,
-                &aggregate_dimensions,
-                origin,
-            )?;
-            let value = this.load_scalar(&aggregate, source)?;
-            this.store_scalar(&destination, output, value)
-        })
+        let axes = slice_axes(self.register(destination)?, origin)?;
+        self.lower_project_view(destination, aggregate, &axes)
     }
 
     pub(super) fn lower_project_view(
@@ -69,19 +58,7 @@ impl ProgramLowerer<'_, '_> {
     ) -> Result<(), CompileError> {
         let destination = self.register(destination)?.clone();
         let aggregate = self.register(aggregate)?.clone();
-        let destination_dimensions = destination.value_type.dimensions().to_vec();
-        let aggregate_dimensions = aggregate.value_type.dimensions().to_vec();
-        self.for_each_element(destination.value_type.scalar_count(), |this, output| {
-            let (source, valid) = this.tensor_view_offset(
-                output,
-                &destination_dimensions,
-                &aggregate_dimensions,
-                axes,
-            )?;
-            status::require_index(this.builder, valid);
-            let value = this.load_scalar(&aggregate, source)?;
-            this.store_scalar(&destination, output, value)
-        })
+        self.transfer_view(&aggregate, &destination, axes, Transfer::Read)
     }
 
     pub(super) fn lower_select_element(
@@ -130,23 +107,8 @@ impl ProgramLowerer<'_, '_> {
         value: solve::SolveRegisterId,
         origin: &[u32],
     ) -> Result<(), CompileError> {
-        let destination = self.register(destination)?.clone();
-        let aggregate = self.register(aggregate)?.clone();
-        let value = self.register(value)?.clone();
-        self.copy(&aggregate, &destination)?;
-        let value_dimensions = value.value_type.dimensions().to_vec();
-        let destination_dimensions = destination.value_type.dimensions().to_vec();
-        self.for_each_element(value.value_type.scalar_count(), |this, source| {
-            let target = remap_offset(
-                this,
-                source,
-                &value_dimensions,
-                &destination_dimensions,
-                origin,
-            )?;
-            let element = this.load_scalar(&value, source)?;
-            this.store_scalar(&destination, target, element)
-        })
+        let axes = slice_axes(self.register(value)?, origin)?;
+        self.lower_update_view(destination, aggregate, value, &axes)
     }
 
     pub(super) fn lower_update_view(
@@ -160,139 +122,7 @@ impl ProgramLowerer<'_, '_> {
         let aggregate = self.register(aggregate)?.clone();
         let value = self.register(value)?.clone();
         self.copy(&aggregate, &destination)?;
-        let value_dimensions = value.value_type.dimensions().to_vec();
-        let destination_dimensions = destination.value_type.dimensions().to_vec();
-        self.for_each_element(value.value_type.scalar_count(), |this, source| {
-            let (target, valid) =
-                this.tensor_view_offset(source, &value_dimensions, &destination_dimensions, axes)?;
-            status::require_index(this.builder, valid);
-            let element = this.load_scalar(&value, source)?;
-            this.store_scalar(&destination, target, element)
-        })
-    }
-
-    fn dynamic_row_major_offset(
-        &mut self,
-        dimensions: &[u32],
-        indices: &[solve::SolveRegisterId],
-        checked: bool,
-    ) -> Result<(Value, Value), CompileError> {
-        if dimensions.len() != indices.len() {
-            return Err(CompileError::Backend(
-                "checked dynamic projection rank differs".into(),
-            ));
-        }
-        let mut offset = self.builder.ins().iconst(types::I64, 0);
-        let mut valid = self.builder.ins().iconst(types::I8, 1);
-        for (&extent, index) in dimensions.iter().zip(indices) {
-            let location = self.register(*index)?.clone();
-            let zero = self.builder.ins().iconst(types::I64, 0);
-            let one_based = self.load_scalar(&location, zero)?;
-            let coordinate = self.builder.ins().iadd_imm(one_based, -1);
-            let nonnegative =
-                self.builder
-                    .ins()
-                    .icmp_imm(IntCC::SignedGreaterThanOrEqual, coordinate, 0);
-            let below_extent =
-                self.builder
-                    .ins()
-                    .icmp_imm(IntCC::SignedLessThan, coordinate, i64::from(extent));
-            let axis_valid = self.builder.ins().band(nonnegative, below_extent);
-            valid = self.builder.ins().band(valid, axis_valid);
-            if checked {
-                super::super::native_fault::checked_index(
-                    self.module,
-                    self.builder,
-                    (axis_valid, one_based, extent),
-                    self.operation,
-                )?;
-            }
-            offset = self.builder.ins().imul_imm(offset, i64::from(extent));
-            offset = self.builder.ins().iadd(offset, coordinate);
-        }
-        Ok((offset, valid))
-    }
-
-    fn tensor_view_offset(
-        &mut self,
-        output: Value,
-        output_dimensions: &[u32],
-        aggregate_dimensions: &[u32],
-        axes: &[solve::SolveTensorViewAxis],
-    ) -> Result<(Value, Value), CompileError> {
-        if axes.len() != aggregate_dimensions.len() {
-            return Err(CompileError::Backend(
-                "checked tensor view rank differs".into(),
-            ));
-        }
-        let mut source = self.builder.ins().iconst(types::I64, 0);
-        let mut valid = self.builder.ins().iconst(types::I8, 1);
-        let mut retained_axis = 0usize;
-        for (axis, &aggregate_extent) in axes.iter().zip(aggregate_dimensions) {
-            let coordinate = match axis {
-                solve::SolveTensorViewAxis::Index(register) => {
-                    let location = self.register(*register)?.clone();
-                    let zero = self.builder.ins().iconst(types::I64, 0);
-                    let one_based = self.load_scalar(&location, zero)?;
-                    let coordinate = self.builder.ins().iadd_imm(one_based, -1);
-                    let nonnegative =
-                        self.builder
-                            .ins()
-                            .icmp_imm(IntCC::SignedGreaterThanOrEqual, coordinate, 0);
-                    let below_extent = self.builder.ins().icmp_imm(
-                        IntCC::SignedLessThan,
-                        coordinate,
-                        i64::from(aggregate_extent),
-                    );
-                    let axis_valid = self.builder.ins().band(nonnegative, below_extent);
-                    valid = self.builder.ins().band(valid, axis_valid);
-                    super::super::native_fault::checked_index(
-                        self.module,
-                        self.builder,
-                        (axis_valid, one_based, aggregate_extent),
-                        self.operation,
-                    )?;
-                    coordinate
-                }
-                solve::SolveTensorViewAxis::Span { origin, .. } => {
-                    let coordinate = coordinate_at(self, output, output_dimensions, retained_axis)?;
-                    retained_axis += 1;
-                    self.builder.ins().iadd_imm(coordinate, i64::from(*origin))
-                }
-                solve::SolveTensorViewAxis::Window { start, extent } => {
-                    let starts = window_starts(aggregate_extent, *extent)?;
-                    let location = self.register(*start)?.clone();
-                    let zero = self.builder.ins().iconst(types::I64, 0);
-                    let one_based = self.load_scalar(&location, zero)?;
-                    let base = self.builder.ins().iadd_imm(one_based, -1);
-                    let nonnegative =
-                        self.builder
-                            .ins()
-                            .icmp_imm(IntCC::SignedGreaterThanOrEqual, base, 0);
-                    let below =
-                        self.builder
-                            .ins()
-                            .icmp_imm(IntCC::SignedLessThan, base, i64::from(starts));
-                    let axis_valid = self.builder.ins().band(nonnegative, below);
-                    valid = self.builder.ins().band(valid, axis_valid);
-                    super::super::native_fault::checked_index(
-                        self.module,
-                        self.builder,
-                        (axis_valid, one_based, starts),
-                        self.operation,
-                    )?;
-                    let coordinate = coordinate_at(self, output, output_dimensions, retained_axis)?;
-                    retained_axis += 1;
-                    self.builder.ins().iadd(base, coordinate)
-                }
-            };
-            source = self
-                .builder
-                .ins()
-                .imul_imm(source, i64::from(aggregate_extent));
-            source = self.builder.ins().iadd(source, coordinate);
-        }
-        Ok((source, valid))
+        self.transfer_view(&destination, &value, axes, Transfer::Write)
     }
 
     pub(super) fn lower_fill(
@@ -318,20 +148,14 @@ impl ProgramLowerer<'_, '_> {
         let mut prefix = 0u32;
         for element in elements {
             let element = self.register(*element)?.clone();
-            let element_prefix = prefix;
-            self.for_each_element(element.value_type.scalar_count(), |this, index| {
-                let value = this.load_scalar(&element, index)?;
-                let destination_index = this
-                    .builder
-                    .ins()
-                    .iadd_imm(index, i64::from(element_prefix));
-                this.store_scalar(&destination, destination_index, value)
-            })?;
-            prefix = prefix
-                .checked_add(element.value_type.scalar_count())
-                .ok_or_else(|| {
-                    CompileError::Backend("typed aggregate construction overflows".into())
-                })?;
+            let segment = ValueLocation {
+                base: destination.base,
+                cell: super::checked_cells(destination.cell, prefix, "aggregate segment")?,
+                value_type: element.value_type.clone(),
+            };
+            self.copy(&element, &segment)?;
+            prefix =
+                super::checked_cells(prefix, element.value_type.scalar_count(), "aggregate width")?;
         }
         if prefix != destination.value_type.scalar_count() {
             return Err(CompileError::Backend(
@@ -734,68 +558,4 @@ fn static_row_major_offset(dimensions: &[u32], indices: &[u32]) -> Result<u32, C
                 .and_then(|offset| offset.checked_add(index))
                 .ok_or_else(|| CompileError::Backend("static projection offset overflows".into()))
         })
-}
-
-fn remap_offset(
-    lowerer: &mut ProgramLowerer<'_, '_>,
-    output: Value,
-    output_dimensions: &[u32],
-    aggregate_dimensions: &[u32],
-    origin: &[u32],
-) -> Result<Value, CompileError> {
-    if output_dimensions.len() != aggregate_dimensions.len()
-        || output_dimensions.len() != origin.len()
-    {
-        return Err(CompileError::Backend(
-            "checked tensor slice rank differs".into(),
-        ));
-    }
-    let mut source = lowerer.builder.ins().iconst(types::I64, 0);
-    for (axis, (&extent, &axis_origin)) in aggregate_dimensions.iter().zip(origin).enumerate() {
-        let coordinate = coordinate_at(lowerer, output, output_dimensions, axis)?;
-        let coordinate = lowerer
-            .builder
-            .ins()
-            .iadd_imm(coordinate, i64::from(axis_origin));
-        source = lowerer.builder.ins().imul_imm(source, i64::from(extent));
-        source = lowerer.builder.ins().iadd(source, coordinate);
-    }
-    Ok(source)
-}
-
-fn coordinate_at(
-    lowerer: &mut ProgramLowerer<'_, '_>,
-    ordinal: Value,
-    dimensions: &[u32],
-    axis: usize,
-) -> Result<Value, CompileError> {
-    let extent = *dimensions
-        .get(axis)
-        .ok_or_else(|| CompileError::Backend("tensor coordinate axis is out of range".into()))?;
-    let stride = dimensions[axis + 1..]
-        .iter()
-        .try_fold(1u32, |count, extent| count.checked_mul(*extent))
-        .ok_or_else(|| CompileError::Backend("tensor coordinate stride overflows".into()))?;
-    let coordinate = if stride == 1 {
-        ordinal
-    } else {
-        lowerer.builder.ins().udiv_imm(ordinal, i64::from(stride))
-    };
-    Ok(if extent == 1 {
-        lowerer.builder.ins().iconst(types::I64, 0)
-    } else {
-        lowerer
-            .builder
-            .ins()
-            .urem_imm(coordinate, i64::from(extent))
-    })
-}
-
-/// How many starts a window of `extent` has on an axis of `aggregate_extent`:
-/// valid one-based starts are 1 ..= aggregate_extent - extent + 1.
-fn window_starts(aggregate_extent: u32, extent: u32) -> Result<u32, CompileError> {
-    aggregate_extent
-        .checked_sub(extent)
-        .and_then(|room| room.checked_add(1))
-        .ok_or_else(|| CompileError::Backend("tensor view window exceeds its axis".into()))
 }

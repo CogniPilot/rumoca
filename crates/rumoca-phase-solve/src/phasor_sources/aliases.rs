@@ -12,7 +12,7 @@ pub(super) fn inherit(
         let dae::ContinuousOwnerView::Residual { equation, .. } = owner else {
             continue;
         };
-        let Some((lhs, rhs)) = crate::model_values::equation_sides(view, equation.residual())
+        let Some((lhs, rhs)) = rumoca_phase_structural::equation_sides(view, equation.residual())
         else {
             continue;
         };

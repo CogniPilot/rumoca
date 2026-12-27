@@ -61,6 +61,47 @@ fn set_input(host: &MeHostState, value: f64) {
 }
 
 #[test]
+fn scheduled_observation_uses_one_snapshot_and_restores_the_live_context() {
+    let mut host = host_with_input();
+    host.adopt_point(0.25, &[]).unwrap();
+    set_input(&host, 2.0);
+    let current = host.kernel.borrow().unwrap().fmu_state().unwrap();
+
+    let before = me::kernel::snapshot_count();
+    let values = host.observe_scheduled_point(0.125, &[]).unwrap();
+    assert_eq!(me::kernel::snapshot_count() - before, 1);
+    assert_eq!(values, [2.0]);
+    assert!(
+        host.kernel
+            .borrow()
+            .unwrap()
+            .verification_matches_snapshot(&current)
+    );
+    assert_eq!(
+        host.observe_saved_point(&current, 0.125, &[]).unwrap(),
+        values
+    );
+    assert!(host.usability_loss().is_none());
+}
+
+#[test]
+fn scheduled_observation_failure_leaves_the_accepted_endpoint_intact() {
+    let mut host = host_with_input();
+    host.adopt_point(0.25, &[]).unwrap();
+    let current = host.kernel.borrow().unwrap().fmu_state().unwrap();
+
+    let error = host.observe_scheduled_point(0.125, &[0.0]).unwrap_err();
+    assert!(matches!(error, MeSessionError::Component(_)));
+    assert!(
+        host.kernel
+            .borrow()
+            .unwrap()
+            .verification_matches_snapshot(&current)
+    );
+    assert!(host.usability_loss().is_none());
+}
+
+#[test]
 fn saved_observation_reads_old_inputs_and_restores_the_complete_current_state() {
     let mut host = host_with_input();
     let saved = host.kernel.borrow().unwrap().fmu_state().unwrap();

@@ -328,6 +328,8 @@ impl SolveRuntime {
             |primary| &primary.discrete_rhs,
             model.problem.discrete.rhs.clone(),
         )?;
+        let structured_discrete_rows =
+            PreparedStructuredDiscreteRows::new(model, structured_discrete_scalar_rhs)?;
         let compiled_lifecycle = execution_backend
             .as_ref()
             .map(|backend| {
@@ -335,7 +337,7 @@ impl SolveRuntime {
                     &model_owner.execution_source(),
                     (&visible_rows, visible_value_plan.as_ref()),
                     root_condition_plan.as_ref(),
-                    &structured_discrete_scalar_rhs,
+                    &structured_discrete_rows,
                     &guarded_assignment_programs,
                     backend.as_ref(),
                     (&discrete_rhs, &event_transaction_coverage),
@@ -354,6 +356,25 @@ impl SolveRuntime {
         )?;
         let initial_scalar_jacobian =
             to_scalar_program_block(&model.artifacts.initialization.residual_jacobian_v)?;
+        let initial_coordinate_constraints =
+            rumoca_eval_solve::projection_policy::initial_coordinate_constraints(
+                &model.problem.initialization,
+                &initialization_structural,
+                &initial_scalar_residual,
+            );
+        // A settled initial Jacobian can execute the binding and algebraic
+        // programs as well as the initial rows themselves.
+        let initial_scales_repeatable = [
+            &initial_scalar_residual,
+            &initial_scalar_jacobian,
+            model.problem.initialization.update_rhs(),
+            &implicit_scalar_programs,
+            &implicit_projection_scalar_jacobian,
+            &implicit_full_jacobian_v,
+        ]
+        .into_iter()
+        .chain(model.artifacts.initialization.update_jacobian_v.as_ref())
+        .all(solve::ScalarProgramBlock::success_can_be_reused);
         let initial_residual_jacobian_v = EvaluationDirectional::prepare(
             "initial_residual_jacobian_v",
             initial_scalar_jacobian,
@@ -367,8 +388,6 @@ impl SolveRuntime {
         )?;
         let root_condition_count =
             total_root_condition_count(model, delay_runtime.event_root_count())?;
-        let structured_discrete_rows =
-            PreparedStructuredDiscreteRows::new(model, structured_discrete_scalar_rhs)?;
         let clock_partition_structured_rows = discrete_rows::clock_partition_structured_rows(
             model.problem.discrete.structured_updates.len(),
             structured_discrete_rows.rows(),
@@ -590,6 +609,8 @@ impl SolveRuntime {
             implicit_jacobian_v,
             continuous_structural,
             initialization_structural,
+            initial_scales_repeatable,
+            initial_coordinate_constraints,
             algebraic_newton_caches,
             solver_variable_scales: model.solver_variable_scales().into(),
             state_jacobian_memo,

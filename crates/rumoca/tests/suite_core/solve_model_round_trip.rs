@@ -1,4 +1,4 @@
-//! Gating check for the lazy diffsol WASM addon: a correlated FMI component
+//! Gating check for the lazy bdf WASM addon: a correlated FMI component
 //! produced by the main module must survive canonical serialization and
 //! checked evaluation-owned Solve/FMI replay, then simulate identically. Derived JVP and
 //! structural artifacts are absent from the wire and mechanically reconstructed

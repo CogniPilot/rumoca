@@ -82,15 +82,15 @@ export const patchWasmPackageJson = async (pkgDir, variant, runtimeFiles = []) =
     addFile("rumoca_interactive.js");
     addFile("flight_view.js");
   }
-  // Lazy diffsol (stiff/implicit) addon, exposed as `@cognipilot/rumoca/diffsol`
+  // Lazy bdf (stiff/implicit) addon, exposed as `@cognipilot/rumoca/bdf`
   // (only present in the full-web build). The driver is the entry point; it
   // lazy-loads the separate relaxed-SIMD addon module on demand.
-  if (await exists(path.join(pkgDir, "rumoca_diffsol.js"))) {
-    pkg.exports["./diffsol"] = { import: "./rumoca_diffsol.js" };
-    addFile("rumoca_diffsol.js");
-    addFile("rumoca_bind_wasm_diffsol.js");
-    addFile("rumoca_bind_wasm_diffsol_bg.wasm");
-    addFile("rumoca_bind_wasm_diffsol.d.ts");
+  if (await exists(path.join(pkgDir, "rumoca_bdf.js"))) {
+    pkg.exports["./bdf"] = { import: "./rumoca_bdf.js" };
+    addFile("rumoca_bdf.js");
+    addFile("rumoca_bind_wasm_bdf.js");
+    addFile("rumoca_bind_wasm_bdf_bg.wasm");
+    addFile("rumoca_bind_wasm_bdf.d.ts");
   }
   // Lazy GALEC / eFMI codegen addon, exposed as `@cognipilot/rumoca/galec`
   // (only present in the full-web build). The driver is the entry point; it

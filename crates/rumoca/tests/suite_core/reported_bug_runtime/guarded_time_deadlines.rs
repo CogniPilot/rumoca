@@ -171,3 +171,106 @@ fn guarded_dynamic_deadline_preserves_equality_truth_at_initialization() {
         }
     }
 }
+
+/// A continuous trial may lie beyond the event before the host has located
+/// it. The value and its derivative must both use the incoming side. Only
+/// initialization is allowed to read the literal comparison in these rows.
+#[test]
+fn a_differentiated_ramp_uses_the_same_guarded_deadline_as_its_value() {
+    use rumoca_eval_solve::{eval_scalar_program_block, to_scalar_program_block};
+    use rumoca_ir_solve::ScalarSlot;
+
+    let model = compile(
+        r#"model NestedRamp
+          Real t0(start=0, fixed=true);
+          Real v;
+          Real slope;
+          Real q(start=0, fixed=true);
+        equation
+          when sample(0, 1) then t0 = time; end when;
+          v = if time < 0.125 then 0 else
+              if time < t0 + 0.625 then time - 0.125 else t0 + 0.5;
+          slope = der(v);
+          der(q) = slope;
+        end NestedRamp;"#,
+        "NestedRamp",
+    );
+    let solve = rumoca_sim::lower_dae_for_simulation(&model.dae, &Default::default()).unwrap();
+    let problem = &solve.problem;
+    let [Some(ScalarSlot::P { index, .. })] =
+        problem.events.root_relation_memory_targets.as_slice()
+    else {
+        panic!("one root for the nested ramp deadline");
+    };
+    let rows = to_scalar_program_block(&problem.continuous.implicit_rhs).unwrap();
+    let slot = |name| match problem.layout.binding(name) {
+        Some(ScalarSlot::Y { index, .. }) => index,
+        _ => panic!("expected a coordinate for {name}"),
+    };
+    let mut p = vec![0.0; problem.solve_layout.compiled_parameter_len];
+    let mut y = vec![0.0; problem.layout.y_scalars()];
+    let initial = problem.solve_layout.initial_event_parameter_index.unwrap();
+    for (t, active, initializing, value, slope) in [
+        (0.75, true, false, 0.625, 1.0),
+        (0.25, false, false, 0.5, 0.0),
+        (0.75, true, true, 0.5, 0.0),
+        (0.25, false, true, 0.125, 1.0),
+        (0.0, true, false, 0.0, 0.0),
+    ] {
+        p[*index] = f64::from(active);
+        p[initial] = f64::from(initializing);
+        y[slot("v")] = value;
+        y[slot("slope")] = slope;
+        let mut residual = vec![f64::NAN; rows.stored_output_count()];
+        eval_scalar_program_block(&rows, &y, &p, t, None, &mut residual).unwrap();
+        assert!(
+            residual.iter().all(|&r| r == 0.0),
+            "t={t}, active={active}, initial={initializing}, residual={residual:?}"
+        );
+    }
+}
+
+/// The second derivative needs formal state selection. Its trial has no
+/// event buffer yet, so the nested deadline must use the trial comparison.
+#[test]
+fn a_guarded_motion_profile_preserves_both_derivatives_through_state_selection() {
+    let profile = compile(
+        r#"model Slew
+          parameter Real startTime=0.125;
+          parameter Real speed[1]={2};
+          Real d[1];
+          Real c;
+          Real t1;
+          Real x;
+          Real v;
+          Real a;
+        equation
+          d[1] = 1/speed[1];
+          c = max(abs(d));
+          t1 = startTime + 0.5;
+          x = if time < startTime then 0 else
+              if time < t1 then c*(time-startTime)*(time-startTime)
+              else c*(time-startTime-0.25);
+          v = der(x);
+          a = der(v);
+        end Slew;"#,
+        "Slew",
+    );
+    for policy in [SimExecutionPolicy::Interpreter, SimExecutionPolicy::Auto] {
+        let mut session = SimulationSession::new(&profile.dae, options(policy)).unwrap();
+        for (time, expected) in [
+            (0.0, [0.0, 0.0, 0.0]),
+            (0.25, [0.0078125, 0.125, 1.0]),
+            (0.5, [0.0703125, 0.375, 1.0]),
+            (0.75, [0.1875, 0.5, 0.0]),
+            (1.0, [0.3125, 0.5, 0.0]),
+        ] {
+            if time > 0.0 {
+                session.advance_to(time).unwrap();
+            }
+            let state = session.state().unwrap();
+            let actual = ["x", "v", "a"].map(|name| state.values[name]);
+            assert_eq!(actual, expected, "{policy:?} at {time}");
+        }
+    }
+}

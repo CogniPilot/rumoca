@@ -99,3 +99,70 @@ fn der_of_an_array_constructor_is_each_elements_derivative() {
         );
     }
 }
+
+/// The Tellinen hysteresis law selects between the derivatives of two
+/// linear combinations of field coordinates. The coefficient is a parameter.
+#[test]
+fn der_of_a_linear_combination_keeps_invariant_scales_in_both_branches() {
+    let source = r#"
+model Linear
+  type Field = Real;
+  parameter Real k = 4;
+  Field x(start = 0, fixed = true);
+  Field y(start = 1, fixed = true);
+  Real rate;
+equation
+  der(x) = 2;
+  der(y) = 3;
+  if time < 0.5 then
+    rate = der(y - k*x);
+  else
+    rate = der(x + y*k);
+  end if;
+end Linear;
+"#;
+    let result = simulate("Linear", source);
+    let rate = column(&result, "rate");
+    assert!((rate[0] + 5.0).abs() < 1e-8);
+    assert!((rate.last().expect("final sample") - 14.0).abs() < 1e-8);
+}
+
+#[test]
+fn der_distributes_over_linear_array_elements_before_state_discovery() {
+    let source = r#"
+model ArrayRates
+  Real x(start = 2, fixed = true);
+  Real y(start = 1, fixed = true);
+equation
+  der({x - 2*y, y}) = {1, 3};
+end ArrayRates;
+"#;
+    let result = simulate("ArrayRates", source);
+    for (index, time) in result.times.iter().enumerate() {
+        assert!((column(&result, "x")[index] - (2.0 + 7.0 * time)).abs() < 1e-6);
+        assert!((column(&result, "y")[index] - (1.0 + 3.0 * time)).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn a_time_varying_multiplier_is_not_an_invariant_scale() {
+    let source = r#"
+model Product
+  Real x(start = 1, fixed = true);
+  Real k(start = 1, fixed = true);
+equation
+  der(k) = 1;
+  der(k*x) = 2;
+end Product;
+"#;
+    let Err(error) = Compiler::new()
+        .model("Product")
+        .compile_str(source, "Product.mo")
+    else {
+        panic!("a varying scale requires the product rule");
+    };
+    assert!(
+        format!("{error:?}").contains("derivative expression"),
+        "{error:?}"
+    );
+}

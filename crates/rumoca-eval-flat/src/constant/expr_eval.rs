@@ -235,7 +235,6 @@ fn eval_shape_builtin(
         return Ok(Some(Value::Integer(dims.len() as i64)));
     }
     match args {
-        [_] if dims.len() == 1 => Ok(Some(Value::Integer(dims[0]))),
         [_] => Ok(Some(Value::Array(
             dims.iter().copied().map(Value::Integer).collect(),
         ))),

@@ -31,11 +31,11 @@ use constructor_aliases::{
     collect_component_constructor_aliases_for_class, resolve_class_ref_name,
     resolve_package_alias_chain,
 };
+pub(crate) use exact_identity_queries::resolve_function_extends_target_def_id;
 use exact_identity_queries::{
     collect_function_exposures_for_implementation, exact_function_member_name,
     exact_package_chain_contains_def_id, exact_package_function_exposure,
     exact_prefix_owner_def_id, function_alias_requires_exact_selection,
-    resolve_function_extends_target_def_id,
 };
 pub(crate) use expression_rewrite::retarget_exposed_function_reference;
 #[cfg(test)]

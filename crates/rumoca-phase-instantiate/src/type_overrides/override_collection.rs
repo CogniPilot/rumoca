@@ -118,10 +118,63 @@ fn collect_nested_overrides_in_extends_chain(
 
             insert_nested_class_overrides(class, overrides);
             insert_extends_redeclare_overrides(tree, class, mod_env, overrides);
+            collect_type_attributes(tree, class, overrides);
             next.extend(extends_base_classes(tree, class));
         }
         to_visit = next;
     }
+}
+
+/// `extends Parent(T(start = ...))` modifies the inherited type itself,
+/// without changing the declaration selected by uses of `T` (MLS §7.2).
+fn collect_type_attributes(
+    tree: &ast::ClassTree,
+    class: &ast::ClassDef,
+    overrides: &mut TypeOverrideMap,
+) {
+    walk_class_extends_modifications(class, |extend, argument| {
+        let ast::Expression::ClassModification {
+            target,
+            modifications,
+            each_flags,
+            final_flags,
+            redeclare_flags,
+            ..
+        } = &argument.expr
+        else {
+            return;
+        };
+        let [part] = target.parts.as_slice() else {
+            return;
+        };
+        if argument.redeclare || part.subs.is_some() {
+            return;
+        }
+        let Some(base) = extend
+            .base_def_id
+            .and_then(|id| tree.get_class_by_def_id(id))
+        else {
+            return;
+        };
+        let Some(id) = find_nested_class_in_hierarchy(tree, base, part.ident.text.as_ref())
+            .filter(|nested| nested.class_type == rumoca_core::ClassType::Type)
+            .and_then(|nested| nested.def_id)
+        else {
+            return;
+        };
+        overrides.add_type_attributes(
+            id,
+            modifications
+                .iter()
+                .enumerate()
+                .map(|(i, expr)| ast::ExtendModification {
+                    expr: expr.clone(),
+                    each: argument.each || each_flags.get(i).copied().unwrap_or(false),
+                    final_: argument.final_ || final_flags.get(i).copied().unwrap_or(false),
+                    redeclare: redeclare_flags.get(i).copied().unwrap_or(false),
+                }),
+        );
+    });
 }
 
 fn insert_extends_redeclare_overrides(

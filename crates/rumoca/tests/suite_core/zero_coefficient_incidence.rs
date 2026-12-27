@@ -79,3 +79,157 @@ fn zero_valued_parent_binding_stays_symbolic_in_flat() {
         "binding changed: {binding:?}"
     );
 }
+
+const RETURNED_COEFFICIENT: &str = r#"
+record Scale
+  Real factor;
+  Real length;
+end Scale;
+
+function selectScale
+  input Real source;
+  input Real fallback;
+  input Real length;
+  output Scale result;
+algorithm
+  result.factor := if source > -1 then source else fallback * length;
+  result.length := length;
+  assert(length >= 0, "negative length");
+end selectScale;
+
+model ReturnedCoefficient
+  parameter Real n = 3;
+  final parameter Real source = -2;
+  final parameter Scale a = selectScale(source, 0, n);
+  final parameter Scale b = selectScale(1, 0, n);
+  Real x;
+  Real y;
+  Real i;
+  Real j;
+equation
+  a.factor * i = time - x;
+  der(x) = i;
+  b.factor * j = time - y;
+  der(y) = j;
+end ReturnedCoefficient;
+
+model CheckedCoefficient
+  parameter Real n = 3;
+  final parameter Scale a = selectScale(-2, 0, n);
+  Real x;
+equation
+  x = a.factor * time;
+end CheckedCoefficient;
+
+model TunableCoefficient
+  parameter Real n = 0;
+  final parameter Scale a = selectScale(-2, 1, n);
+  Real y;
+  Real j;
+equation
+  a.factor * j = time - y;
+  der(y) = j;
+end TunableCoefficient;
+
+record Switched
+  Real factor;
+  Real mark;
+end Switched;
+
+function makeSwitched
+  input Real gate;
+  input Real n;
+  input Real fallback;
+  output Switched s;
+protected
+  Real u;
+  Real mark;
+algorithm
+  if gate > 0.0 then
+    u := 0.0 * n;
+    assert(n > 1, "active arm");
+    mark := gate;
+  else
+    if gate < -1 then
+      u := fallback;
+      mark := gate + 1;
+    else
+      u := 0.0 / n;
+      mark := gate;
+    end if;
+  end if;
+  s.factor := u + (if gate > -2 then 0.0 else 0.0 * n);
+  s.mark := mark;
+  assert(n >= 0, "negative length");
+end makeSwitched;
+
+model RetainedSwitch
+  parameter Real n = 4;
+  Switched a = makeSwitched(time - 0.05, n, 0.0);
+  Real x;
+  Real i;
+equation
+  a.factor * der(x) = time - x;
+  i = a.mark;
+end RetainedSwitch;
+
+"#;
+
+fn returned_coefficient(model: &str, length: f64) -> Result<Vec<(String, f64)>, String> {
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(RETURNED_COEFFICIENT, "ReturnedCoefficient.mo")
+        .unwrap();
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.1,
+            dt: Some(0.01),
+            param_overrides: vec![("n".into(), length)],
+            ..Default::default()
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(result
+        .names
+        .into_iter()
+        .zip(result.data)
+        .map(|(name, values)| (name, *values.last().unwrap()))
+        .collect())
+}
+
+#[test]
+fn returned_fields_keep_their_callers_and_their_own_incidence() {
+    let values = returned_coefficient("ReturnedCoefficient", 4.0).unwrap();
+    for (name, expected) in [("i", 1.0), ("x", 0.1), ("j", 1.0 - (-0.1_f64).exp())] {
+        let (_, actual) = values.iter().find(|(key, _)| key == name).unwrap();
+        assert!((actual - expected).abs() < 1e-6, "{name}={actual}");
+    }
+}
+
+#[test]
+fn a_record_call_still_checks_assertions_with_a_zero_result_field() {
+    let error = returned_coefficient("CheckedCoefficient", -1.0).unwrap_err();
+    assert!(error.contains("negative length"), "{error}");
+}
+
+#[test]
+fn a_tunable_parent_of_a_returned_field_keeps_its_derivative() {
+    let values = returned_coefficient("TunableCoefficient", 1.0).unwrap();
+    let (_, actual) = values.iter().find(|(key, _)| key == "j").unwrap();
+    assert!(
+        (actual - (1.0 - (-0.1_f64).exp())).abs() < 1e-6,
+        "j={actual}"
+    );
+}
+
+#[test]
+fn continuous_returned_field_requires_agreement_of_all_reachable_assignments() {
+    let values = returned_coefficient("RetainedSwitch", 4.0).unwrap();
+    for (name, expected) in [("x", 0.1), ("i", 0.05), ("a.factor", 0.0)] {
+        let (_, actual) = values.iter().find(|(key, _)| key == name).unwrap();
+        assert!((actual - expected).abs() < 1e-9, "{name}={actual}");
+    }
+    let error = returned_coefficient("RetainedSwitch", 1.0).unwrap_err();
+    assert!(error.contains("active arm"), "{error}");
+}

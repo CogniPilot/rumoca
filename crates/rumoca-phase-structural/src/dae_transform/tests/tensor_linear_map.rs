@@ -15,7 +15,10 @@ fn tensor_linear_map_proof_does_not_enumerate_the_unknown_extent() {
                 panic!("whole tensor equation");
             };
             assert!(block.contains_residual(family.bodies().get(0).unwrap().index()));
-            assert_eq!(block.operands().count(), 2);
+            // Repeated differentiation visits the same bound leaf sequence.
+            let leaves = block.operands().as_slice();
+            assert_eq!(leaves.len(), 2);
+            assert!(std::ptr::eq(leaves, block.operands().as_slice()));
             (
                 block.coefficient_node_count(),
                 view.expression_count(),

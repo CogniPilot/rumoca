@@ -475,11 +475,9 @@ fn test_dae_expression_insertion_is_confined_to_expression_at() {
 }
 
 /// SPEC_0029 §12 + WASM optionality: `rumoca-bind-wasm` must not pull in
-/// `diffsol` (or any concrete solver backend) transitively in its default
-/// feature set. Confirmed via `cargo metadata --no-deps` + a feature-aware
-/// dependency walk.
+/// a concrete solver backend transitively in its default feature set.
 #[test]
-fn test_bind_wasm_default_graph_does_not_include_diffsol() {
+fn test_bind_wasm_default_graph_does_not_include_solvers() {
     use std::process::Command;
     let output = Command::new(env!("CARGO"))
         .args([
@@ -505,8 +503,10 @@ fn test_bind_wasm_default_graph_does_not_include_diffsol() {
         .filter(|l| {
             l.contains("diffsol")
                 || l.contains("rumoca-sim")
-                || l.contains("rumoca-solver-diffsol")
+                || l.contains("rumoca-solver-bdf")
                 || l.contains("rumoca-solver-rk45")
+                || l.contains("rumoca-solver-velimplicit")
+                || l.contains("rumoca-solver-semiimplicit")
         })
         .map(str::to_owned)
         .collect();

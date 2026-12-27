@@ -38,8 +38,8 @@ impl PreparedSimulationComponent {
 }
 
 enum SimulationSessionInner {
-    #[cfg(feature = "solver-diffsol")]
-    Diffsol(Box<crate::diffsol::SimulationSession>),
+    #[cfg(feature = "solver-bdf")]
+    Bdf(Box<crate::bdf::SimulationSession>),
     #[cfg(feature = "solver-rk45")]
     RkLike(Box<crate::rk45::SimulationSession>),
 }
@@ -136,8 +136,8 @@ impl SimulationSession {
     /// Apply one atomic component input batch, restarting changed history once.
     pub fn set_inputs(&mut self, inputs: &[(&str, f64)]) -> Result<(), SimulationDiagnosticError> {
         match &mut self.inner {
-            #[cfg(feature = "solver-diffsol")]
-            SimulationSessionInner::Diffsol(session) => session
+            #[cfg(feature = "solver-bdf")]
+            SimulationSessionInner::Bdf(session) => session
                 .set_inputs(inputs)
                 .map_err(SimulationDiagnosticError::from),
             #[cfg(feature = "solver-rk45")]
@@ -149,8 +149,8 @@ impl SimulationSession {
 
     pub fn reset(&mut self, t_start: f64) -> Result<(), SimulationDiagnosticError> {
         match &mut self.inner {
-            #[cfg(feature = "solver-diffsol")]
-            SimulationSessionInner::Diffsol(session) => session
+            #[cfg(feature = "solver-bdf")]
+            SimulationSessionInner::Bdf(session) => session
                 .reset(t_start)
                 .map_err(SimulationDiagnosticError::from),
             #[cfg(feature = "solver-rk45")]
@@ -162,8 +162,8 @@ impl SimulationSession {
 
     pub fn advance_to(&mut self, target_time: f64) -> Result<(), SimulationDiagnosticError> {
         match &mut self.inner {
-            #[cfg(feature = "solver-diffsol")]
-            SimulationSessionInner::Diffsol(session) => session
+            #[cfg(feature = "solver-bdf")]
+            SimulationSessionInner::Bdf(session) => session
                 .advance_to(target_time)
                 .map_err(SimulationDiagnosticError::from),
             #[cfg(feature = "solver-rk45")]
@@ -176,8 +176,8 @@ impl SimulationSession {
     /// Ensure the finite solver horizon includes `target_time`.
     pub fn ensure_end_time(&mut self, target_time: f64) {
         match &mut self.inner {
-            #[cfg(feature = "solver-diffsol")]
-            SimulationSessionInner::Diffsol(session) => session.ensure_end_time(target_time),
+            #[cfg(feature = "solver-bdf")]
+            SimulationSessionInner::Bdf(session) => session.ensure_end_time(target_time),
             #[cfg(feature = "solver-rk45")]
             SimulationSessionInner::RkLike(session) => session.ensure_end_time(target_time),
         }
@@ -185,8 +185,8 @@ impl SimulationSession {
 
     pub fn step(&mut self, dt: f64) -> Result<(), SimulationDiagnosticError> {
         match &mut self.inner {
-            #[cfg(feature = "solver-diffsol")]
-            SimulationSessionInner::Diffsol(session) => {
+            #[cfg(feature = "solver-bdf")]
+            SimulationSessionInner::Bdf(session) => {
                 session.step(dt).map_err(SimulationDiagnosticError::from)
             }
             #[cfg(feature = "solver-rk45")]
@@ -200,8 +200,8 @@ impl SimulationSession {
     /// compiled execution was refused for an admissible request, why.
     pub fn execution_receipt(&self) -> rumoca_solver::SimExecutionReceipt {
         match &self.inner {
-            #[cfg(feature = "solver-diffsol")]
-            SimulationSessionInner::Diffsol(session) => session.execution_receipt(),
+            #[cfg(feature = "solver-bdf")]
+            SimulationSessionInner::Bdf(session) => session.execution_receipt(),
             #[cfg(feature = "solver-rk45")]
             SimulationSessionInner::RkLike(session) => session.execution_receipt(),
         }
@@ -209,8 +209,8 @@ impl SimulationSession {
 
     pub fn time(&self) -> f64 {
         match &self.inner {
-            #[cfg(feature = "solver-diffsol")]
-            SimulationSessionInner::Diffsol(session) => session.time(),
+            #[cfg(feature = "solver-bdf")]
+            SimulationSessionInner::Bdf(session) => session.time(),
             #[cfg(feature = "solver-rk45")]
             SimulationSessionInner::RkLike(session) => session.time(),
         }
@@ -218,8 +218,8 @@ impl SimulationSession {
 
     pub fn get(&self, name: &str) -> Result<Option<f64>, SimulationDiagnosticError> {
         match &self.inner {
-            #[cfg(feature = "solver-diffsol")]
-            SimulationSessionInner::Diffsol(session) => {
+            #[cfg(feature = "solver-bdf")]
+            SimulationSessionInner::Bdf(session) => {
                 session.get(name).map_err(SimulationDiagnosticError::from)
             }
             #[cfg(feature = "solver-rk45")]
@@ -236,8 +236,8 @@ impl SimulationSession {
         names: &[String],
     ) -> Result<Vec<Option<f64>>, SimulationDiagnosticError> {
         match &self.inner {
-            #[cfg(feature = "solver-diffsol")]
-            SimulationSessionInner::Diffsol(session) => session
+            #[cfg(feature = "solver-bdf")]
+            SimulationSessionInner::Bdf(session) => session
                 .selected_values(names)
                 .map_err(SimulationDiagnosticError::from),
             #[cfg(feature = "solver-rk45")]
@@ -249,8 +249,8 @@ impl SimulationSession {
 
     pub fn state(&self) -> Result<SessionState, SimulationDiagnosticError> {
         match &self.inner {
-            #[cfg(feature = "solver-diffsol")]
-            SimulationSessionInner::Diffsol(session) => {
+            #[cfg(feature = "solver-bdf")]
+            SimulationSessionInner::Bdf(session) => {
                 let state = session.state().map_err(SimulationDiagnosticError::from)?;
                 Ok(SessionState {
                     time: state.time,
@@ -271,8 +271,8 @@ impl SimulationSession {
     /// The names of [`Self::state`]'s values, in their order.
     pub fn visible_value_names(&self) -> Result<Vec<String>, SimulationDiagnosticError> {
         match &self.inner {
-            #[cfg(feature = "solver-diffsol")]
-            SimulationSessionInner::Diffsol(session) => session
+            #[cfg(feature = "solver-bdf")]
+            SimulationSessionInner::Bdf(session) => session
                 .visible_value_names()
                 .map_err(SimulationDiagnosticError::from),
             #[cfg(feature = "solver-rk45")]
@@ -291,8 +291,8 @@ impl SimulationSession {
         values: &mut Vec<f64>,
     ) -> Result<u64, SimulationDiagnosticError> {
         match &self.inner {
-            #[cfg(feature = "solver-diffsol")]
-            SimulationSessionInner::Diffsol(session) => session
+            #[cfg(feature = "solver-bdf")]
+            SimulationSessionInner::Bdf(session) => session
                 .visible_value_vector(values)
                 .map_err(SimulationDiagnosticError::from),
             #[cfg(feature = "solver-rk45")]
@@ -304,8 +304,8 @@ impl SimulationSession {
 
     pub fn input_names(&self) -> &[String] {
         match &self.inner {
-            #[cfg(feature = "solver-diffsol")]
-            SimulationSessionInner::Diffsol(session) => session.input_names(),
+            #[cfg(feature = "solver-bdf")]
+            SimulationSessionInner::Bdf(session) => session.input_names(),
             #[cfg(feature = "solver-rk45")]
             SimulationSessionInner::RkLike(session) => session.input_names(),
         }
@@ -313,8 +313,8 @@ impl SimulationSession {
 
     pub fn variable_names(&self) -> &[String] {
         match &self.inner {
-            #[cfg(feature = "solver-diffsol")]
-            SimulationSessionInner::Diffsol(session) => session.variable_names(),
+            #[cfg(feature = "solver-bdf")]
+            SimulationSessionInner::Bdf(session) => session.variable_names(),
             #[cfg(feature = "solver-rk45")]
             SimulationSessionInner::RkLike(session) => session.variable_names(),
         }
@@ -351,8 +351,8 @@ scheduled_executor_items! {
 
         fn values_for(&self, names: &[String]) -> Result<Option<IndexMap<String, f64>>, Self::Error> {
             match &self.inner {
-                #[cfg(feature = "solver-diffsol")]
-                SimulationSessionInner::Diffsol(session) => session
+                #[cfg(feature = "solver-bdf")]
+                SimulationSessionInner::Bdf(session) => session
                     .values_for(names)
                     .map(Some)
                     .map_err(SimulationDiagnosticError::from),
@@ -366,8 +366,8 @@ scheduled_executor_items! {
 
         fn max_schedule_advance_dt(&self) -> Option<f64> {
             match &self.inner {
-                #[cfg(feature = "solver-diffsol")]
-                SimulationSessionInner::Diffsol(session) => session.max_schedule_advance_dt(),
+                #[cfg(feature = "solver-bdf")]
+                SimulationSessionInner::Bdf(session) => session.max_schedule_advance_dt(),
                 #[cfg(feature = "solver-rk45")]
                 SimulationSessionInner::RkLike(_) => None,
             }
@@ -384,18 +384,19 @@ fn new_auto_session(
     (artifact, execution_backend): RuntimeArtifact,
     opts: rumoca_solver::SimOptions,
 ) -> Result<SimulationSession, SimulationDiagnosticError> {
-    #[cfg(all(feature = "solver-diffsol", feature = "solver-rk45"))]
+    #[cfg(all(feature = "solver-bdf", feature = "solver-rk45"))]
     {
-        match crate::diffsol::select_auto_integrator(&artifact, &opts, execution_backend.clone())
+        match crate::bdf::select_auto_integrator(&artifact, &opts, execution_backend.clone())
             .map_err(SimulationDiagnosticError::from)?
         {
-            crate::diffsol::SelectedAutoIntegrator::Bdf(_) => {
-                crate::diffsol::SimulationSession::from_artifact(artifact, opts, execution_backend)
-                    .map(|session| SimulationSession {
-                        inner: SimulationSessionInner::Diffsol(Box::new(session)),
-                    })
+            crate::bdf::SelectedAutoIntegrator::Bdf(_) => {
+                crate::bdf::SimulationSession::from_artifact(artifact, opts, execution_backend).map(
+                    |session| SimulationSession {
+                        inner: SimulationSessionInner::Bdf(Box::new(session)),
+                    },
+                )
             }
-            crate::diffsol::SelectedAutoIntegrator::RkLike => {
+            crate::bdf::SelectedAutoIntegrator::RkLike => {
                 crate::rk45::SimulationSession::from_artifact(artifact, opts, execution_backend)
                     .map(|session| SimulationSession {
                         inner: SimulationSessionInner::RkLike(Box::new(session)),
@@ -403,15 +404,15 @@ fn new_auto_session(
             }
         }
     }
-    #[cfg(all(feature = "solver-diffsol", not(feature = "solver-rk45")))]
+    #[cfg(all(feature = "solver-bdf", not(feature = "solver-rk45")))]
     {
-        crate::diffsol::SimulationSession::from_artifact(artifact, opts, execution_backend).map(
+        crate::bdf::SimulationSession::from_artifact(artifact, opts, execution_backend).map(
             |session| SimulationSession {
-                inner: SimulationSessionInner::Diffsol(Box::new(session)),
+                inner: SimulationSessionInner::Bdf(Box::new(session)),
             },
         )
     }
-    #[cfg(all(not(feature = "solver-diffsol"), feature = "solver-rk45"))]
+    #[cfg(all(not(feature = "solver-bdf"), feature = "solver-rk45"))]
     {
         crate::rk45::SimulationSession::from_artifact(artifact, opts, execution_backend).map(
             |session| SimulationSession {
@@ -419,7 +420,7 @@ fn new_auto_session(
             },
         )
     }
-    #[cfg(not(any(feature = "solver-diffsol", feature = "solver-rk45")))]
+    #[cfg(not(any(feature = "solver-bdf", feature = "solver-rk45")))]
     {
         let _ = (artifact, execution_backend, opts);
         Err(SimulationDiagnosticError::Solver(
@@ -432,19 +433,19 @@ fn new_bdf_session(
     (artifact, execution_backend): RuntimeArtifact,
     opts: rumoca_solver::SimOptions,
 ) -> Result<SimulationSession, SimulationDiagnosticError> {
-    #[cfg(feature = "solver-diffsol")]
+    #[cfg(feature = "solver-bdf")]
     {
-        crate::diffsol::SimulationSession::from_artifact(artifact, opts, execution_backend).map(
+        crate::bdf::SimulationSession::from_artifact(artifact, opts, execution_backend).map(
             |session| SimulationSession {
-                inner: SimulationSessionInner::Diffsol(Box::new(session)),
+                inner: SimulationSessionInner::Bdf(Box::new(session)),
             },
         )
     }
-    #[cfg(not(feature = "solver-diffsol"))]
+    #[cfg(not(feature = "solver-bdf"))]
     {
         let _ = (artifact, execution_backend, opts);
         Err(SimulationDiagnosticError::Solver(
-            "bdf solver requested, but this build does not include the diffsol backend".to_string(),
+            "bdf solver requested, but this build does not include the bdf backend".to_string(),
         ))
     }
 }

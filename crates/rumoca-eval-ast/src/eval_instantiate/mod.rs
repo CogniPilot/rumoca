@@ -59,12 +59,20 @@ pub type ClassComponents = std::rc::Rc<IndexMap<String, ast::Component>>;
 /// included.
 pub type ClassComponentsFn = fn(&ast::ClassTree, &ast::ClassDef) -> ClassComponents;
 
+#[derive(Clone, Copy)]
+struct InstanceIntegers<'a> {
+    scope: &'a ast::QualifiedName,
+    values: &'a FxHashMap<String, i64>,
+}
+
 /// What evaluation asks of the phase that runs it: a class's effective
 /// components, and the path of the scope a modification was written in.
 #[derive(Clone, Copy)]
 pub struct Resolvers<'a> {
     class_components: ClassComponentsFn,
     scope_paths: &'a dyn ast::ScopePaths,
+    instance_integers: Option<InstanceIntegers<'a>>,
+    outer_values: OuterValues<'a>,
 }
 
 impl<'a> Resolvers<'a> {
@@ -72,7 +80,27 @@ impl<'a> Resolvers<'a> {
         Self {
             class_components,
             scope_paths,
+            instance_integers: None,
+            outer_values: OuterValues::default(),
         }
+    }
+
+    /// Parameter and constant values already established in enclosing instances.
+    #[must_use]
+    pub fn with_instance_integers(
+        mut self,
+        scope: &'a ast::QualifiedName,
+        values: &'a FxHashMap<String, i64>,
+    ) -> Self {
+        self.instance_integers = Some(InstanceIntegers { scope, values });
+        self
+    }
+
+    /// The class's resolved inner instance values (MLS §5.4).
+    #[must_use]
+    pub fn with_outer_values(mut self, values: OuterValues<'a>) -> Self {
+        self.outer_values = values;
+        self
     }
 
     /// The effective components of `class`. Implementations return the
@@ -139,6 +167,17 @@ struct ConditionEvalEnv<'a> {
     resolvers: Resolvers<'a>,
 }
 
+impl ConditionEvalEnv<'_> {
+    /// Read the outer occurrence before consulting the class default.
+    fn outer_boolean(self, expression: &ast::Expression) -> Option<bool> {
+        let values = self.resolvers.outer_values.bools?;
+        let ast::Expression::ComponentReference(reference) = expression else {
+            return None;
+        };
+        lookup_local_scalar(reference, values)
+    }
+}
+
 /// Look up a class by name in the class tree.
 ///
 /// Uses O(1) lookup via the name_map (populated during resolve phase).
@@ -202,7 +241,7 @@ pub fn evaluate_component_condition(
     ctx: &InstantiateEvalCtx,
     condition: &ast::Expression,
 ) -> Option<bool> {
-    evaluate_component_condition_with_outer_values(ctx, condition, OuterValues::default())
+    evaluate_component_condition_with_outer_values(ctx, condition, ctx.resolvers.outer_values)
 }
 
 /// Values reached through a class's `outer` references (MLS §5.4).
@@ -238,24 +277,14 @@ pub fn evaluate_component_condition_with_outer_values(
     condition: &ast::Expression,
     outer_values: OuterValues<'_>,
 ) -> Option<bool> {
-    let InstantiateEvalCtx {
-        tree,
-        mod_env,
-        effective_components,
-        resolvers,
-    } = ctx;
-    let adapter = InstantiateScalarAdapter {
-        env: IntegerEvalEnv {
-            mod_env,
-            effective_components,
-            tree,
-            resolvers: *resolvers,
-        },
-        local_ints: None,
-        local_bools: outer_values.bools,
-        local_reals: outer_values.reals,
-    };
-    ast_scalar::eval_boolean(condition, &adapter, "", 0)
+    evaluate_component_condition_with_depth(
+        condition,
+        ctx.mod_env,
+        ctx.effective_components,
+        ctx.tree,
+        ctx.resolvers.with_outer_values(outer_values),
+        0,
+    )
 }
 
 fn evaluate_component_condition_with_depth(
@@ -277,8 +306,8 @@ fn evaluate_component_condition_with_depth(
             resolvers,
         },
         local_ints: None,
-        local_bools: None,
-        local_reals: None,
+        local_bools: resolvers.outer_values.bools,
+        local_reals: resolvers.outer_values.reals,
     };
     ast_scalar::eval_boolean(condition, &adapter, "", depth)
 }
@@ -1197,38 +1226,8 @@ fn eval_integer_component_ref(
         return Some(value);
     }
 
-    let mut param_path = ast::QualifiedName::new();
-    for part in &comp_ref.parts {
-        param_path.push(part.ident.text.to_string(), Vec::new());
-    }
-    let dotted = comp_ref
-        .parts
-        .iter()
-        .map(|p| p.ident.text.as_ref())
-        .collect::<Vec<_>>()
-        .join(".");
-
-    if let Some(mod_value) = env.mod_env.get(&param_path) {
-        return recurse(&mod_value.value);
-    }
-
-    if comp_ref.parts.len() == 1 {
-        let param_name = comp_ref.parts[0].ident.text.as_ref();
-        let sibling = env.effective_components.get(param_name)?;
-        return recurse(component_expr_for_structural_eval(sibling)?);
-    }
-    if let Some(sibling) = env.effective_components.get(dotted.as_str()) {
-        return recurse(component_expr_for_structural_eval(sibling)?);
-    }
-
-    for candidate in enclosing_scope_candidates(dotted.as_str()) {
-        let qn = ast::QualifiedName::from_dotted(&candidate);
-        if let Some(mod_value) = env.mod_env.get(&qn) {
-            return recurse(&mod_value.value);
-        }
-        if let Some(sibling) = env.effective_components.get(candidate.as_str()) {
-            return recurse(component_expr_for_structural_eval(sibling)?);
-        }
+    if let Some(binding) = class_lookup::integer_binding(comp_ref, env) {
+        return binding.evaluate(recurse);
     }
 
     if let Some(value) = eval_integer_class_redeclare_field_ref(comp_ref, env, depth, local_ints) {
@@ -1399,14 +1398,19 @@ fn eval_integer_record_field_ref(
 
     // MLS §§7.2, 12.6: a whole-record binding owns its field values, including
     // constructor arguments. Declaration defaults cannot replace that binding.
-    if root_comp.modifications.get(field_name).is_none()
-        && let Some(binding) = env
-            .mod_env
-            .get(&ast::QualifiedName::from_ident(root_name))
+    if root_comp.modifications.get(field_name).is_none() {
+        let modifier = env.mod_env.get(&ast::QualifiedName::from_ident(root_name));
+        if let Some(value) = modifier
+            .and_then(|binding| record_integers::scoped_field(binding, field_name, env.resolvers))
+        {
+            return Some(value);
+        }
+        if let Some(binding) = modifier
             .map(|value| &value.value)
             .or(root_comp.binding.as_ref())
-    {
-        return record_integers::eval_bound_field(binding, &comp_ref.parts[1], env, depth + 1);
+        {
+            return record_integers::eval_bound_field(binding, &comp_ref.parts[1], env, depth + 1);
+        }
     }
 
     // MLS §7.1: the record's fields include the inherited ones, so iterate its

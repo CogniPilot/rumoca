@@ -41,7 +41,8 @@ impl TornNewtonCache {
         residual: &[f64],
         (row_scales, variable_scales): (&[f64], &[f64]),
         revision: Option<u64>,
-    ) -> Option<DVector<f64>> {
+        delta: &mut DVector<f64>,
+    ) -> Option<()> {
         let Self {
             system,
             issued,
@@ -59,16 +60,20 @@ impl TornNewtonCache {
             *rhs = -value / valid_variable_scale(scale);
         }
         system.update(source, (row_scales, variable_scales), revision);
-        system.solve_in_place(rhs).then(|| {
-            DVector::from_iterator(
-                system.work.len(),
-                system
-                    .work
-                    .iter()
-                    .zip(variable_scales)
-                    .map(|(&value, &scale)| value * valid_variable_scale(scale)),
-            )
-        })
+        if !system.solve_in_place(rhs) {
+            return None;
+        }
+        if delta.len() != system.work.len() {
+            *delta = DVector::zeros(system.work.len());
+        }
+        for ((out, &value), &scale) in delta
+            .iter_mut()
+            .zip(system.work.iter())
+            .zip(variable_scales)
+        {
+            *out = value * valid_variable_scale(scale);
+        }
+        Some(())
     }
 
     pub(super) fn solve_scaled(

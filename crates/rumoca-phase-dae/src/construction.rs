@@ -909,6 +909,7 @@ struct EventGuard<'dae> {
 
 #[derive(Clone, Copy)]
 struct StructuredEquationEnvironment<'scope, 'dae> {
+    semi_linear: &'scope SemiLinearRules,
     flat: &'scope flat::Model,
     roles: &'scope HashMap<VarName, PlannedRole>,
     topology: &'scope DiscreteValueTopologyPlan,
@@ -925,6 +926,26 @@ struct StructuredEquationRows<'scope, 'dae> {
     excluded_families: &'scope HashSet<usize>,
     environment: Option<StructuredEquationEnvironment<'scope, 'dae>>,
     initialization: bool,
+}
+
+impl StructuredEquationRows<'_, '_> {
+    fn already_owned(
+        &self,
+        flat: &flat::Model,
+        index: usize,
+        family: &flat::StructuredEquationFamily,
+    ) -> bool {
+        self.excluded_families.contains(&index)
+            || self.environment.is_some_and(|environment| {
+                materialized_discrete_real_family(family, environment.roles)
+                    || materialized_discrete_value_rows(
+                        flat,
+                        family,
+                        self.equations,
+                        environment.roles,
+                    )
+            })
+    }
 }
 
 /// Refuse a scheduled time-event relation in a family body whose scalar views
@@ -961,17 +982,7 @@ fn lower_structured_equations<'dae>(
 ) -> Result<(), dae::DaeConstructionError> {
     let mut scopes = BinderScopes::over(functions.shapes.model_values());
     for (family_index, family) in rows.families.iter().enumerate() {
-        if rows.excluded_families.contains(&family_index)
-            || rows.environment.is_some_and(|environment| {
-                materialized_discrete_real_family(&family, environment.roles)
-                    || materialized_discrete_value_rows(
-                        functions.flat,
-                        &family,
-                        rows.equations,
-                        environment.roles,
-                    )
-            })
-        {
+        if rows.already_owned(functions.flat, family_index, &family) {
             continue;
         }
         let owner = equation_owner_provenance(&family.origin, family.span)?;
@@ -1027,6 +1038,14 @@ fn lower_structured_equations<'dae>(
                         values: None,
                         owner_clock: None,
                     };
+                    let (body, generated_root) =
+                        rows.environment.map_or((body, generated_root), |env| {
+                            env.semi_linear.residual(
+                                family.first_equation_index,
+                                body,
+                                generated_root,
+                            )
+                        });
                     lower_structured_body(
                         construction,
                         symbols,

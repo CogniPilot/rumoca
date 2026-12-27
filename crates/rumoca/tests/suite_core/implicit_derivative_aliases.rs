@@ -368,3 +368,41 @@ end MixedConstraint;
         }
     }
 }
+
+#[test]
+fn an_auxiliary_state_anchor_keeps_a_coupled_rate_equation() {
+    let source = r#"
+model HiddenRate
+  Real x;
+  Real y(start=0, fixed=true);
+  Real a;
+equation
+  x = a / 2;
+  a = y + 1;
+  der(y) = der(x) + 1;
+end HiddenRate;
+"#;
+    let compiled = Compiler::new()
+        .model("HiddenRate")
+        .compile_str(source, "HiddenRate.mo")
+        .unwrap();
+    for solver_mode in [SimSolverMode::Bdf, SimSolverMode::RkLike] {
+        let result = simulate_dae_with_diagnostics(
+            &compiled.dae,
+            &SimOptions {
+                t_end: 1.0,
+                dt: Some(0.1),
+                solver_mode,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // The auxiliary equation gives 2*x = y + 1, hence der(y) = 2.
+        for (name, intercept, rate) in [("x", 0.5, 1.0), ("y", 0.0, 2.0)] {
+            let index = result.names.iter().position(|n| n == name).unwrap();
+            for (&time, &value) in result.times.iter().zip(&result.data[index]) {
+                assert!((value - intercept - rate * time).abs() < 1e-6);
+            }
+        }
+    }
+}

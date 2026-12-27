@@ -4,6 +4,7 @@
 
 use super::param_binding::{ParamBinding, is_array_literal_binding};
 use super::*;
+use rumoca_eval_flat::phase_constant::DimensionInference;
 
 impl Context {
     /// Initialize array dimensions from declared dims (MLS §10.1).
@@ -52,63 +53,49 @@ impl Context {
     /// Also handles conditional expressions like `table = if cond then A else B`
     /// by evaluating conditions using known boolean and enum parameters.
     pub(super) fn eval_array_dimensions(&mut self, var_bindings: &[ParamBinding<'_>]) -> bool {
+        let mut bindings = var_bindings.iter().copied();
         let mut new_dims = false;
-        for ParamBinding {
+        // A new dimension is visible to the very next binding. Prepare the
+        // function and enum indexes only once between inventory changes.
+        loop {
+            let mut inference = DimensionInference::new(self.param_eval_context(None));
+            let next = bindings.find_map(|binding| {
+                self.better_binding_dimensions(&mut inference, binding)
+                    .map(|dims| (binding.name, dims))
+            });
+            let Some((name, dims)) = next else {
+                return new_dims;
+            };
+            #[cfg(feature = "tracing")]
+            tracing::debug!(var = %name, dims = ?dims, "inferred array dimensions from builtin");
+            self.values.dimensions_mut().insert(name.to_string(), dims);
+            new_dims = true;
+        }
+    }
+
+    fn better_binding_dimensions<'a>(
+        &self,
+        inference: &mut DimensionInference<'a>,
+        ParamBinding {
             name,
             binding,
             binding_from_modification,
             ..
-        } in var_bindings
-        {
-            new_dims |= self.try_infer_array_dims(name, binding, *binding_from_modification);
-        }
-        new_dims
-    }
-
-    /// Try to infer array dimensions for a single binding.
-    fn try_infer_array_dims(
-        &mut self,
-        name: &str,
-        binding: &Expression,
-        binding_from_modification: bool,
-    ) -> bool {
-        // Skip when the variable is inside an expanded array component element.
-        // During array expansion, sub-component modifications (e.g., `L=fill(L1sigma,m)`)
-        // are NOT indexed for each element. So `inductor[1].L` gets the same unindexed
-        // binding as the parent `inductor.L`, which infers to the parent's array dims.
-        // Detect this by checking if any path segment (not the last) has embedded subscripts.
+        }: ParamBinding<'a>,
+    ) -> Option<Vec<i64>> {
+        // An unindexed parent modifier (e.g. L=fill(L1sigma,m)) on each
+        // expanded element describes the parent shape, not that of its L.
         if has_embedded_array_subscript_in_parent(name)
             && !(binding_from_modification && is_array_literal_binding(binding))
         {
-            return false;
+            return None;
         }
-
-        let inferred = infer_array_dimensions_full_with_functions(
-            binding,
-            &self.param_eval_context(Some(name)),
-        );
-        let inferred_dims = match inferred {
-            Some(dims) => dims,
-            None => return false,
-        };
-
-        // Check if we should update (MLS §10.1)
-        let should_update = self
-            .values
+        let dims = inference.infer(binding, Some(name))?;
+        self.values
             .dimensions()
             .get(name)
-            .is_none_or(|existing| dims_are_better(&inferred_dims, existing));
-
-        if should_update {
-            #[cfg(feature = "tracing")]
-            tracing::debug!(var = %name, dims = ?inferred_dims, "inferred array dimensions from builtin");
-            self.values
-                .dimensions_mut()
-                .insert(name.to_string(), inferred_dims);
-            true
-        } else {
-            false
-        }
+            .is_none_or(|existing| dims_are_better(&dims, existing))
+            .then_some(dims)
     }
 
     /// Propagate array dimensions for VarRef bindings (MLS §10.1, §7.2.3).

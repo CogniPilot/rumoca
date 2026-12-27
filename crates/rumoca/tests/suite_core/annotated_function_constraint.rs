@@ -216,3 +216,127 @@ end ArrayDerivatives;
         assert_eq!(extents, [2, 3]);
     });
 }
+
+#[test]
+fn same_named_derivative_targets_keep_their_own_package_signatures() {
+    let source = r#"
+model DerivativeScopes
+ package First
+  function f
+   input Real u;
+   output Real y;
+  algorithm
+   y := u^2;
+   annotation(derivative = df);
+  end f;
+  function df
+   input Real u;
+   input Real du;
+   output Real dy;
+  algorithm
+   dy := 2*u*du;
+  end df;
+ end First;
+ package Other
+  function f
+   input Real z;
+   input Real u;
+   output Real y;
+  algorithm
+   y := z*u;
+   annotation(derivative = df);
+  end f;
+  function df
+   input Real z;
+   input Real u;
+   input Real dz;
+   input Real du;
+   output Real dy;
+  algorithm
+   dy := dz*u + z*du;
+  end df;
+ end Other;
+ Real x(start=1,fixed=true);
+ Real y;
+equation
+ der(x)=1;
+ y=First.f(x)+Other.f(time,x);
+end DerivativeScopes;
+"#;
+    let compiled = Compiler::new()
+        .model("DerivativeScopes")
+        .compile_str(source, "derivative_scopes.mo")
+        .unwrap();
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            dt: Some(0.1),
+            ..SimOptions::default()
+        },
+    )
+    .unwrap();
+    let y = result.names.iter().position(|name| name == "y").unwrap();
+    assert!((result.data[y].last().unwrap() - 6.0).abs() < 1e-6);
+}
+
+/// The product rule needs both the value and the derivative of the same
+/// comprehension. The binder selects a constant record at each point.
+#[test]
+fn differentiating_a_comprehension_preserves_its_indexed_coefficients() {
+    let source = r#"
+model RateData
+  record D
+    String name;
+    Real a;
+  end D;
+  constant D table[2]={D("one",1),D("two",2)};
+  function innerValue
+    input D d;
+    input Real x;
+    output Real y;
+  algorithm
+    y := d.a*x^2;
+    annotation(Inline=false, smoothOrder=2);
+  end innerValue;
+  function sumSquares
+    input Real x;
+    input Real a[2];
+    output Real y;
+  algorithm
+    y := a*{innerValue(table[i],x) for i in 1:2};
+    annotation(Inline=false, smoothOrder=2);
+  end sumSquares;
+  Real a(start=1, fixed=true);
+  Real b(start=2,fixed=true);
+  Real s;
+  Real ds;
+equation
+  der(a)=1;
+  der(b)=a;
+  s=sumSquares(a,{b,1});
+  ds=der(s);
+end RateData;
+"#;
+    let model = Compiler::new()
+        .model("RateData")
+        .compile_str(source, "RateData.mo")
+        .unwrap();
+    let options = SimOptions {
+        t_end: 1.0,
+        rtol: 1e-9,
+        atol: 1e-10,
+        ..Default::default()
+    };
+    let result = simulate_dae_with_diagnostics(&model.dae, &options).unwrap();
+    let ds = result.names.iter().position(|name| name == "ds").unwrap();
+    for (t, actual) in result.times.iter().zip(&result.data[ds]) {
+        let a = 1.0 + t;
+        let b = 2.0 + t + 0.5 * t * t;
+        let rate = 2.0 * a * (b + 2.0) + a * a * a;
+        assert!(
+            (actual - rate).abs() < 1e-5,
+            "at {t} got {actual} instead of {rate}"
+        );
+    }
+}

@@ -19,6 +19,7 @@ use super::support::{
 mod clock_seed;
 mod clock_sets;
 mod condition_memory_seed;
+mod guarded_runs;
 mod tick_presettle;
 
 pub(super) use clock_seed::ClockSeedPlan;
@@ -61,6 +62,11 @@ struct DiscreteSnapshotEvalInput<'snapshot, 'pre, 'values> {
     eval_p: &'values [f64],
     t: f64,
     scope: DiscreteRowEvalScope,
+}
+
+enum SettleRows {
+    Scalar,
+    Structured,
 }
 
 type DiscreteRowValue = (solve::ScalarSlot, f64);
@@ -1281,7 +1287,12 @@ impl ScalarExecutionView<'_> {
         let mut row_values = Vec::new();
         reserve_runtime_vec_capacity(
             &mut row_values,
-            self.model.problem.discrete.rhs.len(),
+            self.model
+                .problem
+                .discrete
+                .rhs
+                .len()
+                .saturating_add(self.scalar.structured_discrete_rows.rows().len()),
             "discrete row values",
         )?;
         // SOLVE-C57: clock-owned producers execute once, in issued causal
@@ -1300,7 +1311,7 @@ impl ScalarExecutionView<'_> {
         )?;
         let pending_fault =
             self.collect_scalar_discrete_row_values(input, &mut eval_p_cache, &mut row_values)?;
-        guarded_values.extend(self.collect_guarded_discrete_row_values(input, &mut eval_p_cache)?);
+        let guarded_runs = self.collect_guarded_discrete_row_values(input, &mut eval_p_cache)?;
         self.collect_structured_discrete_row_values(input, &mut eval_p_cache, &mut row_values)?;
         self.override_relation_memory_row_values(snapshot.root_relation_overrides, &mut row_values);
         let mut changed = false;
@@ -1316,6 +1327,7 @@ impl ScalarExecutionView<'_> {
                 p,
             )?;
         }
+        changed |= guarded_runs.publish(self, snapshot.root_relation_overrides, y, p)?;
         changed |= self.commit_successful_event_transactions(evaluated_transactions, y, p)?;
         // A fault read from an iterate that this pass changed is not a value
         // of the settled solution; the next pass evaluates the row again.
@@ -1334,6 +1346,9 @@ impl ScalarExecutionView<'_> {
         eval_p_cache: &mut EventEvalParamCache,
         row_values: &mut Vec<DiscreteRowValue>,
     ) -> Result<Option<RuntimeSolveError>, RuntimeSolveError> {
+        if self.try_settle_batch(input, eval_p_cache, row_values, SettleRows::Scalar)? {
+            return Ok(None);
+        }
         let mut pending_fault = None;
         let ordered_clocked = self.clock_partition_owns_clocked_rows();
         for row_idx in 0..self.model.problem.discrete.rhs.len() {
@@ -1384,6 +1399,47 @@ impl ScalarExecutionView<'_> {
         Ok(pending_fault)
     }
 
+    fn try_settle_batch(
+        &self,
+        input: DiscreteSnapshotEvalInput<'_, '_, '_>,
+        cache: &mut EventEvalParamCache,
+        writes: &mut Vec<DiscreteRowValue>,
+        rows: SettleRows,
+    ) -> Result<bool, RuntimeSolveError> {
+        if input.scope.observation_only
+            || input.scope.initialization_equations_only
+            || input.scope.skip_solver_or_time_rows
+            || solve_eval::nan_trace::nan_trace_enabled()
+            || tracing::enabled!(target: "rumoca_solver::discrete_rows", tracing::Level::TRACE)
+        {
+            return Ok(false);
+        }
+        let Some(batch) = self.scalar.lifecycle().and_then(|code| {
+            match rows {
+                SettleRows::Scalar => &code.settle,
+                SettleRows::Structured => &code.structured_settle,
+            }
+            .select(input.snapshot.row_filter)
+        }) else {
+            return Ok(false);
+        };
+        let point = RowEvalPoint {
+            y: input.eval_y,
+            p: input.eval_p,
+            t: input.t,
+        };
+        match batch.evaluate(self, input.snapshot, point, cache, writes) {
+            Ok(()) => Ok(true),
+            // The private call publishes nothing on a fault. The ordinary
+            // pass must still evaluate succeeding rows and defer the first
+            // fault until the iterate has settled.
+            Err(RuntimeSolveError::SourceFault { .. }) if matches!(rows, SettleRows::Scalar) => {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     fn discrete_row_reads_solver_or_time(&self, row_idx: usize) -> Result<bool, RuntimeSolveError> {
         let (program, _) = self
             .scalar
@@ -1399,104 +1455,15 @@ impl ScalarExecutionView<'_> {
         ))
     }
 
-    fn collect_guarded_discrete_row_values(
-        &self,
-        input: DiscreteSnapshotEvalInput<'_, '_, '_>,
-        eval_p_cache: &mut EventEvalParamCache,
-    ) -> Result<Vec<GuardedRowValues>, RuntimeSolveError> {
-        let mut guarded_values = Vec::new();
-        let ordered_clocked = self.clock_partition_owns_clocked_rows();
-        // SOLVE-C58 / MLS §8.5: the equations active at one event instant are solved
-        // simultaneously. Solve lowering issues each guarded producer before
-        // every program that reads its current value, so evaluating the
-        // programs in issued order over a working state that carries each
-        // produced value forward gives every reader the instant's value; a
-        // program with no such reader sees exactly the pass-entry state.
-        // With independent guarded reads, no private work value is observed
-        // before the staged writes commit. Keep the ordinary path for relation
-        // overrides, trace output, or caller coordinates outside the layout.
-        let frozen_entry = self.scalar.guarded_rows_read_frozen_entry
-            && input.snapshot.root_relation_overrides.is_empty()
-            && input.eval_y.len() == self.model.problem.layout.y_scalars()
-            && input.eval_p.len() == self.model.problem.layout.p_scalars()
-            && !tracing::enabled!(target: "rumoca_solver::guarded_assignments", tracing::Level::TRACE);
-        let mut work = None;
-        for program_index in 0..self.scalar.guarded_assignment_programs.len() {
-            if self.scalar.event_transaction_coverage.guarded_assignments[program_index] {
-                continue;
-            }
-            let owner = &self.model.problem.discrete.guarded_assignments[program_index];
-            if ordered_clocked && owner.is_clock_owned() {
-                continue;
-            }
-            if input.scope.observation_only && !owner.observation_refresh() {
-                continue;
-            }
-            if !input.scope.observation_only && reinitializes_between_passes(owner) {
-                continue;
-            }
-            if input.scope.initialization_equations_only
-                && owner.role() != solve::DiscreteRowRole::Equation
-            {
-                continue;
-            }
-            if input.scope.skip_solver_or_time_rows && row_reads_solver_or_time(owner.program()) {
-                continue;
-            }
-            if !self.guarded_assignment_accepts_snapshot(program_index, input.snapshot, input.t)? {
-                continue;
-            }
-            if work.is_none() && !frozen_entry {
-                work = Some((
-                    copy_runtime_values(input.eval_y, "guarded row work y")?,
-                    copy_runtime_values(input.eval_p, "guarded row work p")?,
-                ));
-            }
-            let (work_y, work_p) = work
-                .as_ref()
-                .map_or((input.eval_y, input.eval_p), |(y, p)| {
-                    (y.as_slice(), p.as_slice())
-                });
-            let row_p = eval_p_cache.params(work_p);
-            let row_p_with_root_overrides;
-            let row_p = if input.snapshot.root_relation_overrides.is_empty() {
-                row_p
-            } else {
-                row_p_with_root_overrides = event_eval_params_with_relation_overrides(
-                    &self.model.problem.events.root_relation_memory_targets,
-                    input.snapshot.root_relation_overrides,
-                    row_p,
-                )?;
-                &row_p_with_root_overrides
-            };
-            let mut values = Vec::new();
-            self.eval_guarded_assignment_outputs(
-                program_index,
-                work_y,
-                row_p,
-                input.t,
-                &mut values,
-            )?;
-            if let Some((work_y, work_p)) = work.as_mut() {
-                self.apply_guarded_assignment_outputs(
-                    program_index,
-                    &values,
-                    input.snapshot.root_relation_overrides,
-                    work_y,
-                    work_p,
-                )?;
-            }
-            guarded_values.push((program_index, values));
-        }
-        Ok(guarded_values)
-    }
-
     fn collect_structured_discrete_row_values(
         &self,
         input: DiscreteSnapshotEvalInput<'_, '_, '_>,
         eval_p_cache: &mut EventEvalParamCache,
         row_values: &mut Vec<DiscreteRowValue>,
     ) -> Result<(), RuntimeSolveError> {
+        if self.try_settle_batch(input, eval_p_cache, row_values, SettleRows::Structured)? {
+            return Ok(());
+        }
         let ordered_clocked = self.clock_partition_owns_clocked_rows();
         for row in self.scalar.structured_discrete_rows.rows().iter().copied() {
             if self.scalar.event_transaction_coverage.structured_updates[row.update_index] {

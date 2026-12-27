@@ -44,7 +44,9 @@ pub(super) use shape_integer::evaluate_shape_integer;
 pub(in crate::construction) use specialization_key::{KeyedArgumentReads, non_evaluable_parameter};
 pub(super) use tuple_extents::TupleExtentCheck;
 use value_relevance::ValueReadInputs;
-pub(super) use value_relevance::{function_expressions, statement_expression_roots};
+pub(super) use value_relevance::{
+    dimension_reads, for_each_call, function_expressions, statement_expression_roots,
+};
 
 pub(super) type ValueShape = Vec<u32>;
 

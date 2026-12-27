@@ -166,11 +166,16 @@ impl TypeChecker {
             let Some(class) = tree.get_class_by_def_id(owner) else {
                 continue;
             };
-            self.install_function_scope_declarations(class, types);
+            self.install_function_scope_declarations(tree, class, types);
         }
     }
 
-    fn install_function_scope_declarations(&mut self, class: &ClassDef, types: &TypeTable) {
+    fn install_function_scope_declarations(
+        &mut self,
+        tree: &ClassTree,
+        class: &ClassDef,
+        types: &TypeTable,
+    ) {
         for component in class.components.values() {
             let Some(id) = component.def_id else { continue };
             let type_id = self.resolve_type_name(
@@ -178,6 +183,15 @@ impl TypeChecker {
                 component.type_def_id,
                 types,
             );
+            // A function-local binding may read an enclosing constant before
+            // the constant's own binding is checked (MLS §5.3.1). Its record
+            // type owns the members, independently of the enclosing package.
+            if matches!(component.variability, rumoca_core::Variability::Constant(_))
+                && let Some(Type::Class(record)) = types.get(self.resolve_type_root(types, type_id))
+                && record.kind == ClassKind::Record
+            {
+                self.ensure_modifier_member_types(tree, record.def_id, types);
+            }
             self.current_declaration_semantics.insert(
                 id,
                 ComponentSemantics::from_declaration_with_type(component, type_id),

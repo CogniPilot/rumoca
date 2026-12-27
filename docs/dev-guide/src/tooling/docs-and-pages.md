@@ -104,7 +104,7 @@ How it works:
   WebGPU adapter. Simulation and code-generation examples share the Settings panel.
 - **Simulate** calls the shared `packages/rumoca-web/runtime/rumoca_runtime.js`
   interface, which loads the parsed source-root cache and routes explicit BDF
-  requests through the lazy diffsol addon. Results render as an inline SVG
+  requests through the lazy BDF addon. Results render as an inline SVG
   plot. **Show DAE** uses the same runtime to render the `dae-modelica`
   target.
 - **Scenario blocks** can point at a staged `rumoca-scenario.toml` with

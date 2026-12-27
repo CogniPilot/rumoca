@@ -226,7 +226,11 @@ fn solve_variable_declarations<'dae>(
             let slot = variables[id.index() as usize];
             let role = solve_variable_storage_role(variable);
             let value_kind = solve_variable_value_kind(variable.value_type().scalar_type());
-            let declaration = if causal_definitions.event_holds_variable(id) {
+            let declaration = if let dae::VariableOrigin::InitializationInput(source) =
+                variable.origin()
+            {
+                solve::SolveVariableDeclaration::from_initialization_input(source)
+            } else if causal_definitions.event_holds_variable(id) {
                 solve::SolveVariableDeclaration::event_discontinuous(role, value_kind).map_err(
                     |error| LowerError::contract(error.to_string(), variable.declaration().span()),
                 )?

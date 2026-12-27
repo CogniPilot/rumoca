@@ -120,6 +120,7 @@ pub(crate) fn retry_with_synthetic_inners(
                 effective_components: &empty_siblings,
                 type_overrides: &empty_type_overrides,
                 imports: ComponentImports::EMPTY,
+                outer_values: OuterValues::default(),
             },
         );
         ctx.pop_path();

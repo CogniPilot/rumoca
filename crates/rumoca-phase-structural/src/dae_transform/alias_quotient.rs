@@ -229,7 +229,7 @@ fn is_anchored<'dae>(view: dae::DaeView<'dae>, variable: dae::VariableView<'dae>
 }
 
 /// Whether a start expression is the neutral zero guess of its shape.
-fn is_zero_seed<'dae>(view: dae::DaeView<'dae>, expression: dae::ExprId<'dae>) -> bool {
+pub(super) fn is_zero_seed<'dae>(view: dae::DaeView<'dae>, expression: dae::ExprId<'dae>) -> bool {
     let Some(node) = view.expression(expression) else {
         return false;
     };

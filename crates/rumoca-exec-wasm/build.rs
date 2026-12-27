@@ -7,7 +7,7 @@ use std::{
 };
 
 /// One staged file: the path it takes inside the fixed guest tree and the file
-/// whose bytes are embedded for it.
+/// whose bytes are retained for it.
 struct Staged {
     relative: PathBuf,
     source: PathBuf,
@@ -53,15 +53,7 @@ fn main() {
     }
     files.sort_by(|a, b| a.relative.cmp(&b.relative));
     files.dedup_by(|a, b| a.relative == b.relative);
-    let mut generated = String::from("static FIXED_SOURCES: &[(&str, &[u8])] = &[\n");
-    for staged in files {
-        generated.push_str(&format!(
-            "({:?}, include_bytes!({:?})),\n",
-            staged.relative.to_str().unwrap(),
-            staged.source.to_str().unwrap()
-        ));
-    }
-    generated.push_str("] ;\n");
+    let mut generated = pack_sources(&out_dir, files);
     let rustc = env::var_os("RUSTC").expect("issuing Rust compiler");
     let version = Command::new(&rustc)
         .arg("-vV")
@@ -70,12 +62,33 @@ fn main() {
     assert!(version.status.success(), "compiler identity failed");
     let version = String::from_utf8(version.stdout).expect("compiler identity text");
     generated.push_str(&format!(
-        "static ISSUING_RUSTC: &str = {:?};\n",
+        "pub(super) static ISSUING_RUSTC: &str = {:?};\n",
         rustc.to_str().unwrap()
     ));
-    generated.push_str(&format!("static ISSUING_VERSION: &str = {version:?};\n"));
+    generated.push_str(&format!(
+        "pub(super) static ISSUING_VERSION: &str = {version:?};\n"
+    ));
     fs::write(out_dir.join("fixed_guest_sources.rs"), generated)
         .expect("retained fixed source inventory");
+}
+
+/// Unrelated commands also map the native issuer's read-only data. Keep the
+/// canonical files together in a single compressed stream so only a guest
+/// build needs the address space for the whole source tree.
+fn pack_sources(out_dir: &Path, files: Vec<Staged>) -> String {
+    let mut index = String::from("static SOURCE_FILES: &[(&str, usize)] = &[\n");
+    let mut bytes = Vec::new();
+    for staged in files {
+        let path = staged.relative.to_str().expect("UTF-8 guest source path");
+        let file = fs::read(staged.source).expect("canonical guest source bytes");
+        index.push_str(&format!("({path:?}, {}),\n", file.len()));
+        bytes.extend_from_slice(&file);
+    }
+    index.push_str(&format!("];\nconst SOURCE_LEN: usize = {};\n", bytes.len()));
+    let level = miniz_oxide::deflate::CompressionLevel::DefaultLevel;
+    let packed = miniz_oxide::deflate::compress_to_vec_zlib(&bytes, level as u8);
+    fs::write(out_dir.join("fixed_guest_sources.zlib"), packed).expect("packed guest sources");
+    index
 }
 
 /// Stage one source file unchanged.

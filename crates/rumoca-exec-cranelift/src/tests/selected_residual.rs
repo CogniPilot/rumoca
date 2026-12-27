@@ -309,3 +309,57 @@ fn selected_native_residual_outputs_at_coordinates_match_one_call_each() {
     );
     assert_eq!(untouched, [7.0; 2]);
 }
+
+#[test]
+fn bound_sequence_preflights_all_inputs_and_commits_complete_tuples_in_order() {
+    let block = aggregate_and_table();
+    let compiled = compile_selectable_expression_scalar_program_block(&block, None).unwrap();
+    assert!(compiled.bind_programs(&block, &[0, 2]).is_err());
+    assert!(
+        compiled
+            .bind_programs(&aggregate_and_table(), &[0, 1])
+            .is_err()
+    );
+    let batch = compiled.bind_programs(&block, &[1, 0, 0]).unwrap().unwrap();
+    let mut out = [97.0; 5];
+    assert!(batch.call(&[], &[2.0], 0.5, &[], &mut out).is_err());
+    assert_eq!(compiled.jit.jit_call_count(), 0);
+    assert_eq!(out, [97.0; 5]);
+    let tables = [ExternalTableData {
+        id: 42,
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        columns: vec![2],
+        smoothness: 1,
+        extrapolation: 1,
+    }];
+    batch.call(&[3.0], &[2.0], 0.5, &tables, &mut out).unwrap();
+    assert_eq!(compiled.jit.jit_call_count(), 3);
+    assert_eq!(out, [12.0, 6.0, 3.5, 6.0, 3.5]);
+}
+
+#[test]
+fn bound_sequence_preserves_the_first_fault_span_and_previous_outputs() {
+    let source = aggregate_and_table();
+    let second = rumoca_core::Span::from_offsets(
+        rumoca_core::SourceId::from_source_name("missing_table.mo"),
+        1,
+        4,
+    );
+    let block = ScalarProgramBlock::with_program_spans(
+        source.programs().to_vec(),
+        vec![fixture_span(), second],
+    )
+    .unwrap();
+    let compiled = compile_selectable_expression_scalar_program_block(&block, None).unwrap();
+    let batch = compiled.bind_programs(&block, &[0, 1, 0]).unwrap().unwrap();
+    let mut out = [97.0; 5];
+    let error = batch.call(&[3.0], &[2.0], 0.5, &[], &mut out).unwrap_err();
+    assert!(
+        matches!(error, CompileError::SourceOperation {
+        span: Some(span), ..
+    } if span == second),
+        "{error}"
+    );
+    assert_eq!(out, [97.0; 5]);
+    assert_eq!(compiled.jit.jit_call_count(), 2);
+}

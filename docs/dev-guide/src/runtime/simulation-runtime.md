@@ -11,7 +11,7 @@ in the shared runtime layer, and solver backends are thin adapters.
 | `rumoca-sim` | Simulation orchestration over the compiled model |
 | `rumoca-solver` | Shared solver API, result types, report payloads |
 | `rumoca-solver-rk45` | Explicit Runge–Kutta-style backend (`rk-like`) |
-| `rumoca-solver-diffsol` | Implicit backend via diffsol (`bdf`) |
+| `rumoca-solver-bdf` | Rumoca variable-order BDF/NDF integrator with a sparse analytic Jacobian |
 | `rumoca-input`, `rumoca-input-keyboard`, `rumoca-input-gamepad` | Interactive input devices |
 | `rumoca-signal-frame` | Signal payload types |
 | `rumoca-transport-udp`, `rumoca-transport-websocket` | External coupling and viewer transport |
@@ -47,7 +47,7 @@ value. The concrete configuration belongs to the selected backend crate:
 
 | `SimSolverMode` | `NumericalBackend` | Concrete configuration |
 |---|---|---|
-| `Bdf` | `Bdf` | `rumoca_solver_diffsol::DiffsolOptions` |
+| `Bdf` | `Bdf` | `rumoca_solver_bdf::BdfOptions` |
 | `RkLike` | `Rk45` | `rumoca_solver_rk45::Rk45Options` |
 | `VelImplicit` | `VelImplicit` | `rumoca_solver_velimplicit::VelImplicitConfig` |
 | `FixedStep` | `FixedStep` | `rumoca_solver_rk45::FixedStepConfig` |

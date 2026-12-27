@@ -23,24 +23,36 @@ use rumoca_ir_solve as solve;
 
 use super::{ExpressionLowerer, total_conditionals::is_total};
 
-/// Only a state-selection trial guess evaluates homotopy at its actual endpoint.
+/// A trial has no event history. Its probes evaluate a direct condition at
+/// the trial coordinates. Only causal guesses take the actual homotopy operand.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum HomotopyMode {
+pub(super) enum ExpressionProjection {
     #[default]
-    Reject,
+    Original,
+    StateSelection,
     CausalGuess,
 }
 
-impl HomotopyMode {
-    pub(super) fn actual(
+impl ExpressionProjection {
+    /// Use the same operand for dependency discovery, captures and emission.
+    pub(super) fn operand<'dae>(
         self,
-        builtin: dae::PureBuiltin,
-        arguments: dae::ExpressionOperands<'_>,
-    ) -> Option<dae::ExprId<'_>> {
-        if self == Self::CausalGuess && builtin == dae::PureBuiltin::Homotopy {
-            return arguments.get(0);
+        view: dae::DaeView<'dae>,
+        node: dae::ExpressionView<'dae>,
+    ) -> Option<dae::ExprId<'dae>> {
+        if self == Self::Original {
+            return None;
         }
-        None
+        match node.operation() {
+            dae::ExpressionOperation::Builtin {
+                builtin: dae::PureBuiltin::Homotopy,
+                arguments,
+            } if self == Self::CausalGuess => arguments.get(0),
+            dae::ExpressionOperation::Coordinate(dae::CoordinateView::Condition(id)) => {
+                trial_relation(view, id)
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn visit<'dae>(
@@ -61,7 +73,7 @@ impl HomotopyMode {
         )
     }
 
-    /// Returns whether the walk followed an actual operand. A model guess has
+    /// Returns whether the walk projected an operand. A model trial has
     /// no function-local conditional states. A projection back to the visited
     /// node ends the path when a capture or eager-demand visitor prunes it.
     pub(super) fn visit_pruned<'dae>(
@@ -72,7 +84,7 @@ impl HomotopyMode {
         has_state: impl FnMut(dae::FunctionConditionalId<'dae>, dae::FunctionValueId<'dae>) -> bool,
         mut visit: impl FnMut(dae::ExprId<'dae>, dae::ExpressionView<'dae>) -> bool,
     ) -> bool {
-        if self == Self::Reject {
+        if self == Self::Original {
             traversal.visit_pruned_with_conditional_states(view, roots, has_state, visit);
             return false;
         }
@@ -81,21 +93,37 @@ impl HomotopyMode {
             view,
             roots,
             |id, node| {
-                if !visit(id, node) {
-                    return Some(id);
+                if let Some(operand) = self.operand(view, node) {
+                    projected = true;
+                    return Some(operand);
                 }
-                let dae::ExpressionOperation::Builtin { builtin, arguments } = node.operation()
-                else {
-                    return None;
-                };
-                let actual = self.actual(builtin, arguments);
-                projected |= actual.is_some();
-                actual
+                (!visit(id, node)).then_some(id)
             },
             |_, _| {},
         );
         projected
     }
+}
+
+/// Expand only a direct comparison over trial values. A further read of
+/// condition memory could require event ordering or introduce a cycle. Leave
+/// it as an explicit unsupported input, just like a composite activation.
+fn trial_relation<'dae>(
+    view: dae::DaeView<'dae>,
+    id: dae::ConditionId<'dae>,
+) -> Option<dae::ExprId<'dae>> {
+    let dae::ConditionOperation::Relation(relation) = view.condition(id)?.operation() else {
+        return None;
+    };
+    let value = view.relation(relation)?.expression();
+    let mut reads_condition = false;
+    dae::for_each_expression(view, value, |_, node| {
+        reads_condition |= matches!(
+            node.operation(),
+            dae::ExpressionOperation::Coordinate(dae::CoordinateView::Condition(_))
+        );
+    });
+    (!reads_condition).then_some(value)
 }
 
 /// The calls and conditionals every execution of one scope computes.
@@ -159,7 +187,7 @@ struct ConditionalGroup<'dae> {
 /// captures from the scope (see `issue_demanded_calls`).
 #[derive(Default)]
 pub(super) struct EagerScope<'dae> {
-    pub(super) homotopy: HomotopyMode,
+    pub(super) projection: ExpressionProjection,
     /// Calls the scope computes whatever its inputs are, in walk order.
     calls: HashMap<dae::ExprId<'dae>, usize>,
     groups: Vec<ConditionalGroup<'dae>>,
@@ -168,9 +196,9 @@ pub(super) struct EagerScope<'dae> {
 }
 
 impl EagerScope<'_> {
-    pub(super) fn with_homotopy(homotopy: HomotopyMode) -> Self {
+    pub(super) fn with_projection(projection: ExpressionProjection) -> Self {
         Self {
-            homotopy,
+            projection,
             ..Self::default()
         }
     }
@@ -231,7 +259,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             return Ok(());
         }
         let mut reached = Vec::new();
-        self.eager.homotopy.visit_pruned(
+        self.eager.projection.visit_pruned(
             traversal,
             self.view,
             expressions,

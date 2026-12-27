@@ -179,30 +179,17 @@ pub(super) fn algebraic_block_measures<M: ImplicitProjectionModel + ?Sized>(
     measures
 }
 
-fn initial_block_scales<M: AlgebraicProjectionModel + ?Sized>(
+pub(super) fn initial_block_coordinate_scales<M: AlgebraicProjectionModel + ?Sized>(
     model: &M,
     y: &[f64],
     block: &solve::AlgebraicProjectionBlock,
-    jacobian: &BlockJacobian,
-    structure: Option<&solve::StructuralPattern>,
 ) -> (Vec<f64>, Vec<f64>) {
     let variable_scales = block
         .y_indices
         .iter()
         .map(|&index| model_variable_scale(model, index, y[index]))
         .collect::<Vec<_>>();
-    let fallback_scales = initial_block_fallback_scales(model, y, block, &variable_scales);
-    let row_scales = jacobian_row_scales(jacobian, &variable_scales, &fallback_scales, structure);
-    (row_scales, variable_scales)
-}
-
-pub(super) fn initial_block_fallback_scales<M: AlgebraicProjectionModel + ?Sized>(
-    model: &M,
-    y: &[f64],
-    block: &solve::AlgebraicProjectionBlock,
-    variable_scales: &[f64],
-) -> Vec<f64> {
-    block
+    let fallback = block
         .rows
         .iter()
         .enumerate()
@@ -215,7 +202,46 @@ pub(super) fn initial_block_fallback_scales<M: AlgebraicProjectionModel + ?Sized
                     |index| model_variable_scale(model, index, y[index]),
                 )
         })
-        .collect()
+        .collect();
+    (variable_scales, fallback)
+}
+
+/// Equilibrate the linear system by its Jacobian. A reconstructed
+/// coordinate can impose a stricter scale for certifying convergence.
+pub(super) struct InitialRowScales {
+    pub(super) newton: Vec<f64>,
+    bounded: Option<Vec<f64>>,
+}
+
+impl InitialRowScales {
+    pub(super) fn convergence(&self) -> &[f64] {
+        self.bounded.as_deref().unwrap_or(&self.newton)
+    }
+
+    pub(super) fn into_convergence(self) -> Vec<f64> {
+        self.bounded.unwrap_or(self.newton)
+    }
+}
+
+pub(super) fn initial_block_row_scales<M: AlgebraicProjectionModel + ?Sized>(
+    model: &M,
+    y: &[f64],
+    block: &solve::AlgebraicProjectionBlock,
+    jacobian: &BlockJacobian,
+    (variables, fallback): (&[f64], &[f64]),
+    structure: Option<&solve::StructuralPattern>,
+) -> InitialRowScales {
+    let newton = jacobian_row_scales(jacobian, variables, fallback, structure);
+    let mut bounded = None;
+    for (offset, &row) in block.rows.iter().enumerate() {
+        if let Some(index) = model.initial_coordinate_constraint(row) {
+            let cap = model_variable_scale(model, index, y[index]);
+            if cap < newton[offset] {
+                bounded.get_or_insert_with(|| newton.clone())[offset] = cap;
+            }
+        }
+    }
+    InitialRowScales { newton, bounded }
 }
 
 pub(super) fn jacobian_row_scales(
@@ -264,6 +290,7 @@ pub(super) fn initial_residual_scales<M: AlgebraicProjectionModel>(
     p: &[f64],
     t: f64,
     plan: &solve::AlgebraicProjectionPlan,
+    measured: &[Vec<f64>],
 ) -> Result<Vec<f64>, RuntimeSolveError> {
     let residual_len = model.initial_residual_len();
     let mut scales = (0..residual_len)
@@ -274,13 +301,29 @@ pub(super) fn initial_residual_scales<M: AlgebraicProjectionModel>(
                 .map_or(1.0, |index| model_variable_scale(model, index, y[index]))
         })
         .collect::<Vec<_>>();
-    for (block_index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
-        let jacobian = initial_block_jacobian(model, y, p, t, &block.rows, &block.y_indices)?;
-        let structure = model
-            .initial_projection_block_structure(block_index)
-            .map(solve::ColoredJacobianStructure::pattern);
-        let block_scales = initial_block_scales(model, y, block, &jacobian, structure).0;
-        for (&row, scale) in block.rows.iter().zip(block_scales) {
+    // Only the trailing, write-free run was measured at the final point.
+    let blocks = plan.blocks.scalar_blocks();
+    let first = blocks.len() - measured.len();
+    for (block_index, block) in blocks.iter().enumerate() {
+        let fresh;
+        let block_scales = if block_index < first {
+            let structure = model.initial_projection_block_structure(block_index);
+            let jacobian = initial_block_jacobian(model, y, p, t, block, structure)?;
+            let structure = structure.map(solve::ColoredJacobianStructure::pattern);
+            let (variables, fallback) = initial_block_coordinate_scales(model, y, block);
+            fresh = initial_block_row_scales(
+                model,
+                y,
+                block,
+                &jacobian,
+                (&variables, &fallback),
+                structure,
+            );
+            fresh.convergence()
+        } else {
+            &measured[block_index - first]
+        };
+        for (&row, &scale) in block.rows.iter().zip(block_scales) {
             let Some(slot) = scales.get_mut(row) else {
                 return Err(RuntimeSolveError::solve_ir(format!(
                     "initial projection scale references row {row}, but the model has only \
@@ -356,12 +399,14 @@ pub(crate) fn scaled_newton_delta_with_tearing(
 pub(crate) fn scaled_newton_delta_issued_torn(
     system: ScaledNewtonSystem<'_>,
     cache: &mut SparseNewtonCache,
-) -> Option<DVector<f64>> {
+    delta: &mut DVector<f64>,
+) -> Option<()> {
     cache.solve_torn_issued(
         system.jacobian,
         system.residual,
         (system.row_scales, system.variable_scales),
         system.revision,
+        delta,
     )
 }
 
@@ -592,17 +637,30 @@ impl RowMeasure {
             row,
             matching_pattern(jacobian, structure),
             &mut |column, value| {
-                let value = value.abs();
-                if value.is_finite() {
-                    measure.magnitude = measure.magnitude.max(value);
-                }
-                let contribution = value * valid_variable_scale(variable_scales[column]);
-                if contribution.is_finite() {
-                    measure.contribution = measure.contribution.max(contribution);
-                }
+                let entry = Self::entry(value, variable_scales[column]);
+                measure.magnitude = measure.magnitude.max(entry.magnitude);
+                measure.contribution = measure.contribution.max(entry.contribution);
             },
         );
         measure
+    }
+
+    /// The contribution of one stored coefficient at this direction's scale.
+    pub(super) fn entry(coefficient: f64, scale: f64) -> Self {
+        let magnitude = coefficient.abs();
+        let contribution = magnitude * valid_variable_scale(scale);
+        Self {
+            magnitude: if magnitude.is_finite() {
+                magnitude
+            } else {
+                0.0
+            },
+            contribution: if contribution.is_finite() {
+                contribution
+            } else {
+                0.0
+            },
+        }
     }
 
     /// The row's scale: its largest contribution, or `fallback` when none

@@ -474,40 +474,33 @@ pub(crate) fn extract_constants_from_class(class_def: &ClassDef, ctx: &mut Conte
 /// Tries `scope.name`, then progressively shorter scopes, then bare `name`.
 /// Aliases and class scopes must be explicit before this point; this lookup
 /// does not recover structure from suffix matches.
-pub(crate) fn lookup_with_scope<V: Clone + PartialEq>(
+pub(crate) fn lookup_with_scope<V: Clone>(
     name: &str,
     scope: &str,
     map: &rustc_hash::FxHashMap<String, V>,
 ) -> Option<V> {
-    let name_path = QualifiedName::from_dotted(name);
-    let scope_path = QualifiedName::from_dotted(scope);
-    lookup_with_qualified_scope(&name_path, &scope_path, map)
-}
-
-pub(crate) fn lookup_with_qualified_scope<V: Clone + PartialEq>(
-    name: &QualifiedName,
-    scope: &QualifiedName,
-    map: &rustc_hash::FxHashMap<String, V>,
-) -> Option<V> {
-    let mut current_scope = Some(scope.clone());
-    loop {
-        let qualified = match &current_scope {
-            Some(scope) if !scope.is_empty() => scope.join(name).to_flat_string(),
-            _ => name.to_flat_string(),
-        };
-        if let Some(val) = map.get(&qualified) {
-            return Some(val.clone());
+    if map.is_empty() {
+        return None;
+    }
+    let name = crate::path_utils::normalized_path(name);
+    let scope = crate::path_utils::normalized_path(scope);
+    if !scope.is_empty() {
+        let mut key = String::with_capacity(scope.len() + name.len() + 1);
+        for prefix in
+            std::iter::once(scope.as_ref()).chain(crate::path_utils::enclosing_scopes(&scope))
+        {
+            key.clear();
+            key.push_str(prefix);
+            if !name.is_empty() {
+                key.push('.');
+                key.push_str(&name);
+            }
+            if let Some(value) = map.get(&key) {
+                return Some(value.clone());
+            }
         }
-        current_scope = match current_scope {
-            Some(scope) if !scope.is_empty() => scope.parent(),
-            _ => break,
-        };
     }
-    let bare_name = name.to_flat_string();
-    if let Some(val) = map.get(&bare_name) {
-        return Some(val.clone());
-    }
-    None
+    map.get(name.as_ref()).cloned()
 }
 
 /// Scope-aware constant integer evaluation.
@@ -757,12 +750,11 @@ fn try_eval_const_field_access_expr(
     };
     let name = QualifiedName::from_component_reference(base_ref).child(field);
     let name_text = name.to_flat_string();
-    let scope_path = QualifiedName::from_dotted(scope);
 
-    if let Some(value) = lookup_constant_expr_with_scope(&name_text, scope, &ctx.constant_values) {
+    if let Some(value) = lookup_with_scope(&name_text, scope, &ctx.constant_values) {
         return Some(value.with_span(span));
     }
-    if let Some(value) = lookup_with_qualified_scope(&name, &scope_path, ctx.values.reals())
+    if let Some(value) = lookup_with_scope(&name_text, scope, ctx.values.reals())
         && value.is_finite()
     {
         return Some(rumoca_core::Expression::Literal {
@@ -770,20 +762,19 @@ fn try_eval_const_field_access_expr(
             span,
         });
     }
-    if let Some(value) = lookup_with_qualified_scope(&name, &scope_path, ctx.values.integers()) {
+    if let Some(value) = lookup_with_scope(&name_text, scope, ctx.values.integers()) {
         return Some(rumoca_core::Expression::Literal {
             value: Literal::Integer(value),
             span,
         });
     }
-    if let Some(value) = lookup_with_qualified_scope(&name, &scope_path, ctx.values.booleans()) {
+    if let Some(value) = lookup_with_scope(&name_text, scope, ctx.values.booleans()) {
         return Some(rumoca_core::Expression::Literal {
             value: Literal::Boolean(value),
             span,
         });
     }
-    if let Some(value) = lookup_with_qualified_scope(&name, &scope_path, ctx.values.enumerations())
-    {
+    if let Some(value) = lookup_with_scope(&name_text, scope, ctx.values.enumerations()) {
         return Some(rumoca_core::Expression::VarRef {
             name: rumoca_core::Reference::generated(value),
             subscripts: vec![],
@@ -1118,39 +1109,36 @@ pub(crate) fn try_eval_const_component_ref_expr(
 
     let name = QualifiedName::from_component_reference(cr);
     let name_text = name.to_flat_string();
-    let scope_path = QualifiedName::from_dotted(scope);
-    if let Some(v) = lookup_constant_expr_with_scope(&name_text, scope, &ctx.constant_values) {
-        if component_ref_has_array_shape(&name, ctx, scope)
+    if let Some(v) = lookup_with_scope(&name_text, scope, &ctx.constant_values) {
+        if component_ref_has_array_shape(&name_text, ctx, scope)
             && !constant_expr_preserves_array_shape(&v)
         {
             return None;
         }
         return Some(v);
     }
-    if component_ref_has_array_shape(&name, ctx, scope) {
+    if component_ref_has_array_shape(&name_text, ctx, scope) {
         return None;
     }
-    if let Some(v) = lookup_with_qualified_scope(&name, &scope_path, ctx.values.reals()) {
+    if let Some(v) = lookup_with_scope(&name_text, scope, ctx.values.reals()) {
         return Some(rumoca_core::Expression::Literal {
             value: Literal::Real(v),
             span: owner_span,
         });
     }
-    if let Some(v) = lookup_with_qualified_scope(&name, &scope_path, ctx.values.integers()) {
+    if let Some(v) = lookup_with_scope(&name_text, scope, ctx.values.integers()) {
         return Some(rumoca_core::Expression::Literal {
             value: Literal::Integer(v),
             span: owner_span,
         });
     }
-    if let Some(v) = lookup_with_qualified_scope(&name, &scope_path, ctx.values.booleans()) {
+    if let Some(v) = lookup_with_scope(&name_text, scope, ctx.values.booleans()) {
         return Some(rumoca_core::Expression::Literal {
             value: Literal::Boolean(v),
             span: owner_span,
         });
     }
-    if let Some(enum_name) =
-        lookup_with_qualified_scope(&name, &scope_path, ctx.values.enumerations())
-    {
+    if let Some(enum_name) = lookup_with_scope(&name_text, scope, ctx.values.enumerations()) {
         let component = core_component_reference_from_ast(cr)?;
         return Some(rumoca_core::Expression::VarRef {
             name: rumoca_core::Reference::with_component_reference(enum_name, component),
@@ -1178,7 +1166,7 @@ fn try_eval_resolved_const_ref(
     ctx: &Context,
     owner_span: rumoca_core::Span,
 ) -> Option<rumoca_core::Expression> {
-    if let Some(v) = lookup_constant_expr_with_scope(name, "", &ctx.constant_values) {
+    if let Some(v) = lookup_with_scope(name, "", &ctx.constant_values) {
         if lookup_with_scope(name, "", ctx.values.dimensions()).is_some_and(|dims| !dims.is_empty())
             && !constant_expr_preserves_array_shape(&v)
         {
@@ -1216,13 +1204,8 @@ fn try_eval_resolved_const_ref(
     })
 }
 
-fn component_ref_has_array_shape(name: &QualifiedName, ctx: &Context, scope: &str) -> bool {
-    lookup_with_qualified_scope(
-        name,
-        &QualifiedName::from_dotted(scope),
-        ctx.values.dimensions(),
-    )
-    .is_some_and(|dims| !dims.is_empty())
+fn component_ref_has_array_shape(name: &str, ctx: &Context, scope: &str) -> bool {
+    lookup_with_scope(name, scope, ctx.values.dimensions()).is_some_and(|dims| !dims.is_empty())
 }
 
 fn resolve_component_ref_through_constant_aliases(
@@ -1244,11 +1227,9 @@ fn resolve_component_ref_through_constant_aliases(
             let suffix = QualifiedName {
                 parts: current.parts[split_idx..].to_vec(),
             };
-            let Some(alias_expr) = lookup_constant_expr_with_scope(
-                &prefix.to_flat_string(),
-                scope,
-                &ctx.constant_values,
-            ) else {
+            let Some(alias_expr) =
+                lookup_with_scope(&prefix.to_flat_string(), scope, &ctx.constant_values)
+            else {
                 continue;
             };
             let rumoca_core::Expression::VarRef {
@@ -1407,42 +1388,6 @@ fn select_const_if_branch<'a>(
         }
     }
     Some(else_branch)
-}
-
-pub(crate) fn lookup_constant_expr_with_scope(
-    name: &str,
-    scope: &str,
-    map: &rustc_hash::FxHashMap<String, rumoca_core::Expression>,
-) -> Option<rumoca_core::Expression> {
-    let name_path = QualifiedName::from_dotted(name);
-    let scope_path = QualifiedName::from_dotted(scope);
-    lookup_constant_expr_with_qualified_scope(&name_path, &scope_path, map)
-}
-
-fn lookup_constant_expr_with_qualified_scope(
-    name: &QualifiedName,
-    scope: &QualifiedName,
-    map: &rustc_hash::FxHashMap<String, rumoca_core::Expression>,
-) -> Option<rumoca_core::Expression> {
-    let mut current_scope = Some(scope.clone());
-    loop {
-        let qualified = match &current_scope {
-            Some(scope) if !scope.is_empty() => scope.join(name).to_flat_string(),
-            _ => name.to_flat_string(),
-        };
-        if let Some(val) = map.get(&qualified) {
-            return Some(val.clone());
-        }
-        current_scope = match current_scope {
-            Some(scope) if !scope.is_empty() => scope.parent(),
-            _ => break,
-        };
-    }
-    let bare_name = name.to_flat_string();
-    if let Some(val) = map.get(&bare_name) {
-        return Some(val.clone());
-    }
-    None
 }
 
 /// Scope-aware builtin integer function evaluation.

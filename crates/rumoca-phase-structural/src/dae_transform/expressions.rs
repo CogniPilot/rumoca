@@ -63,7 +63,8 @@ pub(super) struct ExpressionRebuilder<'source, 'borrow, 'storage, 'target> {
     pub(super) candidate: Option<DirectStateConstraint>,
     substitute_demoted_value: bool,
     pub(super) state_only_derivative: bool,
-    pub(super) formal_derivatives: bool,
+    /// Formal prolongation uses the same omission proof as its signature.
+    pub(super) formal_products: Option<&'borrow mut rumoca_eval_dae::ZeroCoefficients<'source>>,
     pub(super) derivative_anchors: super::equalities::DerivativeAnchors,
     pub(super) function_context: FunctionCallContext<'source>,
     pub(super) scoped_cache: ScopedReconstructionCache<'source, 'target>,
@@ -181,7 +182,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             candidate,
             substitute_demoted_value: false,
             state_only_derivative: false,
-            formal_derivatives: false,
+            formal_products: None,
             derivative_anchors: Default::default(),
             function_context: FunctionCallContext::default(),
             scoped_cache: ScopedReconstructionCache::default(),
@@ -220,9 +221,12 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         self
     }
 
-    pub(super) fn with_formal_derivatives(mut self) -> Self {
+    pub(super) fn with_formal_derivatives(
+        mut self,
+        products: &'borrow mut rumoca_eval_dae::ZeroCoefficients<'source>,
+    ) -> Self {
         assert!(self.candidate.is_none());
-        self.formal_derivatives = true;
+        self.formal_products = Some(products);
         self
     }
 
@@ -317,7 +321,19 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         if let Some(value) = self.scoped_cache.model_values.get(&key).copied() {
             return Ok(value);
         }
-        let value = self.rebuild_value(source_id, source)?;
+        // A fresh arm cannot read an expression from its closed source arm.
+        // Reuse the checked condition so a differentiated value observes the
+        // same event side as its primal, including during root location.
+        let value = if let Some(&condition) = self.facts.guarded_conditions.get(&source_id.index())
+        {
+            self.target
+                .at(source.provenance())
+                .coordinate(dae::CoordinateInput::Condition(
+                    self.conditions[condition as usize],
+                ))?
+        } else {
+            self.rebuild_value(source_id, source)?
+        };
         self.scoped_cache.model_values.insert(key, value);
         Ok(value)
     }
@@ -413,6 +429,17 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             .binary(dae::BinaryOperator::Multiply, one, value)
     }
 
+    pub(super) fn close_comprehension(
+        &mut self,
+        domain: dae::DomainId<'source>,
+        body: dae::ExprId<'target>,
+        provenance: dae::DaeProvenance,
+    ) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
+        self.target
+            .at(provenance)
+            .comprehension(self.domains[domain.index() as usize].id, body)
+    }
+
     fn rebuild_instantiated_scoped(
         &mut self,
         source_id: dae::ExprId<'source>,
@@ -427,21 +454,15 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             .source
             .expression(source_id)
             .expect("instantiated expression resolves");
-        if let dae::ExpressionOperation::Call { arguments, .. } = source.operation() {
-            if source.function_scope().is_none() && source.binder_domain().is_none() {
-                return self.rebuild(source_id);
-            }
-            let arguments = arguments
-                .iter()
-                .map(|argument| self.rebuild_instantiated(argument))
-                .collect::<Result<Vec<_>, _>>()?;
-            return self.rebuild_call_value(source_id, &arguments, source.provenance());
-        }
         if source.function_scope().is_none() && source.binder_domain().is_none() {
             return self.rebuild(source_id);
         }
         let provenance = source.provenance();
         match source.operation() {
+            dae::ExpressionOperation::Call { arguments, .. } => {
+                let arguments = self.rebuild_instantiated_operands(arguments)?;
+                self.rebuild_call_value(source_id, &arguments, provenance)
+            }
             dae::ExpressionOperation::Literal(literal) => self.rebuild_literal(literal, provenance),
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::Binder(_)) => {
                 self.rebuild(source_id)
@@ -465,17 +486,15 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
                 self.target.at(provenance).binary(operator, lhs, rhs)
             }
             dae::ExpressionOperation::Array(elements) => {
-                let elements = elements
-                    .iter()
-                    .map(|element| self.rebuild_instantiated(element))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let elements = self.rebuild_instantiated_operands(elements)?;
                 self.target.at(provenance).array(elements)
             }
+            dae::ExpressionOperation::Comprehension { domain, body } => {
+                let body = self.rebuild_instantiated(body)?;
+                self.close_comprehension(domain, body, provenance)
+            }
             dae::ExpressionOperation::Record(fields) => {
-                let fields = fields
-                    .iter()
-                    .map(|field| self.rebuild_instantiated(field))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let fields = self.rebuild_instantiated_operands(fields)?;
                 let value_type = self.types[source.value_type_id().index() as usize];
                 self.target.at(provenance).record(value_type, fields)
             }
@@ -502,10 +521,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
                 self.target.at(provenance).index(base, subscripts)
             }
             dae::ExpressionOperation::Builtin { builtin, arguments } => {
-                let arguments = arguments
-                    .iter()
-                    .map(|argument| self.rebuild_instantiated(argument))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let arguments = self.rebuild_instantiated_operands(arguments)?;
                 self.target.at(provenance).builtin(builtin, arguments)
             }
             // A supplied derivative (MLS 3.7 §12.7.1) hands its function's
@@ -529,6 +545,16 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             _ if source.function_scope().is_none() => self.rebuild(source_id),
             _ => unreachable!("instantiation preflight rejects this function expression"),
         }
+    }
+
+    fn rebuild_instantiated_operands(
+        &mut self,
+        operands: dae::ExpressionOperands<'source>,
+    ) -> Result<Vec<dae::ExprId<'target>>, dae::DaeConstructionError> {
+        operands
+            .iter()
+            .map(|operand| self.rebuild_instantiated(operand))
+            .collect()
     }
 
     /// An instantiated forward of a call result's field. It stays a forward
@@ -638,9 +664,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             dae::ExpressionOperation::Range(range) => self.rebuild_range(range, provenance)?,
             dae::ExpressionOperation::Comprehension { domain, body } => {
                 let body = self.rebuild(body)?;
-                self.target
-                    .at(provenance)
-                    .comprehension(self.domains[domain.index() as usize].id, body)?
+                self.close_comprehension(domain, body, provenance)?
             }
             dae::ExpressionOperation::Index { base, subscripts } => {
                 let base = self.rebuild(base)?;
@@ -1092,7 +1116,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         self.target.at(provenance).coordinate(coordinate)
     }
 
-    /// Read a STRUCT-T04 inert derivative as zero, a STRUCT-T09 derivative
+    /// Read the proved derivative of a demoted state, a STRUCT-T09 derivative
     /// alias, a STRUCT-T10(a) folded parameter as its value, or an eliminated
     /// STRUCT-T02 alias member through its class representative, keeping the
     /// source occurrence's provenance.
@@ -1101,10 +1125,18 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         coordinate: dae::CoordinateView<'source>,
         provenance: dae::DaeProvenance,
     ) -> Option<Result<dae::ExprId<'target>, dae::DaeConstructionError>> {
+        use super::variables::DemotedDerivative;
         if let dae::CoordinateView::Derivative(state) = coordinate
-            && self.variables[state.index() as usize].inert_derivative
+            && let Some(replacement) = self.variables[state.index() as usize].demoted_derivative
         {
-            return Some(self.zero_for_demoted_state(state.index(), provenance));
+            return Some(match replacement {
+                DemotedDerivative::Inert => self.zero_for_demoted_state(state.index(), provenance),
+                DemotedDerivative::Alias { anchor, negated } => self.signed_coordinate(
+                    dae::CoordinateInput::Derivative(anchor),
+                    negated,
+                    provenance,
+                ),
+            });
         }
         if let dae::CoordinateView::Derivative(state) = coordinate
             && let Some(alias) = self.variables[state.index() as usize].derivative_alias
@@ -1129,19 +1161,27 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             return None;
         };
         let alias = self.variables[id.index() as usize].value_alias?;
-        let value = self
-            .target
-            .at(provenance)
-            .coordinate(super::variables::value_alias_coordinate(alias));
-        Some(value.and_then(|value| {
-            if alias.negated {
-                self.target
-                    .at(provenance)
-                    .unary(dae::UnaryOperator::Negate, value)
-            } else {
-                Ok(value)
-            }
-        }))
+        Some(self.signed_coordinate(
+            super::variables::value_alias_coordinate(alias),
+            alias.negated,
+            provenance,
+        ))
+    }
+
+    fn signed_coordinate(
+        &mut self,
+        coordinate: dae::CoordinateInput<'target>,
+        negated: bool,
+        provenance: dae::DaeProvenance,
+    ) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
+        let value = self.target.at(provenance).coordinate(coordinate)?;
+        if negated {
+            self.target
+                .at(provenance)
+                .unary(dae::UnaryOperator::Negate, value)
+        } else {
+            Ok(value)
+        }
     }
 
     fn rebuild_demoted_value(

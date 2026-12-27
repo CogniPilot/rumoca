@@ -298,3 +298,39 @@ fn fill_repeats_a_record_element_value() {
         assert_eq!(output.value.to_bits(), f64::to_bits(expected), "{name}");
     }
 }
+
+#[test]
+fn later_record_elements_can_use_earlier_scalar_and_vector_fields() {
+    let source = r#"
+    model RecordVector
+     record Sample
+      Real x;
+      Real pair[2];
+     end Sample;
+     function f
+      input Real u;
+      output Real v;
+     protected
+      Sample a[2];
+     algorithm
+      a[1] := Sample(u, {u+1, u+2});
+      a[2] := Sample(a[1].pair[2], {a[1].x, a[1].pair[1]});
+      v := a[2].x + 10*a[2].pair[1] + 100*a[2].pair[2];
+     end f;
+     Real w=f(1 + time);
+    end RecordVector;
+    "#;
+    let compiled = Compiler::new()
+        .model("RecordVector")
+        .compile_str(source, "RecordVector.mo")
+        .unwrap();
+    let probe = eval_dae_at(&compiled.dae, &SimOptions::default(), &[], 0.0).unwrap();
+    assert!(probe.report.error.is_none(), "{:?}", probe.report.error);
+    let w = probe
+        .report
+        .solver_y
+        .iter()
+        .find(|slot| slot.name == "w")
+        .unwrap();
+    assert_eq!(w.value, 213.0);
+}

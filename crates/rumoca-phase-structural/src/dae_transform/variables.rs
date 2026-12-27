@@ -46,6 +46,16 @@ pub(super) struct ValueAlias<'dae> {
     pub(super) negated: bool,
 }
 
+/// The derivative of a state declared algebraic in this reconstruction.
+#[derive(Clone, Copy)]
+pub(super) enum DemotedDerivative<'dae> {
+    Inert,
+    Alias {
+        anchor: dae::StateId<'dae>,
+        negated: bool,
+    },
+}
+
 pub(super) struct ReservedVariable<'dae> {
     pub(super) identity: TargetVariable<'dae>,
     pub(super) derivative_alias: Option<dae::AlgebraicId<'dae>>,
@@ -54,9 +64,7 @@ pub(super) struct ReservedVariable<'dae> {
     pub(super) value_alias: Option<ValueAlias<'dae>>,
     /// STRUCT-T10(a): every read of this parameter is replaced by its value.
     pub(super) folded: Option<std::sync::Arc<super::evaluable_parameters::FoldedValue>>,
-    /// STRUCT-T04: this demoted state's derivative reads rebuild as the zero
-    /// of its shape.
-    pub(super) inert_derivative: bool,
+    pub(super) demoted_derivative: Option<DemotedDerivative<'dae>>,
     pub(super) formal_derivatives: Vec<dae::AlgebraicId<'dae>>,
     reservation: Option<dae::VariableReservation<'dae>>,
 }
@@ -146,7 +154,7 @@ fn reserve_variable<'target>(
         derivative_alias: None,
         value_alias: None,
         folded: None,
-        inert_derivative: false,
+        demoted_derivative: None,
         formal_derivatives: Vec::new(),
         reservation: Some(reservation),
     })

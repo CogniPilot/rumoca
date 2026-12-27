@@ -527,8 +527,14 @@ fn test_validate_final_type_attribute_rejects_outer_override() {
         ast::ModificationValue::simple(make_string_expr_with_span("kV", test_span()), 1),
     );
 
-    let err = validate_final_type_attribute_overrides(&tree, Some(&voltage), &comp, &mod_env)
-        .expect_err("overriding final type attribute should fail");
+    let err = validate_final_type_attribute_overrides(
+        &tree,
+        Some(&voltage),
+        &comp,
+        &mod_env,
+        &TypeOverrideMap::default(),
+    )
+    .expect_err("overriding final type attribute should fail");
     assert!(err.to_string().contains("final"));
 }
 
@@ -579,8 +585,14 @@ fn test_validate_final_type_attribute_requires_override_span() {
         ast::ModificationValue::simple(make_string_expr("kV"), 1),
     );
 
-    let err = validate_final_type_attribute_overrides(&tree, Some(&voltage), &comp, &mod_env)
-        .expect_err("unspanned final type attribute override should fail fast");
+    let err = validate_final_type_attribute_overrides(
+        &tree,
+        Some(&voltage),
+        &comp,
+        &mod_env,
+        &TypeOverrideMap::default(),
+    )
+    .expect_err("unspanned final type attribute override should fail fast");
     assert!(matches!(
         *err,
         InstantiateError::MissingSourceContext { .. }
@@ -668,14 +680,19 @@ fn test_continuous_declaration_binding_preserves_runtime_expression() {
         &tree,
         &phi_diff,
         &mut ctx,
-        &effective_components,
-        &TypeOverrideMap::new(),
+        ComponentInstantiationScope {
+            owner_class_id: None,
+            effective_components: &effective_components,
+            type_overrides: &TypeOverrideMap::new(),
+            imports: ComponentImports::EMPTY,
+            outer_values: OuterValues::default(),
+        },
         &TypeInfo {
             class_def: None,
             is_primitive: true,
             is_discrete: false,
         },
-        &[],
+        &TypeOverrideMap::new(),
     )
     .expect("continuous binding should prepare");
 
@@ -705,14 +722,19 @@ fn test_parameter_declaration_binding_still_resolves_structural_expression() {
         &tree,
         &p,
         &mut ctx,
-        &effective_components,
-        &TypeOverrideMap::new(),
+        ComponentInstantiationScope {
+            owner_class_id: None,
+            effective_components: &effective_components,
+            type_overrides: &TypeOverrideMap::new(),
+            imports: ComponentImports::EMPTY,
+            outer_values: OuterValues::default(),
+        },
         &TypeInfo {
             class_def: None,
             is_primitive: true,
             is_discrete: true,
         },
-        &[],
+        &TypeOverrideMap::new(),
     )
     .expect("parameter binding should prepare");
 

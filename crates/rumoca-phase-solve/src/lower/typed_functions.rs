@@ -253,6 +253,9 @@ impl AssertionSlot {
 pub(crate) struct RegisteredAssertion<'dae> {
     pub(crate) predicate_output: usize,
     pub(crate) message: FunctionAssertionMessage<'dae>,
+    /// The inner-to-outer call path of a message reading a String input.
+    /// The shared function body does not bind the root invocation.
+    pub(crate) text_calls: Option<std::sync::Arc<[dae::ExprId<'dae>]>>,
     /// Owner output carrying each converted message value, keyed by the value
     /// expression the message converts.
     pub(crate) message_values: std::sync::Arc<[(dae::ExprId<'dae>, usize)]>,
@@ -781,20 +784,29 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         (value_leaf_count, pending): (usize, Vec<usize>),
         provenance: rumoca_core::Span,
     ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
-        for slot in pending {
-            let predicate = self.inactive_slot(slot, provenance)?;
-            let value = self
-                .predicate_values
-                .get_mut(slot)
-                .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput { provenance })?;
-            if value.replace(predicate).is_some() {
-                return Err(solve::SolveProgramConstructionError::InvalidCallOutput { provenance });
-            }
-        }
+        self.publish_inactive_assertions(&pending, provenance)?;
         Ok(LoweredValue::fixed(
             value_type,
             destinations[..value_leaf_count].to_vec(),
         ))
+    }
+
+    fn publish_inactive_assertions(
+        &mut self,
+        assertions: &[usize],
+        provenance: rumoca_core::Span,
+    ) -> Result<(), solve::SolveProgramConstructionError> {
+        for slot in assertions {
+            let value = self.inactive_slot(*slot, provenance)?;
+            let published = self
+                .predicate_values
+                .get_mut(*slot)
+                .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput { provenance })?;
+            if published.replace(value).is_some() {
+                return Err(solve::SolveProgramConstructionError::InvalidCallOutput { provenance });
+            }
+        }
+        Ok(())
     }
 
     fn coerce_value(
@@ -1178,6 +1190,10 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .expression(expression)
             .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
         let at = node.provenance().span();
+        if let Some(operand) = self.eager.projection.operand(self.view, node) {
+            let value = self.expression(operand)?;
+            return self.coerce_value(value, node.value_type_id(), at);
+        }
         let value = match node.operation() {
             dae::ExpressionOperation::Literal(value) => {
                 self.literal(value, node.value_type_id(), at)?
@@ -1596,9 +1612,9 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         Ok(leaf)
     }
 
-    /// One compact map per leaf of the body: a record-valued comprehension
-    /// is the struct of arrays of its fields, each leaf a map over the
-    /// domain that evaluates only the body field holding that leaf.
+    /// A record-valued comprehension yields the struct of arrays of its
+    /// fields. Independent leaves use compact maps. Checks need one ordered
+    /// iteration over the whole record.
     fn mapped_leaves(
         &mut self,
         body: dae::ExprId<'dae>,
@@ -1625,10 +1641,26 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         let (captures, environment) = self.capture_environment_for([body])?;
         // A read of an enclosing definition captures the issued value and
         // observes any predicates its producer settled in the enclosing scope.
-        if !self.unissued_assertion_slots([body]).is_empty() {
-            return Err(solve::SolveProgramConstructionError::InvalidCallInterface {
-                provenance: at,
-            });
+        let assertions = self.fold_assertion_slots(&[body], None, at)?;
+        if !assertions.is_empty() {
+            // A Map can replay its body for different leaves and for AD.
+            // A Fold evaluates every result and its checks together once.
+            let context = self.region_context();
+            let leaves = self.builder.collect_fold(
+                &domain,
+                &captures,
+                &body_types,
+                at,
+                |builder, captures, binders| {
+                    let mut lowerer =
+                        load_region_lowerer(builder, captures, &environment, &context, at)?;
+                    lowerer.load_domain_binders(domain_id, binders, at)?;
+                    Ok(lowerer.expression(body)?.leaves)
+                },
+            )?;
+            crate::lower::fold_carry::retain(self.builder);
+            self.publish_inactive_assertions(&assertions, at)?;
+            return Ok(leaves);
         }
         let environment = std::rc::Rc::new(environment);
         let mut leaves = Vec::with_capacity(body_types.len());
@@ -1727,12 +1759,15 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         at: rumoca_core::Span,
     ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
         let base_value = self.expression(base)?;
-        let mut value_register = value.only_register(at)?;
-        let base_scalar = self
+        let base_type = self
             .view
             .value_type(base_value.value_type)
-            .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
-            .scalar_type();
+            .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
+        if base_type.is_record() {
+            return self.update_record_element(value_type, base_value, value, subscripts, at);
+        }
+        let mut value_register = value.only_register(at)?;
+        let base_scalar = base_type.scalar_type();
         let value_scalar = self
             .view
             .value_type(value.value_type)
@@ -1790,7 +1825,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             let axes = self.tensor_view_axes(subscripts, &dimensions, at)?;
             self.builder.update_view(base, value_register, &axes, at)?
         } else {
-            self.update_indexed(base, base_value.value_type, value_register, subscripts, at)?
+            self.update_indexed(base, base_type.dimensions(), value_register, subscripts, at)?
         };
         Ok(LoweredValue::scalar(value_type, result))
     }

@@ -78,6 +78,49 @@ equation
   end if;
   out[2] = x < 0.2;
 end GuardedElement;
+
+model InitialGrid
+  parameter Integer n = 3;
+  Integer grid[2, n];
+  Integer i;
+initial algorithm
+  i := 99;
+  for i in 1:2, j in 1:n loop
+    grid[i, j] := 10*i + j;
+  end for;
+algorithm
+  when time >= 0.1 then
+    i := pre(i);
+    grid := pre(grid);
+  end when;
+end InitialGrid;
+
+model Word
+  type Bit = enumeration(Unknown, Zero, One);
+  parameter Integer n = 3;
+  Bit bits[n];
+  Integer word(start=0, fixed=true);
+  Real decoded(start=0, fixed=true);
+initial algorithm
+  for i in 1:n loop
+    bits[i] := Bit.Unknown;
+  end for;
+algorithm
+  when time >= 0.1 then
+    word := 5;
+    for i in 1:n loop
+      bits[i] := if mod(word, 2) > 0 then Bit.One else Bit.Zero;
+      word := div(word, 2);
+    end for;
+  end when;
+algorithm
+  when time >= 0.1 then
+    decoded := 0;
+    for i in 1:n loop
+      decoded := if bits[i] == Bit.One then decoded + 2^(i - 1) else decoded;
+    end for;
+  end when;
+end Word;
 "#;
 
 fn simulate(model: &str, t_end: f64) -> rumoca_sim::SimResult {
@@ -148,4 +191,55 @@ fn conditional_arms_defining_one_element_are_its_assignment() {
     assert_eq!(value_at(&element, "b", 0.6), 1.0);
     assert_eq!(value_at(&element, "out[2]", 0.6), 0.0);
     assert_eq!(value_at(&element, "out[2]", 0.9), 1.0);
+}
+
+#[test]
+fn a_rectangular_initial_pass_seeds_each_current_and_history_lane_in_order() {
+    let grid = simulate("InitialGrid", 0.2);
+    assert_eq!(value_at(&grid, "i", 0.2), 99.0);
+    for i in 1..=2 {
+        for j in 1..=3 {
+            let name = format!("grid[{i},{j}]");
+            let expected = f64::from(10 * i + j);
+            assert_eq!(value_at(&grid, &name, 0.0), expected);
+            assert_eq!(value_at(&grid, &name, 0.2), expected);
+        }
+    }
+}
+
+#[test]
+fn an_initialized_word_is_read_by_the_decoder_on_the_same_event() {
+    let word = simulate("Word", 0.2);
+    for (name, bit) in [("bits[1]", 3.0), ("bits[2]", 2.0), ("bits[3]", 3.0)] {
+        assert_eq!(value_at(&word, name, 0.0), 1.0);
+        assert_eq!(value_at(&word, name, 0.2), bit);
+    }
+    assert_eq!(value_at(&word, "decoded", 0.2), 5.0);
+}
+
+#[test]
+fn partial_repeated_and_carried_element_writes_are_not_whole_definitions() {
+    for (range, assignment) in [
+        ("1:2", "a[i] := i"),
+        ("1:3", "a[1] := i"),
+        ("1:3", "a[i] := if i == 1 then 0 else a[i - 1]"),
+        ("1:n", "a[i] := i"),
+    ] {
+        let source = format!(
+            "model Bad
+               parameter Integer n = 3;
+               Integer a[3];
+             initial algorithm
+               for i in {range} loop {assignment}; end for;
+             algorithm
+               when time >= 1 then a := pre(a); end when;
+             end Bad;"
+        );
+        let error = Compiler::new()
+            .model("Bad")
+            .compile_str(&source, "Bad.mo")
+            .err()
+            .unwrap_or_else(|| panic!("accepted {range} with {assignment}"));
+        assert!(format!("{error:?}").contains("ED013"), "{error:?}");
+    }
 }

@@ -1,3 +1,4 @@
+use super::super::test_kernels::event_batches::EventBatchBackend;
 use super::*;
 
 #[test]
@@ -62,29 +63,35 @@ fn structured_discrete_map_updates_every_target_through_the_runtime_adapter() {
         .problem
         .validate_shape_contract()
         .expect("compact structured update satisfies the Solve contract");
-    let runtime = SolveRuntime::new_fixture(&model).expect("structured runtime should prepare");
-    let mut y = Vec::new();
-    let mut p = vec![0.0; 2];
-    let event_pre_p = p.clone();
+    let backend = Rc::new(EventBatchBackend::default());
+    for runtime in [
+        SolveRuntime::new_fixture(&model).unwrap(),
+        SolveRuntime::new_fixture_with_backend(&model, backend.clone()).unwrap(),
+    ] {
+        let mut y = Vec::new();
+        let mut p = vec![0.0; 2];
+        let event_pre_p = p.clone();
 
-    runtime
-        .apply_projected_event_update(
-            ProjectedEventUpdateInput {
-                y: &mut y,
-                p: &mut p,
-                t: 1.0,
-                tol: 1.0e-12,
-                event_pre_y: &[],
-                event_pre_p: &event_pre_p,
-                max_iters: 4,
-                row_filter: EventUpdateRowFilter::All,
-                root_relation_overrides: &mut Vec::new(),
-            },
-            |_, _| Ok(false),
-        )
-        .expect("structured discrete fixed point should settle");
+        runtime
+            .apply_projected_event_update(
+                ProjectedEventUpdateInput {
+                    y: &mut y,
+                    p: &mut p,
+                    t: 1.0,
+                    tol: 1.0e-12,
+                    event_pre_y: &[],
+                    event_pre_p: &event_pre_p,
+                    max_iters: 4,
+                    row_filter: EventUpdateRowFilter::All,
+                    root_relation_overrides: &mut Vec::new(),
+                },
+                |_, _| Ok(false),
+            )
+            .expect("structured discrete fixed point should settle");
 
-    assert_eq!(p, vec![7.0, 7.0]);
+        assert_eq!(p, vec![7.0, 7.0]);
+    }
+    assert!(backend.calls.get() >= 2);
     assert!(model.problem.discrete.rhs.is_empty());
 }
 
@@ -1127,6 +1134,7 @@ fn post_commit_coupling_refreshes_only_algebraic_relation_roots() {
     let model = algebraic_relation_partition_model();
     let runtime =
         SolveRuntime::new_fixture(&model).expect("typed relation partition should prepare");
+    let runtime = runtime.scalar_execution().expect("scalar fixture");
     let mut params = model.parameters.to_vec();
 
     runtime
@@ -1226,38 +1234,46 @@ fn refresh_plan_does_not_let_residual_target_shadow_assignment_row() {
 #[test]
 fn discrete_gather_retries_after_relation_refresh_and_preserves_settled_faults() {
     for index in [0.0, 3.0] {
-        let (runtime, initial_y, parameters) = discrete_gather_retry_fixture(index);
-        let mut p = parameters;
-        let pre = p.clone();
-        let outcome = runtime.apply_projected_event_update(
-            ProjectedEventUpdateInput {
-                y: &mut initial_y.clone(),
-                p: &mut p,
-                t: 0.0,
-                tol: 1e-12,
-                event_pre_y: &initial_y,
-                event_pre_p: &pre,
-                max_iters: 8,
-                row_filter: EventUpdateRowFilter::All,
-                root_relation_overrides: &mut Vec::new(),
-            },
-            |_, _| Ok(false),
-        );
-        if index == 0.0 {
-            outcome.expect("refresh the stale relation before rejecting the inactive gather");
-            assert_eq!(p[3], 7.0);
-        } else {
-            assert!(matches!(
-                outcome,
-                Err(RuntimeSolveError::SourceFault { .. })
-            ));
+        let model = discrete_gather_retry_fixture(index);
+        let backend = Rc::new(EventBatchBackend::default());
+        for runtime in [
+            SolveRuntime::new_fixture(&model).unwrap(),
+            SolveRuntime::new_fixture_with_backend(&model, backend.clone()).unwrap(),
+        ] {
+            let initial_y = model.initial_y.to_vec();
+            let mut p = model.parameters.to_vec();
+            let pre = p.clone();
+            let outcome = runtime.apply_projected_event_update(
+                ProjectedEventUpdateInput {
+                    y: &mut initial_y.clone(),
+                    p: &mut p,
+                    t: 0.0,
+                    tol: 1e-12,
+                    event_pre_y: &initial_y,
+                    event_pre_p: &pre,
+                    max_iters: 8,
+                    row_filter: EventUpdateRowFilter::All,
+                    root_relation_overrides: &mut Vec::new(),
+                },
+                |_, _| Ok(false),
+            );
+            if index == 0.0 {
+                outcome.expect("refresh the stale relation before rejecting the inactive gather");
+                assert_eq!(p[3], 7.0);
+            } else {
+                assert!(matches!(
+                    outcome,
+                    Err(RuntimeSolveError::SourceFault { .. })
+                ));
+            }
         }
+        assert!(backend.calls.get() > 0);
     }
 }
 
 /// The discrete-gather fixture for an inactive gather whose stale relation
 /// memory is refreshed once before the source fault is retried.
-fn discrete_gather_retry_fixture(index: f64) -> (SolveRuntime, Vec<f64>, Vec<f64>) {
+fn discrete_gather_retry_fixture(index: f64) -> solve::SolveModel {
     let mut model = event_relation_cascade_model();
     model.parameters = vec![0.0, 0.0, 1.0, -9.0].into();
     model.problem.solve_layout.compiled_parameter_len = 4;
@@ -1335,6 +1351,65 @@ fn discrete_gather_retry_fixture(index: f64) -> (SolveRuntime, Vec<f64>, Vec<f64
     model.problem.discrete.integrator_history_effects =
         vec![solve::IntegratorHistoryEffect::Preserve; 2];
     model.problem.discrete.clock_owners = vec![None; 2];
-    let runtime = SolveRuntime::new_fixture(&model).unwrap();
-    (runtime, model.initial_y.to_vec(), model.parameters.to_vec())
+    model
+}
+
+#[test]
+fn post_commit_surface_keeps_a_projected_side_without_changing_frozen_memory() {
+    use crate::runtime::fallbacks::{projection_fallbacks, reset_projection_fallbacks};
+
+    let model = algebraic_relation_partition_model();
+    let runtime = SolveRuntime::new_fixture(&model).expect("scalar fixture");
+    let mut params = model.parameters.to_vec();
+    let mut y = model.initial_y.to_vec();
+    let mut overrides = vec![(0, -1.0)];
+    let project = |side: f64| (side - 0.5) * f64::EPSILON;
+    reset_projection_fallbacks();
+    runtime
+        .settle_committed_event_view(
+            &mut y,
+            &mut params,
+            0.0,
+            AlgebraicSettle {
+                tol: 1e-10,
+                max_iters: 16,
+            },
+            &mut overrides,
+            &mut |y, p| {
+                // Both projections land just across the switching surface.
+                y[1] = project(p[1]);
+                Ok(true)
+            },
+        )
+        .expect("both joint modes were exhausted on the coordinate surface");
+    assert_eq!(y[1], project(params[1]));
+    assert_eq!(params[0], -1.0);
+    assert_eq!(overrides, vec![(0, -1.0)]);
+    assert_eq!(projection_fallbacks().relation_surfaces.get(&1), Some(&1));
+    reset_projection_fallbacks();
+}
+
+#[test]
+fn post_commit_cycle_requires_an_exhaustive_search_to_retain_a_side() {
+    let mut model = algebraic_relation_partition_model();
+    model.problem.discrete.event_iteration_plan.schedule =
+        solve::EventIterationSchedule::standard().with_mode_search_relations(0);
+    let runtime = SolveRuntime::new_fixture(&model).expect("scalar fixture");
+    let error = runtime
+        .settle_committed_event_view(
+            &mut model.initial_y.to_vec(),
+            &mut model.parameters.to_vec(),
+            0.0,
+            AlgebraicSettle {
+                tol: 1e-10,
+                max_iters: 16,
+            },
+            &mut Vec::new(),
+            &mut |y, p| {
+                y[1] = (p[1] - 0.5) * f64::EPSILON;
+                Ok(true)
+            },
+        )
+        .expect_err("a disabled search cannot certify a cycle");
+    assert!(error.to_string().contains("mode search"), "{error}");
 }

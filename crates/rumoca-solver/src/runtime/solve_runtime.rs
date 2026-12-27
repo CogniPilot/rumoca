@@ -353,6 +353,8 @@ struct ScalarExecutionInventory {
     implicit_jacobian_v: DirectionalProgram,
     continuous_structural: solve::ContinuousStructuralArtifacts,
     initialization_structural: solve::InitializationStructuralArtifacts,
+    initial_scales_repeatable: bool,
+    initial_coordinate_constraints: Vec<Option<usize>>,
     algebraic_newton_caches: Vec<RefCell<crate::runtime::projection::SparseNewtonCache>>,
     /// `SolveModel::solver_variable_scales` of the runtime model, formed once.
     solver_variable_scales: Rc<[f64]>,
@@ -1211,6 +1213,24 @@ impl ScalarExecutionView<'_> {
         self.eval_root_search_conditions_at_solver_y(t, params, tol, max_iters, out, &mut solver_y)
     }
 
+    /// Root search can probe either side of a bracket. Keep its iterations
+    /// private, and recheck the full root plan at the supplied trial state.
+    pub(crate) fn eval_root_search_conditions_from_seed_into(
+        &self,
+        t: f64,
+        (state, seed): (&[f64], &[f64]),
+        params: &[f64],
+        tol: f64,
+        max_iters: usize,
+        out: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        let mut guess = self.scalar.root_scratch.borrow_mut();
+        copy_runtime_values_into(&mut guess, seed, "root search warm start")?;
+        self.eval_root_search_conditions_with_guess_into(
+            t, state, params, &mut guess, tol, max_iters, out,
+        )
+    }
+
     // SPEC_0021: Exception - public runtime API mirrors solver callback inputs
     // without hiding the certified warm-start and output buffers.
     // SPEC_0021: Exception - validated boundary keeps proof-relevant inputs explicit.
@@ -1528,12 +1548,16 @@ impl SolveRuntime {
         self.delay_runtime
             .initialize(time, solver_y, params, self.row_eval_context())
     }
+    pub(crate) fn committed_delay_bound(&self) -> Option<f64> {
+        self.delay_runtime.accepted_step_limit()
+    }
+
     pub fn refresh_delay_values(
         &self,
         time: f64,
         solver_y: &[f64],
         params: &mut [f64],
-    ) -> Result<Option<f64>, RuntimeSolveError> {
+    ) -> Result<(), RuntimeSolveError> {
         self.delay_runtime
             .refresh(time, solver_y, params, self.row_eval_context())
     }

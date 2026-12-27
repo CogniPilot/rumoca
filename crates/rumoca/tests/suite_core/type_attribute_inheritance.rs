@@ -97,6 +97,32 @@ package TypeAttributes
       level = Level.high;
     end when;
   end Discrete;
+  model OuterInstances
+    model Settings
+      parameter Boolean calculate = false;
+    end Settings;
+    partial model Base
+      outer Settings system;
+      parameter Real dp;
+      Real pressure;
+    initial equation
+      if system.calculate then
+        dp = 45;
+      end if;
+    equation
+      pressure = dp;
+    end Base;
+    model Flow
+      extends Base(dp(start = 1, fixed = not system.calculate));
+    end Flow;
+    model Local
+      Flow preset;
+      inner Settings system;
+    end Local;
+    Flow losses[2];
+    Local local;
+    inner Settings system(calculate = true);
+  end OuterInstances;
 end TypeAttributes;
 "#;
 
@@ -304,4 +330,73 @@ fn enumeration_and_parameter_types_supply_their_start() {
     let bound = flat_var(&compiled, "bound");
     assert_eq!(number(bound.binding.as_ref(), "bound.binding"), 300.0);
     assert_eq!(number(bound.min.as_ref(), "bound.min"), 0.0);
+}
+
+#[test]
+fn inherited_readings_use_their_own_package_and_keep_outer_modifiers() {
+    let source = r#"
+model Readings
+  partial package Base
+    constant Real level=1;
+    type Reading = Real(start=0.5, nominal=1);
+    model Sensor
+      Reading y;
+    equation
+      der(y)=0;
+    end Sensor;
+  end Base;
+  package Hot
+    extends Base(Reading(start=level, nominal=5),level=4);
+  end Hot;
+  package Cold
+    extends Base(Reading(start=level, nominal=7),level=2);
+  end Cold;
+  Hot.Sensor first;
+  Cold.Sensor second;
+  Hot.Sensor manual(y(start=8));
+  Hot.Reading direct;
+equation
+  der(direct)=0;
+end Readings;
+"#;
+    let compile = |model: &str| {
+        Compiler::new()
+            .model("Readings")
+            .compile_str(model, "readings.mo")
+    };
+    let compiled = compile(source).expect("instantiate both specializations");
+    for (name, start, nominal) in [
+        ("first.y", 4.0, 5.0),
+        ("second.y", 2.0, 7.0),
+        ("manual.y", 8.0, 5.0),
+        ("direct", 4.0, 5.0),
+    ] {
+        let variable = flat_var(&compiled, name);
+        assert_eq!(number(variable.start.as_ref(), name), start);
+        assert_eq!(number(variable.nominal.as_ref(), name), nominal);
+    }
+    let locked = source.replace("Reading(start=level", "Reading(final start=level");
+    let err = compile(&locked).expect_err("the final start precludes y(start=8)");
+    let message = format!("{err:?}");
+    assert!(
+        message.contains("y.start") && message.contains("final"),
+        "{message}"
+    );
+}
+
+/// MLS §§5.4 and 8.6. The inherited modifier and the initial equation
+/// must both refer to the innermost instance, even when declared later.
+#[test]
+fn inherited_fixed_attribute_follows_the_nearest_inner() {
+    let compiled = compile("TypeAttributes.OuterInstances");
+    for (path, expected, fixed) in [
+        ("losses[1]", 45.0, false),
+        ("losses[2]", 45.0, false),
+        ("local.preset", 1.0, true),
+    ] {
+        let dp = flat_var(&compiled, &format!("{path}.dp"));
+        assert_eq!(dp.fixed.as_deref(), Some(&[fixed][..]), "{path}");
+        let (initial, _) = trace_at(&compiled, &format!("{path}.pressure"), 0.5);
+        assert!((initial - expected).abs() < 1e-9, "{path}: {initial}");
+    }
 }

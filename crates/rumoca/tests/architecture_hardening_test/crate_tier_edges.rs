@@ -166,7 +166,7 @@ fn test_no_backend_namespace_in_neutral_crates() {
         .iter()
         .filter(|path| {
             let content = fs::read_to_string(path).expect("read backend-neutral source");
-            content.contains("rumoca_solver_diffsol")
+            content.contains("rumoca_solver_bdf")
         })
         .map(|path| path.display().to_string())
         .collect();
@@ -198,7 +198,7 @@ const SOLVER_CONTRACT_BANNED_DEPENDENCIES: &[&str] = &[
     "rumoca-phase-structural",
     "rumoca-phase-solve",
     "diffsol",
-    "rumoca-solver-diffsol",
+    "rumoca-solver-bdf",
     "rumoca-solver-rk45",
     "rumoca-solver-semiimplicit",
 ];

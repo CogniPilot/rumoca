@@ -4,6 +4,7 @@ mod assertions;
 mod assigned_state;
 mod boolean_bindings;
 mod calls;
+mod collected_fold;
 mod conditional;
 mod construction;
 mod construction_checks;
@@ -67,7 +68,8 @@ pub use directional::{
 };
 pub use print_layout::{
     SolveFrameLayout, SolveFrameMember, SolveFrameMemberKind, SolveFramePool, SolveHostPrintView,
-    SolvePooledProgram, SolvePrintFacts, SolveRegionField, SolveRegionStep,
+    SolveLiteralInitialization, SolvePooledProgram, SolvePrintFacts, SolveRegionField,
+    SolveRegionStep,
 };
 pub use print_plan::{
     SolveBinaryToken, SolveBodyItem, SolveCheckedToken, SolveConversionToken, SolveDomainCheck,
@@ -1530,18 +1532,7 @@ impl<'program> TypedProgramBuilder<'program> {
         if !fault_flow::mapped_points_bounded(&body, captures.len(), &domain.binders) {
             return Err(SolveProgramConstructionError::InvalidMap { provenance });
         }
-        let mut dimensions = domain
-            .extents()
-            .map_err(|_| SolveProgramConstructionError::InvalidMap { provenance })?
-            .into_iter()
-            .map(|extent| {
-                u32::try_from(extent)
-                    .map_err(|_| SolveProgramConstructionError::InvalidMap { provenance })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        dimensions.extend_from_slice(body_type.dimensions());
-        let result_type = SolveValueType::tensor(body_type.element_type(), dimensions)
-            .map_err(|_| SolveProgramConstructionError::InvalidMap { provenance })?;
+        let result_type = collected_fold::result_type(&domain, body_type, provenance)?;
         let destination = self.issue_register(result_type, provenance)?;
         self.push(
             SolveOperation::Map {

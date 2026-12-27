@@ -19,6 +19,7 @@ diagonalTrial
 hermiteStep
 hermiteSample
 NumericalDifferentiation
+BackwardDifferences
 Rosenbrock2
 implicitFactoredStage
 AdditiveRungeKutta

@@ -230,11 +230,7 @@ fn an_equation_without_a_solution_is_refused_at_once() {
     for mode in RETRYING {
         let mut session = session("Unsolvable", body, mode);
         let (_, error) = advance_until_failure(&mut session);
-        // BDF finishes its Newton iteration on the NaN of the refused callback;
-        // the refusal is latched, so no retry follows.
-        if mode == SimSolverMode::RkLike {
-            assert_eq!(trial_discard_count(), 0, "{error}");
-        }
+        assert_eq!(trial_discard_count(), 0, "{mode:?}: {error}");
         assert!(!error.contains("non-finite"), "{mode:?}: {error}");
     }
 }

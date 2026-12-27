@@ -41,10 +41,10 @@ pub(super) fn lower_ordinary_equation<'dae>(
     }
     match input.partition(index, equation) {
         EquationPartition::Continuous => {
-            let (source, generation) = match input.semi_linear.residual(index) {
-                Some(replacement) => (replacement, Some(dae::DaeGeneration::SemiLinearLowering)),
-                None => (&equation.residual, generation),
-            };
+            let (source, generation) =
+                input
+                    .semi_linear
+                    .residual(index, &equation.residual, generation);
             let residual = lower_equation_expression(
                 construction,
                 coordinates,

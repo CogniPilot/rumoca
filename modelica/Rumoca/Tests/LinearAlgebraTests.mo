@@ -37,6 +37,8 @@ model LinearAlgebraTests "Generic matrix sizes, success paths, and failure paths
     "Dominant cyclic shift: every column pivots off the diagonal, across two
      32-row tiles and a padded border";
   constant Real B40[40, 2] = {{1.0 / i, (-1.0)^i} for i in 1:40};
+  Real factors[5];
+  Real pair[2];
   Real residual1;
   Real residual3;
   Real residual5;
@@ -51,6 +53,13 @@ model LinearAlgebraTests "Generic matrix sizes, success paths, and failure paths
   Real symmetric3[3, 3];
   Real joseph[3, 3];
 equation
+  factors = LinearAlgebra.LU2.factor(indefinite);
+  pair = LinearAlgebra.LU2.solve(factors, {time, 1.0});
+  assert(LinearAlgebra.LU2.nonsingular(factors) and
+    max(abs(indefinite * pair - {time, 1.0})) < tolerance,
+    "Two by two factors must preserve a row exchange for every right hand side");
+  assert(not LinearAlgebra.LU2.nonsingular(LinearAlgebra.LU2.factor([1.0, 2.0; 2.0, 4.0])),
+    "Two by two factors must reject a zero second pivot");
   residual1 = Tests.Assertions.spdResidual(A1, B1);
   residual3 = Tests.Assertions.spdResidual(A3, B3);
   residual5 = Tests.Assertions.spdResidual(A5, B5);

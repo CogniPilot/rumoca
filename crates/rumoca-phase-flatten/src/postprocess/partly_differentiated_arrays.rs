@@ -348,7 +348,7 @@ impl Elements {
                 Some(position * extent + index - 1)
             })?
             * block;
-        Some(nest(
+        Some(super::reference_array(
             inner,
             self.references.get(start..start + block)?,
             span,
@@ -357,27 +357,7 @@ impl Elements {
 
     /// The whole array, as nested array constructors of its elements.
     fn whole(&self, span: Span) -> Expression {
-        nest(&self.shape, &self.references, span)
-    }
-}
-
-/// `references`, row-major over `shape`, as nested array constructors.
-fn nest(shape: &[i64], references: &[Reference], span: Span) -> Expression {
-    let [extent, inner @ ..] = shape else {
-        return Expression::VarRef {
-            name: references[0].clone(),
-            subscripts: Vec::new(),
-            span,
-        };
-    };
-    let stride = references.len() / usize::try_from(*extent).unwrap_or(1).max(1);
-    Expression::Array {
-        elements: references
-            .chunks(stride.max(1))
-            .map(|chunk| nest(inner, chunk, span))
-            .collect(),
-        kind: rumoca_core::ArrayConstructor::Array,
-        span,
+        super::reference_array(&self.shape, &self.references, span)
     }
 }
 

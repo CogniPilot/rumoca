@@ -109,7 +109,7 @@ fn time_only_live_root_scan_uses_one_grid_interval_independent_of_poll_cadence()
         )
         .expect("the zero-state model has a checked live component");
         let options = live_session_options(plan, 0.0, 1.0e-8, 1.0e-8, 1.0, None).unwrap();
-        let expected_bound = options.root_scan_resolution();
+        let resolution = options.root_scan_resolution();
         let mut session = retained
             .into_lease(options)
             .unwrap()
@@ -124,6 +124,7 @@ fn time_only_live_root_scan_uses_one_grid_interval_independent_of_poll_cadence()
                 Ok(MeAdvanceOutcome::Yielded)
             ));
             assert_eq!(session.time().to_bits(), target.to_bits());
+            let expected_bound = (target / resolution).ceil() * resolution;
             assert_eq!(session.verification_deferred_end(), Some(expected_bound));
         }
         assert_eq!(hotpath_stats::snapshot().root_hits, 0);
@@ -139,6 +140,8 @@ fn time_only_live_root_scan_uses_one_grid_interval_independent_of_poll_cadence()
         )
     };
 
+    let first = plan.scan_resolution(1.0);
+    assert_eq!(run(&[first / 4.0, first / 2.0]), run(&[first / 2.0]));
     assert_eq!(run(&[1.0 / 180.0, 0.03]), run(&[0.03]));
 }
 

@@ -29,8 +29,32 @@ impl ComprehensionValues {
         }
     }
 
-    pub(super) fn contains(&self, reference: &rumoca_core::Reference) -> bool {
+    pub(in crate::construction::analysis) fn nested(
+        &self,
+        indices: &[rumoca_core::ComprehensionIndex],
+    ) -> Self {
+        let mut scope = self.clone();
+        for index in indices {
+            scope.declare(index);
+        }
+        scope
+    }
+
+    pub(in crate::construction::analysis) fn contains(
+        &self,
+        reference: &rumoca_core::Reference,
+    ) -> bool {
         self.binding(reference).is_some()
+    }
+
+    pub(in crate::construction::analysis) fn at_source_index(
+        declaration: rumoca_core::DefId,
+        value: i64,
+        expression: &Expression,
+    ) -> Option<Expression> {
+        let mut scope = Self::default();
+        scope.source.insert(declaration, Some(value));
+        scope.rewrite(expression)
     }
 
     pub(super) fn rewrite(&self, expression: &Expression) -> Option<Expression> {

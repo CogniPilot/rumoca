@@ -1,6 +1,7 @@
 //! Reference implementations for backend test doubles, never production code.
 
 use super::*;
+pub(crate) mod event_batches;
 pub(crate) mod recording;
 
 #[derive(Default)]

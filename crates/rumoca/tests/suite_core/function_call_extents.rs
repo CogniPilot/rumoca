@@ -427,13 +427,12 @@ fn fixed_argument_can_satisfy_a_descriptor_dependent_formal() {
     }
 }
 
-#[test]
-fn a_local_extent_calls_a_function_of_the_inputs() {
+fn simulate_to_one(source: &str, model: &str) -> rumoca_sim::SimResult {
     let compiled = Compiler::new()
-        .model("Extents.M")
-        .compile_str(MODELS, "Extents.mo")
+        .model(model)
+        .compile_str(source, "Extents.mo")
         .expect("the model compiles");
-    let result = simulate_dae_with_diagnostics(
+    simulate_dae_with_diagnostics(
         &compiled.dae,
         &SimOptions {
             t_end: 1.0,
@@ -441,7 +440,12 @@ fn a_local_extent_calls_a_function_of_the_inputs() {
             ..SimOptions::default()
         },
     )
-    .expect("the model simulates");
+    .expect("the model simulates")
+}
+
+#[test]
+fn a_local_extent_calls_a_function_of_the_inputs() {
+    let result = simulate_to_one(MODELS, "Extents.M");
     let last = |name: &str| {
         let column = result
             .names
@@ -457,4 +461,96 @@ fn a_local_extent_calls_a_function_of_the_inputs() {
         last("even")
     );
     assert!((last("odd") - 4.0).abs() < 1e-12, "odd = {}", last("odd"));
+}
+
+// MLS §5.3. A local function owns both its formal dimensions and its body.
+// Equal dimensions can hide the wrong choice from the shape checker.
+#[test]
+fn sibling_calls_keep_their_lexical_function_even_with_the_same_signature() {
+    let source = r#"
+model LocalCalls
+  model First
+    Real x;
+  protected
+    function position
+      input Real u[2];
+      output Real y;
+    algorithm
+      y := u[2];
+    end position;
+  equation
+    x = position({time, 2*time});
+  end First;
+  model Second
+    Real x;
+  protected
+    function position
+      input Real u[2];
+      output Real y;
+    algorithm
+      y := u[1];
+    end position;
+  equation
+    x = position({4*time, 5*time});
+  end Second;
+  First a;
+  Second b;
+  Real observed = a.x + 10*b.x;
+end LocalCalls;
+"#;
+    let wider = source
+        .replacen("input Real u[2]", "input Real u[3]", 1)
+        .replace("{time, 2*time}", "{time, 2*time, 3*time}");
+    // An algorithm's call first reaches the main collection worklist
+    // after the equation in Second has already seeded the short key.
+    let algorithm = source.replacen("equation\n    x =", "algorithm\n    x :=", 1);
+    for model in [source, wider.as_str(), algorithm.as_str()] {
+        let result = simulate_to_one(model, "LocalCalls");
+        let column = result.names.iter().position(|n| n == "observed").unwrap();
+        assert_eq!(result.data[column].last(), Some(&42.0));
+    }
+}
+
+const INDEXED_CALLS: &str = r#"
+model StaticCalls
+  function sliceSum
+    input Real x[:];
+    input Integer skip;
+    output Real y;
+  protected
+    Real tail[size(x,1)-skip];
+  algorithm
+    tail := x[1+skip:size(x,1)];
+    y := sum(tail);
+  end sliceSum;
+  function combine
+    input Real x[:];
+    output Real y;
+  algorithm
+    y := 0;
+    for k in 3:-2:0 loop
+      y := 2*y + sliceSum(x, k);
+    end for;
+  end combine;
+  Real y = combine({time,2*time,3*time,4*time});
+end StaticCalls;
+"#;
+
+#[test]
+fn a_fixed_loop_selects_the_callees_exact_local_shape_in_iteration_order() {
+    let result = simulate_to_one(INDEXED_CALLS, "StaticCalls");
+    let y = result.names.iter().position(|name| name == "y").unwrap();
+    // k=3 takes the last entry. k=1 doubles the first result and adds
+    // the last three entries. Zero is outside this stepped range.
+    assert_eq!(result.data[y].last(), Some(&17.0));
+}
+
+#[test]
+fn a_loop_specialization_must_prove_every_reachable_local_shape() {
+    let source = INDEXED_CALLS.replace("3:-2:0", "3:2:5");
+    let error = Compiler::new()
+        .model("StaticCalls")
+        .compile_str(&source, "StaticCalls.mo")
+        .expect_err("the second call has a negative local extent");
+    assert!(format!("{error:?}").contains("ED019"), "{error:?}");
 }

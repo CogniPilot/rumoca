@@ -540,7 +540,7 @@ pub(crate) fn record_constructor_value(
                 return Err(format!("its binding is cyclic ({})", followed.join(" -> ")));
             }
             followed.push(reference.clone());
-            let bound = lookup_constant_expr_with_scope(&reference, at.scope, &ctx.constant_values)
+            let bound = lookup_with_scope(&reference, at.scope, &ctx.constant_values)
                 .filter(|bound| !bound.semantically_eq_ignoring_spans(&value))
                 .or_else(|| declared_record_constructor(ctx, at, name.target_def_id()?))
                 .ok_or_else(|| format!("`{reference}` has no record constructor value"))?;

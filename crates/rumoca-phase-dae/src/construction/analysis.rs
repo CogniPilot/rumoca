@@ -36,6 +36,7 @@ mod guard_facts;
 mod history_operators;
 mod initial_algorithms;
 mod initial_parameter_equations;
+mod loop_call_shapes;
 mod loop_compaction;
 mod model_algorithm_calls;
 mod model_algorithm_loops;
@@ -103,8 +104,8 @@ use expression_events::analyze_expression_events;
 pub(super) use expression_events::{
     DynamicTimeEventOperand, ExpressionEventPlan, ExpressionEventPlans,
 };
+pub(super) use expression_semi_linear::SemiLinearRules;
 use expression_semi_linear::analyze_semi_linear_rules;
-pub(super) use expression_semi_linear::{SemiLinearRowFilter, SemiLinearRules};
 use expression_validation::{
     PreContext, validate_expression, validate_expression_in_context_with_literals,
     validate_expression_scoped_with_record_array_fields, validate_model_algorithm_expression,
@@ -153,7 +154,7 @@ use function_value_types::record_field_roots;
 use function_value_types::validate_function_value_type;
 pub(super) use history_operators::HistoryOperatorPlans;
 use history_operators::analyze_history_operators;
-pub(super) use initial_algorithms::InitialDiscreteValue;
+pub(super) use initial_algorithms::InitialDefinitions;
 use initial_algorithms::{
     InitialAlgorithmAnalysis, ReplayedValue, analyze_initial_algorithms, assertion_call,
     claim_initial_discrete_equations, claimed_initial_families, conjunction, guard_condition,
@@ -262,7 +263,7 @@ pub(super) struct Analysis {
     pub(super) native_table_ids: HashMap<VarName, u64>,
     /// Discrete coordinates whose initialization-instant value an initial
     /// algorithm determines (MLS §8.6).
-    pub(super) initial_discrete_values: HashMap<VarName, InitialDiscreteValue>,
+    pub(super) initial_discrete_values: InitialDefinitions,
     pub(super) initial_state_values: HashMap<VarName, ReplayedValue>,
     /// Assertions an initial algorithm owns, with enclosing guards folded in.
     pub(super) initial_algorithm_assertions: Vec<flat::AssertEquation>,
@@ -744,8 +745,8 @@ pub(super) fn analyze_prepared_model(
     let (prepared, bindings) = match bindings {
         Some(bindings) => (prepared, bindings),
         None => {
-            let mut bindings = ParameterBindings::evaluate(prepared.as_ref())?;
-            let prepared = fold_structural_call_bindings(prepared, &mut bindings);
+            let bindings = ParameterBindings::evaluate(prepared.as_ref())?;
+            let prepared = fold_structural_call_bindings(prepared, &bindings);
             (prepared, bindings)
         }
     };
@@ -769,21 +770,17 @@ pub(super) fn analyze_prepared_model(
 /// though nothing would run it. A size computed by a function whose `while`
 /// loop leaves through `break` (`realFFTsamplePoints`) has no lowering. With
 /// its value as the binding, the call has no site. The parameters the folded
-/// binding read stay structural (they fixed its value), so they are recorded
-/// evaluable here, where the binding that shows it is replaced. A `start` that restates the
-/// binding (flatten writes one for an Integer parameter) is the same value. A
-/// binding whose value is not known here, or has no literal form, stays as
-/// written.
+/// binding read remain in the structural closure computed before the rewrite.
+/// When Flatten copies an Integer binding into `start`, both use the folded
+/// value. A binding without a known literal form stays as written.
 fn fold_structural_call_bindings<'flat>(
     mut flat: Cow<'flat, flat::Model>,
-    bindings: &mut ParameterBindings,
+    bindings: &ParameterBindings,
 ) -> Cow<'flat, flat::Model> {
-    let structural =
-        folded_guards::recorded_structural_parameters(flat.as_ref(), &bindings.evaluable);
     let folded = flat
         .variables
         .iter()
-        .filter(|(name, _)| structural.contains(*name))
+        .filter(|(name, _)| bindings.is_structural(name))
         .filter(|(_, variable)| matches!(variable.variability, Variability::Parameter(_)))
         .filter_map(|(name, variable)| {
             let binding = variable.binding.as_ref()?;
@@ -795,12 +792,6 @@ fn fold_structural_call_bindings<'flat>(
             Some((name.clone(), value.to_expression(span)?))
         })
         .collect::<Vec<_>>();
-    let read = folded_guards::binding_closure(
-        flat.as_ref(),
-        &bindings.evaluable,
-        folded.iter().map(|(name, _)| name.clone()),
-    );
-    bindings.evaluable.extend(read);
     for (name, value) in folded {
         if let Some(variable) = flat.to_mut().variables.get_mut(&name) {
             if variable.start.as_ref().is_some_and(|start| {
@@ -837,6 +828,7 @@ fn analyze_with_bindings(
     // dimensions can depend on the settled parameter values from MLS §4.5.
     let ParameterBindings {
         mut constants,
+        declared_evaluable,
         mut evaluable,
     } = match prepared_bindings {
         Some(bindings) => bindings,
@@ -928,7 +920,7 @@ fn analyze_with_bindings(
         &aggregate_discrete_connections,
     )?;
     let (folded, structural_selections) =
-        folded_guards::folded_guard_parameters(flat, &function_shapes, &evaluable);
+        folded_guards::folded_guard_parameters(flat, &function_shapes, &declared_evaluable);
     evaluable.extend(folded);
     function_shapes.set_evaluable_parameters(&evaluable);
     Ok(Analysis {
@@ -1256,8 +1248,10 @@ fn analyze_initial_owners(
         shapes,
         sample_lattices,
     )?;
+    // A definition can read an enumeration literal, just as an initial
+    // algorithm can. Only the expression scope contains those declarations.
     let discrete_equation_rows =
-        claim_initial_discrete_equations(flat, roles, &mut algorithms.discrete_values)?;
+        claim_initial_discrete_equations(flat, assertions.roles, &mut algorithms.discrete_values)?;
     let parameter_equations = initial_parameter_equations::analyze(flat, roles)?;
     Ok(InitialOwners {
         algorithms,
@@ -1343,20 +1337,7 @@ impl Analysis {
     /// `balance_detail` deliberately is not, because the source balance the
     /// rules preserve is counted on the untransformed rows.
     pub(super) fn with_semi_linear_rules(mut self, flat: &flat::Model) -> Self {
-        let mut claimed = self.continuous_family_rows.clone();
-        claimed.extend(&self.clock_equation_rows);
-        claimed.extend(&self.derived_parameter_rows);
-        self.semi_linear_rules = analyze_semi_linear_rules(
-            flat,
-            &self.roles,
-            &self.discrete_connection_ranks,
-            &self.aggregate_discrete_connections,
-            &SemiLinearRowFilter {
-                excluded: &claimed,
-                records: &self.record_equations,
-                clocked: &self.clocked_equation_owners,
-            },
-        );
+        self.semi_linear_rules = analyze_semi_linear_rules(flat, &self);
         self
     }
 }

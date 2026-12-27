@@ -180,7 +180,7 @@ pub(super) fn count_snapshot() {
     SNAPSHOTS.with(|count| count.set(count.get() + 1));
 }
 
-#[cfg(all(test, feature = "native-wasm"))]
+#[cfg(test)]
 pub(in crate::fmi_me) fn snapshot_count() -> usize {
     SNAPSHOTS.with(std::cell::Cell::get)
 }

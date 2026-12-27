@@ -55,7 +55,7 @@ members = [
     "crates/rumoca-solver",
     "crates/rumoca-sim",
     "crates/rumoca-opt",
-    "crates/rumoca-solver-diffsol",
+    "crates/rumoca-solver-bdf",
     "crates/rumoca-solver-rk45",
     "crates/rumoca-solver-semiimplicit",
     "crates/rumoca-solver-velimplicit",
@@ -72,7 +72,7 @@ members = [
     "crates/xtask",
     # Bindings
     "crates/rumoca-bind-wasm",
-    "crates/rumoca-bind-wasm-diffsol",
+    "crates/rumoca-bind-wasm-bdf",
     "crates/rumoca-bind-wasm-galec",
     "crates/rumoca-bind-python",
     # Compiled execution adapters
@@ -142,7 +142,7 @@ rumoca-input-keyboard = { path = "crates/rumoca-input-keyboard" }
 rumoca-solver = { path = "crates/rumoca-solver" }
 rumoca-sim = { path = "crates/rumoca-sim", default-features = false }
 rumoca-opt = { path = "crates/rumoca-opt" }
-rumoca-solver-diffsol = { path = "crates/rumoca-solver-diffsol" }
+rumoca-solver-bdf = { path = "crates/rumoca-solver-bdf" }
 rumoca-solver-rk45 = { path = "crates/rumoca-solver-rk45" }
 rumoca-solver-semiimplicit = { path = "crates/rumoca-solver-semiimplicit" }
 rumoca-solver-velimplicit = { path = "crates/rumoca-solver-velimplicit" }
@@ -168,6 +168,8 @@ anyhow = "1.0"
 mimalloc = "0.1"
 libmimalloc-sys = "0.1"
 num_cpus = "1.17"
+num-rational = "0.4.2"
+num-traits = "0.2.19"
 blake3 = "1.5"
 clap = { version = "4.5", features = ["derive"] }
 clap_complete = "4.5"
@@ -192,11 +194,6 @@ serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip"] }
 self_cell = "1.2.2"
 smallvec = "1.15"
-# The maintained 0.13.2 fork with Rumoca's numerical corrections. A direct git
-# dependency, not a [patch]: a patch applies only inside this workspace, so
-# a crate depending on Rumoca through git built the uncorrected registry crate.
-# Provenance: docs/dev-guide/src/runtime/diffsol-maintenance.md.
-diffsol = { git = "https://github.com/CogniPilot/diffsol", rev = "80ffcb582680128916e8e2deedb3ac8eacfe5e61" }
 bincode = "1.3"
 rmp-serde = "=1.3.0"
 serde_bytes = "=0.11.19"

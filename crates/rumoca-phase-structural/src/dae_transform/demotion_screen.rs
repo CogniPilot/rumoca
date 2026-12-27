@@ -170,7 +170,7 @@ impl<'a> DemotionScreen<'a> {
     /// and columns are unchanged and only the replaced owner's rows differ:
     /// they read the derivative the rebuild forms, which the closure contains,
     /// and for a lifted algebraic its own derivative, which is its column. A
-    /// reader of the promoted algebraic keeps that column, so its prior row is
+    /// reader of the promoted algebraic loses that column, so its prior row is
     /// a superset. A second-order proof differentiates once more, past what
     /// the closure follows, so it is left unbounded.
     pub(super) fn holonomic_residue_bound(
@@ -185,6 +185,11 @@ impl<'a> DemotionScreen<'a> {
         let proof = &constraint.proof;
         if proof.maximum_order != 1 || proof.component.is_some() {
             return None;
+        }
+        if let Some(lifted) = constraint.lifted_algebraic
+            && self.owner_matches_lift(constraint.owner_ordinal, lifted)
+        {
+            return Some(self.base_residue());
         }
         // The expressions the rebuild differentiates: the residual, or for a
         // lifted value its source nodes (its sums only combine them). Both
@@ -237,6 +242,24 @@ impl<'a> DemotionScreen<'a> {
         Some(self.superset_residue(&rows.finish()))
     }
 
+    /// A sufficient matching for the original owner, in scalar order.
+    /// Promotion turns every other read of the algebraic into a known state
+    /// value. Only the replacement can read its new derivative. Thus any
+    /// rebuilt matching restricted to the other rows uses none of these
+    /// columns and remains valid in the source. Add the pairs below to match
+    /// every original owner row, proving that the rebuild cannot gain a pair.
+    fn owner_matches_lift(&self, owner: usize, lifted: u32) -> bool {
+        let (Some(rows), Some(columns)) =
+            (self.base.owner_rows(owner), self.bounds.columns(lifted))
+        else {
+            return false;
+        };
+        rows.len() == columns.len()
+            && rows
+                .zip(columns)
+                .all(|(row, column)| self.base.rows().row(row).binary_search(&column).is_ok())
+    }
+
     /// The base residue, when every row of `owner` lies outside the
     /// over-determined part: no replacement of those rows can lower it (see
     /// the module documentation).
@@ -245,10 +268,14 @@ impl<'a> DemotionScreen<'a> {
         if !self.base.owner_rows(owner)?.all(|row| !overdetermined[row]) {
             return None;
         }
+        Some(self.base_residue())
+    }
+
+    fn base_residue(&self) -> usize {
         let n_eq = self.base.rows().len();
         let n_var = self.bounds.unknown_count();
         let matched = self.base_matching().iter().flatten().count();
-        Some((n_eq - matched) + (n_var - matched))
+        (n_eq - matched) + (n_var - matched)
     }
 
     /// The variables with an unknown column in the over-determined part.

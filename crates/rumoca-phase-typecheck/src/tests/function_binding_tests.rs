@@ -298,3 +298,34 @@ fn function_calls_on_either_side_of_a_reached_simple_equation_are_queued() {
     let queued = checker.reachable_function_bindings.as_ref().unwrap();
     assert_eq!(queued.len(), 2, "each call in the equation is queued once");
 }
+
+#[test]
+fn function_binding_sees_direct_and_inherited_package_constant_fields() {
+    let source = r#"
+        package P
+            record Base
+                Real reference;
+            end Base;
+            record Data
+                extends Base;
+                Real p0;
+            end Data;
+            constant Data constants(reference=3, p0=7);
+            function scaled
+                input Real x;
+                output Real y;
+            protected
+                final Real factor=constants.p0 / constants.reference;
+            algorithm
+                y := factor*x;
+            end scaled;
+        end P;
+        model Test
+            Real y;
+        equation
+            y = P.scaled(time);
+        end Test;
+    "#;
+    check_model(source).expect("the constant owns its record members");
+    assert_binding_mismatch(&source.replace("Real factor", "Boolean factor"));
+}

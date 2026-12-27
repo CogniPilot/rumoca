@@ -12,14 +12,16 @@ pub(super) fn prepared_flat(
     flat: &flat::Model,
     options: crate::ToDaeOptions,
 ) -> Result<(Cow<'_, flat::Model>, Option<ParameterBindings>), ToDaeError> {
-    let carrying = model_algorithm_loops::has_carrying_loops(flat);
-    if !carrying && !has_decidable_conditionals(flat) {
-        let resolved = resolve_algorithm_coordinates(Cow::Borrowed(flat))?;
+    let flat = loop_call_shapes::specialize(flat);
+    let carrying = model_algorithm_loops::has_carrying_loops(&flat);
+    if !carrying && !initial_algorithms::has_array_pass(&flat) && !has_decidable_conditionals(&flat)
+    {
+        let resolved = resolve_algorithm_coordinates(flat)?;
         return Ok((super::function_checking_calls::replay(resolved)?, None));
     }
-    let mut bindings = ParameterBindings::evaluate(flat)?;
-    register_deferred_parameters(flat, &mut bindings.constants);
-    let folded = super::fold_structural_call_bindings(Cow::Borrowed(flat), &mut bindings);
+    let mut bindings = ParameterBindings::evaluate(&flat)?;
+    register_deferred_parameters(&flat, &mut bindings.constants);
+    let folded = super::fold_structural_call_bindings(flat, &bindings);
     let shapes = FunctionShapeAnalysis::analyze_model(
         folded.as_ref(),
         &bindings.constants,
@@ -35,6 +37,7 @@ pub(super) fn prepared_flat(
                 .into_owned(),
         ),
     };
+    let unrolled = initial_algorithms::prepare_array_passes(unrolled, shapes.model_values())?;
     let selected = select_structural_branches(unrolled, shapes.model_values());
     let resolved =
         super::function_checking_calls::replay(resolve_algorithm_coordinates(selected)?)?;

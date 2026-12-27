@@ -28,27 +28,7 @@ pub(crate) fn for_each_dependency<'dae>(
             );
         }
         while let Some(id) = conditions.pop() {
-            if !seen_conditions.insert(id) {
-                continue;
-            }
-            let node = view
-                .condition(id)
-                .expect("checked condition identity resolves");
-            match node.operation() {
-                dae::ConditionOperation::Relation(id) => expressions.push(
-                    view.relation(id)
-                        .expect("checked relation identity resolves")
-                        .expression(),
-                ),
-                dae::ConditionOperation::Discrete(expression) => expressions.push(expression),
-                dae::ConditionOperation::Not(inner) => conditions.push(inner),
-                dae::ConditionOperation::And(lhs, rhs)
-                | dae::ConditionOperation::Or(lhs, rhs)
-                | dae::ConditionOperation::AnyRise(lhs, rhs) => conditions.extend([lhs, rhs]),
-                dae::ConditionOperation::Initial
-                | dae::ConditionOperation::Always
-                | dae::ConditionOperation::Clock(_) => {}
-            }
+            expressions.extend(view.condition_expressions(id, &mut seen_conditions));
         }
     }
 }

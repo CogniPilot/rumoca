@@ -47,9 +47,8 @@ impl ScalarExecutionView<'_> {
     ///    seeds `d(alg)/d(state)·v`;
     /// 3. apply the derivative JVP `derivative_jacobian_v` to the completed seed.
     ///
-    /// The result is exact (true structural zeros stay exactly zero, so diffsol's
-    /// NaN-sparsity probe recovers the correct pattern) and uses no finite
-    /// differences. For pure ODEs step 2 is a no-op and this reduces to the plain
+    /// Analytic propagation preserves structural zeros in the colored seeds.
+    /// For pure ODEs step 2 is a no-op and this reduces to the plain
     /// derivative JVP.
     pub fn eval_state_jacobian_v_ad_into(
         &self,
@@ -444,18 +443,20 @@ impl ScalarExecutionView<'_> {
         )? {
             return Ok(());
         }
+        let mut projection = SeedProjection::at_point(*self, lin, solver_y);
         if self.scalar.causal_seed_schedules.apply_mixed(
             lin,
             solver_y,
             seed,
             self.row_eval_context(),
-            |projection, block_index, seed| {
-                self.seed_refresh_blocks((projection, &[block_index]), lin, solver_y, seed)
-            },
+            |block, index, seed| projection.apply((block, &[index]), seed),
         )? {
             return Ok(());
         }
-        self.seed_refresh_with_plan(plan, lin, solver_y, seed)
+        projection.apply(
+            (&plan.simultaneous_plan, &plan.simultaneous_block_indices),
+            seed,
+        )
     }
 
     /// Plan-parameterized forward-sensitivity refresh shared by the
@@ -488,42 +489,75 @@ impl ScalarExecutionView<'_> {
         solver_y: &[f64],
         seed: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
+        SeedProjection::at_point(*self, lin, solver_y).apply((plan, block_indices), seed)
+    }
+}
+
+/// One sweep can alternate assignments with many coupled solves. Only the
+/// seed changes during the sweep. Borrow the cache together with the point
+/// whose bits it checked, so no block can supply a different coordinate.
+struct SeedProjection<'a> {
+    runtime: ScalarExecutionView<'a>,
+    lin: AlgebraicLinearization<'a>,
+    solver_y: &'a [f64],
+    cache: std::cell::RefMut<'a, SeedProjectionCache>,
+}
+
+impl<'a> SeedProjection<'a> {
+    fn at_point(
+        runtime: ScalarExecutionView<'a>,
+        lin: AlgebraicLinearization<'a>,
+        solver_y: &'a [f64],
+    ) -> Self {
+        let scalar = runtime.scalar;
+        let cache = SeedProjectionCache::at_point(
+            &scalar.seed_projection_cache,
+            lin,
+            solver_y,
+            scalar.continuous_structural.algebraic_projection().len(),
+        );
+        Self {
+            runtime,
+            lin,
+            solver_y,
+            cache,
+        }
+    }
+
+    fn apply(
+        &mut self,
+        (plan, block_indices): (&solve::AlgebraicProjectionPlan, &[usize]),
+        seed: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        let runtime = self.runtime;
         let projection_model = RefreshProjectionModel {
-            runtime: *self,
-            seed_linearizations: Some(RefCell::new(SeedProjectionCache::at_point(
-                &self.scalar.seed_projection_cache,
-                lin,
-                solver_y,
-                self.scalar
-                    .continuous_structural
-                    .algebraic_projection()
-                    .len(),
-            ))),
+            runtime,
+            seed_linearizations: Some(RefCell::new(&mut self.cache)),
             #[cfg(test)]
             plan,
             block_indices,
             plan_validated: false,
-            jacobian_v: ProjectionJacobian::SolverYAndParameters(&self.scalar.implicit_jacobian_v),
+            jacobian_v: ProjectionJacobian::SolverYAndParameters(
+                &runtime.scalar.implicit_jacobian_v,
+            ),
         };
         let result = project_algebraic_seed_with_plan(
             &projection_model,
             plan,
-            solver_y,
+            self.solver_y,
             (
                 crate::runtime::projection::AlgebraicProjectionArgs {
-                    parameters: lin.params,
-                    time: lin.t,
-                    state_count: self.state_count,
-                    tolerance: lin.settle.tol,
+                    parameters: self.lin.params,
+                    time: self.lin.t,
+                    state_count: runtime.state_count,
+                    tolerance: self.lin.settle.tol,
                 },
-                &|block, p| self.singular_active_mode(block, p),
+                &|block, p| runtime.singular_active_mode(block, p),
             ),
             seed,
         );
-        if result.is_err()
-            && let Some(cache) = &projection_model.seed_linearizations
-        {
-            cache.borrow_mut().clear();
+        if result.is_err() {
+            self.cache.clear();
         }
         result
     }

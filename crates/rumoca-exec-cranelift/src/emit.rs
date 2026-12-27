@@ -9,7 +9,7 @@ use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Linkage, Module};
 use rumoca_core::ExternalTableData;
 #[cfg(test)]
-use rumoca_eval_solve::{
+use rumoca_core::table_runtime::{
     eval_table_bound_value_in, eval_table_lookup_slope_value_in, eval_table_lookup_value_in,
     eval_time_table_next_event_value_in,
 };
@@ -25,6 +25,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod assignment_schedule;
 mod call_batch;
+pub(crate) use call_batch::fits_residual_batch;
+use call_batch::residual_program_cost;
 mod conditional_outlining;
 mod expansion;
 mod host_runtime;
@@ -50,6 +52,7 @@ pub(crate) use scratch::{
 };
 mod selected_jvp;
 mod selected_residual;
+pub(crate) use selected_residual::BoundResidualPrograms;
 mod status;
 mod tensor_kernel;
 pub(crate) mod typed_program;
@@ -976,30 +979,6 @@ fn finalize_residual_jits(
         });
     }
     Ok(jits)
-}
-
-fn residual_program_cost(program: &[LinearOp]) -> usize {
-    program.iter().fold(0usize, |cost, operation| {
-        cost.saturating_add(match operation {
-            LinearOp::FunctionFold { program, .. }
-            | LinearOp::GuardedFunctionFold { program, .. }
-            | LinearOp::StoreOutputFunctionFold { program, .. } => {
-                program.regions().fold(1usize, |cost, region| {
-                    cost.saturating_add(residual_program_cost(region))
-                })
-            }
-            LinearOp::FunctionConditional { program, .. } => {
-                let arm_cost = program.arms.iter().fold(0usize, |cost, arm| {
-                    cost.saturating_add(residual_program_cost(&arm.condition))
-                        .saturating_add(residual_program_cost(&arm.result))
-                });
-                1usize
-                    .saturating_add(arm_cost)
-                    .saturating_add(residual_program_cost(&program.fallback))
-            }
-            _ => 1,
-        })
-    })
 }
 
 pub(crate) fn compile_jacobian_rows(

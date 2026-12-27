@@ -279,6 +279,21 @@ impl Context {
         self.selected_package(slot, owner_class)
     }
 
+    /// The package selecting the type of a component occurrence, either
+    /// through an already resolved alias or its owning class's package slot.
+    pub(crate) fn component_constant_package(
+        &self,
+        component: rumoca_core::InstanceId,
+    ) -> Option<rumoca_core::DefId> {
+        self.component_type_alias_packages
+            .get(&component)
+            .copied()
+            .or_else(|| {
+                self.component_type_package(component)
+                    .map(|(package, _)| package)
+            })
+    }
+
     pub(crate) fn constant_owner_for_class(
         &self,
         class_instance: rumoca_core::InstanceId,

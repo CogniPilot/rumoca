@@ -212,7 +212,10 @@ fn lower_unrepresented_fixed_continuous_reals<'dae>(
                 }
                 _ => StartKnowledge::Unknown,
             };
-            if knowledge != StartKnowledge::Unknown {
+            if matches!(
+                knowledge,
+                StartKnowledge::Translation | StartKnowledge::Parameters
+            ) {
                 lower_known_state_start(compiler, knowledge, (slot, index), start, span, lowered)?;
                 continue;
             }

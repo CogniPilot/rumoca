@@ -26,7 +26,7 @@ fn simulation_start_relative_schedule_resolves_once_at_the_runtime_boundary() {
         .resolve_at(2.0)
         .expect("finite start time is exactly representable");
     assert_eq!(resolved.anchor(), ClockPhaseAnchor::Absolute);
-    assert_eq!(resolved.lattice().period(), rational(1, 4));
+    assert_eq!(resolved.lattice().period(), Ok(rational(1, 4)));
     assert_eq!(resolved.lattice().phase(), rational(9, 4));
 }
 
@@ -199,7 +199,7 @@ fn accumulated_factor_and_tick_index_support_two_to_the_sixty_third() {
         .and_then(|clock| clock.sub_sample(1i64 << 31))
         .expect("CLK-017 requires accumulated factor 2^63");
 
-    assert_eq!(slow.period(), ClockRational::integer(boundary));
+    assert_eq!(slow.period(), Ok(ClockRational::integer(boundary)));
     assert_eq!(
         base.tick_time(boundary),
         Ok(ClockRational::integer(boundary))
@@ -355,4 +355,62 @@ fn denominator_above_positive_i128_range_is_reported() {
         ClockRational::new(1, i128::MIN),
         Err(ClockLatticeErrorKind::IntegerOverflow)
     );
+}
+
+#[test]
+fn large_finite_intervals_keep_their_second_tick_and_anchor() {
+    for period in [2.0_f64.powi(127), 1e60, f64::MAX] {
+        let clock = ClockLattice::from_seconds(period, 0.125).unwrap();
+        assert_eq!(clock.period_seconds(), period);
+        assert_eq!(clock.period(), Err(ClockLatticeErrorKind::IntegerOverflow));
+        assert_eq!(clock.tick_time(0), Ok(rational(1, 8)));
+        assert_eq!(clock.tick_time_seconds(1), Ok(period));
+        assert_eq!(
+            clock.period_decimal_parts(),
+            (format!("{period:.0}"), "1".into())
+        );
+        let schedule = PeriodicClockSchedule::simulation_start_relative(clock)
+            .unwrap()
+            .resolve_at(0.25)
+            .unwrap();
+        assert_eq!(schedule.lattice().tick_time_seconds(0), Ok(0.375));
+        assert_eq!(schedule.lattice().tick_time_seconds(1), Ok(period));
+        let bytes = bincode::serialize(&schedule).unwrap();
+        assert_eq!(
+            bincode::deserialize::<PeriodicClockSchedule>(&bytes).unwrap(),
+            schedule
+        );
+        let json = serde_json::to_string(&schedule).unwrap();
+        assert_eq!(
+            serde_json::from_str::<PeriodicClockSchedule>(&json).unwrap(),
+            schedule
+        );
+    }
+    let clock = ClockLattice::from_seconds(f64::MAX, 0.0).unwrap();
+    assert_eq!(
+        clock.tick_time_seconds(2),
+        Err(ClockLatticeErrorKind::IntegerOverflow)
+    );
+}
+
+#[test]
+fn wide_tick_rounds_only_after_applying_the_phase() {
+    let clock = ClockLattice::from_seconds(2.0_f64.powi(127), 0.0).unwrap();
+    let clock = clock
+        .with_phase(ClockRational::integer(-i128::MAX))
+        .unwrap();
+    assert_eq!(clock.tick_time_seconds(1), Ok(1.0));
+}
+
+#[test]
+fn wire_rejects_spurious_or_out_of_range_period_scales() {
+    let clock = ClockLattice::from_seconds(1e60, 0.0).unwrap();
+    let mut raw = serde_json::to_value(clock).unwrap();
+    for shift in [1, 74, 972, u16::MAX] {
+        raw["period_shift"] = shift.into();
+        assert!(serde_json::from_value::<ClockLattice>(raw.clone()).is_err());
+    }
+    raw["period_shift"] = 75.into();
+    raw["period"]["num"] = 1.into();
+    assert!(serde_json::from_value::<ClockLattice>(raw).is_err());
 }

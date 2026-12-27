@@ -161,7 +161,7 @@ fn expand_trace_filter_expands_short_phase_aliases() {
 
 /// The backend-neutral simulation driver traces under `rumoca_solver::driver`,
 /// not under a concrete backend's namespace (SPEC_0029 §3b). The `bdf` alias
-/// must keep pointing at the diffsol backend's own target.
+/// must keep pointing at the bdf backend's own target.
 #[test]
 fn expand_trace_filter_exposes_backend_neutral_driver_target() {
     assert_eq!(expand_trace_filter("driver"), "rumoca_solver::driver=debug");
@@ -171,7 +171,7 @@ fn expand_trace_filter_exposes_backend_neutral_driver_target() {
     );
     assert_eq!(
         expand_trace_filter("bdf"),
-        "rumoca_solver_diffsol::bdf=debug"
+        "rumoca_solver_bdf::me_integrator=debug"
     );
     assert_eq!(
         expand_trace_filter("driver"),

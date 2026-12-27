@@ -234,9 +234,9 @@ impl DelayRuntime {
         solver_y: &[f64],
         params: &mut [f64],
         context: RowEvalContext<'_>,
-    ) -> Result<Option<f64>, RuntimeSolveError> {
+    ) -> Result<(), RuntimeSolveError> {
         if self.is_empty() {
-            return Ok(None);
+            return Ok(());
         }
         if !self.state.borrow().initialized {
             self.initialize(time, solver_y, params, context)?;
@@ -261,7 +261,7 @@ impl DelayRuntime {
             }
         }
         write_delay_parameters(&self.value_parameter_indices, params, &rows.delayed_values)?;
-        Ok(min_positive_delay(&rows.delay_times))
+        Ok(())
     }
 
     /// Extend every channel's accepted history to an event-entry coordinate.
@@ -509,13 +509,17 @@ impl DelayRuntime {
         Ok(())
     }
 
-    #[cfg(test)]
-    fn accepted_step_limit(&self) -> Option<f64> {
+    /// Only committed rows determine the FMI step bound. With no retained
+    /// jump a held channel answers every legal query with its current value
+    /// until the next event. The event commit then reconsiders the bound.
+    pub(crate) fn accepted_step_limit(&self) -> Option<f64> {
         self.state
             .borrow()
             .channels
             .iter()
-            .map(|channel| channel.delay_time)
+            .zip(&self.source_is_discrete)
+            .filter(|(channel, held)| !**held || !active_discontinuities(channel).is_empty())
+            .map(|(channel, _)| channel.delay_time)
             .filter(|delay| *delay > 0.0 && delay.is_finite())
             .min_by(|left, right| left.total_cmp(right))
     }
@@ -975,14 +979,6 @@ fn prune_history(channel: &mut DelayChannelHistory, time: f64) {
     }
 }
 
-fn min_positive_delay(delays: &[f64]) -> Option<f64> {
-    delays
-        .iter()
-        .copied()
-        .filter(|delay| *delay > 0.0 && delay.is_finite())
-        .min_by(|left, right| left.total_cmp(right))
-}
-
 fn delay_time_matches(left: f64, right: f64) -> bool {
     if left == right {
         return true;
@@ -1438,10 +1434,13 @@ mod tests {
             .commit(0.0, &[], &params, RowEvalContext::default())
             .expect("initialized history should commit");
 
+        assert_eq!(runtime.accepted_step_limit(), None);
         params[0] = 1.0;
         runtime
             .commit(1.0, &[], &params, RowEvalContext::default())
             .expect("accepted discrete change should commit");
+        assert_eq!(runtime.accepted_step_limit(), Some(0.2));
+        let pending = runtime.snapshot();
         let mut roots = [0.0];
         runtime
             .evaluate_event_roots(1.1, &[], &params, RowEvalContext::default(), &mut roots)
@@ -1472,6 +1471,12 @@ mod tests {
             .evaluate_event_roots(1.2, &[], &params, RowEvalContext::default(), &mut roots)
             .expect("consumed delay root should evaluate");
         assert_eq!(roots[0].abs(), 1.0);
+        runtime
+            .commit(1.3, &[], &params, RowEvalContext::default())
+            .unwrap();
+        assert_eq!(runtime.accepted_step_limit(), None);
+        runtime.restore(&pending);
+        assert_eq!(runtime.accepted_step_limit(), Some(0.2));
     }
 
     #[test]

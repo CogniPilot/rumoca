@@ -4,7 +4,7 @@ mod quaternion_source;
 use rumoca_compile::compile::{Session, SessionConfig};
 
 use super::entry::lower_dae_for_simulation;
-#[cfg(all(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(all(feature = "solver-bdf", feature = "solver-rk45"))]
 use crate::SimulationSession;
 use crate::{SimOptions, SimSolverMode, simulate_dae, simulate_dae_with_diagnostics};
 
@@ -19,7 +19,7 @@ mod chained_rows;
 mod coincident_strict;
 #[cfg(not(target_arch = "wasm32"))]
 mod compiled_messages;
-#[cfg(all(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(all(feature = "solver-bdf", feature = "solver-rk45"))]
 mod continuous_input_writes;
 mod delay_families;
 #[cfg(feature = "fmi")]
@@ -28,21 +28,21 @@ mod fmi_dae_mode;
 mod fmi_export_defaults;
 mod function_loop_exits;
 mod function_returns;
-#[cfg(feature = "solver-diffsol")]
+#[cfg(feature = "solver-bdf")]
 mod g2_projection;
 mod host_initialization;
 mod implicit_sampled_reads;
 mod initial_relation_geometry;
-#[cfg(all(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(all(feature = "solver-bdf", feature = "solver-rk45"))]
 mod initial_relation_truth;
-#[cfg(all(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(all(feature = "solver-bdf", feature = "solver-rk45"))]
 mod input_batches;
 mod jacobian_source_trajectories;
 mod loop_bound_sampled_reads;
 mod noevent_assertions;
 #[cfg(all(not(target_arch = "wasm32"), feature = "solver-rk45"))]
 mod ordinary_fmi_reads;
-#[cfg(all(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(all(feature = "solver-bdf", feature = "solver-rk45"))]
 mod parameter_bindings;
 mod pre_discrete_equations;
 mod preferred_storage_coordinates;
@@ -53,7 +53,7 @@ mod reduced_selection_starts;
 #[cfg(feature = "solver-velimplicit")]
 mod refresh_validation;
 scheduled_executor_items! {
-    #[cfg(all(feature = "solver-diffsol", feature = "solver-rk45"))]
+    #[cfg(all(feature = "solver-bdf", feature = "solver-rk45"))]
     mod session_api;
 }
 mod settled_initial_tangent;
@@ -216,7 +216,7 @@ fn checked_transcendental_builtins_execute_end_to_end() {
 /// `root^3 = x` at `x = 0` has a finite value but an infinite sensitivity
 /// `d(root)/dx = 1 / (3 root^2)`: its algebraic sensitivity matrix is singular
 /// (SPEC_0044 ME-AUTO-002).
-#[cfg(all(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(all(feature = "solver-bdf", feature = "solver-rk45"))]
 #[test]
 fn auto_selects_explicit_host_for_undefined_initial_directional_derivative() {
     let dae = compile(

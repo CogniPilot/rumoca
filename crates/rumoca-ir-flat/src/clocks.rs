@@ -858,7 +858,9 @@ impl BaseClock {
                 resolution,
             },
             source_span,
-            base_interval: Some(ClockInterval::Rational(lattice.period())),
+            base_interval: Some(ClockInterval::Rational(
+                lattice.period().map_err(|kind| kind.at(source_span))?,
+            )),
         })
     }
 

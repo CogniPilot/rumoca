@@ -21,6 +21,12 @@ pub(super) fn validate_function_loop(
         ));
     }
     let validated = validate_function_loop_domain(indices, *span, context)?;
+    let mut loop_binders = context.loop_binders.clone();
+    loop_binders.extend(indices.iter().map(|index| VarName::new(&index.ident)));
+    let context = FunctionValidationContext {
+        loop_binders: &loop_binders,
+        ..context
+    };
     if let Some(plan) =
         validate_nested_function_loop(indices, equations, *span, context, validated.clone())?
     {

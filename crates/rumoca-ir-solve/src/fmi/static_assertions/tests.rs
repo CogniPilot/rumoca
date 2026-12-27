@@ -465,3 +465,59 @@ fn an_unused_failable_operation_on_an_unsettled_value_unsettles_its_program() {
         Some(vec![true])
     );
 }
+
+#[test]
+fn accepted_steps_follow_the_relation_memory_after_initialization() {
+    let one = |op| vec![op, LinearOp::StoreOutput { src: 0 }];
+    let condition = |guard, fallback| {
+        let program = crate::FunctionConditionalProgram::checked(
+            0,
+            [1],
+            [(one(guard), one(LinearOp::LoadY { dst: 0, index: 0 }))],
+            one(fallback),
+        )
+        .unwrap();
+        one(LinearOp::FunctionConditional {
+            dst_start: 0,
+            capture_start: 0,
+            program: program.into(),
+        })
+    };
+    let initial = LinearOp::LoadP { dst: 0, index: 0 };
+    let memory = LinearOp::LoadP { dst: 0, index: 1 };
+    let mut model = SolveModel::default();
+    model.problem.layout = crate::VarLayout::from_parts(Default::default(), 1, 2);
+    let events = &mut model.problem.events;
+    events.action_conditions = rows(vec![
+        condition(initial.clone(), memory.clone()),
+        condition(memory.clone(), memory),
+        condition(initial, LinearOp::LoadTime { dst: 0 }),
+    ]);
+    events.actions = (0..3)
+        .map(|i| crate::SolveEventAction {
+            kind: SolveEventActionKind::Assert,
+            message: crate::SolveEventMessage::default(),
+            span: events.action_conditions.program_span(i).unwrap(),
+            origin: "mode selection".into(),
+            clock_owner: None,
+            assertion_projection: None,
+        })
+        .collect();
+
+    assert_eq!(accepted_step_assertions(&model), Some(vec![true; 3]));
+    model.problem.solve_layout.initial_event_parameter_index = Some(0);
+    assert_eq!(
+        accepted_step_assertions(&model),
+        Some(vec![false, true, true])
+    );
+    // A general static schedule also runs during initialization.
+    assert_eq!(
+        scalar_dependencies::outputs(
+            &model.pure_calls,
+            &model.problem.events.action_conditions,
+            &[false],
+            &[true, true],
+        ),
+        Some(vec![false; 3])
+    );
+}

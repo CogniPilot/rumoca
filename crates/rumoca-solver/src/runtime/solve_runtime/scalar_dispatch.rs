@@ -419,20 +419,26 @@ impl SolveRuntime {
             .apply_projected_event_update(input, project_algebraics)
     }
 
-    pub(crate) fn update_algebraic_relation_memory_from_solver_y_except_overrides(
+    pub(crate) fn settle_committed_event_view(
         &self,
-        t: f64,
-        y: &[f64],
+        y: &mut [f64],
         p: &mut [f64],
-        root_relation_overrides: &mut Vec<(usize, f64)>,
-    ) -> Result<bool, RuntimeSolveError> {
-        self.scalar_execution()?
-            .update_algebraic_relation_memory_from_solver_y_except_overrides(
-                t,
+        t: f64,
+        settle: AlgebraicSettle,
+        overrides: &mut Vec<(usize, f64)>,
+        project: &mut ProjectAlgebraics<'_>,
+    ) -> Result<(), RuntimeSolveError> {
+        self.scalar_execution()?.settle_committed_event_view(
+            &mut DiscreteRowsSettleInput {
                 y,
                 p,
-                root_relation_overrides,
-            )
+                t,
+                tol: settle.tol,
+                max_iters: settle.max_iters,
+            },
+            overrides,
+            project,
+        )
     }
 
     pub fn eval_root_conditions_from_solver_y(

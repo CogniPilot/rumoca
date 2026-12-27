@@ -139,7 +139,7 @@ const REMOVED_DECLARATION_ONLY_SURFACES: &[(&str, &str)] = &[
     ),
     ("crates/rumoca-phase-parse/src/lib.rs", "parse_file"),
     ("crates/rumoca-phase-typecheck/src/lib.rs", "type_mismatch"),
-    ("crates/rumoca-sim/src/diffsol.rs", "set_parameter_value"),
+    ("crates/rumoca-sim/src/bdf.rs", "set_parameter_value"),
     (
         "crates/rumoca-sim/src/lib.rs",
         "runtime_defined_unknown_names",

@@ -26,7 +26,7 @@ pub fn literal_bindings(view: dae::DaeView<'_>) -> Vec<Option<LiteralBinding<'_>
 /// to, by declaration ordinal: the owner states `v - e = 0` (or `e - v`) for
 /// the whole declaration `v` and an expression `e` of its shape, so `v = e`
 /// at every instant. A declaration two owners bind is left unbound.
-pub(crate) fn owner_bindings(view: dae::DaeView<'_>) -> Vec<Option<LiteralBinding<'_>>> {
+pub fn owner_bindings(view: dae::DaeView<'_>) -> Vec<Option<LiteralBinding<'_>>> {
     declaration_bindings(view, |_, _| true)
 }
 

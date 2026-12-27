@@ -2,6 +2,22 @@
 
 use super::*;
 
+/// MLS §§7.2.4, 10.1. A whole-record modifier can select one element of
+/// an enclosing instance's record array. Keep its exact indices and resolve
+/// the source in the writing scope, even for a forwarding `data = data`.
+pub(super) fn scoped_field(
+    binding: &ast::ModificationValue,
+    field: &str,
+    resolvers: Resolvers<'_>,
+) -> Option<i64> {
+    let integers = resolvers.instance_integers?;
+    let record = super::component_params::scoped_alias_target(binding, None, &resolvers).ok()??;
+    integers
+        .values
+        .get(&record.child(field).to_flat_string())
+        .copied()
+}
+
 pub(super) fn eval_bound_field(
     binding: &ast::Expression,
     field: &ast::ComponentRefPart,

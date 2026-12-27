@@ -257,6 +257,7 @@ impl CanonicalFunctionIndex {
 
     fn by_reference(
         &self,
+        class_index: &ast::ClassDefIndex<'_>,
         reference: &rumoca_core::Reference,
     ) -> Option<CanonicalFunctionMatch<'_>> {
         if let Some(resolved) = reference.resolved_function() {
@@ -267,7 +268,16 @@ impl CanonicalFunctionIndex {
                 }
             });
         }
-        if let Some(entry) = self.by_name.get(reference.var_name()) {
+        // A collected declaration wins over an unrelated short key. An
+        // alias exposing a different implementation has no body of its own.
+        if let Some(entry) = self.by_name.get(reference.var_name())
+            && shadowed_declaration(
+                class_index,
+                reference.component_ref(),
+                self.entries[*entry].def_id,
+            )
+            .is_none_or(|id| !self.unique_by_def.contains_key(&id))
+        {
             return Some(CanonicalFunctionMatch {
                 function: &self.entries[*entry],
                 exact_instance: false,
@@ -400,7 +410,7 @@ impl CollectedFunctionCallCanonicalizer<'_> {
             return None;
         }
         self.canonical_functions
-            .by_reference(reference)
+            .by_reference(self.class_index, reference)
             .or_else(|| {
                 self.canonical_functions
                     .by_lexical_path(reference, self.class_index)

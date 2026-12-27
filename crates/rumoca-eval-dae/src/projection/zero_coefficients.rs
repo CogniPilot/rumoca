@@ -35,6 +35,25 @@ pub struct ZeroCoefficients<'dae> {
 }
 
 impl<'dae> ZeroCoefficients<'dae> {
+    /// A scalar product for which incidence and lowering omit the only term.
+    /// A dot product has a scalar result too, but a single omitted term does
+    /// not prove its entire derivative zero.
+    pub fn omits_scalar_product(
+        &mut self,
+        view: dae::DaeView<'dae>,
+        node: dae::ExpressionView<'dae>,
+    ) -> bool {
+        let dae::ExpressionOperation::Binary {
+            operator: dae::BinaryOperator::Multiply,
+            lhs,
+            rhs,
+        } = node.operation()
+        else {
+            return false;
+        };
+        scalar_operands(view, node, lhs, rhs) && self.omits_term(view, lhs, rhs, 0, 0)
+    }
+
     /// Whether the term `(lhs_index, rhs_index)` of `lhs * rhs` is an exactly
     /// zero product of a removable Real factor, which incidence omits.
     pub fn omits_term(
@@ -106,13 +125,10 @@ impl<'dae> ZeroCoefficients<'dae> {
             ) => true,
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::Parameter(parameter)) => {
                 let variable = view.variable(parameter.into()).unwrap();
-                // A parameter's `fixed` is uniform (flatten refuses non-uniform
-                // parameter arrays, EF033), so this reduction is exact.
-                !variable.is_tunable()
-                    && variable.fixed_uniform() != Some(false)
-                    && variable.binding().is_some_and(|binding| {
-                        self.prove(view, binding, scalar, Reach::Coefficient, active)
-                    })
+                crate::function_context::fixed_parameter_binding(variable).is_some_and(|binding| {
+                    self.prove(view, binding, scalar, Reach::Coefficient, active)
+                        || crate::FunctionCallContext::retained_field_is_zero(view, binding)
+                })
             }
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(variable)) => {
                 let variable = dae::VariableId::from(variable).index() as usize;
@@ -121,6 +137,9 @@ impl<'dae> ZeroCoefficients<'dae> {
                     || self.owner_binding(view, variable).is_some_and(|value| {
                         self.prove(view, value, scalar, Reach::OwnerValue, active)
                     })
+            }
+            dae::ExpressionOperation::Field { .. } if reach == Reach::OwnerValue => {
+                crate::FunctionCallContext::retained_field_is_zero(view, expression)
             }
             dae::ExpressionOperation::Binary { operator, lhs, rhs }
                 if reach == Reach::OwnerValue && scalar_operands(view, node, lhs, rhs) =>

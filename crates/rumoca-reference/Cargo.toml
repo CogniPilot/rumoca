@@ -18,7 +18,7 @@ homepage.workspace = true
 proptest = { workspace = true }
 rumoca-compile = { workspace = true }
 rumoca-sim = { workspace = true, features = [
-    "solver-diffsol",
+    "solver-bdf",
     "solver-rk45",
 ] }
 

@@ -1,5 +1,4 @@
-//! One checked reconstruction declaring inert states algebraic (SPEC_0040
-//! STRUCT-T04).
+//! Checked reconstruction of changed roles and derivative inputs.
 
 use rumoca_ir_dae as dae;
 
@@ -30,35 +29,61 @@ pub(super) fn rebuild_redeclared(
     model: &dae::Dae,
     request: RebuildRequest<'_>,
 ) -> Result<dae::Dae, StructuralError> {
-    model
-        .inspect(|source| {
-            construct_replay(model, |target| {
-                let facts = DifferentiationFacts::collect(source);
-                prepare_rebuild(source, target, &facts, request, |prepared| {
-                    let PreparedRebuild {
-                        context,
-                        target,
-                        variables,
-                        expressions,
-                        quotients,
-                        ..
-                    } = prepared;
-                    define_variables(source, target, &expressions, variables)?;
-                    rebuild_semantic_owners(
-                        source,
-                        target,
-                        &expressions,
-                        RebuiltOwnerIdentities {
-                            variables,
-                            domains: context.domains,
-                            conditions: context.conditions,
-                            clocks: context.clocks,
-                        },
-                        &[],
-                        quotients,
-                    )
-                })
-            })
+    model.inspect(|view| {
+        let facts = DifferentiationFacts::collect(view);
+        replay(model, view, &facts, request)
+    })
+}
+
+pub(in super::super) fn rebuild_equal_states(
+    source: &super::ReductionSource<'_>,
+    batch: &super::super::equal_states::EqualStates,
+) -> Result<dae::Dae, StructuralError> {
+    source.inspect(|view, facts| {
+        replay(
+            source.model(),
+            view,
+            facts,
+            RebuildRequest {
+                equal_states: batch.definitions(),
+                source_functions_only: true,
+                ..Default::default()
+            },
+        )
+    })
+}
+
+fn replay(
+    model: &dae::Dae,
+    source: dae::DaeView<'_>,
+    facts: &DifferentiationFacts,
+    request: RebuildRequest<'_>,
+) -> Result<dae::Dae, StructuralError> {
+    construct_replay(model, |target| {
+        prepare_rebuild(source, target, facts, request, |prepared| {
+            let PreparedRebuild {
+                context,
+                target,
+                variables,
+                expressions,
+                quotients,
+                ..
+            } = prepared;
+            define_variables(source, target, &expressions, variables)?;
+            rebuild_semantic_owners(
+                source,
+                target,
+                &expressions,
+                RebuiltOwnerIdentities {
+                    variables,
+                    domains: context.domains,
+                    conditions: context.conditions,
+                    clocks: context.clocks,
+                },
+                &[],
+                quotients,
+            )
         })
-        .map_err(construction_failure)
+    })
+    .map_err(construction_failure)
 }

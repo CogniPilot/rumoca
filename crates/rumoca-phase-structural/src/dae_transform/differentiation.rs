@@ -28,6 +28,18 @@ use super::equalities::{DerivativeAnchors, EqualityAnchor, EqualitySign, is_time
 use super::expressions::ExpressionRebuilder;
 use super::variables::TargetVariable;
 
+/// MLS Appendix B.1b holds a discrete Real and its left limit between
+/// events. Neither is a time-invariant coefficient: a rebuilt value must
+/// still read its own coordinate after an event.
+pub(super) const fn held_between_events(coordinate: dae::CoordinateView<'_>) -> bool {
+    matches!(
+        coordinate,
+        dae::CoordinateView::Parameter(_)
+            | dae::CoordinateView::DiscreteReal(_)
+            | dae::CoordinateView::PreDiscreteReal(_)
+    )
+}
+
 impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 'storage, 'target> {
     /// Differentiate only under the certificate collected for this exact
     /// residual from the finalized source DAE.
@@ -181,6 +193,28 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         differentiated
     }
 
+    fn differentiate_unary(
+        &mut self,
+        operator: dae::UnaryOperator,
+        operand: dae::ExprId<'source>,
+        order: u8,
+        provenance: dae::DaeProvenance,
+    ) -> Result<Derivative<'target>, dae::DaeConstructionError> {
+        let derivative = self.differentiate_order(operand, order, provenance)?;
+        match (operator, derivative) {
+            (_, Derivative::Zero) => Ok(Derivative::Zero),
+            (dae::UnaryOperator::Plus, derivative) => Ok(derivative),
+            (dae::UnaryOperator::Negate, Derivative::Expression(operand)) => self
+                .target
+                .at(provenance)
+                .unary(dae::UnaryOperator::Negate, operand)
+                .map(Derivative::Expression),
+            (dae::UnaryOperator::Not, _) => {
+                unreachable!("differentiability preflight rejects Boolean negation")
+            }
+        }
+    }
+
     fn differentiate_order_scoped(
         &mut self,
         source_id: dae::ExprId<'source>,
@@ -193,49 +227,53 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         {
             return self.differentiate_order(branch, order, provenance);
         }
-        if !self.formal_derivatives
+        if self.formal_products.is_none()
             && let Some(element) = projected_element(self.source, self.facts, source_id)
         {
             return self.differentiate_order(element, order, provenance);
         }
-        if let Some(selected) = super::function_derivatives::select_derivative(
+        let supplied = super::function_derivatives::select_derivative(
             self.source,
             &self.function_context,
             source_id,
             order,
-        ) {
-            if !self.formal_derivatives
-                && self
-                    .facts
-                    .expression_is_zero(self.source, source_id, &self.function_context)
-            {
-                return Ok(Derivative::Zero);
-            }
-            return self.differentiate_supplied_function(selected, provenance);
-        }
-        if let Some((result, nested)) = self.function_context.call_result(self.source, source_id) {
+        );
+        if supplied.is_none()
+            && let Some((result, nested)) =
+                self.function_context.call_result(self.source, source_id)
+        {
             let previous = std::mem::replace(&mut self.function_context, nested);
             let differentiated = self.differentiate_order(result, order, provenance);
             self.function_context = previous;
             return differentiated;
         }
-        if !self.formal_derivatives
+        if self.formal_products.is_none()
             && self
                 .facts
                 .expression_is_zero(self.source, source_id, &self.function_context)
         {
             return Ok(Derivative::Zero);
         }
+        if let Some(selected) = supplied {
+            return self.differentiate_supplied_function(selected, provenance);
+        }
         let source = self
             .source
             .expression(source_id)
             .expect("differentiable expression identity resolves");
         if self.function_context.is_empty()
-            && (is_time_invariant(self.source, source_id) || self.reads_only_invariants(source_id))
+            && self.facts.invariance.expression(self.source, source_id)
         {
             return Ok(Derivative::Zero);
         }
-        if self.formal_derivatives {
+        if let Some(products) = &mut self.formal_products {
+            // Structural projection did not issue rates for a factor read
+            // only by an omitted term. Never request those coordinates.
+            if self.function_context.is_empty()
+                && products.omits_scalar_product(self.source, source)
+            {
+                return Ok(Derivative::Zero);
+            }
             self.check_formal_operation(source_id, order, provenance)?;
         }
         match source.operation() {
@@ -244,25 +282,23 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
                 self.differentiate_coordinate(coordinate, order, provenance)
             }
             dae::ExpressionOperation::Unary { operator, operand } => {
-                let derivative = self.differentiate_order(operand, order, provenance)?;
-                match (operator, derivative) {
-                    (_, Derivative::Zero) => Ok(Derivative::Zero),
-                    (dae::UnaryOperator::Plus, derivative) => Ok(derivative),
-                    (dae::UnaryOperator::Negate, Derivative::Expression(operand)) => self
-                        .target
-                        .at(provenance)
-                        .unary(dae::UnaryOperator::Negate, operand)
-                        .map(Derivative::Expression),
-                    (dae::UnaryOperator::Not, _) => {
-                        unreachable!("differentiability preflight rejects Boolean negation")
-                    }
-                }
+                self.differentiate_unary(operator, operand, order, provenance)
             }
             dae::ExpressionOperation::Binary { operator, lhs, rhs } => {
                 self.differentiate_binary(operator, lhs, rhs, order, provenance)
             }
             dae::ExpressionOperation::Array(elements) => {
                 self.differentiate_array(elements, order, provenance)
+            }
+            // A comprehension's checked domain is fixed. Differentiate its
+            // body at the same binders and close it over that domain again.
+            dae::ExpressionOperation::Comprehension { domain, body } => {
+                match self.differentiate_order(body, order, provenance)? {
+                    Derivative::Zero => Ok(Derivative::Zero),
+                    Derivative::Expression(value) => self
+                        .close_comprehension(domain, value, provenance)
+                        .map(Derivative::Expression),
+                }
             }
             dae::ExpressionOperation::Conditional(operands) => self
                 .materialize_parameter_conditional(source_id, operands, Some(order), provenance)
@@ -285,16 +321,6 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         }
     }
 
-    /// Whether the whole-model expression reduces to parameters, constants, and
-    /// algebraics proved parameter-constant, so its time derivative is zero.
-    ///
-    /// Restricted to models that carry at least one such algebraic, leaving the
-    /// derivative of every other model unchanged.
-    fn reads_only_invariants(&self, source_id: dae::ExprId<'source>) -> bool {
-        self.facts.invariance.has_invariant_algebraic()
-            && self.facts.invariance.expression(self.source, source_id)
-    }
-
     /// A coordinate's own definition lies outside the `smooth` that reads it,
     /// so it is differentiated without that certificate.
     fn differentiate_coordinate(
@@ -315,13 +341,15 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         order: u8,
         provenance: dae::DaeProvenance,
     ) -> Result<Derivative<'target>, dae::DaeConstructionError> {
-        if self.formal_derivatives
+        if held_between_events(coordinate) {
+            return Ok(Derivative::Zero);
+        }
+        if self.formal_products.is_some()
             && let Some(derivative) = self.formal_coordinate(coordinate, order, provenance)?
         {
             return Ok(derivative);
         }
         match coordinate {
-            dae::CoordinateView::Parameter(_) => Ok(Derivative::Zero),
             dae::CoordinateView::Input(input) => {
                 let derivative = self
                     .facts
@@ -657,8 +685,8 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         provenance: dae::DaeProvenance,
     ) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
         match coordinate {
-            dae::CoordinateView::Parameter(_)
-            | dae::CoordinateView::Time
+            value if held_between_events(value) => self.rebuild(source_id),
+            dae::CoordinateView::Time
             | dae::CoordinateView::Input(_)
             | dae::CoordinateView::State(_) => self.rebuild(source_id),
             dae::CoordinateView::FunctionParameter(parameter) => {
@@ -867,6 +895,9 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             }
             Builtin::Exp | Builtin::Log => {
                 self.differentiate_exponential(builtin, arguments, order, provenance)
+            }
+            Builtin::Atan | Builtin::Tanh => {
+                self.differentiate_atan_or_tanh(builtin, arguments, order, provenance)
             }
             Builtin::Atan2 => self.differentiate_atan2_builtin(arguments, order, provenance),
             Builtin::LinearSolve => self.differentiate_linear_solve(arguments, order, provenance),

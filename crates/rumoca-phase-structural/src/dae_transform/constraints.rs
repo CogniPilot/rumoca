@@ -69,6 +69,8 @@ pub(super) struct ExplicitDerivativeDefinition {
 /// differentiating, gathered once per source system.
 pub(super) struct DifferentiationFacts {
     pub(super) equalities: SystemEqualities,
+    /// Guarded relation expression ordinal to its direct condition ordinal.
+    pub(super) guarded_conditions: std::collections::BTreeMap<u32, u32>,
     additive_values: lifted_values::AdditiveValueFacts,
     pub(super) derivative_definitions: Vec<Option<ExplicitDerivativeDefinition>>,
     pub(super) algebraic_definitions: Vec<Option<u32>>,
@@ -112,6 +114,7 @@ impl DifferentiationFacts {
             .collect();
         let mut facts = Self {
             equalities: SystemEqualities::collect(view),
+            guarded_conditions: super::event_owners::guarded_relation_conditions(view),
             additive_values: lifted_values::AdditiveValueFacts::collect(view),
             derivative_definitions: explicit_derivative_definitions(view),
             causal_definitions: algebraic_definitions.clone(),
@@ -548,7 +551,7 @@ pub(super) fn direct_state_constraints(
             dae::ContinuousOwnerView::Structured { .. } => Vec::new(),
         })
         .collect::<Vec<_>>();
-    constraints.extend(redundant_state_constraints(view, &facts.equalities));
+    constraints.extend(redundant_state_constraints(view, facts));
     let direct_states = constraints
         .iter()
         .map(|candidate| candidate.state)
@@ -786,10 +789,11 @@ fn auxiliary_is_differentiable<'dae>(
 /// The equality holds for all time, so the demoted state keeps the residual
 /// that defines it and every `der` of it becomes the exact derivative of the
 /// class anchor — zero when the class is pinned to a parameter.
-fn redundant_state_constraints(
+pub(super) fn redundant_state_constraints(
     view: dae::DaeView<'_>,
-    equalities: &SystemEqualities,
+    facts: &DifferentiationFacts,
 ) -> Vec<DirectStateConstraint> {
+    let equalities = &facts.equalities;
     equalities
         .redundant_states()
         .filter_map(|(state, anchor, rhs_sign)| {
@@ -799,13 +803,22 @@ fn redundant_state_constraints(
             {
                 return None;
             }
+            let rhs = equalities.anchor_expression(view, anchor, variable.value_type())?;
+            let dae::VariableIdentity::State(demoted) = variable.identity() else {
+                return None;
+            };
+            if !is_differentiable(
+                view,
+                facts,
+                view.expression_id(rhs as usize)?,
+                demoted,
+                &mut VisitMarks::default(),
+            ) {
+                return None;
+            }
             Some(DirectStateConstraint {
                 state,
-                rhs: StateDefinition::Expression(equalities.anchor_expression(
-                    view,
-                    anchor,
-                    variable.value_type(),
-                )?),
+                rhs: StateDefinition::Expression(rhs),
                 rhs_sign,
                 owner: equalities.witness(state)?,
             })
@@ -993,7 +1006,6 @@ fn direct_state_definition<'dae>(
         || variable.value_type().scalar_type() != dae::ScalarType::Real
         || variable.value_type().dimensions() != view.expression(rhs)?.value_type().dimensions()
         || dae::expr_contains_var(view, rhs, variable.id())
-        || reaches_demoted_derivative(view, facts, rhs, state)
         || !is_differentiable(view, facts, rhs, state, &mut VisitMarks::default())
     {
         return None;
@@ -1042,54 +1054,6 @@ fn state_anchor<'dae>(
         }
         _ => None,
     }
-}
-
-/// Whether the definition closure of `root` names `der(demoted)`.
-///
-/// Reconstruction replaces `der(demoted)` by the derivative of this very
-/// expression, so a definition it reaches that names `der(demoted)` again would
-/// make the substitution refer to itself. The closure follows exactly the
-/// indirections differentiation follows — state and derivative definitions — so
-/// a candidate that clears this check cannot re-enter its own substitution.
-fn reaches_demoted_derivative<'dae>(
-    view: dae::DaeView<'dae>,
-    facts: &DifferentiationFacts,
-    root: dae::ExprId<'dae>,
-    demoted: dae::StateId<'dae>,
-) -> bool {
-    let mut pending = vec![root];
-    let mut expanded = rustc_hash::FxHashSet::default();
-    while let Some(root) = pending.pop() {
-        if !expanded.insert(root.index()) {
-            continue;
-        }
-        let mut found = false;
-        let mut definitions = Vec::new();
-        dae::for_each_expression(view, root, |_, expression| {
-            let dae::ExpressionOperation::Coordinate(coordinate) = expression.operation() else {
-                return;
-            };
-            let state = match coordinate {
-                dae::CoordinateView::Derivative(state) if state == demoted => {
-                    found = true;
-                    return;
-                }
-                dae::CoordinateView::State(state) | dae::CoordinateView::Derivative(state) => state,
-                _ => return,
-            };
-            definitions
-                .extend(facts.derivative_definitions[state.index() as usize].map(|d| d.expression));
-        });
-        if found {
-            return true;
-        }
-        pending.extend(
-            definitions
-                .into_iter()
-                .filter_map(|definition| view.expression_id(definition as usize)),
-        );
-    }
-    false
 }
 
 #[cfg(test)]
@@ -1627,9 +1591,20 @@ fn is_differentiable_coordinate<'dae>(
     visited: &mut VisitMarks,
 ) -> bool {
     match coordinate {
-        dae::CoordinateView::Parameter(_) | dae::CoordinateView::Time => true,
+        value if super::differentiation::held_between_events(value) => true,
+        dae::CoordinateView::Time => true,
         dae::CoordinateView::Input(input) => facts.input_derivative(input.index(), 1).is_some(),
-        dae::CoordinateView::State(state) => state != demoted,
+        // A retained state differentiates to its explicit rate, if any.
+        // Rebuilding a rate that reads der(demoted) would recursively
+        // request this substitution. Check the actual leaf reached through
+        // auxiliaries, equality anchors, calls, or causal definitions.
+        dae::CoordinateView::State(state) => {
+            state != demoted
+                && facts.derivative_definitions[state.index() as usize].is_none_or(|definition| {
+                    view.expression_id(definition.expression as usize)
+                        .is_some_and(|rate| !dae::expr_contains_der_of(view, rate, demoted))
+                })
+        }
         dae::CoordinateView::Algebraic(algebraic) => {
             if let Some(block) = &facts.auxiliary_blocks[algebraic.index() as usize] {
                 return auxiliary_is_differentiable(view, facts, block, demoted, visited);

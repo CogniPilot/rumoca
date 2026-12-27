@@ -168,7 +168,7 @@ fn fma_libcalls_round_once_for_each_float_format() {
 #[test]
 fn table_fault_scopes_restore_outer_tables_and_pending_errors() {
     use super::{rumoca_host_table_lookup, take_table_fault, with_active_external_tables};
-    use rumoca_eval_solve::TableRuntimeError;
+    use rumoca_core::table_runtime::TableRuntimeError;
     let tables = [rumoca_core::ExternalTableData {
         id: 42,
         data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],

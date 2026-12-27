@@ -83,7 +83,7 @@ fn names(dir: &Path) -> Vec<String> {
 }
 
 #[test]
-fn a_json_trace_round_trips_through_the_store_byte_for_byte() {
+fn a_cached_pretty_trace_round_trips_as_exact_compact_json() {
     let profiles = [
         None,
         Some(TraceCertificationProfile::stochastic(vec![
@@ -98,12 +98,16 @@ fn a_json_trace_round_trips_through_the_store_byte_for_byte() {
 
         let store = TraceStore::from_trace_json(&original, &spill(temp.path())).expect("store");
         let rewritten = temp.path().join("rewritten.json");
-        store.write_pretty_json(&rewritten).expect("write store");
+        std::fs::hard_link(&original, &rewritten).expect("materialize a cached trace");
+        store.write_trace_json(&rewritten).expect("write store");
 
-        assert_eq!(
-            std::fs::read(&rewritten).expect("rewritten"),
-            std::fs::read(&original).expect("original")
-        );
+        let original_bytes = std::fs::read(&original).expect("original");
+        let rewritten_bytes = std::fs::read(&rewritten).expect("rewritten");
+        assert_eq!(original_bytes, serde_json::to_vec_pretty(&trace).unwrap());
+        assert_eq!(rewritten_bytes, serde_json::to_vec(&trace).unwrap());
+        assert!(rewritten_bytes.len() < original_bytes.len());
+        let compact = TraceStore::from_trace_json(&rewritten, &spill(temp.path())).expect("reload");
+        assert_eq!(json(&compact), json(&store));
         // A projection carries the metadata of its own channels only, and of
         // the required channels only those its trace does not record (here
         // none).
@@ -476,7 +480,7 @@ fn peak_growth_comparing(dir: &Path) -> u64 {
         TraceStore::from_omc_csv_with("Large", &dir.join("large.csv"), &spill_dir, small_blocks)
             .expect("read CSV");
     let trace = dir.join("large.json");
-    omc.write_pretty_json(&trace).expect("write trace JSON");
+    omc.write_trace_json(&trace).expect("write trace JSON");
     drop(omc);
     let rumoca = TraceStore::from_trace_json(&trace, &spill_dir).expect("read rumoca side");
     let omc = TraceStore::from_trace_json(&trace, &spill_dir).expect("read omc side");
@@ -520,4 +524,20 @@ fn a_malformed_trace_json_names_what_it_expected() {
             .expect("a malformed trace is refused");
         assert!(format!("{error:#}").contains(expected), "{text}: {error:#}");
     }
+}
+
+#[test]
+fn termination_round_trips_separately_from_the_requested_experiment() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("terminated.json");
+    let mut trace = small_trace(None);
+    trace.experiment = Some(TraceExperiment {
+        start_time: 0.0,
+        stop_time: 2.0,
+    });
+    let mut saved = serde_json::json!(trace);
+    saved["termination"] = serde_json::json!({"time": 1.5, "message": "end"});
+    write_pretty_json(&path, &saved).expect("write trace");
+    let store = TraceStore::from_trace_json(&path, &spill(temp.path())).expect("store");
+    assert_eq!(serde_json::json!(store), saved);
 }

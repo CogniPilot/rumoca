@@ -290,3 +290,44 @@ fn a_root_is_fixed_for_the_pass_only_when_it_reads_no_coordinate_and_no_varying_
         crate::certificate::root_outputs_reading_only_fixed_parameters(&roots, |index| index == 5);
     assert_eq!(fixed, [false, false, true]);
 }
+
+#[test]
+fn event_certificates_include_tensor_reads_in_their_original_storage() {
+    let tensor = |input| {
+        vec![
+            LinearOp::TensorLoad {
+                dst_start: 0,
+                input,
+                input_start: 3,
+                count: 2,
+                seed_start: None,
+                lanes: 1,
+            },
+            LinearOp::StoreOutput { src: 1 },
+        ]
+    };
+    let rhs = block(vec![
+        tensor(TensorInputKind::P),
+        tensor(TensorInputKind::Y),
+        load_p(8),
+    ]);
+    let targets = [scalar_slot_p(8), scalar_slot_p(9), scalar_slot_p(10)];
+    let roles = derive_runtime_assignment_roles(&rhs, &targets, &[4], None).unwrap();
+    for (index, hit) in [(2, false), (3, true), (4, true), (5, false)] {
+        let roots = [Some(scalar_slot_p(index))];
+        let selected = derive_root_reachable_runtime_rows(&rhs, &targets, &roots, &roles).unwrap();
+        assert_eq!(selected, [hit, false, hit]);
+    }
+    let fixed =
+        crate::certificate::root_outputs_reading_only_fixed_parameters(&rhs, |index| index == 4);
+    assert_eq!(fixed, [false, false, true]);
+    let roles = derive_root_relation_refresh_roles(&rhs, &block(vec![]), &[], 4, 5).unwrap();
+    assert_eq!(
+        roles,
+        [
+            RootRelationRefreshRole::Frozen,
+            RootRelationRefreshRole::AlgebraicDependent,
+            RootRelationRefreshRole::Frozen,
+        ]
+    );
+}

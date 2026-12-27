@@ -33,7 +33,7 @@ use crate::errors::CodegenError;
 
 /// One initialization block: pool offsets of its residual rows, combined
 /// unknowns (a solver-Y index, or the solver length plus a parameter index),
-/// per-row fallback targets (a solver-Y index plus one, zero for none),
+/// per-row fallback and directly constrained coordinates (Y index plus one, zero for none),
 /// per-row relaxation columns (the block column of the row's own target, `n`
 /// for none), its compressed-row Jacobian pattern when one is issued, and,
 /// for a one-row block on the instance coordinates, its row's isolation of
@@ -47,6 +47,7 @@ struct InitBlockRecord {
     rows: usize,
     unknowns: usize,
     fallback: usize,
+    constraint: usize,
     relax: usize,
     row_ptr: usize,
     col_idx: usize,
@@ -54,6 +55,37 @@ struct InitBlockRecord {
     single: usize,
     row: usize,
     iso: usize,
+}
+
+impl InitBlockRecord {
+    fn new(
+        pool: &mut Vec<usize>,
+        rows: &[usize],
+        unknowns: Vec<usize>,
+        row_target: impl Fn(usize) -> usize,
+        constraints: &[Option<usize>],
+    ) -> Self {
+        let n = rows.len();
+        let relax = rows.iter().map(|&row| {
+            row_target(row)
+                .checked_sub(1)
+                .and_then(|target| unknowns.iter().position(|&unknown| unknown == target))
+                .unwrap_or(n)
+        });
+        Self {
+            n,
+            rows: push(pool, rows.iter().copied()),
+            relax: push(pool, relax),
+            fallback: push(pool, rows.iter().map(|&row| row_target(row))),
+            constraint: push(
+                pool,
+                rows.iter()
+                    .map(|&row| constraints[row].map_or(0, |index| index + 1)),
+            ),
+            unknowns: push(pool, unknowns),
+            ..Self::default()
+        }
+    }
 }
 
 /// The isolation is the row's own value, which does not read the unknown.
@@ -159,6 +191,11 @@ pub(super) fn initialization_value(
         return Err(refuse("the solver coordinates do not fill the Y storage"));
     }
     let projection = to_scalar_program_projection(init.residual())?.into_block();
+    let constraints = rumoca_eval_solve::projection_policy::initial_coordinate_constraints(
+        init,
+        &artifacts.initialization.structural,
+        &projection,
+    );
     let settled = solve::fmi::initial_rows_read_settled_view(problem);
     let mut singletons = Singletons::new(&projection, settled)?;
     let residual = Value::from_object(ScalarProgramPlan::new(Arc::new(projection), numbering)?);
@@ -192,22 +229,8 @@ pub(super) fn initialization_value(
             .map(|&slot| combined(slot))
             .collect::<Result<Vec<_>, _>>()?;
         max_unknown = max_unknown.max(unknowns.iter().copied().max());
-        let relax = block.rows.iter().map(|&row| {
-            let target = row_target(row);
-            (target != 0)
-                .then(|| unknowns.iter().position(|&unknown| unknown == target - 1))
-                .flatten()
-                .unwrap_or(n)
-        });
-        let mut record = InitBlockRecord {
-            n,
-            rows: push(&mut pool, block.rows.iter().copied()),
-            relax: 0,
-            ..InitBlockRecord::default()
-        };
-        record.relax = push(&mut pool, relax.collect::<Vec<_>>());
-        record.fallback = push(&mut pool, block.rows.iter().map(|&row| row_target(row)));
-        record.unknowns = push(&mut pool, unknowns);
+        let mut record =
+            InitBlockRecord::new(&mut pool, &block.rows, unknowns, row_target, &constraints);
         record_pattern(&mut pool, structures.get(index), &mut record);
         singletons.record((index, &block.rows, y_len), &pool, &mut record)?;
         max_n = max_n.max(n);

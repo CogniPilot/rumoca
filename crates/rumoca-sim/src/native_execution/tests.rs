@@ -238,6 +238,12 @@ fn selected_residual_keeps_the_attached_native_pure_call_owner() {
     )
     .unwrap();
     let native = backend.compile_selectable_expression(&block).unwrap();
+    let repeated = solve::ScalarProgramBlock::with_program_spans(
+        vec![block.program(0).unwrap().to_vec(); 2],
+        vec![span(); 2],
+    )
+    .unwrap();
+    let batch = backend.compile_expression_batch(repeated).unwrap().unwrap();
     let interpreted = PreparedScalarProgramBlock::new(block).unwrap();
     for x in [3.0, -4.0] {
         let expected = interpreted
@@ -262,6 +268,9 @@ fn selected_residual_keeps_the_attached_native_pure_call_owner() {
         let mut full = [0.0];
         native.call(&[x], &[], 0.0, &[], &mut full).unwrap();
         assert_eq!(full, [expected]);
+        let mut both = [0.0; 2];
+        batch.call(&[x], &[], 0.0, &[], &mut both).unwrap();
+        assert_eq!(both, [expected; 2]);
     }
 }
 

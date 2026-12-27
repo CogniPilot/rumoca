@@ -127,8 +127,8 @@ impl SameProof for NumericSourceScalar {
 
 fn finite(value: NumericSourceScalar) -> Option<NumericSourceScalar> {
     match value {
-        NumericSourceScalar::Invalid | NumericSourceScalar::Enumeration(_) => None,
-        NumericSourceScalar::Real(value) if !value.is_finite() => None,
+        NumericSourceScalar::Enumeration(_) => None,
+        _ if !value.real().is_finite() => None,
         value => Some(value),
     }
 }

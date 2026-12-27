@@ -163,7 +163,7 @@ fn hand_written_models_agree_between_reference_and_pipeline() {
 
 /// Pins the shared dynamic-time-event behavior on both numerical plugins.
 #[test]
-fn the_diffsol_session_fires_a_self_rescheduling_time_event() {
+fn the_bdf_session_fires_a_self_rescheduling_time_event() {
     let case = cases()
         .into_iter()
         .find(|entry| entry.name == "SelfReschedulingCounter")
@@ -184,7 +184,7 @@ fn the_diffsol_session_fires_a_self_rescheduling_time_event() {
     let bdf = pipeline_trace(&case, SimSolverMode::Bdf);
     assert!(
         (pipeline_value_at(&bdf, "count", 0.9) - 4.0).abs() <= VALUE_TOLERANCE,
-        "the diffsol plugin agrees with the ME runtime and the reference"
+        "the bdf plugin agrees with the ME runtime and the reference"
     );
 }
 

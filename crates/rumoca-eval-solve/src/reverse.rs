@@ -625,9 +625,9 @@ fn reverse_row_adjoints(
                     continue;
                 }
                 let lookup = if matches!(op, LinearOp::TableLookup { .. }) {
-                    crate::eval_table_lookup_slope_value_in
+                    rumoca_core::table_runtime::eval_table_lookup_slope_value_in
                 } else {
-                    crate::table_runtime::eval_table_curvature
+                    rumoca_core::table_runtime::eval_table_curvature
                 };
                 let id = reg(regs, table_id);
                 let col = reg(regs, column);

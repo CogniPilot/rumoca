@@ -62,7 +62,7 @@ fn residual_rows() -> Vec<Vec<L>> {
     ]
 }
 
-fn model() -> solve::SolveModel {
+fn model(rows: Vec<Vec<L>>) -> solve::SolveModel {
     let mut model = warm_start_test_model();
     model.problem.layout = solve::VarLayout::from_parts(Default::default(), 4, 1);
     model.problem.solve_layout.algebraic_scalar_count = 3;
@@ -70,7 +70,7 @@ fn model() -> solve::SolveModel {
     model.problem.solve_layout.compiled_parameter_len = 1;
     model.parameters = vec![3.0].into();
     model.initial_y = vec![2.0, 4.0, 2.0, 5.0].into();
-    let primal = spanned_block(residual_rows(), "mixed_seed.mo");
+    let primal = spanned_block(rows, "mixed_seed.mo");
     let jvp = solve_eval::ad::lower_scalar_program_block_full_jvp(&primal, 4).unwrap();
     let state_jvp = solve_eval::ad::lower_scalar_program_block_ad(primal.programs()).unwrap();
     model.problem.continuous.implicit_rhs = solve::ComputeBlock::from_scalar_program_block(primal);
@@ -112,7 +112,7 @@ fn model() -> solve::SolveModel {
 
 #[test]
 fn mixed_seed_sweep_matches_implicit_projection_and_analytic_parameter_tangent() {
-    let model = model();
+    let model = model(residual_rows());
     let runtime = SolveRuntime::new_fixture(&model).unwrap();
     let view = runtime.scalar_execution().unwrap();
     assert!(!view.scalar.derivative_refresh.causal_solution_certified);
@@ -141,6 +141,40 @@ fn mixed_seed_sweep_matches_implicit_projection_and_analytic_parameter_tangent()
         view.eval_full_jacobian_v_ad_into(lin, &[x], &[sx, 0.0, 0.0, 0.0, sp], &mut output)
             .unwrap();
         assert!((output[0] - expected[3]).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn consecutive_projections_use_their_own_matrices_at_the_same_point() {
+    // a²=x and b²=a, followed by c=b+p. dc/dx = 1/(4*a*b).
+    let mut rows = residual_rows();
+    rows[1] = rows[2].clone();
+    for op in &mut rows[1] {
+        if let L::LoadY { index, .. } = op {
+            *index -= 1;
+        }
+    }
+    let model = model(rows);
+    let runtime = SolveRuntime::new_fixture(&model).unwrap();
+    let view = runtime.scalar_execution().unwrap();
+    assert!(view.scalar.causal_seed_schedules.has_mixed_steps());
+    let lin = AlgebraicLinearization {
+        t: 0.0,
+        params: &[3.0],
+        settle: AlgebraicSettle {
+            tol: 1e-10,
+            max_iters: 8,
+        },
+    };
+    for b in [2.0_f64, -2.0, 3.0] {
+        let a = b * b;
+        let y = [a * a, a, b, b + 3.0];
+        for dx in [1.0, -3.0] {
+            let mut out = [0.0];
+            view.eval_state_jacobian_v_at_settled_solver_y_into(lin, &y, &[dx], &mut out)
+                .unwrap();
+            assert!((out[0] - dx / (4.0 * a * b)).abs() < 1e-12);
+        }
     }
 }
 

@@ -107,3 +107,51 @@ fn a_record_result_assigned_field_by_field_in_branches_and_loops() {
         }
     }
 }
+
+#[test]
+fn tuple_receivers_initialize_fields_before_later_reads() {
+    // MLS §§11.2.1 and 12.4.3. ReferenceAir uses both forms of receiver.
+    let source = r#"
+    model TupleFields
+      record Properties
+        Real p;
+        Real d;
+        Real T;
+        Real h;
+      end Properties;
+      function single
+        input Real x;
+        output Real y;
+      algorithm
+        y := x + 2;
+      end single;
+      function pair
+        input Real x;
+        output Real a;
+        output Real b;
+      algorithm
+        a := x + 1;
+        b := 2*x;
+      end pair;
+      function props
+        input Real x;
+        output Properties aux;
+      algorithm
+        (aux.p) := single(x);
+        (aux.T, aux.d) := pair(aux.p);
+        aux.h := aux.T + 3*aux.d;
+      end props;
+      Properties state = props(time);
+    end TupleFields;
+    "#;
+    let model = Compiler::new()
+        .model("TupleFields")
+        .compile_str(source, "TupleFields.mo")
+        .expect("call results can assign record fields");
+    let result = simulate_dae_with_diagnostics(&model.dae, &SimOptions::default())
+        .expect("field reads see both receivers");
+    let h = result.names.iter().position(|n| n == "state.h").unwrap();
+    for (t, value) in result.times.iter().zip(&result.data[h]) {
+        assert!((value - (7.0 * (t + 2.0) + 1.0)).abs() < 1e-10);
+    }
+}

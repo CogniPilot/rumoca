@@ -1,0 +1,18 @@
+# A separate workspace keeps Cargo's Git resolution and the lockfile local to
+# the opt-in solver benchmark, even when Rumoca is built with all features.
+[workspace]
+resolver = "2"
+
+[package]
+name = "diffsol-benchmark"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+diffsol = { git = "https://github.com/CogniPilot/diffsol", rev = "80ffcb582680128916e8e2deedb3ac8eacfe5e61" }
+
+[[bin]]
+name = "diffsol-benchmark"
+path = "../reference.rs"

@@ -178,3 +178,92 @@ impl CompiledResidualRows {
         })
     }
 }
+
+/// A selection owns its compiled rows. Only the requirements of the entries
+/// it will actually run contribute to the call's preflight.
+pub(crate) struct BoundResidualPrograms {
+    owner: Rc<CompiledResidualRows>,
+    entries: Box<[(usize, rumoca_core::Span)]>,
+    inputs: InputRequirements,
+    outputs: usize,
+}
+
+impl CompiledResidualRows {
+    pub(crate) fn bind_residual_programs(
+        self: &Rc<Self>,
+        programs: &[usize],
+        metadata: impl Fn(usize) -> Result<(usize, rumoca_core::Span), CompileError>,
+    ) -> Result<Option<BoundResidualPrograms>, CompileError> {
+        if programs.is_empty() {
+            return Ok(None);
+        }
+        let mut entries = Vec::with_capacity(programs.len());
+        let mut inputs = InputRequirements::default();
+        let mut outputs = 0usize;
+        for &index in programs {
+            let (count, span) = metadata(index)?;
+            let Some(emitted) = self.independent_program_output_count(index) else {
+                return Ok(None);
+            };
+            if emitted != count {
+                return Err(CompileError::Input(
+                    "selected entry does not cover its source outputs".into(),
+                ));
+            }
+            inputs = inputs.merge(row_input_requirements(&self.rows[index].plan));
+            outputs = outputs
+                .checked_add(count)
+                .ok_or_else(|| CompileError::Input("selected output extent overflows".into()))?;
+            entries.push((index, span));
+        }
+        Ok(Some(BoundResidualPrograms {
+            owner: Rc::clone(self),
+            entries: entries.into(),
+            inputs,
+            outputs,
+        }))
+    }
+}
+
+impl BoundResidualPrograms {
+    pub(crate) fn call(
+        &self,
+        y: &[f64],
+        p: &[f64],
+        t: f64,
+        external_tables: &[ExternalTableData],
+        out: &mut [f64],
+    ) -> Result<(), CompileError> {
+        if out.len() != self.outputs {
+            return Err(CompileError::Input(
+                "selected entry output extent differs from its source".into(),
+            ));
+        }
+        validate_input_requirements(self.inputs, y, p, None)?;
+        let inputs = RowInputs {
+            y,
+            p,
+            t,
+            #[cfg(test)]
+            seed: None,
+            #[cfg(test)]
+            external_tables,
+        };
+        let owner = &self.owner;
+        owner.with_tables(external_tables, || {
+            let mut staged = owner.transaction_scratch.borrow_mut();
+            resize_native_outputs(&mut staged, self.outputs)?;
+            let mut rest = staged.as_mut_slice();
+            for &(index, span) in &self.entries {
+                let row = &owner.rows[index];
+                let (values, remaining) = rest.split_at_mut(row.plan.output_count());
+                owner
+                    .call_selected_active(index, row, inputs, values)
+                    .map_err(|error| crate::selected_program::selected_source_error(error, span))?;
+                rest = remaining;
+            }
+            out.copy_from_slice(&staged);
+            Ok(())
+        })
+    }
+}

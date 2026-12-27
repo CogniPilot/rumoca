@@ -74,6 +74,36 @@ fn a_differentiated_sensed_current_adds_no_state() {
     assert_eq!(lowered.model().state_scalar_count(), 1);
 }
 
+/// A reciprocal used as a construction-time guess is undefined at G's
+/// default start. The independent equation determines R, and the complete
+/// residual system must still solve G and the rate of phi.
+#[test]
+fn a_partial_causal_guess_cannot_reject_a_regular_stage() {
+    let source = compile(
+        "model TrialConductance
+           parameter Real a=0.5;
+           Real R, G, phi, v, e;
+         equation
+           v = time;
+           v = phi*R;
+           R = 1/G;
+           (1-a)*R = a*5;
+           e = der(phi);
+         end TrialConductance;",
+        "TrialConductance",
+    );
+    let result = rumoca_sim::simulate_dae(&source, &rumoca_sim::SimOptions::default())
+        .expect("the actual stage is regular");
+    assert_eq!(result.n_states, 0);
+    for (name, expected) in [("R", 5.0), ("G", 0.2), ("e", 0.2)] {
+        let index = result.names.iter().position(|n| n == name).unwrap();
+        assert!(!result.data[index].is_empty());
+        for value in &result.data[index] {
+            assert!((value - expected).abs() < 1e-10, "{name} = {value}");
+        }
+    }
+}
+
 #[test]
 fn candidate_start_projects_authored_tensor_guesses_without_fixing_them() {
     for (attribute, expected) in [

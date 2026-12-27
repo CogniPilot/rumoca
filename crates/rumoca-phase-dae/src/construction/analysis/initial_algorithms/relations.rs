@@ -26,7 +26,7 @@ use super::*;
 
 /// The shape of one initial equation over discrete coordinates.
 pub(super) enum InitialEquationShape<'flat> {
-    /// `m = e` or `pre(m) = e` with `e` free of discrete coordinates.
+    /// `m = e` or `pre(m) = e` with one candidate value expression.
     Definition(InitialTargetRef<'flat>, &'flat Expression),
     /// `a = b` over two whole discrete coordinates (either side under `pre`).
     Relation(&'flat VarName, &'flat VarName),
@@ -44,7 +44,7 @@ pub(super) fn settle_initial_relations(
     flat: &flat::Model,
     roles: &HashMap<VarName, PlannedRole>,
     relations: &[InitialRelation<'_>],
-    definitions: &mut HashMap<VarName, InitialDiscreteValue>,
+    definitions: &mut InitialDefinitions,
     claimed: &mut HashSet<usize>,
 ) -> Result<(), ToDaeError> {
     if relations.is_empty() {
@@ -140,7 +140,7 @@ fn component_of(edges: &BTreeMap<VarName, BTreeSet<VarName>>, start: &VarName) -
 /// definition, or its start value when it is declared `fixed = true`.
 fn source_value(
     flat: &flat::Model,
-    definitions: &HashMap<VarName, InitialDiscreteValue>,
+    definitions: &InitialDefinitions,
     name: &VarName,
 ) -> Option<InitialDiscreteValue> {
     if let Some(definition) = definitions.get(name) {

@@ -10,6 +10,35 @@ use super::declarations::RebuiltDomain;
 use super::runtime_quotients::RuntimeQuotientReplayPlan;
 use super::variables::{ReservedVariable, TargetVariable};
 
+/// A condition can stand for a guarded comparison in another copy of
+/// the same model arm only if it observes that exact relation. A compound
+/// activation would also depend on the other terms of the condition.
+pub(super) fn guarded_relation_conditions(
+    view: dae::DaeView<'_>,
+) -> std::collections::BTreeMap<u32, u32> {
+    let mut conditions = std::collections::BTreeMap::new();
+    for (_, root) in view.roots() {
+        let relation = view
+            .relation(root.relation())
+            .expect("checked root relation");
+        let expression = relation.expression();
+        if view.model_arm_of(expression).is_none() {
+            continue;
+        }
+        let condition = view
+            .condition(root.activation())
+            .expect("checked root activation");
+        if let dae::ConditionOperation::Relation(id) = condition.operation()
+            && id == root.relation()
+        {
+            conditions
+                .entry(expression.index())
+                .or_insert(root.activation().index());
+        }
+    }
+    conditions
+}
+
 pub(super) fn rebuild_relations<'target>(
     source: dae::DaeView<'_>,
     target: &mut dae::DaeConstruction<'target>,

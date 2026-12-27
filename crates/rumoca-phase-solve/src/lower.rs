@@ -16,6 +16,7 @@ mod clipped_feedback;
 mod literal_power;
 mod matched_projection;
 mod matching_rows;
+mod message_text;
 pub(crate) use literal_power::{LiteralPower, literal_power_plan};
 use matched_projection::{MatchedProjection, lower_algebraic_projection};
 use matching_rows::MatchingRows;
@@ -136,7 +137,7 @@ pub(crate) fn lower_solve_problem(
         row_arithmetic: arithmetic.rows,
     };
     solve::validate_problem_call_references(&problem, &pure_calls)?;
-    crate::proven_tearing::retear_unproven_blocks(&mut problem).map_err(eval_error)?;
+    crate::proven_tearing::retear_unproven_blocks(&mut problem)?;
     clipped_feedback::reduce(
         view,
         &lowered.variables,
@@ -145,18 +146,10 @@ pub(crate) fn lower_solve_problem(
         &mut problem.continuous.implicit_row_targets,
     )?;
     problem.continuous.refresh_owners =
-        crate::continuous_refresh_owners(&mut problem, primary, &pure_calls, profile)
-            .map_err(eval_error)?;
+        crate::continuous_refresh_owners(&mut problem, primary, &pure_calls, profile)?;
     solve::issue_lowered_lists_with_calls(&mut problem, &pure_calls);
     solve::validate_problem_pure_call_sites(&problem, &pure_calls)?;
     Ok((problem, pure_calls, warnings))
-}
-
-fn eval_error(error: rumoca_eval_solve::EvalSolveError) -> LowerError {
-    match error.source_span() {
-        Some(span) => LowerError::contract(error.to_string(), span),
-        None => LowerError::unspanned_non_computable(error.to_string()),
-    }
 }
 
 struct StructuralMatching<'dae> {

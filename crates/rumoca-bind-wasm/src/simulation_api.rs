@@ -50,7 +50,7 @@ pub(crate) fn simulate_model_impl(
 }
 
 /// Compile a model and emit a `{ fmi_component, t_end, dt }` payload for the lazy
-/// diffsol addon (`@cognipilot/rumoca/diffsol`). Lowered with the diffsol
+/// bdf addon (`@cognipilot/rumoca/bdf`). Lowered with the bdf
 /// (`bdf`) solver mode so the structure matches what the addon runs. The
 /// resolved `t_end`/`dt` (from the experiment annotation when the caller passes
 /// 0) travel with the component, since its model description does not carry

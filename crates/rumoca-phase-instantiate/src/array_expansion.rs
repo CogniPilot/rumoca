@@ -32,6 +32,7 @@ pub(super) struct ArrayExpansionScope<'a> {
     pub(super) type_overrides: &'a TypeOverrideMap,
     pub(super) owner_class_id: rumoca_core::InstanceId,
     pub(super) imports: super::ComponentImports<'a>,
+    pub(super) outer_values: super::OuterValues<'a>,
 }
 
 /// Per-element declaration state shared by every domain point of one array.
@@ -285,6 +286,7 @@ fn instantiate_array_element(
             effective_components: scope.effective_components,
             type_overrides: scope.type_overrides,
             imports: scope.imports,
+            outer_values: scope.outer_values,
         },
     );
     ctx.pop_path();

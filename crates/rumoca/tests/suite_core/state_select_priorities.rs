@@ -647,20 +647,39 @@ end Honored;";
     assert_eq!(unhonored.unwrap(), []);
 }
 
+#[test]
+fn smooth_unary_constraints_allow_the_preferred_state() {
+    for function in ["atan", "tanh"] {
+        let source = format!(
+            "model Preferred
+  Real p(stateSelect = StateSelect.prefer, start = 1);
+  Real U;
+equation
+  U = 4*p + {function}(p);
+  der(U) = -U;
+end Preferred;"
+        );
+        assert_eq!(integrated(&source, "Preferred"), ["p"], "{function}");
+        let model = dae(&source, "Preferred");
+        let requests = rumoca_phase_solve::withheld_state_preferences(&model).unwrap();
+        assert!(requests.is_empty(), "{function}: {requests:?}");
+    }
+}
+
 /// A preferred value behind an operation the differentiation rules refuse is
 /// a request that is withheld: the differentiated value stays the state, and
 /// the selection records which declaration was not selected and why.
 #[test]
 fn a_preferred_value_behind_a_refused_derivative_is_recorded_as_withheld() {
-    let source = "model ThroughTanh
+    let source = "model ThroughSinh
   Real p(stateSelect = StateSelect.prefer, start = 1);
   Real U;
 equation
-  U = 4*p + tanh(p);
+  U = 4*p + sinh(p);
   der(U) = -U;
-end ThroughTanh;";
-    assert_eq!(integrated(source, "ThroughTanh"), ["U"]);
-    let (request, message) = withheld(source, "ThroughTanh");
+end ThroughSinh;";
+    assert_eq!(integrated(source, "ThroughSinh"), ["U"]);
+    let (request, message) = withheld(source, "ThroughSinh");
     assert_eq!(request.variable, "p");
     assert!(matches!(
         request.cause,
@@ -671,10 +690,10 @@ end ThroughTanh;";
     ));
     assert_eq!(
         message,
-        "`p` (ThroughTanh.mo:2:3) is not selected: selecting it needs the time derivative of \
-         `tanh(p)` (ThroughTanh.mo:5:13), which has no differentiation rule"
+        "`p` (ThroughSinh.mo:2:3) is not selected: selecting it needs the time derivative of \
+         `sinh(p)` (ThroughSinh.mo:5:13), which has no differentiation rule"
     );
-    let model = dae(source, "ThroughTanh");
+    let model = dae(source, "ThroughSinh");
     let lowered =
         rumoca_phase_solve::lower_solve_model(&model, &std::collections::HashMap::new(), |_| {})
             .unwrap_or_else(|error| panic!("the reducer basis lowers: {error:?}"));
@@ -738,4 +757,49 @@ end ThroughBand;";
         ),
         "{message}"
     );
+}
+
+/// The two speeds have equal accelerations. Resetting the stop while
+/// integrating their difference must change the other speed by the same
+/// amount. The two fixed starts determine the stop's initially unfixed value.
+#[test]
+fn a_preferred_relative_coordinate_survives_reinit_and_keeps_the_fixed_starts() {
+    let source = r#"
+model RelativeReset
+  Real mass(start=1, fixed=true);
+  Real stop(start=0);
+  Real relative(stateSelect=StateSelect.prefer, start=2, fixed=true);
+equation
+  der(mass) = 1;
+  der(stop) = 1;
+  relative = stop - mass;
+  when time > 0.5 then
+    reinit(stop, 0);
+  end when;
+end RelativeReset;
+"#;
+    let model = dae(source, "RelativeReset");
+    let basis = rumoca_phase_solve::integrated_state_names(&model).unwrap();
+    assert_eq!(basis, ["stop", "relative"]);
+    let result = simulate_dae_with_diagnostics(
+        &model,
+        &SimOptions {
+            t_end: 1.0,
+            dt: Some(0.05),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (name, initial, end) in [
+        ("mass", 1.0, -1.5),
+        ("stop", 3.0, 0.5),
+        ("relative", 2.0, 2.0),
+    ] {
+        let values = &result.data[column(&result, name)];
+        assert!((values[0] - initial).abs() < 1e-8, "{name}: {values:?}");
+        assert!(
+            (values.last().unwrap() - end).abs() < 1e-6,
+            "{name}: {values:?}"
+        );
+    }
 }

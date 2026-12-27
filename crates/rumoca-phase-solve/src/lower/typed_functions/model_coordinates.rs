@@ -1,6 +1,6 @@
 //! Aggregate model coordinates captured by shared typed expression lowering.
 
-use super::eager_scope::HomotopyMode;
+use super::eager_scope::ExpressionProjection;
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 use std::collections::HashMap;
@@ -114,10 +114,10 @@ pub(super) fn collect_model_coordinate_types<'dae>(
     Vec<(ModelCoordinateKey<'dae>, dae::ValueTypeId<'dae>)>,
     solve::SolveProgramConstructionError,
 > {
-    HomotopyMode::Reject.collect_coordinates(view, expressions, initial, provenance)
+    ExpressionProjection::Original.collect_coordinates(view, expressions, initial, provenance)
 }
 
-impl HomotopyMode {
+impl ExpressionProjection {
     pub(super) fn collect_coordinates<'dae>(
         self,
         view: dae::DaeView<'dae>,

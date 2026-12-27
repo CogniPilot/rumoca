@@ -1003,11 +1003,45 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 parts.push(self.assertion_message_conversion(owner, value, format, call_span)?);
                 Ok(())
             }
+            dae::ExpressionOperation::Coordinate(
+                dae::CoordinateView::FunctionParameter(_) | dae::CoordinateView::Parameter(_),
+            ) if node.value_type().scalar_type() == dae::ScalarType::String => {
+                let value = self.assertion_text(owner, message, node.provenance().span())?;
+                parts.push(solve::SolveEventMessagePart::Text(value));
+                Ok(())
+            }
             _ => Err(LowerError::unsupported(
                 "a function-assertion message requires String literals, concatenation, or checked String conversions",
                 node.provenance().span(),
             )),
         }
+    }
+
+    fn assertion_text(
+        &self,
+        owner: &AssertionMessageOwner<'_, 'dae>,
+        message: dae::ExprId<'dae>,
+        span: Span,
+    ) -> Result<String, LowerError> {
+        let mut frames = Vec::new();
+        if let AssertionMessageOwner::Specialized {
+            assertion,
+            invocation,
+            ..
+        } = owner
+        {
+            frames.extend_from_slice(assertion.text_calls.as_deref().unwrap_or_default());
+            if let TypedCallInvocation::Call { call, .. } = invocation {
+                frames.push(*call);
+            }
+        }
+        frames.extend(self.function_arguments.iter().rev().map(|frame| frame.call));
+        crate::lower::message_text::resolve(self.view, message, &frames).ok_or_else(|| {
+            LowerError::unsupported(
+                "a String input in a function assertion needs statically known text",
+                span,
+            )
+        })
     }
 
     fn assertion_message_conversion(

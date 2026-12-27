@@ -19,6 +19,28 @@ package Structural
   equation
     der(x) = -k*x;
   end Dimension;
+  model CarriedExtent
+    parameter Integer n = 3;
+    parameter Integer width = n;
+    parameter Real weight[width] = {2,4,6};
+    parameter Real gain = 1;
+    Real y;
+  algorithm
+    y := 0;
+    for i in 1:n loop
+      y := y + gain*weight[i];
+    end for;
+  end CarriedExtent;
+  model IndependentCount
+    parameter Integer n = 3;
+    parameter Real weight[3] = {2,4,6};
+    Real y;
+  algorithm
+    y := 0;
+    for i in 1:n loop
+      y := y + weight[i];
+    end for;
+  end IndependentCount;
   model Range
     parameter Integer m = 2;
     parameter Integer n = 3;
@@ -186,6 +208,22 @@ fn evaluable(model: &dae::Dae) -> Vec<String> {
 #[test]
 fn a_dimension_parameter_is_structural_and_an_unrelated_one_stays_settable() {
     assert_eq!(evaluable(&compile("Structural.Dimension")), ["n"]);
+}
+
+#[test]
+fn a_carried_loop_sees_the_fixed_extent_and_its_binding_before_unrolling() {
+    let model = "Structural.CarriedExtent";
+    assert_eq!(evaluable(&compile(model)), ["n", "width"]);
+    assert_eq!(final_value_with(model, &[("gain", 2.0)]), 24.0);
+}
+
+#[test]
+fn an_unrelated_array_extent_does_not_freeze_a_loop_count() {
+    let error = refusal("Structural.IndependentCount");
+    assert!(
+        error.contains("iterations are fixed at translation"),
+        "{error}"
+    );
 }
 
 #[test]

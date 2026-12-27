@@ -10,3 +10,5 @@ rateLimit
 squareRootRamp
 norm
 fusedMultiplyAdd
+hashAP
+seedFromHost

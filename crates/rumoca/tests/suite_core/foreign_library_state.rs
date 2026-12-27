@@ -210,8 +210,18 @@ fn unordered_library_state_accesses_are_refused() {
             "inside an expression",
         ),
         (
-            "InWhenEquation",
-            "equation\n  when sample(0, 0.1) then\n    r = impureRandom(id);\n  end when;",
+            "UnorderedEquations",
+            "equation when sample(0, 0.1) then r = impureRandom(id); s = impureRandom(id); end when;",
+            "EF036",
+        ),
+        (
+            "MixedSections",
+            "algorithm when sample(0, 0.1) then r := impureRandom(id); end when; equation when sample(0, 0.1) then s = impureRandom(id); end when;",
+            "EF036",
+        ),
+        (
+            "NestedDraw",
+            "equation when sample(0, 0.1) then r = 2 * impureRandom(id); end when;",
             "EF036",
         ),
     ];
@@ -280,4 +290,18 @@ fn impure_call_contexts_are_proven_before_threading() {
         after(&result, "r", 0.0).to_bits(),
         expected_draws(1)[0].to_bits()
     );
+}
+
+#[test]
+fn a_single_when_equation_draws_once_per_instant() {
+    let source = model(
+        "EquationDraw",
+        "parameter Integer id = initialize(5); discrete Real r;",
+        "equation when {initial(), sample(0.1, 0.1)} then r = impureRandom(id); end when;",
+    );
+    let result = simulate(&source, "EquationDraw", 0.25).expect("EquationDraw simulates");
+    for (index, expected) in expected_draws(3).into_iter().enumerate() {
+        let actual = after(&result, "r", index as f64 * 0.1);
+        assert_eq!(actual.to_bits(), expected.to_bits(), "draw {index}");
+    }
 }

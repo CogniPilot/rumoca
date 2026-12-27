@@ -4,8 +4,8 @@
 // simulation workflows) must stay small and universal. The GALEC → eFMI
 // Algorithm Code (.alg) + GALEC-derived embedded C projection ships as a
 // *separate* module (`rumoca_bind_wasm_galec.js`) that is imported only when a
-// user actually selects a GALEC codegen target. This mirrors the lazy diffsol
-// addon (`rumoca_diffsol.js`) and keeps the core module untouched.
+// user actually selects a GALEC codegen target. This mirrors the lazy bdf
+// addon (`rumoca_bdf.js`) and keeps the core module untouched.
 //
 // Usage (the main module does NOT need to be initialized first — the addon
 // carries its own in-memory compile + projection):

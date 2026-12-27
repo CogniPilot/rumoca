@@ -201,7 +201,7 @@ fn sides<'dae>(
     {
         return None;
     }
-    let (lhs, rhs) = crate::model_values::equation_sides(view, family.bodies().get(0)?)?;
+    let (lhs, rhs) = rumoca_phase_structural::equation_sides(view, family.bodies().get(0)?)?;
     [lhs, rhs]
         .into_iter()
         .all(|side| {

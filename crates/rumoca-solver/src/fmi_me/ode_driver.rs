@@ -22,6 +22,41 @@ use super::integrator::{
     MeIntegrationError, MeIntegratorBackend, MeNumericalSetup, MeStepProposal, sample_complete,
 };
 
+type JacobianProduct = dyn Fn(f64, &[f64], &[f64], &mut [f64]) -> Result<(), String>;
+
+/// An analytic action of the state Jacobian for a standalone ODE. Every
+/// entry is structural, so an external system need not supply a sparsity
+/// proof. Derivative-only systems retain the default absence of this capability.
+pub struct DenseOdeJacobian {
+    columns: Vec<Vec<usize>>,
+    product: Box<JacobianProduct>,
+}
+
+impl DenseOdeJacobian {
+    /// The callback writes `J(time, state) * seed` into its last argument.
+    pub fn new(
+        width: usize,
+        product: impl Fn(f64, &[f64], &[f64], &mut [f64]) -> Result<(), String> + 'static,
+    ) -> Result<Self, MeIntegrationError> {
+        let allocation = || MeIntegrationError::Allocation {
+            context: "dense ODE linearization",
+            entries: width.saturating_mul(width),
+        };
+        let mut columns = Vec::new();
+        columns.try_reserve_exact(width).map_err(|_| allocation())?;
+        for _ in 0..width {
+            let mut rows = Vec::new();
+            rows.try_reserve_exact(width).map_err(|_| allocation())?;
+            rows.extend(0..width);
+            columns.push(rows);
+        }
+        Ok(Self {
+            columns,
+            product: Box::new(product),
+        })
+    }
+}
+
 /// A continuous system `y' = f(t, y)` of fixed width.
 pub trait ContinuousOde {
     /// Number of continuous states.
@@ -29,6 +64,11 @@ pub trait ContinuousOde {
 
     /// Write `f(time, state)` into `out`; a failure is a rendered message.
     fn derivatives_into(&self, time: f64, state: &[f64], out: &mut [f64]) -> Result<(), String>;
+
+    /// Optional analytic state linearization of the same system.
+    fn jacobian(&self) -> Option<&DenseOdeJacobian> {
+        None
+    }
 
     /// The states whose derivatives the system can evaluate at a point that
     /// differs from its last full evaluation only in the other states (see
@@ -80,16 +120,26 @@ impl MeDerivativeComponent for OdeComponent {
 
     fn directional_derivative_into(
         &self,
-        _time: f64,
-        _states: &[f64],
+        time: f64,
+        states: &[f64],
         _event_boundary: Option<f64>,
-        _seed: &[f64],
-        _out: &mut [f64],
+        seed: &[f64],
+        out: &mut [f64],
     ) -> Result<(), MeError> {
-        Err(MeError::DirectionalDerivativeUnavailable {
-            reason: "a derived sensitivity system supplies no second-order linearization"
-                .to_owned(),
-        })
+        let Some(jacobian) = self.system.jacobian() else {
+            return Err(MeError::DirectionalDerivativeUnavailable {
+                reason: "a derived sensitivity system supplies no second-order linearization"
+                    .to_owned(),
+            });
+        };
+        (jacobian.product)(time, states, seed, out)
+            .map_err(|message| MeError::Evaluation { message })?;
+        if let Some(index) = out.iter().position(|value| !value.is_finite()) {
+            return Err(MeError::Evaluation {
+                message: format!("Jacobian product {index} is not finite at t={time}"),
+            });
+        }
+        Ok(())
     }
 
     fn discards_failed_trials(&self) -> bool {
@@ -97,7 +147,9 @@ impl MeDerivativeComponent for OdeComponent {
     }
 
     fn state_jacobian_columns(&self) -> Option<&[Vec<usize>]> {
-        None
+        self.system
+            .jacobian()
+            .map(|jacobian| jacobian.columns.as_slice())
     }
 
     fn kinematic_states(&self) -> &[usize] {
@@ -223,6 +275,12 @@ pub fn integrate_ode(
     mut observer: impl FnMut(&OdeInterval<'_>) -> Result<(), String>,
 ) -> Result<(), OdeDriveError> {
     let width = system.width();
+    if system
+        .jacobian()
+        .is_some_and(|jacobian| jacobian.columns.len() != width)
+    {
+        return Err(MeIntegrationError::contract("the ODE and Jacobian widths disagree").into());
+    }
     let setup = MeNumericalSetup::new(
         run.relative_tolerance,
         run.absolute_tolerance,
@@ -330,6 +388,61 @@ mod tests {
             out[0] = -state[0];
             Ok(())
         }
+    }
+
+    struct LinearizedDecay(DenseOdeJacobian);
+
+    impl ContinuousOde for LinearizedDecay {
+        fn width(&self) -> usize {
+            Decay.width()
+        }
+
+        fn derivatives_into(
+            &self,
+            time: f64,
+            state: &[f64],
+            out: &mut [f64],
+        ) -> Result<(), String> {
+            Decay.derivatives_into(time, state, out)
+        }
+
+        fn jacobian(&self) -> Option<&DenseOdeJacobian> {
+            Some(&self.0)
+        }
+    }
+
+    #[test]
+    fn a_mismatched_dense_jacobian_is_refused_before_plugin_construction() {
+        let wrong = DenseOdeJacobian::new(2, |_, _, _, _| unreachable!()).unwrap();
+        let system = Rc::new(LinearizedDecay(wrong));
+        let error = integrate_ode(system, &run(1.0), &|_| unreachable!(), |_| Ok(()))
+            .expect_err("the system has only one state");
+        assert!(error.to_string().contains("widths disagree"), "{error}");
+    }
+
+    #[test]
+    fn a_nonfinite_dense_product_latches_the_component_error() {
+        let jacobian = DenseOdeJacobian::new(1, |_, _, _, out| {
+            out[0] = f64::INFINITY;
+            Ok(())
+        })
+        .unwrap();
+        let controller = MeDerivativeController::over_component(Box::new(OdeComponent {
+            system: Rc::new(LinearizedDecay(jacobian)),
+        }));
+        let handle = controller.issue_handle();
+        let _window = controller.activate();
+        assert_eq!(handle.state_jacobian_columns().unwrap(), &[vec![0]]);
+        let mut out = [0.0];
+        handle.solver_jacobian_action_into(0.0, &[1.0], &[1.0], &mut out);
+        assert!(out[0].is_nan());
+        let error = controller.take_error().expect("nonfinite product latched");
+        assert!(
+            error
+                .to_string()
+                .contains("Jacobian product 0 is not finite"),
+            "{error}"
+        );
     }
 
     /// A system whose derivative refuses to evaluate.

@@ -276,21 +276,19 @@ fn lower_variable_attributes<'dae>(
     let is_native_table_handle = context.native_table_ids.contains_key(&variable.flat.name);
     let start = if is_native_table_handle {
         None
+    } else if variable.flat.start.is_none() && needs_default_start(variable) {
+        Some(default_start_expression(
+            construction,
+            variable.scalar_type,
+            variable.flat.source_span,
+        )?)
     } else {
-        match variable.flat.start.as_ref() {
-            Some(start) => Some(lower_variable_attribute_expression(
-                construction,
-                context,
-                variable,
-                start,
-            )?),
-            None if needs_default_start(variable) => Some(default_start_expression(
-                construction,
-                variable.scalar_type,
-                variable.flat.source_span,
-            )?),
-            None => None,
-        }
+        lower_optional_variable_attribute(
+            construction,
+            context,
+            variable,
+            variable.flat.start.as_ref(),
+        )?
     };
     let min = lower_optional_variable_attribute(
         construction,
@@ -312,7 +310,14 @@ fn lower_variable_attributes<'dae>(
     )?;
     let derived_parameter = context.derived_parameters.contains_key(&variable.flat.name)
         || context.initial_parameters.contains_key(&variable.flat.name);
-    let causality = if derived_parameter {
+    let input = context
+        .flat
+        .initialization_inputs
+        .get(&variable.flat.instance_id)
+        .copied();
+    let causality = if input.is_some() {
+        dae::VariableCausality::Local
+    } else if derived_parameter {
         dae::VariableCausality::CalculatedParameter
     } else {
         variable_causality(variable.flat, variable.role, context.flat)
@@ -348,6 +353,7 @@ fn lower_variable_attributes<'dae>(
         causality,
         declared_causality: declared_causality(&variable.flat.causality),
         is_tunable: matches!(variable.role, RuntimeVariableRole::Parameter)
+            && input.is_none()
             && !derived_parameter
             && !variable.flat.evaluate
             && !context.evaluable_parameters.contains(&variable.flat.name),
@@ -361,7 +367,10 @@ fn lower_variable_attributes<'dae>(
         evaluable: matches!(variable.role, RuntimeVariableRole::Parameter)
             && binding.is_some()
             && context.evaluable_parameters.contains(&variable.flat.name),
-        origin: dae::VariableOrigin::Source,
+        origin: input.map_or(
+            dae::VariableOrigin::Source,
+            dae::VariableOrigin::InitializationInput,
+        ),
     })
 }
 

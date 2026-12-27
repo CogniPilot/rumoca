@@ -147,3 +147,60 @@ end LocalLayout;
         assert!((actual - 3.0 * (1.0 + t)).abs() < 1e-10);
     }
 }
+
+#[test]
+fn colon_output_can_take_its_shape_from_protected_operands() {
+    // MLS §12.4.5. Shapes precede execution, values do not.
+    let source = r#"
+    model LocalShape
+      function props
+        input Real x;
+        output Real a[:];
+        output Real b[:];
+      protected
+        Real p;
+        Real v[2];
+      algorithm
+        p := 3*x;
+        v := {x, p};
+        a := {x + p, p - x};
+        b := v;
+      end props;
+      function extract
+        input Real x;
+        output Real y;
+      protected
+        Real v[:];
+      algorithm
+        v := props(x);
+        y := v[2];
+      end extract;
+      Real extracted = extract(1 + time);
+      Real first[2];
+      Real second[2];
+    equation
+      (first, second) = props(1 + time);
+    end LocalShape;
+    "#;
+    let mut session = Session::default();
+    session.add_document("LocalShape.mo", source).unwrap();
+    let model = session.compile_model("LocalShape").unwrap();
+    let result = simulate_dae(&model.dae, &SimOptions::default()).unwrap();
+    for (name, scale) in [
+        ("extracted", 2.0),
+        ("first[1]", 4.0),
+        ("first[2]", 2.0),
+        ("second[1]", 1.0),
+        ("second[2]", 3.0),
+    ] {
+        let column = result.names.iter().position(|n| n == name).unwrap();
+        for (t, actual) in result.times.iter().zip(&result.data[column]) {
+            assert!((actual - scale * (1.0 + t)).abs() < 1e-10);
+        }
+    }
+    let mut invalid = Session::default();
+    invalid
+        .add_document("LocalShape.mo", &source.replace("p := 3*x;", ""))
+        .unwrap();
+    assert!(invalid.compile_model("LocalShape").is_err());
+}

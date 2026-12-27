@@ -8,6 +8,17 @@
 
 pub(crate) use rumoca_core::{first_path_segment_without_index, strip_array_index};
 
+/// Preserve the empty-segment normalization of a component path while
+/// borrowing already canonical flat keys.
+pub(crate) fn normalized_path(path: &str) -> std::borrow::Cow<'_, str> {
+    if path.starts_with('.') || path.ends_with('.') || path.contains("..") {
+        return rumoca_core::ComponentPath::from_flat_path(path)
+            .to_flat_string()
+            .into();
+    }
+    path.into()
+}
+
 /// Final top-level segment of a rendered name.
 pub(crate) fn leaf_segment(name: &str) -> &str {
     rumoca_core::top_level_last_segment(name)

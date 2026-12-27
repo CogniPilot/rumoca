@@ -71,6 +71,16 @@ pub trait CompiledSolveExpression {
         Ok(None)
     }
 
+    /// Bind the complete output of each listed program in order, including
+    /// repeated indices. An unavailable entry declines before any execution.
+    fn bind_programs(
+        &self,
+        _source: &solve::ScalarProgramBlock,
+        _programs: &[usize],
+    ) -> Result<Option<Rc<dyn CompiledSolveExpression>>, String> {
+        Ok(None)
+    }
+
     /// Execute all local outputs of one retained source program. A decline
     /// occurs before execution; admitted execution errors must propagate.
     fn call_program_outputs(

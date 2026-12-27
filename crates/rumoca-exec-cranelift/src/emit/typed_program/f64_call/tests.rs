@@ -477,3 +477,213 @@ fn checked_f64_large_aggregate_guard_preserves_first_fault_and_publication() {
     call.call(&[&input], &mut output).unwrap();
     assert_eq!(output.map(f64::to_bits), input.map(f64::to_bits));
 }
+
+fn updated_table(dynamic_cell: bool) -> solve::SolvePureCallTable {
+    let grid = solve::SolveValueType::tensor(real().element_type(), vec![8, 4]).unwrap();
+    solve::SolvePureCallTable::construct(profile(), |table| {
+        table.add_owner(
+            solve::SolvePureCallIdentity::issued(NonZeroU64::new(1).unwrap()),
+            vec![real()],
+            vec![
+                solve::SolvePureCallOutput::result(grid),
+                solve::SolvePureCallOutput::result(real()),
+            ],
+            at(),
+            |b, inputs, outputs| {
+                let input = b.load(inputs[0], at())?;
+                let shared = b.constant(solve::SolveValue::real(profile(), -0.0), at())?;
+                let small =
+                    b.constant(solve::SolveValue::real(profile(), f64::from_bits(1)), at())?;
+                let last = if dynamic_cell { input } else { small };
+                let row = b.construct_aggregate(&[shared, small, shared, last], vec![4], at())?;
+                let grid = b.construct_aggregate(&[row; 8], vec![8, 4], at())?;
+                let one = b.constant(solve::SolveValue::integer(profile(), 1).unwrap(), at())?;
+                let updated = b.update_element(grid, input, &[one, one], at())?;
+                b.store(outputs[0], updated, at())?;
+                b.store(outputs[1], shared, at())
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn literal_tables_keep_private_storage_and_shared_scalar_readers() {
+    for dynamic in [false, true] {
+        let table = updated_table(dynamic);
+        let (mut call, report) = crate::record_expansion_report(|| {
+            CompiledCheckedF64Call::compile(&table, &table.owners()[0].call_site(), &[1]).unwrap()
+        });
+        drop(table);
+        assert!(report.complete);
+        let copied = report
+            .entries
+            .iter()
+            .any(|entry| entry.path == "literal-table");
+        assert_eq!(copied, !dynamic);
+        for input in [11.0_f64, -8.0] {
+            let mut output = [42.0_f64; 33];
+            call.call(&[&[input]], &mut output).unwrap();
+            let small = f64::from_bits(1);
+            let last = if dynamic { input } else { small };
+            let mut expected = [-0.0, small, -0.0, last].repeat(8);
+            expected[0] = input;
+            expected.push(-0.0);
+            for (value, expected) in output.into_iter().zip(expected) {
+                assert_eq!(value.to_bits(), expected.to_bits());
+            }
+        }
+    }
+}
+
+fn reordered_rows(width: u32) -> solve::SolvePureCallTable {
+    let row = solve::SolveValueType::tensor(real().element_type(), vec![width]).unwrap();
+    let grid = solve::SolveValueType::tensor(real().element_type(), vec![3, width]).unwrap();
+    solve::SolvePureCallTable::construct(profile(), |table| {
+        table.add_owner(
+            solve::SolvePureCallIdentity::issued(NonZeroU64::new(1).unwrap()),
+            vec![row.clone(), row],
+            vec![solve::SolvePureCallOutput::result(grid)],
+            at(),
+            |b, inputs, outputs| {
+                let a = b.load(inputs[0], at())?;
+                let b_row = b.load(inputs[1], at())?;
+                let rows = b.construct_aggregate(&[b_row, a, b_row], vec![3, width], at())?;
+                b.store(outputs[0], rows, at())
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn dynamic_aggregate_copies_checked_segments_bit_for_bit() {
+    for width in [1, 7, 16, 17, 64] {
+        let table = reordered_rows(width);
+        let width = width as usize;
+        let (mut call, report) = crate::record_expansion_report(|| {
+            CompiledF64Call::compile(&table, &table.owners()[0].call_site(), &[width, width])
+                .unwrap()
+        });
+        let a: Vec<_> = (0..width).map(|i| -(i as f64)).collect();
+        let b: Vec<_> = (0..width)
+            .map(|i| f64::from_bits(0x7ff8_0000_0000_0100 + i as u64))
+            .collect();
+        let mut output = vec![0.0; 3 * width];
+        for (left, right) in [(&a, &b), (&b, &a)] {
+            call.call(&[left, right], &mut output).unwrap();
+            for (actual, expected) in output.chunks_exact(width).zip([right, left, right]) {
+                assert!(
+                    actual
+                        .iter()
+                        .zip(expected)
+                        .all(|(x, y)| x.to_bits() == y.to_bits())
+                );
+            }
+        }
+        assert!(report.complete);
+        let assembly = report
+            .entries
+            .iter()
+            .find(|entry| entry.kind == "ConstructAggregate")
+            .unwrap();
+        // Short segments need at most a load and a store for each cell.
+        // Longer segments are block moves, independent of their width.
+        assert!(
+            assembly.instructions <= 2 * assembly.elements,
+            "{assembly:?}"
+        );
+    }
+}
+
+fn window_table(columns: u32) -> solve::SolvePureCallTable {
+    use solve::ProgramTensorViewAxis as Axis;
+    let grid = solve::SolveValueType::tensor(real().element_type(), vec![2, 4, 10]).unwrap();
+    let part = solve::SolveValueType::tensor(real().element_type(), vec![2, columns]).unwrap();
+    solve::SolvePureCallTable::construct(profile(), |table| {
+        table.add_owner(
+            solve::SolvePureCallIdentity::issued(NonZeroU64::new(1).unwrap()),
+            vec![grid.clone(), real(), real(), part.clone()],
+            vec![
+                solve::SolvePureCallOutput::result(part),
+                solve::SolvePureCallOutput::result(grid),
+            ],
+            at(),
+            |b, inputs, outputs| {
+                let tensor = b.load(inputs[0], at())?;
+                let plane = b.load(inputs[1], at())?;
+                let start = b.load(inputs[2], at())?;
+                let data = b.load(inputs[3], at())?;
+                let convert = solve::SolveConversionOperator::RealToIntegerTowardZero;
+                let axes = [
+                    Axis::Index(b.convert(convert, plane, at())?),
+                    Axis::Window {
+                        start: b.convert(convert, start, at())?,
+                        extent: 2,
+                    },
+                    Axis::Span {
+                        origin: 10 - columns,
+                        extent: columns,
+                    },
+                ];
+                let view = b.project_view(tensor, &axes, at())?;
+                b.store(outputs[0], view, at())?;
+                let updated = b.update_view(tensor, data, &axes, at())?;
+                b.store(outputs[1], updated, at())
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn dynamic_views_copy_only_the_checked_cells_and_fail_atomically() {
+    let original: Vec<_> = (0..80).map(f64::from).collect();
+    for columns in [1_usize, 7, 10] {
+        let table = window_table(columns as u32);
+        let (mut call, report) = crate::record_expansion_report(|| {
+            CompiledCheckedF64Call::compile(
+                &table,
+                &table.owners()[0].call_site(),
+                &[80, 2, 2 * columns],
+            )
+            .unwrap()
+        });
+        assert!(report.complete);
+        for kind in ["ProjectView", "UpdateView"] {
+            let entry = report.entries.iter().find(|e| e.kind == kind).unwrap();
+            assert_eq!(entry.path == "contiguous-view", columns == 10);
+        }
+        let data: Vec<_> = (0..2 * columns).map(|i| -100.0 - i as f64).collect();
+        let mut output = vec![42.0; 80 + data.len()];
+        for point in [[2., 3.], [1., 1.], [0., 3.], [2., 4.], [-1., 1.], [1., 2.]] {
+            let before = output.clone();
+            let result = call.call(&[&original, &point, &data], &mut output);
+            if point[0] < 1.0 || point[1] > 3.0 {
+                assert!(matches!(
+                    result,
+                    Err(CompileError::SourceOperation {
+                        kind: crate::NativeSourceFault::TensorIndex,
+                        ..
+                    })
+                ));
+                assert_eq!(output, before);
+                continue;
+            }
+            result.unwrap();
+            let start = 40 * (point[0] as usize - 1) + 10 * point[1] as usize - columns;
+            let mut expected = original.clone();
+            for row in 0..2 {
+                let source = start + row * 10;
+                let cells = source..source + columns;
+                let packed = row * columns..(row + 1) * columns;
+                assert_eq!(output[packed.clone()], original[cells.clone()]);
+                expected[cells].copy_from_slice(&data[packed]);
+            }
+            assert_eq!(output[data.len()..], expected);
+        }
+    }
+}

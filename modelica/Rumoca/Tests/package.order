@@ -91,7 +91,8 @@ RollingContactTests
 WorldObstacleContractTests
 YawBoxTests
 WorldContactTests
-ParsingTests
+IOTests
+MATTests
 MeshContactTests
 CruiserDownfloodingTests
 MeshPlaneWitnessTests

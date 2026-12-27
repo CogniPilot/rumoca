@@ -207,7 +207,8 @@ pub(crate) use construction_checks::{
 /// start; a dump without it would initialize differently.
 /// 60 adds the positional `runtime_axes` column to value types. Fixed shapes
 /// encode `None`. Runtime descriptors carry their declared axis constraints.
-pub const DAE_SCHEMA_VERSION: u16 = 60;
+/// 61 carries the binary scale of each exact periodic sample interval.
+pub const DAE_SCHEMA_VERSION: u16 = 61;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;
@@ -360,6 +361,7 @@ pub enum VariableOrigin {
     #[default]
     Source,
     Generated,
+    InitializationInput(rumoca_core::initialization_input::InitializationInput),
 }
 
 /// Declared physical attributes of a variable: the connector prefixes

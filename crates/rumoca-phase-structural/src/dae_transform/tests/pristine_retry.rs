@@ -21,12 +21,12 @@ fn sequential(model: &dae::Dae) -> Result<PreparedDae<'_>, StructuralError> {
     crate::dae_transform::pristine_retry::reduce_singular(model, singular, reusable, &mut recorder)
 }
 
-/// Pass A reduces this fixture, so pass B's result is not needed. This B
+/// Direct demotion sorts this fixture, so pass B's result is not needed. This B
 /// waits for its cancel flag and then returns an error: were it read, the
 /// outcome would be that error instead of the reduction.
 #[test]
 fn a_pass_b_that_is_not_needed_is_cancelled_and_never_read() {
-    let model = independent_holonomic_model();
+    let model = constrained_state_model(false, FixtureFeatures::default()).0;
     let (singular, reusable) = first_round(&model);
     let saw_cancel = AtomicBool::new(false);
     let speculative = crate::dae_transform::pristine_retry::speculative_rounds(
@@ -43,17 +43,17 @@ fn a_pass_b_that_is_not_needed_is_cancelled_and_never_read() {
             Err(StructuralError::EmptySystem)
         },
     )
-    .expect("pass A reduces the fixture; the poisoned pass B is not read");
+    .expect("direct demotion sorts the fixture; the poisoned pass B is not read");
     assert!(saw_cancel.load(Ordering::Relaxed), "pass B is cancelled");
     let sequential = sequential(&model).expect("the sequential rounds reduce the fixture");
     assert_prepared_dae_matches(&sequential, &speculative);
 }
 
-/// A pass B that panics while pass A reduces is dropped unread: the outcome
+/// A pass B that panics while direct demotion sorts is dropped unread: the outcome
 /// is the sequential one, and the panic never reaches the caller.
 #[test]
 fn a_pass_b_panic_is_dropped_when_pass_b_is_not_needed() {
-    let model = independent_holonomic_model();
+    let model = constrained_state_model(false, FixtureFeatures::default()).0;
     let (singular, reusable) = first_round(&model);
     let speculative = crate::dae_transform::pristine_retry::speculative_rounds(
         &model,
@@ -61,12 +61,32 @@ fn a_pass_b_panic_is_dropped_when_pass_b_is_not_needed() {
         reusable,
         &mut (),
         |_| {
-            panic!("pass B fails while pass A reduces");
+            panic!("pass B fails while direct demotion sorts");
         },
     )
-    .expect("pass A reduces the fixture; the panicking pass B is not read");
+    .expect("direct demotion sorts the fixture; the panicking pass B is not read");
     let sequential = sequential(&model).expect("the sequential rounds reduce the fixture");
     assert_prepared_dae_matches(&sequential, &speculative);
+}
+
+/// With no direct demotion, the pristine pass is the only holonomic pass.
+/// An injected failure must reach the caller instead of being discarded in
+/// favor of a duplicate reduction on the foreground thread.
+#[test]
+fn the_undemoted_model_uses_the_pristine_result() {
+    let model = independent_holonomic_model();
+    let (singular, reusable) = first_round(&model);
+    let outcome = crate::dae_transform::pristine_retry::speculative_rounds(
+        &model,
+        singular,
+        reusable,
+        &mut (),
+        |_| Err(StructuralError::EmptySystem),
+    );
+    assert!(matches!(outcome, Err(StructuralError::EmptySystem)));
+    let ordinary = prepare_for_solve(&model).expect("the pristine pass reduces the fixture");
+    let sequential = sequential(&model).expect("the sequential rounds reduce the fixture");
+    assert_prepared_dae_matches(&sequential, &ordinary);
 }
 
 /// Pass A stalls on a demoted model here, so pass B's result is read: the
@@ -130,7 +150,7 @@ fn a_pass_b_gets_the_command_stack() {
         }
         deep(levels - 1) + usize::from(std::hint::black_box(&frame)[1])
     }
-    let model = independent_holonomic_model();
+    let model = constrained_state_model(false, FixtureFeatures::default()).0;
     let (singular, reusable) = first_round(&model);
     let speculative = crate::dae_transform::pristine_retry::speculative_rounds(
         &model,
@@ -143,7 +163,7 @@ fn a_pass_b_gets_the_command_stack() {
             Err(StructuralError::EmptySystem)
         },
     )
-    .expect("pass A reduces the fixture; pass B's error is not read");
+    .expect("direct demotion sorts the fixture; pass B's error is not read");
     let sequential = sequential(&model).expect("the sequential rounds reduce the fixture");
     assert_prepared_dae_matches(&sequential, &speculative);
 }

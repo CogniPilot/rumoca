@@ -6,6 +6,7 @@ mod colored_rows;
 mod column_gradient;
 mod combined_names;
 mod converged_correction;
+mod coupled_tears;
 mod declined_singleton;
 mod failed_trials;
 mod manifold;
@@ -134,6 +135,27 @@ struct ReverseOrderedResistorModel {
     voltage: f64,
     resistance: f64,
     plan: solve::AlgebraicProjectionPlan,
+}
+
+#[test]
+fn selected_residual_scratch_is_overwritten_in_requested_order() {
+    let model = ReverseOrderedResistorModel {
+        voltage: 12.0,
+        resistance: 3.0,
+        plan: Default::default(),
+    };
+    let mut values = [f64::NAN; 3];
+    for (point, expected) in [([1.0, 6.0], [-6.0, 3.0, -6.0]), ([4.0, 12.0], [0.0; 3])] {
+        write_selected_residual_rows(
+            &model,
+            (&point, &[], 0.0),
+            &[1, 0, 1],
+            "selected test rows",
+            &mut values,
+        )
+        .unwrap();
+        assert_eq!(values, expected);
+    }
 }
 
 impl ImplicitProjectionModel for ReverseOrderedResistorModel {
@@ -1833,12 +1855,7 @@ fn project_initial_variables_solves_fixed_false_parameter_unknown() {
 
 #[test]
 fn nudge_singular_zero_seed_advances_only_vanished_zero_columns() {
-    let block = solve::AlgebraicProjectionBlock {
-        rows: vec![0, 1],
-        y_indices: vec![2, 3],
-        tearing: None,
-        alternate_charts: Vec::new(),
-    };
+    let indices = [2, 3];
     let scales = vec![1.0, 4.0];
 
     // Column 0 (unknown y[2]) vanishes at the seed while column 1 (unknown y[3])
@@ -1846,7 +1863,9 @@ fn nudge_singular_zero_seed_advances_only_vanished_zero_columns() {
     // live-column zero is a determined value and is left untouched.
     let jacobian = DMatrix::from_row_slice(2, 2, &[0.0, 1.0, 0.0, 2.0]);
     let mut y = vec![0.0, 0.0, 0.0, 0.0];
-    assert!(nudge_singular_zero_seed(&mut y, &block, &jacobian, &scales));
+    assert!(nudge_singular_zero_seed(
+        &mut y, &indices, &jacobian, &scales
+    ));
     assert_eq!(y[2], 1.0, "vanished-column zero seed advances to +scale");
     assert_eq!(
         y[3], 0.0,
@@ -1857,7 +1876,9 @@ fn nudge_singular_zero_seed_advances_only_vanished_zero_columns() {
     // zero seed advances to that unknown's +scale.
     let jacobian = DMatrix::from_row_slice(2, 2, &[0.0, 0.0, 0.0, 0.0]);
     let mut y = vec![0.0, 0.0, -5.0, 0.0];
-    assert!(nudge_singular_zero_seed(&mut y, &block, &jacobian, &scales));
+    assert!(nudge_singular_zero_seed(
+        &mut y, &indices, &jacobian, &scales
+    ));
     assert_eq!(y[2], -5.0, "a nonzero seed keeps its chosen branch");
     assert_eq!(y[3], 4.0, "a vanished-column zero seed advances to +scale");
 
@@ -1865,7 +1886,7 @@ fn nudge_singular_zero_seed_advances_only_vanished_zero_columns() {
     let jacobian = DMatrix::from_row_slice(2, 2, &[3.0, 1.0, 1.0, 2.0]);
     let mut y = vec![0.0, 0.0, 0.0, 7.0];
     assert!(!nudge_singular_zero_seed(
-        &mut y, &block, &jacobian, &scales
+        &mut y, &indices, &jacobian, &scales
     ));
     assert_eq!(y[2], 0.0);
     assert_eq!(y[3], 7.0);

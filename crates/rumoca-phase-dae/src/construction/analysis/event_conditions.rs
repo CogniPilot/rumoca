@@ -153,13 +153,7 @@ pub(super) fn evaluate_sample_schedule(
         },
     };
     let interval = evaluate_clock_seconds(interval, constants, "sample interval", span)?;
-    let phase = ClockRational::from_seconds(start).map_err(|error| {
-        ToDaeError::unsupported_runtime_operator("sample", error.to_string(), span)
-    })?;
-    let period = ClockRational::from_seconds(interval).map_err(|error| {
-        ToDaeError::unsupported_runtime_operator("sample", error.to_string(), span)
-    })?;
-    let lattice = ClockLattice::new(period, phase).map_err(|error| {
+    let lattice = ClockLattice::from_seconds(interval, start).map_err(|error| {
         ToDaeError::unsupported_runtime_operator("sample", error.to_string(), span)
     })?;
     let schedule = match anchor {

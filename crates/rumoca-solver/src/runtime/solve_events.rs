@@ -112,6 +112,19 @@ pub(crate) fn event_eval_params_with_relation_overrides(
     p: &[f64],
 ) -> Result<Vec<f64>, RuntimeSolveError> {
     let mut event_eval_p = runtime_event_copy_values(p, "event relation override parameters")?;
+    apply_relation_overrides_to_params(
+        root_relation_memory_targets,
+        root_relation_overrides,
+        &mut event_eval_p,
+    );
+    Ok(event_eval_p)
+}
+
+pub(crate) fn apply_relation_overrides_to_params(
+    root_relation_memory_targets: &[Option<solve::ScalarSlot>],
+    root_relation_overrides: &[(usize, f64)],
+    event_eval_p: &mut [f64],
+) {
     for (root_idx, value) in root_relation_overrides {
         let Some(Some(solve::ScalarSlot::P { index, .. })) =
             root_relation_memory_targets.get(*root_idx).copied()
@@ -122,7 +135,6 @@ pub(crate) fn event_eval_params_with_relation_overrides(
             *slot = *value;
         }
     }
-    Ok(event_eval_p)
 }
 
 pub fn eval_event_actions_with_context(
@@ -462,7 +474,7 @@ mod tests {
     #[test]
     fn dynamic_deadline_cluster_is_anchored_at_earliest_not_chained() {
         let earliest = 0.009_f64;
-        let tolerance = rumoca_core::SCHEDULE_TIME_RELATIVE_TOLERANCE * (1.0 + earliest.abs());
+        let tolerance = crate::timeline::sample_time_tolerance(earliest, earliest);
         let middle = earliest + 0.75 * tolerance;
         let chained = earliest + 1.5 * tolerance;
         assert!(sample_time_match_with_tol(earliest, middle));
@@ -520,6 +532,18 @@ mod tests {
         .expect("relation override params should copy");
 
         assert_eq!(params, vec![1.0, 9.0, 3.0]);
+    }
+
+    #[test]
+    fn a_working_coordinate_reapplies_overrides_in_order_between_producers() {
+        let targets = [Some(solve::scalar_slot_p(1)); 2];
+        let overrides = [(1, -1.0), (0, 2.0)];
+        let mut work = [3.0, 0.0];
+        super::apply_relation_overrides_to_params(&targets, &overrides, &mut work);
+        assert_eq!(work, [3.0, 2.0]);
+        work.copy_from_slice(&[7.0, -1.0]);
+        super::apply_relation_overrides_to_params(&targets, &overrides, &mut work);
+        assert_eq!(work, [7.0, 2.0]);
     }
 
     #[test]

@@ -12,7 +12,7 @@ esac
 
 mkdir -p "$output"
 "${RUMOCA:-rumoca}" compile "$repo/benches/solvers/SolverStepBench.mo" \
-  --source-root "$repo/modelica" -m "SolverStepBench.$problem" --target fmi3 -o "$output"
+  --source-root "$repo/modelica" -m "SolverStepBench.$problem" --target fmi3 -o "$output" >&2
 sources="$output/SolverStepBench_$problem/sources"
 headers="$repo/crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers"
 mapfile -t entry < <(rg -o 'int status=rumoca_scalar_pure_[0-9]+(_reads_[0-9]+)?' \

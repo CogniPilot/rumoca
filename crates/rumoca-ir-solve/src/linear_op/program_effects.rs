@@ -1,5 +1,16 @@
 use super::LinearOp;
 
+impl crate::ScalarProgramBlock {
+    /// All programs may share a successful evaluation at identical inputs.
+    /// A warning, observation or random draw requires another evaluation.
+    #[must_use]
+    pub fn success_can_be_reused(&self) -> bool {
+        self.programs()
+            .iter()
+            .all(|program| success_can_be_reused(program))
+    }
+}
+
 impl LinearOp {
     /// Whether this is a function conditional whose regions belong to an
     /// owner shared with other programs. A program holding one has no entry

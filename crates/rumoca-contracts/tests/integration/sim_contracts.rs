@@ -390,8 +390,7 @@ fn sim_009_sample_in_fx_lowers_to_ordinary_dae_and_schedule_metadata() {
                 matches!(
                     clock.operation(),
                     rumoca_compile::compile::ClockOperation::Periodic(lattice)
-                        if lattice.period().numerator() == 1
-                            && lattice.period().denominator() == 10
+                        if lattice.period().is_ok_and(|period| period.numerator() == 1 && period.denominator() == 10)
                             && lattice.phase().is_zero()
                 )
             })),

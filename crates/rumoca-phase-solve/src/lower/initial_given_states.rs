@@ -1,4 +1,4 @@
-//! State starts known before the simultaneous initialization solve.
+//! Availability of state and discrete starts during initialization.
 //!
 //! The prepared model supplies these coordinates, including legal FMI start
 //! overrides. A start that depends on an initialization unknown remains an
@@ -11,14 +11,17 @@
 use super::initial_parameters::InitializationParameterOwnership;
 use rumoca_ir_dae as dae;
 
-/// How a fixed state's start is known before the initialization solve.
+/// Earliest phase at which a declaration start can be evaluated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StartKnowledge {
     /// Its value is fixed at translation: the prepared model seeds it.
     Translation,
     /// It reads a settable parameter: an initialization update assigns it.
     Parameters,
-    /// It reads an initialization unknown: it stays an equation.
+    /// It reads only parameters, including an initialization definition or
+    /// projection unknown. A state start remains a simultaneous equation.
+    InitializationParameters,
+    /// The start is not proved to depend only on parameters and constants.
     Unknown,
 }
 
@@ -31,7 +34,7 @@ pub(super) fn start_knowledge<'dae>(
     let Some((expression, scalar)) = start else {
         return StartKnowledge::Translation;
     };
-    let (mut known, mut settable) = (true, false);
+    let (mut parameters_only, mut initialized, mut settable) = (true, false, false);
     let result = rumoca_eval_dae::for_each_scalar_coordinate_cached(
         view,
         expression,
@@ -40,10 +43,10 @@ pub(super) fn start_knowledge<'dae>(
         cache,
         |coordinate, _| match coordinate {
             dae::CoordinateView::Parameter(parameter) => {
-                known &= ownership
+                initialized |= ownership
                     .projection_unknown_slots(parameter.index())
-                    .is_none()
-                    && ownership.substitution(parameter.index()).is_none();
+                    .is_some()
+                    || ownership.substitution(parameter.index()).is_some();
                 settable |=
                     view.variable(dae::VariableId::from(parameter))
                         .is_some_and(|variable| {
@@ -51,12 +54,16 @@ pub(super) fn start_knowledge<'dae>(
                                 && !variable.is_evaluable()
                         });
             }
-            _ => known = false,
+            _ => parameters_only = false,
         },
     );
-    match (result.is_ok() && known, settable) {
-        (false, _) => StartKnowledge::Unknown,
-        (true, false) => StartKnowledge::Translation,
-        (true, true) => StartKnowledge::Parameters,
+    if result.is_err() || !parameters_only {
+        StartKnowledge::Unknown
+    } else if initialized {
+        StartKnowledge::InitializationParameters
+    } else if settable {
+        StartKnowledge::Parameters
+    } else {
+        StartKnowledge::Translation
     }
 }

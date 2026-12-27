@@ -618,7 +618,9 @@ pub(super) fn assertion_layout<'dae>(
     let mut registered = Vec::with_capacity(assertions.len());
     for (index, assertion) in assertions.iter().enumerate() {
         let mut message_values = Vec::new();
-        for value in assertions::message_values(view, assertion)
+        let operands = assertions::message_operands(view, assertion);
+        for value in operands
+            .converted
             .into_iter()
             .filter(|value| !refused.contains(value))
         {
@@ -635,6 +637,7 @@ pub(super) fn assertion_layout<'dae>(
         registered.push(RegisteredAssertion {
             predicate_output: result_leaf_count + index,
             message: assertion.message,
+            text_calls: operands.reads_text_input.then(Default::default),
             message_values: message_values.into(),
             level: assertion.level,
             provenance: assertion.provenance,
@@ -652,7 +655,11 @@ pub(super) fn assertion_layout<'dae>(
             .checked_add(start)
             .ok_or(solve::SolveProgramConstructionError::WireMismatch)?;
         for assertion in nested.assertions.iter() {
-            registered.push(assertion.project_outputs(nested.result_leaf_count, target_start)?);
+            registered.push(
+                assertion
+                    .project_outputs(nested.result_leaf_count, target_start)?
+                    .at_call(*nested_call),
+            );
         }
     }
     Ok(AssertionLayout {
@@ -663,6 +670,14 @@ pub(super) fn assertion_layout<'dae>(
 }
 
 impl<'dae> RegisteredAssertion<'dae> {
+    /// Retain the exact call site through which this message is exposed.
+    pub(super) fn at_call(mut self, call: dae::ExprId<'dae>) -> Self {
+        if let Some(frames) = &self.text_calls {
+            self.text_calls = Some(frames.iter().copied().chain([call]).collect());
+        }
+        self
+    }
+
     /// Project the same predicate/message tuple into its enclosing owner.
     pub(super) fn project_outputs(
         &self,
@@ -680,6 +695,7 @@ impl<'dae> RegisteredAssertion<'dae> {
         Ok(Self {
             predicate_output: shift(self.predicate_output)?,
             message: self.message,
+            text_calls: self.text_calls.clone(),
             message_values: self
                 .message_values
                 .iter()

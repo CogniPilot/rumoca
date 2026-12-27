@@ -1,4 +1,5 @@
 use super::*;
+use rumoca_core::initialization_input::InitializationInput;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum SolveVariableStorageRole {
@@ -56,6 +57,8 @@ pub struct SolveVariableDeclaration {
     role: SolveVariableStorageRole,
     value_kind: SolveVariableValueKind,
     time_domain: SolveVariableTimeDomain,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    initialization_input: Option<InitializationInput>,
 }
 
 #[derive(Deserialize)]
@@ -64,6 +67,8 @@ struct SolveVariableDeclarationWire {
     role: SolveVariableStorageRole,
     value_kind: SolveVariableValueKind,
     time_domain: SolveVariableTimeDomain,
+    #[serde(default)]
+    initialization_input: Option<InitializationInput>,
 }
 
 impl<'de> Deserialize<'de> for SolveVariableDeclaration {
@@ -72,7 +77,15 @@ impl<'de> Deserialize<'de> for SolveVariableDeclaration {
         D: serde::Deserializer<'de>,
     {
         let wire = SolveVariableDeclarationWire::deserialize(deserializer)?;
-        let declaration = if wire.time_domain == SolveVariableTimeDomain::EventDiscontinuous {
+        let declaration = if let Some(source) = wire.initialization_input {
+            let declaration = Self::from_initialization_input(source);
+            if wire.role != declaration.role || wire.value_kind != declaration.value_kind {
+                return Err(serde::de::Error::custom(
+                    "host input must be an Integer parameter",
+                ));
+            }
+            declaration
+        } else if wire.time_domain == SolveVariableTimeDomain::EventDiscontinuous {
             Self::event_discontinuous(wire.role, wire.value_kind)
                 .map_err(serde::de::Error::custom)?
         } else {
@@ -97,7 +110,22 @@ impl SolveVariableDeclaration {
             role,
             value_kind,
             time_domain: default_time_domain(role),
+            initialization_input: None,
         }
+    }
+
+    pub const fn from_initialization_input(source: InitializationInput) -> Self {
+        Self {
+            initialization_input: Some(source),
+            ..Self::new(
+                SolveVariableStorageRole::Parameter,
+                SolveVariableValueKind::Integer,
+            )
+        }
+    }
+
+    pub const fn initialization_input(self) -> Option<InitializationInput> {
+        self.initialization_input
     }
 
     pub fn event_discontinuous(
@@ -115,6 +143,7 @@ impl SolveVariableDeclaration {
             role,
             value_kind,
             time_domain: SolveVariableTimeDomain::EventDiscontinuous,
+            initialization_input: None,
         })
     }
 

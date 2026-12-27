@@ -7,7 +7,8 @@ use rumoca_ir_dae as dae;
 
 /// A view of the source equality, including `0 = a-b` and signed zero wrappers.
 /// Only exact literal zeros are removed; the original residual remains its owner.
-pub(crate) fn equation_sides<'dae>(
+#[must_use]
+pub fn equation_sides<'dae>(
     view: dae::DaeView<'dae>,
     mut expression: dae::ExprId<'dae>,
 ) -> Option<(dae::ExprId<'dae>, dae::ExprId<'dae>)> {

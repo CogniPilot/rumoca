@@ -244,3 +244,74 @@ fn assert_linear_trace(name: &str, values: &[f64], times: &[f64], offset: f64, s
         );
     }
 }
+
+#[test]
+fn sibling_parameter_sizes_independent_component_equations() {
+    // MLS §§9.1, 10.5: a source per cell contributes one flow equation
+    // per cell, including when the extent depends on a sibling component.
+    let mut session = Session::new(SessionConfig::default());
+    session
+        .add_document(
+            "heat.mo",
+            r#"
+model Heat
+  connector Port
+    Real T;
+    flow Real Q;
+  end Port;
+  model Source
+    parameter Real rate;
+    parameter Real alpha=0.25;
+    Port p;
+  equation
+    p.Q = -rate*(1 + alpha*(p.T - 1));
+  end Source;
+  model Geometry
+    parameter Integer n;
+  end Geometry;
+  model Material
+    parameter Real capacity=1;
+  end Material;
+  model Bank
+    extends Geometry;
+    extends Material;
+    Port p[n];
+    final parameter Real dx[n] = fill(1/n, n);
+  equation
+    for i in 1:n loop
+      p[i].T = p[i].Q/capacity + time;
+    end for;
+  end Bank;
+  Source[bank.n] source(rate=6*bank.dx);
+  Bank bank(n=3);
+equation
+  connect(source.p,bank.p);
+end Heat;
+"#,
+        )
+        .expect("parse heat sources");
+    let compiled = session.compile_model("Heat").expect("balance three ports");
+    assert_eq!(compiled.balance_detail.equations_unknowns(), (12, 12));
+    let result = simulate_dae(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 0.25,
+            ..SimOptions::default()
+        },
+    )
+    .expect("simulate each source");
+    for cell in 1..=3 {
+        let name = format!("bank.p[{cell}].T");
+        let column = result
+            .names
+            .iter()
+            .position(|n| n == &name)
+            .expect("cell temperature");
+        for (actual, time) in result.data[column].iter().zip(&result.times) {
+            assert!(
+                (actual - (3.0 + 2.0 * time)).abs() < 1e-9,
+                "{name} = {actual}"
+            );
+        }
+    }
+}

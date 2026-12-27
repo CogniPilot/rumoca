@@ -23,6 +23,23 @@ pub(super) fn translation_read<'a>(
             .as_deref()
             .unwrap_or(func.name.last_segment()),
     )?;
+    if read == TranslationRead::Utf8Octets {
+        let types = ctx.predefined_types()?;
+        let ([input], [output]) = (func.inputs.as_slice(), func.outputs.as_slice()) else {
+            return None;
+        };
+        if !func.body_is_pure()
+            || input.effective_type.canonical_type() != types.string
+            || !input.dimensions().is_empty()
+            || output.effective_type.canonical_type() != types.integer
+            || !matches!(
+                output.shape_expr.as_slice(),
+                [rumoca_core::Subscript::Colon { .. }]
+            )
+        {
+            return None;
+        }
+    }
     Some((read, ctx.translation_resources()?))
 }
 

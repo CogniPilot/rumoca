@@ -4,10 +4,60 @@
 //! identity from display text and never need malformed-expression branches:
 //! every operand was checked when its node entered the arena.
 
+use std::collections::BTreeSet;
+
 use crate::{
-    CoordinateView, DaeView, DomainId, ExprId, ExpressionOperation, ExpressionView,
-    FunctionConditionalId, FunctionValueId, StateId, SubscriptView, VariableId,
+    ConditionId, ConditionOperation, CoordinateView, DaeView, DomainId, ExprId,
+    ExpressionOperation, ExpressionView, FunctionConditionalId, FunctionValueId, StateId,
+    SubscriptView, VariableId,
 };
+
+impl<'dae> DaeView<'dae> {
+    /// Expression roots read by a condition, following its checked Boolean
+    /// operands. Initial, unconditional and clock activations have no data
+    /// expression. A caller can seed `seen` to prune a subgraph and share it
+    /// across roots so a common condition is expanded only once.
+    pub fn condition_expressions(
+        self,
+        root: ConditionId<'dae>,
+        seen: &mut BTreeSet<ConditionId<'dae>>,
+    ) -> impl Iterator<Item = ExprId<'dae>> {
+        let mut pending = vec![root];
+        std::iter::from_fn(move || self.next_condition_expression(&mut pending, seen))
+    }
+
+    fn next_condition_expression(
+        self,
+        pending: &mut Vec<ConditionId<'dae>>,
+        seen: &mut BTreeSet<ConditionId<'dae>>,
+    ) -> Option<ExprId<'dae>> {
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let condition = self
+                .condition(id)
+                .expect("checked condition identity resolves");
+            match condition.operation() {
+                ConditionOperation::Relation(id) => {
+                    let relation = self
+                        .relation(id)
+                        .expect("checked relation identity resolves");
+                    return Some(relation.expression());
+                }
+                ConditionOperation::Discrete(expression) => return Some(expression),
+                ConditionOperation::Not(inner) => pending.push(inner),
+                ConditionOperation::And(lhs, rhs)
+                | ConditionOperation::Or(lhs, rhs)
+                | ConditionOperation::AnyRise(lhs, rhs) => pending.extend([lhs, rhs]),
+                ConditionOperation::Initial
+                | ConditionOperation::Always
+                | ConditionOperation::Clock(_) => {}
+            }
+        }
+        None
+    }
+}
 
 /// Visit one expression DAG, including index and slice expressions.
 ///

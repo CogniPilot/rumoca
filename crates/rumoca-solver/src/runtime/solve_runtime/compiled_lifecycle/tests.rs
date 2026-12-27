@@ -5,6 +5,7 @@ use std::cell::Cell;
 #[derive(Clone, Copy)]
 enum FamilyMode {
     Bind,
+    ActionBlock,
     Decline,
     DeclineEntries,
     BindingError,
@@ -53,6 +54,36 @@ impl CompiledSolveExpression for Family {
             executed: self.executed.clone(),
         })))
     }
+
+    fn bind_programs(
+        &self,
+        source: &solve::ScalarProgramBlock,
+        programs: &[usize],
+    ) -> Result<Option<Rc<dyn CompiledSolveExpression>>, String> {
+        if !matches!(self.mode, FamilyMode::ActionBlock) {
+            return Ok(None);
+        }
+        assert!(self.source.shares_program_owner(source));
+        let selection = solve::ScalarProgramBlock::with_program_spans(
+            programs
+                .iter()
+                .map(|&i| source.programs()[i].clone())
+                .collect(),
+            programs
+                .iter()
+                .map(|&i| source.program_span(i).unwrap())
+                .collect(),
+        )
+        .unwrap();
+        Ok(Some(Rc::new(Self {
+            source: selection,
+            mode: self.mode,
+            fault: self.fault,
+            executed: self.executed.clone(),
+            entry: None,
+        })))
+    }
+
     fn call(
         &self,
         y: &[f64],
@@ -61,6 +92,14 @@ impl CompiledSolveExpression for Family {
         tables: &[rumoca_core::ExternalTableData],
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
+        if self.entry.is_none() && matches!(self.mode, FamilyMode::ActionBlock) {
+            self.executed
+                .borrow_mut()
+                .push(self.source.program_span(0).unwrap());
+            return super::super::test_kernels::expression(&self.source)
+                .unwrap()
+                .call(y, p, t, tables, out);
+        }
         let (inner, span) = self
             .entry
             .as_ref()
@@ -77,6 +116,15 @@ impl CompiledSolveExpression for Family {
 }
 
 impl SolveExecutionBackend for Backend {
+    fn selects_programs(&self) -> bool {
+        matches!(self.mode, FamilyMode::ActionBlock)
+    }
+    fn compile_jacobian_expression(
+        &self,
+        source: &solve::ScalarProgramBlock,
+    ) -> Result<Rc<dyn CompiledSolveJacobianExpression>, crate::CompileRefusal> {
+        super::super::test_kernels::jacobian(source).map_err(Into::into)
+    }
     fn compile_selectable_expression(
         &self,
         source: &solve::ScalarProgramBlock,
@@ -98,6 +146,9 @@ impl SolveExecutionBackend for Backend {
         source: &solve::ScalarProgramBlock,
     ) -> Result<Rc<dyn CompiledSolveExpression>, crate::CompileRefusal> {
         self.individuals.set(self.individuals.get() + 1);
+        if matches!(self.mode, FamilyMode::ActionBlock) {
+            return super::super::test_kernels::expression(source).map_err(Into::into);
+        }
         assert_eq!(source.row_count(), 1);
         if self.refused == source.program_span(0) {
             return Err("mandatory base unavailable".into());
@@ -317,4 +368,170 @@ fn unplanned_visible_rows_all_request_code() {
     let (_, backend) = fixture(FamilyMode::DeclineEntries);
     CompiledPrograms::visible(&source, None, &backend).unwrap();
     assert_eq!((backend.families.get(), backend.individuals.get()), (1, 6));
+}
+
+#[test]
+fn a_reported_warning_switches_the_block_to_selected_action_calls() {
+    let (spans, backend) = fixture(FamilyMode::ActionBlock);
+    let mut model = super::super::tests::scalar_dispatch::warning_model();
+    let events = &mut model.problem.events;
+    let row = events.action_conditions.program(0).unwrap().to_vec();
+    let first = spans.program_span(0).unwrap();
+    let second = spans.program_span(1).unwrap();
+    events.action_conditions = solve::ScalarProgramBlock::with_program_spans(
+        vec![
+            row,
+            vec![
+                solve::LinearOp::LoadTime { dst: 0 },
+                solve::LinearOp::StoreOutput { src: 0 },
+            ],
+        ],
+        vec![first, second],
+    )
+    .unwrap();
+    events.actions.push(events.actions[0].clone());
+    let backend = Rc::new(backend);
+    let runtime = SolveRuntime::new_fixture_with_backend(&model, backend.clone()).unwrap();
+    runtime.observe_warnings(&[], &[], 0.0).unwrap();
+    assert_eq!(runtime.diagnostics().len(), 1);
+    assert_eq!(&*backend.executed.borrow(), &[first], "one full call");
+    runtime.observe_warnings(&[], &[], 1.0).unwrap();
+    assert_eq!(runtime.diagnostics().len(), 2);
+    assert_eq!(
+        &*backend.executed.borrow(),
+        &[first, second],
+        "only the pending program"
+    );
+}
+
+fn guarded_entries(backend: &Backend) -> guarded::GuardedPrograms {
+    use super::super::guarded_assignments::frozen_event_entry_tests::reads_parameter;
+    let mut model = solve::SolveModel::default();
+    model.problem.discrete.guarded_assignments = vec![
+        reads_parameter(0, 2),
+        reads_parameter(1, 3),
+        reads_parameter(2, 4),
+    ];
+    let discrete = &model.problem.discrete;
+    let prepared = discrete
+        .guarded_assignments
+        .iter()
+        .map(PreparedGuardedAssignmentProgram::new)
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    guarded::GuardedPrograms::prepare(
+        discrete,
+        &PreparedEventTransactionCoverage::new(&model),
+        &prepared,
+        backend,
+    )
+    .unwrap()
+}
+
+#[test]
+fn guarded_family_binds_exactly_the_independent_prefix_and_retains_single_entries() {
+    let (_, backend) = fixture(FamilyMode::ActionBlock);
+    let code = guarded_entries(&backend);
+    let point = RowEvalPoint {
+        y: &[],
+        p: &[2.0, -3.0, 17.0, 0.0, 0.0],
+        t: 0.0,
+    };
+    let mut values = Vec::new();
+    assert_eq!(code.append(0, point, &[], &mut values).unwrap(), Some(2));
+    assert_eq!(values, [2.0, -3.0]);
+    assert!(code.append(1, point, &[], &mut values).unwrap().is_none());
+    assert_eq!(code.append(2, point, &[], &mut values).unwrap(), Some(3));
+    assert_eq!(values, [2.0, -3.0, 17.0]);
+    let mut single = Vec::new();
+    code.one(1, point, &[], &mut single).unwrap();
+    assert_eq!(single, [-3.0]);
+    code.one(2, point, &[], &mut single).unwrap();
+    assert_eq!(single, [17.0]);
+}
+
+#[test]
+fn guarded_reuse_compares_only_executed_inputs_by_their_bits() {
+    let (_, backend) = fixture(FamilyMode::ActionBlock);
+    let code = guarded_entries(&backend);
+    let run = |p: &[f64], t| {
+        let point = RowEvalPoint { y: &[], p, t };
+        let mut values = Vec::new();
+        code.append(0, point, &[], &mut values).unwrap().unwrap();
+        values
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>()
+    };
+    let initial = run(&[0.0, 2.0, 3.0], 1.0);
+    assert_eq!(initial, run(&[0.0, 2.0, 7.0], 1.0));
+    assert_eq!(backend.executed.borrow().len(), 1);
+    assert_eq!(
+        run(&[-0.0, 2.0, 7.0], 1.0),
+        [-0.0_f64, 2.0].map(f64::to_bits)
+    );
+    assert_eq!(backend.executed.borrow().len(), 2);
+    assert_eq!(run(&[0.0, 3.0, 7.0], 1.0), [0.0_f64, 3.0].map(f64::to_bits));
+    assert_eq!(backend.executed.borrow().len(), 4);
+    assert_eq!(run(&[0.0, 3.0, 7.0], 2.0), [0.0_f64, 3.0].map(f64::to_bits));
+    assert_eq!(backend.executed.borrow().len(), 4);
+}
+
+#[test]
+fn a_failed_guarded_update_does_not_certify_its_new_inputs() {
+    use super::super::guarded_assignments::frozen_event_entry_tests::reads_parameter;
+    let (_, mut backend) = fixture(FamilyMode::ActionBlock);
+    backend.fault = Some(reads_parameter(1, 3).span());
+    let code = guarded_entries(&backend);
+    let point = RowEvalPoint {
+        y: &[],
+        p: &[2.0, 3.0],
+        t: 0.0,
+    };
+    let mut values = Vec::new();
+    code.append(0, point, &[], &mut values).unwrap().unwrap();
+    let changed = RowEvalPoint {
+        p: &[2.0, 5.0],
+        ..point
+    };
+    assert!(matches!(
+        code.append(0, changed, &[], &mut values),
+        Err(RuntimeSolveError::SourceFault { span, .. }) if span == backend.fault
+    ));
+    // A new complete execution must establish a new receipt.
+    assert_eq!(values, [2.0, 3.0]);
+    values.clear();
+    code.append(0, changed, &[], &mut values).unwrap().unwrap();
+    assert_eq!(values, [2.0, 5.0]);
+    assert_eq!(backend.executed.borrow().len(), 3);
+}
+
+#[test]
+fn a_selected_batch_refreshes_complete_results_in_visit_order() {
+    let (source, backend) = fixture(FamilyMode::ActionBlock);
+    let first = source.program_span(0).unwrap();
+    let second = source.program_span(1).unwrap();
+    let original = CompiledPrograms::new("selection", &source, &backend).unwrap();
+    let groups = native_specialization::ProgramSelection::from_groups(vec![
+        (1, vec![(0, 0)]),
+        (0, vec![(1, 1), (2, 0)]),
+        (1, vec![(3, 0)]),
+    ]);
+    let batch = root_batches::NumericBatch::prepare(&groups.groups, &source, &original, &backend)
+        .unwrap()
+        .unwrap();
+    let evaluate = |y: &[f64], t| {
+        let mut outputs = [0.; 4];
+        batch
+            .for_each_value(RowEvalPoint { y, p: &[], t }, &[], |i, value| {
+                outputs[i] = value;
+            })
+            .unwrap();
+        outputs
+    };
+    assert_eq!(evaluate(&[7., 4.], 2.), [4., 2., 7., 4.]);
+    assert_eq!(evaluate(&[7., 4.], 3.), [4., 3., 7., 4.]);
+    assert_eq!(evaluate(&[7., 5.], 3.), [5., 3., 7., 5.]);
+    assert_eq!(evaluate(&[7., 5.], 3.), [5., 3., 7., 5.]);
+    assert_eq!(*backend.executed.borrow(), [second, first, second, second]);
 }

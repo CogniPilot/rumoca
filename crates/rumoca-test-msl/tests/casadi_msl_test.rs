@@ -4,7 +4,7 @@
 //!
 //! For each model in the committed MSL simulation target list, we:
 //! 1. Compile the model from the MSL source root
-//! 2. Run rumoca's built-in diffsol simulator to get a reference trace
+//! 2. Run rumoca's built-in bdf simulator to get a reference trace
 //! 3. Render the checked CasADi Solve export, run via `python3`
 //! 4. Compare the two traces using `compare_model_traces`
 //!

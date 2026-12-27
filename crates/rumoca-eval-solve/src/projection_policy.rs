@@ -56,6 +56,8 @@ pub const TORN_BACKTRACK_STEPS: usize = 24;
 /// this decrease halves the step instead, and the halved step lands at the root
 /// of such a characteristic. A smooth residual near its root loses far more than
 /// half its norm in a full Newton step, so the full step stays accepted there.
+/// Coupled certified solves may prove the same full-step decrease in the
+/// scaled correction norm, using one linearization for both residuals.
 pub const TORN_SUFFICIENT_DECREASE: f64 = 0.5;
 
 /// Fraction of its scaled tolerance a converged Newton correction must exceed,
@@ -194,6 +196,62 @@ pub fn affine_elimination_capacity(
     block_admitted
         .then(|| torn_promotion_capacity(layout.tears().len()))
         .flatten()
+}
+
+/// A residual of the form `±(x - value)` with just one solver coordinate
+/// measures error in x's units. A nearly singular reconstruction can amplify
+/// its derivative with respect to the selected states without changing those
+/// units. Both ME executors bound the convergence scale by x's scale there.
+#[must_use]
+pub fn initial_coordinate_constraints(
+    initialization: &rumoca_ir_solve::InitializationSolveSystem,
+    structural: &rumoca_ir_solve::InitializationStructuralArtifacts,
+    projection: &rumoca_ir_solve::ScalarProgramBlock,
+) -> Vec<Option<usize>> {
+    use rumoca_ir_solve::InitializationRowRole::SolvedThroughAlgebraicRefresh;
+    let roles = initialization.row_roles();
+    let Some(residual) = structural
+        .residual()
+        .filter(|_| roles.contains(&SolvedThroughAlgebraicRefresh))
+    else {
+        return vec![None; roles.len()];
+    };
+    let mut coordinates = vec![None; roles.len()];
+    for (program, ops) in projection.programs().iter().enumerate() {
+        let Some(ordinals) = projection.program_output_ordinals(program) else {
+            continue;
+        };
+        for (offset, ordinal) in ordinals.enumerate() {
+            if let Some(row) = projection.output_index_at(ordinal)
+                && roles.get(row) == Some(&SolvedThroughAlgebraicRefresh)
+            {
+                coordinates[row] = direct_coordinate(residual.pattern(), row, ops, offset);
+            }
+        }
+    }
+    coordinates
+}
+
+fn direct_coordinate(
+    pattern: &rumoca_ir_solve::StructuralPattern,
+    row: usize,
+    ops: &[rumoca_ir_solve::LinearOp],
+    offset: usize,
+) -> Option<usize> {
+    use rumoca_ir_solve::{TargetAssignmentShape, derive_target_assignment_shape_for_output};
+    let mut column = None;
+    let mut multiple = false;
+    pattern.visit_row_columns(row, &mut |index| {
+        multiple |= column.replace(index).is_some();
+    });
+    let index = column.filter(|_| !multiple)?;
+    match derive_target_assignment_shape_for_output(ops, offset, index)? {
+        TargetAssignmentShape::Direct { target_scale, .. } if target_scale.abs() == 1.0 => {
+            Some(index)
+        }
+        TargetAssignmentShape::Zero { .. } => Some(index),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

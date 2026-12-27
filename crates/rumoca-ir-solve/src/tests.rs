@@ -3,6 +3,7 @@
 // fixture families into dedicated test modules without duplicating builders.
 mod event_iteration_partitions;
 mod representative_partitions;
+mod variable_storage;
 
 use super::*;
 use indexmap::IndexMap;
@@ -236,72 +237,6 @@ fn event_iteration_contract_rejects_coordinated_storage_relabel_and_plan_deletio
     );
     assert!(
         error.to_string().contains("immutable declaration"),
-        "{error}"
-    );
-}
-
-#[test]
-fn variable_declaration_replay_rejects_boolean_to_integer_relabel() {
-    let mut problem = event_iteration_contract_fixture();
-    problem.solve_layout.variable_storage_runs[0].role = SolveVariableStorageRole::DiscreteValue;
-    problem.solve_layout.variable_storage_runs[0].value_kind = SolveVariableValueKind::Integer;
-
-    let error = problem
-        .validate_shape_contract()
-        .expect_err("storage metadata cannot relabel the canonical declared value kind");
-    assert!(
-        error.to_string().contains("immutable declaration"),
-        "{error}"
-    );
-}
-
-#[test]
-fn variable_declaration_constructs_only_role_compatible_time_domains() {
-    assert_eq!(
-        SolveVariableDeclaration::new(
-            SolveVariableStorageRole::Parameter,
-            SolveVariableValueKind::Real,
-        )
-        .time_domain(),
-        SolveVariableTimeDomain::Static
-    );
-    assert_eq!(
-        SolveVariableDeclaration::new(
-            SolveVariableStorageRole::DiscreteReal,
-            SolveVariableValueKind::Real,
-        )
-        .time_domain(),
-        SolveVariableTimeDomain::EventDiscrete
-    );
-    assert_eq!(
-        SolveVariableDeclaration::event_discontinuous(
-            SolveVariableStorageRole::Output,
-            SolveVariableValueKind::Real,
-        )
-        .expect("a proved Real output may be event-held")
-        .time_domain(),
-        SolveVariableTimeDomain::EventDiscontinuous
-    );
-    assert!(
-        SolveVariableDeclaration::event_discontinuous(
-            SolveVariableStorageRole::State,
-            SolveVariableValueKind::Real,
-        )
-        .is_err(),
-        "state storage cannot forge an event-discontinuous declaration"
-    );
-}
-
-#[test]
-fn variable_declaration_wire_rejects_forged_time_domain() {
-    let problem = event_iteration_contract_fixture();
-    let mut wire = serde_json::to_value(problem).expect("fixture Solve problem serializes");
-    wire["solve_layout"]["variable_declarations"][0]["time_domain"] =
-        serde_json::json!("continuous_time");
-    let error = serde_json::from_value::<SolveProblem>(wire)
-        .expect_err("wire replay must reject a domain incompatible with discrete storage");
-    assert!(
-        error.to_string().contains("requires time domain"),
         "{error}"
     );
 }

@@ -15,7 +15,7 @@ RUMOCA_MSL_CACHE_DIR = "target/msl"
 [build]
 target-dir = "target"
 
-# Enable getrandom wasm_js backend for WASM builds (required by rand/diffsol)
+# Enable getrandom wasm_js backend for WASM builds
 [target.wasm32-unknown-unknown]
 rustflags = ['--cfg', 'getrandom_backend="wasm_js"']
 

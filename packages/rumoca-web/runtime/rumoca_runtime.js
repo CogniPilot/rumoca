@@ -1,4 +1,4 @@
-import { diffsolAvailable as diffsolAddonAvailable, simulateWithDiffsol } from './rumoca_diffsol.js';
+import { bdfAvailable as bdfAddonAvailable, simulateWithBdf } from './rumoca_bdf.js';
 import {
   galecDefinition,
   galecDiagnostics,
@@ -157,7 +157,7 @@ export async function simulateModelWithRuntime({
   const normalizedSolver = normalizeSimulationSolver(solver);
   const parameterOverridesJson = JSON.stringify(parameterOverrides || {});
   if (normalizedSolver === 'bdf') {
-    return simulateWithDiffsol(wasm, pkgBase, source, modelName, tEnd, dt, parameterOverridesJson);
+    return simulateWithBdf(wasm, pkgBase, source, modelName, tEnd, dt, parameterOverridesJson);
   }
   if (typeof wasm.simulate_model !== 'function') {
     throw new Error('simulate_model missing in this WASM build');
@@ -181,8 +181,8 @@ export async function renderDaeTextWithRuntime({
   return compiled.pretty;
 }
 
-export async function diffsolAvailable(pkgBase) {
-  return diffsolAddonAvailable(pkgBase);
+export async function bdfAvailable(pkgBase) {
+  return bdfAddonAvailable(pkgBase);
 }
 
 // Render a GALEC codegen target (`galec` / `galec-production` /

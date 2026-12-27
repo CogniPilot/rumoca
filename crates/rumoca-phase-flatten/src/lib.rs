@@ -42,6 +42,7 @@ mod continuous_algebraic;
 mod enum_literals;
 mod equations;
 mod errors;
+pub mod external_modelica;
 mod function_lowering;
 mod function_precollect;
 mod functions;
@@ -541,7 +542,7 @@ fn flatten_ref_with_connector_quantity_policy_and_warnings(
     ctx.seed_record_constructor_inputs(&class_index);
     ctx.seed_component_member_scopes(overlay);
     ctx.component_type_alias_packages =
-        pipeline::component_type_alias_packages(overlay, tree, &class_index, &ctx.package_def_ids)?;
+        pipeline::component_type_alias_packages(overlay, tree, &class_index, &ctx)?;
     let mut flat = flat::Model::new();
     flat.predefined_string_declaration = ctx.predefined_string_declaration;
     flat.predefined_types = flat::PredefinedTypeIds {
@@ -1010,10 +1011,10 @@ fn insert_with_prefix_exposure<V: Clone>(
     full_name: &str,
     value: V,
 ) {
-    map.insert(full_name.to_string(), value.clone());
     if expose_unprefixed {
-        map.entry(name.to_string()).or_insert(value);
+        map.entry(name.to_string()).or_insert_with(|| value.clone());
     }
+    map.insert(full_name.to_string(), value);
 }
 
 #[cfg(test)]

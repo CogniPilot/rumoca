@@ -169,8 +169,8 @@ impl SolveMeKernel {
         // A dynamic-time deadline needs a settled coordinate of its own, and
         // between events a root refresh starts from the committed seed
         // (SPEC_0044 ME-PROJ-005), never from the declared start values; a
-        // root-only inventory without a seed keeps the root search's own
-        // restricted refresh.
+        // root-only inventory without a committed seed starts its restricted
+        // refresh from a private copy of the integrator's current guess.
         let needs_settled = self.indicator_plan.reads_deadlines() || self.seed_active();
         if needs_settled && settled_guess.is_none() {
             *settled_guess = Some(SettledIndicatorCoordinate {
@@ -321,9 +321,9 @@ impl SolveMeKernel {
             }
             None => {
                 execution
-                    .eval_root_search_conditions_into(
+                    .eval_root_search_conditions_from_seed_into(
                         time,
-                        &self.states,
+                        (&self.states, &self.solver_y_guess.borrow()),
                         params,
                         ALGEBRAIC_REFRESH_TOL,
                         UPDATE_MAX_ITERS,
@@ -467,14 +467,12 @@ impl SolveMeKernel {
 
     /// Capture the component's own pre-event values before Event Mode.
     pub(super) fn capture_event_entry(&mut self) -> Result<(), MeError> {
-        use crate::runtime::solve_ops::RuntimeSolveError;
-
         let left = self.event_entry_left.take();
         let evaluated =
             self.with_delay_evaluation_params(self.time, &self.states, |params| {
                 self.evaluate_full_solver_y(self.time, params)
             })??;
-        let pre_y = match (evaluated, left) {
+        let pre_y = match (evaluated.map_err(MeError::from), left) {
             (Ok(pre_y), _) => pre_y,
             // The application point lies past the crossing; where the
             // pre-event relations cannot be evaluated there (an arm read past
@@ -482,7 +480,7 @@ impl SolveMeKernel {
             // left limit at the checked event-left point. The state prefix
             // stays the application states, the event-entry coordinate the
             // crossing classification and the right-limit pass take.
-            (Err(RuntimeSolveError::NonFiniteValue { .. }), Some((time, states))) => {
+            (Err(MeError::NonFiniteValue { .. }), Some((time, states))) => {
                 let application = std::mem::replace(&mut self.states, states);
                 let pre_y = self.solver_y_at_time(time);
                 self.states = application;
@@ -490,7 +488,7 @@ impl SolveMeKernel {
                 pre_y[..self.state_count].copy_from_slice(&self.states);
                 pre_y
             }
-            (Err(error), _) => return Err(error.into()),
+            (Err(error), _) => return Err(error),
         };
         self.pending_event_pre_y = Some(Rc::new(pre_y));
         self.pending_event_pre_p = Some(self.params.clone());
@@ -624,7 +622,6 @@ impl SolveMeKernel {
                 state.continuous_linearization_cache.as_ref(),
             )
             && observations_bit_eq(&self.initial_observations, &state.initial_observations)
-            && option_float_bit_eq(self.max_step_duration, state.max_step_duration)
             && self.last_projection_changed == state.last_projection_changed
             && termination_bit_eq(self.termination.as_ref(), state.termination.as_ref())
             && option_float_vec_bit_eq(
@@ -893,7 +890,6 @@ impl SolveMeKernel {
             root_cache: RefCell::new(None),
             continuous_linearization_cache: RefCell::new(None),
             initial_observations: Vec::new(),
-            max_step_duration: None,
             max_step_duration_value_reference,
             last_projection_changed: false,
             termination: None,
@@ -1260,7 +1256,7 @@ impl SolveMeKernel {
         }
         solver_y[..self.states.len()].copy_from_slice(&self.states);
         self.copy_cached_algebraic_solver_y(self.time, &self.states, &self.params, &mut solver_y);
-        self.max_step_duration = self.runtime.refresh_delay_values(
+        self.runtime.refresh_delay_values(
             self.time,
             &solver_y,
             Rc::make_mut(&mut self.params).as_mut_slice(),
@@ -1310,6 +1306,7 @@ impl SolveMeKernel {
             return Err(contract("injected Initialization Mode entry failure"));
         }
         self.runtime.reset_diagnostics();
+        self.install_initialization_inputs()?;
         self.runtime.initialize_delay_history(
             self.time,
             &self.runtime.model().initial_y,
@@ -1594,53 +1591,17 @@ impl SolveMeKernel {
         solver_y: &mut [f64],
         root_relation_overrides: &mut Vec<(usize, f64)>,
     ) -> Result<(), MeError> {
-        let runtime = Rc::clone(&self.runtime);
+        let runtime = &self.runtime;
         let policy = self.algebraic_projection_policy();
-        // Relation-free derived values are safe after `pre` commits and remain
-        // the only discrete owners admitted to this coupled loop. Owners that
-        // evaluate relations already settled during event iteration while
-        // `pre` was frozen and must not be replayed here. Algebraic-dependent
-        // relation memory refreshes from the projected canonical view;
-        // parameter-only relation memory remains on its selected event side.
-        for _ in 0..policy.settle.max_iters {
-            runtime.apply_post_commit_assignments_until_stable(
-                solver_y,
-                Rc::make_mut(&mut self.params).as_mut_slice(),
-                event_time,
-                policy.settle.tol,
-                policy.settle.max_iters,
-            )?;
-            project_algebraics(
-                &runtime,
-                solver_y,
-                Rc::make_mut(&mut self.params).as_mut_slice(),
-                event_time,
-                policy,
-            )?;
-            let mut changed = runtime
-                .update_algebraic_relation_memory_from_solver_y_except_overrides(
-                    event_time,
-                    solver_y,
-                    Rc::make_mut(&mut self.params).as_mut_slice(),
-                    root_relation_overrides,
-                )?;
-            // The projection certifies the coordinate for its input parameters.
-            // Recheck derived rows at that coordinate before accepting the view;
-            // only a changed discrete value requires another certified projection.
-            changed |= runtime.apply_post_commit_assignments_until_stable(
-                solver_y,
-                Rc::make_mut(&mut self.params).as_mut_slice(),
-                event_time,
-                policy.settle.tol,
-                policy.settle.max_iters,
-            )?;
-            if !changed {
-                return Ok(());
-            }
-        }
-        Err(contract(format!(
-            "post-commit derived event view did not converge at t={event_time}"
-        )))
+        runtime.settle_committed_event_view(
+            solver_y,
+            Rc::make_mut(&mut self.params).as_mut_slice(),
+            event_time,
+            policy.settle,
+            root_relation_overrides,
+            &mut |y, p| project_algebraics(runtime, y, p, event_time, policy),
+        )?;
+        Ok(())
     }
 
     pub(super) fn record_event_action_outcome(

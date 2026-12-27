@@ -118,3 +118,53 @@ fn unmatched_names(path: &str, subs: &[rumoca_core::VarName], matched: &[bool]) 
     }
     names
 }
+
+/// Match two paths whose primitive leaves have already been expanded into
+/// array elements. Declaration order need not be the same at both endpoints.
+pub(super) fn expanded_leaf_pairs(
+    a: &str,
+    b: &str,
+    index: &ConnectionVarIndex,
+) -> Option<impl Iterator<Item = (rumoca_core::VarName, rumoca_core::VarName)>> {
+    let mut left = find_exact_match_with_array_expansion(a, index);
+    let mut right = find_exact_match_with_array_expansion(b, index);
+    if left.is_empty() || left.len() != right.len() {
+        return None;
+    }
+    for members in [&mut left, &mut right] {
+        members.sort_by(|a, b| compare_path_index_order(a.as_str(), b.as_str()));
+    }
+    Some(left.into_iter().zip(right))
+}
+
+/// A reference to an array of expandable members can lack a declaration
+/// at the unindexed path even though every selected element is declared
+/// (MLS §9.1.3). Require the same free indices in every pair before
+/// accepting the connection without augmentation.
+pub(super) fn declared_leaf_arrays(
+    flat: &flat::Model,
+    a: &str,
+    b: &str,
+    index: &ConnectionVarIndex,
+) -> bool {
+    let Some(mut pairs) = expanded_leaf_pairs(a, b, index) else {
+        return false;
+    };
+    let (left, right) = (path_segments_of(a), path_segments_of(b));
+    pairs.all(|(x, y)| {
+        is_primitive_flat_var(flat, &x)
+            && is_primitive_flat_var(flat, &y)
+            && free_indices(&left, x.as_str()).eq(free_indices(&right, y.as_str()))
+    })
+}
+
+fn free_indices(path: &[&str], name: &str) -> impl Iterator<Item = String> {
+    path_segments_of(name)
+        .into_iter()
+        .zip(path)
+        .filter_map(|(actual, requested)| {
+            (actual != *requested)
+                .then(|| extract_array_index(actual))
+                .flatten()
+        })
+}

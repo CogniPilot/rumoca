@@ -48,7 +48,7 @@ impl<'dae> PureCallRegistry<'dae> {
         &mut self,
         view: dae::DaeView<'dae>,
         expressions: impl IntoIterator<Item = (dae::ExprId<'dae>, Scope)>,
-        homotopy: super::eager_scope::HomotopyMode,
+        projection: super::eager_scope::ExpressionProjection,
     ) -> Result<RegisteredExpressionCalls<'dae, Scope>, CallLoweringError> {
         let expressions = expressions.into_iter().collect::<Vec<_>>();
         let mut projected = false;
@@ -56,7 +56,7 @@ impl<'dae> PureCallRegistry<'dae> {
         let mut seen = HashMap::new();
         let mut conflicts = HashSet::new();
         for &(expression, scope) in &expressions {
-            projected |= homotopy.visit(view, [expression], |projection, node| {
+            projected |= projection.visit(view, [expression], |expression_id, node| {
                 let dae::ExpressionOperation::Call {
                     owner, function, ..
                 } = node.operation()
@@ -70,7 +70,7 @@ impl<'dae> PureCallRegistry<'dae> {
                     return;
                 }
                 match seen.insert(owner, scope) {
-                    None => roots.push((owner, projection, scope)),
+                    None => roots.push((owner, expression_id, scope)),
                     Some(previous) if previous != scope => {
                         conflicts.insert(owner);
                     }
@@ -119,7 +119,7 @@ impl<'dae> PureCallRegistry<'dae> {
             predicate_ranges.insert(owner, start..end);
             assertions.extend(registered.assertions.iter().cloned().enumerate().map(
                 |(output_offset, assertion)| RegisteredExpressionAssertion {
-                    assertion,
+                    assertion: assertion.at_call(projection),
                     projection: CallAssertionProjection {
                         owner: registered.owner,
                         output_offset,

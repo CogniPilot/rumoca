@@ -57,7 +57,7 @@ pub enum TrajectoryPlugin {
     Rk45,
     /// The implicit BDF plugin, which declares no continuous-extension order, so
     /// the adjoint checkpoint contract cannot be proved for it.
-    #[cfg(feature = "solver-diffsol")]
+    #[cfg(feature = "solver-bdf")]
     Bdf,
 }
 
@@ -68,8 +68,8 @@ impl TrajectoryPlugin {
     ) -> Box<dyn rumoca_solver::fmi_me::MeIntegratorBackend> {
         match self {
             Self::Rk45 => rumoca_solver_rk45::model_exchange_integrator(setup),
-            #[cfg(feature = "solver-diffsol")]
-            Self::Bdf => rumoca_solver_diffsol::model_exchange_integrator(setup),
+            #[cfg(feature = "solver-bdf")]
+            Self::Bdf => rumoca_solver_bdf::model_exchange_integrator(setup),
         }
     }
 }

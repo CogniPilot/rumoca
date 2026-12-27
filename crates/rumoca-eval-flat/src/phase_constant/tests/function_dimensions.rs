@@ -384,3 +384,21 @@ fn formal_inputs_shadow_caller_components_of_their_name() {
         None
     );
 }
+
+#[test]
+fn shared_dimension_inference_resolves_each_binding_in_its_own_scope() {
+    let integers = FxHashMap::from_iter([("one.n".into(), 2), ("two.n".into(), 5)]);
+    let reals = FxHashMap::default();
+    let booleans = FxHashMap::default();
+    let enums = FxHashMap::default();
+    let arrays = FxHashMap::default();
+    let functions = FxHashMap::default();
+    let mut inference = DimensionInference::new(empty_param_context(
+        &integers, &reals, &booleans, &enums, &arrays, &functions,
+    ));
+    let zeros = call(rumoca_core::BuiltinFunction::Zeros, vec![var("n")]);
+    assert_eq!(inference.infer(&zeros, Some("one.x")), Some(vec![2]));
+    assert_eq!(inference.infer(&zeros, Some("two.x")), Some(vec![5]));
+    assert_eq!(inference.infer(&zeros, None), None);
+    assert_eq!(inference.infer(&zeros, Some("one.x")), Some(vec![2]));
+}

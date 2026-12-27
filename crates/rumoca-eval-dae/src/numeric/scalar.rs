@@ -10,6 +10,8 @@ pub enum Scalar {
     Integer(i64),
     Enumeration(i64),
     Boolean(bool),
+    /// A String occupies a record lane but has no numerical projection.
+    UnreadString,
     Invalid,
     /// No value: a field of a returned record the executed path never wrote
     /// (MLS §12.4.4). Only a carrier holds it; a read of it fails.
@@ -36,7 +38,7 @@ impl Scalar {
             Self::Real(value) => value,
             Self::Integer(value) | Self::Enumeration(value) => value as f64,
             Self::Boolean(value) => f64::from(u8::from(value)),
-            Self::Invalid | Self::Absent => f64::NAN,
+            Self::UnreadString | Self::Invalid | Self::Absent => f64::NAN,
         }
     }
     pub(super) fn integer(self) -> Option<i64> {
@@ -49,7 +51,7 @@ impl Scalar {
         match self {
             Self::Real(value) => value.is_finite(),
             Self::Integer(_) | Self::Enumeration(_) | Self::Boolean(_) => true,
-            Self::Invalid | Self::Absent => false,
+            Self::UnreadString | Self::Invalid | Self::Absent => false,
         }
     }
     fn checked(self, rhs: Self, op: Op, real: impl FnOnce(f64, f64) -> f64) -> Self {

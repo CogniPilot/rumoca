@@ -334,6 +334,7 @@ mod tests {
         report.models.insert(
             "A".to_string(),
             super::super::TraceModelMetric {
+                matched_termination: None,
                 metric: minimal_metric("A"),
                 state_selection: Some(exact),
                 rumoca_sim_wall_seconds: None,
@@ -348,6 +349,7 @@ mod tests {
         report.models.insert(
             "B".to_string(),
             super::super::TraceModelMetric {
+                matched_termination: None,
                 metric: minimal_metric("B"),
                 state_selection: Some(mismatch),
                 rumoca_sim_wall_seconds: None,

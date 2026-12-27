@@ -161,7 +161,7 @@ fn exhausted_diagnostic_storage_does_not_change_public_numerical_results() {
     assert!(snapshot.cells.is_empty());
 }
 
-#[cfg(not(feature = "solver-diffsol"))]
+#[cfg(not(feature = "solver-bdf"))]
 #[test]
 fn rk_only_auto_observation_never_constructs_or_probes_bdf() {
     let model = model();
@@ -189,18 +189,17 @@ fn rk_only_auto_observation_never_constructs_or_probes_bdf() {
     );
 }
 
-#[cfg(feature = "solver-diffsol")]
-#[test]
-fn generic_auto_observation_labels_actual_probe_and_selected_bdf_separately() {
+#[cfg(feature = "solver-bdf")]
+fn observed_bdf_constructions(mode: SimSolverMode) -> Vec<(NumericalBackend, ConstructionPurpose)> {
     let model = model();
-    let opts = options(SimSolverMode::Auto);
+    let opts = options(mode);
     let expected = simulate_with_diagnostics(&model, &opts).unwrap();
     let collector = SettingsCollector::new(1024, 8192).unwrap();
     let actual = simulate_with_numerical_observation(&model, &opts, &collector).unwrap();
     assert_equal(&actual, &expected);
     let snapshot = collector.finish();
     assert_eq!(snapshot.incomplete, 0);
-    let constructed: Vec<_> = snapshot
+    snapshot
         .records
         .iter()
         .filter_map(|record| match record.kind {
@@ -211,9 +210,23 @@ fn generic_auto_observation_labels_actual_probe_and_selected_bdf_separately() {
             } => Some((backend, purpose)),
             _ => None,
         })
-        .collect();
+        .collect()
+}
+
+#[cfg(feature = "solver-bdf")]
+#[test]
+fn explicit_bdf_initializes_the_dae_only_for_the_selected_run() {
     assert_eq!(
-        constructed,
+        observed_bdf_constructions(SimSolverMode::Bdf),
+        [(NumericalBackend::Bdf, ConstructionPurpose::SelectedRun)]
+    );
+}
+
+#[cfg(feature = "solver-bdf")]
+#[test]
+fn generic_auto_observation_labels_actual_probe_and_selected_bdf_separately() {
+    assert_eq!(
+        observed_bdf_constructions(SimSolverMode::Auto),
         [
             (
                 NumericalBackend::Bdf,
@@ -252,7 +265,7 @@ fn invalid_typed_options_refuse_before_lowering_or_recording_on_both_facades() {
     assert!(snapshot.records.is_empty());
 }
 
-#[cfg(not(feature = "solver-diffsol"))]
+#[cfg(not(feature = "solver-bdf"))]
 #[test]
 fn unavailable_bdf_refuses_before_lowering_or_observation_on_both_facades() {
     let model = model();

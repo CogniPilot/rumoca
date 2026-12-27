@@ -1674,9 +1674,10 @@ pub(super) fn solve_value(handle: SolveRenderHandle) -> Result<Value, CodegenErr
 }
 
 pub(super) fn clock_render_schedule(schedule: &solve::PeriodicEventSchedule) -> Value {
+    let (period_num, period_den) = schedule.lattice().period_decimal_parts();
     minijinja::context! {
-        period_num => schedule.lattice().period().numerator().to_string(),
-        period_den => schedule.lattice().period().denominator().to_string(),
+        period_num,
+        period_den,
         phase_num => schedule.lattice().phase().numerator().to_string(),
         phase_den => schedule.lattice().phase().denominator().to_string(),
         anchor => Value::from_serialize(schedule.anchor()),

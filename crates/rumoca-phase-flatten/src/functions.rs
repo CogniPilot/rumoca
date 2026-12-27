@@ -18,6 +18,7 @@ mod constructor_signature;
 mod deferred_members;
 mod evaluated_calls;
 mod foreign_state;
+mod foreign_storage;
 mod function_arguments;
 mod function_context;
 mod function_derivatives;
@@ -55,6 +56,7 @@ use constructor_signature::{
 };
 pub(crate) use evaluated_calls::lower_evaluated_calls;
 pub(crate) use foreign_state::thread_foreign_state;
+pub(crate) use foreign_storage::protected_integer;
 pub(crate) use function_arguments::specialize_function_arguments;
 use function_context::{
     collect_exposed_package_constant_aliases, collect_function_context,
@@ -175,6 +177,15 @@ pub(crate) fn collect_functions(
         requested.push((request.clone(), caller_scope.clone()));
 
         if let Some(qualified_name) = existing_executable_flat_function(flat, &request.name)
+            .filter(|existing| {
+                request.target_instance_id.is_some()
+                    || shadowed_declaration(
+                        class_index,
+                        request.component_ref.as_ref(),
+                        existing.def_id,
+                    )
+                    .is_none()
+            })
             .map(|existing| existing.name.as_str().to_string())
         {
             let existing = flat
@@ -197,17 +208,7 @@ pub(crate) fn collect_functions(
             caller_scope.as_deref(),
             type_catalog,
         )? {
-            if is_executable_flat_function(&resolved.1) {
-                Some(resolved)
-            } else {
-                lookup_function_in_known_packages(
-                    tree,
-                    class_index,
-                    &request.name,
-                    &inserted,
-                    type_catalog,
-                )?
-            }
+            is_executable_flat_function(&resolved.1).then_some(resolved)
         } else {
             flat.functions
                 .get(&rumoca_core::VarName::new(request.name.clone()))
@@ -239,11 +240,7 @@ pub(crate) fn collect_functions(
             continue;
         }
 
-        for dep in collect_function_dep_requests(&flat_func) {
-            if !request_seen_in_scope(&requested, &dep, Some(&qualified_name)) {
-                pending.push((dep, Some(qualified_name.clone())));
-            }
-        }
+        queue_unseen_function_dependencies(&mut pending, &requested, &qualified_name, &flat_func);
         insert_unique_name(&mut inserted, &qualified_name);
         if existing_executable_flat_function(flat, flat_func.name.as_str()).is_some() {
             continue;
@@ -363,6 +360,28 @@ fn refine_existing_function_nonreplaceability(
         existing.transitively_non_replaceable &=
             request_proves_transitive_non_replaceability(class_index, request);
     }
+}
+
+/// MLS §5.3. The short key used during precollection can belong to a
+/// different lexical scope. A qualified exposure has its own selection
+/// rules, and a resolved instance has already been selected.
+fn shadowed_declaration(
+    class_index: &ast::ClassDefIndex<'_>,
+    reference: Option<&rumoca_core::ComponentReference>,
+    candidate: Option<rumoca_core::DefId>,
+) -> Option<rumoca_core::DefId> {
+    let [part] = reference?.parts() else {
+        return None;
+    };
+    let candidate = candidate?;
+    if candidate == part.def_id {
+        return None;
+    }
+    // The selected declaration and the inherited body it exposes can
+    // legitimately differ. Resolve that relationship before ruling out a key.
+    let implementation =
+        |id| crate::pipeline::resolve_function_extends_target_def_id(class_index, id).unwrap_or(id);
+    (implementation(candidate) != implementation(part.def_id)).then_some(part.def_id)
 }
 
 fn existing_executable_flat_function<'model>(
@@ -1299,8 +1318,13 @@ fn convert_function<'tree>(
         )?);
     }
 
+    crate::external_modelica::bind(&mut func, tree, class_index, class_def);
+
     // Extract derivative annotations (MLS §12.7.1)
     func.derivatives = lower_derivative_annotations(&class_def.annotation, &func.inputs)?;
+    for derivative in &mut func.derivatives {
+        qualify_derivative_target(&mut derivative.derivative_function, class_index);
+    }
 
     // MLS §18.3 Inline / LateInline. Carried, not acted on here: whether a call
     // is substituted is a backend question, and this phase is the last place

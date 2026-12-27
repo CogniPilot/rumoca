@@ -35,7 +35,7 @@ Modelica -> checked IR pipeline -> checked Solve/GALEC kernel
 | Deployment admission retains one checked inventory and artifact session; externally compiled assets publish only as a complete declared product | checked capability profile and generic packaging | SPEC_0044 ME-LSW-002 |
 | Direct-native publication derives canonical metadata and its build request internally from the same consumed emitted-library/source pair. Native metadata admission checks every published getter, including parameters and constants, against the existing schedule/storage owner; parameter setters are admitted only before `ExitInitializationMode`. The facade retains the original artifact binding through transactional archive publication. | Native publication facade | SPEC_0044 ME-LSW-003e |
 | The only solver-facing model interface is FMI 3 ME | simulation runtime | Remove the competing private model API |
-| In-process simulation hosts FMI 3 ME with Diffsol | simulation runtime | One lifecycle |
+| In-process simulation hosts FMI 3 ME with BDF | simulation runtime | One lifecycle |
 | FMI CS embeds an FMI 3 ME host plus a selected integrator | CS runtime | Reuse integration semantics |
 | `rumoca-solver` implements the FMI 3 ME importer/host contract | solver facade | Solver code never consumes `SolveModel` directly |
 | Numerical methods implement an internal FMI 3 ME-host integrator contract | solver implementations | Solver choice does not change model semantics |
@@ -158,8 +158,8 @@ The proposed Modelica composition of the ME and CS exports is cataloged in
 |---|---|---|
 | FMI 2 ME | Host | linked native, FMU |
 | FMI 2 CS | Component | linked native, FMU |
-| FMI 3 ME | Host, including Diffsol | linked native, FMU, Wasm |
-| FMI 3 CS | Component, optionally Diffsol | linked native, FMU, Wasm |
+| FMI 3 ME | Host, including BDF | linked native, FMU, Wasm |
+| FMI 3 CS | Component, optionally BDF | linked native, FMU, Wasm |
 | FMI 3 ME+CS | Selected at instantiation | FMU, Wasm |
 | eFMI Algorithm Code | Integrator/toolchain | eFMU |
 | eFMI Production Code | Generated production runtime | eFMU, generated C |
@@ -211,7 +211,7 @@ The OMC comparator owns model selection, time grids, outputs, tolerances,
 diagnostics, and classification. Runners only compile executable artifacts,
 enumerate outputs, execute requested grids, and return traces. Native FMI 3
 and Wasm FMI-LS share this contract. The comparator and its inventory depend
-on neither Diffsol nor a private Rumoca backend.
+on neither BDF nor a private Rumoca backend.
 
 ### Evidence
 

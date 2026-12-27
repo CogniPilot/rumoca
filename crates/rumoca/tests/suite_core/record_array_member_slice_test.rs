@@ -304,3 +304,146 @@ fn first_reference(expression: &Expression) -> Option<&rumoca_core::Reference> {
         _ => None,
     }
 }
+
+#[test]
+fn rectangular_member_slice_preserves_axes_and_scalar_selectors() {
+    let model = r#"
+model TrailingGrid
+  record Segment
+    Real v[2];
+  end Segment;
+  Segment grid[2,3];
+  Real matrixV[2,3,2] = grid[:,:].v;
+  Real column[2,2] = grid[:,2].v;
+  Real x(start=0, fixed=true);
+equation
+  for i in 1:2 loop
+    for j in 1:3 loop
+      grid[i,j].v = {i*10+j, 100+i*10+j};
+    end for;
+  end for;
+  der(x) = matrixV[2,3,2] + 1000*column[1,1] + 1000000*column[2,2];
+end TrailingGrid;
+"#;
+    let compiled = Compiler::new()
+        .model("TrailingGrid")
+        .compile_str(model, "TrailingGrid.mo")
+        .expect("a rectangular projection and a column selection should compile");
+    let probe = eval_dae_at(&compiled.dae, &SimOptions::default(), &[], 0.0)
+        .expect("rectangular member slices should evaluate at t=0");
+    assert!(probe.report.error.is_none(), "{:?}", probe.report.error);
+    let der_x = probe
+        .report
+        .derivatives
+        .iter()
+        .find(|slot| slot.name == "der(x)")
+        .unwrap()
+        .value;
+    assert_eq!(der_x, 123.0 + 1_000.0 * 12.0 + 1_000_000.0 * 122.0);
+}
+
+#[test]
+fn a_projected_record_member_retains_its_nested_array_instance() {
+    let model = r#"
+model ProjectedSections
+  record Part
+    parameter Real g;
+  end Part;
+  record Data
+    parameter Integer n;
+    parameter Part parts[n];
+  end Data;
+  record Bank
+    parameter Integer selected = 1;
+    parameter Data first;
+    parameter Data second;
+    parameter Data entries[2] = {if i == selected then first else second for i in 1:2};
+  end Bank;
+  model Load
+    parameter Real g;
+    Real value = g;
+  end Load;
+  model Circuit
+    parameter Data data;
+    Load loads[data.n](g=data.parts.g);
+    Real total = sum(loads.value);
+  end Circuit;
+  parameter Data original(n=2,parts={Part(7),Part(11)});
+  parameter Data replacement(n=2,parts={Part(3),Part(5)});
+  parameter Bank config(first=replacement,second=original);
+  Circuit circuit[2](data=config.entries);
+  Real x(start=0, fixed=true);
+equation
+  der(x) = circuit[1].total + 100*circuit[2].total;
+end ProjectedSections;
+"#;
+    let compiled = Compiler::new()
+        .model("ProjectedSections")
+        .compile_str(model, "ProjectedSections.mo")
+        .expect("the materialized record owns the array of parts");
+    let probe = eval_dae_at(&compiled.dae, &SimOptions::default(), &[], 0.0)
+        .expect("nested member values should be available at t=0");
+    assert!(probe.report.error.is_none(), "{:?}", probe.report.error);
+    let der_x = probe
+        .report
+        .derivatives
+        .iter()
+        .find(|slot| slot.name == "der(x)")
+        .unwrap()
+        .value;
+    assert_eq!(der_x, (3.0 + 5.0) + 100.0 * (7.0 + 11.0));
+}
+
+#[test]
+fn field_projection_of_a_conditional_record_keeps_call_and_occurrence_distinct() {
+    let source = r#"
+model ChooseRecord
+  record Pair
+    Real x;
+    Real y;
+  end Pair;
+  function swap
+    input Pair a;
+    output Pair b;
+  algorithm
+    b:=Pair(a.y,a.x);
+  end swap;
+  function difference
+    input Pair a;
+    output Real result;
+  algorithm
+    result:=a.x - a.y;
+  end difference;
+  model Compare
+    input Pair v;
+    parameter Boolean flip=false;
+    output Real y;
+  equation
+    y = difference(if flip then swap(v) else v);
+  end Compare;
+  Compare a;
+  Compare b(flip=true);
+  Real z = a.y+10*b.y;
+equation
+  a.v = Pair(time,2.0);
+  b.v = Pair(3.0,time);
+end ChooseRecord;
+"#;
+    let compiled = Compiler::new()
+        .model("ChooseRecord")
+        .compile_str(source, "ChooseRecord.mo")
+        .unwrap();
+    let result = rumoca_sim::simulate_dae(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            dt: Some(0.5),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let z = result.names.iter().position(|name| name == "z").unwrap();
+    for (&time, &value) in result.times.iter().zip(&result.data[z]) {
+        assert_eq!(value, (time - 2.0) + 10.0 * (time - 3.0));
+    }
+}

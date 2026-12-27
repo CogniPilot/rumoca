@@ -33,6 +33,10 @@ pub enum TranslationRead {
     StringsCompare,
     /// `result = ModelicaStrings_length(string)`: `strlen`, the number of bytes.
     StringsLength,
+    /// `result = ModelicaStrings_substring(string, startIndex, endIndex)`.
+    StringsSubstring,
+    /// `external "builtin" utf8Octets(text, octets)`.
+    Utf8Octets,
 }
 
 /// Why a reader produced no result.
@@ -71,6 +75,9 @@ impl TranslationRead {
     /// The catalog row of an external declaration, identified by its exact
     /// language and entry point.
     pub fn from_external(language: &str, entry_point: &str) -> Option<Self> {
+        if language == "builtin" {
+            return (entry_point == Self::Utf8Octets.entry_point()).then_some(Self::Utf8Octets);
+        }
         if language != "C" {
             return None;
         }
@@ -84,6 +91,7 @@ impl TranslationRead {
             Self::FullPathName,
             Self::StringsCompare,
             Self::StringsLength,
+            Self::StringsSubstring,
         ]
         .into_iter()
         .find(|read| read.entry_point() == entry_point)
@@ -97,6 +105,8 @@ impl TranslationRead {
             Self::ReadRealMatrix => MatRead::RealMatrix.entry_point(),
             Self::StringsCompare => "ModelicaStrings_compare",
             Self::StringsLength => "ModelicaStrings_length",
+            Self::Utf8Octets => "utf8Octets",
+            Self::StringsSubstring => "ModelicaStrings_substring",
         }
     }
 
@@ -104,19 +114,20 @@ impl TranslationRead {
     pub const fn interface(self) -> &'static [ReadArgument] {
         const STRING: ReadArgument = Input(ReadElement::String);
         match self {
-            Self::FullPathName => &[STRING],
+            Self::FullPathName | Self::StringsLength => &[STRING],
+            Self::Utf8Octets => &[STRING, ReadArgument::Output(Integer, 1)],
             Self::ReadMatrixSizes => MatRead::MatrixSizes.interface(),
             Self::ReadRealMatrix => MatRead::RealMatrix.interface(),
             Self::StringsCompare => &[STRING, STRING, Input(Boolean)],
-            Self::StringsLength => &[STRING],
+            Self::StringsSubstring => &[STRING, Input(Integer), Input(Integer)],
         }
     }
 
     /// The element type of the `output = symbol(...)` return form, if any.
     pub const fn returns(self) -> Option<ReadElement> {
         match self {
-            Self::FullPathName => Some(ReadElement::String),
-            Self::ReadMatrixSizes | Self::ReadRealMatrix => None,
+            Self::FullPathName | Self::StringsSubstring => Some(ReadElement::String),
+            Self::ReadMatrixSizes | Self::ReadRealMatrix | Self::Utf8Octets => None,
             Self::StringsCompare => Some(ReadElement::Enumeration(COMPARE_LITERALS)),
             Self::StringsLength => Some(Integer),
         }
@@ -179,8 +190,27 @@ impl TranslationRead {
                     Value::Bool(case_sensitive),
                 ],
             ) => Ok(vec![Value::Integer(compare(left, right, *case_sensitive))]),
+            (Self::Utf8Octets, [Value::String(text)]) => Ok(vec![Value::Array(
+                text.bytes()
+                    .map(|byte| Value::Integer(i64::from(byte)))
+                    .collect(),
+            )]),
             (Self::StringsLength, [Value::String(text)]) => {
                 Ok(vec![Value::Integer(extent(text.len()))])
+            }
+            (
+                Self::StringsSubstring,
+                [
+                    Value::String(text),
+                    Value::Integer(first),
+                    Value::Integer(last),
+                ],
+            ) => {
+                let first = i32::try_from(*first).map_err(|_| mismatch())?;
+                let last = i32::try_from(*last).map_err(|_| mismatch())?;
+                let part = substring(text, first, last)
+                    .ok_or_else(|| failure("substring splits a UTF-8 code point".to_owned()))?;
+                Ok(vec![Value::String(part.to_owned())])
             }
             _ => Err(mismatch()),
         }
@@ -252,6 +282,19 @@ fn compare(left: &str, right: &str, case_sensitive: bool) -> i64 {
         std::cmp::Ordering::Equal => 2,
         std::cmp::Ordering::Greater => 3,
     }
+}
+
+/// MSL 4.1 ModelicaStrings.c indexes bytes from one, inclusive. The index
+/// corrections precede slicing, so even an empty range inside a multibyte
+/// character is well-defined.
+fn substring(text: &str, first: i32, last: i32) -> Option<&str> {
+    let first = first.max(1);
+    let last = if last < 0 { first } else { last };
+    let start = usize::try_from(first - 1).ok()?;
+    if start >= text.len() || last < first {
+        return Some("");
+    }
+    text.get(start..usize::try_from(last).ok()?.min(text.len()))
 }
 
 fn extent(value: usize) -> i64 {

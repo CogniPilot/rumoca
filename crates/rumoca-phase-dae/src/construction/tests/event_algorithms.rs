@@ -375,7 +375,7 @@ fn model_event_algorithm_total_element_loop_stays_one_tensor_map() {
             span: assignment_span,
             subs: vec![Subscript::Expr {
                 expr: Box::new(Expression::VarRef {
-                    name: Reference::new("i"),
+                    name: Reference::generated("i"),
                     subscripts: Vec::new(),
                     span: index_span,
                 }),
@@ -487,7 +487,7 @@ fn identity_boolean_function(
 fn function_call_loop_algorithm(source: &TestSource) -> flat::Algorithm {
     let index_span = source.span("i", 1);
     let index_expression = || Expression::VarRef {
-        name: Reference::new("i"),
+        name: Reference::generated("i"),
         subscripts: Vec::new(),
         span: index_span,
     };
@@ -870,7 +870,7 @@ fn two_stage_tensor_loop(source: &TestSource, second_index: Expression) -> flat:
                 span,
                 subs: vec![Subscript::Expr {
                     expr: Box::new(Expression::VarRef {
-                        name: Reference::new("i"),
+                        name: Reference::generated("i"),
                         subscripts: Vec::new(),
                         span: index_span,
                     }),
@@ -978,7 +978,7 @@ fn event_tensor_loop_allows_acyclic_same_element_dependency() {
     model.algorithms.push(two_stage_tensor_loop(
         &source,
         Expression::VarRef {
-            name: Reference::new("i"),
+            name: Reference::generated("i"),
             subscripts: Vec::new(),
             span: source.span("i", 2),
         },

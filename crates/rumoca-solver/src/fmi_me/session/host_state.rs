@@ -717,12 +717,21 @@ impl MeHostState {
         Ok(nominals)
     }
 
-    pub(super) fn completed_integrator_step(&self) -> Result<MeCompletedIntegratorStep, MeError> {
+    pub(super) fn completed_integrator_step(
+        &self,
+        left: Option<&MeContinuousPoint>,
+    ) -> Result<MeCompletedIntegratorStep, MeError> {
         let mut kernel = self.kernel.borrow_mut()?;
         if !kernel.needs_completed_integrator_step() {
             return Ok(MeCompletedIntegratorStep::default());
         }
-        kernel.completed_integrator_step(true)
+        if let Some(left) = left {
+            kernel.set_event_entry_left(left.time(), left.states());
+        }
+        let completed = kernel.completed_integrator_step(true);
+        // Only the current callback may consume the sampled point.
+        kernel.clear_event_entry_left();
+        completed
     }
 
     /// Re-read the component's current maximum accepted-step duration.

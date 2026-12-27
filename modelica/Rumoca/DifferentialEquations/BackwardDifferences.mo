@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: Apache-2.0
+within Rumoca.DifferentialEquations;
+package BackwardDifferences "Numerical differentiation in backward-difference coordinates"
+  constant Real harmonic[5] = {1,3/2,11/6,25/12,137/60};
+  constant Real modification[5] = {-0.185,-1/9,-0.0823,-0.0415,0};
+
+  function coefficients "Harmonic sum, implicit weight and error coefficient at order k"
+    input Integer k(min=1,max=5);
+    input Boolean useNDF=true;
+    output Real weights[3];
+  protected
+    Real kappa = if useNDF then modification[k] else 0;
+  algorithm
+    weights := {harmonic[k],harmonic[k]*(1-kappa),1/(k+1) + kappa*harmonic[k]};
+  end coefficients;
+
+  function stepFactor "Bounded step ratio from dimensionless local error"
+    input Real norm;
+    input Real degree;
+    input Real growth=2;
+    input Real safety=1 "Additional safety multiplier for accepted grids";
+    output Real factor;
+  algorithm
+    factor := if norm <= 0 then growth else min(growth,safety*max(0.2,0.9*norm^(-1.0/(degree+1))));
+  end stepFactor;
+
+  function orderThreshold "Minimum suggested step to switch to a neighboring order"
+    input Real current;
+    input Real safety=1;
+    output Real threshold;
+  algorithm
+    // A damped proposal already reserves room for the cost of a grid change.
+    threshold := if safety < 1 then current else 1.15*current;
+  end orderThreshold;
+
+  function gridStep "Choose the spacing of the next regular grid"
+    input Real h;
+    input Real ratio "Step ratio permitted by the error estimate";
+    output Real width;
+  algorithm
+    // A grid change rebuilds the difference table and shifted factor.
+    // Require 25% growth to pay for it, then use the error controller's
+    // full bounded proposal. A ratio between one and two can be sustained
+    // for many steps on a smooth solution.
+    width := h*(if ratio >= 1.25 then ratio else 1);
+  end gridStep;
+
+  function basis "Next Newton basis polynomial and its derivative in units of h"
+    input Real theta "Coordinate measured from the most recent sample in steps";
+    input Real j "One-based degree";
+    input Real previous[2] "Value and derivative for degree j-1";
+    output Real next[2];
+  protected
+    Real shift = theta+(j-1);
+  algorithm
+    next := {shift*previous[1]/j, (previous[1]+shift*previous[2])/j};
+  end basis;
+
+  function predict "Accumulate a prediction and harmonic sum, one difference at a time"
+    input Real sums[2];
+    input Real difference;
+    input Real harmonic;
+    output Real next[2];
+  algorithm
+    next := {sums[1]+difference, sums[2]+harmonic*difference};
+  end predict;
+
+  function residual "Negative shifted residual in correction coordinates"
+    input Real h;
+    input Real alpha;
+    input Real harmonicSum;
+    input Real correction;
+    input Real rate;
+    output Real rhs;
+  algorithm
+    rhs := (h*rate-harmonicSum)/alpha-correction;
+  end residual;
+
+  function correct "Update the accumulated correction and recover the iterate"
+    input Real prediction;
+    input Real correction;
+    input Real increment;
+    input Real damping;
+    output Real iteration[2];
+  protected
+    Real delta = correction+damping*increment;
+  algorithm
+    iteration := {delta,prediction+delta};
+  end correct;
+
+  function scaledSquare "Squared error in units of the tolerance at the tested point"
+    input Real error;
+    input Real value;
+    input Real atol;
+    input Real rtol;
+    output Real square;
+  protected
+    Real scaled = error/(atol+rtol*abs(value));
+  algorithm
+    square := scaled*scaled;
+  end scaledSquare;
+
+  function secantWeight "Fix one scalar product for the entire chord solve"
+    input Real prediction;
+    input Real atol;
+    input Real rtol;
+    output Real weight;
+  algorithm
+    weight := 1/(atol + rtol*abs(prediction));
+  end secantWeight;
+
+  function innerProductTerm "Contribution to the weighted inner product"
+    input Real weight;
+    input Real x;
+    input Real y;
+    output Real term;
+  algorithm
+    term := (weight*x)*(weight*y);
+  end innerProductTerm;
+
+  function secantPair "Change in preconditioned residual and the corresponding displacement"
+    input Real fromPoint[2] "Correction and accumulated displacement";
+    input Real toPoint[2];
+    output Real pair[2];
+  algorithm
+    pair := {fromPoint[1]-toPoint[1],toPoint[2]-fromPoint[2]};
+  end secantPair;
+
+  function orthogonalize "Apply one Gram-Schmidt update to both sides of a secant"
+    input Real pair[2];
+    input Real basisPair[2];
+    input Real projection;
+    output Real next[2];
+  algorithm
+    next := pair - projection*basisPair;
+  end orthogonalize;
+
+  function independentScale "Reject nearly dependent secants before normalization"
+    input Real normSquared;
+    input Real originalSquared;
+    input Real epsilon;
+    output Real scale;
+  algorithm
+    scale := if normSquared > 64*epsilon*originalSquared then 1/sqrt(normSquared) else 0;
+  end independentScale;
+
+  function normalizePair "Scale both sides by the inverse residual norm"
+    input Real pair[2];
+    input Real scale;
+    output Real next[2];
+  algorithm
+    next := scale*pair;
+  end normalizePair;
+
+  function acceleratedStep "Apply one term of the inverse multisecant update"
+    input Real step;
+    input Real basisPair[2] "Unit residual change q and corresponding displacement u";
+    input Real projection "Weighted inner product of q and the unmodified correction";
+    output Real next;
+  algorithm
+    next := step + projection*(basisPair[2]-basisPair[1]);
+  end acceleratedStep;
+
+  function defect "Native continuous extension's scaled derivative defect"
+    input Real h;
+    input Real polynomialRate "Polynomial derivative in units of h";
+    input Real rate;
+    output Real error;
+  algorithm
+    error := polynomialRate-h*rate;
+  end defect;
+
+  function newtonTolerance "Residual correction budget in units of local error"
+    input Real rtol;
+    input Real epsilon;
+    output Real tolerance;
+  algorithm
+    tolerance := min(0.03,max(sqrt(rtol),10*epsilon/max(rtol,epsilon)));
+  end newtonTolerance;
+
+  function firstStep "Start from a forward Euler probe and its rate increment"
+    input Real probe;
+    input Real change "Weighted norm of h times the increment in the rate";
+    input Real rtol;
+    output Real proposal[2] "Initial spacing and growth safety multiplier";
+  protected
+    Boolean resolved;
+    Real budget;
+  algorithm
+    // The increment is measured in error weights. Its relative size is
+    // change*rtol. Compare it to the geometric mean of rtol and one.
+    // On a resolved probe, limit the accumulated error of the first-order
+    // steps and damp growth while the higher differences become reliable.
+    // A probe spanning a rapid transient retains the full local controller.
+    resolved := change*sqrt(rtol) < 1;
+    budget := if resolved then 0.05 else 0.5;
+    proposal := {if change <= budget then probe else probe*sqrt(budget/change),
+                 if resolved then 0.5 else 1.0};
+  end firstStep;
+
+  function growthLimit "Step bound for an isolated positive Jacobian mode"
+    input Real diagonal(min=0) "Largest positive diagonal entry d";
+    input Real rowRadius "Sum of absolute off-diagonal entries of its row";
+    input Real columnRadius "Largest absolute off-diagonal entry of its column";
+    input Real otherEdge "Rightmost Gershgorin edge after deleting the row and column";
+    output Real step "Zero when the mode is not isolated by this test";
+  protected
+    Real radius;
+    Boolean isolated;
+  algorithm
+    // Rescale the selected coordinate so that its disc has radius d/2.
+    // The other discs then extend by at most rowRadius*columnRadius/(d/2).
+    // An isolated disc of a real matrix contains a single real eigenvalue.
+    // With h = 0.5/d this gives h*lambda < 0.75, before the implicit pole.
+    radius := 0.5*diagonal;
+    isolated := rowRadius*columnRadius < radius*(radius-otherEdge);
+    step := if isolated then 0.5/diagonal else 0.0;
+  end growthLimit;
+
+  function contraction "Adequate decrease of the norm in a damped chord iteration"
+    input Real oldNorm;
+    input Real damping;
+    output Real bound;
+  algorithm
+    bound := (1-1e-4*damping)*oldNorm;
+  end contraction;
+
+  function rootMeanSquare "Combine the scaled component squares"
+    input Real sumSquares;
+    input Real count;
+    output Real norm;
+  algorithm
+    norm := sqrt(sumSquares/count);
+  end rootMeanSquare;
+
+  annotation (Documentation(info="<html>
+<p>For equally spaced samples, let D[j] be the backward difference of
+order j at the latest sample. The predicting polynomial in step units is the
+sum of D[j] times the basis polynomials, starting with basis {1,0}. Its value
+at one is the sum of the differences. The NDF residual uses the harmonic
+weights and implicit coefficient from
+<a href=\"modelica://Rumoca.DifferentialEquations.NumericalDifferentiation\">NumericalDifferentiation</a>.
+Solving for the correction from that prediction avoids subtracting two
+nearby states to estimate local error. The same basis evaluates both the
+continuous extension and its derivative.</p>
+<p>For a retained chord matrix, write c(x) for the correction evaluated
+at x. A trial displacement d supplies an inverse secant from c(x)-c(x+d)
+to d. Orthogonalizing both sides gives pairs (q,u) with orthonormal q in
+the predictor metric. The inverse map is the identity on the orthogonal
+complement and takes each q to u. It proposes a displacement only.
+Convergence uses a new c at the actual trial point.</p>
+</html>"));
+end BackwardDifferences;

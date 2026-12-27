@@ -10,7 +10,7 @@ const SCHEDULED_INSTANT_PRE_MODE: EventPreMode =
     EventPreMode::from_solve(solve::SCHEDULED_INSTANT_PRE_MODE);
 use crate::timeline::{
     ScheduledTimeEvents, next_periodic_event_time, periodic_schedule_matches_time,
-    sample_time_match_with_tol, schedule_tick_time, scheduled_time_in_horizon,
+    periodic_tick_time_at, sample_time_match_with_tol, scheduled_time_in_horizon,
 };
 
 #[derive(Debug, Clone)]
@@ -387,21 +387,6 @@ fn merge_coincident_event(
             });
         }
     }
-}
-
-/// The instant of `schedule`'s tick at `t`, if `t` is one, compared in seconds.
-fn periodic_tick_time_at(schedule: &solve::PeriodicEventSchedule, t: f64) -> Option<f64> {
-    let period = schedule.period_seconds();
-    let phase = schedule.phase_seconds();
-    if !period.is_finite() || !phase.is_finite() || period <= 0.0 || !t.is_finite() {
-        return None;
-    }
-    let tick = ((t - phase) / period).round();
-    if !tick.is_finite() || tick < 0.0 {
-        return None;
-    }
-    let tick_time = schedule_tick_time(schedule, tick);
-    sample_time_match_with_tol(tick_time, t).then_some(tick_time)
 }
 
 fn collect_static_ode_events(

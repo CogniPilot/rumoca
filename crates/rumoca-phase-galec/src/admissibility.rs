@@ -106,7 +106,8 @@ fn admit_clock_lattice(
 ) -> Result<AdmittedClock, GalecTargetError> {
     let Some(base) = periodic
         .iter()
-        .min_by_key(|(_, schedule)| schedule.period())
+        // A period outside the bounded ratio domain is rejected by admit_domain.
+        .min_by_key(|(_, schedule)| schedule.period().ok())
     else {
         unreachable!("an admitted projection has at least one periodic clock")
     };
@@ -142,9 +143,12 @@ fn admit_domain(
         detail,
         span,
     };
+    let period = base
+        .period()
+        .map_err(|error| refused("clock-lattice", error.to_string()))?;
     let ratio = schedule
         .period()
-        .checked_div(base.period())
+        .and_then(|value| value.checked_div(period))
         .map_err(|error| refused("clock-lattice", error.to_string()))?;
     let divisor = u32::try_from(ratio.numerator())
         .ok()
@@ -161,7 +165,7 @@ fn admit_domain(
         })?;
     let offset = schedule
         .phase()
-        .checked_div(base.period())
+        .checked_div(period)
         .map_err(|error| refused("clock-lattice", error.to_string()))?;
     let delay = u32::try_from(offset.numerator())
         .ok()

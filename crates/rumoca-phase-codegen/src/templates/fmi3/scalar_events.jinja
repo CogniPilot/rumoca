@@ -89,8 +89,15 @@ static void rmc_slide_record(struct RmcSlidingModes* s, const bool* changed, siz
     Declared after the instance type, before any program reads time. -#}
 {%- macro event_now(fmi) -%}
 {%- if fmi.scalar_events %}
+static inline double rmc_time_tolerance(double a, double b) {
+    double scale = fmax(fabs(a), fabs(b));
+    return fmin({{ fmi.scalar_events.time_events.match_tolerance }} * (1.0 + scale), sqrt(DBL_EPSILON) * scale);
+}
+static inline bool rmc_time_match(double a, double b) {
+    return a == b || (isfinite(a) && isfinite(b) && fabs(a - b) <= rmc_time_tolerance(a, b));
+}
 static inline double rmc_now(const ModelInstance* m) {
-    return m->rmc_right_valid && fabs(m->time - m->rmc_anchor) <= {{ fmi.scalar_events.time_events.match_tolerance }} * (1.0 + fmax(fabs(m->time), fabs(m->rmc_anchor))) ? m->rmc_right : m->time;
+    return m->rmc_right_valid && rmc_time_match(m->time, m->rmc_anchor) ? m->rmc_right : m->time;
 }
 {%- else %}
 static inline double rmc_now(const ModelInstance* m) { return m->time; }
@@ -301,10 +308,6 @@ static const size_t rmc_clock_activation[{{ [nclock, 1]|max }}] = { {% for clock
 static const bool rmc_clock_entry_left[RMC_CLOCKS] = { {% for clock in te.clocks %}{{ "true" if clock.entry_pre_mode == "EventEntry" else "false" }},{% endfor %} };
 {%- endif %}
 #define RMC_INSTANTS_FOLLOW_CURRENT {{ 1 if te.instant_pre_mode == "FollowCurrent" else 0 }}
-/* timeline.rs sample_time_match_with_tol. */
-static bool rmc_time_match(double a, double b) {
-    return fabs(a - b) <= {{ te.match_tolerance }} * (1.0 + fmax(fabs(a), fabs(b)));
-}
 /* timeline.rs event_time_in_window. */
 static bool rmc_time_in_window(double event, double current, double target) {
     return isfinite(event) && event > current && (event < target || rmc_time_match(event, target));
@@ -317,10 +320,10 @@ static double rmc_clock_tick_time(size_t clock, double tick) {
 /* timeline.rs periodic_schedule_matches_time, retaining the matched ordinal. */
 static double rmc_matching_clock_tick(size_t clock, double t) {
     double period = rmc_clock_period[clock], phase = rmc_clock_phase[clock];
-    if (!isfinite(period) || !isfinite(phase) || period <= 0.0 || t + period < phase) return -1.0;
+    if (!isfinite(period) || !isfinite(phase) || period <= 0.0 || !isfinite(t)) return -1.0;
     double ticks = (t - phase) / period;
     double tick = round(ticks);
-    return tick >= 0.0 && isfinite(tick) && rmc_time_match(ticks, tick) ? tick : -1.0;
+    return tick >= 0.0 && isfinite(tick) && rmc_time_match(rmc_clock_tick_time(clock, tick), t) ? tick : -1.0;
 }
 {%- endif %}
 /* The answer of a time-event query: no event in the window, the next event, or
@@ -341,7 +344,7 @@ static RmcNext rmc_clock_next(size_t clock, double committed, double current, do
         double at = rmc_clock_tick_time(clock, tick);
         if (rmc_time_in_window(at, current, target) && !rmc_time_match(at, current)) { *event = at; return RMC_EVENT; }
         if (at > target && !rmc_time_match(at, target)) return RMC_NO_EVENT;
-        double first_distinct = current + {{ te.match_tolerance }} * (1.0 + fmax(fabs(at), fabs(current)));
+        double first_distinct = current + rmc_time_tolerance(at, current);
         double next = fmax(fmax(floor((first_distinct - phase) / period) + 1.0, tick + 1.0), 0.0);
         if (!isfinite(next) || next <= tick) return RMC_NO_EVENT;
         tick = next;
@@ -969,6 +972,7 @@ static bool rmc_on_surface(const ModelInstance* m, RmcSurface* s) {
 {%- set nb = namespace(offsets=[], flat=[]) %}
 {%- for hood in ev.root_neighborhoods %}{% set nb.offsets = nb.offsets + [nb.flat|length] %}{% set nb.flat = nb.flat + hood %}{% endfor %}
 {%- set nb.offsets = nb.offsets + [nb.flat|length] %}
+#include <limits.h>
 #define RMC_MODE_LIMIT {{ schedule.mode_search_relations }}
 static const size_t rmc_neighbor_offset[{{ nb.offsets|length }}] = { {% for o in nb.offsets %}{{ o }},{% endfor %} };
 static const size_t rmc_neighbor[{{ [nb.flat|length, 1]|max }}] = { {% for r in nb.flat %}{{ r }},{% else %}0{% endfor %} };
@@ -978,9 +982,21 @@ static const size_t rmc_surface_root_offset[RMC_ROOT_SLOTS] = { {% for slot in e
 static const size_t rmc_pass_fixed_roots[{{ [ev.pass_fixed_relation_roots|length, 1]|max }}] = { {% for root in ev.pass_fixed_relation_roots %}{{ root }},{% else %}0{% endfor %} };
 #define RMC_PASS_FIXED_COUNT {{ ev.pass_fixed_relation_roots|length }}
 
-static size_t rmc_mode_candidates(const ModelInstance* m, const RmcSurface* s, size_t* candidates) {
+/* Committed views may settle derived aliases but never replay a discrete event. */
+static {{ prefix }}Status rmc_project_committed(ModelInstance* m) {
+    bool changed = false;
+    if (rmc_post_commit_assignments(m, &changed) != {{ prefix }}OK) return {{ prefix }}Error;
+{%- if fmi.static_event_refresh %}
+    /* ME-NUM-011: the commit and relation memories are not refresh reads. */
+    if (!m->parameters_dirty) return {{ prefix }}OK;
+{%- endif %}
+    return rmc_event_projection(m, &changed);
+}
+
+static size_t rmc_mode_candidates(const ModelInstance* m, const RmcSurface* s, size_t* candidates, bool committed) {
     bool cycling[RMC_ROOT_SLOTS] = {false}, joined[RMC_ROOT_SLOTS] = {false};
     for (size_t root = 0; root != RMC_ROOTS; ++root) {
+        if (committed && !rmc_root_algebraic[root]) continue;
         long memory = rmc_root_memory[root];
         for (size_t k = 0; memory >= 0 && k < s->count && !cycling[root]; ++k)
             cycling[root] = s->data[k * s->width + Y_LEN + rmc_surface_root_offset[root]] != m->p[memory];
@@ -991,25 +1007,29 @@ static size_t rmc_mode_candidates(const ModelInstance* m, const RmcSurface* s, s
     for (size_t k = 0; k != RMC_PASS_FIXED_COUNT; ++k) joined[rmc_pass_fixed_roots[k]] = false;
     size_t count = 0;
     for (size_t root = 0; root != RMC_ROOTS; ++root)
-        if (joined[root] && rmc_root_memory[root] >= 0) { if (count < RMC_MODE_LIMIT) candidates[count] = root; ++count; }
+        if (joined[root] && rmc_root_memory[root] >= 0 && (!committed || rmc_root_algebraic[root])) candidates[count++] = root;
     return count;
 }
-static bool rmc_mode_consistent(ModelInstance* m, const size_t* candidates, size_t count, size_t mode) {
-    for (size_t k = 0; k < count; ++k) m->p[rmc_root_memory[candidates[k]]] = (mode >> k & 1u) ? 1.0 : 0.0;
-    if (refresh_algebraics(m) != {{ prefix }}OK) return false;
+/* The all-false mode also covers neighborhoods wider than a machine word. */
+static double rmc_mode_side(size_t mode, size_t k) {
+    return mode != 0 && ((mode >> k) & 1u) ? 1.0 : 0.0;
+}
+static bool rmc_mode_consistent(ModelInstance* m, const size_t* candidates, size_t count, size_t mode, bool committed) {
+    for (size_t k = 0; k < count; ++k) m->p[rmc_root_memory[candidates[k]]] = rmc_mode_side(mode, k);
+    if ((committed ? rmc_project_committed(m) : refresh_algebraics(m)) != {{ prefix }}OK) return false;
     double roots[RMC_ROOT_SLOTS] = {0};
     if (rmc_eval_roots(m, roots) != {{ prefix }}OK) return false;
     for (size_t k = 0; k < count; ++k) {
         double value = rmc_orient_root(roots[candidates[k]], rmc_root_zero[candidates[k]]);
-        if (value != 0.0 && rmc_memory_value(value) != ((mode >> k & 1u) ? 1.0 : 0.0)) return false;
+        if (value != 0.0 && rmc_memory_value(value) != rmc_mode_side(mode, k)) return false;
     }
     return true;
 }
-static {{ prefix }}Status rmc_mode_search(ModelInstance* m, const RmcSurface* s, bool* found) {
-    size_t candidates[RMC_MODE_LIMIT > 0 ? RMC_MODE_LIMIT : 1];
-    size_t count = rmc_mode_candidates(m, s, candidates);
+static {{ prefix }}Status rmc_mode_search(ModelInstance* m, const RmcSurface* s, bool* found, bool committed) {
+    size_t candidates[RMC_ROOT_SLOTS];
+    size_t count = rmc_mode_candidates(m, s, candidates, committed);
     *found = false;
-    if (count == 0 || count > RMC_MODE_LIMIT) {
+    if (count == 0 || RMC_MODE_LIMIT == 0) {
         RMC_LOG(m, "event iteration cycles among more relations than the mode search covers");
         return {{ prefix }}Error;
     }
@@ -1020,8 +1040,10 @@ static {{ prefix }}Status rmc_mode_search(ModelInstance* m, const RmcSurface* s,
     if (!base) { RMC_LOG(m, "the mode search could not allocate its base point"); return {{ prefix }}Error; }
     memcpy(base, m->y, sizeof(m->y));
     memcpy(base + Y_LEN, m->p, sizeof(m->p));
-    for (size_t mode = 0; mode < ((size_t)1 << count) && !*found; ++mode) {
-        *found = rmc_mode_consistent(m, candidates, count, mode);
+    const bool exhaustive = count <= RMC_MODE_LIMIT && count < sizeof(size_t) * CHAR_BIT;
+    const size_t attempts = exhaustive ? (size_t)1 << count : 1;
+    for (size_t mode = 0; mode < attempts && !*found; ++mode) {
+        *found = rmc_mode_consistent(m, candidates, count, mode, committed);
         if (*found) {
             size_t kept = 0;
             for (size_t k = 0; k < m->rmc_override_count; ++k) {
@@ -1029,7 +1051,7 @@ static {{ prefix }}Status rmc_mode_search(ModelInstance* m, const RmcSurface* s,
                 for (size_t c = 0; c < count; ++c) pinned |= m->rmc_override_root[k] == candidates[c];
                 if (!pinned) { m->rmc_override_root[kept] = m->rmc_override_root[k]; m->rmc_override_value[kept] = m->rmc_override_value[k]; ++kept; }
             }
-            for (size_t c = 0; c < count; ++c) { m->rmc_override_root[kept] = candidates[c]; m->rmc_override_value[kept] = (mode >> c & 1u) ? 1.0 : 0.0; ++kept; }
+            for (size_t c = 0; c < count; ++c) { m->rmc_override_root[kept] = candidates[c]; m->rmc_override_value[kept] = rmc_mode_side(mode, c); ++kept; }
             m->rmc_override_count = kept;
         } else {
             memcpy(m->y, base, sizeof(m->y));
@@ -1040,6 +1062,18 @@ static {{ prefix }}Status rmc_mode_search(ModelInstance* m, const RmcSurface* s,
         }
     }
     rmc_instance_free(m, base);
+    if (!*found && !exhaustive) {
+        RMC_LOG(m, "event iteration cycles among more relations than the mode search covers");
+        return {{ prefix }}Error;
+    }
+    if (committed && !*found) {
+        for (size_t k = 0; k < s->count; ++k) {
+            if (rmc_values_changed(s->data + k * s->width, m->y, Y_LEN, m->tolerance)) {
+                RMC_LOG(m, "a committed relation cycle has distinct projected coordinates");
+                return {{ prefix }}Error;
+            }
+        }
+    }
     /* relation_memory.rs resolve_relation_cycle: no joint mode is consistent,
        so the current side is kept and reported as a relation-surface settle. */
     if (!*found) RMC_LOG_AT(m, "relation_surface", "an event iteration kept a relation on its coordinate surface");
@@ -1072,7 +1106,7 @@ static {{ prefix }}Status rmc_relation_passes(ModelInstance* m, bool* changed_an
         if (!surface->data) rmc_surface_open(surface, (double*)m->rmc_workspace + {{ fmi_event_workspace.relation_surface }}, m, true);
         if (rmc_on_surface(m, surface)) {
             bool found = false;
-            if (rmc_mode_search(m, surface, &found) != {{ prefix }}OK) return {{ prefix }}Error;
+            if (rmc_mode_search(m, surface, &found, false) != {{ prefix }}OK) return {{ prefix }}Error;
             if (!found) return {{ prefix }}OK;
             surface->count = 0; surface->head = 0;
             *changed_any = true;
@@ -1179,7 +1213,7 @@ static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canoni
         if (!surface.data) rmc_surface_open(&surface, (double*)m->rmc_workspace + {{ fmi_event_workspace.event_surface }}, m, false);
         if (!rmc_on_surface(m, &surface)) continue;
         bool found = false;
-        if (rmc_mode_search(m, &surface, &found) != {{ prefix }}OK) { rmc_surface_close(&surface); return {{ prefix }}Error; }
+        if (rmc_mode_search(m, &surface, &found, false) != {{ prefix }}OK) { rmc_surface_close(&surface); return {{ prefix }}Error; }
         if (found) { surface.count = 0; surface.head = 0; } else settled = true;
     }
     rmc_surface_close(&surface);
@@ -1225,16 +1259,24 @@ static {{ prefix }}Status rmc_event_iterate_passes(ModelInstance* m, bool canoni
 {{- copy_history(fmi.history_runs, "m->p", "m->y",
     "committed_p" if ev.pre_commit_needs_snapshot else "m->p", true) }}
     if (!canonicalize || !history) return {{ prefix }}OK;
-    /* component.rs canonicalize_committed_event_view. */
+    /* relation_memory.rs settle_committed_event_view. Reuse the closed event
+       history with a fresh ring for the projected side of each pass. */
+    bool relations = false;
     for (size_t round = 0; round < {{ schedule.fixed_point_cap }}; ++round) {
-        bool changed = false, relations = false;
-        if (rmc_post_commit_assignments(m, &changed) != {{ prefix }}OK) return {{ prefix }}Error;
-{%- if fmi.static_event_refresh %}
-        /* ME-NUM-011: the commit and relation memories are not refresh reads. */
-        if ((m->parameters_dirty && rmc_event_projection(m, &changed) != {{ prefix }}OK) || rmc_relation_refresh(m, true, &relations) != {{ prefix }}OK) return {{ prefix }}Error;
-{%- else %}
-        if (rmc_event_projection(m, &changed) != {{ prefix }}OK || rmc_relation_refresh(m, true, &relations) != {{ prefix }}OK) return {{ prefix }}Error;
-{%- endif %}
+        bool changed = false;
+        if (rmc_project_committed(m) != {{ prefix }}OK) return {{ prefix }}Error;
+        if (relations && !surface.data) rmc_surface_open(&surface, (double*)m->rmc_workspace + {{ fmi_event_workspace.event_surface }}, m, true);
+        if (relations && rmc_on_surface(m, &surface)) {
+            bool found = false;
+            if (rmc_mode_search(m, &surface, &found, true) != {{ prefix }}OK) return {{ prefix }}Error;
+            if (!found && rmc_post_commit_assignments(m, &changed) != {{ prefix }}OK) return {{ prefix }}Error;
+            if (!found && !changed) return {{ prefix }}OK;
+            rmc_surface_close(&surface);
+            relations = false;
+            continue;
+        }
+        relations = false;
+        if (rmc_relation_refresh(m, true, &relations) != {{ prefix }}OK) return {{ prefix }}Error;
         /* The coordinate is certified; its derived rows must agree with it. */
         changed = false;
         if (rmc_post_commit_assignments(m, &changed) != {{ prefix }}OK) return {{ prefix }}Error;

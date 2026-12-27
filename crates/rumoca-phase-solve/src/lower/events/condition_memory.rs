@@ -141,42 +141,17 @@ fn condition_reads_previous<'dae>(
     view: dae::DaeView<'dae>,
     condition: dae::ConditionId<'dae>,
 ) -> bool {
-    let mut reads = false;
-    let mut pending = vec![condition];
-    while let Some(current) = pending.pop() {
-        let Some(node) = view.condition(current) else {
-            continue;
-        };
-        let expression = match node.operation() {
-            dae::ConditionOperation::Relation(relation) => view
-                .relation(relation)
-                .map(|relation| relation.expression()),
-            dae::ConditionOperation::Discrete(expression) => Some(expression),
-            dae::ConditionOperation::Not(operand) => {
-                pending.push(operand);
-                None
-            }
-            dae::ConditionOperation::And(lhs, rhs)
-            | dae::ConditionOperation::Or(lhs, rhs)
-            | dae::ConditionOperation::AnyRise(lhs, rhs) => {
-                pending.push(lhs);
-                pending.push(rhs);
-                None
-            }
-            dae::ConditionOperation::Initial
-            | dae::ConditionOperation::Always
-            | dae::ConditionOperation::Clock(_) => None,
-        };
-        if let Some(expression) = expression {
+    view.condition_expressions(condition, &mut BTreeSet::new())
+        .any(|expression| {
+            let mut reads = false;
             super::super::clock_ownership::for_each_dependency(view, expression, |node| {
                 reads |= matches!(
                     node.operation(),
                     dae::ExpressionOperation::Coordinate(dae::CoordinateView::Previous(_))
                 );
             });
-        }
-    }
-    reads
+            reads
+        })
 }
 
 /// Exact issued ordinary trigger edges and the leaves of unowned vector

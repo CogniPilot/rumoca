@@ -63,7 +63,7 @@
 //! admitted, and the owner has no reverse form. Its callers keep the
 //! directional column sweep.
 
-use super::mapped::{iteration_axes, ordinal_domain, source_binders};
+use super::super::collected_fold::{iteration_axes, ordinal_domain, source_binders};
 use super::pointwise::{tangent_of_binary_source, tangent_of_unary_source};
 use super::*;
 use crate::typed_program::SolvePureCallOwner;

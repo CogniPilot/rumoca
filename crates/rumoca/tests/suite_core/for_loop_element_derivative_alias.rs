@@ -85,3 +85,42 @@ fn for_loop_element_derivative_rows_are_not_whole_array_aliases() {
         );
     }
 }
+
+/// Each component contributes its own state even when the field is an array
+/// of length one. The initial and dynamic loops must name the same states.
+#[test]
+fn derivatives_of_component_fields_keep_their_instance_coordinates() {
+    let source = r"
+model Cells
+  model Cell
+    Real x[1];
+  end Cell;
+  Cell cells[3];
+initial equation
+  for i in 1:3 loop
+    der(cells[i].x) = zeros(1);
+  end for;
+equation
+  for i in 1:3 loop
+    der(cells[i].x[1]) = i - cells[i].x[1];
+  end for;
+end Cells;
+";
+    let compiled = Compiler::new()
+        .model("Cells")
+        .compile_str(source, "Cells.mo")
+        .expect("each cell has a resolved derivative target");
+    let simulation =
+        rumoca_sim::simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default())
+            .expect("steady initial values for each component");
+    for i in 1..=3 {
+        let name = format!("cells[{i}].x[1]");
+        let channel = simulation.names.iter().position(|n| *n == name).unwrap();
+        assert!(
+            simulation.data[channel]
+                .iter()
+                .all(|x| (x - f64::from(i)).abs() < 1e-8),
+            "{name} must remain at its own steady state"
+        );
+    }
+}

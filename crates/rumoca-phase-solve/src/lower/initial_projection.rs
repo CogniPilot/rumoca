@@ -150,7 +150,7 @@ impl InitialUnknown {
 /// The coordinate space one model's initialization system solves over.
 pub(super) struct InitializationUnknownSpace<'a, 'dae> {
     view: dae::DaeView<'dae>,
-    ownership: &'a InitializationParameterOwnership<'dae>,
+    pub(super) ownership: &'a InitializationParameterOwnership<'dae>,
     derivatives: &'a ContinuousRowIndex<'dae>,
     states: HashMap<(u32, usize), usize>,
     /// How confident each state scalar's start is as a guess, keyed by Y-slot
@@ -599,6 +599,7 @@ fn row_unknowns<'dae>(
         expanded: BTreeSet::new(),
         algebraics: BTreeSet::new(),
         delays: BTreeSet::new(),
+        conditions: BTreeSet::new(),
         pending,
     };
     if let InitialRowIncidence::AlgebraicValue {
@@ -739,6 +740,7 @@ struct InitialIncidence<'dae> {
     algebraics: BTreeSet<(u32, usize)>,
     /// Delayed values already followed into their sources.
     delays: BTreeSet<(u32, usize)>,
+    conditions: BTreeSet<dae::ConditionId<'dae>>,
     pending: Vec<ScalarRowSource<'dae>>,
 }
 
@@ -761,6 +763,7 @@ impl<'dae> InitialIncidence<'dae> {
             dae::CoordinateView::Algebraic(variable) => {
                 self.visit_algebraic(space, variable, scalar);
             }
+            dae::CoordinateView::Condition(id) => self.visit_condition(space.view, id),
             dae::CoordinateView::Delay(delay) => self.visit_delay(space, delay, scalar),
             // A discrete whose initial definition settles before the projection
             // is a known value of it, and so is its `pre` storage, which the
@@ -803,6 +806,21 @@ impl<'dae> InitialIncidence<'dae> {
             | dae::CoordinateView::Binder(_) => {}
             _ => self.exclude(solve::InitializationCoordinateKind::Other),
         }
+    }
+
+    /// The scalar program evaluates the issued condition at the trial point.
+    /// Follow both its data and its activation through the same projection as
+    /// the residual. The initialization flag itself is a known coefficient.
+    fn visit_condition(&mut self, view: dae::DaeView<'dae>, id: dae::ConditionId<'dae>) {
+        self.pending.extend(
+            view.condition_expressions(id, &mut self.conditions)
+                .flat_map(|expression| view.model_expression_roots(expression))
+                .map(|expression| ScalarRowSource {
+                    expression,
+                    scalar: 0,
+                    domain_point: None,
+                }),
+        );
     }
 
     fn visit_algebraic(

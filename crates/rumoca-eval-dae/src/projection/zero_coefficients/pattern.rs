@@ -195,10 +195,7 @@ impl<'dae> ZeroCoefficients<'dae> {
         match node.operation() {
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::Parameter(parameter)) => {
                 let variable = view.variable(parameter.into()).unwrap();
-                if !variable.is_tunable()
-                    && variable.fixed_uniform() != Some(false)
-                    && let Some(binding) = variable.binding()
-                {
+                if let Some(binding) = crate::function_context::fixed_parameter_binding(variable) {
                     return self.pattern(view, binding, Reach::Coefficient, active);
                 }
             }

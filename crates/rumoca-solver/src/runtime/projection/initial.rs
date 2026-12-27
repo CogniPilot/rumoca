@@ -279,9 +279,11 @@ pub(super) fn project_initial_variables_by_plan<M: AlgebraicProjectionModel>(
     let projection_indices = initial_plan_projection_indices(plan);
     let projection_rows = initial_plan_rows(plan);
     if projection_rows.is_empty() {
-        return finish_initial_projection(model, y, p, t, plan, tol);
+        return finish_initial_projection(model, y, p, t, plan, tol, &[]);
     }
+    let mut measured = Vec::new();
     for iteration in 0..ALGEBRAIC_PROJECTION_MAX_ITERS {
+        measured.clear();
         seed_nonfinite_projection_values(y, &projection_indices);
         // The first pass starts from the seed, where a row outside a block's
         // read cone may be undefined (an enthalpy `H = m*h` at a startless
@@ -298,14 +300,27 @@ pub(super) fn project_initial_variables_by_plan<M: AlgebraicProjectionModel>(
         for (block_index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
             #[cfg(rumoca_qualification)]
             let _qualification = crate::qualification::enter("initial", t, block_index, iteration);
-            let update = project_initial_block(model, y, p, t, block, block_index, tol)?;
-            changed |= update.changed;
+            match project_initial_block(model, y, p, t, block, block_index, tol)? {
+                InitialBlockStep::Measured(scales) => measured.push(scales),
+                InitialBlockStep::Attempt(update) => {
+                    // Even a sub-tolerance singleton can write new bits.
+                    measured.clear();
+                    changed |= update.changed;
+                }
+            }
         }
         if !changed {
             break;
         }
     }
-    finish_initial_projection(model, y, p, t, plan, tol)
+    if !model.initial_scales_repeatable()
+        || projection_indices
+            .iter()
+            .any(|&index| !y[index].is_finite())
+    {
+        measured.clear();
+    }
+    finish_initial_projection(model, y, p, t, plan, tol, &measured)
 }
 
 /// Accept the projected coordinates when the complete initialization residual
@@ -317,6 +332,7 @@ fn finish_initial_projection<M: AlgebraicProjectionModel>(
     t: f64,
     plan: &solve::AlgebraicProjectionPlan,
     tol: f64,
+    measured: &[Vec<f64>],
 ) -> Result<(), RuntimeSolveError> {
     let mut residual = vec![0.0; model.initial_residual_len()];
     seed_nonfinite_projection_values(y, &initial_plan_projection_indices(plan));
@@ -324,7 +340,7 @@ fn finish_initial_projection<M: AlgebraicProjectionModel>(
     if residual_converged(&residual, tol) {
         return Ok(());
     }
-    let residual_scales = initial_residual_scales(model, y, p, t, plan)?;
+    let residual_scales = initial_residual_scales(model, y, p, t, plan, measured)?;
     if scaled_residual_converged(&residual, &residual_scales, tol) {
         return Ok(());
     }
@@ -426,6 +442,14 @@ pub(super) fn initial_plan_rows(plan: &solve::AlgebraicProjectionPlan) -> Vec<us
         .collect()
 }
 
+#[derive(Debug)]
+pub(super) enum InitialBlockStep {
+    /// The block converged at its input point without writing coordinates.
+    Measured(Vec<f64>),
+    /// The block may have changed the point even when no further pass is due.
+    Attempt(ProjectionBlockUpdate),
+}
+
 pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
     model: &M,
     y: &mut [f64],
@@ -434,15 +458,11 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
     block: &solve::AlgebraicProjectionBlock,
     block_index: usize,
     tol: f64,
-) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
-    let mut changed = false;
+) -> Result<InitialBlockStep, RuntimeSolveError> {
+    let changed = false;
     let rows = &block.rows;
     let y_indices = &block.y_indices;
-    let variable_scales = y_indices
-        .iter()
-        .map(|&index| model_variable_scale(model, index, y[index]))
-        .collect::<Vec<_>>();
-    let fallback_scales = initial_block_fallback_scales(model, y, block, &variable_scales);
+    let (variable_scales, fallback_scales) = initial_block_coordinate_scales(model, y, block);
     let assignment_context = InitialBlockDeltaCtx {
         model,
         p,
@@ -456,40 +476,38 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
     };
     require_square_projection_block(rows.len(), y_indices.len(), "initial")?;
     if rows.is_empty() || y_indices.is_empty() {
-        return Ok(ProjectionBlockUpdate {
+        return Ok(InitialBlockStep::Attempt(ProjectionBlockUpdate {
             changed,
             settled: !changed,
-        });
+        }));
     }
     if let Some(update) = project_initial_singleton_assignment(assignment_context, y, changed)? {
-        return Ok(update);
+        return Ok(InitialBlockStep::Attempt(update));
     }
-    let mut residual = vec![0.0; model.initial_residual_len()];
-    model.eval_initial_residual(y, p, t, Some(rows), &mut residual)?;
-    let selected = rows
-        .iter()
-        .map(|row| initial_residual_at(&residual, *row, "algebraic projection block"))
-        .collect::<Result<Vec<_>, _>>()?;
+    let selected = initial_block_residual(model, y, p, t, rows)?;
     if !selected.iter().all(|value| value.is_finite()) {
-        return Ok(ProjectionBlockUpdate {
+        return Ok(InitialBlockStep::Attempt(ProjectionBlockUpdate {
             changed: false,
             settled: false,
-        });
+        }));
     }
-    let jacobian = initial_block_jacobian(model, y, p, t, rows, y_indices)?;
-    let structure = model
-        .initial_projection_block_structure(block_index)
-        .map(solve::ColoredJacobianStructure::pattern);
-    let row_scales = jacobian_row_scales(&jacobian, &variable_scales, &fallback_scales, structure);
+    let structure = model.initial_projection_block_structure(block_index);
+    let jacobian = initial_block_jacobian(model, y, p, t, block, structure)?;
+    let structure = structure.map(solve::ColoredJacobianStructure::pattern);
+    let row_scales = initial_block_row_scales(
+        model,
+        y,
+        block,
+        &jacobian,
+        (&variable_scales, &fallback_scales),
+        structure,
+    );
     let context = InitialBlockDeltaCtx {
-        row_scales: &row_scales,
+        row_scales: row_scales.convergence(),
         ..assignment_context
     };
-    if scaled_residual_converged(&selected, &row_scales, tol) {
-        return Ok(ProjectionBlockUpdate {
-            changed: false,
-            settled: true,
-        });
+    if scaled_residual_converged(&selected, context.row_scales, tol) {
+        return Ok(InitialBlockStep::Measured(row_scales.into_convergence()));
     }
     tracing::debug!(
         target: "rumoca_solver::projection",
@@ -501,21 +519,17 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
     if let Some(update) =
         project_initial_full_residual_singleton_assignment(&context, y, &selected, changed)?
     {
-        return Ok(update);
+        return Ok(InitialBlockStep::Attempt(update));
     }
     trace_initial_projection_block(model, rows, y_indices, &selected, &jacobian, tol);
     if rows.len() == 1 && relax_initial_block_from_row_targets(context, y, &selected, &jacobian)? {
-        return Ok(ProjectionBlockUpdate {
+        return Ok(InitialBlockStep::Attempt(ProjectionBlockUpdate {
             changed: true,
             settled: false,
-        });
+        }));
     }
-    let update = solve_coupled_initial_block(context, y, &selected, jacobian)?;
-    changed |= update.changed;
-    Ok(ProjectionBlockUpdate {
-        changed,
-        settled: update.settled,
-    })
+    let update = solve_coupled_initial_block(context, y, &selected, jacobian, &row_scales.newton)?;
+    Ok(InitialBlockStep::Attempt(update))
 }
 
 fn solve_coupled_initial_block<M: AlgebraicProjectionModel>(
@@ -523,12 +537,13 @@ fn solve_coupled_initial_block<M: AlgebraicProjectionModel>(
     y: &mut [f64],
     residual: &[f64],
     jacobian: BlockJacobian,
+    newton_scales: &[f64],
 ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
     let delta = scaled_newton_delta(ScaledNewtonSystem {
         revision: None,
         jacobian: &jacobian,
         residual,
-        row_scales: context.row_scales,
+        row_scales: newton_scales,
         variable_scales: context.variable_scales,
         structure: context
             .model
@@ -548,7 +563,15 @@ fn solve_coupled_initial_block<M: AlgebraicProjectionModel>(
             settled: false,
         });
     };
-    let update = accept_initial_block_delta(context, y, delta.as_slice())?;
+    // A step tangent to a curved constraint can increase its physical
+    // residual while reducing the equilibrated system. Once that system
+    // meets tolerance, require further progress in the constrained units.
+    let descent = if scaled_residual_converged(residual, newton_scales, context.tol) {
+        context.row_scales
+    } else {
+        newton_scales
+    };
+    let update = accept_initial_block_delta(context, y, residual, delta.as_slice(), descent)?;
     tracing::debug!(
         target: "rumoca_solver::projection",
         rows = ?context.rows,
@@ -773,11 +796,12 @@ impl<M: AlgebraicProjectionModel> Clone for InitialBlockDeltaCtx<'_, M> {
 fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
     ctx: InitialBlockDeltaCtx<'_, M>,
     y: &mut [f64],
+    residual: &[f64],
     delta: &[f64],
+    descent: &[f64],
 ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
     let snapshot = y.to_vec();
-    let before =
-        initial_selected_residual_norm(ctx.model, y, ctx.p, ctx.t, ctx.rows, ctx.row_scales)?;
+    let before = scaled_residual_norm(residual, descent);
     let mut alpha = 1.0;
     for _ in 0..12 {
         y.copy_from_slice(&snapshot);
@@ -809,20 +833,15 @@ fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
                 settled: false,
             });
         }
-        let after = at_trial(initial_selected_residual_norm(
-            ctx.model,
-            y,
-            ctx.p,
-            ctx.t,
-            ctx.rows,
-            ctx.row_scales,
-        ))?
-        .unwrap_or(f64::INFINITY);
-        if after.is_finite() && (after <= ctx.tol || after < before) {
-            return Ok(ProjectionBlockUpdate {
-                changed: true,
-                settled: after <= ctx.tol,
-            });
+        let trial = at_trial(initial_block_residual(ctx.model, y, ctx.p, ctx.t, ctx.rows))?;
+        if let Some(after) = trial {
+            let settled = scaled_residual_converged(&after, ctx.row_scales, ctx.tol);
+            if settled || scaled_residual_norm(&after, descent) < before {
+                return Ok(ProjectionBlockUpdate {
+                    changed: true,
+                    settled,
+                });
+            }
         }
         alpha *= 0.5;
     }
@@ -914,25 +933,18 @@ fn at_trial<T>(evaluation: Result<T, RuntimeSolveError>) -> Result<Option<T>, Ru
     }
 }
 
-pub(super) fn initial_selected_residual_norm<M: AlgebraicProjectionModel>(
+fn initial_block_residual<M: AlgebraicProjectionModel>(
     model: &M,
     y: &[f64],
     p: &[f64],
     t: f64,
     rows: &[usize],
-    row_scales: &[f64],
-) -> Result<f64, RuntimeSolveError> {
+) -> Result<Vec<f64>, RuntimeSolveError> {
     let mut residual = vec![0.0; model.initial_residual_len()];
     model.eval_initial_residual(y, p, t, Some(rows), &mut residual)?;
-    let mut selected = Vec::with_capacity(rows.len());
-    for row in rows {
-        let value = initial_residual_at(&residual, *row, "selected initial projection rows")?;
-        if !value.is_finite() {
-            return Ok(f64::INFINITY);
-        }
-        selected.push(value);
-    }
-    Ok(scaled_residual_norm(&selected, row_scales))
+    rows.iter()
+        .map(|&row| initial_residual_at(&residual, row, "algebraic projection block"))
+        .collect()
 }
 
 pub(super) fn residual_sort_key(value: f64) -> f64 {
@@ -984,6 +996,17 @@ pub(super) fn y_index_for_slot(slot: solve::ScalarSlot) -> Option<usize> {
     }
 }
 
+fn projection_storage(
+    rows: usize,
+    columns: usize,
+    structure: Option<&solve::ColoredJacobianStructure>,
+) -> BlockJacobian {
+    match structure {
+        Some(structure) => BlockJacobian::compact(structure.compact_layout()),
+        None => BlockJacobian::zeros(rows, columns),
+    }
+}
+
 pub(super) fn algebraic_block_jacobian(
     model: &dyn ImplicitProjectionModel,
     y: &[f64],
@@ -993,10 +1016,7 @@ pub(super) fn algebraic_block_jacobian(
     y_indices: &[usize],
     structure: Option<&solve::ColoredJacobianStructure>,
 ) -> Result<BlockJacobian, RuntimeSolveError> {
-    let jacobian = match structure {
-        Some(structure) => BlockJacobian::compact(structure.compact_layout()),
-        None => BlockJacobian::zeros(rows.len(), y_indices.len()),
-    };
+    let jacobian = projection_storage(rows.len(), y_indices.len(), structure);
     algebraic_block_jacobian_in(model, y, p, t, (rows, y_indices), structure, jacobian)
 }
 
@@ -1492,26 +1512,24 @@ pub(super) fn initial_block_jacobian(
     y: &[f64],
     p: &[f64],
     t: f64,
-    rows: &[usize],
-    y_indices: &[usize],
+    block: &solve::AlgebraicProjectionBlock,
+    structure: Option<&solve::ColoredJacobianStructure>,
 ) -> Result<BlockJacobian, RuntimeSolveError> {
-    let mut jacobian = DMatrix::<f64>::zeros(rows.len(), y_indices.len());
-    model.eval_initial_jacobian_columns(
-        (y, p, t),
-        y.len(),
-        (Some(rows), y_indices),
-        &mut |col, jvp| {
-            for (row_idx, residual_idx) in rows.iter().copied().enumerate() {
-                jacobian[(row_idx, col)] = initial_residual_at(
-                    jvp,
-                    residual_idx,
-                    "initial block Jacobian-vector product",
-                )?;
-            }
+    let rows = &block.rows;
+    let columns = &block.y_indices;
+    if let Some(structure) = structure {
+        validate_projection_structure(structure.pattern(), rows.len(), columns.len(), "initial")?;
+    }
+    let directions = InitialDirections::for_block(block, structure);
+    let mut jacobian = projection_storage(rows.len(), columns.len(), structure);
+    model.eval_initial_products((y, p, t), y.len(), directions, &mut |product, jvp| {
+        directions.for_each_entry(product, |row, column| {
+            jacobian[(row, column)] =
+                initial_residual_at(jvp, rows[row], "initial block Jacobian-vector product")?;
             Ok(())
-        },
-    )?;
-    Ok(BlockJacobian::dense(jacobian))
+        })
+    })?;
+    Ok(jacobian)
 }
 
 pub(super) fn residual_at(

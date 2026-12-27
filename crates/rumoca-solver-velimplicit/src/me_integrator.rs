@@ -39,7 +39,7 @@ use rumoca_solver::fmi_me::{
 
 use crate::linear::DenseLu;
 #[cfg(feature = "sparse-linalg")]
-use crate::sparse::SparseIterationLu;
+use rumoca_solver::sparse_lu::SparseIterationLu;
 
 const METHOD: &str = "velimplicit";
 
@@ -162,30 +162,14 @@ impl VelImplicitIntegrator {
         }
     }
 
-    /// Greedy colouring of the structural pattern: columns sharing no row can
-    /// be seeded together in one directional derivative.
-    fn colour_columns(&mut self) {
-        let width = self.width;
-        self.colours.clear();
-        let Some(pattern) = self.pattern.as_ref() else {
-            self.colours.extend((0..width).map(|column| vec![column]));
-            return;
-        };
-        let mut used_rows: Vec<Vec<bool>> = Vec::new();
-        for (column, rows) in pattern.iter().enumerate() {
-            let slot = used_rows
-                .iter()
-                .position(|used| rows.iter().all(|&row| !used[row]));
-            let slot = slot.unwrap_or_else(|| {
-                used_rows.push(vec![false; width]);
-                self.colours.push(Vec::new());
-                used_rows.len() - 1
-            });
-            for &row in rows {
-                used_rows[slot][row] = true;
+    fn colour_columns(&mut self) -> Result<(), MeIntegrationError> {
+        self.colours = match self.pattern.as_deref() {
+            Some(pattern) => {
+                rumoca_solver::fmi_me::integrator::jacobian_column_groups(self.width, pattern)?
             }
-            self.colours[slot].push(column);
-        }
+            None => (0..self.width).map(|column| vec![column]).collect(),
+        };
+        Ok(())
     }
 
     /// Use the sparse LU for `I - h J` when it is enabled and a structural
@@ -377,11 +361,8 @@ impl MeIntegratorBackend for VelImplicitIntegrator {
         let width = self.width;
         self.pattern = derivatives
             .state_jacobian_columns()
-            .filter(|columns| {
-                columns.len() == width && columns.iter().flatten().all(|&row| row < width)
-            })
             .map(<[Vec<usize>]>::to_vec);
-        self.colour_columns();
+        self.colour_columns()?;
         #[cfg(feature = "sparse-linalg")]
         self.select_linear_solver();
         LAST_SOLVER.set(Some(self.iteration_matrix_solver()));
@@ -573,14 +554,14 @@ mod tests {
     fn disjoint_columns_share_a_colour() {
         let mut backend = integrator(4);
         backend.pattern = Some(vec![vec![0], vec![1], vec![0, 2], vec![3]]);
-        backend.colour_columns();
+        backend.colour_columns().unwrap();
         assert_eq!(backend.colours, vec![vec![0, 1, 3], vec![2]]);
     }
 
     #[test]
     fn without_a_pattern_every_column_is_its_own_colour() {
         let mut backend = integrator(3);
-        backend.colour_columns();
+        backend.colour_columns().unwrap();
         assert_eq!(backend.colours, vec![vec![0], vec![1], vec![2]]);
     }
 

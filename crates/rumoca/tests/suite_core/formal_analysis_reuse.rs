@@ -71,3 +71,64 @@ fn newly_required_rate_bounds_are_reanalyzed() {
         }
     });
 }
+
+#[test]
+fn an_omitted_zero_product_does_not_require_an_unissued_derivative() {
+    // With a fixed zero coefficient the second equation prescribes x. Its
+    // derivative determines i, for which there is no first-order coordinate.
+    for (factor, dimension) in [("0.0", 0), ("resistance", 1)] {
+        let source = format!(
+            r#"
+model Branch
+  parameter Real resistance = 0;
+  Real x;
+  Real i;
+equation
+  der(x) = i;
+  i * {factor} = x - time;
+end Branch;
+"#
+        );
+        let compiled = Compiler::new()
+            .model("Branch")
+            .compile_str(&source, "Branch.mo")
+            .unwrap();
+        let formal = construct_formal_derivatives(&compiled.dae).unwrap();
+        formal.inspect(|system| {
+            assert_eq!(system.formal_dimension(), dimension);
+            let (current, _) = system
+                .source
+                .variables()
+                .find(|(_, variable)| variable.name().as_str() == "i")
+                .unwrap();
+            assert!(system.coordinate(current, 1).is_none());
+        });
+    }
+}
+
+#[test]
+fn pulse_slope_is_held_during_continuous_differentiation() {
+    for factor in ["slope", "pre(slope)"] {
+        let source = format!(
+            r#"
+model Pulse
+  discrete Real slope(start=1, fixed=true);
+  Real x;
+  Real v;
+equation
+  der(x) = v;
+  x = if time < 1 then time else 1 + (time - 1) * {factor};
+  when time >= 1 then
+    slope = 2;
+  end when;
+end Pulse;
+"#
+        );
+        let compiled = Compiler::new()
+            .model("Pulse")
+            .compile_str(&source, "Pulse.mo")
+            .unwrap();
+        let formal = construct_formal_derivatives(&compiled.dae).unwrap();
+        formal.inspect(|system| assert_eq!(system.formal_dimension(), 0));
+    }
+}

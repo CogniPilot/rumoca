@@ -1,7 +1,7 @@
 //! High-level simulation facade for Rumoca.
 //!
 //! Re-exports the primitives crate `rumoca-solver` plus, when the
-//! corresponding features are enabled, the diffsol/rk45 solver entry points
+//! corresponding features are enabled, the bdf/rk45 solver entry points
 //! and the scheduled simulation module that drives scheduled scenario simulations.
 
 use rumoca_core::Span;
@@ -65,15 +65,15 @@ macro_rules! scheduled_executor_items {
     };
 }
 
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 mod backend_build;
 mod build_timing;
 pub mod bulk;
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 mod error;
 #[cfg(all(test, feature = "solver-rk45"))]
 mod fixed_step_session_tests;
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 mod me_backend;
 #[cfg(all(test, feature = "native-solvers"))]
 mod nonfinite_trial_tests;
@@ -82,39 +82,39 @@ mod numerical_observation_tests;
 #[cfg(feature = "precompiled-runtime")]
 mod precompiled_runtime;
 pub mod row_eval_trace;
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 mod session_cache;
-#[cfg(all(test, feature = "solver-rk45", feature = "solver-diffsol"))]
+#[cfg(all(test, feature = "solver-rk45", feature = "solver-bdf"))]
 mod work_counts_tests;
 #[cfg(feature = "precompiled-runtime")]
 pub use precompiled_runtime::{export_precompiled_runtime, load_precompiled_runtime};
 #[cfg(feature = "session-image")]
 mod session_image;
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 mod session_protocol;
 pub mod sim_trace_compare;
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 mod simulation_session;
 scheduled_executor_items! {
     mod simulation_session_api;
 }
 
-#[cfg(feature = "solver-diffsol")]
-mod diffsol;
+#[cfg(feature = "solver-bdf")]
+mod bdf;
 #[cfg(all(
     not(target_arch = "wasm32"),
-    any(feature = "solver-rk45", feature = "solver-diffsol")
+    any(feature = "solver-rk45", feature = "solver-bdf")
 ))]
 mod native_execution;
 #[cfg(all(
     target_arch = "wasm32",
-    any(feature = "solver-rk45", feature = "solver-diffsol")
+    any(feature = "solver-rk45", feature = "solver-bdf")
 ))]
 use wasm_execution as native_execution;
 
 #[cfg(all(
     not(target_arch = "wasm32"),
-    any(feature = "solver-rk45", feature = "solver-diffsol")
+    any(feature = "solver-rk45", feature = "solver-bdf")
 ))]
 pub use native_execution::{
     NativeComputeInventory, native_compute_inventory, native_execution_backend,
@@ -137,40 +137,40 @@ pub mod native_expansion {
     };
 }
 
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 mod backend_options;
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub use backend_options::{fixed_step_backend_options, fixed_step_semi_implicit_backend_options};
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 mod prepared_vectors;
 mod solve_lowering;
 #[cfg(all(
     any(target_arch = "wasm32", test),
-    any(feature = "solver-rk45", feature = "solver-diffsol")
+    any(feature = "solver-rk45", feature = "solver-bdf")
 ))]
 mod wasm_execution;
-pub use build_timing::BuildSimulationTimings;
-#[cfg(feature = "solver-diffsol")]
-pub use diffsol::{
+#[cfg(feature = "solver-bdf")]
+pub use bdf::{
     PreparedSimulation, build_simulation, build_simulation_with_stage_timing,
     build_simulation_with_stage_timing_and_lowered_model, check_initialization,
     check_prepared_initialization, run_prepared_simulation, simulate, simulate_dae,
 };
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+pub use build_timing::BuildSimulationTimings;
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub use error::{SimError, SimFailureStage};
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub use prepared_vectors::{PreparedVectorError, refresh_prepared_vectors};
-#[cfg(all(not(feature = "solver-diffsol"), feature = "solver-rk45"))]
+#[cfg(all(not(feature = "solver-bdf"), feature = "solver-rk45"))]
 pub use rk45::{simulate, simulate_dae};
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub use session_cache::{SimulationSessionCache, SimulationSessionLease};
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub use session_protocol::{
     SESSION_MAX_LINE_BYTES, SESSION_PARENT_DISCONNECTED_EXIT_CODE,
     SESSION_PROTOCOL_MISMATCH_EXIT_CODE, SESSION_PROTOCOL_VERSION, SessionCommand, SessionEvent,
     SessionServeExit, serve_session,
 };
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub use simulation_session::{PreparedSimulationComponent, SessionState, SimulationSession};
 scheduled_executor_items! {
     pub(crate) use simulation_session_api::SimulationSessionApi;
@@ -226,7 +226,7 @@ scheduled_executor_items! {
 #[cfg(feature = "report")]
 pub mod report;
 
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub fn simulate_with_diagnostics(
     dae_model: &dae::Dae,
     opts: &SimOptions,
@@ -236,7 +236,7 @@ pub fn simulate_with_diagnostics(
 
 /// Observe the same selected ME numerical path as `simulate_with_diagnostics`.
 /// Unsupported readback affects only snapshot completeness, not integration.
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub fn simulate_with_numerical_observation(
     dae_model: &dae::Dae,
     opts: &SimOptions,
@@ -245,7 +245,7 @@ pub fn simulate_with_numerical_observation(
     simulate_with_observation(dae_model, opts, Some(observation))
 }
 
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 fn simulate_with_observation(
     dae_model: &dae::Dae,
     opts: &SimOptions,
@@ -257,11 +257,11 @@ fn simulate_with_observation(
         SimSolverMode::RkLike | SimSolverMode::VelImplicit | SimSolverMode::FixedStep => {
             simulate_with_rk45_diagnostics(dae_model, opts, observation)
         }
-        SimSolverMode::Bdf => simulate_with_diffsol_diagnostics(dae_model, opts, observation),
+        SimSolverMode::Bdf => simulate_with_bdf_diagnostics(dae_model, opts, observation),
     }
 }
 
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub use simulate_with_diagnostics as simulate_dae_with_diagnostics;
 
 /// Simulate one already-constructed correlated FMI component, dispatching by
@@ -270,7 +270,7 @@ pub use simulate_with_diagnostics as simulate_dae_with_diagnostics;
 /// Wire callers replay through `rumoca_eval_solve::fmi_wire::deserialize_fmi_component`;
 /// a bare Solve root is deliberately not a simulation entry because it carries
 /// no proof that its FMI inventory came from the same source construction.
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub fn simulate_fmi_component(
     component: rumoca_ir_solve::fmi::FmiComponent,
     opts: &SimOptions,
@@ -288,18 +288,18 @@ pub fn simulate_fmi_component(
         SimSolverMode::RkLike | SimSolverMode::VelImplicit | SimSolverMode::FixedStep => {
             simulate_artifact_rk45(artifact, opts, execution_backend, None)
         }
-        SimSolverMode::Bdf => simulate_artifact_diffsol(artifact, opts, execution_backend, None),
+        SimSolverMode::Bdf => simulate_artifact_bdf(artifact, opts, execution_backend, None),
     }
 }
 
-#[cfg(all(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(all(feature = "solver-bdf", feature = "solver-rk45"))]
 fn simulate_artifact_auto(
     artifact: rumoca_solver::fmi_me::MeModelArtifact,
     opts: &SimOptions,
     execution_backend: Option<rumoca_solver::fmi_me::MeExecutionBackend>,
     observation: Option<&rumoca_solver::fmi_me::numerical_observation::SettingsCollector>,
 ) -> Result<SimResult, SimulationDiagnosticError> {
-    match diffsol::select_auto_integrator_with_observation(
+    match bdf::select_auto_integrator_with_observation(
         &artifact,
         opts,
         execution_backend.clone(),
@@ -307,30 +307,30 @@ fn simulate_artifact_auto(
     )
     .map_err(SimulationDiagnosticError::from)?
     {
-        diffsol::SelectedAutoIntegrator::Bdf(Some(prepared)) => {
-            diffsol::simulate_prepared_with_observation(&prepared, observation)
+        bdf::SelectedAutoIntegrator::Bdf(Some(prepared)) => {
+            bdf::simulate_prepared_with_observation(&prepared, observation)
                 .map_err(SimulationDiagnosticError::from)
         }
-        diffsol::SelectedAutoIntegrator::Bdf(None) => {
-            simulate_artifact_diffsol(artifact, opts, execution_backend, observation)
+        bdf::SelectedAutoIntegrator::Bdf(None) => {
+            simulate_artifact_bdf(artifact, opts, execution_backend, observation)
         }
-        diffsol::SelectedAutoIntegrator::RkLike => {
+        bdf::SelectedAutoIntegrator::RkLike => {
             simulate_artifact_rk45(artifact, opts, execution_backend, observation)
         }
     }
 }
 
-#[cfg(all(feature = "solver-diffsol", not(feature = "solver-rk45")))]
+#[cfg(all(feature = "solver-bdf", not(feature = "solver-rk45")))]
 fn simulate_artifact_auto(
     artifact: rumoca_solver::fmi_me::MeModelArtifact,
     opts: &SimOptions,
     execution_backend: Option<rumoca_solver::fmi_me::MeExecutionBackend>,
     observation: Option<&rumoca_solver::fmi_me::numerical_observation::SettingsCollector>,
 ) -> Result<SimResult, SimulationDiagnosticError> {
-    simulate_artifact_diffsol(artifact, opts, execution_backend, observation)
+    simulate_artifact_bdf(artifact, opts, execution_backend, observation)
 }
 
-#[cfg(all(not(feature = "solver-diffsol"), feature = "solver-rk45"))]
+#[cfg(all(not(feature = "solver-bdf"), feature = "solver-rk45"))]
 fn simulate_artifact_auto(
     artifact: rumoca_solver::fmi_me::MeModelArtifact,
     opts: &SimOptions,
@@ -352,7 +352,7 @@ fn simulate_artifact_rk45(
 }
 
 #[cfg(all(
-    any(feature = "solver-diffsol", feature = "solver-rk45"),
+    any(feature = "solver-bdf", feature = "solver-rk45"),
     not(feature = "solver-rk45")
 ))]
 fn simulate_artifact_rk45(
@@ -366,30 +366,29 @@ fn simulate_artifact_rk45(
     ))
 }
 
-#[cfg(feature = "solver-diffsol")]
-fn simulate_artifact_diffsol(
+#[cfg(feature = "solver-bdf")]
+fn simulate_artifact_bdf(
     artifact: rumoca_solver::fmi_me::MeModelArtifact,
     opts: &SimOptions,
     execution_backend: Option<rumoca_solver::fmi_me::MeExecutionBackend>,
     observation: Option<&rumoca_solver::fmi_me::numerical_observation::SettingsCollector>,
 ) -> Result<SimResult, SimulationDiagnosticError> {
-    diffsol::simulate_artifact_with_observation(artifact, opts, execution_backend, observation)
+    bdf::simulate_artifact_with_observation(artifact, opts, execution_backend, observation)
         .map_err(SimulationDiagnosticError::from)
 }
 
 #[cfg(all(
-    any(feature = "solver-diffsol", feature = "solver-rk45"),
-    not(feature = "solver-diffsol")
+    any(feature = "solver-bdf", feature = "solver-rk45"),
+    not(feature = "solver-bdf")
 ))]
-fn simulate_artifact_diffsol(
+fn simulate_artifact_bdf(
     _artifact: rumoca_solver::fmi_me::MeModelArtifact,
     _opts: &SimOptions,
     _execution_backend: Option<rumoca_solver::fmi_me::MeExecutionBackend>,
     _observation: Option<&rumoca_solver::fmi_me::numerical_observation::SettingsCollector>,
 ) -> Result<SimResult, SimulationDiagnosticError> {
     Err(SimulationDiagnosticError::Solver(
-        "bdf/diffsol solver requested, but this build does not include the diffsol backend"
-            .to_string(),
+        "BDF solver requested, but this build does not include the BDF backend".to_string(),
     ))
 }
 
@@ -399,7 +398,7 @@ fn simulate_artifact_diffsol(
 /// "step size too small" into an actionable diagnostic. Intended for
 /// scheduled single-model use (the CLI); bulk callers should use
 /// [`simulate_with_diagnostics`] to avoid the retry cost.
-#[cfg(any(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub fn simulate_with_diagnostics_auto_nan_trace(
     dae_model: &dae::Dae,
     opts: &SimOptions,
@@ -420,7 +419,7 @@ pub fn simulate_with_diagnostics_auto_nan_trace(
     result
 }
 
-#[cfg(all(feature = "solver-diffsol", feature = "solver-rk45"))]
+#[cfg(all(feature = "solver-bdf", feature = "solver-rk45"))]
 fn simulate_with_auto_diagnostics(
     dae_model: &dae::Dae,
     opts: &SimOptions,
@@ -431,16 +430,16 @@ fn simulate_with_auto_diagnostics(
     simulate_artifact_auto(artifact, opts, execution_backend, observation)
 }
 
-#[cfg(all(feature = "solver-diffsol", not(feature = "solver-rk45")))]
+#[cfg(all(feature = "solver-bdf", not(feature = "solver-rk45")))]
 fn simulate_with_auto_diagnostics(
     dae_model: &dae::Dae,
     opts: &SimOptions,
     observation: Option<&rumoca_solver::fmi_me::numerical_observation::SettingsCollector>,
 ) -> Result<SimResult, SimulationDiagnosticError> {
-    simulate_with_diffsol_diagnostics(dae_model, opts, observation)
+    simulate_with_bdf_diagnostics(dae_model, opts, observation)
 }
 
-#[cfg(all(not(feature = "solver-diffsol"), feature = "solver-rk45"))]
+#[cfg(all(not(feature = "solver-bdf"), feature = "solver-rk45"))]
 fn simulate_with_auto_diagnostics(
     dae_model: &dae::Dae,
     opts: &SimOptions,
@@ -449,12 +448,12 @@ fn simulate_with_auto_diagnostics(
     simulate_with_rk45_diagnostics(dae_model, opts, observation)
 }
 
-#[cfg(all(test, not(feature = "solver-diffsol"), feature = "solver-rk45"))]
+#[cfg(all(test, not(feature = "solver-bdf"), feature = "solver-rk45"))]
 mod solver_mode_tests {
     use super::*;
 
     #[test]
-    fn auto_mode_uses_rk45_when_diffsol_is_not_built() {
+    fn auto_mode_uses_rk45_when_bdf_is_not_built() {
         let mut source_map = rumoca_core::SourceMap::new();
         let source = source_map.add("solver_mode_test.mo", "Real x(start=0); der(x)=1;");
         let declaration =
@@ -511,9 +510,9 @@ mod solver_mode_tests {
             !matches!(
                 result,
                 Err(SimulationDiagnosticError::Solver(ref message))
-                    if message.contains("diffsol backend")
+                    if message.contains("bdf backend")
             ),
-            "auto mode incorrectly selected diffsol stub: {result:?}"
+            "auto mode incorrectly selected bdf stub: {result:?}"
         );
     }
 }
@@ -528,7 +527,7 @@ fn simulate_with_rk45_diagnostics(
 }
 
 #[cfg(all(
-    any(feature = "solver-diffsol", feature = "solver-rk45"),
+    any(feature = "solver-bdf", feature = "solver-rk45"),
     not(feature = "solver-rk45")
 ))]
 fn simulate_with_rk45_diagnostics(
@@ -541,26 +540,26 @@ fn simulate_with_rk45_diagnostics(
     ))
 }
 
-#[cfg(feature = "solver-diffsol")]
-fn simulate_with_diffsol_diagnostics(
+#[cfg(feature = "solver-bdf")]
+fn simulate_with_bdf_diagnostics(
     dae_model: &dae::Dae,
     opts: &SimOptions,
     observation: Option<&rumoca_solver::fmi_me::numerical_observation::SettingsCollector>,
 ) -> Result<SimResult, SimulationDiagnosticError> {
-    diffsol::simulate_with_diagnostics(dae_model, opts, observation)
+    bdf::simulate_with_diagnostics(dae_model, opts, observation)
 }
 
 #[cfg(all(
-    any(feature = "solver-diffsol", feature = "solver-rk45"),
-    not(feature = "solver-diffsol")
+    any(feature = "solver-bdf", feature = "solver-rk45"),
+    not(feature = "solver-bdf")
 ))]
-fn simulate_with_diffsol_diagnostics(
+fn simulate_with_bdf_diagnostics(
     _dae_model: &dae::Dae,
     _opts: &SimOptions,
     _observation: Option<&rumoca_solver::fmi_me::numerical_observation::SettingsCollector>,
 ) -> Result<SimResult, SimulationDiagnosticError> {
     Err(SimulationDiagnosticError::Solver(
-        "bdf solver requested, but this build does not include the diffsol backend".to_string(),
+        "bdf solver requested, but this build does not include the BDF backend".to_string(),
     ))
 }
 

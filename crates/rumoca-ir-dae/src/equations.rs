@@ -463,7 +463,10 @@ fn expect_initialization_settled_reads(
         let settled = match node {
             ExprNode::Coordinate(coordinate) => matches!(
                 coordinate,
-                Coordinate::Parameter(_)
+                // The closed expression check already proves a local
+                // iterator is bound by this value's own domain.
+                Coordinate::Binder { .. }
+                    | Coordinate::Parameter(_)
                     | Coordinate::Time
                     | Coordinate::ClockInterval(_)
                     | Coordinate::Input(_)

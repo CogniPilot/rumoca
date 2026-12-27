@@ -4,7 +4,8 @@ use crate::{FormalDerivativePrograms, FormalResidualProgram, FormalStageProgram}
 use rumoca_eval_dae::{NumericEvaluationErrorKind, NumericEvaluator};
 use rumoca_eval_solve::dense_basis::DenseStageMatrix;
 use rumoca_eval_solve::{
-    TypedValue, directional_error_bounds, eval_pure_call, eval_pure_call_directional,
+    TypedValue, directional_error_bounds, eval_pure_call_checked,
+    eval_pure_call_directional_checked,
 };
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
@@ -79,11 +80,19 @@ impl TrialPoint {
                 .zip(program.site.inputs())
                 .map(|(&coordinate, kind)| self.argument(coordinate, kind))
                 .collect::<Result<Vec<_>, _>>()?;
-            let outputs = eval_pure_call(programs.table(), program.site.owner(), &arguments)
-                .map_err(failure)?;
+            // A check inside an iteration can stop the invocation before
+            // the enclosing owner returns its inactive diagnostic cells.
+            let outputs =
+                eval_pure_call_checked(programs.table(), program.site.owner(), &arguments)
+                    .map_err(failure)?;
             check_assertions(program.site.outputs(), &outputs)?;
-            self.values[guess.target.index() as usize] =
-                Some(real_outputs(&outputs[..program.value_outputs])?);
+            // A causal equation can be undefined at the trial starts of its
+            // inputs (e.g. a reciprocal before its denominator is solved).
+            // Only a complete finite value can replace the target's start.
+            // The actual stage still checks every residual and tangent.
+            if let Some(seed) = finite_real_outputs(&outputs[..program.value_outputs])? {
+                self.values[target as usize] = Some(seed);
+            }
         }
         Ok(())
     }
@@ -171,10 +180,41 @@ impl TrialPoint {
             overrides: overrides.clone(),
             input_policy,
         };
+        point.seed_missing_alias_guesses(formal);
         seed_initial_pins(&mut point, formal, |expression| {
             evaluator.expression(expression).map_err(failure)
         })?;
         Ok(point)
+    }
+
+    /// A preferred coordinate with no authored start can have a usable
+    /// guess on an exact copy. Preserve actual starts, overrides and pins.
+    fn seed_missing_alias_guesses(&mut self, formal: FormalDerivativeView<'_, '_, '_>) {
+        let guesses = crate::model_values::alias_starts::guesses(
+            formal.source,
+            &self.overrides,
+            |variable, scalar| {
+                let id = formal.coordinate(variable.id(), 0)?;
+                self.values[id.index() as usize]
+                    .as_ref()?
+                    .get(scalar)
+                    .copied()
+            },
+        );
+        for (variable, scalar, guess) in guesses {
+            if variable.start_confidence(scalar).is_some()
+                || variable.fixed_scalar(scalar) == Some(true)
+                || self.overrides(variable, scalar)
+            {
+                continue;
+            }
+            if let Some(id) = formal.coordinate(variable.id(), 0)
+                && let Some(values) = &mut self.values[id.index() as usize]
+                && values[scalar] == 0.0
+            {
+                values[scalar] = guess;
+            }
+        }
     }
 
     pub(super) fn settle(
@@ -257,8 +297,9 @@ impl TrialPoint {
             .collect::<Result<Vec<_>, _>>()?;
         for equation in stage.equations() {
             let arguments = self.arguments(equation)?;
-            let outputs = eval_pure_call(programs.table(), equation.site().owner(), &arguments)
-                .map_err(failure)?;
+            let outputs =
+                eval_pure_call_checked(programs.table(), equation.site().owner(), &arguments)
+                    .map_err(failure)?;
             check_assertions(equation.site().outputs(), &outputs)?;
             let values = real_outputs(&outputs[..equation.residual_outputs()])?;
             let count = values.len();
@@ -361,6 +402,26 @@ fn seed_initial_pins<'source>(
     formal: FormalDerivativeView<'_, 'source, '_>,
     mut evaluate: impl FnMut(dae::ExprId<'source>) -> Result<Vec<f64>, StructuralError>,
 ) -> Result<(), StructuralError> {
+    // Use only source equations whose right-hand sides are already available.
+    // A trial guess never changes priority or replaces a fixed-value pin.
+    for (variable, expression) in formal.initial_equation_guesses() {
+        if point.overrides(variable, 0) {
+            continue;
+        }
+        let Ok(values) = evaluate(expression) else {
+            continue;
+        };
+        if let [value] = values.as_slice()
+            && value.is_finite()
+        {
+            let target = formal
+                .coordinate(variable.id(), 0)
+                .ok_or_else(|| failure("initial equation has no zero-order formal coordinate"))?
+                .index() as usize;
+            point.values[target] = Some(values);
+            point.retained_guesses[target] = true;
+        }
+    }
     for pin in formal.source_pins {
         if pin.role != rumoca_phase_structural::InitialValueRole::Definition {
             continue;
@@ -406,8 +467,8 @@ pub(super) fn equation_jacobian(
 ) -> Result<Vec<f64>, StructuralError> {
     let owner = equation.site().owner();
     equation_block(equation, arguments, columns, rows, |directions| {
-        let outputs =
-            eval_pure_call_directional(programs.table(), owner, directions).map_err(failure)?;
+        let outputs = eval_pure_call_directional_checked(programs.table(), owner, directions)
+            .map_err(failure)?;
         real_outputs(&residual_tangents(equation, outputs))
     })
 }
@@ -519,6 +580,7 @@ pub(super) fn equation_variables(inputs: &[dae::CoordinateView<'_>]) -> Vec<u32>
 pub(super) fn variable(coordinate: dae::CoordinateView<'_>) -> Option<u32> {
     match coordinate {
         dae::CoordinateView::Algebraic(v) => Some(v.index()),
+        dae::CoordinateView::State(v) => Some(v.index()),
         dae::CoordinateView::Parameter(v) => Some(v.index()),
         dae::CoordinateView::Input(v) => Some(v.index()),
         dae::CoordinateView::DiscreteReal(v) => Some(v.index()),
@@ -556,16 +618,19 @@ fn typed(kind: &solve::SolveValueType, values: &[f64]) -> Result<TypedValue, Str
 }
 
 fn real_outputs(values: &[TypedValue]) -> Result<Vec<f64>, StructuralError> {
-    values
+    finite_real_outputs(values)?.ok_or_else(|| failure("non-finite stage residual"))
+}
+
+fn finite_real_outputs(values: &[TypedValue]) -> Result<Option<Vec<f64>>, StructuralError> {
+    let reals = values
         .iter()
         .flat_map(|v| v.elements())
         .map(|v| match v {
-            solve::SolveValueKind::Real64(v) if f64::from_bits(*v).is_finite() => {
-                Ok(f64::from_bits(*v))
-            }
-            _ => Err(failure("non-finite or non-Real stage residual")),
+            solve::SolveValueKind::Real64(bits) => Ok(f64::from_bits(*bits)),
+            _ => Err(failure("non-Real stage output")),
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(reals.iter().all(|value| value.is_finite()).then_some(reals))
 }
 
 fn check_assertions(

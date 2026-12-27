@@ -1414,7 +1414,6 @@ fn state_demotion_preserves_clock_history_and_terminal_owners() {
             dae::ClockOperation::Periodic(schedule)
                 if schedule.lattice().period()
                     == rumoca_core::ClockRational::new(1, 10)
-                        .expect("expected period is positive")
         ));
         let previous_id = view
             .previous_id(0)

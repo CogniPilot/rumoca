@@ -156,7 +156,7 @@ where
         &mut self,
         id: dae::ExprId<'dae>,
     ) -> Result<NumericInitialValues, NumericEvaluationError> {
-        Ok(self.source_values(id)?.map(Scalar::real))
+        Ok(self.exact_expression_values(id)?.numerical_values())
     }
     /// A numerical Integer attribute refuses source bits outside its checked
     /// Binary64 projection profile instead of issuing a rounded bound.
@@ -185,7 +185,17 @@ where
         &mut self,
         id: dae::ExprId<'dae>,
     ) -> Result<SourceValues, NumericEvaluationError> {
-        self.source_values(id)
+        let value = self.source_values(id)?;
+        // A record may carry unread text through an internal field projection.
+        // A numerical projection of the entire record must check every lane.
+        if self
+            .view
+            .expression(id)
+            .is_some_and(|node| node.value_type().scalar_type() == dae::ScalarType::Record)
+        {
+            require_finite(&value, self.expression_span(id))?;
+        }
+        Ok(value)
     }
     pub fn with_overrides(view: dae::DaeView<'dae>, override_value: F) -> Self {
         Self::with_input_policy(
@@ -269,7 +279,7 @@ where
             return Ok(value);
         }
         if !self.hands_on_checked_value(node, operation) {
-            let already_real = self.check_finite(&value, span)?;
+            let already_real = self.check_finite(&value, node.value_type().scalar_type(), span)?;
             if node.value_type().scalar_type() == dae::ScalarType::Real && !already_real {
                 // All scalar payloads admitted by the preceding check have a
                 // finite Real projection.
@@ -462,12 +472,9 @@ where
 
     /// The lanes of one call argument or record field.
     ///
-    /// Text carries no numeric value (the runtime owns no String storage), so
-    /// a String operand, such as the `name` of an
-    /// `IdealGases.Common.DataRecord`, holds its lanes unread: the checked
-    /// DAE reads text only as text, which this evaluator never executes. The
-    /// lanes hold the invalid value, so a numeric use of one cannot pass as
-    /// a number.
+    /// A String still occupies its declared position in a record. The
+    /// numerical evaluator carries that lane to preserve every field offset
+    /// and rejects it if a projection actually requests its numerical value.
     fn operand_values(
         &mut self,
         operand: dae::ExprId<'dae>,
@@ -480,7 +487,7 @@ where
         if value_type.scalar_type() == dae::ScalarType::String
             && let Some(count) = value_type.scalar_count()
         {
-            return Ok(NumericInitialValues::repeat(Scalar::Invalid, count));
+            return Ok(NumericInitialValues::repeat(Scalar::UnreadString, count));
         }
         self.source_values(operand)
     }
@@ -771,16 +778,16 @@ where
                 span,
             )
         })?;
-        // MLS §12.9 external bodies are foreign code. Numeric evaluation owns
-        // no runtime that can execute one: only a SPEC_0040 DAE-C30 native
-        // body executes, and any other external body fails with the call's
-        // exact provenance instead of substituting a plausible value.
+        // MLS §12.9. Keep foreign code out of numeric evaluation. A native
+        // table reads the descriptor already owned by this DAE.
         if let Some(external) = definition.external() {
             if self.discrete_folding_budget.is_some() {
                 return Err(discrete_folding_refusal(span));
             }
             let Some(binding) = external.native_body() else {
-                return Err(external_function_failure(definition.name(), external, span));
+                return native_calls::table_lookup(
+                    self.view, definition, external, &arguments, span,
+                );
             };
             self.function_arguments.push((function, arguments));
             self.scoped_expression_values

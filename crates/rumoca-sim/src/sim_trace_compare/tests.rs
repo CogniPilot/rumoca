@@ -412,6 +412,40 @@ fn continuous_event_left_limit_is_not_coalesced_with_the_settled_coordinate() {
 }
 
 #[test]
+fn continuous_jump_error_has_only_the_duration_between_events() {
+    // Repeated times record the left limit and settled value. The internal
+    // event iteration in the first trace occupies no physical time.
+    let early_times = [0.0, 0.5, 0.5, 0.5, 1.0];
+    let early_values = [0.0, 0.0, 99.0, 2.0, 2.0].map(Some);
+    let late_times = [0.0, 0.515, 0.515, 1.0];
+    let late_values = [0.0, 0.0, 2.0, 2.0].map(Some);
+    let early = ChannelSeries::new(&early_times, &early_values);
+    let late = ChannelSeries::new(&late_times, &late_values);
+    for (a, b) in [(early, late), (late, early)] {
+        let metric = compare_lone_channel("jump", a, b, ChannelRule::pointwise(false)).unwrap();
+        assert!(
+            (metric.integral_abs_error - 0.03).abs() < 1e-12,
+            "{metric:?}"
+        );
+    }
+}
+
+#[test]
+fn agreement_after_a_jump_cannot_erase_its_incoming_error() {
+    let times = [0.0, 0.5, 0.5, 1.0];
+    let rising = [0.0, 2.0, 0.0, 0.0].map(Some);
+    let flat = [Some(0.0); 4];
+    let metric = compare_lone_channel(
+        "ramp",
+        ChannelSeries::new(&times, &rising),
+        ChannelSeries::new(&times, &flat),
+        ChannelRule::pointwise(false),
+    )
+    .unwrap();
+    assert_eq!(metric.integral_abs_error, 0.5);
+}
+
+#[test]
 fn discrete_event_shift_integrates_only_the_different_hold_interval() {
     let rumoca_times = [0.0, 0.5, 1.0];
     let rumoca_values = [Some(0.0), Some(1.0), Some(1.0)];

@@ -11,6 +11,15 @@ mod tests;
 
 use rumoca_ir_dae as dae;
 
+/// A parameter's `fixed` is uniform (EF033). Its binding can still read
+/// tunable parents, so each dependency requires its own proof.
+pub(crate) fn fixed_parameter_binding(variable: dae::VariableView<'_>) -> Option<dae::ExprId<'_>> {
+    if variable.is_tunable() || variable.fixed_uniform() == Some(false) {
+        return None;
+    }
+    variable.binding()
+}
+
 /// Arguments and call identity for one checked source function instantiation.
 #[derive(Clone, Copy)]
 struct FunctionCallFrame<'dae> {

@@ -1,8 +1,8 @@
 //! Cataloged foreign String functions at translation (MLS 3.7 §12.9;
 //! SPEC_0040 FLAT-C06).
 //!
-//! `Modelica.Utilities.Strings.compare` and `length` are external C functions
-//! (`ModelicaStrings_compare`, `ModelicaStrings_length`). Their String
+//! The comparison, length and substring operations in
+//! `Modelica.Utilities.Strings` are external C functions. Their String
 //! operands exist only at translation, so their bodies execute there, and a
 //! constant bound to their result is the value the C source gives.
 
@@ -32,6 +32,21 @@ package Lib
     output Integer result;
   external "C" result = ModelicaStrings_length(string);
   end length;
+  pure function slice
+    input String text;
+    input Integer start;
+    input Integer stop;
+    output String part;
+  external "C" part = ModelicaStrings_substring(text, start, stop);
+  end slice;
+  model Slices
+    constant String label = "Dy01";
+    constant String primary = slice(label, 1, 1);
+    parameter String secondary = slice(label, 2, 2);
+    parameter Integer suffixSize = length(slice(label, 3, 5));
+    parameter Boolean selected = primary == "D" and secondary == "y";
+    Real n = if selected then suffixSize else 0;
+  end Slices;
   model Equality
     constant Boolean same = isEqual("CO2", "CO2");
     constant Boolean differs = isEqual("CO2", "N2");
@@ -53,6 +68,31 @@ package Lib
     constant Integer empty = length("");
     Real count = n + 10*empty;
   end Length;
+  pure function digest
+    input String text;
+    output Integer result;
+    external "C" result = ModelicaStrings_hashString(text);
+  end digest;
+  function wrapped
+    input String text;
+    output Integer result;
+  algorithm
+    result := digest(text);
+  end wrapped;
+  model Seeds
+    parameter String label = "UniformNoise.uniformNoise1";
+    parameter Boolean automatic = true;
+    parameter Integer chosen(fixed=false);
+    parameter Integer ascii = digest("a");
+    parameter Integer unicode = digest("é𝄞");
+    parameter Integer empty = digest("");
+    Real v = chosen*time;
+    Real a = ascii*time;
+    Real b = unicode*time;
+    Real c = empty*time;
+  initial equation
+    chosen = if automatic then wrapped(label) else 7;
+  end Seeds;
   pure function misdeclared
     input String string1;
     input String string2;
@@ -68,6 +108,10 @@ end Lib;
 
 /// The value of `variable` at the end of a short simulation of `model`.
 fn last(model: &str, variable: &str) -> f64 {
+    last_with_parameters(model, variable, vec![])
+}
+
+fn last_with_parameters(model: &str, variable: &str, param_overrides: Vec<(String, f64)>) -> f64 {
     let compiled = Compiler::new()
         .model(model)
         .compile_str(PACKAGE, "Lib.mo")
@@ -77,6 +121,7 @@ fn last(model: &str, variable: &str) -> f64 {
         &SimOptions {
             t_end: 1.0,
             dt: Some(0.5),
+            param_overrides,
             ..SimOptions::default()
         },
     )
@@ -87,6 +132,58 @@ fn last(model: &str, variable: &str) -> f64 {
         .position(|name| name == variable)
         .unwrap_or_else(|| panic!("{variable} is recorded"));
     *result.data[column].last().expect("trace is nonempty")
+}
+
+#[test]
+fn ap_binding_requires_explicit_purity_and_standard_interface() {
+    let source = r#"
+      model Signature
+        pure function digest
+          input String text;
+          output Integer code;
+          external "C" code = ModelicaStrings_hashString(text);
+        end digest;
+        parameter Real n = digest("oops");
+        Real x = n*time;
+      end Signature;
+    "#;
+    for (from, to) in [
+        ("pure function", "function"),
+        ("(text);", "(text) annotation(Library=\"Custom\");"),
+        ("(text);", "(\"constant\");"),
+        ("Integer code", "Real code"),
+        ("hashString", "hashOther"),
+    ] {
+        let mut session = rumoca_compile::Session::default();
+        session
+            .add_document("Signature.mo", &source.replace(from, to))
+            .unwrap();
+        let flat = session
+            .compile_model_flat_strict_reachable_uncached_with_recovery("Signature")
+            .unwrap();
+        assert!(
+            flat.functions
+                .values()
+                .any(|function| function.external.is_some()),
+            "{from} -> {to}"
+        );
+    }
+}
+
+#[test]
+fn signed_ap_hash_uses_utf8_and_handles_empty_input() {
+    assert_eq!(last("Lib.Seeds", "a"), -357_913_953.0);
+    assert_eq!(last("Lib.Seeds", "b"), -1_148_674_835.0);
+    assert_eq!(last("Lib.Seeds", "c"), -1_431_655_766.0);
+}
+
+#[test]
+fn fixed_string_call_leaves_the_enclosing_initial_choice_tunable() {
+    assert_eq!(last("Lib.Seeds", "v"), -1_017_887_075.0);
+    assert_eq!(
+        last_with_parameters("Lib.Seeds", "v", vec![("automatic".into(), 0.0)]),
+        7.0
+    );
 }
 
 #[test]
@@ -110,6 +207,11 @@ fn string_comparison_returns_the_literal_of_its_declared_enumeration() {
 #[test]
 fn string_length_is_its_byte_count_at_translation() {
     assert_eq!(last("Lib.Length", "count"), 3.0);
+}
+
+#[test]
+fn slices_from_a_renamed_external_feed_other_translation_reads() {
+    assert_eq!(last("Lib.Slices", "n"), 2.0);
 }
 
 #[test]
@@ -141,7 +243,7 @@ model MslStrings
   constant Boolean folded = Strings.isEqual("co2", "CO2", false);
   constant Boolean exact = Strings.isEqual("co2", "CO2");
   constant Boolean less = Strings.compare("CO", "CO2") == Compare.Less;
-  constant Integer n = Strings.length("CO2");
+  constant Integer n = Strings.length(Strings.substring("gas:CO2", 5, 7));
   Real code = (if same then 1 else 0) + (if folded then 10 else 0)
     + (if exact then 100 else 0) + (if less then 1000 else 0) + 10000*n;
 end MslStrings;
@@ -172,6 +274,6 @@ fn the_msl_string_functions_fold_at_translation() {
     assert_eq!(
         *result.data[column].last().expect("trace is nonempty"),
         31011.0,
-        "isEqual, case-folded isEqual, compare Less and length 3 of the MSL functions"
+        "isEqual, case-folded isEqual, compare Less and the length of an MSL substring"
     );
 }

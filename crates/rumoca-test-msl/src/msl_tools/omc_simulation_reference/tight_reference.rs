@@ -239,7 +239,7 @@ impl TightSimulation<'_> {
         };
         let relative = tight_trace_relative(model);
         let written = TraceStore::from_omc_csv(model, &csv, &trace_store::spill_dir(self.paths))
-            .and_then(|trace| trace.write_pretty_json(&self.paths.results_dir.join(&relative)));
+            .and_then(|trace| trace.write_trace_json(&self.paths.results_dir.join(&relative)));
         match (written, self.tolerances.get(model)) {
             (Ok(()), Some(tolerance)) => TightReference::Trace {
                 file: relative.to_string_lossy().replace('\\', "/"),

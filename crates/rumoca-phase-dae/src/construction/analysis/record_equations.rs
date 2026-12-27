@@ -78,7 +78,7 @@ fn analyze_record_equation(
     let Some((target, target_name, value)) = record_equation(flat, equation) else {
         return analyze_record_array_equation(flat, equation, values);
     };
-    if !target.dims.is_empty() {
+    if !target.dims.is_empty() && matches!(value, RecordEquationValue::Record(..)) {
         return Err(ToDaeError::unsupported_flat(
             "record equation",
             "arrays of records require a compact record-family owner",
@@ -86,9 +86,16 @@ fn analyze_record_equation(
         ));
     }
     let fields = match value {
-        RecordEquationValue::Aggregate(call) => {
+        RecordEquationValue::Aggregate(value) => {
+            validate_aggregate_layout(
+                flat,
+                target,
+                target_name.var_name(),
+                value,
+                &target.dims,
+                equation.span,
+            )?;
             let target_leaves = record_leaves(flat, target, target_name.var_name(), equation.span)?;
-            validate_constructor_layout(flat, target, call, equation.span)?;
             target_leaves
                 .into_iter()
                 .map(|leaf| RecordEquationFieldPlan {
@@ -343,7 +350,7 @@ fn record_value_fields(
     span: Span,
 ) -> Result<Vec<RecordEquationFieldPlan>, ToDaeError> {
     let constructor = equation_constructor(flat, target.record, call.clone(), span)?;
-    validate_constructor_fields(flat, target.record, constructor)?;
+    validate_constructor_fields(flat, target.record, &target.name, constructor)?;
     Ok(record_leaves(flat, target.record, &target.name, span)?
         .into_iter()
         .map(|leaf| RecordEquationFieldPlan {
@@ -398,14 +405,54 @@ fn record_pair_fields(
         .collect())
 }
 
-fn validate_constructor_layout(
+/// A compact array of records owns one tensor per field. A literal of
+/// record calls must have the same axes and record layout throughout.
+/// Keep the right side whole so each call is lowered just once.
+fn validate_aggregate_layout(
     flat: &flat::Model,
     record: &flat::RecordInstance,
-    call: RecordCall<'_>,
-    equation_span: Span,
+    name: &VarName,
+    value: &Expression,
+    dimensions: &[i64],
+    span: Span,
 ) -> Result<(), ToDaeError> {
-    let constructor = equation_constructor(flat, record, call, equation_span)?;
-    validate_constructor_fields(flat, record, constructor)
+    match (dimensions, value) {
+        (
+            [],
+            Expression::FunctionCall {
+                name: callee,
+                is_constructor,
+                span: source,
+                ..
+            },
+        ) => {
+            let call = RecordCall {
+                name: callee,
+                span: *source,
+                is_constructor: *is_constructor,
+            };
+            let constructor = equation_constructor(flat, record, call, span)?;
+            validate_constructor_fields(flat, record, name, constructor)
+        }
+        (
+            [extent, rest @ ..],
+            Expression::Array {
+                elements,
+                kind: rumoca_core::ArrayConstructor::Array,
+                ..
+            },
+        ) if !elements.is_empty() && usize::try_from(*extent).ok() == Some(elements.len()) => {
+            for element in elements {
+                validate_aggregate_layout(flat, record, name, element, rest, span)?;
+            }
+            Ok(())
+        }
+        _ => Err(ToDaeError::unsupported_flat(
+            "record equation",
+            "the receiving record shape requires a matching array of record values",
+            span,
+        )),
+    }
 }
 
 /// The constructor's inputs are the Flat record's fields, in order, by
@@ -413,6 +460,7 @@ fn validate_constructor_layout(
 fn validate_constructor_fields(
     flat: &flat::Model,
     record: &flat::RecordInstance,
+    name: &VarName,
     constructor: &rumoca_core::Function,
 ) -> Result<(), ToDaeError> {
     let record_type = flat.record_types.get(&record.type_def_id).ok_or_else(|| {
@@ -430,7 +478,7 @@ fn validate_constructor_fields(
             .all(|(input, field)| {
                 input.def_id == Some(field.def_id)
                     && input.name == field.name
-                    && input.dimensions() == field.dims
+                    && input.dimensions() == instantiated_field_dims(flat, name, field)
             });
     if !same_layout {
         return Err(ToDaeError::unsupported_flat(
@@ -440,6 +488,32 @@ fn validate_constructor_fields(
         ));
     }
     Ok(())
+}
+
+/// A declaration can be exposed by packages proving different extents.
+/// For an unsettled axis, the receiving instance's field coordinate carries
+/// the extent to check (MLS §§7.3 and 8.3.1). A zero is never a wildcard.
+fn instantiated_field_dims<'a>(
+    flat: &'a flat::Model,
+    parent: &VarName,
+    field: &'a flat::RecordField,
+) -> &'a [i64] {
+    if field.dims.contains(&0)
+        && let Some(column) = flat.variables.get(&field_coordinate(parent, field))
+        && column.dims.len() == field.dims.len()
+        && field
+            .dims
+            .iter()
+            .zip(&column.dims)
+            .all(|(&declared, &actual)| declared == 0 || declared == actual)
+    {
+        return &column.dims;
+    }
+    &field.dims
+}
+
+fn field_coordinate(parent: &VarName, field: &flat::RecordField) -> VarName {
+    VarName::new(format!("{parent}.{}", field.name))
 }
 
 /// The field plans of a whole record receiving one record-valued result of a
@@ -475,7 +549,7 @@ pub(in crate::construction) fn record_result_fields(
             record.source_span,
         )
     })?;
-    validate_constructor_fields(flat, record, constructor)?;
+    validate_constructor_fields(flat, record, name, constructor)?;
     Ok(record_leaves(flat, record, name, span)?
         .into_iter()
         .map(|leaf| RecordEquationFieldPlan {
@@ -508,7 +582,7 @@ fn record_leaves(
         collect_field_leaves(
             flat,
             (name, ordinal, field),
-            (Vec::new(), &[]),
+            (Vec::new(), &record.dims),
             span,
             &mut HashSet::new(),
             &mut fields,
@@ -622,7 +696,7 @@ fn collect_field_leaves(
     active: &mut HashSet<DefId>,
     fields: &mut Vec<RecordLeaf>,
 ) -> Result<(), ToDaeError> {
-    let child = VarName::new(format!("{parent}.{}", field.name));
+    let child = field_coordinate(parent, field);
     projection.push(RecordProjectionStep::Field(ordinal));
     let held_whole =
         flat.variables.contains_key(&child) || flat.record_instances.contains_key(&child);
@@ -730,7 +804,7 @@ struct RecordCall<'scope> {
 }
 
 enum RecordEquationValue<'scope> {
-    Aggregate(RecordCall<'scope>),
+    Aggregate(&'scope Expression),
     Record(&'scope flat::RecordInstance, &'scope rumoca_core::Reference),
 }
 
@@ -762,16 +836,8 @@ fn record_equation<'scope>(
     }
     let record = flat.record_instances.get(name.var_name())?;
     let value = match rhs.as_ref() {
-        Expression::FunctionCall {
-            name,
-            args: _,
-            is_constructor,
-            span,
-        } => RecordEquationValue::Aggregate(RecordCall {
-            name,
-            span: *span,
-            is_constructor: *is_constructor,
-        }),
+        Expression::FunctionCall { .. } => RecordEquationValue::Aggregate(rhs),
+        Expression::Array { .. } if !record.dims.is_empty() => RecordEquationValue::Aggregate(rhs),
         Expression::VarRef {
             name, subscripts, ..
         } if subscripts.is_empty() => {

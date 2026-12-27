@@ -7,7 +7,7 @@ DAE construction from source. Loading still checks/reconstructs the serialized
 DAE and performs the normal Solve lowering, kernel generation and simulation
 initialization. It does not promise to remove all of a site's Prepare time.
 
-With `sim-rk45` or `sim-diffsol`, the binding exports:
+With `sim-rk45` or `sim-bdf`, the binding exports:
 
 ```js
 const key = prebuilt_artifact_key(source, modelName, workspaceSourcesJson);
