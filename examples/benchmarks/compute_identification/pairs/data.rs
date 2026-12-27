@@ -7,8 +7,23 @@ use rumoca_pass_schedule::worksharing::{
 };
 use std::{collections::BTreeMap, fs, path::Path};
 
-pub type Plan = [u32; 12];
-pub type Entry = [u32; 8];
+pub type Plan = [u32; 13];
+pub type Entry = [u32; 9];
+
+pub(super) fn decode_plan(line: &str) -> Result<Plan> {
+    // Legacy measurements predate the alternative consumer control.
+    let plan = if line.split_whitespace().count() == 12 {
+        let mut plan = [0; 13];
+        plan[..12].copy_from_slice(&fields::<12>(line)?);
+        plan
+    } else {
+        fields(line)?
+    };
+    if plan[12] > 1 {
+        return Err("unknown warp control deployment".into());
+    }
+    Ok(plan)
+}
 
 pub fn columns(plan: Plan, stage: usize) -> Entry {
     let i = stage * 4;
@@ -25,6 +40,7 @@ pub fn columns(plan: Plan, stage: usize) -> Entry {
             plan[10]
         },
         if stage == 0 { 0 } else { plan[11] },
+        if stage == 0 { 0 } else { plan[12] },
     ]
 }
 
@@ -246,7 +262,7 @@ impl Trial {
     }
 
     pub fn load(path: &Path) -> Result<Self> {
-        let plan = fields(&fs::read_to_string(path.join("knobs.tsv"))?)?;
+        let plan = decode_plan(&fs::read_to_string(path.join("knobs.tsv"))?)?;
         let mut machine = None;
         let mut cases = BTreeMap::new();
         for i in 0.. {

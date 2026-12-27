@@ -112,9 +112,15 @@ cargo xtask verify cuda-g1 "$out/tuning" "$out/states-4096" --check-only \
   --tune 12 --tune-reference "$out/states-1"
 ```
 
-The budget includes the baseline. With at least three trials, the first
-three isolate `packed`, `sparse_panels` and `cached_panels` in the mass
-product while holding launch settings fixed. The two sparse variants
+The budget includes the baseline. The first probe toggles
+`uniform_control` for the single-warp consumer. When an alternative
+compiler bound exists the next two probes test both control choices at
+that bound. This separates the effect of explicit warp votes from the
+change in registers and spills due to the launch bound. See the
+[compute identification guide](../../../docs/user-guide/src/codegen/compute-identification.md#check-warp-control-and-register-use-together).
+
+The next probes isolate `packed`, `sparse_panels` and `cached_panels`
+in the mass product while holding launch settings fixed. The two sparse variants
 share the same producer. They skip columns absent from every row in a
 warp, using the parent table in the Modelica model. The cached variant
 also retains the first panel's coefficients across Newton iterations.
@@ -129,10 +135,11 @@ from 0 (default) through 32. More cached groups can reduce residency.
 
 Later trials combine the two stages' estimated costs and also test local
 changes around the best checked plan. The estimator learns allocation and
-duration from measured launches. The twelve choices include pivot grouping,
+duration from measured launches. The thirteen choices include pivot grouping,
 unrolling and requested residency for each stage, queue capacity, triangular
-tile height, two work ordering fields, the mass product and the contact
-cache size. Only the consumer cost depends on the cache size. The search
+tile height, two work ordering fields, the mass product, warp control and
+the contact cache size. Warp control and cache size affect only the
+consumer estimate. The search
 tests 0, 4, 8, 12, 16, 24 and 32 groups without rescoring the producer.
 
 For each fixture the tuner warms up the intact graph for at least five

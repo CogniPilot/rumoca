@@ -46,6 +46,9 @@ pub struct CudaPairLaunch {
     /// Number of contact groups to retain in shared memory for repeated
     /// Jacobian products. Zero reads all groups from the exchange buffer.
     pub jacobian_groups: u32,
+    /// Publish proved warp-wide consumer loop decisions with CUDA votes.
+    /// Lane-local predicates and the producer's work ordering stay unchanged.
+    pub uniform_control: bool,
     /// Optional independent band width and unroll for the producer's factor.
     pub producer_pivots: Option<[u32; 2]>,
     /// Number of complete warp batches to accumulate before draining the
@@ -67,6 +70,7 @@ impl Default for CudaPairLaunch {
             triangle_rows: 0,
             mass_product: MassProduct::Packed,
             jacobian_groups: 0,
+            uniform_control: false,
             producer_pivots: None,
             queue_batches: 1,
         }
@@ -86,6 +90,11 @@ impl CudaPairLaunch {
         if self.max_blocks_per_sm.into_iter().any(|limit| limit > 32) {
             return Err(CodegenError::template(
                 "CUDA residency ceilings must be zero or at most 32 blocks per SM",
+            ));
+        }
+        if self.uniform_control && self.workers_per_world[1] != 32 {
+            return Err(CodegenError::template(
+                "CUDA warp-wide control requires a full cooperative consumer",
             ));
         }
         if self.jacobian_groups > 32 {
@@ -168,6 +177,18 @@ pub(crate) fn triangle_tiles(side: u32, max_rows: u32) -> Result<Value, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn warp_control_requires_a_cooperative_consumer() {
+        for workers in [[1, 1], [32, 1], [1, 32], [32, 32]] {
+            let plan = CudaPairLaunch {
+                workers_per_world: workers,
+                uniform_control: true,
+                ..Default::default()
+            };
+            assert_eq!(plan.validate().is_ok(), workers[1] == 32);
+        }
+    }
+
     #[test]
     fn jacobian_prefix_cannot_exceed_one_warp_of_groups() {
         for jacobian_groups in [0, 1, 32, 33] {

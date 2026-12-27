@@ -92,8 +92,13 @@ impl Model {
     }
 
     fn design(&self, plan: Entry) -> Result<[f64; 32]> {
-        let (design,) = stage_design::apply(&plan.map(f64::from), &self.hardware())
-            .map_err(|e| format!("allocation features {e:?}"))?;
+        let values = plan.map(f64::from);
+        let (design,) = stage_design::apply(
+            values.first_chunk::<8>().unwrap(),
+            &self.hardware(),
+            values[8],
+        )
+        .map_err(|e| format!("allocation features {e:?}"))?;
         Ok(design)
     }
 

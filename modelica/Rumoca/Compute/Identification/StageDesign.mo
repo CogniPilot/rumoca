@@ -4,7 +4,8 @@ within Rumoca.Compute.Identification;
 model StageDesign "Allocation features for a candidate schedule"
   input Real plan[8] = {1,1,1,1,1,1,0,0};
   input Real device[6] = {32,1,1,1,1,1};
+  input Real uniformControl = 0 "Warp votes on shared loop bounds and stopping decisions";
   output Real design[32];
 equation
-  design = encodeStageDesign(plan,device);
+  design = encodeStageDesign(plan,device,uniformControl);
 end StageDesign;

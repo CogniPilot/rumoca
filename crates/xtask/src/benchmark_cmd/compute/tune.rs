@@ -63,7 +63,9 @@ fn product(pair: &Value) -> Result<u32> {
         .context("unknown mass product layout")
 }
 
-fn read(policy: &Table) -> Result<[u32; 12]> {
+type Plan = [u32; 13];
+
+fn read(policy: &Table) -> Result<Plan> {
     let pair = policy
         .get("cuda_maps")
         .and_then(|v| v.get("pair"))
@@ -121,10 +123,16 @@ fn read(policy: &Table) -> Result<[u32; 12]> {
             .map(number)
             .transpose()?
             .unwrap_or(0),
+        u32::from(match pair.get("uniform_control") {
+            Some(value) => value
+                .as_bool()
+                .context("expected a uniform_control boolean")?,
+            None => false,
+        }),
     ])
 }
 
-fn assign(base: &Table, p: [u32; 12]) -> Result<Table> {
+fn assign(base: &Table, p: Plan) -> Result<Table> {
     let mut policy = base.clone();
     let pair = policy
         .get_mut("cuda_maps")
@@ -144,7 +152,10 @@ fn assign(base: &Table, p: [u32; 12]) -> Result<Table> {
         width,
         layout,
         groups,
+        vote,
     ] = p;
+    ensure!(vote <= 1, "invalid cooperative control option");
+    pair.insert("uniform_control".into(), Value::Boolean(vote == 1));
     ensure!(groups <= 32, "contact cache needs at most 32 groups");
     let product = PRODUCTS
         .get(layout as usize)
@@ -249,8 +260,8 @@ mod tests {
     #[test]
     fn search_preserves_unrelated_deployment_fields_and_can_remove_ordering() {
         let base:Table="[cuda_maps]\nmin_points=700\n[cuda_maps.pair]\ninline_calls=true\nthreads=[32,32]\nworkers_per_world=[32,32]".parse().unwrap();
-        let first = [8, 2, 10, 1, 16, 4, 12, 3, 64, 2, 1, 12];
-        let second = [16, 4, 0, 0, 8, 1, 10, 0, 0, 0, 2, 0];
+        let first = [8, 2, 10, 1, 16, 4, 12, 3, 64, 2, 1, 12, 1];
+        let second = [16, 4, 0, 0, 8, 1, 10, 0, 0, 0, 2, 0, 0];
         let ordered = assign(&base, first).unwrap();
         assert_eq!(read(&ordered).unwrap(), first);
         let result = assign(&ordered, second).unwrap();
@@ -276,7 +287,10 @@ mod tests {
         .parse()
         .unwrap();
         let mut plan = read(&target).unwrap();
-        assert_eq!(plan[10..], [0, 0]);
+        assert_eq!(plan[10..], [0, 0, 0]);
+        plan[12] = 2;
+        assert!(assign(&target, plan).is_err());
+        plan[12] = 0;
         plan[11] = 33;
         assert!(assign(&target, plan).is_err());
         plan[11] = 32;

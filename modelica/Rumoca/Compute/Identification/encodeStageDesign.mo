@@ -4,6 +4,7 @@ within Rumoca.Compute.Identification;
 function encodeStageDesign "Features for predicting compiler resource allocation"
   input Real plan[8] "Pivot band, unroll, residency, tile extent, buckets, width, product layout, cached groups";
   input Real device[6] "Warp width, block slots, registers per thread, shared bytes, SM count, grid size";
+  input Real uniformControl = 0 "One for voted decisions, zero for direct branches";
   output Real design[32] "Predict compiled allocations from the proposed schedule";
 protected
   Real band, unroll, tile, bound, bins, span;
@@ -39,14 +40,16 @@ algorithm
   design[22] := span*span;
   design[23] := tile*bound;
   design[24] := band*band;
-  design[25] := bound*bound;
+  // A vote changes the live ranges visible to the compiler. Its register
+  // and spill response can differ with an explicit launch bound.
+  design[25] := uniformControl*(1-design[9]);
   design[26] := unroll*unroll;
   // The first cached contact group enables the register backup of the
   // leading triangle only when the product already uses resident rows.
   design[27] := if plan[8]>0 then 1 else 0;
   design[28] := plan[8]/device[1];
   design[29] := if plan[8]>0 and plan[7]>1 then 1 else 0;
-  design[30] := if plan[3]>0 then 1/plan[3] else 0;
+  design[30] := uniformControl;
   // Distinguish sparse reads and caching. Layout indices have no metric.
   design[31] := if plan[7]>0 then 1 else 0;
   design[32] := if plan[7]>1 then 1 else 0;

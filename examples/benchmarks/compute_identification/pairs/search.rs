@@ -48,16 +48,26 @@ fn shapes(model: &Model, base: &Trial, stage: usize, ordering: [u32; 3]) -> BTre
     for &tile in &extents {
         for &groups in caches {
             let probe = [
-                anchor[0], anchor[1], anchor[2], tile, bins, span, product, groups,
+                anchor[0], anchor[1], anchor[2], tile, bins, span, product, groups, 0,
             ];
             let shared = model.storage(probe).unwrap_or(base.used[stage][1]);
             let bounds = base.device.bounds(base.worlds(), shared, anchor[2]);
             for bound in bounds {
                 shapes.extend(pivot_choices(width).map(|[band, unroll]| {
-                    [band, unroll, bound, tile, bins, span, product, groups]
+                    [band, unroll, bound, tile, bins, span, product, groups, 0]
                 }));
             }
         }
+    }
+    if stage == 1 {
+        // Control flow is local to the consumer. Shared allocation bounds
+        // are unchanged, while the compiler may change register use.
+        let mut alternate = BTreeSet::new();
+        for mut entry in shapes.iter().copied() {
+            entry[8] ^= 1;
+            alternate.insert(entry);
+        }
+        shapes.append(&mut alternate);
     }
     shapes
 }
@@ -95,24 +105,51 @@ fn compose(a: Entry, b: Entry) -> Plan {
     debug_assert_eq!(a[4..6], b[4..6]);
     debug_assert_eq!(a[6], b[6].min(1));
     [
-        a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], a[4], a[5], b[6], b[7],
+        a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], a[4], a[5], b[6], b[7], b[8],
     ]
 }
 
-// A single changed layout at a time identifies its incremental cost
-// before exploring interactions. Include each applicable alternative
-// even when the first prediction has a strong preference for one.
+// Pair the consumer control with both compiler allocation policies.
+// A vote can change spilling even when the driver reports the same
+// residency. Retain the original producer and execution order.
+fn control_probes(base: Plan, alternative: Option<u32>) -> impl Iterator<Item = Plan> {
+    let mut control = base;
+    control[12] ^= 1;
+    std::iter::once(control).chain(alternative.into_iter().flat_map(move |limit| {
+        [base, control].map(|mut plan| {
+            plan[6] = limit;
+            plan
+        })
+    }))
+}
+
+fn alternative_limit(base: &Trial) -> Option<u32> {
+    if base.plan[6] != 0 {
+        return Some(0);
+    }
+    let [_, shared, _, resident] = base.used[1];
+    base.device
+        .bounds(base.worlds(), shared, 0)
+        .into_iter()
+        .find(|&limit| limit > resident)
+}
+
 fn isolate_layout(
-    base: Plan,
+    first: &Trial,
     seen: &BTreeSet<Plan>,
     models: &[Model; 2],
 ) -> Result<Option<Proposal>> {
+    let base = first.plan;
     let products = (0..3).map(|product| [product, base[11]]);
     // Pair an uncached control with a middle-sized prefix. All other
     // extents stay in the global search and the single-change probes.
-    for layout in products.chain([[2, 0], [2, 12]]) {
+    let controls = control_probes(base, alternative_limit(first));
+    let layouts = products.chain([[2, 0], [2, 12]]).map(|layout| {
         let mut plan = base;
-        plan[10..].copy_from_slice(&layout);
+        plan[10..12].copy_from_slice(&layout);
+        plan
+    });
+    for plan in controls.chain(layouts) {
         if !seen.contains(&plan) {
             let estimate = [
                 models[0].predict(columns(plan, 0))?,
@@ -147,6 +184,7 @@ fn single_changes(
             plan[4 * stage..4 * stage + 4].copy_from_slice(&shape[..4]);
             if stage == 1 {
                 plan[11] = shape[7];
+                plan[12] = shape[8];
             }
             if plan.iter().zip(center).filter(|(a, b)| **a != *b).count() == 1 {
                 plans.insert(plan);
@@ -203,7 +241,7 @@ pub fn next(trials: &[Trial], total: usize, incumbent: Plan) -> Result<Proposal>
     let base = &trials[0];
     let seen = trials.iter().map(|t| t.plan).collect::<BTreeSet<_>>();
     let models = [Model::fit(trials, 0)?, Model::fit(trials, 1)?];
-    if let Some(proposal) = isolate_layout(base.plan, &seen, &models)? {
+    if let Some(proposal) = isolate_layout(base, &seen, &models)? {
         return Ok(proposal);
     }
     // Probe uncertain regions early and revisit the current predicted minimum
@@ -266,4 +304,56 @@ pub fn next(trials: &[Trial], total: usize, incumbent: Plan) -> Result<Proposal>
         pairs,
         scored,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{data::decode_plan, stage_design};
+
+    #[test]
+    fn isolate_allocation_interactions_without_changing_ownership() {
+        let base = decode_plan("8 2 3 1 4 1 8 2 64 2 2 12 0").unwrap();
+        assert_eq!(control_probes(base, None).count(), 1);
+        let mut variants = BTreeSet::new();
+        for plan in control_probes(base, Some(0)) {
+            assert_eq!(columns(plan, 0), columns(base, 0));
+            variants.insert((plan[6], plan[12]));
+            let mut restored = plan;
+            restored[6] = base[6];
+            restored[12] = base[12];
+            assert_eq!(restored, base);
+        }
+        assert_eq!(variants, BTreeSet::from([(8, 1), (0, 0), (0, 1)]));
+    }
+
+    #[test]
+    fn control_changes_only_the_consumer() {
+        let old = "8 1 2 0 4 2 4 0 4 8 2 16";
+        let mut plan = decode_plan(old).unwrap();
+        let producer = columns(plan, 0);
+        assert_eq!(plan[12], 0);
+        for control in 0..=1 {
+            plan[12] = control;
+            assert_eq!(decode_plan(&format!("{old} {control}")).unwrap(), plan);
+            assert_eq!(columns(plan, 0), producer);
+            let consumer = columns(plan, 1);
+            assert_eq!(compose(producer, consumer), plan);
+            let input = consumer.map(f64::from);
+            let device = [32., 32., 1024., 65536., 49152., 1.];
+            let (design,) =
+                stage_design::apply(input.first_chunk().unwrap(), &device, input[8]).unwrap();
+            assert_eq!(design[29], f64::from(control));
+            assert_eq!(design[24], 0.);
+            let mut unrestricted = input;
+            unrestricted[2] = 0.;
+            let (other,) =
+                stage_design::apply(unrestricted.first_chunk().unwrap(), &device, input[8])
+                    .unwrap();
+            assert_eq!(other[24], f64::from(control));
+        }
+        for invalid in ["2", "-1", "0 1", "x"] {
+            assert!(decode_plan(&format!("{old} {invalid}")).is_err());
+        }
+    }
 }

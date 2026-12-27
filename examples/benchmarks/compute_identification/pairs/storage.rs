@@ -96,7 +96,7 @@ mod tests {
 
     #[test]
     fn changes_of_storage_class_follow_live_buffers() {
-        let mut plan = [0; 8];
+        let mut plan = Entry::default();
         assert_eq!(index(0, plan), Some(EXTENTS));
         plan[3] = 1;
         assert_eq!(index(0, plan), Some(1));

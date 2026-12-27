@@ -97,6 +97,26 @@ Check the generated register count and the measured time. Reuse can help
 a long solve and cost more on a short solve. Include both batch sizes when
 you need one target to serve both, then verify on separate inputs.
 
+### Check warp control and register use together
+
+The cooperative pyramid solver can publish a shared loop decision with a
+warp vote. Set `uniform_control = true` in `[cuda_maps.pair]` to try it
+with one 32-thread consumer warp per block. The default is false. Only
+bounds from the shared layout, warp-wide counters and solver decisions
+use this option. Each lane still decides which entries it owns. A mixed
+stop vote reports a solver error. The option leaves the reduction order
+and the choice of deterministic or nondeterministic reductions intact.
+
+The CUDA compiler can remove reconvergence checks after a vote, but it
+can also spill more values into local memory. Compare the two control
+choices at the original consumer launch bound and with the alternative
+suggested by the tuner. When starting with an explicit minimum the
+alternative is no minimum. When starting without one the tuner tries
+the next higher residency that can save a wave, if one exists. The
+Modelica fit includes their interaction. Read `consumer_local`,
+`consumer_registers` and `consumer_resident` beside `duration_ratio`
+and `worst_ratio` in `measured.tsv` before selecting a deployment.
+
 ### Tune active blocks on the compiled kernels
 
 For the coupled launch, `min_blocks_per_sm` gives the CUDA compiler a

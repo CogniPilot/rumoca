@@ -29,7 +29,9 @@ algorithm
   end for;
   duration[28:30] := design[27:29];
   duration[31:32] := design[31:32];
-  for i in 1:9 loop
+  duration[26] := design[25];
+  duration[27] := design[30];
+  for i in 1:7 loop
     z := projection[i,1];
     for j in 1:12 loop
       z := z+shape[j]*projection[i,j+1];
