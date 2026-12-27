@@ -96,7 +96,7 @@ mod tests {
         assert_eq!(tiles.counts(5).unwrap(), [2., 5.]);
         assert_eq!(tiles.counts(8).unwrap(), [1., 5.]);
         assert!(tiles.counts(9).is_err());
-        let mut p = [0; 13];
+        let mut p = Plan::default();
         p[7] = 4;
         assert_eq!(tiles.canonical(p)[7], 5);
     }

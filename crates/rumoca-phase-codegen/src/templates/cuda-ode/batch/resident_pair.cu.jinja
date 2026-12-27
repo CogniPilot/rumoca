@@ -49,6 +49,9 @@
         or fields[pair_work].value_type.dimensions) %}
     {{- fail("Ordered batches need an Integer scalar work count from the producer") }}
 {%- endif %}
+{% if pair_launch.fuse_update_fold and (not pair_update_fold|default(false) or not pair_consumer|default(none) or pair_operators is undefined) %}
+    {{ fail("Update and fold fusion requires a consumer with matching lane ownership") }}
+{% endif %}
 {% if pair_operators is defined %}
 {{ pair_operators(fields,pair_launch) }}
 {% endif %}

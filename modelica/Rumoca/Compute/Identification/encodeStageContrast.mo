@@ -36,6 +36,9 @@ algorithm
   duration[22] := abs(resources[6])+abs(resources[7]);
   duration[23] := abs(resources[28]);
   turns := duration[13]*log(1+device[2]);
+  // Retain the log wave ratio once, in natural units. Its scaled copy
+  // gives way to the change in update and fold placement.
+  duration[13] := resources[1];
   duration[24] := turns;
   duration[25] := abs(turns);
 end encodeStageContrast;

@@ -212,6 +212,7 @@ fn stage(root: &Path, fixture: &Path, target: &Path, binding: &str, args: &Args)
                 combined.insert_str(0, "{% set project_primal_calls = true %}\n");
                 units.extend(["tree", "dynamics", "contacts", "assembly"]);
             }
+            combined.push_str("\n{% set pair_update_fold = true %}\n");
             combined.push_str("\n{% macro pair_operators(fields,pair_launch) %}\n");
             for unit in units {
                 let path = templates.join(format!("pyramid_{unit}.cuh.jinja"));

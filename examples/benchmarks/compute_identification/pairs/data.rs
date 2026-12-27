@@ -11,18 +11,20 @@ use rumoca_pass_schedule::worksharing::{
 };
 use std::{collections::BTreeMap, fs, path::Path};
 
-pub type Plan = [u32; 13];
-pub type Entry = [u32; 9];
+pub type Plan = [u32; 14];
+pub type Entry = [u32; 10];
 
 pub(super) fn decode_plan(line: &str) -> Result<Plan> {
-    // Legacy measurements predate the alternative consumer control.
-    let plan = if line.split_whitespace().count() == 12 {
-        let mut plan = [0; 13];
-        plan[..12].copy_from_slice(&fields::<12>(line)?);
-        plan
-    } else {
-        fields(line)?
-    };
+    // Legacy captures predate the warp vote and then the fused fold.
+    let mut plan = Plan::default();
+    match line.split_whitespace().count() {
+        12 => plan[..12].copy_from_slice(&fields::<12>(line)?),
+        13 => plan[..13].copy_from_slice(&fields::<13>(line)?),
+        _ => plan = fields(line)?,
+    }
+    if plan[13] > 1 {
+        return Err("unknown fold placement".into());
+    }
     if plan[7] > 8 {
         return Err("invalid maximum triangle rows".into());
     }
@@ -48,6 +50,7 @@ pub fn columns(plan: Plan, stage: usize) -> Entry {
         },
         if stage == 0 { 0 } else { plan[11] },
         if stage == 0 { 0 } else { plan[12] },
+        if stage == 0 { 0 } else { plan[13] },
     ]
 }
 
@@ -413,7 +416,7 @@ mod measurement_tests {
                 capability: (8, 6),
             },
             used: [[32, 0, 0, 8]; 2],
-            plan: [8, 2, 0, 1, 4, 1, 0, 0, 0, 0, 0, 0, 0],
+            plan: [8, 2, 0, 1, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0],
             cases: BTreeMap::from([
                 ("batch/a".into(), sample(128, 20.)),
                 ("batch/b".into(), sample(128, 50.)),

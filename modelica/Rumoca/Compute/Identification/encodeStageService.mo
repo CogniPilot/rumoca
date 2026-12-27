@@ -19,7 +19,7 @@ algorithm
     allocation[2]/device[4],log(1+allocation[3])/log(1+device[3]),
     allocation[4]/device[2],saturation/wave,log(wave)/log(1+device[2])};
   duration := zeros(32);
-  duration[1] := 1;
+  duration[1] := design[1];
   for j in 1:12 loop
     duration[j+1] := shape[j];
   end for;

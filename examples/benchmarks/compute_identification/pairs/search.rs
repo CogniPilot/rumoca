@@ -25,13 +25,16 @@ struct Options {
     costs: Vec<u64>,
 }
 
-fn shapes(model: &Model, base: &Trial, stage: usize, ordering: [u32; 3]) -> BTreeSet<Entry> {
+fn shapes(model: &Model, base: &Trial, stage: usize, ordering: [u32; 3]) -> Vec<Entry> {
     let anchor = columns(base.plan, stage);
     let width = base.device.hw.warp_size;
     let [bins, span, product] = ordering;
     let mut shapes = BTreeSet::new();
     let mut prototype = anchor;
     prototype[4..7].copy_from_slice(&ordering);
+    // Enumerate each allocation once before crossing it with the
+    // admitted consumer schedules. Producer launches stay identical.
+    prototype[8..].fill(0);
     shapes.insert(prototype);
     let extents = if stage == 0 {
         vec![0, 1, 2, 4, 8]
@@ -48,28 +51,29 @@ fn shapes(model: &Model, base: &Trial, stage: usize, ordering: [u32; 3]) -> BTre
     for &tile in &extents {
         for &groups in caches {
             let probe = [
-                anchor[0], anchor[1], anchor[2], tile, bins, span, product, groups, 0,
+                anchor[0], anchor[1], anchor[2], tile, bins, span, product, groups, 0, 0,
             ];
             let shared = model.storage(probe).unwrap_or(base.used[stage][1]);
             let bounds = base.device.bounds(base.worlds(), shared, anchor[2]);
             for bound in bounds {
                 shapes.extend(pivot_choices(width).map(|[band, unroll]| {
-                    [band, unroll, bound, tile, bins, span, product, groups, 0]
+                    [band, unroll, bound, tile, bins, span, product, groups, 0, 0]
                 }));
             }
         }
     }
-    if stage == 1 {
-        // Control flow is local to the consumer. Shared allocation bounds
-        // are unchanged, while the compiler may change register use.
-        let mut alternate = BTreeSet::new();
-        for mut entry in shapes.iter().copied() {
-            entry[8] ^= 1;
-            alternate.insert(entry);
+    let modes = if stage == 1 { 4 } else { 1 };
+    let mut entries = Vec::with_capacity(shapes.len() * modes);
+    for mut shape in shapes {
+        // The trailing bits sort after all of the unique allocation
+        // fields. Expanding them in order preserves deterministic ties.
+        for index in 0..modes {
+            shape[8] = (index >> 1) as u32;
+            shape[9] = (index & 1) as u32;
+            entries.push(shape);
         }
-        shapes.append(&mut alternate);
     }
-    shapes
+    entries
 }
 
 fn pivot_choices(width: u32) -> impl Iterator<Item = [u32; 2]> {
@@ -91,9 +95,7 @@ fn variants(
     ordering: [u32; 3],
     alpha: f64,
 ) -> Result<Options> {
-    let entries = shapes(model, base, stage, ordering)
-        .into_iter()
-        .collect::<Vec<_>>();
+    let entries = shapes(model, base, stage, ordering);
     let costs = entries
         .iter()
         .map(|&entry| model.cost(entry, alpha))
@@ -105,7 +107,7 @@ fn compose(a: Entry, b: Entry) -> Plan {
     debug_assert_eq!(a[4..6], b[4..6]);
     debug_assert_eq!(a[6], b[6].min(1));
     [
-        a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], a[4], a[5], b[6], b[7], b[8],
+        a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], a[4], a[5], b[6], b[7], b[8], b[9],
     ]
 }
 
@@ -113,14 +115,20 @@ fn compose(a: Entry, b: Entry) -> Plan {
 // A vote can change spilling even when the driver reports the same
 // residency. Retain the original producer and execution order.
 fn control_probes(base: Plan, alternative: Option<u32>) -> impl Iterator<Item = Plan> {
-    let mut control = base;
-    control[12] ^= 1;
-    std::iter::once(control).chain(alternative.into_iter().flat_map(move |limit| {
-        [base, control].map(|mut plan| {
-            plan[6] = limit;
-            plan
-        })
-    }))
+    let mut voted = base;
+    voted[12] ^= 1;
+    let mut fused = base;
+    fused[13] ^= 1;
+    let mut both = fused;
+    both[12] ^= 1;
+    [voted, fused, both]
+        .into_iter()
+        .chain(alternative.into_iter().flat_map(move |limit| {
+            [base, voted, fused, both].map(|mut plan| {
+                plan[6] = limit;
+                plan
+            })
+        }))
 }
 
 fn alternative_limit(base: &Trial) -> Option<u32> {
@@ -184,7 +192,7 @@ fn single_changes(
             plan[4 * stage..4 * stage + 4].copy_from_slice(&shape[..4]);
             if stage == 1 {
                 plan[11] = shape[7];
-                plan[12] = shape[8];
+                plan[12..].copy_from_slice(&shape[8..]);
             }
             if plan.iter().zip(center).filter(|(a, b)| **a != *b).count() == 1 {
                 plans.insert(plan);
@@ -319,17 +327,42 @@ mod tests {
     #[test]
     fn isolate_allocation_interactions_without_changing_ownership() {
         let base = decode_plan("8 2 3 1 4 1 8 2 64 2 2 12 0").unwrap();
-        assert_eq!(control_probes(base, None).count(), 1);
+        assert_eq!(control_probes(base, None).count(), 3);
         let mut variants = BTreeSet::new();
         for plan in control_probes(base, Some(0)) {
             assert_eq!(columns(plan, 0), columns(base, 0));
-            variants.insert((plan[6], plan[12]));
+            variants.insert((plan[6], plan[12], plan[13]));
             let mut restored = plan;
             restored[6] = base[6];
-            restored[12] = base[12];
+            restored[12..].copy_from_slice(&base[12..]);
             assert_eq!(restored, base);
         }
-        assert_eq!(variants, BTreeSet::from([(8, 1), (0, 0), (0, 1)]));
+        assert_eq!(
+            variants,
+            BTreeSet::from([
+                (8, 1, 0),
+                (8, 0, 1),
+                (8, 1, 1),
+                (0, 0, 0),
+                (0, 0, 1),
+                (0, 1, 0),
+                (0, 1, 1)
+            ])
+        );
+    }
+
+    #[test]
+    fn fold_placement_is_independent_of_control_and_allocation() {
+        for control in 0..=1 {
+            let old = format!("8 1 2 0 4 2 4 0 4 8 2 16 {control}");
+            let base = decode_plan(&old).unwrap();
+            let fused = decode_plan(&format!("{old} 1")).unwrap();
+            assert_eq!(base[13], 0);
+            assert_eq!(columns(base, 0), columns(fused, 0));
+            assert_eq!(columns(base, 1)[..9], columns(fused, 1)[..9]);
+            assert_eq!(columns(fused, 1)[8..], [control, 1]);
+            assert_eq!(compose(columns(base, 0), columns(fused, 1)), fused);
+        }
     }
 
     #[test]
@@ -346,9 +379,14 @@ mod tests {
             assert_eq!(compose(producer, consumer), plan);
             let input = consumer.map(f64::from);
             let device = [32., 32., 1024., 65536., 49152., 1.];
-            let (design,) =
-                stage_design::apply(input.first_chunk().unwrap(), &device, input[8], &[0.; 2])
-                    .unwrap();
+            let (design,) = stage_design::apply(
+                input.first_chunk().unwrap(),
+                &device,
+                input[8],
+                &[0.; 2],
+                input[9],
+            )
+            .unwrap();
             assert_eq!(design[29], f64::from(control));
             assert_eq!(design[24], 0.);
             let mut unrestricted = input;
@@ -358,11 +396,12 @@ mod tests {
                 &device,
                 input[8],
                 &[0.; 2],
+                input[9],
             )
             .unwrap();
             assert_eq!(other[24], f64::from(control));
         }
-        for invalid in ["2", "-1", "0 1", "x"] {
+        for invalid in ["2", "-1", "0 2", "0 1 1", "x"] {
             assert!(decode_plan(&format!("{old} {invalid}")).is_err());
         }
     }

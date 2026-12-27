@@ -174,20 +174,32 @@ __device__ __forceinline__ float stepLength(Layout<E>& s,const E& e,int lane{% i
     return alpha;
 }
 
-template<class E>
-__device__ __forceinline__ bool move(Layout<E>& s,float alpha,int lane) {
+// Update and objective traverse the same two domains in the same order.
+// Thread L owns every term congruent to L modulo 32 in both traversals.
+// Only its partial sum moves before the barrier. The warp reduction and
+// reads of other lanes' state stay after all writers have finished.
+template<bool fuse,class E>
+__device__ __forceinline__ bool move(Layout<E>& s,const E& e,float alpha,int lane,float& trial) {
+    float value=0;
     for(int i=lane;i<n;i+=32) {
         s.x[i]=inc(alpha,s.direction[i],s.x[i]);
         s.momentum[i]=inc(alpha,s.product[i],s.momentum[i]);
+        if constexpr(fuse)
+            value=point<RMC_PYRAMID_LOSS,1>(s.momentum[i],e.slot1[i],s.x[i],e.slot2[i],value)[0];
     }
     bool changed=false;
     for(int i=lane;i<s.rows;i+=32){
         const float r=s.residual[i], next=inc(alpha,s.projected[i],r);
         s.residual[i]=next;
+        if constexpr(fuse)
+            value=point<RMC_PYRAMID_PENALTY,3>(e.slot7[i],next,value)[0];
         changed|=(next<0)!=(r<0);
     }
     __syncwarp();
-    return !__any_sync(mask,changed);
+    const bool reuse=!__any_sync(mask,changed);
+    if constexpr(fuse) trial=sum(value);
+    else trial=objective(s,e,s.x,s.momentum,s.residual,lane);
+    return reuse;
 }
 
 template<class E>
@@ -213,8 +225,8 @@ __device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E
 {% else %}
         const float alpha=stepLength(s,e,lane);
 {% endif %}
-        reuse=move(s,alpha,lane);
-        const float trial=objective(s,e,s.x,s.momentum,s.residual,lane);
+        float trial;
+        reuse=move<{{ "true" if pair_launch.fuse_update_fold else "false" }}>(s,e,alpha,lane,trial);
         const float norm=gradient(s,e,lane);
         const auto decision=point<RMC_PYRAMID_CONVERGED,2>(
             cost,trial,norm,s.parameters[n-5],s.parameters[n-4]);

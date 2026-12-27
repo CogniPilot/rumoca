@@ -49,6 +49,9 @@ pub struct CudaPairLaunch {
     /// Publish proved warp-wide consumer loop decisions with CUDA votes.
     /// Lane-local predicates and the producer's work ordering stay unchanged.
     pub uniform_control: bool,
+    /// Schedule a proven lane-local ordered fold with the update that
+    /// produces each term. Requires a cooperating operator implementation.
+    pub fuse_update_fold: bool,
     /// Optional independent band width and unroll for the producer's factor.
     pub producer_pivots: Option<[u32; 2]>,
     /// Number of complete warp batches to accumulate before draining the
@@ -71,6 +74,7 @@ impl Default for CudaPairLaunch {
             mass_product: MassProduct::Packed,
             jacobian_groups: 0,
             uniform_control: false,
+            fuse_update_fold: false,
             producer_pivots: None,
             queue_batches: 1,
         }
@@ -90,6 +94,11 @@ impl CudaPairLaunch {
         if self.max_blocks_per_sm.into_iter().any(|limit| limit > 32) {
             return Err(CodegenError::template(
                 "CUDA residency ceilings must be zero or at most 32 blocks per SM",
+            ));
+        }
+        if self.fuse_update_fold && self.workers_per_world[1] != 32 {
+            return Err(CodegenError::template(
+                "CUDA update and fold fusion requires a full cooperative consumer",
             ));
         }
         if self.uniform_control && self.workers_per_world[1] != 32 {
@@ -181,6 +190,19 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(plan.validate().is_ok(), workers[1] == 32);
+        }
+    }
+
+    #[test]
+    fn update_fold_requires_single_warp_ownership() {
+        for (threads, lanes, valid) in [(32, 32, true), (64, 32, false), (32, 1, false)] {
+            let plan = CudaPairLaunch {
+                threads: [32, threads],
+                workers_per_world: [1, lanes],
+                fuse_update_fold: true,
+                ..Default::default()
+            };
+            assert_eq!(plan.validate().is_ok(), valid);
         }
     }
 

@@ -148,9 +148,17 @@ use this option. Each lane still decides which entries it owns. A mixed
 stop vote reports a solver error. The option leaves the reduction order
 and the choice of deterministic or nondeterministic reductions intact.
 
-The CUDA compiler can remove reconvergence checks after a vote, but it
-can also spill more values into local memory. Compare the two control
-choices at the original consumer launch bound and with the alternative
+A separate `fuse_update_fold = true` option feeds each updated value
+directly to its lane's cost accumulator. The default is false. This
+requires the tiled solver with a single 32-thread consumer warp per block.
+Each lane visits its original entries in order. Reduction across lanes
+still follows the update barrier. Older captures omit the final flag
+and retain the separate traversals.
+
+The CUDA compiler can remove reconvergence checks after a vote. Reusing
+updated values may save reads or increase the number of live registers.
+Compare the four combinations of voting and fold placement at the
+original consumer launch bound and with the alternative
 suggested by the tuner. When starting with an explicit minimum the
 alternative is no minimum. When starting without one the tuner tries
 the next higher residency that can save a wave, if one exists. The

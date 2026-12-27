@@ -112,11 +112,12 @@ cargo xtask verify cuda-g1 "$out/tuning" "$out/states-4096" --check-only \
   --tune 12 --tune-reference "$out/states-1"
 ```
 
-The budget includes the baseline. The first probe toggles
-`uniform_control` for the single-warp consumer. When an alternative
-compiler bound exists the next two probes test both control choices at
-that bound. This separates the effect of explicit warp votes from the
-change in registers and spills due to the launch bound. See the
+The budget includes the baseline. The first three probes toggle
+`uniform_control`, `fuse_update_fold` and their combination for the
+single-warp consumer. When an alternative compiler bound exists the
+next four probes test all four combinations at that bound. This separates
+the effects of voting and fold placement from changes in register use
+and spills. See the
 [compute identification guide](../../../docs/user-guide/src/codegen/compute-identification.md#check-warp-control-and-register-use-together).
 
 The next probes isolate `packed`, `sparse_panels` and `cached_panels`
@@ -139,12 +140,11 @@ duration relative to the first measured build. Its Modelica stage model
 learns both signed differences and the magnitude of changes, including
 jumps in the number of waves on the measured GPU. The graph timer sets
 the total and the stage timers estimate the split. The estimator rejects
-duplicate rounds and missing ticks. The thirteen choices include pivot grouping,
+duplicate rounds and missing ticks. The fourteen choices include pivot grouping,
 unrolling and requested residency for each stage, queue capacity, triangular
-tile height, two work ordering fields, the mass product, warp control and
-the contact cache size. Warp control and cache size affect only the
-consumer estimate. The search
-tests 0, 4, 8, 12, 16, 24 and 32 groups without rescoring the producer.
+tile height, two work ordering fields, the mass product, warp control,
+update and fold placement and the contact cache size. The last three
+affect only the consumer estimate. The search tests 0, 4, 8, 12, 16, 24 and 32 groups without rescoring the producer.
 
 For each fixture the tuner warms up the intact graphs for at least five
 calls and 100 ms of device time per graph, capped at 4,096 calls. The
