@@ -65,13 +65,25 @@ valid LOC reductions.
 |---|---|---|---|
 | `dae-core-loc` | 11,000 | 22,500 | Retain checked conditional/tensor/loop-region, selected coordinate ownership, initialization parameter identity and MAT interface evidence. The `rumoca-ir-dae::model::external_functions` owner can consolidate native and MAT argument role and value-type lookup while preserving their separate extent checks. Retire downstream recovery during Solve Algorithm Block cutover. |
 | `dae-wire-loc` | 3,250 | 6,750 | Operation-shaped replay; consolidate correlation replay after construction coverage lands |
-| `dae-total-loc` | 14,250 | 29,000 | Both items above; total follows their sum |
+| `dae-total-loc` | 14,250 | 29,250 | Both items above; total follows their sum |
 
 **Why:** the triggers were unenforced and all three were exceeded in silence.
 The gate makes exceedance loud without blocking a landing: any measured value is
 legal once its ledger row records it, and only crossing a 250-line step forces
 the row to be rewritten. Measured, checked, and stated as an acceptance contract
 in `crates/rumoca/tests/suite_gates/dae_loc_trigger_test.rs`.
+
+**2026-12-27 condition-walk acknowledgment (#1127):** the §1a measurement
+on `bc515163` is 22,436 core + 6,635 wire = 29,071 production lines.
+Relative to `1f00fcf2`, #1127 adds 77 core lines: 50 for the walk over a
+condition's operands that its callers now share, 18 for the
+initialization-input variable check, and nine for that input's origin, the
+binder coordinate of a closed expression, the external-table view and the
+schema version. Four wire lines replay the scaled clock period. The two
+total accessors the walk resolves its identities through add 44 core
+lines, 27 of them the compile examples of the brand, for
+22,480 + 6,635 = 29,115. The §1b rounding raises only the total ledger
+entry to 29,250. The module review remains required.
 
 **2026-12-15 MAT interface acknowledgment (#1033):** the §1a measurement
 on `ab3b9bb5` is 22,263 core + 6,630 wire = 28,893 production lines.
