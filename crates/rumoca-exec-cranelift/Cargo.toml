@@ -22,6 +22,9 @@ tracing.workspace = true
 
 [dev-dependencies]
 tracing-subscriber.workspace = true
+# The register state after the solver's solves (tests/wide_registers.rs).
+faer = { workspace = true }
+rumoca-solver = { workspace = true, features = ["sparse-linalg"] }
 rumoca-ir-solve = { workspace = true, features = ["pattern-fixtures"] }
 serde_json.workspace = true
 # The AArch64 backend, to compile for it on any host (#699).

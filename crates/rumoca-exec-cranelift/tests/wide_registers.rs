@@ -1,7 +1,8 @@
 //! A linear solve leaves no upper half of a vector register in use.
-#![cfg(all(target_arch = "x86_64", feature = "sparse-linalg"))]
-// `xgetbv` reads that state and has no safe form; the control fills a register.
-#![allow(unsafe_code)]
+//!
+//! The solver owns these solves. The test is here because `xgetbv` reads the
+//! register state and has no safe form, and this crate may use `unsafe`.
+#![cfg(target_arch = "x86_64")]
 
 use faer::{Accum, Mat, Par, linalg::matmul::matmul};
 use rumoca_eval_solve::dense_basis::with_wide_registers;
