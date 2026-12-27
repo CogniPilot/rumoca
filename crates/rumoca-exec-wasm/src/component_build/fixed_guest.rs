@@ -2,19 +2,21 @@
 
 mod cache;
 mod contract;
+mod sources;
 
 use std::{
     path::{Path, PathBuf},
     process::Command,
 };
 
-include!(concat!(env!("OUT_DIR"), "/fixed_guest_sources.rs"));
+use sources::{ISSUING_RUSTC, ISSUING_VERSION};
 
 /// Core emitted from this tool's captured fixed-source inventory.
 /// No raw-byte, artifact-path or caller-inventory constructor exists.
 /// This grants neither static execution nor final component publication.
 pub struct FixedNativeGuestCore {
     bytes: Vec<u8>,
+    sources: &'static [sources::Source],
     contract: contract::FixedGuestContract,
     bindings: wit_component::metadata::Bindgen,
     messages: String,
@@ -38,7 +40,7 @@ impl FixedNativeGuestCore {
     }
 
     pub fn source_files(&self) -> &'static [(&'static str, &'static [u8])] {
-        FIXED_SOURCES
+        self.sources
     }
 
     /// Actual imports of this source-built core, never a wildcard WASI allowance.
@@ -66,7 +68,7 @@ impl FixedNativeGuestCore {
     pub fn check_component_interface(&self, bytes: &[u8]) -> Result<(), String> {
         let directory = "crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/wit/";
         let mut sources = wit_parser::SourceMap::new();
-        for (path, bytes) in FIXED_SOURCES {
+        for (path, bytes) in self.sources {
             if path.starts_with(directory) && path.ends_with(".wit") {
                 sources.push(
                     Path::new(path),
@@ -118,7 +120,8 @@ fn build(
         .tempdir_in(staging_parent)
         .map_err(|error| error.to_string())?
         .keep();
-    materialize(&staging)?;
+    let sources = sources::inventory()?;
+    materialize(&staging, sources)?;
     let _lease = super::cache_lease::acquire(target_parent)?;
     // Empty first-party output avoids the demonstrated cross-worktree stale
     // artifact reuse. Registry and pinned Git inputs use the caller's owned cache.
@@ -132,12 +135,7 @@ fn build(
         return Err("fixed guest compiler differs from the issuing source tool".into());
     }
     let flags = rustflags(rustc)?;
-    let key = cache::key(
-        FIXED_SOURCES,
-        ISSUING_RUSTC,
-        ISSUING_VERSION,
-        &recipe(&flags),
-    );
+    let key = cache::key(sources, ISSUING_RUSTC, ISSUING_VERSION, &recipe(&flags));
     let cache_lease = cache_root
         .map(|root| super::cache_lease::acquire(root).map(|lease| (root, lease)))
         .transpose()?;
@@ -162,6 +160,7 @@ fn build(
     }
     Ok(FixedNativeGuestCore {
         bytes,
+        sources,
         contract,
         bindings,
         messages,
@@ -265,8 +264,8 @@ fn cargo_build(
     Ok((bytes, messages))
 }
 
-fn materialize(root: &Path) -> Result<(), String> {
-    for (relative, bytes) in FIXED_SOURCES {
+fn materialize(root: &Path, sources: &[sources::Source]) -> Result<(), String> {
+    for (relative, bytes) in sources {
         let relative = Path::new(relative);
         rumoca_core::artifact_build::validate_artifact_relative_path(relative)?;
         let destination = root.join(relative);

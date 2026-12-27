@@ -42,6 +42,9 @@ js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasmparser = { version = "0.241", default-features = false }
 
+[build-dependencies]
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+
 [dev-dependencies]
 # Enables the host engine for this crate's own test builds, and for every crate
 # built beside it under one workspace feature resolution.
