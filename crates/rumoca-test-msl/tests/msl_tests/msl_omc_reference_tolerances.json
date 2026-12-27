@@ -168,6 +168,16 @@
       "reason": "OMC a96aa1a-cmake. Open-switch voltage at 0.0151 s changes from -132.025 V to -141.358 V. A 100-fold refinement gives -141.351 V."
     },
     {
+      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_FieldWeakening",
+      "tolerance": 1e-8,
+      "integration": {
+        "dassl_hybrid_max_step_seconds": 0.0001
+      },
+      "channel": "smpm.abs_vs[1]",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake loses the field-weakening solution as its nonlinear solve fails near 0.98 s. Voltage exceeds 21 MV. DASSL with the hybrid nonlinear solver holds about 100 V at the original 1e-6 tolerance, and at both tighter tolerances. A 0.1 ms internal step limit preserves all 25001 output times at 1e-8 and 1e-10."
+    },
+    {
       "model_name": "Modelica.Mechanics.MultiBody.Examples.Elementary.PointGravityWithPointMasses2",
       "tolerance": 1e-8,
       "channel": "referenceSystem.pointMass2.v_0[2]",

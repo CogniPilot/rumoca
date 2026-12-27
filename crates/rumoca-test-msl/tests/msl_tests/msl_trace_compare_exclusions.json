@@ -162,22 +162,6 @@
       }
     },
     {
-      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_FieldWeakening",
-      "kind": "reference_failure",
-      "reason": "The default OMC reference leaves the model's operating range. With the 25000 output intervals the reference uses, OMC a96aa1a-cmake fails to solve its nonlinear system 1327 at six instants around t = 1 s, where the machine should enter field weakening, and continues on a solution in which the current angle stays at pi/2, the current controller output runs to its limit of -150 and the stator voltage of this 100 V machine reaches 2.1e7 V. The same OMC with 2500 output intervals enters field weakening at 0.982 s and holds the stator voltage at 100 V, and OMC at tolerance 1e-8 on the 25000-interval grid does the same as far as it was run (1.01 s). Rumoca agrees with the 2500-interval OMC run over the whole 2.5 s. The reference is not a converged solution of the model; this is a reference limitation, not strict-high credit. Why the output grid changes OMC's solution was not investigated.",
-      "evidence": {
-        "facts": [
-          "862/142/826 channels (high/minor/deviating) of 1830; the worst are the current phasor angles (smpm.arg_is[k] and aliases): mean error 0.6 rad against a reference range of 1.5e-5 rad",
-          "OMC log of the reference run (dassl, tolerance 1e-06, 25000 intervals, stop time 2.5 s; hosted run 52075576780, commit bc5151632a0935dfc59717e59d483333bfb48f5b): Solving non-linear system 1327 failed at time=1.00544488367054, 0.994146054116454, 0.988496639339412, 0.985671931950891, 0.98425957825663 and 0.982141047715239",
-          "same OMC, same settings, rerun locally: the same six failures; the current angle stays at 1.5708 rad (range 1.5e-5 rad); smpm.abs_vs[1] is 147286 V at 0.99 s and 21213158 V at 2 s; the controller output reaches -150",
-          "same OMC with 2500 intervals, tolerance 1e-06: field weakening from 0.982 s, smpm.abs_vs[1] held at 100.000 V, current angle rising to 2.943 rad, torque falling from 229.2 to 45.2 N.m",
-          "same OMC at tolerance 1e-08 with 25000 intervals: field-weakening solution up to 1.01 s, where the run was stopped by hand because it needed minutes per 10 ms",
-          "Rumoca against the 2500-interval OMC run over 0 to 2.5 s, largest difference: torque 1.7e-4 N.m, current 2.3e-4 A, voltage 3.7e-4 V, controller output 6.1e-5"
-        ],
-        "artifact": "msl:Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_FieldWeakening"
-      }
-    },
-    {
       "model_name": "Modelica.Electrical.Batteries.Examples.CCCV_StackRC",
       "kind": "reference_failure",
       "reason": "The OMC reference does not follow the cells' open-circuit voltage table. In OMC's run every cell's state of charge (ocv_soc.u) rises from 0.1 to 1 while the table output ocv_soc.y stays at 0.656 for the whole 1200 s, although the model's table gives 0.761 at a state of charge of 0.1 and 1.0 at 1; the cell voltages therefore stay between 2.76 and 2.84 V while the charger delivers 25 A. Rumoca starts at 3.1962 V, which is 0.761 times the 4.2 V nominal voltage, and charges to 4.2002 V. The fault appears in OMC only for the stack built from transient cell records (rcData); CCCV_Stack, with the same bus and table, and CCCV_CellRC, with the same record as a scalar, match the reference on every channel. The state sets are identical. This is a reference limitation, not strict-high credit; the OMC defect itself was narrowed but not located.",

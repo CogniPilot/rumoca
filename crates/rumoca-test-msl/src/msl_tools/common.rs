@@ -1141,14 +1141,14 @@ mod tests {
         let root = workspace_root_from_manifest_dir(env!("CARGO_MANIFEST_DIR"));
         let exceptions = load_trace_exclusions_file(&root.join(TRACE_EXCLUSIONS_FILE_REL))
             .expect("tracked exceptions must parse");
-        assert_eq!(exceptions.len(), 14);
+        assert_eq!(exceptions.len(), 13);
         let count = |kind| {
             exceptions
                 .values()
                 .filter(|exception| exception.kind == kind)
                 .count()
         };
-        assert_eq!(count(TraceExceptionKind::ReferenceFailure), 11);
+        assert_eq!(count(TraceExceptionKind::ReferenceFailure), 10);
         assert_eq!(count(TraceExceptionKind::ModelIssue), 2);
         assert_eq!(count(TraceExceptionKind::ComparatorLimitation), 1);
         for (model, exception) in &exceptions {
