@@ -470,7 +470,7 @@
           "line_search_halvings": 16
         },
         "relation_surface_window": 8,
-        "mode_search_relations": 4
+        "mode_search_relations": 10
       }
     },
     "runtime_assignment_rhs": {

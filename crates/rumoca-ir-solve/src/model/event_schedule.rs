@@ -285,7 +285,9 @@ impl EventIterationSchedule {
                 line_search_halvings: 16,
             },
             relation_surface_window: 8,
-            mode_search_relations: 4,
+            // Bound a full search at 1,024 joint modes. This includes
+            // neighborhoods of ten relations even if the first mode fails.
+            mode_search_relations: 10,
         }
     }
 
@@ -409,7 +411,7 @@ mod tests {
                 schedule.with_advanced_event_pass(standard.advanced_event_pass().to_vec())
             })
             .and_then(|schedule| schedule.with_relation_surface_window(8))
-            .map(|schedule| schedule.with_mode_search_relations(4)),
+            .map(|schedule| schedule.with_mode_search_relations(10)),
             Ok(standard.clone())
         );
     }
