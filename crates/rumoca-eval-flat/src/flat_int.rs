@@ -293,10 +293,14 @@ pub fn eval_size_call_i64(
 /// `parameter` with a compile-time-known binding.
 ///
 /// Returns `None` for continuous/discrete variables, for parameters without a
-/// binding, and for bindings that are not structurally constant. Per MLS §4.5
-/// only such values may legally appear in a subscript that has to be folded at
-/// compile time.
+/// binding, for bindings that are not structurally constant, and, without
+/// evaluating its binding, for a variable declared other than Integer. Per
+/// MLS §4.5 only such values may legally appear in a subscript that has to be
+/// folded at compile time.
 pub fn structural_integer_value(var: &flat::Variable, flat: &flat::Model) -> Option<i64> {
+    if declared_non_integer(var, flat) {
+        return None;
+    }
     match (StructuralBindings {
         flat,
         depth: 0,
@@ -310,8 +314,9 @@ pub fn structural_integer_value(var: &flat::Variable, flat: &flat::Model) -> Opt
 }
 
 /// Whether `var`'s resolved effective type is known and is not Integer, so
-/// its binding need not be evaluated to learn it holds no Integer vector (a
-/// Real table, for example). An unresolved type decides nothing.
+/// its binding need not be evaluated to learn it holds no Integer value or
+/// vector (a Real table, or a Boolean test result bound to a whole test run,
+/// for example). An unresolved type decides nothing.
 fn declared_non_integer(var: &flat::Variable, flat: &flat::Model) -> bool {
     flat.effective_types
         .get(&var.type_id)
@@ -377,6 +382,14 @@ impl<'a> StructuralValues<'a> {
 
     /// The same as [`structural_integer_value`] for the variable `name`.
     pub fn integer_value(&self, name: &rumoca_core::VarName) -> Option<i64> {
+        if self
+            .flat
+            .variables
+            .get(name)
+            .is_some_and(|var| declared_non_integer(var, self.flat))
+        {
+            return None;
+        }
         match self.value(name)?.as_ref() {
             crate::constant::Value::Integer(value) => Some(*value),
             _ => None,

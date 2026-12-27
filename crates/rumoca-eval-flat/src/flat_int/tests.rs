@@ -187,6 +187,44 @@ fn an_integer_vector_is_one_declared_integer() {
     }
 }
 
+/// A scalar declared other than Integer is not read as an Integer, and its
+/// binding is not evaluated to learn that: `parameter Boolean passed = run()`
+/// binds a whole test run. Integer literals under a Real or Boolean type stand
+/// in for such a binding here; one declared Integer, or of a type not yet
+/// resolved, is read.
+#[test]
+fn an_integer_value_is_one_declared_integer() {
+    let mut model = flat::Model::default();
+    let (real, integer, boolean) = (
+        rumoca_core::TypeId::new(0),
+        rumoca_core::TypeId::new(1),
+        rumoca_core::TypeId::new(2),
+    );
+    model.predefined_types.real = real;
+    model.predefined_types.integer = integer;
+    model.predefined_types.boolean = boolean;
+    for id in [real, integer, boolean] {
+        let effective = rumoca_core::EffectiveType::new(id, id, []).unwrap();
+        model.effective_types.insert(id, effective);
+    }
+    let cases = [
+        ("n", Some(integer), Some(3)),
+        ("unresolved", None, Some(3)),
+        ("x", Some(real), None),
+        ("passed", Some(boolean), None),
+    ];
+    for (name, type_id, expected) in cases {
+        let var = flat::Variable {
+            type_id: type_id.unwrap_or(rumoca_core::TypeId::UNKNOWN),
+            ..parameter(name, literal(Literal::Integer(3)))
+        };
+        model.variables.insert(var.name.clone(), var.clone());
+        assert_eq!(structural_integer_value(&var, &model), expected, "{name}");
+        let shared = StructuralValues::new(&model);
+        assert_eq!(shared.integer_value(&var.name), expected, "{name}");
+    }
+}
+
 /// `StructuralValues` evaluates each binding once and gives every variable
 /// the same answer as asking afresh, whatever order they are asked in: on a
 /// chain `p0 = 1, p1 = p0, …, p9 = p8` the depth limit still ends it at `p7`,
