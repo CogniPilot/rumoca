@@ -143,6 +143,13 @@ impl Model {
         })
     }
 
+    /// Diagnostic counterfactual only. Reveal the measured compiler resources
+    /// while keeping the fitted time model and scheduling decision frozen.
+    pub fn with_allocation(&self, plan: Entry, used: [u32; 4]) -> Result<f64> {
+        let duration = self.duration(&self.design(plan)?, used)?;
+        self.elapsed.estimate.predict(&duration, self.share)
+    }
+
     pub fn predict(&self, plan: Entry) -> Result<Prediction> {
         let estimate = self.estimate(plan)?;
         Ok(Prediction {

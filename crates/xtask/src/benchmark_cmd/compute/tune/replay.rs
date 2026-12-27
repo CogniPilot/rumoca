@@ -4,10 +4,12 @@
 //! Refit a prefix of a recorded search without loading device code.
 
 use super::{prepare, rank};
+use crate::run_status;
 use anyhow::{Result, ensure};
 use std::{
     fs,
     path::{Path, PathBuf},
+    process::Command,
     time::Instant,
 };
 
@@ -28,6 +30,9 @@ pub(crate) struct Args {
     /// Number of timed ranking runs after one untimed warmup.
     #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..=99))]
     repeats: u32,
+    /// Score all remaining recorded trials after ranking with a frozen fit.
+    #[arg(long)]
+    score_remaining: bool,
     /// Compiled Rumoca command, by default found on PATH.
     #[arg(long, default_value = "rumoca")]
     compiler: PathBuf,
@@ -65,5 +70,15 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         args.observed
     );
     println!("Next plan {}", warmup.trim_end());
+    if args.score_remaining {
+        let mut score = Command::new(args.output.canonicalize()?.join("estimator"));
+        score
+            .current_dir(&args.output)
+            .arg(args.observed.to_string())
+            .arg(args.budget.to_string())
+            .arg(input)
+            .arg("--score-remaining");
+        run_status(score)?;
+    }
     Ok(())
 }

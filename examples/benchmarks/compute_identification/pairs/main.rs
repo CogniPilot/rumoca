@@ -10,6 +10,7 @@ mod exploration_radius;
 mod fit_step;
 #[allow(dead_code)]
 mod grid;
+mod holdout;
 mod initialize_fit;
 mod predict_step;
 mod regression;
@@ -70,6 +71,12 @@ fn main() -> Result<()> {
     let trials = (0..done)
         .map(|i| Trial::read(&input, i))
         .collect::<Result<Vec<_>>>()?;
+    if let Some(mode) = args.next() {
+        if mode != "--score-remaining" || args.next().is_some() {
+            return Err("unexpected arguments".into());
+        }
+        return holdout::run(&input, &trials, total);
+    }
     let best = report(&trials)?;
     let plan = if done == total {
         println!("Measured choice {best:?}");

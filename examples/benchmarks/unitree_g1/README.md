@@ -205,6 +205,29 @@ measurements. The proposal in `choice.tsv` still needs a measured trial.
 Compare it with `trial-008/knobs.tsv` from the original run to see if the
 search made the same decision.
 
+To check prediction accuracy, add `--score-remaining` to that command
+and use a fresh output directory. After timing the search, the evaluator
+fits one model per stage on the observed prefix, freezes both, then
+reads trials 8 through 11. Every held-out schedule must be absent from
+the prefix. Keep the same fixtures and GPU across the whole recording.
+
+- `holdout.tsv` gives the predicted and measured time ratios relative to
+  trial zero. The prediction sums both stage contributions. The measured
+  ratio uses the complete graph and weights each fixture equally in log
+  space. The compiled column repeats the estimate using the actual register
+  count, shared and local memory and occupancy to isolate resource errors.
+  Only the prediction with estimated resources enters the ranking.
+- `holdout-summary.tsv` compares mean absolute percentage error with
+  predicting no change. Check how often the order agrees for pairs of
+  schedules and how much time the predicted winner loses to the fastest
+  measured alternative. Ties count separately and the first minimum wins.
+  The comparison is within the held-out set. The deployment still requires
+  the per-fixture checks against the original baseline.
+
+Select the prefix size before inspecting scores. Replaying a search
+measures transfer within its recorded candidates. Use independent runs
+and seeds to evaluate a published deployment.
+
 ## Interpret the evidence
 
 1. The runner checks a free and two contact inputs against the recorded end
