@@ -14,7 +14,7 @@ pub(super) use alias_quotient::rebuild_alias_quotient;
 mod constant_values;
 pub(super) use constant_values::rebuild_literal_expressions;
 mod inert_states;
-pub(super) use inert_states::rebuild_inert_states;
+pub(super) use inert_states::{rebuild_equal_states, rebuild_inert_states};
 mod input_derivatives;
 pub(super) use input_derivatives::rebuild_input_derivatives;
 mod evaluable_parameters;
@@ -39,7 +39,8 @@ use super::semantic_owners::{RebuiltOwnerIdentities, rebuild_semantic_owners};
 use super::source::ReductionSource;
 use super::temporal::{rebuild_clocks, rebuild_delay_coordinates, rebuild_temporal_coordinates};
 use super::variables::{
-    ReservedVariable, define_static_variables_at, define_variables, reserve_variables,
+    DemotedDerivative, ReservedVariable, define_static_variables_at, define_variables,
+    reserve_variables,
 };
 use super::{DirectStateConstraint, HolonomicConstraint, LiftedManifoldOwner, ManifoldConstraint};
 use crate::StructuralError;
@@ -503,6 +504,7 @@ struct RebuildRequest<'a> {
     literal_expressions: &'a [Option<std::sync::Arc<super::evaluable_parameters::FoldedValue>>],
     /// STRUCT-T04: states declared algebraic whose derivative reads rebuild as zero.
     inert_states: &'a [u32],
+    equal_states: &'a [super::equal_states::Member],
     /// Inputs that get a derivative input `der(u)`.
     input_derivatives: &'a [u32],
     source_functions_only: bool,
@@ -521,12 +523,30 @@ impl RebuildRequest<'_> {
             self.candidate
                 .map(|candidate| candidate.state)
                 .into_iter()
+                .chain(
+                    self.equal_states
+                        .iter()
+                        .map(|member| member.definition.state),
+                )
                 .chain(self.inert_states.iter().copied())
                 .collect()
         };
         let mut variables = reserve_variables(source, target, types, &demoted, self.promoted)?;
         for &state in self.inert_states {
-            variables[state as usize].inert_derivative = true;
+            variables[state as usize].demoted_derivative = Some(DemotedDerivative::Inert);
+        }
+        for member in self.equal_states {
+            let super::variables::TargetVariable::State(anchor) =
+                variables[member.anchor as usize].identity
+            else {
+                unreachable!("a signed equality class retains its anchor");
+            };
+            variables[member.definition.state as usize].demoted_derivative =
+                Some(DemotedDerivative::Alias {
+                    anchor,
+                    negated: member.definition.rhs_sign
+                        == super::equalities::EqualitySign::Opposite,
+                });
         }
         for &input in self.input_derivatives {
             input_derivatives::declare_derivative_input(source, target, types, input)?;

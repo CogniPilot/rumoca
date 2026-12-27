@@ -8,6 +8,7 @@
 //! wrong number deep inside a real machine model.
 
 mod coordinate_definitions;
+mod state_batches;
 
 use super::*;
 use crate::dae_transform::constraints::{

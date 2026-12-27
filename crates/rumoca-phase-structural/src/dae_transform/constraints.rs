@@ -786,7 +786,7 @@ fn auxiliary_is_differentiable<'dae>(
 /// The equality holds for all time, so the demoted state keeps the residual
 /// that defines it and every `der` of it becomes the exact derivative of the
 /// class anchor — zero when the class is pinned to a parameter.
-fn redundant_state_constraints(
+pub(super) fn redundant_state_constraints(
     view: dae::DaeView<'_>,
     facts: &DifferentiationFacts,
 ) -> Vec<DirectStateConstraint> {

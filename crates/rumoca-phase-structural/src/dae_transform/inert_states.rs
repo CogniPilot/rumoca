@@ -85,7 +85,7 @@ fn inert_states(view: dae::DaeView<'_>) -> Result<Vec<u32>, StructuralError> {
 /// delay of either kind. Incidence reads a delay as its own coordinate, so a
 /// derivative inside a delay source has no incidence column even when a
 /// continuous equation reads the delay.
-fn derivatives_read_outside_continuous_owners(view: dae::DaeView<'_>) -> BTreeSet<u32> {
+pub(super) fn derivatives_read_outside_continuous_owners(view: dae::DaeView<'_>) -> BTreeSet<u32> {
     let mut states = BTreeSet::new();
     let mut roots = Vec::new();
     for owner in view.initialization_owners() {

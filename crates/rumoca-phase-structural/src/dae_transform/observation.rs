@@ -138,6 +138,12 @@ pub(super) enum StoppedOutcome<'a> {
 /// One fact the reducer already computed, borrowed for the duration of one
 /// `observe` call.
 pub(super) enum ReductionEvent<'a> {
+    /// One simultaneous demotion, with its joint matching proof.
+    EqualStates {
+        members: &'a [super::equal_states::Member],
+        residue_before: usize,
+        residue_after: usize,
+    },
     /// One lane's residue and unmatched names as of round entry, read
     /// straight off the [`StructuralError::Singular`] that proved them — no
     /// new computation, no `matching`/`incidence` involvement.
@@ -432,6 +438,12 @@ impl From<StoppedOutcome<'_>> for ReductionStop {
 /// `ReductionEvent`.
 #[derive(Clone, Debug)]
 pub enum ReductionRecord {
+    /// Exact state equalities selected in one checked reconstruction.
+    EqualStates {
+        members: Vec<ReductionIdentity>,
+        residue_before: usize,
+        residue_after: usize,
+    },
     Round {
         lane: ReductionLane,
         round: u32,
@@ -556,6 +568,18 @@ impl ReductionObserver for ReductionRecorder {
 
     fn observe(&mut self, event: ReductionEvent<'_>) {
         let record = match event {
+            ReductionEvent::EqualStates {
+                members,
+                residue_before,
+                residue_after,
+            } => ReductionRecord::EqualStates {
+                members: members
+                    .iter()
+                    .map(|c| Identity::Direct((&c.definition).into()).into())
+                    .collect(),
+                residue_before,
+                residue_after,
+            },
             ReductionEvent::Round { lane, round, error } => {
                 let StructuralError::Singular {
                     unmatched_equations,

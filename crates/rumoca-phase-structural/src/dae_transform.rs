@@ -48,6 +48,7 @@ use demotion_screen::{Screening, screen_direct_candidate};
 mod block_dependence;
 mod derivative_aliases;
 mod differentiation;
+mod equal_states;
 mod equalities;
 mod equation_activity;
 mod evaluable_parameters;
@@ -664,16 +665,22 @@ fn prepare_with_source_round<'source>(
     source_round: Option<SourceRound>,
     observer: &mut impl ReductionObserver,
 ) -> Result<PreparedDae<'source>, StructuralError> {
-    let selected = match reconstruction::rebuild_requested_states(model) {
-        Ok(Some(selected)) => selected,
+    let (selected, first) = match reconstruction::rebuild_requested_states(model) {
+        Ok(Some(selected)) => {
+            let first = structural_analysis_capturing(&selected, None, None);
+            (selected, first)
+        }
         Ok(None) => {
             let first =
                 source_round.unwrap_or_else(|| structural_analysis_capturing(model, None, None));
-            return reduce_from_first_round(model, first, observer);
+            let Some(reduced) = equal_states::reduce(model, &first, observer) else {
+                return reduce_from_first_round(model, first, observer);
+            };
+            reduced
         }
         Err(error) => return observed_failure(error, observer),
     };
-    match reduce_for_solve_with_observer(&selected, observer)? {
+    match reduce_from_first_round(&selected, first, observer)? {
         PreparedDae::Borrowed {
             pins, structural, ..
         } => Ok(PreparedDae::Transformed {
@@ -700,17 +707,6 @@ fn prepare_with_source_round<'source>(
             reduced,
         }),
     }
-}
-
-fn reduce_for_solve_with_observer<'source>(
-    model: &'source dae::Dae,
-    observer: &mut impl ReductionObserver,
-) -> Result<PreparedDae<'source>, StructuralError> {
-    reduce_from_first_round(
-        model,
-        structural_analysis_capturing(model, None, None),
-        observer,
-    )
 }
 
 fn reduce_from_first_round<'source>(

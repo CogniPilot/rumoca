@@ -1104,7 +1104,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         self.target.at(provenance).coordinate(coordinate)
     }
 
-    /// Read a STRUCT-T04 inert derivative as zero, a STRUCT-T09 derivative
+    /// Read the proved derivative of a demoted state, a STRUCT-T09 derivative
     /// alias, a STRUCT-T10(a) folded parameter as its value, or an eliminated
     /// STRUCT-T02 alias member through its class representative, keeping the
     /// source occurrence's provenance.
@@ -1113,10 +1113,18 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         coordinate: dae::CoordinateView<'source>,
         provenance: dae::DaeProvenance,
     ) -> Option<Result<dae::ExprId<'target>, dae::DaeConstructionError>> {
+        use super::variables::DemotedDerivative;
         if let dae::CoordinateView::Derivative(state) = coordinate
-            && self.variables[state.index() as usize].inert_derivative
+            && let Some(replacement) = self.variables[state.index() as usize].demoted_derivative
         {
-            return Some(self.zero_for_demoted_state(state.index(), provenance));
+            return Some(match replacement {
+                DemotedDerivative::Inert => self.zero_for_demoted_state(state.index(), provenance),
+                DemotedDerivative::Alias { anchor, negated } => self.signed_coordinate(
+                    dae::CoordinateInput::Derivative(anchor),
+                    negated,
+                    provenance,
+                ),
+            });
         }
         if let dae::CoordinateView::Derivative(state) = coordinate
             && let Some(alias) = self.variables[state.index() as usize].derivative_alias
@@ -1141,19 +1149,27 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             return None;
         };
         let alias = self.variables[id.index() as usize].value_alias?;
-        let value = self
-            .target
-            .at(provenance)
-            .coordinate(super::variables::value_alias_coordinate(alias));
-        Some(value.and_then(|value| {
-            if alias.negated {
-                self.target
-                    .at(provenance)
-                    .unary(dae::UnaryOperator::Negate, value)
-            } else {
-                Ok(value)
-            }
-        }))
+        Some(self.signed_coordinate(
+            super::variables::value_alias_coordinate(alias),
+            alias.negated,
+            provenance,
+        ))
+    }
+
+    fn signed_coordinate(
+        &mut self,
+        coordinate: dae::CoordinateInput<'target>,
+        negated: bool,
+        provenance: dae::DaeProvenance,
+    ) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
+        let value = self.target.at(provenance).coordinate(coordinate)?;
+        if negated {
+            self.target
+                .at(provenance)
+                .unary(dae::UnaryOperator::Negate, value)
+        } else {
+            Ok(value)
+        }
     }
 
     fn rebuild_demoted_value(
