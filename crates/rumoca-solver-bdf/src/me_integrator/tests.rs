@@ -4,16 +4,19 @@ use super::{
     equations::{Equations, Source, Trial},
 };
 
+/// A scalar equation optionally padded with stationary coordinates.
 pub(super) struct Scalar<F>(pub(super) F, pub(super) f64);
 
 impl<F: Fn(f64, f64) -> f64> Source for Scalar<F> {
     fn rhs(&self, time: f64, state: &[f64], out: &mut [f64]) -> Trial<()> {
         out[0] = (self.0)(time, state[0]);
+        out[1..].fill(0.0);
         Ok(())
     }
 
     fn product(&self, _: f64, _: &[f64], seed: &[f64], out: &mut [f64]) -> Trial<()> {
         out[0] = self.1 * seed[0];
+        out[1..].fill(0.0);
         Ok(())
     }
 }

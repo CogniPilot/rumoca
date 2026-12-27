@@ -1,7 +1,7 @@
 use super::{
     equations::{Source, Trial},
     history::Order,
-    tests::{Experiment, scalar},
+    tests::{Experiment, Scalar, scalar},
 };
 use std::cell::Cell;
 
@@ -78,6 +78,27 @@ fn stiff_tracking_dense_output_preserves_derivative_accuracy() {
             assert_eq!(step, h);
             assert_eq!(test.work.rejected_steps, 0);
         }
+    }
+}
+
+#[test]
+fn stationary_states_cannot_dilute_a_stiff_midpoint_defect() {
+    // Only the first coordinate moves. The exact solution there is 1 + t²,
+    // and a dense-output error in that coordinate is amplified by 10,000.
+    let h = 0.001;
+    let rhs = |t, x| -1e4 * (x - (1.0 + t * t)) + 2.0 * t;
+    for n in [1, 16] {
+        let pattern = (0..n).map(|i| vec![i]).collect::<Vec<_>>();
+        let mut test = Experiment::new(Scalar(rhs, -1e4), h, 1e-6, &vec![1.0; n], &pattern);
+        test.method.startup = false;
+        let step = test.advance(h).unwrap().accepted_time();
+        let mid = step * 0.5;
+        let exact = 1.0 + mid * mid;
+        let scaled_error = step * 1e4 * (test.sample(mid)[0] - exact).abs();
+        assert!(
+            scaled_error <= 1e-6 + 1e-6 * exact,
+            "n={n}, error={scaled_error}"
+        );
     }
 }
 

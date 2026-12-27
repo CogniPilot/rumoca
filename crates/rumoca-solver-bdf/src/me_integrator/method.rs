@@ -284,8 +284,12 @@ impl Method {
     }
 
     fn midpoint_defect(&self, h: f64) -> f64 {
-        let squares = self.rhs.iter().enumerate().map(|(i, &rate)| {
-            kernels::defect_square([
+        // Enforce each state's own tolerance even beside many stationary
+        // coordinates. The extra excursion check remains a vector RMS.
+        let mut largest = 0.0_f64;
+        let mut squares = 0.0;
+        for (i, &rate) in self.rhs.iter().enumerate() {
+            let [state, excursion_square] = kernels::midpoint_defect([
                 h,
                 self.midpoint_rate[i],
                 rate,
@@ -294,9 +298,17 @@ impl Method {
                 self.settings.atol[i],
                 self.settings.rtol,
                 self.settings.newton_tolerance,
-            ])[0]
-        });
-        self.settings.norm(squares.sum())
+            ]);
+            if !state.is_finite() {
+                return state;
+            }
+            largest = largest.max(state);
+            squares += excursion_square;
+        }
+        if !squares.is_finite() {
+            return squares;
+        }
+        largest.max(self.settings.norm(squares))
     }
 
     fn set_next_step(&mut self, step: Step, error: f64, limit: Option<f64>) {

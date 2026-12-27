@@ -100,14 +100,24 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     iteration := {delta,prediction+delta};
   end correct;
 
-  function scaledSquare "Squared error in units of the tolerance at the tested point"
+  function scaledError "Error in units of the tolerance at the tested point"
+    input Real error;
+    input Real value;
+    input Real atol;
+    input Real rtol;
+    output Real scaled;
+  algorithm
+    scaled := error/(atol+rtol*abs(value));
+  end scaledError;
+
+  function scaledSquare "Contribution to a weighted sum of squares"
     input Real error;
     input Real value;
     input Real atol;
     input Real rtol;
     output Real square;
   protected
-    Real scaled = error/(atol+rtol*abs(value));
+    Real scaled = scaledError(error,value,atol,rtol);
   algorithm
     square := scaled*scaled;
   end scaledSquare;
@@ -173,7 +183,7 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     next := step + projection*(basisPair[2]-basisPair[1]);
   end acceleratedStep;
 
-  function defectSquare "Midpoint residual in units of both state and excursion"
+  function midpointDefect "Midpoint residual against the state and the excursion"
     input Real h;
     input Real polynomialRate "Polynomial derivative in units of h";
     input Real rate;
@@ -182,9 +192,10 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     input Real atol;
     input Real rtol;
     input Real correctionBudget "Newton correction tolerance in local error units";
-    output Real square;
+    output Real defect[2] "Absolute state defect and squared excursion defect";
   protected
     Real increment = h*rate;
+    Real residual = polynomialRate-increment;
     // A first-order step resolving a smooth mode advances by about
     // sqrt(rtol) of its amplitude. Use that rate scale during startup
     // and the observed excursion when approaching a turning point.
@@ -193,8 +204,9 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     // of its endpoint solve. The ordinary state check still applies.
     Real magnitude = min(abs(value),max(excursion,correctionBudget*abs(value)));
   algorithm
-    square := scaledSquare(polynomialRate-increment,magnitude,atol,rtol);
-  end defectSquare;
+    defect := {abs(scaledError(residual,value,atol,rtol)),
+               scaledSquare(residual,magnitude,atol,rtol)};
+  end midpointDefect;
 
   function newtonTolerance "Residual correction budget in units of local error"
     input Real rtol;
