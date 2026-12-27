@@ -4,6 +4,7 @@
 use super::super::omc_session::OmcSimSettings;
 use super::super::tight_reference::tight_tolerance;
 use super::super::trace_store::{self, TraceStore};
+use super::output_grid::{GridFailure, Observation};
 use super::{MslPaths, SimModelResult, Target};
 use anyhow::{Context, Result, anyhow, ensure};
 use rumoca_sim::sim_trace_compare::SimTrace;
@@ -45,25 +46,28 @@ fn read(paths: &MslPaths, file: &Path, target: &Target) -> Result<SimTrace> {
 
 /// A duplicate coordinate often represents an event. Record the omission
 /// rather than comparing different sides of a discontinuity.
-fn sample(trace: &SimTrace, time: f64) -> Result<Option<f64>> {
+fn sample(trace: &SimTrace, time: f64) -> Result<Observation> {
     let first = trace
         .times
         .partition_point(|t| *t < time && !sample_time_match_with_tol(*t, time));
-    let Some(&t) = trace.times.get(first) else {
-        anyhow::bail!("no output at {time}");
-    };
-    ensure!(sample_time_match_with_tol(t, time), "no output at {time}");
+    if trace
+        .times
+        .get(first)
+        .is_none_or(|&t| !sample_time_match_with_tol(t, time))
+    {
+        return Ok(Observation::Missing);
+    }
     if trace
         .times
         .get(first + 1)
         .is_some_and(|next| sample_time_match_with_tol(*next, time))
     {
-        return Ok(None);
+        return Ok(Observation::Event);
     }
     let v = trace.data[0][first]
         .filter(|value| value.is_finite())
         .with_context(|| format!("no finite value at {time}"))?;
-    Ok(Some(v))
+    Ok(Observation::Value(v))
 }
 
 fn peak(current: &mut Option<Peak>, time: f64, values: [f64; 3], i: usize) -> Result<()> {
@@ -98,9 +102,10 @@ pub(super) fn measure(
         .number_of_intervals
         .context("missing interval count")?;
     ensure!(
-        n > 0 && traces.iter().all(|trace| n < trace.times.len() as u64),
-        "incomplete grid"
+        n > 0 && traces.iter().any(|trace| n < trace.times.len() as u64),
+        "all three traces are shorter than the requested grid"
     );
+    let mut grid = GridFailure::new(tolerances);
     let (mut initial, mut confirmation) = (None, None);
     let mut samples = 0;
     let mut ambiguous = 0;
@@ -111,13 +116,23 @@ pub(super) fn measure(
             start + (stop - start) * (i as f64 / n as f64)
         };
         let [a, b, c] = traces.each_ref().map(|trace| sample(trace, time));
-        let (Some(a), Some(b), Some(c)) = (a?, b?, c?) else {
+        let observed = [a?, b?, c?];
+        grid.record(time, observed)?;
+        let [
+            Observation::Value(a),
+            Observation::Value(b),
+            Observation::Value(c),
+        ] = observed
+        else {
             ambiguous += 1;
             continue;
         };
         samples += 1;
         peak(&mut initial, time, [a, b, c], 0)?;
         peak(&mut confirmation, time, [a, b, c], 1)?;
+    }
+    if grid.gaps.iter().any(|gap| gap.count > 0) {
+        return Err(grid.into());
     }
     Ok(Evidence {
         samples,

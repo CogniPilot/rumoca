@@ -44,6 +44,13 @@
       "reason": "OMC a96aa1a-cmake. Near zero current at 0.012916 s the static inductance changes from 47.9172 H to 11.5350 H. A 100-fold refinement gives 11.5357 H."
     },
     {
+      "model_name": "Modelica.Magnetic.FluxTubes.Examples.Hysteresis.SinglePhaseTransformerWithHysteresis1",
+      "tolerance": 1e-9,
+      "channel": "winding1.L_stat",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake omits the first requested output at 4 us. Both reruns emit all 5001 grid points. A 100-fold refinement changes the inductance by at most 0.000648 H at unambiguous grid times."
+    },
+    {
       "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMC_DOL_CommonLeakage",
       "tolerance": 1e-10,
       "channel": "idealCloserM.v[3]",

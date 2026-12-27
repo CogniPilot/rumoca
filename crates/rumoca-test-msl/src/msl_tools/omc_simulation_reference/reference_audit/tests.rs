@@ -41,10 +41,36 @@ fn convergence_never_picks_an_event_side_or_interpolates_a_missing_grid_point() 
     assert!(!check(trace(8.)).unwrap().change_decreased());
     let mut missing = trace(1.);
     missing.times[1] = 0.49;
-    assert!(check(missing).is_err());
+    let failure = check(missing)
+        .unwrap_err()
+        .downcast::<output_grid::GridFailure>()
+        .unwrap();
+    assert_eq!(failure.gaps[1].first, Some(0.5));
+    assert!(failure.complete_pair.is_none());
     let mut nonfinite = trace(2.);
     nonfinite.data[0][1] = None;
     assert!(check(nonfinite).is_err());
+}
+
+#[test]
+fn timed_output_gap_keeps_the_independent_refinement_but_refuses_convergence() {
+    let mut timed = trace(10.);
+    timed.times = vec![0., 1.];
+    timed.data[0] = vec![Some(0.), Some(0.)];
+    let failure = convergence::measure(
+        &settings(),
+        [1e-6, 1e-8, 1e-10],
+        [timed, trace(4.), trace(3.)],
+    )
+    .unwrap_err()
+    .downcast::<output_grid::GridFailure>()
+    .unwrap();
+    assert_eq!(failure.gaps[0].first, Some(0.5));
+    assert_eq!(failure.gaps[0].count, 1);
+    let pair = failure.complete_pair.unwrap();
+    assert_eq!(pair.samples, 2);
+    assert_eq!(pair.absolute_change, 1.);
+    assert_eq!(pair.time, 0.5);
 }
 
 #[test]

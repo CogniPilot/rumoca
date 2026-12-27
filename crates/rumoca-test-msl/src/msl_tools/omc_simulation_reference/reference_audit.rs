@@ -2,6 +2,7 @@
 //! from MSL and the assessment of where a fix belongs are independent.
 
 mod convergence;
+mod output_grid;
 mod report;
 mod source;
 #[cfg(test)]
@@ -24,6 +25,7 @@ enum Destination {
     MslExperiment,
     OmcInternalError,
     OmcInvestigation,
+    OmcOutputGrid,
     Unresolved,
 }
 
@@ -74,6 +76,8 @@ struct Case<'a> {
     confirmation: Option<&'a ReferenceTrace>,
     commands: Vec<String>,
     evidence: Option<Evidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_grid: Option<output_grid::GridFailure>,
     incomplete: Option<String>,
 }
 
@@ -124,13 +128,23 @@ fn investigate<'a>(
         .filter(|t| result.status == "success" && t.tolerance.is_some())
         .map(|target| convergence::check(paths, result, target))
         .transpose();
-    let (evidence, incomplete) = match study {
-        Ok(data) => (data, None),
-        Err(reason) => (None, Some(format!("{reason:#}"))),
+    let (evidence, incomplete, output_grid) = match study {
+        Ok(data) => (data, None, None),
+        Err(reason) => (
+            None,
+            Some(format!("{reason:#}")),
+            reason.downcast::<output_grid::GridFailure>().ok(),
+        ),
+    };
+    let destination = if output_grid.is_some() {
+        Destination::OmcOutputGrid
+    } else {
+        destination(target, &origin, result, evidence.as_ref())
     };
     Case {
         model_name: model,
-        destination: destination(target, &origin, result, evidence.as_ref()),
+        output_grid,
+        destination,
         origin,
         target,
         timed_settings: result.omc_settings.as_ref(),

@@ -46,6 +46,34 @@ fn numbers(out: &mut String, evidence: &Evidence) -> std::fmt::Result {
     writeln!(out)
 }
 
+fn output_times(out: &mut String, grid: &super::output_grid::GridFailure) -> std::fmt::Result {
+    writeln!(
+        out,
+        "| Tolerance | Missing outputs | First gap (s) | Last gap (s) |"
+    )?;
+    writeln!(out, "|---:|---:|---:|---:|")?;
+    for (tolerance, missing) in grid.tolerances.into_iter().zip(&grid.gaps) {
+        if let (Some(first), Some(last)) = (missing.first, missing.last) {
+            writeln!(
+                out,
+                "| {tolerance:.6e} | {} | {first:.9e} | {last:.9e} |",
+                missing.count
+            )?;
+        } else {
+            writeln!(out, "| {tolerance:.6e} | 0 | — | — |")?;
+        }
+    }
+    writeln!(out)?;
+    if let Some(pair) = &grid.complete_pair {
+        writeln!(
+            out,
+            "Both refined runs emitted the complete grid. Across {} unambiguous times the maximum absolute change was {:.6e} at {} s ({:.10e} to {:.10e}).\n",
+            pair.samples, pair.absolute_change, pair.time, pair.values[0], pair.values[1]
+        )?;
+    }
+    Ok(())
+}
+
 fn solver_control(out: &mut String, case: &Case<'_>, method: &str) -> std::fmt::Result {
     use super::ReferenceTrace;
     writeln!(
@@ -71,6 +99,7 @@ fn body(out: &mut String, audit: &Audit<'_>, case: &Case<'_>) -> std::fmt::Resul
         Destination::MslExperiment => "Review the experiment tolerance",
         Destination::OmcInternalError => "Investigate an internal compiler error",
         Destination::OmcInvestigation => "Investigate solver sensitivity",
+        Destination::OmcOutputGrid => "Reproduce missing OMC output times",
         Destination::Unresolved => "Collect more evidence",
     };
     writeln!(out, "## {subject} in `{}`\n", case.model_name)?;
@@ -113,6 +142,9 @@ fn body(out: &mut String, audit: &Audit<'_>, case: &Case<'_>) -> std::fmt::Resul
     if let Some(evidence) = &case.evidence {
         numbers(out, evidence)?;
     }
+    if let Some(grid) = &case.output_grid {
+        output_times(out, grid)?;
+    }
     if let Some(reason) = &case.incomplete {
         writeln!(out, "The convergence check is incomplete. {reason}\n")?;
     }
@@ -153,7 +185,11 @@ pub(super) fn write(dir: &Path, audit: &Audit<'_>) -> Result<()> {
         (
             "openmodelica.md",
             "OpenModelica issue drafts",
-            &[Destination::OmcInternalError, Destination::OmcInvestigation][..],
+            &[
+                Destination::OmcInternalError,
+                Destination::OmcInvestigation,
+                Destination::OmcOutputGrid,
+            ][..],
         ),
         (
             "unresolved.md",

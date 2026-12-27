@@ -496,6 +496,13 @@ compares successive maximum absolute changes at the same regular grid
 points, reports how many ambiguous event instants it omitted and leaves
 all samples in the scoring traces. A smaller second change is evidence of
 convergence on that observable. It does not prove the equations correct.
+
+If an OMC run misses a requested output time, the audit records the gaps
+per tolerance in the OpenModelica report. It declines the three-way
+convergence claim even when extra event samples fill the expected row
+count. When both refined grids are complete it also reports their largest
+difference at unambiguous output times. The audit never fills a gap by
+interpolation or uses a missing output as evidence for an MSL edit.
 The ordinary excursion check also uses the selected tolerance as its base.
 
 Review the files under `omc_reference_audit/` before reporting upstream.
