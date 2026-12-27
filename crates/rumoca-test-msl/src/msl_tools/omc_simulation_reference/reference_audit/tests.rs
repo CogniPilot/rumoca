@@ -53,6 +53,32 @@ fn convergence_never_picks_an_event_side_or_interpolates_a_missing_grid_point() 
 }
 
 #[test]
+fn refinement_bounds_include_every_event_side_even_when_the_middle_row_is_extreme() {
+    let event = |values: [f64; 3]| {
+        let mut run = trace(0.);
+        run.times.push(1.);
+        run.data[0].truncate(2);
+        run.data[0].extend(values.map(Some));
+        run
+    };
+    let check = |last| {
+        convergence::measure(
+            &settings(),
+            [1e-6, 1e-8, 1e-10],
+            [event([9., 7., 8.]), event([1., 3., 2.]), last],
+        )
+    };
+    let evidence = check(event([1., 0., 2.])).unwrap();
+    assert_eq!(evidence.all_samples.initial_lower, 4.);
+    assert_eq!(evidence.all_samples.confirmation_upper, 3.);
+    assert_eq!(evidence.initial.absolute_change, 0.);
+    assert_eq!(evidence.confirmation.absolute_change, 0.);
+    let mut missing = event([0.; 3]);
+    missing.data[0][3] = None;
+    assert!(check(missing).is_err());
+}
+
+#[test]
 fn timed_output_gap_keeps_the_independent_refinement_but_refuses_convergence() {
     let mut timed = trace(10.);
     timed.times = vec![0., 1.];

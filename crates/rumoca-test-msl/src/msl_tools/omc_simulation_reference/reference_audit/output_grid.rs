@@ -7,8 +7,44 @@ use serde::Serialize;
 #[derive(Clone, Copy)]
 pub(super) enum Observation {
     Missing,
-    Event,
+    Event { low: f64, high: f64 },
     Value(f64),
+}
+
+impl Observation {
+    fn range(self) -> Option<(f64, f64)> {
+        match self {
+            Self::Missing => None,
+            Self::Value(v) => Some((v, v)),
+            Self::Event { low, high } => Some((low, high)),
+        }
+    }
+}
+
+/// The distance between disjoint ranges is a lower bound for every
+/// pairing. The farthest two endpoints bound every pairing from above.
+#[derive(Debug, Default, Serialize)]
+pub(super) struct ChangeBounds {
+    pub initial_lower: f64,
+    pub confirmation_upper: f64,
+}
+
+impl ChangeBounds {
+    pub(super) fn record(&mut self, time: f64, samples: [Observation; 3]) -> Result<()> {
+        let [Some((a, b)), Some((c, d)), Some((e, f))] = samples.map(Observation::range) else {
+            // GridFailure records gaps and will reject this study.
+            return Ok(());
+        };
+        let lower = (c - b).max(a - d).max(0.0);
+        let upper = (d - e).max(f - c);
+        ensure!(
+            lower.is_finite() && upper.is_finite(),
+            "non-finite change bound at {time}"
+        );
+        self.initial_lower = self.initial_lower.max(lower);
+        self.confirmation_upper = self.confirmation_upper.max(upper);
+        Ok(())
+    }
 }
 
 #[derive(Debug, Default, Serialize)]

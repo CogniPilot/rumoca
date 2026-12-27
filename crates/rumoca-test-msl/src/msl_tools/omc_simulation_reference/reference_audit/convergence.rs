@@ -4,7 +4,7 @@
 use super::super::omc_session::OmcSimSettings;
 use super::super::tight_reference::tight_tolerance;
 use super::super::trace_store::{self, TraceStore};
-use super::output_grid::{GridFailure, Observation};
+use super::output_grid::{ChangeBounds, GridFailure, Observation};
 use super::{MslPaths, SimModelResult, Target};
 use anyhow::{Context, Result, anyhow, ensure};
 use rumoca_sim::sim_trace_compare::SimTrace;
@@ -23,6 +23,7 @@ pub(super) struct Peak {
 pub(super) struct Evidence {
     pub samples: usize,
     pub ambiguous: usize,
+    pub all_samples: ChangeBounds,
     pub tolerances: [f64; 3],
     pub initial: Peak,
     pub confirmation: Peak,
@@ -44,8 +45,8 @@ fn read(paths: &MslPaths, file: &Path, target: &Target) -> Result<SimTrace> {
     trace.project(std::slice::from_ref(&target.channel))
 }
 
-/// A duplicate coordinate often represents an event. Record the omission
-/// rather than comparing different sides of a discontinuity.
+/// Keep the entire range at duplicate coordinates. An event contributes
+/// bounds but cannot supply a single value for the pointwise comparison.
 fn sample(trace: &SimTrace, time: f64) -> Result<Observation> {
     let first = trace
         .times
@@ -57,17 +58,29 @@ fn sample(trace: &SimTrace, time: f64) -> Result<Observation> {
     {
         return Ok(Observation::Missing);
     }
-    if trace
+    let finite = |index: usize| {
+        trace.data[0][index]
+            .filter(|value| value.is_finite())
+            .with_context(|| format!("no finite value at {time}"))
+    };
+    let value = finite(first)?;
+    let (mut low, mut high) = (value, value);
+    let mut next = first + 1;
+    while trace
         .times
-        .get(first + 1)
-        .is_some_and(|next| sample_time_match_with_tol(*next, time))
+        .get(next)
+        .is_some_and(|&t| sample_time_match_with_tol(t, time))
     {
-        return Ok(Observation::Event);
+        let v = finite(next)?;
+        low = low.min(v);
+        high = high.max(v);
+        next += 1;
     }
-    let v = trace.data[0][first]
-        .filter(|value| value.is_finite())
-        .with_context(|| format!("no finite value at {time}"))?;
-    Ok(Observation::Value(v))
+    Ok(if next == first + 1 {
+        Observation::Value(value)
+    } else {
+        Observation::Event { low, high }
+    })
 }
 
 fn peak(current: &mut Option<Peak>, time: f64, values: [f64; 3], i: usize) -> Result<()> {
@@ -106,6 +119,7 @@ pub(super) fn measure(
         "all three traces are shorter than the requested grid"
     );
     let mut grid = GridFailure::new(tolerances);
+    let mut all_samples = ChangeBounds::default();
     let (mut initial, mut confirmation) = (None, None);
     let mut samples = 0;
     let mut ambiguous = 0;
@@ -118,6 +132,7 @@ pub(super) fn measure(
         let [a, b, c] = traces.each_ref().map(|trace| sample(trace, time));
         let observed = [a?, b?, c?];
         grid.record(time, observed)?;
+        all_samples.record(time, observed)?;
         let [
             Observation::Value(a),
             Observation::Value(b),
@@ -137,6 +152,7 @@ pub(super) fn measure(
     Ok(Evidence {
         samples,
         ambiguous,
+        all_samples,
         tolerances,
         initial: initial.context("no unambiguous samples")?,
         confirmation: confirmation.context("no unambiguous samples")?,

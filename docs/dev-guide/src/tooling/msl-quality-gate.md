@@ -528,6 +528,15 @@ points, reports how many ambiguous event instants it omitted and leaves
 all samples in the scoring traces. A smaller second change is evidence of
 convergence on that observable. It does not prove the equations correct.
 
+When several samples match a requested time, the audit also bounds the
+largest change over the full grid. At each time it takes the range of
+each run's values. The gap between the first two ranges (zero for overlap)
+is a lower bound on the original change. The farthest endpoints of the
+second and third ranges give an upper bound on the confirmation change.
+Comparing the maxima of those bounds can show a reduction for every
+possible choice of event sides. The pointwise table still omits those
+ambiguous times.
+
 If an OMC run misses a requested output time, the audit records the gaps
 per tolerance in the OpenModelica report. It declines the three-way
 convergence claim even when extra event samples fill the expected row

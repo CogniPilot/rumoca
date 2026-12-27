@@ -72,6 +72,13 @@
       "reason": "OMC a96aa1a-cmake omits the first requested output at 4 us. Both reruns emit all 5001 grid points. A 100-fold refinement changes the inductance by at most 0.000648 H at unambiguous grid times."
     },
     {
+      "model_name": "Modelica.Magnetic.FluxTubes.Examples.SolenoidActuator.ComparisonPullInStroke",
+      "tolerance": 1e-11,
+      "channel": "simpleSolenoid.armature.stopper_xMin.lossPower",
+      "investigation": "unresolved",
+      "reason": "OMC a96aa1a-cmake. At 0.0123 s the impact loss changes by at least 0.585 W from 1e-7 to 1e-11. A further 100-fold refinement changes it by at most 0.000144 W across the grid, including both sides of events. Check event timing in another tool before proposing an MSL edit."
+    },
+    {
       "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMC_DOL_CommonLeakage",
       "tolerance": 1e-10,
       "channel": "idealCloserM.v[3]",

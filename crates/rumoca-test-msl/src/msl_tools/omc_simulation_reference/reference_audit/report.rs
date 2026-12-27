@@ -24,9 +24,16 @@ fn numbers(out: &mut String, evidence: &Evidence) -> std::fmt::Result {
     let [a, b, c] = evidence.tolerances;
     writeln!(
         out,
-        "OMC supplied {} unambiguous grid samples in all three runs. The audit omitted {} grid points with multiple event samples. It did not interpolate.\n",
+        "The pointwise comparison uses {} grid times with a single OMC sample in each run. It omits {} times with multiple samples and does not interpolate.\n",
         evidence.samples, evidence.ambiguous
     )?;
+    if evidence.ambiguous != 0 {
+        writeln!(
+            out,
+            "Across the full grid, including every event side, the maximum absolute change is at least {:.6e} from original to proposed and at most {:.6e} from proposed to confirmation.\n",
+            evidence.all_samples.initial_lower, evidence.all_samples.confirmation_upper
+        )?;
+    }
     writeln!(
         out,
         "| Largest absolute change | Time (s) | `{a:e}` | `{b:e}` | `{c:e}` | Change |"
