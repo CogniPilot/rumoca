@@ -46,7 +46,7 @@ impl<'dae> ZeroCoefficients<'dae> {
         scalar_product(view, node).is_some_and(|(lhs, rhs)| self.omits_term(view, lhs, rhs, 0, 0))
     }
 
-    /// Nominate independent arguments of a retained result field for
+    /// Nominate independent arguments of a retained result for
     /// binding in a closed simulation. Only the rebuilt DAE's own ordinary
     /// proof may omit the product.
     pub fn instance_candidates(
@@ -59,14 +59,14 @@ impl<'dae> ZeroCoefficients<'dae> {
             return Vec::new();
         };
         for (coefficient, factor) in [(lhs, rhs), (rhs, lhs)] {
-            let Some(field) = self.retained_coefficient(view, coefficient, factor) else {
+            let Some(result) = self.retained_coefficient(view, coefficient, factor) else {
                 continue;
             };
             if !self.removable_factor(view, factor) || self.omits_term(view, lhs, rhs, 0, 0) {
                 return Vec::new();
             }
             let inputs =
-                crate::FunctionCallContext::retained_zero_candidates(view, field, &mut value);
+                crate::FunctionCallContext::retained_zero_candidates(view, result, &mut value);
             if !inputs.is_empty() {
                 return inputs;
             }
@@ -147,7 +147,7 @@ impl<'dae> ZeroCoefficients<'dae> {
                 let variable = view.variable(parameter.into()).unwrap();
                 crate::function_context::fixed_parameter_binding(variable).is_some_and(|binding| {
                     self.prove(view, binding, scalar, Reach::Coefficient, active)
-                        || crate::FunctionCallContext::retained_field_is_zero(view, binding)
+                        || crate::FunctionCallContext::retained_result_is_zero(view, binding)
                 })
             }
             dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(variable)) => {
@@ -157,9 +157,6 @@ impl<'dae> ZeroCoefficients<'dae> {
                     || self.owner_binding(view, variable).is_some_and(|value| {
                         self.prove(view, value, scalar, Reach::OwnerValue, active)
                     })
-            }
-            dae::ExpressionOperation::Field { .. } if reach == Reach::OwnerValue => {
-                crate::FunctionCallContext::retained_field_is_zero(view, expression)
             }
             dae::ExpressionOperation::Binary { operator, lhs, rhs }
                 if reach == Reach::OwnerValue && scalar_operands(view, node, lhs, rhs) =>
@@ -229,6 +226,9 @@ impl<'dae> ZeroCoefficients<'dae> {
                 );
                 self.prove(view, element, scalar, reach, active)
             }
+            _ if reach == Reach::OwnerValue => {
+                crate::FunctionCallContext::retained_result_is_zero(view, expression)
+            }
             _ => false,
         }
     }
@@ -254,11 +254,8 @@ impl<'dae> ZeroCoefficients<'dae> {
             }
             _ => return None,
         };
-        matches!(
-            view.expression(binding)?.operation(),
-            dae::ExpressionOperation::Field { .. }
-        )
-        .then_some(binding)
+        crate::FunctionCallContext::is_retained_scalar_result(view.expression(binding)?)
+            .then_some(binding)
     }
 
     /// The literal a declaration's own continuous owner binds it to.

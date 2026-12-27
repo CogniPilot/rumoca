@@ -326,3 +326,52 @@ fn a_zero_instance_keeps_the_record_call_and_its_assertions() {
     let error = simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default()).unwrap_err();
     assert!(error.to_string().contains("negative length"), "{error}");
 }
+
+#[test]
+fn a_retained_scalar_call_can_remove_a_derivative_only_for_the_zero_instance() {
+    let source = r#"model Capacitor
+  function capacitance
+    input Real nominal;
+    input Real voltage;
+    output Real c;
+  algorithm
+    c := if voltage < 0 then nominal/(1-voltage) else nominal*(1+voltage);
+  end capacitance;
+  parameter Real fraction = 1;
+  Real v(start=0), i, c;
+equation
+  c = capacitance(1-fraction, v);
+  i = c*der(v);
+  i = time-v;
+end Capacitor;"#;
+    let compiled = Compiler::new()
+        .model("Capacitor")
+        .compile_str(source, "Capacitor.mo")
+        .unwrap();
+    let bind = |fraction| {
+        rumoca_phase_structural::bind_instance_parameters(&compiled.dae, |name| {
+            (name == "fraction").then_some(fraction)
+        })
+        .unwrap()
+    };
+    assert!(bind(1.0_f64.next_down()).is_none());
+    assert!(bind(1.0_f64.next_up()).is_none());
+    assert_eq!(bind(1.0).unwrap().1, ["fraction"]);
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            dt: Some(0.1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(result.times.last(), Some(&1.0));
+    for name in ["c", "i", "v"] {
+        let column = result.names.iter().position(|n| n == name).unwrap();
+        for (&time, &actual) in result.times.iter().zip(&result.data[column]) {
+            let expected = if name == "v" { time } else { 0.0 };
+            assert!((actual - expected).abs() < 1e-12, "{name} at {time}");
+        }
+    }
+}
