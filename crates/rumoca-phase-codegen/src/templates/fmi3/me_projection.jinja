@@ -3437,7 +3437,7 @@ typedef struct { size_t nrows; size_t ncols; size_t ndep; size_t dep; size_t nen
 #define RMC_INIT_ROWS {{ init.rows }}
 #define RMC_INIT_Y_LEN {{ init.y_len }}
 #define RMC_UPDATE_ITERS {{ me.policy.update_iters }}
-typedef struct { size_t n; size_t rows; size_t unknowns; size_t fallback; size_t relax; size_t row_ptr; size_t col_idx; bool pattern; size_t single; size_t row; size_t iso; } RmcInitBlock;
+typedef struct { size_t n; size_t rows; size_t unknowns; size_t fallback; size_t constraint; size_t relax; size_t row_ptr; size_t col_idx; bool pattern; size_t single; size_t row; size_t iso; } RmcInitBlock;
 {{ q }} const size_t rmc_init_pool[{{ init.pool|length }}] = {
 {%- for chunk in init.pool|batch(24) %}
     {% for value in chunk %}{{ value }},{% endfor %}
@@ -3445,7 +3445,7 @@ typedef struct { size_t n; size_t rows; size_t unknowns; size_t fallback; size_t
 };
 {{ q }} const RmcInitBlock rmc_init_blocks[] = {
 {%- for b in init.blocks %}
-    { {{ b.n }}, {{ b.rows }}, {{ b.unknowns }}, {{ b.fallback }}, {{ b.relax }}, {{ b.row_ptr }}, {{ b.col_idx }}, {{ "true" if b.pattern else "false" }}, {{ b.single }}, {{ b.row }}, {{ b.iso }} },
+    { {{ b.n }}, {{ b.rows }}, {{ b.unknowns }}, {{ b.fallback }}, {{ b.constraint }}, {{ b.relax }}, {{ b.row_ptr }}, {{ b.col_idx }}, {{ "true" if b.pattern else "false" }}, {{ b.single }}, {{ b.row }}, {{ b.iso }} },
 {%- else %}
     { 0, 0, 0, 0, 0, 0, 0, false, 0, 0, 0 },
 {%- endfor %}
@@ -3757,6 +3757,8 @@ RMC_COLD {{ q }} void rmc_init_scales(ModelInstance* m, const RmcInitBlock* b, c
         }
         size_t target = rmc_init_pool[b->fallback + row];
         rscale[row] = scale > 0.0 ? scale : (target != 0 ? rmc_init_scale(pscale, target - 1, m->y[target - 1]) : vscale[row]);
+        size_t coordinate = rmc_init_pool[b->constraint + row];
+        if (coordinate != 0) rscale[row] = fmin(rscale[row], rmc_init_scale(pscale, coordinate - 1, m->y[coordinate - 1]));
     }
 }
 /* initial.rs: initial_selected_residual_norm; -1 error */

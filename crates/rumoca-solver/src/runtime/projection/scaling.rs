@@ -179,30 +179,17 @@ pub(super) fn algebraic_block_measures<M: ImplicitProjectionModel + ?Sized>(
     measures
 }
 
-fn initial_block_scales<M: AlgebraicProjectionModel + ?Sized>(
+pub(super) fn initial_block_coordinate_scales<M: AlgebraicProjectionModel + ?Sized>(
     model: &M,
     y: &[f64],
     block: &solve::AlgebraicProjectionBlock,
-    jacobian: &BlockJacobian,
-    structure: Option<&solve::StructuralPattern>,
 ) -> (Vec<f64>, Vec<f64>) {
     let variable_scales = block
         .y_indices
         .iter()
         .map(|&index| model_variable_scale(model, index, y[index]))
         .collect::<Vec<_>>();
-    let fallback_scales = initial_block_fallback_scales(model, y, block, &variable_scales);
-    let row_scales = jacobian_row_scales(jacobian, &variable_scales, &fallback_scales, structure);
-    (row_scales, variable_scales)
-}
-
-pub(super) fn initial_block_fallback_scales<M: AlgebraicProjectionModel + ?Sized>(
-    model: &M,
-    y: &[f64],
-    block: &solve::AlgebraicProjectionBlock,
-    variable_scales: &[f64],
-) -> Vec<f64> {
-    block
+    let fallback = block
         .rows
         .iter()
         .enumerate()
@@ -215,7 +202,25 @@ pub(super) fn initial_block_fallback_scales<M: AlgebraicProjectionModel + ?Sized
                     |index| model_variable_scale(model, index, y[index]),
                 )
         })
-        .collect()
+        .collect();
+    (variable_scales, fallback)
+}
+
+pub(super) fn initial_block_row_scales<M: AlgebraicProjectionModel + ?Sized>(
+    model: &M,
+    y: &[f64],
+    block: &solve::AlgebraicProjectionBlock,
+    jacobian: &BlockJacobian,
+    (variables, fallback): (&[f64], &[f64]),
+    structure: Option<&solve::StructuralPattern>,
+) -> Vec<f64> {
+    let mut scales = jacobian_row_scales(jacobian, variables, fallback, structure);
+    for (&row, scale) in block.rows.iter().zip(&mut scales) {
+        if let Some(index) = model.initial_coordinate_constraint(row) {
+            *scale = scale.min(model_variable_scale(model, index, y[index]));
+        }
+    }
+    scales
 }
 
 pub(super) fn jacobian_row_scales(
@@ -284,7 +289,15 @@ pub(super) fn initial_residual_scales<M: AlgebraicProjectionModel>(
             let structure = model.initial_projection_block_structure(block_index);
             let jacobian = initial_block_jacobian(model, y, p, t, block, structure)?;
             let structure = structure.map(solve::ColoredJacobianStructure::pattern);
-            fresh = initial_block_scales(model, y, block, &jacobian, structure).0;
+            let (variables, fallback) = initial_block_coordinate_scales(model, y, block);
+            fresh = initial_block_row_scales(
+                model,
+                y,
+                block,
+                &jacobian,
+                (&variables, &fallback),
+                structure,
+            );
             &fresh
         } else {
             &measured[block_index - first]

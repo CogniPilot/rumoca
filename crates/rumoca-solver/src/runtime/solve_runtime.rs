@@ -354,6 +354,7 @@ struct ScalarExecutionInventory {
     continuous_structural: solve::ContinuousStructuralArtifacts,
     initialization_structural: solve::InitializationStructuralArtifacts,
     initial_scales_repeatable: bool,
+    initial_coordinate_constraints: Vec<Option<usize>>,
     algebraic_newton_caches: Vec<RefCell<crate::runtime::projection::SparseNewtonCache>>,
     /// `SolveModel::solver_variable_scales` of the runtime model, formed once.
     solver_variable_scales: Rc<[f64]>,

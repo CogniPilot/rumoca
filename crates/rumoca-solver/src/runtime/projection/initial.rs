@@ -462,11 +462,7 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
     let changed = false;
     let rows = &block.rows;
     let y_indices = &block.y_indices;
-    let variable_scales = y_indices
-        .iter()
-        .map(|&index| model_variable_scale(model, index, y[index]))
-        .collect::<Vec<_>>();
-    let fallback_scales = initial_block_fallback_scales(model, y, block, &variable_scales);
+    let (variable_scales, fallback_scales) = initial_block_coordinate_scales(model, y, block);
     let assignment_context = InitialBlockDeltaCtx {
         model,
         p,
@@ -503,7 +499,14 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
     let structure = model.initial_projection_block_structure(block_index);
     let jacobian = initial_block_jacobian(model, y, p, t, block, structure)?;
     let structure = structure.map(solve::ColoredJacobianStructure::pattern);
-    let row_scales = jacobian_row_scales(&jacobian, &variable_scales, &fallback_scales, structure);
+    let row_scales = initial_block_row_scales(
+        model,
+        y,
+        block,
+        &jacobian,
+        (&variable_scales, &fallback_scales),
+        structure,
+    );
     let context = InitialBlockDeltaCtx {
         row_scales: &row_scales,
         ..assignment_context

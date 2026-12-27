@@ -427,3 +427,40 @@ fn a_delayed_algebraic_initializes_at_its_settled_value() {
         );
     }
 }
+
+/// A perturbation of the state is amplified by a trillion in the coordinate
+/// fixed by the initial equation. At zero, a test scaled only by the settled
+/// Jacobian would accept an error of 2 in that coordinate.
+#[test]
+fn a_direct_initial_equation_bounds_the_reconstructed_coordinate() {
+    let model = "DeviceInitGain";
+    let compiled = compile(
+        "model DeviceInitGain
+           Real x(start=0);
+           Real y;
+         initial equation
+           2 = y;
+         equation
+           y = 1e12*x;
+           der(x) = -x;
+         end DeviceInitGain;",
+        model,
+    );
+    let check = |state: &[f64]| {
+        let residual = 2.0 - 1.0e12 * state[0];
+        assert!(residual.abs() <= TOLERANCE, "initial residual {residual}");
+    };
+    assert_eq!(
+        lowered(&compiled).problem.solve_layout.state_scalar_count,
+        1
+    );
+    for (values, _) in runtime_lanes(&compiled) {
+        check(&values);
+    }
+    let lanes = device_lanes(&compiled, model);
+    assert_eq!(lanes.len(), GUESSES);
+    for (settled, values, _) in lanes {
+        assert!(settled);
+        check(&values);
+    }
+}

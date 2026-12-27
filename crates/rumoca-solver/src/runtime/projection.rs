@@ -38,8 +38,8 @@ use initial_diagnostics::initial_projection_error;
 pub(crate) use initial_directions::{InitialDirections, InitialProductSink};
 use scaling::{
     CertificateScales, OriginRowScales, algebraic_block_measures, algebraic_block_scales,
-    algebraic_plan_row_scales, fallback_targets, initial_block_fallback_scales,
-    initial_residual_scales, jacobian_row_scales, model_variable_scale,
+    algebraic_plan_row_scales, fallback_targets, initial_block_coordinate_scales,
+    initial_block_row_scales, initial_residual_scales, jacobian_row_scales, model_variable_scale,
     origin_bounded_residual_converged, scaled_residual_converged, scaled_residual_norm,
     scaled_tolerance,
 };
@@ -533,6 +533,11 @@ pub(crate) trait AlgebraicProjectionModel: ImplicitProjectionModel {
 
     fn initial_residual_len(&self) -> usize;
     fn initial_target(&self, row_idx: usize) -> Option<solve::ScalarSlot>;
+
+    /// Solver coordinate directly constrained in its own units by this row.
+    fn initial_coordinate_constraint(&self, _row: usize) -> Option<usize> {
+        None
+    }
 
     /// Whether a successful block scale measurement may be used for the
     /// final residual at the same point, with no intervening writes.
@@ -1787,6 +1792,10 @@ impl<M: AlgebraicProjectionModel> AlgebraicProjectionModel
 
     fn initial_scales_repeatable(&self) -> bool {
         self.model.initial_scales_repeatable()
+    }
+
+    fn initial_coordinate_constraint(&self, row: usize) -> Option<usize> {
+        self.model.initial_coordinate_constraint(row)
     }
 
     fn initial_residual_len(&self) -> usize {

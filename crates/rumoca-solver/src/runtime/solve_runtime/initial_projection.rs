@@ -219,6 +219,15 @@ impl AlgebraicProjectionModel for InitialProjectionModel<'_> {
         )
     }
 
+    fn initial_coordinate_constraint(&self, row: usize) -> Option<usize> {
+        self.runtime
+            .scalar
+            .initial_coordinate_constraints
+            .get(row)
+            .copied()
+            .flatten()
+    }
+
     fn initial_scales_repeatable(&self) -> bool {
         self.runtime.scalar.initial_scales_repeatable
     }

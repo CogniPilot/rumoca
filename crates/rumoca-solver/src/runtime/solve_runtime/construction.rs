@@ -356,6 +356,12 @@ impl SolveRuntime {
         )?;
         let initial_scalar_jacobian =
             to_scalar_program_block(&model.artifacts.initialization.residual_jacobian_v)?;
+        let initial_coordinate_constraints =
+            rumoca_eval_solve::projection_policy::initial_coordinate_constraints(
+                &model.problem.initialization,
+                &initialization_structural,
+                &initial_scalar_residual,
+            );
         // A settled initial Jacobian can execute the binding and algebraic
         // programs as well as the initial rows themselves.
         let initial_scales_repeatable = [
@@ -604,6 +610,7 @@ impl SolveRuntime {
             continuous_structural,
             initialization_structural,
             initial_scales_repeatable,
+            initial_coordinate_constraints,
             algebraic_newton_caches,
             solver_variable_scales: model.solver_variable_scales().into(),
             state_jacobian_memo,
