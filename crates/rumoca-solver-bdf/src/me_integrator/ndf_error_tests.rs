@@ -1,4 +1,8 @@
-use super::{history::Order, tests::scalar};
+use super::{
+    equations::{Source, Trial},
+    history::Order,
+    tests::{Experiment, scalar},
+};
 use std::cell::Cell;
 
 #[test]
@@ -140,5 +144,40 @@ fn a_large_midpoint_defect_does_not_force_a_return_to_first_order() {
         assert!((sample - middle.cos()).abs() < 1.0e-6);
         assert!(test.work.steps < 300, "lost the high-order history");
     }
+    assert!(test.work.rejected_steps < 30);
+}
+
+/// The exact solution is cos(t). Even though its time scale is constant, the
+/// transverse stiffness doubles over the interval.
+struct MovingStiffness;
+
+impl Source for MovingStiffness {
+    fn rhs(&self, t: f64, state: &[f64], out: &mut [f64]) -> Trial<()> {
+        out[0] = -1e9 * (1.0 + t) * (state[0] - t.cos()) - t.sin();
+        Ok(())
+    }
+
+    fn product(&self, t: f64, _: &[f64], seed: &[f64], out: &mut [f64]) -> Trial<()> {
+        out[0] = -1e9 * (1.0 + t) * seed[0];
+        Ok(())
+    }
+}
+
+#[test]
+fn a_rejected_defect_can_retire_a_stale_chord_without_discarding_history() {
+    let mut test = Experiment::new(MovingStiffness, 0.001, 1e-10, &[1.0], &[vec![0]]);
+    while test.method.history.time < 1.0 {
+        let start = test.method.history.time;
+        let step = test.advance(1.0).unwrap();
+        let middle = (start + step.accepted_time()) / 2.0;
+        assert!((test.sample(middle)[0] - middle.cos()).abs() < 1e-9);
+        assert!((step.accepted_states()[0] - step.accepted_time().cos()).abs() < 1e-9);
+        assert!(
+            test.work.steps < 300,
+            "step size collapsed on a smooth trajectory"
+        );
+    }
+    assert!(test.work.jacobian_products > 1);
+    assert!(test.work.jacobian_products < test.work.steps);
     assert!(test.work.rejected_steps < 30);
 }

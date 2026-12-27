@@ -139,13 +139,7 @@ impl Iterate {
         finite(rhs)?;
         matrix.matrix.solve_into(rhs, &mut self.correction);
         finite(&self.correction)?;
-        let sum = self
-            .correction
-            .iter()
-            .enumerate()
-            .map(|(i, &value)| problem.settings.square(i, self.state[i], value))
-            .sum();
-        self.norm = problem.settings.norm(sum);
+        self.norm = problem.settings.scaled_norm(&self.state, &self.correction);
         if !self.norm.is_finite() {
             return Err(Failure::NonFinite);
         }
@@ -188,6 +182,13 @@ impl Newton {
 
     pub(super) fn delta(&self) -> &[f64] {
         &self.current.delta
+    }
+
+    /// The linear solve leaves the shifted equation residual at the last
+    /// measured point in `rhs`. A stiff inverse can make the correction small
+    /// while this residual still exceeds the nonlinear error budget.
+    pub(super) fn unresolved_residual(&self, settings: &Settings) -> bool {
+        settings.scaled_norm(&self.current.state, &self.rhs) > settings.newton_tolerance
     }
 
     pub(super) fn initialize<M: Source>(
@@ -237,10 +238,17 @@ impl Newton {
                 continue;
             }
             std::mem::swap(&mut self.current, &mut self.trial);
-            if self.current.norm <= problem.settings.newton_tolerance {
-                self.retire_slow_jacobian(iteration);
-                return Ok(());
+            if self.current.norm > problem.settings.newton_tolerance {
+                continue;
             }
+            // Give a retained chord one refinement before relying on its
+            // correction norm. Another iteration measures the new point
+            // even when this correction rounds away.
+            if retained && iteration == 0 && self.unresolved_residual(problem.settings) {
+                continue;
+            }
+            self.retire_slow_jacobian(iteration);
+            return Ok(());
         }
         Err(Failure::Convergence)
     }

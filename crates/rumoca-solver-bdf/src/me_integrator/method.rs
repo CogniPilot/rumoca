@@ -259,6 +259,12 @@ impl Method {
         if !defect.is_finite() {
             return Err(Failure::NonFinite);
         }
+        // A midpoint rejection together with an unresolved endpoint is
+        // evidence that the chord no longer tracks the equation. Retrying
+        // with only a smaller h can keep amplifying the same stale error.
+        if defect > 1.0 && self.newton.unresolved_residual(&self.settings) {
+            self.newton.invalidate();
+        }
         Ok(error.max(defect))
     }
 

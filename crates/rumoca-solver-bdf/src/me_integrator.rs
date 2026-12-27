@@ -111,6 +111,18 @@ impl Settings {
         kernels::scaled_square([error, value, self.atol[index], self.rtol])[0]
     }
 
+    fn scaled_norm(&self, state: &[f64], error: &[f64]) -> f64 {
+        debug_assert_eq!(state.len(), self.atol.len());
+        debug_assert_eq!(error.len(), state.len());
+        self.norm(
+            error
+                .iter()
+                .enumerate()
+                .map(|(i, &value)| self.square(i, state[i], value))
+                .sum(),
+        )
+    }
+
     fn norm(&self, sum: f64) -> f64 {
         kernels::root_mean_square([sum, self.atol.len() as f64])[0]
     }
