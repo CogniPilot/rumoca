@@ -107,6 +107,8 @@
 //! say so with its `start`, and a comparison against another tool is a comparison
 //! of guesses as much as of equations.
 
+mod basis;
+
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
@@ -383,10 +385,10 @@ pub(super) struct InitialProjection {
 /// one is left entirely unplanned, keeping the typed residual failure rather than
 /// silently shipping the parameter's guess as its value.
 ///
-/// The matching is structural, so it is rank-blind: it takes the first augmenting
-/// assignment after preferring rows with fewer unknowns. A chosen block can still
-/// have a numerically singular Jacobian while another assignment would not.
-/// Runtime numerical checks remain required; structural degree is not a rank proof.
+/// Prefer sparse rows. When substitution would use one algebraic twice
+/// to determine different unknowns, select rows on the graph before
+/// substitution. This is still structural. Numerical checks of the blocks
+/// and the complete residual remain necessary.
 pub(super) fn plan_initialization_projection<'dae>(
     space: &InitializationUnknownSpace<'_, 'dae>,
     rows: &[InitialRowIncidence<'dae>],
@@ -422,6 +424,8 @@ pub(super) fn plan_initialization_projection<'dae>(
     for component in connected_components(&incidence) {
         let matched =
             match_component(&component, &space.state_start_confidence).unwrap_or_default();
+        let matched =
+            basis::preserve_shared_reads(space, rows, &mut projection_cache, &component, matched);
         record_component_roles(&component, &matched, &mut row_roles);
         if matched.is_empty() {
             continue;
@@ -571,6 +575,40 @@ fn row_unknowns<'dae>(
     projection_cache: &mut rumoca_eval_dae::ScalarCoordinateProjectionCache<'dae>,
     discrete_reads: DiscreteReads,
 ) -> RowIncidence {
+    let incidence = direct_or_expanded_reads(
+        space,
+        row,
+        projection_cache,
+        discrete_reads,
+        AlgebraicReads::Expand,
+    );
+    match incidence.excluded {
+        None => RowIncidence::Owned {
+            unknowns: incidence.unknowns,
+            algebraic_reads: !incidence.algebraics.is_empty(),
+            held_discretes: incidence.held_discretes,
+        },
+        Some(kind) => RowIncidence::Unowned(if incidence.algebraics.is_empty() {
+            kind
+        } else {
+            solve::InitializationCoordinateKind::Algebraic
+        }),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AlgebraicReads {
+    Direct,
+    Expand,
+}
+
+fn direct_or_expanded_reads<'dae>(
+    space: &InitializationUnknownSpace<'_, 'dae>,
+    row: &InitialRowIncidence<'dae>,
+    projection_cache: &mut rumoca_eval_dae::ScalarCoordinateProjectionCache<'dae>,
+    discrete_reads: DiscreteReads,
+    algebraic_reads: AlgebraicReads,
+) -> InitialIncidence<'dae> {
     let pending = match row {
         InitialRowIncidence::Residual(residual) => vec![residual.clone()],
         InitialRowIncidence::StateValue { terms, .. }
@@ -597,6 +635,7 @@ fn row_unknowns<'dae>(
         held_discretes: false,
         substituted: BTreeSet::new(),
         expanded: BTreeSet::new(),
+        algebraic_reads,
         algebraics: BTreeSet::new(),
         delays: BTreeSet::new(),
         conditions: BTreeSet::new(),
@@ -631,18 +670,7 @@ fn row_unknowns<'dae>(
             incidence.exclude(solve::InitializationCoordinateKind::Unreadable);
         }
     }
-    match incidence.excluded {
-        None => RowIncidence::Owned {
-            unknowns: incidence.unknowns,
-            algebraic_reads: !incidence.algebraics.is_empty(),
-            held_discretes: incidence.held_discretes,
-        },
-        Some(kind) => RowIncidence::Unowned(if incidence.algebraics.is_empty() {
-            kind
-        } else {
-            solve::InitializationCoordinateKind::Algebraic
-        }),
-    }
+    incidence
 }
 
 /// Prove that one MLS §8.6 discrete initial definition reads only coordinates
@@ -736,8 +764,9 @@ struct InitialIncidence<'dae> {
     /// State derivatives already followed, so a derivative that reads itself
     /// through its own defining row terminates.
     expanded: BTreeSet<(u32, usize)>,
-    /// Algebraic coordinates already expanded, including coupled-loop members.
-    algebraics: BTreeSet<(u32, usize)>,
+    algebraic_reads: AlgebraicReads,
+    /// Distinct algebraic coordinates reached, including coupled-loop members.
+    algebraics: BTreeSet<(dae::AlgebraicId<'dae>, usize)>,
     /// Delayed values already followed into their sources.
     delays: BTreeSet<(u32, usize)>,
     conditions: BTreeSet<dae::ConditionId<'dae>>,
@@ -829,7 +858,9 @@ impl<'dae> InitialIncidence<'dae> {
         variable: dae::AlgebraicId<'dae>,
         scalar: usize,
     ) {
-        if !self.algebraics.insert((variable.index(), scalar)) {
+        if !self.algebraics.insert((variable, scalar))
+            || self.algebraic_reads == AlgebraicReads::Direct
+        {
             return;
         }
         match space.derivatives.algebraic_definition(variable, scalar) {
@@ -1007,10 +1038,7 @@ fn match_component(
     // Augment from every unknown in `order`; `None` when a parameter is left
     // without a row.
     let matched_in = |order: &[usize]| {
-        let mut matching = RowUnknownMatching {
-            row_of_unknown: vec![None; unknown_count],
-            unknown_of_row: vec![None; row_count],
-        };
+        let mut matching = RowUnknownMatching::empty(unknown_count, row_count);
         for &start in order {
             if !matching.augment_from(start, &adjacency) && component.unknowns[start].is_parameter()
             {
@@ -1080,6 +1108,13 @@ struct RowUnknownMatching {
 }
 
 impl RowUnknownMatching {
+    fn empty(unknowns: usize, rows: usize) -> Self {
+        Self {
+            row_of_unknown: vec![None; unknowns],
+            unknown_of_row: vec![None; rows],
+        }
+    }
+
     /// Grow the matching by one, starting the alternating search at `start`.
     ///
     /// Returns whether an augmenting path was found. `adjacency` lists, per
