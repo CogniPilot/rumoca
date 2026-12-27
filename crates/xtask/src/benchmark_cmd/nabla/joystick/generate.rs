@@ -115,3 +115,28 @@ pub(super) fn targets(compiler: &Path, data: &Path, worlds: u32) -> Result<()> {
             .arg(rows.to_string()),
     )
 }
+
+pub(super) fn guidance(compiler: &Path, stage: &Path) -> Result<PathBuf> {
+    let dir = stage.join("guidance");
+    fs::create_dir(&dir)?;
+    let library = "VelocityTracking.mo";
+    fs::copy(
+        crate::repo_root()
+            .join("modelica/Rumoca/ReinforcementLearning")
+            .join(library),
+        dir.join(library),
+    )?;
+    let entry = "TrackingGuidance.mo";
+    fs::copy(fixtures().join(entry), dir.join(entry))?;
+    let model = "Rumoca.ReinforcementLearning.TrackingGuidance";
+    checked(
+        Command::new(compiler)
+            .arg("compile")
+            .arg(dir.join(entry))
+            .arg("--source-root")
+            .arg(&dir)
+            .args(["--model", model, "--target", "jax-ode", "--output"])
+            .arg(&dir),
+    )?;
+    Ok(dir.join(format!("{}_jax_ode.py", model.replace('.', "_"))))
+}

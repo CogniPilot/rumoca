@@ -18,6 +18,7 @@ import numpy as np
 from nablapo.cli.train import main
 from nablapo.core import collector
 from nablapo.tasks.joystick.env import HIST, NH
+import tracking_reference
 
 
 class Gather:
@@ -128,8 +129,14 @@ def attach(plan, check):
 
 if __name__ == "__main__":
     witness = sys.argv[2] == "check"
-    checks = attach(sys.argv[1], witness)
-    result = main(sys.argv[3:])
+    if sys.argv[2] != "original":
+        checks = attach(sys.argv[1], witness)
+    guidance = sys.argv[3]
+    if guidance != "-":
+        traced = tracking_reference.attach(guidance)
+    result = main(sys.argv[4:])
+    if guidance != "-" and not traced:
+        raise RuntimeError("the training graph omitted the requested score")
     if witness:
         jax.effects_barrier()
         Path(sys.argv[1]).with_suffix(".checks").write_text(str(len(checks)))

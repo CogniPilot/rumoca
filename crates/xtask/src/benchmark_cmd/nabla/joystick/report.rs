@@ -335,6 +335,7 @@ mod tests {
             compiler: "rumoca".into(),
             trial: Default::default(),
             capture_targets: false,
+            tracking_guidance: false,
         }
     }
 

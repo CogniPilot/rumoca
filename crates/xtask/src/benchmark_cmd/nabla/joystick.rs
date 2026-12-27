@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! A pinned upstream first-order policy optimization task. The optional
-//! comparison changes only the storage used for overlapping histories.
+//! A pinned upstream first-order policy optimization task, with separate
+//! experiments for replay layout, policy cost and surrogate gradients.
 
 mod generate;
 mod report;
@@ -37,6 +37,9 @@ pub(super) struct Run {
     /// Capture the first action-target operation for native replay. Exclude from timing.
     #[arg(long)]
     capture_targets: bool,
+    /// Experiment only. Add Modelica tracking guidance to the actor gradient.
+    #[arg(long, conflicts_with = "capture_targets")]
+    tracking_guidance: bool,
     #[command(flatten)]
     trial: trial::Trial,
 }
@@ -62,23 +65,30 @@ impl Run {
             .env("NABLAPO_CONFIGS", dir.join("configs"))
             .env_remove("DK_ENGINE")
             .env("XLA_PYTHON_CLIENT_PREALLOCATE", "false");
-        let mode = if self.replay == Replay::Check {
-            "check"
-        } else {
-            "shared"
+        let mode = match self.replay {
+            Replay::Check => "check",
+            Replay::Shared => "shared",
+            Replay::Original => "original",
         };
         let plan = stage.path().join("history.bin");
         let source = generate::fixtures();
+        let guidance = self
+            .tracking_guidance
+            .then(|| generate::guidance(&self.compiler, stage.path()))
+            .transpose()?;
         if self.capture_targets {
             cmd.arg(source.join("nablapo_targets.py"))
                 .arg(out.join("targets"));
-        } else if self.replay == Replay::Original {
+        } else if self.replay == Replay::Original && guidance.is_none() {
             cmd.args(["-m", "nablapo.cli.train"]);
         } else {
-            generate::plan(&self.compiler, stage.path())?;
+            if self.replay != Replay::Original {
+                generate::plan(&self.compiler, stage.path())?;
+            }
             cmd.arg(source.join("nablapo_reference.py"))
                 .arg(&plan)
-                .arg(mode);
+                .arg(mode)
+                .arg(guidance.as_deref().unwrap_or(Path::new("-")));
         }
         cmd.args(["configs/demos/joystick_early.toml", "--out"])
             .arg(out)
@@ -89,6 +99,9 @@ impl Run {
             .arg(format!("learner.collector.envs={}", self.collectors));
         self.trial.configure(&mut cmd);
         checked(&mut cmd)?;
+        if let Some(module) = guidance {
+            fs::copy(module, out.join("tracking.py"))?;
+        }
         if self.replay == Replay::Check {
             fs::copy(plan.with_extension("checks"), out.join("history.checks"))?;
         }
@@ -101,7 +114,9 @@ impl Run {
 
     pub(super) fn metadata(&self, out: &Path, log: &str) -> Result<bool> {
         let title = match self.replay {
-            Replay::Original if self.trial.modified() => "NablaPO policy experiment",
+            Replay::Original if self.trial.modified() || self.tracking_guidance => {
+                "NablaPO policy experiment"
+            }
             Replay::Original => "NablaPO reference",
             Replay::Shared => "NablaPO with Rumoca replay",
             Replay::Check => "NablaPO with replay checks (diagnostic only)",
@@ -141,6 +156,17 @@ impl Run {
             self.collectors, self.seed
         );
         self.trial.describe();
+        let guide = out.join("tracking.py");
+        if self.tracking_guidance {
+            let digest = format!("{:x}", Sha256::digest(fs::read(guide)?));
+            ensure!(
+                digest == "a6ad0769af09f517f9a24dd93d2775ab7df4e9e6192256ec7b3c34c12c98b43b",
+                "unrecognized tracking score"
+            );
+            println!("Gradient experiment with Modelica velocity tracking guidance");
+        } else {
+            ensure!(!guide.try_exists()?, "unexpected gradient experiment");
+        }
         report::verify(self, out, log)?;
         report::capture(self, &out.join("targets"))?;
         if self.capture_targets {

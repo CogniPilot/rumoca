@@ -3,8 +3,9 @@
 This experiment runs the [NablaPO joystick recipe](https://github.com/sailab-ai/NablaPO/blob/7519cca7154688844a46f1864e962f509298730f/configs/demos/joystick_early.toml)
 from [Lu et al.](https://arxiv.org/abs/2611.39503) with its NablaEngine
 forest backend. It is separate from the [shared PPO learner](../README.md).
-The original and shared modes both run the external JAX trainer. Only the
-history address calculation in shared mode comes from Modelica.
+The original and shared modes both run the external JAX trainer. Modelica
+supplies history addresses in shared mode and an optional tracking score
+for the gradient experiment.
 
 ## Reproduction
 
@@ -102,6 +103,25 @@ cargo xtask verify nabla "$NABLAPO" "$out/compact" --python "$NABLAPO_PY" \
 Compare learning curves on the training clock. Timing the smaller policy
 alone cannot establish a compiler speedup. To isolate the effect of replay,
 run each architecture once per layout with the same dimensions and seed.
+
+## Gradient experiment
+
+Add `--tracking-guidance` to either replay layout and repeat it when
+verifying the report. Keep all other options fixed in the paired run.
+The Modelica function `VelocityTracking.broadTracking` computes a Cauchy
+score. [TrackingGuidance.mo](TrackingGuidance.mo) uses a speed scale of
+1 m/s and a weight of 0.5. The benchmark compiles the function through
+the JAX ODE target and checks the emitted module against the registered
+experiment. The comparison adapter restores the trainer's FP32 precision
+before tracing the score.
+
+For the coarse planar tracking term, the adapter adds the score minus
+a copy with a stopped gradient. The added value is zero for finite inputs.
+The derivative contributes velocity guidance even where the exponential
+tracking term is flat. This is a biased training gradient. It changes the
+optimization algorithm, so compare time to the original walking thresholds
+and report it separately from fixed-work throughput. The command
+distribution, scalar rewards and evaluation procedure stay unchanged.
 
 ## Native target verification
 
