@@ -15,26 +15,33 @@ mod storage;
 mod train;
 mod verify;
 
+use clap::Parser;
 use rumoca_exec_cuda::{CUdeviceptr as Ptr, CUstream, CudaDriver};
 use sample::Sample;
 use std::{
-    env,
     error::Error,
     path::{Path, PathBuf},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn execute(
-    driver: &CudaDriver,
-    cubin: &Path,
-    library: &Path,
-    fit: &Path,
-    sample: &Sample,
-) -> Result<()> {
-    let module = driver.load_cubin(cubin)?;
-    let blas = blas::Blas::open(driver, library)?;
-    let store = storage::Storage::new(driver, sample)?;
+#[derive(Parser)]
+struct Args {
+    cubin: PathBuf,
+    targets: PathBuf,
+    library: PathBuf,
+    /// Also compute discarded cotangents of frozen features for comparison.
+    #[arg(long)]
+    full_adjoint: bool,
+    /// Recompute slopes from saved pre-bias BF16 products and FP32 biases.
+    #[arg(long)]
+    recompute: bool,
+}
+
+fn execute(driver: &CudaDriver, args: &Args, fit: &Path, sample: &Sample) -> Result<()> {
+    let module = driver.load_cubin(&args.cubin)?;
+    let blas = blas::Blas::open(driver, &args.library)?;
+    let store = storage::Storage::new(driver, sample, args.full_adjoint, args.recompute)?;
     let reset = store.reset(driver, &sample.network)?;
     let first = train::build(driver, module, &blas, sample, &store, &sample.rates[..1])?;
     let full = train::build(driver, module, &blas, sample, &store, &sample.rates)?;
@@ -91,12 +98,13 @@ fn execute(
 }
 
 fn main() -> Result<()> {
-    let args: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
-    let [cubin, targets, library] = args.as_slice() else {
-        return Err("expected CUBIN TARGETS_DIR CUBLAS_LIBRARY".into());
-    };
-    let fit = targets.with_file_name("fit");
-    let sample = Sample::load(targets, &fit)?;
+    let args = Args::parse();
+    let fit = args.targets.with_file_name("fit");
+    let sample = Sample::load(&args.targets, &fit)?;
+    println!(
+        "full_adjoint={} recompute={}",
+        args.full_adjoint, args.recompute
+    );
     println!(
         "rows={} batch={} steps={} parameters={}",
         sample.observed,
@@ -105,5 +113,5 @@ fn main() -> Result<()> {
         sample.initial.len()
     );
     let driver = CudaDriver::new()?;
-    driver.in_context(|| execute(&driver, cubin, library, &fit, &sample))
+    driver.in_context(|| execute(&driver, &args, &fit, &sample))
 }

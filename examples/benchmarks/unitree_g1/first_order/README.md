@@ -194,3 +194,10 @@ and moments outside each interval. The targets, sampled row IDs and
 rates are inputs. This measurement excludes simulation, the simulator
 adjoint, target generation, sampling, critic training, construction of
 the graph and transfers.
+
+The default pullback computes just the latent columns at the decoder
+input. The remaining columns end at fixed observations. Use
+`--full-adjoint` to time their derivatives as well. Use `--recompute`
+to retain BF16 products and re-evaluate activation slopes on the
+backward sweep instead of storing one FP32 slope per neuron. Both
+choices use the same captured rows and numerical checks.

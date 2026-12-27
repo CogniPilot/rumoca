@@ -109,6 +109,20 @@ impl Network {
         Ok(())
     }
 
+    /// A trainable predecessor contributes the first columns of this
+    /// layer's inputs. The rest are observations, fixed during fitting.
+    /// The weight gradient still consumes every column of the primal.
+    pub(super) fn adjoint_columns(&self, index: usize, full: bool) -> u32 {
+        if index == 0 {
+            return 0;
+        }
+        if full {
+            self.layers[index].inputs
+        } else {
+            self.layers[index - 1].outputs
+        }
+    }
+
     pub(super) fn widest(&self) -> u32 {
         self.layers
             .iter()
@@ -131,6 +145,11 @@ mod tests {
         );
         assert_eq!(net.parameters, 8 * 11 + 12 * 3 + 83 * 61 + 62 * 12);
         assert_eq!(net.decoder, 2);
+        assert_eq!(net.adjoint_columns(0, false), 0);
+        assert_eq!(net.adjoint_columns(1, false), 11);
+        assert_eq!(net.adjoint_columns(2, false), 3);
+        assert_eq!(net.adjoint_columns(2, true), 82);
+        assert_eq!(net.adjoint_columns(3, false), 61);
         assert_eq!(net.layers[1].activation, Activation::Tanh);
         assert_eq!(net.layers[1].stride, 82);
         assert_eq!(net.layers[2].start, 8 * 11 + 12 * 3);

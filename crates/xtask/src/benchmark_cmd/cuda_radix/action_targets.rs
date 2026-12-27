@@ -22,6 +22,12 @@ pub(crate) struct Args {
     /// Trusted cuBLAS shared library for regression replay.
     #[arg(long)]
     cublas: Option<PathBuf>,
+    /// Benchmark the full input derivative including fixed observations.
+    #[arg(long, requires = "cublas")]
+    full_adjoint: bool,
+    /// Store pre-bias matrix products and recompute activation slopes.
+    #[arg(long, requires = "cublas")]
+    recompute: bool,
     /// The targets subdirectory recorded by verify nabla ... joystick --capture-targets.
     #[arg(long)]
     capture: Option<PathBuf>,
@@ -72,6 +78,10 @@ impl Stage {
 }
 
 pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
+    ensure!(
+        args.stage == Stage::Regression || args.cublas.is_none(),
+        "only regression accepts --cublas, --full-adjoint and --recompute"
+    );
     let start = Instant::now();
     let output = &args.output;
     fs::create_dir(output)?;
@@ -137,6 +147,12 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
                 anyhow::bail!("expected --cublas for actor regression");
             };
             replay.arg(library.canonicalize()?);
+            if args.full_adjoint {
+                replay.arg("--full-adjoint");
+            }
+            if args.recompute {
+                replay.arg("--recompute");
+            }
         }
         checked(&mut replay)?;
     }

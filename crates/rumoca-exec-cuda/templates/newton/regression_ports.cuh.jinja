@@ -53,22 +53,26 @@ extern "C" __global__ void fit_cast(const float* value, Packed* result, unsigned
     if (i < size) result[i] = __float2bfloat16(value[i]);
 }
 
+__device__ __forceinline__ void fit_pair(
+    Packed product, const float* bias, int64_t kind, float* pair, FitState* state) {
+    float x = __bfloat162float(product);
+    const void* inputs[] = {&x,bias,&kind};
+    void* outputs[] = {pair};
+    if (RMC_FIT_ACT(inputs,outputs,nullptr)) atomicOr(&state->error,1u);
+}
+
 extern "C" __global__ void fit_activate(
     const Packed* product, const float* bias, Packed* next, float* slope, float* prediction,
     unsigned rows, unsigned columns, unsigned stride, unsigned activation, FitState* state) {
     unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= rows*columns) return;
-    float x = __bfloat162float(product[i]);
-    int64_t kind = activation;
-    const void* inputs[] = {&x,bias+i%columns,&kind};
     float pair[2];
-    void* outputs[] = {pair};
-    if (RMC_FIT_ACT(inputs,outputs,nullptr)) atomicOr(&state->error,1u);
+    fit_pair(product[i],bias+i%columns,activation,pair,state);
     if (prediction) {
         prediction[i] = pair[0];
     } else {
         next[(i/columns)*stride+i%columns] = __float2bfloat16(pair[0]);
-        slope[i] = pair[1];
+        if (slope) slope[i] = pair[1];
     }
 }
 
@@ -99,9 +103,10 @@ extern "C" __global__ void fit_loss(
 
 // Pull through the activation, gather the unrounded bias derivative and
 // pack the two matrix-product seeds. Each grid tile owns 32 columns.
-extern "C" __global__ void fit_pull(
+extern "C" __global__ void fit_pull_saved(
     const Packed* incoming, const float* slope, const float* seed, Packed* delta,
-    float* partial, unsigned rows, unsigned columns, unsigned stride) {
+    float* partial, unsigned rows, unsigned columns, unsigned stride,
+    const Packed* product, const float* bias, unsigned activation, FitState* state) {
     __shared__ float block[8][32];
     unsigned t = threadIdx.x, lane = t%32, warp = t/32;
     unsigned j = blockIdx.x*32 + lane;
@@ -109,7 +114,10 @@ extern "C" __global__ void fit_pull(
     if (j < columns) {
         for (unsigned r = blockIdx.y*8+warp; r < rows; r += gridDim.y*8) {
             unsigned i = r*columns+j;
-            float g = seed ? seed[i] : __bfloat162float(incoming[r*stride+j])*slope[i];
+            float pair[2];
+            if (!seed && !slope) fit_pair(product[i],bias+j,activation,pair,state);
+            float g = seed ? seed[i] :
+                __bfloat162float(incoming[r*stride+j]) * (slope ? slope[i] : pair[1]);
             sum += g;
             delta[i] = __float2bfloat16(g);
         }

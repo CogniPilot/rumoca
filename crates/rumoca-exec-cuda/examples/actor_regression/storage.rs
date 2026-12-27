@@ -29,9 +29,11 @@ pub(super) struct Batch {
 pub(super) struct Tape {
     pub(super) input: Ptr,
     pub(super) slope: Ptr,
+    pub(super) product: Ptr,
 }
 
 pub(super) struct Storage {
+    pub(super) full_adjoint: bool,
     pub(super) data: Batch,
     pub(super) before: Ptr,
     pub(super) params: Ptr,
@@ -85,7 +87,12 @@ fn upload(driver: &CudaDriver, values: &[f32]) -> Result<Ptr> {
 }
 
 impl Storage {
-    pub(super) fn new(driver: &CudaDriver, sample: &Sample) -> Result<Self> {
+    pub(super) fn new(
+        driver: &CudaDriver,
+        sample: &Sample,
+        full_adjoint: bool,
+        recompute: bool,
+    ) -> Result<Self> {
         let net = &sample.network;
         let n = sample.batch as usize;
         let max_width = net.widest() as usize;
@@ -99,14 +106,25 @@ impl Storage {
             .max()
             .unwrap();
         let mut tape = Vec::new();
+        let scratch = packed(2 * n * max_width)?;
         for layer in &net.layers {
             tape.push(Tape {
                 input: packed(2 * n * layer.inputs as usize)?,
-                slope: real(2 * n * layer.outputs as usize)?,
+                slope: if recompute {
+                    0
+                } else {
+                    real(2 * n * layer.outputs as usize)?
+                },
+                product: if recompute {
+                    packed(2 * n * layer.outputs as usize)?
+                } else {
+                    scratch
+                },
             });
         }
         let cells = n * net.actions as usize;
         Ok(Self {
+            full_adjoint,
             data: Batch::new(driver, sample)?,
             before: upload(driver, &sample.initial)?,
             params: real(count)?,
@@ -120,7 +138,7 @@ impl Storage {
             seed: real(2 * cells)?,
             loss: real(cells)?,
             losses: real(sample.rates.len())?,
-            product: packed(2 * n * max_width)?,
+            product: scratch,
             delta: packed(2 * n * max_width)?,
             grad_a: packed(max_weights)?,
             grad_b: packed(max_weights)?,

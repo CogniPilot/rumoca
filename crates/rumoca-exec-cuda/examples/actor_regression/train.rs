@@ -81,7 +81,7 @@ impl Pass<'_> {
             plan.product(
                 Matrix::new(b.tape[i].input, rows, l.inputs),
                 Matrix::new(bf16(b.packed, l.start), l.inputs, l.outputs),
-                Matrix::new(b.product, rows, l.outputs),
+                Matrix::new(b.tape[i].product, rows, l.outputs),
             );
             let next = b.tape.get(i + 1).map(|t| t.input);
             let prediction = if next.is_none() { b.prediction } else { 0 };
@@ -89,7 +89,7 @@ impl Pass<'_> {
                 "fit_activate",
                 rows * l.outputs,
                 vec![
-                    A(b.product),
+                    A(b.tape[i].product),
                     A(fp32(b.params, l.start + l.weights())),
                     A(next.unwrap_or(0)),
                     A(b.tape[i].slope),
@@ -135,7 +135,7 @@ impl Pass<'_> {
         };
         let tiles = BIAS_TILES.min((2 * n).div_ceil(8));
         plan.grid(
-            "fit_pull",
+            "fit_pull_saved",
             [l.outputs.div_ceil(32), tiles, 1],
             vec![
                 A(b.product),
@@ -145,7 +145,11 @@ impl Pass<'_> {
                 A(b.partial),
                 U(2 * n),
                 U(l.outputs),
-                U(l.stride),
+                U(if b.full_adjoint { l.stride } else { l.outputs }),
+                A(t.product),
+                A(fp32(b.params, l.start + l.weights())),
+                U(l.activation as u32),
+                A(b.state),
             ],
         )?;
 
@@ -171,11 +175,12 @@ impl Pass<'_> {
                 U(tiles),
             ],
         )?;
-        if index > 0 {
+        let columns = self.net.adjoint_columns(index, b.full_adjoint);
+        if columns > 0 {
             plan.product(
                 Matrix::new(b.delta, 2 * n, l.outputs),
-                Matrix::new(bf16(b.packed, l.start), l.inputs, l.outputs).transpose(),
-                Matrix::new(b.product, 2 * n, l.inputs),
+                Matrix::new(bf16(b.packed, l.start), columns, l.outputs).transpose(),
+                Matrix::new(b.product, 2 * n, columns),
             );
         }
         Ok(())
