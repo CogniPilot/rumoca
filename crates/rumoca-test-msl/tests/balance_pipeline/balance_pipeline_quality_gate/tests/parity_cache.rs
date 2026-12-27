@@ -233,6 +233,29 @@ fn the_tracked_list_excuses_heating_system_as_a_reference_failure() {
     );
 }
 
+/// The tracked list excuses the DC braking machine, whose OMC run stops on an
+/// assertion right after initialization, and no other machine example with it.
+#[test]
+fn the_tracked_list_excuses_dc_braking_as_a_reference_failure() {
+    const DC_BRAKING: &str =
+        "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_DCBraking";
+    let tracked = tracked_trace_exceptions().expect("tracked exceptions");
+    assert_eq!(
+        omc_assertion_failure_refusal(&assertion_parity(1, &[DC_BRAKING]), &tracked),
+        None
+    );
+    assert!(
+        omc_assertion_failure_refusal(
+            &assertion_parity(
+                1,
+                &["Modelica.Electrical.Machines.Examples.InductionMachines.IMC_Initialize"]
+            ),
+            &tracked
+        )
+        .is_some()
+    );
+}
+
 #[test]
 fn sanitize_simulation_parity_cache_payload_strips_rumoca_metrics() {
     let payload = json!({
