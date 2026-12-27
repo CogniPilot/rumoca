@@ -295,7 +295,7 @@ pub(super) fn literal_pattern_indices<'dae>(
         .enumerate()
         .map(|(axis, subscript)| match subscript {
             dae::SubscriptView::Index { expression, .. } => {
-                let index = literal_integer(view, expression)?;
+                let index = scalar_selection::literal_integer(view, expression)?;
                 (index > 0 && index <= i64::from(*dimensions.get(axis)?)).then_some(Some(index))
             }
             dae::SubscriptView::Whole { .. } => Some(None),

@@ -4,6 +4,8 @@ mod dependencies;
 mod domain_context;
 mod error;
 mod fold_graph;
+mod forwarded_components;
+pub use forwarded_components::ForwardedComponents;
 mod fold_nodes;
 mod fold_points;
 mod function_conditionals;

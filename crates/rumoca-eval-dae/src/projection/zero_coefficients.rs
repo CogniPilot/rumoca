@@ -191,14 +191,16 @@ impl<'dae> ZeroCoefficients<'dae> {
                 let (element, scalar) = scalar_selection::array_scalar(view, elements, scalar);
                 self.prove(view, element, scalar, reach, active)
             }
-            dae::ExpressionOperation::Index { base, subscripts } => literal_index_scalar(
-                view,
-                base,
-                subscripts,
-                node.value_type().dimensions(),
-                scalar,
-            )
-            .is_some_and(|scalar| self.prove(view, base, scalar, reach, active)),
+            dae::ExpressionOperation::Index { base, subscripts } => {
+                scalar_selection::literal_index_scalar(
+                    view,
+                    base,
+                    subscripts,
+                    node.value_type().dimensions(),
+                    scalar,
+                )
+                .is_some_and(|scalar| self.prove(view, base, scalar, reach, active))
+            }
             dae::ExpressionOperation::Builtin {
                 builtin: dae::PureBuiltin::Transpose,
                 arguments,
@@ -389,43 +391,6 @@ impl<'dae> ZeroCoefficients<'dae> {
         self.removable.insert(expression, removable);
         removable
     }
-}
-
-fn literal_integer<'dae>(view: dae::DaeView<'dae>, expression: dae::ExprId<'dae>) -> Option<i64> {
-    match view.expression(expression)?.operation() {
-        dae::ExpressionOperation::Literal(dae::DaeLiteral::Integer(value)) => Some(*value),
-        _ => None,
-    }
-}
-
-/// The base scalar a literal-subscript selection reads for result `scalar`.
-fn literal_index_scalar<'dae>(
-    view: dae::DaeView<'dae>,
-    base: dae::ExprId<'dae>,
-    subscripts: dae::SubscriptsView<'dae>,
-    result_dimensions: &[u32],
-    scalar: usize,
-) -> Option<usize> {
-    let base_dimensions = view.expression(base)?.value_type().dimensions();
-    let result = row_major_coordinates(result_dimensions, scalar)?;
-    let mut result_axis = 0;
-    let mut coordinates = Vec::with_capacity(base_dimensions.len());
-    for (axis, &extent) in base_dimensions.iter().enumerate() {
-        match subscripts.get(axis) {
-            Some(dae::SubscriptView::Index { expression, .. }) => {
-                let index = literal_integer(view, expression)?;
-                let coordinate = u32::try_from(index.checked_sub(1)?).ok()?;
-                (coordinate < extent).then_some(())?;
-                coordinates.push(coordinate);
-            }
-            Some(dae::SubscriptView::Whole { .. }) | None => {
-                coordinates.push(*result.get(result_axis)?);
-                result_axis += 1;
-            }
-            Some(dae::SubscriptView::Slice { .. }) => return None,
-        }
-    }
-    flatten_coordinates(base_dimensions, &coordinates)
 }
 
 /// The scalar of a matrix whose transpose is read at result `scalar`.
