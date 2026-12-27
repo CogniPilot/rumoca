@@ -131,6 +131,28 @@ pub(crate) fn canonicalize_flat_enum_literals(
     for algorithm in &mut flat.initial_algorithms {
         canonicalize_statements(&mut algorithm.statements, &enum_literals, &variable_names);
     }
+
+    // A function body holds literals of its own and the values of package
+    // constants substituted into it, which keep the spelling of their
+    // declaring scope; both name the catalog literal by declaration.
+    for function in flat.functions.values_mut() {
+        let parameters: FxHashSet<VarName> = function
+            .inputs
+            .iter()
+            .chain(function.outputs.iter())
+            .chain(function.locals.iter())
+            .map(|parameter| VarName::new(parameter.name.as_str()))
+            .collect();
+        for parameter in function
+            .inputs
+            .iter_mut()
+            .chain(function.outputs.iter_mut())
+            .chain(function.locals.iter_mut())
+        {
+            canonicalize_optional_expr(parameter.default.as_mut(), &enum_literals, &parameters);
+        }
+        canonicalize_statements(&mut function.body, &enum_literals, &parameters);
+    }
 }
 
 fn canonicalize_structured_templates(
