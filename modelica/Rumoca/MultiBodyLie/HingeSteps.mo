@@ -142,7 +142,7 @@ package HingeSteps "Independent row operations on a floating-base tree"
   end candidate;
 
   function manifold
-    import M = Rumoca.Collision.CapsuleManifold;
+    import M = Rumoca.MultiBodyLie.CapsuleManifold;
     input Real a[8], b[8];
     input Boolean floorPair;
     output Real result[28] "Two positions, three basis vectors, gap and one-based endpoint per frame";
