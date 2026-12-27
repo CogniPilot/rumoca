@@ -88,6 +88,18 @@ pub fn array_group_floors<E>(
     Ok(floors)
 }
 
+fn named_excursions(channels: &[ChannelDeviationMetric]) -> Vec<ExcursionChannel> {
+    channels
+        .iter()
+        .filter_map(|channel| {
+            Some(ExcursionChannel {
+                name: channel.name.clone(),
+                class: channel.reference_excursion?.class,
+            })
+        })
+        .collect()
+}
+
 /// The model's metric from the comparisons of its batches.
 ///
 /// The batches' channels are merged in name order, the order a single
@@ -119,15 +131,7 @@ pub fn finish_model_comparison(
     channels.sort_by(|a, b| a.name.cmp(&b.name));
     undefined_phasor_channels.sort();
     unbounded_channels.sort();
-    let excursion_channels = channels
-        .iter()
-        .filter_map(|channel| {
-            Some(ExcursionChannel {
-                name: channel.name.clone(),
-                class: channel.reference_excursion?.class,
-            })
-        })
-        .collect::<Vec<_>>();
+    let excursion_channels = named_excursions(&channels);
     contradicted_reference_angles.sort();
     let (reference_defects, candidate_coverage_gaps) =
         split_verdicts(&channels, contradicted_reference_angles, coverage);
@@ -169,6 +173,11 @@ pub fn finish_model_comparison(
         .sum::<f64>();
     let initial_condition = initial_condition_stats(&channels);
     let channel_total = compared_variables.max(1) as f64;
+    let event_pulse_channels = channels
+        .iter()
+        .filter(|m| !m.event_pulses.is_empty())
+        .cloned()
+        .collect();
     let worst_variables = channels.into_iter().take(10).collect();
 
     Ok(ModelDeviationMetric {
@@ -192,6 +201,7 @@ pub fn finish_model_comparison(
         undefined_phasor_channels,
         unbounded_channels,
         excursion_channels,
+        event_pulse_channels,
         reference_defects,
         candidate_coverage_gaps,
     })

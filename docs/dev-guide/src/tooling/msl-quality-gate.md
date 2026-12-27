@@ -209,6 +209,27 @@ the channel's normalization scale, and marks it `exact_zero` in
 that bound and stays a full disagreement. A channel that is exactly zero in
 neither tool is scored as before.
 
+### Two-sided event pulses
+
+An ideal switch can produce a short power pulse many orders of magnitude
+above its ordinary load. On a continuous channel, the comparator recognizes
+an isolated peak using the same height test as for a reference spike.
+A pulse requires both the incoming and settled observations at the jump
+in both tools. OMC must supply both rows at one timestamp. Rumoca’s rows
+must describe one event instant under the host timing rule. The next
+observation must be at the same time in both tools. An extra observation
+between the openings, a missing pulse or a different return time keeps
+the ordinary scoring rule.
+
+For a complete pairing, the comparator splits the original integral into
+the background and each opening through its return. It divides the pulse
+integral by the reference jump height and duration. It also measures the
+relative peak and timing errors separately. The incoming and return
+values and the background retain the original channel scale. The largest
+of these errors decides the band. The model’s `event_pulse_channels`
+records the raw integral, percentiles and scale alongside the times, peak
+values, and errors for every pulse. No row is shifted or dropped.
+
 ### Reviewed stage drops
 
 A model that the watchdog still kills after its stage is re-measured with a
