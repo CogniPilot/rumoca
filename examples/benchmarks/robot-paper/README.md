@@ -56,7 +56,14 @@ newer changes. Rerun the acquisition on the publication revision.
   At 4,096 worlds E measured 517,001 versus 472,089 transitions/s
   (1.095×, paired 95% interval 1.071–1.114). At one world it measured
   1,333 versus 1,242 (1.074×, 1.066–1.082).
-  Table 5 reports A and B. C through E are follow-ups. Compare backends
+  Replication F retained E’s launch policy and enabled compact Integer
+  deployment. Two identical collision lookup tables fell from 16,064
+  to 2,008 bytes in total. At 4,096 worlds F measured 530,894 versus
+  482,643 transitions/s (1.100×, 1.092–1.107). At one world it measured
+  1,326 versus 1,222 (1.085×, 1.057–1.107). All 16 trajectory manifests
+  still matched E. Those intervals measure the difference between
+  backends, so the change from E to F needs its own paired experiment.
+  Table 5 reports A and B. C through F are follow-ups. Compare backends
   within a series. Hardware load and the shared learner changed between
   acquisitions, so cross-series differences cannot isolate a layout effect.
 - `g1-ppo-inputs.tsv` identifies the starting tensors, external library,
