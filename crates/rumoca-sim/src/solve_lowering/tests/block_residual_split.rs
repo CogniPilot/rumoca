@@ -295,27 +295,36 @@ fn fourbar1_splits_are_exact() {
     );
     let model = lower(&dae);
     assert!(check_splits("Fourbar1", &model) >= 1);
-    // Every multi-row affine block of Fourbar1 shares residual programs across
-    // its rows, so its passes evaluate the shared output selection once per
-    // program and never the per-row batch.
+    // Each multi-row block can evaluate its shared residual programs once
+    // per pass. The fused kernel must keep exactly those programs.
+    let implicit =
+        rumoca_eval_solve::to_scalar_program_block(&model.problem.continuous.implicit_rhs)
+            .expect("scalar residual programs");
+    let source = solve::ProjectionKernelSource::new(&implicit);
     let structures = model.artifacts.continuous.structural.algebraic_projection();
-    let blocks = &model
+    let blocks = model
         .problem
         .continuous
         .algebraic_projection_plan
         .blocks
         .scalar_blocks();
-    assert!(
-        blocks
-            .iter()
-            .zip(structures)
-            .filter(|(block, _)| block.rows.len() > 1)
-            .all(|(_, structure)| structure.residual_output_evaluation().is_some())
-    );
+    assert_eq!(blocks.len(), structures.len());
+    for (block, structure) in blocks.iter().zip(structures) {
+        if block.rows.len() < 2 {
+            continue;
+        }
+        let selection = structure
+            .residual_output_evaluation()
+            .expect("shared residual selection");
+        let kernel = source.for_rows(&block.rows).expect("fused residual kernel");
+        assert_eq!(kernel.programs().len(), selection.programs().len());
+    }
     let (native, counts) = assert_trajectory_exact("Fourbar1", &dae);
-    // Shared multi-output programs give its blocks no fused residual entry, so
-    // native passes keep evaluating their splits.
-    assert!(native.calls > 0, "{native:?}");
-    assert_eq!(native.batched_rows, 0, "{native:?}");
-    assert!(counts.calls > 0 && counts.fallbacks == 0, "{counts:?}");
+    // Native passes use the fused entry. The interpreter still exercises
+    // both parts of the split without falling back to unsplit evaluation.
+    assert_eq!(native, rumoca_solver::BlockResidualSplitCounts::default());
+    assert!(counts.calls > 0, "{counts:?}");
+    assert!(counts.invariant_evaluations >= counts.calls, "{counts:?}");
+    assert!(counts.dependent_evaluations >= counts.calls, "{counts:?}");
+    assert_eq!(counts.fallbacks, 0, "{counts:?}");
 }
