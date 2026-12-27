@@ -390,12 +390,20 @@ impl MslParityMeasurement {
     /// run has no comparator reading: SPEC 0033 requires an unmeasured Tier 2
     /// run to fail rather than report a number.
     pub(crate) fn gate_failure_reason(&self) -> Option<String> {
-        let reason = self.unmeasured_reason()?;
-        Some(format!(
-            "{PARITY_UNMEASURED_HEADLINE} over every sim_ok trace ({}); a Tier 2 run \
-             without comparator bands reports no parity number",
-            reason.detail()
-        ))
+        self.required_gate_input().err()
+    }
+
+    /// A baseline comparison requires the comparator reading before it can
+    /// consult the model states derived from that reading.
+    pub(super) fn required_gate_input(&self) -> Result<&MslParityGateInput, String> {
+        match self {
+            Self::Measured { input, .. } => Ok(input),
+            Self::Unmeasured(reason) => Err(format!(
+                "{PARITY_UNMEASURED_HEADLINE} over every sim_ok trace ({}); a Tier 2 run \
+                 without comparator bands reports no parity number",
+                reason.detail()
+            )),
+        }
     }
 }
 
@@ -790,6 +798,7 @@ mod tests {
         assert_eq!(measurement.strict_high_models(), Some(38));
         assert_eq!(measurement.models_compared(), Some(48));
         assert!(measurement.gate_failure_reason().is_none());
+        assert!(measurement.required_gate_input().is_ok());
     }
 
     #[test]
@@ -822,6 +831,7 @@ mod tests {
         let reason = measurement
             .gate_failure_reason()
             .expect("an unmeasured Tier 2 run must fail the gate");
+        assert_eq!(measurement.required_gate_input().unwrap_err(), reason);
         assert!(reason.contains(PARITY_UNMEASURED_HEADLINE));
         assert!(reason.contains("/tmp/omc_simulation_reference.json"));
     }

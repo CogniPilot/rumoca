@@ -99,10 +99,7 @@ pub(super) fn omc_sim_reference_timeout_secs() -> u64 {
 }
 /// Force low-impact OpenMP/BLAS threading in OMC child processes.
 pub(super) const OMC_PARITY_THREADS_DEFAULT: usize = 1;
-/// Version 7 records a reviewed non-identifiable discrete-flag and internal-node
-/// boundary without changing any baseline floor. Earlier reference-convergence
-/// and conditioned-observable boundaries and version 4's source-static partial
-/// roster remain pinned.
+/// The version shared by baseline migrations and the current evidence.
 pub(super) const MSL_QUALITY_GATE_VERSION: u32 = 26;
 pub(super) const MSL_QUALITY_RUN_SCOPE_FULL: &str = "full";
 pub(super) const MSL_QUALITY_RUN_SCOPE_PARTIAL: &str = "partial";
@@ -1830,7 +1827,9 @@ pub(super) fn enforce_msl_quality_gate(
     let gate_input = MslQualityGateInput::from(summary);
     let baseline_path = msl_quality_baseline_path();
     let baseline = load_msl_quality_baseline(&baseline_path)?;
-    let parity_input = measurement.gate_input();
+    let parity_input = measurement
+        .required_gate_input()
+        .map_err(io::Error::other)?;
     let per_model = per_model_verdict(&baseline_path)?;
     let mut failures = match &per_model {
         Some(verdict) => {
