@@ -100,7 +100,7 @@ pub(super) fn omc_sim_reference_timeout_secs() -> u64 {
 /// Force low-impact OpenMP/BLAS threading in OMC child processes.
 pub(super) const OMC_PARITY_THREADS_DEFAULT: usize = 1;
 /// The version shared by baseline migrations and the current evidence.
-pub(super) const MSL_QUALITY_GATE_VERSION: u32 = 26;
+pub(super) const MSL_QUALITY_GATE_VERSION: u32 = 29;
 pub(super) const MSL_QUALITY_RUN_SCOPE_FULL: &str = "full";
 pub(super) const MSL_QUALITY_RUN_SCOPE_PARTIAL: &str = "partial";
 pub(super) const MSL_QUALITY_BASELINE_FILE_REL: &str = "tests/msl_tests/msl_quality_baseline.json";

@@ -2,19 +2,6 @@
   "schema": "msl_trace_exceptions_v2",
   "exceptions": [
     {
-      "model_name": "Modelica.Clocked.Examples.Elementary.BooleanSignals.Sample2",
-      "kind": "reference_failure",
-      "reason": "OMC a96aa1a-cmake reports an internal backend error for this model (BackendDAETransform.analyseStrongComponentBlock: purely discrete algebraic loop through xor, xor1, sample2 and hold1), so the parity harness records the reference as an error. OMC still writes a result file after the error; the Rumoca trace agrees with it exactly on every shared channel. This is a reference-generation failure, not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "OMC log: Internal error BackendDAETransform.analyseStrongComponentBlock failed (Purely discrete algebraic loops cannot be solved by iterative processes)",
-          "harness omc_simulation_reference status: error",
-          "Rumoca vs the OMC-written result: 14 of 14 shared channels, max abs difference 0 over t in [0, 0.2]"
-        ],
-        "artifact": "msl:Modelica.Clocked.Examples.Elementary.BooleanSignals.Sample2"
-      }
-    },
-    {
       "model_name": "Modelica.Clocked.Examples.Elementary.BooleanSignals.TickBasedPulse",
       "kind": "reference_failure",
       "reason": "OMC a96aa1a-cmake reports an internal error transforming the clocked equation pulse.startOutput = previous(pulse.counter) >= pulse.startTick - 1 to residual form, so the parity harness records the reference as an error. OMC still simulates and writes a result; the Rumoca trace agrees with it exactly and with the tick sequence computed by hand from MLS section 16 (widthTicks=2, periodTicks=4, startTick=2). This is a reference-generation failure, not strict-high credit.",
@@ -26,19 +13,6 @@
           "pulse.y at ticks 0, 0.1, ..., 0.7: false, true, true, false, false, true, true, false in both traces and by hand"
         ],
         "artifact": "msl:Modelica.Clocked.Examples.Elementary.BooleanSignals.TickBasedPulse"
-      }
-    },
-    {
-      "model_name": "Modelica.Clocked.Examples.Elementary.IntegerSignals.Sample2",
-      "kind": "reference_failure",
-      "reason": "OMC a96aa1a-cmake reports an internal backend error for this model (BackendDAETransform.analyseStrongComponentBlock: purely discrete algebraic loop), so the parity harness records the reference as an error. OMC still writes a result file after the error; the Rumoca trace agrees with it exactly on every shared channel. This is a reference-generation failure, not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "OMC log: Internal error BackendDAETransform.analyseStrongComponentBlock failed (Purely discrete algebraic loops cannot be solved by iterative processes)",
-          "harness omc_simulation_reference status: error",
-          "Rumoca vs the OMC-written result: 14 of 14 shared channels, max abs difference 0 over t in [0, 0.2]"
-        ],
-        "artifact": "msl:Modelica.Clocked.Examples.Elementary.IntegerSignals.Sample2"
       }
     },
     {
@@ -91,31 +65,6 @@
           "only non-high channel: switch1.LossPower",
           "opening spike 2.3247705375e8 W in both traces",
           "sine zero crossing recorded at t=0.416666833851481 (Rumoca) and t=0.416666666694237 (OMC)"
-        ]
-      },
-      "retired_by": "event_instant_alignment"
-    },
-    {
-      "model_name": "Modelica.Electrical.Analog.Examples.DemoPowerSupplyWithBuffer",
-      "kind": "model_issue",
-      "reason": "The only non-high channel is the ideal-diode Boolean diode.off (41 of 42 channels high, including diode.v at bounded-L1 0.0054). For about a third of the run the diode sits at its complementarity knee (diode.v near 1.3e-18 V, diode.i near 1.3e-13 A), where the discrete off flag is underdetermined: both labels give identical voltage and current, OMC records off=false (conducting at zero current) and rumoca off=true (blocking at zero voltage), while every continuous electrical quantity agrees. Pointwise comparison of the discrete flag is non-identifying at the knee.",
-      "evidence": {
-        "facts": [
-          "41 of 42 channels high; only non-high channel: diode.off",
-          "diode.v near 1.3e-18 V and diode.i near 1.3e-13 A at the knee",
-          "diode.v bounded-L1 0.0054"
-        ]
-      }
-    },
-    {
-      "model_name": "Modelica.Electrical.Analog.Examples.OpAmps.ControlCircuit",
-      "kind": "comparator_limitation",
-      "reason": "At the 0.1 s input step, OMC records the pre-event PIA resistor loss powers at t=0.1 and the post-event values at t=0.1000000001100004, while Rumoca records the post-event values at t=0.1. The post-event peak agrees to floating-point precision and 281/283 channels are strict-high; the two minor channels are aliases of this event-side output convention, so raw pointwise interpolation is non-identifying.",
-      "evidence": {
-        "facts": [
-          "281/283 channels strict-high",
-          "OMC records pre-event values at t=0.1 and post-event values at t=0.1000000001100004; Rumoca records post-event values at t=0.1",
-          "post-event peak agrees to floating-point precision"
         ]
       },
       "retired_by": "event_instant_alignment"
@@ -177,18 +126,6 @@
       }
     },
     {
-      "model_name": "Modelica.Electrical.Machines.Examples.DCMachines.DCPM_CurrentControlled",
-      "kind": "comparator_limitation",
-      "reason": "At the 0.1 s current-command step, OMC records the pre-event PID error at t=0.1 and the post-event value at t=0.1000000001100014, while Rumoca records the post-event value at t=0.1. The seven minor channels are PID error aliases of this event-side phase shift; all 200 other channels are strict-high and the post-event response agrees, so raw pointwise interpolation at the discontinuity is non-identifying.",
-      "evidence": {
-        "facts": [
-          "200 channels strict-high; 7 minor channels are PID error aliases",
-          "OMC records the pre-event PID error at t=0.1 and the post-event value at t=0.1000000001100014; Rumoca records the post-event value at t=0.1"
-        ]
-      },
-      "retired_by": "event_instant_alignment"
-    },
-    {
       "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMS_Start",
       "kind": "reference_failure",
       "reason": "Default OMC reference accuracy is insufficient for this model's near-zero summed currents and pre-closing leakage voltages. With lossless trace decoding, the unchanged Rumoca trace has 690 high, 18 near, and two deviating channels against OMC at the model's 1e-6 tolerance. The same xtask-generated OMC executable at 1e-10 and 1e-12 agrees with that unchanged Rumoca trace on all 710 shared channels; the two refined OMC traces agree on all 735 shared channels. Default OMC's summed star current reaches 9.24e-6 A while Rumoca remains near 1e-13 A, consistent with the SpacePhasor zero-sequence equations. This is a pointwise-reference limitation, not strict-high or certification credit. Source equations, immutable executable/input hashes, and convergence comparisons are recorded in docs/dev-guide/src/tooling/multibody-coverage.md at evidence commit 3d76411c; official tolerances and reference traces are unchanged.",
@@ -229,68 +166,6 @@
         "commit": "0de3f29c0",
         "artifact": "docs/dev-guide/src/tooling/multibody-coverage.md"
       }
-    },
-    {
-      "model_name": "Modelica.Electrical.PowerConverters.Examples.ACDC.RectifierBridge2Pulse.ThyristorBridge2Pulse_RLV_Characteristic",
-      "kind": "comparator_limitation",
-      "reason": "Only aliases of the period-integrated RootMeanSquare/Mean aggregate differ. At the annotation tolerance of 1e-6, OMC's endpoint RMS is 109.999434852 V; rerunning the same generated OMC model at 1e-10 moves it to 110.000018546 V, a 5.84e-4 V shift that accounts for Rumoca's 5.74e-4 V difference. The physical waveform and state channels agree, so the default-tolerance OMC trace is not converged enough to identify pointwise aggregate parity.",
-      "evidence": {
-        "facts": [
-          "only period RootMeanSquare/Mean aggregate aliases differ",
-          "OMC endpoint RMS 109.999434852 V at 1e-6 and 110.000018546 V at 1e-10 (shift 5.84e-4 V)",
-          "Rumoca difference 5.74e-4 V"
-        ]
-      },
-      "retired_by": "aggregate_tolerance_at_annotation_scale"
-    },
-    {
-      "model_name": "Modelica.Electrical.PowerConverters.Examples.ACDC.RectifierBridge2mPulse.DiodeBridge2mPulse",
-      "kind": "comparator_limitation",
-      "reason": "The differing channels are period Mean/RMS aggregates at integration-residue scale within the model's 1e-6 experiment tolerance; waveform channels agree and Rumoca's mean is closer to the analytic 3*sqrt(6)/pi*Vrms value.",
-      "evidence": {
-        "facts": [
-          "differing channels are period Mean/RMS aggregates within the 1e-6 experiment tolerance",
-          "Rumoca mean is closer to the analytic 3*sqrt(6)/pi*Vrms"
-        ]
-      },
-      "retired_by": "aggregate_tolerance_at_annotation_scale"
-    },
-    {
-      "model_name": "Modelica.Electrical.PowerConverters.Examples.ACDC.RectifierCenterTap2Pulse.ThyristorCenterTap2Pulse_RLV_Characteristic",
-      "kind": "comparator_limitation",
-      "reason": "Only aliases of the period-integrated RootMeanSquare/Mean aggregate differ. At the annotation tolerance of 1e-6, OMC's endpoint RMS is 109.999434852 V; rerunning the same generated OMC model at 1e-10 moves it to 110.000018546 V, a 5.84e-4 V shift that accounts for Rumoca's 5.74e-4 V difference. The physical waveform and state channels agree, so the default-tolerance OMC trace is not converged enough to identify pointwise aggregate parity.",
-      "evidence": {
-        "facts": [
-          "only period RootMeanSquare/Mean aggregate aliases differ",
-          "OMC endpoint RMS 109.999434852 V at 1e-6 and 110.000018546 V at 1e-10 (shift 5.84e-4 V)",
-          "Rumoca difference 5.74e-4 V"
-        ]
-      },
-      "retired_by": "aggregate_tolerance_at_annotation_scale"
-    },
-    {
-      "model_name": "Modelica.Electrical.PowerConverters.Examples.ACDC.RectifierCenterTap2mPulse.ThyristorCenterTap2mPulse_RLV",
-      "kind": "comparator_limitation",
-      "reason": "The differing channels are aliases of one period RMS aggregate at integration-residue scale within the model's 1e-6 experiment tolerance. OMC gives 17103.337997 at 1e-6 and 17103.266886 at 1e-10, while Rumoca gives 17103.258674 at 1e-6; the default-tolerance OMC trace is not converged enough to identify pointwise aggregate parity.",
-      "evidence": {
-        "facts": [
-          "differing channels are aliases of one period RMS aggregate",
-          "OMC 17103.337997 at 1e-6 and 17103.266886 at 1e-10; Rumoca 17103.258674 at 1e-6"
-        ]
-      },
-      "retired_by": "aggregate_tolerance_at_annotation_scale"
-    },
-    {
-      "model_name": "Modelica.Electrical.PowerConverters.Examples.DCDC.HBridge.HBridge_TrianglePWM_RL",
-      "kind": "comparator_limitation",
-      "reason": "The differing meanVoltage.y channel is the event-latched output of Blocks.Math.Mean. Tiny PWM event-time shifts make raw pointwise comparison of the held aggregate non-identifying; the switching waveform and physical states agree, and both solvers converge to the same 19.999995992 V endpoint within 2.7e-10 V.",
-      "evidence": {
-        "facts": [
-          "only differing channel: meanVoltage.y, the event-latched Blocks.Math.Mean output",
-          "both solvers reach the 19.999995992 V endpoint within 2.7e-10 V"
-        ]
-      },
-      "retired_by": "event_instant_alignment"
     },
     {
       "model_name": "Modelica.Fluid.Examples.HeatingSystem",
@@ -351,61 +226,6 @@
       }
     },
     {
-      "model_name": "Modelica.Magnetic.FluxTubes.Examples.SolenoidActuator.ComparisonQuasiStatic",
-      "kind": "model_issue",
-      "reason": "All observed non-high channels are internal advancedSolenoid node voltages and half-coil across-voltages (r_par1.v, r_par2.v, r_2.p.v, coil1.n.v, coil2.v and sibling node potentials); no current, flux, force, inductance, position, or terminal channel deviates. They share an identical common-mode offset near 0.4544 V across nodes at very different levels, the signature of a floating internal sub-network whose half-coil voltage split the model regularizes only with 1 nF parasitic capacitors (their documented purpose is to keep the half-coil voltages well-defined). At the quasi-static 12 V operating point that regularization is weakest; the total coil EMF (coil1.v + coil2.v) and all terminal and resistive drops agree, only the weakly-determined split between the half-coils differs. Pointwise comparison of these internal voltages against OMC is non-identifying.",
-      "evidence": {
-        "facts": [
-          "non-high channels are internal advancedSolenoid node and half-coil voltages only",
-          "common-mode offset near 0.4544 V across those nodes",
-          "the split is regularized only by 1 nF parasitic capacitors",
-          "no current, flux, force, inductance, position, or terminal channel deviates"
-        ]
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_DOL",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 stator and rotor-cage converters (V_m.im structurally zero, V_m.re alternating with the phase current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these two angles.",
-      "evidence": {
-        "facts": [
-          "1217/6/2 channels (high/minor/deviating)",
-          "deviating: aimcM.stator and aimcM.rotorCage electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
-          "OMC generated code assigns both channels the literal 0.0; the OMC traces of their V_m.re are negative at 7445 and 7180 of 15004 samples",
-          "Rumoca arg_V_m equals atan2(V_m.im, V_m.re) at every sample, of magnitude pi where V_m.re < 0"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_DOL"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_Initialize",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 phasors (V_m.im structurally zero, the real part changing sign with the winding current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these angles.",
-      "evidence": {
-        "facts": [
-          "746/6/2 channels (high/minor/deviating)",
-          "deviating: aimc.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, aimc.rotorCage.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
-          "OMC generated code assigns each deviating channel the literal 0.0; the OMC traces of the matching real parts are negative at 7517, 9623 of 15004 samples",
-          "Rumoca's angle equals atan2(im, re) of its own trace at every sample, up to the sign of a zero imaginary part, so it has magnitude pi where re < 0"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_Initialize"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_Inverter",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 phasors (V_m.im structurally zero, the real part changing sign with the winding current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these angles.",
-      "evidence": {
-        "facts": [
-          "755/0/2 channels (high/minor/deviating)",
-          "deviating: aimc.rotorCage.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, aimc.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
-          "OMC generated code assigns each deviating channel the literal 0.0; the OMC traces of the matching real parts are negative at 8147, 6793 of 15006 samples",
-          "Rumoca's angle equals atan2(im, re) of its own trace at every sample, up to the sign of a zero imaginary part, so it has magnitude pi where re < 0"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_Inverter"
-      }
-    },
-    {
       "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_Steinmetz",
       "kind": "reference_failure",
       "reason": "Two deviating channels are the ComplexMath.arg channels of the orientation-0 stator and rotor-cage converters, which OMC folds to 0 (atan2(0, x) is pi for a negative real part). The third is idealCloser.v. Before the closer switches at t = 0.1 s the motor side is fed only through the open switch's 1e-5 S leakage, so the motor terminal potential is an ill-conditioned observable of about 3e-4 V; after closing the channel is Ron*i with a p95-p05 range of only 0.026 V, so the open-interval integration residue dominates the normalized error. Neither tool resolves that residue at its default tolerance: against OMC at 1e-10 the default OMC trace itself deviates on idealCloser.v, and default-tolerance Rumoca is noisier there than default OMC (a mean deviation from OMC at 1e-10 on t in [0, 0.1] of 0.33 V against 0.13 V). At 1e-10 Rumoca agrees with OMC at 1e-10 on idealCloser.v (1.3e-3 V), so the channel is an ill-conditioned observable both tools resolve only at tight tolerance. This is a reference limitation, not strict-high credit.",
@@ -450,34 +270,6 @@
       }
     },
     {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMS_Start",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 stator and rotor converters (V_m.im structurally zero, V_m.re alternating with the phase current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these two angles.",
-      "evidence": {
-        "facts": [
-          "1584/20/2 channels (high/minor/deviating)",
-          "deviating: aimsM.stator and aimsM.rotor electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
-          "OMC generated code assigns both channels the literal 0.0; the OMC traces of their V_m.re are negative at 7422 and 7910 of 15006 samples",
-          "Rumoca arg_V_m equals atan2(V_m.im, V_m.re) at every sample, of magnitude pi where V_m.re < 0"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMS_Start"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_DOL",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 phasors (V_m.im and Phi.im structurally zero, the real part changing sign with the winding current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these angles.",
-      "evidence": {
-        "facts": [
-          "960/0/6 channels (high/minor/deviating)",
-          "deviating: smee.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, smee.rotorCage.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, smee.excitation.arg_V_m, smee.excitation.stray.arg_V_m, smee.excitation.stray.arg_Phi, smee.excitation.electroMagneticConverter.arg_V_m",
-          "OMC generated code assigns each deviating channel the literal 0.0; the OMC traces of the matching real parts are negative at 14966, 12029, 2652, 2652, 2652, 2652 of 30008 samples",
-          "Rumoca's angle equals atan2(im, re) of its own trace at every sample, up to the sign of a zero imaginary part, so it has magnitude pi where re < 0"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_DOL"
-      }
-    },
-    {
       "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_Generator",
       "kind": "reference_failure",
       "reason": "Two deviating channels are the ComplexMath.arg channels of the orientation-0 stator and rotor-cage converters, which OMC folds to 0 (atan2(0, x) is pi for a negative real part). The others are near-constant rotor-cage magnitudes: the damper-cage loss power with its six aliases, the rotor RMS current, and the rotor-cage |V_m|. After start-up the loss power is the 0.2926069 W constant of the converged reference, and the default OMC reference carries an integration error of a mean 5.6e-4 W on it, comparable to the 9.7e-4 W p95-p05 range the comparator normalizes by. Default-tolerance Rumoca is noisier on it than default OMC (a mean difference from OMC at 1e-10 of 1.2e-3 W against 5.6e-4 W), and at 1e-10 Rumoca agrees with OMC at 1e-10 within 1.6e-7 W, so these are ill-conditioned observables both tools resolve only at tight tolerance. The default reference is not accurate enough to identify them pointwise; this is not strict-high credit.",
@@ -490,20 +282,6 @@
           "rotorCage.i[1] against OMC at 1e-10: Rumoca at 1e-10 maximum difference 3.5e-6 A"
         ],
         "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_Generator"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_Rectifier",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 phasors (V_m.im structurally zero, the real part changing sign with the winding current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these angles.",
-      "evidence": {
-        "facts": [
-          "866/0/2 channels (high/minor/deviating)",
-          "deviating: smee.rotorCage.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, smee.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
-          "OMC generated code assigns each deviating channel the literal 0.0; the OMC traces of the matching real parts are negative at 7373, 6744 of 13450 samples",
-          "Rumoca's angle equals atan2(im, re) of its own trace at every sample, up to the sign of a zero imaginary part, so it has magnitude pi where re < 0"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_Rectifier"
       }
     },
     {
@@ -521,118 +299,6 @@
       }
     },
     {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_CurrentSource",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 phasors (V_m.im structurally zero, the real part changing sign with the winding current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these angles.",
-      "evidence": {
-        "facts": [
-          "754/0/1 channels (high/minor/deviating)",
-          "deviating: smpm.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
-          "OMC generated code assigns each deviating channel the literal 0.0; the OMC traces of the matching real parts are negative at 10328 of 20002 samples",
-          "Rumoca's angle equals atan2(im, re) of its own trace at every sample, up to the sign of a zero imaginary part, so it has magnitude pi where re < 0"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_CurrentSource"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_Inverter",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 phasors (V_m.im structurally zero, the real part changing sign with the winding current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these angles.",
-      "evidence": {
-        "facts": [
-          "1272/0/2 channels (high/minor/deviating)",
-          "deviating: smpmM.rotorCage.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, smpmM.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
-          "OMC generated code assigns each deviating channel the literal 0.0; the OMC traces of the matching real parts are negative at 8614, 6873 of 15006 samples",
-          "Rumoca's angle equals atan2(im, re) of its own trace at every sample, up to the sign of a zero imaginary part, so it has magnitude pi where re < 0"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_Inverter"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_VoltageSource",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 phasors (V_m.im structurally zero, the real part changing sign with the winding current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these angles.",
-      "evidence": {
-        "facts": [
-          "837/0/1 channels (high/minor/deviating)",
-          "deviating: smpm.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
-          "OMC generated code assigns each deviating channel the literal 0.0; the OMC traces of the matching real parts are negative at 10497 of 20002 samples",
-          "Rumoca's angle equals atan2(im, re) of its own trace at every sample, up to the sign of a zero imaginary part, so it has magnitude pi where re < 0"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_VoltageSource"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMR_Inverter",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 phasors (V_m.im structurally zero, the real part changing sign with the winding current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these angles.",
-      "evidence": {
-        "facts": [
-          "1218/0/2 channels (high/minor/deviating)",
-          "deviating: smrM.rotorCage.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, smrM.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
-          "OMC generated code assigns each deviating channel the literal 0.0; the OMC traces of the matching real parts are negative at 9137, 6787 of 15006 samples",
-          "Rumoca's angle equals atan2(im, re) of its own trace at every sample, up to the sign of a zero imaginary part, so it has magnitude pi where re < 0"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMR_Inverter"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.Components.EddyCurrentLosses",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channel of the phase-1 converter (orientation 0, V_m.im structurally zero, V_m.re alternating with the current) is the constant 0, while atan2 is pi for a negative real part. The only non-high channels are these two angles; 678 of 680 are high.",
-      "evidence": {
-        "facts": [
-          "678/0/2 channels (high/minor/deviating)",
-          "deviating: converter_m and converter_e singlePhaseElectroMagneticConverter[1].arg_V_m",
-          "OMC repro: atan2(0, -0.757) = 0 and ComplexMath.arg(Complex(-0.757, 0)) = 0"
-        ],
-        "commit": "6313cdbe3",
-        "artifact": "docs/dev-guide/src/tooling/electrical-coverage.md"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.Components.PolyphaseInductance",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 phasors (Phi.im and V_m.im structurally zero, the real part changing sign with the winding current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these angles.",
-      "evidence": {
-        "facts": [
-          "574/0/5 channels (high/minor/deviating)",
-          "deviating: reluctance_s[1].arg_Phi, reluctance_s[1].arg_V_m, converter_s[1].arg_V_m, converter_m.singlePhaseElectroMagneticConverter[1].arg_V_m, converter_s[1].arg_Phi",
-          "OMC generated code assigns each deviating channel the literal 0.0; the OMC traces of the matching real parts are negative at 5000, 5000, 5000, 5000, 5001 of 10002 samples",
-          "Rumoca's angle equals atan2(im, re) of its own trace at every sample, up to the sign of a zero imaginary part, so it has magnitude pi where re < 0"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.Components.PolyphaseInductance"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.Components.SinglePhaseInductance",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 single-phase phasors are the constant 0, while atan2 is pi for a negative real part. The only non-high channels are these four angles; 78 of 82 are high.",
-      "evidence": {
-        "facts": [
-          "78/0/4 channels",
-          "deviating: reluctance_m.arg_Phi, reluctance_m.arg_V_m, converter_m.arg_V_m, converter_m.arg_Phi",
-          "OMC repro: atan2(0, -0.757) = 0"
-        ],
-        "commit": "6313cdbe3",
-        "artifact": "docs/dev-guide/src/tooling/electrical-coverage.md"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_Mains",
-      "kind": "reference_failure",
-      "reason": "Only the ComplexMath.arg channels of the orientation-0 stator and rotor-cage converters of the transient machine are non-high (3180 of 3182 channels high, all 3091 high at initial conditions). OMC folds them to 0: in OMC's own result V_m.im is identically 0 while V_m.re is negative on about half the samples, where atan2(0, x) is pi, so the reference angle contradicts the reference's own components. Rumoca's angle is atan2 of its components. The same OMC behaviour is recorded for the FundamentalWave machine examples above; this is not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "CI run 47603150734 at ef78d8f94: 3180 high and 2 deviating channels, smpm.rotorCage and smpm.stator electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m; 3091/3091 high at initial conditions",
-          "OMC 2026-07-21 result, stopTime 1, 2004 samples: rotorCage V_m.im identically 0, V_m.re < 0 in 992 samples, arg_V_m 0.0 in every sample; stator V_m.im identically 0, V_m.re < 0 in 970 samples, arg_V_m 0.0 in every sample",
-          "the reference angle differs from atan2(V_m.im, V_m.re) of the reference itself in exactly those 992 and 970 samples",
-          "reported Rumoca mean errors 1.536 and 1.521 rad, about pi times the fraction of samples with V_m.re < 0"
-        ],
-        "artifact": "msl:Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_Mains"
-      }
-    },
-    {
       "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_OpenCircuit",
       "kind": "reference_failure",
       "reason": "Only smpm.permanentMagnet.arg_Phi is non-high (1859 of 1860 channels high). In OMC's own result the permanent magnet's flux is the real negative constant (-0.5055276115222151, 0.0), so its angle is pi; OMC reports 0.0, contradicting its own components, as it does for the ComplexMath.arg channels of the FundamentalWave machine examples above. Rumoca's angle is atan2 of its components; this is not strict-high credit.",
@@ -643,20 +309,6 @@
           "the run's comparison reports Rumoca's arg_Phi a constant pi from OMC's 0.0 (mean and initial error 3.141592653589793), with OMC's reference range and magnitude 0"
         ],
         "artifact": "msl:Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_OpenCircuit"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMR_CurrentSource",
-      "kind": "reference_failure",
-      "reason": "Only the ComplexMath.arg channel of the orientation-0 stator converter of the transient machine is non-high (3182 of 3183 channels high). OMC folds it to 0: in OMC's own result V_m.im is identically 0 while V_m.re is negative on about half the samples, where atan2(0, x) is pi, so the reference angle contradicts the reference's own components. Rumoca's angle is atan2 of its components. The same OMC behaviour is recorded for the FundamentalWave machine examples and SMPM_Mains above; this is not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "CI run 48884674580 on #974 at 4520088b9 (merge commit 9a2b48cfb): 3182 high and 1 deviating channel, smr.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, mean error 1.5696 rad and max error pi, with OMC's reference range and magnitude 0",
-          "OMC a96aa1a-cmake result, stopTime 2, 202 samples: V_m.im identically 0, V_m.re < 0 in 102 samples (for example -89.41 at t = 0.5 and -69.13 at t = 2), arg_V_m 0.0 in every sample",
-          "the reference angle differs from atan2(V_m.im, V_m.re) of the reference itself in exactly those 102 of 202 samples; pi times that fraction (1.586 rad) is close to the reported time-averaged mean error of 1.5696 rad",
-          "Rumoca at 4520088b9 (BDF), stopTime 2, 201 samples: arg_V_m equals atan2(V_m.im, V_m.re) of its own trace at every sample, so it is pi in the 101 samples where V_m.re < 0"
-        ],
-        "artifact": "msl:Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMR_CurrentSource"
       }
     },
     {
@@ -697,46 +349,6 @@
           "Rumoca at t = 13: start.on false, stop.on true, valve1, valve2 and valve3 closed until the start press at t = 15; at t = 21 shut.on true opens valve2 and valve3"
         ],
         "artifact": "msl:Modelica.StateGraph.Examples.ControlledTanks"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_Initialize",
-      "kind": "reference_failure",
-      "reason": "OpenModelica emits literal zero for the orientation-zero stator and rotor-cage voltage angles, even when the real component is negative and the imaginary component is zero, where atan2 has magnitude pi. Rumoca's rotor angle agrees with its own components. Reconstructing the reference angle still leaves a rotor mismatch because the two real components disagree in sign when both voltages are small. The reference cannot establish strict-high angle parity for this model.",
-      "evidence": {
-        "facts": [
-          "MSL CI compared 2815 channels: 2813 high, 0 minor, 2 deviating. Only the orientation-zero stator and rotor-cage arg_V_m channels deviated.",
-          "The generated OpenModelica C assigns both angles 0.0. A focused replay reproduced both CI angle scores with all four voltage components high.",
-          "The Rumoca rotor angle agrees with atan2 of its own components at all 150002 focused output samples. Both traces' rotor voltage magnitudes were at most 0.018004 before 0.5 s and 0.027151 thereafter at the half-turn mismatches, against a reference peak of 82.451."
-        ],
-        "artifact": "msl:Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_Initialize"
-      }
-    },
-    {
-      "model_name": "Modelica.Thermal.FluidHeatFlow.Examples.ParallelPumpDropOut",
-      "kind": "model_issue",
-      "reason": "The DoubleRamp pump drop-out holds V_flow at exactly zero during t in [0.4, 0.6] s. At exactly zero flow the semiLinear outflow enthalpy observables (pipe T_b, dT, and flowPort h aliases; 9 deviation plus 6 minor of 121 channels, zero severe) are underdetermined by MLS 3.7.4.5 at the model's three-way FlowPort junction, so OMC holds the previous value while rumoca reports a different admissible value. 100.0 percent of every deviating channel's integral error mass lies inside that zero-flow window and the maximum deviation outside it is 2.3e-3 K, while every state (pipe and heat capacitor temperatures) agrees within 1.5e-3 K over the whole 2 s horizon; pointwise comparison of the zero-flow observable is non-identifying.",
-      "evidence": {
-        "facts": [
-          "V_flow is exactly 0 during t in [0.4, 0.6] s",
-          "9 deviation and 6 minor of 121 channels, zero severe",
-          "100.0 percent of each deviating channel error mass lies inside the zero-flow window; maximum deviation outside it 2.3e-3 K",
-          "every state agrees within 1.5e-3 K over 2 s"
-        ]
-      }
-    },
-    {
-      "model_name": "Modelica.Thermal.FluidHeatFlow.Examples.TestOpenTank",
-      "kind": "model_issue",
-      "reason": "The CombiTimeTable holds the pump volume flow at exactly zero during t in [0, 0.5] s and [1, 1.5] s. At exactly zero flow the semiLinear port enthalpies of the tank-pump-ambient chain are underdetermined (MLS 3.7.4.5): Rule 1 selects the chain head sa, but which end is sa depends on the sign chosen for the flow variable of a connection, so the value is a tool choice. Rumoca holds the tank end (313.15 K, then 303.15 K after refilling) and OMC the ambient end (293.15 K). Every deviating channel is such a zero-flow enthalpy observable, while level, tank temperature, and every flow channel are high; pointwise comparison of the zero-flow observables is non-identifying.",
-      "evidence": {
-        "facts": [
-          "23 high, 0 minor, 10 deviation, 0 severe of 33 channels; deviating: openTank.flowPort.h, openTank.T_port, ambient.flowPort.h, ambient.T_port, volumeFlow.T, volumeFlow.T_a, volumeFlow.T_b, volumeFlow.T_q, volumeFlow.flowPort_a.h, volumeFlow.flowPort_b.h",
-          "V_flow is exactly 0 on t in [0, 0.5] and [1, 1.5] s in both traces",
-          "99.5 percent of each deviating channel's error mass lies inside the zero-flow windows; the remainder is the table-step interpolation at t = 0.5, 0.75, 1.0 shared by the high-band flow channels",
-          "openTank.T at t = 1.5: rumoca 303.1500000, OMC 303.1499999990; level 0.5 vs 0.4999999999999925"
-        ],
-        "artifact": "msl:Modelica.Thermal.FluidHeatFlow.Examples.TestOpenTank"
       }
     },
     {
@@ -811,36 +423,6 @@
           "Hosted MSL run 49160101247, report artifact 16698631924 on tested merge 15af7b790ec38cedffafc869efaa37f88b6047e4: 2082/25/4 high/minor/deviating channels, 4 severe."
         ],
         "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.ComparisonPolyphase.SMEE_Generator_Polyphase"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.ComparisonPolyphase.SMPM_Inverter_Polyphase",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 phasors of both the three-phase and the polyphase machine (V_m.im structurally zero, the real part changing sign with the winding current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these angles.",
-      "evidence": {
-        "facts": [
-          "1766/0/4 channels (high/minor/deviating)",
-          "deviating: smpm3.rotorCage.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, smpm3.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, smpmM.rotorCage.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, smpmM.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
-          "OMC generated code assigns each deviating arg_V_m channel the literal 0.0; the OMC traces of the matching imaginary parts are zero at every sample and the real parts are negative at 8620, 6872, 8621, 6872 of 15006 samples",
-          "Rumoca's angle equals atan2(im, re) of its own trace at every sample (504 samples), with |arg| = pi exactly where re < 0; its imaginary parts are at most 1.5e-28",
-          "Hosted MSL run 49160101247, report artifact 16698631924 on tested merge 15af7b790ec38cedffafc869efaa37f88b6047e4: 1766/0/4 high/minor/deviating channels, 4 severe."
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.ComparisonPolyphase.SMPM_Inverter_Polyphase"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.ComparisonPolyphase.SMR_Inverter_Polyphase",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 phasors of both the three-phase and the polyphase machine (V_m.im structurally zero, the real part changing sign with the winding current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these angles.",
-      "evidence": {
-        "facts": [
-          "1703/1/4 channels (high/minor/deviating)",
-          "deviating: smr3.rotorCage.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, smr3.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, smrM.rotorCage.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, smrM.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
-          "OMC generated code assigns each deviating arg_V_m channel the literal 0.0; the OMC traces of the matching imaginary parts are zero at every sample and the real parts are negative at 8278, 7231, 8278, 7231 of 15006 samples",
-          "Rumoca's angle equals atan2(im, re) of its own trace at every sample (504 samples), with |arg| = pi exactly where re < 0; its imaginary parts are at most 1.5e-28",
-          "Hosted MSL run 49160101247, report artifact 16698631924 on tested merge 15af7b790ec38cedffafc869efaa37f88b6047e4: 1703/1/4 high/minor/deviating channels, 4 severe."
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.ComparisonPolyphase.SMR_Inverter_Polyphase"
       }
     },
     {
