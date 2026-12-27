@@ -3,9 +3,43 @@
 // Implicit reverse schedule adapted from NablaEngine, Copyright 2026 The NablaEngine Authors.
 // https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine/adjoint.py
 namespace rumoca_pyramid {
-struct Direction {
+struct Branch {
     int parent,depth,height;
     Vector<15> hinge;
+
+    __device__ __forceinline__ bool discover(const float* q,unsigned* children,unsigned& ancestry,int lane) {
+        const bool child=lane>0 && lane<bodies;
+        parent=0;
+        if(child) {
+            const int64_t id=lane;
+            hinge=apply<15,RMC_PYRAMID_HINGEDATA>(&id,q+6+lane);
+            parent=int(hinge[14])-1;
+        }
+        if(!__all_sync(mask,!child || (parent>=0 && parent<lane))) return false;
+        ancestry=ancestorMask(parent,depth,height,lane);
+        const unsigned peers=__match_any_sync(mask,child ? parent : -1);
+        if(lane<bodies) children[lane]=0;
+        __syncwarp();
+        if(child && lane==__ffs(peers)-1) children[parent]=peers;
+        __syncwarp();
+        return true;
+    }
+
+    template<int width>
+    __device__ __forceinline__ void collect(unsigned children,float* local,const float (*source)[width],
+                                            const float (*extra)[6]=nullptr) const {
+        while(children) {
+            const int child=__ffs(children)-1;
+            children &= children-1;
+            #pragma unroll
+            for(int k=0;k<width;++k) local[k]=add(local[k],source[child][k]);
+            if(extra) for(int k=0;k<3;++k)
+                local[k+7]=add(add(local[k+7],extra[child][k]),extra[child][k+3]);
+        }
+    }
+};
+
+struct Direction: Branch {
     float components[5];
 
     __device__ __forceinline__ void rootData(const Step& z,const Dual& d,float* data) const {
@@ -19,40 +53,33 @@ struct Direction {
     }
     __device__ __forceinline__ bool sweep(ReverseTree& t,const Sample& x,
                              const Step& z,const Dual& d,int lane) {
-        const int64_t id=lane;
+        unsigned ancestry;
+        if(!discover(x.q,t.children,ancestry,lane)) return false;
         const bool child=lane>0 && lane<bodies;
-        parent=0;
         if(child) {
             const int i=5+lane;
-            hinge=apply<15,RMC_PYRAMID_HINGEDATA>(&id,x.q+i+1);
-            parent=int(hinge[14])-1;
             components[0]=z.acceleration()[i];
             components[1]=d.lambda[i];
             components[2]=x.v[i];
             components[3]=d.y[i];
             components[4]=sub(components[0],z.advanced[i]);
         }
-        if(!__all_sync(mask,!child || (parent>=0 && parent<lane))) return false;
-        const unsigned ancestry=ancestorMask(parent,depth,height,lane);
         if(lane<bodies) t.ancestry[1+lane]=ancestry;
         for(int i=lane;i<n;i+=32) {
             t.directions[i][0]=z.acceleration()[i];
             t.directions[i][1]=d.lambda[i];
             t.directions[i][2]=x.v[i];
         }
-        if(lane<bodies) t.children[lane]=0;
         __syncwarp();
-        if(child) atomicOr(t.children+parent,1u<<lane);
         bool ok=true;
         if(!lane) {
             t.ancestry[0]=0;
             float data[24];
             rootData(z,d,data);
-            const auto state=apply<46,RMC_PYRAMID_ROOTDIRECTION>(x.q,x.v,data);
-            #pragma unroll
-            for(int k=0;k<46;++k) t.state[0][k]=state[k];
             const auto start=checked<16,RMC_PYRAMID_INITIALIZE,RMC_PYRAMID_INITIALIZE_PREDICATES>(ok,x.q,x.v);
-            for(int k=0;k<7;++k) t.state[0][k]=start[k];
+            const auto state=apply<34,RMC_PYRAMID_ROOTDIRECTION>(start.v,x.v,data);
+            #pragma unroll
+            for(int k=0;k<34;++k) t.state[0][k]=state[k];
             const auto basis=apply<9,RMC_PYRAMID_BASEAXES>(start.v+3);
             for(int k=0;k<9;++k) t.axis[3+k/3][k%3]=basis[k];
         }
@@ -60,10 +87,10 @@ struct Direction {
         __syncwarp();
         for(int level=1;level<=height;++level) {
             if(child && depth==level) {
-                const auto state=apply<46,RMC_PYRAMID_DESCENDDIRECTION>(
-                    t.state[parent],x.q,hinge.v,components);
+                const auto state=apply<34,RMC_PYRAMID_DESCENDDIRECTION>(
+                    t.state[parent],hinge.v,components);
                 #pragma unroll
-                for(int k=0;k<46;++k) t.state[lane][k]=state[k];
+                for(int k=0;k<34;++k) t.state[lane][k]=state[k];
                 const auto placed=apply<10,RMC_PYRAMID_PLACE>(t.state[parent],hinge.v);
                 for(int k=0;k<3;++k) t.axis[lane+5][k]=placed[7+k];
             }
@@ -72,17 +99,20 @@ struct Direction {
         return true;
     }
 
-    __device__ __forceinline__ bool bodyBack(ReverseTree& t,const Sample& x,float* origin,int lane) const {
+    __device__ __forceinline__ bool bodyBack(ReverseTree& t,const Sample& x,int lane) const {
         const int64_t id=lane+1;
         const auto body=apply<11,RMC_PYRAMID_BODYDATA>(&id,x.com);
-        const float one=1;
-        const void* inputs[]={t.state[lane],x.q,body.v,&one};
-        void* outputs[]={nullptr,t.bar[lane],origin,nullptr};
-        return !RMC_PYRAMID_WORK_VJP(inputs,outputs,nullptr);
+        const auto y=apply<34,RMC_PYRAMID_BODYWORK>(t.state[lane],body.v);
+        bool valid=true;
+        for(int k=0;k<34;++k) {
+            t.bar[lane][k]=y[k];
+            valid &= isfinite(y[k]);
+        }
+        return valid;
     }
 
     __device__ __forceinline__ bool driveBack(const Sample& x,const RmcExchange& e,
-                                      const Dual& d,Gradient& grad,bool regularize,int lane) const {
+                                      const Dual& d,Gradient& grad,const float* residual,float tail,bool regularize,int lane) const {
         const bool child=lane>0 && lane<bodies;
         const int i=5+lane;
         const int64_t id=lane;
@@ -98,93 +128,72 @@ struct Direction {
         const unsigned members=__ballot_sync(mask,limit);
         if(__popc(members)!=e.slot11[0]) return false;
         if(!child) return true;
-        float seed[6]={d.lambda[i]},bars[3];
+        float seed[6]={1.0f},bars[3];
+        float contact=residual[2];
+        float angle=residual[0];
         if(limit) {
-            float motion[9]={},delta[9];
+            float motion[9]={},delta[11];
             #pragma unroll
             for(int k=0;k<3;++k) motion[3*k]=mul(motor[3],components[k]);
-            if(!rowBack(e.tape,prefix(members,lane),motion,motor.v+2,motor.v+4,0,false,true,delta,seed[2]))
+            float gap;
+            if(!rowBack(e.tape,prefix(members,lane),motion,motor.v+2,motor.v+4,0,false,true,delta,gap))
                 return false;
-            grad.previous.v[i]=inc(motor[3],delta[6],grad.previous.v[i]);
+            angle=inc(motor[3],gap,angle);
+            contact=inc(motor[3],delta[6],contact);
         }
         const void* in[]={&id,input,&regularize,seed};
         void* out[]={nullptr,bars};
         if(RMC_PYRAMID_JOINTLAW_VJP(in,out,nullptr)) return false;
-        grad.previous.q[i+1]=add(grad.previous.q[i+1],bars[0]);
-        grad.previous.v[i]=add(grad.previous.v[i],bars[1]);
-        if(regularize)
-            grad.previous.v[i]=inc(d.saturated[lane-1],d.lambda[i],grad.previous.v[i]);
-        grad.u[lane-1]=bars[2];
-        return isfinite(bars[2]);
+        // Seed with unit effort so the contraction with lambda rounds once, after
+        // the limit and tree contributions and before the integration covector.
+        const float damping=regularize?add(bars[1],d.saturated[lane-1]):bars[1];
+        const float angleBar=inc(bars[0],d.lambda[i],angle);
+        grad.previous.q[i+1]=add(grad.previous.q[i+1],angleBar);
+        grad.previous.v[i]=add(grad.previous.v[i],inc(damping,d.lambda[i],add(contact,residual[1])));
+        grad.u[lane-1]=inc(bars[2],d.lambda[i],tail);
+        return isfinite(grad.u[lane-1]);
     }
 
-    __device__ __forceinline__ bool raise(ReverseTree& t,const Sample& x,
-                                          Seed& previous,float* origin,int lane) const {
-        float root[3],joint[15]={},directions[5];
-        const void* in[]={t.state[parent],x.q,hinge.v,components,t.bar[lane]};
-        void* out[]={nullptr,t.toParent[lane],root,joint,directions};
-        if(RMC_PYRAMID_DESCENDDIRECTION_VJP(in,out,nullptr)) return false;
-        const int64_t id=lane;
-        float angle;
-        const void* args[]={&id,x.q+6+lane,joint};
-        void* result[]={nullptr,&angle};
-        if(RMC_PYRAMID_HINGEDATA_VJP(args,result,nullptr)) return false;
-        previous.q[lane+6]=add(previous.q[lane+6],angle);
-        previous.v[lane+5]=add(previous.v[lane+5],directions[2]);
-        #pragma unroll
-        for(int j=0;j<3;++j) origin[j]=add(origin[j],root[j]);
-        return true;
+    __device__ __forceinline__ void raise(ReverseTree& t,float* residual,bool regularize,int lane) const {
+        const auto y=apply<42,RMC_PYRAMID_JOINTWORK>(t.state[parent],t.state[lane],
+                                                       t.axis[5+lane],components,t.bar[lane],&regularize);
+        for(int k=0;k<34;++k) t.toParent[lane][k]=y[k];
+        for(int k=0;k<6;++k) t.centrifugal[lane][k]=y[k+36];
+        residual[0]=y[34];
+        residual[1]=y[35];
+        residual[2]=t.contactRate[lane+5];
     }
 
     __device__ __forceinline__ void gather(ReverseTree& t,int lane) const {
-        unsigned children=t.children[lane];
-        while(children) {
-            int child=__ffs(children)-1;
-            children &= children-1;
-            #pragma unroll
-            for(int k=0;k<46;++k)
-                t.bar[lane][k]=add(t.bar[lane][k],t.toParent[child][k]);
-        }
+        collect(t.children[lane],t.bar[lane],t.toParent,t.centrifugal);
     }
-    __device__ __forceinline__ bool rootBack(ReverseTree& t,const Sample& x,const Step& z,
-                                        const Dual& d,Seed& previous,float* origin) const {
-        float data[24],pose[7],rate[6];
-        rootData(z,d,data);
-        const void* inputs[]={x.q,x.v,data,t.bar[0]};
-        void* outputs[]={nullptr,pose,rate,nullptr};
-        if(RMC_PYRAMID_ROOTDIRECTION_VJP(inputs,outputs,nullptr)) return false;
-        #pragma unroll
-        for(int j=0;j<3;++j) pose[j]=add(pose[j],origin[j]);
-        #pragma unroll
-        for(int j=0;j<7;++j) previous.q[j]=add(previous.q[j],pose[j]);
-        #pragma unroll
-        for(int j=0;j<6;++j) previous.v[j]=add(previous.v[j],rate[j]);
-        return true;
+    __device__ __forceinline__ void rootBack(ReverseTree& t,const Sample& x,Seed& previous) const {
+        const auto y=apply<13,RMC_PYRAMID_ROOTWORK>(t.state[0],x.q+3,t.bar[0]);
+        for(int j=0;j<7;++j) previous.q[j]=add(previous.q[j],y[j]);
+        for(int j=0;j<6;++j) previous.v[j]=add(previous.v[j],add(y[j+7],t.contactRate[j]));
     }
+
 };
 
 __device__ __forceinline__ bool differentiate(const Sample& x,const RmcExchange& e,const Step& z,
-                                               const Dual& d,Gradient& grad,bool regularize,int lane) {
+                                               const Dual& d,Gradient& grad,float tail,bool regularize,int lane) {
     auto& t=blockStorage<ReverseTree>();
     Direction path;
-    float origin[3]={};
     if(!path.sweep(t,x,z,d,lane)) return false;
-    bool ok=lane>=bodies || path.bodyBack(t,x,origin,lane);
+    bool ok=lane>=bodies || path.bodyBack(t,x,lane);
     if(!__all_sync(mask,ok)) return false;
-    if(!contactsBack(t,x,e,origin,regularize,lane)) return false;
-    ok=path.driveBack(x,e,d,grad,regularize,lane);
-    if(!__all_sync(mask,ok)) return false;
+    if(!contactsBack(t,e,regularize,lane)) return false;
+    float residual[3]={};
     for(int level=path.height;level>0;--level) {
         if(lane<bodies && path.depth==level)
-            ok &= path.raise(t,x,grad.previous,origin,lane);
-        if(!__all_sync(mask,ok)) return false;
+            path.raise(t,residual,regularize,lane);
         __syncwarp();
         if(lane<bodies && path.depth==level-1) path.gather(t,lane);
         __syncwarp();
     }
-    #pragma unroll
-    for(int j=0;j<3;++j) origin[j]=sum(origin[j]);
-    if(!lane) ok &= path.rootBack(t,x,z,d,grad.previous,origin);
+    ok=path.driveBack(x,e,d,grad,residual,tail,regularize,lane);
+    if(!__all_sync(mask,ok)) return false;
+    if(!lane) path.rootBack(t,x,grad.previous);
     __syncwarp();
     for(int k=lane;k<n;k+=32) ok &= isfinite(grad.previous.v[k]);
     for(int k=lane;k<=n;k+=32) ok &= isfinite(grad.previous.q[k]);
@@ -198,12 +207,8 @@ extern "C" __global__ void __launch_bounds__(32)
     const int w=blockIdx.x;
     if(status[w]) return;
     const int lane=threadIdx.x;
-    bool valid=differentiate(inputs[w],systems[w],steps[w],duals[w],gradients[w],mode!=0,lane);
-    if(__all_sync(mask,valid) && tail && lane>0 && lane<bodies) {
-        auto& u=gradients[w].u[lane-1];
-        u=add(tail[w].u[lane-1],u);
-        valid=isfinite(u);
-    }
+    const float next=tail && lane>0 && lane<bodies ? tail[w].u[lane-1] : 0;
+    const bool valid=differentiate(inputs[w],systems[w],steps[w],duals[w],gradients[w],next,mode!=0,lane);
     finishStage(valid,status,4);
 }
 }

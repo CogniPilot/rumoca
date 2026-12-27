@@ -48,22 +48,31 @@ package HingeSteps "Independent row operations on a floating-base tree"
     motion[7:9] := upstream[7:9]+crossProduct(alpha,r)+crossProduct(omega,crossProduct(omega,r));
   end descend;
 
+  function wrench "Newton-Euler force and moment at a body's origin"
+    input Real c[3], frame[4], principal[3], massValue, motion[9];
+    output Real load[6];
+  protected
+    Real omega[3], alpha[3], force[3];
+  algorithm
+    omega := motion[1:3];
+    alpha := motion[4:6];
+    force := massValue*(motion[7:9]+crossProduct(alpha,c)+crossProduct(omega,crossProduct(omega,c)));
+    load[1:3] := force;
+    load[4:6] := R.inertiaVector(frame,principal,alpha)
+      +crossProduct(omega,R.inertiaVector(frame,principal,omega))+crossProduct(c,force);
+  end wrench;
+
   function spatial "Bias wrench and ten composite-inertia coefficients for one isolated body"
     input Real pose[7], root[3], motion[9];
     input Real body[11] "Mass, center in body frame, principal moments and inertia quaternion";
     output Real state[16];
   protected
-    Real c[3], frame[4], omega[3], alpha[3], force[3], principal[3];
+    Real c[3], frame[4], principal[3];
   algorithm
-    omega := motion[1:3];
-    alpha := motion[4:6];
     principal := body[5:7];
     c := K.rotate(pose[4:7],body[2:4]);
     frame := K.product(pose[4:7],body[8:11]);
-    force := body[1]*(motion[7:9]+crossProduct(alpha,c)+crossProduct(omega,crossProduct(omega,c)));
-    state[1:3] := force;
-    state[4:6] := R.inertiaVector(frame,principal,alpha)
-      +crossProduct(omega,R.inertiaVector(frame,principal,omega))+crossProduct(c,force);
+    state[1:6] := wrench(c,frame,principal,body[1],motion);
     state[7:16] := R.spatialInertia(frame,principal,pose[1:3]+c-root,body[1]);
   end spatial;
 

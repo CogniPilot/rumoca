@@ -4,7 +4,7 @@
 //! Kernel schedule for a held command. Keep the accepted active set for
 //! each tick until the interval is pulled back. Reuse a single dual scratch
 //! because the backward sweep is serial in time.
-use super::{DIFF, INPUT, OUTPUT, Result, Rule, STATE};
+use super::{DIFF, INPUT, OBSERVATION, OUTPUT, Result, Rule, STATE};
 use rumoca_exec_cuda::{
     CUdeviceptr as Ptr, CUmodule, CudaDriver, CudaGraph, CudaKernelArgument as Arg, CudaKernelStage,
 };
@@ -17,25 +17,33 @@ struct Layout {
 impl Layout {
     fn load(driver: &CudaDriver, module: CUmodule) -> Result<Self> {
         let (address, len) = driver.module_global(module, "G1Split_interval_layout")?;
-        let mut raw = [0; 7 * 4];
+        let mut raw = [0; 8 * 4];
         if len != raw.len() {
             return Err("invalid sensitivity layout header".into());
         }
         driver.copy_bytes_d2h(&mut raw, address)?;
-        let mut words = [0; 7];
+        let mut words = [0; 8];
         for (word, &bytes) in words.iter_mut().zip(raw.as_chunks::<4>().0) {
             *word = u32::from_le_bytes(bytes) as usize;
         }
-        if words[..5] != [2, INPUT * 4, OUTPUT * 4, STATE * 4, DIFF * 4]
-            || words[5..]
+        if words[..6]
+            != [
+                3,
+                INPUT * 4,
+                OUTPUT * 4,
+                STATE * 4,
+                DIFF * 4,
+                OBSERVATION * 4,
+            ]
+            || words[6..]
                 .iter()
                 .any(|s| !(4..=1 << 22).contains(s) || !s.is_multiple_of(4))
         {
             return Err(format!("incompatible interval layout {words:?}").into());
         }
         Ok(Self {
-            dual: words[5],
-            exchange: words[6],
+            dual: words[6],
+            exchange: words[7],
         })
     }
 }
@@ -73,11 +81,19 @@ pub(super) struct Frame {
     pub(super) gradient: Ptr,
 }
 
+pub(super) struct Observation {
+    pub(super) value: Ptr,
+    pub(super) cotangent: Ptr,
+    pub(super) combined: Ptr,
+}
+
 pub(super) struct Interval<'d> {
     pool: Pool<'d>,
     module: CUmodule,
     pub(super) frames: Vec<Frame>,
     pub(super) seed: Ptr,
+    tail: Ptr,
+    pub(super) observation: Option<Observation>,
     pub(super) status: Ptr,
     dual: Ptr,
 }
@@ -129,9 +145,26 @@ impl<'d> Interval<'d> {
             module,
             frames,
             seed,
+            observation: None,
+            tail: 0,
             status,
             dual,
         })
+    }
+
+    pub(super) fn with_tail(&mut self) -> Result<Ptr> {
+        self.tail = self.pool.rows(4 * DIFF)?;
+        Ok(self.tail)
+    }
+
+    pub(super) fn with_motion(&mut self) -> Result<Ptr> {
+        let cotangent = self.pool.rows(4 * OBSERVATION)?;
+        self.observation = Some(Observation {
+            value: self.pool.rows(4 * OBSERVATION)?,
+            cotangent,
+            combined: self.pool.rows(4 * STATE)?,
+        });
+        Ok(cotangent)
     }
 
     fn forward(&self, launches: &mut Vec<Launch>, rule: Rule) {
@@ -148,7 +181,8 @@ impl<'d> Interval<'d> {
     }
 
     fn reverse(&self, launches: &mut Vec<Launch>, rule: Rule) {
-        let mut tail = 0;
+        let seed = self.observation.as_ref().map_or(self.seed, |o| o.combined);
+        let mut tail = self.tail;
         for &Frame {
             x,
             z,
@@ -158,16 +192,7 @@ impl<'d> Interval<'d> {
         {
             launches.push(Launch::new(
                 "dual",
-                &[
-                    x,
-                    system,
-                    z,
-                    self.seed,
-                    self.dual,
-                    gradient,
-                    self.status,
-                    tail,
-                ],
+                &[x, system, z, seed, self.dual, gradient, self.status, tail],
             ));
             let mut vjp = Launch::new(
                 "gradient",
@@ -184,6 +209,24 @@ impl<'d> Interval<'d> {
     pub(super) fn graph(&self, rule: Rule) -> Result<CudaGraph<'_>> {
         let mut launches = Vec::with_capacity(self.frames.len() * 4);
         self.forward(&mut launches, rule);
+        if let Some(o) = &self.observation {
+            let frame = self.frames.last().ok_or("empty interval")?;
+            launches.push(Launch::new(
+                "observe",
+                &[frame.x, frame.z, o.value, self.status],
+            ));
+            launches.push(Launch::new(
+                "observe_reverse",
+                &[
+                    frame.x,
+                    frame.z,
+                    o.cotangent,
+                    self.seed,
+                    o.combined,
+                    self.status,
+                ],
+            ));
+        }
         self.reverse(&mut launches, rule);
         let driver = self.pool.driver;
         let order: Vec<_> = (0..launches.len()).collect();

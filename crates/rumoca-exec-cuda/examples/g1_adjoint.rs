@@ -83,7 +83,7 @@ fn check(
             x.extend(row);
         }
     }
-    let Batch { next, gradient } = evaluate(
+    let Batch { next, gradient, .. } = evaluate(
         driver,
         module,
         &x,

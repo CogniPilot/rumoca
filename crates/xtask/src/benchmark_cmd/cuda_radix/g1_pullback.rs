@@ -76,6 +76,16 @@ const CHECKS: &[&str] = &[
     "REFERENCE",
     "JACOBIAN",
     "GEOMPOSE",
+    "ROOTDIRECTION",
+    "DESCENDDIRECTION",
+    "WORK",
+    "LOCALFRAME",
+    "OBSERVEDROOT",
+    "OBSERVEDCHILD",
+    "FIRSTMOMENT",
+    "SUBTREECENTER",
+    "CENTERVELOCITY",
+    "TURN",
 ];
 
 fn operators(root: &Path, args: &Args) -> Result<()> {
@@ -92,17 +102,18 @@ fn operators(root: &Path, args: &Args) -> Result<()> {
     )?;
     let entry = target.join(format!("{binding}.jinja"));
     let source = fs::read_to_string(&entry)?;
+    let sensitivity = fs::read_to_string(fixture.join("g1_sensitivity.cuh.jinja"))?;
     let ports = fs::read_to_string(root.join(NEWTON_TEMPLATES).join("pullback_ports.cuh.jinja"))?;
     let header = format!(
-        "{{% set project_primal_calls = true %}}\n{{% set reverse_operators = {CHECKS:?} %}}"
+        "{{% set project_primal_calls = true %}}\n{{% set reverse_operators = {CHECKS:?} + [\"FLOORWITNESS\", \"PAIRWITNESS\"] %}}"
     );
-    fs::write(entry, format!("{header}\n{source}\n{ports}"))?;
+    fs::write(entry, format!("{sensitivity}\n{header}\n{source}\n{ports}"))?;
     let sources = g1::sources(root, &args.output, &args.msl, args.full_source_roots)?;
     compile_with_roots(
         &args.compiler,
         &args.output,
         &fixture,
-        "G1Tree",
+        "G1Sensitivity",
         &sources.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
     )
 }

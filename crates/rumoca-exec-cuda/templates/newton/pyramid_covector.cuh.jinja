@@ -7,10 +7,9 @@ __device__ __forceinline__ bool integrateBack(float* rhs,float dt,const Sample& 
                                                const Seed& seed,Seed& previous,int lane) {
     bool valid=true;
     if(!lane) {
-        float turn[4],dtBar;
-        const void* args[]={x.q+3,z.velocity()+3,&dt,seed.q+3};
-        void* result[]={turn,previous.q+3,rhs+3,&dtBar};
-        valid=!RMC_PYRAMID_TURN_VJP(args,result,nullptr);
+        const auto rotation=apply<7,RMC_PYRAMID_TURNGRADIENT>(x.q+3,z.velocity()+3,&dt,seed.q+3);
+        for(int k=0;k<4;++k) previous.q[3+k]=rotation[k];
+        for(int k=0;k<3;++k) rhs[3+k]=rotation[4+k];
     }
     __syncwarp();
     for(int i=lane;i<n;i+=32) {

@@ -4,7 +4,8 @@
 //! Four physical steps at fixed control, external end-state seed. Read the
 //! same pinned trace as the forward gate, outside any timed region.
 use super::{
-    Batch, DIFF, INPUT, NQ, NU, NV, OUTPUT, Result, Rule, STATE, evaluate, evaluate_interval,
+    BODY_ROWS, Batch, DIFF, INPUT, NQ, NU, NV, OUTPUT, Result, Rule, STATE, evaluate,
+    evaluate_interval,
 };
 use rumoca_exec_cuda::{CUmodule, CudaDriver};
 use std::{fs, path::Path};
@@ -67,6 +68,9 @@ impl Delta {
     fn relative(&self) -> f64 {
         (self.error / self.norm.max(f64::EPSILON)).sqrt()
     }
+    fn identical(&self) -> bool {
+        self.changed == 0 && self.error.is_finite()
+    }
     fn report(&self, key: &str) {
         println!(
             "{key} relL2={:.5e} max={:.5e} scaled={:.5e} changed={} worst={:?}",
@@ -128,7 +132,7 @@ fn walking_ticks(dir: &Path, walking: &Batch, n: usize) -> Result<bool> {
     }
     state.report("forest ticks");
     println!("forest changed counts={counts}");
-    Ok(state.changed == 0 && counts == 0)
+    Ok(state.identical() && counts == 0)
 }
 
 fn walking_check(dir: &Path, walking: &Batch, n: usize) -> Result<bool> {
@@ -160,11 +164,75 @@ fn walking_check(dir: &Path, walking: &Batch, n: usize) -> Result<bool> {
     {
         part.report(key);
     }
-    Ok(walking_ticks(dir, walking, n)?
-        && deltas[..3].iter().all(|d| d.changed == 0)
-        && deltas[3..]
-            .iter()
-            .all(|d| d.relative() < 1e-4 && d.scaled < 1e-3))
+    Ok(walking_ticks(dir, walking, n)? && deltas.iter().all(Delta::identical))
+}
+
+const CHANNELS: [(&str, usize); 5] = [
+    ("qn", NQ),
+    ("xp", BODY_ROWS * 3),
+    ("xq", BODY_ROWS * 4),
+    ("cv", BODY_ROWS * 6),
+    ("sc", BODY_ROWS * 3),
+];
+
+fn check_channels(
+    dir: &Path,
+    n: usize,
+    channels: &[(&str, usize)],
+    actual: &[f32],
+) -> Result<bool> {
+    let expected = gather(dir, n, channels)?;
+    if expected.len() != actual.len() {
+        return Err("invalid motion width".into());
+    }
+    let stride = actual.len() / n;
+    let mut left = 0;
+    let mut ok = true;
+    for &(key, width) in channels {
+        let mut delta = Delta::default();
+        for w in 0..n {
+            let offset = w * stride + left;
+            for k in offset..offset + width {
+                delta.update(k, actual[k], expected[k]);
+            }
+        }
+        delta.report(key);
+        ok &= delta.identical();
+        left += width;
+    }
+    Ok(ok)
+}
+
+fn motion_check(
+    driver: &CudaDriver,
+    module: CUmodule,
+    dir: &Path,
+    x: &[f32],
+    seed: &[f32],
+    walking: &Batch,
+) -> Result<bool> {
+    let n = x.len() / INPUT;
+    let names = CHANNELS.map(|(key, width)| (format!("cot_{key}"), width));
+    let cotangent = gather(
+        dir,
+        n,
+        &names.each_ref().map(|(key, width)| (key.as_str(), *width)),
+    )?;
+    let full = super::evaluate_seeded(
+        driver,
+        module,
+        x,
+        super::Seed::Motion(seed, &cotangent),
+        Rule::Walking,
+        TICKS,
+    )?;
+    Batch::same_bits(&walking.next, &full.next)?;
+    let mut ok = check_channels(dir, n, &CHANNELS, &full.motion)?;
+    let kin = [("kin_q", NQ), ("kin_v", NV)];
+    ok &= check_channels(dir, n, &kin, &full.combined)?;
+    let fields = [("full_q", NQ), ("full_v", NV), ("full_u", NU)];
+    ok &= check_channels(dir, n, &fields, &full.gradient)?;
+    Ok(ok)
 }
 
 pub(crate) fn compare(
@@ -186,7 +254,7 @@ pub(crate) fn compare(
             ("com", 3),
         ],
     )?;
-    let mut seed = gather(dir, n, &[("cot_q", NQ), ("cot_v", NV)])?;
+    let seed = gather(dir, n, &[("cot_q", NQ), ("cot_v", NV)])?;
     let reference = gather(dir, n, &[("grad_q", NQ), ("grad_v", NV), ("grad_u", NU)])?;
     let ticks = read(dir, "ticks", n * TICKS * RECORD)?;
     check_flags(dir, n)?;
@@ -195,8 +263,9 @@ pub(crate) fn compare(
     if let Some(reference) = walking {
         let batch = evaluate_interval(driver, module, &x, &seed, Rule::Walking, TICKS)?;
         ok = walking_check(reference, &batch, n)?;
+        ok &= motion_check(driver, module, reference, &x, &seed, &batch)?;
     }
-    let mut gradients = vec![0.; n * DIFF];
+    let mut gradients = Vec::new();
     let mut state = Delta::default();
     let mut counts = 0usize;
     let mut frames = Vec::new();
@@ -229,20 +298,14 @@ pub(crate) fn compare(
         }
     }
     for frame in frames.rchunks_exact(n * INPUT) {
-        let step = evaluate(driver, module, frame, &seed, Rule::Exact)?;
-        for ((previous, total), bar) in seed
-            .as_chunks_mut::<STATE>()
-            .0
-            .iter_mut()
-            .zip(gradients.as_chunks_mut::<DIFF>().0.iter_mut())
-            .zip(step.gradient.as_chunks::<DIFF>().0.iter())
-        {
-            previous.copy_from_slice(&bar[..STATE]);
-            total[..STATE].copy_from_slice(previous);
-            for j in STATE..DIFF {
-                total[j] += bar[j];
-            }
-        }
+        // Pass the incoming control gradient to each independent launch. A
+        // separate host sum would round the actuator product before addition.
+        let input = if gradients.is_empty() {
+            super::Seed::State(&seed)
+        } else {
+            super::Seed::Tail(&gradients)
+        };
+        gradients = super::evaluate_seeded(driver, module, frame, input, Rule::Exact, 1)?.gradient;
     }
     Batch::same_bits(&gradients, &resident.gradient)?;
     let mut parts: [Delta; 3] = Default::default();
@@ -258,8 +321,26 @@ pub(crate) fn compare(
     for (key, part) in ["q", "v", "u"].iter().zip(&parts) {
         part.report(key);
     }
-    Ok(ok
-        && counts == 0
-        && state.max < 1e-4
-        && parts.iter().all(|d| d.relative() < 1e-4 && d.scaled < 1e-3))
+    Ok(ok && counts == 0 && state.identical() && parts.iter().all(Delta::identical))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Delta;
+
+    #[test]
+    fn exact_replay_rejects_one_ulp_signed_zero_and_matching_nonfinite_values() {
+        for (actual, reference) in [
+            (1.0_f32.next_up(), 1.0_f32),
+            (-0.0, 0.0),
+            (f32::NAN, f32::NAN),
+            (f32::INFINITY, f32::INFINITY),
+        ] {
+            let mut group = Delta::default();
+            group.update(0, 1., 1.);
+            assert!(group.identical());
+            group.update(1, actual, reference);
+            assert!(!group.identical());
+        }
+    }
 }

@@ -12,6 +12,8 @@ use rumoca_exec_cuda::{
 };
 use std::{env, error::Error, path::Path};
 
+mod contact_check;
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const POINTS: usize = 13;
 const H: f32 = 1. / 256.;
@@ -44,7 +46,7 @@ impl Layout {
         })
     }
 
-    fn samples(self) -> Vec<f32> {
+    fn samples(self, name: &str) -> Vec<f32> {
         // Dyadic steps, same data for either replay. The differential test
         // uses smooth operands away from reciprocal poles and activation kinks.
         let mut state = 7919_u32;
@@ -53,8 +55,9 @@ impl Layout {
             (state >> 21) as f32 / 2048.
         };
         let mut rows = vec![];
-        for _ in 0..POINTS {
+        for row in 0..POINTS {
             let mut point: Vec<_> = (0..self.x).map(|_| 0.25 + 0.5 * next()).collect();
+            prepare_point(name, row, &mut point);
             point.extend((0..self.y).map(|_| next() * 2. - 1.));
             rows.extend_from_slice(&point);
             for j in 0..self.x {
@@ -92,38 +95,73 @@ impl Layout {
             let k = i * (x + y) + x;
             let seed = &inputs[k..k + y];
             for j in 0..x {
-                let (plus, minus) = (row(i + 1 + 2 * j), row(i + 2 + 2 * j));
-                let slope = seed
-                    .iter()
-                    .enumerate()
-                    .map(|(t, s)| f64::from(*s) * (f64::from(plus[t]) - f64::from(minus[t])))
-                    .sum::<f64>()
-                    / (2. * f64::from(H));
-                let bar = f64::from(row(i)[2 * y + j]);
-                let error = (slope - bar).abs() / (1. + slope.abs());
-                if error > 0.001 {
-                    return Err(format!("sample {sample} coordinate {j} reverse {bar} central {slope}, scaled error {error}").into());
-                }
-                worst = worst.max(error);
+                worst = worst.max(coordinate_error(sample, j, seed, |offset| row(i + offset))?);
             }
         }
         Ok(worst)
     }
 }
 
-fn check(driver: &CudaDriver, module: CUmodule, name: &str) -> Result<()> {
-    let entry = format!("rmc_vjp_{name}");
-    let dims = Layout::of(driver, module, &entry)?;
-    let data = dims.samples();
-    let rows = data.len() / (dims.x + dims.y);
+fn prepare_point(name: &str, row: usize, point: &mut [f32]) {
+    if name == "WORK" {
+        // The tangent-space identity assumes unit body and inertia orientations.
+        for start in [3, 34 + 7] {
+            let q = &mut point[start..start + 4];
+            let norm = q.iter().map(|v| v * v).sum::<f32>().sqrt();
+            q.iter_mut().for_each(|v| *v /= norm);
+        }
+    }
+    if name == "TURN" {
+        // Rest, a nonzero small-angle update, then ordinary spins.
+        if row == 0 {
+            point[4..7].fill(0.);
+        }
+        if row == 1 {
+            point[7] = 0.005;
+        }
+    }
+}
+
+fn coordinate_error<'a>(
+    sample: usize,
+    j: usize,
+    seed: &[f32],
+    row: impl Fn(usize) -> &'a [f32],
+) -> Result<f64> {
+    let y = seed.len();
+    let (plus, minus) = (row(1 + 2 * j), row(2 + 2 * j));
+    let slope = seed
+        .iter()
+        .enumerate()
+        .map(|(t, s)| f64::from(*s) * (f64::from(plus[t]) - f64::from(minus[t])))
+        .sum::<f64>()
+        / (2. * f64::from(H));
+    let bar = f64::from(row(0)[2 * y + j]);
+    let error = (slope - bar).abs() / (1. + slope.abs());
+    if error > 0.001 {
+        return Err(format!(
+            "sample {sample} coordinate {j} reverse {bar} central {slope}, scaled error {error}"
+        )
+        .into());
+    }
+    Ok(error)
+}
+
+fn run_twice(
+    driver: &CudaDriver,
+    module: CUmodule,
+    entry: &str,
+    data: &[f32],
+    rows: usize,
+    count: usize,
+) -> Result<Vec<f32>> {
     let input = driver.alloc::<f32>(data.len())?;
-    let count = rows * (dims.x + 2 * dims.y);
     let output = driver.alloc::<f32>(count)?;
     let flags = driver.alloc_bytes(4 * rows)?;
-    driver.copy_h2d(input, &data)?;
+    driver.copy_h2d(input, data)?;
     let n = u32::try_from(rows)?;
     let call = CudaKernelStage {
-        function: driver.get_function(module, &entry)?,
+        function: driver.get_function(module, entry)?,
         grid: [n.div_ceil(BLOCK), 1, 1],
         block: [BLOCK, 1, 1],
         shared_bytes: 0,
@@ -135,7 +173,7 @@ fn check(driver: &CudaDriver, module: CUmodule, name: &str) -> Result<()> {
         ],
         predecessors: &[],
     };
-    let mut previous = None;
+    let mut previous: Vec<f32> = Vec::new();
     // SAFETY: widths are bound to the named kernel in the same trusted module.
     // The checked batch leaves all three buffers live on both replays.
     let graph = unsafe { driver.build_kernel_graph(&[call])? };
@@ -151,22 +189,40 @@ fn check(driver: &CudaDriver, module: CUmodule, name: &str) -> Result<()> {
         if status.iter().any(|byte| *byte != 0) {
             return Err("invalid status or unwritten row".into());
         }
-        let worst = dims.verify(&data, &results)?;
-        let bits = results.into_iter().map(f32::to_bits).collect::<Vec<_>>();
-        if let Some(prior) = previous.replace(bits) {
-            if previous.as_ref() != Some(&prior) {
-                return Err("replay changed result bits".into());
-            }
-            println!(
-                "operator={name} gradients={} rows={rows} max_scaled={worst:.6e}",
-                POINTS * dims.x
-            );
+        if previous
+            .iter()
+            .zip(&results)
+            .any(|(a, b)| a.to_bits() != b.to_bits())
+        {
+            return Err("replay changed result bits".into());
         }
+        previous = results;
     }
     drop(graph);
     for addr in [input, output, flags] {
         driver.free(addr)?;
     }
+    Ok(previous)
+}
+
+fn check(driver: &CudaDriver, module: CUmodule, name: &str) -> Result<()> {
+    let entry = format!("rmc_vjp_{name}");
+    let dims = Layout::of(driver, module, &entry)?;
+    let data = dims.samples(name);
+    let rows = data.len() / (dims.x + dims.y);
+    let results = run_twice(
+        driver,
+        module,
+        &entry,
+        &data,
+        rows,
+        rows * (dims.x + 2 * dims.y),
+    )?;
+    let worst = dims.verify(&data, &results)?;
+    println!(
+        "operator={name} gradients={} rows={rows} max_scaled={worst:.6e}",
+        POINTS * dims.x
+    );
     Ok(())
 }
 
@@ -183,7 +239,7 @@ fn main() -> Result<()> {
         for name in names {
             check(&driver, module, &name).map_err(|e| format!("{name} failed: {e}"))?;
         }
-        Ok(())
+        contact_check::check(&driver, module)
     })
 }
 
@@ -194,9 +250,9 @@ mod tests {
     #[test]
     fn seeded_linear_check_rejects_wrong_direction_or_nonfinite_and_truncated_replay() {
         let layout = Layout { x: 2, y: 2 };
-        let inputs = layout.samples();
+        let inputs = layout.samples("LINEAR");
         let mut rows = Vec::new();
-        for p in inputs.chunks_exact(4) {
+        for p in inputs.as_chunks::<4>().0 {
             let (a, b) = (p[0] + 2. * p[1], -p[1]);
             rows.extend([a, b, a, b, p[2], 2. * p[2] - p[3]]);
         }

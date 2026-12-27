@@ -25,7 +25,10 @@ PyramidBlocks
 PyramidSteps
 HingeSteps
 HingeSensitivity
+HingeObservations
+HingeLoads
 UnilateralNewton
 FusedKinematics
 RootFrame
 CapsuleManifold
+CapsuleLoads

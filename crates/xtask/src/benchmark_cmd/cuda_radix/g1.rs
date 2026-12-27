@@ -164,6 +164,7 @@ pub(super) fn sources(root: &Path, output: &Path, msl: &Path, full: bool) -> Res
             "MultiBodyLie/FusedKinematics.mo",
             "MultiBodyLie/RootFrame.mo",
             "MultiBodyLie/CapsuleManifold.mo",
+            "MultiBodyLie/CapsuleLoads.mo",
             "MultiBodyLie/ColumnCholesky.mo",
             "MultiBodyLie/Integration.mo",
             "MultiBodyLie/UnilateralNewton.mo",
@@ -171,6 +172,8 @@ pub(super) fn sources(root: &Path, output: &Path, msl: &Path, full: bool) -> Res
             "MultiBodyLie/PyramidSteps.mo",
             "MultiBodyLie/HingeSteps.mo",
             "MultiBodyLie/HingeSensitivity.mo",
+            "MultiBodyLie/HingeObservations.mo",
+            "MultiBodyLie/HingeLoads.mo",
         ],
     )?;
     subset(

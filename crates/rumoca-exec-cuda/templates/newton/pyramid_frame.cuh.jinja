@@ -8,12 +8,13 @@ namespace rumoca_pyramid {
 // the pullback, including when both ends belong to the same body.
 struct FaceBar {
     unsigned a,b;
-    float poseA[7],poseB[7],relative[18];
+    float poseA[6],poseB[6],world[9],point[3];
 };
 struct ReverseTree {
-    float state[bodies][46],bar[bodies][46],toParent[bodies][46];
+    float state[bodies][34],bar[bodies][34],toParent[bodies][34];
     unsigned children[bodies],ancestry[bodies+1];
     float axis[n][3],directions[n][3];
+    float contactRate[n],centrifugal[bodies][6];
     FaceBar face[32];
 };
 
@@ -21,10 +22,10 @@ __device__ __forceinline__ bool rowBack(const RmcExchange::Tape& dual,int group,
         const float* gap,const float* inverse,float mu,bool four,bool limit,float* bar,float& gapBar) {
     const auto* r=dual.residual+dual.start[group];
     const float residual[]={r[0],four ? r[1] : 0,four ? r[2] : 0,four ? r[3] : 0};
-    const float one=1;
-    const void* in[]={motion,gap,inverse,&mu,residual,&four,&limit,&one};
-    void* out[]={nullptr,bar,&gapBar,nullptr,nullptr,nullptr};
-    return !RMC_PYRAMID_CONSTRAINTWORK_VJP(in,out,nullptr);
+    const auto z=apply<11,RMC_PYRAMID_CONSTRAINTLOAD>(motion,gap,inverse,&mu,residual,&four,&limit);
+    for(int j=0;j<11;++j) bar[j]=z[j];
+    gapBar=z[9];
+    return isfinite(gapBar);
 }
 
 struct Geometry {
@@ -43,39 +44,34 @@ struct Geometry {
         return true;
     }
     __device__ __forceinline__ bool back(const ReverseTree& tree,const float* seed,float* dest) const {
-        const void* in[]={tree.state[int(data[0])-1],data.v+1,seed};
-        void* out[]={nullptr,dest,nullptr};
-        return !RMC_PYRAMID_GEOMPOSE_VJP(in,out,nullptr);
+        const auto y=apply<6,RMC_PYRAMID_GEOMETRYLOAD>(tree.state[int(data[0])-1],pose.v,seed);
+        bool ok=true;
+        for(int j=0;j<6;++j) {
+            dest[j]=y[j];
+            ok &= isfinite(y[j]);
+        }
+        return ok;
     }
 };
 
 __device__ __forceinline__ bool witnessBack(const ReverseTree& tree,FaceBar& face,
                            const Hit& h,const Geometry& a,const Geometry& b,const float* seed,bool regularize) {
     const int64_t endpoint=h.endpoint;
-    float right[9]={};
-    bool valid=true;
     if(!face.a) {
-        const float* p=b.pose.v;
-        const void* in[]={p,p+3,p+6,p+7,&endpoint,seed};
-        void* out[]={nullptr,right,right+3,right+6,right+7};
-        valid &= !RMC_PYRAMID_FLOORWITNESS_VJP(in,out,nullptr);
-    } else {
-        float left[9]={};
-        const auto xy=apply<2,RMC_PYRAMID_FRACTIONS>(a.pose.v,b.pose.v,&endpoint);
-        const void* in[]={a.pose.v,b.pose.v,xy.v,h.geometry+3,&regularize,seed};
-        void* out[]={nullptr,left,right,nullptr,nullptr};
-        valid &= !RMC_PYRAMID_PAIRWITNESS_VJP(in,out,nullptr);
-        valid &= a.back(tree,left,face.poseA);
+        const auto y=apply<6,RMC_PYRAMID_FLOORLOAD>(b.pose.v,h.geometry,&endpoint,seed);
+        return b.back(tree,y.v,face.poseB);
     }
-    return b.back(tree,right,face.poseB) && valid;
+    const auto xy=apply<2,RMC_PYRAMID_FRACTIONS>(a.pose.v,b.pose.v,&endpoint);
+    const auto y=apply<12,RMC_PYRAMID_PAIRLOAD>(a.pose.v,b.pose.v,xy.v,h.geometry,seed,&regularize);
+    return a.back(tree,y.v,face.poseA) && b.back(tree,y.v+6,face.poseB);
 }
 
 // At grazing contacts a small residual multiplies a steep impedance
 // derivative. Sum in joint order at the witness to avoid subtracting two
 // large velocities expressed at a distant origin.
-__device__ __forceinline__ Vector<9> pointMotion(const ReverseTree& tree,
+__device__ __forceinline__ Vector<18> pointMotion(const ReverseTree& tree,
                                     unsigned long long bits,unsigned left,const float* geometry) {
-    Vector<9> velocity={};
+    Vector<18> velocity={};
     if(bits&1) {
         #pragma unroll
         for(int j=0;j<3;++j)
@@ -86,15 +82,15 @@ __device__ __forceinline__ Vector<9> pointMotion(const ReverseTree& tree,
     while(bits) {
         const int i=__ffsll(bits)-1,b=max(0,i-5);
         const float sign=(left&(1u<<b)) ? -1.0f : 1.0f;
-        velocity=apply<9,RMC_PYRAMID_POINTVELOCITY>(velocity.v,tree.axis[i],tree.state[b],
+        velocity=apply<18,RMC_PYRAMID_POINTVELOCITY>(velocity.v,tree.axis[i],tree.state[b],
                                                     geometry,tree.directions[i],&sign);
         bits&=bits-1;
     }
-    return apply<9,RMC_PYRAMID_LOCALFRAME>(velocity.v,geometry+3);
+    return velocity;
 }
 
-__device__ __forceinline__ bool contactBack(ReverseTree& tree,const Sample& x,
-        const RmcExchange& e,int g,float* root,bool regularize,int lane) {
+__device__ __forceinline__ bool contactBack(ReverseTree& tree,const RmcExchange& e,
+        int g,bool regularize,int lane) {
     auto& face=tree.face[lane];
     const auto& h=e.witness[g];
     Geometry a,b;
@@ -103,50 +99,80 @@ __device__ __forceinline__ bool contactBack(ReverseTree& tree,const Sample& x,
     const bool four=e.slot5[g]==4;
     const float weights[]={a.data[10],b.data[10]};
     const auto inverse=apply<1,RMC_PYRAMID_INVERSEWEIGHT>(weights,&mu,&four);
-    float relative[18];
-    #pragma unroll
-    for(int j=0;j<18;++j) {
-        const float right=tree.state[face.b-1][16+j];
-        relative[j]=face.a ? sub(right,tree.state[face.a-1][16+j]) : right;
-    }
-    const auto motion=pointMotion(tree,e.support[g],tree.ancestry[face.a],h.geometry);
-    float bar[9],gapBar,origin[3],geometry[13];
+    const auto velocity=pointMotion(tree,e.support[g],tree.ancestry[face.a],h.geometry);
+    const auto motion=apply<9,RMC_PYRAMID_LOCALFRAME>(velocity.v,h.geometry+3);
+    float bar[11],gapBar,geometry[13];
     if(!rowBack(e.tape,g,motion.v,h.geometry+12,inverse.v,mu,four,false,bar,gapBar)) return false;
-    const void* in[]={relative,x.q,h.geometry,bar};
-    void* out[]={nullptr,face.relative,origin,geometry};
-    if(RMC_PYRAMID_PROJECTIONS_VJP(in,out,nullptr)) return false;
-    #pragma unroll
-    for(int j=0;j<3;++j) root[j]=add(root[j],origin[j]);
-    geometry[12]=add(geometry[12],gapBar);
+    const auto load=apply<21,RMC_PYRAMID_WORLDLOAD>(h.geometry+3,bar,velocity.v);
+    for(int j=0;j<9;++j) geometry[3+j]=load[12+j];
+    for(int j=0;j<9;++j) face.world[j]=load[j];
+    for(int j=0;j<3;++j) {
+        face.point[j]=h.geometry[j];
+        geometry[j]=load[j+9];
+    }
+    geometry[12]=gapBar;
     return witnessBack(tree,face,h,a,b,geometry,regularize);
 }
 
-__device__ __forceinline__ void gatherFace(float* bar,const FaceBar& face,unsigned body) {
-    if(body==face.a) {
-        #pragma unroll
-        for(int j=0;j<7;++j) bar[j]=add(bar[j],face.poseA[j]);
-        #pragma unroll
-        for(int j=0;j<18;++j) bar[16+j]=sub(bar[16+j],face.relative[j]);
+__device__ __forceinline__ void gatherFace(ReverseTree& tree,const FaceBar& face,int lane,int component,float* bar) {
+    const unsigned bit=1u<<lane;
+    const unsigned left=tree.ancestry[face.a],right=tree.ancestry[face.b];
+    if((left^right)&bit) {
+        const float sign=right&bit ? 1.0f : -1.0f;
+        const int i=lane ? lane+5 : component+3;
+        {
+            const auto y=apply<7,RMC_PYRAMID_COLUMNLOAD>(tree.axis[i],tree.state[lane],
+                                          face.point,tree.directions[i],face.world,&sign);
+            for(int k=0;k<3;++k) {
+                bar[k]=add(bar[k],y[k]);
+                bar[k+3]=add(bar[k+3],y[k+3]);
+            }
+            tree.contactRate[i]=add(tree.contactRate[i],y[6]);
+        }
+        if(!lane && !component) for(int k=0;k<3;++k)
+            tree.contactRate[k]=inc(sign,face.world[k+6],tree.contactRate[k]);
     }
-    if(body==face.b) {
-        #pragma unroll
-        for(int j=0;j<7;++j) bar[j]=add(bar[j],face.poseB[j]);
-        #pragma unroll
-        for(int j=0;j<18;++j) bar[16+j]=add(bar[16+j],face.relative[j]);
-    }
+    if(component) return;
+    if(lane+1==face.a) for(int k=0;k<6;++k) bar[k]=add(bar[k],face.poseA[k]);
+    if(lane+1==face.b) for(int k=0;k<6;++k) bar[k]=add(bar[k],face.poseB[k]);
 }
 
-__device__ __forceinline__ bool contactsBack(ReverseTree& tree,const Sample& x,
-                    const RmcExchange& e,float* root,bool regularize,int lane) {
+__device__ __forceinline__ bool contactsBack(ReverseTree& tree,const RmcExchange& e,bool regularize,int lane) {
     const int contacts=e.slot9[0],limits=e.slot11[0];
+    for(int k=lane;k<n;k+=32) tree.contactRate[k]=0;
+    __syncwarp();
     for(int i=0;i<contacts;i+=32) {
         const int count=min(32,contacts-i);
-        const bool ok=lane>=count || contactBack(tree,x,e,limits+i+lane,root,regularize,lane);
+        const bool ok=lane>=count || contactBack(tree,e,limits+i+lane,regularize,lane);
         if(!__all_sync(mask,ok)) return false;
         __syncwarp();
-        if(lane<bodies) {
-            for(int c=0;c<count;++c) gatherFace(tree.bar[lane],tree.face[c],lane+1);
+        // Each free-axis column accumulates independently in contact order.
+        // Use the spare lanes on small trees and the same reduction on a full warp.
+        float contact[6]={};
+        if constexpr(bodies<=30) {
+            if(lane<bodies || lane>=30) {
+                #pragma unroll 1
+                for(int c=0;c<count;++c)
+                    gatherFace(tree,tree.face[c],lane>=30 ? 0 : lane,lane>=30 ? lane-29 : 0,contact);
+            }
+            for(int k=0;k<6;++k) {
+                const float y=__shfl_sync(mask,contact[k],30);
+                const float z=__shfl_sync(mask,contact[k],31);
+                if(!lane) contact[k]=add(contact[k],add(y,z));
+            }
+        } else if(lane<bodies) {
+            float y[6]={},z[6]={};
+            #pragma unroll 1
+            for(int c=0;c<count;++c) {
+                gatherFace(tree,tree.face[c],lane,0,contact);
+                if(!lane) {
+                    gatherFace(tree,tree.face[c],0,1,y);
+                    gatherFace(tree,tree.face[c],0,2,z);
+                }
+            }
+            if(!lane) for(int k=0;k<6;++k) contact[k]=add(contact[k],add(y[k],z[k]));
         }
+        if(lane<bodies) for(int k=0;k<6;++k) tree.bar[lane][k]=add(tree.bar[lane][k],contact[k]);
         __syncwarp();
     }
     return true;

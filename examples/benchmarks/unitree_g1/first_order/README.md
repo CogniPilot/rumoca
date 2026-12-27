@@ -62,9 +62,15 @@ against independent centered differences of the device primal at 13
 smooth points per operator. It requires bitwise replay of the primal and
 two identical device runs. The scaled tolerance is 0.001 relative to one
 plus the magnitude of the difference estimate. A missing requested reverse
-function fails the build. This tests individual operators, leaving the
-implicit solve, contact transitions and closed-loop training as separate
-validation problems.
+function fails the build. There are 6,240 scalar checks across 32 operators.
+
+[CapsuleLoads](../../../../modelica/Rumoca/MultiBodyLie/CapsuleLoads.mo)
+projects accepted contact derivatives into forces and moments. A separate
+test compares those loads against the compiler's reverse AD on 12 floor,
+sphere and capsule configurations, two normal modes and each of the 13
+unit output seeds. The 312 comparisons use a scaled tolerance of 0.00002.
+These derivatives hold the discrete feature fixed. At a tie they describe
+the chosen branch only.
 
 ### Constrained step and control interval
 
@@ -102,22 +108,20 @@ do
 done
 ```
 
-This uses the [reference adjoint](https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine/adjoint.py)
+This uses the [reference adjoint](https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/adjoint.py)
 with normal mode 0 and velocity clamping enabled. Hold the command for
 four physics ticks, seed the last position and velocity, and sum all
 four contributions to the command gradient in reverse time. Compare
 every world including refactored, unconverged and singular solves.
 One CUDA graph keeps the four forward steps, accepted factors, backward
 sweep and command accumulation on the device. A second path runs one
-tick at a time, reconstructs the factors, and propagates seeds and sums
-control gradients on the host. All intermediate forward outputs and the
-final gradient must match bit for bit between these two Rumoca paths.
-Iteration, contact and row counts must agree. The state and warm-start
-absolute error must stay below 0.0001. Each gradient group must have
-relative L2 error below 0.0001 and a maximum elementwise error divided by
-one plus the reference magnitude below 0.001. These checks measure
-numerical agreement only. They exclude observation history, policy,
-rewards, resets and optimizer updates.
+tick at a time and reconstructs the factors. The host sends the partial
+gradient back as a seed at each tick so both paths use the same fused
+multiply-add for command accumulation. Intermediate forward outputs and
+the final gradient must match bit for bit between the two Rumoca paths.
+The external comparison also requires identical FP32 bits for finite
+states, warm starts and all three gradients, along with exact iteration,
+contact and row counts.
 
 ### Walking dynamics
 
@@ -141,11 +145,20 @@ path uses the forest's affine drive evaluation order and adds
 `1e-6` to the squared segment length for sphere–capsule projection. The
 default reference path keeps the original projection and drive.
 The external capture checks that taping leaves the final states unchanged.
-Replay requires bitwise agreement in positions, velocities and acceleration
-warm starts for all four ticks, exact iteration, contact and row counts,
-and the same gradient thresholds as above. The two tests exercise both
-physics configurations on identical synthetic inputs. These are separate
-from policy rollouts or measurements of training throughput.
+Replay applies the same bitwise checks for all four ticks. The walking
+check also seeds all 532 final motion outputs, including normalized pose,
+body positions, orientations, spatial velocities and subtree centers of
+mass. It compares those outputs, their contribution to the state seed and
+the full position, velocity and command gradients against the pullback of
+the external training step.
+
+On an RTX 3090 (sm_86), the one-world and two 4,096-world suites passed
+all 189 channel comparisons with zero bit differences. The suites reuse
+the free-motion case and have distinct contact inputs. Rounding, operation
+order and solver settings matter for this check. Revalidate after changing
+the toolchain, device or reference version. These are synthetic dynamics
+tests. They exclude observation history, policy, rewards, resets, optimizer
+updates and measurements of training throughput.
 
 ## What changes
 

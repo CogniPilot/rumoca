@@ -76,7 +76,13 @@ pub(super) fn stage(
             append(
                 &mut combined,
                 &templates,
-                &["sensitivity", "covector", "frame", "gradient"],
+                &[
+                    "sensitivity",
+                    "covector",
+                    "frame",
+                    "gradient",
+                    "observations",
+                ],
             )?;
         }
         fs::write(entry, combined)?;

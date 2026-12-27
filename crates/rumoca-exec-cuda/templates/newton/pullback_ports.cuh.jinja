@@ -5,6 +5,7 @@
    Real owners only, retain both copies of the primal for the replay gate. #}
 {%- for owner in resident.pullbacks %}
   {%- set name = resident.pullback_names[loop.index0] %}
+  {%- if name not in ["FLOORWITNESS","PAIRWITNESS"] %}
   {%- if owner.inputs | rejectattr("scalar.kind", "equalto", "real") | list | length
       or owner.outputs|length != owner.inputs|length %}
     {{ fail("The differential test requires Real inputs and one Real result") }}
@@ -28,7 +29,73 @@ __global__ void rmc_vjp_{{ name }}(const float* input, float* output, unsigned* 
     void* out[]={ {% for arg in owner.outputs %}y+{{ off.k }}, {% set off.k=off.k+arg.value_type.scalar_count %}{% endfor %} };
     int code=rumoca_pure_{{ owner.id }}(in,primal,nullptr);
     if(!code) code=rumoca_pure_reverse_{{ owner.id }}(in,out,nullptr);
+    {%- if name == "TURN" %}
+    // The free-base rotation uses a tangent projection in the integrator.
+    // Cross-check it against the compiler's independent VJP on every row.
+    float stable[7];
+    void* projected[]={stable};
+    if(!code) code=RMC_PYRAMID_TURNGRADIENT(in,projected,nullptr);
+    for(int j=0;!code && j<7;++j) {
+        const float reference=y[{{ 2*width.y }}+j];
+        if(!(fabsf(stable[j]-reference)<=2.e-6f*(1.f+fabsf(reference)))) code=2;
+    }
+    {%- elif name == "WORK" %}
+    // Compare on the quaternion manifold. The finite-difference perturbations
+    // in the following rows leave the unit sphere and test the ordinary VJP.
+    if(i % {{ 2*width.x+1 }}u == 0) {
+        static_assert({{ width.x }}==45 && {{ width.y }}==1);
+        float stable[34],torque[3];
+        const float* reference=y+2;
+        const void* args[]={x+3,reference+3};
+        void* tr[]={torque};
+        void* projected[]={stable};
+        if(!code) code=RMC_PYRAMID_BODYWORK(in,projected,nullptr);
+        if(!code) code=RMC_PYRAMID_ROTATIONTORQUE(args,tr,nullptr);
+        for(int j=0;!code && j<34;++j) {
+            const float target=j<3 || j>=7 ? reference[j] : (j==6 ? 0.f : torque[j-3]);
+            if(!(fabsf(stable[j]*x[45]-target)<=2.e-5f*(1.f+fabsf(target)))) code=3+j;
+        }
+    }
+    {%- endif %}
     status[i]=code;
 }
 }
+{%- endif %}
 {%- endfor %}
+
+// Route the same accepted geometry and seed through generic reverse AD
+// and the tangent-space contact functions. Rust checks the world moments.
+extern "C" __global__ void rmc_witness_load(const float* input,float* output,unsigned* status,unsigned count) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=count) return;
+    const float *a=input+35*i,*b=a+8,*seed=b+8;
+    const int64_t endpoint=static_cast<int64_t>(a[29]);
+    const bool floor=a[30]!=0,regularize=a[31]!=0;
+    float *row=output+28*i;
+    for(int j=0;j<28;++j) row[j]=0;
+    float geometry[13],xy[2];
+    void* pose[]={geometry};
+    int code=0;
+    if(floor) {
+        const void* in[]={b,b+3,b+6,b+7,&endpoint,seed};
+        void* out[]={nullptr,row+8,row+11,row+14,row+15};
+        const void* ports[]={b,geometry,&endpoint,seed};
+        void* load[]={row+22};
+        code=RMC_PYRAMID_FLOORWITNESS(in,pose,nullptr);
+        if(!code) code=RMC_PYRAMID_FLOORWITNESS_VJP(in,out,nullptr);
+        if(!code) code=RMC_PYRAMID_FLOORLOAD(ports,load,nullptr);
+    } else {
+        const void* select[]={a,b,&endpoint};
+        void* fractions[]={xy};
+        code=RMC_PYRAMID_FRACTIONS(select,fractions,nullptr);
+        const float* nominal=a+32;
+        const void* in[]={a,b,xy,nominal,&regularize,seed};
+        void* out[]={nullptr,row,row+8,nullptr,nullptr};
+        if(!code) code=RMC_PYRAMID_PAIRWITNESS(in,pose,nullptr);
+        if(!code) code=RMC_PYRAMID_PAIRWITNESS_VJP(in,out,nullptr);
+        const void* ports[]={a,b,xy,geometry,seed,&regularize};
+        void* load[]={row+16};
+        if(!code) code=RMC_PYRAMID_PAIRLOAD(ports,load,nullptr);
+    }
+    status[i]=code;
+}

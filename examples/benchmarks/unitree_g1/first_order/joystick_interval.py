@@ -54,6 +54,19 @@ def capture(model, physics, source, output, worlds):
     for name, value in zip(("grad_q", "grad_v", "grad_u"), (dq, dv, du), strict=True):
         store(name, value)
     counts = jax_ffi.read_diagnostics()
+    # Independently excite every channel, including the world and subtree
+    # centers, as well as the direct position and velocity return values.
+    rng = np.random.Generator(np.random.PCG64(20261227))
+    bars = tuple(jnp.asarray(rng.standard_normal(y.shape, dtype=np.float32)) for y in result[3:])
+    for name, value in zip(names[3:], bars, strict=True):
+        store(f"cot_{name}", value)
+    dq, dv, _, du, _, _ = pullback((*cot[:3], *bars))
+    for name, value in zip(("full_q", "full_v", "full_u"), (dq, dv, du), strict=True):
+        store(name, value)
+    counts.update({f"full.{k}": v for k, v in jax_ffi.read_diagnostics().items()})
+    kq, kv = jax_ffi.kinematics_backward(*result[:2], args[5], *bars)
+    store("kin_q", kq + cot[0])
+    store("kin_v", kv + cot[1])
     store("ticks", tick_outputs(model, physics, args, result, worlds))
     return counts
 
