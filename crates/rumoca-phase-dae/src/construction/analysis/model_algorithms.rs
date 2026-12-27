@@ -1,5 +1,8 @@
 use super::*;
 
+mod continuous_calls;
+pub(super) use continuous_calls::analyze_continuous_calls;
+
 pub(in crate::construction) enum ModelAlgorithmPlan {
     /// One total tuple assignment to continuous coordinates, with no sequential
     /// intermediate reads: the checked call owns all retained result ordinals.

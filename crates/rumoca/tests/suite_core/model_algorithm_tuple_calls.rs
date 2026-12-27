@@ -163,3 +163,78 @@ end M;";
     assert!((at("y", 1.0) - 2.0).abs() < 1e-9, "y(1) = {}", at("y", 1.0));
     assert_eq!(at("n", 1.0), 3.0);
 }
+
+const RECORD_CALLS: &str = "
+model M
+  record R
+    Real a;
+    Real b;
+    Real c;
+    Real d;
+  end R;
+  function seed
+    input Real t;
+    output R r;
+  algorithm
+    r.a := t + 1;
+    r.b := 20;
+    r.c := 30;
+    r.d := 4*t;
+  end seed;
+  function pair
+    input Real u;
+    output Real v;
+    output Real w;
+  algorithm
+    v := 3*u;
+    w := u+5;
+  end pair;
+  R r;
+  Real y;
+algorithm
+  r := seed(time);
+  (r.b, r.c) := pair(r.a);
+  y := r.a + r.b + r.c + r.d;
+end M;";
+
+#[test]
+fn record_call_and_later_tuple_call_own_disjoint_final_fields() {
+    assert_eq!(
+        final_values(RECORD_CALLS, &["r.a", "r.b", "r.c", "r.d", "y"]),
+        [2.0, 6.0, 7.0, 4.0, 19.0]
+    );
+}
+
+#[test]
+fn an_intermediate_record_field_must_not_be_replaced_by_its_final_value() {
+    let source = RECORD_CALLS.replace("pair(r.a)", "pair(r.b)");
+    let failure = Compiler::new()
+        .model("M")
+        .compile_str(&source, "M.mo")
+        .expect_err("the intermediate value needs sequential lowering");
+    assert!(format!("{failure:?}").contains("ED013"), "{failure:?}");
+}
+
+#[test]
+fn surviving_fields_share_one_checked_record_call() {
+    use rumoca_ir_dae::ExpressionOperation::{Call, Field};
+
+    let compiled = Compiler::new()
+        .model("M")
+        .compile_str(RECORD_CALLS, "M.mo")
+        .unwrap();
+    compiled.dae.inspect(|view| {
+        let bases = (0..view.expression_count())
+            .filter_map(|index| view.expression(view.expression_id(index)?))
+            .filter(|node| node.function_scope().is_none())
+            .filter_map(|node| match node.operation() {
+                Field { base, .. } if matches!(view.expression(base)?.operation(), Call { .. }) => {
+                    Some(base)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(bases.len(), 2, "only a and d survive the later call");
+        assert_eq!(bases[0], bases[1]);
+    });
+}
