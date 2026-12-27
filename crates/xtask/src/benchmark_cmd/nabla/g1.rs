@@ -4,6 +4,7 @@
 //! Check both external arms before allowing a native replay on their inputs.
 mod contacts;
 pub(crate) mod samples;
+pub(crate) mod walking;
 
 use crate::benchmark_cmd::microduck_cuda::hash;
 use anyhow::{Context, Result, ensure};

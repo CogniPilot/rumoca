@@ -114,7 +114,66 @@ fn check_flags(dir: &Path, n: usize) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn compare(driver: &CudaDriver, module: CUmodule, dir: &Path, n: usize) -> Result<bool> {
+fn walking_ticks(dir: &Path, walking: &Batch, n: usize) -> Result<bool> {
+    let expected = read(dir, "ticks", n * TICKS * RECORD)?;
+    let mut state = Delta::default();
+    let mut counts = 0;
+    for (i, row) in walking.next.as_chunks::<OUTPUT>().0.iter().enumerate() {
+        let at = (i % n * TICKS + i / n) * RECORD;
+        let tick = &expected[at..at + RECORD];
+        for k in 0..STATE + NV {
+            state.update(at + k, row[k], tick[k]);
+        }
+        counts += usize::from(row[STATE + NV..STATE + NV + 3] != tick[STATE + NV..STATE + NV + 3]);
+    }
+    state.report("forest ticks");
+    println!("forest changed counts={counts}");
+    Ok(state.changed == 0 && counts == 0)
+}
+
+fn walking_check(dir: &Path, walking: &Batch, n: usize) -> Result<bool> {
+    let state = gather(dir, n, &[("next_q", NQ), ("next_v", NV), ("next_w", NV)])?;
+    let grad = gather(dir, n, &[("grad_q", NQ), ("grad_v", NV), ("grad_u", NU)])?;
+    let mut deltas: [Delta; 6] = Default::default();
+    let last = &walking.next[(TICKS - 1) * n * OUTPUT..];
+    for (w, row) in last.as_chunks::<OUTPUT>().0.iter().enumerate() {
+        for k in 0..STATE + NV {
+            let flat = w * (STATE + NV) + k;
+            deltas[usize::from(k >= NQ) + usize::from(k >= STATE)].update(
+                flat,
+                row[k],
+                state[flat],
+            );
+        }
+    }
+    for (k, (&actual, &reference)) in walking.gradient.iter().zip(&grad).enumerate() {
+        let j = k % DIFF;
+        deltas[3 + usize::from(j >= NQ) + usize::from(j >= STATE)].update(k, actual, reference);
+    }
+    println!(
+        "forest walking {}",
+        dir.file_name().unwrap_or_default().to_string_lossy()
+    );
+    for (key, part) in ["next_q", "next_v", "next_w", "grad_q", "grad_v", "grad_u"]
+        .iter()
+        .zip(&deltas)
+    {
+        part.report(key);
+    }
+    Ok(walking_ticks(dir, walking, n)?
+        && deltas[..3].iter().all(|d| d.changed == 0)
+        && deltas[3..]
+            .iter()
+            .all(|d| d.relative() < 1e-4 && d.scaled < 1e-3))
+}
+
+pub(crate) fn compare(
+    driver: &CudaDriver,
+    module: CUmodule,
+    dir: &Path,
+    n: usize,
+    walking: Option<&Path>,
+) -> Result<bool> {
     let mut x = gather(
         dir,
         n,
@@ -132,6 +191,11 @@ pub(crate) fn compare(driver: &CudaDriver, module: CUmodule, dir: &Path, n: usiz
     let ticks = read(dir, "ticks", n * TICKS * RECORD)?;
     check_flags(dir, n)?;
     let resident = evaluate_interval(driver, module, &x, &seed, Rule::Exact, TICKS)?;
+    let mut ok = true;
+    if let Some(reference) = walking {
+        let batch = evaluate_interval(driver, module, &x, &seed, Rule::Walking, TICKS)?;
+        ok = walking_check(reference, &batch, n)?;
+    }
     let mut gradients = vec![0.; n * DIFF];
     let mut state = Delta::default();
     let mut counts = 0usize;
@@ -194,7 +258,8 @@ pub(crate) fn compare(driver: &CudaDriver, module: CUmodule, dir: &Path, n: usiz
     for (key, part) in ["q", "v", "u"].iter().zip(&parts) {
         part.report(key);
     }
-    Ok(counts == 0
+    Ok(ok
+        && counts == 0
         && state.max < 1e-4
         && parts.iter().all(|d| d.relative() < 1e-4 && d.scaled < 1e-3))
 }

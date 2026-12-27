@@ -23,14 +23,14 @@ __device__ __forceinline__ bool locate(Tree<E>& t,int lane) {
 }
 
 template<int capacity>
-static __device__ __noinline__ int collectBatch(Manifold<capacity>& m,int hits,int begin,int batch,int lane) {
+static __device__ __noinline__ int collectBatch(Manifold<capacity>& m,int hits,int begin,int batch,int lane,bool regularize) {
     const unsigned ticket=lane<batch ? m.active[begin+lane] : 0;
     const unsigned a=ticket&255,b=(ticket>>8)&255;
     const bool plane=!a;
     const unsigned floors=__ballot_sync(mask,lane<batch && plane);
     const bool firstFloor=2*__popc(floors)<batch;
     Vector<28> points={};
-    if(ticket>>31) points=apply<28,RMC_PYRAMID_MANIFOLD>(m.shapes[a].pose,m.shapes[b].pose,&plane);
+    if(ticket>>31) points=apply<28,RMC_PYRAMID_MANIFOLD>(m.shapes[a].pose,m.shapes[b].pose,&plane,&regularize);
     const int off=plane==firstFloor ? 0 : 4;
     const int one=points[13], two=points[27];
     for(int key=1;key<=8;++key) {
@@ -57,7 +57,7 @@ static __device__ __noinline__ int collectBatch(Manifold<capacity>& m,int hits,i
 // not reach narrow phase. Each ticket holds the pair, both shapes and a bit
 // telling narrow phase whether there is an exact bounding-sphere overlap.
 template<int capacity>
-__device__ __forceinline__ int scanPairs(Manifold<capacity>& m,int lane) {
+__device__ __forceinline__ int scanPairs(Manifold<capacity>& m,int lane,bool regularize) {
     int count=0,hits=0;
     bool ok=true;
     for(int base=1;base<=pairs;base+=32) {
@@ -82,7 +82,7 @@ __device__ __forceinline__ int scanPairs(Manifold<capacity>& m,int lane) {
                 __syncwarp();
                 #pragma unroll 1
                 for(int start=0;start<drain;start+=32){
-                    hits=collectBatch(m,hits,start,32,lane);
+                    hits=collectBatch(m,hits,start,32,lane,regularize);
                     if(hits<0) return -1;
                 }
                 count-=drain;
@@ -94,7 +94,7 @@ __device__ __forceinline__ int scanPairs(Manifold<capacity>& m,int lane) {
     __syncwarp();
     if(!__all_sync(mask,ok)) return -1;
     for(int start=0;start<count;start+=32) {
-        hits=collectBatch(m,hits,start,min(32,count-start),lane);
+        hits=collectBatch(m,hits,start,min(32,count-start),lane,regularize);
         if(hits<0) return -1;
     }
     return hits;

@@ -87,8 +87,7 @@ poses including free motion, a joint limit, floor contact and the contact
 impedance transition. The maximum difference divided by one plus the larger
 magnitude must stay below or equal to 0.002. Perturbations that change
 contact or constraint counts fail. A separate saturated drive check exercises
-the walking recipe's velocity derivative. It does not validate that recipe
-against a training trace.
+the walking recipe's velocity derivative.
 
 For an independent reference use the [G1 NablaEngine setup](../../robot-comparisons.md#reproduce-the-reference-runs)
 and its source revision. The external engine is needed only to produce
@@ -119,6 +118,34 @@ relative L2 error below 0.0001 and a maximum elementwise error divided by
 one plus the reference magnitude below 0.001. These checks measure
 numerical agreement only. They exclude observation history, policy,
 rewards, resets and optimizer updates.
+
+### Walking dynamics
+
+The joystick task in the pinned NablaPO checkout uses NablaEngine 1.0.5's
+forest backend. Run the same states and terminal seeds through its actual
+training physics with the environment from the reference run above.
+
+```bash
+for n in 1 4096
+do
+    cargo xtask verify nabla "$NABLAPO" "$out/forest-$n" --python "$NABLAPO_PY" \
+        joystick-gradient --inputs "$out/states-$n" --worlds "$n"
+    cargo xtask "${step[@]}" --replay --reference "$out/states-$n" --worlds "$n" \
+        --walking-reference "$out/forest-$n"
+done
+```
+
+This recipe freezes the normal derivative below 1 mm separation (mode 3)
+and retains velocity feedback at saturation (`clamp_kv=0`). The forward
+path uses the forest's affine drive evaluation order and adds
+`1e-6` to the squared segment length for sphere–capsule projection. The
+default reference path keeps the original projection and drive.
+The external capture checks that taping leaves the final states unchanged.
+Replay requires bitwise agreement in positions, velocities and acceleration
+warm starts for all four ticks, exact iteration, contact and row counts,
+and the same gradient thresholds as above. The two tests exercise both
+physics configurations on identical synthetic inputs. These are separate
+from policy rollouts or measurements of training throughput.
 
 ## What changes
 

@@ -102,13 +102,17 @@ __device__ __forceinline__ unsigned ancestorMask(int parent,int& depth,int& heig
 // All array coordinates in the issued Modelica table are one-based.
 template<class E>
 __device__ __forceinline__ Vector<6> poseSweep(Tree<E>& t,const float* q,const float* v,const float* u,
-                                               int& parent,int& depth,int& height,int lane) {
+                                               int& parent,int& depth,int& height,int lane,bool affine) {
     const int64_t index = lane;
     Vector<15> joint={};
     Vector<6> motor={};
     if (lane>0 && lane<bodies) {
         const float drive[]={q[6+lane],v[5+lane],u[lane-1]};
+{% if tree_adjoint|default(false) %}
+        motor=apply<6,RMC_PYRAMID_JOINTLAW>(&index,drive,&affine);
+{% else %}
         motor=apply<6,RMC_PYRAMID_JOINTDATA>(&index,drive);
+{% endif %}
         joint=apply<15,RMC_PYRAMID_HINGEDATA>(&index,q+6+lane);
     }
     parent=lane>0 && lane<bodies ? static_cast<int>(joint[14])-1 : 0;

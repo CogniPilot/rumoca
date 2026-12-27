@@ -92,7 +92,7 @@ struct Direction {
             input[0]=x.q[i+1];
             input[1]=x.v[i];
             input[2]=x.u[lane-1];
-            motor=apply<6,RMC_PYRAMID_JOINTDATA>(&id,input);
+            motor=apply<6,RMC_PYRAMID_JOINTLAW>(&id,input,&regularize);
         }
         const bool limit=child && motor[2]<0;
         const unsigned members=__ballot_sync(mask,limit);
@@ -107,9 +107,9 @@ struct Direction {
                 return false;
             grad.previous.v[i]=inc(motor[3],delta[6],grad.previous.v[i]);
         }
-        const void* in[]={&id,input,seed};
+        const void* in[]={&id,input,&regularize,seed};
         void* out[]={nullptr,bars};
-        if(RMC_PYRAMID_JOINTDATA_VJP(in,out,nullptr)) return false;
+        if(RMC_PYRAMID_JOINTLAW_VJP(in,out,nullptr)) return false;
         grad.previous.q[i+1]=add(grad.previous.q[i+1],bars[0]);
         grad.previous.v[i]=add(grad.previous.v[i],bars[1]);
         if(regularize)

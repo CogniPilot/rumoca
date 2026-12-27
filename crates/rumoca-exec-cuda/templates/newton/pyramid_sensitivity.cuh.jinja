@@ -28,7 +28,7 @@ struct Dual {
 extern "C" {
 // A stale module with different pointer slots must be rejected before launch.
 __device__ __constant__ unsigned {{ model_name }}_interval_layout[] = {
-    1, sizeof(Sample), sizeof(Step), sizeof(Seed), sizeof(Gradient), sizeof(Dual), sizeof(RmcExchange)
+    2, sizeof(Sample), sizeof(Step), sizeof(Seed), sizeof(Gradient), sizeof(Dual), sizeof(RmcExchange)
 };
 }
 
@@ -39,10 +39,10 @@ __device__ __forceinline__ void finishStage(bool valid,int* status,int stage) {
     if(failed && !threadIdx.x) status[blockIdx.x]=stage;
 }
 extern "C" __global__ void __launch_bounds__(32)
-{{ model_name }}_system(const Sample* inputs,RmcExchange* systems,int* status,unsigned tick) {
+{{ model_name }}_system(const Sample* inputs,RmcExchange* systems,int* status,unsigned tick,unsigned mode) {
     if(tick && status[blockIdx.x]) return;
     const auto& x=inputs[blockIdx.x];
-    const int error=assemble(systems[blockIdx.x],x.q,x.v,x.u,&x.friction,x.com);
+    const int error=assemble(systems[blockIdx.x],x.q,x.v,x.u,&x.friction,x.com,mode!=0);
     const bool failed=__any_sync(mask,error);
     if(!threadIdx.x) status[blockIdx.x]=failed;
 }

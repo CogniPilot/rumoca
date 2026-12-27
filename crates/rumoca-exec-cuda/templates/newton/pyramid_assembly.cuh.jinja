@@ -199,17 +199,17 @@ __device__ __forceinline__ int constraints(Tree<E>& t,E& e,const float* v,const 
 
 template<class E>
 __device__ __forceinline__ int assemble(E& e,const float* q,const float* v,const float* u,
-                                      const float* friction,const float* com) {
+                                      const float* friction,const float* com,bool walking=false) {
     auto& t=blockStorage<Tree<E>>();
     const int lane=threadIdx.x&31;
     int parent,depth,height;
-    const auto motor=poseSweep(t,q,v,u,parent,depth,height,lane);
+    const auto motor=poseSweep(t,q,v,u,parent,depth,height,lane,walking);
     if(height<0) return 1;
     forces(t,e,com,motor,lane,depth,height);
     smooth(t,e,motor,lane);
     const int limits=issueLimits(e,motor,v,lane);
     if(limits<0 || !locate(t,lane)) return 1;
-    const int contacts=scanPairs(t.manifold,lane);
+    const int contacts=scanPairs(t.manifold,lane,walking);
     if(contacts<0) return 1;
     return constraints(t,e,v,friction,limits,contacts,lane);
 }

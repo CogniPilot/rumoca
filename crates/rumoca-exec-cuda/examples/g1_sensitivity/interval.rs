@@ -26,7 +26,7 @@ impl Layout {
         for (word, &bytes) in words.iter_mut().zip(raw.as_chunks::<4>().0) {
             *word = u32::from_le_bytes(bytes) as usize;
         }
-        if words[..5] != [1, INPUT * 4, OUTPUT * 4, STATE * 4, DIFF * 4]
+        if words[..5] != [2, INPUT * 4, OUTPUT * 4, STATE * 4, DIFF * 4]
             || words[5..]
                 .iter()
                 .any(|s| !(4..=1 << 22).contains(s) || !s.is_multiple_of(4))
@@ -134,11 +134,14 @@ impl<'d> Interval<'d> {
         })
     }
 
-    fn forward(&self, launches: &mut Vec<Launch>) {
+    fn forward(&self, launches: &mut Vec<Launch>, rule: Rule) {
         for (i, &Frame { x, z, system, .. }) in self.frames.iter().enumerate() {
             let next = self.frames.get(i + 1).map_or(0, |f| f.x);
             let mut assemble = Launch::new("system", &[x, system, self.status]);
             assemble.args.push(Arg::Unsigned(i as u32));
+            assemble
+                .args
+                .push(Arg::Unsigned(u32::from(matches!(rule, Rule::Walking))));
             launches.push(assemble);
             launches.push(Launch::new("step", &[x, system, z, self.status, next]));
         }
@@ -180,7 +183,7 @@ impl<'d> Interval<'d> {
 
     pub(super) fn graph(&self, rule: Rule) -> Result<CudaGraph<'_>> {
         let mut launches = Vec::with_capacity(self.frames.len() * 4);
-        self.forward(&mut launches);
+        self.forward(&mut launches, rule);
         self.reverse(&mut launches, rule);
         let driver = self.pool.driver;
         let order: Vec<_> = (0..launches.len()).collect();

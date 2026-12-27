@@ -272,6 +272,12 @@ separately. No derivative of the Newton iteration count is taken.</p></html>"));
     Boolean sliding;
   algorithm
     centers := corePoints(a,b,xy,regularize);
+    if a[7] == 0 then
+      centers := cat(1,a[1:3],M.segmentPoint(a[1:3],b[1:3],b[4:6],b[7],regularize));
+    end if;
+    if b[7] == 0 then
+      centers := cat(1,M.segmentPoint(b[1:3],a[1:3],a[4:6],a[7],regularize),b[1:3]);
+    end if;
     delta := centers[4:6]-centers[1:3];
     length2 := dot3(delta,delta);
     u := a[4:6]*a[7];

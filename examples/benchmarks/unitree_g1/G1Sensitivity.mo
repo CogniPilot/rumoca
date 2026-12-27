@@ -31,9 +31,10 @@ model G1Sensitivity "Implicit pullback of the G1 constrained tree at the accepte
     Real command, requested;
   algorithm
     command := min(D.controlRange[i,2],max(D.controlRange[i,1],values[5]));
-    requested := fma(D.kp[i],command-values[3],-D.kd[i]*values[4]);
+    requested := Rumoca.MultiBodyLie.HingeSteps.pdDemand(D.kp[i],D.kd[i],
+      values[3],values[4],command,true);
     result[1] := fma(-D.stepSize*(D.kd[i]+D.damping[i]),values[2],values[1]);
-    result[2] := if abs(requested)>D.effortLimit[i] then -D.kd[i] else 0.0;
+    result[2] := if abs(requested)>=D.effortLimit[i] then -D.kd[i] else 0.0;
     annotation(Documentation(info="<html><p>From Q = M + h C, M y = bar(z) - h C y.
 The second output supplies the extra velocity derivative for the training
 variant that keeps actuator damping when torque saturates. The exact
@@ -41,7 +42,7 @@ derivative of clipped torque ignores this term.</p></html>"));
   end dualDynamics;
 
   input Integer slot = 0;
-  output Real dualTerms[2], quotient[1];
+  output Real dualTerms[2], quotient[1], drive[6];
   output Real floorWitness[13], xy[2], pairWitness[13];
   input Real bodyState[46] = ones(46);
   output Real pointVelocity[9], localFrame[9];
@@ -49,6 +50,7 @@ derivative of clipped torque ignores this term.</p></html>"));
 equation
   when tick then
     quotient = S.quotient(sample(operands[1]),sample(operands[2]));
+    drive = jointLaw(sample(index),sample(v[1:3]),sample(plane));
     dualTerms = dualDynamics(sample(index),sample(v[1:5]));
     floorWitness = Rumoca.MultiBodyLie.CapsuleManifold.floorWitness(
       sample(q[1:3]),sample(q[4:6]),sample(v[1]),sample(v[2]),sample(slot));

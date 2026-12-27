@@ -121,6 +121,9 @@ fn check(
 
 fn check_policy(driver: &CudaDriver, module: CUmodule, q: &[f32; NQ]) -> Result<()> {
     let mut x = sample(q, 0.5, false);
+    // Zero rates and setpoints isolate the saturated drive. Both feedback
+    // forms must then round to the same effort on every joint.
+    x[NQ..STATE + NV + NU].fill(0.);
     x[STATE + NV] = 4.;
     let mut seed = [0.; STATE];
     seed[NQ + 6] = 1.;
@@ -150,13 +153,25 @@ fn main() -> Result<()> {
                 .ok_or("missing world count")?
                 .to_string_lossy()
                 .parse::<usize>()?;
+            let mut rest = args.peekable();
+            let walking = rest
+                .next_if(|s| s == "--walking")
+                .map(|_| rest.next().ok_or("missing walking reference"))
+                .transpose()?;
             let mut ok = true;
-            for name in args {
+            if n == 0 || n > 1 << 20 || rest.peek().is_none() {
+                return Err("invalid G1 reference batch".into());
+            }
+            for name in rest {
                 ok &= g1_sensitivity::replay::compare(
                     &driver,
                     module,
-                    &Path::new(&dir).join(name),
+                    &Path::new(&dir).join(&name),
                     n,
+                    walking
+                        .as_ref()
+                        .map(|root| Path::new(root).join(&name))
+                        .as_deref(),
                 )?;
             }
             if !ok {

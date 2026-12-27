@@ -43,7 +43,7 @@
     ("JACOBIAN", ["real","real","real","real","real"], [[6],[3],[3],[9],[]], "real", [3], false),
     ("GEOMPOSE", ["real","real"], [[7],[9]], "real", [9], false),
     ("CANDIDATE", ["real","real","boolean"], [[4],[4],[]], "real", [2], false),
-    ("MANIFOLD", ["real","real","boolean"], [[8],[8],[]], "real", [28], false),
+    ("MANIFOLD", ["real","real","boolean","boolean"], [[8],[8],[],[]], "real", [28], false),
     ("INVERSEWEIGHT", ["real","real","boolean"], [[2],[],[]], "real", [1], false),
 ] + (extra_tree_signatures|default([])) %}
 {%- set model_name = "G1Split" %}

@@ -105,19 +105,24 @@ package CapsuleManifold "Zero-margin contacts for spheres, capsules and a horizo
 
   function segmentPoint "Closest point on a capsule shaft to a sphere center"
     input Real sphere[3], center[3], axis[3], halfLength;
+    input Boolean regularize = false "Use the regularized sphere-capsule projection";
     output Real point[3];
   protected
     Real base[3], segment[3], s;
   algorithm
     base := {fma(-axis[i],halfLength,center[i]) for i in 1:3};
     segment := (2*axis)*halfLength;
-    s := min(1,max(0,dot3(sphere-base,segment)/max(dot3(segment,segment),1e-30)));
+    // NablaEngine 1.0.5 forest_engine/step.py (Apache-2.0, The NablaEngine
+    // Authors) adds a squared length to the denominator before clipping.
+    s := min(1,max(0,dot3(sphere-base,segment)/
+      max(dot3(segment,segment) + (if regularize then 1e-6 else 0.0),1e-30)));
     point := {fma(s,segment[i],base[i]) for i in 1:3};
   end segmentPoint;
 
   function pairPoints "Two contacts at most for parallel axes, one for other pairs"
     input Real centerA[3], axisA[3], lengthA, radiusA;
     input Real centerB[3], axisB[3], lengthB, radiusB;
+    input Boolean regularize = false;
     output Integer count;
     output Real point[2,3], basis[2,3,3], gap[2];
     output Integer slot[2];
@@ -145,9 +150,9 @@ package CapsuleManifold "Zero-margin contacts for spheres, capsules and a horizo
     for e in 1:candidates loop
       if aa == 0 then
         a := centerA;
-        b := segmentPoint(centerA,centerB,axisB,lengthB);
+        b := segmentPoint(centerA,centerB,axisB,lengthB,regularize);
       elseif bb == 0 then
-        a := segmentPoint(centerB,centerA,axisA,lengthA);
+        a := segmentPoint(centerB,centerA,axisA,lengthA,regularize);
         b := centerB;
       else
         (x,y) := closest(aa,ab,bb,u,v,determinant,if candidates == 1 then 0 else e);

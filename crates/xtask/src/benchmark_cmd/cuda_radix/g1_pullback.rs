@@ -39,6 +39,9 @@ pub(crate) struct Args {
     /// Checked Nabla g1 capture from the reference command. Enables a four-step VJP comparison.
     #[arg(long, requires = "step", conflicts_with = "compile_only")]
     reference: Option<PathBuf>,
+    /// Also compare the walking recipe on the same inputs (joystick-gradient capture).
+    #[arg(long, requires = "reference")]
+    walking_reference: Option<PathBuf>,
     #[arg(long, requires = "reference", default_value_t = 1)]
     worlds: u32,
     /// Launch policy for a different GPU.
@@ -199,8 +202,12 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
             reference::pin(&mut command, Some(path))?;
             command
                 .arg(path.canonicalize()?)
-                .arg(args.worlds.to_string())
-                .args(capture.cases);
+                .arg(args.worlds.to_string());
+            if let Some(walking) = args.walking_reference.as_deref() {
+                reference::walking::check(&capture, path, walking, args.worlds)?;
+                command.arg("--walking").arg(walking.canonicalize()?);
+            }
+            command.args(capture.cases);
         }
     } else {
         command.args(CHECKS);

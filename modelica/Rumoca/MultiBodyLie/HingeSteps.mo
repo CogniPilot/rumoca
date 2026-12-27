@@ -11,6 +11,17 @@ package HingeSteps "Independent row operations on a floating-base tree"
   import dot3 = Rumoca.MultiBodyLie.RootFrame.dot3;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
 
+  function pdDemand "Evaluate either an error feedback drive or a gain with affine bias"
+    input Real kp, kd, angle, speed, command;
+    input Boolean affine "Evaluate the position bias before adding the velocity bias";
+    output Real demanded;
+  algorithm
+    // Round the separate position bias as in NablaEngine forest_engine/step.py
+    // (The NablaEngine Authors, Apache-2.0, version 1.0.5).
+    demanded := if affine then fma(-kd,speed,fma(kp,command,-kp*angle))
+      else fma(kp,command-angle,-kd*speed);
+  end pdDemand;
+
   function place "Compose parent, mount and hinge rotations before rotating the axis"
     input Real parent[7] "Position and scalar-first quaternion";
     input Real joint[14] "Offset, mount quaternion, turn quaternion and axis";
@@ -145,6 +156,7 @@ package HingeSteps "Independent row operations on a floating-base tree"
     import M = Rumoca.MultiBodyLie.CapsuleManifold;
     input Real a[8], b[8];
     input Boolean floorPair;
+    input Boolean regularize = false;
     output Real result[28] "Two positions, three basis vectors, gap and one-based endpoint per frame";
   protected
     Integer count, slot[2];
@@ -153,7 +165,7 @@ package HingeSteps "Independent row operations on a floating-base tree"
     if floorPair then
       (count,position,frame,gap,slot) := M.floorPoints(b[1:3],b[4:6],b[7],b[8]);
     else
-      (count,position,frame,gap,slot) := M.pairPoints(a[1:3],a[4:6],a[7],a[8],b[1:3],b[4:6],b[7],b[8]);
+      (count,position,frame,gap,slot) := M.pairPoints(a[1:3],a[4:6],a[7],a[8],b[1:3],b[4:6],b[7],b[8],regularize);
     end if;
     result := cat(1,position[1,:],frame[1,1,:],frame[1,2,:],frame[1,3,:],
       {gap[1],if count>0 then 1.0+slot[1] else 0.0},

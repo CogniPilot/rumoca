@@ -2,6 +2,7 @@
    Copyright 2026 CogniPilot Foundation. #}
 {%- set tree_adjoint = true %}
 {%- set extra_tree_signatures = [
+  ("JOINTLAW", ["integer","real","boolean"], [[],[3],[]], "real", [6], false),
   ("QUOTIENT", ["real","real"], [[],[]], "real", [1], false),
   ("DUALDYNAMICS", ["integer","real"], [[],[5]], "real", [2], false),
   ("FLOORWITNESS", ["real","real","real","real","integer"], [[3],[3],[],[],[]], "real", [13], false),
@@ -17,6 +18,6 @@
   ("PROJECTIONS", ["real","real","real"], [[18],[3],[13]], "real", [9], false),
 ] %}
 {%- set reverse_operators = [
-    "HINGEDATA", "JOINTDATA", "GEOMPOSE", "TURN", "ROOTDIRECTION", "DESCENDDIRECTION",
+    "HINGEDATA", "JOINTLAW", "GEOMPOSE", "TURN", "ROOTDIRECTION", "DESCENDDIRECTION",
     "WORK", "PROJECTIONS", "CONSTRAINTWORK", "FLOORWITNESS", "PAIRWITNESS",
 ] %}
