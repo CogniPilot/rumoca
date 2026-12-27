@@ -19,9 +19,8 @@ pub(super) fn assign_array_slice(
 ) -> Result<(), EvalError> {
     let target = env
         .get(base_name)
-        .ok_or_else(|| EvalError::unknown_variable(base_name, eval.span))?
-        .clone();
-    let extents = array_extents(&target);
+        .ok_or_else(|| EvalError::unknown_variable(base_name, eval.span))?;
+    let extents = array_extents(target);
     if subscripts.len() > extents.len() {
         return Err(EvalError::type_mismatch(
             format!("array of at least {} dimensions", subscripts.len()),
@@ -34,6 +33,23 @@ pub(super) fn assign_array_slice(
         .zip(extents)
         .map(|(subscript, extent)| target_selection(subscript, extent, env, eval))
         .collect::<Result<Vec<_>, _>>()?;
+    // `x[j] := v` with a computed index names one element, as `x[1] := v`
+    // does: it is written in place. Copying the whole array for it made a loop
+    // over the array's elements quadratic in its size.
+    if let Some(indices) = selections
+        .iter()
+        .map(|selection| match selection {
+            Selection::Index(index) => Some(*index),
+            Selection::Indices(_) => None,
+        })
+        .collect::<Option<Vec<_>>>()
+    {
+        return assign_array_element(env, base_name, &indices, value, eval);
+    }
+    let target = env
+        .get(base_name)
+        .ok_or_else(|| EvalError::unknown_variable(base_name, eval.span))?
+        .clone();
     let new_value = write_selection(target, &selections, value, eval.span)?;
     if !env.set(base_name, new_value, eval.span)? {
         return Err(EvalError::function_error(

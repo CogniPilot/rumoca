@@ -733,6 +733,151 @@ fn an_element_write_past_the_extent_is_refused() {
     );
 }
 
+fn computed_index(name: &str) -> Subscript {
+    Subscript::Expr {
+        expr: Box::new(var_ref(name)),
+        span: test_span(),
+    }
+}
+
+fn computed_index_writer(value: Expression) -> Function {
+    let mut func = Function::new("test.writeAt", Span::DUMMY);
+    func.add_input(integer_param("n"));
+    func.add_input(integer_param("k"));
+    func.add_output(real_vector_param("y", "n"));
+    func.pure = true;
+    func.body = vec![assign(
+        element_target("y", vec![computed_index("k")]),
+        value,
+    )];
+    func
+}
+
+fn write_at(func: &Function, n: i64, k: i64) -> Result<Value, EvalError> {
+    eval_function(
+        func,
+        vec![Value::Integer(n), Value::Integer(k)],
+        &EvalContext::new(),
+        &EvalLimits::default(),
+        0,
+        Span::DUMMY,
+    )
+}
+
+/// `y[k] := 7` with a computed index writes the one element, converted to the
+/// declared Real, exactly as the literal `y[3] := 7` does.
+#[test]
+fn a_computed_index_writes_one_element() {
+    let func = computed_index_writer(integer_literal(7));
+    assert_eq!(
+        write_at(&func, 3, 2).expect("y[2] := 7 folds"),
+        Value::Array(vec![Value::Real(0.0), Value::Real(7.0), Value::Real(0.0)])
+    );
+}
+
+/// A computed index past the extent is refused like a literal one.
+#[test]
+fn a_computed_index_past_the_extent_is_refused() {
+    let func = computed_index_writer(real_literal(1.0));
+    let error = write_at(&func, 3, 4).expect_err("index 4 of a 3-vector");
+    assert!(
+        matches!(
+            error,
+            EvalError::IndexOutOfBounds {
+                index: 4,
+                size: 3,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}
+
+fn for_loop(index: &str, end: Expression, body: Vec<Statement>) -> Statement {
+    Statement::For {
+        indices: vec![ForIndex {
+            binder: rumoca_core::IndexBinderProvenance::Generated,
+            ident: index.into(),
+            range: Expression::Range {
+                start: Box::new(integer_literal(1)),
+                step: None,
+                end: Box::new(end),
+                span: test_span(),
+            },
+        }],
+        equations: body,
+        span: test_span(),
+    }
+}
+
+/// The loops a filled array is built with: `for j in 1:n loop y[j] := j;`
+/// then `for j in 1:n-1 loop y[j+1] := y[j+1] + y[j];` gives the running sums
+/// `{1, 3, 6, 10}` for n = 4. Each write names one element by an index computed
+/// from the loop variable.
+#[test]
+fn loop_writes_through_computed_indices_build_the_array() {
+    let next = || binary(rumoca_core::OpBinary::Add, var_ref("j"), integer_literal(1));
+    let next_element = || Expression::VarRef {
+        name: rumoca_core::Reference::new("y"),
+        subscripts: vec![Subscript::Expr {
+            expr: Box::new(next()),
+            span: Span::DUMMY,
+        }],
+        span: Span::DUMMY,
+    };
+    let mut func = Function::new("test.runningSums", Span::DUMMY);
+    func.add_input(integer_param("n"));
+    func.add_output(real_vector_param("y", "n"));
+    func.pure = true;
+    func.body = vec![
+        for_loop(
+            "j",
+            var_ref("n"),
+            vec![assign(
+                element_target("y", vec![computed_index("j")]),
+                var_ref("j"),
+            )],
+        ),
+        for_loop(
+            "j",
+            binary(rumoca_core::OpBinary::Sub, var_ref("n"), integer_literal(1)),
+            vec![assign(
+                element_target(
+                    "y",
+                    vec![Subscript::Expr {
+                        expr: Box::new(next()),
+                        span: test_span(),
+                    }],
+                ),
+                binary(
+                    rumoca_core::OpBinary::Add,
+                    next_element(),
+                    indexed("y", "j"),
+                ),
+            )],
+        ),
+    ];
+
+    let result = eval_function(
+        &func,
+        vec![Value::Integer(4)],
+        &EvalContext::new(),
+        &EvalLimits::default(),
+        0,
+        Span::DUMMY,
+    )
+    .expect("runningSums(4) folds");
+    assert_eq!(
+        result,
+        Value::Array(vec![
+            Value::Real(1.0),
+            Value::Real(3.0),
+            Value::Real(6.0),
+            Value::Real(10.0),
+        ])
+    );
+}
+
 /// The same rule for a range target: `y[1:2] := {1.0, 2.0}` writes the first
 /// two elements of the declared `Real y[n]` and leaves the extent alone.
 #[test]
