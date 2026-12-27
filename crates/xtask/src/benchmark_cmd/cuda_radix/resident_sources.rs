@@ -100,6 +100,7 @@ pub(super) fn hosted(library: &Path, output: &Path, actor: bool) -> Result<PathB
         &[
             "package.mo",
             "ReinforcementLearning/package.mo",
+            "ReinforcementLearning/Adam.mo",
             "ReinforcementLearning/PPO.mo",
             "ReinforcementLearning/Random.mo",
             "NeuralNetworks/package.mo",

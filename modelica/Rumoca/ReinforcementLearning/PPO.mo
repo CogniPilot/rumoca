@@ -2,6 +2,7 @@
 within Rumoca.ReinforcementLearning;
 package PPO "Proximal policy optimization for continuous actions"
   import Rumoca.ReinforcementLearning.Random.uniform;
+  import Rumoca.ReinforcementLearning.Adam;
   constant Real policyScale = 0.8;
   constant Real exploration = 0.25;
   constant Real clip = 0.2;
@@ -104,18 +105,18 @@ package PPO "Proximal policy optimization for continuous actions"
     output Real nextFirstMoment[size(parameters,1)];
     output Real nextSecondMoment[size(parameters,1)];
   protected
-    Real firstCorrection;
-    Real secondCorrection;
+    Real correction[2];
+    Real updated[3];
   algorithm
     assert(step >= 1 and beta1 < 1 and beta2 < 1 and epsilon > 0,
       "Adam requires a positive update index and epsilon, and decay factors below one");
-    firstCorrection := 1-beta1^step;
-    secondCorrection := 1-beta2^step;
+    correction := Adam.corrections(step,beta1,beta2);
     for i in 1:size(parameters,1) loop
-      nextFirstMoment[i] := beta1*firstMoment[i]+(1-beta1)*gradient[i];
-      nextSecondMoment[i] := beta2*secondMoment[i]+(1-beta2)*gradient[i]^2;
-      nextParameters[i] := parameters[i]-rate*(nextFirstMoment[i]/firstCorrection)
-        /(sqrt(nextSecondMoment[i]/secondCorrection)+epsilon);
+      updated := Adam.advance(parameters[i],gradient[i],firstMoment[i],secondMoment[i],
+        rate,beta1,beta2,epsilon,correction);
+      nextParameters[i] := updated[1];
+      nextFirstMoment[i] := updated[2];
+      nextSecondMoment[i] := updated[3];
     end for;
   end adam;
 

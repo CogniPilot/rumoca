@@ -166,6 +166,39 @@ package ReinforcementLearningTests "Tests for native policy training"
       "Check discount, observation feedback and the terminal cut in the rollout derivative");
   end FirstOrderGradient;
 
+  model RegressionCheck "Check the action gradient, reflection, masks and a two-step Adam update"
+    constant Real h=1e-5;
+    Real factors[2];
+    Real loss[3];
+    Real plus[3];
+    Real minus[3];
+    Real masked[3];
+    Real hidden[2];
+    Real clipped;
+    Real moment[3];
+    Real second[3];
+  equation
+    factors = RL.ActorFit.weights(1,1,{4,2},2,0.1);
+    loss = RL.ActorFit.objective(2,1,-1,0.5,factors);
+    plus = RL.ActorFit.objective(2+h,1,-1-2*h,0.5,factors);
+    minus = RL.ActorFit.objective(2-h,1,-1+2*h,0.5,factors);
+    masked = RL.ActorFit.objective(3,-1,0,2,RL.ActorFit.weights(0,1,{0,0},2,0.1));
+    hidden = RL.ActorFit.activate(-log(2.0),0,1);
+    clipped = RL.ActorFit.clip(3,25,1,0.1);
+    moment = RL.Adam.advance(2,clipped,0,0,0,0.9,0.95,1e-8,RL.Adam.corrections(1,0.9,0.95));
+    second = RL.Adam.advance(moment[1],clipped,moment[2],moment[3],0.01,0.9,0.95,1e-8,
+      RL.Adam.corrections(2,0.9,0.95));
+    assert(abs(loss[1]-0.0875) < 1e-10 and max(abs(masked)) < 1e-10,
+      "The two losses have distinct live counts and both exclude masked rows");
+    assert(abs((plus[1]-minus[1])/(2*h)-(loss[2]-2*loss[3])) < 1e-8,
+      "The directional derivative must include the mirrored prediction");
+    assert(max(abs(hidden-{-0.5,0.5})) < 1e-10 and abs(clipped-0.1) < 1e-10,
+      "ELU slopes and global then element clipping must agree");
+    assert(max(abs(moment-{2,0.01,0.0005})) < 1e-10 and
+      max(abs(second-{2-0.001/(0.1+1e-8),0.019,0.000975})) < 1e-10,
+      "A zero learning rate still advances the bias-corrected moments");
+  end RegressionCheck;
+
   model ActionTargetCheck "Check live rows, physical units, and clipping one outlier"
     output Real target[5,2];
     output Real inactive[2,2];
