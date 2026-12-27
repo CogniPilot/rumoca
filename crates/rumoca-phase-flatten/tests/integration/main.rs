@@ -15,6 +15,7 @@ mod external_object_argument_shape;
 mod external_object_constructor_identity;
 mod foreign_library_state_initialization;
 mod function_argument_materialization;
+mod function_name_arguments;
 mod function_selection_identity;
 mod function_vectorization_certificate;
 mod inherited_predefined_string_identity;
