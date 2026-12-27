@@ -276,6 +276,33 @@ fn quality(run: &Run, out: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn capture(run: &Run, directory: &Path) -> Result<()> {
+    ensure!(
+        directory.try_exists()? == run.capture_targets,
+        "a target capture must be reported separately from timed training"
+    );
+    if !run.capture_targets {
+        return Ok(());
+    }
+    ensure!(
+        run.replay == super::Replay::Original,
+        "expected original replay"
+    );
+    let rows = u64::from(run.worlds) * 64;
+    for (name, elements) in [
+        ("action", rows * 29),
+        ("loss_gradient", rows * 29),
+        ("scale", 29),
+        ("target", rows * 29),
+        ("weights", rows),
+    ] {
+        let size = fs::metadata(directory.join(format!("{name}.f32")))?.len();
+        ensure!(size == elements * 4, "wrong {name} capture size");
+    }
+    println!("Captured {rows} action targets for native replay (diagnostic only)");
+    Ok(())
+}
+
 pub(super) fn verify(run: &Run, out: &Path, log: &str) -> Result<()> {
     recipe(run, &fs::read_to_string(out.join("config.resolved.toml"))?)?;
     backend(run, &fs::read_to_string(out.join("run.jsonl"))?)?;
@@ -307,6 +334,7 @@ mod tests {
             replay: super::super::Replay::Original,
             compiler: "rumoca".into(),
             trial: Default::default(),
+            capture_targets: false,
         }
     }
 

@@ -6,7 +6,7 @@
 mod study;
 
 use super::{
-    CallPrecision, checked, compile_with_roots, prepare_resident_target,
+    checked, compile_with_roots, operator_target,
     resident_sources::{modelica, subset},
 };
 use crate::benchmark_cmd::{microduck_cuda::hash, nabla::g1};
@@ -17,7 +17,6 @@ use std::{
     process::Command,
     time::Instant,
 };
-use toml::{Table, Value};
 
 #[derive(clap::Args, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Args {
@@ -131,32 +130,6 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
 
 const BINDING: &str = "g1_task.cuh";
 
-fn task_target(root: &Path, fixture: &Path, target: &Path) -> Result<()> {
-    prepare_resident_target(
-        root,
-        fixture,
-        target,
-        CallPrecision::Binary32Wide,
-        BINDING,
-        &[],
-    )?;
-    let entry = target.join(format!("{BINDING}.jinja"));
-    let bindings = fs::read_to_string(&entry)?;
-    let adapter = fs::read_to_string(
-        root.join("crates/rumoca-exec-cuda/templates/newton/walking_ports.cuh.jinja"),
-    )?;
-    fs::write(entry, format!("{bindings}\n{adapter}"))?;
-    let manifest = target.join("target.toml");
-    let mut table: Table = fs::read_to_string(&manifest)?.parse()?;
-    table.remove("partials");
-    table.insert("cuda_packed_calls".into(), Value::Boolean(true));
-    let files = table["files"].as_array_mut().context("CUDA files")?;
-    files.retain(|file| file["path"].as_str() == Some(BINDING));
-    ensure!(files.len() == 1, "expected one task entry");
-    fs::write(manifest, toml::to_string(&table)?)?;
-    Ok(())
-}
-
 fn build(
     root: &Path,
     output: &Path,
@@ -168,7 +141,13 @@ fn build(
     let start = Instant::now();
     let fixture = root.join("examples/benchmarks/unitree_g1");
     fs::create_dir(output)?;
-    task_target(root, &fixture, &output.join("target"))?;
+    operator_target(
+        root,
+        &fixture,
+        &output.join("target"),
+        BINDING,
+        "walking_ports.cuh.jinja",
+    )?;
     let rig = output.join("sources/RumPakStd");
     subset(
         &root.join("modelica/packs/RumPakStd"),

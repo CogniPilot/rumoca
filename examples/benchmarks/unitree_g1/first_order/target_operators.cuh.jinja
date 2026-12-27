@@ -1,0 +1,11 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation. #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_TARGET" %}
+{%- set signatures = [
+    ("NORM", ["real"], [[29]], "real", [], false),
+    ("LIMIT", ["real","real","real"], [[],[],[]], "real", [], false),
+    ("RMS", ["real","real","integer","integer"], [[],[],[],[]], "real", [], false),
+    ("GAIN", ["real","real"], [[],[]], "real", [], false),
+    ("COORD", ["real","real","real","real","real","real"], [[],[],[],[],[],[]], "real", [2], false)
+] %}

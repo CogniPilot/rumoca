@@ -4,6 +4,7 @@
 //! A pinned upstream first-order policy optimization task. The optional
 //! comparison changes only the storage used for overlapping histories.
 
+mod generate;
 mod report;
 mod trial;
 
@@ -30,9 +31,12 @@ pub(super) struct Run {
     seed: u32,
     #[arg(long, value_enum, default_value_t = Replay::Original)]
     replay: Replay,
-    /// Local compiler used only for the shared-history and witness runs.
+    /// Local compiler used for shared histories and action-target diagnostics.
     #[arg(long, default_value = "rumoca")]
     compiler: PathBuf,
+    /// Capture the first action-target operation for native replay. Exclude from timing.
+    #[arg(long)]
+    capture_targets: bool,
     #[command(flatten)]
     trial: trial::Trial,
 }
@@ -49,6 +53,10 @@ enum Replay {
 
 impl Run {
     pub(super) fn invoke(&self, mut cmd: Command, dir: &Path, out: &Path) -> Result<()> {
+        ensure!(
+            !self.capture_targets || self.replay == Replay::Original,
+            "capture target inputs with the original replay"
+        );
         let stage = tempfile::tempdir()?;
         cmd.env("PYTHONPATH", dir.join("src"))
             .env("NABLAPO_CONFIGS", dir.join("configs"))
@@ -60,11 +68,14 @@ impl Run {
             "shared"
         };
         let plan = stage.path().join("history.bin");
-        if self.replay == Replay::Original {
+        let source = generate::fixtures();
+        if self.capture_targets {
+            cmd.arg(source.join("nablapo_targets.py"))
+                .arg(out.join("targets"));
+        } else if self.replay == Replay::Original {
             cmd.args(["-m", "nablapo.cli.train"]);
         } else {
-            let source = crate::repo_root().join("examples/benchmarks/unitree_g1/first_order");
-            compile(&self.compiler, &source, stage.path())?;
+            generate::plan(&self.compiler, stage.path())?;
             cmd.arg(source.join("nablapo_reference.py"))
                 .arg(&plan)
                 .arg(mode);
@@ -131,65 +142,10 @@ impl Run {
         );
         self.trial.describe();
         report::verify(self, out, log)?;
-        Ok(self.replay != Replay::Check)
+        report::capture(self, &out.join("targets"))?;
+        if self.capture_targets {
+            generate::targets(&self.compiler, &out.join("targets"), self.worlds)?;
+        }
+        Ok(self.replay != Replay::Check && !self.capture_targets)
     }
-}
-
-fn compile(compiler: &Path, source: &Path, stage: &Path) -> Result<()> {
-    let root = crate::repo_root();
-    let src = stage.join("src");
-    let target = stage.join("target");
-    fs::create_dir(&src)?;
-    fs::create_dir(&target)?;
-    let replay = "ReplayHistory.mo";
-    let address = "HistoryAddress.mo";
-    fs::copy(
-        root.join("modelica/Rumoca/ReinforcementLearning")
-            .join(replay),
-        src.join(replay),
-    )?;
-    fs::copy(source.join(address), src.join(address))?;
-    let functions = root.join("examples/benchmarks/compute_identification/functions");
-    for name in ["target.toml", "model_ode.rs.jinja"] {
-        fs::copy(functions.join(name), target.join(name))?;
-    }
-    let owners = "typed_owners.rs.jinja";
-    fs::copy(
-        root.join("crates/rumoca-phase-codegen/src/templates/rust-ode")
-            .join(owners),
-        target.join(owners),
-    )?;
-    checked(
-        Command::new(compiler)
-            .arg("compile")
-            .arg(src.join(address))
-            .arg("--source-root")
-            .arg(&src)
-            .args([
-                "--model",
-                "Rumoca.ReinforcementLearning.HistoryAddress",
-                "--target",
-            ])
-            .arg(target)
-            .arg("--output")
-            .arg(stage),
-    )?;
-    fs::rename(
-        stage.join("Rumoca_ReinforcementLearning_HistoryAddress_ode.rs"),
-        stage.join("address.rs"),
-    )?;
-    fs::copy(source.join("plan.rs"), stage.join("plan.rs"))?;
-    checked(Command::new("rustc").current_dir(stage).args([
-        "--edition=2024",
-        "-O",
-        "plan.rs",
-        "-o",
-        "plan",
-    ]))?;
-    checked(Command::new(stage.join("plan")).current_dir(stage).args([
-        "history.bin",
-        "1000",
-        "10/asc",
-        "96/desc",
-    ]))
 }

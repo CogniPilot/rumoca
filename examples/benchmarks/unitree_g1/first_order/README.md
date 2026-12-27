@@ -102,3 +102,27 @@ cargo xtask verify nabla "$NABLAPO" "$out/compact" --python "$NABLAPO_PY" \
 Compare learning curves on the training clock. Timing the smaller policy
 alone cannot establish a compiler speedup. To isolate the effect of replay,
 run each architecture once per layout with the same dimensions and seed.
+
+## Native target verification
+
+Capture the first complete training window with the original replay. This
+records the policy output, loss gradients, physical scales, regression mask
+and expected target from the upstream learner. The diagnostic also compiles
+the Modelica projection for a Rust comparison. The callback is excluded from
+timed tests.
+
+```bash
+cargo xtask verify nabla "$NABLAPO" "$out/trace" --python "$NABLAPO_PY" \
+    joystick --worlds 2048 --collectors 2048 --updates 4 --capture-targets \
+    --compiler "$RUMOCA"
+cargo xtask verify cuda-action-targets "$out/device" --capture "$out/trace/targets" \
+    --compiler "$RUMOCA" --nvcc "$(command -v nvcc)" --arch sm_86
+```
+
+The Rust and CUDA deployments use the same Modelica operators for gradient
+lengths, clipping, physical RMS, gain and per-coordinate updates. A host
+order statistic and a device radix selection find the two middle positive
+lengths. The normalized directions receive a single batch-wide gain.
+The replay checks every weight and requires absolute target error at most
+`2e-6 * (1 + abs(reference))`. Device timing covers the resident projection
+graph only. It omits the simulator, its adjoint and neural network training.
