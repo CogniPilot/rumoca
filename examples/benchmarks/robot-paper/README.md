@@ -1,6 +1,6 @@
 # GPU robot dynamics review draft
 
-Build the eight-page paper with TeX Live. Run the following in this directory.
+Build the nine-page paper with TeX Live. Run the following in this directory.
 
 ```sh
 mkdir -p build
@@ -34,7 +34,29 @@ newer changes. Rerun the acquisition on the publication revision.
   `f5df2eb10c74e90d35f67348c9056aadfff45047886de3cbc9005470afc18505`.
   The pinned NablaEngine library SHA-256 was
   `2e3a6c7cea234da89f046f4dfb3d6cfaa49e8a6f09a823d452f99ae86ff605e4`.
-- Table 5 transcribes the four endpoint checks in
+- Table 5 uses `g1-ppo-samples.tsv` and `g1-ppo-rates.tsv`. Keep
+  series A and B separate. For each width, seed, block and engine,
+  divide `transitions` by the median of the five `wall_seconds`.
+  Each pair of reversed blocks then contributes one log ratio. Use
+  the estimator above with NablaEngine in the denominator. The
+  starting network was fixed. The eight seeds vary the sampling stream.
+  A compares the first build on CPU cores 12–17. B uses revised
+  projection and Cholesky helpers on cores 16–17 with GPU monitoring.
+  Both series use the launch settings in `g1-deployment.toml`.
+- `g1-ppo-inputs.tsv` identifies the starting tensors, external library,
+  captured references and compiled modules. `g1-ppo-checks.tsv` records
+  matched SHA-256 digests, including a digest of the whole list of 379
+  files. The two backends in both series gave the same list for the
+  same width and seed. The summary also records the reward, falls,
+  maximum parameter change and flag count checked across all 40 timed
+  samples for each width and seed.
+- Figure 5 uses `g1-ppo-profile.tsv`. An independent Nsight Systems
+  run kept two updates after two warmup updates. Starting at the third
+  sampling launch, group the GPU kernel events by function and sum
+  their durations. The matrix group includes Kernel2 and the Ampere
+  SGEMM kernels. The gray segment adds the ELU and bias rows. These
+  percentages exclude host overhead and unscheduled time.
+- Table 6 transcribes the four endpoint checks in
   [the solver and contact sensitivity study](../robot-comparisons.md#g1-solver-and-contact-sensitivity).
   The three-engine trajectory check failed. Do not infer a Warp speedup
   from that study.
@@ -42,7 +64,8 @@ newer changes. Rerun the acquisition on the publication revision.
   is its reference. The result in Section 3 uses the smallest
   `duration_ratio` among rows with a nonzero trial number.
 
-The [PPO protocol](../paired-training.md) and
+The [AgiBot and MicroDuck protocol](../paired-training.md),
+[G1 PPO protocol](../unitree_g1/README.md) and
 [G1 protocol](../robot-comparisons.md#g1-validation-protocol)
 describe the raw captures required for a fresh run. The small tables
 here let reviewers check summary calculations. They do not include

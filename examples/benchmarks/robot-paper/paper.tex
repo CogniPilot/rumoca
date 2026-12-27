@@ -27,7 +27,7 @@
 \newcolumntype{L}{>{\raggedright\arraybackslash}X}
 \pagestyle{fancy}\fancyhf{}
 \fancyhead[L]{\sffamily\footnotesize\color{ocean}\textbf{RUMOCA}\quad\color{slate} ROBOT DYNAMICS ON GPUs}
-\fancyhead[R]{\sffamily\footnotesize\color{slate}RESEARCH DRAFT\quad 26 DEC 2026}
+\fancyhead[R]{\sffamily\footnotesize\color{slate}RESEARCH DRAFT 2\quad 26 DEC 2026}
 \fancyfoot[L]{\sffamily\footnotesize\color{slate}For technical review\enspace $\cdot$\enspace Preliminary results on a single RTX 3090}
 \fancyfoot[R]{\sffamily\small\bfseries\color{ink}\thepage}
 \renewcommand{\headrule}{\hbox to\headwidth{\color{hair}\leaders\hrule height .55pt\hfill}}
@@ -52,7 +52,7 @@
 {\sffamily\small\lab{Rumoca project}\quad\href{https://github.com/CogniPilot/rumoca}{CogniPilot/rumoca}\quad$\cdot$\quad Working paper for technical review\par}
 \vspace{5pt}
 \begingroup\small
-\lab{Abstract}\enspace Can an equation-based compiler produce competitive GPU robot simulations while keeping the physical model separate from the hardware schedule? We study two training workloads and one forward-dynamics benchmark on a GeForce RTX 3090. Rumoca lowers Modelica equations into solve operations and generates CUDA for batches of independent worlds. For AgiBot, a native rollout and proximal policy optimization (PPO) update ran \ratio{1.106} as fast as an MJLab stack using MuJoCo Warp at 8,192 worlds. For MicroDuck, changing the simulator under a common PPO learner gave \ratio{1.681} at the same width. Both estimates use eight paired seeds. For Unitree G1, a cooperative deployment matched NablaEngine's recorded states bit for bit over four physics steps and achieved \ratio{1.125} to \ratio{1.139} its forward throughput on four 4,096-world contact sets. A separate MuJoCo Warp replay disagreed on contact membership. We report those timings separately. The experiments establish short-window throughput on one machine. Equal learning quality, gradient accuracy and performance on other processors remain open.\par
+\lab{Abstract}\enspace Can an equation-based compiler produce competitive GPU robot simulations while keeping the physical model separate from the hardware schedule? We study three robot learning workloads on a GeForce RTX 3090. Rumoca lowers Modelica equations into solve operations and generates CUDA for batches of independent worlds. For AgiBot, a native rollout and proximal policy optimization (PPO) update ran \ratio{1.106} as fast as an MJLab stack using MuJoCo Warp at 8,192 worlds. For MicroDuck, changing the simulator under a common PPO learner gave \ratio{1.681} at the same width. For Unitree G1, Rumoca attained \ratio{1.125} to \ratio{1.139} NablaEngine's forward throughput on four 4,096-world contact sets. A subsequent test with a common PPO learner measured \ratio{1.032} at that width and matched the recorded physics and learner traces bit for bit. Each training comparison uses eight paired seeds. G1 contact membership differed in a separate MuJoCo Warp replay. The experiments establish short-window throughput on one machine. Equal learning quality, gradient accuracy and performance on other processors remain open.\par
 \endgroup
 \section{What the measurements establish}
 Comparing simulators requires specifying what a step includes. A control decision can involve several physics solves, policy inference, and a share of a parameter update. Timing only the solves leaves out work that can dominate a real training loop. We therefore pose two questions. How many transitions can a complete update process? How quickly can an isolated simulator advance an identical batch, subject to a trajectory check?
@@ -64,7 +64,7 @@ Comparing simulators requires specifying what a step includes. A control decisio
 \midrule
 AgiBot A3 Ultra & Native SONIC task and PPO & MJLab, Warp 4.1 and RSL-RL & No matched SONIC run\\[3pt]
 MicroDuck & 15-motor task, hosted PPO & Same learner with Warp 4.1 & Separate 14-motor physics fixture\\[3pt]
-Unitree G1 & Four-step CUDA forward pass & Warp 3.17 replay and CPU geometry check & Paired tree forward pass, same inputs\\
+Unitree G1 & Forward dynamics and shared PPO & Warp 3.17 replay and CPU geometry check & Tree forward pass and shared PPO\\
 \bottomrule
 \end{tabularx}\vspace{-4pt}
 \end{center}
@@ -77,7 +77,7 @@ Unitree G1 & Four-step CUDA forward pass & Warp 3.17 replay and CPU geometry che
  \draw[hair] (\x,0.2)--(\x,4.45);
  \node[below,slate] at (\x,0.2){$\lx\times$};}
 \draw[slate] (0,0.2)--(0,4.45);
-\foreach \y/\v/\t/\c in {4/.106/AgiBot PPO/ocean,3/.681/MicroDuck PPO/ocean,2/.134/G1 contact S2/sky,1/.139/G1 contact S3/sky}{
+\foreach \y/\v/\t/\c in {4/.106/AgiBot PPO/ocean,3/.681/MicroDuck PPO/ocean,2/.134/G1 forward S2/sky,1/.032/G1 PPO/sky}{
 \node[left,ink] at (-.014,\y){\t};
 \fill[\c] (0,\y-.21) rectangle (\v,\y+.21);
 \node[right,\c] at (\v,\y){\bfseries 1\v$\times$};}
@@ -85,7 +85,7 @@ Unitree G1 & Four-step CUDA forward pass & Warp 3.17 replay and CPU geometry che
 \node[anchor=west,sky] at (1.035,1.5){vs.\ Nabla};
 \end{tikzpicture}
 \end{center}
-\smcap{Figure 1.}{Throughput relative to the paired reference at 8,192 worlds for PPO and 4,096 worlds for G1 forward physics. Bars start at parity. S2 and S3 are validation inputs.}
+\smcap{Figure 1.}{Throughput relative to the paired reference. G1 uses 4,096 worlds, the other robots 8,192. S2 is a validation input. The G1 PPO bar shows series B. Bars start at parity.}
 \vspace{2pt}
 \rulebox{\lab{Reading the ratios}\quad \ratio{1.106} means 10.6\% more transitions per second, or roughly 9.5\% less elapsed time for a fixed count. No measured G1 contact comparison reaches \ratio{2}. The different workloads do not support a pooled speedup.}
 
@@ -164,9 +164,9 @@ The weights are the reference stages' mean time fractions. The scheduler ranks p
 
 \rulebox{\lab{Negative result}\quad In one 20-configuration search the fastest alternative still took 5.18\% longer than the starting configuration. The retained schedule reflects engineering work and measurement. The learned search has yet to demonstrate an independent speedup on this task.}
 
-\pagesection{Paired training experiments}
+\pagesection{Paired training with MuJoCo Warp}
 \subsection{Two definitions of a complete update}
-Each independent environment, or world, advances four 5\,ms physics ticks per action. A sample starts after the reset has synchronized and ends after the last optimizer update has synchronized. It includes host submission, inference, simulation, reward calculation, rollout storage, return estimation and PPO [5]. It excludes compilation, graph capture, warmup, restoring the starting state and validation. Both primary arms permit nondeterministic reductions.
+Each independent environment, or world, advances four 5\,ms physics ticks per action. A sample starts after the reset has synchronized and ends after the last optimizer update has synchronized. It includes host submission, inference, simulation, reward calculation, rollout storage, return estimation and PPO [5]. It excludes compilation, graph capture, warmup, restoring the starting state and validation. Both Warp studies permit nondeterministic reductions.
 
 \feature{AgiBot.} The SONIC 089 velocity-tracking task uses the G1 flat PPO preset adapted to AgiBot. We compare native Rumoca with MJLab [6], MuJoCo Warp 4.1.0 and RSL-RL 5.5.2 [7]. A sample contains two successive updates of 24 decisions, each with five epochs of four minibatches, or 40 Adam steps. The actor and critic have 512, 256 and 128 hidden units and ELU activations. The policy clip is 0.2, $\gamma=0.99$ and $\lambda=0.95$. Both start with allocated, zeroed optimizer state. The Newton budget is ten iterations per tick with pyramidal friction and implicit-fast integration.
 
@@ -238,7 +238,7 @@ The AgiBot ratio changes markedly with batch size. At one world, submission and 
 
 \pagesection{How much variation is in a training run?}
 \subsection{Experimental unit and uncertainty}
-The workstation had a GeForce RTX 3090 (24\,GiB, compute capability 8.6), driver 595.71.05 and an AMD Ryzen 9 5950X. The desktop and CPU were shared. We used seeds 101, 203, 307, 409, 503, 607, 709 and 811. We alternated which width ran first across seeds. Each seed at each width has one Warp-first and one Rumoca-first comparison. This balances the two orders but cannot remove drift over hours or days.
+The workstation had a GeForce RTX 3090 (24\,GiB, compute capability 8.6), driver 595.71.05 and an AMD Ryzen 9 5950X. The desktop and CPU were shared. We used seeds 101, 203, 307, 409, 503, 607, 709 and 811. In the two Warp studies, we alternated which width ran first across seeds. Each seed at each width has one Warp-first and one Rumoca-first comparison. This balances the two orders but cannot remove drift over hours or days.
 
 Let $d_{e,s,o}$ be the median of five synchronized elapsed times for engine $e$, seed $s$ and order $o$ after warmup. Each repeated sample restores the starting state and sampling stream. For $B$ worlds and $K$ decisions per world the rate is $BK/d_{e,s,o}$. We give each of the two orders the same weight in log space. With $S=8$ seeds, the reported speedup is
 \[
@@ -301,15 +301,59 @@ Worlds & Input & Nabla & Rumoca & Nabla & Rumoca & R/N\\
 \smcap{Table 4.}{S0--S3 correspond to the four \texttt{mf\_s} contact corpora. S0/S1 were used during development. We fixed the cooperative binary before running S2/S3. Those inputs had previously been used with an older scalar implementation. Both sessions include the free-motion control. Rates are calculated before rounding latency.}
 
 \subsection{A bounded claim about agreement}
-Outside the timers we checked the position, velocity and warm acceleration for every world after each of the four ticks. The two-stage path reproduced the reference bits and solver counters on these inputs. Agreement with a finite-iteration reference does not imply convergence to an exact solution. Nor does a short fixed-input experiment test recurrent stability. The G1 binary and the two training binaries use different deployments.
+Outside the timers we checked the position, velocity and warm acceleration for every world after each of the four ticks. The two-stage path reproduced the reference bits and solver counters on these inputs. Agreement with a finite-iteration reference does not imply convergence to an exact solution. Nor does a short fixed-input experiment test recurrent stability. The next section tests repeated control with a later G1 build.
 
 At 4,096 worlds the free-control latency increased from 1.754 to 2.135\,ms for NablaEngine and from 1.360 to 1.653\,ms for Rumoca between sessions. Their ratio moved by less than 0.2\%. This is why we pair within a session and avoid interpreting absolute differences across sessions as changes in solver cost.
 
 \rulebox{\lab{Distance to the target}\quad At S0, a \ratio{2} result at the same reference time requires 1.626\,ms or less. Rumoca took 2.887\,ms. It would need to cut about 44\% of that time while preserving the replay checks.}
 
+\pagesection{G1 training with a shared PPO learner}
+\subsection{Changing the forward solver}
+We connected the same GPU learner to two forward paths. One calls NablaEngine's split CUDA library [3] directly. The other runs the Modelica deployment with the first three Cholesky pivots separated from the remaining 32 and a shared projection of the two initial candidates. Both use CUDA graphs. This experiment measures the effect of replacing forward physics in one trainer. It cannot rank complete upstream training systems.
+
+The task holds 29 joint targets for four 5\,ms ticks. A policy action changes a home angle by at most 0.20 radians. A 32-value observation includes torso state, velocity error and leg joint states. The reward favors upright motion at 0.5\,m/s. Low height or excess tilt ends the episode. Each timed sample includes six consecutive updates of 24 actions, five epochs and four minibatches per epoch, or 120 optimizer steps. At 4,096 worlds it contains 589,824 transitions.
+
+\subsection{Paired measurements}
+We fixed the initial actor and critic, varied the sampling streams using the eight seeds in Section 5 and used deterministic learner reductions. At each width we reversed the order within each seed. We timed five complete samples per arm and order after six warmup updates. We used the Section 5 estimator with NablaEngine as the reference. Each series ran the larger width first.
+
+\begin{center}\small\vspace{-3pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Series & Worlds & Nabla & Rumoca & Ratio & Seed bootstrap 95\%\\
+\midrule
+A & 1 & 1,321 & 1,384 & 1.048 & [1.038, 1.058]\\
+A & 4,096 & 443,982 & 470,587 & 1.060 & [1.031, 1.101]\\
+\addlinespace[2pt]
+B & 1 & 1,330 & 1,393 & 1.047 & [1.038, 1.057]\\
+B & 4,096 & 456,842 & 471,443 & 1.032 & [1.022, 1.038]\\
+\bottomrule
+\end{tabular*}\vspace{-3pt}
+\end{center}
+\smcap{Table 5.}{Aggregate transitions/s. In series A host activity coincided with a high seed ratio of 1.191. Series B restricted submission to cores 16--17, monitored the device and used recompiled kernels after code cleanup. We retain both series separately. Their difference cannot be assigned to any single change.}
+
+In separate untimed runs we compared 379 files per seed and width. The two arms agreed byte for byte across both series. Each pre-reset trace contains 109 fields per world after each decision, including position, velocity, warm acceleration and three solver counters. Checks also cover actions, rewards, returns, losses, optimizer state and updated parameters. Each sample recorded two falls per world on average. We did not evaluate learned walking quality.
+
+\subsection{Where the GPU time goes}
+\begin{center}\vspace{-2pt}
+\begin{tikzpicture}[x=0.128cm,y=0.57cm,font=\sffamily\footnotesize]
+\foreach \y/\name/\a/\b/\c in {1/Nabla/46.66/31.28/17.35,0/Rumoca/45.17/32.09/18.05}{
+  \node[left] at (0,\y){\name};
+  \fill[ocean] (0,\y-.37) rectangle (\a,\y+.37);
+  \fill[sky] (\a,\y-.37) rectangle ({\a+\b},\y+.37);
+  \fill[slate] ({\a+\b},\y-.37) rectangle ({\a+\b+\c},\y+.37);
+  \fill[hair] ({\a+\b+\c},\y-.37) rectangle (100,\y+.37);
+  \node[white] at ({.5*\a},\y){Physics \a\%};
+  \node[white] at ({\a+.5*\b},\y){Matrix \b\%};
+  \node[white] at ({\a+\b+.5*\c},\y){\c\%};
+}
+\end{tikzpicture}\vspace{-1pt}
+\end{center}
+\smcap{Figure 5.}{Nsight Systems, a separate two-update pilot at 4,096 worlds. The dark gray segment combines ELU kernels and ordered bias gradients. Light gray covers all other kernels. Shares use summed kernel durations and exclude host gaps.}
+\rulebox{\lab{Implication}\quad Physics accounts for less than half of this profile. Even removing that cost entirely would leave over half the GPU work. A twofold gain needs improvements to the learner as well.}
+
 \pagesection{Where the comparison breaks down}
 \subsection{G1 contact membership and the Warp baseline}
-We separately ran the upstream G1 procedure with MuJoCo and MuJoCo Warp 3.17.0 and Warp language 1.18.0. This version follows the reference procedure, whereas the PPO comparisons use Warp 4.1.0. Each G1 interval has four substeps and the same target posture. The earlier Warp timer gave 12.869\,ms on S0 and 12.983\,ms on S1 at 4,096 worlds. These are context for a failed equivalence check. They should not be divided by the forward times in Table 4.
+We separately ran the upstream G1 procedure with MuJoCo and MuJoCo Warp 3.17.0 and Warp language 1.18.0. This version follows the reference procedure, whereas the AgiBot and MicroDuck PPO comparisons use Warp 4.1.0. Each G1 interval has four substeps and the same target posture. The earlier Warp timer gave 12.869\,ms on S0 and 12.983\,ms on S1 at 4,096 worlds. These are context for a failed equivalence check. They should not be divided by the forward times in Table 4.
 
 We checked contact pair multiplicities at each tick and absolute differences in configuration, velocity and warm acceleration against $10^{-5}$, $10^{-4}$ and $10^{-3}$ respectively. The comparison failed at the first tick. Warp generated additional floor contacts in three S0 worlds and one S1 world. CPU MuJoCo in double precision placed the disputed endpoints just above the floor.
 
@@ -325,7 +369,7 @@ S1 & 3,642 & Right foot 5 & 0 / 1 / 0 & 18.1\\
 \bottomrule
 \end{tabular*}\vspace{-4pt}
 \end{center}
-\smcap{Table 5.}{First-tick disagreements at the floor. The nanometer-scale gaps are numerical distances in the fixture, not estimates of physical sensing accuracy. All worlds remained in the analysis.}
+\smcap{Table 6.}{First-tick disagreements at the floor. The nanometer-scale gaps measure numerical distances in the fixture. All worlds remained in the analysis.}
 
 Changing Warp's Newton tolerance from $10^{-6}$ to $10^{-8}$ and its line-search budget from 8 to 40 lowered the number of flagged worlds from 107 per set to 7 and 6 respectively. It left the fourth-tick maximum absolute velocity component discrepancies against NablaEngine at 0.454 and 0.157. A common iteration budget cannot, by itself, align geometry or stopping rules. We have no three-engine G1 contact speedup at fixed accuracy.
 
@@ -336,10 +380,10 @@ NablaEngine's upstream MicroDuck fixture [9] uses 14 servos with four fitted con
 An upstream NablaMimic [10] G1 motion-tracking run measured 61,350 transitions/s at 512 worlds and 184,303 at 2,048 worlds, over ten 64-decision updates after two warmups. It uses first-order gradients through dynamics. G1 Table 4 has no reverse pass. The walking PPO tasks optimize different objectives. Comparing these rates requires a matched learner or a separate time-to-quality study with a common evaluation policy.
 
 \pagesection{Interpretation and replication priorities}
-The strongest result here is the scope of the comparison we can verify. On one device, a Modelica-based deployment outperformed a specialized G1 reference on short matched forward intervals. Two distinct PPO studies also showed a throughput advantage over their respective Warp baselines. The data provide no universal ordering across robots. They provide no evidence of faster convergence, hard real-time guarantees or efficiency on an embedded target.
+The strongest result here is the scope of the comparison we can verify. On one device, a Modelica-based deployment outperformed a specialized G1 reference on short matched forward intervals. All three PPO studies showed a throughput advantage over their respective baselines. The data provide no universal ordering across robots. They provide no evidence of faster convergence, hard real-time guarantees or efficiency on an embedded target.
 
 \subsection{Compile cost and the break-even point}
-For the frozen G1 build we measured 7.977\,s through CUDA source emission and 13.223\,s through the two device binaries on the loaded workstation. The end-to-end cold compile missed the ten-second target. This is one observation. It excludes compiler installation and the schedule search. For a job of $N$ transitions with setup costs $C$ and rates $R$, the comparison is
+For the Table 4 G1 build we measured 7.977\,s through CUDA source emission and 13.223\,s through the two device binaries on the loaded workstation. The end-to-end cold compile missed the ten-second target. This is one observation. It excludes compiler installation and the schedule search. For a job of $N$ transitions with setup costs $C$ and rates $R$, the comparison is
 \[
  T_{\rm R}-T_{\rm ref}= C_{\rm R}-C_{\rm ref}
           +N\left(R_{\rm R}^{-1}-R_{\rm ref}^{-1}\right).
@@ -348,10 +392,10 @@ Even a throughput win can lose for a short run. We need paired fresh-cache and w
 
 \subsection{Independent checks for reviewers}
 \begin{enumerate}
-\item \textbf{Recompute the estimates.} Rebuild Tables 2--4 from the accompanying sample and replay tables. Check that the bootstrap draws whole seeds, both orders have equal weight and no slow or flagged worlds were removed.
-\item \textbf{Inspect the four boundary cases.} Replay Table 5 on CPU and GPU. Compare distances and pair identities before the first solver iteration. Specify contact and trajectory tolerances before acquiring a new validation set.
+\item \textbf{Recompute the estimates.} Rebuild Tables 2--5 from the accompanying sample and replay tables. Check that the bootstrap draws whole seeds, both orders have equal weight and no slow or flagged worlds were removed.
+\item \textbf{Inspect the four boundary cases.} Replay Table 6 on CPU and GPU. Compare distances and pair identities before the first solver iteration. Specify contact and trajectory tolerances before acquiring a new validation set.
 \item \textbf{Rerun on a quiet host.} Pin versions, randomize paired order across independent days, log GPU clocks and power, separate build time from execution, and measure peak device memory per world. Include an ablation that compares a fixed cooperative schedule with a learned selection on unseen workloads.
-\item \textbf{Test transfer and learning.} Match the G1 policy and optimizer on both simulators. Measure return versus wall time, failure rate and energy to a fixed evaluation threshold. For an NXP target, identify the processor and memory system, calibrate its cost model and measure latency tails and power directly. No NXP device was tested here.
+\item \textbf{Test transfer and learning.} Extend the shared G1 learner beyond six updates. Measure return versus wall time, failure rate and energy to a fixed evaluation threshold. For an NXP target, identify the processor and memory system, calibrate its cost model and measure latency tails and power directly. No NXP device was tested here.
 \end{enumerate}
 
 \subsection*{References and implementation records}
