@@ -82,6 +82,11 @@ pub(crate) struct Args {
     /// Record CUDA event times for each verified split stage on the recorded ticks.
     #[arg(long,requires_all=["split","check_only"],conflicts_with_all=["compile_only","fast_check"])]
     profile_stages: bool,
+    /// Identify the response to launch-time residency limits on both stages.
+    #[arg(long, requires_all=["split","check_only"], conflicts_with_all=["compile_only","fast_check"])]
+    profile_residency: bool,
+    #[arg(skip)]
+    compare_residency: Option<[u32; 2]>,
     /// Add whole batches from an untimed calibration rollout to the first reference.
     #[arg(long,requires_all=["split","check_only"],conflicts_with_all=["free_only","compile_only","fast_check","warp_reference"])]
     profile_rollout: Option<PathBuf>,
@@ -325,6 +330,12 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
 
 pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     ensure!(
+        !args.profile_residency
+            || args.tune.is_some()
+            || (args.profile_stages && args.capture.is_some()),
+        "--profile-residency requires --tune or both --profile-stages and --capture"
+    );
+    ensure!(
         args.profile_rollout.is_none()
             || args.tune.is_some()
             || (args.profile_stages && args.capture.is_some()),
@@ -339,18 +350,29 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
             baseline: args.deployment.as_deref().context("missing deployment")?,
             device: args.tune_device.as_deref(),
         };
-        return request.search(|dir, config| {
+        return request.search(|dir, sample| {
             let mut measured = args.clone();
-            measured.output = dir.join("build");
-            measured.deployment = Some(config.to_owned());
             measured.tune = None;
             measured.profile_stages = true;
+            measured.profile_residency = false;
+            match sample {
+                tune::Sample::Compile { target, calibrate } => {
+                    measured.output = dir.join("build");
+                    measured.deployment = Some(target.to_owned());
+                    measured.profile_residency = args.profile_residency && calibrate;
+                }
+                tune::Sample::Replay { build, limits } => {
+                    measured.output = build.to_owned();
+                    measured.deployment = None;
+                    measured.compare_residency = Some(limits);
+                }
+            }
             for (i, path) in std::iter::once(&args.reference)
                 .chain(&args.tune_reference)
                 .enumerate()
             {
                 measured.reference = path.clone();
-                measured.replay = i > 0;
+                measured.replay = measured.compare_residency.is_some() || i > 0;
                 measured.capture = Some(dir.join(format!("capture{i}")));
                 execute(root, &measured)?;
                 measured.profile_rollout = None;
@@ -453,12 +475,7 @@ fn execute(root: &Path, args: &Args) -> Result<()> {
     if args.split {
         runner.arg("--split");
     }
-    if args.profile_stages {
-        runner.arg("--profile-stages");
-    }
-    if let Some(path) = &args.profile_rollout {
-        runner.arg("--profile-rollout").arg(path);
-    }
+    profile_flags(&mut runner, args);
     if args.warp_maps {
         runner.arg("--warp-maps");
     }
@@ -490,4 +507,21 @@ fn execute(root: &Path, args: &Args) -> Result<()> {
         runner.arg("--cuda-stack-bytes").arg(bytes.to_string());
     }
     checked(&mut runner)
+}
+
+fn profile_flags(runner: &mut Command, args: &Args) {
+    if args.profile_stages {
+        runner.arg("--profile-stages");
+    }
+    if args.profile_residency {
+        runner.arg("--profile-residency");
+    }
+    if let Some(limits) = args.compare_residency {
+        runner
+            .arg("--compare-residency")
+            .args(limits.map(|x| x.to_string()));
+    }
+    if let Some(path) = &args.profile_rollout {
+        runner.arg("--profile-rollout").arg(path);
+    }
 }

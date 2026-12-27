@@ -51,6 +51,12 @@ struct Args {
     /// Record device timings for each stage after checking the complete graph.
     #[arg(long,requires_all=["split","check_only"])]
     profile_stages: bool,
+    /// Sweep attainable SM residency limits on the same binaries.
+    #[arg(long, requires_all=["profile_stages","capture"])]
+    profile_residency: bool,
+    /// Compare a checked pair against stricter limits on the same binary.
+    #[arg(long, num_args=2, requires_all=["profile_stages","capture"], conflicts_with="profile_residency")]
+    compare_residency: Option<Vec<u32>>,
     #[arg(long, requires_all=["profile_stages","capture"], conflicts_with_all=["free_only","warp_reference"])]
     profile_rollout: Option<PathBuf>,
     #[arg(long)]

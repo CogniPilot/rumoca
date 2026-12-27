@@ -97,6 +97,35 @@ Check the generated register count and the measured time. Reuse can help
 a long solve and cost more on a short solve. Include both batch sizes when
 you need one target to serve both, then verify on separate inputs.
 
+### Tune active blocks on the compiled kernels
+
+For the coupled launch, `min_blocks_per_sm` gives the CUDA compiler a
+register budget through launch bounds. The runtime can also limit how
+many blocks share a streaming multiprocessor (SM) while keeping the
+compiled instructions fixed. Both settings are arrays in producer,
+consumer order under `[cuda_maps.pair]`.
+
+For example, keep `min_blocks_per_sm = [12, 12]` and add
+`max_blocks_per_sm = [10, 0]` to the same pair. The runtime reserves
+the smallest amount of dynamic shared memory that permits at most ten
+producer blocks per SM. A grid of ten blocks or fewer already satisfies
+this limit and needs no reservation. Zero leaves the consumer unrestricted.
+Omit `max_blocks_per_sm` to use the original launches. The driver reports
+an error if a required ceiling is unreachable within the kernel's existing
+shared memory allowance.
+
+Add `--profile-residency` to the G1 `--tune` command to identify these
+limits on the GPU you will deploy to. Calibration varies one stage at a
+time and records intact graph times. The Modelica model predicts the
+change in graph duration from the number of waves, their final partial
+wave, scheduler load and each stage's share of time. The tuner replays
+the proposed pair and the original on the same binary. Check
+`residency-verification.tsv` for the decision. Use the resulting
+`deployment.toml` on a separate rollout before accepting a speedup.
+Changing occupancy can change the order of floating-point atomics in
+other graphs. This experiment requires bitwise replay on the supplied
+fixtures and leaves the reduction algorithm unchanged.
+
 ## Check a CPU and GPU together
 
 Use these commands on Linux in the same shell. The calibration uses the

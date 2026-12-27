@@ -80,6 +80,11 @@ __device__ __constant__ unsigned {{ model_name }}_producer_threads = {{ pair_lau
 __device__ __constant__ unsigned {{ model_name }}_consumer_threads = {{ pair_launch.threads[1] }}u;
 __device__ __constant__ unsigned {{ model_name }}_producer_workers = {{ pair_launch.workers_per_world[0] }}u;
 __device__ __constant__ unsigned {{ model_name }}_consumer_workers = {{ pair_launch.workers_per_world[1] }}u;
+{% for name in ["producer","consumer"] %}
+{% if pair_launch.max_blocks_per_sm[loop.index0]|default(0) %}
+__device__ __constant__ unsigned {{ model_name }}_{{ name }}_max_blocks_per_sm = {{ pair_launch.max_blocks_per_sm[loop.index0] }}u;
+{% endif %}
+{% endfor %}
 {% if order %}
 __device__ __constant__ unsigned {{ model_name }}_buckets = {{ order.buckets }}u;
 {% endif %}

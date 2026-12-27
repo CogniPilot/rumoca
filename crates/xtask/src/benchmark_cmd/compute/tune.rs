@@ -6,12 +6,20 @@
 //! legal schedules and produces the next trial without access to holdouts.
 
 pub(crate) mod replay;
+mod residency;
 
 use super::fit;
 use crate::run_status;
 use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path, process::Command};
 use toml::{Table, Value};
+
+/// Only a baseline can calibrate an occupancy model. Verification always
+/// replays a measured binary with a stricter launch reservation.
+pub(crate) enum Sample<'a> {
+    Compile { target: &'a Path, calibrate: bool },
+    Replay { build: &'a Path, limits: [u32; 2] },
+}
 
 const MODELS: &[(&str, &str)] = &[
     ("ChainGrid", "grid"),
@@ -20,6 +28,7 @@ const MODELS: &[(&str, &str)] = &[
     ("PredictStep", "predict_step"),
     ("StageDesign", "stage_design"),
     ("StageDuration", "stage_duration"),
+    ("ResidencyContrast", "residency_contrast"),
     ("StageStorage", "stage_storage"),
     ("ExplorationRadius", "exploration_radius"),
 ];
@@ -198,7 +207,10 @@ impl Request<'_> {
         Ok(())
     }
 
-    pub(crate) fn search(&self, mut measure: impl FnMut(&Path, &Path) -> Result<()>) -> Result<()> {
+    pub(crate) fn search(
+        &self,
+        mut measure: impl FnMut(&Path, Sample<'_>) -> Result<()>,
+    ) -> Result<()> {
         let base = fs::read_to_string(self.baseline)?.parse::<Table>()?;
         let mut knobs = read(&base)?;
         self.prepare()?;
@@ -210,7 +222,13 @@ impl Request<'_> {
             let record = knobs.map(|x| x.to_string()).join("\t");
             fs::write(dir.join("knobs.tsv"), format!("{record}\n"))?;
             println!("Trial {trial} of {} with {knobs:?}", self.count);
-            measure(&dir, &target)?;
+            measure(
+                &dir,
+                Sample::Compile {
+                    target: &target,
+                    calibrate: trial == 0,
+                },
+            )?;
             let choice = rank(self.output, self.output, trial + 1, self.count)?;
             knobs = choice
                 .split_whitespace()
@@ -219,10 +237,8 @@ impl Request<'_> {
                 .try_into()
                 .map_err(|_| anyhow::anyhow!("expected twelve schedule values"))?;
         }
-        fs::write(
-            self.output.join("deployment.toml"),
-            toml::to_string(&assign(&base, knobs)?)?,
-        )?;
+        let best = self.check_residency(assign(&base, knobs)?, measure)?;
+        fs::write(self.output.join("deployment.toml"), toml::to_string(&best)?)?;
         Ok(())
     }
 }

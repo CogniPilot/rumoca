@@ -30,6 +30,9 @@ pub struct CudaPairLaunch {
     /// Inline nested typed calls, or let NVCC compile owners separately.
     pub inline_calls: bool,
     pub min_blocks_per_sm: [u32; 2],
+    /// Optional launch-time occupancy ceilings, independent of the compiler's
+    /// register budget. Zero leaves a stage's compiled occupancy unchanged.
+    pub max_blocks_per_sm: [u32; 2],
     /// Optional descending order by the producer's declared work count.
     pub order: Option<BucketOrder>,
     /// Number of consecutive factor pivots that share a trailing loop extent.
@@ -57,6 +60,7 @@ impl Default for CudaPairLaunch {
             workers_per_world: [1; 2],
             inline_calls: true,
             min_blocks_per_sm: [0; 2],
+            max_blocks_per_sm: [0; 2],
             order: None,
             pivot_band: 32,
             pivot_unroll: 2,
@@ -79,6 +83,11 @@ pub struct BucketOrder {
 
 impl CudaPairLaunch {
     pub(super) fn validate(self) -> Result<(), CodegenError> {
+        if self.max_blocks_per_sm.into_iter().any(|limit| limit > 32) {
+            return Err(CodegenError::template(
+                "CUDA residency ceilings must be zero or at most 32 blocks per SM",
+            ));
+        }
         if self.jacobian_groups > 32 {
             return Err(CodegenError::template(
                 "CUDA contact cache cannot exceed one warp of groups",
@@ -175,6 +184,7 @@ mod tests {
         let launch = CudaPairLaunch {
             threads: [32, 64],
             min_blocks_per_sm: [12, 11],
+            max_blocks_per_sm: [0, 4],
             order: Some(BucketOrder {
                 buckets: 64,
                 width: 2,
@@ -184,6 +194,10 @@ mod tests {
         launch.validate().unwrap();
         CudaPairLaunch::default().validate().unwrap();
         for t in [
+            CudaPairLaunch {
+                max_blocks_per_sm: [33, 0],
+                ..launch
+            },
             CudaPairLaunch {
                 pivot_band: 0,
                 ..launch

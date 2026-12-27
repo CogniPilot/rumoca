@@ -144,6 +144,30 @@ supplied case can replace the baseline in `deployment.toml`. These timings
 cover forward dynamics. Rerun the paired PPO test on independent inputs
 with the chosen deployment before drawing training conclusions.
 
+### Test launch occupancy separately from compilation
+
+Add `--profile-residency` to the tuning command to test the reachable
+producer and consumer block limits on the baseline. The sweep records
+one row per CUDA graph replay in each fixture's `residency.tsv`. It
+changes one limit at a time and leaves actions, block widths, register
+allocation and world assignments fixed. Each variant must agree with the
+reference at every tick. The search uses the fitted Modelica response to
+rank limits on the best measured build in `residency-ranking.tsv`.
+
+If the proposal changes a limit, the runner reuses that build and checks
+the combined choice in `reserved/`. Each comparison takes two runs per
+variant in opposite orders. A grid with no more blocks in total than
+the requested ceiling needs no additional reservation. These unchanged
+launches are listed as `identical` and have no vote in the timing test.
+Over 32 such pairs, the geometric mean time
+ratio across fixtures must favor the proposal at least 23 times, and
+no fixture's median paired time ratio may exceed one. Inspect
+`residency-cases.tsv` and `residency-verification.tsv` before deploying.
+These repetitions check timing stability on this device. They cannot
+establish generalization to other GPUs or policies. An unreachable
+proposal leaves the existing launch in place. Omitting the flag
+preserves the compile-only search space.
+
 ### Calibrate with a policy rollout
 
 Short reference trajectories may exercise fewer simultaneous contacts than
@@ -223,6 +247,16 @@ the prefix. Keep the same fixtures and GPU across the whole recording.
   measured alternative. Ties count separately and the first minimum wins.
   The comparison is within the held-out set. The deployment still requires
   the per-fixture checks against the original baseline.
+
+When an occupancy sweep is available, `residency-holdout.tsv` reports
+predictions for the perturbations on each held-out binary using its
+unrestricted stage costs and measured resources. The separate
+`residency-holdout-summary.tsv` scores them by fixture and stage. The
+chosen limit is shared across fixtures. Zero keeps the control. Regret
+measures the percentage of extra time relative to the best measured
+single-stage limit including the control. An unavailable choice gets
+`NaN`. This diagnostic tests transfer after compilation and does not
+replace the paired verification of the combined deployment.
 
 Select the prefix size before inspecting scores. Replaying a search
 measures transfer within its recorded candidates. Use independent runs

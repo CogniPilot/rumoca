@@ -22,16 +22,18 @@ struct Point {
 /// Count ties separately. A flat scorer cannot get credit for a ranking
 /// merely because it happens to visit a good candidate first.
 #[derive(Default, Debug)]
-struct Order {
-    concordant: usize,
-    discordant: usize,
-    tied: usize,
+pub(super) struct Order {
+    pub(super) concordant: usize,
+    pub(super) discordant: usize,
+    pub(super) tied: usize,
 }
 
 impl Order {
     fn compare(&mut self, a: Point, b: Point) {
-        let predicted = a.predicted - b.predicted;
-        let measured = a.measured - b.measured;
+        self.record(a.predicted - b.predicted, a.measured - b.measured);
+    }
+
+    pub(super) fn record(&mut self, predicted: f64, measured: f64) {
         if predicted.abs() <= 1e-12 || measured.abs() <= 1e-12 {
             self.tied += 1;
         } else if predicted.is_sign_positive() == measured.is_sign_positive() {

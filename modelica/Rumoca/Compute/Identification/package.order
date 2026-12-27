@@ -30,6 +30,8 @@ fitTileStorage
 StageStorage
 encodeStageDuration
 StageDuration
+encodeResidencyContrast
+ResidencyContrast
 banditRadius
 ExplorationRadius
 encodeStageFeatures

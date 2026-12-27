@@ -63,6 +63,30 @@ The chain probe uses contiguous inputs and outputs and an approximate
 cache miss fraction. It does not measure dependent pointer chasing, bank
 conflicts, atomics, divergent contact counts or concurrent kernels.
 
+## Separate compiler and runtime occupancy decisions
+
+[NablaEngine's G1 launcher](https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/host.py#L80-L106)
+uses distinct stage launch bounds. Its
+[forest adjoint](https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine/adjoint.py#L1521-L1565)
+also uses dynamic shared memory to limit residency on selected devices.
+This gives the scheduler two independent decisions. A register budget
+can change instruction count or spilling. A launch reservation can trade
+concurrency for reduced contention at a fixed register allocation.
+
+The pair runner searches the [driver occupancy function](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__OCCUPANCY.html)
+over the loaded entry's legal dynamic byte range. It never raises the
+function's opt-in limit. The first byte count meeting the ceiling binds
+the launch unless the grid itself proves that limit. The proof uses
+the total grid size and requires no balanced scheduling assumption.
+Only entries with no dynamic scratch are eligible here.
+`Rumoca.Compute.Identification.ResidencyContrast` centers the service
+features at the observed launch. The resulting log ratio vanishes for
+unchanged grid service, including a limit above grid demand. That
+prediction ignores any shared memory carveout effect on L1. The tighter
+launch is measured together with the original on new interleaved
+replays. This also checks interactions between the two stages that
+single-stage perturbations alone cannot identify.
+
 ## Neural architectures for this problem
 
 Start with a small log-time model. Given a positive resource estimate

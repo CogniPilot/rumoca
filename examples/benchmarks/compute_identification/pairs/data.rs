@@ -28,7 +28,7 @@ pub fn columns(plan: Plan, stage: usize) -> Entry {
     ]
 }
 
-fn fields<const N: usize>(row: &str) -> Result<[u32; N]> {
+pub(super) fn fields<const N: usize>(row: &str) -> Result<[u32; N]> {
     Ok(row
         .split_whitespace()
         .map(str::parse)
@@ -156,7 +156,7 @@ pub struct Trial {
     pub cases: BTreeMap<String, Case>,
 }
 
-fn median(mut values: Vec<u64>) -> Result<f64> {
+pub(super) fn median(mut values: Vec<u64>) -> Result<f64> {
     if values.len() < 3 || values.contains(&0) {
         return Err("expected positive repeated measurements".into());
     }
@@ -242,7 +242,10 @@ fn sample(path: &Path, plan: Plan) -> Result<(Case, [[u32; 4]; 2])> {
 
 impl Trial {
     pub fn read(input: &Path, index: u32) -> Result<Self> {
-        let path = input.join(format!("trial-{index:03}"));
+        Self::load(&input.join(format!("trial-{index:03}")))
+    }
+
+    pub fn load(path: &Path) -> Result<Self> {
         let plan = fields(&fs::read_to_string(path.join("knobs.tsv"))?)?;
         let mut machine = None;
         let mut cases = BTreeMap::new();

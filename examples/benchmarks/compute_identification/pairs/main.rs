@@ -12,8 +12,11 @@ mod fit_step;
 mod grid;
 mod holdout;
 mod initialize_fit;
+mod paired;
 mod predict_step;
 mod regression;
+mod residency;
+mod residency_contrast;
 mod search;
 mod stage_design;
 mod stage_duration;
@@ -72,12 +75,20 @@ fn main() -> Result<()> {
         .map(|i| Trial::read(&input, i))
         .collect::<Result<Vec<_>>>()?;
     if let Some(mode) = args.next() {
-        if mode != "--score-remaining" || args.next().is_some() {
+        if args.next().is_some() {
             return Err("unexpected arguments".into());
         }
-        return holdout::run(&input, &trials, total);
+        return match mode.as_str() {
+            "--score-remaining" => {
+                holdout::run(&input, &trials, total)?;
+                residency::holdout(&input, &trials[0], done..total)
+            }
+            "--verify-residency" => paired::verify(&input, &trials),
+            _ => Err("unknown scoring mode".into()),
+        };
     }
     let best = report(&trials)?;
+    residency::propose(&input, &trials, best)?;
     let plan = if done == total {
         println!("Measured choice {best:?}");
         best

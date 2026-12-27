@@ -1,5 +1,7 @@
 //! Launch the compiler-issued pointwise Map with the target's occupancy budget.
 
+mod residency;
+
 use std::ptr;
 
 use super::{
@@ -26,6 +28,8 @@ pub struct CudaKernelResources {
     pub registers_per_thread: u32,
     pub shared_bytes_per_block: u32,
     pub local_bytes_per_thread: u32,
+    /// Per-function limit, after accounting for static storage and any opt-in.
+    pub max_dynamic_shared_bytes: u32,
 }
 
 /// Launch fields from a compiled CUDA Map's dispatch manifest.
@@ -134,6 +138,7 @@ impl CudaDriver {
                 registers_per_thread: attribute(4)?,
                 shared_bytes_per_block: attribute(1)?,
                 local_bytes_per_thread: attribute(3)?,
+                max_dynamic_shared_bytes: attribute(8)?,
             })
         })
     }
