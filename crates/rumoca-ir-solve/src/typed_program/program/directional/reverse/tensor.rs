@@ -32,6 +32,40 @@
 use super::*;
 
 impl<'program> ReverseBuilder<'_, 'program> {
+    pub(super) fn pull_back_reduction(
+        &mut self,
+        operand: SolveRegisterId,
+        operator: SolveReductionOperator,
+        cotangent: ProgramRegister<'program>,
+        provenance: Span,
+    ) -> Result<(), SolveProgramConstructionError> {
+        let value_type = self.type_of(operand);
+        let comparison = match operator {
+            SolveReductionOperator::Sum => {
+                let contribution =
+                    self.builder
+                        .fill(cotangent, value_type.dimensions().to_vec(), provenance)?;
+                return self.accumulate(operand, contribution, provenance);
+            }
+            SolveReductionOperator::Minimum => SolveBinaryOperator::Min,
+            SolveReductionOperator::Maximum => SolveBinaryOperator::Max,
+            _ => return Err(SolveProgramConstructionError::InvalidTensorAlgebra { provenance }),
+        };
+        let source = self.value(operand, provenance)?;
+        let indices = reduction::winning_indices(
+            self.builder,
+            comparison,
+            source,
+            value_type.dimensions(),
+            provenance,
+        )?;
+        let zero = self.zero(&value_type, provenance)?;
+        let contribution = self
+            .builder
+            .update_element(zero, cotangent, &indices, provenance)?;
+        self.accumulate(operand, contribution, provenance)
+    }
+
     /// The forward replay of the operations this module pulls back.
     pub(super) fn replay_tensor(
         &mut self,
@@ -187,6 +221,18 @@ impl<'program> ReverseBuilder<'_, 'program> {
             SolveOperation::ConstructAggregate { elements, .. } => {
                 self.pull_back_construct(elements, destination, cotangent, provenance)
             }
+            _ => self.pull_back_view(operation, destination, cotangent, provenance),
+        }
+    }
+
+    fn pull_back_view(
+        &mut self,
+        operation: &SolveOperation,
+        destination: SolveRegisterId,
+        cotangent: ProgramRegister<'program>,
+        provenance: Span,
+    ) -> Result<(), SolveProgramConstructionError> {
+        match operation {
             SolveOperation::ProjectSlice {
                 aggregate, origin, ..
             } => {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::reverse::eval_pure_call_reverse;
 
 fn table(
     format: SolveRealFormat,
@@ -70,6 +71,18 @@ fn check_directional(
         "primal cells stay bit-identical, including NaN/zero bits"
     );
     assert_eq!(number(&outputs[1]), expected[1]);
+    let seed = TypedValue::construct(
+        primal[0].value_type().clone(),
+        vec![real_kind(table.arithmetic().real_format(), -2.0)],
+    )
+    .unwrap();
+    let reverse = eval_pure_call_reverse(table, owner.id(), &[tensor(table, values), seed])
+        .expect("ordered reduction VJP");
+    assert_eq!(reverse[0].elements(), primal[0].elements());
+    let winner = seeds.iter().position(|v| *v == expected[1]).unwrap();
+    let mut gradient = vec![0.0; values.len()];
+    gradient[winner] = -2.;
+    assert_eq!(reverse[1].elements(), tensor(table, &gradient).elements());
 }
 
 #[test]

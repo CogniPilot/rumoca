@@ -50,6 +50,7 @@ fn reduction_extrema_directional_keeps_compact_shape_and_checked_index_profile()
                 vec![extent],
             );
             assert_eq!(table.owners()[0].directional().is_some(), admitted);
+            assert_eq!(table.owners()[0].reverse().is_some(), admitted);
         }
         for element in [
             SolveScalarType::integer(profile()),
@@ -97,6 +98,20 @@ fn assert_compact_extremum(operator: SolveReductionOperator, dimensions: Vec<u32
     assert!(
         operations.len() < 20,
         "IR does not grow with the element count"
+    );
+    let reverse = owner
+        .reverse()
+        .expect("extrema have a compact reverse rule");
+    let ops = reverse.body().operations();
+    assert_eq!(
+        ops.iter()
+            .filter(|op| matches!(op.operation(), SolveOperation::Fold { .. }))
+            .count(),
+        1
+    );
+    assert!(
+        ops.len() < 24,
+        "reverse IR does not grow with the element count"
     );
     let json = serde_json::to_string(&table).unwrap();
     let decoded: SolvePureCallTable = serde_json::from_str(&json).unwrap();

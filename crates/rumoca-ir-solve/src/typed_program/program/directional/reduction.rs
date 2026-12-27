@@ -1,5 +1,10 @@
-//! Ordered compact lifting of the canonical scalar extremum relations.
-use super::pointwise::{load_capture, load_indices, tensor_domain};
+//! Ordered compact lifting of the scalar extremum relation.
+//!
+//! Carry the winning coordinate instead of storing a comparison trace. The
+//! forward derivative reads a direction there and the reverse scatters its
+//! seed there. An equality mask on the final value would duplicate the
+//! gradient on ties and cannot reproduce unordered comparisons.
+use super::pointwise::{load_indices, tensor_domain};
 use super::*;
 
 impl<'program> DirectionalBuilder<'_, 'program> {
@@ -13,69 +18,70 @@ impl<'program> DirectionalBuilder<'_, 'program> {
         let Some(tangent) = operand.tangent else {
             return Ok(None);
         };
-        let origin = vec![0; operand_type.dimensions().len()];
-        let first_primal =
-            self.builder
-                .project_element(operand.primal, origin.clone(), provenance)?;
-        let first_tangent = self.builder.project_element(tangent, origin, provenance)?;
-        let scalar = SolveValueType::scalar(operand_type.element_type());
-        let result = self.builder.fold(
-            tensor_domain(operand_type.dimensions()),
-            &[first_primal, first_tangent],
-            &[operand.primal, tangent],
+        let index = winning_indices(
+            self.builder,
+            operator,
+            operand.primal,
+            operand_type.dimensions(),
             provenance,
-            |builder, carried, captures, binders, outputs| {
-                let indices = load_indices(builder, binders, provenance)?;
-                let first = is_first_point(builder, &indices, provenance)?;
-                let prefix = load_capture(
-                    builder,
-                    carried,
-                    Directional {
-                        primal: 0,
-                        tangent: Some(1),
-                    },
-                    None,
-                    provenance,
-                )?;
-                let cell = load_capture(
-                    builder,
-                    captures,
-                    Directional {
-                        primal: 0,
-                        tangent: Some(1),
-                    },
-                    Some(&indices),
-                    provenance,
-                )?;
-                let arguments = [
-                    prefix.primal,
-                    prefix
-                        .tangent
-                        .ok_or(SolveProgramConstructionError::InvalidFold { provenance })?,
-                    cell.primal,
-                    cell.tangent
-                        .ok_or(SolveProgramConstructionError::InvalidFold { provenance })?,
-                ];
-                let result = builder.conditional(
-                    first,
-                    &arguments,
-                    vec![scalar.clone(), scalar.clone()],
-                    provenance,
-                    |builder, captures, outputs| {
-                        keep_prefix(builder, captures, outputs, provenance)
-                    },
-                    |builder, captures, outputs| {
-                        extremum_step(builder, captures, outputs, operator, provenance)
-                    },
-                )?;
-                for (output, value) in outputs.iter().zip(result) {
-                    builder.store(*output, value, provenance)?;
-                }
-                Ok(())
-            },
         )?;
-        Ok(Some(result[1]))
+        self.builder
+            .project_element_dynamic(tangent, &index, provenance)
+            .map(Some)
     }
+}
+
+/// First operand wins an ordered tie. An unordered comparison transfers
+/// the derivative to the new operand, even when the primal keeps the old one.
+pub(super) fn prefer_prefix(
+    operator: SolveBinaryOperator,
+    provenance: Span,
+) -> Result<SolveCompareOperator, SolveProgramConstructionError> {
+    match operator {
+        SolveBinaryOperator::Max => Ok(SolveCompareOperator::GreaterEqual),
+        SolveBinaryOperator::Min => Ok(SolveCompareOperator::LessEqual),
+        _ => Err(SolveProgramConstructionError::InvalidTensorAlgebra { provenance }),
+    }
+}
+
+pub(super) fn winning_indices<'program>(
+    builder: &mut TypedProgramBuilder<'program>,
+    operator: SolveBinaryOperator,
+    operand: ProgramRegister<'program>,
+    dimensions: &[u32],
+    provenance: Span,
+) -> Result<Vec<ProgramRegister<'program>>, SolveProgramConstructionError> {
+    let comparison = prefer_prefix(operator, provenance)?;
+    let initial = builder.project_element(operand, vec![0; dimensions.len()], provenance)?;
+    let one = SolveValue::integer(builder.arithmetic, 1)
+        .map_err(|_| SolveProgramConstructionError::InvalidFold { provenance })?;
+    let one = builder.constant(one, provenance)?;
+    let mut state = vec![one; dimensions.len() + 1];
+    state[0] = initial;
+    let result = builder.fold(
+        tensor_domain(dimensions),
+        &state,
+        &[operand],
+        provenance,
+        |builder, carried, captures, binders, outputs| {
+            let indices = load_indices(builder, binders, provenance)?;
+            let first = is_first_point(builder, &indices, provenance)?;
+            let prefix = builder.load(carried[0], provenance)?;
+            let input = builder.load(captures[0], provenance)?;
+            let cell = builder.project_element_dynamic(input, &indices, provenance)?;
+            let prefer = builder.compare(comparison, prefix, cell, provenance)?;
+            let next = builder.binary(operator, prefix, cell, provenance)?;
+            let primal = builder.select(first, prefix, next, provenance)?;
+            builder.store(outputs[0], primal, provenance)?;
+            for (i, &index) in indices.iter().enumerate() {
+                let previous = builder.load(carried[i + 1], provenance)?;
+                let winner = builder.select(prefer, previous, index, provenance)?;
+                builder.store(outputs[i + 1], winner, provenance)?;
+            }
+            Ok(())
+        },
+    )?;
+    Ok(result[1..].to_vec())
 }
 
 fn is_first_point<'program>(
@@ -92,52 +98,4 @@ fn is_first_point<'program>(
         first = builder.binary(SolveBinaryOperator::And, first, equal, provenance)?;
     }
     Ok(first)
-}
-
-fn keep_prefix<'program>(
-    builder: &mut TypedProgramBuilder<'program>,
-    captures: &[ProgramSlot<'program>],
-    outputs: &[ProgramSlot<'program>],
-    provenance: Span,
-) -> Result<(), SolveProgramConstructionError> {
-    for (input, output) in captures.iter().zip(outputs) {
-        let value = builder.load(*input, provenance)?;
-        builder.store(*output, value, provenance)?;
-    }
-    Ok(())
-}
-
-fn extremum_step<'program>(
-    builder: &mut TypedProgramBuilder<'program>,
-    captures: &[ProgramSlot<'program>],
-    outputs: &[ProgramSlot<'program>],
-    operator: SolveBinaryOperator,
-    provenance: Span,
-) -> Result<(), SolveProgramConstructionError> {
-    let lhs = load_capture(
-        builder,
-        captures,
-        Directional {
-            primal: 0,
-            tangent: Some(1),
-        },
-        None,
-        provenance,
-    )?;
-    let rhs = load_capture(
-        builder,
-        captures,
-        Directional {
-            primal: 2,
-            tangent: Some(3),
-        },
-        None,
-        provenance,
-    )?;
-    let scalar = builder.register_type(lhs.primal, provenance)?.clone();
-    let mut arithmetic = DirectionalArithmetic::dense(builder);
-    let result = arithmetic.derive_binary(operator, lhs, rhs, &scalar, provenance)?;
-    let tangent = arithmetic.tangent_or_zero(result, &scalar, provenance)?;
-    builder.store(outputs[0], result.primal, provenance)?;
-    builder.store(outputs[1], tangent, provenance)
 }

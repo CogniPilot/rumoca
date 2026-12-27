@@ -33,6 +33,8 @@
 //!   holds here by construction, with no second statement of a partial.
 //! - **Tensor algebra** (`Scale`, `Transpose`, `MatrixMultiply`, `Fill`,
 //!   `Reduce(Sum)`, static `ProjectElement`) uses its linear adjoint.
+//! - **`Reduce(Minimum/Maximum)`** scatters the seed to the same ordered
+//!   coordinate used to gather the directional derivative.
 //! - **`LinearSolve`** (`x = A⁻¹b`): `μ = A⁻ᵀλ`, then `λ_b += μ` and
 //!   `λ_A −= μ xᵀ`.
 //! - **`ProjectElementDynamic`** adds `λ` to one element of the aggregate's
@@ -184,6 +186,38 @@ fn reverse_admitted(
         && body_admitted(program, callees, 0)
 }
 
+fn call_admitted(operation: &SolveOperation, callees: &[SolvePureCallOwner], depth: usize) -> bool {
+    let SolveOperation::Call {
+        assertion_forwarding,
+        owner,
+        destinations,
+        state_arguments,
+        state_destinations,
+        runtime_arguments,
+        runtime_destinations,
+        ..
+    } = operation
+    else {
+        return false;
+    };
+    depth < MAX_INLINED_CALL_DEPTH
+        && assertion_forwarding.is_empty()
+        && state_arguments.is_empty()
+        && state_destinations.is_empty()
+        && runtime_arguments.is_empty()
+        && runtime_destinations.is_empty()
+        && !destinations.is_empty()
+        && callees.get(owner.index() as usize).is_some_and(|callee| {
+            callee.id() == *owner
+                && callee.outputs().len() == destinations.len()
+                && callee
+                    .outputs()
+                    .iter()
+                    .all(|output| output.assertion_level().is_none())
+                && body_admitted(callee.body(), callees, depth + 1)
+        })
+}
+
 /// Whether `program` reads and writes plain values only, and every operation
 /// has a reverse rule here (a map's body recursively).
 fn body_admitted(program: &TypedProgram, callees: &[SolvePureCallOwner], depth: usize) -> bool {
@@ -228,33 +262,7 @@ fn body_admitted(program: &TypedProgram, callees: &[SolvePureCallOwner], depth: 
                         && body.body().slots().len() > body.inputs().len()
                         && body_admitted(body.body(), callees, depth)
                 }
-                SolveOperation::Call {
-                    assertion_forwarding,
-                    owner,
-                    destinations,
-                    state_arguments,
-                    state_destinations,
-                    runtime_arguments,
-                    runtime_destinations,
-                    ..
-                } => {
-                    depth < MAX_INLINED_CALL_DEPTH
-                        && assertion_forwarding.is_empty()
-                        && state_arguments.is_empty()
-                        && state_destinations.is_empty()
-                        && runtime_arguments.is_empty()
-                        && runtime_destinations.is_empty()
-                        && !destinations.is_empty()
-                        && callees.get(owner.index() as usize).is_some_and(|callee| {
-                            callee.id() == *owner
-                                && callee.outputs().len() == destinations.len()
-                                && callee
-                                    .outputs()
-                                    .iter()
-                                    .all(|output| output.assertion_level().is_none())
-                                && body_admitted(callee.body(), callees, depth + 1)
-                        })
-                }
+                call @ SolveOperation::Call { .. } => call_admitted(call, callees, depth),
                 // Two arms: the backward sweep branches on the same condition.
                 SolveOperation::Conditional {
                     if_true,
@@ -283,7 +291,14 @@ fn body_admitted(program: &TypedProgram, callees: &[SolvePureCallOwner], depth: 
                 }
                 SolveOperation::Reduce {
                     operator, operand, ..
-                } => *operator == SolveReductionOperator::Sum || !real(operand),
+                } => {
+                    matches!(
+                        operator,
+                        SolveReductionOperator::Sum
+                            | SolveReductionOperator::Minimum
+                            | SolveReductionOperator::Maximum
+                    ) || !real(operand)
+                }
                 SolveOperation::ProjectElement {
                     aggregate, indices, ..
                 } => types
@@ -1007,11 +1022,9 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
             SolveOperation::MatrixMultiply { lhs, rhs, .. } => {
                 self.pull_back_product(*lhs, *rhs, cotangent, provenance)
             }
-            SolveOperation::Reduce { operand, .. } => {
-                let dimensions = self.type_of(*operand).dimensions().to_vec();
-                let contribution = self.builder.fill(cotangent, dimensions, provenance)?;
-                self.accumulate(*operand, contribution, provenance)
-            }
+            SolveOperation::Reduce {
+                operand, operator, ..
+            } => self.pull_back_reduction(*operand, *operator, cotangent, provenance),
             SolveOperation::Fill { value, .. } => {
                 let contribution =
                     self.builder
