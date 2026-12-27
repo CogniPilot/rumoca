@@ -42,11 +42,15 @@ newer changes. Rerun the acquisition on the publication revision.
   starting network was fixed. The eight seeds vary the sampling stream.
   A compares the first build on CPU cores 12–17. B uses revised
   projection and Cholesky helpers on cores 16–17 with GPU monitoring.
-  Both series use the launch settings in `g1-deployment.toml`.
+  A later replication (C) uses B’s physics, the same core affinity and
+  a shared fused ELU and bias pullback on both arms. C is supplied for
+  follow-up analysis. Table 5 reports the two earlier series. All three
+  use the launch settings in `g1-deployment.toml`. Compare backends
+  within a series. Hardware load changed between acquisitions.
 - `g1-ppo-inputs.tsv` identifies the starting tensors, external library,
   captured references and compiled modules. `g1-ppo-checks.tsv` records
   matched SHA-256 digests, including a digest of the whole list of 379
-  files. The two backends in both series gave the same list for the
+  files. The two backends in all three series gave the same list for the
   same width and seed. The summary also records the reward, falls,
   maximum parameter change and flag count checked across all 40 timed
   samples for each width and seed.
