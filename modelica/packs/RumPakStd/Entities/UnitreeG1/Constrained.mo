@@ -37,6 +37,30 @@ package Constrained "Floating-base G1 with pyramidal contact and joint limits"
     end for;
   end implicitMass;
 
+  function systemAtPose "Mass, drive and constraint rows for one sampled ECS contact prefix"
+    input Real q[36], v[35], target[29], torsoOffset[3], gravity[3];
+    input Real position[30,3], orientation[30,4], axis[29,3], rotation[30,3,3];
+    input Integer contacts, pairs[64,2], dimension[64];
+    input Real point[64,3], basis[64,3,3], friction[64], gap[64];
+    output Real mass[35,35], force[35], J[93,3,Rig.maxContactColumns];
+    output Integer column[93,Rig.maxContactColumns], edges[93];
+    output Real mu[93], weight[192], reference[192];
+    output Integer rows, limits;
+  protected
+    Real center[30,3], bias[35], effort[29];
+  algorithm
+    center := Rig.center;
+    center[16,:] := center[16,:]+torsoOffset;
+    (mass,bias) := Tree.RootFrame.massAndBias(Rig.parent,position,orientation,rotation,
+      axis,Rig.bodyMass,center,Rig.principal,Rig.inertiaOrientation,Rig.armature,v,gravity);
+    effort := Dynamics.drive(q[8:36],v[7:35],target);
+    (J,column,edges,mu,weight,reference,rows,limits) := Tree.PyramidBlocks.assemble(192,
+      Rig.parent,position,rotation[1,:,:],axis,Rig.bodyInvWeight,Rig.hingeInvWeight,
+      q[8:36],Rig.jointRange,v,contacts,pairs,dimension,point,basis,friction,gap,
+      Rig.solref,Rig.solimp,Rig.stepSize,Rig.maxContactColumns);
+    force := cat(1,zeros(6),effort)-bias;
+  end systemAtPose;
+
   function assemble "Prepare the mass, generalized effort and active constraints of one step"
     input Real q[36], v[35], target[29], footFriction, torsoOffset[3], inverseNorm;
     output Real mass[35,35], force[35], J[93,3,Rig.maxContactColumns];
@@ -47,24 +71,16 @@ package Constrained "Floating-base G1 with pyramidal contact and joint limits"
     output Real gap[64];
   protected
     Real position[30,3], orientation[30,4], rotation[30,3,3], axis[29,3];
-    Real center[30,3], bias[35], effort[29];
     Integer pairs[64,2], dimension[64];
     Real point[64,3], basis[64,3,3], friction[64];
   algorithm
     (position,orientation,axis,rotation) := Tree.FusedKinematics.poses(Rig.parent,
       Rig.offset,Rig.mountOrientation,Rig.axis,q,inverseNorm);
-    center := Rig.center;
-    center[16,:] := center[16,:]+torsoOffset;
-    (mass,bias) := Tree.RootFrame.massAndBias(Rig.parent,position,orientation,rotation,
-      axis,Rig.bodyMass,center,Rig.principal,Rig.inertiaOrientation,Rig.armature,v,Rig.gravity);
-    effort := Dynamics.drive(q[8:36],v[7:35],target);
     (contacts,ids,slots,gap,pairs,dimension,point,basis,friction) :=
       manifold(position,orientation,footFriction);
-    (J,column,edges,mu,weight,reference,rows,limits) := Tree.PyramidBlocks.assemble(192,
-      Rig.parent,position,rotation[1,:,:],axis,Rig.bodyInvWeight,Rig.hingeInvWeight,
-      q[8:36],Rig.jointRange,v,contacts,pairs,dimension,point,basis,friction,gap,
-      Rig.solref,Rig.solimp,Rig.stepSize,Rig.maxContactColumns);
-    force := cat(1,zeros(6),effort)-bias;
+    (mass,force,J,column,edges,mu,weight,reference,rows,limits) := systemAtPose(
+      q,v,target,torsoOffset,Rig.gravity,position,orientation,axis,rotation,
+      contacts,pairs,dimension,point,basis,friction,gap);
   end assemble;
 
   function integrateRate "Apply the implicit damping and advance a floating tree"

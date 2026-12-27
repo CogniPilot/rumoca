@@ -165,7 +165,7 @@ package UnilateralNewton "Warm-started Newton solve for unilateral acceleration 
 
   function solve "Minimize the regularized unilateral contact and limit objective"
     replaceable function linearSolve = Rumoca.MultiBodyLie.ColumnCholesky.solve;
-    input Real mass[:,size(mass,1)];
+    input Real mass[:,:];
     input Real force[size(mass,1)];
     input Real warm[size(mass,1)];
     input Real J[:,3,:];
@@ -190,6 +190,7 @@ package UnilateralNewton "Warm-started Newton solve for unilateral acceleration 
     Real cost, trialCost, trialGradient[size(mass,1)], scale, alpha, updated;
     Boolean samePiece;
   algorithm
+    assert(size(mass,2)==size(mass,1), "Expected a square mass");
     assert(0 <= rows and rows <= size(weight,1), "Invalid active constraint count");
     assert(meanInertia > 0 and tolerance >= 0, "Invalid Newton convergence scale");
     scale := 1/(size(mass,1)*meanInertia);
@@ -199,7 +200,7 @@ package UnilateralNewton "Warm-started Newton solve for unilateral acceleration 
     residual := Blocks.project(J,column,edges,mu,warm,size(weight,1))-reference;
     smoothResidual := Blocks.project(J,column,edges,mu,smooth,size(weight,1))-reference;
     (cost,gradient) := objective(momentumRate-force,warm-smooth,J,column,edges,mu,weight,residual,rows);
-    (trialCost,trialGradient) := objective(smoothRate-force,smooth-smooth,J,column,edges,mu,weight,smoothResidual,rows);
+    (trialCost,trialGradient) := objective(smoothRate-force,zeros(size(mass,1)),J,column,edges,mu,weight,smoothResidual,rows);
     if trialCost <= cost then
       acceleration := smooth;
       momentumRate := smoothRate;

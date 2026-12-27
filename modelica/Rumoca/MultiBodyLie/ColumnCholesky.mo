@@ -14,7 +14,7 @@ package ColumnCholesky "Cholesky with successive fused column updates and recipr
   end inverseSquareRoot;
 
   function backSubstitute "Complete the triangular solve in the forward kernel's block order"
-    input Real factor[:,size(factor,1)];
+    input Real factor[:,:];
     input Real rhs[size(factor,1)], inverse[size(factor,1)];
     input Boolean reuseOrder = false "Use the grouped reduction order of chol_back32";
     output Real solution[size(factor,1)];
@@ -23,6 +23,7 @@ package ColumnCholesky "Cholesky with successive fused column updates and recipr
     Integer first = min(32,size(factor,1));
     Real value;
   algorithm
+    assert(size(factor,2)==size(factor,1), "Expected a square factor");
     solution := rhs;
     for j in n:-1:1 loop
       value := solution[j];
@@ -47,12 +48,13 @@ package ColumnCholesky "Cholesky with successive fused column updates and recipr
   end backSubstitute;
 
   function solveFactored "Solve a new right-hand side using an existing lower Cholesky factor"
-    input Real factor[:,size(factor,1)];
+    input Real factor[:,:];
     input Real rhs[size(factor,1)];
     output Real solution[size(factor,1)];
   protected
     Real inverse[size(factor,1)];
   algorithm
+    assert(size(factor,2)==size(factor,1), "Expected a square factor");
     solution := rhs;
     for j in 1:size(factor,1) loop
       inverse[j] := 1/factor[j,j];
@@ -66,7 +68,7 @@ package ColumnCholesky "Cholesky with successive fused column updates and recipr
 
   function solve "Factor a positive definite matrix and solve for a single right-hand side"
     replaceable function inverseRoot = inverseSquareRoot;
-    input Real matrix[:,size(matrix,1)];
+    input Real matrix[:,:];
     input Real rhs[size(matrix,1)];
     output Real solution[size(matrix,1)];
     output Real factor[size(matrix,1),size(matrix,1)]
@@ -76,6 +78,7 @@ package ColumnCholesky "Cholesky with successive fused column updates and recipr
     Real inverse[size(matrix,1)];
     Real diagonal, scale, entry, projected;
   algorithm
+    assert(size(matrix,2)==size(matrix,1), "Expected a square matrix");
     factor := matrix;
     solution := rhs;
     inverse := zeros(n);

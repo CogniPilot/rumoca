@@ -8,6 +8,30 @@ MuJoCo 3.17.0 was used to read the binary and check the conversion offline.
 The Modelica data are self-contained. The [catalog preview](Resources/README.md)
 uses the same starting pose.
 
+## Place the G1 in a world
+
+Use `RumPakStd.Entities.UnitreeG1.System` as the platform of a
+`Rumoca.Simulation.Robotics.Scenario`. The system samples a horizontal
+terrain patch under the pelvis and collects capsule endpoints and self
+contacts at the start of each 5 ms step. Its `ArticulatedPlant` consumes
+the shared ECS surface-contact inputs plus the other body, both tangents
+and material for each active row. The same `Constrained.systemAtPose`
+assembles the joint, mass and contact rows for training. The 30 link
+transforms on the Rendered component follow the G1 body order.
+
+```modelica
+model G1OnFloor
+  extends Rumoca.Simulation.Robotics.Scenario(
+    redeclare model PlatformType = RumPakStd.Entities.UnitreeG1.System,
+    world(g=9.81), system(footFriction=1));
+end G1OnFloor;
+```
+
+Set the spawn elevation to the floor height to start in the authored
+home pose. The comparison uses gravity 9.81 m/s². The
+`RumPakStd.Tests.UnitreeG1Tests.SceneStep` regression checks the ECS
+step on an elevated floor against the sliding-sole reference below.
+
 ## Run ten steps
 
 From the repository root, set `MSL_ROOT` to the directory containing

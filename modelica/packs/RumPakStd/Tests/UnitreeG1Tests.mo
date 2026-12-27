@@ -298,4 +298,24 @@ package UnitreeG1Tests "Unitree G1 physics checks"
       "Expected the G1 sole contacts to slow the descent");
     annotation(experiment(StopTime=0.02,Interval=0.005));
   end Grounded;
+
+  model SceneStep "The ECS contact ports and the compact step agree on a translated floor"
+    inner Rumoca.Simulation.Robotics.UniformWorld world(g=9.81,floorHeight=1.5);
+    G1.System robot(spawn(positionENU={0,0,1.498}),initialVelocity=cat(1,{0.1},zeros(34)),
+      footFriction=1,id=13);
+    output Real height = robot.plant.position[3];
+    output Real speed = robot.plant.velocity[1];
+  equation
+    when sample(G1.Data.stepSize,1) then
+      assert(robot.rendered.nLinks==30 and robot.rendered.id==13,
+        "The entity must publish the 30 ordered G1 link transforms");
+      assert(robot.plant.contacts==28 and robot.plant.rows==112 and robot.plant.limits==0,
+        "Expected every sole endpoint and all four faces of its friction pyramid");
+      assert(abs(speed-0.095505678410755)<1e-8 and abs(height-2.28169912100639)<1e-8,
+        "The terrain-translated ECS contacts must reproduce the sliding step");
+      assert(abs(robot.plant.warm[1]+1.725273443025813)<1e-6,
+        "Carry the Newton solution across substeps");
+    end when;
+    annotation(experiment(StopTime=0.01,Interval=0.005));
+  end SceneStep;
 end UnitreeG1Tests;

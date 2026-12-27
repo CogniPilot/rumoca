@@ -18,10 +18,30 @@ package PyramidBlocks "Compact joint limits and friction pyramids on a floating 
   function coefficients "Positive time-constant parametrization with step-size safety"
     input Real solref[2], solimp[5], gap, step, inverseWeight;
     output Real stiffness, damping, weight;
-  protected
-    Real tc, ratio, low, high, mid, x, power, blend, impedance;
   algorithm
     assert(solref[1] > 0 and solref[2] > 0 and step > 0, "Expected positive time parameters");
+    (stiffness,damping,weight) := positiveCoefficients(solref,solimp,gap,step,inverseWeight);
+  end coefficients;
+
+  function blendImpedance "Piecewise positive-power interpolation of the two plateaus"
+    input Real x, power, mid, low, high;
+    output Real impedance;
+  protected
+    Real t, lower, upper, blend;
+  algorithm
+    t := min(x,1.0);
+    lower := impedancePower(t,power)/impedancePower(mid,power-1);
+    upper := 1-impedancePower(1-t,power)/impedancePower(1-mid,power-1);
+    blend := if power == 1 then t else if t <= mid then lower else upper;
+    impedance := if x >= 1 then high else min(high,max(low,fma(blend,high-low,low)));
+  end blendImpedance;
+
+  function positiveCoefficients "Smooth branches for the checked time and impedance parameters"
+    input Real solref[2], solimp[5], gap, step, inverseWeight;
+    output Real stiffness, damping, weight;
+  protected
+    Real tc, ratio, low, high, mid, x, power, impedance;
+  algorithm
     tc := max(solref[1],2*step);
     ratio := solref[2];
     low := min(max(solimp[1],1e-4),0.9999);
@@ -31,17 +51,13 @@ package PyramidBlocks "Compact joint limits and friction pyramids on a floating 
     x := abs(gap)/max(solimp[3],1e-15);
     if low == high or solimp[3] <= 1e-15 then
       impedance := (low+high)*0.5;
-    elseif x >= 1 then
-      impedance := high;
     else
-      blend := if power == 1 then x else if x <= mid then impedancePower(x,power)/impedancePower(mid,power-1)
-        else 1-impedancePower(1-x,power)/impedancePower(1-mid,power-1);
-      impedance := min(high,max(low,fma(blend,high-low,low)));
+      impedance := blendImpedance(x,power,mid,low,high);
     end if;
     stiffness := impedance*(1/max(1e-15,high*high*tc*tc*ratio*ratio));
     damping := 2/max(1e-15,high*tc);
     weight := 1/max(1e-15,inverseWeight*(1-impedance)/impedance);
-  end coefficients;
+  end positiveCoefficients;
 
   function contact "The common ancestor chain cancels from the relative point velocity"
     input Integer parent[:], pair[2];
@@ -206,7 +222,7 @@ package PyramidBlocks "Compact joint limits and friction pyramids on a floating 
   end curvatures;
 
   function hessian "Add active J' D J, grouping equal world supports before updating the mass matrix"
-    input Real mass[:,size(mass,1)];
+    input Real mass[:,:];
     input Real J[:,3,:];
     input Integer column[size(J,1),size(J,3)], edges[size(J,1)];
     input Real mu[size(J,1)], weight[:], residual[size(weight,1)];
@@ -218,6 +234,7 @@ package PyramidBlocks "Compact joint limits and friction pyramids on a floating 
     Boolean pending[size(J,1)], same, world;
     Integer i, j, last;
   algorithm
+    assert(size(mass,2)==size(mass,1), "Expected a square mass");
     assert(limits >= 0 and limits <= size(edges,1), "Invalid joint limit count");
     H := mass;
     C := curvatures(edges,mu,weight,residual);
@@ -302,6 +319,8 @@ package PyramidBlocks "Compact joint limits and friction pyramids on a floating 
     output Real mu[size(J,1)], weight[capacity], reference[capacity];
     output Integer rows, limits;
   protected
+    Real contactRows[3,width];
+    Integer contactColumns[width];
     Real left, right, inv, m, gap[size(J,1)], inverseWeight[size(J,1)];
     Real speed[capacity], k, damping, D;
     Integer g, b;
@@ -335,8 +354,10 @@ package PyramidBlocks "Compact joint limits and friction pyramids on a floating 
       end if;
       assert(dimension[c] == 1 or dimension[c] == 3, "Unsupported contact dimension");
       g := limits+c;
-      (J[g,:,:],column[g,:]) := contact(parent,pair[c,:],position,rootRotation,axis,
+      (contactRows,contactColumns) := contact(parent,pair[c,:],position,rootRotation,axis,
         point[c,:],frame[c,:,:],width);
+      J[g,:,:] := contactRows;
+      column[g,:] := contactColumns;
       inv := 0;
       for side in 1:2 loop
         b := pair[c,side];
