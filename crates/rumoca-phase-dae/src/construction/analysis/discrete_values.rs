@@ -1,6 +1,7 @@
 use super::discrete_time_definitions::{DefinitionTime, discrete_definition_time};
 use super::observed_reads::LazyModelReads;
 use super::*;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 #[derive(Debug)]
@@ -93,21 +94,26 @@ fn require_target_occurrence(
     })
 }
 
-pub(super) fn analyze_discrete_value_topology(
-    flat: &flat::Model,
+/// Current-value equations oriented by the same partition as the event graph.
+/// Initialization may follow their whole-coordinate aliases, never a `when`
+/// owner or the history of a connection (MLS §8.6, §9.2).
+pub(super) type CurrentEquations<'flat> = HashMap<&'flat VarName, Cow<'flat, Expression>>;
+
+pub(super) fn analyze_discrete_value_topology<'flat>(
+    flat: &'flat flat::Model,
     templates: &TemplateSelection,
     roles: &HashMap<VarName, PlannedRole>,
     connection_ranks: &DiscreteConnectionRanks,
-    aggregate_connections: &AggregateDiscreteConnections,
+    aggregate_connections: &'flat AggregateDiscreteConnections,
     record_equations: &HashMap<usize, RecordEquationPlan>,
     when_function_calls: &HashMap<WhenFunctionCallKey, ModelEventFunctionCallPlan>,
-) -> Result<DiscreteValueTopologyPlan, ToDaeError> {
+) -> Result<(DiscreteValueTopologyPlan, CurrentEquations<'flat>), ToDaeError> {
     let mut owners = Vec::new();
     let reads = LazyModelReads::new(flat, templates);
     let mut observed = HashSet::new();
     collect_binding_owners(flat, roles, &reads, &mut observed, &mut owners)?;
     collect_record_equation_owners(flat, roles, record_equations, &mut owners);
-    collect_equation_owners(
+    let current = collect_equation_owners(
         flat,
         roles,
         connection_ranks,
@@ -119,7 +125,8 @@ pub(super) fn analyze_discrete_value_topology(
     collect_algorithm_owners(flat, roles, &reads, &mut observed, &mut owners)?;
     collect_when_owners(flat, roles, when_function_calls, &mut owners)?;
     let held_targets = add_held_owners(flat, roles, &mut owners)?;
-    order_owners(flat, owners, held_targets, &observed)
+    let topology = order_owners(flat, owners, held_targets, &observed)?;
+    Ok((topology, current))
 }
 
 /// One owner per record equation with discrete-valued fields: the fields are
@@ -215,15 +222,16 @@ fn collect_binding_owners(
     Ok(())
 }
 
-fn collect_equation_owners(
-    flat: &flat::Model,
+fn collect_equation_owners<'flat>(
+    flat: &'flat flat::Model,
     roles: &HashMap<VarName, PlannedRole>,
     connection_ranks: &DiscreteConnectionRanks,
-    aggregate_connections: &AggregateDiscreteConnections,
+    aggregate_connections: &'flat AggregateDiscreteConnections,
     reads: &LazyModelReads<'_>,
     observed: &mut HashSet<VarName>,
     owners: &mut Vec<SourceOwner>,
-) -> Result<(), ToDaeError> {
+) -> Result<CurrentEquations<'flat>, ToDaeError> {
+    let mut current = CurrentEquations::default();
     for (row, equation) in flat.equations.iter().enumerate() {
         let plans = match equation_partition(
             flat,
@@ -276,9 +284,12 @@ fn collect_equation_owners(
                 }],
                 span: equation.span,
             });
+            if !flat.initial_equations.is_empty() && !plan.ordered_scalar_self_dependencies {
+                current.insert(plan.target, plan.value);
+            }
         }
     }
-    Ok(())
+    Ok(current)
 }
 
 /// One MLS §12.4.3 multi-result call: a model equation row, or a model

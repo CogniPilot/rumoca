@@ -124,6 +124,41 @@ equation
     mode = Mode.B;
   end when;
 end BooleanBindingRead;
+
+model ConnectedMode
+  connector Inlet = input Boolean;
+  connector Outlet = output Boolean;
+  type Mode = enumeration(Off, On);
+  block Threshold
+    input Real u;
+    Outlet y;
+  equation
+    y = u >= 0.5;
+  end Threshold;
+  block Source
+    Threshold threshold;
+    Outlet enabled;
+  equation
+    threshold.u = 1 - time;
+    connect(threshold.y, enabled);
+  end Source;
+  block Latch
+    Inlet signal;
+    Mode mode(fixed = false);
+  initial equation
+    mode = if signal then Mode.On else Mode.Off;
+  equation
+    when time > 0.75 then
+      mode = Mode.Off;
+    end when;
+  end Latch;
+  Source source;
+  Latch latch;
+  Real x(start = 0, fixed = true);
+equation
+  connect(source.enabled, latch.signal);
+  der(x) = if latch.mode == Mode.On then 1 else 0;
+end ConnectedMode;
 "#;
 
 fn simulate(model: &str, t_end: f64) -> rumoca_sim::SimResult {
@@ -197,6 +232,26 @@ fn a_boolean_binding_can_supply_a_discrete_initial_condition() {
     let result = simulate("BooleanBindingRead", 1.0);
     assert_eq!(value_at(&result, "mode", 0.0), 1.0);
     assert_eq!(value_at(&result, "mode", 0.75), 2.0);
+}
+
+#[test]
+fn a_connected_boolean_equation_supplies_the_initial_mode_only() {
+    let result = simulate("ConnectedMode", 1.0);
+    assert_eq!(value_at(&result, "latch.mode", 0.0), 2.0);
+    // The source crosses its threshold before the latch changes mode.
+    assert_eq!(value_at(&result, "latch.signal", 0.625), 0.0);
+    assert_eq!(value_at(&result, "latch.mode", 0.625), 2.0);
+    assert_eq!(value_at(&result, "latch.mode", 1.0), 1.0);
+    assert!((value_at(&result, "x", 1.0) - 0.75).abs() < 1e-8);
+}
+
+#[test]
+fn a_previous_value_is_not_a_current_equation() {
+    let source = SOURCE.replace("if signal then", "if pre(signal) then");
+    let result = Compiler::new()
+        .model("ConnectedMode")
+        .compile_str(&source, "PreviousMode.mo");
+    assert!(result.is_err(), "the source defines only the current signal");
 }
 
 #[test]

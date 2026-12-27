@@ -85,7 +85,7 @@ pub(super) use delays::DelayPlan;
 use delays::analyze_delays;
 pub(super) use derived_parameters::DerivedParameterPlan;
 use derived_parameters::analyze_derived_parameters;
-use discrete_values::analyze_discrete_value_topology;
+use discrete_values::{CurrentEquations, analyze_discrete_value_topology};
 pub(super) use discrete_values::{DiscreteValueTopologyPlan, TargetOrder};
 pub(super) use equation_partitions::DiscreteConnectionRanks;
 pub(super) use equation_partitions::{
@@ -882,14 +882,18 @@ fn analyze_with_bindings(
         when_elements::validate_chain(flat, chain, &when_function_calls)?;
     }
     discrete_real_ownership::validate_declared_discrete_real(flat)?;
-    let (discrete_connection_ranks, aggregate_discrete_connections, discrete_value_topology) =
-        analyze_discrete_connections(
-            flat,
-            &templates,
-            &roles,
-            &record_equations.continuous,
-            &when_function_calls,
-        )?;
+    let discrete_connection_ranks = discrete_connection_ranks(flat, &roles);
+    let aggregate_discrete_connections =
+        aggregate_discrete_connections(flat, &roles, &discrete_connection_ranks)?;
+    let (discrete_value_topology, current_equations) = analyze_discrete_value_topology(
+        flat,
+        &templates,
+        &roles,
+        &discrete_connection_ranks,
+        &aggregate_discrete_connections,
+        &record_equations.continuous,
+        &when_function_calls,
+    )?;
     let initial = analyze_initial_owners(
         flat,
         &roles,
@@ -899,7 +903,7 @@ fn analyze_with_bindings(
         },
         &states,
         &constants,
-        function_shapes.model_values(),
+        &current_equations,
         &mut sample_lattices,
     )?;
     let balance = analyze_source_balance(SourceBalanceAnalysisInput {
@@ -1237,21 +1241,19 @@ fn analyze_initial_owners(
     assertions: AssertionScope<'_>,
     states: &HashSet<VarName>,
     constants: &EvalContext,
-    shapes: &ShapeEnvironment,
+    current_equations: &CurrentEquations<'_>,
     sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<InitialOwners, ToDaeError> {
-    let mut algorithms = analyze_initial_algorithm_owners(
-        flat,
-        assertions,
-        states,
-        constants,
-        shapes,
-        sample_lattices,
-    )?;
+    let mut algorithms =
+        analyze_initial_algorithm_owners(flat, assertions, states, constants, sample_lattices)?;
     // A definition can read an enumeration literal, just as an initial
     // algorithm can. Only the expression scope contains those declarations.
-    let discrete_equation_rows =
-        claim_initial_discrete_equations(flat, assertions.roles, &mut algorithms.discrete_values)?;
+    let discrete_equation_rows = claim_initial_discrete_equations(
+        flat,
+        assertions.roles,
+        current_equations,
+        &mut algorithms.discrete_values,
+    )?;
     let parameter_equations = initial_parameter_equations::analyze(flat, roles)?;
     Ok(InitialOwners {
         algorithms,
@@ -1298,34 +1300,6 @@ fn validate_source_model(flat: &flat::Model) -> Result<(), ToDaeError> {
     // consequence of its missing owner, such as an `assert` read as a callee.
     reject_unsupported_initial_algorithm_statements(flat)?;
     validate_impure_call_contexts(flat)
-}
-
-fn analyze_discrete_connections(
-    flat: &flat::Model,
-    templates: &TemplateSelection,
-    roles: &HashMap<VarName, PlannedRole>,
-    record_equations: &HashMap<usize, RecordEquationPlan>,
-    when_function_calls: &HashMap<WhenFunctionCallKey, ModelEventFunctionCallPlan>,
-) -> Result<
-    (
-        DiscreteConnectionRanks,
-        AggregateDiscreteConnections,
-        DiscreteValueTopologyPlan,
-    ),
-    ToDaeError,
-> {
-    let ranks = discrete_connection_ranks(flat, roles);
-    let aggregates = aggregate_discrete_connections(flat, roles, &ranks)?;
-    let topology = analyze_discrete_value_topology(
-        flat,
-        templates,
-        roles,
-        &ranks,
-        &aggregates,
-        record_equations,
-        when_function_calls,
-    )?;
-    Ok((ranks, aggregates, topology))
 }
 
 impl Analysis {
@@ -1612,13 +1586,17 @@ fn analyze_initial_algorithm_owners(
     assertion_scope: AssertionScope<'_>,
     states: &HashSet<VarName>,
     constants: &EvalContext,
-    shapes: &ShapeEnvironment,
     sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<InitialAlgorithmAnalysis, ToDaeError> {
     // The replay reads initialization values, where MLS §4.9.5 makes an
     // enumeration literal an ordinary value, so it takes the expression roles.
-    let initial_algorithms =
-        analyze_initial_algorithms(flat, assertion_scope.roles, states, constants, shapes)?;
+    let initial_algorithms = analyze_initial_algorithms(
+        flat,
+        assertion_scope.roles,
+        states,
+        constants,
+        assertion_scope.enumeration_literals,
+    )?;
     validate_assertions(
         flat.assert_equations
             .iter()

@@ -86,6 +86,7 @@ pub(super) struct InitialAlgorithmAnalysis {
 pub(super) fn claim_initial_discrete_equations(
     flat: &flat::Model,
     roles: &HashMap<VarName, PlannedRole>,
+    current: &CurrentEquations<'_>,
     definitions: &mut InitialDefinitions,
 ) -> Result<HashSet<usize>, ToDaeError> {
     let mut claimed = HashSet::new();
@@ -130,10 +131,10 @@ pub(super) fn claim_initial_discrete_equations(
         insert_initial_definition(definitions, target, definition)?;
         claimed.extend(rows);
     }
-    pending.claim_ready(flat, roles, definitions, &mut claimed)?;
+    pending.claim_ready(flat, roles, current, definitions, &mut claimed)?;
     if !relations.is_empty() {
         settle_initial_relations(flat, roles, &relations, definitions, &mut claimed)?;
-        pending.claim_ready(flat, roles, definitions, &mut claimed)?;
+        pending.claim_ready(flat, roles, current, definitions, &mut claimed)?;
     }
     Ok(claimed)
 }
