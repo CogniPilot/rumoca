@@ -205,3 +205,59 @@ fn a_parameter_lookup_rejects_a_bad_column_and_a_different_abi() {
         rumoca_eval_dae::NumericEvaluationErrorKind::ExternalFunction
     );
 }
+
+fn lookup_alias_derivatives(arguments: &str, slope_arguments: &str) -> usize {
+    let model = table_model(ORDINALS, "2", "2")
+        .replace("function value", "pure function value")
+        .replace(
+            "  end value;",
+            &format!(
+                r#"
+    annotation(derivative=slope);
+  end value;
+  pure function slope
+    input Table handle;
+    input Integer column;
+    input Real u;
+    input Real du;
+    output Real dy;
+    external "C" dy = ModelicaStandardTables_CombiTable1D_getDerValue({slope_arguments});
+  end slope;
+  pure function aliasLookup
+    input Table handle;
+    input Integer column;
+    input Real u;
+    output Real y;
+    external "C" y = ModelicaStandardTables_CombiTable1D_getValue({arguments});
+  end aliasLookup;"#
+            ),
+        )
+        .replace(
+            "Real y = value(t, 1, time);",
+            "parameter Boolean choose = true;
+             Real y = if choose then value(t, 1, time) else aliasLookup(t, 1, time);",
+        );
+    let compiled = Compiler::new()
+        .model("P.M")
+        .compile_str(&model, "table_alias.mo")
+        .expect("native interpolation interfaces");
+    compiled.dae.inspect(|view| {
+        (0..view.function_count())
+            .filter_map(|index| view.function_id(index).and_then(|id| view.function(id)))
+            .find(|function| function.name().as_str().ends_with("aliasLookup"))
+            .expect("the mode is tunable")
+            .derivatives()
+            .len()
+    })
+}
+
+#[test]
+fn only_matching_native_interpolation_interfaces_share_a_first_derivative() {
+    let slope = "handle, column, u, du";
+    assert_eq!(lookup_alias_derivatives("handle, column, u", slope), 1);
+    assert_eq!(lookup_alias_derivatives("column, handle, u", slope), 0);
+    assert_eq!(
+        lookup_alias_derivatives("handle, column, u", "handle, column, du, u"),
+        0
+    );
+}

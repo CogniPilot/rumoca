@@ -30,24 +30,75 @@ impl NativeTableOperator {
     /// (`_init*`) and destructor (`_close`) symbols are not operators and
     /// return `None`.
     pub fn from_symbol(symbol: &str) -> Option<Self> {
-        if !symbol.starts_with(COMBI_TABLE_1D_PREFIX)
-            && !symbol.starts_with(COMBI_TIME_TABLE_PREFIX)
+        Self::from_table_1d_symbol(symbol).or_else(|| {
+            match symbol.strip_prefix(COMBI_TIME_TABLE_PREFIX)? {
+                "getValue" => Some(Self::Lookup),
+                "getDerValue" => Some(Self::Slope),
+                "minimumTime" => Some(Self::BoundsMin),
+                "maximumTime" => Some(Self::BoundsMax),
+                "nextTimeEvent" => Some(Self::NextEvent),
+                _ => None,
+            }
+        })
+    }
+
+    /// Only the one-dimensional ABI takes a single continuous input and
+    /// no previous/next time event arguments.
+    pub fn from_table_1d_symbol(symbol: &str) -> Option<Self> {
+        match symbol.strip_prefix(COMBI_TABLE_1D_PREFIX)? {
+            "getValue" => Some(Self::Lookup),
+            "getDerValue" => Some(Self::Slope),
+            "minimumAbscissa" => Some(Self::BoundsMin),
+            "maximumAbscissa" => Some(Self::BoundsMax),
+            _ => None,
+        }
+    }
+
+    /// MLS §12.9.7. The table constructor has already replaced the external
+    /// object with an Integer handle. Check each operand's formal identity since
+    /// swapping the two Integer arguments would silently select a different cell.
+    pub fn is_direct_lookup<'dae>(
+        view: crate::DaeView<'dae>,
+        function: crate::FunctionView<'dae>,
+    ) -> bool {
+        use crate::ScalarType::{Integer, Real};
+        let Some(external) = function.external() else {
+            return false;
+        };
+        let result = function
+            .result_types()
+            .get(0)
+            .and_then(|id| view.value_type(id));
+        if external.language() != crate::ExternalLanguage::C
+            || !external.purity().is_pure()
+            || Self::from_table_1d_symbol(external.symbol().as_str()) != Some(Self::Lookup)
+            || function.parameters().len() != 3
+            || external.result().is_none()
+            || function.result_types().len() != 1
+            || !result.is_some_and(|ty| ty.is_scalar() && ty.scalar_type() == Real)
+            || external.argument_count() != 3
         {
-            return None;
+            return false;
         }
-        if symbol.ends_with("_getValue") {
-            Some(Self::Lookup)
-        } else if symbol.ends_with("_getDerValue") {
-            Some(Self::Slope)
-        } else if symbol.ends_with("_minimumAbscissa") || symbol.ends_with("_minimumTime") {
-            Some(Self::BoundsMin)
-        } else if symbol.ends_with("_maximumAbscissa") || symbol.ends_with("_maximumTime") {
-            Some(Self::BoundsMax)
-        } else if symbol.ends_with("_nextTimeEvent") {
-            Some(Self::NextEvent)
-        } else {
-            None
-        }
+        external
+        .arguments()
+        .zip(function.parameters())
+        .zip([Integer, Integer, Real])
+        .all(|((argument, parameter), expected)| {
+            let crate::ExternalArgumentView::Input(id) = argument else {
+                return false;
+            };
+            let Some(node) = view.expression(id) else {
+                return false;
+            };
+            node.value_type().is_scalar()
+                && node.value_type().scalar_type() == expected
+                && matches!(
+                    node.operation(),
+                    crate::ExpressionOperation::Coordinate(crate::CoordinateView::FunctionParameter(id))
+                        if id == parameter.id()
+                )
+        })
     }
 }
 
@@ -105,6 +156,8 @@ mod tests {
             "ModelicaStandardTables_CombiTimeTable_init3",
             "ModelicaStandardTables_CombiTable1D_close",
             "ModelicaStandardTables_CombiTable2D_getValue",
+            "ModelicaStandardTables_CombiTable1D_custom_getValue",
+            "ModelicaStandardTables_CombiTable1D_minimumTime",
             "my_make_handle",
         ] {
             assert_eq!(NativeTableOperator::from_symbol(symbol), None);
