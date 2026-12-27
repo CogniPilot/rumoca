@@ -23,7 +23,6 @@ const GROUP_COUNTS: [u32; 7] = [0, 4, 8, 12, 16, 24, 32];
 struct Options {
     entries: Vec<Entry>,
     costs: Vec<u64>,
-    estimates: Vec<Prediction>,
 }
 
 fn shapes(base: &Trial, stage: usize, ordering: [u32; 3]) -> BTreeSet<Entry> {
@@ -82,26 +81,14 @@ fn variants(
     ordering: [u32; 3],
     alpha: f64,
 ) -> Result<Options> {
-    let mut entries = Vec::new();
-    let mut costs = Vec::new();
-    let mut estimates = Vec::new();
-    for entry in shapes(base, stage, ordering) {
-        let item = model.predict(entry)?;
-        // LinUCB with a cost objective. This is an acquisition heuristic.
-        // Final selection uses only measured, checked complete graphs.
-        let cost = item.fraction * (-alpha * item.leverage).exp();
-        if !cost.is_finite() || cost <= 0.0 {
-            return Err("invalid stage cost".into());
-        }
-        costs.push((cost * 1e9).round().max(1.) as u64);
-        entries.push(entry);
-        estimates.push(item);
-    }
-    Ok(Options {
-        entries,
-        costs,
-        estimates,
-    })
+    let entries = shapes(base, stage, ordering)
+        .into_iter()
+        .collect::<Vec<_>>();
+    let costs = entries
+        .iter()
+        .map(|&entry| model.cost(entry, alpha))
+        .collect::<Result<_>>()?;
+    Ok(Options { entries, costs })
 }
 
 fn compose(a: Entry, b: Entry) -> Plan {
@@ -253,17 +240,17 @@ pub fn next(trials: &[Trial], total: usize, incumbent: Plan) -> Result<Proposal>
                 seen.contains(&compose(a.entries[i], b.entries[j]))
             });
             if let Some((i, j, cost)) = selected
-                && winner.as_ref().is_none_or(|(best, _, _)| cost < *best)
+                && winner.as_ref().is_none_or(|(best, _)| cost < *best)
             {
-                winner = Some((
-                    cost,
-                    compose(a.entries[i], b.entries[j]),
-                    [a.estimates[i], b.estimates[j]],
-                ));
+                winner = Some((cost, compose(a.entries[i], b.entries[j])));
             }
         }
     }
-    let (_, plan, estimate) = winner.ok_or("no unexplored legal schedule")?;
+    let (_, plan) = winner.ok_or("no unexplored legal schedule")?;
+    let estimate = [
+        models[0].predict(columns(plan, 0))?,
+        models[1].predict(columns(plan, 1))?,
+    ];
     Ok(Proposal {
         plan,
         estimate,

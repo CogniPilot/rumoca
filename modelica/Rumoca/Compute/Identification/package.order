@@ -24,5 +24,11 @@ FitLink
 interpolateCacheTime
 CacheCurve
 ResourceGrid
+encodeStageDesign
+StageDesign
+encodeStageDuration
+StageDuration
+banditRadius
+ExplorationRadius
 encodeStageFeatures
 StageFeatures

@@ -30,6 +30,8 @@ enum Action {
     Identify(Measure),
     /// Refit an existing acquisition without access to the original hardware.
     Fit(fit::Args),
+    /// Time schedule selection on previously recorded GPU trials.
+    ReplaySearch(tune::replay::Args),
     /// Replay all placements of a binary64 graph using measured CPU, GPU and link costs.
     VerifyPlacement(machine::Verify),
 }
@@ -208,6 +210,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
             machine::fit(root, config)
         }
         Action::Fit(config) => fit::run(root, config),
+        Action::ReplaySearch(config) => tune::replay::run(root, config),
         Action::VerifyPlacement(config) => machine::verify(root, config),
     }
 }

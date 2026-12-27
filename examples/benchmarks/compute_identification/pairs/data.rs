@@ -241,9 +241,8 @@ fn sample(path: &Path, plan: Plan) -> Result<(Case, [[u32; 4]; 2])> {
 }
 
 impl Trial {
-    pub fn read(index: u32) -> Result<Self> {
-        let dir = format!("trial-{index:03}");
-        let path = Path::new(&dir);
+    pub fn read(input: &Path, index: u32) -> Result<Self> {
+        let path = input.join(format!("trial-{index:03}"));
         let plan = fields(&fs::read_to_string(path.join("knobs.tsv"))?)?;
         let mut machine = None;
         let mut cases = BTreeMap::new();
@@ -266,7 +265,7 @@ impl Trial {
                     return Err("distinct devices or binaries in trial".into());
                 }
                 cases.insert(
-                    case.strip_prefix(path)?.to_string_lossy().into_owned(),
+                    case.strip_prefix(&path)?.to_string_lossy().into_owned(),
                     data,
                 );
             }

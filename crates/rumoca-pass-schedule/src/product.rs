@@ -8,17 +8,20 @@
 use std::{cmp::Reverse, collections::BinaryHeap};
 
 /// Return indices and summed cost of the cheapest remaining pair. Cost ties
-/// break in input order. We merge sorted rows of the implicit cost matrix,
-/// examining at most one more pair than the number excluded. Each row has
-/// at most one live entry. The same method works for any nonnegative costs
-/// in a common unit. The sum uses a wider integer to preserve ordering.
+/// break in input order. The two independent minima give the first pair
+/// in linear time. Only when it is excluded do we merge sorted rows of
+/// the implicit cost matrix. Each row has at most one live entry. We visit
+/// at most one more pair than the number excluded. Both costs must use
+/// a common unit. A wider sum preserves ordering.
 pub fn minimum_pair(
     left: &[u64],
     right: &[u64],
     mut excluded: impl FnMut(usize, usize) -> bool,
 ) -> Option<(usize, usize, u128)> {
-    if left.is_empty() || right.is_empty() {
-        return None;
+    let (first_i, &a) = left.iter().enumerate().min_by_key(|&(_, x)| x)?;
+    let (first_j, &b) = right.iter().enumerate().min_by_key(|&(_, x)| x)?;
+    if !excluded(first_i, first_j) {
+        return Some((first_i, first_j, u128::from(a) + u128::from(b)));
     }
     let mut order = (0..right.len()).collect::<Vec<_>>();
     order.sort_unstable_by_key(|&j| (right[j], j));
@@ -27,7 +30,10 @@ pub fn minimum_pair(
         Reverse((u128::from(left[i]) + u128::from(right[j]), i, j, k))
     };
     let mut heap = (0..left.len())
-        .map(|i| entry(i, 0))
+        .filter_map(|i| {
+            let k = usize::from(i == first_i);
+            (k < order.len()).then(|| entry(i, k))
+        })
         .collect::<BinaryHeap<_>>();
     while let Some(Reverse((cost, i, j, k))) = heap.pop() {
         if !excluded(i, j) {
@@ -56,13 +62,19 @@ mod tests {
                 .map(|(i, j)| (u128::from(left[i]) + u128::from(right[j]), i, j))
                 .min();
             let mut visits = 0;
+            let mut visited = 0;
             let best = minimum_pair(&left, &right, |i, j| {
                 visits += 1;
+                let bit = 1 << (i * right.len() + j);
+                assert_eq!(visited & bit, 0);
+                visited |= bit;
                 skip(i, j)
             });
             assert_eq!(best, expected.map(|(cost, i, j)| (i, j, cost)));
             assert!(visits <= 1 + mask.count_ones());
         }
+        assert_eq!(minimum_pair(&[1], &[2], |_, _| true), None);
+        assert_eq!(minimum_pair(&[1, 2], &[3], |i, _| i == 0), Some((1, 0, 5)));
         assert_eq!(minimum_pair(&[], &right, |_, _| false), None);
         assert_eq!(minimum_pair(&left, &[], |_, _| false), None);
     }

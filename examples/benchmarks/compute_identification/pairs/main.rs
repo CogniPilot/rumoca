@@ -6,6 +6,7 @@
 
 mod data;
 mod estimator;
+mod exploration_radius;
 mod fit_step;
 #[allow(dead_code)]
 mod grid;
@@ -13,10 +14,11 @@ mod initialize_fit;
 mod predict_step;
 mod regression;
 mod search;
-mod stage_features;
+mod stage_design;
+mod stage_duration;
 
 use data::{Plan, Trial};
-use std::{env, fs, io::Write};
+use std::{env, fs, io::Write, path::PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -59,7 +61,13 @@ fn main() -> Result<()> {
     if done < 1 || done > total {
         return Err("invalid trial count".into());
     }
-    let trials = (0..done).map(Trial::read).collect::<Result<Vec<_>>>()?;
+    let input = args
+        .next()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let trials = (0..done)
+        .map(|i| Trial::read(&input, i))
+        .collect::<Result<Vec<_>>>()?;
     let best = report(&trials)?;
     let plan = if done == total {
         println!("Measured choice {best:?}");

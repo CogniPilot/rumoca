@@ -4,9 +4,9 @@
 use super::{
     Result,
     data::{Device, Entry, Trial, columns},
-    initialize_fit,
+    exploration_radius, initialize_fit,
     regression::Update,
-    stage_features,
+    stage_design, stage_duration,
 };
 
 #[derive(Clone, Copy)]
@@ -16,10 +16,10 @@ pub struct Prediction {
     pub allocation: [u32; 4],
 }
 
-struct Basis {
-    design: [f64; 32],
+struct Estimate {
+    allocation: [u32; 4],
     duration: [f64; 32],
-    leverage: f64,
+    fraction: f64,
 }
 
 /// The first fit learns the compiler's allocation. The second fits the
@@ -60,47 +60,55 @@ impl Model {
         };
         for trial in trials {
             let used = trial.used[stage];
-            let basis = model.features(columns(trial.plan, stage), used)?;
+            let design = model.design(columns(trial.plan, stage))?;
+            let duration = model.duration(&design, used)?;
             for (i, fit) in model.resource.iter_mut().enumerate() {
-                fit.observe(
-                    &basis.design,
-                    1. + used[i] as f64,
-                    1. + model.reference[i] as f64,
-                )?;
+                fit.observe(&design, 1. + used[i] as f64, 1. + model.reference[i] as f64)?;
             }
             let ratio = trial.ratio(first, Some(stage)).0;
-            model.elapsed.observe(&basis.duration, ratio, 1.)?;
+            model.elapsed.observe(&duration, ratio, 1.)?;
         }
         Ok(model)
     }
 
-    fn features(&self, plan: Entry, used: [u32; 4]) -> Result<Basis> {
+    fn hardware(&self) -> [f64; 6] {
         let hw = self.device.hw;
-        let device = [
+        [
             hw.warp_size,
             hw.blocks_per_sm,
             hw.registers_per_thread,
             hw.shared_bytes_per_sm,
             hw.multiprocessors,
             self.worlds,
-        ];
-        let (design, duration, leverage) = stage_features::apply(
-            &plan.map(f64::from),
-            &device.map(f64::from),
-            &used.map(f64::from),
-            &self.projection,
-            &self.elapsed.covariance,
-        )
-        .map_err(|e| format!("stage features {e:?}"))?;
-        Ok(Basis {
-            design,
-            duration,
-            leverage,
-        })
+        ]
+        .map(f64::from)
     }
 
-    pub fn predict(&self, plan: Entry) -> Result<Prediction> {
-        let design = self.features(plan, self.reference)?.design;
+    fn design(&self, plan: Entry) -> Result<[f64; 32]> {
+        let (design,) = stage_design::apply(&plan.map(f64::from), &self.hardware())
+            .map_err(|e| format!("allocation features {e:?}"))?;
+        Ok(design)
+    }
+
+    fn duration(&self, design: &[f64; 32], used: [u32; 4]) -> Result<[f64; 32]> {
+        let (duration,) = stage_duration::apply(
+            design,
+            &self.hardware(),
+            &used.map(f64::from),
+            &self.projection,
+        )
+        .map_err(|e| format!("duration features {e:?}"))?;
+        Ok(duration)
+    }
+
+    fn radius(&self, duration: &[f64; 32]) -> Result<f64> {
+        let (radius,) = exploration_radius::apply(duration, &self.elapsed.covariance)
+            .map_err(|e| format!("exploration radius {e:?}"))?;
+        Ok(radius)
+    }
+
+    fn estimate(&self, plan: Entry) -> Result<Estimate> {
+        let design = self.design(plan)?;
         let mut allocation = [0; 4];
         for (i, fit) in self.resource.iter().enumerate() {
             let predicted = fit
@@ -112,15 +120,36 @@ impl Model {
         allocation[3] = self
             .device
             .resident(self.worlds, allocation[0], allocation[1]);
-        let observed = self.features(plan, allocation)?;
-        let fraction = self
-            .elapsed
-            .estimate
-            .predict(&observed.duration, self.share)?;
-        Ok(Prediction {
-            fraction,
-            leverage: observed.leverage,
+        let duration = self.duration(&design, allocation)?;
+        let fraction = self.elapsed.estimate.predict(&duration, self.share)?;
+        Ok(Estimate {
             allocation,
+            duration,
+            fraction,
         })
+    }
+
+    pub fn predict(&self, plan: Entry) -> Result<Prediction> {
+        let estimate = self.estimate(plan)?;
+        Ok(Prediction {
+            fraction: estimate.fraction,
+            leverage: self.radius(&estimate.duration)?,
+            allocation: estimate.allocation,
+        })
+    }
+
+    /// Skip the covariance product when ranking by elapsed time alone.
+    /// The chosen plan still reports its full prediction and uncertainty.
+    pub fn cost(&self, plan: Entry, alpha: f64) -> Result<u64> {
+        let estimate = self.estimate(plan)?;
+        let cost = if alpha == 0. {
+            estimate.fraction
+        } else {
+            estimate.fraction * (-alpha * self.radius(&estimate.duration)?).exp()
+        };
+        if !cost.is_finite() || cost <= 0. {
+            return Err("invalid stage cost".into());
+        }
+        Ok((cost * 1e9).round().max(1.) as u64)
     }
 }

@@ -61,6 +61,15 @@ cargo xtask verify cuda-g1-ppo build "$out/task" --compiler "$RUMOCA" \
   --msl "$MSL_ROOT" --nvcc "$NVCC"
 ```
 
+For the later experiment E, substitute
+`examples/benchmarks/robot-paper/data/g1-jacobian-cache.toml` in the
+forward build. For F, use that deployment and add
+`--integer-deployment compact` to the same command. This lets the
+compiler select the smallest signed cell that contains every entry
+of a private Integer tensor with proven bounds. Inputs and outputs
+keep their declared representation. Use a fresh forward directory
+for each build.
+
 Set `NABLA_SO` to the exact local shared object used by the external
 capture. The experiment used `libdk_g1_sm_86_4427560748d173b970ad.so`
 under `~/.cache/nablaengine/`. Compare its SHA-256 with `library_sha256`
@@ -123,6 +132,29 @@ Smaller is faster. Only a checked plan with no measured slowdown on any
 supplied case can replace the baseline in `deployment.toml`. These timings
 cover forward dynamics. Rerun the paired PPO test on independent inputs
 with the chosen deployment before drawing training conclusions.
+
+### Replay schedule selection without a GPU
+
+Use a recorded tuning directory to check how fast the optimizer can
+select its next trial. The following example makes the baseline and
+trials 1 through 7 visible to the search. The budget still includes
+the four unseen trials.
+
+```bash
+cargo xtask compute replay-search --input "$out/tuning" \
+  --output "$out/replay" --compiler "$RUMOCA" \
+  --observed 8 --budget 12 --repeats 5
+cat "$out/replay"/{choice,ranking}.tsv
+```
+
+The command compiles the estimator from the current Modelica and Rust
+sources. After one warmup, each timed run starts a fresh process, reads
+the selected prefix, refits the models, ranks the remaining options and
+writes the proposal. It checks for identical choices across repeats.
+`ranking.tsv` records elapsed nanoseconds, excluding compilation and GPU
+measurements. The proposal in `choice.tsv` still needs a measured trial.
+Compare it with `trial-008/knobs.tsv` from the original run to see if the
+search made the same decision.
 
 ## Interpret the evidence
 

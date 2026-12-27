@@ -5,6 +5,8 @@
 //! and correctness checks. A separate, reusable Modelica evaluator ranks
 //! legal schedules and produces the next trial without access to holdouts.
 
+pub(crate) mod replay;
+
 use super::fit;
 use crate::run_status;
 use anyhow::{Context, Result, ensure};
@@ -16,7 +18,9 @@ const MODELS: &[(&str, &str)] = &[
     ("InitializeFit", "initialize_fit"),
     ("FitStep", "fit_step"),
     ("PredictStep", "predict_step"),
-    ("StageFeatures", "stage_features"),
+    ("StageDesign", "stage_design"),
+    ("StageDuration", "stage_duration"),
+    ("ExplorationRadius", "exploration_radius"),
 ];
 
 pub(crate) struct Request<'a> {
@@ -162,11 +166,26 @@ fn assign(base: &Table, p: [u32; 12]) -> Result<Table> {
     Ok(policy)
 }
 
+fn prepare(root: &Path, output: &Path, compiler: &Path) -> Result<()> {
+    fs::create_dir(output).context("expected a fresh tuning directory")?;
+    fit::stage(root, output, "pairs")?;
+    fit::compile(compiler, output, MODELS)?;
+    run_status(fit::compiler(root, output)?)
+}
+
+fn rank(output: &Path, input: &Path, done: u32, count: u32) -> Result<String> {
+    let mut cmd = Command::new(output.canonicalize()?.join("estimator"));
+    cmd.current_dir(output)
+        .arg(done.to_string())
+        .arg(count.to_string())
+        .arg(input.canonicalize()?);
+    run_status(cmd)?;
+    Ok(fs::read_to_string(output.join("choice.tsv"))?)
+}
+
 impl Request<'_> {
     fn prepare(&self) -> Result<()> {
-        fs::create_dir(self.output).context("expected a fresh tuning directory")?;
-        fit::stage(self.root, self.output, "pairs")?;
-        fit::compile(self.compiler, self.output, MODELS)?;
+        prepare(self.root, self.output, self.compiler)?;
         let mut profile = String::new();
         if let Some(path) = self.device {
             for (name, value) in fs::read_to_string(path)?.parse::<Table>()? {
@@ -175,16 +194,7 @@ impl Request<'_> {
             }
         }
         fs::write(self.output.join("device-overrides.tsv"), profile)?;
-        run_status(fit::compiler(self.root, self.output)?)
-    }
-
-    fn rank(&self, done: u32) -> Result<String> {
-        let mut cmd = Command::new(self.output.canonicalize()?.join("estimator"));
-        cmd.current_dir(self.output)
-            .arg(done.to_string())
-            .arg(self.count.to_string());
-        run_status(cmd)?;
-        Ok(fs::read_to_string(self.output.join("choice.tsv"))?)
+        Ok(())
     }
 
     pub(crate) fn search(&self, mut measure: impl FnMut(&Path, &Path) -> Result<()>) -> Result<()> {
@@ -200,13 +210,13 @@ impl Request<'_> {
             fs::write(dir.join("knobs.tsv"), format!("{record}\n"))?;
             println!("Trial {trial} of {} with {knobs:?}", self.count);
             measure(&dir, &target)?;
-            let choice = self.rank(trial + 1)?;
+            let choice = rank(self.output, self.output, trial + 1, self.count)?;
             knobs = choice
                 .split_whitespace()
                 .map(str::parse)
                 .collect::<Result<Vec<_>, _>>()?
                 .try_into()
-                .map_err(|_| anyhow::anyhow!("expected eleven schedule values"))?;
+                .map_err(|_| anyhow::anyhow!("expected twelve schedule values"))?;
         }
         fs::write(
             self.output.join("deployment.toml"),
