@@ -6,7 +6,6 @@
 //! right-hand side both ways; as a component of `RumPakStd.Tests.All` the two
 //! forms became two Flat functions and the argument was refused with EF016.
 
-use rumoca_core::{CallResultId, Expression, ExpressionVisitor, Reference, Subscript};
 use rumoca_ir_ast as ast;
 use rumoca_ir_flat as flat;
 
@@ -181,43 +180,22 @@ fn declarations_of_g(flat: &flat::Model) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-/// Every function a model's equations call and every variable they read.
-#[derive(Default)]
-struct Uses {
-    calls: Vec<String>,
-    reads: Vec<String>,
-}
-
-impl ExpressionVisitor for Uses {
-    fn visit_function_call(&mut self, name: &Reference, args: &[Expression], constructor: bool) {
-        self.calls.push(name.as_str().to_string());
-        self.walk_function_call(name, args, constructor);
-    }
-
-    fn visit_var_ref(&mut self, name: &Reference, subscripts: &[Subscript]) {
-        self.reads.push(name.as_str().to_string());
-        self.walk_var_ref(name, subscripts);
-    }
-
-    fn visit_call_result(&mut self, _: CallResultId) {}
-}
-
-fn uses_of_equation_for(flat: &flat::Model, variable: &str) -> Uses {
-    let mut uses = Uses::default();
-    for (_, entry) in flat.call_results.iter() {
-        uses.visit_expression(&entry.call);
-    }
-    let mut found = false;
+/// Every variable the equations that read `variable` read, including
+/// through the shared calls they reach (MLS §7.2.3).
+fn reads_of_equations_reading(flat: &flat::Model, variable: &str) -> Vec<String> {
+    let mut reads = Vec::new();
     for equation in &flat.equations {
-        let mut here = Uses::default();
-        here.visit_expression(&equation.residual);
-        if here.reads.iter().any(|read| read == variable) {
-            found = true;
-            uses.visit_expression(&equation.residual);
+        let mut here = Vec::new();
+        equation.residual.collect_var_refs(flat, &mut here);
+        if here
+            .iter()
+            .any(|read: &rumoca_core::VarName| read.as_str() == variable)
+        {
+            reads.extend(here.iter().map(|read| read.as_str().to_string()));
         }
     }
-    assert!(found, "an equation reads {variable}");
-    uses
+    assert!(!reads.is_empty(), "an equation reads {variable}");
+    reads
 }
 
 #[test]
@@ -268,10 +246,9 @@ fn same_named_local_functions_of_two_components_stay_apart() {
 #[test]
 fn a_component_argument_in_a_component_keeps_its_prefix() {
     let flat = flatten("P.WrapU").expect("a record argument flattens in a component");
-    let uses = uses_of_equation_for(&flat, "u.y");
+    let reads = reads_of_equations_reading(&flat, "u.y");
     assert!(
-        uses.reads.iter().any(|read| read.starts_with("u.g")),
-        "u.y reads {:?}",
-        uses.reads
+        reads.iter().any(|read| read.starts_with("u.g")),
+        "u.y reads {reads:?}"
     );
 }

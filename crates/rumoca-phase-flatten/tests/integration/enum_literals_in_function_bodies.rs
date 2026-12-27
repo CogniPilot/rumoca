@@ -6,7 +6,7 @@
 //! do, or the DAE cannot resolve them (ED008). `Rumoca.LieGroups.SO3` reads
 //! its Euler sequence this way.
 
-use rumoca_core::{CallResultId, Expression, ExpressionRewriter, Span, StatementRewriter};
+use rumoca_core::{Statement, WithoutCallResults};
 use rumoca_ir_ast as ast;
 use rumoca_ir_flat as flat;
 
@@ -70,25 +70,6 @@ fn flatten(model: &str) -> flat::Model {
     flatten_with_sources(model).0
 }
 
-/// Every name a statement list reads.
-#[derive(Default)]
-struct Reads(Vec<String>);
-
-impl ExpressionRewriter for Reads {
-    fn rewrite_expression(&mut self, expr: &Expression) -> Expression {
-        if let Expression::VarRef { name, .. } = expr {
-            self.0.push(name.as_str().to_string());
-        }
-        self.walk_expression(expr)
-    }
-
-    fn rewrite_call_result(&mut self, id: CallResultId, span: Span) -> Expression {
-        Expression::CallResult { id, span }
-    }
-}
-
-impl StatementRewriter for Reads {}
-
 /// The enumeration literals the body of the Flat function `first` reads.
 fn literals_read_by_first(flat: &flat::Model) -> Vec<String> {
     let function = flat
@@ -96,11 +77,17 @@ fn literals_read_by_first(flat: &flat::Model) -> Vec<String> {
         .values()
         .find(|function| function.name.as_str().ends_with("first"))
         .expect("the model calls `first`");
-    let mut reads = Reads::default();
-    reads.rewrite_statements(&function.body);
+    let mut reads = Vec::new();
+    for statement in &function.body {
+        let Statement::Assignment { value, .. } = statement else {
+            panic!("the body of `first` is one assignment: {statement:?}");
+        };
+        // A function body holds no shared call results (MLS §12.4).
+        value.collect_var_refs(&WithoutCallResults, &mut reads);
+    }
     reads
-        .0
         .into_iter()
+        .map(|name| name.as_str().to_string())
         .filter(|name| name.contains(".Axis."))
         .collect()
 }
