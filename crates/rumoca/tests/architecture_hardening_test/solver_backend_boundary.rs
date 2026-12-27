@@ -61,18 +61,21 @@ pub(super) fn solver_backend_dep_is_banned(_section: &str, dependency: &str) -> 
 #[test]
 fn diffsol_is_exclusive_to_the_standalone_solver_benchmark() {
     let root = workspace_root();
-    let locked = |file: &str| {
-        fs::read_to_string(root.join(file))
-            .expect("read checked-in lockfile")
+    let locked = |path: &Path| {
+        fs::read_to_string(path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
             .lines()
             .any(|line| line == "name = \"diffsol\"")
     };
+    let standalone = workspace_crate_dirs(&root)
+        .into_iter()
+        .map(|dir| dir.join("Cargo.lock"))
+        .filter(|path| path.is_file());
+    for path in std::iter::once(root.join("Cargo.lock")).chain(standalone) {
+        assert!(!locked(&path), "Diffsol entered {}", path.display());
+    }
     assert!(
-        !locked("Cargo.lock"),
-        "Diffsol entered the Rumoca workspace"
-    );
-    assert!(
-        locked("benches/solvers/diffsol/Cargo.lock"),
+        locked(&root.join("benches/solvers/diffsol/Cargo.lock")),
         "keep the comparison pinned independently from the Rumoca workspace"
     );
 }

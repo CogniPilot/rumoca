@@ -16,6 +16,9 @@ pub(crate) struct Args {
     /// Number of solves per timed sample.
     #[arg(long)]
     repeats: Option<std::num::NonZeroU32>,
+    /// Independent rounds with alternating method order (default 3).
+    #[arg(long)]
+    rounds: Option<std::num::NonZeroU32>,
     /// Override the tolerance sweep, for example --tolerances 1e-4 1e-6.
     #[arg(long, num_args = 1.., value_parser = tolerance)]
     tolerances: Vec<String>,
@@ -85,6 +88,9 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     if let Some(count) = args.repeats {
         comparison.arg("--repeats").arg(count.to_string());
     }
+    if let Some(count) = args.rounds {
+        comparison.arg("--rounds").arg(count.to_string());
+    }
     if !args.tolerances.is_empty() {
         comparison.arg("--tolerances").args(&args.tolerances);
     }
@@ -139,7 +145,15 @@ mod tests {
     #[test]
     fn solver_benchmark_selects_the_reference_only_on_explicit_invocation() {
         let invocation = ["xtask", "verify", "solver-benchmark"];
-        let args = ["--repeats", "3", "--tolerances", "1e-4", "1e-7"];
+        let args = [
+            "--repeats",
+            "3",
+            "--rounds",
+            "5",
+            "--tolerances",
+            "1e-4",
+            "1e-7",
+        ];
         let cli = Cli::try_parse_from(invocation.into_iter().chain(args)).unwrap();
         let Commands::Verify(VerifyArgs {
             command: VerifyCommand::SolverBenchmark(benchmark),
@@ -148,9 +162,11 @@ mod tests {
             panic!("expected the solver benchmark");
         };
         assert_eq!(benchmark.repeats.unwrap().get(), 3);
+        assert_eq!(benchmark.rounds.unwrap().get(), 5);
         assert_eq!(benchmark.tolerances, ["1e-4", "1e-7"]);
         for bad in [
             ["--repeats", "0"],
+            ["--rounds", "0"],
             ["--tolerances", "0"],
             ["--tolerances", "NaN"],
             ["--tolerances", "inf"],

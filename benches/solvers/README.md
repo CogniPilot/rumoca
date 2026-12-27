@@ -12,7 +12,8 @@ you supply an existing executable with `--rumoca PATH`.
 
 ```bash
 cargo xtask verify solver-benchmark
-cargo xtask verify solver-benchmark --repeats 1 --tolerances 1e-6
+cargo xtask verify solver-benchmark --rounds 1 --repeats 1 --tolerances 1e-6
+cargo xtask verify solver-benchmark --rounds 11 --repeats 43
 ```
 
 Only this benchmark builds the Diffsol reference. Its standalone Cargo
@@ -27,20 +28,30 @@ each run against Diffsol BDF. Dormand–Prince and Rosenbrock2 also report
 absolute results. Use `--runtime PATH` to reuse an existing build of
 `rumoca-bdf-benchmark`.
 
+- `summary` gives the win count, comparable case count and median speedup for each method on each measure.
 - `comparisons` pairs solves at equal requested tolerances.
 - `work_precision` treats each tolerance as an absolute error budget. Each
-  side independently selects its fastest measured run under the budget.
+  side independently selects the fastest configuration that meets the budget
+  in every round.
   The report includes both actual errors and requested tolerances. If a
   side never met the budget its run and the speed ratio are `null`.
 - `results` contains the individual measurements. A failed or invalid run
-  appears in `failures` and the command exits unsuccessfully.
+  appears in `failures` and the command exits unsuccessfully. An incomplete
+  configuration contributes no timing ratio.
 
-Speed ratios above one favor Rumoca. The Modelica steps are compiled to C. The driver retains accepted history and
+Speed ratios above one favor Rumoca. The driver retains accepted history and
 calls the generated solver functions. Diffsol uses its dense Faer LU for the
 implicit methods on these small systems. Both executables repeat each whole
 solve in five timed samples after one warm-up. The output gives best and worst
 sample times divided by the number of solves in a sample. Compilation, rendering,
 and event localization are outside the measured interval.
+
+By default the benchmark runs three rounds and reverses the order of the
+methods between rounds. `--repeats` sets the number of solves in each timed
+sample. `--rounds` sets the number of independent measurements at each
+tolerance. Each ratio divides Diffsol's median best time by Rumoca's median
+best time (`median_best_us`). The reported error is the largest across those
+rounds. A single round gives a quick check. Use more rounds for close results.
 
 Add `--julia julia` to the comparison command to include OrdinaryDiffEq's
 Tsit5 using the repository's pinned `infra/julia` project. Install the project
@@ -78,11 +89,9 @@ trajectory errors.
 
 ## Reading the paired results
 
-The JSON `comparisons` array reports reference time divided by Rumoca time.
-A value above one means Rumoca ran faster. The two checkpoint errors and
-accepted-step counts accompany each ratio. `results` contains all raw runs,
-including methods without an exact reference. A failed run is recorded in
-`failures` and sets a nonzero exit status.
+The two checkpoint errors and accepted-step counts accompany each
+equal-tolerance ratio. The raw results also include methods without an
+exact reference.
 
 | Rumoca method | Diffsol comparison |
 | --- | --- |

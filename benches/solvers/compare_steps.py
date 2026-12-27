@@ -6,6 +6,7 @@ from collections import defaultdict
 import json
 import math
 from pathlib import Path
+from statistics import median
 import subprocess
 
 
@@ -54,9 +55,26 @@ def measure(command, problem, name, identifier, tolerance, repeats, timeout=60):
     return row, None
 
 
-def matched(results):
-    rows = {(r["problem"], r["rtol"], r["method"]): r for r in results}
+def configurations(results, rounds):
+    """Use every round for timing and require the error bound in every round."""
+    groups = defaultdict(list)
     for row in results:
+        groups[row["problem"], row["rtol"], row["method"]].append(row)
+    for key, samples in groups.items():
+        if len(samples) != rounds or len({s.get("round", 1) for s in samples}) != rounds:
+            continue
+        yield key, {
+            "problem": key[0], "rtol": key[1], "method": key[2],
+            "best_us": min(s["best_us"] for s in samples),
+            "median_best_us": median(s["best_us"] for s in samples),
+            "max_error": max(s["max_error"] for s in samples),
+            "steps": median(s["steps"] for s in samples),
+        }
+
+
+def matched(results, rounds=1):
+    rows = dict(configurations(results, rounds))
+    for row in rows.values():
         method = COUNTERPARTS.get(row["method"])
         if method is None:
             continue
@@ -66,7 +84,8 @@ def matched(results):
             yield {
                 "problem": row["problem"], "rtol": row["rtol"],
                 "method": row["method"], "reference": reference,
-                "speedup": other["best_us"] / row["best_us"],
+                "speedup": other["median_best_us"] / row["median_best_us"],
+                "rumoca_us": row["median_best_us"], "reference_us": other["median_best_us"],
                 "max_error": row["max_error"], "reference_max_error": other["max_error"],
                 "steps": row["steps"], "reference_steps": other["steps"],
             }
@@ -74,16 +93,16 @@ def matched(results):
 
 def best_at_error(samples, bound):
     eligible = (row for row in samples if row["max_error"] <= bound)
-    best = min(eligible, key=lambda row: row["best_us"], default=None)
+    best = min(eligible, key=lambda row: row["median_best_us"], default=None)
     if best is None:
         return None
-    return {key: best[key] for key in ("rtol", "max_error", "best_us")}
+    return {key: best[key] for key in ("rtol", "max_error", "best_us", "median_best_us")}
 
 
-def work_precision(results, bounds):
+def work_precision(results, bounds, rounds=1):
     """Compare measured solves meeting the same error budget, without interpolation."""
     samples = defaultdict(list)
-    for row in results:
+    for _, row in configurations(results, rounds):
         samples[row["problem"], row["method"]].append(row)
     for problem, method in tuple(samples):
         if method not in COUNTERPARTS:
@@ -95,7 +114,7 @@ def work_precision(results, bounds):
             yield {
                 "problem": problem, "method": method, "reference": reference,
                 "error_budget": bound, "rumoca_run": a, "reference_run": b,
-                "speedup": b["best_us"] / a["best_us"] if a and b else None,
+                "speedup": b["median_best_us"] / a["median_best_us"] if a and b else None,
             }
 
 
@@ -112,32 +131,62 @@ def methods(args, problem, program):
                str(upstream), problem], "OrdinaryDiffEq Tsit5", None, 600
 
 
+def run_sweep(args):
+    results, failures = [], []
+    for problem, program in [("stiff", args.stiff), ("oscillator", args.oscillator)]:
+        runners = list(methods(args, problem, program))
+        for tolerance in args.tolerances:
+            for index in range(args.rounds):
+                for command, name, identifier, timeout in runners:
+                    row, error = measure(command, problem, name, identifier, tolerance,
+                                         args.repeats, timeout)
+                    if error is None:
+                        results.append(row | {"round": index + 1})
+                    else:
+                        failures.append(error | {"round": index + 1})
+                runners.reverse()
+    return results, failures
+
+
+def summary(comparisons):
+    ratios = {method: [] for method in COUNTERPARTS}
+    for pair in comparisons:
+        if pair["speedup"] is not None:
+            ratios[pair["method"]].append(pair["speedup"])
+    return {
+        method: {
+            "faster": sum(ratio > 1 for ratio in values),
+            "comparable": len(values),
+            "median_speedup": median(values) if values else None,
+        }
+        for method, values in ratios.items()
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for program in ["stiff", "oscillator", "runtime", "diffsol"]:
         parser.add_argument(f"--{program}", type=Path, required=True)
     parser.add_argument("--julia", metavar="EXECUTABLE", help="include upstream OrdinaryDiffEq Tsit5")
     parser.add_argument("--repeats", type=int, default=12)
+    parser.add_argument("--rounds", type=int, default=3,
+                        help="independent rounds with alternating method order (default 3)")
     parser.add_argument("--tolerances", nargs="+", type=positive,
                         default=["1e-4", "1e-5", "1e-6", "1e-7", "1e-8"])
     args = parser.parse_args()
-    if args.repeats < 1:
-        parser.error("positive repeat count required")
+    if args.repeats < 1 or args.rounds < 1:
+        parser.error("positive repeat and round counts required")
     bounds = list(map(float, args.tolerances))
     if len(set(bounds)) != len(bounds):
         parser.error("tolerances must be distinct")
-    results, failures = [], []
-    for problem, program in [("stiff", args.stiff), ("oscillator", args.oscillator)]:
-        for tolerance in args.tolerances:
-            for command, name, identifier, timeout in methods(args, problem, program):
-                row, failure = measure(command, problem, name, identifier, tolerance, args.repeats, timeout)
-                if failure is None:
-                    results.append(row)
-                else:
-                    failures.append(failure)
+    results, failures = run_sweep(args)
+    equal = list(matched(results, args.rounds))
+    precision = list(work_precision(results, bounds, args.rounds))
     print(json.dumps({
-        "comparisons": list(matched(results)),
-        "work_precision": list(work_precision(results, bounds)),
+        "rounds": args.rounds,
+        "summary": {"comparisons": summary(equal), "work_precision": summary(precision)},
+        "comparisons": equal,
+        "work_precision": precision,
         "results": results,
         "failures": failures,
     }, indent=2, allow_nan=False))

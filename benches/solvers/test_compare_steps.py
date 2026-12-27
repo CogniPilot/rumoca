@@ -3,10 +3,11 @@
 
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 import json
 import subprocess
 
-from compare_steps import matched, measure, work_precision
+from compare_steps import matched, measure, run_sweep, summary, work_precision
 
 
 def sample(name, tolerance, error, micros, problem="stiff"):
@@ -54,3 +55,39 @@ class ComparisonTests(unittest.TestCase):
                 result, failure = measure(["ref"], "stiff", "Diffsol bdf", "diffsol bdf", "1e-6", 1)
                 self.assertIsNone(result)
                 self.assertTrue(failure["diagnostic"])
+
+    def test_a_slow_round_cannot_dominate_the_ratio_or_hide_a_missed_error_bound(self):
+        rows = []
+        for i, (time, error) in enumerate([(2, 1e-6), (3, 1e-6), (60, 2e-6)], 1):
+            rows.append(sample("BDF", 1e-6, error, time) | {"round": i})
+            rows.append(sample("Diffsol bdf", 1e-6, 1e-6, 6) | {"round": i})
+        comparisons = list(matched(rows, rounds=3))
+        self.assertEqual(comparisons[0]["speedup"], 2)
+        self.assertEqual(comparisons[0]["max_error"], 2e-6)
+        missing, measured = work_precision(rows, [1e-6, 2e-6], rounds=3)
+        self.assertIsNone(missing["speedup"])
+        self.assertEqual(measured["rumoca_run"]["median_best_us"], 3)
+        self.assertEqual(measured["speedup"], 2)
+        report = summary([missing, measured])
+        self.assertEqual(report["BDF"], {"faster": 1, "comparable": 1, "median_speedup": 2})
+        self.assertIsNone(report["NDF"]["median_speedup"])
+
+    @patch("compare_steps.measure")
+    @patch("compare_steps.methods")
+    def test_rounds_reverse_the_order_and_never_compare_an_incomplete_configuration(self, methods, measure):
+        methods.side_effect = lambda *_: [([], name, 1, 60) for name in ["NDF", "Diffsol bdf"]]
+        args = SimpleNamespace(stiff=None, oscillator=None, tolerances=["1e-6"], repeats=1, rounds=2)
+        calls = []
+
+        def run(_, problem, name, *unused):
+            calls.append(name)
+            if len(calls) == 3:
+                return None, {"problem": problem, "diagnostic": "timed out"}
+            return sample(name, 1e-6, 1e-6, 5, problem), None
+
+        measure.side_effect = run
+        results, failures = run_sweep(args)
+        self.assertEqual(calls, ["NDF", "Diffsol bdf", "Diffsol bdf", "NDF"] * 2)
+        self.assertEqual(failures, [{"problem": "stiff", "diagnostic": "timed out", "round": 2}])
+        self.assertEqual([p["problem"] for p in matched(results, rounds=2)], ["oscillator"])
+        self.assertIsNone(next(work_precision(results, [1e-6], rounds=2))["speedup"])
