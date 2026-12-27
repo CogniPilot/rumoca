@@ -239,6 +239,24 @@ fn same_omc_context_keeps_promoted_baseline() {
 }
 
 #[test]
+fn the_immediately_preceding_boundary_is_valid_only_as_a_promoted_source() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let bytes = fs::read(root.join(super::MSL_QUALITY_BASELINE_FALLBACK_REL)).unwrap();
+    let mut prior: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let link = prior["reference_boundary_migration"]["previous"].take();
+    prior["quality_gate_version"] = link["to_quality_gate_version"].clone();
+    prior["trace_exceptions_sha256"] = link["exclusions_sha256"].clone();
+    prior["reference_boundary_migration"] = link;
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("promoted.json");
+    fs::write(&path, serde_json::to_vec(&prior).unwrap()).unwrap();
+    let promoted = super::load_baseline_header_for_source(&path, true).unwrap();
+    assert_eq!(promoted.quality_gate_version + 1, MSL_QUALITY_GATE_VERSION);
+    assert!(load_baseline_header(&path).is_err());
+}
+
+#[test]
 fn the_checked_in_baseline_is_at_the_gate_version_and_keeps_its_recorded_migrations() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../rumoca-test-msl/tests/msl_tests/msl_quality_baseline.json");
