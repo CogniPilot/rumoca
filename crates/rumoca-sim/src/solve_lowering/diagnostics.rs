@@ -45,6 +45,22 @@ pub enum SimulationDiagnosticError {
 }
 
 impl SimulationDiagnosticError {
+    /// Keep a typed runtime cause intact. Earlier failures carry their phase
+    /// code into the CLI message and their stage into failure classification.
+    #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
+    pub(crate) fn into_sim_error(self) -> crate::SimError {
+        use crate::{SimError, SimFailureStage};
+        let stage = match self {
+            Self::Simulation(error) => return error,
+            Self::BackendOptions(error) => return error.into(),
+            Self::SolveLowering(_) if self.is_structural() => SimFailureStage::StructuralAnalysis,
+            Self::SolveLowering(_) | Self::InvalidOverride { .. } => SimFailureStage::SolveLowering,
+            Self::RuntimePreparation { .. } => SimFailureStage::BackendBuild,
+            Self::Solver(_) => SimFailureStage::Integration,
+        };
+        SimError::SolveIr(format!("[{}] {self}", self.diagnostic_code())).at_stage(stage)
+    }
+
     /// Stable diagnostic code (SPEC_0008).
     ///
     /// Solve-lowering failures delegate, so a lowering defect keeps one code
