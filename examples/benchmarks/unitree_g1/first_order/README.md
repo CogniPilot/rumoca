@@ -201,3 +201,19 @@ input. The remaining columns end at fixed observations. Use
 to retain BF16 products and re-evaluate activation slopes on the
 backward sweep instead of storing one FP32 slope per neuron. Both
 choices use the same captured rows and numerical checks.
+
+### Measure the upstream fit on the same rows
+
+```bash
+cargo xtask verify nabla "$NABLAPO" "$out/jax" --python "$NABLAPO_PY" \
+    actor-regression --capture "$out/trace"
+```
+
+This control isolates the original JAX regression scan and supplies the
+recorded targets and draws. It checks all parameters and optimizer state
+bitwise against the full upstream update. A change of one FP32 ULP in
+the final mean loss is allowed and both means are printed. A change to
+the pinned scan or draw sequence invalidates the isolation procedure.
+The output `wall.tsv` contains 25 synchronized samples after three
+warmups. Compare these to the native wall times using the same capture
+and the same device. Neither measurement is a training throughput.

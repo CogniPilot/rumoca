@@ -11,6 +11,7 @@ mod trial;
 
 use super::checked;
 use anyhow::{Result, ensure};
+pub(super) use fit::regression_timing;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -56,6 +57,21 @@ enum Replay {
     Check,
     /// Reuse overlapping frames with compiled Rumoca.ReinforcementLearning indices.
     Shared,
+}
+
+pub(super) fn compare_regression(
+    mut cmd: Command,
+    dir: &Path,
+    trace: &Path,
+    output: &Path,
+) -> Result<()> {
+    checked(
+        cmd.env("PYTHONPATH", dir.join("src"))
+            .env("NABLAPO_CONFIGS", dir.join("configs"))
+            .arg(generate::fixtures().join("compare_regression.py"))
+            .arg(trace.canonicalize()?)
+            .arg(output),
+    )
 }
 
 impl Run {

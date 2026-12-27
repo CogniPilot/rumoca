@@ -67,6 +67,12 @@ enum Benchmark {
     },
     /// Upstream G1 joystick training with simulator gradients and domain randomization.
     Joystick(joystick::Run),
+    /// Replay the pinned G1 policy fit on an existing joystick capture.
+    ActorRegression {
+        /// Directory recorded by joystick --capture-targets --capture-fit.
+        #[arg(long)]
+        capture: PathBuf,
+    },
     /// Short first-order tracking run with 64-step windows, including optimizer updates.
     Mimic {
         #[arg(long, default_value_t = 512, value_parser = clap::value_parser!(u32).range(1..))]
@@ -99,7 +105,9 @@ fn verify_checkout(args: &Args) -> Result<PathBuf> {
                 "src",
             ][..],
         ),
-        Benchmark::Joystick(_) => (NABLAPO, &["configs", "src", "requirements-lock.txt"][..]),
+        Benchmark::Joystick(_) | Benchmark::ActorRegression { .. } => {
+            (NABLAPO, &["configs", "src", "requirements-lock.txt"][..])
+        }
         Benchmark::Mimic { .. } => (MIMIC, &["configs/lafan1_tracking.toml"][..]),
     };
     let dir = args.checkout.canonicalize()?;
@@ -196,6 +204,9 @@ fn invoke(args: &Args) -> Result<()> {
             return microduck::invoke(&dir, &output, worlds, reference);
         }
         Benchmark::Joystick(ref run) => return run.invoke(cmd, &dir, &output),
+        Benchmark::ActorRegression { ref capture } => {
+            return joystick::compare_regression(cmd, &dir, capture, &output);
+        }
         Benchmark::Mimic { worlds, updates } => {
             cmd.args([
                 "-m",
@@ -242,6 +253,7 @@ pub(crate) fn run(args: &Args) -> Result<()> {
             }
         }
         Benchmark::Warp => report_warp(&args.output),
+        Benchmark::ActorRegression { .. } => joystick::regression_timing(&args.output),
         Benchmark::Microduck { worlds } => microduck::report(&args.output, worlds),
         Benchmark::Mimic { worlds, updates }
         | Benchmark::Joystick(joystick::Run {

@@ -78,3 +78,34 @@ pub(super) fn verify(run: &Run, dir: &Path) -> Result<()> {
     );
     Ok(())
 }
+
+pub(in crate::benchmark_cmd::nabla) fn regression_timing(output: &Path) -> Result<()> {
+    let table = fs::read_to_string(output.join("wall.tsv"))?;
+    let mut rows = table.lines();
+    ensure!(
+        rows.next() == Some("repeat\telapsed_ns"),
+        "unexpected timing columns"
+    );
+    let mut times = [0_u64; 25];
+    for (i, t) in times.iter_mut().enumerate() {
+        let (index, ns) = rows
+            .next()
+            .and_then(|l| l.split_once('\t'))
+            .context("missing replay time")?;
+        *t = ns.parse()?;
+        ensure!(
+            index.parse::<usize>()? == i && *t > 0,
+            "invalid replay timing"
+        );
+    }
+    ensure!(rows.next().is_none(), "unexpected extra timing rows");
+    times.sort_unstable();
+    println!(
+        "stage=upstream_actor_regression sample_count={} wall_median_ns={} min_ns={} max_ns={}",
+        times.len(),
+        times[12],
+        times[0],
+        times[24]
+    );
+    Ok(())
+}
