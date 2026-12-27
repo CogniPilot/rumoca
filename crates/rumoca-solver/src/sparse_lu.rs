@@ -1,14 +1,16 @@
 //! Pattern-keyed sparse LU shared by the projection Newton and the
 //! linearly implicit integrators.
 //!
-//! The compressed-column structure is fixed at construction, so the symbolic
-//! factorization is computed once; a numeric factorization is redone only when
+//! The compressed-column structure fixes the storage and factorization
+//! strategy at construction. Numeric factorization repeats only when
 //! a stored value changed bitwise since the last one. Callers write values in
 //! storage order (`coordinates`) and keep any scaling of their own.
 
+mod dense;
 mod iteration;
 #[rustfmt::skip]
 mod lu2;
+use dense::DenseLu;
 pub use iteration::SparseIterationLu;
 
 use faer::{
@@ -25,33 +27,60 @@ use faer::{
 pub struct SparseLuSystem {
     matrix: SparseColMat<usize, f64>,
     coordinates: Box<[(usize, usize)]>,
-    symbolic: SymbolicLu<usize>,
-    factorization: NumericFactor,
+    factors: Factors,
     factor_values: Box<[u64]>,
     factorizations: u64,
-    workspace: SparseWorkspace,
+    workspace: LuWorkspace,
+}
+
+/// The immutable CSC structure determines the representation once. All
+/// three paths share the exact coefficient key, including rejected factors.
+#[derive(Clone)]
+enum Factors {
+    Small(Option<SmallLu>),
+    Dense(DenseLu),
+    Sparse(Box<SparseFactors>),
+}
+
+impl Factors {
+    fn new(matrix: &SparseColMat<usize, f64>) -> Option<Self> {
+        let n = matrix.nrows();
+        if n == 0 {
+            return None;
+        }
+        if n <= 2 {
+            return Some(Self::Small(None));
+        }
+        if let Some(dense) = DenseLu::for_complete_pattern(matrix) {
+            return Some(Self::Dense(dense));
+        }
+        Some(Self::Sparse(Box::new(SparseFactors {
+            symbolic: factorize_symbolic_lu(matrix.symbolic(), Default::default()).ok()?,
+            numeric: NumericFactor::Unfactored,
+        })))
+    }
+
+    fn usable(&self) -> bool {
+        match self {
+            Self::Small(factor) => factor.is_some(),
+            Self::Dense(factor) => factor.usable(),
+            Self::Sparse(factor) => matches!(factor.numeric, NumericFactor::Ready(_)),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct SparseFactors {
+    symbolic: SymbolicLu<usize>,
+    numeric: NumericFactor,
 }
 
 #[derive(Clone, Default)]
 enum NumericFactor {
     #[default]
     Unfactored,
-    Small(Option<SmallLu>),
     Ready(NumericLu<usize, f64>),
     Rejected(NumericLu<usize, f64>),
-}
-
-impl NumericFactor {
-    fn usable(&self) -> bool {
-        matches!(self, Self::Ready(_) | Self::Small(Some(_)))
-    }
-
-    fn into_storage(self) -> NumericLu<usize, f64> {
-        match self {
-            Self::Unfactored | Self::Small(_) => NumericLu::new(),
-            Self::Ready(numeric) | Self::Rejected(numeric) => numeric,
-        }
-    }
 }
 
 /// One or two rows, with an identity border for the scalar case. The
@@ -60,12 +89,12 @@ impl NumericFactor {
 struct SmallLu([f64; 5]);
 
 impl SmallLu {
-    fn factor(system: &SparseLuSystem) -> Option<Self> {
+    fn factor(matrix: &SparseColMat<usize, f64>, coordinates: &[(usize, usize)]) -> Option<Self> {
         let mut block = [0.0; 4];
-        if system.matrix.nrows() == 1 {
+        if matrix.nrows() == 1 {
             block[3] = 1.0;
         }
-        for (&(row, column), &value) in system.coordinates.iter().zip(system.matrix.val()) {
+        for (&(row, column), &value) in coordinates.iter().zip(matrix.val()) {
             block[2 * row + column] = value;
         }
         let factors = lu2::factor(block);
@@ -83,23 +112,19 @@ impl SmallLu {
 impl SparseLuSystem {
     /// Prepare a `dimension` x `dimension` system whose structural nonzeros
     /// are `coordinates` (row, column); repeated coordinates are stored once.
-    /// `None` when faer rejects the structure or its symbolic factorization.
+    /// `None` for zero width, invalid coordinates, or rejected symbolic factorization.
     #[must_use]
     pub fn new(
         dimension: usize,
         coordinates: impl IntoIterator<Item = (usize, usize)>,
     ) -> Option<Self> {
-        let structure = coordinates
+        let triplets = coordinates
             .into_iter()
-            .map(|(row, column)| (column, row))
-            .collect::<std::collections::BTreeSet<_>>();
-        let triplets = structure
-            .into_iter()
-            .map(|(column, row)| Triplet::new(row, column, 0.0))
+            .map(|(row, column)| Triplet::new(row, column, 0.0))
             .collect::<Vec<_>>();
         let matrix = SparseColMat::try_new_from_triplets(dimension, dimension, &triplets).ok()?;
-        let symbolic = factorize_symbolic_lu(matrix.symbolic(), Default::default()).ok()?;
-        let workspace = SparseWorkspace::new(&symbolic, faer::get_global_parallelism())?;
+        let factors = Factors::new(&matrix)?;
+        let workspace = LuWorkspace::new(&factors, faer::get_global_parallelism())?;
         let coordinates = matrix
             .as_ref()
             .triplet_iter()
@@ -110,8 +135,7 @@ impl SparseLuSystem {
         Some(Self {
             matrix,
             coordinates,
-            symbolic,
-            factorization: NumericFactor::Unfactored,
+            factors,
             factor_values,
             factorizations: 0,
             workspace,
@@ -127,6 +151,10 @@ impl SparseLuSystem {
     /// Storage index of `(row, column)`, if it is structural.
     #[must_use]
     pub fn position(&self, row: usize, column: usize) -> Option<usize> {
+        if matches!(self.factors, Factors::Dense(_)) {
+            let n = self.matrix.nrows();
+            return (row < n && column < n).then(|| column * n + row);
+        }
         self.coordinates
             .binary_search_by(|&(r, c)| c.cmp(&column).then(r.cmp(&row)))
             .ok()
@@ -145,12 +173,12 @@ impl SparseLuSystem {
     pub fn refactor_if_changed(&mut self) -> bool {
         let parallelism = faer::get_global_parallelism();
         if parallelism != self.workspace.parallelism {
-            let Some(workspace) = SparseWorkspace::new(&self.symbolic, parallelism) else {
+            let Some(workspace) = LuWorkspace::new(&self.factors, parallelism) else {
                 return false;
             };
             self.workspace = workspace;
         }
-        if !matches!(self.factorization, NumericFactor::Unfactored)
+        if self.factorizations != 0
             && self
                 .matrix
                 .val()
@@ -159,40 +187,22 @@ impl SparseLuSystem {
                 .all(|(value, cached)| value.to_bits() == *cached)
         {
             #[cfg(rumoca_qualification)]
-            crate::qualification::factor(true, self.factorization.usable());
-            return self.factorization.usable();
+            crate::qualification::factor(true, self.factors.usable());
+            return self.factors.usable();
         }
         self.factorizations = self.factorizations.saturating_add(1);
-        self.factorization = match self.matrix.nrows() {
-            1 | 2 => NumericFactor::Small(SmallLu::factor(self)),
-            _ => self.sparse_factor(parallelism),
-        };
-        let succeeded = self.factorization.usable();
+        match &mut self.factors {
+            Factors::Small(small) => *small = SmallLu::factor(&self.matrix, &self.coordinates),
+            Factors::Dense(dense) => dense.refactor(self.matrix.val(), &mut self.workspace),
+            Factors::Sparse(sparse) => sparse.refactor(&self.matrix, &mut self.workspace),
+        }
+        let succeeded = self.factors.usable();
         #[cfg(rumoca_qualification)]
         crate::qualification::factor(false, succeeded);
         for (cached, value) in self.factor_values.iter_mut().zip(self.matrix.val()) {
             *cached = value.to_bits();
         }
         succeeded
-    }
-
-    fn sparse_factor(&mut self, parallelism: Par) -> NumericFactor {
-        let mut numeric = std::mem::take(&mut self.factorization).into_storage();
-        let succeeded = self
-            .symbolic
-            .factorize_numeric_lu(
-                &mut numeric,
-                self.matrix.as_ref(),
-                parallelism,
-                MemStack::new(&mut self.workspace.storage),
-                Default::default(),
-            )
-            .is_ok();
-        if succeeded {
-            NumericFactor::Ready(numeric)
-        } else {
-            NumericFactor::Rejected(numeric)
-        }
     }
 
     /// Address of the solve workspace, so tests can tell a reused workspace
@@ -208,13 +218,44 @@ impl SparseLuSystem {
         if rhs.len() != self.matrix.nrows() {
             return false;
         }
-        let numeric = match &self.factorization {
-            NumericFactor::Small(Some(small)) => {
+        match &self.factors {
+            Factors::Small(Some(small)) => {
                 small.solve_in_place(rhs);
-                return true;
+                true
             }
-            NumericFactor::Ready(numeric) => numeric,
-            _ => return false,
+            Factors::Small(None) => false,
+            Factors::Dense(dense) => dense.solve_in_place(rhs, &mut self.workspace),
+            Factors::Sparse(sparse) => sparse.solve_in_place(rhs, &mut self.workspace),
+        }
+    }
+}
+
+impl SparseFactors {
+    fn refactor(&mut self, matrix: &SparseColMat<usize, f64>, workspace: &mut LuWorkspace) {
+        let mut numeric = match std::mem::take(&mut self.numeric) {
+            NumericFactor::Unfactored => NumericLu::new(),
+            NumericFactor::Ready(stored) | NumericFactor::Rejected(stored) => stored,
+        };
+        let succeeded = self
+            .symbolic
+            .factorize_numeric_lu(
+                &mut numeric,
+                matrix.as_ref(),
+                workspace.parallelism,
+                MemStack::new(&mut workspace.storage),
+                Default::default(),
+            )
+            .is_ok();
+        self.numeric = if succeeded {
+            NumericFactor::Ready(numeric)
+        } else {
+            NumericFactor::Rejected(numeric)
+        };
+    }
+
+    fn solve_in_place(&self, rhs: &mut [f64], workspace: &mut LuWorkspace) -> bool {
+        let NumericFactor::Ready(numeric) = &self.numeric else {
+            return false;
         };
         let rows = rhs.len();
         // Only checked factorization of this owner's immutable CSC structure
@@ -224,25 +265,33 @@ impl SparseLuSystem {
         factor.solve_in_place_with_conj(
             Conj::No,
             MatMut::from_column_major_slice_mut(rhs, rows, 1),
-            self.workspace.parallelism,
-            MemStack::new(&mut self.workspace.storage),
+            workspace.parallelism,
+            MemStack::new(&mut workspace.storage),
         );
         true
     }
 }
 
-struct SparseWorkspace {
+struct LuWorkspace {
     parallelism: Par,
     requirements: StackReq,
     storage: MemBuffer,
 }
 
-impl SparseWorkspace {
-    fn new(symbolic: &SymbolicLu<usize>, parallelism: Par) -> Option<Self> {
-        let requirements = StackReq::any_of(&[
-            symbolic.factorize_numeric_lu_scratch::<f64>(parallelism, Default::default()),
-            symbolic.solve_in_place_scratch::<f64>(1, parallelism),
-        ]);
+impl LuWorkspace {
+    fn new(factors: &Factors, parallelism: Par) -> Option<Self> {
+        let requirements = match factors {
+            Factors::Small(_) => StackReq::EMPTY,
+            Factors::Dense(dense) => dense.scratch(parallelism),
+            Factors::Sparse(sparse) => StackReq::any_of(&[
+                sparse
+                    .symbolic
+                    .factorize_numeric_lu_scratch::<f64>(parallelism, Default::default()),
+                sparse
+                    .symbolic
+                    .solve_in_place_scratch::<f64>(1, parallelism),
+            ]),
+        };
         Some(Self {
             parallelism,
             requirements,
@@ -251,7 +300,7 @@ impl SparseWorkspace {
     }
 }
 
-impl Clone for SparseWorkspace {
+impl Clone for LuWorkspace {
     fn clone(&self) -> Self {
         Self {
             parallelism: self.parallelism,
@@ -365,5 +414,85 @@ mod tests {
         assert!(matrix.factor(1.0));
         matrix.solve_into(&[1.0, 2.0], &mut out);
         assert_eq!(out, [1.0, 2.0]);
+    }
+
+    fn complete(n: usize) -> SparseLuSystem {
+        let entries = (0..n).rev().flat_map(|r| (0..n).map(move |c| (r, c)));
+        SparseLuSystem::new(n, entries.chain([(0, 0), (0, 0)])).expect("complete pattern")
+    }
+
+    #[test]
+    fn only_complete_patterns_admit_direct_column_major_addressing() {
+        let dense = complete(4);
+        assert!(matches!(dense.factors, Factors::Dense(_)));
+        for (slot, &(row, col)) in dense.coordinates().iter().enumerate() {
+            assert_eq!(slot, col * 4 + row);
+            assert_eq!(dense.position(row, col), Some(slot));
+        }
+        assert_eq!(dense.position(4, 0), None);
+        assert_eq!(dense.position(0, usize::MAX), None);
+        let entries = dense
+            .coordinates()
+            .iter()
+            .copied()
+            .filter(|&pos| pos != (3, 1));
+        let partial = SparseLuSystem::new(4, entries.chain([(1, 3)])).unwrap();
+        assert!(matches!(partial.factors, Factors::Sparse(_)));
+        assert_eq!(partial.position(3, 1), None);
+        assert!(SparseLuSystem::new(3, [(3, 1)]).is_none());
+        assert!(SparseLuSystem::new(0, []).is_none());
+    }
+
+    #[test]
+    fn pivoted_dense_factors_reject_singular_and_nonfinite_replacements() {
+        let mut system = complete(3);
+        let matrix = [[0., 2., 3.], [0., 0., -1.], [4., 5., 6.]];
+        let mut b = [7., -3., 17.];
+        assert!(!system.solve_in_place(&mut b));
+        system.fill(|_, i, j| matrix[i][j]);
+        assert!(system.refactor_if_changed());
+        assert!(system.refactor_if_changed());
+        let mut clone = system.clone();
+        assert_ne!(system.workspace_address(), clone.workspace_address());
+        assert!(system.solve_in_place(&mut b));
+        assert_eq!(b, [1., -1., 3.]);
+        for (index, value) in [0., f64::INFINITY, f64::NAN].into_iter().enumerate() {
+            let mut replacement = matrix;
+            replacement[2][0] = value;
+            system.fill(|_, i, j| replacement[i][j]);
+            for _ in 0..2 {
+                assert!(!system.refactor_if_changed());
+                assert!(!system.solve_in_place(&mut b));
+                assert_eq!(b, [1., -1., 3.]);
+            }
+            assert_eq!(system.factorizations, index as u64 + 2);
+        }
+        let mut original_rhs = [7.0, -3.0, 17.0];
+        assert!(clone.solve_in_place(&mut original_rhs));
+        assert_eq!(original_rhs, b);
+        let mut restored = [7., -3., 17.];
+        system.fill(|_, i, j| matrix[i][j]);
+        assert!(system.refactor_if_changed());
+        assert!(system.solve_in_place(&mut restored));
+        assert_eq!(restored, [1., -1., 3.]);
+        let mut short = [4.; 2];
+        assert!(!system.solve_in_place(&mut short));
+        assert_eq!(short, [4.; 2]);
+    }
+
+    #[test]
+    fn complete_iteration_pattern_includes_the_injected_diagonal() {
+        let mut shifted = SparseIterationLu::new(3, &[vec![2, 1], vec![2, 0], vec![1, 0]]).unwrap();
+        assert_eq!(shifted.stored_entries(), 9);
+        shifted.scatter_column(0, &[0., 2., 0.]);
+        shifted.scatter_column(1, &[1., 0., 0.]);
+        shifted.scatter_column(2, &[0., 0., 0.]);
+        let mut out = [0.; 3];
+        for h in [1., 0.5, 0.25, 0.25] {
+            assert!(shifted.factor(h));
+            shifted.solve_into(&[1. + h, -1. - 2. * h, 4.], &mut out);
+            assert_eq!(out, [1., -1., 4.]);
+        }
+        assert_eq!(shifted.factorizations(), 3);
     }
 }
