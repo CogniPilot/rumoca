@@ -148,27 +148,24 @@ fn append_derivatives<'source, 'target>(
         } else {
             equation_orders[start]
         };
-        if order > crate::differential_structure::FORMAL_ORDER_PROFILE {
-            *refused = Some((
-                start,
-                crate::differential_structure::FORMAL_ORDER_PROFILE + 1,
-            ));
-            return Err(dae::DaeConstructionError::IncompleteDefinition {
-                kind: "formal derivative order beyond shared differentiation profile",
+        let levels = u8::try_from(order).map_err(|_| {
+            *refused = Some((start, u32::from(u8::MAX) + 1));
+            dae::DaeConstructionError::IncompleteDefinition {
+                kind: "unrepresentable formal derivative order",
                 index: order,
                 span: owner_provenance(owner).span(),
-            });
-        }
-        for level in 1..=order {
+            }
+        })?;
+        for level in 1..=levels {
             append_owner(
                 context,
                 target,
                 variables,
                 rebuilt_state,
                 owner,
-                (level as u8, &mut facts),
+                (level, &mut facts),
             )
-            .inspect_err(|_| *refused = Some((start, level)))?;
+            .inspect_err(|_| *refused = Some((start, u32::from(level))))?;
         }
         let end = next.checked_add(order as usize).ok_or(
             dae::DaeConstructionError::IncompleteDefinition {

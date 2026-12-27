@@ -207,13 +207,14 @@ fn admit_preferred(
     Ok(admitted)
 }
 
-/// Deepest equation order the shared differentiation profile constructs.
-pub(crate) const FORMAL_ORDER_PROFILE: u32 = 2;
+/// Optional preference refinement must stay within the general rules.
+/// A required linear chain can have a greater order.
+const PREFERENCE_ORDER_LIMIT: u32 = 2;
 
 /// Place each undifferentiated `StateSelect.always` or `prefer` declaration that
 /// holds a formal successor at the deepest derivative level its own equations
 /// admit: its order rises while the closure raises no differentiated source
-/// declaration and no equation beyond [`FORMAL_ORDER_PROFILE`]. An algebraic tied
+/// declaration and no equation beyond [`PREFERENCE_ORDER_LIMIT`]. An algebraic tied
 /// to position-level coordinates (a joint's `x = prismatic.s`) then competes at
 /// their stage,
 /// where MLS 3.7 §4.9.7.1 asks for it as a state; one tied to rates stays at the
@@ -252,7 +253,7 @@ fn deepen_requested(
             if !states_unchanged
                 || next_equations
                     .iter()
-                    .any(|&order| order > FORMAL_ORDER_PROFILE)
+                    .any(|&order| order > PREFERENCE_ORDER_LIMIT)
             {
                 break;
             }

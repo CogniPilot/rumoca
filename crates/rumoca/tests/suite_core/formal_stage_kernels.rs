@@ -400,3 +400,45 @@ fn vector_conversion_preserves_tensor_and_scalar_values_and_ad() {
         assert_eq!(directions.iter().filter(|&&v| v == 1.).count(), 7);
     });
 }
+
+#[test]
+fn third_derivative_keeps_invariant_scales_in_the_residual_and_tangent() {
+    let source = compile(
+        r#"model ScaledChain
+             parameter Real p = 2;
+             Real x, y, v, a, j;
+           equation
+             der(x) = -x;
+             y = sum({p*x, x*p}) + x/p;
+             v = der(y);
+             a = der(v);
+             j = der(a);
+           end ScaledChain;"#,
+        "ScaledChain",
+    );
+    let formal = construct_formal_derivatives(&source).unwrap();
+    formal.inspect(|formal| {
+        let y = formal
+            .source
+            .variables()
+            .find(|(_, v)| v.name().as_str() == "y")
+            .unwrap()
+            .0;
+        assert!(formal.coordinate(y, 3).is_some());
+        let kernels = lower_formal_derivative_stages(formal).unwrap();
+        let (residuals, tangents, _) = evaluate(&kernels, |source, _| {
+            let (name, order) = source.unwrap();
+            let sign = if order % 2 == 0 { 1. } else { -1. };
+            match name {
+                "p" => (2., 0.),
+                "x" => (2. * sign, sign),
+                "y" | "a" => (9. * sign, 4.5 * sign),
+                "v" | "j" => (-9. * sign, -4.5 * sign),
+                _ => panic!("unexpected variable {name}"),
+            }
+        });
+        assert!(!residuals.is_empty());
+        assert!(residuals.iter().all(|r| *r == 0.), "{residuals:?}");
+        assert!(tangents.iter().all(|r| *r == 0.), "{tangents:?}");
+    });
+}
