@@ -38,13 +38,44 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             .map(|value| Some(Derivative::Expression(value)))
     }
 
+    /// Beyond the nonlinear rules, a constant scale can be left in
+    /// place. This also preserves the side of a matrix multiplication.
+    pub(super) fn differentiate_linear_binary(
+        &mut self,
+        id: dae::ExprId<'source>,
+        operator: dae::BinaryOperator,
+        lhs: dae::ExprId<'source>,
+        rhs: dae::ExprId<'source>,
+        order: u8,
+        provenance: dae::DaeProvenance,
+    ) -> Result<Derivative<'target>, dae::DaeConstructionError> {
+        use dae::BinaryOperator as B;
+        let (left, right) = match operator {
+            B::Add | B::Subtract | B::ElementwiseAdd | B::ElementwiseSubtract => {
+                return self.differentiate_sum(operator, lhs, rhs, order, provenance);
+            }
+            B::Multiply | B::ElementwiseMultiply if is_time_invariant(self.source, lhs) => {
+                (0, order)
+            }
+            B::Multiply | B::ElementwiseMultiply | B::Divide | B::ElementwiseDivide
+                if is_time_invariant(self.source, rhs) =>
+            {
+                (order, 0)
+            }
+            _ => return Err(refusal(self.source, id, provenance)),
+        };
+        let lhs = self.derivative_or_value(lhs, left, provenance)?;
+        let rhs = self.derivative_or_value(rhs, right, provenance)?;
+        self.derivative_product(operator, lhs, rhs, provenance)
+    }
+
     pub(super) fn check_formal_operation(
         &self,
         id: dae::ExprId<'source>,
         order: u8,
         provenance: dae::DaeProvenance,
     ) -> Result<(), dae::DaeConstructionError> {
-        let admitted = (1..=2).contains(&order)
+        let admitted = order != 0
             && match self.source.expression(id).unwrap().operation() {
                 dae::ExpressionOperation::Literal(_)
                 | dae::ExpressionOperation::Coordinate(_)
@@ -62,6 +93,9 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
                             lhs,
                             rhs,
                         )
+                }
+                dae::ExpressionOperation::Builtin { builtin, .. } if order > 2 => {
+                    is_linear_tensor_map(builtin)
                 }
                 dae::ExpressionOperation::Builtin {
                     builtin: dae::PureBuiltin::Smooth,
@@ -113,20 +147,27 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         if admitted {
             Ok(())
         } else {
-            // The refusal carries the operation's own site, not the site of
-            // the equation that reads it.
-            let operation = self.source.expression(id).unwrap().provenance();
-            Err(unsupported(
-                FORMAL_OPERATION_REFUSAL,
-                id.index(),
-                if operation.span().is_dummy() {
-                    provenance
-                } else {
-                    operation
-                },
-            ))
+            Err(refusal(self.source, id, provenance))
         }
     }
+}
+
+// Prefer the operation's own site to the equation that reads it.
+fn refusal<'dae>(
+    view: dae::DaeView<'dae>,
+    id: dae::ExprId<'dae>,
+    fallback: dae::DaeProvenance,
+) -> dae::DaeConstructionError {
+    let site = view.expression(id).unwrap().provenance();
+    unsupported(
+        FORMAL_OPERATION_REFUSAL,
+        id.index(),
+        if site.span().is_dummy() {
+            fallback
+        } else {
+            site
+        },
+    )
 }
 
 // A compact family's binder is fixed while differentiating at a domain point.

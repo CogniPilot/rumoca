@@ -50,7 +50,7 @@
 //! warning. Refusing or warning would add noise to models every tool runs.
 //!
 //! Ownership disjointness is *checked*, not assumed. A parameter row that does
-//! not land in parameter storage is a hard error ([`push_dependent_binding_rows`]),
+//! not land in parameter storage is a hard error ([`parameter_target`]),
 //! and a carried §8.6 initial value that does not land in solver storage is a
 //! hard error in the sibling pin lane (`initial_pins::lower_transferred_initial_values`),
 //! so the two lanes cannot silently write one another's slots.
@@ -114,95 +114,157 @@ impl<'dae> InitializationParameterOwnership<'dae> {
         derivatives: &ContinuousRowIndex<'dae>,
         updates: &mut InitializationUpdates,
     ) -> Result<(), LowerError> {
-        for index in self.dependents.iter().copied() {
-            let Some(parameter) = self.bound.get(&index) else {
-                continue;
-            };
-            push_dependent_binding_rows(
-                view,
-                layout,
-                derivatives,
-                index,
-                parameter,
-                &self.overridden_scalars,
-                updates,
-            )?;
+        let same_call = |&left: &u32, &right: &u32| {
+            self.direct_call(view, left)
+                .is_some_and(|call| self.direct_call(view, right) == Some(call))
+        };
+        for indices in self.dependents.chunk_by(same_call) {
+            self.push_binding_rows(view, layout, derivatives, indices, updates)?;
         }
         Ok(())
     }
-}
 
-/// Keep a complete array-valued call result, including a projection of a
-/// record-valued call, in one binding owner when it owns the entire range.
-/// Scalar overrides keep their individual owners.
-fn push_dependent_binding_rows<'dae>(
-    view: dae::DaeView<'dae>,
-    layout: &LoweredLayout<'dae>,
-    derivatives: &ContinuousRowIndex<'dae>,
-    index: u32,
-    parameter: &BoundParameter<'dae>,
-    overridden_scalars: &BTreeSet<(u32, usize)>,
-    updates: &mut InitializationUpdates,
-) -> Result<(), LowerError> {
-    let variable = parameter.variable;
-    let span = variable.declaration().span();
-    let count = variable.scalar_count();
-    let compiler =
-        || ScalarCompiler::new(view, layout, None).with_derivative_definitions(derivatives);
-    let target = |scalar| {
-        let target = variable_scalar_slot(layout, index, scalar, span)?;
-        match target {
-            solve::ScalarSlot::P { .. } => Ok(target),
-            _ => Err(LowerError::contract(
-                format!(
-                    "dependent parameter `{}` does not occupy parameter storage",
-                    variable.name()
-                ),
-                span,
-            )),
+    fn push_binding_rows(
+        &self,
+        view: dae::DaeView<'dae>,
+        layout: &LoweredLayout<'dae>,
+        derivatives: &ContinuousRowIndex<'dae>,
+        indices: &[u32],
+        updates: &mut InitializationUpdates,
+    ) -> Result<(), LowerError> {
+        let compiler =
+            || ScalarCompiler::new(view, layout, None).with_derivative_definitions(derivatives);
+        if let Some(call) = self.call_group(view, indices)
+            && let Ok(program) =
+                compiler().aggregate_program(indices.iter().map(|index| self.bound[index].binding))
+            && self.push_call_outputs(view, layout, indices, call, program, updates)?
+        {
+            return Ok(());
         }
-    };
-    if count > 1
-        && overridden_scalars
+        for &index in indices {
+            let parameter = &self.bound[&index];
+            let variable = parameter.variable;
+            let span = variable.declaration().span();
+            let retained = (0..variable.scalar_count())
+                .filter(|&scalar| !self.overridden_scalars.contains(&(index, scalar)));
+            for scalar in retained {
+                let program = compiler()
+                    .program(parameter.binding, scalar)
+                    .map_err(|error| dependent_binding_error(error, variable, span))?;
+                let target = parameter_target(layout, index, variable, scalar)?;
+                updates.rows.push(program, span, updates.targets.len());
+                updates.targets.push(target);
+            }
+        }
+        Ok(())
+    }
+
+    /// Each field projection reads only its shared call. An indexed projection
+    /// can read another updated parameter through its subscript, so it keeps
+    /// its own place in the dependency order.
+    fn direct_call(&self, view: dae::DaeView<'dae>, index: u32) -> Option<dae::ExprId<'dae>> {
+        self.complete_call(view, index, false)
+    }
+
+    fn call_group(&self, view: dae::DaeView<'dae>, indices: &[u32]) -> Option<dae::ExprId<'dae>> {
+        let first = *indices.first()?;
+        if indices.len() == 1 && self.bound[&first].variable.scalar_count() <= 1 {
+            return None;
+        }
+        self.complete_call(view, first, indices.len() == 1)
+    }
+
+    fn complete_call(
+        &self,
+        view: dae::DaeView<'dae>,
+        index: u32,
+        allow_index: bool,
+    ) -> Option<dae::ExprId<'dae>> {
+        if self
+            .overridden_scalars
             .range((index, 0)..=(index, usize::MAX))
             .next()
-            .is_none()
-        && is_call_result(view, parameter.binding)
-        && let Ok(program) = compiler().aggregate_program([parameter.binding])
-        && solve::ScalarProgramBlock::checked_program_output_count(&program) == Some(count)
-    {
+            .is_some()
+        {
+            return None;
+        }
+        let parameter = &self.bound[&index];
+        let mut value = parameter.binding;
+        if super::scalar_count(view, value) != parameter.variable.scalar_count() {
+            return None;
+        }
+        loop {
+            match view.expression(value)?.operation() {
+                dae::ExpressionOperation::Call { owner, .. } => return Some(owner),
+                dae::ExpressionOperation::Field { base, .. } => value = base,
+                dae::ExpressionOperation::Index { base, .. } if allow_index => value = base,
+                _ => return None,
+            }
+        }
+    }
+
+    /// One program owns every retained projection of this invocation in the
+    /// contiguous run. Keep the declaration span for a single binding and the
+    /// common call site for a record split across multiple declarations.
+    fn push_call_outputs(
+        &self,
+        view: dae::DaeView<'dae>,
+        layout: &LoweredLayout<'dae>,
+        indices: &[u32],
+        call: dae::ExprId<'dae>,
+        program: Vec<solve::LinearOp>,
+        updates: &mut InitializationUpdates,
+    ) -> Result<bool, LowerError> {
+        let count = indices.iter().try_fold(0usize, |total, index| {
+            total.checked_add(self.bound[index].variable.scalar_count())
+        });
+        if count.is_none()
+            || solve::ScalarProgramBlock::checked_program_output_count(&program) != count
+        {
+            return Ok(false);
+        }
+        let span = if let [index] = indices {
+            self.bound[index].variable.declaration().span()
+        } else {
+            view.expression(call)
+                .expect("checked call owner")
+                .provenance()
+                .span()
+        };
         let start = updates.targets.len();
-        let targets: Vec<_> = (0..count).map(target).collect::<Result<_, _>>()?;
-        updates.targets.extend(targets);
+        for &index in indices {
+            let variable = self.bound[&index].variable;
+            for scalar in 0..variable.scalar_count() {
+                updates
+                    .targets
+                    .push(parameter_target(layout, index, variable, scalar)?);
+            }
+        }
         updates
             .rows
             .push_output_range(program, span, start..updates.targets.len());
-        return Ok(());
+        Ok(true)
     }
-    for scalar in 0..count {
-        if overridden_scalars.contains(&(index, scalar)) {
-            continue;
-        }
-        let program = compiler()
-            .program(parameter.binding, scalar)
-            .map_err(|error| dependent_binding_error(error, variable, span))?;
-        let output = updates.targets.len();
-        updates.rows.push(program, span, output);
-        updates.targets.push(target(scalar)?);
-    }
-    Ok(())
 }
 
-fn is_call_result<'dae>(view: dae::DaeView<'dae>, mut value: dae::ExprId<'dae>) -> bool {
-    while let Some(node) = view.expression(value) {
-        match node.operation() {
-            dae::ExpressionOperation::Call { .. } => return true,
-            dae::ExpressionOperation::Field { base, .. }
-            | dae::ExpressionOperation::Index { base, .. } => value = base,
-            _ => return false,
-        }
+fn parameter_target(
+    layout: &LoweredLayout<'_>,
+    index: u32,
+    variable: dae::VariableView<'_>,
+    scalar: usize,
+) -> Result<solve::ScalarSlot, LowerError> {
+    let span = variable.declaration().span();
+    let target = variable_scalar_slot(layout, index, scalar, span)?;
+    match target {
+        solve::ScalarSlot::P { .. } => Ok(target),
+        _ => Err(LowerError::contract(
+            format!(
+                "dependent parameter `{}` does not occupy parameter storage",
+                variable.name()
+            ),
+            span,
+        )),
     }
-    false
 }
 
 /// Partition the parameters the MLS §8.6 initialization system determines.

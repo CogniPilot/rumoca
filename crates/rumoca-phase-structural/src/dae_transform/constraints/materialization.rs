@@ -147,6 +147,23 @@ impl<'facts> MaterializedAnchors<'facts> {
         (table, ResumedRoots { tainted, changed })
     }
 
+    pub(super) fn can_materialize_in_context<'dae>(
+        &mut self,
+        view: dae::DaeView<'dae>,
+        expression: dae::ExprId<'dae>,
+        visited: &mut VisitMarks,
+        context: &FunctionCallContext<'dae>,
+    ) -> bool {
+        can_materialize_holonomic_value_in_context(
+            view,
+            self,
+            expression,
+            visited,
+            context,
+            &mut Vec::new(),
+        )
+    }
+
     pub(in crate::dae_transform) fn can_materialize(
         &mut self,
         view: dae::DaeView<'_>,
@@ -277,14 +294,7 @@ pub(super) fn can_materialize_holonomic_value<'dae>(
     visited: &mut VisitMarks,
     context: &FunctionCallContext<'dae>,
 ) -> bool {
-    can_materialize_holonomic_value_in_context(
-        view,
-        &mut MaterializedAnchors::new(facts),
-        expression,
-        visited,
-        context,
-        &mut Vec::new(),
-    )
+    MaterializedAnchors::new(facts).can_materialize_in_context(view, expression, visited, context)
 }
 
 fn can_materialize_holonomic_value_in_context<'dae>(

@@ -32,7 +32,7 @@ pub fn fmi_session_options(
     let stop_time = config.stop_time();
     let width = stop_time.map_or(0.0, |stop| stop - start_time);
     let scan_resolution = plan.scan_resolution(width);
-    MeSessionOptions::new(MeSessionOptionsInput {
+    MeSessionOptions::for_importer(MeSessionOptionsInput {
         start_time,
         stop_time,
         relative_tolerance: config.relative_tolerance(),

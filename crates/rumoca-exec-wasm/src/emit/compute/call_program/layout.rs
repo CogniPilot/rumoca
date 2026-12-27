@@ -18,8 +18,8 @@ pub(in crate::emit) struct CallProgramLayout {
     /// region also holds private derived-output slots.
     pub host_y_bytes: u32,
     /// The byte ranges of the host Y buffer copied into the work region: the
-    /// cells some operation reads. Every Y cell is the target of one stage, so
-    /// the other cells are written before they are published.
+    /// cells some operation reads, or the supplied state prefix when the
+    /// retained FMI integrator owns those cells.
     pub y_reads: Vec<std::ops::Range<u32>>,
     /// Staging offset and size of the typed output lanes, published to the
     /// output pointer only after every stage succeeds.
@@ -335,6 +335,30 @@ impl CallProgramLayout {
         Ok(self)
     }
 
+    /// The derivative stage writes directly into the tail of private work Y.
+    /// Publish that span as the result lanes only after all stages succeed.
+    fn with_derivatives(mut self, states: usize) -> Result<Self, String> {
+        if states == 0 {
+            return Ok(self);
+        }
+        let bytes = states
+            .checked_mul(size_of::<f64>())
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or("native derivative storage overflows")?;
+        if self.host_y_bytes < bytes
+            || self.work_bytes - self.host_y_bytes != bytes
+            || self.lane_bytes != 0
+        {
+            return Err("native derivative storage differs from the state vector".into());
+        }
+        // Copy even states the equations do not read, such as der(x) = 1.
+        self.y_reads.clear();
+        self.y_reads.push(0..bytes);
+        self.lanes = self.host_y_bytes;
+        self.lane_bytes = bytes;
+        Ok(self)
+    }
+
     /// Publish the carried runs of `state` into P instead of the host Y
     /// (SOLVE-C101) and reserve the commit flag cells their pieces may need.
     pub(in crate::emit) fn with_carried(
@@ -571,7 +595,11 @@ impl CallProgramPlan {
         CallProgramLayout::derive(rows, helpers, schedule.work_layout().y_scalars(), last)?
             .with_typed_lanes(
                 layout.y_scalars(),
-                schedule.lane_bytes(),
+                if schedule.derivative_count() == 0 {
+                    schedule.lane_bytes()
+                } else {
+                    0
+                },
                 schedule.input_lane_bytes(),
                 schedule
                     .input_runs()
@@ -580,6 +608,7 @@ impl CallProgramPlan {
                     .map(solve::NativeInputRun::scalar_count)
                     .sum(),
             )?
+            .with_derivatives(schedule.derivative_count())?
             .with_carried(schedule.carried_state())?
             .admit(policy)
     }

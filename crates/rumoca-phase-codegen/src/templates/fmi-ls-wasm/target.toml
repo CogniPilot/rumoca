@@ -34,10 +34,10 @@ fmu_state = false
 serialize_fmu_state = false
 
 [capabilities]
-continuous_states = false
+continuous_states = true
 residual_equations = false
 exact_algebraic_assignments = true
-algebraic_projection = true
+algebraic_projection = false
 scalar_fallback = true
 external_functions = false
 external_tables = false

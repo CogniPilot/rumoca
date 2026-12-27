@@ -295,3 +295,125 @@ fn assert_second_call_shape(view: rumoca_ir_dae::DaeView<'_>, tensor: bool) {
         "the prepared equations must call the issued second derivative"
     );
 }
+
+// The port starts keep the separate source declarations. Both copies of the
+// common value must follow the same derivative after index reduction.
+const COUPLED_CAPACITY: &str = r#"
+model CoupledCapacity
+  function value
+    input Real v[2];
+    input Real t;
+    output Real y;
+  algorithm
+    y := v[1];
+    annotation(derivative(noDerivative=v)=slope,InlineAfterIndexReduction=true);
+  end value;
+  function slope
+    input Real v[2];
+    input Real t;
+    input Real dt;
+    output Real dy;
+  algorithm
+    dy := v[2];
+    annotation(InlineAfterIndexReduction=true);
+  end slope;
+
+  Real x(start=293.15,fixed=true), y, z(start=293.15,fixed=true);
+  Real a, b, p, v, q, u, xPort(start=293.15), zPort(start=293.15);
+equation
+  x = xPort;
+  a = der(x);
+  der(x) = 1 - q;
+  y = p;
+  v = der(y);
+  y = xPort;
+  z = zPort;
+  b = der(z);
+  2*der(z) = q;
+  u = value({p,v},time);
+  u = zPort;
+end CoupledCapacity;
+"#;
+
+#[test]
+fn a_supplied_vector_component_preserves_the_independent_capacity_balance() {
+    let swapped = COUPLED_CAPACITY
+        .replace("y := v[1]", "y := v[2]")
+        .replace("dy := v[2]", "dy := v[1]")
+        .replace("{p,v}", "{v,p}");
+    let assembled = COUPLED_CAPACITY
+        .replace(
+            "  Real x(start",
+            "  Real signals[2], first[1], second[1];\n  Real x(start",
+        )
+        .replace(
+            "u = value({p,v},time);",
+            "first[1] = p; second[1] = v; [signals] = [first; second]; u = value(signals,time);",
+        );
+    for source in [COUPLED_CAPACITY, &swapped, &assembled] {
+        let compiled = Compiler::new()
+            .model("CoupledCapacity")
+            .compile_str(source, "CoupledCapacity.mo")
+            .unwrap();
+        for solver_mode in [SimSolverMode::Bdf, SimSolverMode::RkLike] {
+            let trace = simulate_dae_with_diagnostics(
+                &compiled.dae,
+                &SimOptions {
+                    solver_mode,
+                    t_end: 1.0,
+                    dt: Some(0.1),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            check_capacity_balance(&trace, solver_mode);
+        }
+    }
+}
+
+fn check_capacity_balance(trace: &rumoca_sim::SimResult, solver_mode: SimSolverMode) {
+    for (row, &time) in trace.times.iter().enumerate() {
+        let value = 293.15 + time / 3.0;
+        for (name, expected) in [
+            ("x", value),
+            ("y", value),
+            ("z", value),
+            ("v", 1. / 3.),
+            ("q", 2. / 3.),
+        ] {
+            let column = trace.names.iter().position(|key| key == name).unwrap();
+            let actual = trace.data[column][row];
+            assert!(
+                (actual - expected).abs() < 1e-7,
+                "{solver_mode:?} {name}({time}) = {actual}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_dynamic_index_or_a_transformed_value_is_not_an_identity() {
+    for expression in ["v[if t > 0 then 1 else 2]", "2*v[1]", "v[1] + v[1]"] {
+        let source = COUPLED_CAPACITY.replace("y := v[1]", &format!("y := {expression}"));
+        let compiled = Compiler::new()
+            .model("CoupledCapacity")
+            .compile_str(&source, "CoupledCapacity.mo")
+            .unwrap();
+        compiled.dae.inspect(|view| {
+            let components = rumoca_eval_dae::ForwardedComponents::new(view);
+            let calls = (0..view.expression_count())
+                .filter_map(|index| view.expression_id(index))
+                .filter(|&id| {
+                    matches!(
+                        view.expression(id).unwrap().operation(),
+                        rumoca_ir_dae::ExpressionOperation::Call { .. }
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert!(!calls.is_empty());
+            for call in calls {
+                assert!(components.coordinate(call).is_none(), "{expression}");
+            }
+        });
+    }
+}

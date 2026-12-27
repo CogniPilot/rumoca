@@ -7,6 +7,9 @@ pub(crate) fn emit_native_assignment_module(
     schedule: &solve::NativeRefreshAssignmentSchedule,
     layout: &VarLayout,
 ) -> Result<Vec<u8>, String> {
+    if schedule.derivative_count() != 0 {
+        return Err("FMI derivatives require the checked native entry".into());
+    }
     if !schedule.derived_outputs().is_empty() {
         return Err(
             "derived discrete outputs are published only by the checked native program entry"
@@ -145,10 +148,14 @@ pub(super) fn validate_targets(
     if targets.is_empty() {
         return Err("native assignment schedule is empty".into());
     }
-    let mut count = 0usize;
+    let mut count = schedule.derivative_count();
     for (index, stage) in targets.iter().enumerate() {
         let span = stage.target_span();
-        if span.end <= span.start || span.end > y_count || stage.target_count() == 0 {
+        if span.start < schedule.derivative_count()
+            || span.end <= span.start
+            || span.end > y_count
+            || stage.target_count() == 0
+        {
             return Err("native targets do not uniquely cover the provided Y layout".into());
         }
         count = count

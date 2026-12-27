@@ -292,3 +292,26 @@ fn zero_start_type(dimensions: &[u32]) -> dae::ScalarType {
         dae::ScalarType::Integer
     }
 }
+
+#[test]
+fn higher_linear_derivatives_refuse_a_varying_scale_or_divisor() {
+    for rhs in ["x*x", "2/x", "sin(x)", "x^2"] {
+        let source = compile(
+            &format!(
+                "model Nonlinear Real x, y, v, a, j; equation der(x)=-x; y={rhs}; v=der(y); a=der(v); j=der(a); end Nonlinear;"
+            ),
+            "Nonlinear",
+        );
+        let error = construct_formal_derivatives(&source)
+            .err()
+            .expect("a higher nonlinear derivative needs its own rule");
+        assert!(
+            matches!(error, StructuralError::ContractViolation { .. }),
+            "{rhs}: {error}"
+        );
+        assert!(
+            error.to_string().contains("formal derivative operation"),
+            "{rhs}: {error}"
+        );
+    }
+}

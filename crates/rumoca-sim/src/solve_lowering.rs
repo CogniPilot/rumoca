@@ -9,6 +9,8 @@ mod diagnostics;
 mod entry;
 #[cfg(any(feature = "fmi", feature = "solver-bdf", feature = "solver-rk45"))]
 mod fmi;
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
+mod instance;
 mod linearization;
 mod overrides;
 mod probe;
@@ -52,11 +54,9 @@ pub use structure_report::{
 };
 
 #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
-pub(crate) use entry::lower_correlated_for_simulation_with_stage_timing_and_param_overrides;
-#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub(crate) use fmi::{finish_runtime_fmi_artifact, lower_runtime_fmi_artifact};
 #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
-pub(crate) use overrides::{apply_correlated_simulation_overrides, tunable_param_overrides};
+pub(crate) use instance::SimulationInstance;
 pub use overrides::{
     lower_correlated_for_lanes, lower_correlated_for_native_execution_with_overrides,
     lower_correlated_for_simulation_with_call_arithmetic,

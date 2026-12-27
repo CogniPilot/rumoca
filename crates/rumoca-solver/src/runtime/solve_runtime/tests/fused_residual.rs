@@ -217,6 +217,7 @@ enum Shape {
 /// Counts and faults of the counting backend's compiled residual entries.
 #[derive(Default)]
 struct Counts {
+    batches: bool,
     fused: Cell<usize>,
     pair: Cell<usize>,
     single: Cell<usize>,
@@ -289,6 +290,20 @@ impl SolveExecutionBackend for CountingBackend {
             shape,
             counts: Rc::clone(&self.0),
         }))
+    }
+
+    fn compile_expression_batch(
+        &self,
+        block: solve::ScalarProgramBlock,
+    ) -> Result<Option<Rc<dyn CompiledSolveExpression>>, crate::CompileRefusal> {
+        if !self.0.batches {
+            return Ok(None);
+        }
+        Ok(Some(Rc::new(Counted {
+            inner: super::super::test_kernels::expression(&block)?,
+            shape: Shape::Fused,
+            counts: Rc::clone(&self.0),
+        })))
     }
 
     fn compile_jacobian_expression(
@@ -546,4 +561,48 @@ fn an_affine_block_answers_a_lazily_planned_program_inside_the_fused_entry() {
         [1 + compare[0], compare[1], 1 + compare[2]],
         "one fused call through the grouped pass, the split program once"
     );
+}
+
+#[test]
+fn whole_block_entries_preserve_interleaved_outputs_and_publish_atomically() {
+    let mut model = fused_model();
+    let order = [1, 4, 2, 0, 3];
+    model.problem.continuous.algebraic_projection_plan.blocks =
+        vec![solve::AlgebraicProjectionBlock {
+            rows: order.to_vec(),
+            y_indices: order.to_vec(),
+            tearing: None,
+            alternate_charts: Vec::new(),
+        }]
+        .into();
+    derive_test_structural_artifacts(&mut model);
+    let counts = Rc::new(Counts {
+        batches: true,
+        ..Default::default()
+    });
+    let runtime = SolveRuntime::new_fixture_with_backend(
+        &model,
+        Rc::new(CountingBackend(Rc::clone(&counts))),
+    )
+    .unwrap();
+    let scalar = &runtime.scalar_execution().unwrap().scalar;
+    let kernels = scalar.block_kernels[0].as_ref().unwrap();
+    assert!(scalar.block_splits[0].is_none());
+    assert!(scalar.fused_residuals[0].is_none());
+    reset(&counts);
+    let point = (Y.as_slice(), P.as_slice(), 0.0);
+    let mut out = [0.; 5];
+    assert!(kernels.eval_residual(point, &[], &mut out));
+    assert_eq!(out, order.map(|row| RESIDUAL[row]));
+    assert_eq!(calls(&counts), [1, 0, 0]);
+    let seed = [1., 2., 3., 5., 7., 0.];
+    assert!(kernels.eval_jacobian_v(point, &seed, &[], &mut out));
+    assert_eq!(out, [3., 7., -2., -1., 8.]);
+    for fault in [&counts.fail_fused, &counts.nan_fused] {
+        fault.set(true);
+        let mut held = [42.; 5];
+        assert!(!kernels.eval_residual(point, &[], &mut held));
+        assert_eq!(held, [42.; 5]);
+        fault.set(false);
+    }
 }

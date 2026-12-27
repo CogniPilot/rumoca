@@ -2,8 +2,10 @@
 mod admitted_tests;
 #[cfg(test)]
 mod execution_read_tests;
+mod settled_view;
 #[cfg(test)]
 mod settled_view_tests;
+use settled_view::{Coordinates, SelectedBlocks, SettledView};
 
 use crate::RuntimeSolveError;
 use crate::runtime::projection::{
@@ -24,10 +26,9 @@ pub(super) type InitialReadCones = Box<[Box<[usize]>]>;
 /// Every column of a block Jacobian uses the same pair. The plan covers
 /// the tangent read cone, which can differ from the primal execution cone.
 struct InitialTangentPoint {
-    y: Vec<f64>,
-    p: Vec<f64>,
+    coordinates: Rc<Coordinates>,
     t: f64,
-    subset: Option<(solve::AlgebraicProjectionPlan, Vec<usize>)>,
+    subset: Option<Rc<SelectedBlocks>>,
 }
 
 struct InitialProjectionModel<'a> {
@@ -35,6 +36,19 @@ struct InitialProjectionModel<'a> {
     tol: f64,
     max_iters: usize,
     refreshes_algebraic_reads: bool,
+    view: SettledView,
+}
+
+impl<'a> InitialProjectionModel<'a> {
+    fn new(runtime: ScalarExecutionView<'a>, settle: AlgebraicSettle) -> Self {
+        Self {
+            runtime,
+            tol: settle.tol,
+            max_iters: settle.max_iters,
+            refreshes_algebraic_reads: runtime.initial_rows_read_settled_view(),
+            view: SettledView::default(),
+        }
+    }
 }
 
 impl ImplicitProjectionModel for InitialProjectionModel<'_> {
@@ -195,11 +209,11 @@ impl AlgebraicProjectionModel for InitialProjectionModel<'_> {
             .then(|| {
                 let blocks =
                     rows.and_then(|rows| self.runtime.settled_execution_blocks_read_by(rows));
-                self.settled_initial_coordinates(y, p, t, blocks.as_deref())
+                self.settled_initial_coordinates(y, p, t, blocks)
             })
             .transpose()?;
         let (residual_y, residual_p) = match &settled {
-            Some((settled_y, settled_p)) => (settled_y.as_slice(), settled_p.as_slice()),
+            Some(point) => (point.y.as_slice(), point.p.as_slice()),
             None => (y, p),
         };
         admitted_output_call(
@@ -407,11 +421,20 @@ impl InitialProjectionModel<'_> {
         y: &[f64],
         p: &[f64],
         t: f64,
-        blocks: Option<&[usize]>,
-    ) -> Result<(Vec<f64>, Vec<f64>), RuntimeSolveError> {
+        blocks: Option<Vec<usize>>,
+    ) -> Result<Rc<Coordinates>, RuntimeSolveError> {
+        let point = RowEvalPoint { y, p, t };
+        let subset = blocks.map(|blocks| self.selected_blocks(blocks));
+        self.settled_view(point, subset.as_ref())
+    }
+
+    fn settle_at(
+        &self,
+        RowEvalPoint { y, p, t }: RowEvalPoint<'_>,
+        subset: Option<&SelectedBlocks>,
+    ) -> Result<Coordinates, RuntimeSolveError> {
         let mut settled_y = y.to_vec();
         let mut settled_p = p.to_vec();
-        let subset = blocks.map(|blocks| self.runtime.refresh_block_subset(blocks));
         for pass in 0..self.max_iters {
             let changed = self.runtime.apply_initialization_updates(
                 &mut settled_y,
@@ -423,11 +446,14 @@ impl InitialProjectionModel<'_> {
             // The previous pass certified this exact view. With no bit
             // changes from either update set, its certificate still holds.
             if pass > 0 && !changed {
-                return Ok((settled_y, settled_p));
+                return Ok(Coordinates {
+                    y: settled_y,
+                    p: settled_p,
+                });
             }
-            match &subset {
-                Some((plan, indices)) => self.runtime.refresh_algebraic_block_subset(
-                    (plan, indices),
+            match subset {
+                Some(selected) => self.runtime.refresh_algebraic_block_subset(
+                    selected.plan(),
                     t,
                     &mut settled_y,
                     &settled_p,
@@ -468,11 +494,15 @@ impl InitialProjectionModel<'_> {
     ) -> Result<InitialTangentPoint, RuntimeSolveError> {
         check_total_seed_len(y, p, seed_len)?;
         let execution = rows.and_then(|rows| self.runtime.settled_execution_blocks_read_by(rows));
-        let (y, p) = self.settled_initial_coordinates(y, p, t, execution.as_deref())?;
+        let coordinates = self.settled_initial_coordinates(y, p, t, execution)?;
         let subset = rows
             .and_then(|rows| self.runtime.settled_blocks_read_by(rows))
-            .map(|blocks| self.runtime.refresh_block_subset(&blocks));
-        Ok(InitialTangentPoint { y, p, t, subset })
+            .map(|blocks| self.selected_blocks(blocks));
+        Ok(InitialTangentPoint {
+            coordinates,
+            t,
+            subset,
+        })
     }
 
     /// Carry one direction through the settled view and evaluate the residual there.
@@ -487,7 +517,13 @@ impl InitialProjectionModel<'_> {
             max_iters: self.max_iters,
         };
         let seed = self.runtime.settled_initial_tangent(point, v, settle)?;
-        self.eval_partial_initial_jacobian_v(&point.y, &point.p, point.t, &seed, out)
+        self.eval_partial_initial_jacobian_v(
+            &point.coordinates.y,
+            &point.coordinates.p,
+            point.t,
+            &seed,
+            out,
+        )
     }
 
     /// The initialization residual's JVP in the stored coordinates.
@@ -525,13 +561,7 @@ impl ScalarExecutionView<'_> {
         v: &[f64],
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
-        InitialProjectionModel {
-            runtime: *self,
-            tol: settle.tol,
-            max_iters: settle.max_iters,
-            refreshes_algebraic_reads: self.initial_rows_read_settled_view(),
-        }
-        .eval_initial_jacobian_v(y, p, t, v, None, out)
+        InitialProjectionModel::new(*self, settle).eval_initial_jacobian_v(y, p, t, v, None, out)
     }
 
     /// [`Self::eval_initial_residual_jacobian_v`] along each unit direction
@@ -545,13 +575,7 @@ impl ScalarExecutionView<'_> {
         columns: &[usize],
         out: &mut [Vec<f64>],
     ) -> Result<(), RuntimeSolveError> {
-        InitialProjectionModel {
-            runtime: *self,
-            tol: settle.tol,
-            max_iters: settle.max_iters,
-            refreshes_algebraic_reads: self.initial_rows_read_settled_view(),
-        }
-        .eval_initial_products(
+        InitialProjectionModel::new(*self, settle).eval_initial_products(
             (y, p, t),
             y.len() + p.len(),
             InitialDirections::units(columns),
@@ -758,7 +782,11 @@ impl ScalarExecutionView<'_> {
         v: &[f64],
         settle: AlgebraicSettle,
     ) -> Result<Vec<f64>, RuntimeSolveError> {
-        let (y, p, t) = (point.y.as_slice(), point.p.as_slice(), point.t);
+        let (y, p, t) = (
+            point.coordinates.y.as_slice(),
+            point.coordinates.p.as_slice(),
+            point.t,
+        );
         let initialization = &self.model.problem.initialization;
         let targets = initialization.update_targets();
         let updates = match (
@@ -790,7 +818,7 @@ impl ScalarExecutionView<'_> {
         };
         let refresh = &self.scalar.algebraic_refresh;
         let plan = match &point.subset {
-            Some((plan, indices)) => (plan, indices.as_slice()),
+            Some(selected) => selected.plan(),
             None => (
                 &refresh.simultaneous_plan,
                 refresh.simultaneous_block_indices.as_slice(),
@@ -1085,12 +1113,7 @@ impl ScalarExecutionView<'_> {
         let bindings_only = homotopy_parameter_index.is_none() && !plan.iterates_discretes;
         project_initial_variables_with_homotopy(
             InitialHomotopySystem {
-                model: &InitialProjectionModel {
-                    runtime: *self,
-                    tol,
-                    max_iters,
-                    refreshes_algebraic_reads: self.initial_rows_read_settled_view(),
-                },
+                model: &InitialProjectionModel::new(*self, AlgebraicSettle { tol, max_iters }),
                 t,
                 plan,
                 homotopy_parameter_index,

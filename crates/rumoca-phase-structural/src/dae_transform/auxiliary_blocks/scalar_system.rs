@@ -2,8 +2,6 @@
 
 mod affine;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use rumoca_ir_dae as dae;
@@ -11,101 +9,65 @@ use rumoca_ir_dae as dae;
 use super::linear_map::MaterializedSources;
 use super::tensor_expression::TensorExpression;
 use super::{AuxiliaryBlock, AuxiliarySystem};
-use affine::{AffineExpression, AffineProof, AffineSupport};
+use affine::{AffineExpression, AffinePlan};
 
-struct ScalarEquation {
-    residual: u32,
-    affine: AffineExpression,
-}
-
-/// A residual the affine support admits: the variables its decomposition
-/// carries terms for.
-struct SupportedRow<'dae> {
+struct SupportedRow<'dae, 'plan> {
     residual: dae::ExprId<'dae>,
-    support: Rc<BTreeSet<u32>>,
+    support: &'plan [u32],
 }
 
-/// Every residual's affine support from one pass, with the materialization
-/// answers at the supports' terminals, for the next pass of the same facts
-/// collection.
+/// Source-order residuals and their shared affine proof. Only terminal
+/// materialization can change between passes of the same facts collection.
 pub(super) struct CarriedSupports<'dae> {
-    rows: Vec<CarriedRow<'dae>>,
-    /// Every row's terminal once, with the answer the pass got.
-    answers: Vec<(u32, bool)>,
+    residuals: Vec<dae::ExprId<'dae>>,
+    plan: AffinePlan<'dae>,
 }
 
-struct CarriedRow<'dae> {
-    residual: dae::ExprId<'dae>,
-    support: Option<Rc<BTreeSet<u32>>>,
-    /// The nodes of the residual at which the support walk asks
-    /// `can_materialize`: by its structure, every scalar non-binder node that
-    /// is not a sign, a sum, a difference or a product.
-    terminals: Box<[u32]>,
+impl<'dae> CarriedSupports<'dae> {
+    fn new(view: dae::DaeView<'dae>) -> Self {
+        let residuals: Vec<_> = view
+            .continuous_owners()
+            .filter_map(|owner| match owner {
+                dae::ContinuousOwnerView::Residual { equation, .. } => Some(equation.residual()),
+                _ => None,
+            })
+            .collect();
+        let plan = AffinePlan::new(view, &residuals);
+        Self { residuals, plan }
+    }
+
+    fn rows(&self) -> Vec<SupportedRow<'dae, '_>> {
+        self.residuals
+            .iter()
+            .filter_map(|&residual| {
+                let support = self.plan.support(residual)?;
+                (!support.is_empty()).then_some(SupportedRow { residual, support })
+            })
+            .collect()
+    }
 }
 
-/// Square connected blocks of affine residuals. The blocks are found from
-/// each residual's affine support alone; coefficients are built only for the
-/// rows of a square block, the only rows a block reads. `earlier` is the
-/// previous pass of the same collection, whose supports are reused where they
-/// still hold; the supports of this pass are returned for the next.
+/// Only connected components with as many residuals as variables can define
+/// a block. Their support proof also determines which coefficients to build.
 pub(super) fn derive_systems<'dae>(
     sources: &mut MaterializedSources<'dae, '_>,
     blocks: &mut [Option<Arc<AuxiliaryBlock>>],
     earlier: Option<CarriedSupports<'dae>>,
 ) -> CarriedSupports<'dae> {
-    let carried = residual_supports(sources, earlier);
-    let rows: Vec<_> = carried
-        .rows
+    let mut carried = earlier.unwrap_or_else(|| CarriedSupports::new(sources.view));
+    carried.plan.refresh(sources);
+    let rows = carried.rows();
+    let square = square_components(&rows, sources.view.variable_count());
+    if square.is_empty() {
+        return carried;
+    }
+    let roots = square
         .iter()
-        .filter_map(|row| {
-            let support = row.support.clone()?;
-            (!support.is_empty()).then_some(SupportedRow {
-                residual: row.residual,
-                support,
-            })
-        })
-        .collect();
-    let mut incidence = BTreeMap::<u32, Vec<usize>>::new();
-    for (row, equation) in rows.iter().enumerate() {
-        for &variable in equation.support.iter() {
-            incidence.entry(variable).or_default().push(row);
-        }
-    }
-    let mut remaining: BTreeSet<_> = incidence.keys().copied().collect();
-    let mut square = Vec::new();
-    while let Some(first) = remaining.pop_first() {
-        let (variables, component) = connected_rows(first, &rows, &incidence, &mut remaining);
-        if variables.len() == component.len() {
-            square.push((variables, component));
-        }
-    }
-    let mut proof = AffineProof::new(sources);
-    #[cfg(debug_assertions)]
-    for row in &rows {
-        let proved = proof
-            .expression(row.residual)
-            .map(|affine| affine.terms.into_keys());
-        debug_assert!(
-            proved.is_some_and(|keys| keys.eq(row.support.iter().copied())),
-            "the affine support of residual {} is its decomposition's terms",
-            row.residual.index()
-        );
-    }
-    let mut equations = BTreeMap::new();
-    for &row in square.iter().flat_map(|(_, component)| component) {
-        let affine = proof
-            .expression(rows[row].residual)
-            .expect("a residual with an affine support has an affine decomposition");
-        equations.insert(
-            row,
-            ScalarEquation {
-                residual: rows[row].residual.index(),
-                affine,
-            },
-        );
-    }
+        .flat_map(|(_, component)| component)
+        .map(|&row| rows[row].residual);
+    let coefficients = carried.plan.coefficients(roots);
     for (variables, component) in square {
-        let block = source_block(sources, &equations, &variables, &component);
+        let block = source_block(sources, &rows, &coefficients, &variables, &component);
         if let Some(block) = block {
             let block = Arc::new(block);
             for variable in variables {
@@ -116,176 +78,85 @@ pub(super) fn derive_systems<'dae>(
     carried
 }
 
-/// Every residual's affine support. A support depends only on its residual's
-/// structure and the materialization answers at its terminals, so a row of
-/// `earlier` whose terminals all answer as they did keeps its support, and
-/// only the others are walked again.
-fn residual_supports<'dae>(
-    sources: &mut MaterializedSources<'dae, '_>,
-    earlier: Option<CarriedSupports<'dae>>,
-) -> CarriedSupports<'dae> {
-    let view = sources.view;
-    let Some(earlier) = earlier else {
-        let mut support = AffineSupport::new(sources);
-        let mut marks = TerminalMarks::new(view);
-        let rows: Vec<_> = view
-            .continuous_owners()
-            .filter_map(|owner| match owner {
-                dae::ContinuousOwnerView::Residual { equation, .. } => Some(equation.residual()),
-                _ => None,
-            })
-            .map(|residual| CarriedRow {
-                residual,
-                support: support.expression(residual),
-                terminals: marks.terminals(residual),
-            })
-            .collect();
-        let mut seen = vec![false; view.expression_count()];
-        let mut answers = Vec::new();
-        for &terminal in rows.iter().flat_map(|row| row.terminals.iter()) {
-            if !std::mem::replace(&mut seen[terminal as usize], true) {
-                answers.push((terminal, sources.can_materialize(terminal)));
-            }
-        }
-        return CarriedSupports { rows, answers };
-    };
-    let mut flipped = vec![false; view.expression_count()];
-    let answers: Vec<(u32, bool)> = earlier
-        .answers
-        .into_iter()
-        .map(|(terminal, earlier)| {
-            let answer = sources.can_materialize(terminal);
-            flipped[terminal as usize] = answer != earlier;
-            (terminal, answer)
-        })
-        .collect();
-    let mut support = AffineSupport::new(sources);
-    let rows = earlier
-        .rows
-        .into_iter()
-        .map(|row| {
-            if row
-                .terminals
-                .iter()
-                .any(|&terminal| flipped[terminal as usize])
-            {
-                CarriedRow {
-                    support: support.expression(row.residual),
-                    ..row
-                }
-            } else {
-                row
-            }
-        })
-        .collect();
-    CarriedSupports { rows, answers }
-}
-
-/// Finds residuals' terminals, visiting each shared node once per residual.
-struct TerminalMarks<'dae> {
-    view: dae::DaeView<'dae>,
-    stamp: u32,
-    marks: Vec<u32>,
-}
-
-impl<'dae> TerminalMarks<'dae> {
-    fn new(view: dae::DaeView<'dae>) -> Self {
-        Self {
-            view,
-            stamp: 0,
-            marks: vec![0; view.expression_count()],
+/// Declaration and row ordinals are dense. Visit each bipartite edge once
+/// from either end, restoring the source order of both sides before assembly.
+fn square_components(
+    rows: &[SupportedRow<'_, '_>],
+    variable_count: usize,
+) -> Vec<(Vec<u32>, Vec<usize>)> {
+    let mut incidence = vec![Vec::new(); variable_count];
+    for (row, equation) in rows.iter().enumerate() {
+        for &variable in equation.support {
+            incidence[variable as usize].push(row);
         }
     }
-
-    /// The nodes of `root` at which the support walk asks `can_materialize`,
-    /// sorted: it descends through signs, sums, differences and products of
-    /// scalar non-binder nodes and asks at every other scalar non-binder node.
-    fn terminals(&mut self, root: dae::ExprId<'dae>) -> Box<[u32]> {
-        self.stamp += 1;
-        let mut found = Vec::new();
-        let mut pending = vec![root];
-        while let Some(expression) = pending.pop() {
-            let slot = &mut self.marks[expression.index() as usize];
-            if *slot == self.stamp {
-                continue;
-            }
-            *slot = self.stamp;
-            let node = self.view.expression(expression).unwrap();
-            if !node.value_type().is_scalar() || node.binder_domain().is_some() {
-                continue;
-            }
-            match node.operation() {
-                dae::ExpressionOperation::Unary {
-                    operator: dae::UnaryOperator::Plus | dae::UnaryOperator::Negate,
-                    operand,
-                } => pending.push(operand),
-                dae::ExpressionOperation::Binary {
-                    operator:
-                        dae::BinaryOperator::Add
-                        | dae::BinaryOperator::Subtract
-                        | dae::BinaryOperator::Multiply,
-                    lhs,
-                    rhs,
-                } => pending.extend([rhs, lhs]),
-                _ => found.push(expression.index()),
-            }
+    let mut visited = vec![false; rows.len()];
+    let mut square = Vec::new();
+    let mut pending = Vec::new();
+    for first in 0..variable_count {
+        if incidence[first].is_empty() {
+            continue;
         }
-        found.sort_unstable();
-        found.into()
+        let (mut variables, mut component) =
+            collect_component(first, rows, &mut incidence, &mut visited, &mut pending);
+        if variables.len() == component.len() {
+            variables.sort_unstable();
+            component.sort_unstable();
+            square.push((variables, component));
+        }
     }
+    square
 }
 
-fn connected_rows(
-    first: u32,
-    rows: &[SupportedRow<'_>],
-    incidence: &BTreeMap<u32, Vec<usize>>,
-    remaining: &mut BTreeSet<u32>,
-) -> (BTreeSet<u32>, BTreeSet<usize>) {
-    let mut variables = BTreeSet::from([first]);
-    let mut selected = BTreeSet::new();
-    let mut pending = vec![first];
+fn collect_component(
+    first: usize,
+    rows: &[SupportedRow<'_, '_>],
+    incidence: &mut [Vec<usize>],
+    visited: &mut [bool],
+    pending: &mut Vec<usize>,
+) -> (Vec<u32>, Vec<usize>) {
+    pending.push(first);
+    let mut variables = Vec::new();
+    let mut component = Vec::new();
     while let Some(variable) = pending.pop() {
-        for &row in &incidence[&variable] {
-            if !selected.insert(row) {
-                continue;
+        if incidence[variable].is_empty() {
+            continue;
+        }
+        variables.push(variable as u32);
+        for row in incidence[variable].drain(..) {
+            if !std::mem::replace(&mut visited[row], true) {
+                component.push(row);
+                pending.extend(rows[row].support.iter().map(|&id| id as usize));
             }
-            discover_variables(&rows[row], &mut variables, remaining, &mut pending);
         }
     }
-    (variables, selected)
-}
-
-fn discover_variables(
-    row: &SupportedRow<'_>,
-    variables: &mut BTreeSet<u32>,
-    remaining: &mut BTreeSet<u32>,
-    pending: &mut Vec<u32>,
-) {
-    for &variable in row.support.iter() {
-        if variables.insert(variable) {
-            remaining.remove(&variable);
-            pending.push(variable);
-        }
-    }
+    (variables, component)
 }
 
 fn source_block(
     sources: &mut MaterializedSources<'_, '_>,
-    rows: &BTreeMap<usize, ScalarEquation>,
-    variables: &BTreeSet<u32>,
-    selected: &BTreeSet<usize>,
+    rows: &[SupportedRow<'_, '_>],
+    coefficients: &[Option<Box<AffineExpression>>],
+    variables: &[u32],
+    selected: &[usize],
 ) -> Option<AuxiliaryBlock> {
+    let equations: Vec<_> = selected
+        .iter()
+        .map(|&row| {
+            coefficients[rows[row].residual.index() as usize]
+                .as_deref()
+                .expect("a residual with an affine support has an affine decomposition")
+        })
+        .collect();
     let matrix = TensorExpression::Array(
-        selected
+        equations
             .iter()
-            .map(|&row| {
+            .map(|row| {
                 TensorExpression::Array(
                     variables
                         .iter()
                         .map(|variable| {
-                            rows[&row]
-                                .affine
-                                .terms
+                            row.terms
                                 .get(variable)
                                 .cloned()
                                 .unwrap_or_else(affine::zero)
@@ -296,9 +167,9 @@ fn source_block(
             .collect(),
     );
     let rhs = TensorExpression::Array(
-        selected
+        equations
             .iter()
-            .map(|&row| TensorExpression::Negate(Box::new(rows[&row].affine.offset.clone())))
+            .map(|row| TensorExpression::Negate(Box::new(row.offset.clone())))
             .collect(),
     );
     AuxiliaryBlock::derive(
@@ -306,8 +177,11 @@ fn source_block(
         *variables.first()?,
         u32::try_from(variables.len()).ok()?,
         AuxiliarySystem::Scalars {
-            variables: variables.iter().copied().collect(),
-            residuals: selected.iter().map(|&row| rows[&row].residual).collect(),
+            variables: variables.into(),
+            residuals: selected
+                .iter()
+                .map(|&row| rows[row].residual.index())
+                .collect(),
             matrix,
             rhs,
         },

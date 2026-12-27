@@ -62,6 +62,7 @@ mod inert_states;
 mod initial_pins;
 mod inline_calls;
 mod input_derivatives;
+mod instance_parameters;
 mod lc_repair;
 mod loop_guards;
 pub use loop_guards::{UnlocalizableGuard, own_loop_guarded_relations, unlocalizable_loop_guards};
@@ -141,6 +142,7 @@ pub use self::inert_states::demote_inert_states;
 pub use self::initial_pins::{InitialValuePin, InitialValueRole, PinTerm};
 pub use self::inline_calls::{inline_annotated_calls, inline_formal_calls};
 pub use self::input_derivatives::{add_input_derivatives, unread_input_derivatives};
+pub use self::instance_parameters::bind_instance_parameters;
 pub use self::observation::{
     ReductionCandidateGroup, ReductionIdentity, ReductionLane, ReductionOutcome, ReductionRecord,
     ReductionReport, ReductionSnapshot, ReductionStop, UnmatchedKind, UnmatchedName,

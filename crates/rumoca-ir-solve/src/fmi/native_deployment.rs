@@ -81,11 +81,11 @@ impl FmiNativeDeploymentView {
         for variable in root.metadata().variables() {
             check_getter(inputs.schedule(), variable)?;
         }
-        // Complete native schedule issuance already refuses state/event obligations.
-        // It is not permission to publish synthetic derivative/indicator accessors.
-        if !root.metadata().state_variable_indices().is_empty() {
+        if inputs.schedule().derivative_count()
+            != root.model().problem.solve_layout.state_scalar_count()
+        {
             return Err(NativeDeploymentError::Profile(
-                "native publication has no derivative accessor",
+                "native derivative accessor does not cover the state vector",
             ));
         }
         let capabilities = FmiDeploymentCapabilities {
@@ -122,6 +122,11 @@ impl FmiNativeDeploymentView {
         schedule: &NativeRefreshAssignmentSchedule,
         pairs: &[FmiCarryPair],
     ) -> Result<(Self, crate::NativeCarriedState), NativeDeploymentError> {
+        if schedule.derivative_count() != 0 && !pairs.is_empty() {
+            return Err(NativeDeploymentError::Profile(
+                "continuous FMI state cannot also use carried feedback",
+            ));
+        }
         let variable = |reference: u32| {
             self.variables()
                 .iter()

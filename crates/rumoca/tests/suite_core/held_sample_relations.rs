@@ -147,3 +147,91 @@ end SlowPulse;
         assert_eq!(result.data[index].last(), Some(&expected), "{name}");
     }
 }
+
+#[test]
+fn a_held_boolean_controls_which_relation_crossings_are_observable() {
+    for operator in ["or", "and"] {
+        let source = format!(
+            "model HeldComparison
+               Real x(start=-0.5, fixed=true);
+               Boolean b(start=false, fixed=true);
+             equation
+               der(x) = 1;
+               b = (x >= 0) {operator} pre(b);
+             end HeldComparison;"
+        );
+        let compiled = Compiler::new()
+            .model("HeldComparison")
+            .compile_str(&source, "HeldComparison.mo")
+            .unwrap();
+        compiled.dae.inspect(|view| {
+            let mut roots = view.roots();
+            let (_, root) = roots.next().expect("the state relation is retained");
+            let comparison = view.relation(root.relation()).unwrap().expression();
+            assert!(view.model_activation_guard(comparison).is_some());
+            assert!(roots.next().is_none());
+        });
+        let model =
+            rumoca_sim::lower_dae_for_simulation(&compiled.dae, &SimOptions::default()).unwrap();
+        let runtime = rumoca_solver::SolveRuntime::new(&model).unwrap();
+        let [held] = model.problem.solve_layout.pre_param_bindings.as_slice() else {
+            panic!("one pre-value for b")
+        };
+        for previous in [false, true] {
+            let mut params = model.parameters.to_vec();
+            params[held.dest_p_index] = f64::from(previous);
+            let indicators = [-0.5, 0.5].map(|x| {
+                let roots = runtime
+                    .eval_root_conditions(0.0, &[x], &params, 1e-10, 64)
+                    .unwrap();
+                assert_eq!(roots.len(), 1);
+                roots[0]
+            });
+            assert_eq!(
+                indicators[0].is_sign_positive() != indicators[1].is_sign_positive(),
+                previous == (operator == "and"),
+                "{operator} pre({previous}) gave {indicators:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_latch_rearms_after_reset_without_losing_the_next_crossing() {
+    let source = r#"
+        model Rearmed
+          Real x(start=-0.5, fixed=true);
+          Boolean b(start=false, fixed=true);
+        equation
+          der(x) = 1;
+          b = (time < 1 or time >= 2) and (x*(x-1)*(x-2) >= 0 or pre(b));
+        end Rearmed;
+    "#;
+    let compiled = Compiler::new()
+        .model("Rearmed")
+        .compile_str(source, "Rearmed.mo")
+        .unwrap();
+    let result = simulate_dae(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 3.0,
+            dt: Some(0.1),
+            ..SimOptions::default()
+        },
+    )
+    .unwrap();
+    let b = result.names.iter().position(|name| name == "b").unwrap();
+    let edges = result.data[b]
+        .windows(2)
+        .zip(&result.times[1..])
+        .filter(|(pair, _)| pair[0] != pair[1])
+        .map(|(pair, &time)| (time, pair[1]))
+        .collect::<Vec<_>>();
+    assert_eq!(edges.len(), 3, "{edges:?}");
+    for ((time, value), (expected, side)) in
+        edges.into_iter().zip([(0.5, 1.0), (1.0, 0.0), (2.5, 1.0)])
+    {
+        assert!((time - expected).abs() < 1e-6, "event at {time}");
+        assert_eq!(value, side);
+    }
+}

@@ -291,6 +291,6 @@ fn affine_stencil_reads_only_previous_family_and_rejects_neighbor_targets() {
 fn continuous_node(stage: &NativeRefreshAssignmentStage) -> usize {
     match stage.source() {
         NativeStageSource::Continuous { node } => node,
-        NativeStageSource::Discrete { row } => panic!("discrete row {row} has no continuous node"),
+        source => panic!("{source:?} has no continuous node"),
     }
 }

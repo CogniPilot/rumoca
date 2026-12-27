@@ -153,6 +153,7 @@ fn when_elsewhen_retains_one_owner_and_ordered_branch_spans() {
         &ast::QualifiedName::new(),
         owner_span,
         None,
+        &mut Vec::new(),
     )
     .expect("flatten one when/elsewhen owner");
 
@@ -186,6 +187,7 @@ fn when_producer_rejects_an_empty_branch_list() {
         &ast::QualifiedName::new(),
         span,
         None,
+        &mut Vec::new(),
     )
     .expect_err("source when owner requires its first branch");
 
@@ -231,6 +233,7 @@ fn when_chain_still_rejects_mismatched_dynamic_branch_targets() {
         &ast::QualifiedName::new(),
         owner_span,
         None,
+        &mut Vec::new(),
     )
     .expect_err("dynamic branches with different targets violate EQN-013");
 
@@ -266,6 +269,7 @@ fn mutually_exclusive_when_if_branches_may_define_the_same_target() {
         &ast::QualifiedName::new(),
         span,
         None,
+        &mut Vec::new(),
     )
     .expect("alternative conditional branches contribute one target definition");
 }
@@ -290,8 +294,15 @@ fn structural_false_when_if_ignores_inactive_duplicate_target() {
         ],
     }];
 
-    let chain = flatten_when_blocks(&ctx, &blocks, &ast::QualifiedName::new(), span, None)
-        .expect("the inactive structural x definition must not collide");
+    let chain = flatten_when_blocks(
+        &ctx,
+        &blocks,
+        &ast::QualifiedName::new(),
+        span,
+        None,
+        &mut Vec::new(),
+    )
+    .expect("the inactive structural x definition must not collide");
     let targets = collect_when_eq_targets(&chain.first().equations);
     assert_eq!(
         targets,
@@ -329,6 +340,7 @@ fn duplicate_flat_summary_reports_second_span_and_producer_rejects() {
         &ast::QualifiedName::new(),
         second,
         None,
+        &mut Vec::new(),
     )
     .expect_err("the Flat producer validates each completed branch");
     assert!(matches!(
@@ -438,6 +450,7 @@ fn for_expansion_cannot_define_one_scalar_target_twice() {
         &ast::QualifiedName::new(),
         span,
         None,
+        &mut Vec::new(),
     )
     .expect_err("expanded iterations cannot repeatedly define one scalar target");
 
@@ -474,6 +487,7 @@ fn function_call_outputs_must_be_unique_within_one_tuple() {
         &ast::QualifiedName::new(),
         span,
         None,
+        &mut Vec::new(),
     )
     .expect_err("one tuple cannot name the same output target twice");
 
@@ -503,6 +517,7 @@ fn when_assert_preserves_optional_level() {
         &ast::QualifiedName::new(),
         span,
         None,
+        &mut Vec::new(),
     )
     .expect("source assert is a checked when action");
 
@@ -658,6 +673,7 @@ fn nested_when_if_rejects_mismatched_explicit_else_target() {
         &ast::QualifiedName::new(),
         span,
         None,
+        &mut Vec::new(),
     )
     .expect_err("one if plus else must compare target sets");
 
@@ -677,6 +693,7 @@ fn nested_when_if_rejects_missing_first_condition_block() {
         &ast::QualifiedName::new(),
         span,
         None,
+        &mut Vec::new(),
     )
     .expect_err("malformed if-equation cannot select an else without a first condition");
 
@@ -701,6 +718,7 @@ fn nested_when_if_distinguishes_absent_from_explicit_empty_else() {
         &ast::QualifiedName::new(),
         span,
         None,
+        &mut Vec::new(),
     )
     .expect("an absent else remains absent");
     let [absent] = absent.as_slice() else {
@@ -721,6 +739,7 @@ fn nested_when_if_distinguishes_absent_from_explicit_empty_else() {
         &ast::QualifiedName::new(),
         span,
         None,
+        &mut Vec::new(),
     )
     .expect_err("an explicit empty else has an empty target set");
     assert!(matches!(
@@ -773,6 +792,7 @@ fn assignment_target_error_uses_invalid_lhs_span() {
         &ast::QualifiedName::new(),
         span,
         None,
+        &mut Vec::new(),
     )
     .expect_err("non-reference LHS should fail");
 
@@ -833,6 +853,7 @@ fn when_for_equation_expands_all_index_ranges() {
         &ast::QualifiedName::new(),
         blocks[0].cond.span(),
         None,
+        &mut Vec::new(),
     )
     .expect("resolved references retain source spans and issued iterator identities");
     for (equation, (i, j)) in expanded.iter().zip([(1, 1), (1, 2), (2, 1), (2, 2)]) {
@@ -893,4 +914,105 @@ fn when_for_equation_expands_all_index_ranges() {
     assert!(targets.contains("1,2"));
     assert!(targets.contains("2,1"));
     assert!(targets.contains("2,2"));
+}
+
+fn guarded_print(conversion: &str) -> ast::Equation {
+    let span = test_span();
+    let half = ast::Expression::Binary {
+        op: rumoca_core::OpBinary::Div,
+        lhs: Arc::new(ast::Expression::FunctionCall {
+            comp: comp_ref(conversion),
+            args: vec![var_expr("p")],
+            is_partial_application: false,
+            span,
+        }),
+        rhs: Arc::new(int_expr(2)),
+        span,
+    };
+    ast::Equation::If {
+        cond_blocks: vec![ast::EquationBlock {
+            cond: ast::Expression::Binary {
+                op: rumoca_core::OpBinary::Ge,
+                lhs: Arc::new(half),
+                rhs: Arc::new(int_expr(0)),
+                span,
+            },
+            eqs: vec![ast::Equation::FunctionCall {
+                comp: comp_ref("print"),
+                args: vec![int_expr(1)],
+                span,
+            }],
+        }],
+        else_block: None,
+    }
+}
+
+#[test]
+fn only_an_inactive_structural_integer_guard_can_remove_a_when_call() {
+    let run = |conversion: &str, value: f64, structural: bool| {
+        let mut ctx = crate::Context::default();
+        ctx.values.reals_mut().insert("part.p".into(), value);
+        if structural {
+            ctx.structural_params.insert("part.p".into());
+        } else {
+            ctx.non_structural_params.insert("part.p".into());
+        }
+        let mut selections = Vec::new();
+        let body = flatten_when_body_equation(
+            &ctx,
+            &guarded_print(conversion),
+            &ast::QualifiedName::from_dotted("part"),
+            test_span(),
+            None,
+            &mut selections,
+        )?;
+        Ok::<_, FlattenError>((body, selections))
+    };
+    // integer(-0.5)/2 = -0.5, so the nonnegative branch cannot execute.
+    let (body, selections) = run("integer", -0.5, true).unwrap();
+    assert!(body.is_empty());
+    let [selection] = selections.as_slice() else {
+        panic!("expected the guard to retain its parameter dependency");
+    };
+    assert_eq!(
+        selection.kind,
+        flat::StructuralParameterUse::BranchSelection
+    );
+    assert_eq!(selection.references, [vec!["part.p", "p"]]);
+    for result in [
+        run("integer", 0.5, true),
+        run("integer", -0.5, false),
+        run("integer", -1.0e30, true),
+        run("other.integer", -0.5, true),
+    ] {
+        let error = result.expect_err("the call remains reachable");
+        assert!(error.to_string().contains("print()"), "{error}");
+    }
+}
+
+#[test]
+fn when_selection_records_only_the_guards_up_to_the_chosen_branch() {
+    let mut ctx = crate::Context::default();
+    let branches = [("first", false), ("second", true), ("never", true)].map(|(name, value)| {
+        ctx.structural_params.insert(name.into());
+        ctx.values.booleans_mut().insert(name.into(), value);
+        ast::EquationBlock {
+            cond: var_expr(name),
+            eqs: vec![assignment("y", 1)],
+        }
+    });
+    let mut selections = Vec::new();
+    let equations = flatten_when_if_equation(
+        &ctx,
+        &branches,
+        &None,
+        &ast::QualifiedName::new(),
+        test_span(),
+        None,
+        &mut selections,
+    )
+    .unwrap();
+    assert_eq!(equations.len(), 1);
+    assert_eq!(selections.len(), 1);
+    assert_eq!(selections[0].references, [vec!["first"], vec!["second"]]);
 }

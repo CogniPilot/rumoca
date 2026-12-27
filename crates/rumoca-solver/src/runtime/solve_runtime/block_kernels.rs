@@ -1,16 +1,7 @@
-//! Fused kernels of affine projection blocks: each block's residual programs,
-//! and the directional programs of the same rows, compiled by the execution
-//! backend into one native entry each, so one residual pass or one
-//! directional pass over the block is one call instead of one call per row.
-//!
-//! A kernel holds the block rows' canonical programs unchanged, in block row
-//! order, one output each, so it computes exactly the values the per-row
-//! compiled evaluation computes (a block residual split partitions the same
-//! operations in the same order). The per-row compiled evaluation runs a
-//! lazily planned program through its compiled entry as well, so only a row of
-//! a program with several outputs leaves its block without a kernel.
+//! One native call per affine block pass. Solve IR places the selected
+//! results in block order, followed by any unused outputs of their programs.
 
-use std::cell::RefCell;
+use std::cell::{LazyCell, RefCell};
 use std::rc::Rc;
 
 use rumoca_ir_solve as solve;
@@ -23,9 +14,26 @@ use super::{
 /// The fused kernels of one affine projection block.
 #[derive(Default)]
 pub(crate) struct BlockKernels {
-    residual: Option<Rc<dyn CompiledSolveExpression>>,
-    jacobian_v: Option<Rc<dyn CompiledSolveJacobianExpression>>,
+    residual: Option<Entry<dyn CompiledSolveExpression>>,
+    jacobian_v: Option<Entry<dyn CompiledSolveJacobianExpression>>,
+    rows: usize,
     staged: RefCell<Vec<f64>>,
+}
+
+struct Entry<C: ?Sized> {
+    code: Rc<C>,
+    outputs: usize,
+}
+
+impl<C: ?Sized> Entry<C> {
+    fn prepare(
+        programs: solve::ScalarProgramBlock,
+        compile: impl FnOnce(solve::ScalarProgramBlock) -> Option<Rc<C>>,
+    ) -> Option<Self> {
+        let outputs = programs.output_count();
+        let code = compile(programs)?;
+        Some(Self { code, outputs })
+    }
 }
 
 /// The programs and compiled owners the kernels are built from.
@@ -56,10 +64,12 @@ impl BlockKernels {
         tables: &[rumoca_core::ExternalTableData],
         out: &mut [f64],
     ) -> bool {
-        let Some(code) = &self.residual else {
+        let Some(entry) = &self.residual else {
             return false;
         };
-        self.staged_call(out, |staged| code.call(y, p, t, tables, staged).is_ok())
+        self.staged_call(out, entry.outputs, |staged| {
+            entry.code.call(y, p, t, tables, staged).is_ok()
+        })
     }
 
     /// The block rows' directional derivatives at `(y, p, t)` along
@@ -71,24 +81,32 @@ impl BlockKernels {
         tables: &[rumoca_core::ExternalTableData],
         out: &mut [f64],
     ) -> bool {
-        let Some(code) = &self.jacobian_v else {
+        let Some(entry) = &self.jacobian_v else {
             return false;
         };
-        self.staged_call(out, |staged| {
-            code.call(y, p, t, seed, tables, staged).is_ok()
+        self.staged_call(out, entry.outputs, |staged| {
+            entry.code.call(y, p, t, seed, tables, staged).is_ok()
         })
     }
 
     /// Publish `call`'s outputs only when it succeeds with finite values.
-    fn staged_call(&self, out: &mut [f64], call: impl FnOnce(&mut [f64]) -> bool) -> bool {
+    fn staged_call(
+        &self,
+        out: &mut [f64],
+        outputs: usize,
+        call: impl FnOnce(&mut [f64]) -> bool,
+    ) -> bool {
+        if self.rows != out.len() || outputs < self.rows {
+            return false;
+        }
         let Ok(mut staged) = self.staged.try_borrow_mut() else {
             return false;
         };
-        staged.resize(out.len(), 0.0);
+        staged.resize(outputs, 0.0);
         if !call(&mut staged) || staged.iter().any(|value| !value.is_finite()) {
             return false;
         }
-        out.copy_from_slice(&staged);
+        out.copy_from_slice(&staged[..self.rows]);
         true
     }
 }
@@ -100,6 +118,8 @@ pub(super) fn block_kernels(
     sources: &BlockKernelSources<'_>,
     backend: Option<&dyn SolveExecutionBackend>,
 ) -> Box<[Option<Rc<BlockKernels>>]> {
+    let residual_source = LazyCell::new(|| kernel_source(sources.residual));
+    let jacobian_source = LazyCell::new(|| sources.jacobian_v.and_then(kernel_source));
     sources
         .plan
         .blocks
@@ -111,17 +131,21 @@ pub(super) fn block_kernels(
             if block.rows.len() < 2 || !sources.owners.algebraic_projection_block_is_affine(index) {
                 return None;
             }
-            let (analysis, canonical) = sources.residual;
-            let residual = block_programs(block, analysis, canonical)
-                .and_then(|programs| backend.compile_expression(&programs).ok());
-            let jacobian_v = sources.jacobian_v.and_then(|(analysis, canonical)| {
-                let programs = block_programs(block, analysis, canonical)?;
-                backend.compile_jacobian_expression(&programs).ok()
+            let residual = residual_source.as_ref().and_then(|source| {
+                Entry::prepare(source.for_rows(&block.rows)?, |programs| {
+                    backend.compile_expression_batch(programs).ok().flatten()
+                })
+            });
+            let jacobian_v = jacobian_source.as_ref().and_then(|source| {
+                Entry::prepare(source.for_rows(&block.rows)?, |programs| {
+                    backend.compile_jacobian_expression(&programs).ok()
+                })
             });
             (residual.is_some() || jacobian_v.is_some()).then(|| {
                 Rc::new(BlockKernels {
                     residual,
                     jacobian_v,
+                    rows: block.rows.len(),
                     staged: RefCell::new(Vec::with_capacity(block.rows.len())),
                 })
             })
@@ -129,24 +153,10 @@ pub(super) fn block_kernels(
         .collect()
 }
 
-/// The block rows' programs of `canonical`, in block row order, one output
-/// each; `None` when a row has no program there or shares a program with
-/// several outputs.
-fn block_programs(
-    block: &solve::AlgebraicProjectionBlock,
-    analysis: ProgramAnalysis<'_>,
-    canonical: &solve::ScalarProgramBlock,
-) -> Option<solve::ScalarProgramBlock> {
-    let mut programs = Vec::with_capacity(block.rows.len());
-    let mut spans = Vec::with_capacity(block.rows.len());
-    for &row in &block.rows {
-        let (program, offset) = analysis.row_output_position(row)?;
-        let ops = canonical.program(program)?;
-        if offset != 0 || solve::ScalarProgramBlock::program_output_count(ops) != 1 {
-            return None;
-        }
-        programs.push(ops.to_vec());
-        spans.push(analysis.program_span(program)?);
-    }
-    solve::ScalarProgramBlock::with_program_spans(programs, spans).ok()
+fn kernel_source<'a>(
+    (analysis, canonical): (ProgramAnalysis<'_>, &'a solve::ScalarProgramBlock),
+) -> Option<solve::ProjectionKernelSource<'a>> {
+    analysis
+        .shares_program_owner(canonical)
+        .then(|| solve::ProjectionKernelSource::new(canonical))
 }

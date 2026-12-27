@@ -106,6 +106,39 @@ impl ProgramLowerer<'_, '_> {
     }
 }
 
+/// Count both sides of a branch against one code size limit. A map or fold
+/// can do unbounded work relative to its instruction count. Keep it at the
+/// shared entry where equal inputs can reuse the complete checked result.
+struct InlineBudget(usize);
+
+impl solve::SolveVisitor for InlineBudget {
+    type Error = ();
+
+    fn visit_typed_operation(
+        &mut self,
+        _program: &solve::TypedProgram,
+        _index: usize,
+        issued: &solve::SolveSpannedOperation,
+    ) -> Result<(), Self::Error> {
+        use solve::SolveOperation as Op;
+        match issued.operation() {
+            Op::Map { .. }
+            | Op::Fold { .. }
+            | Op::CheckAssertion { .. }
+            | Op::AssignedState { .. }
+            | Op::AssignedConditional { .. } => Err(()),
+            _ => {
+                self.0 = self.0.checked_sub(1).ok_or(())?;
+                Ok(())
+            }
+        }
+    }
+}
+
+pub(super) fn fits_inline_budget(program: &solve::TypedProgram, limit: usize) -> bool {
+    solve::walk_typed_program(&mut InlineBudget(limit), program).is_ok()
+}
+
 /// The callee of a call that is lowered in place of the call: a
 /// non-recursive owner that publishes no predicates and asserts nothing,
 /// below a size that keeps the caller's code bounded.
@@ -120,17 +153,8 @@ pub(super) fn inline_callee<'t>(
     }
     let callee = table.owner(owner)?;
     let body = callee.body();
-    let asserts = body.operations().iter().any(|operation| {
-        matches!(
-            operation.operation(),
-            solve::SolveOperation::CheckAssertion { .. }
-                | solve::SolveOperation::AssignedState { .. }
-                | solve::SolveOperation::AssignedConditional { .. }
-        )
-    });
-    (!asserts
-        && !publishes_predicates(callee)
-        && body.operations().len() <= 4000
+    (!publishes_predicates(callee)
+        && fits_inline_budget(body, 4000)
         && body.assigned_state_inputs().is_empty()
         && body.assigned_state_outputs().is_empty()
         && callee.inputs().len() == arguments.len()

@@ -1064,11 +1064,50 @@ pub(super) fn holonomic_constraints(view: dae::DaeView<'_>) -> Vec<HolonomicCons
         .collect()
 }
 
+/// Value materialization depends only on this immutable fact set. Each
+/// differentiation root still needs its own visit epoch, excluded equation
+/// and derivative anchors.
+struct HolonomicProofBatch<'facts> {
+    facts: &'facts DifferentiationFacts,
+    scratch: HolonomicProofScratch,
+    values: MaterializedAnchors<'facts>,
+}
+
+impl<'facts> HolonomicProofBatch<'facts> {
+    fn new(facts: &'facts DifferentiationFacts, expression_count: usize) -> Self {
+        Self {
+            facts,
+            scratch: HolonomicProofScratch::new(expression_count),
+            values: MaterializedAnchors::new(facts),
+        }
+    }
+
+    fn walk<'dae>(
+        &mut self,
+        view: dae::DaeView<'dae>,
+        excluded_residual: u32,
+        derivative_anchors: DerivativeAnchors,
+    ) -> HolonomicProofWalk<'_, 'facts, 'dae> {
+        self.scratch.begin_root();
+        HolonomicProofWalk {
+            view,
+            facts: self.facts,
+            excluded_residual,
+            derivative_anchors,
+            anchored_states: Vec::new(),
+            function_context: FunctionCallContext::default(),
+            scratch: &mut self.scratch,
+            values: &mut self.values,
+            smooth_order: None,
+        }
+    }
+}
+
 pub(super) fn index_reduction_constraints(
     view: dae::DaeView<'_>,
     facts: &DifferentiationFacts,
 ) -> Vec<HolonomicConstraint> {
-    let mut scratch = HolonomicProofScratch::new(view.expression_count());
+    let mut batch = HolonomicProofBatch::new(facts, view.expression_count());
     view.continuous_owners()
         .enumerate()
         .flat_map(|(owner_ordinal, owner)| {
@@ -1098,23 +1137,21 @@ pub(super) fn index_reduction_constraints(
             };
             residuals
                 .flat_map(|(body_ordinal, residual)| {
-                    let ordinary =
-                        holonomic_differentiation_proofs(view, facts, &mut scratch, residual)
-                            .into_iter()
-                            .map(move |proof| HolonomicConstraint {
-                                owner_ordinal,
-                                body_ordinal,
-                                residual: residual.index(),
-                                owner,
-                                proof,
-                                lifted_algebraic: None,
-                            });
+                    let ordinary = holonomic_differentiation_proofs(view, &mut batch, residual)
+                        .into_iter()
+                        .map(move |proof| HolonomicConstraint {
+                            owner_ordinal,
+                            body_ordinal,
+                            residual: residual.index(),
+                            owner,
+                            proof,
+                            lifted_algebraic: None,
+                        });
                     let lifted = causal_definition(view, facts, residual).and_then(
                         |(algebraic, definition)| {
                             let proof = prove_algebraic_lift_differentiation(
                                 view,
-                                facts,
-                                &mut scratch,
+                                &mut batch,
                                 definition,
                                 (residual.index(), algebraic.index()),
                             );
@@ -1147,14 +1184,14 @@ pub(super) fn index_reduction_constraints(
 /// an algebraic observation; declaration counts do not establish independence.
 fn holonomic_differentiation_proofs<'dae>(
     view: dae::DaeView<'dae>,
-    facts: &DifferentiationFacts,
-    scratch: &mut HolonomicProofScratch,
+    batch: &mut HolonomicProofBatch<'_>,
     residual: dae::ExprId<'dae>,
 ) -> Vec<HolonomicDifferentiationProof> {
+    let facts = batch.facts;
     if is_materialized_definition(view, facts, residual) {
         return Vec::new();
     }
-    if let Some(proof) = prove_holonomic_differentiation(view, facts, scratch, residual, None) {
+    if let Some(proof) = prove_holonomic_differentiation(view, batch, residual, None) {
         return vec![proof];
     }
     let count = view
@@ -1164,7 +1201,7 @@ fn holonomic_differentiation_proofs<'dae>(
     (0..count)
         .filter_map(|scalar| {
             let component = ComponentConstraint::derive(view, facts, residual, scalar)?;
-            prove_holonomic_differentiation(view, facts, scratch, residual, Some(component))
+            prove_holonomic_differentiation(view, batch, residual, Some(component))
         })
         .collect()
 }
@@ -1201,22 +1238,11 @@ fn is_materialized_definition<'dae>(
 
 fn prove_holonomic_differentiation<'dae>(
     view: dae::DaeView<'dae>,
-    facts: &DifferentiationFacts,
-    scratch: &mut HolonomicProofScratch,
+    batch: &mut HolonomicProofBatch<'_>,
     residual: dae::ExprId<'dae>,
     component: Option<ComponentConstraint>,
 ) -> Option<HolonomicDifferentiationProof> {
-    scratch.begin_root();
-    let mut walk = HolonomicProofWalk {
-        view,
-        facts,
-        excluded_residual: residual.index(),
-        derivative_anchors: DerivativeAnchors::Affine,
-        anchored_states: Vec::new(),
-        function_context: FunctionCallContext::default(),
-        scratch,
-        smooth_order: None,
-    };
+    let mut walk = batch.walk(view, residual.index(), DerivativeAnchors::Affine);
     let leaves = component
         .as_ref()
         .map_or_else(|| vec![residual.index()], ComponentConstraint::leaves);
@@ -1232,9 +1258,8 @@ fn prove_holonomic_differentiation<'dae>(
     }
     let mut value_visited = VisitMarks::default();
     if !leaves.iter().all(|&leaf| {
-        can_materialize_holonomic_value(
+        walk.values.can_materialize_in_context(
             view,
-            facts,
             leaf,
             &mut value_visited,
             &FunctionCallContext::default(),
@@ -1251,7 +1276,7 @@ fn prove_holonomic_differentiation<'dae>(
         if leaves.iter().all(|&leaf| {
             has_state_only_first_derivative(
                 view,
-                facts,
+                walk.facts,
                 leaf,
                 &mut derivative_visited,
                 &mut derivative_states,
@@ -1312,11 +1337,11 @@ fn causal_definition<'dae>(
 
 fn prove_algebraic_lift_differentiation<'dae>(
     view: dae::DaeView<'dae>,
-    facts: &DifferentiationFacts,
-    scratch: &mut HolonomicProofScratch,
+    batch: &mut HolonomicProofBatch<'_>,
     definition: dae::ExprId<'dae>,
     lifted: (u32, u32),
 ) -> Option<HolonomicDifferentiationProof> {
+    let facts = batch.facts;
     let value = if super::equalities::additive_operands(view, definition).is_some() {
         Some(std::sync::Arc::new(
             facts
@@ -1326,17 +1351,7 @@ fn prove_algebraic_lift_differentiation<'dae>(
     } else {
         None
     };
-    scratch.begin_root();
-    let mut walk = HolonomicProofWalk {
-        view,
-        facts,
-        excluded_residual: lifted.0,
-        derivative_anchors: DerivativeAnchors::Exact,
-        anchored_states: Vec::new(),
-        function_context: FunctionCallContext::default(),
-        scratch,
-        smooth_order: None,
-    };
+    let mut walk = batch.walk(view, lifted.0, DerivativeAnchors::Exact);
     let sources = value.as_ref().map_or_else(
         || vec![definition.index()],
         |value| value.sources().collect(),
@@ -1348,9 +1363,8 @@ fn prove_algebraic_lift_differentiation<'dae>(
     }
     let mut value_visited = VisitMarks::default();
     if !sources.iter().all(|&source| {
-        can_materialize_holonomic_value(
+        walk.values.can_materialize_in_context(
             view,
-            facts,
             view.expression_id(source as usize).unwrap(),
             &mut value_visited,
             &FunctionCallContext::default(),

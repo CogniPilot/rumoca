@@ -34,30 +34,39 @@ fn reference(variables: &[rumoca_ir_solve::fmi::FmiVariable], name: &str) -> u32
         .value_reference_fmi3()
 }
 
-fn fixture() -> Fixture {
+fn compile(source: &str) -> rumoca_ir_solve::fmi::FmiComponent {
     let mut session = Session::new(SessionConfig::default());
-    session.add_document("Plant.mo", PLANT).unwrap();
+    session.add_document("Plant.mo", source).unwrap();
     let dae = session.compile_model("Plant").unwrap().dae;
-    let component = rumoca_sim::lower_fmi_export_component(&dae).unwrap();
+    rumoca_sim::lower_fmi_export_component(&dae).unwrap()
+}
+
+fn prepare(component: &rumoca_ir_solve::fmi::FmiComponent) -> FmiLsResource {
     let root = component.runtime_view().retain_assertion_root();
     let code = rumoca_exec_wasm::compile_retained_native_preparation_wasm(
-        root.native_preparation().unwrap(),
+        root.fmi_native_preparation().unwrap(),
     )
     .unwrap();
+    let retained =
+        rumoca_solver::fmi_me::session::MeRetainedComponent::prepare_retained_native_wasm(
+            MeModelSource::new(component),
+            &code,
+        )
+        .unwrap();
+    FmiLsResource::from_retained(retained)
+}
+
+fn fixture() -> Fixture {
+    let component = compile(PLANT);
+    let root = component.runtime_view().retain_assertion_root();
     let variables = root.metadata().variables();
     let (gain, count, enabled) = (
         reference(variables, "gain"),
         reference(variables, "count"),
         reference(variables, "enabled"),
     );
-    let retained =
-        rumoca_solver::fmi_me::session::MeRetainedComponent::prepare_retained_native_wasm(
-            MeModelSource::new(&component),
-            &code,
-        )
-        .unwrap();
     Fixture {
-        resource: FmiLsResource::from_retained(retained),
+        resource: prepare(&component),
         gain,
         setting: reference(variables, "setting"),
         count,
@@ -293,23 +302,10 @@ end Plant;
 /// revealed the fault.
 #[test]
 fn a_step_whose_endpoint_fails_a_checked_native_assertion_is_refused() {
-    let mut session = Session::new(SessionConfig::default());
-    session.add_document("Plant.mo", READ_ASSIGNED).unwrap();
-    let dae = session.compile_model("Plant").unwrap().dae;
-    let component = rumoca_sim::lower_fmi_export_component(&dae).unwrap();
+    let component = compile(READ_ASSIGNED);
     let root = component.runtime_view().retain_assertion_root();
-    let code = rumoca_exec_wasm::compile_retained_native_preparation_wasm(
-        root.native_preparation().unwrap(),
-    )
-    .unwrap();
     let y = reference(root.metadata().variables(), "y");
-    let retained =
-        rumoca_solver::fmi_me::session::MeRetainedComponent::prepare_retained_native_wasm(
-            MeModelSource::new(&component),
-            &code,
-        )
-        .unwrap();
-    let mut resource = FmiLsResource::from_retained(retained);
+    let mut resource = prepare(&component);
     resource
         .enter_initialization_mode(&config(0.0, 1.0))
         .unwrap();
@@ -328,4 +324,208 @@ fn a_step_whose_endpoint_fails_a_checked_native_assertion_is_refused() {
         Err(error) => format!("{error:?}"),
     };
     assert!(error.contains("AssertionFailed"), "{error}");
+}
+
+#[test]
+fn continuous_decay_steps_and_resets_on_the_emitted_wasm_entry() {
+    let component =
+        compile("model Plant Real x(start=1, fixed=true); equation der(x)=-x; end Plant;");
+    let root = component.runtime_view().retain_assertion_root();
+    assert!(root.native_preparation().is_err());
+    let x = reference(root.metadata().variables(), "x");
+    let dx = root.metadata().derivative_value_reference_base_fmi3();
+    let mut resource = prepare(&component);
+    for start in [0.0, 2.0] {
+        resource
+            .enter_initialization_mode(&config(start, start + 1.0))
+            .unwrap();
+        resource.complete_initialization().unwrap();
+        for i in 0..4 {
+            let t = start + f64::from(i) * 0.25;
+            let step = resource.do_step(t, 0.25).unwrap();
+            assert_eq!(step.last_successful_time, t + 0.25);
+            assert!(!step.terminate_simulation);
+            let mut values = [f64::NAN; 3];
+            resource
+                .get_native_float64(&[x, dx, x], &mut values)
+                .unwrap();
+            assert_eq!(values[1], -values[0]);
+            assert_eq!(values[2], values[0]);
+            let expected = (start - step.last_successful_time).exp();
+            assert!((values[0] - expected).abs() < 1e-6, "{t}: {values:?}");
+        }
+        resource.reset().unwrap();
+    }
+}
+
+#[test]
+fn continuous_exact_assignments_settle_before_the_derivative() {
+    let component = compile(
+        "model Plant
+       Real x(start=1); Real a; output Real y;
+    equation der(x)=a; a=2*x+3; y=4*x; end Plant;",
+    );
+    let root = component.runtime_view().retain_assertion_root();
+    let refs = ["x", "a", "y"].map(|name| reference(root.metadata().variables(), name));
+    let mut resource = prepare(&component);
+    resource
+        .enter_initialization_mode(&config(0.0, 1.0))
+        .unwrap();
+    resource.complete_initialization().unwrap();
+    resource.do_step(0.0, 0.25).unwrap();
+    let mut values = [f64::NAN; 3];
+    resource.get_native_float64(&refs, &mut values).unwrap();
+    let [x, a, y] = values;
+    assert!((x - (2.5 * 0.5_f64.exp() - 1.5)).abs() < 5e-6, "{values:?}");
+    assert_eq!(a, 2.0 * x + 3.0);
+    assert_eq!(y, 4.0 * x);
+}
+
+#[test]
+fn continuous_vectors_keep_their_state_order_and_only_publish_complete_reads() {
+    let component = compile(
+        "model Plant
+        Real x[2](start={2, -3}, each fixed=true);
+    equation der(x)={1, 2}; end Plant;",
+    );
+    let root = component.runtime_view().retain_assertion_root();
+    let x = reference(root.metadata().variables(), "x");
+    let dx = root.metadata().derivative_value_reference_base_fmi3();
+    let mut resource = prepare(&component);
+    let mut unchanged = [12.0, 13.0];
+    assert!(resource.get_native_float64(&[dx], &mut unchanged).is_err());
+    resource
+        .enter_initialization_mode(&config(0.0, 1.0))
+        .unwrap();
+    resource.complete_initialization().unwrap();
+    resource.do_step(0.0, 0.5).unwrap();
+    let refs = [dx, x, dx];
+    assert_eq!(
+        resource
+            .value_count(&refs, SolveVariableValueKind::Real)
+            .unwrap(),
+        6
+    );
+    assert!(
+        resource
+            .value_count(&[dx], SolveVariableValueKind::Boolean)
+            .is_err()
+    );
+    assert!(resource.get_native_float64(&refs, &mut unchanged).is_err());
+    assert!(
+        resource
+            .get_native_float64(&[dx + 1], &mut unchanged)
+            .is_err()
+    );
+    assert_eq!(unchanged, [12.0, 13.0]);
+    let mut values = [f64::NAN; 6];
+    resource.get_native_float64(&refs, &mut values).unwrap();
+    for (value, expected) in values.into_iter().zip([1.0, 2.0, 2.5, -2.0, 1.0, 2.0]) {
+        assert!((value - expected).abs() < 1e-10, "{values:?}");
+    }
+    resource.terminate().unwrap();
+}
+
+#[test]
+fn continuous_input_changes_reach_the_next_integration_trial() {
+    let component = compile(
+        "model Plant
+        input Real u = 1; Real x(start=0, fixed=true);
+    equation der(x)=u; end Plant;",
+    );
+    let root = component.runtime_view().retain_assertion_root();
+    let variables = root.metadata().variables();
+    let u = reference(variables, "u");
+    let x = reference(variables, "x");
+    let dx = root.metadata().derivative_value_reference_base_fmi3();
+    let mut resource = prepare(&component);
+    resource
+        .enter_initialization_mode(&config(0.0, 1.0))
+        .unwrap();
+    resource.complete_initialization().unwrap();
+    let mut values = [f64::NAN; 2];
+    resource.do_step(0.0, 0.5).unwrap();
+    resource.set_native_float64(&[u], &[3.0]).unwrap();
+    resource.get_native_float64(&[x, dx], &mut values).unwrap();
+    assert!(
+        (values[0] - 0.5).abs() < 1e-8 && values[1] == 3.0,
+        "{values:?}"
+    );
+    resource.do_step(0.5, 0.5).unwrap();
+    resource.get_native_float64(&[x, dx], &mut values).unwrap();
+    assert!(
+        (values[0] - 2.0).abs() < 1e-8 && values[1] == 3.0,
+        "{values:?}"
+    );
+    resource.terminate().unwrap();
+}
+
+#[test]
+fn continuous_preparation_refuses_projection_and_event_owners() {
+    for (equations, reason) in [
+        (
+            "Real a(start=1); equation der(x)=a; a*a=x;",
+            "exact causal refresh",
+        ),
+        (
+            "equation der(x)=-x; when x < 0.5 then reinit(x, 1); end when;",
+            "native evaluation",
+        ),
+    ] {
+        let component = compile(&format!(
+            "model Plant Real x(start=1); {equations} end Plant;"
+        ));
+        let root = component.runtime_view().retain_assertion_root();
+        let refusal = root
+            .fmi_native_preparation()
+            .err()
+            .expect("unowned operation")
+            .to_string();
+        assert!(refusal.contains(reason), "{refusal}");
+    }
+}
+
+#[test]
+fn coupled_derivatives_read_the_same_trial_state_and_respect_the_stop_time() {
+    let component = compile(
+        "model Plant
+            Real x(start=1, fixed=true); Real v(start=0, fixed=true);
+        equation der(x)=v; der(v)=-x; end Plant;",
+    );
+    let root = component.runtime_view().retain_assertion_root();
+    let inventory = root.metadata();
+    let [x, v] = ["x", "v"].map(|name| reference(inventory.variables(), name));
+    let base = inventory.derivative_value_reference_base_fmi3();
+    let [dx, dv] = [x, v].map(|vr| {
+        let storage = inventory.variables()[vr as usize - 1].storage().unwrap();
+        (base..base + 2)
+            .find(|id| inventory.derivative_storage_fmi3(*id) == Some(storage))
+            .unwrap()
+    });
+    let mut resource = prepare(&component);
+    resource
+        .enter_initialization_mode(&config(0.0, 1.0))
+        .unwrap();
+    resource.complete_initialization().unwrap();
+    let mut values = [f64::NAN; 4];
+    for i in 0..4 {
+        let t = f64::from(i) * 0.25;
+        let step = resource.do_step(t, 0.25).unwrap();
+        let end = step.last_successful_time;
+        resource
+            .get_native_float64(&[x, v, dv, dx], &mut values)
+            .unwrap();
+        let [position, velocity, acceleration, speed] = values;
+        assert_eq!(acceleration, -position);
+        assert_eq!(speed, velocity);
+        assert!((position - end.cos()).abs() < 1e-6, "{values:?}");
+        assert!((velocity + end.sin()).abs() < 1e-6, "{values:?}");
+    }
+    assert!(resource.do_step(1.0, 0.25).is_err());
+    let mut after = [f64::NAN; 4];
+    resource
+        .get_native_float64(&[x, v, dv, dx], &mut after)
+        .unwrap();
+    assert_eq!(after, values);
+    resource.terminate().unwrap();
 }

@@ -153,15 +153,13 @@ mod wasm_execution;
 pub use bdf::{
     PreparedSimulation, build_simulation, build_simulation_with_stage_timing,
     build_simulation_with_stage_timing_and_lowered_model, check_initialization,
-    check_prepared_initialization, run_prepared_simulation, simulate, simulate_dae,
+    check_prepared_initialization, run_prepared_simulation,
 };
 pub use build_timing::BuildSimulationTimings;
 #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub use error::{SimError, SimFailureStage};
 #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub use prepared_vectors::{PreparedVectorError, refresh_prepared_vectors};
-#[cfg(all(not(feature = "solver-bdf"), feature = "solver-rk45"))]
-pub use rk45::{simulate, simulate_dae};
 #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub use session_cache::{SimulationSessionCache, SimulationSessionLease};
 #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
@@ -225,6 +223,15 @@ scheduled_executor_items! {
 
 #[cfg(feature = "report")]
 pub mod report;
+
+/// Simulate with the requested numerical method, including automatic selection.
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
+pub fn simulate(dae_model: &dae::Dae, opts: &SimOptions) -> Result<SimResult, SimError> {
+    simulate_with_diagnostics(dae_model, opts).map_err(SimulationDiagnosticError::into_sim_error)
+}
+
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
+pub use simulate as simulate_dae;
 
 #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub fn simulate_with_diagnostics(

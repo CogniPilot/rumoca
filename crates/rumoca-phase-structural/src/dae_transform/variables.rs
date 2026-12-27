@@ -66,6 +66,7 @@ pub(super) struct ReservedVariable<'dae> {
     pub(super) folded: Option<std::sync::Arc<super::evaluable_parameters::FoldedValue>>,
     pub(super) demoted_derivative: Option<DemotedDerivative<'dae>>,
     pub(super) formal_derivatives: Vec<dae::AlgebraicId<'dae>>,
+    pub(super) instance_binding: Option<dae::ExprId<'dae>>,
     reservation: Option<dae::VariableReservation<'dae>>,
 }
 
@@ -156,6 +157,7 @@ fn reserve_variable<'target>(
         folded: None,
         demoted_derivative: None,
         formal_derivatives: Vec::new(),
+        instance_binding: None,
         reservation: Some(reservation),
     })
 }
@@ -179,9 +181,13 @@ pub(super) fn define_variables<'target>(
             let Some(reservation) = reserved.reservation.take() else {
                 continue;
             };
-            define_variable(target, source, reservation, |id| {
-                expressions[id.index() as usize]
-            })?;
+            define_variable(
+                target,
+                source,
+                reservation,
+                reserved.instance_binding,
+                |id| expressions[id.index() as usize],
+            )?;
         }
         Ok(())
     })
@@ -215,10 +221,17 @@ pub(super) fn define_static_variables_at<'target>(
                 .reservation
                 .take()
                 .expect("static variable is defined at exactly one replay milestone");
-            define_variable(target, source, reservation, |id| {
-                rebuilt[id.index() as usize]
-                    .expect("static-variable attribute expression was replayed at its milestone")
-            })?;
+            define_variable(
+                target,
+                source,
+                reservation,
+                variables[index].instance_binding,
+                |id| {
+                    rebuilt[id.index() as usize].expect(
+                        "static-variable attribute expression was replayed at its milestone",
+                    )
+                },
+            )?;
         }
         Ok(())
     })
@@ -228,11 +241,12 @@ fn define_variable<'target>(
     target: &mut dae::Variables<'_, 'target>,
     source: dae::VariableView<'_>,
     reservation: dae::VariableReservation<'target>,
+    instance_binding: Option<dae::ExprId<'target>>,
     expression: impl Fn(dae::ExprId<'_>) -> dae::ExprId<'target>,
 ) -> Result<(), dae::DaeConstructionError> {
     let attributes = dae::VariableAttributes {
         component_ref: source.component_reference().cloned(),
-        binding: source.binding().map(&expression),
+        binding: instance_binding.or_else(|| source.binding().map(&expression)),
         start: source.start().map(&expression),
         start_confidence: source.start_confidences().to_vec(),
         fixed: source.fixed().map(<[bool]>::to_vec),
@@ -247,7 +261,7 @@ fn define_variable<'target>(
         physical: source.physical().clone(),
         causality: source.causality(),
         declared_causality: source.declared_causality(),
-        is_tunable: source.is_tunable(),
+        is_tunable: instance_binding.is_none() && source.is_tunable(),
         is_held: source.is_held(),
         evaluable: source.is_evaluable(),
         origin: source.origin(),

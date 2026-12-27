@@ -41,7 +41,27 @@ pub(super) struct LoneTupleCall<'flat> {
     pub(super) span: Span,
 }
 
-impl LoneTupleCall<'_> {
+impl<'flat> LoneTupleCall<'flat> {
+    pub(super) fn from_section(algorithm: &'flat flat::Algorithm) -> Option<Self> {
+        let [
+            rumoca_core::Statement::FunctionCall {
+                comp,
+                args,
+                outputs,
+                span,
+            },
+        ] = algorithm.statements.as_slice()
+        else {
+            return None;
+        };
+        Some(LoneTupleCall {
+            comp,
+            args,
+            outputs,
+            span: *span,
+        })
+    }
+
     /// The call as the right side of its multi-output equation.
     pub(super) fn call(&self) -> Expression {
         Expression::FunctionCall {
@@ -67,17 +87,7 @@ pub(super) fn lone_tuple_call<'flat>(
     algorithm: &'flat flat::Algorithm,
     roles: &HashMap<VarName, PlannedRole>,
 ) -> Option<LoneTupleCall<'flat>> {
-    let [
-        rumoca_core::Statement::FunctionCall {
-            comp,
-            args,
-            outputs,
-            span,
-        },
-    ] = algorithm.statements.as_slice()
-    else {
-        return None;
-    };
+    let call = LoneTupleCall::from_section(algorithm)?;
     let role = |output: &rumoca_core::ComponentReference| roles.get(&output.to_var_name());
     let continuous = |output: &rumoca_core::ComponentReference| {
         matches!(
@@ -91,15 +101,10 @@ pub(super) fn lone_tuple_call<'flat>(
             Some(PlannedRole::DiscreteReal | PlannedRole::DiscreteValue)
         )
     };
-    let receivers = || outputs.iter().flatten();
+    let receivers = || call.outputs.iter().flatten();
     (receivers().any(continuous)
         && receivers().all(|output| continuous(output) || discrete(output)))
-    .then_some(LoneTupleCall {
-        comp,
-        args,
-        outputs,
-        span: *span,
-    })
+    .then_some(call)
 }
 
 pub(super) fn analyze_declarative_function_call(
@@ -109,18 +114,31 @@ pub(super) fn analyze_declarative_function_call(
     states: &HashSet<VarName>,
     shapes: &FunctionShapeAnalysis,
 ) -> Result<Option<ModelAlgorithmPlan>, ToDaeError> {
-    let Some(LoneTupleCall {
+    let Some(call) = lone_tuple_call(algorithm, roles) else {
+        return Ok(None);
+    };
+    require_span(algorithm.span, "model algorithm")?;
+    let (receivers, plan) = checked_tuple_call(flat, roles, states, shapes, call)?;
+    Ok(Some(ModelAlgorithmPlan::DeclarativeFunctionCall {
+        receivers,
+        plan,
+    }))
+}
+
+pub(super) fn checked_tuple_call(
+    flat: &flat::Model,
+    roles: &HashMap<VarName, PlannedRole>,
+    states: &HashSet<VarName>,
+    shapes: &FunctionShapeAnalysis,
+    call: LoneTupleCall<'_>,
+) -> Result<(Vec<Expression>, MultiOutputEquationPlan), ToDaeError> {
+    let LoneTupleCall {
         comp,
         args,
         outputs,
         span,
-    }) = lone_tuple_call(algorithm, roles)
-    else {
-        return Ok(None);
-    };
-    let span = &span;
-    require_span(algorithm.span, "model algorithm")?;
-    super::model_algorithm_statements::validate_function_call_callee(comp, *span)?;
+    } = call;
+    super::model_algorithm_statements::validate_function_call_callee(comp, span)?;
     for output in outputs.iter().flatten() {
         let target = output.to_var_name();
         for argument in args {
@@ -139,7 +157,7 @@ pub(super) fn analyze_declarative_function_call(
                     .collect(),
                 span: output.span(),
             },
-            None => Expression::Empty { span: *span },
+            None => Expression::Empty { span },
         })
         .collect::<Vec<_>>();
     let plan = validate_multi_output_equation(
@@ -151,14 +169,11 @@ pub(super) fn analyze_declarative_function_call(
             receivers: &receivers,
             function: comp,
             arguments: args,
-            span: *span,
+            span,
         },
         false,
     )?;
-    Ok(Some(ModelAlgorithmPlan::DeclarativeFunctionCall {
-        receivers,
-        plan,
-    }))
+    Ok((receivers, plan))
 }
 
 pub(super) fn analyze_multi_output_equations(

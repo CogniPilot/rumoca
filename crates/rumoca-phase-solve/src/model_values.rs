@@ -616,6 +616,12 @@ where
         columns: &mut RuntimeColumns,
     ) -> Result<(), SolveModelLoweringError> {
         let guesses = alias_starts::guesses(self.view, self.overrides, |variable, scalar| {
+            if variable.role() == dae::VariableRole::Parameter
+                && let Some(solve::ScalarSlot::P { index, .. }) =
+                    self.problem.layout.bindings().get(variable.name())
+            {
+                return columns.parameters.value(index.checked_add(scalar)?);
+            }
             columns
                 .initial_y
                 .value(y_slot_index(self.problem, variable, scalar)?)

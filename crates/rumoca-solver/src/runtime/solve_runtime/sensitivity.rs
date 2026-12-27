@@ -16,6 +16,7 @@
 //! doi:10.1137/S1064827501380630.
 
 use super::*;
+use crate::runtime::projection::CoordinateKernel;
 
 /// The Jacobian-vector seed of one forward sweep, with the scratch the sweep
 /// expands it into.
@@ -401,7 +402,12 @@ impl ScalarExecutionView<'_> {
         let n = seed_copy_len.min(seed.len()).min(seed_buf.len());
         seed_buf[..n].copy_from_slice(&seed[..n]);
         // (2) Forward-propagate the seed through the algebraic projection.
-        self.seed_refresh_derivative_dependencies(lin, solver_y, seed_buf)?;
+        self.seed_refresh_derivative_dependencies(
+            lin,
+            solver_y,
+            seed_buf,
+            seed_copy_len == self.state_count,
+        )?;
         // (3) Total Jacobian-vector product via the derivative JVP.
         let context = RowEvalContext {
             seed: Some(seed_buf.as_slice()),
@@ -429,6 +435,7 @@ impl ScalarExecutionView<'_> {
         lin: AlgebraicLinearization<'_>,
         solver_y: &[f64],
         seed: &mut [f64],
+        state_only: bool,
     ) -> Result<(), RuntimeSolveError> {
         // The sole caller has already settled the primal derivative dependencies.
         // Generic seed projection below also accepts arbitrary coordinates and
@@ -444,13 +451,17 @@ impl ScalarExecutionView<'_> {
             return Ok(());
         }
         let mut projection = SeedProjection::at_point(*self, lin, solver_y);
-        if self.scalar.causal_seed_schedules.apply_mixed(
-            lin,
-            solver_y,
-            seed,
-            self.row_eval_context(),
-            |block, index, seed| projection.apply((block, &[index]), seed),
-        )? {
+        // Only the reduced state operator observes a quotient of these
+        // tangents. Full algebraic, initialization and parameter projections
+        // must still determine every requested coordinate uniquely.
+        let derivative = self
+            .scalar
+            .continuous_structural
+            .derivative()
+            .filter(|_| state_only);
+        if CoordinateKernel::with_unique_derivative(derivative, seed, |tangent, kernel| {
+            projection.mixed(tangent, kernel)
+        })? {
             return Ok(());
         }
         projection.apply(
@@ -524,10 +535,34 @@ impl<'a> SeedProjection<'a> {
         }
     }
 
+    fn mixed(
+        &mut self,
+        seed: &mut [f64],
+        mut kernel: Option<&mut CoordinateKernel>,
+    ) -> Result<bool, RuntimeSolveError> {
+        let runtime = self.runtime;
+        runtime.scalar.causal_seed_schedules.apply_mixed(
+            self.lin,
+            self.solver_y,
+            seed,
+            runtime.row_eval_context(),
+            |block, index, seed| self.project((block, &[index]), seed, kernel.as_deref_mut()),
+        )
+    }
+
     fn apply(
+        &mut self,
+        selection: (&solve::AlgebraicProjectionPlan, &[usize]),
+        seed: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        self.project(selection, seed, None)
+    }
+
+    fn project(
         &mut self,
         (plan, block_indices): (&solve::AlgebraicProjectionPlan, &[usize]),
         seed: &mut [f64],
+        kernel: Option<&mut CoordinateKernel>,
     ) -> Result<(), RuntimeSolveError> {
         let runtime = self.runtime;
         let projection_model = RefreshProjectionModel {
@@ -555,6 +590,7 @@ impl<'a> SeedProjection<'a> {
                 &|block, p| runtime.singular_active_mode(block, p),
             ),
             seed,
+            kernel,
         );
         if result.is_err() {
             self.cache.clear();

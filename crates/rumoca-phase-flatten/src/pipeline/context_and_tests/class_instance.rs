@@ -105,15 +105,6 @@ fn process_class_instance_body(
             class_index,
             &override_functions,
         );
-        // Handle when-equations separately (pass context for parameter evaluation).
-        let chain = when_equations::flatten_when_equation(ctx, &inst_eq, prefix, def_map)?;
-        if let Some(mut chain) = chain {
-            attach_when_chain_reference_scopes(&mut chain, class_data.instance_id)?;
-            rewrite_function_overrides_in_when_chain_with_ctx(&mut chain, &rewrite_ctx)?;
-            flat.when_chains.push(chain);
-        }
-
-        // Handle other equations (including for-loops that may contain when-equations).
         let mut flattened =
             equations::flatten_equation_with_def_map(ctx, &inst_eq, prefix, def_map)?;
         flattened.route_branch_terminates(false);

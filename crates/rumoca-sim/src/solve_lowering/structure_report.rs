@@ -170,7 +170,9 @@ fn classify_unknown(name: &str) -> &'static str {
     }
 }
 
-fn structural_error(error: rumoca_phase_structural::StructuralError) -> SimulationDiagnosticError {
+pub(super) fn structural_error(
+    error: rumoca_phase_structural::StructuralError,
+) -> SimulationDiagnosticError {
     SimulationDiagnosticError::RuntimePreparation {
         message: error.to_string(),
         span: error.source_span(),

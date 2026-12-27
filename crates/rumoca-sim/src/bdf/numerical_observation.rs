@@ -7,13 +7,10 @@ use rumoca_solver::fmi_me::numerical_observation::{ConstructionPurpose, Settings
 
 use super::{
     BDF_INTEGRATOR, BuildSimulationTimings, PreparedSimulation, SimError, SimFailureStage,
-    build_simulation_artifact, diagnostic_sim_error,
+    SimulationDiagnosticError, build_simulation_artifact,
 };
 use crate::me_backend::{batch_options, plugin_for_host_with_observation};
-use crate::solve_lowering::{
-    apply_correlated_simulation_overrides, finish_runtime_fmi_artifact,
-    lower_correlated_for_simulation_with_stage_timing_and_param_overrides, tunable_param_overrides,
-};
+use crate::solve_lowering::{SimulationInstance, finish_runtime_fmi_artifact};
 
 pub(super) fn build_simulation_with_observation(
     dae_model: &dae::Dae,
@@ -23,26 +20,17 @@ pub(super) fn build_simulation_with_observation(
     observation: Option<&SettingsCollector>,
 ) -> Result<(PreparedSimulation, BuildSimulationTimings), SimError> {
     crate::backend_options::validate_for_backend(opts, rumoca_solver::NumericalBackend::Bdf)?;
-    let param_overrides = tunable_param_overrides(dae_model, opts).map_err(diagnostic_sim_error)?;
-    let (mut lowered, solve_timings) =
-        lower_correlated_for_simulation_with_stage_timing_and_param_overrides(
-            dae_model,
-            opts,
-            &param_overrides,
-            &mut begin_stage,
-        )
-        .map_err(diagnostic_sim_error)?;
-    begin_stage("sim_overrides");
-    let override_apply_start = Instant::now();
-    apply_correlated_simulation_overrides(&mut lowered, dae_model, opts)
-        .map_err(diagnostic_sim_error)?;
-    let override_apply_seconds = override_apply_start.elapsed().as_secs_f64();
+    let instance = SimulationInstance::new(dae_model, opts)
+        .map_err(SimulationDiagnosticError::into_sim_error)?;
+    let (lowered, solve_timings) = instance
+        .lower(&mut begin_stage)
+        .map_err(SimulationDiagnosticError::into_sim_error)?;
     observe_lowered_model(&lowered);
     begin_stage("sim_build");
     let backend_build_start = Instant::now();
     let prepared = crate::backend_build::within_backend_build(|| {
-        let (artifact, execution_backend) =
-            finish_runtime_fmi_artifact(lowered, opts).map_err(diagnostic_sim_error)?;
+        let (artifact, execution_backend) = finish_runtime_fmi_artifact(lowered, opts)
+            .map_err(SimulationDiagnosticError::into_sim_error)?;
         build_simulation_artifact(artifact, opts, execution_backend, observation)
             .map_err(|error| error.at_stage(SimFailureStage::BackendBuild))
     })?;
@@ -50,11 +38,8 @@ pub(super) fn build_simulation_with_observation(
     Ok((
         prepared,
         BuildSimulationTimings {
-            ir_solve_structural_dae_seconds: solve_timings.ir_solve_structural_dae_seconds,
-            ir_solve_lower_seconds: solve_timings.ir_solve_lower_seconds,
-            ir_solve_seconds: solve_timings.ir_solve_seconds,
-            override_apply_seconds,
             backend_build_seconds,
+            ..solve_timings
         },
     ))
 }

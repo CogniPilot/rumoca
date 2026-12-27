@@ -495,6 +495,16 @@ pub(super) fn growth_limit(y: [f64; 4]) -> [f64; 1] {
 }
 
 #[inline]
+pub(super) fn chord_tail_limit(y: [f64; 1]) -> [f64; 1] {
+    let mut __out = [0.0; 1];
+    let __r1: f64 = y[0];
+    let __r2: f64 = 0.5;
+    let __r3: f64 = __r2 * __r1;
+    __out[0] = __r3;
+    [__out[0]]
+}
+
+#[inline]
 pub(super) fn contraction(y: [f64; 2]) -> [f64; 1] {
     let mut __out = [0.0; 2];
     let __r0: f64 = y[0];

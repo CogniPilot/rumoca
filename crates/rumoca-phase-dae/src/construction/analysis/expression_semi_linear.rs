@@ -315,6 +315,13 @@ fn semi_linear_arguments(expression: &Expression) -> Option<&[Expression]> {
 }
 
 fn occurrence(flat: &flat::Model, expression: &Expression) -> Option<VarOccurrence> {
+    Some(VarOccurrence {
+        ordinal: whole_variable(flat, expression)?,
+        expression: expression.clone(),
+    })
+}
+
+fn whole_variable(flat: &flat::Model, expression: &Expression) -> Option<u32> {
     let Expression::VarRef {
         name, subscripts, ..
     } = expression
@@ -324,11 +331,43 @@ fn occurrence(flat: &flat::Model, expression: &Expression) -> Option<VarOccurren
     if !subscripts.is_empty() {
         return None;
     }
-    let ordinal = flat.variables.get_index_of(name.var_name())?;
-    Some(VarOccurrence {
-        ordinal: u32::try_from(ordinal).ok()?,
-        expression: expression.clone(),
-    })
+    u32::try_from(flat.variables.get_index_of(name.var_name())?).ok()
+}
+
+/// The sign of a whole scalar in `der(z) = x` is the direction of increasing
+/// storage. Only a direct equality supplies that direction.
+fn storage_rate(flat: &flat::Model, residual: &Expression) -> Option<u32> {
+    let Expression::Binary {
+        op: OpBinary::Sub,
+        lhs,
+        rhs,
+        ..
+    } = residual
+    else {
+        return None;
+    };
+    let derivative = |expression: &Expression| match expression {
+        Expression::BuiltinCall {
+            function: BuiltinFunction::Der,
+            args,
+            ..
+        } => {
+            let [state] = args.as_slice() else {
+                return None;
+            };
+            whole_variable(flat, state)
+        }
+        _ => None,
+    };
+    let (state, rate) = match (derivative(lhs), derivative(rhs)) {
+        (Some(state), None) => (state, whole_variable(flat, rhs)?),
+        (None, Some(state)) => (state, whole_variable(flat, lhs)?),
+        _ => return None,
+    };
+    [state, rate]
+        .iter()
+        .all(|&v| flat.variables[v as usize].dims.is_empty())
+        .then_some(rate)
 }
 
 /// Recognized rows that share one signed `(y, x)` class pair, in row order.
@@ -506,30 +545,12 @@ impl Chain {
 
 /// Build the Rule 1 replacement residuals for one proven chain.
 ///
-/// MLS §3.7.4.5 does not say which end of the chain `sa` is: reversing the
-/// orientation of `x` maps the chain onto itself with `sa` and `sb` exchanged
-/// (that is the same identity the recognizer uses), and both orientations
-/// satisfy the rule. Only the value at exactly `x == 0` differs, which is the
-/// case the rule exists to make definite rather than correct. rumoca fixes the
-/// orientation from the model itself: `sa` is the endpoint whose slope class
-/// roots on the earlier-declared variable. On the `FluidHeatFlow` models this
-/// owner reaches, that is the upstream-in-forward-flow end. No claim is made
-/// about which end another tool picks: OMC's selection at `x == 0` is itself a
-/// function of the operand order its connection balances were emitted in, so it
-/// is not a stable anchor to calibrate against.
-///
-/// The choice survives the way the connection balances are typed even though
-/// [`Chain`] on its own does not. Flipping which variable roots the `y` class
-/// flips every [`Edge::mirrored`], hence the direction of every edge and of the
-/// assembled chain; `reversed` flips with it, and the two compose back to one
-/// orientation. What it does not pin is a chain endpoint whose slope class holds
-/// two variables proven *equal*: that class roots on whichever of them the union
-/// merged first, and the tie-break can then name the opposite end. No
-/// `FluidHeatFlow` node proves two slopes equal, and the difference is confined
-/// to `x == 0` — which, in a zero-flow window, is held for the duration of that
-/// window. "Only at a point" understates it: the endpoint the tie-break names
-/// is the value the node's enthalpy sits at for as long as the flow stays zero,
-/// which is a whole trajectory segment and is visible to a trace comparator.
+/// Reversing a signed chain exchanges its endpoints and preserves every
+/// nonzero value. At zero, MLS §3.7.4.5 Rule 1 selects the positive endpoint.
+/// If the operand is a storage rate, orient the chain toward increasing
+/// storage. Flipping the root of the operand class flips both the rate sign
+/// and `skew`, preserving the same selection. With no unique rate direction
+/// retain the earlier slope class as the deterministic tie-break.
 fn emit_chain(
     aliases: &SignedAliases,
     calls: &[SemiLinearCall],
@@ -538,7 +559,11 @@ fn emit_chain(
     rules: &mut SemiLinearRules,
 ) {
     let edges = normalized.edges.as_slice();
-    let reversed = chain.tail() < chain.head();
+    let operand = calls[edges[0].position].operand.ordinal;
+    let reversed = aliases
+        .rate_direction(operand)
+        .map(|sign| sign ^ normalized.skew)
+        .unwrap_or_else(|| chain.tail() < chain.head());
     let (nodes, order) = if reversed {
         let mut nodes = chain.nodes.clone();
         nodes.reverse();
@@ -706,6 +731,8 @@ pub(super) struct SignedAliases {
     parent: Vec<u32>,
     parity: Vec<bool>,
     zero: Vec<bool>,
+    /// Sign relative to the final class root. Opposed rates give `None`.
+    rates: HashMap<u32, Option<bool>>,
 }
 
 /// One accepted additive row: signed variable ordinals and the constant sum.
@@ -721,6 +748,7 @@ impl SignedAliases {
             parent: (0..u32::try_from(count).unwrap_or(u32::MAX)).collect(),
             parity: vec![false; count],
             zero: vec![false; count],
+            rates: HashMap::new(),
         };
         let sums: Vec<SignedSum> = rows
             .iter()
@@ -733,7 +761,21 @@ impl SignedAliases {
                 changed |= aliases.apply(sum);
             }
         }
+        for &row in rows {
+            let Some(rate) = storage_rate(flat, &flat.equations[row].residual) else {
+                continue;
+            };
+            let (root, sign) = aliases.find(rate);
+            let direction = aliases.rates.entry(root).or_insert(Some(sign));
+            if *direction != Some(sign) {
+                *direction = None;
+            }
+        }
         aliases
+    }
+
+    fn rate_direction(&self, operand: u32) -> Option<bool> {
+        self.rates.get(&self.root(operand)).copied().flatten()
     }
 
     fn apply(&mut self, sum: &SignedSum) -> bool {
@@ -831,18 +873,13 @@ fn accumulate(
             rhs,
             ..
         } => accumulate(flat, rhs, negated ^ matches!(op, OpUnary::Minus), sum),
-        Expression::VarRef {
-            name, subscripts, ..
-        } if subscripts.is_empty() => match flat.variables.get_index_of(name.var_name()) {
-            Some(ordinal) => match u32::try_from(ordinal) {
-                Ok(ordinal) => {
-                    sum.terms.push((negated, ordinal));
-                    true
-                }
-                Err(_) => false,
-            },
-            None => false,
-        },
+        Expression::VarRef { .. } => {
+            let Some(ordinal) = whole_variable(flat, expression) else {
+                return false;
+            };
+            sum.terms.push((negated, ordinal));
+            true
+        }
         // MLS §10.3.3. The extent never contributes a summand.
         Expression::BuiltinCall {
             function: BuiltinFunction::Zeros,

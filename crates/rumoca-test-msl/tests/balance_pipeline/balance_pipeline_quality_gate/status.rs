@@ -88,12 +88,9 @@ pub(super) fn print_compile_and_sim_gate_pass(
     }
 }
 
-pub(super) fn print_trace_gate_status(
-    baseline: &MslQualityBaseline,
-    parity_input: Option<&MslParityGateInput>,
-) {
+pub(super) fn print_trace_gate_status(baseline: &MslQualityBaseline, parity: &MslParityGateInput) {
     if let (Some(current_trace), Some(baseline_trace)) = (
-        parity_input.and_then(|parity| parity.trace_accuracy_stats.as_ref()),
+        parity.trace_accuracy_stats.as_ref(),
         baseline.trace_accuracy_stats.as_ref(),
     ) {
         let current_pct =
@@ -182,11 +179,8 @@ fn fmt_opt_usize(value: Option<usize>) -> String {
 
 pub(super) fn print_runtime_ratio_status(
     baseline: &MslQualityBaseline,
-    parity_input: Option<&MslParityGateInput>,
+    parity: &MslParityGateInput,
 ) {
-    let Some(parity) = parity_input else {
-        return;
-    };
     let Some(current_gate) = runtime_ratio_gate_stats(baseline, parity) else {
         return;
     };

@@ -21,7 +21,7 @@ can produce different errors at the same tolerance.
 
 ## Keeping the reference separate
 
-Only the reference executable under `benches/solvers/diffsol` uses Diffsol.
+Only the reference executable under `infra/benchmarks/solvers/diffsol` uses Diffsol.
 It has its own Cargo workspace and lockfile. The first comparison requires
 the pinned Git source and registry packages. The compiler, bindings, MSL
 workers, tests and other xtask commands use the root workspace.

@@ -2,6 +2,77 @@
 
 use super::*;
 
+/// For a direct `L or pre(b)` or `L and pre(b)`, a held Boolean can make
+/// crossings of L immaterial between events. Keep evaluating L in either
+/// mode, including any checked operations in its operands. Only the arm in
+/// which L can affect the result owns its continuous relation (MLS §8.5).
+pub(super) fn lower_left_operand<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    symbols: LoweringSymbols<'_, 'dae>,
+    binders: &HashMap<VarName, dae::DomainBinderId<'dae>>,
+    operator: &OpBinary,
+    lhs: &Expression,
+    rhs: &Expression,
+) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
+    let Expression::Binary {
+        op,
+        lhs: left,
+        rhs: right,
+        span,
+    } = lhs
+    else {
+        return lower_expression_scoped(construction, symbols, binders, lhs, None);
+    };
+    if !matches!(operator, OpBinary::And | OpBinary::Or)
+        || !op.is_relational()
+        || !is_held_boolean_operand(rhs)
+        || symbols.function_body.is_some()
+        || !binders.is_empty()
+    {
+        return lower_expression_scoped(construction, symbols, binders, lhs, None);
+    }
+    let event = symbols
+        .functions
+        .expression_events
+        .plan(*span, &[left, right]);
+    if !matches!(event, Some(ExpressionEventPlan::StateRelation)) {
+        return lower_expression_scoped(construction, symbols, binders, lhs, None);
+    }
+    let provenance = dae::DaeProvenance::source(*span)?;
+    let a = lower_expression_scoped(construction, symbols, binders, left, None)?;
+    let b = lower_expression_scoped(construction, symbols, binders, right, None)?;
+    let compare = |c: &mut dae::DaeConstruction<'dae>| {
+        c.expressions(|e| e.at(provenance).binary(binary_operator(op), a, b))
+    };
+    let value = compare(construction)?;
+    if !is_scalar_boolean_operation(construction, operator, value, provenance)? {
+        lower_expression_event(construction, symbols, binders, lhs, *span, value)?;
+        return Ok(value);
+    }
+    let held = lower_expression_scoped(construction, symbols, binders, rhs, None)?;
+    let held = require_scalar_boolean_operand(construction, held, provenance)?;
+    let active = matches!(operator, OpBinary::And);
+    let owner = construction.begin_model_conditional(held, provenance)?;
+    let monitored = construction.model_conditional_arm(&owner, active, |c| {
+        let relation = compare(c)?;
+        lower_expression_event(c, symbols, binders, lhs, *span, relation)?;
+        Ok(relation)
+    })?;
+    let arms = if active {
+        [monitored, value]
+    } else {
+        [value, monitored]
+    };
+    construction.finish_model_conditional(owner, arms)
+}
+
+/// A plain pre-value is a total read of a fixed slot. A computed subscript
+/// can fault and must stay inside the original short-circuit arm.
+fn is_held_boolean_operand(expr: &Expression) -> bool {
+    matches!(expr, Expression::BuiltinCall { function: BuiltinFunction::Pre, args, .. }
+        if matches!(args.as_slice(), [Expression::VarRef { subscripts, .. }] if subscripts.is_empty()))
+}
+
 pub(super) fn is_scalar_boolean_operation<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
     operator: &OpBinary,

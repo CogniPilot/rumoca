@@ -2,6 +2,7 @@
 
 mod assigned_reads;
 mod carried;
+mod continuous;
 mod coverage;
 mod dependencies;
 mod derived_discrete;
@@ -46,6 +47,8 @@ pub enum NativeStageSource {
     Continuous { node: usize },
     /// A canonical discrete program, identified by its first derived-output row.
     Discrete { row: usize },
+    /// The complete derivative tensor, in the retained FMI state order.
+    Derivatives,
 }
 
 /// An exact native value stage, retaining its canonical source identity.
@@ -86,13 +89,14 @@ impl NativeRefreshAssignmentStage {
     }
 }
 
-/// A complete stateless value schedule derived from the canonical implicit
-/// equations and the derived-discrete rows. Targets index the work space: the
-/// `y` solver coordinates followed by one private slot per derived output.
+/// A checked value schedule over the original Y coordinates and private
+/// output slots. For FMI continuous models, the integrator supplies the
+/// read-only state prefix and the private outputs are the derivative vector.
 /// Neither certificates nor their materialized kernels are accepted from wire.
 #[derive(Clone, Debug)]
 pub struct NativeRefreshAssignmentSchedule {
     stages: Vec<NativeRefreshAssignmentStage>,
+    derivative_count: usize,
     derived_outputs: Vec<NativeDerivedOutput>,
     inputs: typed_inputs::TypedInputs,
     input_lane_bytes: usize,
@@ -107,6 +111,12 @@ impl NativeRefreshAssignmentSchedule {
         self.call_table_lineage
             .as_ref()
             .is_none_or(|lineage| std::sync::Arc::ptr_eq(lineage, table.native_source_lineage()))
+    }
+
+    /// Number of state inputs and matching derivative outputs in the retained
+    /// FMI profile. Stateless entries always return zero.
+    pub fn derivative_count(&self) -> usize {
+        self.derivative_count
     }
 
     pub fn stages(&self) -> &[NativeRefreshAssignmentStage] {
@@ -316,6 +326,7 @@ fn derive_in_context(
         guards.check_stage_coverage(&stages)?;
     }
     Ok(NativeRefreshAssignmentSchedule {
+        derivative_count: 0,
         stages,
         derived_outputs: derived.outputs,
         input_lane_bytes: inputs.lane_bytes,
@@ -348,6 +359,7 @@ fn derive(
     layout: &VarLayout,
 ) -> Checked<NativeRefreshAssignmentSchedule> {
     Ok(NativeRefreshAssignmentSchedule {
+        derivative_count: 0,
         stages: derive_with(source, TargetInventory::Scalar(targets), layout, Vec::new())?
             .into_iter()
             .map(|family| family.stage)

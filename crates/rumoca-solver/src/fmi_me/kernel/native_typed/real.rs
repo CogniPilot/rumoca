@@ -90,8 +90,55 @@ impl SolveMeKernel {
                 values.len()
             )));
         }
+        self.read_checked_float64(&members, values)
+    }
+
+    fn float64_coordinate(
+        &self,
+        members: &[request::ReadMember<'_>],
+    ) -> Result<(Vec<f64>, Vec<f64>), MeError> {
+        let needs_derivatives = members
+            .iter()
+            .any(|member| matches!(member, request::ReadMember::Derivative(_)));
+        let needs_outputs = members
+            .iter()
+            .filter_map(request::ReadMember::variable)
+            .any(|variable| {
+                variable
+                    .storage()
+                    .is_some_and(|storage| storage.column() == FmiStorageColumn::Y)
+                    || variable.role() == Some(SolveVariableStorageRole::DiscreteReal)
+            });
+        if !needs_derivatives && !needs_outputs {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        self.with_native_values(
+            self.public_time_eval_time(self.time),
+            &self.solver_y_guess.borrow(),
+            &self.params,
+            |outcome| {
+                let derivatives = if needs_derivatives {
+                    outcome.derivatives().collect()
+                } else {
+                    Vec::new()
+                };
+                let outputs = if needs_outputs {
+                    outcome.y().to_vec()
+                } else {
+                    Vec::new()
+                };
+                (outputs, derivatives)
+            },
+        )
+    }
+
+    pub(super) fn read_checked_float64(
+        &self,
+        members: &[request::ReadMember<'_>],
+        values: &mut [f64],
+    ) -> Result<(), MeError> {
         let Some(transport) = self.native_transport.as_ref() else {
-            return self.read_public_float64(&members, values);
+            return self.read_public_float64(members, values);
         };
         for variable in members.iter().filter_map(request::ReadMember::variable) {
             if variable.role() == Some(SolveVariableStorageRole::ExternalInput) {
@@ -107,23 +154,7 @@ impl SolveMeKernel {
                 values::check_membership(&transport.borrow(), variable)?;
             }
         }
-        let y = if members
-            .iter()
-            .filter_map(request::ReadMember::variable)
-            .any(|variable| {
-                variable
-                    .storage()
-                    .is_some_and(|storage| storage.column() == FmiStorageColumn::Y)
-                    || variable.role() == Some(SolveVariableStorageRole::DiscreteReal)
-            }) {
-            self.native_coordinate(
-                self.public_time_eval_time(self.time),
-                &self.solver_y_guess.borrow(),
-                &self.params,
-            )?
-        } else {
-            Vec::new()
-        };
+        let (y, derivatives) = self.float64_coordinate(members)?;
         let transport = transport.borrow();
         for variable in members.iter().filter_map(request::ReadMember::variable) {
             if variable.role() == Some(SolveVariableStorageRole::DiscreteReal) {
@@ -136,6 +167,12 @@ impl SolveMeKernel {
                 request::ReadMember::Time => {
                     values[offset] = self.time;
                     offset += 1;
+                    continue;
+                }
+                request::ReadMember::Derivative(range) => {
+                    let end = offset + range.len();
+                    values[offset..end].copy_from_slice(&derivatives[range.clone()]);
+                    offset = end;
                     continue;
                 }
                 request::ReadMember::Variable(variable) => variable,

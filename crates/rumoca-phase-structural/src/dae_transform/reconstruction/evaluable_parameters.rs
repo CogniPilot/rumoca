@@ -13,9 +13,10 @@ use super::{
 };
 use crate::StructuralError;
 
-pub(in super::super) fn rebuild_folded_parameters(
+pub(in super::super) fn rebuild_parameters(
     model: &dae::Dae,
     plan: &[Option<Arc<FoldedValue>>],
+    instance_parameters: &[(usize, f64)],
 ) -> Result<dae::Dae, StructuralError> {
     model
         .inspect(|source| {
@@ -27,6 +28,7 @@ pub(in super::super) fn rebuild_folded_parameters(
                     &facts,
                     RebuildRequest {
                         folded_parameters: plan,
+                        instance_parameters,
                         source_functions_only: true,
                         ..Default::default()
                     },

@@ -63,6 +63,10 @@ fn residual_rows() -> Vec<Vec<L>> {
 }
 
 fn model(rows: Vec<Vec<L>>) -> solve::SolveModel {
+    model_with_blocks(rows, vec![vec![1], vec![2], vec![3]])
+}
+
+fn model_with_blocks(rows: Vec<Vec<L>>, blocks: Vec<Vec<usize>>) -> solve::SolveModel {
     let mut model = warm_start_test_model();
     model.problem.layout = solve::VarLayout::from_parts(Default::default(), 4, 1);
     model.problem.solve_layout.algebraic_scalar_count = 3;
@@ -97,10 +101,11 @@ fn model(rows: Vec<Vec<L>>) -> solve::SolveModel {
         ]],
         "mixed_derivative_jvp.mo",
     );
-    model.problem.continuous.algebraic_projection_plan.blocks = (1..4)
-        .map(|i| solve::AlgebraicProjectionBlock {
-            rows: vec![i],
-            y_indices: vec![i],
+    model.problem.continuous.algebraic_projection_plan.blocks = blocks
+        .into_iter()
+        .map(|rows| solve::AlgebraicProjectionBlock {
+            y_indices: rows.clone(),
+            rows,
             tearing: None,
             alternate_charts: Vec::new(),
         })
@@ -260,5 +265,108 @@ fn assert_single_assignment(ops: &[L]) {
                 );
             }
         }
+    }
+}
+
+// a-p*b=0, a+p*b=0, c=x+p*b, x'=c. At p=0, b has no unique tangent.
+// Only the mixed state derivative may discard its invisible direction.
+fn free_intermediate(observable: bool) -> solve::SolveModel {
+    let mut rows = residual_rows();
+    for (index, op) in [(1, B::Sub), (2, B::Add)] {
+        rows[index] = vec![
+            L::LoadY { dst: 0, index: 1 },
+            L::LoadP { dst: 1, index: 0 },
+            L::LoadY { dst: 2, index: 2 },
+            L::Binary {
+                dst: 3,
+                op: B::Mul,
+                lhs: 1,
+                rhs: 2,
+            },
+            L::Binary {
+                dst: 4,
+                op,
+                lhs: 0,
+                rhs: 3,
+            },
+            L::StoreOutput { src: 4 },
+        ];
+    }
+    rows[3] = vec![
+        L::LoadY { dst: 0, index: 3 },
+        L::LoadY { dst: 1, index: 0 },
+        L::LoadY { dst: 2, index: 2 },
+        if observable {
+            L::Const { dst: 3, value: 1.0 }
+        } else {
+            L::LoadP { dst: 3, index: 0 }
+        },
+        L::Binary {
+            dst: 4,
+            op: B::Mul,
+            lhs: 2,
+            rhs: 3,
+        },
+        L::Binary {
+            dst: 5,
+            op: B::Add,
+            lhs: 1,
+            rhs: 4,
+        },
+        L::Binary {
+            dst: 6,
+            op: B::Sub,
+            lhs: 0,
+            rhs: 5,
+        },
+        L::StoreOutput { src: 6 },
+    ];
+    model_with_blocks(rows, vec![vec![1, 2], vec![3]])
+}
+
+#[test]
+fn state_derivative_requires_every_free_coordinate_to_be_invisible() {
+    let lin = AlgebraicLinearization {
+        t: 0.0,
+        params: &[0.0],
+        settle: AlgebraicSettle {
+            tol: 1e-10,
+            max_iters: 8,
+        },
+    };
+    for observable in [false, true] {
+        let model = free_intermediate(observable);
+        let runtime = SolveRuntime::new_fixture(&model).unwrap();
+        let view = runtime.scalar_execution().unwrap();
+        assert!(view.scalar.causal_seed_schedules.has_mixed_steps());
+        let y = [2.0, 0.0, 0.0, 2.0];
+        let mut out = [99.0];
+        let result =
+            view.eval_state_jacobian_v_at_settled_solver_y_into(lin, &y, &[-3.0], &mut out);
+        if observable {
+            assert!(result.is_err());
+            assert_eq!(out, [99.0]);
+        } else {
+            result.unwrap();
+            assert_eq!(out, [-3.0]);
+        }
+        let mut parameter_out = [99.0];
+        assert!(
+            view.eval_full_jacobian_v_ad_into(
+                lin,
+                &[2.0],
+                &[0.0, 0.0, 0.0, 0.0, 1.0],
+                &mut parameter_out
+            )
+            .is_err()
+        );
+        assert_eq!(parameter_out, [99.0]);
+        let mut seed = [1.0, 8.0, 7.0, 9.0, 0.0];
+        let previous = seed;
+        assert!(
+            view.seed_refresh_with_plan(&view.scalar.derivative_refresh, lin, &y, &mut seed)
+                .is_err()
+        );
+        assert_eq!(seed, previous);
     }
 }

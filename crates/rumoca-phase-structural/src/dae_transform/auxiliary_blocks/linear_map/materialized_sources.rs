@@ -19,11 +19,10 @@ pub(in crate::dae_transform::auxiliary_blocks) struct MaterializedSources<'dae, 
     pub(in crate::dae_transform::auxiliary_blocks) view: dae::DaeView<'dae>,
     pub(in crate::dae_transform::auxiliary_blocks) facts: &'facts DifferentiationFacts,
     witnesses: MaterializedAnchors<'facts>,
-    anchors: BTreeMap<SourceValue, Option<Arc<[u32]>>>,
+    call_anchors: BTreeMap<SourceValue, Option<Arc<[u32]>>>,
     /// Per expression ordinal, the anchors [`Self::value_anchors`] already
-    /// returned in the model context, with what its root walk read: the same
-    /// answers as `anchors`, without building a key for every leaf, and kept
-    /// by a resumed pass wherever the reads still hold.
+    /// returned in the model context, with what its root walk read. A resumed
+    /// pass keeps these answers wherever those reads still hold.
     model_anchors: Vec<Option<ModelAnchors>>,
 }
 
@@ -77,7 +76,7 @@ impl<'dae, 'facts> MaterializedSources<'dae, 'facts> {
             view,
             facts,
             witnesses,
-            anchors: BTreeMap::new(),
+            call_anchors: BTreeMap::new(),
             model_anchors: vec![None; view.expression_count()],
         }
     }
@@ -95,15 +94,18 @@ impl<'dae, 'facts> MaterializedSources<'dae, 'facts> {
         context: &FunctionCallContext<'dae>,
     ) -> Option<Arc<[u32]>> {
         let context = context.scoped_to_expression(self.view, expression);
+        if context.is_empty() {
+            return self.value_anchors(expression.index());
+        }
         let key = SourceValue::new(expression, &context);
-        if let Some(anchors) = self.anchors.get(&key) {
+        if let Some(anchors) = self.call_anchors.get(&key) {
             return anchors.clone();
         }
         let anchors = self
             .witnesses
             .state_anchors_in_context(self.view, expression.index(), &context)
             .map(Arc::from);
-        self.anchors.insert(key, anchors.clone());
+        self.call_anchors.insert(key, anchors.clone());
         anchors
     }
 
@@ -117,13 +119,11 @@ impl<'dae, 'facts> MaterializedSources<'dae, 'facts> {
             return entry.anchors.clone();
         }
         let expression = self.view.expression_id(index)?;
-        let context = FunctionCallContext::default().scoped_to_expression(self.view, expression);
-        let key = SourceValue::new(expression, &context);
+        let context = FunctionCallContext::default();
         let (anchors, reads) = self
             .witnesses
             .state_anchors_with_reads(self.view, expression, &context);
         let anchors: Option<Arc<[u32]>> = anchors.map(Arc::from);
-        self.anchors.entry(key).or_insert_with(|| anchors.clone());
         self.model_anchors[index] = Some(ModelAnchors {
             anchors: anchors.clone(),
             reads,

@@ -19,7 +19,7 @@ pub struct LiteralBinding<'dae> {
 /// The unique literal binding of each declaration, by declaration ordinal. A
 /// declaration two owners bind is left unbound.
 pub fn literal_bindings(view: dae::DaeView<'_>) -> Vec<Option<LiteralBinding<'_>>> {
-    declaration_bindings(view, is_literal_structure)
+    declaration_bindings(view, BindingKind::Literal)
 }
 
 /// The unique expression each declaration's own continuous owner equates it
@@ -27,14 +27,25 @@ pub fn literal_bindings(view: dae::DaeView<'_>) -> Vec<Option<LiteralBinding<'_>
 /// the whole declaration `v` and an expression `e` of its shape, so `v = e`
 /// at every instant. A declaration two owners bind is left unbound.
 pub fn owner_bindings(view: dae::DaeView<'_>) -> Vec<Option<LiteralBinding<'_>>> {
-    declaration_bindings(view, |_, _| true)
+    declaration_bindings(view, BindingKind::Whole)
 }
 
-type AdmitsValue<'dae> = fn(dae::DaeView<'dae>, dae::ExprId<'dae>) -> bool;
+/// Each whole array assembled from array elements or concatenated parts.
+/// The declaration can also be the source of copies elsewhere.
+pub(super) fn array_bindings(view: dae::DaeView<'_>) -> Vec<Option<LiteralBinding<'_>>> {
+    declaration_bindings(view, BindingKind::Array)
+}
+
+#[derive(Clone, Copy)]
+enum BindingKind {
+    Whole,
+    Literal,
+    Array,
+}
 
 fn declaration_bindings<'dae>(
     view: dae::DaeView<'dae>,
-    admits: AdmitsValue<'dae>,
+    kind: BindingKind,
 ) -> Vec<Option<LiteralBinding<'dae>>> {
     let mut bindings = vec![None; view.variable_count()];
     let mut repeated = vec![false; view.variable_count()];
@@ -53,7 +64,7 @@ fn declaration_bindings<'dae>(
                 }
             }
         };
-        let Some((variable, binding)) = binding_of(view, root, admits) else {
+        let Some((variable, binding)) = binding_of(view, root, kind) else {
             continue;
         };
         if bindings[variable].is_some() {
@@ -72,7 +83,7 @@ fn declaration_bindings<'dae>(
 fn binding_of<'dae>(
     view: dae::DaeView<'dae>,
     root: dae::ExprId<'dae>,
-    admits: AdmitsValue<'dae>,
+    kind: BindingKind,
 ) -> Option<(usize, LiteralBinding<'dae>)> {
     let mut residual = root;
     while let dae::ExpressionOperation::Unary {
@@ -90,33 +101,73 @@ fn binding_of<'dae>(
     else {
         return None;
     };
-    whole_declaration(view, lhs, rhs, admits).or_else(|| whole_declaration(view, rhs, lhs, admits))
+    whole_declaration(view, lhs, rhs, kind).or_else(|| whole_declaration(view, rhs, lhs, kind))
 }
 
 fn whole_declaration<'dae>(
     view: dae::DaeView<'dae>,
     access: dae::ExprId<'dae>,
     value: dae::ExprId<'dae>,
-    admits: AdmitsValue<'dae>,
+    kind: BindingKind,
 ) -> Option<(usize, LiteralBinding<'dae>)> {
     let node = view.expression(access)?;
+    let source = view.expression(value)?;
+    let coordinate = match kind {
+        BindingKind::Whole | BindingKind::Literal => node,
+        BindingKind::Array if source.binder_domain().is_none() && is_array_constructor(source) => {
+            unpromoted(view, node)?
+        }
+        _ => return None,
+    };
     let dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(variable)) =
-        node.operation()
+        coordinate.operation()
     else {
         return None;
     };
-    let literal = view.expression(value)?;
     (node.function_scope().is_none()
         && node.binder_domain().is_none()
         && node.value_type().scalar_type() == dae::ScalarType::Real
-        && literal.value_type().dimensions() == node.value_type().dimensions()
-        && admits(view, value))
+        && source.value_type().dimensions() == node.value_type().dimensions()
+        && (!matches!(kind, BindingKind::Literal) || is_literal_structure(view, value)))
     .then(|| {
         (
             dae::VariableId::from(variable).index() as usize,
             LiteralBinding { access, value },
         )
     })
+}
+
+fn is_array_constructor(source: dae::ExpressionView<'_>) -> bool {
+    matches!(
+        source.operation(),
+        dae::ExpressionOperation::Array(_)
+            | dae::ExpressionOperation::Builtin {
+                builtin: dae::PureBuiltin::PromotedCat1 | dae::PureBuiltin::PromotedCat2,
+                ..
+            }
+    )
+}
+
+/// A one-operand promotion can append singleton axes. It preserves every
+/// row-major offset of the complete input.
+fn unpromoted<'dae>(
+    view: dae::DaeView<'dae>,
+    node: dae::ExpressionView<'dae>,
+) -> Option<dae::ExpressionView<'dae>> {
+    let dae::ExpressionOperation::Builtin {
+        builtin: dae::PureBuiltin::PromotedCat1 | dae::PureBuiltin::PromotedCat2,
+        arguments,
+    } = node.operation()
+    else {
+        return Some(node);
+    };
+    if arguments.len() != 1 {
+        return None;
+    }
+    let input = view.expression(arguments.get(0)?)?;
+    let original = input.value_type().dimensions();
+    let added = node.value_type().dimensions().strip_prefix(original)?;
+    added.iter().all(|&extent| extent == 1).then_some(input)
 }
 
 /// A numeric literal, or arrays and unary signs of literal structure.

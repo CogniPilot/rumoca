@@ -64,7 +64,8 @@ pub(crate) fn lower_runtime_fmi_artifact(
     ),
     SimulationDiagnosticError,
 > {
-    let lowered = super::lower_correlated_for_simulation_with_overrides(model, opts)?;
+    let instance = super::SimulationInstance::new(model, opts)?;
+    let (lowered, _) = instance.lower(|_| {})?;
     finish_runtime_fmi_artifact(lowered, opts)
 }
 

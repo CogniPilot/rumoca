@@ -7,6 +7,38 @@ use rumoca_phase_structural::equation_sides;
 
 type Member<'dae> = (dae::VariableId<'dae>, usize);
 
+/// A gain can be a signed identity at this trial point. Recompute it from
+/// the current parameter values on every lowering, including overrides.
+#[derive(Clone, Copy)]
+struct Point<'a, 'dae> {
+    view: dae::DaeView<'dae>,
+    initial: &'a dyn Fn(dae::VariableView<'dae>, usize) -> Option<f64>,
+}
+
+impl<'dae> Point<'_, 'dae> {
+    fn unit_gain(self, id: dae::ExprId<'dae>) -> Option<f64> {
+        use dae::{DaeLiteral as Literal, ExpressionOperation as Op};
+        let value = match self.view.expression(id)?.operation() {
+            Op::Literal(Literal::Real(value)) => *value,
+            Op::Literal(Literal::Integer(1)) => 1.0,
+            Op::Literal(Literal::Integer(-1)) => -1.0,
+            Op::Coordinate(dae::CoordinateView::Parameter(id)) => {
+                let variable = self.view.variable(id.into())?;
+                if !variable.value_type().is_scalar() || variable.fixed_uniform() == Some(false) {
+                    return None;
+                }
+                (self.initial)(variable, 0)?
+            }
+            Op::Unary {
+                operator: dae::UnaryOperator::Negate,
+                operand,
+            } => -self.unit_gain(operand)?,
+            _ => return None,
+        };
+        (value.abs() == 1.0).then_some(value)
+    }
+}
+
 /// A conflicting class has no common guess. A start remains only a guess
 /// and cannot remove or add an initialization equation.
 pub(crate) fn guesses<'dae>(
@@ -14,7 +46,10 @@ pub(crate) fn guesses<'dae>(
     overrides: &HashMap<String, f64>,
     initial: impl Fn(dae::VariableView<'dae>, usize) -> Option<f64>,
 ) -> Vec<(dae::VariableView<'dae>, usize, f64)> {
-    let classes = SignedUnionFind::collect(view);
+    let classes = SignedUnionFind::collect(Point {
+        view,
+        initial: &initial,
+    });
     let mut anchors = vec![None; classes.members.len()];
     for (index, &(id, scalar)) in classes.members.iter().enumerate() {
         let (root, sign) = classes.find(index);
@@ -92,22 +127,22 @@ struct SignedUnionFind<'dae> {
 }
 
 impl<'dae> SignedUnionFind<'dae> {
-    fn collect(view: dae::DaeView<'dae>) -> Self {
+    fn collect(point: Point<'_, 'dae>) -> Self {
         let mut classes = Self::default();
-        for owner in view.continuous_owners() {
-            classes.collect_owner(view, owner);
+        for owner in point.view.continuous_owners() {
+            classes.collect_owner(point, owner);
         }
         classes
     }
 
-    fn collect_owner(&mut self, view: dae::DaeView<'dae>, owner: dae::ContinuousOwnerView<'dae>) {
+    fn collect_owner(&mut self, point: Point<'_, 'dae>, owner: dae::ContinuousOwnerView<'dae>) {
         match owner {
             dae::ContinuousOwnerView::Residual { equation, .. } => {
-                union_alias_equation(view, equation.residual(), self);
+                union_alias_equation(point, equation.residual(), self);
             }
             dae::ContinuousOwnerView::Structured { family, .. } => {
                 for body in family.bodies().iter() {
-                    union_alias_equation(view, body, self);
+                    union_alias_equation(point, body, self);
                 }
             }
         }
@@ -174,21 +209,20 @@ fn merge_alias_anchor(anchor: &mut Option<AliasAnchor>, value: f64, priority: Al
 
 /// Union the aligned scalar members of an exact equality residual `a - b = 0`.
 ///
-/// Only exact `+-` coordinate equalities count: both sides must expand to the
-/// same number of scalar coordinate reads. A residual that reads a coordinate
-/// through arithmetic, a displacement, or a call is not a plain alias and joins
-/// no class here.
+/// Both sides must expand to the same number of signed reads. A fixed
+/// scalar multiplier or divisor equal to exactly +1 or -1 only affects the
+/// sign. This relation seeds guesses and never rewrites an equation.
 fn union_alias_equation<'dae>(
-    view: dae::DaeView<'dae>,
+    point: Point<'_, 'dae>,
     residual: dae::ExprId<'dae>,
     classes: &mut SignedUnionFind<'dae>,
 ) {
-    let Some((lhs, rhs)) = equation_sides(view, residual) else {
+    let Some((lhs, rhs)) = equation_sides(point.view, residual) else {
         return;
     };
     let (Some(lhs_terms), Some(rhs_terms)) = (
-        alias_scalar_terms(view, lhs, 1.0),
-        alias_scalar_terms(view, rhs, 1.0),
+        alias_scalar_terms(point, lhs, 1.0),
+        alias_scalar_terms(point, rhs, 1.0),
     ) else {
         return;
     };
@@ -205,19 +239,36 @@ fn union_alias_equation<'dae>(
 /// a signed coordinate, a single constant-index element, or an array of those
 /// disqualifies the whole side.
 fn alias_scalar_terms<'dae>(
-    view: dae::DaeView<'dae>,
+    point: Point<'_, 'dae>,
     expression: dae::ExprId<'dae>,
     sign: f64,
 ) -> Option<Vec<(f64, Member<'dae>)>> {
+    let view = point.view;
+    use dae::BinaryOperator as B;
     match view.expression(expression)?.operation() {
+        dae::ExpressionOperation::Binary {
+            operator: B::Multiply | B::ElementwiseMultiply,
+            lhs,
+            rhs,
+        } => {
+            if let Some(unit) = point.unit_gain(lhs) {
+                return alias_scalar_terms(point, rhs, sign * unit);
+            }
+            alias_scalar_terms(point, lhs, sign * point.unit_gain(rhs)?)
+        }
+        dae::ExpressionOperation::Binary {
+            operator: B::Divide | B::ElementwiseDivide,
+            lhs,
+            rhs,
+        } => alias_scalar_terms(point, lhs, sign * point.unit_gain(rhs)?),
         dae::ExpressionOperation::Unary {
             operator: dae::UnaryOperator::Plus,
             operand,
-        } => alias_scalar_terms(view, operand, sign),
+        } => alias_scalar_terms(point, operand, sign),
         dae::ExpressionOperation::Unary {
             operator: dae::UnaryOperator::Negate,
             operand,
-        } => alias_scalar_terms(view, operand, -sign),
+        } => alias_scalar_terms(point, operand, -sign),
         dae::ExpressionOperation::Coordinate(coordinate) => {
             let variable_id = value_coordinate_variable(view, expression, coordinate)?;
             let variable = view
@@ -245,7 +296,7 @@ fn alias_scalar_terms<'dae>(
         dae::ExpressionOperation::Array(operands) => {
             let mut terms = Vec::new();
             for operand in operands.iter() {
-                terms.extend(alias_scalar_terms(view, operand, sign)?);
+                terms.extend(alias_scalar_terms(point, operand, sign)?);
             }
             Some(terms)
         }

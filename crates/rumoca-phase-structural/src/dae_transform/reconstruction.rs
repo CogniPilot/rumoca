@@ -18,7 +18,7 @@ pub(super) use inert_states::{rebuild_equal_states, rebuild_inert_states};
 mod input_derivatives;
 pub(super) use input_derivatives::rebuild_input_derivatives;
 mod evaluable_parameters;
-pub(super) use evaluable_parameters::rebuild_folded_parameters;
+pub(super) use evaluable_parameters::rebuild_parameters;
 mod inline_calls;
 pub(super) use inline_calls::rebuild_inlined_calls;
 mod loop_guards;
@@ -500,6 +500,7 @@ struct RebuildRequest<'a> {
     formal_orders: Option<&'a [u32]>,
     value_aliases: &'a [Option<super::alias_quotient::AliasSubstitution>],
     folded_parameters: &'a [Option<std::sync::Arc<super::evaluable_parameters::FoldedValue>>],
+    instance_parameters: &'a [(usize, f64)],
     inline_calls: &'a [bool],
     literal_expressions: &'a [Option<std::sync::Arc<super::evaluable_parameters::FoldedValue>>],
     /// STRUCT-T04: states declared algebraic whose derivative reads rebuild as zero.
@@ -559,6 +560,16 @@ impl RebuildRequest<'_> {
             self.derivative_aliases,
         )?;
         alias_quotient::reserve_value_aliases(&mut variables, self.value_aliases);
+        for &(index, actual) in self.instance_parameters {
+            let id = source
+                .variable_id(index)
+                .expect("selected source parameter");
+            let site = source.variable(id).unwrap().declaration();
+            variables[index].instance_binding =
+                Some(target.expressions(|target| {
+                    target.at(site).literal(dae::DaeLiteral::Real(actual))
+                })?);
+        }
         for (variable, folded) in variables.iter_mut().zip(self.folded_parameters) {
             variable.folded.clone_from(folded);
         }

@@ -274,6 +274,12 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             {
                 return Ok(Derivative::Zero);
             }
+            if order > 2
+                && let dae::ExpressionOperation::Binary { operator, lhs, rhs } = source.operation()
+            {
+                return self
+                    .differentiate_linear_binary(source_id, operator, lhs, rhs, order, provenance);
+            }
             self.check_formal_operation(source_id, order, provenance)?;
         }
         match source.operation() {

@@ -270,6 +270,7 @@ impl SystemEqualities {
             coordinate: coordinate_expressions(view),
             witness: vec![None; count],
         };
+        let forwarded = rumoca_eval_dae::ForwardedComponents::new(view);
         let mut pinned = Vec::new();
         let mut deferred = Vec::new();
         for owner in view.continuous_owners() {
@@ -287,7 +288,14 @@ impl SystemEqualities {
                 dae::ContinuousOwnerView::Structured { .. } => continue,
             };
             for residual in residuals {
-                equalities.collect_residual(view, provenance, residual, &mut pinned, &mut deferred);
+                equalities.collect_residual(
+                    view,
+                    provenance,
+                    residual,
+                    &forwarded,
+                    &mut pinned,
+                    &mut deferred,
+                );
             }
         }
         perturb(&mut deferred);
@@ -301,12 +309,16 @@ impl SystemEqualities {
         view: dae::DaeView<'dae>,
         provenance: dae::DaeProvenance,
         residual: dae::ExprId<'dae>,
+        forwarded: &rumoca_eval_dae::ForwardedComponents<'dae>,
         pinned: &mut Vec<(u32, EqualityAnchor)>,
         deferred: &mut Vec<(dae::DaeProvenance, AdditiveOperands)>,
     ) {
-        let Some(operands) = additive_operands(view, residual) else {
+        let mut operands = AdditiveOperands::default();
+        if !flatten_additive_with_projection(view, residual, false, &mut operands, &|expression| {
+            forwarded.coordinate(expression).map(|id| id.index())
+        }) {
             return;
-        };
+        }
         let Some(equality) = operands.classify(view, residual.index()) else {
             deferred.push((provenance, operands));
             return;
@@ -846,6 +858,11 @@ pub(super) fn flatten_additive_with_projection<'dae>(
             true
         }
         _ => {
+            if matches!(node.operation(), dae::ExpressionOperation::Call { .. })
+                && let Some(variable) = projection(expression)
+            {
+                return push_variable(view, variable, negated, operands);
+            }
             if let Some(argument) = forwarded_call_argument(view, expression) {
                 return flatten_additive_with_projection(
                     view, argument, negated, operands, projection,

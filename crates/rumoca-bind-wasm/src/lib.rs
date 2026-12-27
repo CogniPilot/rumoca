@@ -672,7 +672,7 @@ pub(crate) fn compile_requested_model(
 
 /// Reuse only results admitted by the compiler session's dependency cache.
 /// Interactive clients do not own a separate source invalidation policy.
-#[cfg(any(test, feature = "sim-bdf", feature = "sim-rk45"))]
+#[cfg(any(test, feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 pub(crate) fn compile_cached_requested_model(
     session: &mut Session,
     model_name: &str,

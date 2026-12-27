@@ -1388,6 +1388,18 @@ fn analyze_model_algorithms(
     function_shapes: &FunctionShapeAnalysis,
     sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<Vec<ModelAlgorithmPlan>, ToDaeError> {
+    let mut analyze_section = |algorithm: &flat::Algorithm| {
+        validate_model_algorithm(
+            algorithm,
+            flat,
+            expression_roles,
+            states,
+            function_shapes.model_values(),
+            constants,
+            sample_lattices,
+        )?;
+        analyze_model_algorithm(flat, algorithm, roles, function_shapes)
+    };
     flat.algorithms
         .iter()
         .map(|algorithm| {
@@ -1396,16 +1408,17 @@ fn analyze_model_algorithms(
             {
                 return Ok(plan);
             }
-            validate_model_algorithm(
-                algorithm,
+            if let Some(plan) = model_algorithms::analyze_continuous_calls(
                 flat,
-                expression_roles,
+                algorithm,
+                roles,
                 states,
-                function_shapes.model_values(),
-                constants,
-                sample_lattices,
-            )?;
-            analyze_model_algorithm(flat, algorithm, roles, function_shapes)
+                function_shapes,
+                &mut analyze_section,
+            )? {
+                return Ok(plan);
+            }
+            analyze_section(algorithm)
         })
         .collect()
 }

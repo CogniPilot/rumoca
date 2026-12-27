@@ -56,6 +56,15 @@ fn table(finite: bool, inline: bool) -> solve::SolvePureCallTable {
 }
 
 #[test]
+fn scalar_calls_stay_inline_up_to_the_operation_limit() {
+    let calls = table(false, true);
+    let body = calls.owners()[0].body();
+    let cost = body.operations().len();
+    assert!(inline_call::fits_inline_budget(body, cost));
+    assert!(!inline_call::fits_inline_budget(body, cost - 1));
+}
+
+#[test]
 fn scalar_homes_preserve_bits_in_direct_generic_and_inline_entries() {
     for inline in [false, true] {
         let table = table(false, inline);

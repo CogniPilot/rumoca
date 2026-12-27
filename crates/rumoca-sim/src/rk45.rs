@@ -9,8 +9,7 @@ scheduled_executor_items! {
 use crate::me_backend::BackendSimulationSession;
 use crate::simulation_session::SessionState;
 use crate::solve_lowering::{
-    SimulationDiagnosticError, apply_correlated_simulation_overrides, finish_runtime_fmi_artifact,
-    lower_correlated_for_simulation_with_stage_timing_and_param_overrides, tunable_param_overrides,
+    SimulationDiagnosticError, SimulationInstance, finish_runtime_fmi_artifact,
 };
 use crate::{BuildSimulationTimings, SimError};
 
@@ -29,8 +28,8 @@ pub fn simulate(
     opts: &rumoca_solver::SimOptions,
 ) -> Result<rumoca_solver::SimResult, SimError> {
     crate::backend_options::validate(opts)?;
-    let (artifact, execution_backend) =
-        lower_runtime_artifact(dae_model, opts).map_err(diagnostic_sim_error)?;
+    let (artifact, execution_backend) = lower_runtime_artifact(dae_model, opts)
+        .map_err(SimulationDiagnosticError::into_sim_error)?;
     simulate_artifact(artifact, opts, execution_backend)
 }
 
@@ -192,18 +191,6 @@ fn lower_runtime_artifact(
 
 pub use simulate_with_diagnostics as simulate_dae_with_diagnostics;
 
-/// Preserve the originating diagnostic code when adapting to the backend's
-/// string-carrying error.
-/// diagnostic, which also carries the runtime `EX0xx` codes (notably `EX003`
-/// for a rejected parameter/start override).
-fn diagnostic_sim_error(err: SimulationDiagnosticError) -> SimError {
-    match err {
-        SimulationDiagnosticError::Simulation(error) => error,
-        SimulationDiagnosticError::BackendOptions(error) => error.into(),
-        error => SimError::SolveIr(format!("[{}] {error}", error.diagnostic_code())),
-    }
-}
-
 pub struct SimulationSession {
     inner: BackendSimulationSession,
 }
@@ -220,26 +207,16 @@ impl SimulationSession {
     ) -> Result<(Self, BuildSimulationTimings), SimError> {
         let (instance_name, integrator) = integrator_for(opts.solver_mode)?;
         crate::backend_options::validate_for_backend(&opts, integrator.backend)?;
-        let param_overrides =
-            tunable_param_overrides(dae_model, &opts).map_err(diagnostic_sim_error)?;
-        let (mut lowered, solve_timings) =
-            lower_correlated_for_simulation_with_stage_timing_and_param_overrides(
-                dae_model,
-                &opts,
-                &param_overrides,
-                &mut begin_stage,
-            )
-            .map_err(diagnostic_sim_error)?;
-        begin_stage("sim_overrides");
-        let override_apply_start = Instant::now();
-        apply_correlated_simulation_overrides(&mut lowered, dae_model, &opts)
-            .map_err(diagnostic_sim_error)?;
-        let override_apply_seconds = override_apply_start.elapsed().as_secs_f64();
+        let instance = SimulationInstance::new(dae_model, &opts)
+            .map_err(SimulationDiagnosticError::into_sim_error)?;
+        let (lowered, solve_timings) = instance
+            .lower(&mut begin_stage)
+            .map_err(SimulationDiagnosticError::into_sim_error)?;
         begin_stage("sim_build");
         let backend_build_start = Instant::now();
         let inner = crate::backend_build::within_backend_build(|| {
-            let (artifact, execution_backend) =
-                finish_runtime_fmi_artifact(lowered, &opts).map_err(diagnostic_sim_error)?;
+            let (artifact, execution_backend) = finish_runtime_fmi_artifact(lowered, &opts)
+                .map_err(SimulationDiagnosticError::into_sim_error)?;
             BackendSimulationSession::new(
                 artifact,
                 &opts,
@@ -252,11 +229,8 @@ impl SimulationSession {
         Ok((
             Self { inner },
             BuildSimulationTimings {
-                ir_solve_structural_dae_seconds: solve_timings.ir_solve_structural_dae_seconds,
-                ir_solve_lower_seconds: solve_timings.ir_solve_lower_seconds,
-                ir_solve_seconds: solve_timings.ir_solve_seconds,
-                override_apply_seconds,
                 backend_build_seconds,
+                ..solve_timings
             },
         ))
     }
@@ -436,10 +410,15 @@ mod tests {
                 span: None,
             });
         let code = err.diagnostic_code();
-        let SimError::SolveIr(message) = diagnostic_sim_error(err) else {
+        let failure = err.into_sim_error();
+        let SimError::SolveIr(message) = failure.kind() else {
             panic!("solve-lowering failures must surface as SimError::SolveIr");
         };
         assert_eq!(code, "EL005");
+        assert_eq!(
+            failure.stage(),
+            Some(crate::SimFailureStage::StructuralAnalysis)
+        );
         assert!(
             message.starts_with("[EL005] "),
             "rk45 must tag the lowering code like bdf does, got {message:?}"
@@ -455,7 +434,8 @@ mod tests {
             message: "unknown parameter 'nope'".to_string(),
         };
         assert_eq!(err.diagnostic_code(), "EX003");
-        let SimError::SolveIr(message) = diagnostic_sim_error(err) else {
+        let failure = err.into_sim_error();
+        let SimError::SolveIr(message) = failure.kind() else {
             panic!("override rejection must surface as SimError::SolveIr");
         };
         assert!(

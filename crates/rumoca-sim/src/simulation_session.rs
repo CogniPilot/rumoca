@@ -90,8 +90,8 @@ impl SimulationSession {
         options: &rumoca_solver::SimOptions,
     ) -> Result<PreparedSimulationComponent, SimulationDiagnosticError> {
         crate::backend_options::validate(options)?;
-        let lowered =
-            crate::solve_lowering::lower_correlated_for_simulation_with_overrides(dae, options)?;
+        let instance = crate::solve_lowering::SimulationInstance::new(dae, options)?;
+        let (lowered, _) = instance.lower(|_| {})?;
         let replayable = lowered.withheld_state_preferences().is_empty()
             && lowered
                 .model()

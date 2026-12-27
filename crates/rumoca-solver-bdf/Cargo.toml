@@ -14,7 +14,7 @@ rumoca-solver = { workspace = true, features = ["sparse-linalg"] }
 
 [[example]]
 name = "rumoca-bdf-benchmark"
-path = "../../benches/solvers/runtime.rs"
+path = "../../infra/benchmarks/solvers/runtime.rs"
 
 [lints]
 workspace = true

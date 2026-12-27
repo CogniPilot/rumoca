@@ -43,15 +43,30 @@ impl<'dae> ZeroCoefficients<'dae> {
         view: dae::DaeView<'dae>,
         node: dae::ExpressionView<'dae>,
     ) -> bool {
-        let dae::ExpressionOperation::Binary {
-            operator: dae::BinaryOperator::Multiply,
-            lhs,
-            rhs,
-        } = node.operation()
-        else {
-            return false;
+        scalar_product(view, node).is_some_and(|(lhs, rhs)| self.omits_term(view, lhs, rhs, 0, 0))
+    }
+
+    /// Nominate independent arguments of a retained parameter field for
+    /// binding in a closed simulation. Only the rebuilt DAE's own ordinary
+    /// proof may omit the product.
+    pub fn instance_candidates(
+        &mut self,
+        view: dae::DaeView<'dae>,
+        node: dae::ExpressionView<'dae>,
+        value: impl FnMut(dae::VariableView<'dae>) -> Option<f64>,
+    ) -> Vec<(dae::VariableId<'dae>, f64)> {
+        let Some((lhs, rhs)) = scalar_product(view, node) else {
+            return Vec::new();
         };
-        scalar_operands(view, node, lhs, rhs) && self.omits_term(view, lhs, rhs, 0, 0)
+        let Some((field, factor)) =
+            retained_coefficient(view, lhs, rhs).or_else(|| retained_coefficient(view, rhs, lhs))
+        else {
+            return Vec::new();
+        };
+        if !self.removable_factor(view, factor) || self.omits_term(view, lhs, rhs, 0, 0) {
+            return Vec::new();
+        }
+        crate::FunctionCallContext::retained_zero_candidates(view, field, value)
     }
 
     /// Whether the term `(lhs_index, rhs_index)` of `lhs * rhs` is an exactly
@@ -176,14 +191,16 @@ impl<'dae> ZeroCoefficients<'dae> {
                 let (element, scalar) = scalar_selection::array_scalar(view, elements, scalar);
                 self.prove(view, element, scalar, reach, active)
             }
-            dae::ExpressionOperation::Index { base, subscripts } => literal_index_scalar(
-                view,
-                base,
-                subscripts,
-                node.value_type().dimensions(),
-                scalar,
-            )
-            .is_some_and(|scalar| self.prove(view, base, scalar, reach, active)),
+            dae::ExpressionOperation::Index { base, subscripts } => {
+                scalar_selection::literal_index_scalar(
+                    view,
+                    base,
+                    subscripts,
+                    node.value_type().dimensions(),
+                    scalar,
+                )
+                .is_some_and(|scalar| self.prove(view, base, scalar, reach, active))
+            }
             dae::ExpressionOperation::Builtin {
                 builtin: dae::PureBuiltin::Transpose,
                 arguments,
@@ -256,6 +273,45 @@ enum Reach {
     /// and a sum or difference of zero terms (MLS 3.7 §3.3 leaves the other
     /// operand free to be skipped; here it is evaluated anyway).
     OwnerValue,
+}
+
+fn retained_coefficient<'dae>(
+    view: dae::DaeView<'dae>,
+    coefficient: dae::ExprId<'dae>,
+    factor: dae::ExprId<'dae>,
+) -> Option<(dae::ExprId<'dae>, dae::ExprId<'dae>)> {
+    let dae::ExpressionOperation::Coordinate(dae::CoordinateView::Parameter(id)) =
+        view.expression(coefficient)?.operation()
+    else {
+        return None;
+    };
+    let other = view.expression(factor)?;
+    if other.variability() != dae::ExpressionVariability::Continuous
+        || other.value_type().scalar_type() != dae::ScalarType::Real
+    {
+        return None;
+    }
+    let binding = crate::function_context::fixed_parameter_binding(view.variable(id.into())?)?;
+    matches!(
+        view.expression(binding)?.operation(),
+        dae::ExpressionOperation::Field { .. }
+    )
+    .then_some((binding, factor))
+}
+
+fn scalar_product<'dae>(
+    view: dae::DaeView<'dae>,
+    node: dae::ExpressionView<'dae>,
+) -> Option<(dae::ExprId<'dae>, dae::ExprId<'dae>)> {
+    let dae::ExpressionOperation::Binary {
+        operator: dae::BinaryOperator::Multiply,
+        lhs,
+        rhs,
+    } = node.operation()
+    else {
+        return None;
+    };
+    scalar_operands(view, node, lhs, rhs).then_some((lhs, rhs))
 }
 
 /// Whether a binary node and both operands are scalars, so scalar zero of the
@@ -335,43 +391,6 @@ impl<'dae> ZeroCoefficients<'dae> {
         self.removable.insert(expression, removable);
         removable
     }
-}
-
-fn literal_integer<'dae>(view: dae::DaeView<'dae>, expression: dae::ExprId<'dae>) -> Option<i64> {
-    match view.expression(expression)?.operation() {
-        dae::ExpressionOperation::Literal(dae::DaeLiteral::Integer(value)) => Some(*value),
-        _ => None,
-    }
-}
-
-/// The base scalar a literal-subscript selection reads for result `scalar`.
-fn literal_index_scalar<'dae>(
-    view: dae::DaeView<'dae>,
-    base: dae::ExprId<'dae>,
-    subscripts: dae::SubscriptsView<'dae>,
-    result_dimensions: &[u32],
-    scalar: usize,
-) -> Option<usize> {
-    let base_dimensions = view.expression(base)?.value_type().dimensions();
-    let result = row_major_coordinates(result_dimensions, scalar)?;
-    let mut result_axis = 0;
-    let mut coordinates = Vec::with_capacity(base_dimensions.len());
-    for (axis, &extent) in base_dimensions.iter().enumerate() {
-        match subscripts.get(axis) {
-            Some(dae::SubscriptView::Index { expression, .. }) => {
-                let index = literal_integer(view, expression)?;
-                let coordinate = u32::try_from(index.checked_sub(1)?).ok()?;
-                (coordinate < extent).then_some(())?;
-                coordinates.push(coordinate);
-            }
-            Some(dae::SubscriptView::Whole { .. }) | None => {
-                coordinates.push(*result.get(result_axis)?);
-                result_axis += 1;
-            }
-            Some(dae::SubscriptView::Slice { .. }) => return None,
-        }
-    }
-    flatten_coordinates(base_dimensions, &coordinates)
 }
 
 /// The scalar of a matrix whose transpose is read at result `scalar`.

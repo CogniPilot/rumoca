@@ -1,4 +1,4 @@
-//! A parameter bound to an array-valued function call is initialized by one
+//! A parameter bound to an array or record function result is initialized by one
 //! program that evaluates the call once and stores every element (#963).
 //! The Solve ODE targets assign it in their parameter initialization, as for a
 //! binding of one element per program.
@@ -41,15 +41,24 @@ const TARGETS: [&str; 5] = [
 ];
 
 fn compiled(model: &str) -> rumoca::CompilationResult {
+    let source = if model == "RecordBinding" {
+        RECORD_BINDING
+    } else {
+        SOURCE
+    };
     Compiler::new()
         .model(model)
-        .compile_str(SOURCE, "ArrayParameterCall.mo")
+        .compile_str(source, "ArrayParameterCall.mo")
         .unwrap_or_else(|error| panic!("{model} compiles: {error:?}"))
 }
 
 #[test]
 fn the_solve_ode_targets_initialize_a_parameter_bound_to_an_array_valued_call() {
-    for model in ["ArrayParameterCall.Whole", "ArrayParameterCall.PerElement"] {
+    for model in [
+        "ArrayParameterCall.Whole",
+        "ArrayParameterCall.PerElement",
+        "RecordBinding",
+    ] {
         let compiled = compiled(model);
         for target in TARGETS {
             rumoca::render_target_files(&compiled, model, target, None)
@@ -75,82 +84,178 @@ fn the_whole_binding_is_one_update_with_both_elements() {
     );
 }
 
-/// The rendered initialization computes the call's value, not only a program
-/// that compiles: c-ode's `init_params`, from the declared defaults, gives
-/// g = doubled({1, 2}) = {2, 4} for both bindings.
+const RECORD_BINDING: &str = r#"
+record Triple
+  Real a;
+  Real b;
+  Real c;
+end Triple;
+
+function expand
+  input Real k;
+  output Triple y;
+algorithm
+  y.a := k + 1;
+  y.b := k * 2;
+  y.c := k ^ 2;
+end expand;
+
+model RecordBinding
+  parameter Real k = 3;
+  parameter Triple left = expand(k);
+  parameter Triple right = expand(left.a);
+  Real x(start = 0, fixed = true);
+equation
+  der(x) = left.a + left.b + left.c + right.a + right.b + right.c;
+end RecordBinding;
+"#;
+
+/// A field projection is part of its call. Separate invocations, even of the
+/// same function, remain ordered when one consumes a field of the other.
 #[test]
-fn the_rendered_c_ode_initialization_gives_the_called_array() {
-    for model in ["ArrayParameterCall.Whole", "ArrayParameterCall.PerElement"] {
-        let files = rumoca::render_target_files(&compiled(model), model, "c-ode", None)
-            .unwrap_or_else(|error| panic!("{model} on c-ode: {error:#}"));
-        let work = tempfile::tempdir().expect("work directory");
-        let mut units = Vec::new();
-        let mut header = None;
-        for file in &files {
-            let path = work.path().join(&file.path);
-            std::fs::create_dir_all(path.parent().expect("rendered file directory")).unwrap();
-            std::fs::write(&path, &file.content).unwrap();
-            if file.path.ends_with(".c") {
-                units.push(path);
-            } else if file.path.ends_with("_ode.h") {
-                header = Some(path);
-            }
-        }
-        let header = header.unwrap_or_else(|| panic!("{model}: rendered c-ode header"));
-        let prefix = header
-            .file_name()
-            .and_then(|name| name.to_str())
-            .and_then(|name| name.strip_suffix("_ode.h"))
-            .expect("header named <model>_ode.h")
-            .to_string();
-        let driver = INIT_DRIVER
-            .replace("@HEADER@", &format!("{prefix}_ode.h"))
-            .replace(
-                "@P_LEN@",
-                &format!("RUMOCA_{}_P_LEN", prefix.to_uppercase()),
-            )
-            .replace("@M@", &prefix);
-        let input = work.path().join("init.c");
-        let binary = work.path().join("init");
-        std::fs::write(&input, driver).unwrap();
-        let compilation = std::process::Command::new("cc")
-            .args([
-                "-std=c11",
-                "-ffp-contract=off",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-            ])
-            .arg(format!(
-                "-I{}",
-                header.parent().expect("header directory").display()
-            ))
-            .arg(&input)
-            .args(&units)
-            .args(["-lm", "-o"])
-            .arg(&binary)
-            .output()
-            .expect("run cc");
-        assert!(
-            compilation.status.success(),
-            "{model}: {}",
-            String::from_utf8_lossy(&compilation.stderr)
-        );
-        let run = std::process::Command::new(&binary)
-            .output()
-            .expect("run the driver");
-        assert!(run.status.success(), "{model}: {run:?}");
-        // Windows writes stdout in text mode, so a line ends in CRLF there.
+fn record_fields_share_their_own_call_and_keep_its_source_span() {
+    use rumoca_ir_solve::LinearOp;
+    let compiled = compiled("RecordBinding");
+    let package = rumoca_phase_solve::lower_solve_package(&compiled.dae).unwrap();
+    let problem = &package.problem;
+    let assignments = problem.initialization.update_assignments().unwrap();
+    assert_eq!(assignments.len(), 2);
+    for (assignment, name, source) in [
+        (&assignments[0], "left", "expand(k)"),
+        (&assignments[1], "right", "expand(left.a)"),
+    ] {
+        let slots = ["a", "b", "c"]
+            .map(|field| problem.layout.binding(&format!("{name}.{field}")).unwrap());
+        assert_eq!(assignment.targets, slots);
         assert_eq!(
-            String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
-            "g 2 4\n",
-            "{model}"
+            assignment
+                .program
+                .iter()
+                .filter(|op| matches!(op, LinearOp::PureCall { .. }))
+                .count(),
+            1
+        );
+        let span = assignment.span;
+        assert_eq!(&RECORD_BINDING[span.start.0..span.end.0], source);
+    }
+}
+
+/// Overriding a field takes it out of the original binding. A later call
+/// reads the supplied value while all the other fields still have writers.
+#[test]
+fn a_record_field_override_keeps_its_own_parameter_coordinate() {
+    use rumoca_ir_solve::ScalarSlot;
+    let compiled = compiled("RecordBinding");
+    let overrides = std::collections::HashMap::from([("left.a".to_owned(), 8.0)]);
+    let lowered = rumoca_phase_solve::lower_solve_model(&compiled.dae, &overrides, |_| {}).unwrap();
+    let model = lowered.model();
+    let slot = |name| model.problem.layout.binding(name).unwrap();
+    let updates = &model.problem.initialization;
+    assert_eq!(
+        updates.update_targets(),
+        ["left.b", "left.c", "right.a", "right.b", "right.c"].map(slot)
+    );
+    for (name, expected) in [
+        ("left.a", 8.0_f64),
+        ("left.b", 6.0),
+        ("left.c", 9.0),
+        ("right.a", 9.0),
+        ("right.b", 16.0),
+        ("right.c", 64.0),
+    ] {
+        let ScalarSlot::P { index, .. } = slot(name) else {
+            panic!("expected a parameter")
+        };
+        assert_eq!(
+            model.parameters.value(index).unwrap().to_bits(),
+            expected.to_bits(),
+            "{name}"
         );
     }
 }
 
-/// Copies the declared defaults, runs the parameter initialization and prints
-/// both elements of g.
+/// The generated initialization evaluates the call with the current inputs.
+#[test]
+fn the_rendered_c_ode_initialization_gives_the_called_array() {
+    for model in ["ArrayParameterCall.Whole", "ArrayParameterCall.PerElement"] {
+        check_rendered_initialization(model, ARRAY_CHECK, "g 2 4\n");
+    }
+}
+
+#[test]
+fn the_rendered_c_ode_initialization_recomputes_each_record_after_a_parameter_change() {
+    check_rendered_initialization("RecordBinding", RECORD_CHECK, "5 8 16 6 10 25\n");
+}
+
+fn check_rendered_initialization(model: &str, check: &str, expected: &str) {
+    let files = rumoca::render_target_files(&compiled(model), model, "c-ode", None)
+        .unwrap_or_else(|error| panic!("{model} on c-ode: {error:#}"));
+    let work = tempfile::tempdir().expect("work directory");
+    let mut units = Vec::new();
+    let mut header = None;
+    for file in &files {
+        let path = work.path().join(&file.path);
+        std::fs::create_dir_all(path.parent().expect("rendered file directory")).unwrap();
+        std::fs::write(&path, &file.content).unwrap();
+        if file.path.ends_with(".c") {
+            units.push(path);
+        } else if file.path.ends_with("_ode.h") {
+            header = Some(path);
+        }
+    }
+    let header = header.unwrap_or_else(|| panic!("{model}: rendered c-ode header"));
+    let prefix = header
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix("_ode.h"))
+        .expect("header named <model>_ode.h")
+        .to_string();
+    let driver = INIT_DRIVER
+        .replace("@CHECK@", check)
+        .replace("@HEADER@", &format!("{prefix}_ode.h"))
+        .replace(
+            "@P_LEN@",
+            &format!("RUMOCA_{}_P_LEN", prefix.to_uppercase()),
+        )
+        .replace("@M@", &prefix);
+    let input = work.path().join("init.c");
+    let binary = work.path().join("init");
+    std::fs::write(&input, driver).unwrap();
+    let compilation = std::process::Command::new("cc")
+        .args([
+            "-std=c11",
+            "-ffp-contract=off",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+        ])
+        .arg(format!(
+            "-I{}",
+            header.parent().expect("header directory").display()
+        ))
+        .arg(&input)
+        .args(&units)
+        .args(["-lm", "-o"])
+        .arg(&binary)
+        .output()
+        .expect("run cc");
+    assert!(
+        compilation.status.success(),
+        "{model}: {}",
+        String::from_utf8_lossy(&compilation.stderr)
+    );
+    let run = std::process::Command::new(&binary)
+        .output()
+        .expect("run the driver");
+    assert!(run.status.success(), "{model}: {run:?}");
+    // Windows writes stdout in text mode, so a line ends in CRLF there.
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        expected,
+        "{model}"
+    );
+}
+
 const INIT_DRIVER: &str = r#"
 #include <stdio.h>
 #include <string.h>
@@ -158,6 +263,12 @@ const INIT_DRIVER: &str = r#"
 int main(void) {
     double p[@P_LEN@];
     memcpy(p, @M@_default_p, sizeof p);
+    @CHECK@
+    return 0;
+}
+"#;
+
+const ARRAY_CHECK: &str = r#"
     if (@M@_init_params(p) != 0) {
         return 2;
     }
@@ -166,6 +277,23 @@ int main(void) {
         return 3;
     }
     printf("g %.17g %.17g\n", p[g], p[g + 1]);
-    return 0;
-}
+"#;
+
+const RECORD_CHECK: &str = r#"
+    int k = @M@_p_slot("k");
+    if (k < 0) {
+        return 3;
+    }
+    p[k] = 4;
+    if (@M@_init_params(p) != 0) {
+        return 2;
+    }
+    const char *fields[] = {"left.a", "left.b", "left.c", "right.a", "right.b", "right.c"};
+    for (int i = 0; i < 6; ++i) {
+        int slot = @M@_p_slot(fields[i]);
+        if (slot < 0) {
+            return 3;
+        }
+        printf("%.17g%c", p[slot], i == 5 ? '\n' : ' ');
+    }
 "#;

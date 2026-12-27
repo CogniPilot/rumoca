@@ -412,6 +412,80 @@ fn continuous_event_left_limit_is_not_coalesced_with_the_settled_coordinate() {
 }
 
 #[test]
+fn interpolating_the_reference_at_extra_candidate_times_cannot_reweight_its_range() {
+    let reference_times = [0.0, 0.5, 0.5, 1.0];
+    let reference = [0.0, 0.0, 10.0, 0.0].map(Some);
+    let compare = |times: &[f64], values: &[Option<f64>]| {
+        compare_lone_channel(
+            "jump",
+            ChannelSeries::new(times, values),
+            ChannelSeries::new(&reference_times, &reference),
+            ChannelRule::pointwise(false),
+        )
+        .expect("common trajectory")
+    };
+    let original = compare(&reference_times, &[0.0, 0.0, 12.0, 0.0].map(Some));
+    for dense_side in [false, true] {
+        let t = (0..=32).map(|n| f64::from(n) / 64.0);
+        let times: Vec<_> = if dense_side {
+            [0.0, 0.5].into_iter().chain(t.map(|x| 0.5 + x)).collect()
+        } else {
+            t.chain([0.5, 1.0]).collect()
+        };
+        let right = times.iter().rposition(|&t| t == 0.5).unwrap();
+        let values: Vec<_> = times
+            .iter()
+            .enumerate()
+            .map(|(i, &t)| Some(if i < right { 0.0 } else { 24.0 * (1.0 - t) }))
+            .collect();
+        let refined = compare(&times, &values);
+        assert!(refined.samples > original.samples);
+        assert_eq!(refined.integral_abs_error, 0.5);
+        assert_eq!(refined.reference_range, original.reference_range);
+        assert_eq!(refined.normalized_l1_error, original.normalized_l1_error);
+    }
+}
+
+#[test]
+fn reference_scale_counts_clipped_intervals_and_keeps_gaps_unscored() {
+    let rumoca_times = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 0.875];
+    let mut values = rumoca_times.map(Some);
+    values[3] = None;
+    // This settled value has no outgoing interval within the scored window.
+    values[7] = Some(100.0);
+    let metric = compare_lone_channel(
+        "cut",
+        ChannelSeries::new(&rumoca_times, &values),
+        ChannelSeries::new(&[0.0, 1.0], &[Some(0.0), Some(1.0)]),
+        ChannelRule::pointwise(false),
+    )
+    .unwrap();
+    let endpoints = [0.125, 0.375, 0.625, 0.875];
+    let scale = reference_scale(&endpoints, &endpoints, false, None);
+    assert_eq!(metric.reference_range, scale.range);
+    assert_eq!(metric.integral_duration, 0.5);
+    assert_eq!(metric.integral_abs_error, 0.0);
+    assert_eq!(metric.samples, 8);
+}
+
+#[test]
+fn extra_candidate_events_cannot_hide_a_missing_reference_excursion() {
+    let times = [0.0, 0.5, 0.5, 0.75, 0.75, 1.0];
+    let reference = [0.0, 0.0, 10.0, 10.0, 0.0, 0.0].map(Some);
+    let candidate_times: Vec<_> = (0..=128).flat_map(|n| [f64::from(n) / 128.0; 2]).collect();
+    let metric = compare_lone_channel(
+        "missed",
+        ChannelSeries::new(&candidate_times, &vec![Some(0.0); candidate_times.len()]),
+        ChannelSeries::new(&times, &reference),
+        ChannelRule::pointwise(false),
+    )
+    .unwrap();
+    assert_eq!(metric.integral_abs_error, 2.5);
+    assert_eq!(metric.reference_range, 10.0);
+    assert!(metric.bounded_normalized_l1_error > HIGH_AGREEMENT_CHANNEL_THRESHOLD);
+}
+
+#[test]
 fn continuous_jump_error_has_only_the_duration_between_events() {
     // Repeated times record the left limit and settled value. The internal
     // event iteration in the first trace occupies no physical time.

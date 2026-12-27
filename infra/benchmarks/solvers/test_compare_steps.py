@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run with python3 -m unittest discover -s benches/solvers."""
+"""Run with python3 -m unittest discover -s infra/benchmarks/solvers."""
 
 import unittest
 from unittest.mock import patch
@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import json
 import subprocess
 
-from compare_steps import matched, measure, run_sweep, summary, work_precision
+from compare_steps import matched, measure, methods, run_sweep, summary, work_precision
 
 
 def sample(name, tolerance, error, micros, problem="stiff"):
@@ -19,6 +19,13 @@ def sample(name, tolerance, error, micros, problem="stiff"):
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_julia_reference_uses_the_pinned_project_and_script(self):
+        args = SimpleNamespace(runtime=Path("runtime"), diffsol=Path("diffsol"), julia="julia")
+        command, = [cmd for cmd, *_ in methods(args, "stiff", Path("step")) if cmd[0] == "julia"]
+        project = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("--project=")))
+        self.assertTrue((project / "Project.toml").is_file())
+        self.assertTrue(Path(command[-2]).samefile(Path(__file__).with_name("tsit5_upstream.jl")))
+
     def test_all_bdf_variants_use_the_matching_reference(self):
         rows = [sample(name, 1e-6, 1e-6, 5) for name in ("BDF", "NDF", "Rumoca runtime BDF")]
         rows.extend([

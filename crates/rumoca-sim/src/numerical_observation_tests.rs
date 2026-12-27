@@ -58,6 +58,26 @@ fn assert_equal(actual: &SimResult, expected: &SimResult) {
 }
 
 #[test]
+fn plain_simulation_uses_the_same_solver_selection_as_diagnostics() {
+    let model = model();
+    for mode in [
+        SimSolverMode::RkLike,
+        SimSolverMode::FixedStep,
+        SimSolverMode::Auto,
+        SimSolverMode::Bdf,
+    ] {
+        let opts = options(mode);
+        let expected = simulate_with_diagnostics(&model, &opts);
+        let actual = simulate_dae(&model, &opts);
+        if !cfg!(feature = "solver-bdf") && mode == SimSolverMode::Bdf {
+            assert!(expected.is_err() && actual.is_err());
+            continue;
+        }
+        assert_equal(&actual.unwrap(), &expected.unwrap());
+    }
+}
+
+#[test]
 fn public_rk_observation_keeps_results_and_reports_actual_configuration() {
     let model = model();
     let opts = options(SimSolverMode::RkLike);

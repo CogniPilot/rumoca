@@ -318,3 +318,32 @@ fn the_v26_boundary_adds_only_the_actuator_with_noise_comparator_limitation() {
         }))
     );
 }
+
+#[test]
+fn the_v27_to_v29_boundaries_return_only_verified_models_to_strict_comparison() {
+    let baseline =
+        load_msl_quality_baseline(&msl_quality_baseline_path()).expect("load checked baseline");
+    let mut link = boundary_to(
+        baseline
+            .reference_boundary_migration
+            .expect("checked boundary chain"),
+        29,
+    );
+    for (version, before, after) in [(29, 40, 39), (28, 42, 40), (27, 70, 42)] {
+        assert_exclusions_balance(&link);
+        assert_eq!(link.metric.to_quality_gate_version, version);
+        assert_eq!(link.metric.from_quality_gate_version, version - 1);
+        assert_eq!(link.policy_excluded_before, before);
+        assert_eq!(link.metric.policy_excluded_after, after);
+        assert_eq!(link.metric.strict_high_before, 0);
+        assert_eq!(link.metric.strict_high_after, before - after);
+        assert_eq!(link.metric.excluded_strict_high_before, 0);
+        assert_eq!(link.metric.excluded_non_high_before, 0);
+        assert!(link.roster_additions.is_empty());
+        assert!(link.reviewed_changes.is_none());
+        link = *link
+            .previous
+            .expect("retain the preceding reviewed migration");
+    }
+    assert_eq!(link.metric.to_quality_gate_version, 26);
+}

@@ -360,6 +360,27 @@ fn infer_size_constant_from_dims(
     None
 }
 
+/// A when-chain and all the structural reads that selected its equations.
+fn flatten_when(
+    ctx: &Context,
+    blocks: &[ast::EquationBlock],
+    prefix: &ast::QualifiedName,
+    span: rumoca_core::Span,
+    def_map: Option<&crate::ResolveDefMap>,
+) -> Result<FlattenedEquations, FlattenError> {
+    let mut flattened = FlattenedEquations::default();
+    let selections = &mut flattened.parameter_branch_selections;
+    selections.extend(parameter_selections::when_target_selection(
+        ctx, blocks, prefix, span,
+    )?);
+    flattened
+        .when_chains
+        .push(crate::when_equations::flatten_when_blocks(
+            ctx, blocks, prefix, span, def_map, selections,
+        )?);
+    Ok(flattened)
+}
+
 /// Flatten an equation with optional def-map canonicalization for function references.
 pub(crate) fn flatten_equation_with_def_map(
     ctx: &Context,
@@ -450,13 +471,7 @@ pub(crate) fn flatten_equation_with_def_map(
             ))
         }
 
-        ast::Equation::When(blocks) => {
-            // When bodies own no ordinary residuals, but target indices are structural.
-            let selection = parameter_selections::when_target_selection(ctx, blocks, prefix, span)?;
-            let mut flattened = FlattenedEquations::default();
-            flattened.parameter_branch_selections.extend(selection);
-            Ok(flattened)
-        }
+        ast::Equation::When(blocks) => flatten_when(ctx, blocks, prefix, span, def_map),
 
         ast::Equation::If {
             cond_blocks,
@@ -1447,7 +1462,12 @@ fn expand_if_equation(
             flattened
                 .branch_terminates
                 .push(crate::when_equations::flatten_when_blocks(
-                    ctx, &blocks, prefix, span, def_map,
+                    ctx,
+                    &blocks,
+                    prefix,
+                    span,
+                    def_map,
+                    &mut flattened.parameter_branch_selections,
                 )?);
         }
         return Ok(flattened);

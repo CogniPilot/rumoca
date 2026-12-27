@@ -383,12 +383,50 @@ fn the_row_catalog_binds_only_rows_with_one_repeatable_owner() {
         base.output_indices().to_vec(),
     )
     .unwrap();
+    let kernels = ProjectionKernelSource::new(&impure);
+    assert!(kernels.for_rows(&[3, 11]).is_none());
+    assert!(kernels.for_rows(&[11]).is_some());
     let catalog = ProgramOutputCatalog::new(&impure);
     assert!(catalog.output(3).is_none() && catalog.output(7).is_none());
     assert_eq!(catalog.output(11), Some((1, 0, 1)));
     assert!(
         ProgramOutputCatalog::new(&ScalarProgramBlock::default())
             .output(0)
+            .is_none()
+    );
+}
+
+#[test]
+fn projection_kernel_keeps_programs_whole_in_first_use_order() {
+    let original = source(vec![3, 7, 11], true);
+    let kernels = ProjectionKernelSource::new(&original);
+    let block = kernels.for_rows(&[11, 7]).unwrap();
+    assert_eq!(
+        block.programs(),
+        &[
+            original.programs()[1].clone(),
+            original.programs()[0].clone()
+        ]
+    );
+    assert_eq!(block.output_indices(), &[0, 2, 1]);
+    let shared = kernels.for_rows(&[7, 11, 3]).unwrap();
+    assert_eq!(shared.programs(), original.programs());
+    assert_eq!(shared.output_indices(), &[2, 0, 1]);
+    let single = kernels.for_rows(&[7, 3]).unwrap();
+    assert_eq!(single.programs(), &original.programs()[..1]);
+    assert_eq!(single.output_indices(), &[1, 0]);
+}
+
+#[test]
+fn projection_kernel_requires_one_source_and_one_destination_per_requested_row() {
+    let original = source(vec![3, 7, 11], true);
+    let kernels = ProjectionKernelSource::new(&original);
+    assert!(kernels.for_rows(&[3, 7, 3]).is_none());
+    assert!(kernels.for_rows(&[3, 8]).is_none());
+    let duplicate = source(vec![3, 3, 11], true);
+    assert!(
+        ProjectionKernelSource::new(&duplicate)
+            .for_rows(&[3, 11])
             .is_none()
     );
 }

@@ -50,7 +50,7 @@ fn variants(first: Rc<Cell<usize>>, later: Rc<Cell<usize>>) -> Vec<CompiledDiscr
 #[test]
 fn specialization_fault_never_retries_or_publishes_partial_output() {
     let runtime = SolveRuntime::new_fixture(&warm_start_test_model()).unwrap();
-    let point = native_specialization::RowEvalPoint {
+    let point = RowEvalPoint {
         y: &[1.0, 2.0],
         p: &[],
         t: 0.0,

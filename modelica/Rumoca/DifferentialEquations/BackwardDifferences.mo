@@ -217,6 +217,15 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     step := if isolated then 0.5/diagonal else 0.0;
   end growthLimit;
 
+  function chordTailLimit "Correction for which a geometric tail equals the first step"
+    input Real firstNorm;
+    output Real limit;
+  algorithm
+    // At rate q, the remaining corrections sum to q/(1-q) first steps.
+    // This bound is smaller than the first step only for q < 1/2.
+    limit := 0.5*firstNorm;
+  end chordTailLimit;
+
   function contraction "Adequate decrease of the norm in a damped chord iteration"
     input Real oldNorm;
     input Real damping;

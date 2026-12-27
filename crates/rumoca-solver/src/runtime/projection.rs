@@ -52,7 +52,9 @@ use step_limit::StepLimit;
 pub(crate) use manifold::{
     ManifoldProjectionModel, certify_state_manifold, project_state_manifold,
 };
-pub(crate) use seed_linearization::SeedBlockLinearization;
+pub(crate) use seed_linearization::{
+    CoordinateKernel, SeedBlockLinearization, project_algebraic_seed_with_plan,
+};
 pub(crate) use tearing::per_row_torn_block_sweep;
 
 #[cfg(test)]
@@ -651,45 +653,6 @@ pub(crate) fn project_algebraics<M: ImplicitProjectionModel>(
 /// `None` when the caller cannot name them.
 pub(crate) type SingularModeNames<'a> =
     &'a dyn Fn(&solve::AlgebraicProjectionBlock, &[f64]) -> Option<(String, String)>;
-
-pub(crate) fn project_algebraic_seed_with_plan<M: ImplicitProjectionModel>(
-    model: &M,
-    plan: &solve::AlgebraicProjectionPlan,
-    y: &[f64],
-    (args, singular_mode): (AlgebraicProjectionArgs<'_>, SingularModeNames<'_>),
-    seed: &mut [f64],
-) -> Result<(), RuntimeSolveError> {
-    validate_projection_plan_if_needed(model, plan, args.state_count, y.len())?;
-    if seed.len() < y.len() {
-        return Err(RuntimeSolveError::solve_ir(format!(
-            "algebraic projection seed buffer has length {}, but requires at least {}",
-            seed.len(),
-            y.len()
-        )));
-    }
-    let snapshot = projection_unknown_values(plan, seed);
-    let result =
-        project_algebraic_seed_with_plan_inner(model, plan, y, (args, singular_mode), seed);
-    if result.is_err() {
-        restore_projection_unknown_values(plan, seed, &snapshot);
-    }
-    result
-}
-
-fn project_algebraic_seed_with_plan_inner<M: ImplicitProjectionModel>(
-    model: &M,
-    plan: &solve::AlgebraicProjectionPlan,
-    y: &[f64],
-    (args, singular_mode): (AlgebraicProjectionArgs<'_>, SingularModeNames<'_>),
-    seed: &mut [f64],
-) -> Result<(), RuntimeSolveError> {
-    for block in plan.blocks.scalar_blocks() {
-        for &y_index in &block.y_indices {
-            seed[y_index] = 0.0;
-        }
-    }
-    seed_linearization::solve_direction(model, plan, y, (args, singular_mode), seed)
-}
 
 pub(crate) fn project_algebraics_with_plan<M: ImplicitProjectionModel>(
     model: &M,

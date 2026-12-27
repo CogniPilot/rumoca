@@ -169,3 +169,69 @@ fn a_flat_residual_cannot_certify_an_accelerated_step() {
     assert_eq!(counts.newton_failures, 1);
     assert!(!newton.can_refresh());
 }
+
+/// A stiff inverse compresses a sizeable equation residual below the
+/// correction tolerance. The retained chord is exact at zero and the
+/// shifted slope has grown by 40 percent at the proposed endpoint.
+#[test]
+fn a_small_correction_on_a_retained_chord_still_refines_the_equation() {
+    let setup = MeNumericalSetup::new(1e-6, 1e-6, vec![1.0], 1, None).unwrap();
+    let h = Order::FIRST.alpha();
+    let problem = Problem {
+        step: Step {
+            end: h,
+            h,
+            order: Order::FIRST,
+        },
+        settings: &Settings::new(&setup).unwrap(),
+        table: &Differences::new(1),
+    };
+    let root = 1e-9;
+    let slope = 1e8;
+    let source = Scalar(
+        |t, x| x - slope * (1.0 + 0.4 * t / h) * (x - root),
+        1.0 - slope,
+    );
+    let mut counts = MeWorkCounts::default();
+    let mut calls = Equations::new(&source, &mut counts);
+    let mut newton = Newton::new(1, &[vec![0]]).unwrap();
+    newton.initialize(&mut calls, 0.0, &[0.0]).unwrap();
+    newton.solve(&mut calls, &problem).unwrap();
+    assert!(!newton.unresolved_residual(problem.settings));
+    assert!((newton.state()[0] - root).abs() <= 1e-20);
+    assert_eq!(counts.jacobian_products, 1);
+    assert_eq!(counts.factorizations, 1);
+}
+
+/// With h = alpha, the shifted equation in units of d is
+/// z + c*z² = 1. The first correction gives z = 1 and the next has
+/// magnitude c. The chord built at zero is exact there for every c.
+#[test]
+fn extra_secants_follow_the_measured_chord_contraction_and_residual() {
+    let setup = MeNumericalSetup::new(1e-6, 1e-6, vec![1.0], 1, None).unwrap();
+    let h = Order::FIRST.alpha();
+    let problem = Problem {
+        step: Step {
+            end: h,
+            h,
+            order: Order::FIRST,
+        },
+        settings: &Settings::new(&setup).unwrap(),
+        table: &Differences::new(1),
+    };
+    let d = 5e-10;
+    let iterations = |c: f64, slope: f64| {
+        let source = Scalar(|_, x| x - slope * (x + c * x * x / d - d), 1.0 - slope);
+        let mut counts = MeWorkCounts::default();
+        let mut calls = Equations::new(&source, &mut counts);
+        let mut newton = Newton::new(1, &[vec![0]]).unwrap();
+        newton.initialize(&mut calls, 0.0, &[0.0]).unwrap();
+        newton.solve(&mut calls, &problem).unwrap();
+        let exact = 2.0 * d / (1.0 + (1.0 + 4.0 * c).sqrt());
+        assert!((newton.state()[0] - exact).abs() < 1e-11);
+        counts.newton_iterations
+    };
+    assert_eq!(iterations(0.1, 1e4), 2);
+    assert!(iterations(0.8, 1e4) > 2);
+    assert!(iterations(0.1, 1e8) > 2);
+}

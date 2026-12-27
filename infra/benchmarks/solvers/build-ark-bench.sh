@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
-repo="$(cd "$(dirname "$0")/../.." && pwd)"
+suite="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$suite/../../.." && pwd)"
 sundials_source="${1:?usage: build-ark-bench.sh SUNDIALS_SOURCE SUNDIALS_BUILD OUTPUT_DIRECTORY}"
 sundials_build="${2:?pass the static SUNDIALS release build directory}"
 output="${3:?pass the benchmark output directory}"
 
 mkdir -p "$output"
-"${RUMOCA:-rumoca}" compile "$repo/benches/solvers/ARKUpstreamBench.mo" \
+"${RUMOCA:-rumoca}" compile "$suite/ARKUpstreamBench.mo" \
   --source-root "$repo/modelica" -m ARKUpstreamBench.Fixture --target fmi3 -o "$output"
 sources="$output/ARKUpstreamBench_Fixture/sources"
 headers="$repo/crates/rumoca-phase-codegen/src/templates/fmi-ls-wasm/fmi3-headers"
@@ -21,5 +22,5 @@ test "${#sundials_libraries[@]}" -gt 0
 "${CC:-cc}" -std=c11 -O3 -DNDEBUG -ffp-contract=off -fno-fast-math \
   -DFMI3_OVERRIDE_FUNCTION_PREFIX=1 -DRUMOCA_ARK_STEP="${entry[0]}" \
   -I"$sources" -I"$headers" -I"$sundials_source/include" -I"$sundials_build/include" \
-  "$repo/benches/solvers/ark_upstream.c" "$sources/rmc_functions.c" \
+  "$suite/ark_upstream.c" "$sources/rmc_functions.c" \
   -Wl,--start-group "${sundials_libraries[@]}" -Wl,--end-group -lm -o "$output/ark_upstream"

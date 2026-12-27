@@ -11,7 +11,7 @@ fn pair(source: &str, name: &str) -> PreparedNativeFmiLsModel {
     let component = rumoca_sim::lower_fmi_export_component(&compiled.dae).unwrap();
     let root = component.runtime_view().retain_assertion_root();
     let code = rumoca_exec_wasm::compile_retained_native_preparation_wasm(
-        root.native_preparation().unwrap(),
+        root.fmi_native_preparation().unwrap(),
     )
     .unwrap();
     let deployment = component

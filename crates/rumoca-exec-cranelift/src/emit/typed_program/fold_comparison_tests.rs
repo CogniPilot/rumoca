@@ -188,6 +188,30 @@ fn check(table: &solve::SolvePureCallTable, input: &[f64]) -> Vec<f64> {
 }
 
 #[test]
+fn conditional_arms_share_the_enclosing_inline_budget() {
+    let calls = table(Case::Conditional, 16);
+    let body = calls.owners()[0].body();
+    let transition = body
+        .operations()
+        .iter()
+        .find_map(|issued| match issued.operation() {
+            solve::SolveOperation::Fold { transition, .. } => Some(transition.body()),
+            _ => None,
+        })
+        .expect("conditional fold transition");
+    let top_level = transition.operations().len();
+    assert!(!inline_call::fits_inline_budget(transition, top_level));
+    assert!(inline_call::fits_inline_budget(transition, usize::MAX));
+}
+
+#[test]
+fn a_fold_uses_the_shared_entry_even_with_room_to_inline() {
+    let calls = table(Case::Conditional, 16);
+    let body = calls.owners()[0].body();
+    assert!(!inline_call::fits_inline_budget(body, usize::MAX));
+}
+
+#[test]
 fn element_updates_preserve_mixed_scalar_values() {
     let table = table(Case::Element, 256);
     let output = check(&table, &vec![-0.0; 256]);
