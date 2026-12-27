@@ -428,9 +428,8 @@ fn a_delayed_algebraic_initializes_at_its_settled_value() {
     }
 }
 
-/// A perturbation of the state is amplified by a trillion in the coordinate
-/// fixed by the initial equation. At zero, a test scaled only by the settled
-/// Jacobian would accept an error of 2 in that coordinate.
+/// The initial equation fixes y at 2 while y = 1e12*x. At x = 0 a test
+/// scaled only by the settled Jacobian would accept the entire error in y.
 #[test]
 fn a_direct_initial_equation_bounds_the_reconstructed_coordinate() {
     let model = "DeviceInitGain";
