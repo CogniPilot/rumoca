@@ -276,21 +276,24 @@ fn rebuild_discrete_equations<'target>(
             let equation = source
                 .discrete_real_equation(index)
                 .expect("finalized discrete-real equation resolves");
-            let build = |target: &mut dae::ResidualEquation<'_, 'target>| {
-                target.residual(expressions[equation.residual().index() as usize])
+            let residual = expressions[equation.residual().index() as usize];
+            let build = |target: &mut dae::ResidualEquation<'_, 'target>| target.residual(residual);
+            let dae::DiscreteRealActivation::When { trigger, guard } = equation.activation() else {
+                target.real_equation(equation.provenance(), build)?;
+                continue;
             };
-            match equation.activation() {
-                dae::DiscreteRealActivation::Always => {
-                    target.real_equation(equation.provenance(), build)?;
-                }
-                dae::DiscreteRealActivation::When { trigger, guard } => {
-                    target.when_real_equation(
-                        conditions[trigger.index() as usize],
-                        conditions[guard.index() as usize],
-                        equation.provenance(),
-                        build,
-                    )?;
-                }
+            let trigger = conditions[trigger.index() as usize];
+            let guard = conditions[guard.index() as usize];
+            if let Some(lhs) = equation.assignment_target() {
+                target.when_real_assignment(
+                    trigger,
+                    guard,
+                    equation.provenance(),
+                    expressions[lhs.index() as usize],
+                    residual,
+                )?;
+            } else {
+                target.when_real_equation(trigger, guard, equation.provenance(), build)?;
             }
         }
         Ok(())

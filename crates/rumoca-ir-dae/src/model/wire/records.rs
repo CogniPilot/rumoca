@@ -276,7 +276,15 @@ pub(super) struct InitialValueWire {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum DiscreteRealActivationWire {
     Always,
-    When { trigger: u32, guard: u32 },
+    When {
+        trigger: u32,
+        guard: u32,
+    },
+    WhenAssignment {
+        trigger: u32,
+        guard: u32,
+        target: u32,
+    },
 }
 
 #[derive(Deserialize)]

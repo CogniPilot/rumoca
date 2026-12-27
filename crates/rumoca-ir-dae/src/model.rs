@@ -208,7 +208,8 @@ pub(crate) use construction_checks::{
 /// 60 adds the positional `runtime_axes` column to value types. Fixed shapes
 /// encode `None`. Runtime descriptors carry their declared axis constraints.
 /// 61 carries the binary scale of each exact periodic sample interval.
-pub const DAE_SCHEMA_VERSION: u16 = 61;
+/// 62 preserves the target of a directed discrete Real when-assignment.
+pub const DAE_SCHEMA_VERSION: u16 = 62;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;

@@ -249,6 +249,8 @@ pub enum DaeConstructionError {
     },
     #[error("invalid B.1c topology plan at discrete-value target identity {target}")]
     InvalidDiscreteTopologyPlan { target: u32, span: Span },
+    #[error("a when-assignment must subtract its value from the declared discrete Real target")]
+    InvalidDiscreteRealAssignment { span: Span },
     #[error("invalid scalar selection of B.1c target identity {target}")]
     InvalidDiscreteElementSelection { target: u32, span: Span },
     #[error("B.1c owner target order mismatch: expected {expected:?}, found {found:?}")]
@@ -418,6 +420,7 @@ impl DaeConstructionError {
             | Self::DuplicateKey { span, .. }
             | Self::MissingClockOwnership { span, .. }
             | Self::InvalidDiscreteTopologyPlan { span, .. }
+            | Self::InvalidDiscreteRealAssignment { span }
             | Self::InvalidDiscreteTargetOrder { span, .. }
             | Self::InvalidDiscreteElementSelection { span, .. }
             | Self::EmptyDiscreteValueOwner { span }
