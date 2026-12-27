@@ -332,6 +332,7 @@ impl SolveIntegerIntervals<'_> {
         };
         let program = self.body;
         let mut uses = None;
+        let mut tensors = BTreeMap::new();
         let cells = program.operations().iter().filter_map(|issued| {
             let (destination, elements) = match issued.operation() {
                 Op::Fill { destination, value } => (*destination, std::slice::from_ref(value)),
@@ -341,7 +342,10 @@ impl SolveIntegerIntervals<'_> {
                 } => (*destination, &**elements),
                 _ => return None,
             };
-            let interval = self.element_bounds(elements)?;
+            let interval = self.element_bounds(elements, &tensors)?;
+            // An inner row can prove its parent's range even when the row
+            // itself must stay wide for the aggregate copy.
+            tensors.insert(destination.index(), interval);
             let width = widths.iter().copied().find(|w| w.contains(interval))?;
             let uses = uses.get_or_insert_with(|| RegisterUses::for_program(program));
             let readers = uses.readers(destination);
@@ -359,13 +363,20 @@ impl SolveIntegerIntervals<'_> {
         SolveIntegerFrame(cells.collect())
     }
 
-    fn element_bounds(self, elements: &[SolveRegisterId]) -> Option<SolveIntegerInterval> {
+    fn element_bounds(
+        self,
+        elements: &[SolveRegisterId],
+        tensors: &BTreeMap<usize, SolveIntegerInterval>,
+    ) -> Option<SolveIntegerInterval> {
         let bound = |element: SolveRegisterId| {
-            let value_type = &self.body.register_types()[element.index()];
-            if value_type.scalar_count() != 1 {
-                return None;
+            if self.body.register_types()[element.index()]
+                .dimensions()
+                .is_empty()
+            {
+                self.register(element)
+            } else {
+                tensors.get(&element.index()).copied()
             }
-            self.register(element)
         };
         let (&first, rest) = elements.split_first()?;
         rest.iter().try_fold(bound(first)?, |bounds, &element| {
