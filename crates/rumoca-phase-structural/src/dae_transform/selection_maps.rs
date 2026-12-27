@@ -31,6 +31,9 @@ pub struct PreparedReducedChart {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PreparedStateCoordinate {
     pub variable: u32,
+    /// Finalized declaration read by the projection equation. At order k
+    /// this is the materialized k-th derivative, not its source declaration.
+    pub value: u32,
     pub order: u32,
     pub scalar: u32,
 }

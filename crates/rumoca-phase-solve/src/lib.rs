@@ -5,6 +5,7 @@
 //! DAE. A continuous system that cannot be proved computable is rejected at
 //! this boundary with the responsible source span.
 
+mod chart_transfer;
 mod error;
 mod layout;
 mod lower;
@@ -176,6 +177,9 @@ pub(crate) fn lower_selection(
     let mut package =
         lower_prepared_solve_package(&selection.primary, overrides, None, profile, arithmetic)?;
     package.problem.continuous.reduced_chart_set.exchanges = selection.exchanges.clone();
+    if !selection.alternates.is_empty() {
+        chart_transfer::bind(&mut package.problem, 0, &selection.primary)?;
+    }
     attach_alternate_chart_plans(
         &mut package.problem,
         &package.pure_calls,
@@ -284,6 +288,7 @@ fn attach_alternate_chart_plans(
         plan.artifacts =
             rumoca_eval_solve::artifacts::reduced_chart_continuous_artifacts(&base, &plan)
                 .map_err(LowerError::from)?;
+        chart_transfer::bind(problem, offset + 1, alternate)?;
         problem.continuous.reduced_chart_set.charts[offset + 1].plan = Some(plan);
     }
     withhold_charts(&mut problem.continuous.reduced_chart_set, &withheld);

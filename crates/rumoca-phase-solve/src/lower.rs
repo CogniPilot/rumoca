@@ -723,6 +723,7 @@ fn lower_reduced_chart_set(
         .iter()
         .map(|chart| {
             Ok(solve::ReducedChart {
+                generated_state_sources: Vec::new(),
                 independent_y_indices: to_y(&chart.independent)?,
                 dependent_y_indices: to_y(&chart.dependent)?,
                 trial_rcond: chart.trial_rcond,

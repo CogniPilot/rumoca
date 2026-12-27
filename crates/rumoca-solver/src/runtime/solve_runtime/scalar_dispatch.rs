@@ -736,28 +736,6 @@ impl SolveRuntime {
             )
     }
 
-    pub fn evaluate_implicit_residual_rows(
-        &self,
-        t: f64,
-        solver_y: &[f64],
-        params: &[f64],
-        rows: &[usize],
-    ) -> Result<Vec<f64>, RuntimeSolveError> {
-        self.scalar_execution()?
-            .evaluate_implicit_residual_rows(t, solver_y, params, rows)
-    }
-
-    pub fn implicit_state_binding_rows(
-        &self,
-        t: f64,
-        solver_y: &[f64],
-        params: &[f64],
-        state_count: usize,
-    ) -> Result<Vec<usize>, RuntimeSolveError> {
-        self.scalar_execution()?
-            .implicit_state_binding_rows(t, solver_y, params, state_count)
-    }
-
     pub fn refresh_algebraic_and_output_slots_certified(
         &self,
         t: f64,
@@ -903,13 +881,6 @@ impl SolveRuntime {
         Ok(self
             .scalar_execution()?
             .derivative_settled_coordinate_can_refresh_roots())
-    }
-    pub(crate) fn binding_row_source(
-        &self,
-        row: usize,
-        state: usize,
-    ) -> Result<Option<usize>, RuntimeSolveError> {
-        Ok(self.scalar_execution()?.binding_row_source(row, state))
     }
     pub fn interpreted_schedule_count(&self) -> usize {
         match &self.execution {

@@ -3206,10 +3206,10 @@ typedef void (*RmcReportSink)(void* environment, const char* category, const cha
 #define RMC_CHART_SWITCH_IMPROVEMENT {{ me.policy.chart_switch_improvement }}
 /* A chart's dependent columns, slope entries, and state bindings are offsets
    into `rmc_pool`, so the chart table holds no address constants. */
-typedef struct { size_t nrows; size_t ncols; size_t ndep; size_t dep; size_t nentries; size_t entries; size_t binding; double trial_rcond; size_t jvp_max_outputs; size_t row_max_outputs; } RmcChart;
+typedef struct { size_t nrows; size_t ncols; size_t ndep; size_t dep; size_t nentries; size_t entries; size_t binding; double trial_rcond; size_t jvp_max_outputs; } RmcChart;
 {{ q }} const RmcChart rmc_charts[RMC_NCHARTS] = {
 {%- for c in me.switching %}
-    { {{ c.nrows }}, {{ c.ncols }}, {{ c.ndep }}, {{ c.dep }}, {{ c.nentries }}, {{ c.entries }}, {{ c.binding }}, {{ c.trial_rcond }}, {{ c.jvp_max_outputs }}, {{ c.row_max_outputs }} },
+    { {{ c.nrows }}, {{ c.ncols }}, {{ c.ndep }}, {{ c.dep }}, {{ c.nentries }}, {{ c.entries }}, {{ c.binding }}, {{ c.trial_rcond }}, {{ c.jvp_max_outputs }} },
 {%- endfor %}
 };
 /* dynamic_chart.rs: BuiltChart::state_nominals, per chart and state. */
@@ -3367,8 +3367,8 @@ typedef struct { size_t nrows; size_t ncols; size_t ndep; size_t dep; size_t nen
     return {{ prefix }}Error;
 }
 /* chart_switch.rs: run_basis_change_boundary and basis_transfer, one atomic
-   transaction: each state recovers the target chart's source value through
-   its identity row at the latched coordinate, the target's certified
+   transaction. Each state reads its source in the latched coordinate.
+   The target's certified
    refresh re-establishes every constraint from that coordinate, and only then
    is the target adopted, with its keep reference: its conditioning at the
    request, or the construction conditioning for the primary basis. A state
@@ -3378,27 +3378,21 @@ typedef struct { size_t nrows; size_t ncols; size_t ndep; size_t dep; size_t nen
    refuses the transfer at entry, and a fault raised during the transfer
    leaves the switch pending too. */
 {{ q }} {{ prefix }}Status rmc_chart_transfer(ModelInstance* m, bool* values_changed, bool* nominals_changed) {
-    double states[STATE_LEN];
     const RmcChart* target = &rmc_charts[m->rmc_chart_target];
     size_t active = m->rmc_chart;
     bool certify = m->rmc_certify;
     *values_changed = false;
     *nominals_changed = false;
     if (m->rmc_fatal) return {{ prefix }}Error;
-    /* The coordinate copy and the row outputs are the transfer's own arena
-       frame, below the target's refresh. */
     RMC_MARK;
     double* before = rmc_dalloc_raw(m, Y_LEN);
-    double* out = before ? rmc_dalloc_raw(m, target->row_max_outputs) : NULL;
-    if (!out) { RMC_RELEASE; m->rmc_chart_pending = false; (void)rmc_exhausted(m); return {{ prefix }}Error; }
+    if (!before) { RMC_RELEASE; m->rmc_chart_pending = false; (void)rmc_exhausted(m); return {{ prefix }}Error; }
     rmc_copy_doubles(before, m->y, Y_LEN);
     rmc_copy_doubles(m->y, m->rmc_chart_y, Y_LEN);
     {{- "\n    {" if device }}
     for (size_t k = 0; k < {{ solve.solve_layout.state_scalar_count }}; ++k) {
-        if (rmc_row_call(rmc_pool[target->binding + 2 * k], m, out) != 0) goto fail;
-        states[k] = before[k] - out[rmc_pool[target->binding + 2 * k + 1]];
+        m->y[k] = m->rmc_chart_y[rmc_pool[target->binding + k]];
     }
-    for (size_t k = 0; k < {{ solve.solve_layout.state_scalar_count }}; ++k) m->y[k] = states[k];
     m->rmc_chart = m->rmc_chart_target;
     m->rmc_certify = true;
     {{ prefix }}Status status = refresh_algebraics(m);

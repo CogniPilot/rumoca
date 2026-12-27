@@ -206,6 +206,7 @@ fn two_chart_model(solvable_alternate: bool) -> solve::SolveModel {
     let (mut problem, artifacts) = lowered(&skeleton, &primary_basis());
     let (alternate, alternate_artifacts) = lowered(&skeleton, &alternate_basis(solvable_alternate));
     let chart = |independent: usize, dependent: usize, plan| solve::ReducedChart {
+        generated_state_sources: vec![independent],
         independent_y_indices: vec![independent],
         dependent_y_indices: vec![dependent],
         trial_rcond: 1.0,

@@ -657,3 +657,63 @@ fn a_formal_derivative_state_coordinate_names_its_source_and_order() {
     integrated.sort();
     assert_eq!(names, integrated);
 }
+
+const RESET_CIRCLE: &str = include_str!("../fixtures/index_reduction/ResetCircle.mo");
+
+#[test]
+fn chart_transfer_keeps_a_reinitialized_state_and_its_readers() {
+    use rumoca_sim::{SimOptions, simulate_dae_with_diagnostics};
+
+    let model = lowered(RESET_CIRCLE, "ResetCircle");
+    let problem = &model.problem;
+    let charts = &problem.continuous.reduced_chart_set;
+    assert!(charts.charts.iter().any(|chart| chart.plan.is_some()));
+    assert_eq!(problem.solver_name(0).as_deref(), Some("held"));
+    for index in 0..charts.charts.len() {
+        let transfer = charts.state_transfer(index, &problem.solve_layout).unwrap();
+        assert_eq!(transfer.sources().next(), Some(0));
+        assert_eq!(transfer.nominal_sources().next(), Some(0));
+    }
+
+    let compiled = Compiler::new()
+        .model("ResetCircle")
+        .compile_str(RESET_CIRCLE, "ResetCircle.mo")
+        .unwrap();
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 2.0,
+            dt: Some(0.01),
+            rtol: 1e-8,
+            atol: 1e-8,
+            ..SimOptions::default()
+        },
+    )
+    .expect("the state reset and the later chart change both complete");
+    for (name, expected) in [
+        ("held", 3.75),
+        ("twice", 7.5),
+        ("shifted", 3.75 + 2.0_f64.cos()),
+        ("q[1]", 2.0_f64.cos()),
+        ("q[2]", 2.0_f64.sin()),
+    ] {
+        let i = result.names.iter().position(|n| n == name).unwrap();
+        let actual = *result.data[i].last().unwrap();
+        assert!((actual - expected).abs() < 1e-4, "{name} = {actual}");
+    }
+}
+
+#[test]
+fn a_replayed_chart_cannot_bind_an_integrated_slot_as_its_own_physical_source() {
+    let mut model = lowered(RESET_CIRCLE, "ResetCircle");
+    let problem = &mut model.problem;
+    let charts = &mut problem.continuous.reduced_chart_set;
+    charts.charts[1].generated_state_sources[0] = 0;
+    let wire = serde_json::to_vec(&problem.continuous).unwrap();
+    problem.continuous = serde_json::from_slice(&wire).unwrap();
+    let error = problem.validate_shape_contract().unwrap_err();
+    assert!(
+        error.to_string().contains("physical source coordinates"),
+        "{error}"
+    );
+}

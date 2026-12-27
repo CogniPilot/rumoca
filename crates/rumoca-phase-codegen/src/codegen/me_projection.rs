@@ -563,37 +563,28 @@ fn chart_value(
 fn chart_records(
     component: &impl RefreshSource,
     systems: &[chart::ChartSystem<'_>],
-    (implicits, seed_len): (&[PreparedScalarProgramBlock], usize),
+    seed_len: usize,
     table: &mut ProgramTable,
 ) -> Result<Vec<chart::ChartRecord>, CodegenError> {
     if systems.len() <= 1 {
         return Ok(Vec::new());
     }
     let problem = component.problem();
-    let (y, p) = component.instantiation_point();
-    let point = chart::BindingPoint {
-        y,
-        p,
-        pure_calls: component.pure_calls(),
-        state_count: problem.solve_layout.state_scalar_count(),
-        seed_len,
-    };
-    let mut records = systems
+    systems
         .iter()
-        .zip(implicits)
-        .enumerate()
-        .map(|(chart, (system, implicit))| {
+        .map(|system| {
             let sources = chart::ChartSources {
-                chart,
                 system,
-                implicit,
                 set: &problem.continuous.reduced_chart_set,
             };
-            chart::chart_record(&sources, &point, table)
+            chart::chart_record(
+                &sources,
+                |index| component.solver_variable_scale(index),
+                seed_len,
+                table,
+            )
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    chart::assign_nominals(&mut records, |index| component.solver_variable_scale(index));
-    Ok(records)
+        .collect()
 }
 
 /// The refresh view and the fact an explicit-RHS target is admitted on.
@@ -676,7 +667,7 @@ pub(super) fn me_refresh_view(
     )?;
     let trial_step = trial_step(component, &mut tables.assignments)?;
     let table = &mut tables.table;
-    let switch_records = chart_records(component, &systems, (&implicits, seed_len), table)?;
+    let switch_records = chart_records(component, &systems, seed_len, table)?;
     let variable_scales = scale_literals(component, y_len);
     let ComponentTables {
         mut table,

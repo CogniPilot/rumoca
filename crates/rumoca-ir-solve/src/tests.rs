@@ -1712,6 +1712,7 @@ fn reduced_chart_set_is_omitted_when_empty_and_round_trips_when_present() {
     present.reduced_chart_set = ReducedChartSet {
         charts: vec![
             ReducedChart {
+                generated_state_sources: vec![3],
                 independent_y_indices: vec![3],
                 dependent_y_indices: vec![2],
                 trial_rcond: 1.0,
@@ -1719,6 +1720,7 @@ fn reduced_chart_set_is_omitted_when_empty_and_round_trips_when_present() {
                 plan: None,
             },
             ReducedChart {
+                generated_state_sources: vec![2],
                 independent_y_indices: vec![2],
                 dependent_y_indices: vec![3],
                 trial_rcond: 0.0,

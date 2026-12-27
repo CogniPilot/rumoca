@@ -63,17 +63,6 @@ impl<'source> ProgramAnalysis<'source> {
         self.source.has_lazy_row_plan(program)
     }
 
-    pub(in crate::runtime::solve_runtime) fn direct_y_reads(
-        &self,
-        program: usize,
-    ) -> Option<impl Iterator<Item = usize> + 'source> {
-        let ops = self.source.block().program(program)?;
-        Some(ops.iter().filter_map(|op| match op {
-            LinearOp::LoadY { index, .. } => Some(*index),
-            _ => None,
-        }))
-    }
-
     pub(in crate::runtime::solve_runtime) fn nonfinite_y_reads(
         &self,
         program: usize,

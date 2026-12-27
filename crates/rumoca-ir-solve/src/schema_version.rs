@@ -48,4 +48,5 @@
 /// validation derives again.
 /// 108 carries a required binary scale on each periodic clock lattice.
 /// 109 carries the interpolation quantity on each table read.
-pub const SOLVE_SCHEMA_VERSION: u16 = 109;
+/// 110 carries the generated state sources of every executable chart.
+pub const SOLVE_SCHEMA_VERSION: u16 = 110;

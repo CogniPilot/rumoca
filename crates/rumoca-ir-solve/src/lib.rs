@@ -2201,6 +2201,9 @@ fn validate_continuous_system_shape(
 ) -> Result<(), SolveProblemShapeContractError> {
     let system = &problem.continuous;
     system
+        .reduced_chart_set
+        .validate_transfers(&problem.solve_layout)?;
+    system
         .refresh_owners
         .validate_compact_root(problem)
         .map_err(

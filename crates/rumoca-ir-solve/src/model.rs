@@ -2,6 +2,7 @@ use super::*;
 
 mod affine_elimination;
 mod assignment_decomposition;
+mod chart_transfer;
 mod clock_partition;
 mod continuous_source;
 mod event_schedule;
@@ -21,6 +22,7 @@ mod storage_tests;
 
 pub use affine_elimination::AffineEliminationLayout;
 pub use assignment_decomposition::{CheckedAssignmentDecomposition, ScalarArtifactRefusal};
+pub use chart_transfer::ChartStateTransfer;
 pub use continuous_source::{ContinuousNumericalSource, ContinuousNumericalSourceError};
 pub use event_schedule::{
     CoupledNewtonPolicy, EventIterationSchedule, EventPassStep, EventScheduleError,
@@ -239,6 +241,9 @@ pub enum ChartExchangeStatus {
 /// fixed layout still round-trips.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct ReducedChart {
+    /// Solver-Y sources of the generated state suffix, in projection order.
+    /// The retained prefix consists of physical states in every basis.
+    pub generated_state_sources: Vec<usize>,
     pub independent_y_indices: Vec<usize>,
     pub dependent_y_indices: Vec<usize>,
     pub trial_rcond: f64,
@@ -258,8 +263,9 @@ impl Serialize for ReducedChart {
         // byte-identical, while non-self-describing formats (bincode) retain
         // every field so a positional round-trip reads back the same layout.
         let omit_plan = serializer.is_human_readable() && self.plan.is_none();
-        let field_count = if omit_plan { 4 } else { 5 };
+        let field_count = if omit_plan { 5 } else { 6 };
         let mut state = serializer.serialize_struct("ReducedChart", field_count)?;
+        state.serialize_field("generated_state_sources", &self.generated_state_sources)?;
         state.serialize_field("independent_y_indices", &self.independent_y_indices)?;
         state.serialize_field("dependent_y_indices", &self.dependent_y_indices)?;
         state.serialize_field("trial_rcond", &self.trial_rcond)?;
