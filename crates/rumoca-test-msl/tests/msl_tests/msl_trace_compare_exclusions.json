@@ -2,34 +2,6 @@
   "schema": "msl_trace_exceptions_v2",
   "exceptions": [
     {
-      "model_name": "Modelica.Clocked.Examples.Elementary.BooleanSignals.TickBasedPulse",
-      "kind": "reference_failure",
-      "reason": "OMC a96aa1a-cmake reports an internal error transforming the clocked equation pulse.startOutput = previous(pulse.counter) >= pulse.startTick - 1 to residual form, so the parity harness records the reference as an error. OMC still simulates and writes a result; the Rumoca trace agrees with it exactly and with the tick sequence computed by hand from MLS section 16 (widthTicks=2, periodTicks=4, startTick=2). This is a reference-generation failure, not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "OMC log: Internal error - BackendDAEOptimize.makeEquationToResidualExp failed to transform equation: pulse.startOutput = previous(pulse.counter) >= pulse.startTick - 1 to residual form",
-          "harness omc_simulation_reference status: error",
-          "Rumoca vs the OMC-written result: 3 of 3 shared channels, max abs difference 0 over t in [0, 1]",
-          "pulse.y at ticks 0, 0.1, ..., 0.7: false, true, true, false, false, true, true, false in both traces and by hand"
-        ],
-        "artifact": "msl:Modelica.Clocked.Examples.Elementary.BooleanSignals.TickBasedPulse"
-      }
-    },
-    {
-      "model_name": "Modelica.Clocked.Examples.Elementary.RealSignals.TickBasedSine",
-      "kind": "reference_failure",
-      "reason": "OMC a96aa1a-cmake reports an internal error transforming the clocked equation sine.startOutput = previous(sine.counter) >= sine.startTick - 1 to residual form, so the parity harness records the reference as an error. OMC still simulates and writes a result; the clocked channels of the Rumoca trace agree with it to 2.5e-32, and the continuous sineRef.y agrees at every sampled instant apart from its startTime=0.3 event, where OMC records both the pre- and post-event values. This is a reference-generation failure, not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "OMC log: Internal error - BackendDAEOptimize.makeEquationToResidualExp failed to transform equation: sine.startOutput = previous(sine.counter) >= sine.startTick - 1 to residual form",
-          "harness omc_simulation_reference status: error",
-          "Rumoca vs the OMC-written result: sine.y and assignClock1.u/y max abs difference 2.5e-32 over t in [0, 1]",
-          "sineRef.y identical at t = 0.28, 0.29, 0.3+, 0.31, 0.32, 0.4, 0.5; the only difference is the duplicated OMC row at the t=0.3 startTime event"
-        ],
-        "artifact": "msl:Modelica.Clocked.Examples.Elementary.RealSignals.TickBasedSine"
-      }
-    },
-    {
       "model_name": "Modelica.Electrical.Analog.Examples.AmplifierWithOpAmpDetailed",
       "kind": "reference_failure",
       "reason": "The default OMC reference (tolerance 2e-7) shows a one-cycle excursion of the op-amp internal states between 0.9 and 1.4 ms that the periodic Rumoca trace does not have, giving 11 deviating channels. OMC cannot refine its own reference: the same model at tolerance 1e-10 terminates at t = 1.369e-4 s with 'DASKR-- NONLINEAR SOLVER FAILED TO CONVERGE' and 'Integrator failed'. No converged OMC reference exists, so the pointwise comparison is not identifying; this is not strict-high credit.",
