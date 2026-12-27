@@ -167,7 +167,14 @@ impl Method {
             }
             calls.counts.rejected_steps += 1;
             match result {
-                Ok(error) => next.h = step.h * step.order.factor(error, 0.9, 1.0),
+                Ok(error) => {
+                    let ratio = kernels::rejection_factor([
+                        error,
+                        step.order.index() as f64,
+                        f64::from(attempt != 0),
+                    ])[0];
+                    next.h = step.h * ratio;
+                }
                 Err(Failure::Refused) => return Err(MeIntegrationError::DerivativeRefused),
                 Err(error) => {
                     failures += 1;

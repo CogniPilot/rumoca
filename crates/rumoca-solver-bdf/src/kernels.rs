@@ -81,6 +81,54 @@ pub(super) fn step_factor(y: [f64; 4]) -> [f64; 1] {
 }
 
 #[inline]
+pub(super) fn rejection_factor(y: [f64; 3]) -> [f64; 1] {
+    #[allow(dead_code, unused_parens)]
+    #[inline]
+    fn rumoca_real_min(a: f64, b: f64) -> f64 {
+        (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a < b)) { a } else { b }) })
+    }
+    #[allow(dead_code, unused_parens)]
+    #[inline]
+    fn rumoca_real_max(a: f64, b: f64) -> f64 {
+        (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a > b)) { a } else { b }) })
+    }
+    let mut __out = [0.0; 3];
+    let __r0: f64 = y[0];
+    let __r1: f64 = y[1];
+    let __r2: f64 = y[2];
+    let __r3: f64 = 0.0;
+    let __r4: f64 = if __r2 > __r3 { 1.0 } else { 0.0 };
+    let __r5: f64 = 0.0;
+    let __r6: f64 = if __r0 <= __r5 { 1.0 } else { 0.0 };
+    let __r7: f64 = y[2];
+    let __r8: f64 = 0.0;
+    let __r9: f64 = if __r7 > __r8 { 1.0 } else { 0.0 };
+    let __r10: f64 = 0.9;
+    let __r11: f64 = 0.5;
+    let __r12: f64 = if __r9 != 0.0 { __r11 } else { __r10 };
+    let __r14: f64 = 0.2;
+    let __r15: f64 = 0.9;
+    let __r16: f64 = y[0];
+    let __r17: f64 = 1.0;
+    let __r18: f64 = y[1];
+    let __r19: f64 = 1.0;
+    let __r20: f64 = __r18 + __r19;
+    let __r21: f64 = __r17 / __r20;
+    let __r22: f64 = -__r21;
+    let __r23: f64 = __r16.powf(__r22);
+    let __r24: f64 = __r15 * __r23;
+    let __r25: f64 = rumoca_real_max(__r14, __r24);
+    let __r26: f64 = rumoca_real_min(__r12, __r25);
+    let __r27: f64 = if __r6 != 0.0 { __r12 } else { __r26 };
+    let __r28: f64 = 0.0;
+    let __r29: f64 = 0.0;
+    __out[0] = __r27;
+    __out[1] = __r28;
+    __out[2] = __r29;
+    [__out[0]]
+}
+
+#[inline]
 pub(super) fn basis(y: [f64; 4]) -> [f64; 2] {
     let mut __out = [0.0; 4];
     let __r0: f64 = y[0];

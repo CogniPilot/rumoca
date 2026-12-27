@@ -201,3 +201,27 @@ fn an_unresolved_endpoint_and_rejected_defect_retire_the_chord() {
     assert!(step.accepted_time() < h);
     assert!((step.accepted_states()[0] - exact(step.accepted_time())).abs() < 1e-12);
 }
+
+#[test]
+fn a_rate_jump_after_a_smooth_interval_recovers_with_the_same_error_tests() {
+    // A discontinuous forcing gives an O(h) defect even with a high-order
+    // accepted history. No event or restart is supplied to the method.
+    let mut test = scalar(
+        |t, x| if t > 0.5 { 1000.0 - x } else { -x },
+        -1.0,
+        0.001,
+        1.0,
+    );
+    let before = loop {
+        let point = test.advance(0.5).unwrap();
+        if point.accepted_time() == 0.5 {
+            break point.accepted_states()[0];
+        }
+    };
+    let rejected = test.work.rejected_steps;
+    let first = test.advance(0.51).expect("resolve the jump");
+    assert!(test.work.rejected_steps > rejected);
+    let h = first.accepted_time() - 0.5;
+    let exact = before - (1000.0 - before) * (-h).exp_m1();
+    assert!((first.accepted_states()[0] - exact).abs() <= 1e-10 + 1e-6 * exact.abs());
+}

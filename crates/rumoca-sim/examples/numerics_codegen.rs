@@ -94,6 +94,12 @@ fn backward_differences() -> &'static [Entry<'static>] {
         ("order_threshold", 2, 1, "{B.orderThreshold(x[1],x[2])}"),
         ("grid_step", 2, 1, "{B.gridStep(x[1],x[2])}"),
         ("step_factor", 4, 1, "{B.stepFactor(x[1],x[2],x[3],x[4])}"),
+        (
+            "rejection_factor",
+            3,
+            1,
+            "{B.rejectionFactor(x[1],x[2],noEvent(x[3]>0))}",
+        ),
         ("basis", 4, 2, "B.basis(x[1],x[2],{x[3],x[4]})"),
         ("predict", 4, 2, "B.predict({x[1],x[2]},x[3],x[4])"),
         ("residual", 5, 1, "{B.residual(x[1],x[2],x[3],x[4],x[5])}"),

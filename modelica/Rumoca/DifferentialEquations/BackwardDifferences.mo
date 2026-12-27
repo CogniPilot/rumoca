@@ -24,6 +24,18 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     factor := if norm <= 0 then growth else min(growth,safety*max(0.2,0.9*norm^(-1.0/(degree+1))));
   end stepFactor;
 
+  function rejectionFactor "Reduce the trial spacing without discarding the accepted history"
+    input Real norm;
+    input Real degree;
+    input Boolean retry;
+    output Real factor;
+  algorithm
+    // A rate jump can make the defect decrease only linearly with h.
+    // After a rejected retry, bisect at least once per trial even if
+    // the high-order error predictor suggests a smaller reduction.
+    factor := stepFactor(norm,degree,if retry then 0.5 else 0.9);
+  end rejectionFactor;
+
   function orderThreshold "Minimum suggested step to switch to a neighboring order"
     input Real current;
     input Real safety=1;
