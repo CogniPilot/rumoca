@@ -14,7 +14,7 @@ pub(in crate::fmi_me) use component::fail_initialization_entry;
 pub(in crate::fmi_me) use input_transaction::AcceptedInputWrite;
 #[cfg(test)]
 pub(in crate::fmi_me) use input_transaction::fail_input_restore;
-#[cfg(all(test, feature = "native-wasm"))]
+#[cfg(test)]
 pub(in crate::fmi_me) use input_transaction::snapshot_count;
 #[cfg(feature = "native-wasm")]
 mod native_typed;

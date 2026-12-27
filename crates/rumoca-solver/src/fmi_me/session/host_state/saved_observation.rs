@@ -6,6 +6,16 @@ use super::*;
 mod tests;
 
 impl MeHostState {
+    /// The scheduled event is already known. Its pre-callback context is
+    /// still live, so one snapshot suffices to undo the observation.
+    pub(in crate::fmi_me::session) fn observe_scheduled_point(
+        &self,
+        time: f64,
+        states: &[f64],
+    ) -> Result<Vec<f64>, MeSessionError> {
+        self.with_restored_component(|| self.observe_off_point(time, states))
+    }
+
     pub(in crate::fmi_me::session) fn observe_saved_point(
         &self,
         saved: &crate::fmi_me::MeFmuState,
@@ -20,11 +30,18 @@ impl MeHostState {
         saved: &crate::fmi_me::MeFmuState,
         body: impl FnOnce() -> Result<T, MeSessionError>,
     ) -> Result<T, MeSessionError> {
-        let current = self.kernel.borrow()?.fmu_state()?;
-        let attempted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        self.with_restored_component(|| {
             self.kernel.borrow_mut()?.reset_to_fmu_state(saved)?;
             body()
-        }));
+        })
+    }
+
+    fn with_restored_component<T>(
+        &self,
+        body: impl FnOnce() -> Result<T, MeSessionError>,
+    ) -> Result<T, MeSessionError> {
+        let current = self.kernel.borrow()?.fmu_state()?;
+        let attempted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body));
         let restoration = self.kernel.borrow_mut()?.reset_to_fmu_state(&current);
         match attempted {
             Ok(attempted) => {

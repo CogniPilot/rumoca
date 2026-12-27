@@ -1327,11 +1327,10 @@ impl MeSimulationSession<'_, '_> {
     /// Complete exactly one accepted endpoint.
     ///
     /// `fmi3CompletedIntegratorStep` commits the component's history, relation
-    /// memory, and delay state, so every observation that must describe the
-    /// *left* of an event at this endpoint retains its sampled states and FMU
-    /// snapshot before the callback runs. Getters run only when an event needs
-    /// that candidate: at a known time event or after `enterEventMode`, using
-    /// the captured component state and restoring the completed state afterward.
+    /// memory, and delay state. A known time event can read its left values
+    /// before projection, while the old context is still live. Unknown step
+    /// events retain the sampled point and FMU state until the callback
+    /// requests Event Mode. Neither publishes a row before projection succeeds.
     fn commit_accepted_endpoint(
         &mut self,
         step: &MeAcceptedStep,
@@ -1430,10 +1429,18 @@ impl MeSimulationSession<'_, '_> {
         let mut states = try_filled(self.host.state_count, 0.0, "event-left sample")?;
         self.sample_states(coordinate, &mut states)?;
         let point = MeContinuousPoint::new(coordinate, states, self.host.state_count)?;
-        let component = publish
-            .then(|| self.host.kernel.borrow()?.fmu_state())
-            .transpose()?;
-        Ok(Some(PendingEventLeft { point, component }))
+        let observation = if !publish {
+            None
+        } else if scheduled {
+            let values = self
+                .host
+                .observe_scheduled_point(point.time(), point.states())?;
+            Some(EventLeftObservation::Scheduled(values))
+        } else {
+            let component = self.host.kernel.borrow()?.fmu_state()?;
+            Some(EventLeftObservation::Speculative(Box::new(component)))
+        };
+        Ok(Some(PendingEventLeft { point, observation }))
     }
 
     /// Retain a captured left candidate as published evidence.
@@ -1443,16 +1450,23 @@ impl MeSimulationSession<'_, '_> {
     ) -> Result<(), MeSessionError> {
         let Some(PendingEventLeft {
             point,
-            component: Some(component),
+            observation: Some(observation),
         }) = pending
         else {
             return Ok(());
         };
-        let values = self
-            .host
-            .observe_saved_point(component, point.time(), point.states())?;
+        let deferred;
+        let values = match observation {
+            EventLeftObservation::Scheduled(values) => values,
+            EventLeftObservation::Speculative(component) => {
+                deferred =
+                    self.host
+                        .observe_saved_point(component, point.time(), point.states())?;
+                &deferred
+            }
+        };
         self.host
-            .record_observed(TraceObservationRole::EventLeft, point.time(), &values)
+            .record_observed(TraceObservationRole::EventLeft, point.time(), values)
     }
 
     fn apply_located_root(
@@ -1771,10 +1785,15 @@ fn continues_at(next_event_time: Option<f64>, event_time: f64) -> bool {
     next_event_time.is_some_and(|next| canonical_coordinate(next).to_bits() == coordinate.to_bits())
 }
 
-/// The sampled left point and, for a trace observation, its pre-callback FMU state.
+/// A scheduled event can need the point for entry even with tracing disabled.
 struct PendingEventLeft {
     point: MeContinuousPoint,
-    component: Option<super::MeFmuState>,
+    observation: Option<EventLeftObservation>,
+}
+
+enum EventLeftObservation {
+    Scheduled(Vec<f64>),
+    Speculative(Box<super::MeFmuState>),
 }
 
 /// One turn of the master loop.
