@@ -245,7 +245,7 @@ fn bind_termination(
     reference: &mut TraceStore,
 ) -> Option<MatchedTermination> {
     let event = candidate.termination.as_ref()?;
-    let omc = model_termination(result.omc_diagnostics.as_deref()?)?;
+    let omc = model_termination(result.comparison_diagnostics()?)?;
     let requested = candidate.experiment?;
     let omc_requested = reference.experiment?;
     let omc_time = *reference.times.last()?;

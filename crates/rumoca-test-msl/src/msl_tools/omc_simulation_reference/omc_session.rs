@@ -94,6 +94,18 @@ pub(super) struct OmcSession {
     work_dir: PathBuf,
 }
 
+pub(super) fn simulation_options(stop_time: f64, use_experiment_stop_time: bool) -> String {
+    if use_experiment_stop_time {
+        String::new()
+    } else {
+        format!(", stopTime={stop_time}")
+    }
+}
+
+pub(super) fn simulation_expression(model: &str, options: &str, prefix: &str) -> String {
+    format!(r#"simulate({model}{options}, outputFormat="csv", fileNamePrefix="{prefix}")"#)
+}
+
 impl OmcSession {
     /// Spawn an `omc --interactive=zmq` process, connect to it, and load the MSL
     /// once. `msl_load_exprs` are evaluated in order (e.g. `loadFile("...")`);
@@ -207,11 +219,7 @@ impl OmcSession {
         use_experiment_stop_time: bool,
         sim_timeout: Duration,
     ) -> Result<OmcSimOutcome, OmcEvalError> {
-        let options = if use_experiment_stop_time {
-            String::new()
-        } else {
-            format!(", stopTime={stop_time}")
-        };
+        let options = simulation_options(stop_time, use_experiment_stop_time);
         self.simulate_with_options(model, &options, model, sim_timeout)
     }
 
@@ -224,9 +232,7 @@ impl OmcSession {
         file_prefix: &str,
         sim_timeout: Duration,
     ) -> Result<OmcSimOutcome, OmcEvalError> {
-        let expr = format!(
-            "simulate({model}{options}, outputFormat=\"csv\", fileNamePrefix=\"{file_prefix}\")"
-        );
+        let expr = simulation_expression(model, options, file_prefix);
         let expected_result = self.work_dir.join(format!("{file_prefix}_res.csv"));
         let prior_result = FreshResultFile::snapshot(&expected_result);
         let record = self.eval(&expr, sim_timeout)?;
@@ -564,12 +570,16 @@ pub(super) fn finishing_omc(work_dir: &Path) -> impl Fn(&str) -> Option<String> 
         else {
             return Some("true".to_string());
         };
+        let tolerance = request
+            .split_once(", tolerance=")
+            .and_then(|(_, s)| s.split(',').next())
+            .unwrap_or("1e-06");
         let result = work_dir.join(format!("{prefix}_res.csv"));
         std::fs::write(&result, "\"time\",\"u\"\n0,0\n0.5,1\n1,0\n").expect("fake result file");
         Some(format!(
             "record SimulationResult\n    resultFile = \"{}\",\n    \
              simulationOptions = \"startTime = 0.0, stopTime = 1.0, numberOfIntervals = 2, \
-             tolerance = 1e-06, method = 'dassl', fileNamePrefix = '{prefix}', options = '', \
+             tolerance = {tolerance}, method = 'dassl', fileNamePrefix = '{prefix}', options = '', \
              outputFormat = 'csv', variableFilter = '.*', cflags = '', simflags = ''\",\n    \
              messages = \"LOG_SUCCESS | info | The initialization finished successfully without homotopy method.\n\
              LOG_SUCCESS | info | The simulation finished successfully.\n\",\n    \
@@ -602,7 +612,7 @@ mod tests {
                 .is_some_and(|file| file.ends_with("M_tight_res.csv")),
             "{outcome:?}"
         );
-        assert_eq!(outcome.settings.tolerance, Some(1e-6));
+        assert_eq!(outcome.settings.tolerance, Some(1e-8));
         drop(session);
         let requests = server.join().expect("fake omc thread");
         assert_eq!(

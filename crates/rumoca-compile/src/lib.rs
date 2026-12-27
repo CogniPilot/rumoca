@@ -100,6 +100,7 @@ pub mod source_roots {
 
 /// Parsing and merge helpers.
 pub mod parsing {
+    pub use crate::experiment::experiment_tolerance_declaration;
     pub use rumoca_ir_ast as ast;
     pub use rumoca_ir_ast::{
         ClassDef, ComponentReference, Expression, StoredDefinition, TerminalType,

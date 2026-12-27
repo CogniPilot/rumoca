@@ -1,0 +1,260 @@
+//! Untimed OMC runs. One request owns the settings checked on the reply,
+//! the output prefix and the trace declaration, independently of speed data.
+
+use super::omc_session::{OmcSession, OmcSimSettings};
+use super::session_pool::{SessionJob, run_session_pool};
+use super::simulation_result::build_session_model_result;
+use super::trace_store::{self, TraceStore};
+use super::{Args, MslPaths, SimModelResult, resolve_result_file_path, session_pool_config};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Duration;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Purpose {
+    Comparison,
+    Tight,
+}
+
+impl Purpose {
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Comparison => "reference",
+            Self::Tight => "tight",
+        }
+    }
+
+    pub(super) fn prefix(self, model: &str) -> String {
+        format!("{model}_{}", self.suffix())
+    }
+
+    /// A different tolerance must not overwrite the trace named by the last
+    /// completed manifest if this process stops before publishing its own.
+    pub(super) fn relative(self, model: &str, tolerance: f64) -> PathBuf {
+        PathBuf::from("sim_traces/omc")
+            .join(format!("{model}.{}.{tolerance:e}.json", self.suffix()))
+    }
+}
+
+/// A separate artifact. Only the matching simulation may attest termination.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub(super) enum ReferenceTrace {
+    Trace {
+        file: String,
+        tolerance: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diagnostics: Option<String>,
+    },
+    Unavailable {
+        reason: String,
+        #[serde(default)]
+        attempted_in: Value,
+    },
+}
+
+impl ReferenceTrace {
+    pub(super) fn attempted(&self, current: &Value) -> bool {
+        matches!(self, Self::Unavailable { attempted_in, .. } if !current.is_null() && attempted_in == current)
+    }
+
+    pub(super) fn path(&self, paths: &MslPaths, expected: f64) -> Result<PathBuf, String> {
+        match self {
+            Self::Unavailable { reason, .. } => Err(reason.clone()),
+            Self::Trace { tolerance, .. } if *tolerance != expected => Err(format!(
+                "the declared reference was simulated at tolerance {tolerance:e}, not the required {expected:e}"
+            )),
+            Self::Trace { file, .. } => {
+                let path = paths.results_dir.join(file);
+                path.is_file()
+                    .then_some(path)
+                    .ok_or_else(|| format!("the declared reference '{file}' does not exist"))
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Request {
+    settings: OmcSimSettings,
+    options: String,
+}
+
+impl Request {
+    /// The only variable in a tolerance study is the tolerance. Missing grid
+    /// metadata cannot be reconstructed from event-augmented CSV coordinates.
+    pub(super) fn tighter(settings: &OmcSimSettings, tolerance: f64) -> Option<Self> {
+        let base = settings.tolerance?;
+        let intervals = settings.number_of_intervals?;
+        let (start, stop) = (settings.start_time?, settings.stop_time?);
+        if !(base.is_finite()
+            && 0.0 < tolerance
+            && tolerance < base
+            && start.is_finite()
+            && stop.is_finite()
+            && start < stop
+            && intervals > 0)
+        {
+            return None;
+        }
+        Some(Self {
+            settings: OmcSimSettings {
+                tolerance: Some(tolerance),
+                ..settings.clone()
+            },
+            options: format!(
+                ", tolerance={tolerance:e}, startTime={start}, stopTime={stop}, numberOfIntervals={intervals}"
+            ),
+        })
+    }
+
+    pub(super) fn options(&self) -> &str {
+        &self.options
+    }
+
+    fn validate(&self, actual: Option<&OmcSimSettings>) -> Result<f64, String> {
+        let expected = &self.settings;
+        // OMC prints a decimal tolerance. A quotient such as 1e-9/100
+        // may differ from the re-parsed decimal by one floating-point step.
+        let mut reported = actual.cloned();
+        if let Some(reply) = &mut reported
+            && let (Some(observed), Some(required)) = (reply.tolerance, expected.tolerance)
+            && observed > 0.0
+            && observed.is_finite()
+            && observed.to_bits().abs_diff(required.to_bits()) <= 1
+        {
+            reply.tolerance = expected.tolerance;
+        }
+        if reported.as_ref() != Some(expected) {
+            return Err(format!(
+                "OMC rerun settings differ from request: expected {expected:?}, got {actual:?}"
+            ));
+        }
+        expected
+            .tolerance
+            .ok_or_else(|| "missing reference tolerance".into())
+    }
+}
+
+struct Simulation<'a> {
+    paths: &'a MslPaths,
+    run: Value,
+    purpose: Purpose,
+    stop_starting_after: Option<u64>,
+    requests: BTreeMap<String, Request>,
+    sim_timeout: Duration,
+}
+
+impl SessionJob for Simulation<'_> {
+    type Outcome = ReferenceTrace;
+
+    fn run(&self, session: &mut OmcSession, model: &str) -> (ReferenceTrace, bool) {
+        if let Some(late) = super::seconds_past_now(self.stop_starting_after) {
+            return (self.unavailable(super::not_started_reason(late)), false);
+        }
+        let Some(request) = self.requests.get(model) else {
+            return (self.unavailable("missing rerun request".into()), false);
+        };
+        match session.simulate_with_options(
+            model,
+            request.options(),
+            &self.purpose.prefix(model),
+            self.sim_timeout,
+        ) {
+            Ok(outcome) => {
+                let result = build_session_model_result(&outcome, 0.0);
+                (
+                    self.declare(model, request, result)
+                        .unwrap_or_else(|reason| self.unavailable(reason)),
+                    false,
+                )
+            }
+            Err(error) => (self.unavailable(format!("{error:?}")), true),
+        }
+    }
+
+    fn spawn_failed(&self, error: String) -> ReferenceTrace {
+        self.unavailable(error)
+    }
+}
+
+impl Simulation<'_> {
+    fn unavailable(&self, reason: String) -> ReferenceTrace {
+        ReferenceTrace::Unavailable {
+            reason,
+            attempted_in: self.run.clone(),
+        }
+    }
+
+    fn declare(
+        &self,
+        model: &str,
+        request: &Request,
+        result: SimModelResult,
+    ) -> Result<ReferenceTrace, String> {
+        if result.status != "success" {
+            return Err(result
+                .error
+                .unwrap_or_else(|| "the rerun did not succeed".to_string()));
+        }
+        let tolerance = request.validate(result.omc_settings.as_ref())?;
+        let csv = resolve_result_file_path(self.paths, model, result.result_file.as_deref())
+            .ok_or("the rerun declared no result file")?;
+        let relative = self.purpose.relative(model, tolerance);
+        TraceStore::from_omc_csv(model, &csv, &trace_store::spill_dir(self.paths))
+            .and_then(|trace| trace.write_trace_json(&self.paths.results_dir.join(&relative)))
+            .map_err(|error| format!("failed to write the rerun trace: {error:#}"))?;
+        Ok(ReferenceTrace::Trace {
+            file: relative.to_string_lossy().replace('\\', "/"),
+            tolerance,
+            diagnostics: (self.purpose == Purpose::Comparison)
+                .then_some(result.omc_diagnostics)
+                .flatten(),
+        })
+    }
+}
+
+pub(super) fn simulate(
+    args: &Args,
+    workers: usize,
+    paths: &MslPaths,
+    purpose: Purpose,
+    requests: BTreeMap<String, Request>,
+) -> Result<BTreeMap<String, ReferenceTrace>> {
+    let models = requests.keys().cloned().collect::<Vec<_>>();
+    let mut declared = BTreeMap::new();
+    if models.is_empty() {
+        return Ok(declared);
+    }
+    println!(
+        "OMC {} reruns after timing: {} model(s)",
+        purpose.suffix(),
+        models.len()
+    );
+    let config = session_pool_config(args, workers, paths, models.len())?;
+    let job = Simulation {
+        paths,
+        run: super::output::run_provenance(),
+        purpose,
+        stop_starting_after: args.stop_starting_after,
+        requests,
+        sim_timeout: Duration::from_secs(args.batch_timeout_seconds.max(1)),
+    };
+    run_session_pool(&models, &config, &job, |index, reference| {
+        let model = &models[index];
+        if let ReferenceTrace::Unavailable { reason, .. } = &reference {
+            println!(
+                "OMC {} rerun unavailable for {model}: {reason}",
+                purpose.suffix()
+            );
+        }
+        declared.insert(model.clone(), reference);
+    });
+    Ok(declared)
+}

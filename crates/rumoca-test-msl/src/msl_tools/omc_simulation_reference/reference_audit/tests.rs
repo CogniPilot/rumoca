@@ -1,0 +1,156 @@
+use super::super::{empty_omc_result, test_support::test_args};
+use super::*;
+use rumoca_sim::sim_trace_compare::SimTrace;
+use std::fs;
+
+fn settings() -> OmcSimSettings {
+    OmcSimSettings {
+        number_of_intervals: Some(2),
+        start_time: Some(0.0),
+        stop_time: Some(1.0),
+        tolerance: Some(1e-6),
+        ..Default::default()
+    }
+}
+
+fn trace(value: f64) -> SimTrace {
+    SimTrace {
+        model_name: Some("Modelica.P.A".into()),
+        times: vec![0., 0.5, 1., 1.],
+        names: vec!["x".into()],
+        data: vec![vec![Some(0.), Some(value), Some(0.), Some(100.)]],
+        variable_meta: None,
+        certification_profile: None,
+        experiment: None,
+        termination: None,
+        required_channels: vec![],
+    }
+}
+
+#[test]
+fn convergence_never_picks_an_event_side_or_interpolates_a_missing_grid_point() {
+    let tolerances = [1e-6, 1e-8, 1e-10];
+    let check =
+        |middle| convergence::measure(&settings(), tolerances, [trace(9.), middle, trace(1.)]);
+    let evidence = check(trace(2.)).unwrap();
+    assert_eq!((evidence.samples, evidence.ambiguous), (2, 1));
+    assert_eq!(evidence.initial.values, [9., 2., 1.]);
+    assert_eq!(evidence.initial.time, 0.5);
+    assert_eq!(evidence.confirmation.absolute_change, 1.);
+    assert!(evidence.change_decreased());
+    assert!(!check(trace(8.)).unwrap().change_decreased());
+    let mut missing = trace(1.);
+    missing.times[1] = 0.49;
+    assert!(check(missing).is_err());
+    let mut nonfinite = trace(2.);
+    nonfinite.data[0][1] = None;
+    assert!(check(nonfinite).is_err());
+}
+
+#[test]
+fn direct_tolerance_is_read_from_the_exact_class_in_a_nested_source_file() {
+    let root = tempfile::tempdir().unwrap();
+    let mut paths = MslPaths::current();
+    paths.msl_dir = root.path().join("msl");
+    let msl = paths.msl_dir.join("Modelica 4.1.0");
+    fs::create_dir_all(&msl).unwrap();
+    fs::write(msl.join("package.mo"), "package Modelica end Modelica;").unwrap();
+    fs::write(
+        msl.join("P.mo"),
+        r#"within Modelica;
+package P
+  model A
+    annotation(experiment(StopTime=2,
+      Tolerance=1e-6));
+  end A;
+  model B
+    annotation(experiment(StopTime=3), Documentation(info="Tolerance=1e-2"));
+  end B;
+  model C
+    parameter Real tol=1e-4;
+    annotation(experiment(Tolerance=tol));
+  end C;
+end P;"#,
+    )
+    .unwrap();
+    let inspect = |name| Origin::inspect(&paths, name);
+    assert_eq!(
+        inspect("Modelica.P.A"),
+        Origin::MslAnnotation {
+            file: "Modelica/P.mo".into(),
+            line: 5,
+            tolerance: 1e-6,
+        }
+    );
+    assert!(matches!(
+        inspect("Modelica.P.B"),
+        Origin::NoDirectTolerance { line: 7, .. }
+    ));
+    assert!(matches!(
+        inspect("Modelica.P.C"),
+        Origin::MslExpression { line: 12, .. }
+    ));
+    assert!(matches!(inspect("Modelica.P.D"), Origin::Unknown { .. }));
+}
+
+#[test]
+fn route_by_evidence_separately_from_who_set_the_tolerance() {
+    let target = Target {
+        model_name: "Modelica.P.A".into(),
+        tolerance: 1e-8,
+        channel: "x".into(),
+        investigation: Investigation::MslExperiment,
+        reason: "Inspect x.".into(),
+    };
+    let direct = Origin::MslAnnotation {
+        file: "P.mo".into(),
+        line: 5,
+        tolerance: 1e-6,
+    };
+    let default = Origin::NoDirectTolerance {
+        file: "P.mo".into(),
+        line: 8,
+    };
+    let result = SimModelResult {
+        status: "success".into(),
+        ..empty_omc_result()
+    };
+    let measured = |change| {
+        convergence::measure(
+            &settings(),
+            [1e-6, 1e-8, 1e-10],
+            [trace(5.), trace(2.), trace(change)],
+        )
+        .unwrap()
+    };
+    let shrinks = measured(1.);
+    let route = |source, evidence| destination(Some(&target), source, &result, evidence);
+    assert_eq!(route(&direct, Some(&shrinks)), Destination::MslExperiment);
+    assert_eq!(route(&default, Some(&shrinks)), Destination::Unresolved);
+    assert_eq!(route(&direct, None), Destination::Unresolved);
+    assert_eq!(
+        route(&direct, Some(&measured(20.))),
+        Destination::Unresolved
+    );
+    let mut bad = SimModelResult {
+        status: "error".into(),
+        omc_diagnostics: Some("LOG_ASSERT | error | a failed".into()),
+        ..empty_omc_result()
+    };
+    assert_eq!(
+        destination(None, &default, &bad, None),
+        Destination::Unresolved
+    );
+    bad.omc_diagnostics = Some("Error: Internal error - BackendDAE".into());
+    assert_eq!(
+        destination(None, &direct, &bad, None),
+        Destination::OmcInternalError
+    );
+    let args = test_args();
+    assert_eq!(
+        commands(&args, "Modelica.P.A", &bad),
+        [
+            r#"simulate(Modelica.P.A, stopTime=1, outputFormat="csv", fileNamePrefix="Modelica.P.A")"#
+        ]
+    );
+}

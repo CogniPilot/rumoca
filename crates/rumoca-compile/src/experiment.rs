@@ -199,20 +199,26 @@ fn extract_rumoca_settings_from_modifications(
     settings
 }
 
+fn experiment_entry(expr: &ast::Expression) -> Option<(&str, &ast::Expression)> {
+    match expr {
+        ast::Expression::NamedArgument { name, value, .. } => Some((name.text.as_ref(), value)),
+        ast::Expression::Modification { target, value, .. } => {
+            Some((component_ref_last_ident(target)?, value))
+        }
+        _ => None,
+    }
+}
+
 fn extract_experiment_settings_from_modifications(
     modifications: &[ast::Expression],
 ) -> ExperimentSettings {
     let mut settings = ExperimentSettings::default();
     for expr in modifications {
+        if let Some((key, value)) = experiment_entry(expr) {
+            apply_experiment_entry(key, value, &mut settings);
+            continue;
+        }
         match expr {
-            ast::Expression::NamedArgument { name, value, .. } => {
-                apply_experiment_entry(name.text.as_ref(), value, &mut settings);
-            }
-            ast::Expression::Modification { target, value, .. } => {
-                if let Some(key) = component_ref_last_ident(target) {
-                    apply_experiment_entry(key, value, &mut settings);
-                }
-            }
             ast::Expression::FunctionCall { comp, .. }
                 if component_ref_last_ident(comp).is_some_and(|key| {
                     key.eq_ignore_ascii_case("__OpenModelica_simulationFlags")
@@ -233,34 +239,44 @@ fn extract_experiment_settings_from_modifications(
     settings
 }
 
-fn extract_experiment_settings_from_annotation_expr(
-    expr: &ast::Expression,
-) -> Option<ExperimentSettings> {
+fn experiment_modifications(expr: &ast::Expression) -> Option<&[ast::Expression]> {
     match expr {
         ast::Expression::ClassModification {
             target,
             modifications,
             ..
-        } if component_ref_last_ident(target) == Some("experiment") => Some(
-            extract_experiment_settings_from_modifications(modifications),
-        ),
+        } if component_ref_last_ident(target) == Some("experiment") => Some(modifications),
         ast::Expression::FunctionCall { comp, args, .. }
             if component_ref_last_ident(comp) == Some("experiment") =>
         {
-            Some(extract_experiment_settings_from_modifications(args))
+            Some(args)
         }
-        ast::Expression::NamedArgument { name, value, .. }
-            if name.text.as_ref() == "experiment" =>
-        {
-            extract_experiment_settings_from_annotation_expr(value)
+        _ => {
+            let ("experiment", value) = experiment_entry(expr)? else {
+                return None;
+            };
+            experiment_modifications(value)
         }
-        ast::Expression::Modification { target, value, .. }
-            if component_ref_last_ident(target) == Some("experiment") =>
-        {
-            extract_experiment_settings_from_annotation_expr(value)
-        }
-        _ => None,
     }
+}
+
+/// The direct `experiment(Tolerance=...)` declaration and its numeric
+/// literal, if any. An expression-valued setting is distinct from an omitted
+/// setting. This query neither resolves inheritance nor supplies tool defaults.
+pub fn experiment_tolerance_declaration(
+    class: &ast::ClassDef,
+) -> Option<(&ast::Expression, Option<f64>)> {
+    class
+        .annotation
+        .iter()
+        .filter_map(experiment_modifications)
+        .flatten()
+        .rev()
+        .find_map(|entry| {
+            let (key, value) = experiment_entry(entry)?;
+            key.eq_ignore_ascii_case("Tolerance")
+                .then(|| (entry, extract_numeric_literal(value)))
+        })
 }
 
 fn extract_rumoca_settings_from_annotation_expr(
@@ -329,7 +345,7 @@ pub(crate) fn declares_experiment(class: &ast::ClassDef) -> bool {
     class
         .annotation
         .iter()
-        .any(|expr| extract_experiment_settings_from_annotation_expr(expr).is_some())
+        .any(|expr| experiment_modifications(expr).is_some())
 }
 
 pub(crate) fn experiment_settings_for_model(
@@ -341,8 +357,8 @@ pub(crate) fn experiment_settings_for_model(
     };
     let mut settings = ExperimentSettings::default();
     for expr in &class.annotation {
-        if let Some(extracted) = extract_experiment_settings_from_annotation_expr(expr) {
-            settings.merge(extracted);
+        if let Some(args) = experiment_modifications(expr) {
+            settings.merge(extract_experiment_settings_from_modifications(args));
         }
         if let Some(extracted) = extract_rumoca_settings_from_annotation_expr(expr) {
             settings.merge(extracted);

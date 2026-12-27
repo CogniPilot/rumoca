@@ -475,9 +475,11 @@ fn simulation_parity_cache_carries_and_validates_the_declared_tight_reference() 
     let active_path = first_results.join("omc_simulation_reference.json");
     let cache_path = temp.path().join("cache/simulation/key.json");
     let relative_trace = Path::new("sim_traces/omc/A.json");
+    let comparison = Path::new("sim_traces/omc/A.reference.json");
     let relative_tight = Path::new("sim_traces/omc/A.tight.json");
     fs::create_dir_all(first_results.join("sim_traces/omc")).expect("mkdir trace dir");
     fs::write(first_results.join(relative_trace), b"omc trace bytes").expect("write OMC trace");
+    fs::write(first_results.join(comparison), b"comparison").expect("write comparison");
     fs::write(first_results.join(relative_tight), b"tight trace bytes").expect("write tight trace");
     write_omc_init_xml(&first_results, "A", OMC_INIT_XML);
     fs::write(
@@ -491,6 +493,9 @@ fn simulation_parity_cache_carries_and_validates_the_declared_tight_reference() 
                 "A": {
                     "status": "success",
                     "trace_file": "sim_traces/omc/A.json",
+                    "comparison_reference": {
+                        "outcome": { "state": "trace", "file": "sim_traces/omc/A.reference.json", "tolerance": 1e-8 }
+                    },
                     "tight_reference": {
                         "state": "trace",
                         "file": "sim_traces/omc/A.tight.json",
@@ -508,6 +513,10 @@ fn simulation_parity_cache_carries_and_validates_the_declared_tight_reference() 
     let second_active_path = second_results.join("omc_simulation_reference.json");
     materialize_simulation_parity_cache_entry(&cache_path, &second_active_path)
         .expect("materialize parity cache with its tight reference");
+    assert_eq!(
+        fs::read(second_results.join(comparison)).unwrap(),
+        b"comparison"
+    );
     assert_eq!(
         fs::read(second_results.join(relative_tight)).expect("read restored tight trace"),
         b"tight trace bytes"

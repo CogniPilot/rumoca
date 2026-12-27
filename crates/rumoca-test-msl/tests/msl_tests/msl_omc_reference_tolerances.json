@@ -1,0 +1,54 @@
+{
+  "schema": "msl_omc_reference_tolerances_v1",
+  "overrides": [
+    {
+      "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMS_Start",
+      "tolerance": 1e-8,
+      "channel": "idealCloser.v[2]",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. Open-switch voltage at 0.0841 s changes from -58.794 V to -58.9314 V. A 100-fold refinement gives -58.9315 V."
+    },
+    {
+      "model_name": "Modelica.Electrical.Machines.Examples.Transformers.TransformerTestbench",
+      "tolerance": 1e-10,
+      "channel": "electricalPowerSensorS.Q",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. Three-phase reactive power changes by 0.00730 var at 0.0009 s. A 100-fold refinement changes the regular grid by at most 0.000004 var."
+    },
+    {
+      "model_name": "Modelica.Fluid.Examples.IncompressibleFluidNetwork",
+      "tolerance": 1e-8,
+      "channel": "pipe1.mediums[1].T",
+      "investigation": "unresolved",
+      "reason": "OMC a96aa1a-cmake. The temperature of the first pipe volume changes by 0.000388 K at 3.2 s. A 100-fold refinement changes the grid by at most 0.0000031 K. Investigate the remaining thermal transient separately."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FluxTubes.Examples.Hysteresis.InductorWithHysteresis",
+      "tolerance": 1e-8,
+      "channel": "winding.L_stat",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. Near zero current at 0.012916 s the static inductance changes from 47.9172 H to 11.5350 H. A 100-fold refinement gives 11.5357 H."
+    },
+    {
+      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_DOL",
+      "tolerance": 1e-9,
+      "channel": "idealCloser.v[2]",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. Open-switch voltage at 0.0466 s changes from 108.453 V to 141.393 V. A 100-fold refinement gives 141.390 V."
+    },
+    {
+      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMS_Start",
+      "tolerance": 1e-9,
+      "channel": "idealCloser.v[1]",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. Open-switch voltage at 0.0151 s changes from -132.025 V to -141.358 V. A 100-fold refinement gives -141.351 V."
+    },
+    {
+      "model_name": "Modelica.Mechanics.Translational.Examples.PreLoad",
+      "tolerance": 1e-8,
+      "channel": "friction.s_rel",
+      "investigation": "unresolved",
+      "reason": "OMC a96aa1a-cmake. Near friction events, refining the displacement grid reduces the maximum change from 4.68e-7 m to 3.22e-9 m. The class specifies an output interval and leaves the tolerance open."
+    }
+  ]
+}

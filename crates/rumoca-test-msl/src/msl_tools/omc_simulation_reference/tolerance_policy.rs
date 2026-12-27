@@ -1,0 +1,269 @@
+//! Class-keyed OMC reference settings. The timed run and the comparison
+//! run have distinct identities. Only the latter can be replaced here.
+
+use super::reference_rerun::{self, Purpose, ReferenceTrace, Request};
+use super::{
+    Args, MslPaths, SimModelResult, resolve_declared_omc_trace_path, resolve_optional_path,
+};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+#[cfg(test)]
+mod tests;
+
+const POLICY_FILE: &str =
+    "crates/rumoca-test-msl/tests/msl_tests/msl_omc_reference_tolerances.json";
+
+#[derive(Debug, Default, Clone, clap::Args)]
+pub(super) struct Options {
+    /// Override the tracked OMC comparison tolerance policy with a local JSON file.
+    #[arg(long, value_name = "JSON")]
+    pub(super) reference_tolerances_file: Option<PathBuf>,
+    /// Check OMC self-convergence and prepare local upstream issue drafts.
+    /// Defaults to the override list and a separate reference-audit directory.
+    #[arg(long)]
+    pub(super) audit_reference_tolerances: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Investigation {
+    MslExperiment,
+    Openmodelica,
+    Unresolved,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Target {
+    pub(super) model_name: String,
+    pub(super) tolerance: f64,
+    pub(super) channel: String,
+    pub(super) investigation: Investigation,
+    pub(super) reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PolicyFile {
+    schema: String,
+    overrides: Vec<Target>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct ComparisonReference {
+    pub(super) target: Target,
+    pub(super) outcome: ReferenceTrace,
+}
+
+fn parse(text: &str) -> Result<BTreeMap<String, Target>> {
+    let policy: PolicyFile = serde_json::from_str(text)?;
+    ensure!(
+        policy.schema == "msl_omc_reference_tolerances_v1",
+        "unknown reference tolerance schema"
+    );
+    let mut targets = BTreeMap::new();
+    for target in policy.overrides {
+        let model = target.model_name.clone();
+        ensure!(
+            model.contains('.')
+                && model.split('.').all(|part| !part.is_empty()
+                    && part.chars().all(|c| c.is_alphanumeric() || c == '_')),
+            "expected a qualified MSL class name: {model:?}"
+        );
+        ensure!(
+            target.tolerance.is_finite() && target.tolerance > 0.0,
+            "{model}: expected a finite positive reference tolerance"
+        );
+        ensure!(
+            !target.channel.trim().is_empty() && !target.reason.trim().is_empty(),
+            "{model}: reference tolerance needs a channel and a reason"
+        );
+        ensure!(
+            targets.insert(model.clone(), target).is_none(),
+            "{model}: duplicate reference tolerance"
+        );
+    }
+    Ok(targets)
+}
+
+pub(super) struct Policy {
+    file: PathBuf,
+    targets: BTreeMap<String, Target>,
+}
+
+pub(super) fn load(options: &Options, root: &Path) -> Result<Policy> {
+    let file = resolve_optional_path(
+        root,
+        options
+            .reference_tolerances_file
+            .clone()
+            .unwrap_or_else(|| POLICY_FILE.into()),
+    );
+    std::fs::read_to_string(&file)
+        .map_err(anyhow::Error::from)
+        .and_then(|text| parse(&text))
+        .with_context(|| format!("invalid OMC reference policy '{}'", file.display()))
+        .map(|targets| Policy { file, targets })
+}
+
+impl SimModelResult {
+    pub(super) fn comparison_tolerance(&self) -> Option<f64> {
+        match &self.comparison_reference {
+            Some(reference) => Some(reference.target.tolerance),
+            None => self.omc_settings.as_ref()?.tolerance,
+        }
+    }
+
+    pub(super) fn comparison_path(&self, paths: &MslPaths, model: &str) -> Result<PathBuf, String> {
+        let normal = resolve_declared_omc_trace_path(paths, model, self)
+            .ok_or("successful OMC attempt did not declare a trace file")?;
+        if !normal.is_file() {
+            return Err("declared OMC trace file does not exist".to_string());
+        }
+        match &self.comparison_reference {
+            None => Ok(normal),
+            Some(reference) => reference
+                .outcome
+                .path(paths, reference.target.tolerance)
+                .map_err(|why| format!("OMC comparison reference unavailable: {why}")),
+        }
+    }
+
+    pub(super) fn comparison_diagnostics(&self) -> Option<&str> {
+        match &self.comparison_reference {
+            None => self.omc_diagnostics.as_deref(),
+            Some(reference) => match &reference.outcome {
+                ReferenceTrace::Trace { diagnostics, .. } => diagnostics.as_deref(),
+                ReferenceTrace::Unavailable { .. } => None,
+            },
+        }
+    }
+
+    fn replace_reference(&mut self, reference: Option<ComparisonReference>) {
+        if self.comparison_reference.is_some() || reference.is_some() {
+            // An excursion must be checked against the selected trace.
+            self.tight_reference = None;
+        }
+        self.comparison_reference = reference;
+    }
+
+    fn plan_reference(
+        &mut self,
+        paths: &MslPaths,
+        target: Option<&Target>,
+        current: &serde_json::Value,
+    ) -> Option<Request> {
+        let Some(target) = target.filter(|_| self.status == "success") else {
+            self.replace_reference(None);
+            return None;
+        };
+        let settings = self.omc_settings.as_ref();
+        if settings
+            .and_then(|s| s.tolerance)
+            .is_some_and(|t| t > 0.0 && t <= target.tolerance)
+        {
+            // A new tool or library may already supply a stricter experiment.
+            self.replace_reference(None);
+            return None;
+        }
+        if let Some(prior) = &self.comparison_reference
+            && prior.target == *target
+            && (prior.outcome.attempted(current)
+                || self
+                    .comparison_path(paths, &target.model_name)
+                    .is_ok_and(|path| {
+                        path == paths.results_dir.join(
+                            Purpose::Comparison.relative(&target.model_name, target.tolerance),
+                        )
+                    }))
+        {
+            return None;
+        }
+        let request = settings.and_then(|s| Request::tighter(s, target.tolerance));
+        self.replace_reference(Some(ComparisonReference {
+            target: target.clone(),
+            outcome: ReferenceTrace::Unavailable {
+                reason: if request.is_some() {
+                    "no reply to the requested reference rerun"
+                } else {
+                    "OMC did not report a usable experiment and tolerance"
+                }
+                .into(),
+                attempted_in: current.clone(),
+            },
+        }));
+        request
+    }
+}
+
+impl Policy {
+    pub(super) fn select(&self, args: &Args, paths: &MslPaths) -> Result<super::ModelSelection> {
+        if args.reference_policy.audit_reference_tolerances
+            && args.target_models_file.is_none()
+            && args.balance_results_file.is_none()
+        {
+            ensure!(
+                !self.targets.is_empty(),
+                "no tolerance overrides to audit, supply --target-models-file"
+            );
+            return Ok(super::ModelSelection {
+                names: self.targets.keys().cloned().collect(),
+                source_file: self.file.clone(),
+                rule: "OMC reference tolerance audit".into(),
+                selection_seconds: 0.0,
+            });
+        }
+        super::select_models(args, paths)
+    }
+
+    /// Keep reruns out of both the measured run and calibration. A confirmation
+    /// always uses the selected reference as the baseline for its tolerance.
+    pub(super) fn prepare(
+        &self,
+        args: &Args,
+        workers: usize,
+        paths: &MslPaths,
+        version: &str,
+        results: &mut BTreeMap<String, SimModelResult>,
+        exclusions: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        self.apply(args, workers, paths, results)?;
+        super::tight_reference::simulate_tight_references(
+            args, workers, paths, results, exclusions,
+        )?;
+        if args.reference_policy.audit_reference_tolerances {
+            super::reference_audit::write(args, paths, version, results, &self.targets)?;
+        }
+        Ok(())
+    }
+
+    fn apply(
+        &self,
+        args: &Args,
+        workers: usize,
+        paths: &MslPaths,
+        results: &mut BTreeMap<String, SimModelResult>,
+    ) -> Result<()> {
+        let run = super::output::run_provenance();
+        let requests = results
+            .iter_mut()
+            .filter_map(|(model, result)| {
+                let request = result.plan_reference(paths, self.targets.get(model), &run)?;
+                Some((model.clone(), request))
+            })
+            .collect();
+        for (model, outcome) in
+            reference_rerun::simulate(args, workers, paths, Purpose::Comparison, requests)?
+        {
+            let reference = results
+                .get_mut(&model)
+                .and_then(|result| result.comparison_reference.as_mut())
+                .context("OMC rerun without a selected comparison reference")?;
+            reference.outcome = outcome;
+        }
+        Ok(())
+    }
+}

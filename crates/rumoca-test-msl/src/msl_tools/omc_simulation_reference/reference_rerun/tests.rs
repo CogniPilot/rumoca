@@ -1,0 +1,123 @@
+use super::super::omc_session;
+use super::*;
+use rumoca_sim::sim_trace_compare::load_trace_json;
+
+fn paths_in(root: &std::path::Path) -> MslPaths {
+    MslPaths::current().with_results_dir(&root.join("results"))
+}
+
+fn settings() -> OmcSimSettings {
+    OmcSimSettings {
+        tolerance: Some(1e-6),
+        start_time: Some(0.0),
+        stop_time: Some(1.0),
+        method: Some("dassl".into()),
+        cflags: Some(String::new()),
+        simflags: Some(String::new()),
+        number_of_intervals: Some(2),
+    }
+}
+
+#[test]
+fn a_rerun_only_changes_the_tolerance() {
+    let base = settings();
+    assert!(Request::tighter(&OmcSimSettings::default(), 1e-8).is_none());
+    for value in [0., -1., 1e-6, 1e-5, f64::NAN, f64::INFINITY] {
+        assert!(Request::tighter(&base, value).is_none());
+    }
+    let requested = Request::tighter(&base, 1e-8).unwrap();
+    assert!(requested.validate(None).is_err());
+    assert!(requested.validate(Some(&base)).is_err());
+    let mut actual = requested.settings.clone();
+    actual.number_of_intervals = Some(3);
+    assert!(requested.validate(Some(&actual)).is_err());
+    actual.number_of_intervals = Some(2);
+    actual.method = Some("ida".into());
+    assert!(requested.validate(Some(&actual)).is_err());
+}
+
+fn tight_job<'a>(paths: &'a MslPaths, model: &str, sim_timeout: Duration) -> Simulation<'a> {
+    Simulation {
+        paths,
+        run: Value::Null,
+        stop_starting_after: None,
+        purpose: Purpose::Tight,
+        requests: BTreeMap::from([(
+            model.to_string(),
+            Request::tighter(&settings(), 1e-8).unwrap(),
+        )]),
+        sim_timeout,
+    }
+}
+
+/// A tight rerun asks the session for the model's tight options under its
+/// own file prefix, and declares the trace written from the result file
+/// that same request produced, at the tight tolerance.
+#[test]
+fn a_tight_rerun_declares_the_trace_of_its_own_result_file() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = paths_in(temp.path());
+    let job = tight_job(&paths, "Event", Duration::from_secs(5));
+    let (mut session, server) = omc_session::fake_session(
+        &paths.sim_work_dir,
+        omc_session::finishing_omc(&paths.sim_work_dir),
+    );
+    let (declared, poisoned) = job.run(&mut session, "Event");
+    assert!(!poisoned);
+    let relative = Purpose::Tight.relative("Event", 1e-8);
+    assert_eq!(
+        declared,
+        ReferenceTrace::Trace {
+            file: relative.to_string_lossy().replace('\\', "/"),
+            tolerance: 1e-8,
+            diagnostics: None,
+        }
+    );
+    let written = load_trace_json(&paths.results_dir.join(&relative)).expect("tight trace");
+    assert_eq!(written.names, vec!["u".to_string()]);
+    drop(session);
+    let requests = server.join().expect("fake omc thread");
+    assert_eq!(
+        requests[0],
+        format!(
+            "simulate(Event, tolerance=1e-8, startTime=0, stopTime=1, numberOfIntervals=2, outputFormat=\"csv\", fileNamePrefix=\"{}\")",
+            Purpose::Tight.prefix("Event")
+        )
+    );
+    assert_eq!(Purpose::Tight.prefix("Event"), "Event_tight");
+}
+
+/// A tight rerun that never answers, or whose run failed, declares why it
+/// has no reference; only the unanswered one poisons its session.
+#[test]
+fn a_tight_rerun_without_a_result_declares_why() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = paths_in(temp.path());
+    let job = tight_job(&paths, "Event", Duration::from_millis(200));
+    let (mut hung, server) = omc_session::fake_session(&paths.sim_work_dir, |_| None);
+    let (declared, poisoned) = job.run(&mut hung, "Event");
+    assert!(poisoned);
+    assert!(
+        matches!(&declared, ReferenceTrace::Unavailable { reason, .. } if reason == "Timeout"),
+        "{declared:?}"
+    );
+    drop(hung);
+    server.join().expect("fake omc thread");
+
+    let failed = SimModelResult {
+        status: "error".to_string(),
+        error: Some("division by zero".to_string()),
+        ..super::super::empty_omc_result()
+    };
+    assert_eq!(
+        job.declare("Event", &job.requests["Event"], failed),
+        Err("division by zero".to_string())
+    );
+    assert_eq!(
+        job.spawn_failed("no omc".to_string()),
+        ReferenceTrace::Unavailable {
+            reason: "no omc".to_string(),
+            attempted_in: Value::Null,
+        }
+    );
+}

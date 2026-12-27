@@ -1,0 +1,179 @@
+//! Reproducible upstream triage. The observation that a tolerance came
+//! from MSL and the assessment of where a fix belongs are independent.
+
+mod convergence;
+mod report;
+mod source;
+#[cfg(test)]
+mod tests;
+
+use super::omc_session::{OmcSimSettings, simulation_expression, simulation_options};
+use super::reference_rerun::{Purpose, Request};
+use super::tight_reference::tight_tolerance;
+use super::tolerance_policy::{Investigation, Target};
+use super::{Args, MSL_VERSION, MslPaths, SimModelResult, msl_load_lines, write_pretty_json};
+use anyhow::{Context, Result};
+use convergence::Evidence;
+use serde::Serialize;
+use source::Origin;
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Destination {
+    MslExperiment,
+    OmcInternalError,
+    OmcInvestigation,
+    Unresolved,
+}
+
+/// A timer, a missing annotation, or a solver-sensitive channel alone
+/// cannot establish a compiler defect.
+fn destination(
+    target: Option<&Target>,
+    origin: &Origin,
+    result: &SimModelResult,
+    evidence: Option<&Evidence>,
+) -> Destination {
+    if result.status == "error"
+        && result.omc_diagnostics.as_deref().is_some_and(|message| {
+            message
+                .lines()
+                .any(|line| line.trim_start().starts_with("Error: Internal error"))
+        })
+    {
+        return Destination::OmcInternalError;
+    }
+    let Some(evidence) = evidence.filter(|e| e.change_decreased()) else {
+        return Destination::Unresolved;
+    };
+    match (target.map(|t| t.investigation), origin) {
+        (Some(Investigation::MslExperiment), Origin::MslAnnotation { tolerance, .. })
+            if *tolerance == evidence.tolerances[0] =>
+        {
+            Destination::MslExperiment
+        }
+        (Some(Investigation::Openmodelica), _) => Destination::OmcInvestigation,
+        _ => Destination::Unresolved,
+    }
+}
+
+#[derive(Serialize)]
+struct Case<'a> {
+    model_name: &'a str,
+    destination: Destination,
+    origin: Origin,
+    target: Option<&'a Target>,
+    timed_settings: Option<&'a OmcSimSettings>,
+    timed_status: &'a str,
+    diagnostics: Option<&'a str>,
+    commands: Vec<String>,
+    evidence: Option<Evidence>,
+    incomplete: Option<String>,
+}
+
+fn commands(args: &Args, model: &str, result: &SimModelResult) -> Vec<String> {
+    let options = simulation_options(args.stop_time, args.use_experiment_stop_time);
+    let mut lines = vec![simulation_expression(model, &options, model)];
+    if let (Some(selected), Some(settings)) = (&result.comparison_reference, &result.omc_settings) {
+        for (purpose, tolerance) in [
+            (Purpose::Comparison, Some(selected.target.tolerance)),
+            (Purpose::Tight, tight_tolerance(result)),
+        ] {
+            if let Some(request) = tolerance.and_then(|value| Request::tighter(settings, value)) {
+                lines.push(simulation_expression(
+                    model,
+                    request.options(),
+                    &purpose.prefix(model),
+                ));
+            }
+        }
+    }
+    lines
+}
+
+fn investigate<'a>(
+    args: &Args,
+    paths: &MslPaths,
+    model: &'a str,
+    result: &'a SimModelResult,
+    target: Option<&'a Target>,
+) -> Case<'a> {
+    let origin = Origin::inspect(paths, model);
+    let study = target
+        .filter(|_| result.status == "success")
+        .map(|target| convergence::check(paths, result, target))
+        .transpose();
+    let (evidence, incomplete) = match study {
+        Ok(data) => (data, None),
+        Err(reason) => (None, Some(format!("{reason:#}"))),
+    };
+    Case {
+        model_name: model,
+        destination: destination(target, &origin, result, evidence.as_ref()),
+        origin,
+        target,
+        timed_settings: result.omc_settings.as_ref(),
+        timed_status: &result.status,
+        diagnostics: (result.status != "success")
+            .then(|| {
+                result
+                    .omc_diagnostics
+                    .as_deref()
+                    .or(result.error.as_deref())
+            })
+            .flatten(),
+        commands: commands(args, model, result),
+        evidence,
+        incomplete,
+    }
+}
+
+#[derive(Serialize)]
+struct Audit<'a> {
+    msl_version: &'static str,
+    omc_version: &'a str,
+    library_loads: Vec<String>,
+    cases: Vec<Case<'a>>,
+}
+
+pub(super) fn write(
+    args: &Args,
+    paths: &MslPaths,
+    omc_version: &str,
+    results: &BTreeMap<String, SimModelResult>,
+    policy: &BTreeMap<String, Target>,
+) -> Result<()> {
+    let cases = results
+        .iter()
+        .filter_map(|(model, result)| {
+            let target = policy.get(model);
+            (target.is_some() || matches!(result.status.as_str(), "error" | "timeout"))
+                .then(|| investigate(args, paths, model, result, target))
+        })
+        .collect();
+    // Use paths relative to the shared MSL / ModelicaServices cache. The
+    // draft must be runnable on a second checkout without local usernames.
+    let cache = paths.msl_dir.parent().context("MSL cache root")?;
+    let prefix = format!("{}/", cache.display());
+    let library_loads = msl_load_lines(paths)?
+        .into_iter()
+        .map(|line| line.replace(&prefix, ""))
+        .collect();
+    let audit = Audit {
+        msl_version: MSL_VERSION,
+        omc_version,
+        library_loads,
+        cases,
+    };
+    let dir = paths.results_dir.join("omc_reference_audit");
+    std::fs::create_dir_all(&dir)?;
+    write_pretty_json(&dir.join("audit.json"), &audit)?;
+    report::write(&dir, &audit)?;
+    println!(
+        "OMC reference audit: {} case(s) in {}",
+        audit.cases.len(),
+        dir.display()
+    );
+    Ok(())
+}

@@ -28,15 +28,21 @@ pub fn omc_init_xml_file_name(model_name: &str) -> String {
     format!("{model_name}_init.xml")
 }
 
-/// The tight reference trace an OMC reference entry declares (relative to the
-/// results directory), when it declares one: part of the model's OMC artifacts
-/// wherever they are stored or restored.
-pub fn declared_tight_trace_file(entry: &serde_json::Value) -> Option<&str> {
-    let tight = entry.get("tight_reference")?;
-    if tight.get("state")?.as_str()? != "trace" {
-        return None;
-    }
-    tight.get("file")?.as_str()
+/// Trace artifacts declared by untimed OMC reruns. A failed rerun owns
+/// no file, even if a previous attempt left one at the expected path.
+pub fn declared_rerun_files(entry: &Value) -> impl Iterator<Item = &str> {
+    [
+        entry.pointer("/comparison_reference/outcome"),
+        entry.get("tight_reference"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|trace| {
+        if trace.get("state")?.as_str()? != "trace" {
+            return None;
+        }
+        trace.get("file")?.as_str()
+    })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -199,7 +205,7 @@ pub fn summarize_batch_timings(batch_timings: &[BatchTimingDetail]) -> Option<Ba
     })
 }
 
-fn resolve_msl_packages(paths: &MslPaths) -> Vec<(&'static str, PathBuf)> {
+pub(super) fn resolve_msl_packages(paths: &MslPaths) -> Vec<(&'static str, PathBuf)> {
     MSL_PACKAGE_SPECS
         .iter()
         .filter_map(|spec| {

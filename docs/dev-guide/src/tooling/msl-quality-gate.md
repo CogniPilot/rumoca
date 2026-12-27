@@ -445,10 +445,65 @@ reaped) on a per-model timeout.
 | Concern | Behavior |
 |---|---|
 | Pool size | One worker per physical core, minus headroom on large hosts (`--workers 0` = auto); each worker pinned to a core. |
-| Per-model timeout | `--batch-timeout-seconds` (wall, compile+simulate). Kept equal to the rumoca per-model budget so timing is fair. |
+| Per-model timeout | `--model-timeout-seconds` (wall, compile+simulate). Kept equal to the rumoca per-model budget so timing is fair. |
 | Caching | Results are reused while the OMC version and MSL source are unchanged (`cache_key` in the JSON). `--force` re-runs everything. |
 | Scope | All targets by default (so models that later pass rumoca already have a baseline); `--rumoca-sim-ok-only` is the CI fast subset. |
 | Subsetting | `--model-regex '<re>'` scopes a run to matching models — the fast path for local iteration. |
+
+### Checking OMC reference accuracy
+
+The tracked [reference settings](../../../../crates/rumoca-test-msl/tests/msl_tests/msl_omc_reference_tolerances.json)
+use qualified class names across OMC versions. Each row names one observable,
+a comparison tolerance, a reason and an investigation destination. The
+destination is a hypothesis. It does not decide the score.
+
+Run a focused study after changing OMC, MSL or a proposed tolerance.
+
+```sh
+cargo xtask repo msl omc-simulation-reference \
+  --audit-reference-tolerances --use-experiment-stop-time \
+  --workers 2 --omc-threads 1 --model-timeout-seconds 180
+```
+
+This command defaults to the tracked classes and writes under
+`target/msl/reference-audit/`. Pass `--reference-tolerances-file study.json`
+to try a different policy. Pass `--target-models-file models.json` with a JSON
+array of qualified names to study specific models, including failed OMC
+compilations without overrides. Use a separate `--results-dir` per OMC
+build to retain side-by-side evidence.
+
+The original OMC attempt supplies the speed measurements and the grid.
+After timing, OMC runs again with a tighter tolerance when the original is
+looser. A newer tool that already meets the requested tolerance keeps its
+original trace. A missing or mismatched rerun leaves a missing reference.
+`omc_simulation_reference.json` keeps the original settings, diagnostics,
+trace and timing beside the selected `comparison_reference`.
+`sim_trace_comparison.json` records the override on each affected score.
+
+The audit requests an independent OMC confirmation at one hundredth of
+the selected tolerance, including for models with a trace exception. It
+compares successive maximum absolute changes at the same regular grid
+points, reports how many ambiguous event instants it omitted and leaves
+all samples in the scoring traces. A smaller second change is evidence of
+convergence on that observable. It does not prove the equations correct.
+The ordinary excursion check also uses the selected tolerance as its base.
+
+Review the files under `omc_reference_audit/` before reporting upstream.
+
+- `audit.json` records the OMC and MSL versions, commands, measured changes,
+  source of the tolerance and investigation destination.
+- `msl.md` proposes an experiment edit only when the source declares the
+  observed tolerance, the policy requests MSL review and refinement reduces
+  the change. Check the cost and accuracy with another tool before submitting.
+- `openmodelica.md` contains internal compiler errors and explicitly requested
+  solver investigations. A missing MSL annotation alone establishes neither.
+- `unresolved.md` collects other cases, including incomplete evidence.
+
+Drafts stay local. Run the reproduction commands from the MSL cache directory
+containing the library folders named by the script. Retiring a trace
+exception still requires an independent comparator run and a reviewed
+reference boundary. The study leaves Rumoca's solver, channel thresholds,
+and the target cohort unchanged.
 
 ### Compile-speed artifacts
 
