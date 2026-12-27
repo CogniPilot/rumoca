@@ -2211,18 +2211,15 @@ fn validate_continuous_system_shape(
                 detail: error.to_string(),
             },
         )?;
-    system
-        .implicit_rhs
-        .validate_shape_contract("continuous.implicit_rhs")?;
-    system
-        .residual
-        .validate_shape_contract("continuous.residual")?;
-    system
-        .manifold_residual
-        .validate_shape_contract("continuous.manifold_residual")?;
-    system
-        .derivative_rhs
-        .validate_shape_contract("continuous.derivative_rhs")?;
+    let blocks = [
+        ("continuous.implicit_rhs", &system.implicit_rhs),
+        ("continuous.residual", &system.residual),
+        ("continuous.manifold_residual", &system.manifold_residual),
+        ("continuous.derivative_rhs", &system.derivative_rhs),
+    ];
+    for (context, block) in blocks {
+        block.validate_shape_contract(context)?;
+    }
     system
         .refresh_owners
         .validate_against(&system.implicit_rhs)
@@ -2236,12 +2233,7 @@ fn validate_continuous_system_shape(
                 detail: error.to_string(),
             },
         )?;
-    for (context, block) in [
-        ("continuous.implicit_rhs", &system.implicit_rhs),
-        ("continuous.residual", &system.residual),
-        ("continuous.manifold_residual", &system.manifold_residual),
-        ("continuous.derivative_rhs", &system.derivative_rhs),
-    ] {
+    for (context, block) in blocks {
         variable_bounds::validate_compute_block_variable_bounds(block, context, &problem.layout)?;
     }
     let implicit_count = system
