@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! One deployment, with observations grouped by mode, entry and block width.
+//! One deployment, with observations grouped by mode, entry and launch coordinate.
 
 use super::Result;
-use rumoca_pass_schedule::worksharing::grid::Domain;
+use rumoca_pass_schedule::worksharing::{cyclic::Cyclic, grid::Domain};
 use std::{collections::BTreeMap, fs, path::Path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +24,7 @@ pub struct Entry {
     pub worlds: u32,
     pub device: Device,
     pub domain: Domain,
+    pub cyclic: Option<Cyclic>,
     pub baseline: u32,
     pub registers: u32,
     pub local: u32,
@@ -54,17 +55,30 @@ fn device(row: &[&str]) -> Result<Device> {
         minor: row[4].parse()?,
         sms: positive(row[5])?,
         warp: positive(row[6])?,
-        warps: positive(row[14])?,
-        blocks: positive(row[15])?,
-        registers: positive(row[16])?,
-        shared: positive(row[17])?,
+        warps: positive(row[16])?,
+        blocks: positive(row[17])?,
+        registers: positive(row[18])?,
+        shared: positive(row[19])?,
     })
 }
 
 fn decode(row: &[&str], device: Device) -> Result<Entry> {
     let worlds = positive(row[2])?;
     let teams = positive(row[7])?;
-    let domain = Domain::new(worlds, teams / worlds, 1)
+    let block = row[14].parse::<u32>()?;
+    let team = positive(row[15])?;
+    let cyclic = if block == 0 {
+        if team != 1 {
+            return Err("unsupported scalar team".into());
+        }
+        None
+    } else {
+        Some(
+            Cyclic::new(worlds, teams / worlds, team, device.warp, block)
+                .ok_or("invalid cyclic work domain")?,
+        )
+    };
+    let domain = Domain::new(worlds, teams / worlds, team)
         .filter(|d| d.teams() == teams)
         .ok_or("invalid work domain")?;
     let baseline = positive(row[8])?;
@@ -73,10 +87,18 @@ fn decode(row: &[&str], device: Device) -> Result<Entry> {
         let (w, b) = value.split_once(':').ok_or("invalid admission record")?;
         let width = positive(w)?;
         let resident = positive(b)?;
-        if !width.is_multiple_of(device.warp)
-            || domain.partition(width).is_none()
+        let legal = match cyclic {
+            Some(grid) => {
+                grid.assign(width).is_some()
+                    && residency.values().next().is_none_or(|&r| r == resident)
+            }
+            None => domain.partition(width).is_some(),
+        };
+        let threads = cyclic.map_or(width, Cyclic::block);
+        if !legal
+            || !threads.is_multiple_of(device.warp)
             || resident > device.blocks
-            || width / device.warp > device.warps / resident
+            || threads / device.warp > device.warps / resident
             || residency.insert(width, resident).is_some()
         {
             return Err("illegal resident grid".into());
@@ -89,6 +111,7 @@ fn decode(row: &[&str], device: Device) -> Result<Entry> {
         worlds,
         device,
         domain,
+        cyclic,
         baseline,
         registers: row[10].parse()?,
         local: row[11].parse()?,
@@ -116,7 +139,7 @@ pub fn load(path: &Path) -> Result<Dataset> {
     let mut entries = Dataset::new();
     let mut platform = None;
     for line in fs::read_to_string(path)?.lines() {
-        let row: [&str; 19] = line
+        let row: [&str; 21] = line
             .split('\t')
             .collect::<Vec<_>>()
             .try_into()
@@ -130,7 +153,7 @@ pub fn load(path: &Path) -> Result<Dataset> {
             return Err("mixed devices or deployment widths".into());
         }
         let width = positive(row[9])?;
-        let ns = row[18].parse::<std::num::NonZeroU64>()?.get();
+        let ns = row[20].parse::<std::num::NonZeroU64>()?.get();
         let series = entries.entry(key(&row)?).or_insert_with(|| Series {
             entry: descriptor.clone(),
             samples: BTreeMap::new(),

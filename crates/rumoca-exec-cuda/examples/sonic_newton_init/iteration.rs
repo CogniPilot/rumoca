@@ -21,6 +21,7 @@ use rumoca_exec_cuda::{
     CudaGraphSection::{Capture, Parallel, Stages},
     CudaWhileGraph, CudaWhileSection,
 };
+use rumoca_pass_schedule::worksharing::cyclic::Cyclic;
 
 pub(crate) struct Buffers {
     pub(crate) done: CUdeviceptr,
@@ -33,6 +34,25 @@ pub(crate) struct Buffers {
 }
 
 impl Ownership {
+    // Row counters with an ordered prefix never request Sparse ownership.
+    // Indexed Hessians publish by destination. Legacy scatter keys include
+    // the physical worker, so they cannot be repartitioned.
+    fn independent_team(self, source: &Source<'_>) -> Result<Option<u32>> {
+        let cfg = crate::resident_limits::config();
+        if source.launch_profile.is_some() || (!cfg.profile_groups && cfg.map_target.is_none()) {
+            return Ok(None);
+        }
+        Ok(match self {
+            Self::Sparse => Some(1),
+            Self::InitialGroup | Self::DeltaGroup
+                if source.root.join("fused_scatter").try_exists()? =>
+            {
+                Some(hessian::WARP)
+            }
+            _ => None,
+        })
+    }
+
     pub(crate) fn live_width(
         self,
         source: &Source<'_>,
@@ -70,6 +90,25 @@ impl Ownership {
         let width = self
             .width(worlds, captured, threads, blocks)
             .ok_or_else(|| format!("{entry} has no valid strided launch at {block} threads"))?;
+        let width = if shared_bytes == 0
+            && captured >= hessian::WARP
+            && let Some(team) = self.independent_team(source)?
+        {
+            let grid = Cyclic::new(worlds, captured, team, hessian::WARP, block)
+                .ok_or("invalid cyclic map layout")?;
+            let baseline = grid.groups(width).ok_or("invalid initial cyclic stride")?;
+            let selected = crate::linear_launch::choose(
+                source.device,
+                kernel,
+                entry,
+                (grid, baseline).into(),
+            )?;
+            grid.assign(selected.coordinate)
+                .ok_or("invalid cyclic selection")?
+                .workers()
+        } else {
+            width
+        };
         println!("Live MJLab {entry} width {width} per world (capture {captured})");
         Ok(width)
     }

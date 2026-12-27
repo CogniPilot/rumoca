@@ -46,7 +46,7 @@ pub fn encode(series: &Series, width: u32, schedulers: u32) -> Result<Encoding> 
         return Err("inconsistent scheduler count".into());
     }
     let shape = [
-        f64::from(entry.domain.teams()),
+        f64::from(entry.domain.teams()) * f64::from(entry.domain.team_size()),
         f64::from(d.warp),
         f64::from(d.sms),
         f64::from(d.warps),
@@ -58,6 +58,8 @@ pub fn encode(series: &Series, width: u32, schedulers: u32) -> Result<Encoding> 
         f64::from(entry.local),
         f64::from(entry.shared),
         series.base()?,
+        f64::from(entry.cyclic.map_or(0, |c| c.block())),
+        f64::from(entry.worlds),
     ];
     let block = [entry.baseline, width];
     let resident = block.map(|w| f64::from(entry.residency[&w]));
@@ -85,6 +87,29 @@ pub struct Model {
     anchors: BTreeMap<Key, BTreeMap<u32, [f64; 5]>>,
     direct: Update,
     hybrid: Update,
+}
+
+/// A fitted method must still beat the constant after dropping *any one*
+/// calibration width from the scores. Repeated kernel launches and the
+/// two modes at that width do not count as independent experiments.
+pub(super) fn select_method(losses: &[[f64; 7]]) -> Result<(usize, [f64; 7])> {
+    if losses.len() < 2 {
+        return Err("need at least two distinct calibration coordinates".into());
+    }
+    if !losses.iter().flatten().all(|v| v.is_finite() && *v >= 0.0) {
+        return Err("invalid calibration loss".into());
+    }
+    let totals: [f64; 7] = std::array::from_fn(|i| losses.iter().map(|fold| fold[i]).sum());
+    let stable = |i: usize| {
+        losses
+            .iter()
+            .all(|fold| totals[i] - fold[i] < totals[0] - fold[0])
+    };
+    let best = (1..METHODS.len())
+        .filter(|&i| stable(i))
+        .min_by(|&i, &j| totals[i].total_cmp(&totals[j]))
+        .unwrap_or(0);
+    Ok((best, totals.map(|total| total / losses.len() as f64)))
 }
 
 impl Model {
@@ -171,22 +196,21 @@ impl Model {
             }
         }
         let mut model = Self::refit(&rows, schedulers, None)?;
-        if model.support.len() < 2 {
-            return Err("need at least two different alternative widths".into());
-        }
-        let mut errors = [0.0; 7];
+        let mut losses = Vec::new();
         for width in &model.support {
             let fold = Self::refit(&rows, schedulers, Some(*width))?;
+            let mut sums = [0.; 7];
+            let mut count = 0;
             for row in rows.iter().filter(|r| r.width == *width) {
                 let ratios = fold.predict(&row.key, row.width, &row.features)?;
                 for i in 0..METHODS.len() {
-                    errors[i] += (ratios[i] / row.ratio).ln().abs() / rows.len() as f64;
+                    sums[i] += (ratios[i] / row.ratio).ln().abs();
                 }
+                count += 1;
             }
+            losses.push(sums.map(|total| total / f64::from(count)));
         }
-        let best = (0..METHODS.len())
-            .min_by(|&i, &j| errors[i].total_cmp(&errors[j]))
-            .ok_or("no candidate")?;
+        let (best, errors) = select_method(&losses)?;
         model.method = METHODS[best];
         model.error = errors[best];
         println!(

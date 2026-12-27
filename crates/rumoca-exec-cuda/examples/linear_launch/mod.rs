@@ -8,7 +8,10 @@ mod target;
 
 use crate::{Result, resident_limits::config};
 use rumoca_exec_cuda::{CUfunction, CudaDriver, CudaKernelResources};
-use rumoca_pass_schedule::worksharing::grid::{Domain, Partition};
+use rumoca_pass_schedule::worksharing::{
+    cyclic::Cyclic,
+    grid::{Domain, Partition},
+};
 use std::{
     collections::BTreeMap,
     fs,
@@ -17,14 +20,50 @@ use std::{
 use target::{Device, Target};
 
 #[derive(Clone, Copy)]
-struct Candidate {
+pub(crate) struct Candidate {
+    pub(crate) coordinate: u32,
     partition: Partition,
     resident: u32,
 }
 
-struct Map {
+#[derive(Clone, Copy)]
+pub(crate) struct Request {
     domain: Domain,
+    worlds: u32,
     baseline: u32,
+    cyclic: Option<Cyclic>,
+}
+
+impl From<(Cyclic, u32)> for Request {
+    fn from((grid, baseline): (Cyclic, u32)) -> Self {
+        Self {
+            domain: grid.domain(),
+            worlds: grid.instances(),
+            baseline,
+            cyclic: Some(grid),
+        }
+    }
+}
+
+impl Request {
+    fn profiles(self) -> bool {
+        if self.cyclic.is_some() {
+            config().profile_groups
+        } else {
+            config().profile_maps
+        }
+    }
+
+    fn admission(self, coordinate: u32) -> Option<Partition> {
+        if let Some(grid) = self.cyclic {
+            return grid.assign(coordinate).map(|a| a.partition());
+        }
+        self.domain.partition(coordinate)
+    }
+}
+
+struct Map {
+    grid: Request,
     resources: CudaKernelResources,
     choices: Vec<Candidate>,
 }
@@ -33,55 +72,92 @@ impl Map {
     fn load(
         driver: &CudaDriver,
         function: CUfunction,
-        domain: Domain,
-        baseline: u32,
+        grid: Request,
         device: &Device,
     ) -> Result<Self> {
         let resources = driver.kernel_resources(function)?;
-        let mut choices = Vec::new();
-        for partition in domain.candidates(device.warp, resources.max_threads_per_block) {
-            let blocks = driver.resident_blocks(function, partition.threads())?;
-            let resident = u32::try_from(blocks / u64::from(device.sms))?;
-            if resident != 0 {
-                choices.push(Candidate {
-                    partition,
-                    resident,
-                });
+        let capacity = |threads| -> Result<u32> {
+            let blocks = driver.resident_blocks(function, threads)?;
+            Ok(u32::try_from(blocks / u64::from(device.sms))?)
+        };
+        let choices = if let Some(groups) = grid.cyclic {
+            if groups.block() > resources.max_threads_per_block
+                || groups.group_lanes() != device.warp
+            {
+                return Err("incompatible cyclic launch".into());
             }
-        }
+            let resident = capacity(groups.block())?;
+            if resident == 0 {
+                return Err("no resident cyclic block".into());
+            }
+            (1..=groups.maximum())
+                .filter_map(|coordinate| {
+                    Some(Candidate {
+                        partition: grid.admission(coordinate)?,
+                        resident,
+                        coordinate,
+                    })
+                })
+                .collect()
+        } else {
+            let options = grid
+                .domain
+                .candidates(device.warp, resources.max_threads_per_block);
+            Self::resident_partitions(options, capacity)?
+        };
         Ok(Self {
-            domain,
-            baseline,
+            grid,
             resources,
             choices,
         })
     }
 
-    fn find(&self, threads: u32) -> Option<Candidate> {
+    fn resident_partitions(
+        options: impl Iterator<Item = Partition>,
+        capacity: impl Fn(u32) -> Result<u32>,
+    ) -> Result<Vec<Candidate>> {
+        let mut choices = Vec::new();
+        for partition in options {
+            let coordinate = partition.threads();
+            let resident = capacity(coordinate)?;
+            if resident != 0 {
+                choices.push(Candidate {
+                    partition,
+                    resident,
+                    coordinate,
+                });
+            }
+        }
+        Ok(choices)
+    }
+
+    fn find(&self, coordinate: u32) -> Option<Candidate> {
         self.choices
             .iter()
             .copied()
-            .find(|c| c.partition.threads() == threads)
+            .find(|c| c.coordinate == coordinate)
     }
 
-    fn select(&self, target: Option<&Target>, symbol: &str) -> Result<Partition> {
+    fn select(&self, target: Option<&Target>, symbol: &str) -> Result<Candidate> {
         let cfg = config();
         let reference = self
-            .find(self.baseline)
+            .find(self.grid.baseline)
             .ok_or("baseline map width unavailable")?;
         if let Some(target) = target {
             let rules = target.rules(cfg.atomic_scatter)?;
             if let Some(rule) = rules.get(symbol) {
-                return Ok(rule.apply(self)?.partition);
+                return rule.apply(self);
             }
         }
-        let trial = cfg
-            .probe_map_threads
-            .and_then(|width| self.find(width.get()));
-        Ok(trial.unwrap_or(reference).partition)
+        let trial = if self.grid.cyclic.is_some() {
+            cfg.probe_map_groups
+        } else {
+            cfg.probe_map_threads
+        };
+        Ok(trial.and_then(|n| self.find(n.get())).unwrap_or(reference))
     }
 
-    fn record(&self, device: &Device, symbol: &str, worlds: u32, selected: Partition) -> String {
+    fn record(&self, device: &Device, symbol: &str, selected: Candidate) -> String {
         let cfg = config();
         let mode = if cfg.atomic_scatter {
             "nondeterministic"
@@ -89,22 +165,31 @@ impl Map {
             "deterministic"
         };
         let pid = std::process::id();
+        let worlds = self.grid.worlds;
+        let suffix = self.grid.cyclic.map_or_else(String::new, |c| {
+            format!("\t{}\t{}", c.block(), c.domain().team_size())
+        });
+        let kind = if self.grid.cyclic.is_some() {
+            "groups_v1"
+        } else {
+            "map_v1"
+        };
         let attrs = self.resources;
         let options = self
             .choices
             .iter()
-            .map(|c| format!("{}:{}", c.partition.threads(), c.resident))
+            .map(|c| format!("{}:{}", c.coordinate, c.resident))
             .collect::<Vec<_>>()
             .join(",");
         format!(
-            "map_v1\t{mode}\t{symbol}\t{worlds}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{options}\t{pid}",
+            "{kind}\t{mode}\t{symbol}\t{worlds}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{options}\t{pid}{suffix}",
             device.major,
             device.minor,
             device.sms,
             device.warp,
-            self.domain.teams(),
-            self.baseline,
-            selected.threads(),
+            self.grid.domain.teams(),
+            self.grid.baseline,
+            selected.coordinate,
             attrs.registers_per_thread,
             attrs.local_bytes_per_thread,
             attrs.shared_bytes_per_block
@@ -123,7 +208,7 @@ static RUN: OnceLock<Run> = OnceLock::new();
 /// One replay process has a single reduction mode and rollout width.
 pub(crate) fn replay(run: impl FnOnce() -> Result<()>) -> Result<()> {
     let cfg = config();
-    if !cfg.profile_maps && cfg.map_target.is_none() {
+    if !cfg.profile_maps && !cfg.profile_groups && cfg.map_target.is_none() {
         return run();
     }
     let mut state = Run::default();
@@ -143,7 +228,7 @@ pub(crate) fn replay(run: impl FnOnce() -> Result<()>) -> Result<()> {
 impl Run {
     fn verify(&self) -> Result<()> {
         let seen = self.seen.lock().map_err(|_| "map log poisoned")?;
-        if seen.is_empty() {
+        if seen.is_empty() && (config().profile_maps || config().profile_groups) {
             return Err("no eligible maps ran".into());
         }
         if let Some(target) = &self.target {
@@ -160,10 +245,8 @@ impl Run {
         driver: &CudaDriver,
         function: CUfunction,
         symbol: &str,
-        domain: Domain,
-        worlds: u32,
-        baseline: u32,
-    ) -> Result<Partition> {
+        grid: Request,
+    ) -> Result<Candidate> {
         let (major, minor) = driver.compute_capability()?;
         let device = Device {
             major,
@@ -172,21 +255,21 @@ impl Run {
             warp: driver.sm_limits()?.warp_size,
         };
         if device.sms == 0
-            || config().worlds != worlds
+            || config().worlds != grid.worlds
             || self.target.as_ref().is_some_and(|t| t.device != device)
         {
             return Err("wrong device or world count for this map target".into());
         }
-        let map = Map::load(driver, function, domain, baseline, &device)?;
+        let map = Map::load(driver, function, grid, &device)?;
         let selected = map.select(self.target.as_ref(), symbol)?;
-        let record = map.record(&device, symbol, worlds, selected);
+        let record = map.record(&device, symbol, selected);
         let mut seen = self.seen.lock().map_err(|_| "map log poisoned")?;
         if let Some(previous) = seen.get(symbol) {
             if previous != &record {
                 return Err(format!("ambiguous launch contract for {symbol}").into());
             }
         } else {
-            if config().profile_maps {
+            if grid.profiles() {
                 println!("{record}");
             }
             seen.insert(symbol.to_owned(), record);
@@ -207,10 +290,36 @@ pub(crate) fn partition(
     baseline: u32,
 ) -> Result<Partition> {
     let domain = Domain::new(worlds, items, 1).ok_or("invalid scalar map extent")?;
-    match RUN.get() {
-        Some(run) => run.select(driver, function, symbol, domain, worlds, baseline),
-        None => Ok(domain
-            .partition(baseline)
-            .ok_or("invalid scalar map width")?),
+    let grid = Request {
+        domain,
+        worlds,
+        baseline,
+        cyclic: None,
+    };
+    Ok(choose(driver, function, symbol, grid)?.partition)
+}
+
+pub(crate) fn choose(
+    driver: &CudaDriver,
+    function: CUfunction,
+    symbol: &str,
+    grid: Request,
+) -> Result<Candidate> {
+    if let Some(run) = RUN.get() {
+        let deployed = run
+            .target
+            .as_ref()
+            .map(|t| t.rules(config().atomic_scatter))
+            .transpose()?;
+        if grid.profiles() || deployed.is_some_and(|r| r.contains_key(symbol)) {
+            return run.select(driver, function, symbol, grid);
+        }
     }
+    Ok(Candidate {
+        partition: grid
+            .admission(grid.baseline)
+            .ok_or("invalid original map launch")?,
+        coordinate: grid.baseline,
+        resident: 0,
+    })
 }

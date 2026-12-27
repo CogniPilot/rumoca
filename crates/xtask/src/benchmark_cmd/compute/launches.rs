@@ -34,7 +34,7 @@ pub(super) struct Args {
     /// Warp scheduler partitions on each SM, from the device architecture.
     #[arg(long)]
     schedulers_per_sm: NonZeroU32,
-    /// Runner log from --profile-maps and matching Nsight Systems SQLite export.
+    /// Runner log from --profile-maps or --profile-groups and matching Nsight Systems SQLite export.
     #[arg(long, num_args=2, required=true, value_names=["LOG","SQLITE"])]
     baseline: Vec<PathBuf>,
     /// Repeat for each calibration width.
@@ -52,12 +52,28 @@ type Key = (u32, String);
 
 fn records(log: &str) -> Result<BTreeMap<Key, String>> {
     let mut maps = BTreeMap::new();
-    for line in log.lines().filter(|s| s.starts_with("map_v1\t")) {
-        let row: [&str; 16] = line
-            .split('\t')
-            .collect::<Vec<_>>()
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("invalid map record"))?;
+    for line in log.lines() {
+        let Some((kind, _)) = line.split_once('\t') else {
+            continue;
+        };
+        let extra = match kind {
+            "map_v1" => false,
+            "groups_v1" => true,
+            _ => continue,
+        };
+        let row: Vec<_> = line.split('\t').collect();
+        ensure!(
+            row.len() == if extra { 18 } else { 16 },
+            "invalid map record"
+        );
+        let (fixed, team) = if extra {
+            (
+                row[16].parse::<NonZeroU32>()?.get(),
+                row[17].parse::<NonZeroU32>()?.get(),
+            )
+        } else {
+            (0, 1)
+        };
         let key = (row[15].parse()?, row[2].to_string());
         ensure!(
             !row[2].is_empty()
@@ -67,11 +83,15 @@ fn records(log: &str) -> Result<BTreeMap<Key, String>> {
             "invalid kernel name"
         );
         ensure!(
-            maps.insert(key, row[1..15].join("\t")).is_none(),
+            maps.insert(key, format!("{}\t{fixed}\t{team}", row[1..15].join("\t")))
+                .is_none(),
             "ambiguous kernel record"
         );
     }
-    ensure!(!maps.is_empty(), "expected a log from --profile-maps");
+    ensure!(
+        !maps.is_empty(),
+        "expected a log from --profile-maps or --profile-groups"
+    );
     Ok(maps)
 }
 
@@ -117,8 +137,20 @@ fn join(maps: &BTreeMap<Key, String>, raw: &str, dest: &mut impl Write) -> Resul
         let key = (row[0].parse()?, row[1].to_string());
         let Some(map) = maps.get(&key) else { continue };
         let manifest: Vec<_> = map.split('\t').collect();
-        let threads = manifest[9].parse::<NonZeroU32>()?.get();
-        let blocks = manifest[7].parse::<u32>()?.div_ceil(threads);
+        let choice = manifest[9].parse::<NonZeroU32>()?.get();
+        let fixed = manifest[14].parse::<u32>()?;
+        let (threads, work) = if fixed == 0 {
+            (choice, manifest[7].parse::<u32>()?)
+        } else {
+            let worlds = manifest[2].parse::<u32>()?;
+            let lanes = manifest[6].parse::<u32>()?;
+            let issued = worlds
+                .checked_mul(choice)
+                .and_then(|n| n.checked_mul(lanes))
+                .context("invalid worker grid")?;
+            (fixed, issued)
+        };
+        let blocks = work.div_ceil(threads);
         ensure!(
             row[2..6] == manifest[3..7]
                 && row[10].parse::<u32>()? == blocks
@@ -183,6 +215,22 @@ mod tests {
         join(&maps, &format!("{other}\n{OBSERVATION}"), &mut output)?;
         assert_eq!(String::from_utf8(output)?.lines().count(), 1);
         assert!(join(&maps, &other, &mut Vec::new()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn cyclic_shape_counts_issued_groups_independently_of_capacity() -> Result<()> {
+        let line = "groups_v1\tdeterministic\tLinear\t16\t8\t6\t82\t32\t4800\t2\t3\t30\t0\t0\t2:4,3:4\t500\t128\t1";
+        let maps = records(line)?;
+        let event = OBSERVATION.replace("2\t32\t1", "12\t128\t1");
+        let mut out = Vec::new();
+        join(&maps, &event, &mut out)?;
+        assert!(String::from_utf8(out)?.contains("\t128\t1\t48\t16\t"));
+        for mismatch in ["38\t128", "12\t256", "2\t32"] {
+            assert!(join(&maps, &event.replace("12\t128", mismatch), &mut Vec::new()).is_err());
+        }
+        assert!(records(line.trim_end_matches("\t1")).is_err());
+        assert!(records(&line.replace("\t128\t1", "\t0\t1")).is_err());
         Ok(())
     }
 

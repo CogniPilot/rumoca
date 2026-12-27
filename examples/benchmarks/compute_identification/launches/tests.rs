@@ -8,7 +8,7 @@ use super::{
     model::{Method, Model},
     propose, validate,
 };
-use rumoca_pass_schedule::worksharing::grid::Domain;
+use rumoca_pass_schedule::worksharing::{cyclic::Cyclic, grid::Domain};
 use std::collections::BTreeMap;
 
 fn specimen(samples: &[(u32, u64)]) -> data::Dataset {
@@ -25,6 +25,7 @@ fn specimen(samples: &[(u32, u64)]) -> data::Dataset {
             shared: 65536,
         },
         domain: Domain::new(13, 5, 1).unwrap(),
+        cyclic: None,
         baseline: 128,
         registers: 22,
         local: 0,
@@ -45,7 +46,7 @@ fn specimen(samples: &[(u32, u64)]) -> data::Dataset {
 #[test]
 fn no_change_is_exact_even_with_a_partial_warp_and_an_incomplete_wave() {
     let shape = [
-        65.0, 32., 4., 48., 4., 16., 65536., 65536., 22., 0., 0., 1000.,
+        65.0, 32., 4., 48., 4., 16., 65536., 65536., 22., 0., 0., 1000., 0., 13.,
     ];
     let (basis, issue) = launch_contrast::apply(&shape, &[96., 96.], &[16., 16.]).unwrap();
     assert_eq!(basis, [0.; 32]);
@@ -57,7 +58,7 @@ fn issue_counts_include_the_last_partial_wave() {
     // 9 warps across 4 SMs, one partition per SM. The busiest SM runs
     // 3 issue rounds at 32 threads, 4 at 64 threads (two two-warp blocks).
     let shape = [
-        287., 32., 4., 48., 1., 16., 65536., 65536., 22., 0., 0., 1000.,
+        287., 32., 4., 48., 1., 16., 65536., 65536., 22., 0., 0., 1000., 0., 13.,
     ];
     let (_, issue) = launch_contrast::apply(&shape, &[32., 64.], &[2., 2.]).unwrap();
     assert!((issue - 4. / 3.).abs() < 1e-12);
@@ -118,4 +119,63 @@ fn mixing_occupancy_curves_or_modes_fails_before_fitting() {
     key.mode = "nondeterministic".to_string();
     atomic.insert(key, series);
     assert!(data::check(&base, &atomic).is_err());
+}
+
+#[test]
+fn cyclic_cost_covers_all_passes_at_fixed_residency() {
+    // One world on one SM. Four groups per block, four partitions.
+    // Eight row groups take eight serial visits at a stride of one
+    // group and two visits at a stride of four groups.
+    let shape = [
+        256., 32., 1., 48., 4., 16., 65536., 65536., 22., 0., 0., 1000., 128., 1.,
+    ];
+    let (_, issue) = launch_contrast::apply(&shape, &[1., 4.], &[12., 12.]).unwrap();
+    assert!((issue - 0.25).abs() < 1e-12);
+    let (basis, issue) = launch_contrast::apply(&shape, &[2., 2.], &[12., 12.]).unwrap();
+    assert_eq!(basis, [0.; 32]);
+    assert_eq!(issue, 1.);
+}
+
+#[test]
+fn plan_keeps_stride_distinct_from_block_width() -> Result<()> {
+    let mut base = specimen(&[(2, 100)]);
+    let (key, series) = base.iter_mut().next().unwrap();
+    let grid = Cyclic::new(13, 300, 1, 32, 128).unwrap();
+    series.entry.cyclic = Some(grid);
+    series.entry.domain = grid.domain();
+    series.entry.baseline = 2;
+    series.entry.residency = BTreeMap::from([(1, 12), (2, 12), (3, 12)]);
+    let mut target = Vec::new();
+    super::write_rule(&mut target, key, series, 3)?;
+    let text = String::from_utf8(target)?;
+    assert!(text.contains("threads = 128, groups = 3, team_size = 1"));
+    assert!(text.contains("baseline = 2, teams = 3900"));
+    Ok(())
+}
+
+#[test]
+fn one_favorable_width_cannot_change_the_launch_policy() -> Result<()> {
+    let a = [0.08, 0.01, 0.10, 0.10, 0.10, 0.10, 0.10];
+    let b = [0.08, 0.09, 0.10, 0.10, 0.10, 0.10, 0.10];
+    assert_eq!(super::model::select_method(&[a, b, b])?.0, 0);
+    assert_eq!(super::model::select_method(&[a, b, a])?.0, 1);
+    assert!(super::model::select_method(&[a]).is_err());
+    assert!(super::model::select_method(&[a, [f64::NAN; 7]]).is_err());
+    Ok(())
+}
+
+#[test]
+fn validation_can_only_veto_an_existing_proposal_in_its_own_mode() {
+    let mut checks = super::Checks::new();
+    checks
+        .entry("deterministic".into())
+        .or_default()
+        .observe(555., 655., 630.);
+    checks
+        .entry("nondeterministic".into())
+        .or_default()
+        .observe(555., 655., 556.);
+    assert!(checks["deterministic"].accepts());
+    assert!(!checks["nondeterministic"].accepts());
+    assert!(!super::Check::default().accepts());
 }

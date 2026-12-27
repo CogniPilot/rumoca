@@ -7,6 +7,7 @@
 //! residue classes. The maximum is a legal upper bound on the stride, not
 //! a bound on how many elements the loop visits.
 
+pub mod cyclic;
 pub mod grid;
 
 /// Allocate whole groups per instance. A group may represent a scalar

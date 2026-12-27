@@ -3,8 +3,8 @@
 
 
 within Rumoca.Compute.Identification;
-model LaunchContrast "Change in execution time for a repartitioned linear map"
-  input Real shape[12] = ones(12);
+model LaunchContrast "Change in execution time for a repartitioned map"
+  input Real shape[14] = ones(14);
   input Real widths[2] = ones(2);
   input Real residency[2] = ones(2);
   output Real contrast[32];

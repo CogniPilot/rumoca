@@ -19,7 +19,7 @@ mod tests;
 use data::{Dataset, Key, Series};
 use model::{Estimate, Model};
 use rumoca_pass_schedule::search::{Task, Variant, search};
-use std::{env, fs::File, io::Write, path::Path};
+use std::{collections::BTreeMap, env, fs::File, io::Write, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -65,9 +65,17 @@ fn task(
 
 fn write_rule(out: &mut impl Write, key: &Key, series: &Series, width: u32) -> Result<()> {
     let e = &series.entry;
+    let settings = match e.cyclic {
+        Some(grid) => format!(
+            "threads = {}, groups = {width}, team_size = {}",
+            grid.block(),
+            e.domain.team_size()
+        ),
+        None => format!("threads = {width}"),
+    };
     writeln!(
         out,
-        "{} = {{ threads = {width}, baseline = {}, teams = {}, registers = {}, local = {}, shared = {}, resident = {} }}",
+        "{} = {{ {settings}, baseline = {}, teams = {}, registers = {}, local = {}, shared = {}, resident = {} }}",
         key.symbol,
         e.baseline,
         e.domain.teams(),
@@ -131,14 +139,34 @@ fn propose(
     Ok(())
 }
 
-fn select(model: &Model, base: &Dataset) -> Result<()> {
+/// A holdout can veto a proposal for one mode. It cannot select a new
+/// method, pick a different coordinate, or enter the fitted data.
+#[derive(Default)]
+struct Check {
+    count: u32,
+    constant: f64,
+    fitted: f64,
+}
+impl Check {
+    fn observe(&mut self, reference: f64, estimated: f64, actual: f64) {
+        self.count += 1;
+        self.constant += (reference / actual - 1.).abs();
+        self.fitted += (estimated / actual - 1.).abs();
+    }
+    fn accepts(&self) -> bool {
+        self.count != 0 && self.fitted < self.constant
+    }
+}
+type Checks = BTreeMap<String, Check>;
+
+fn select(model: &Model, base: &Dataset, validation: &Checks) -> Result<()> {
     let entry = &base.values().next().ok_or("empty reference")?.entry;
     let d = entry.device;
     let mut table = File::create("ranking.tsv")?;
     let mut plan = File::create("map-target.toml")?;
     writeln!(
         table,
-        "mode\tsymbol\tthreads\treference_ns\tratio\tradius\tguarded_cost\tselected"
+        "mode\tsymbol\tcoordinate\treference_ns\tratio\tradius\tguarded_cost\tselected"
     )?;
     writeln!(
         plan,
@@ -146,24 +174,40 @@ fn select(model: &Model, base: &Dataset) -> Result<()> {
         entry.worlds, d.major, d.minor, d.sms, d.warp
     )?;
     for mode in ["deterministic", "nondeterministic"] {
-        propose(model, base, mode, &mut plan, &mut table)?;
+        if let Some(check) = validation.get(mode)
+            && !check.accepts()
+        {
+            println!(
+                "{mode} original launch retained, predictor did not beat the constant on validation"
+            );
+            writeln!(plan, "\n[{mode}]")?;
+        } else {
+            propose(model, base, mode, &mut plan, &mut table)?;
+        }
     }
     Ok(())
 }
 
-fn validate(model: &Model, base: &Dataset, holdout: &Dataset, out: &mut impl Write) -> Result<()> {
+fn validate(
+    model: &Model,
+    base: &Dataset,
+    holdout: &Dataset,
+    out: &mut impl Write,
+) -> Result<Checks> {
+    let mut checks = Checks::new();
     if holdout.is_empty() {
-        return Ok(());
+        return Ok(checks);
     }
     data::check(base, holdout)?;
     writeln!(
         out,
-        "mode\tsymbol\tthreads\tactual_ns\tbaseline_ns\tissue_ns\tlearned_ns\thybrid_ns\tcurve_ns\tissue_curve_ns\thybrid_curve_ns\tselected_ns"
+        "mode\tsymbol\tcoordinate\tactual_ns\tbaseline_ns\tissue_ns\tlearned_ns\thybrid_ns\tcurve_ns\tissue_curve_ns\thybrid_curve_ns\tselected_ns"
     )?;
     let mut errors = [0.0; 8];
     let mut count = 0;
     for (key, series) in base {
         let baseline = series.base()?;
+        let check = checks.entry(key.mode.clone()).or_default();
         for &width in holdout[key].samples.keys() {
             if width == series.entry.baseline {
                 continue;
@@ -173,6 +217,7 @@ fn validate(model: &Model, base: &Dataset, holdout: &Dataset, out: &mut impl Wri
             }
             let estimate = model.estimate(key, series, width)?;
             let actual = holdout[key].median(width)?;
+            check.observe(baseline, estimate.ratio * baseline, actual);
             write!(out, "{}\t{}\t{width}\t{actual}", key.mode, key.symbol)?;
             for (i, r) in estimate
                 .ratios
@@ -195,7 +240,7 @@ fn validate(model: &Model, base: &Dataset, holdout: &Dataset, out: &mut impl Wri
     println!(
         "{count} held-out contrasts, MAPE % [constant, issue, learned, hybrid, curve, issue curve, hybrid curve, selected] {mape:.4?}"
     );
-    Ok(())
+    Ok(checks)
 }
 
 fn main() -> Result<()> {
@@ -208,13 +253,15 @@ fn main() -> Result<()> {
     data::check(&base, &calibration)?;
     let model = Model::fit(&base, &calibration, partitions)?;
     let holdout = data::load(Path::new("holdout.tsv"))?;
-    if !holdout.is_empty() {
+    let validation = if !holdout.is_empty() {
         validate(
             &model,
             &base,
             &holdout,
             &mut File::create("validation.tsv")?,
-        )?;
-    }
-    select(&model, &base)
+        )?
+    } else {
+        Checks::new()
+    };
+    select(&model, &base, &validation)
 }

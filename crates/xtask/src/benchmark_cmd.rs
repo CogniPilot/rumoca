@@ -49,6 +49,12 @@ fn compile_cuda_scene(
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
 struct CudaReplayArgs {
+    /// Report eligible cyclic maps with a fixed CUDA block width.
+    #[arg(long, conflicts_with = "profile_maps")]
+    profile_groups: bool,
+    /// Probe this many groups of workers per instance, preserving the storage pitch.
+    #[arg(long, requires = "profile_groups", conflicts_with = "map_target")]
+    probe_map_groups: Option<std::num::NonZeroU32>,
     /// Report device-legal partitions of independent maps for timing calibration.
     #[arg(long)]
     profile_maps: bool,
@@ -98,6 +104,12 @@ impl CudaReplayArgs {
             .args(self.limits())
             .arg("--gradient-threads")
             .arg(self.gradient_threads.to_string());
+        if self.profile_groups {
+            run.arg("--profile-groups");
+        }
+        if let Some(groups) = self.probe_map_groups {
+            run.arg("--probe-map-groups").arg(groups.to_string());
+        }
         if self.profile_maps {
             run.arg("--profile-maps");
         }

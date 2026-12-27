@@ -16,6 +16,12 @@ use std::{
 #[derive(Debug, Parser)]
 #[command(trailing_var_arg = true)]
 pub(crate) struct Config {
+    /// Report eligible cyclic maps with a fixed CUDA block width.
+    #[arg(long, conflicts_with_all = ["profile_maps","mjlab_launch_profile"])]
+    pub(crate) profile_groups: bool,
+    /// Probe this many groups of workers per instance, preserving the storage pitch.
+    #[arg(long, requires = "profile_groups", conflicts_with = "map_target")]
+    pub(crate) probe_map_groups: Option<NonZeroU32>,
     /// Report device-legal partitions of independent maps for timing calibration.
     #[arg(long, conflicts_with = "mjlab_launch_profile")]
     pub(crate) profile_maps: bool,

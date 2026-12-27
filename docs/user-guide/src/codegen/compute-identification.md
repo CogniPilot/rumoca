@@ -126,7 +126,7 @@ Changing occupancy can change the order of floating-point atomics in
 other graphs. This experiment requires bitwise replay on the supplied
 fixtures and leaves the reduction algorithm unchanged.
 
-## Tune guarded linear maps
+## Tune the distribution of independent work
 
 The hosted AgiBot and MicroDuck training replays can change how a linear
 kernel groups work into CUDA blocks. The caller has to admit that change.
@@ -184,8 +184,15 @@ cargo xtask compute rank-launches "$RUMOCA" "$out/plan" --schedulers-per-sm 4 \
 The estimator compares a constant, SM issue demand, learned and hybrid
 fits, and per-entry curves that interpolate measured residuals. Model
 selection leaves out an entire calibration width across both modes at
-once. `validation.tsv` reports predictions on the separate holdout widths.
-`ranking.tsv` lists admitted choices and an uncertainty penalty.
+once. A fit must still beat the constant if we drop any one width from
+the calibration scores. `validation.tsv` reports predictions on the
+separate holdout widths. If supplied, validation can veto a proposal for
+either reduction mode when its mean absolute percentage error reaches
+or exceeds the error from always predicting the reference time. This
+check never refits the model or uses the validation widths to choose a
+plan. Use a fresh run to measure throughput.
+`ranking.tsv` lists admitted choices and an uncertainty penalty for
+each mode that passed validation.
 The scheduler scores total service time for those maps at the observed
 launch counts. Its lower bound applies only to this additive cost.
 
@@ -203,6 +210,36 @@ Each reduction mode has its own table. An empty table retains the original
 partitioning. A changed device shape, world count or incompatible kernel
 allocation invalidates the corresponding plan. Recalibrate after changing
 the program, toolchain, data distribution or hardware.
+
+### Change the number of workers per instance
+
+Some kernels use a cyclic loop. A worker owns one residue class and
+visits every item in it, up to the live count. The AgiBot replay admits
+this change for sparse Jacobian products, indexed Hessian contributions
+and unordered row updates. The launch builder fixes the team size, block
+size, capacity, storage pitch and reduction contract. Each group spans a
+whole warp. For a scalar row product, one group covers 32 workers on the
+RTX 3090. A whole warp cooperates on one Hessian item, so one group
+covers one worker there. Both the grid and loop stride come from the same
+checked assignment. The captured reference, ordered counter and legacy
+scatter with worker-dependent keys stay fixed.
+
+Run a separate experiment with the same profiling command. Replace
+`--profile-maps` with `--profile-groups` for every run including the
+baseline. Use `--probe-map-groups N` for each additional capture. With a
+baseline of two groups per instance, try one, three, four and eight for
+calibration and hold out five and six. Check the baseline in the log
+first. Retain at least two distinct alternatives for calibration. Pass
+the new logs and traces to `rank-launches` as above. Use a fresh output
+directory.
+
+The `coordinate` column counts groups per instance in this experiment
+and threads per block in the linear experiment. The execution time
+model estimates how many passes the assigned workers would need at
+capacity. A fitted curve can account for the live work being smaller.
+A plan records both `groups` and `team_size` alongside the fixed
+`threads` per block. The replay rejects a plan that changes the team's
+logical width or would require a partial worker group.
 
 ## Check a CPU and GPU together
 
