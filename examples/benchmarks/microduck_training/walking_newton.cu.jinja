@@ -7,6 +7,7 @@
 namespace walking {
 constexpr int nv = 21, capacity = 64, friction_rows = 15;
 using Upper = rumoca_dense::Upper<nv>;
+static_assert(Upper::covers_triangle());
 
 // Scratch is reused by the policy-boundary forward pass and the real tick.
 // Each active sample keeps only the fields consumed by the servo and audit.
@@ -338,6 +339,7 @@ extern "C" __global__ void MicroDuckNewton(WALKING_ARGS)
         s.inertia = start.inertia;
         s.scale = start.scale;
         s.iteration = 0;
+        sample.iterations = 0;
         s.refresh = true;
         s.done = false;
     }

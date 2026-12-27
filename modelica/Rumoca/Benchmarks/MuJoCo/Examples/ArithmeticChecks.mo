@@ -1,11 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Examples;
 model ArithmeticChecks "Check packed inertia, factorization, kinematics, and primal line search"
+  import Rumoca.Benchmarks.MuJoCo.ConstraintState;
   import Rumoca.Benchmarks.MuJoCo.Native.ConeLayout;
   import Rumoca.Benchmarks.MuJoCo.Native.LineSearch;
   import Rumoca.Benchmarks.MuJoCo.Warp.NewtonArithmetic;
   import Rumoca.Benchmarks.MuJoCo.Warp.QuaternionKinematics;
   import Rumoca.Benchmarks.MuJoCo.Warp.UpperCholesky;
+
+  function changedHessian "Check entry, exit, zero products, and the inactive trailing axis"
+    input Real initialMatrix[3, 3];
+    output Boolean agrees;
+  protected
+    constant Real J[3, 3] = [2, -1, 99; 1, 3, 10; 0, 4, -5];
+    constant Integer after[3] = {ConstraintState.Quadratic, ConstraintState.LinearNegative,
+      ConstraintState.Quadratic};
+    Real updated[3, 3], unchanged[3, 3];
+  algorithm
+    updated := NewtonArithmetic.updateHessian(initialMatrix, J, {2, 3, 1}, after, {1, 2, 3}, 3, 2);
+    unchanged := NewtonArithmetic.updateHessian(updated, J, {2, 3, 1}, after, {1, 2, 3}, 0, 2);
+    agrees := max(abs(updated - initialMatrix - [5, -13, 0; 0, -9, 0; 0, 0, 0])) < 1e-12
+      and max(abs(unchanged - updated)) < 1e-12;
+  end changedHessian;
 
   function mixedConeLine "Exercise one native four-contact run between scalar rows"
     output Boolean agrees;
@@ -43,6 +59,8 @@ equation
     {2, 3, 5}, {0, 2, 4, 4}, {0, word + 1, word, 2*word + 1}, {4, 7, 9});
   assert(packedProduct[1] == 29 and packedProduct[2] == 47 and packedProduct[3] == 0,
     "The packed product must decode both words and preserve an empty row");
+
+  assert(changedHessian(A3), "Only changed quadratic rows contribute to the active upper triangle");
 
   upper = UpperCholesky.factor([4.0, 1.0, 1.0; -99.0, 3.0, 0.5; -99.0, -99.0, 2.0]);
   upperSolution = UpperCholesky.solveFactored(upper, b);
