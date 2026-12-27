@@ -142,12 +142,22 @@ impl Method {
             }
             let can_refresh = self.newton.can_refresh();
             let result = self.attempt(calls, step);
-            if let Ok(error) = result
-                && error <= 1.0
+            let accepted = result.as_ref().ok().copied().filter(|&error| error <= 1.0);
+            // Past an implicit pole a growing mode can be damped below
+            // the absolute tolerance and pass both local error tests.
+            let limit = accepted.and_then(|_| self.newton.growth_limit(&self.history));
+            if let Some(h) = limit
+                && step.h > h + accepted_step_roundoff(time, h)
             {
+                calls.counts.rejected_steps += 1;
+                next.h = h;
+                self.newton.invalidate();
+                continue;
+            }
+            if let Some(error) = accepted {
                 let state = try_copy(self.newton.state(), "BDF accepted endpoint")?;
                 self.history.accept(step, &mut self.table);
-                self.next = self.propose(step, error);
+                self.set_next_step(step, error, limit);
                 calls.counts.steps += 1;
                 return Ok(MeStepCandidate::new(
                     step.end,
@@ -270,6 +280,17 @@ impl Method {
             self.newton.invalidate();
         }
         Ok(error.max(defect))
+    }
+
+    fn set_next_step(&mut self, step: Step, error: f64, limit: Option<f64>) {
+        self.next = self.propose(step, error);
+        if let Some(h) = limit
+            && self.next.h > h
+        {
+            self.next.h = h;
+            // Recheck growth before it constrains another proposal.
+            self.newton.invalidate();
+        }
     }
 
     fn propose(&self, step: Step, error: f64) -> Proposal {

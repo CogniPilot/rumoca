@@ -198,6 +198,25 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
                  if resolved then 0.5 else 1.0};
   end firstStep;
 
+  function growthLimit "Step bound for an isolated positive Jacobian mode"
+    input Real diagonal(min=0) "Largest positive diagonal entry d";
+    input Real rowRadius "Sum of absolute off-diagonal entries of its row";
+    input Real columnRadius "Largest absolute off-diagonal entry of its column";
+    input Real otherEdge "Rightmost Gershgorin edge after deleting the row and column";
+    output Real step "Zero when the mode is not isolated by this test";
+  protected
+    Real radius;
+    Boolean isolated;
+  algorithm
+    // Rescale the selected coordinate so that its disc has radius d/2.
+    // The other discs then extend by at most rowRadius*columnRadius/(d/2).
+    // An isolated disc of a real matrix contains a single real eigenvalue.
+    // With h = 0.5/d this gives h*lambda < 0.75, before the implicit pole.
+    radius := 0.5*diagonal;
+    isolated := rowRadius*columnRadius < radius*(radius-otherEdge);
+    step := if isolated then 0.5/diagonal else 0.0;
+  end growthLimit;
+
   function contraction "Adequate decrease of the norm in a damped chord iteration"
     input Real oldNorm;
     input Real damping;

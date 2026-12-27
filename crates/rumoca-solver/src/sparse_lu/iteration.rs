@@ -51,6 +51,16 @@ impl SparseIterationLu {
         })
     }
 
+    /// The assembled Jacobian before the identity shift. Each stored
+    /// (row, column, value) appears once, including structural diagonal zeros.
+    pub fn jacobian_entries(&self) -> impl Iterator<Item = (usize, usize, f64)> + '_ {
+        self.system
+            .coordinates()
+            .iter()
+            .zip(&self.jacobian)
+            .map(|(&(row, column), &value)| (row, column, value))
+    }
+
     /// Clear the Jacobian before a refresh.
     pub fn clear(&mut self) {
         self.jacobian.fill(0.0);

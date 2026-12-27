@@ -93,6 +93,10 @@ impl History {
         }
     }
 
+    pub(super) fn value(&self, index: usize) -> f64 {
+        self.rows[index][0]
+    }
+
     pub(super) fn starts_at(&self, time: f64, states: &[f64]) -> bool {
         self.time.to_bits() == time.to_bits()
             && self

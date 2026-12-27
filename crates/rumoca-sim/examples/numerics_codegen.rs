@@ -134,6 +134,7 @@ fn backward_differences() -> &'static [Entry<'static>] {
         ("defect", 3, 1, "{B.defect(x[1],x[2],x[3])}"),
         ("newton_tolerance", 2, 1, "{B.newtonTolerance(x[1],x[2])}"),
         ("first_step", 3, 2, "B.firstStep(x[1],x[2],x[3])"),
+        ("growth_limit", 4, 1, "{B.growthLimit(x[1],x[2],x[3],x[4])}"),
         ("contraction", 2, 1, "{B.contraction(x[1],x[2])}"),
         ("root_mean_square", 2, 1, "{B.rootMeanSquare(x[1],x[2])}"),
         ("order_1", 0, 3, "B.coefficients(1,true)"),

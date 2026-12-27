@@ -52,6 +52,10 @@ equation
   assert(max(abs(DE.BackwardDifferences.firstStep(1,0.2,1e-6)-{0.5,0.5})) < 1e-14
     and max(abs(DE.BackwardDifferences.firstStep(1,5000,1e-6)-{0.01,1.0})) < 1e-14,
     "The first step and grid safety use the same weighted rate probe");
+  assert(DE.BackwardDifferences.growthLimit(8,1,2,1) == 0.0625
+    and DE.BackwardDifferences.growthLimit(8,3,4,1) == 0
+    and DE.BackwardDifferences.growthLimit(8,0,0,5) == 0,
+    "Only an isolated expanding mode bounds the step");
   assert(abs(DE.BackwardDifferences.gridStep(0.5, 1.1)-0.5) < 1e-14
     and abs(DE.BackwardDifferences.gridStep(0.5, 1.25)-0.625) < 1e-14
     and abs(DE.BackwardDifferences.gridStep(0.5, 1.8)-0.9) < 1e-14,

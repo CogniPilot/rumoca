@@ -1,15 +1,17 @@
 //! Simplified Newton iteration with a colored, analytic state Jacobian.
 //! A successful step has a correction measured at its returned point.
 
+mod growth;
 mod secants;
 
+use growth::ExpandingMode;
 use rumoca_solver::{fmi_me::integrator::jacobian_column_groups, sparse_lu::SparseIterationLu};
 use secants::Secants;
 
 use super::{
     MeIntegrationError, MeNumericalFailure, Settings,
     equations::{Equations, Failure, Source, Trial, finite},
-    history::{Differences, Step},
+    history::{Differences, History, Step},
     kernels, numerical,
 };
 
@@ -23,6 +25,7 @@ struct Linearization {
     product: Vec<f64>,
     valid: bool,
     factored: Option<f64>,
+    expansion: Option<ExpandingMode>,
 }
 
 impl Linearization {
@@ -41,6 +44,7 @@ impl Linearization {
             product: vec![0.0; width],
             valid: false,
             factored: None,
+            expansion: None,
         })
     }
 
@@ -67,6 +71,7 @@ impl Linearization {
                 self.matrix.scatter_column(column, &self.product);
             }
         }
+        self.expansion = ExpandingMode::detect(&self.matrix, &mut self.seed);
         self.valid = true;
         Ok(())
     }
@@ -198,6 +203,13 @@ impl Newton {
         state: &[f64],
     ) -> Trial<()> {
         self.linear.refresh(calls, time, state)
+    }
+
+    /// Call after a successful trial. The chord may already be retired,
+    /// but the mode belongs to the Jacobian that produced this endpoint.
+    pub(super) fn growth_limit(&self, history: &History) -> Option<f64> {
+        let mode = self.linear.expansion?;
+        mode.active_limit(history, self.state())
     }
 
     pub(super) fn can_refresh(&self) -> bool {

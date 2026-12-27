@@ -240,3 +240,35 @@ fn a_small_excursion_can_raise_order_at_the_growth_ceiling() {
     run.advance(1.0).unwrap();
     assert_eq!(run.method.next.order.index(), 2);
 }
+
+struct SaturatingGrowth;
+
+impl Source for SaturatingGrowth {
+    fn rhs(&self, _: f64, x: &[f64], out: &mut [f64]) -> Trial<()> {
+        out[0] = 2.0e6 * x[0] * (1.0 - x[0]);
+        Ok(())
+    }
+
+    fn product(&self, _: f64, x: &[f64], seed: &[f64], out: &mut [f64]) -> Trial<()> {
+        out[0] = 2.0e6 * (1.0 - 2.0 * x[0]) * seed[0];
+        Ok(())
+    }
+}
+
+#[test]
+fn native_bdf_resolves_growth_from_below_the_absolute_tolerance() {
+    let mut test = Experiment::new(SaturatingGrowth, 1.0e-4, 1.0e-6, &[1.0e-14], &[vec![0]]);
+    // A large implicit step damps the small positive seed. Its local
+    // error and midpoint residual can both pass on that wrong branch.
+    let value = test.finish(1.0e-4)[0];
+    assert!((value - 1.0).abs() < 1.0e-5, "final value {value}");
+    assert!(test.work.steps < 1000);
+}
+
+#[test]
+fn exact_equilibrium_does_not_pay_for_an_unexcited_growing_mode() {
+    let mut test = Experiment::new(SaturatingGrowth, 1.0, 1.0e-6, &[0.0], &[vec![0]]);
+    assert_eq!(test.finish(1.0), [0.0]);
+    assert_eq!(test.work.steps, 1);
+    assert_eq!(test.work.rejected_steps, 0);
+}
