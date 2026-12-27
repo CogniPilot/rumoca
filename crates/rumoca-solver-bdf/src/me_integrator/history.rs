@@ -42,8 +42,8 @@ impl Order {
         WEIGHTS[self.0 - 1][2]
     }
 
-    pub(super) fn factor(self, error: f64, growth: f64) -> f64 {
-        kernels::step_factor([error, self.0 as f64, growth])[0]
+    pub(super) fn factor(self, error: f64, growth: f64, safety: f64) -> f64 {
+        kernels::step_factor([error, self.0 as f64, growth, safety])[0]
     }
 }
 

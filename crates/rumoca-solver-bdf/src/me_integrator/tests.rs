@@ -204,3 +204,39 @@ fn invalid_structural_columns_fail_before_calling_the_source() {
         assert!(Method::new(Settings::new(&setup).unwrap(), &pattern).is_err());
     }
 }
+
+#[test]
+fn a_smooth_probe_resolves_phase_during_order_changes() {
+    let mut run = Experiment::new(Oscillator, 0.01, 1e-6, &[0.4, 0.3], &[vec![1], vec![0]]);
+    let end = 2.0;
+    while run.method.history.time < end {
+        let left = run.method.history.time;
+        let right = run.advance(end).unwrap().accepted_time();
+        for t in [(left + right) / 2.0, right] {
+            let sample = run.sample(t);
+            let (sin, cos) = t.sin_cos();
+            assert!(
+                (sample[0] - (0.4 * cos + 0.3 * sin)).abs() < 1e-6,
+                "q at {t}"
+            );
+            assert!(
+                (sample[1] - (0.3 * cos - 0.4 * sin)).abs() < 1e-6,
+                "v at {t}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_small_excursion_can_raise_order_at_the_growth_ceiling() {
+    let mut run = Experiment::new(
+        Scalar(|t: f64, _| -1e-3 * t.sin(), 0.0),
+        0.001,
+        1e-6,
+        &[300.0],
+        &[vec![]],
+    );
+    run.advance(1.0).unwrap();
+    run.advance(1.0).unwrap();
+    assert_eq!(run.method.next.order.index(), 2);
+}

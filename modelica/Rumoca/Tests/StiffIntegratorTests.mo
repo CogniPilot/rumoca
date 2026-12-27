@@ -49,6 +49,9 @@ model StiffIntegratorTests "Published integrator orders, error control, and hist
   Real ndfBase[1], ndfPredictor[1], ndfScale, ndfErrorCoefficient;
   Real bdfBase[1], bdfScale;
 equation
+  assert(max(abs(DE.BackwardDifferences.firstStep(1,0.2,1e-6)-{0.5,0.5})) < 1e-14
+    and max(abs(DE.BackwardDifferences.firstStep(1,5000,1e-6)-{0.01,1.0})) < 1e-14,
+    "The first step and grid safety use the same weighted rate probe");
   assert(abs(DE.BackwardDifferences.gridStep(0.5, 1.1)-0.5) < 1e-14
     and abs(DE.BackwardDifferences.gridStep(0.5, 1.25)-0.625) < 1e-14
     and abs(DE.BackwardDifferences.gridStep(0.5, 1.8)-0.9) < 1e-14,

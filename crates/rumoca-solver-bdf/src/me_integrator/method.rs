@@ -24,6 +24,7 @@ pub(super) struct Method {
     rhs: Vec<f64>,
     pub(super) next: Proposal,
     pub(super) startup: bool,
+    growth_safety: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -74,6 +75,7 @@ impl Method {
             settings,
             next,
             startup: true,
+            growth_safety: 1.0,
             history: History::new(width),
             table: Differences::new(width),
             newton: Newton::new(width, pattern)?,
@@ -110,6 +112,7 @@ impl Method {
         let h = initial.max(step_floor(time, initial));
         self.history.restart(time, state, &self.initial_rate, h);
         self.startup = true;
+        self.growth_safety = 1.0;
         self.next = Proposal {
             h,
             order: Order::FIRST,
@@ -154,7 +157,7 @@ impl Method {
             }
             calls.counts.rejected_steps += 1;
             match result {
-                Ok(error) => next.h = step.h * step.order.factor(error, 0.9),
+                Ok(error) => next.h = step.h * step.order.factor(error, 0.9, 1.0),
                 Err(Failure::Refused) => return Err(MeIntegrationError::DerivativeRefused),
                 Err(error) => {
                     failures += 1;
@@ -205,7 +208,8 @@ impl Method {
         if !change.is_finite() {
             return Ok(probe.h * 0.25);
         }
-        let suggested = kernels::first_step([probe.h, change])[0];
+        let [suggested, safety] = kernels::first_step([probe.h, change, self.settings.rtol]);
+        self.growth_safety = safety;
         Ok(suggested
             .max(step_floor(self.history.time, self.settings.initial))
             .min(probe.h))
@@ -273,23 +277,29 @@ impl Method {
         if self.history.regular_steps <= order.index() {
             return Proposal { order, h: step.h };
         }
+        let growth = |degree: Order, norm: f64| degree.factor(norm, 5.0, self.growth_safety);
         let mut chosen = order;
-        let mut factor = order.factor(error, 5.0);
+        let mut factor = growth(order, error);
         for candidate in [order.lower(), order.higher()].into_iter().flatten() {
             let estimate = self.history.estimate(&self.settings, candidate);
             if !estimate.is_finite() {
                 continue;
             }
-            let alternate = candidate.factor(estimate, 5.0);
+            let alternate = growth(candidate, estimate);
             // A shorter polynomial cannot cure a midpoint defect. Compare
             // two truncation estimates before discarding a difference.
             // The higher-order candidate can improve either error source.
             let reference = if candidate.index() < order.index() {
-                order.factor(self.history.estimate(&self.settings, order), 5.0)
+                growth(order, self.history.estimate(&self.settings, order))
             } else {
                 factor
             };
-            if alternate > kernels::order_threshold([reference])[0] {
+            let threshold = kernels::order_threshold([reference, self.growth_safety])[0];
+            // If both widths reach the same ceiling, prefer the higher
+            // polynomial for a nonzero error. A constant slope needs no
+            // extra history.
+            let promote = candidate.index() > order.index() && error > 0.0;
+            if alternate > threshold || (promote && alternate == threshold) {
                 chosen = candidate;
                 factor = alternate;
             }

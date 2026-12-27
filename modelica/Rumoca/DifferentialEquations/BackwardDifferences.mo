@@ -18,16 +18,19 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     input Real norm;
     input Real degree;
     input Real growth=2;
+    input Real safety=1 "Additional safety multiplier for accepted grids";
     output Real factor;
   algorithm
-    factor := if norm <= 0 then growth else min(growth,max(0.2,0.9*norm^(-1.0/(degree+1))));
+    factor := if norm <= 0 then growth else min(growth,safety*max(0.2,0.9*norm^(-1.0/(degree+1))));
   end stepFactor;
 
   function orderThreshold "Minimum suggested step to switch to a neighboring order"
     input Real current;
+    input Real safety=1;
     output Real threshold;
   algorithm
-    threshold := 1.15*current;
+    // A damped proposal already reserves room for the cost of a grid change.
+    threshold := if safety < 1 then current else 1.15*current;
   end orderThreshold;
 
   function gridStep "Choose the spacing of the next regular grid"
@@ -178,9 +181,21 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
   function firstStep "Start from a forward Euler probe and its rate increment"
     input Real probe;
     input Real change "Weighted norm of h times the increment in the rate";
-    output Real step;
+    input Real rtol;
+    output Real proposal[2] "Initial spacing and growth safety multiplier";
+  protected
+    Boolean resolved;
+    Real budget;
   algorithm
-    step := if change <= 0.5 then probe else probe*sqrt(0.5/change);
+    // The increment is measured in error weights. Its relative size is
+    // change*rtol. Compare it to the geometric mean of rtol and one.
+    // On a resolved probe, limit the accumulated error of the first-order
+    // steps and damp growth while the higher differences become reliable.
+    // A probe spanning a rapid transient retains the full local controller.
+    resolved := change*sqrt(rtol) < 1;
+    budget := if resolved then 0.05 else 0.5;
+    proposal := {if change <= budget then probe else probe*sqrt(budget/change),
+                 if resolved then 0.5 else 1.0};
   end firstStep;
 
   function contraction "Adequate decrease of the norm in a damped chord iteration"

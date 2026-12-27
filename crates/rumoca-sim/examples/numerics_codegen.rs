@@ -80,9 +80,9 @@ fn generate(root: &Path) -> String {
     let mut output =
         String::from("// Generated from Rumoca.DifferentialEquations by numerics_codegen.\n");
     for (name, inputs, outputs, expression) in [
-        ("order_threshold", 1, 1, "{B.orderThreshold(x[1])}"),
+        ("order_threshold", 2, 1, "{B.orderThreshold(x[1],x[2])}"),
         ("grid_step", 2, 1, "{B.gridStep(x[1],x[2])}"),
-        ("step_factor", 3, 1, "{B.stepFactor(x[1],x[2],x[3])}"),
+        ("step_factor", 4, 1, "{B.stepFactor(x[1],x[2],x[3],x[4])}"),
         ("basis", 4, 2, "B.basis(x[1],x[2],{x[3],x[4]})"),
         ("predict", 4, 2, "B.predict({x[1],x[2]},x[3],x[4])"),
         ("residual", 5, 1, "{B.residual(x[1],x[2],x[3],x[4],x[5])}"),
@@ -122,7 +122,7 @@ fn generate(root: &Path) -> String {
         ),
         ("defect", 3, 1, "{B.defect(x[1],x[2],x[3])}"),
         ("newton_tolerance", 2, 1, "{B.newtonTolerance(x[1],x[2])}"),
-        ("first_step", 2, 1, "{B.firstStep(x[1],x[2])}"),
+        ("first_step", 3, 2, "B.firstStep(x[1],x[2],x[3])"),
         ("contraction", 2, 1, "{B.contraction(x[1],x[2])}"),
         ("root_mean_square", 2, 1, "{B.rootMeanSquare(x[1],x[2])}"),
         ("order_1", 0, 3, "B.coefficients(1,true)"),
