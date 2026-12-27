@@ -3,7 +3,7 @@
 Run this from the repository root with a local MJCF file and an output package name.
 
 ```bash
-cargo run --locked --manifest-path crates/rumoca-mjcf/Cargo.toml -- \
+cargo run --locked --manifest-path crates/rumoca-import-mjcf/Cargo.toml -- \
   arm.xml Arm.mo --visual-manifest arm.json
 ```
 
@@ -55,6 +55,6 @@ keeps robot-specific names and view offsets in the entity.
 - `camera` identifies the mesh used for mounted views in `interaction`.
   `license` records the source license alongside the source digest.
 
-Run `cargo test --locked --manifest-path crates/rumoca-mjcf/Cargo.toml` for
+Run `cargo test --locked --manifest-path crates/rumoca-import-mjcf/Cargo.toml` for
 the self-contained arm and coupling examples. Keep licensed files local
 according to the terms supplied with each model.

@@ -20,6 +20,6 @@ run the offline importer. Only copy the resulting `UnitreeG1.glb` to
 `Resources/Visualization/`. The generated tree is a separate model.
 
 ```sh
-cargo run --locked --manifest-path crates/rumoca-mjcf/Cargo.toml -- \
+cargo run --locked --manifest-path crates/rumoca-import-mjcf/Cargo.toml -- \
   "$G1/home.xml" "$G1/Robot.mo" --mesh-dir "$G1/assets" --preview "$G1/UnitreeG1.glb"
 ```

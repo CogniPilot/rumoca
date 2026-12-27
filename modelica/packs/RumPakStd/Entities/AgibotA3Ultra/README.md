@@ -11,11 +11,11 @@ Use the official A3 Ultra P1.0 description from commit
 `4a7d69bd5d09a1d4f92e3954dcd60bfbb98d2a77`. AGIBOT uses the filename
 `a3_ultra_t3d0.xml` in the P1.0 directory. The generator reads the model's
 rigid-body properties, floating base, affine finger couplings, keyframe and sole
-spheres. The [Rust importer](../../../../../crates/rumoca-mjcf/README.md) also
+spheres. The [Rust importer](../../../../../crates/rumoca-import-mjcf/README.md) also
 works with other floating-base hinge trees. [AGIBOT model source](https://github.com/AgibotTech/A3-A3U-robot-model/tree/4a7d69bd5d09a1d4f92e3954dcd60bfbb98d2a77/a3_ultra_p1d0)
 
 ```bash
-cargo run --locked --manifest-path crates/rumoca-mjcf/Cargo.toml -- \
+cargo run --locked --manifest-path crates/rumoca-import-mjcf/Cargo.toml -- \
   /path/to/a3_ultra_t3d0.xml /path/to/AgibotA3UltraP1.mo \
   --profile modelica/packs/RumPakStd/Entities/AgibotA3Ultra/mjcf.json \
   --visual-manifest /path/to/visuals.json

@@ -95,7 +95,7 @@ impl Glb {
     pub fn finish(self) -> Result<Vec<u8>> {
         ensure!(!self.meshes.is_empty(), "no visual meshes to export");
         let mut json = serde_json::to_vec(&json!({
-            "asset":{"version":"2.0","generator":"rumoca-mjcf"},
+            "asset":{"version":"2.0","generator":"rumoca-import-mjcf"},
             "scene":0,"scenes":[{"nodes":[0]}],"nodes":self.nodes,
             "meshes":self.meshes,"materials":self.materials,
             "buffers":[{"byteLength":self.data.len()}],"bufferViews":self.views,
