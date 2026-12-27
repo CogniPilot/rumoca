@@ -32,6 +32,30 @@ impl Jacobian {
     }
 }
 
+/// Only finite, positive seconds can reach OMC or an artifact name.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "f64")]
+pub(super) struct MaxStep(f64);
+
+impl TryFrom<f64> for MaxStep {
+    type Error = &'static str;
+
+    fn try_from(seconds: f64) -> Result<Self, Self::Error> {
+        if seconds.is_finite() && seconds > 0.0 {
+            Ok(Self(seconds))
+        } else {
+            Err("maximum integration step must be finite and positive")
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Integration {
+    MaxStepSeconds(MaxStep),
+    Gbode,
+}
+
 /// The one transformation whose diagnostic and workaround have been
 /// reproduced in isolation. Only a matching failed run can select it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,18 +87,69 @@ impl PreOptimization {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Control {
     Jacobian(Jacobian),
+    Integration(Integration),
     Disable(PreOptimization),
 }
 
 impl Control {
-    fn suffix(self) -> &'static str {
+    fn suffix(self) -> String {
         match self {
-            Self::Jacobian(method) => method.method(),
-            Self::Disable(PreOptimization::SimplifyIfEquations) => "withoutSimplifyIfEquations",
+            Self::Jacobian(method) => method.method().into(),
+            Self::Integration(Integration::MaxStepSeconds(MaxStep(step))) => {
+                format!("maxStep{step:e}")
+            }
+            Self::Integration(Integration::Gbode) => "gbode".into(),
+            Self::Disable(PreOptimization::SimplifyIfEquations) => {
+                "withoutSimplifyIfEquations".into()
+            }
         }
+    }
+
+    fn solver_option(self) -> Option<SolverOption> {
+        match self {
+            Self::Jacobian(method) => {
+                Some(SolverOption::Flag(format!("-jacobian={}", method.method())))
+            }
+            Self::Integration(Integration::MaxStepSeconds(MaxStep(step))) => {
+                Some(SolverOption::Flag(format!("-maxStepSize={step:e}")))
+            }
+            Self::Integration(Integration::Gbode) => Some(SolverOption::Method("gbode")),
+            Self::Disable(_) => None,
+        }
+    }
+
+    pub(super) fn solver_description(self) -> Option<String> {
+        self.solver_option().map(|setting| match setting {
+            SolverOption::Flag(flag) => format!("DASSL with `{flag}`"),
+            SolverOption::Method(method) => format!("OMC's `{method}` integrator"),
+        })
+    }
+}
+
+enum SolverOption {
+    Flag(String),
+    Method(&'static str),
+}
+
+impl SolverOption {
+    fn apply(self, settings: &mut OmcSimSettings, options: &mut String) -> Option<()> {
+        if settings.method.as_deref() != Some("dassl") || settings.simflags.as_deref() != Some("") {
+            return None;
+        }
+        match self {
+            Self::Flag(flags) => {
+                options.push_str(&format!(", simflags=\"{flags}\""));
+                settings.simflags = Some(flags);
+            }
+            Self::Method(method) => {
+                options.push_str(&format!(", method=\"{method}\""));
+                settings.method = Some(method.into());
+            }
+        }
+        Some(())
     }
 }
 
@@ -203,15 +278,8 @@ impl Request {
         let mut options = format!(
             ", tolerance={tolerance:e}, startTime={start}, stopTime={stop}, numberOfIntervals={intervals}"
         );
-        if let Some(Control::Jacobian(method)) = control {
-            if settings.method.as_deref() != Some("dassl")
-                || settings.simflags.as_deref() != Some("")
-            {
-                return None;
-            }
-            let flags = format!("-jacobian={}", method.method());
-            options.push_str(&format!(", simflags=\"{flags}\""));
-            settings.simflags = Some(flags);
+        if let Some(setting) = control.and_then(Control::solver_option) {
+            setting.apply(&mut settings, &mut options)?;
         }
         Some(Self {
             settings,
@@ -220,7 +288,10 @@ impl Request {
         })
     }
 
-    pub(super) fn with_default_jacobian(&self, original: &OmcSimSettings) -> Option<Self> {
+    pub(super) fn with_original_solver(&self, original: &OmcSimSettings) -> Option<Self> {
+        if matches!(self.control, None | Some(Control::Disable(_))) {
+            return None;
+        }
         Self::tighter(original, self.settings.tolerance?, None)
     }
 

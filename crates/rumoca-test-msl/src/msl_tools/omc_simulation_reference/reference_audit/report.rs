@@ -85,7 +85,7 @@ fn solver_control(out: &mut String, case: &Case<'_>, method: &str) -> std::fmt::
     use super::ReferenceTrace;
     writeln!(
         out,
-        "The timed run used OMC’s original settings. Untimed reruns request `-jacobian={method}`. Reproduce the effect at each tolerance using the corresponding `_default` control. Run those controls separately with a timeout on affected versions. Changing the solver settings prevents drawing an MSL conclusion from this study.\n"
+        "The timed run used OMC’s original settings. Untimed reruns request {method}. Reproduce the effect at each tolerance using the corresponding `_default` control. Run those controls separately with a timeout on affected versions. Changing the solver settings prevents drawing an MSL conclusion from this study.\n"
     )?;
     match case.confirmation {
         Some(ReferenceTrace::Trace { tolerance, .. }) => {
@@ -133,8 +133,8 @@ fn body(out: &mut String, audit: &Audit<'_>, case: &Case<'_>) -> std::fmt::Resul
             "Observed channel `{}`. {}\n",
             target.channel, target.reason
         )?;
-        if let Some(jacobian) = target.jacobian {
-            solver_control(out, case, jacobian.method())?;
+        if let Some(method) = target.solver_description() {
+            solver_control(out, case, &method)?;
         }
         if case.destination == Destination::MslExperiment
             && let Some(tolerance) = target.tolerance

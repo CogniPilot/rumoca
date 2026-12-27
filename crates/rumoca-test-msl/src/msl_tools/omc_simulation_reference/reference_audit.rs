@@ -104,9 +104,7 @@ fn commands(args: &Args, model: &str, result: &SimModelResult) -> Vec<String> {
         let Some(request) = request else { continue };
         let prefix = purpose.prefix(model);
         lines.push(simulation_expression(model, request.options(), &prefix));
-        if selected.target.jacobian.is_some()
-            && let Some(control) = request.with_default_jacobian(settings)
-        {
+        if let Some(control) = request.with_original_solver(settings) {
             controls.push(simulation_expression(
                 model,
                 control.options(),

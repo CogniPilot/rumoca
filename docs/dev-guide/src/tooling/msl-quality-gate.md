@@ -502,14 +502,20 @@ original trace. A missing or mismatched rerun leaves a missing reference.
 trace and timing beside the selected `comparison_reference`.
 `sim_trace_comparison.json` records the override on each affected score.
 
-When DASSL stalls under refinement, an `openmodelica` investigation may
-set `"jacobian": "internal_numerical"`. The harness passes
-`-jacobian=internalNumerical` only to untimed reruns and checks OMC's
-reported flags. Omitting `tolerance` preserves the timed trajectory for
-scoring and applies the setting only to the independent confirmation.
-The harness refuses to replace existing simulation flags or to change
-integrators. The OMC report includes same-tolerance control commands
-with the default Jacobian. Keep those controls separate from MSL proposals.
+An `openmodelica` investigation can vary one solver setting on untimed
+reruns when the original experiment uses DASSL with no simulation flags.
+
+| Policy field | Effect on the independent OMC run |
+| --- | --- |
+| `"jacobian": "internal_numerical"` | Request `-jacobian=internalNumerical`. |
+| `"integration": {"max_step_seconds": 2.5e-6}` | Set `-maxStepSize` to a finite positive value in seconds. The requested output grid stays fixed. |
+| `"integration": "gbode"` | Request OMC's GBODE solver with `method="gbode"`. |
+
+The harness verifies the reported method, flags, tolerance and output
+grid. Omitting `tolerance` preserves the timed trajectory for scoring
+and applies the setting only to the independent confirmation. The OMC
+report includes same-tolerance control commands with the original solver
+settings. Keep those controls separate from MSL proposals.
 
 For an OMC internal error in `makeEquationToResidualExp`, a reviewed
 `openmodelica` row can set `"disable_pre_optimization": "simplify_if_equations"`.

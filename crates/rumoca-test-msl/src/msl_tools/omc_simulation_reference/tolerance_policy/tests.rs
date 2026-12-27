@@ -9,6 +9,7 @@ fn target() -> Target {
         model_name: "Modelica.Examples.A".to_string(),
         tolerance: Some(1e-8),
         jacobian: None,
+        integration: None,
         disable_pre_optimization: None,
         channel: "x".into(),
         reason: "Observe the displacement.".into(),
@@ -55,6 +56,8 @@ fn policy_rejects_unreviewable_or_ambiguous_settings() {
         ("reason", json!(" ")),
         ("channel", json!("")),
         ("investigation", json!("typo")),
+        ("integration", json!("gbode")),
+        ("integration", json!({"max_step_seconds": 2.5e-6})),
         ("omc_version", json!("specific build")),
     ] {
         let mut bad = valid.clone();
@@ -65,6 +68,34 @@ fn policy_rejects_unreviewable_or_ambiguous_settings() {
         parse(&policy(vec![valid])).unwrap()[&target().model_name],
         target()
     );
+}
+
+#[test]
+fn integration_investigations_must_change_one_known_solver_setting() {
+    let read = |row| {
+        parse(
+            &json!({
+                "schema": "msl_omc_reference_tolerances_v1",
+                "overrides": [row],
+            })
+            .to_string(),
+        )
+    };
+    let mut row = json!(target());
+    row["investigation"] = json!("openmodelica");
+    for profile in [json!("gbode"), json!({"max_step_seconds": 2.5e-6})] {
+        row["integration"] = profile;
+        assert!(read(row.clone()).is_ok());
+        let mut combined = row.clone();
+        combined["jacobian"] = json!("internal_numerical");
+        assert!(read(combined).is_err());
+    }
+    for invalid in [json!(0), json!(-1e-6), json!("1e-6 -otherFlag")] {
+        row["integration"] = json!({"max_step_seconds": invalid});
+        assert!(read(row.clone()).is_err());
+    }
+    row["integration"] = json!("gbode -otherFlag");
+    assert!(read(row).is_err());
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! run have distinct identities. Only the latter can be replaced here.
 
 use super::reference_rerun::{
-    self, Control, Jacobian, PreOptimization, Purpose, ReferenceTrace, Request,
+    self, Control, Integration, Jacobian, PreOptimization, Purpose, ReferenceTrace, Request,
 };
 use super::{
     Args, MslPaths, SimModelResult, resolve_declared_omc_trace_path, resolve_optional_path,
@@ -46,6 +46,8 @@ pub(super) struct Target {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) jacobian: Option<Jacobian>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) integration: Option<Integration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) disable_pre_optimization: Option<PreOptimization>,
     pub(super) channel: String,
     pub(super) investigation: Investigation,
@@ -53,10 +55,51 @@ pub(super) struct Target {
 }
 
 impl Target {
+    fn validate(&self) -> Result<()> {
+        let model = &self.model_name;
+        ensure!(
+            model.contains('.')
+                && model.split('.').all(|part| !part.is_empty()
+                    && part.chars().all(|c| c.is_alphanumeric() || c == '_')),
+            "expected a qualified MSL class name: {model:?}"
+        );
+        ensure!(
+            self.tolerance
+                .is_none_or(|tol| tol.is_finite() && tol > 0.0)
+                && (self.tolerance.is_some() || self.control().is_some()),
+            "{model}: expected a finite positive reference tolerance"
+        );
+        ensure!(
+            self.control().is_none() || self.investigation == Investigation::Openmodelica,
+            "{model}: solver and compiler settings require an OpenModelica investigation"
+        );
+        ensure!(
+            self.jacobian.is_none() || self.integration.is_none(),
+            "{model}: change only one OMC solver setting per investigation"
+        );
+        ensure!(
+            self.disable_pre_optimization.is_none()
+                || (self.jacobian.is_none()
+                    && self.integration.is_none()
+                    && self.tolerance.is_none()),
+            "{model}: a compiler workaround must preserve all experiment and solver settings"
+        );
+        ensure!(
+            !self.channel.trim().is_empty() && !self.reason.trim().is_empty(),
+            "{model}: reference tolerance needs a channel and a reason"
+        );
+        Ok(())
+    }
+
     fn control(&self) -> Option<Control> {
         self.disable_pre_optimization
             .map(Control::Disable)
             .or_else(|| self.jacobian.map(Control::Jacobian))
+            .or_else(|| self.integration.map(Control::Integration))
+    }
+
+    pub(super) fn solver_description(&self) -> Option<String> {
+        self.control()?.solver_description()
     }
 
     fn applies_to(&self, result: &SimModelResult) -> bool {
@@ -104,32 +147,7 @@ fn parse(text: &str) -> Result<BTreeMap<String, Target>> {
     let mut targets = BTreeMap::new();
     for target in policy.overrides {
         let model = target.model_name.clone();
-        ensure!(
-            model.contains('.')
-                && model.split('.').all(|part| !part.is_empty()
-                    && part.chars().all(|c| c.is_alphanumeric() || c == '_')),
-            "expected a qualified MSL class name: {model:?}"
-        );
-        ensure!(
-            target
-                .tolerance
-                .is_none_or(|tol| tol.is_finite() && tol > 0.0)
-                && (target.tolerance.is_some() || target.control().is_some()),
-            "{model}: expected a finite positive reference tolerance"
-        );
-        ensure!(
-            target.control().is_none() || target.investigation == Investigation::Openmodelica,
-            "{model}: solver and compiler settings require an OpenModelica investigation"
-        );
-        ensure!(
-            target.disable_pre_optimization.is_none()
-                || (target.jacobian.is_none() && target.tolerance.is_none()),
-            "{model}: a compiler workaround must preserve all experiment and solver settings"
-        );
-        ensure!(
-            !target.channel.trim().is_empty() && !target.reason.trim().is_empty(),
-            "{model}: reference tolerance needs a channel and a reason"
-        );
+        target.validate()?;
         ensure!(
             targets.insert(model.clone(), target).is_none(),
             "{model}: duplicate reference tolerance"
@@ -171,10 +189,16 @@ impl SimModelResult {
     }
 
     pub(super) fn check_comparison_source(&self, model: &str) -> Result<(), String> {
-        let eligible = self.comparison_reference.as_ref().map_or_else(
-            || self.status == "success",
-            |r| r.target.model_name == model && r.target.applies_to(self),
-        );
+        let eligible = if let Some(reference) = &self.comparison_reference {
+            // A stored comparison can be loaded independently of the policy file.
+            reference
+                .target
+                .validate()
+                .map_err(|error| error.to_string())?;
+            reference.target.model_name == model && reference.target.applies_to(self)
+        } else {
+            self.status == "success"
+        };
         if !eligible {
             return Err(format!(
                 "OMC attempt status `{}` is not successful; stale trace artifacts are ineligible",

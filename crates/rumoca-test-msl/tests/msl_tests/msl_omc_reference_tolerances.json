@@ -16,6 +16,22 @@
       "reason": "OMC a96aa1a-cmake reports an internal error converting a clocked Boolean equation to residual form. Disabling simplifyIfEquations clears the error and produces a byte-identical CSV at the original tolerance."
     },
     {
+      "model_name": "Modelica.Electrical.Analog.Examples.AmplifierWithOpAmpDetailed",
+      "tolerance": 1e-8,
+      "integration": "gbode",
+      "channel": "opAmp.q_fp1",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. At 0.0027312 s the original DASSL result differs from GBODE by 30.8 V. DASSL fails at 1e-10. Refining GBODE from 1e-8 to 1e-10 changes the grid by at most 0.000041 V."
+    },
+    {
+      "model_name": "Modelica.Electrical.Analog.Examples.OpAmps.SignalGenerator",
+      "tolerance": 1e-8,
+      "integration": { "max_step_seconds": 2.5e-6 },
+      "channel": "vOutTriangle.v",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. DASSL misses five grid times and switches early. Limiting the step to R*C/V0 returns the complete grid at 1e-8 and 1e-10. All 20 switches in both runs are within 0.00067 V of the 9.998333 V threshold."
+    },
+    {
       "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMS_Start",
       "tolerance": 1e-8,
       "channel": "idealCloser.v[2]",

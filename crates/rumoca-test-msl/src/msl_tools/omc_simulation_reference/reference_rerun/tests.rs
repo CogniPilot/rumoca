@@ -123,6 +123,44 @@ fn a_tight_rerun_without_a_result_declares_why() {
 }
 
 #[test]
+fn integration_controls_preserve_the_grid_and_require_the_reported_settings() {
+    let mut base = settings();
+    base.start_time = Some(-1.0);
+    base.number_of_intervals = Some(4);
+    for (profile, method, flags) in [
+        (Integration::Gbode, "gbode", ""),
+        (
+            Integration::MaxStepSeconds(MaxStep::try_from(2.5e-6).unwrap()),
+            "dassl",
+            "-maxStepSize=2.5e-6",
+        ),
+    ] {
+        let control = Some(Control::Integration(profile));
+        let request = Request::tighter(&base, 1e-8, control).unwrap();
+        let ordinary = request.with_original_solver(&base).unwrap();
+        let mut reply = base.clone();
+        reply.tolerance = Some(1e-8);
+        assert!(ordinary.with_original_solver(&base).is_none());
+        assert!(ordinary.validate(Some(&reply)).is_ok());
+        assert!(request.validate(Some(&reply)).is_err());
+        reply.method = Some(method.into());
+        reply.simflags = Some(flags.into());
+        assert_eq!(request.validate(Some(&reply)).unwrap(), 1e-8);
+        assert_ne!(
+            Purpose::Comparison.relative("M", 1e-8, control),
+            Purpose::Comparison.relative("M", 1e-8, None),
+        );
+        assert!(request.options().contains("numberOfIntervals=4"));
+        assert!(
+            request
+                .options()
+                .contains(if flags.is_empty() { method } else { flags })
+        );
+        assert!(Request::tighter(&reply, 1e-10, control).is_none());
+    }
+}
+
+#[test]
 fn a_dassl_control_must_be_confirmed_and_cannot_overwrite_another_profile() {
     let base = settings();
     let method = Some(Control::Jacobian(Jacobian::InternalNumerical));
