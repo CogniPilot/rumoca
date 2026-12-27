@@ -3,7 +3,9 @@
 
 //! Four physical steps at fixed control, external end-state seed. Read the
 //! same pinned trace as the forward gate, outside any timed region.
-use super::{DIFF, INPUT, NQ, NU, NV, OUTPUT, Result, STATE, evaluate};
+use super::{
+    Batch, DIFF, INPUT, NQ, NU, NV, OUTPUT, Result, Rule, STATE, evaluate, evaluate_interval,
+};
 use rumoca_exec_cuda::{CUmodule, CudaDriver};
 use std::{fs, path::Path};
 
@@ -129,12 +131,17 @@ pub(crate) fn compare(driver: &CudaDriver, module: CUmodule, dir: &Path, n: usiz
     let reference = gather(dir, n, &[("grad_q", NQ), ("grad_v", NV), ("grad_u", NU)])?;
     let ticks = read(dir, "ticks", n * TICKS * RECORD)?;
     check_flags(dir, n)?;
+    let resident = evaluate_interval(driver, module, &x, &seed, Rule::Exact, TICKS)?;
     let mut gradients = vec![0.; n * DIFF];
     let mut state = Delta::default();
     let mut counts = 0usize;
     let mut frames = Vec::new();
     for t in 0..TICKS {
-        let step = evaluate(driver, module, &x, &seed, super::Rule::Exact)?;
+        let step = evaluate(driver, module, &x, &seed, Rule::Exact)?;
+        Batch::same_bits(
+            &step.next,
+            &resident.next[t * n * OUTPUT..(t + 1) * n * OUTPUT],
+        )?;
         for (w, (input, next)) in x
             .as_chunks_mut::<INPUT>()
             .0
@@ -158,7 +165,7 @@ pub(crate) fn compare(driver: &CudaDriver, module: CUmodule, dir: &Path, n: usiz
         }
     }
     for frame in frames.rchunks_exact(n * INPUT) {
-        let step = evaluate(driver, module, frame, &seed, super::Rule::Exact)?;
+        let step = evaluate(driver, module, frame, &seed, Rule::Exact)?;
         for ((previous, total), bar) in seed
             .as_chunks_mut::<STATE>()
             .0
@@ -173,13 +180,14 @@ pub(crate) fn compare(driver: &CudaDriver, module: CUmodule, dir: &Path, n: usiz
             }
         }
     }
+    Batch::same_bits(&gradients, &resident.gradient)?;
     let mut parts: [Delta; 3] = Default::default();
     for (k, (&a, &b)) in gradients.iter().zip(&reference).enumerate() {
         let j = k % DIFF;
         parts[usize::from(j >= NQ) + usize::from(j >= STATE)].update(k, a, b);
     }
     println!(
-        "case={} worlds={n} changed counts={counts}",
+        "case={} worlds={n} changed counts={counts} resident=bitwise",
         dir.file_name().unwrap_or_default().to_string_lossy()
     );
     state.report("state");

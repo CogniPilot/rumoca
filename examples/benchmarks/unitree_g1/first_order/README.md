@@ -108,6 +108,11 @@ with normal mode 0 and velocity clamping enabled. Hold the command for
 four physics ticks, seed the last position and velocity, and sum all
 four contributions to the command gradient in reverse time. Compare
 every world including refactored, unconverged and singular solves.
+One CUDA graph keeps the four forward steps, accepted factors, backward
+sweep and command accumulation on the device. A second path runs one
+tick at a time, reconstructs the factors, and propagates seeds and sums
+control gradients on the host. All intermediate forward outputs and the
+final gradient must match bit for bit between these two Rumoca paths.
 Iteration, contact and row counts must agree. The state and warm-start
 absolute error must stay below 0.0001. Each gradient group must have
 relative L2 error below 0.0001 and a maximum elementwise error divided by

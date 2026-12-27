@@ -193,9 +193,17 @@ __device__ __forceinline__ bool differentiate(const Sample& x,const RmcExchange&
 
 extern "C" __global__ void __launch_bounds__(32)
 {{ model_name }}_gradient(const Sample* inputs,const RmcExchange* systems,const Step* steps,
-                    const Dual* duals,Gradient* gradients,int* status,unsigned mode) {
+                    const Dual* duals,Gradient* gradients,int* status,unsigned mode,
+                    const Gradient* tail) {
     const int w=blockIdx.x;
     if(status[w]) return;
-    finishStage(differentiate(inputs[w],systems[w],steps[w],duals[w],gradients[w],mode!=0,threadIdx.x),status,4);
+    const int lane=threadIdx.x;
+    bool valid=differentiate(inputs[w],systems[w],steps[w],duals[w],gradients[w],mode!=0,lane);
+    if(__all_sync(mask,valid) && tail && lane>0 && lane<bodies) {
+        auto& u=gradients[w].u[lane-1];
+        u=add(tail[w].u[lane-1],u);
+        valid=isfinite(u);
+    }
+    finishStage(valid,status,4);
 }
 }

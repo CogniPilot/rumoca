@@ -26,7 +26,10 @@ struct Dual {
     float y[n],lambda[n],saturated[n-6];
 };
 extern "C" {
-__device__ __constant__ unsigned {{ model_name }}_dual_bytes = sizeof(Dual);
+// A stale module with different pointer slots must be rejected before launch.
+__device__ __constant__ unsigned {{ model_name }}_interval_layout[] = {
+    1, sizeof(Sample), sizeof(Step), sizeof(Seed), sizeof(Gradient), sizeof(Dual), sizeof(RmcExchange)
+};
 }
 
 // Every world has its own error slot. A failed owner invalidates the
@@ -36,19 +39,32 @@ __device__ __forceinline__ void finishStage(bool valid,int* status,int stage) {
     if(failed && !threadIdx.x) status[blockIdx.x]=stage;
 }
 extern "C" __global__ void __launch_bounds__(32)
-{{ model_name }}_system(const Sample* inputs,RmcExchange* systems,int* status) {
+{{ model_name }}_system(const Sample* inputs,RmcExchange* systems,int* status,unsigned tick) {
+    if(tick && status[blockIdx.x]) return;
     const auto& x=inputs[blockIdx.x];
     const int error=assemble(systems[blockIdx.x],x.q,x.v,x.u,&x.friction,x.com);
     const bool failed=__any_sync(mask,error);
     if(!threadIdx.x) status[blockIdx.x]=failed;
 }
 extern "C" __global__ void __launch_bounds__(32)
-{{ model_name }}_step(const Sample* inputs,RmcExchange* systems,Step* steps,int* status) {
+{{ model_name }}_step(const Sample* inputs,RmcExchange* systems,Step* steps,int* status,Sample* continuation) {
     if(status[blockIdx.x]) return;
     const auto& x=inputs[blockIdx.x];
     auto& z=steps[blockIdx.x];
     auto& e=systems[blockIdx.x];
     const int error=advance(e,x.q,x.v,x.warm,z.next,z.advanced,&e.tape);
     finishStage(!error,status,2);
+    if(!continuation || __any_sync(mask,error)) return;
+    __syncwarp();
+    auto& next=continuation[blockIdx.x];
+    const int lane=threadIdx.x;
+    for(int i=lane;i<=n;i+=32) next.q[i]=z.next[i];
+    for(int i=lane;i<n;i+=32) {
+        next.v[i]=z.velocity()[i];
+        next.warm[i]=z.acceleration()[i];
+    }
+    if(lane<n-6) next.u[lane]=x.u[lane];
+    if(!lane) next.friction=x.friction;
+    if(lane<3) next.com[lane]=x.com[lane];
 }
 }

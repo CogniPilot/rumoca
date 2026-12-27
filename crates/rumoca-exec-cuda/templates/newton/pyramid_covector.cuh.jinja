@@ -79,10 +79,12 @@ __device__ __forceinline__ bool dualSystem(const RmcExchange& e,const Sample& x,
 }
 extern "C" __global__ void __launch_bounds__(32)
 {{ model_name }}_dual(const Sample* inputs,const RmcExchange* systems,const Step* steps,
-                    const Seed* seeds,Dual* duals,Gradient* gradients,int* status) {
+                    const Seed* seeds,Dual* duals,Gradient* gradients,int* status,
+                    const Gradient* tail) {
     const int w=blockIdx.x;
     if(status[w]) return;
-    finishStage(dualSystem(systems[w],inputs[w],steps[w],seeds[w],gradients[w].previous,
+    const Seed& seed=tail?tail[w].previous:seeds[w];
+    finishStage(dualSystem(systems[w],inputs[w],steps[w],seed,gradients[w].previous,
                            duals[w],threadIdx.x),status,3);
 }
 }
