@@ -9,6 +9,7 @@
 
 mod cubin;
 mod error;
+mod external;
 mod frames;
 mod graph;
 mod graph_timer;
@@ -24,7 +25,7 @@ pub use graph::{
     CudaGraph, CudaGraphSection, CudaGraphStage, CudaKernelArgument, CudaKernelStage,
     CudaWhileGraph, CudaWhileSection,
 };
-pub use graph_timer::{CudaGraphTimer, CudaSubmissionCost};
+pub use graph_timer::{CudaGraphTimer, CudaSequence, CudaSubmissionCost};
 pub use packed_gather::{CudaPackedGather, PackedGatherBatch, PackedGatherEntry};
 pub use pinned::PinnedBytes;
 pub use pointwise_map::{
@@ -137,13 +138,17 @@ pub struct CudaDriver {
     potential_block_size: FnCuPotentialBlockSize,
     push_context: FnCuCtxPush,
     pop_context: FnCuCtxPop,
-    owned_context: CUcontext,
+    shared: Option<external::SharedContext>,
     destroy_context: FnCuCtxDestroy,
 }
 
 impl CudaDriver {
     /// Open `libcuda.so.1`, initialise CUDA, and create a context on device 0.
     pub fn new() -> Result<Self, CudaError> {
+        Self::open(None)
+    }
+
+    fn open(stream: Option<CUstreamRaw>) -> Result<Self, CudaError> {
         let lib = unsafe { libloading::Library::new("libcuda.so.1") }.map_err(|e| {
             CudaError::ToolNotFound {
                 tool: "libcuda.so.1",
@@ -194,10 +199,20 @@ impl CudaDriver {
         cuda_check(unsafe { cu_init(0) }, "cuInit")?;
 
         let mut device: CUdevice = 0;
-        cuda_check(unsafe { cu_device_get(&mut device, 0) }, "cuDeviceGet")?;
-
-        let mut ctx: CUcontext = std::ptr::null_mut();
-        cuda_check(unsafe { cu_ctx_create(&mut ctx, 0, device) }, "cuCtxCreate")?;
+        let (shared, ctx) = if let Some(raw) = stream {
+            let (shared, ctx) = external::SharedContext::new(&lib, raw)?;
+            let get_device = sym!(b"cuCtxGetDevice\0", external::Device);
+            cuda_check(unsafe { push_context(ctx) }, "cuCtxPushCurrent")?;
+            let guard = CurrentContext(pop_context);
+            cuda_check(unsafe { get_device(&mut device) }, "cuCtxGetDevice")?;
+            guard.restore()?;
+            (Some(shared), ctx)
+        } else {
+            cuda_check(unsafe { cu_device_get(&mut device, 0) }, "cuDeviceGet")?;
+            let mut ctx: CUcontext = std::ptr::null_mut();
+            cuda_check(unsafe { cu_ctx_create(&mut ctx, 0, device) }, "cuCtxCreate")?;
+            (None, ctx)
+        };
 
         Ok(Self {
             _lib: lib,
@@ -221,7 +236,7 @@ impl CudaDriver {
             potential_block_size,
             push_context,
             pop_context,
-            owned_context: ctx,
+            shared,
             destroy_context,
         })
     }
@@ -258,7 +273,7 @@ impl CudaDriver {
             },
             "cuModuleLoadData",
         )?;
-        Ok(CUmodule(module))
+        Ok(self.loaded_module(module))
     }
 
     /// Require every kernel in subsequently loaded cubins to fit this per-thread
@@ -301,7 +316,7 @@ impl CudaDriver {
                     unsafe { (self.cu_module_load_data)(&mut module, image.as_ptr().cast()) },
                     "cuModuleLoadData",
                 )?;
-                Ok(CUmodule(module))
+                Ok(self.loaded_module(module))
             });
         }
         type Load = unsafe extern "C" fn(*mut CUmoduleRaw, *const i8) -> CUresult;
@@ -316,7 +331,7 @@ impl CudaDriver {
         self.in_context(|| {
             let mut module = std::ptr::null_mut();
             cuda_check(unsafe { load(&mut module, path.as_ptr()) }, "cuModuleLoad")?;
-            Ok(CUmodule(module))
+            Ok(self.loaded_module(module))
         })
     }
 
@@ -383,6 +398,9 @@ impl CudaDriver {
             unsafe { (self.cu_mem_alloc)(&mut ptr, bytes) },
             "cuMemAlloc",
         )?;
+        if let Some(shared) = &self.shared {
+            shared.track(ptr);
+        }
         Ok(ptr)
     }
 
@@ -449,6 +467,9 @@ impl CudaDriver {
     /// Free a device allocation.
     pub fn free(&self, ptr: CUdeviceptr) -> Result<(), CudaError> {
         cuda_check(unsafe { (self.cu_mem_free)(ptr) }, "cuMemFree")?;
+        if let Some(shared) = &self.shared {
+            shared.forget(ptr);
+        }
         Ok(())
     }
 
@@ -533,8 +554,14 @@ impl Drop for CurrentContext {
 
 impl Drop for CudaDriver {
     fn drop(&mut self) {
-        // A driver owns the context created in new(), including modules and buffers.
-        unsafe { (self.destroy_context)(self.owned_context) };
+        if let Some(shared) = &self.shared {
+            let _ = self.in_context::<(), CudaError>(|| {
+                shared.release(self);
+                Ok(())
+            });
+        } else {
+            unsafe { (self.destroy_context)(self.ctx) };
+        }
     }
 }
 
