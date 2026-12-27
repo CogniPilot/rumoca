@@ -32,6 +32,10 @@ encodeStageDuration
 StageDuration
 encodeResidencyContrast
 ResidencyContrast
+encodeLaunchContrast
+LaunchContrast
+encodeLaunchCurve
+LaunchCurve
 banditRadius
 ExplorationRadius
 encodeStageFeatures

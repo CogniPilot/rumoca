@@ -16,6 +16,15 @@ use std::{
 #[derive(Debug, Parser)]
 #[command(trailing_var_arg = true)]
 pub(crate) struct Config {
+    /// Report device-legal partitions of independent maps for timing calibration.
+    #[arg(long, conflicts_with = "mjlab_launch_profile")]
+    pub(crate) profile_maps: bool,
+    /// Probe this width on eligible maps when supported by the loaded kernel.
+    #[arg(long, requires = "profile_maps", conflicts_with = "map_target")]
+    pub(crate) probe_map_threads: Option<NonZeroU32>,
+    /// Use a measured map partition target for this device, shape and reduction mode.
+    #[arg(long, conflicts_with = "mjlab_launch_profile")]
+    pub(crate) map_target: Option<PathBuf>,
     /// Independent control streams in the staged rollout.
     #[arg(long, default_value_t = 24, value_parser = clap::value_parser!(u32).range(1..=8192))]
     pub(crate) worlds: u32,

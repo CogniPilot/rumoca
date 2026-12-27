@@ -345,7 +345,13 @@ impl CudaDriver {
         cuda_check(
             unsafe { (self.cu_module_get_function)(&mut func, module.0, cname.as_ptr()) },
             symbols::GET_FUNCTION,
-        )?;
+        )
+        .map_err(|mut error| {
+            if let CudaError::ToolFailed { stderr, .. } = &mut error {
+                stderr.push_str(&format!(" looking up {name}"));
+            }
+            error
+        })?;
         Ok(CUfunction(func))
     }
 

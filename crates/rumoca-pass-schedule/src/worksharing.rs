@@ -7,6 +7,8 @@
 //! residue classes. The maximum is a legal upper bound on the stride, not
 //! a bound on how many elements the loop visits.
 
+pub mod grid;
+
 /// Allocate whole groups per instance. A group may represent a scalar
 /// worker, a vector of lanes, or one team working on a single item.
 /// Even when instances outnumber available workers, each instance gets

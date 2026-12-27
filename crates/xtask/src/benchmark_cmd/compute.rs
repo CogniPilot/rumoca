@@ -4,6 +4,7 @@
 //! Run the same Modelica system identification workloads on a deployment device.
 
 mod fit;
+mod launches;
 mod machine;
 mod plans;
 pub(super) mod tune;
@@ -30,6 +31,8 @@ enum Action {
     Identify(Measure),
     /// Refit an existing acquisition without access to the original hardware.
     Fit(fit::Args),
+    /// Fit linear kernel launch costs and propose a checked map target.
+    RankLaunches(launches::Args),
     /// Time schedule selection on previously recorded GPU trials.
     ReplaySearch(tune::replay::Args),
     /// Replay all placements of a binary64 graph using measured CPU, GPU and link costs.
@@ -210,6 +213,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
             machine::fit(root, config)
         }
         Action::Fit(config) => fit::run(root, config),
+        Action::RankLaunches(config) => launches::run(root, config),
         Action::ReplaySearch(config) => tune::replay::run(root, config),
         Action::VerifyPlacement(config) => machine::verify(root, config),
     }

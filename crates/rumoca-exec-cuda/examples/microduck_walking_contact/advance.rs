@@ -62,13 +62,23 @@ impl<'a> Solver<'a> {
     }
 
     fn lanes(&self, name: &str, per_world: usize, after: &'static [usize]) -> Result<Stage<'_>> {
-        Ok(kernel(
-            self.driver.get_function(self.module, name)?,
-            self.worlds * per_world,
+        let function = self.driver.get_function(self.module, name)?;
+        let partition = crate::linear_launch::partition(
+            self.driver,
+            function,
+            name,
+            self.worlds.try_into()?,
+            per_world.try_into()?,
             256,
-            &self.args,
-            after,
-        ))
+        )?;
+        Ok(Stage::Kernel(CudaKernelStage {
+            function,
+            grid: [partition.blocks(), 1, 1],
+            block: [partition.threads(), 1, 1],
+            shared_bytes: 0,
+            arguments: &self.args,
+            predecessors: after,
+        }))
     }
 
     fn tile(&self, name: &str, threads: u32, after: &'static [usize]) -> Result<Stage<'_>> {

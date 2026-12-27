@@ -126,6 +126,84 @@ Changing occupancy can change the order of floating-point atomics in
 other graphs. This experiment requires bitwise replay on the supplied
 fixtures and leaves the reduction algorithm unchanged.
 
+## Tune guarded linear maps
+
+The hosted AgiBot and MicroDuck training replays can change how a linear
+kernel groups work into CUDA blocks. The caller has to admit that change.
+A map with disjoint outputs retains the same logical indices, arithmetic and
+final partial block guard. A scatter already using unordered atomics may
+use different partitions in that mode. A launch with a fixed reduction
+tree, shared temporary storage, or a captured reference width stays fixed.
+
+Collect a baseline and several widths with the same build, seed, input
+capture, world count and GPU. In the following example, `replay` is a Bash
+array containing the complete working `cargo xtask verify microduck-cuda`
+or `cargo xtask verify cuda-sonic-newton-init` command, including its input
+paths and timing options. Use `--compare-nondeterministic` to exercise both
+reduction modes. Retain the log and matching Nsight Systems export together.
+Each capture needs a fresh output path for any newly written artifacts.
+
+```bash
+measure_maps() {
+  local name="$1"
+  shift
+  nsys profile --sample=none --cpuctxsw=none --trace=cuda,nvtx \
+    --cuda-graph-trace=node --export=sqlite --output="$out/$name" \
+    "${replay[@]}" --profile-maps "$@" > "$out/$name.log" 2>&1
+}
+
+measure_maps original
+for width in 32 64 128 512 192 384
+do
+  measure_maps "block$width" --probe-map-threads "$width"
+done
+```
+
+A probe keeps the baseline on entries where the requested width would
+violate launch bounds or leave no resident block. The log records actual
+widths, registers, scratch usage and the driver's residency curve. The
+reader matches process IDs and entry names and checks the recorded grid
+against the profiler. Include at least two distinct alternative widths.
+Reserve additional, disjoint widths to test prediction error.
+
+The next command uses the RTX 3090's four scheduler partitions per SM.
+Set this value for your own architecture. Both `sqlite3` and `rustc` must be
+on the path. Use `--sqlite` to point to a different SQLite executable.
+
+```bash
+cargo xtask compute rank-launches "$RUMOCA" "$out/plan" --schedulers-per-sm 4 \
+  --baseline "$out/original.log" "$out/original.sqlite" \
+  --probe "$out/block32.log" "$out/block32.sqlite" \
+  --probe "$out/block64.log" "$out/block64.sqlite" \
+  --probe "$out/block128.log" "$out/block128.sqlite" \
+  --probe "$out/block512.log" "$out/block512.sqlite" \
+  --holdout "$out/block192.log" "$out/block192.sqlite" \
+  --holdout "$out/block384.log" "$out/block384.sqlite"
+```
+
+The estimator compares a constant, SM issue demand, learned and hybrid
+fits, and per-entry curves that interpolate measured residuals. Model
+selection leaves out an entire calibration width across both modes at
+once. `validation.tsv` reports predictions on the separate holdout widths.
+`ranking.tsv` lists admitted choices and an uncertainty penalty.
+The scheduler scores total service time for those maps at the observed
+launch counts. Its lower bound applies only to this additive cost.
+
+Use the proposed `map-target.toml` in a new replay with the profiler
+disabled. Alternate the original and the proposal in both orders on
+separate rollouts before accepting any change. Check state and PPO
+agreement alongside complete update throughput. Kernel timing alone
+cannot establish a training speedup.
+
+```bash
+"${replay[@]}" --map-target "$out/plan/map-target.toml"
+```
+
+Each reduction mode has its own table. An empty table retains the original
+partitioning. A changed device shape, world count or incompatible kernel
+allocation invalidates the corresponding plan. Recalibrate after changing
+the program, toolchain, data distribution or hardware.
+
 ## Check a CPU and GPU together
 
 Use these commands on Linux in the same shell. The calibration uses the

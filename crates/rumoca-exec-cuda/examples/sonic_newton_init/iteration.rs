@@ -113,6 +113,34 @@ impl Kernel {
         })
     }
 
+    pub(crate) fn independent(
+        source: &Source<'_>,
+        module: CUmodule,
+        entry: &str,
+        cells: u32,
+        block: u32,
+        args: Vec<Arg>,
+        predecessors: &[usize],
+    ) -> Result<Self> {
+        let function = source.device.get_function(module, entry)?;
+        let partition = crate::linear_launch::partition(
+            source.device,
+            function,
+            entry,
+            worlds(),
+            cells,
+            block,
+        )?;
+        Ok(Self {
+            function,
+            grid: [partition.blocks(), 1, 1],
+            block: [partition.threads(), 1, 1],
+            shared_bytes: 0,
+            args,
+            predecessors: predecessors.to_vec(),
+        })
+    }
+
     pub(crate) fn linear(
         source: &Source<'_>,
         module: CUmodule,

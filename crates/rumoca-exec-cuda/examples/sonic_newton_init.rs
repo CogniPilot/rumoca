@@ -6,6 +6,7 @@ mod common;
 mod convex_shapes;
 mod estimate;
 mod learner;
+mod linear_launch;
 mod mjlab_learner;
 mod resident_limits;
 mod sonic_resident;
@@ -1206,6 +1207,10 @@ fn prepare_post_line(
 }
 
 fn main() -> Result<()> {
+    linear_launch::replay(run)
+}
+
+fn run() -> Result<()> {
     let trace = resident_limits::args()
         .nth(1)
         .ok_or("missing Newton initialization trace")?;

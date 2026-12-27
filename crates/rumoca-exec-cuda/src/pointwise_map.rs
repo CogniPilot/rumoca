@@ -25,6 +25,8 @@ pub struct CudaSmLimits {
 /// Resources of a compiled kernel before adding any dynamic shared memory.
 #[derive(Clone, Copy, Debug)]
 pub struct CudaKernelResources {
+    /// Maximum legal block width of the loaded entry, including launch bounds.
+    pub max_threads_per_block: u32,
     pub registers_per_thread: u32,
     pub shared_bytes_per_block: u32,
     pub local_bytes_per_thread: u32,
@@ -135,6 +137,7 @@ impl CudaDriver {
             };
             // CUfunction_attribute values from cuda.h.
             Ok(CudaKernelResources {
+                max_threads_per_block: attribute(0)?,
                 registers_per_thread: attribute(4)?,
                 shared_bytes_per_block: attribute(1)?,
                 local_bytes_per_thread: attribute(3)?,

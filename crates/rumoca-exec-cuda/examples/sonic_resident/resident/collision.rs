@@ -70,6 +70,7 @@ pub(crate) fn broadphase(
     Kernel {
         module: "broadphase",
         symbol,
+        independent_rows: None,
         grid,
         block: BLOCK,
         shared_bytes: 0,
