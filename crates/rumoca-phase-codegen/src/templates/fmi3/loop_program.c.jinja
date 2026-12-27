@@ -34,7 +34,7 @@ fmaf({{ real(value[0]) }}, {{ real(value[1]) }}, {{ real(value[2]) }})
 {%- elif expr.kind == "reciprocal_sqrt32" and device|default(false) -%}
 rsqrtf({{ real(value) }})
 {%- elif device|default(false) and value[0] == "max" -%}
-rumoca_real_max32({{ real(value[1]) }}, {{ real(value[2]) }})
+{{ real_extremum_name("max", true) }}({{ real(value[1]) }}, {{ real(value[2]) }})
 {%- elif device|default(false) -%}
 RMC_PACKED_{{ value[0]|upper }}({{ real(value[1]) }}, {{ real(value[2]) }})
 {%- else -%}
