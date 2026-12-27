@@ -305,8 +305,9 @@ under schema `msl_trace_exceptions_v2`. Every row is typed and evidenced:
 | `nonidentifiable` | a reviewed proof that pointwise comparison cannot identify the model |
 | `comparator_limitation` | the comparator cannot identify the channels; `retired_by` names the improvement that retires the row |
 
-A `comparator_limitation` row names one of `event_instant_alignment` or
-`aggregate_tolerance_at_annotation_scale`. An improvement that has landed is
+The remaining `comparator_limitation` rows name `event_instant_alignment`.
+A converged reference resolved the period aggregate discrepancy without
+changing the scoring scale. An improvement that has landed is
 removed from the list with the last row it retired: a channel whose flat
 reference carries an event is now scaled by that event (the excursion rule), so
 `near_zero_channel_scaling` no longer exists. Angle

@@ -23,7 +23,7 @@ use rumoca_msl_quality::stage_drops::{ReviewedStageDrops, parse_reviewed_stage_d
 const MSL_QUALITY_BASELINE_ASSET_URL: &str = "https://github.com/CogniPilot/rumoca/releases/download/msl-quality-baseline/msl_quality_baseline.json";
 pub(super) const MSL_QUALITY_BASELINE_FALLBACK_REL: &str =
     "crates/rumoca-test-msl/tests/msl_tests/msl_quality_baseline.json";
-const MSL_QUALITY_GATE_VERSION: u64 = 29;
+const MSL_QUALITY_GATE_VERSION: u64 = 30;
 /// The reviewed boundary just behind the checked-in one.
 const PREVIOUS_REFERENCE_BOUNDARY_VERSION: u64 = 28;
 /// The version of the promoted release asset, the oldest reviewed boundary a

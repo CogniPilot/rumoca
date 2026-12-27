@@ -477,22 +477,14 @@ pub enum ComparatorImprovement {
     /// Align samples at an event instant by event side, so pre- and
     /// post-event values recorded at shifted coordinates compare.
     EventInstantAlignment,
-    /// Compare period aggregates (Mean, RMS) at the model's annotation
-    /// tolerance rather than at the reference's integration residue.
-    AggregateToleranceAtAnnotationScale,
 }
 
 impl ComparatorImprovement {
     /// Every improvement, by its `retired_by` name: the one list both parsing
     /// and the error message read. An improvement that has landed is deleted
     /// here with the last row it retired, so no row can cite a finished fix.
-    const ALL: [(Self, &'static str); 2] = [
-        (Self::EventInstantAlignment, "event_instant_alignment"),
-        (
-            Self::AggregateToleranceAtAnnotationScale,
-            "aggregate_tolerance_at_annotation_scale",
-        ),
-    ];
+    const ALL: [(Self, &'static str); 1] =
+        [(Self::EventInstantAlignment, "event_instant_alignment")];
 
     fn parse(value: &str) -> Option<Self> {
         Self::ALL
@@ -1127,7 +1119,7 @@ mod tests {
                 // A landed improvement retires nothing: a row cannot cite it.
                 "landedretire",
                 r#"{"model_name":"A","kind":"comparator_limitation","reason":"r","evidence":{"facts":["f"]},"retired_by":"near_zero_channel_scaling"}"#,
-                "(event_instant_alignment, aggregate_tolerance_at_annotation_scale)",
+                "(event_instant_alignment)",
             ),
             (
                 "strayretire",
@@ -1149,16 +1141,16 @@ mod tests {
         let root = workspace_root_from_manifest_dir(env!("CARGO_MANIFEST_DIR"));
         let exceptions = load_trace_exclusions_file(&root.join(TRACE_EXCLUSIONS_FILE_REL))
             .expect("tracked exceptions must parse");
-        assert_eq!(exceptions.len(), 39);
+        assert_eq!(exceptions.len(), 33);
         let count = |kind| {
             exceptions
                 .values()
                 .filter(|exception| exception.kind == kind)
                 .count()
         };
-        assert_eq!(count(TraceExceptionKind::ReferenceFailure), 30);
-        assert_eq!(count(TraceExceptionKind::ModelIssue), 4);
-        assert_eq!(count(TraceExceptionKind::ComparatorLimitation), 5);
+        assert_eq!(count(TraceExceptionKind::ReferenceFailure), 27);
+        assert_eq!(count(TraceExceptionKind::ModelIssue), 3);
+        assert_eq!(count(TraceExceptionKind::ComparatorLimitation), 3);
         for (model, exception) in &exceptions {
             if let Some(artifact) = &exception.evidence.artifact {
                 assert!(

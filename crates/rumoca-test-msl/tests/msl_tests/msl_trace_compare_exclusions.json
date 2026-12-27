@@ -126,20 +126,6 @@
       }
     },
     {
-      "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMS_Start",
-      "kind": "reference_failure",
-      "reason": "Default OMC reference accuracy is insufficient for this model's near-zero summed currents and pre-closing leakage voltages. With lossless trace decoding, the unchanged Rumoca trace has 690 high, 18 near, and two deviating channels against OMC at the model's 1e-6 tolerance. The same xtask-generated OMC executable at 1e-10 and 1e-12 agrees with that unchanged Rumoca trace on all 710 shared channels; the two refined OMC traces agree on all 735 shared channels. Default OMC's summed star current reaches 9.24e-6 A while Rumoca remains near 1e-13 A, consistent with the SpacePhasor zero-sequence equations. This is a pointwise-reference limitation, not strict-high or certification credit. Source equations, immutable executable/input hashes, and convergence comparisons are recorded in docs/dev-guide/src/tooling/multibody-coverage.md at evidence commit 3d76411c; official tolerances and reference traces are unchanged.",
-      "evidence": {
-        "facts": [
-          "690 high, 18 near, 2 deviating channels against OMC at the model tolerance 1e-6",
-          "OMC at 1e-10 and 1e-12 agrees with the unchanged Rumoca trace on all 710 shared channels",
-          "default OMC summed star current reaches 9.24e-6 A; Rumoca stays near 1e-13 A"
-        ],
-        "commit": "3d76411c1",
-        "artifact": "docs/dev-guide/src/tooling/multibody-coverage.md"
-      }
-    },
-    {
       "model_name": "Modelica.Electrical.Machines.Examples.SynchronousMachines.SMEE_Generator",
       "kind": "reference_failure",
       "reason": "Only seven aliases of the damper-cage loss power are non-high (571 of 578 channels high). After the start-up transient the loss power is a 0.29260696 W constant, and the default OMC reference carries integration residue of up to 9.7e-6 W on it, so the channel's p95-p05 reference range (4.05e-6 W) is that residue and Rumoca's own 1e-6 residue (mean difference 3.7e-6 W) scores as a deviation against it. With the same OMC model at 1e-10 as the converged reference, the default OMC trace differs by a mean 3.15e-6 W and the unchanged Rumoca trace by a mean 9.4e-7 W, and Rumoca at 1e-10 agrees with OMC at 1e-10 within 1.3e-8 W. The default reference is not accurate enough to identify this near-constant observable pointwise; this is not strict-high credit.",
@@ -326,18 +312,6 @@
       }
     },
     {
-      "model_name": "Modelica.Mechanics.Translational.Examples.PreLoad",
-      "kind": "comparator_limitation",
-      "reason": "Nonsmooth contact-event force and acceleration channels exhibit tiny event-time phase shifts while smooth state and position behavior agree; raw pointwise algebraic acceleration at contact is non-identifying.",
-      "evidence": {
-        "facts": [
-          "differing channels are nonsmooth contact-event force and acceleration channels",
-          "smooth state and position channels agree"
-        ]
-      },
-      "retired_by": "event_instant_alignment"
-    },
-    {
       "model_name": "Modelica.StateGraph.Examples.ControlledTanks",
       "kind": "reference_failure",
       "reason": "OMC a96aa1a-cmake stops at t = 13 s with too many event iterations, so the parity harness records the reference as an error and writes no reference trace. At that instant the start button is released while the stop button is pressed, and the two RadioButtonSource blocks reset each other (start.reset = {stop.on, shut.on}, stop.reset = {start.on, shut.on}); OMC still fails with the event-iteration limit raised to 1000. Up to that instant the Rumoca trace agrees with the result OMC writes before it stops, and after it Rumoca pauses the process as the model documentation specifies for the stop button. This is a reference-generation failure, not strict-high credit.",
@@ -478,36 +452,6 @@
       }
     },
     {
-      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_DOL",
-      "kind": "reference_failure",
-      "reason": "The motor is connected through ideal closing switches that close at 0.1 s. Before that it is fed only through the open switches' leakage, so nearly the whole supply voltage lies across the switches, and the default OMC reference does not resolve it: against OMC at tolerance 1e-8 the default OMC trace itself deviates on the six switch-voltage channels by about 13.7 V on average over the open interval, while Rumoca stays within 0.42 V of the 1e-8 run. The 21 minor channels are two quantities of the grounded star point, the star-point current and the stator zero-sequence voltage, which are zero in the 1e-8 run and at integration-residue size in the default one. After the switches close all three traces agree. This is the reference limitation already recorded for the transient twins of this model, not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "3737/21/6 channels (high/minor/deviating) of 3764, all 3631 initial conditions high: the six deviating channels are idealCloser.v[1..3] and idealCloser.idealClosingSwitch[1..3].v (hosted run 52075576780, commit bc5151632a0935dfc59717e59d483333bfb48f5b)",
-          "mean absolute difference of idealCloser.v[1..3] over 3 ms to 99.5 ms: Rumoca to OMC at 1e-08 0.30 to 0.42 V; Rumoca to default OMC 13.6 to 14.0 V; default OMC to OMC at 1e-08 13.5 to 13.9 V; the supply is 89 to 92 V on average over that interval",
-          "after closing (0.1 s to 1 s) Rumoca, default OMC and OMC at 1e-08 agree on the switch voltages to 5e-8 V",
-          "same comparator scale, default OMC trace against OMC at 1e-08, all 3793 written channels: 7 deviating (the six above and der(imc.stator.zeroInductor.i0)) and 21 minor",
-          "the 21 minor channels of that comparison: 8 names of the star-point current (star.pin_n.i, ground.p.i, groundMachine.p.i, starMachine.pin_n.i, starMachine.plug_p.pin[1].i, terminalBox.starpoint.pin[1].i, terminalBox.multiStar.starpoints.pin[1].i, imc.stator.zeroInductor.i0), 2.8e-6 A on average in the default run and 1.6e-12 A in the 1e-08 run; and 13 names of the stator zero-sequence voltage (imc.stator.zeroInductor.v0, v[1..3], plug_p.pin[1..3].v and the electroMagneticConverter negative pins), 5.9e-8 V",
-          "the names of the 21 minor channels come from this OMC-against-OMC comparison, whose counts equal the gate's; the gate's report lists only its ten worst channels"
-        ],
-        "artifact": "msl:Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_DOL"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMS_Start",
-      "kind": "reference_failure",
-      "reason": "The slip-ring motor is connected through ideal closing switches that close at 0.1 s. Before that nearly the whole supply voltage lies across the open switches, and the default OMC reference does not resolve it: against OMC at tolerance 1e-8 the default OMC trace itself deviates on the six switch-voltage channels by about 3.9 V on average over the open interval, while Rumoca stays within 0.35 V of the 1e-8 run. No other channel leaves the high band. After the switches close all three traces agree. This is the reference limitation already recorded for the transient twins of this model, not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "4822/0/6 channels (high/minor/deviating) of 4828, all 4677 initial conditions high: the six deviating channels are idealCloser.v[1..3] and idealCloser.idealClosingSwitch[1..3].v (hosted run 52075576780, commit bc5151632a0935dfc59717e59d483333bfb48f5b)",
-          "mean absolute difference of idealCloser.v[1..3] over 3 ms to 99.5 ms: Rumoca to OMC at 1e-08 0.30 to 0.35 V; Rumoca to default OMC 3.9 to 4.0 V; default OMC to OMC at 1e-08 3.9 to 4.0 V; the supply is 88 to 91 V on average over that interval",
-          "after closing (0.1 s to 1.5 s) Rumoca, default OMC and OMC at 1e-08 agree on the switch voltages to 5e-8 V",
-          "OMC ran dassl with 15000 intervals to stop time 1.5 s"
-        ],
-        "artifact": "msl:Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMS_Start"
-      }
-    },
-    {
       "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_YD",
       "kind": "reference_failure",
       "reason": "OMC provides no tight reference for this model: the default reference has an excursion channel, and the rerun at the tight tolerance that would confirm or correct it times out, so the model cannot be scored. Run locally, OMC at tolerance 1e-8 stalls at t = 0.1104 s of 2.5 s, just after the main switch closes at 0.1 s. Over the part it covers the picture is the one recorded for the other switched machine examples: with the switches open, the default OMC trace is 7.7 to 7.9 V from OMC at 1e-8 on the six switch-voltage channels and Rumoca is within 0.10 V of it. From 0.11 s to 2.5 s there is no converged reference from either tolerance, so Rumoca's trace is unverified there. This is a reference limitation, not strict-high credit.",
@@ -520,38 +464,6 @@
           "between 0.1005 s and 0.110 s the zero-sequence voltage is 3.8e-3 V in the OMC 1e-08 run and at most 2.6e-6 V in both Rumoca and default OMC; which is right was not determined"
         ],
         "artifact": "msl:Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_YD"
-      }
-    },
-    {
-      "model_name": "Modelica.Electrical.Machines.Examples.Transformers.TransformerTestbench",
-      "kind": "comparator_limitation",
-      "reason": "The seven differing channels are sums of three-phase power, which are constant in the sinusoidal steady state the model runs in. The reference's range on such a channel is only its own integration residue (1.3e-4 W on 29340 W at tolerance 1e-6, 1.1e-8 W at 1e-10), and the comparator normalizes by that range, so a difference inside the model's 1e-6 experiment tolerance scores as a deviation. Against OMC at 1e-10 Rumoca's power is off by 3.0e-7 of its value and default OMC by 4.5e-8; Rumoca is the less accurate of the two here but within the tolerance. The sibling channel lossPower1 carries the same relative difference and scores high, because its reference range falls just below the comparator's degenerate-range limit. This row is retired only if the improvement covers channels that are constant in steady state (here sums of three-phase power), not only Mean/RMS block outputs.",
-      "evidence": {
-        "facts": [
-          "702/0/7 channels (high/minor/deviating) of 709, all 709 initial conditions high: electricalPowerSensorS.Q, transformer.powerBalance.power2, electricalPowerSensorL.P, transformer.powerBalance.lossPowerTotal and three further power sums (hosted run 52075576780, commit bc5151632a0935dfc59717e59d483333bfb48f5b)",
-          "transformer.powerBalance.power2: reference range (p95 - p05) 1.2e-4 W at OMC tolerance 1e-06, 7.4e-5 W at 1e-08, 1.1e-8 W at 1e-10, on a level of 29340 W",
-          "mean absolute difference from OMC at 1e-10 on power2: default OMC 0.0013 W (4.5e-8 of the level), Rumoca 0.0088 W (3.0e-7)",
-          "electricalPowerSensorS.Q, the worst channel: mean error 0.00138 W on a level of 1437 W (9.6e-7) against a reference range of 2.1e-5 W",
-          "lossPowerTotal (reference range 1.33e-6 W) scores 0.983; lossPower1 (reference range 6.6e-7 W, same relative difference) scores 0.000",
-          "the winding currents carry the same relative difference (2.7e-5 A on 154 A) and score high"
-        ],
-        "artifact": "msl:Modelica.Electrical.Machines.Examples.Transformers.TransformerTestbench"
-      },
-      "retired_by": "aggregate_tolerance_at_annotation_scale"
-    },
-    {
-      "model_name": "Modelica.Magnetic.FluxTubes.Examples.Hysteresis.InductorWithHysteresis",
-      "kind": "model_issue",
-      "reason": "Only winding.L_stat is non-high (51 of 52 channels and all initial conditions are high, with the same four states). The MSL defines it as noEvent(if abs(i) > eps then abs(Psi/i) else abs(Psi/eps)) and documents it as calculated for information only: it is the quotient of flux and current, so it grows like 1/i at every current zero crossing, and a shift of a crossing that is inside the experiment tolerance changes it without bound. The flux, the current, the losses and the hysteresis state it is computed from are all in the high band. Same-time pointwise comparison of this quotient is therefore non-identifying.",
-      "evidence": {
-        "facts": [
-          "51/0/1 channels (high/minor/deviating) of 52, all 52 initial conditions high, 4 states on both sides, all matching (hosted run 52075576780, commit bc5151632a0935dfc59717e59d483333bfb48f5b)",
-          "winding.L_stat is defined in Modelica.Magnetic.FluxTubes.Basic.ElectroMagneticConverter as noEvent(if abs(i) > eps then abs(Psi/i) else abs(Psi/eps)), declared as Static inductance abs(Psi/i); the class documentation says it is calculated for information only",
-          "winding.L_stat: bounded score 0.256, largest pointwise difference 1640 times its scale",
-          "resistor.LossPower, core.derHstat and core.LossPowerStat, the next channels in the report, score 0.000",
-          "the experiment tolerance is 1e-4"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FluxTubes.Examples.Hysteresis.InductorWithHysteresis"
       }
     },
     {
