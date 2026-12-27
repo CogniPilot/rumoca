@@ -83,20 +83,6 @@ extern "C" __global__ void target_limit(Projection* state, float clip) {
     if (RMC_TARGET_LIMIT(inputs, outputs, nullptr)) state->error |= 2u;
 }
 
-__device__ __forceinline__ float target_sum(float v) {
-    __shared__ float warp_sums[32];
-    const unsigned lane = threadIdx.x & 31;
-    const unsigned warp = threadIdx.x >> 5;
-    for (int d=16; d; d >>= 1) v += __shfl_down_sync(0xffffffffu,v,d);
-    if (!lane) warp_sums[warp] = v;
-    __syncthreads();
-    v = lane < blockDim.x / 32 ? warp_sums[lane] : 0.0f;
-    if (!warp) {
-        for (int d=16; d; d >>= 1) v += __shfl_down_sync(0xffffffffu,v,d);
-    }
-    return v;
-}
-
 extern "C" __global__ void target_energy(
     const float* loss, const float* scales, const float* norms,
     unsigned count, Projection* state, float* partial) {
@@ -109,7 +95,7 @@ extern "C" __global__ void target_energy(
         if (RMC_TARGET_COORD(inputs, outputs, nullptr)) atomicOr(&state->error, 4u);
         sum += pair[0]*pair[0];
     }
-    float total = target_sum(sum);
+    float total = rmc_block_sum(sum);
     if (!threadIdx.x) partial[blockIdx.x] = total;
 }
 
@@ -117,7 +103,7 @@ extern "C" __global__ void target_gain(
     const float* partial, unsigned blocks, Projection* state, float step) {
     float v = 0.0f;
     for (unsigned i = threadIdx.x; i < blocks; i+=blockDim.x) v += partial[i];
-    float sum = target_sum(v);
+    float sum = rmc_block_sum(v);
     if (threadIdx.x) return;
     float peak = 1.0f, rms = 0.0f;
     int64_t active = state->active, width = coordinates;

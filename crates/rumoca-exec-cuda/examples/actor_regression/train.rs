@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+//! Bind the checked actor operators to a forward and reverse dense sweep.
+
+use super::{
+    Ptr, Result,
+    blas::{Blas, Matrix},
+    graph::{BLOCK, Plan},
+    network::{Layer, Network},
+    sample::Sample,
+    storage::{BIAS_TILES, Storage, TILES},
+};
+use rumoca_exec_cuda::{
+    CUmodule, CudaDriver, CudaGraph,
+    CudaKernelArgument::{Address as A, Float32 as F, Unsigned as U},
+};
+
+const BETA1: f32 = 0.9;
+const BETA2: f32 = 0.95;
+const CONSISTENCY: f32 = 0.1;
+const EPS: f32 = 1e-8;
+const NORM_LIMIT: f32 = 1.;
+const ELEMENT_LIMIT: f32 = 0.1;
+
+fn fp32(base: Ptr, index: u32) -> Ptr {
+    base + 4 * u64::from(index)
+}
+
+fn bf16(base: Ptr, index: u32) -> Ptr {
+    base + 2 * u64::from(index)
+}
+
+struct Pass<'a> {
+    net: &'a Network,
+    store: &'a Storage,
+    batch: u32,
+}
+
+impl Pass<'_> {
+    fn draw(&self, plan: &mut Plan<'_>, ids: Ptr) -> Result<()> {
+        let b = self.store;
+        let n = self.net;
+        let rows = self.batch;
+        let d = &b.data;
+        plan.grid(
+            "fit_counts",
+            [1, 1, 1],
+            vec![A(ids), A(d.weight), A(d.paired), U(rows), A(b.state)],
+        )?;
+        for (features, width, offset, dst) in [
+            (&d.goals, n.goals, 0, b.tape[0].input),
+            (&d.history, n.history, n.latent, b.tape[n.decoder].input),
+        ] {
+            plan.map(
+                "fit_gather",
+                rows * width,
+                vec![
+                    A(features.pool),
+                    A(ids),
+                    A(features.map),
+                    A(dst),
+                    U(rows),
+                    U(width),
+                    U(offset),
+                ],
+            )?;
+        }
+        plan.map(
+            "fit_cast",
+            n.parameters,
+            vec![A(b.params), A(b.packed), U(n.parameters)],
+        )
+    }
+
+    fn forward(&self, plan: &mut Plan<'_>, ids: Ptr) -> Result<()> {
+        let b = self.store;
+        let n = self.net;
+        let rows = 2 * self.batch;
+        for (i, l) in n.layers.iter().enumerate() {
+            plan.product(
+                Matrix::new(b.tape[i].input, rows, l.inputs),
+                Matrix::new(bf16(b.packed, l.start), l.inputs, l.outputs),
+                Matrix::new(b.product, rows, l.outputs),
+            );
+            let next = b.tape.get(i + 1).map(|t| t.input);
+            let prediction = if next.is_none() { b.prediction } else { 0 };
+            plan.map(
+                "fit_activate",
+                rows * l.outputs,
+                vec![
+                    A(b.product),
+                    A(fp32(b.params, l.start + l.weights())),
+                    A(next.unwrap_or(0)),
+                    A(b.tape[i].slope),
+                    A(prediction),
+                    U(rows),
+                    U(l.outputs),
+                    U(l.stride),
+                    U(l.activation as u32),
+                    A(b.state),
+                ],
+            )?;
+        }
+        let d = &b.data;
+        plan.map(
+            "fit_loss",
+            self.batch * n.actions,
+            vec![
+                A(b.prediction),
+                A(d.target),
+                A(d.scale),
+                A(ids),
+                A(d.weight),
+                A(d.paired),
+                A(d.mirror),
+                A(b.loss),
+                A(b.seed),
+                U(self.batch),
+                U(n.actions),
+                F(CONSISTENCY),
+                A(b.state),
+            ],
+        )
+    }
+
+    fn reverse(&self, plan: &mut Plan<'_>, index: usize, l: Layer) -> Result<()> {
+        let b = self.store;
+        let n = self.batch;
+        let t = &b.tape[index];
+        let seed = if index + 1 == self.net.layers.len() {
+            b.seed
+        } else {
+            0
+        };
+        let tiles = BIAS_TILES.min((2 * n).div_ceil(8));
+        plan.grid(
+            "fit_pull",
+            [l.outputs.div_ceil(32), tiles, 1],
+            vec![
+                A(b.product),
+                A(t.slope),
+                A(seed),
+                A(b.delta),
+                A(b.partial),
+                U(2 * n),
+                U(l.outputs),
+                U(l.stride),
+            ],
+        )?;
+
+        // Round each branch gradient at the original BF16 product boundary.
+        // Fuse the two contributions only after they are lifted to FP32.
+        for (rows, dst) in [(0, b.grad_a), (n, b.grad_b)] {
+            plan.product(
+                Matrix::new(bf16(t.input, rows * l.inputs), n, l.inputs).transpose(),
+                Matrix::new(bf16(b.delta, rows * l.outputs), n, l.outputs),
+                Matrix::new(dst, l.inputs, l.outputs),
+            );
+        }
+        plan.map(
+            "fit_parameter_gradient",
+            l.weights() + l.outputs,
+            vec![
+                A(b.grad_a),
+                A(b.grad_b),
+                A(b.partial),
+                A(fp32(b.grad, l.start)),
+                U(l.weights()),
+                U(l.outputs),
+                U(tiles),
+            ],
+        )?;
+        if index > 0 {
+            plan.product(
+                Matrix::new(b.delta, 2 * n, l.outputs),
+                Matrix::new(bf16(b.packed, l.start), l.inputs, l.outputs).transpose(),
+                Matrix::new(b.product, 2 * n, l.inputs),
+            );
+        }
+        Ok(())
+    }
+
+    fn update(&self, plan: &mut Plan<'_>, index: u32, rate: f32) -> Result<()> {
+        let b = self.store;
+        let size = self.net.parameters;
+        let cells = self.batch * self.net.actions;
+        let tiles = TILES.min(size.max(cells).div_ceil(BLOCK));
+        plan.grid(
+            "fit_sum",
+            [tiles, 1, 1],
+            vec![A(b.loss), A(b.grad), A(b.partial), U(cells), U(size)],
+        )?;
+        plan.grid(
+            "fit_summary",
+            [1, 1, 1],
+            vec![
+                A(b.partial),
+                A(fp32(b.losses, index)),
+                A(b.state),
+                U(tiles),
+                U(index + 1),
+                F(BETA1),
+                F(BETA2),
+            ],
+        )?;
+        plan.map(
+            "fit_advance",
+            size,
+            vec![
+                A(b.grad),
+                A(b.params),
+                A(b.first),
+                A(b.second),
+                A(b.state),
+                U(size),
+                F(rate),
+                F(BETA1),
+                F(BETA2),
+                F(EPS),
+                F(NORM_LIMIT),
+                F(ELEMENT_LIMIT),
+            ],
+        )
+    }
+}
+
+pub(super) fn build<'d>(
+    driver: &'d CudaDriver,
+    module: CUmodule,
+    blas: &Blas,
+    sample: &Sample,
+    store: &Storage,
+    rates: &[f32],
+) -> Result<CudaGraph<'d>> {
+    let pass = Pass {
+        net: &sample.network,
+        batch: sample.batch,
+        store,
+    };
+    let mut graph = Plan::new(driver, module);
+    for (index, &rate) in rates.iter().enumerate() {
+        let ids = store.data.ids + 4 * index as u64 * u64::from(sample.batch);
+        pass.draw(&mut graph, ids)?;
+        pass.forward(&mut graph, ids)?;
+        for (i, &l) in pass.net.layers.iter().enumerate().rev() {
+            pass.reverse(&mut graph, i, l)?;
+        }
+        pass.update(&mut graph, index.try_into()?, rate)?;
+    }
+    graph.capture(blas)
+}

@@ -163,3 +163,34 @@ The recorded row numbers index a single horizon in time-major order.
 A replay starts from the captured policy and zero moments. The first
 learning rate is zero during warmup. Checking the first gradient and
 both moments is necessary to detect errors on that step.
+
+### Replay a native policy fit
+
+Set `CUBLAS` to an absolute path to the trusted cuBLAS shared library.
+Make its dependencies available on the loader path. Use the trace above
+with `--capture-fit` enabled.
+
+```bash
+cargo xtask verify cuda-action-targets "$out/actor" \
+    --capture "$out/trace/targets" --stage regression --cublas "$CUBLAS" \
+    --compiler "$RUMOCA" --nvcc "$(command -v nvcc)" --arch sm_86
+```
+
+The Rust runner captures one CUDA graph for all the Adam steps. Dense
+products use BF16 inputs, FP32 accumulation and BF16 results. The
+Modelica operators in `Rumoca.ReinforcementLearning` compute activations,
+loss, derivatives, clipping and parameter updates in FP32. Every replay
+starts from identical device buffers. The test checks the first gradient,
+mean loss, parameter displacement and both uncorrected Adam moments
+across all coordinates. The relative L2 limits are 0.1% for loss and 1%
+for each vector. A zero reference requires a zero result. These are
+numerical regression checks. Different matrix reduction orders can
+produce different low bits.
+
+The clock covers the gather, both reflected branches, the backward
+sweep and the optimizer. Report the median of 25 synchronized wall
+times alongside CUDA event times, after three warmups. Restore parameters
+and moments outside each interval. The targets, sampled row IDs and
+rates are inputs. This measurement excludes simulation, the simulator
+adjoint, target generation, sampling, critic training, construction of
+the graph and transfers.

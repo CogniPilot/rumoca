@@ -383,8 +383,10 @@ fn operator_target(
     )?;
     let entry = target.join(format!("{binding}.jinja"));
     let bindings = fs::read_to_string(&entry)?;
-    let adapter = fs::read_to_string(root.join(NEWTON_TEMPLATES).join(ports))?;
-    fs::write(entry, format!("{bindings}\n{adapter}"))?;
+    let shared = root.join(NEWTON_TEMPLATES);
+    let reduction = fs::read_to_string(shared.join("ordered_reduction.cuh.jinja"))?;
+    let adapter = fs::read_to_string(shared.join(ports))?;
+    fs::write(entry, format!("{bindings}\n{reduction}\n{adapter}"))?;
     let manifest = target.join("target.toml");
     let mut table: Table = fs::read_to_string(&manifest)?.parse()?;
     table.remove("partials");
