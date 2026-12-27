@@ -178,3 +178,39 @@ end Composition;
         }
     }
 }
+
+fn check_storage_direction(model: &str, declarations: &str, rates: &str, take_b: bool) {
+    let source = model.replace("equation", &format!("{declarations}\nequation\n  {rates}"));
+    let sim = simulate(&source, "ZeroFlowMixing", 2.0);
+    let stalled = samples(&sim, "hn", |time| time > 1.05);
+    assert!(!stalled.is_empty());
+    for (time, node) in stalled {
+        let expected = if take_b { 5.0 + time } else { 2.0 };
+        assert!(
+            (node - expected).abs() < 1e-6,
+            "{rates} at {time} gave {node}, expected {expected}"
+        );
+    }
+}
+
+#[test]
+fn a_direct_storage_rate_orients_the_zero_flow_chain_through_signed_aliases() {
+    let storage = "Real storage(start = 0.0, fixed = true);";
+    check_storage_direction(ZERO_FLOW_MIXING, storage, "der(storage) = m;", true);
+    let reordered = ZERO_FLOW_MIXING
+        .replace("Real ha;\n  Real hb;", "Real hb;\n  Real ha;")
+        .replace("ma + mb", "mb + ma")
+        .replace("Ha + Hb", "Hb + Ha");
+    check_storage_direction(&reordered, storage, "mb = der(storage);", false);
+    check_storage_direction(&reordered, storage, "der(storage) = ma;", true);
+}
+
+#[test]
+fn opposed_rates_leave_the_chain_without_a_preferred_direction() {
+    check_storage_direction(
+        ZERO_FLOW_MIXING,
+        "Real a(start = 0.0, fixed = true), b(start = 0.0, fixed = true);",
+        "der(a) = ma; der(b) = mb;",
+        false,
+    );
+}
