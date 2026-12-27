@@ -4,6 +4,7 @@ Random
 PPO
 HostedPPO
 ActionTargets
+ReplayHistory
 FirstOrderPolicyOptimization
 SonicNetwork
 CrossEntropy

@@ -4,6 +4,7 @@
 //! Invoke upstream robot benchmarks in their own environments, outside compilation.
 
 pub(crate) mod g1;
+mod joystick;
 mod microduck;
 
 use super::{cuda_builds::checked, git, is_checkout_root};
@@ -16,11 +17,12 @@ use std::{
 };
 
 const ENGINE: &str = "ac6f419878f4da47dfe6859a8316b5a409fbd656";
+const NABLAPO: &str = "7519cca7154688844a46f1864e962f509298730f";
 const MIMIC: &str = "98ff672828bdadd88753cb9eb3e40e76d7b8e7b6";
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Args {
-    /// Local checkout of sailab-ai/NablaEngine or sailab-ai/NablaMimic.
+    /// Local checkout of sailab-ai/NablaEngine, sailab-ai/NablaMimic or sailab-ai/NablaPO.
     checkout: PathBuf,
     /// New output directory for the reference results.
     output: PathBuf,
@@ -63,6 +65,8 @@ enum Benchmark {
         #[arg(long, default_value_t = 8192, value_parser = clap::value_parser!(u32).range(64..))]
         worlds: u32,
     },
+    /// Upstream G1 joystick training with simulator gradients and domain randomization.
+    Joystick(joystick::Run),
     /// Short first-order tracking run with 64-step windows, including optimizer updates.
     Mimic {
         #[arg(long, default_value_t = 512, value_parser = clap::value_parser!(u32).range(1..))]
@@ -95,6 +99,7 @@ fn verify_checkout(args: &Args) -> Result<PathBuf> {
                 "src",
             ][..],
         ),
+        Benchmark::Joystick(_) => (NABLAPO, &["configs", "src", "requirements-lock.txt"][..]),
         Benchmark::Mimic { .. } => (MIMIC, &["configs/lafan1_tracking.toml"][..]),
     };
     let dir = args.checkout.canonicalize()?;
@@ -190,6 +195,7 @@ fn invoke(args: &Args) -> Result<()> {
         Benchmark::Microduck { worlds } => {
             return microduck::invoke(&dir, &output, worlds, reference);
         }
+        Benchmark::Joystick(ref run) => return run.invoke(cmd, &dir, &output),
         Benchmark::Mimic { worlds, updates } => {
             cmd.args([
                 "-m",
@@ -237,7 +243,10 @@ pub(crate) fn run(args: &Args) -> Result<()> {
         }
         Benchmark::Warp => report_warp(&args.output),
         Benchmark::Microduck { worlds } => microduck::report(&args.output, worlds),
-        Benchmark::Mimic { worlds, updates } => {
+        Benchmark::Mimic { worlds, updates }
+        | Benchmark::Joystick(joystick::Run {
+            worlds, updates, ..
+        }) => {
             let done =
                 fs::read_to_string(args.output.join("DONE")).context("training did not finish")?;
             ensure!(
@@ -246,6 +255,11 @@ pub(crate) fn run(args: &Args) -> Result<()> {
             );
             let log = fs::read_to_string(args.output.join("log.jsonl"))?;
             let rate = training_rate(&log, worlds, updates)?;
+            if let Benchmark::Joystick(run) = &args.benchmark
+                && !run.metadata(&args.output, &log)?
+            {
+                return Ok(());
+            }
             println!(
                 "{worlds} G1 worlds, {} measured updates, {rate:.1} environment steps/s (2 warmups)",
                 updates - 2

@@ -1,0 +1,79 @@
+# G1 joystick training with simulator gradients
+
+This experiment runs the [NablaPO joystick recipe](https://github.com/sailab-ai/NablaPO/blob/7519cca7154688844a46f1864e962f509298730f/configs/demos/joystick_early.toml)
+from [Lu et al.](https://arxiv.org/abs/2611.39503) with its NablaEngine
+forest backend. It is separate from the [shared PPO learner](../README.md).
+The original and shared modes both run the external JAX trainer. Only the
+history address calculation in shared mode comes from Modelica.
+
+## Reproduction
+
+Use a dedicated checkout at `7519cca7154688844a46f1864e962f509298730f`
+of [NablaPO](https://github.com/sailab-ai/NablaPO). Set `NABLAPO` to
+its absolute path, `NABLAPO_PY` to the absolute interpreter path from
+its `scripts/setup_env.sh` environment and `MENAGERIE_DIR` to the
+MuJoCo Menagerie checkout verified by its `scripts/setup_menagerie.sh`.
+The reference uses Python 3.12, the pinned CUDA 12 environment and
+NablaEngine 1.0.5. The physics backend uses the G1 Menagerie constants
+and ten solver iterations. Record GPU, driver and allocator for each run.
+
+From the Rumoca repository, enter `nix develop .#ci-template-cuda`.
+Set `RUMOCA` to the absolute path of the compiler built from this checkout.
+Choose a fresh output directory for each run.
+
+```bash
+export MENAGERIE_DIR CUDA_VISIBLE_DEVICES=0 MUJOCO_GL=disable
+export XLA_PYTHON_CLIENT_ALLOCATOR=cuda_async XLA_PYTHON_CLIENT_MEM_FRACTION=0.875
+out=$(mktemp -d)
+for mode in original shared; do
+    cargo xtask verify nabla "$NABLAPO" "$out/$mode" --python "$NABLAPO_PY" \
+        joystick --worlds 2048 --collectors 2048 --seed 0 --updates 32 \
+        --replay "$mode" --compiler "$RUMOCA"
+done
+cargo xtask verify nabla "$NABLAPO" "$out/check" --python "$NABLAPO_PY" \
+    joystick --worlds 2048 --collectors 1024 --seed 0 --updates 12 \
+    --replay check --compiler "$RUMOCA"
+```
+
+The published learner and collector widths are both 4,096. Their original
+FIFO alone takes about 20.4 GiB. Size the **pair** to fit the same card.
+A larger successful run after the other layout exhausted memory establishes
+capacity only. Alternate run order and repeat with several seeds before
+reporting a speed ratio. Use `--report-only` before `joystick` with the
+same arguments to audit an existing result.
+
+## What changes
+
+Each collector retains 1,000 states. Each state observes a sliding window
+of ten proprioceptive frames and a second window of 96 pelvis samples.
+`Rumoca.ReinforcementLearning.ReplayHistory.address` defines the ring
+indices, order and reset boundary. Rust evaluates the compiled function to
+produce the gather tables. The extra nine and 95 slots keep the oldest
+readable windows intact. The comparison adapter supplies those indices to
+the original sampler and preserves its random draws. Shared replay requires
+about 4.7 GiB at full width. No history field is quantized.
+
+The diagnostic retains both layouts in the same process, compares the
+float bits of both histories on every sampled start and waits for all
+checks before accepting the run. It needs more memory and is excluded
+from timing. The check covers the sampled inputs. Independent runs of the
+GPU trainer can diverge numerically even from the same seed.
+
+## What counts
+
+Each learner update rolls out 64 control decisions per world, propagates
+the simulator gradients, fits the action targets with eight Adam steps
+and trains the critic. Count only learner decisions in the numerator.
+The denominator is elapsed training time between the second completed
+update and the last completed update. It includes collection and learning.
+The upstream clock excludes compilation and evaluation. Report cold start
+and evaluation separately. Keep the forward iteration-limit count visible.
+
+A short run checks throughput. For learning, follow the
+[published acceptance test](https://github.com/sailab-ai/NablaPO/blob/7519cca7154688844a46f1864e962f509298730f/docs/results/demos/joystick.md).
+The same EMA checkpoint must have mean planar error at most 0.10 m/s
+over the 15 commands, zero falls without randomization and at most 12
+falls in 240 randomized episodes. Each evaluation runs for ten seconds,
+scoring the last eight. Compare time to the first passing evaluation
+and report unsuccessful runs. Preserve the evaluation cadence and also
+inspect yaw error and gait, including double support at speed.

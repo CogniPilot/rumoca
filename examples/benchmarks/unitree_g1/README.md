@@ -1,5 +1,8 @@
 # Unitree G1 with a shared GPU learner
 
+For G1 walking with simulator gradients and action targets, see the
+[separate NablaPO joystick experiment](first_order/README.md).
+
 Compare two implementations of forward dynamics inside the same training loop.
 The task is a short flat-ground throughput test. It measures the effect of
 changing physics while retaining the same learner, task, initial parameters,
