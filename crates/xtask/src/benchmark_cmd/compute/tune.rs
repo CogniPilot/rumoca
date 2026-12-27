@@ -36,7 +36,20 @@ fn number(value: &Value) -> Result<u32> {
     )?)
 }
 
-fn read(policy: &Table) -> Result<[u32; 10]> {
+const PRODUCTS: [&str; 3] = ["packed", "sparse_panels", "cached_panels"];
+
+fn product(pair: &Value) -> Result<u32> {
+    let Some(value) = pair.get("mass_product") else {
+        return Ok(0);
+    };
+    PRODUCTS
+        .iter()
+        .position(|&name| value.as_str() == Some(name))
+        .map(|index| index as u32)
+        .context("unknown mass product layout")
+}
+
+fn read(policy: &Table) -> Result<[u32; 11]> {
     let pair = policy
         .get("cuda_maps")
         .and_then(|v| v.get("pair"))
@@ -79,11 +92,21 @@ fn read(policy: &Table) -> Result<[u32; 10]> {
         (0, 0)
     };
     Ok([
-        first, inner, left, batches, band, unroll, right, rows, buckets, width,
+        first,
+        inner,
+        left,
+        batches,
+        band,
+        unroll,
+        right,
+        rows,
+        buckets,
+        width,
+        product(pair)?,
     ])
 }
 
-fn assign(base: &Table, p: [u32; 10]) -> Result<Table> {
+fn assign(base: &Table, p: [u32; 11]) -> Result<Table> {
     let mut policy = base.clone();
     let pair = policy
         .get_mut("cuda_maps")
@@ -101,7 +124,12 @@ fn assign(base: &Table, p: [u32; 10]) -> Result<Table> {
         rows,
         buckets,
         width,
+        layout,
     ] = p;
+    let product = PRODUCTS
+        .get(layout as usize)
+        .context("invalid mass product layout")?;
+    pair.insert("mass_product".into(), Value::String((*product).into()));
     for (key, value) in [
         ("producer_pivots", [first, inner]),
         ("min_blocks_per_sm", [left, right]),
@@ -171,7 +199,7 @@ impl Request<'_> {
                 .map(str::parse)
                 .collect::<Result<Vec<_>, _>>()?
                 .try_into()
-                .map_err(|_| anyhow::anyhow!("expected ten schedule values"))?;
+                .map_err(|_| anyhow::anyhow!("expected eleven schedule values"))?;
         }
         fs::write(
             self.output.join("deployment.toml"),
@@ -187,9 +215,10 @@ mod tests {
     #[test]
     fn search_preserves_unrelated_deployment_fields_and_can_remove_ordering() {
         let base:Table="[cuda_maps]\nmin_points=700\n[cuda_maps.pair]\ninline_calls=true\nthreads=[32,32]\nworkers_per_world=[32,32]".parse().unwrap();
-        let first = [8, 2, 10, 1, 16, 4, 12, 3, 64, 2];
-        let second = [16, 4, 0, 0, 8, 1, 10, 0, 0, 0];
+        let first = [8, 2, 10, 1, 16, 4, 12, 3, 64, 2, 1];
+        let second = [16, 4, 0, 0, 8, 1, 10, 0, 0, 0, 2];
         let ordered = assign(&base, first).unwrap();
+        assert_eq!(read(&ordered).unwrap(), first);
         let result = assign(&ordered, second).unwrap();
         assert_eq!(read(&result).unwrap(), second);
         assert!(result["cuda_maps"]["pair"].get("order").is_none());
@@ -198,5 +227,37 @@ mod tests {
             result["cuda_maps"]["pair"]["inline_calls"].as_bool(),
             Some(true)
         );
+    }
+    #[test]
+    fn mass_product_is_optional_but_an_unknown_layout_is_an_error() {
+        let mut target: Table = r#"
+            [cuda_maps.pair]
+            threads=[32,32]
+            workers_per_world=[32,32]
+            min_blocks_per_sm=[8,8]
+            pivot_band=8
+            pivot_unroll=1
+            triangle_rows=3
+        "#
+        .parse()
+        .unwrap();
+        let mut plan = read(&target).unwrap();
+        assert_eq!(plan[10], 0);
+        for (layout, name) in PRODUCTS.iter().enumerate() {
+            plan[10] = layout as u32;
+            let choice = assign(&target, plan).unwrap();
+            assert_eq!(
+                choice["cuda_maps"]["pair"]["mass_product"].as_str(),
+                Some(*name)
+            );
+            assert_eq!(read(&choice).unwrap(), plan);
+        }
+        plan[10] = PRODUCTS.len() as u32;
+        assert!(assign(&target, plan).is_err());
+        target["cuda_maps"]["pair"]
+            .as_table_mut()
+            .unwrap()
+            .insert("mass_product".into(), "unknown".into());
+        assert!(read(&target).is_err());
     }
 }

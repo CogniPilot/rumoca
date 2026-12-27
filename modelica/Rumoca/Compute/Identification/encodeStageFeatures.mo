@@ -2,7 +2,7 @@
 // Copyright 2026 CogniPilot Foundation.
 within Rumoca.Compute.Identification;
 function encodeStageFeatures "Resource and duration bases for one cooperative stage"
-  input Real plan[6] "Pivot band, unroll, residency request, tile extent, buckets and bin width";
+  input Real plan[7] "Pivot band, unroll, residency, tile extent, buckets, width, product layout";
   input Real device[6] "Warp width, block slots, registers per thread, shared bytes, SM count, grid size";
   input Real allocation[4] "Registers, shared bytes, local bytes and resident blocks";
   input Real projection[31,13] "Fixed hidden layer from initialize";
@@ -51,8 +51,9 @@ algorithm
   design[28] := 1/plan[2];
   design[29] := if plan[4]>0 then 1/plan[4] else 0;
   design[30] := if plan[3]>0 then 1/plan[3] else 0;
-  design[31] := design[11]*tile;
-  design[32] := design[12]*tile;
+  // Distinguish sparse reads and caching. Layout indices have no metric.
+  design[31] := if plan[7]>0 then 1 else 0;
+  design[32] := if plan[7]>1 then 1 else 0;
 
   // Only the prediction path uses estimated allocations. Calibration uses
   // the realized allocation and residency returned by the driver.
@@ -69,7 +70,8 @@ algorithm
   for j in 8:12 loop
     duration[j+6] := design[j];
   end for;
-  for i in 1:14 loop
+  duration[31:32] := design[31:32];
+  for i in 1:12 loop
     z := projection[i,1];
     for j in 1:12 loop
       z := z+shape[j]*projection[i,j+1];

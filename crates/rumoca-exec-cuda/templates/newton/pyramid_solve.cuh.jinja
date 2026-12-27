@@ -3,13 +3,43 @@
 // Adapted from the split solver in NablaEngine, Copyright 2026 The NablaEngine Authors.
 // https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py
 namespace rumoca_pyramid {
+// Fold the same even and odd chains on every path. In the sparse
+// schedule a panel only loads columns supported by at least one row.
+// The first warp covers the fully coupled base and may keep its row
+// across all Newton iterations. The Cholesky factors stay independent.
+struct Product {
+{% if cached_panels %}
+    float row[n];
+
+    template<class E>
+    __device__ __forceinline__ void load(const Layout<E>& s,int lane) {
+        if(lane>=n) return;
+        #pragma unroll
+        for(int j=0;j<n;++j)
+            row[j]=s.mass[lane>=j ? lower(lane,j) : lower(j,lane)];
+    }
+{% endif %}
+};
+
 template<bool warmPair=false,class E>
-__device__ __forceinline__ void matvec(Layout<E>& s,const float* x,float* out,int lane) {
+__device__ __forceinline__ void matvec(const Product& plan,Layout<E>& s,const float* x,float* out,int lane) {
+{% if sparse_panels %}
+    constexpr unsigned long long support[]={ {% for panel in panels %}{{ panel.columns }}ull, {% endfor %} };
+    static_assert(sizeof(support)/sizeof(support[0])==(n+31)/32);
+    #pragma unroll
+    for(int start=0;start<n;start+=32) {
+        const int i=lane+start;
+        if(i>=n) continue;
+{% else %}
     for(int i=lane;i<n;i+=32) {
+{% endif %}
         float a=0,b=0,c=0,d=0;
         #pragma unroll
         for(int j=0;j<n;++j) {
-            const float value=s.mass[i>=j ? lower(i,j) : lower(j,i)];
+{% if sparse_panels %}
+            if(!(support[start/32] & (1ull<<j))) continue;
+{% endif %}
+            const float value={% if cached_panels %}start==0 ? plan.row[j] : {% endif %}s.mass[i>=j ? lower(i,j) : lower(j,i)];
             if(j&1) {
                 b=inc(value,x[j],b);
                 if constexpr(warmPair) d=inc(value,s.direction[j],d);
@@ -36,13 +66,13 @@ __device__ __forceinline__ float objective(const Layout<E>& s,const E& e,const f
 }
 
 template<class E>
-__device__ __forceinline__ float start(Layout<E>& s,const E& e,const float* warm,int lane) {
+__device__ __forceinline__ float start(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane) {
     for(int i=lane;i<n;i+=32){
         s.x[i]=warm[i];
         s.direction[i]=e.slot2[i];
     }
     __syncwarp();
-    matvec<true>(s,s.x,s.momentum,lane);
+    matvec<true>(plan,s,s.x,s.momentum,lane);
     project<true>(s,e,s.x,s.residual,lane);
 
     const float warmCost=objective(s,e,s.x,s.momentum,s.residual,lane);
@@ -126,7 +156,11 @@ __device__ __forceinline__ bool move(Layout<E>& s,float alpha,int lane) {
 
 template<class E>
 __device__ __forceinline__ int minimize(Layout<E>& s,const E& e,const float* warm,int lane) {
-    float cost=start(s,e,warm,lane);
+    Product plan;
+{% if cached_panels %}
+    plan.load(s,lane);
+{% endif %}
+    float cost=start(plan,s,e,warm,lane);
     gradient(s,e,lane);
     const int maxIterations=static_cast<int>(s.parameters[n-3]);
     bool reuse=false;
@@ -137,7 +171,7 @@ __device__ __forceinline__ int minimize(Layout<E>& s,const E& e,const float* war
             hessian(s,e,lane);
             solve<Layout<E>,false>(lane);
         }
-        matvec(s,s.direction,s.product,lane);
+        matvec(plan,s,s.direction,s.product,lane);
         project<false>(s,e,s.direction,s.projected,lane);
         const float alpha=stepLength(s,e,lane);
         reuse=move(s,alpha,lane);

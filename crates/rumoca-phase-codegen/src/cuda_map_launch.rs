@@ -1,9 +1,11 @@
 //! Launch policy for an already-proven map stage.
 
 mod pair;
+mod panels;
 pub(crate) use pair::triangle_tiles;
+pub(crate) use panels::mass_panels;
 
-pub use pair::{BucketOrder, CudaPairLaunch};
+pub use pair::{BucketOrder, CudaPairLaunch, MassProduct};
 use rumoca_pass_schedule::search::{Task, Variant, search};
 use serde::Deserialize;
 use std::{collections::BTreeSet, num::NonZeroU32};

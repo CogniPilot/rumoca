@@ -79,6 +79,39 @@ do
 done
 ```
 
+## Tune the solver
+
+After capturing both batch sizes and building the trace above, choose a
+fresh output directory for the tuner. Keep the published baseline unchanged.
+
+```bash
+cargo xtask verify cuda-g1 "$out/tuning" "$out/states-4096" --check-only \
+  --compiler "$RUMOCA" --msl "$MSL_ROOT" --nvcc "$NVCC" \
+  --trace-build "$out/trace" --split --tiled --tree --parallel-build \
+  --deployment examples/benchmarks/robot-paper/data/g1-deployment.toml \
+  --tune 12 --tune-reference "$out/states-1"
+```
+
+The budget includes the baseline. With at least three trials, the first
+three isolate `packed`, `sparse_panels` and `cached_panels` in the mass
+product while holding launch settings fixed. The two sparse variants
+share the same producer. They skip columns absent from every row in a
+warp, using the parent table in the Modelica model. The cached variant
+also retains the first panel's coefficients across Newton iterations.
+All three keep the pivot order and the complete triangle for Cholesky.
+
+Later trials combine the two stages' estimated costs and also test local
+changes around the best checked plan. The estimator learns allocation and
+duration from measured launches. The eleven choices include pivot grouping,
+unrolling and requested residency for each stage, queue capacity, triangular
+tile height, two work ordering fields and the mass product.
+
+Inspect `measured.tsv` for each trial's elapsed time divided by the baseline.
+Smaller is faster. Only a checked plan with no measured slowdown on any
+supplied case can replace the baseline in `deployment.toml`. These timings
+cover forward dynamics. Rerun the paired PPO test on independent inputs
+with the chosen deployment before drawing training conclusions.
+
 ## Interpret the evidence
 
 1. The runner checks a free and two contact inputs against the recorded end

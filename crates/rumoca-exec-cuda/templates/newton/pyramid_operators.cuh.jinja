@@ -4,6 +4,16 @@
 // https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py
 // The binding table checks every input and output extent and scalar type.
 // The only arithmetic here is the application of the emitted point functions.
+{% set sparse_panels = pair_launch.mass_product != "packed" %}
+{% set cached_panels = pair_launch.mass_product == "cached_panels" %}
+{% if sparse_panels %}
+{% if tree_geometries is not defined or "treeParent" not in solve.layout.shapes %}
+{{ fail("Sparse mass products require a checked tree producer and treeParent") }}
+{% endif %}
+{% set shape = solve.layout.shapes["treeParent"][0] %}
+{% set begin = solve.layout.bindings["treeParent"].P.index %}
+{% set panels = cuda_mass_panels(pair_inputs[1][0], 6, solve_blocks.lanes.starts.p[begin:begin+shape]) %}
+{% endif %}
 namespace rumoca_pyramid {
 constexpr unsigned mask = 0xffffffffu;
 constexpr int n = {{ pair_inputs[1][0] }};

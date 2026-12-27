@@ -134,6 +134,12 @@ __device__ __forceinline__ Vector<6> poseSweep(Tree<E>& t,const float* q,const f
         }
     }
     __syncwarp();
+{% if sparse_panels and panels|length > 1 %}
+    // The compact producer only writes the base axes and ancestors
+    // of each row. Refuse a mismatch before any omitted column can
+    // affect a product, even if an upstream parameter was overridden.
+    if(lane+5>=32 && lane<bodies) ok &= !(ancestry & ~{{ panels[1].bodies }}u);
+{% endif %}
     if(!__all_sync(mask,ok)) { height=-1; return motor; }
     unsigned members=__ballot_sync(mask,lane>0 && lane<bodies);
     unsigned peers=__match_any_sync(mask,parent)&members;

@@ -8,6 +8,17 @@ use minijinja::{Error, ErrorKind, Value};
 use rumoca_pass_schedule::triangle;
 use serde::{Deserialize, Serialize};
 
+/// Access strategy for a repeated symmetric mass product. Sparse panels
+/// require the producer to supply and check the structural ancestry.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MassProduct {
+    #[default]
+    Packed,
+    SparsePanels,
+    CachedPanels,
+}
+
 /// Physical launch options for the two entries. Zero minimum occupancy
 /// leaves the allocation decision to the CUDA compiler.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -28,6 +39,7 @@ pub struct CudaPairLaunch {
     /// Maximum rows owned by one lane per triangular tile. Zero uses
     /// the fixed strided assignment. Both orders preserve each cell's fold.
     pub triangle_rows: u32,
+    pub mass_product: MassProduct,
     /// Optional independent band width and unroll for the producer's factor.
     pub producer_pivots: Option<[u32; 2]>,
     /// Number of complete warp batches to accumulate before draining the
@@ -46,6 +58,7 @@ impl Default for CudaPairLaunch {
             pivot_band: 32,
             pivot_unroll: 2,
             triangle_rows: 0,
+            mass_product: MassProduct::Packed,
             producer_pivots: None,
             queue_batches: 1,
         }

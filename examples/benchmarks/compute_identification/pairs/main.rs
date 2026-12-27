@@ -65,7 +65,7 @@ fn main() -> Result<()> {
         println!("Measured choice {best:?}");
         best
     } else {
-        let proposal = search::next(&trials, total as usize)?;
+        let proposal = search::next(&trials, total as usize, best)?;
         let mut record = String::from(
             "stage\tduration_fraction\tleverage\tregisters\tshared_bytes\tlocal_bytes\tresident_blocks\n",
         );

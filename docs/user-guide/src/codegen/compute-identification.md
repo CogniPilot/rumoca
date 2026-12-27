@@ -69,6 +69,34 @@ Recompute the table after changing the graph, batch width or device.
 Measure the resulting program and check its outputs before using the
 schedule. The probe does not time the full robot or its policy update.
 
+## Tune a coupled pair of CUDA stages
+
+The [G1 example](https://github.com/CogniPilot/rumoca/blob/main/examples/benchmarks/unitree_g1/README.md#tune-the-solver)
+shows how to measure the stage that constructs a mass matrix together with
+the stage that consumes it. This experiment fits its cost model on checked
+runs of that specific graph. The chain probe above cannot predict how often
+a contact solver will reuse a matrix.
+
+For an eligible tree deployment, `mass_product` in `[cuda_maps.pair]` selects
+how each warp reads a symmetric mass matrix.
+
+| Setting | Work per matrix–vector product |
+|---|---|
+| `packed` (default) | Read the stored triangle and its reflection for every column. |
+| `sparse_panels` | Skip columns outside the combined structural support of the warp's rows. |
+| `cached_panels` | Apply the same skips and retain the first panel's coefficients across iterations. |
+
+The sparse settings require an ordered parent table and a producer that
+checks the ancestry of the rows it writes. A branching tree can have zero
+entries between limbs. A serial chain can keep every column. A warp that
+owns even one fully coupled row still needs all columns. The factorization
+keeps its full triangle because constraints and elimination can introduce
+additional entries.
+
+Check the generated register count and the measured time. Reuse can help
+a long solve and cost more on a short solve. Include both batch sizes when
+you need one target to serve both, then verify on separate inputs.
+
 ## Check a CPU and GPU together
 
 Use these commands on Linux in the same shell. The calibration uses the

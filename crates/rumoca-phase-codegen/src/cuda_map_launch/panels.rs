@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+//! Order-preserving column sets for a symmetric product. Only a complete
+//! warp's union is pruned. A dense root row keeps its entire panel dense.
+
+use minijinja::{Error, ErrorKind, Value};
+use rumoca_ir_solve::{AncestryElimination, CompactPatternLayout};
+use serde::Serialize;
+
+const WARP: usize = 32;
+
+#[derive(Debug, Serialize)]
+struct Panel {
+    /// Bit j is set if any row in this panel can read column j.
+    columns: u64,
+    /// The producer checks that every traversed body fits this envelope.
+    bodies: u32,
+}
+
+// Modelica body 1 is the base with several coordinates. Each later body
+// adds one joint and refers to an earlier, one-based body. Reuse Solve's
+// closure checker before allowing any omission in the CUDA deployment.
+fn pattern(base: usize, parents: &[usize]) -> Option<AncestryElimination> {
+    if base == 0 || base > WARP || parents.len() > WARP || parents.first() != Some(&0) {
+        return None;
+    }
+    let mut offsets = vec![0];
+    let mut columns = Vec::new();
+    for i in 0..base {
+        columns.extend(0..=i);
+        offsets.push(columns.len());
+    }
+    for (body, &parent) in parents.iter().enumerate().skip(1) {
+        if parent == 0 || parent > body {
+            return None;
+        }
+        let row = base + parent - 2;
+        columns.extend_from_within(offsets[row]..offsets[row + 1]);
+        columns.push(base + body - 1);
+        offsets.push(columns.len());
+    }
+    AncestryElimination::from_packed(CompactPatternLayout::packed_square(
+        offsets.into_boxed_slice(),
+        columns.into_boxed_slice(),
+    )?)
+}
+
+fn panels(base: usize, parents: &[usize]) -> Option<Vec<Panel>> {
+    let ancestry = pattern(base, parents)?;
+    let lower = ancestry.layout();
+    let n = lower.rows();
+    let mut unions = vec![0_u64; n.div_ceil(WARP)];
+    for row in 0..n {
+        for &col in lower.row(row).1 {
+            unions[row / WARP] |= 1 << col;
+            unions[col / WARP] |= 1 << row;
+        }
+    }
+    Some(
+        unions
+            .into_iter()
+            .map(|columns| Panel {
+                columns,
+                // All root axes occur together, so the last axis represents the base.
+                bodies: (columns >> (base - 1)) as u32,
+            })
+            .collect(),
+    )
+}
+
+pub(crate) fn mass_panels(side: usize, base: usize, values: Vec<String>) -> Result<Value, Error> {
+    let invalid = || {
+        Error::new(
+            ErrorKind::InvalidOperation,
+            "expected an ordered body tree with a root and one joint per remaining body",
+        )
+    };
+    if values.len() > WARP
+        || side.checked_sub(base).and_then(|n| n.checked_add(1)) != Some(values.len())
+    {
+        return Err(invalid());
+    }
+    // Starts in the typed template view are canonical real literals.
+    let parents = values
+        .iter()
+        .map(|x| {
+            x.parse::<f64>()
+                .ok()
+                .filter(|v| (0.0..=32.0).contains(v) && v.fract() == 0.0)
+                .map(|v| v as usize)
+                .ok_or_else(invalid)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Value::from_serialize(
+        panels(base, &parents).ok_or_else(invalid)?,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sparse_warp_omits_siblings_but_keeps_ancestors_and_descendants() {
+        // 26 hinges descend from the base. Three more descend from two
+        // different branches, with a grandchild on the first branch.
+        let mut parents = vec![1; 27];
+        parents[0] = 0;
+        parents.extend([2, 4, 28]);
+        let p = panels(6, &parents).unwrap();
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[0].columns, (1 << 35) - 1);
+        assert_eq!(p[1].columns, 63 | (1 << 6) | (1 << 8) | (7 << 32));
+        assert_eq!(p[1].bodies, 1 | 2 | 8 | (7 << 27));
+    }
+
+    #[test]
+    fn panel_union_matches_independent_parent_walks() {
+        for base in [1, 2, 6, 31, 32] {
+            for count in 1..=WARP {
+                check_parent_walk(base, count);
+            }
+        }
+    }
+
+    fn check_parent_walk(base: usize, count: usize) {
+        let mut parents = vec![0];
+        parents.extend((1..count).map(|i| 1 + (i / 2 + 3) % i));
+        let masks = panels(base, &parents).unwrap();
+        let mut expected = vec![0_u64; (base + count - 1).div_ceil(WARP)];
+        for i in 0..base + count - 1 {
+            let mut body = (i + 1).saturating_sub(base);
+            while body > 0 {
+                let j = base + body - 1;
+                expected[i / WARP] |= 1 << j;
+                expected[j / WARP] |= 1 << i;
+                body = parents[body] - 1;
+            }
+            for j in 0..base {
+                expected[i / WARP] |= 1 << j;
+                expected[j / WARP] |= 1 << i;
+            }
+        }
+        assert_eq!(
+            masks.iter().map(|p| p.columns).collect::<Vec<_>>(),
+            expected
+        );
+    }
+
+    #[test]
+    fn full_chain_keeps_every_column() {
+        for n in 1..=32 {
+            let parents: Vec<_> = (0..n).collect();
+            let p = panels(6, &parents).unwrap();
+            assert!(p.iter().all(|panel| panel.columns == (1 << (5 + n)) - 1));
+        }
+    }
+
+    #[test]
+    fn malformed_or_ambiguous_trees_never_authorize_pruning() {
+        for parents in [&[][..], &[1], &[0, 0], &[0, 2], &[0, 1, 5], &[0; 33]] {
+            assert!(panels(6, parents).is_none());
+        }
+        assert!(mass_panels(7, 6, vec!["0".into(), "1.5".into()]).is_err());
+        assert!(mass_panels(8, 6, vec!["0".into(), "1".into()]).is_err());
+    }
+}

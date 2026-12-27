@@ -10,6 +10,7 @@ model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
   import M = Rumoca.Collision.CapsuleManifold;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
   extends G1Tiles;
+  final parameter Integer treeParent[size(D.parent,1)] = D.parent;
 
   function initialize
     input Real root[7], velocity[6];
