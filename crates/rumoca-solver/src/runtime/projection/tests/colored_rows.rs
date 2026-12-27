@@ -277,6 +277,7 @@ fn seed_projection_rejects_mismatched_structure_and_restores_seed() {
             &unnamed_singular_mode,
         ),
         &mut seed,
+        None,
     )
     .expect_err("a checked structure from another block must be rejected");
     assert!(
@@ -305,6 +306,7 @@ fn singular_seed_projection_without_a_named_mode_reports_the_singular_matrix() {
             &unnamed_singular_mode,
         ),
         &mut seed,
+        None,
     )
     .expect_err("a vanishing row leaves the block singular");
     assert!(
@@ -335,6 +337,7 @@ fn seed_projection_uses_coloring_and_preserves_known_directions() {
             &unnamed_singular_mode,
         ),
         &mut seed,
+        None,
     )
     .unwrap();
     assert_eq!(seed, [0.0, -7.8, -11.0, 2.0, 3.0, 0.0]);

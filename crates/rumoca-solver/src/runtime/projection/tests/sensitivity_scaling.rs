@@ -71,6 +71,7 @@ fn project_seed(model: &LinearSensitivity, seed: &mut [f64]) -> Result<(), Runti
             &unnamed_singular_mode,
         ),
         seed,
+        None,
     )
 }
 

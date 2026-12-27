@@ -662,6 +662,7 @@ fn coupled_projection_sensitivity_uses_selected_jacobian_rows() {
             &unnamed_singular_mode,
         ),
         &mut seed,
+        None,
     )
     .expect("coupled sensitivity projection should evaluate selected scalar rows");
 

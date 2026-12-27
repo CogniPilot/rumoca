@@ -104,6 +104,7 @@ fn check_directions(model: &AxialSensitivity) {
                 &unnamed_singular_mode,
             ),
             &mut seed,
+            None,
         )
         .unwrap();
         assert_eq!(seed[0], direction);

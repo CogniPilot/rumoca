@@ -14,6 +14,9 @@ use super::*;
 use nalgebra::{Dyn, LU};
 use rumoca_eval_solve::tensor_policy::{LinearSolveKernel, select_linear_solve_kernel};
 
+mod kernel;
+pub(crate) use kernel::CoordinateKernel;
+
 pub(crate) struct SeedBlockLinearization {
     solver: SeedSolver,
     jacobian: BlockJacobian,
@@ -248,15 +251,45 @@ fn write_block_direction(
     write_selected_jacobian_rows(model, (y, p, t), v, &block.rows, context, out)
 }
 
-/// Keep one pair of buffers for successive blocks of the same size. A
-/// direction always evaluates its own right-hand sides, row scales and
-/// complete residual, even when the block factors are shared.
-pub(super) fn solve_direction<M: ImplicitProjectionModel>(
+pub(crate) fn project_algebraic_seed_with_plan<M: ImplicitProjectionModel>(
     model: &M,
     plan: &solve::AlgebraicProjectionPlan,
     y: &[f64],
     (args, singular_mode): (AlgebraicProjectionArgs<'_>, SingularModeNames<'_>),
     seed: &mut [f64],
+    kernel: Option<&mut CoordinateKernel>,
+) -> Result<(), RuntimeSolveError> {
+    validate_projection_plan_if_needed(model, plan, args.state_count, y.len())?;
+    if seed.len() < y.len() {
+        return Err(RuntimeSolveError::solve_ir(format!(
+            "algebraic projection seed buffer has length {}, but requires at least {}",
+            seed.len(),
+            y.len()
+        )));
+    }
+    let snapshot = projection_unknown_values(plan, seed);
+    for block in plan.blocks.scalar_blocks() {
+        for &y_index in &block.y_indices {
+            seed[y_index] = 0.0;
+        }
+    }
+    let result = solve_direction(model, plan, y, (args, singular_mode), seed, kernel);
+    if result.is_err() {
+        restore_projection_unknown_values(plan, seed, &snapshot);
+    }
+    result
+}
+
+/// Keep one pair of buffers for successive blocks of the same size. A
+/// direction always evaluates its own right-hand sides, row scales and
+/// complete residual, even when the block factors are shared.
+fn solve_direction<M: ImplicitProjectionModel>(
+    model: &M,
+    plan: &solve::AlgebraicProjectionPlan,
+    y: &[f64],
+    (args, singular_mode): (AlgebraicProjectionArgs<'_>, SingularModeNames<'_>),
+    seed: &mut [f64],
+    mut kernel: Option<&mut CoordinateKernel>,
 ) -> Result<(), RuntimeSolveError> {
     let mut row_scales = Vec::new();
     let mut rhs = DVector::zeros(0);
@@ -276,13 +309,26 @@ pub(super) fn solve_direction<M: ImplicitProjectionModel>(
         let linearization = model.algebraic_seed_linearization(block_index, block, y, args)?;
         rhs.neg_mut();
         if !linearization.solve_into(&rhs, &mut solution) {
-            linearization.trace_singular(model, block_index, block, y, args, &rhs);
-            if let Some((unknowns, mode)) = singular_mode(block, args.parameters) {
-                return Err(RuntimeSolveError::SingularActiveMode { unknowns, mode });
-            }
-            return Err(RuntimeSolveError::DirectionalDerivativeUnavailable {
-                reason: singular_block_reason(model, block),
-            });
+            let failure = match singular_mode(block, args.parameters) {
+                Some((unknowns, mode)) => RuntimeSolveError::SingularActiveMode { unknowns, mode },
+                None => RuntimeSolveError::DirectionalDerivativeUnavailable {
+                    reason: singular_block_reason(model, block),
+                },
+            };
+            let Some(kernel) = kernel
+                .as_deref_mut()
+                .filter(|_| model.algebraic_projection_block_is_affine(block_index))
+            else {
+                linearization.trace_singular(model, block_index, block, y, args, &rhs);
+                return Err(failure);
+            };
+            kernel.admit(
+                &linearization.jacobian,
+                &block.y_indices,
+                &rhs,
+                &mut solution,
+                failure,
+            )?;
         }
         for (y_index, value) in block
             .y_indices
