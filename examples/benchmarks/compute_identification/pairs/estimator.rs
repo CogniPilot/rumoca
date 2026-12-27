@@ -7,6 +7,7 @@ use super::{
     exploration_radius, initialize_fit,
     regression::Update,
     stage_design, stage_duration,
+    storage::Storage,
 };
 
 #[derive(Clone, Copy)]
@@ -31,6 +32,7 @@ pub struct Model {
     projection: Box<[f64; 403]>,
     reference: [u32; 4],
     resource: [Update; 3],
+    storage: Storage,
     elapsed: Update,
     share: f64,
 }
@@ -54,6 +56,7 @@ impl Model {
                 .into_boxed_slice()
                 .try_into()
                 .map_err(|_| "wrong projection size")?,
+            storage: Storage::fit(stage, trials)?,
             resource: [Update::new(1.)?, Update::new(1.)?, Update::new(1.)?],
             elapsed: Update::new(1.)?,
             share,
@@ -69,6 +72,10 @@ impl Model {
             model.elapsed.observe(&duration, ratio, 1.)?;
         }
         Ok(model)
+    }
+
+    pub fn storage(&self, plan: Entry) -> Option<u32> {
+        self.storage.shared(plan)
     }
 
     fn hardware(&self) -> [f64; 6] {
@@ -110,7 +117,14 @@ impl Model {
     fn estimate(&self, plan: Entry) -> Result<Estimate> {
         let design = self.design(plan)?;
         let mut allocation = [0; 4];
+        let shared = self.storage(plan);
         for (i, fit) in self.resource.iter().enumerate() {
+            if i == 1
+                && let Some(bytes) = shared
+            {
+                allocation[1] = bytes;
+                continue;
+            }
             let predicted = fit
                 .estimate
                 .predict(&design, 1. + self.reference[i] as f64)?;

@@ -25,7 +25,7 @@ struct Options {
     costs: Vec<u64>,
 }
 
-fn shapes(base: &Trial, stage: usize, ordering: [u32; 3]) -> BTreeSet<Entry> {
+fn shapes(model: &Model, base: &Trial, stage: usize, ordering: [u32; 3]) -> BTreeSet<Entry> {
     let anchor = columns(base.plan, stage);
     let width = base.device.hw.warp_size;
     let [bins, span, product] = ordering;
@@ -38,24 +38,24 @@ fn shapes(base: &Trial, stage: usize, ordering: [u32; 3]) -> BTreeSet<Entry> {
     } else {
         (0..=8).collect()
     };
-    // Include unconstrained counts and all bounds that cross a whole-grid
-    // residency threshold under the observed static shared allocation.
-    let bounds = base
-        .device
-        .bounds(base.worlds(), base.used[stage][1], anchor[2]);
     let caches = if stage == 0 {
         &[0][..]
     } else {
         &GROUP_COUNTS[..]
     };
-    for [band, unroll] in pivot_choices(width) {
-        for &bound in &bounds {
-            for &tile in &extents {
-                shapes.extend(
-                    caches
-                        .iter()
-                        .map(|&groups| [band, unroll, bound, tile, bins, span, product, groups]),
-                );
+    // Each tile has its own shared-memory residency thresholds. Use the
+    // measured baseline while no allocation is known for a given layout.
+    for &tile in &extents {
+        for &groups in caches {
+            let probe = [
+                anchor[0], anchor[1], anchor[2], tile, bins, span, product, groups,
+            ];
+            let shared = model.storage(probe).unwrap_or(base.used[stage][1]);
+            let bounds = base.device.bounds(base.worlds(), shared, anchor[2]);
+            for bound in bounds {
+                shapes.extend(pivot_choices(width).map(|[band, unroll]| {
+                    [band, unroll, bound, tile, bins, span, product, groups]
+                }));
             }
         }
     }
@@ -81,7 +81,7 @@ fn variants(
     ordering: [u32; 3],
     alpha: f64,
 ) -> Result<Options> {
-    let entries = shapes(base, stage, ordering)
+    let entries = shapes(model, base, stage, ordering)
         .into_iter()
         .collect::<Vec<_>>();
     let costs = entries
@@ -132,12 +132,17 @@ fn isolate_layout(
 // Sample an incumbent's immediate neighborhood as well as global
 // candidates. This separates the effect of one code-generation change
 // from a simultaneous change to all fields of both launches.
-fn single_changes(base: &Trial, center: Plan, orders: &BTreeSet<[u32; 2]>) -> BTreeSet<Plan> {
+fn single_changes(
+    models: &[Model; 2],
+    base: &Trial,
+    center: Plan,
+    orders: &BTreeSet<[u32; 2]>,
+) -> BTreeSet<Plan> {
     let mut plans = BTreeSet::new();
-    for stage in 0..2 {
+    for (stage, model) in models.iter().enumerate() {
         let original = columns(center, stage);
         let order = [original[4], original[5], original[6]];
-        for shape in shapes(base, stage, order) {
+        for shape in shapes(model, base, stage, order) {
             let mut plan = center;
             plan[4 * stage..4 * stage + 4].copy_from_slice(&shape[..4]);
             if stage == 1 {
@@ -216,7 +221,11 @@ pub fn next(trials: &[Trial], total: usize, incumbent: Plan) -> Result<Proposal>
     }
     if trials.len() % 3 == 1
         && trials.len() + 1 < total
-        && let Some(result) = near(single_changes(base, incumbent, &orders), &models, &seen)?
+        && let Some(result) = near(
+            single_changes(&models, base, incumbent, &orders),
+            &models,
+            &seen,
+        )?
     {
         return Ok(result);
     }

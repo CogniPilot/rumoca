@@ -26,6 +26,8 @@ CacheCurve
 ResourceGrid
 encodeStageDesign
 StageDesign
+fitTileStorage
+StageStorage
 encodeStageDuration
 StageDuration
 banditRadius

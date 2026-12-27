@@ -20,6 +20,7 @@ const MODELS: &[(&str, &str)] = &[
     ("PredictStep", "predict_step"),
     ("StageDesign", "stage_design"),
     ("StageDuration", "stage_duration"),
+    ("StageStorage", "stage_storage"),
     ("ExplorationRadius", "exploration_radius"),
 ];
 

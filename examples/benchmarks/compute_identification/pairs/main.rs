@@ -16,6 +16,8 @@ mod regression;
 mod search;
 mod stage_design;
 mod stage_duration;
+mod stage_storage;
+mod storage;
 
 use data::{Plan, Trial};
 use std::{env, fs, io::Write, path::PathBuf};
