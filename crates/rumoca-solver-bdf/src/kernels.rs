@@ -15,20 +15,15 @@ pub(super) fn grid_step(y: [f64; 2]) -> [f64; 1] {
     let mut __out = [0.0; 2];
     let __r0: f64 = y[0];
     let __r1: f64 = y[1];
-    let __r2: f64 = 4.0;
+    let __r2: f64 = 1.25;
     let __r3: f64 = if __r1 >= __r2 { 1.0 } else { 0.0 };
-    let __r4: f64 = y[1];
-    let __r5: f64 = 2.0;
-    let __r6: f64 = if __r4 >= __r5 { 1.0 } else { 0.0 };
-    let __r7: f64 = 1.0;
-    let __r8: f64 = 2.0;
-    let __r9: f64 = if __r6 != 0.0 { __r8 } else { __r7 };
-    let __r10: f64 = 4.0;
-    let __r11: f64 = if __r3 != 0.0 { __r10 } else { __r9 };
-    let __r12: f64 = __r0 * __r11;
-    let __r13: f64 = 0.0;
-    __out[0] = __r12;
-    __out[1] = __r13;
+    let __r4: f64 = 1.0;
+    let __r5: f64 = y[1];
+    let __r6: f64 = if __r3 != 0.0 { __r5 } else { __r4 };
+    let __r7: f64 = __r0 * __r6;
+    let __r8: f64 = 0.0;
+    __out[0] = __r7;
+    __out[1] = __r8;
     [__out[0]]
 }
 

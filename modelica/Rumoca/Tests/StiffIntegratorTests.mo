@@ -49,6 +49,10 @@ model StiffIntegratorTests "Published integrator orders, error control, and hist
   Real ndfBase[1], ndfPredictor[1], ndfScale, ndfErrorCoefficient;
   Real bdfBase[1], bdfScale;
 equation
+  assert(abs(DE.BackwardDifferences.gridStep(0.5, 1.1)-0.5) < 1e-14
+    and abs(DE.BackwardDifferences.gridStep(0.5, 1.25)-0.625) < 1e-14
+    and abs(DE.BackwardDifferences.gridStep(0.5, 1.8)-0.9) < 1e-14,
+    "Small increases keep the current grid and larger ones use the permitted spacing");
   (explicitEnd,explicitError,explicitDense) = DE.Tsitouras.trial(
     function polynomial(),1,{1,0.2},0.5);
   explicitMiddle = DE.interpolateStep({1,0.2},0.5,explicitDense,0.4);

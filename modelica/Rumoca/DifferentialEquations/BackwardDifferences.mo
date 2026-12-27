@@ -30,14 +30,16 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     threshold := 1.15*current;
   end orderThreshold;
 
-  function gridStep "Grow an accepted regular grid by a power of two"
+  function gridStep "Choose the spacing of the next regular grid"
     input Real h;
     input Real ratio "Step ratio permitted by the error estimate";
     output Real width;
   algorithm
-    // A fixed grid reuses the shifted Jacobian and preserves the difference
-    // table. Double only if the estimate supports a whole doubling.
-    width := h*(if ratio >= 4 then 4 else if ratio >= 2 then 2 else 1);
+    // A grid change rebuilds the difference table and shifted factor.
+    // Require 25% growth to pay for it, then use the error controller's
+    // full bounded proposal. A ratio between one and two can be sustained
+    // for many steps on a smooth solution.
+    width := h*(if ratio >= 1.25 then ratio else 1);
   end gridStep;
 
   function basis "Next Newton basis polynomial and its derivative in units of h"
