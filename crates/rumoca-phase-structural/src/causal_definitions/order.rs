@@ -1,25 +1,25 @@
-//! Stable elimination order of whole-coordinate definition candidates.
+//! Stable elimination order of whole and indexed definitions.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use super::{DefinitionCandidate, ExpressionDependencies, HashMap};
+use super::{Definitions, HashMap, dae};
 
 pub(super) fn candidate_order(
-    candidates: &[DefinitionCandidate<'_>],
-    dependencies: &HashMap<u32, ExpressionDependencies>,
+    candidates: &[(dae::AlgebraicId<'_>, Definitions<'_>)],
 ) -> Vec<usize> {
     let target_positions = candidates
         .iter()
         .enumerate()
-        .map(|(position, (_, target, _))| (target.index(), position))
+        .map(|(position, (target, _))| (target.index(), position))
         .collect::<HashMap<_, _>>();
     let prerequisites = candidates
         .iter()
-        .map(|(_, target, _)| {
-            dependencies[&target.index()]
-                .algebraic
+        .map(|(_, definitions)| {
+            definitions
+                .rows()
                 .iter()
+                .flat_map(|row| &row.dependencies.algebraic)
                 .filter_map(|dependency| target_positions.get(dependency).copied())
                 .collect::<Vec<_>>()
         })

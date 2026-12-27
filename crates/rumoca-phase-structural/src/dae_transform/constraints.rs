@@ -79,6 +79,7 @@ pub(super) struct DifferentiationFacts {
     /// alternative ones to `algebraic_definitions`. A holonomic lift may only
     /// differentiate a causal definition (`causal_definition`).
     causal_definitions: Vec<Option<u32>>,
+    indexed_definitions: std::collections::BTreeMap<(u32, u32), u32>,
     /// Per variable ordinal: an event holds it, so no continuous causal
     /// definition may be differentiated for it (`CausalDefinitions`).
     event_held: Vec<bool>,
@@ -118,6 +119,10 @@ impl DifferentiationFacts {
             additive_values: lifted_values::AdditiveValueFacts::collect(view),
             derivative_definitions: explicit_derivative_definitions(view),
             causal_definitions: algebraic_definitions.clone(),
+            indexed_definitions: causal
+                .indexed_expressions()
+                .map(|(key, expression)| (key, expression.index()))
+                .collect(),
             algebraic_definitions,
             event_held: view
                 .variables()
@@ -294,6 +299,18 @@ impl<'facts> AlgebraicFacts<'facts> {
 
     pub(super) fn component_definition(self) -> Option<&'facts ComponentConstraint> {
         self.facts.component_definitions[self.algebraic as usize].as_deref()
+    }
+
+    pub(super) fn indexed_definition<'dae>(
+        self,
+        view: dae::DaeView<'dae>,
+        scalar: u32,
+    ) -> Option<dae::ExprId<'dae>> {
+        let expression = self
+            .facts
+            .indexed_definitions
+            .get(&(self.algebraic, scalar))?;
+        view.expression_id(*expression as usize)
     }
 
     pub(super) fn is_zero_pinned(self) -> bool {

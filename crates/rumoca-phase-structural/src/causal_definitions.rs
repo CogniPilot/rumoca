@@ -1,10 +1,10 @@
 //! Proof that a subset of scalar/array residual owners are acyclic algebraic
 //! definitions.
 //!
-//! A candidate must have the exact checked form `target - value = 0` or
-//! `value - target = 0`, with one whole algebraic coordinate on exactly one
-//! side. Ambiguous aliases, duplicate targets, self-dependencies, structured
-//! families, and cycles remain residual owners.
+//! Each owner has a checked equality between a value and a target. A
+//! target has either one whole definition or exactly one definition per
+//! literal element. The same dependency order proves both forms acyclic.
+//! Ambiguous, incomplete or cyclic element groups stay residual owners.
 
 mod alias_order;
 pub(crate) mod families;
@@ -19,7 +19,8 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use rumoca_ir_dae as dae;
 
 use crate::residual_normalization::equation_sides;
-use scalar_definitions::{append_indexed_aliases, derive_scalar_definitions, scalar_algebraic};
+pub(crate) use scalar_definitions::scalar_algebraic;
+use scalar_definitions::{append_indexed_aliases, indexed_candidates};
 pub use seeds::{CausalSeed, causal_seeds};
 
 /// Immutable elimination evidence tied to one branded DAE view.
@@ -51,64 +52,85 @@ impl<'dae> CausalDefinitions<'dae> {
             .filter_map(|(_, root)| view.relation(root.relation()))
             .map(|relation| relation.expression().index())
             .collect::<HashSet<_>>();
-        let CausalOrder {
-            emitted,
-            order,
-            closed,
-            mut event_held,
-        } = acyclic_target_order(view, &candidates, &buffered);
-
-        let definitions: HashMap<_, _> = candidates
-            .iter()
-            .filter(|(_, target, _)| emitted.contains(&target.index()))
-            .map(|(_, target, value)| (target.index(), *value))
-            .collect();
-        let mut consumed_equations = candidates
-            .iter()
-            .filter(|(_, target, _)| emitted.contains(&target.index()))
-            .filter_map(|(owner, _, _)| match owner {
-                DefinitionOwner::Residual(equation) => Some(*equation),
-                DefinitionOwner::Structured(_) | DefinitionOwner::DiscreteReal(_) => None,
+        let indexed = indexed_candidates(view, &candidates);
+        let groups = candidates
+            .into_iter()
+            .map(|(owner, target, value)| {
+                (
+                    target,
+                    Definitions::Whole(Definition::new(view, owner, value)),
+                )
             })
-            .collect::<HashSet<_>>();
-        let consumed_discrete_real_equations = candidates
-            .iter()
-            .filter(|(_, target, _)| emitted.contains(&target.index()))
-            .filter_map(|(owner, _, _)| match owner {
-                DefinitionOwner::DiscreteReal(equation) => Some(*equation),
-                DefinitionOwner::Residual(_) | DefinitionOwner::Structured(_) => None,
-            })
-            .collect::<HashSet<_>>();
-        let consumed_families = candidates
-            .iter()
-            .filter(|(_, target, _)| emitted.contains(&target.index()))
-            .filter_map(|(owner, _, _)| match owner {
-                DefinitionOwner::Structured(family) => Some(*family),
-                DefinitionOwner::Residual(_) | DefinitionOwner::DiscreteReal(_) => None,
-            })
-            .collect::<HashSet<_>>();
-        let (scalar_definitions, fully_scalar_defined, scalar_equations, scalar_event_held) =
-            derive_scalar_definitions(
-                view,
-                &definitions,
-                &closed,
-                &event_held,
-                &buffered,
-                &consumed_equations,
-            );
-        event_held.extend(scalar_event_held);
-        consumed_equations.extend(scalar_equations);
-        Self {
-            definitions,
-            scalar_definitions,
-            fully_scalar_defined,
-            event_held,
-            remaining_owners: total_owners - consumed_equations.len() - consumed_families.len(),
-            consumed_equations,
-            consumed_discrete_real_equations,
-            consumed_families,
-            order,
+            .chain(indexed)
+            .collect::<Vec<_>>();
+        let mut proof = Self {
+            definitions: HashMap::default(),
+            scalar_definitions: HashMap::default(),
+            fully_scalar_defined: HashSet::default(),
+            event_held: HashSet::default(),
+            consumed_equations: HashSet::default(),
+            consumed_discrete_real_equations: HashSet::default(),
+            consumed_families: HashSet::default(),
+            order: Vec::with_capacity(groups.len()),
+            remaining_owners: total_owners,
+        };
+        let mut closed = HashSet::default();
+        for position in order::candidate_order(&groups) {
+            let (target, definitions) = &groups[position];
+            // Whole values can read externally solved coordinates. Element
+            // projections require a closed proof for every dependency.
+            let complete = definitions
+                .rows()
+                .iter()
+                .all(|row| row.dependencies.algebraic.is_subset(&closed));
+            if complete {
+                closed.insert(target.index());
+            } else if matches!(definitions, Definitions::Indexed(_)) {
+                continue;
+            }
+            if definitions.rows().iter().all(|row| {
+                row.dependencies
+                    .event_held(view, row.value, &proof.event_held, &buffered)
+            }) {
+                proof.event_held.insert(target.index());
+            }
+            proof.emit(*target, definitions);
         }
+        proof.remaining_owners -= proof.consumed_equations.len() + proof.consumed_families.len();
+        proof
+    }
+
+    fn emit(&mut self, target: dae::AlgebraicId<'dae>, definitions: &Definitions<'dae>) {
+        self.order.push(target);
+        match definitions {
+            Definitions::Whole(row) => {
+                self.definitions.insert(target.index(), row.value);
+            }
+            Definitions::Indexed(elements) => {
+                self.fully_scalar_defined.insert(target.index());
+                for (scalar, row) in elements.iter().enumerate() {
+                    self.scalar_definitions
+                        .insert((target.index(), scalar as u32), row.value);
+                }
+            }
+        }
+        for row in definitions.rows() {
+            match row.owner {
+                DefinitionOwner::Residual(id) => self.consumed_equations.insert(id),
+                DefinitionOwner::DiscreteReal(id) => {
+                    self.consumed_discrete_real_equations.insert(id)
+                }
+                DefinitionOwner::Structured(id) => self.consumed_families.insert(id),
+            };
+        }
+    }
+
+    pub(crate) fn indexed_expressions(
+        &self,
+    ) -> impl Iterator<Item = ((u32, u32), dae::ExprId<'dae>)> {
+        self.scalar_definitions
+            .iter()
+            .map(|(&key, &value)| (key, value))
     }
 
     pub fn definition(&self, variable: dae::AlgebraicId<'dae>) -> Option<dae::ExprId<'dae>> {
@@ -159,6 +181,8 @@ impl<'dae> CausalDefinitions<'dae> {
         self.consumed_families.contains(&family.index())
     }
 
+    /// Each complete target after the causal values it reads. An indexed
+    /// target occupies one slot, with its elements in row-major order.
     pub fn order(&self) -> &[dae::AlgebraicId<'dae>] {
         &self.order
     }
@@ -279,49 +303,33 @@ fn append_discrete_connection_candidates<'dae>(
     }
 }
 
-struct CausalOrder<'dae> {
-    emitted: HashSet<u32>,
-    order: Vec<dae::AlgebraicId<'dae>>,
-    closed: HashSet<u32>,
-    event_held: HashSet<u32>,
+struct Definition<'dae> {
+    owner: DefinitionOwner,
+    value: dae::ExprId<'dae>,
+    dependencies: ExpressionDependencies,
 }
 
-fn acyclic_target_order<'dae>(
-    view: dae::DaeView<'dae>,
-    candidates: &[DefinitionCandidate<'dae>],
-    buffered: &HashSet<u32>,
-) -> CausalOrder<'dae> {
-    let dependencies = candidates
-        .iter()
-        .map(|(_, target, value)| (target.index(), expression_dependencies(view, *value)))
-        .collect::<HashMap<_, _>>();
-    let mut emitted = HashSet::default();
-    let mut closed = HashSet::default();
-    let mut event_held = HashSet::default();
-    let mut order = Vec::with_capacity(candidates.len());
-    for position in order::candidate_order(candidates, &dependencies) {
-        let (_, target, value) = &candidates[position];
-        let target_dependencies = &dependencies[&target.index()];
-        // Topological emission permits externally solved algebraics. Only a
-        // transitively closed definition can safely seed component coverage.
-        if target_dependencies
-            .algebraic
-            .iter()
-            .all(|dependency| closed.contains(dependency))
-        {
-            closed.insert(target.index());
+impl<'dae> Definition<'dae> {
+    fn new(view: dae::DaeView<'dae>, owner: DefinitionOwner, value: dae::ExprId<'dae>) -> Self {
+        Self {
+            owner,
+            value,
+            dependencies: expression_dependencies(view, value),
         }
-        if target_dependencies.event_held(view, *value, &event_held, buffered) {
-            event_held.insert(target.index());
-        }
-        emitted.insert(target.index());
-        order.push(*target);
     }
-    CausalOrder {
-        emitted,
-        order,
-        closed,
-        event_held,
+}
+
+enum Definitions<'dae> {
+    Whole(Definition<'dae>),
+    Indexed(Vec<Definition<'dae>>),
+}
+
+impl<'dae> Definitions<'dae> {
+    fn rows(&self) -> &[Definition<'dae>] {
+        match self {
+            Self::Whole(definition) => std::slice::from_ref(definition),
+            Self::Indexed(rows) => rows,
+        }
     }
 }
 

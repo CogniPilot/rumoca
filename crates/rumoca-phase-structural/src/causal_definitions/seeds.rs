@@ -27,12 +27,14 @@ pub fn causal_seeds<'dae>(view: dae::DaeView<'dae>) -> Vec<CausalSeed<'dae>> {
     let mut seeds = definitions
         .order()
         .iter()
-        .map(|&target| CausalSeed {
-            target,
-            value: definitions
-                .definition(target)
-                .expect("ordered causal target has a definition"),
-            domain: None,
+        // One seed evaluates one whole expression. Component definitions
+        // participate in dependency ordering without fabricating an array.
+        .filter_map(|&target| {
+            Some(CausalSeed {
+                target,
+                value: definitions.definition(target)?,
+                domain: None,
+            })
         })
         .collect::<Vec<_>>();
     seeds.extend(family_seeds(view, &definitions));
