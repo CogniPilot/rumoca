@@ -656,10 +656,8 @@ fn relation_can_vary(expression: &Expression, scope: &EventScope<'_>) -> bool {
 /// unfired as OpenModelica does. `crates/rumoca/tests/suite_core/time_event_when_activation.rs`
 /// pins the pair.
 ///
-/// What this bound still does not reach is the `Bdf` session, where
-/// `when time > 0` does not fire at all: the located crossing at the start
-/// instant is never applied there. That is a bdf event-boundary defect
-/// rather than an owner decision, and no test pins it yet.
+/// For the strict relation `when time > 0`, the host applies the crossing
+/// at the right limit on both BDF and Runge–Kutta sessions.
 fn time_event_instant(
     op: &OpBinary,
     lhs: &Expression,

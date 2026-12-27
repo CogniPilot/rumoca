@@ -308,18 +308,22 @@ fn simulate_on(
 /// Both solver sessions, so an assertion cannot pass by naming the lucky one.
 const SESSIONS: [SimSolverMode; 2] = [SimSolverMode::RkLike, SimSolverMode::Bdf];
 
+fn series<'a>(sim: &'a SimResult, name: &str) -> &'a [f64] {
+    let index = sim
+        .names
+        .iter()
+        .position(|candidate| candidate == name)
+        .unwrap_or_else(|| panic!("trace should contain `{name}`; names={:?}", sim.names));
+    &sim.data[index]
+}
+
 /// The last recorded sample at or before `t`.
 ///
 /// An event instant contributes several samples with the same time stamp, and
 /// the last of them is the post-event value — the same row OpenModelica writes
 /// last for that instant.
 fn value_at(sim: &SimResult, name: &str, t: f64) -> f64 {
-    let index = sim
-        .names
-        .iter()
-        .position(|candidate| candidate == name)
-        .unwrap_or_else(|| panic!("trace should contain `{name}`; names={:?}", sim.names));
-    let values = &sim.data[index];
+    let values = series(sim, name);
     let mut result = values[0];
     for (sample, &time) in sim.times.iter().enumerate() {
         if time <= t + 1.0e-9 {
@@ -1494,27 +1498,19 @@ fn array_instances_each_fire_at_their_own_instant() {
 /// with no interval of integration dropped at the boundary.
 #[test]
 fn an_activation_at_the_start_instant_fires_exactly_once() {
-    let (compiled, sim) = simulate("StartInstant", START_INSTANT);
-    assert_eq!(
-        event_owners(&compiled),
-        (1, 0),
-        "the start instant is owned by a crossing, not by a scheduled stop"
-    );
-    assert_eq!(
-        value_at(&sim, "y", 0.05),
-        1.0,
-        "`when time > 0` must fire, as omc does"
-    );
-    assert_eq!(
-        value_at(&sim, "y", 1.0),
-        1.0,
-        "and must fire exactly once, not once per later event"
-    );
-    let x_end = value_at(&sim, "x", 1.0);
-    assert!(
-        (x_end - 1.0).abs() < 1.0e-9,
-        "the boundary must not discard an interval of integration: x(1) = {x_end}"
-    );
+    for mode in SESSIONS {
+        let (compiled, sim) = simulate_on(mode, "StartInstant", START_INSTANT);
+        assert_eq!(event_owners(&compiled), (1, 0), "crossing on {mode:?}");
+        assert_eq!(series(&sim, "y")[0], 0.0, "initial value on {mode:?}");
+        assert_eq!(value_at(&sim, "y", 0.0), 1.0, "right limit on {mode:?}");
+        assert_eq!(value_at(&sim, "y", 0.05), 1.0, "first output on {mode:?}");
+        assert_eq!(value_at(&sim, "y", 1.0), 1.0, "one edge on {mode:?}");
+        let x_end = value_at(&sim, "x", 1.0);
+        assert!(
+            (x_end - 1.0).abs() < 1.0e-9,
+            "the boundary dropped time on {mode:?}, x(1) = {x_end}"
+        );
+    }
 }
 
 const STEP_AT_START: &str = "model StepAtStart
