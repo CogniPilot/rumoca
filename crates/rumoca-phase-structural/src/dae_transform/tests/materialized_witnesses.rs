@@ -125,7 +125,14 @@ fn assert_root_order_independent(view: dae::DaeView<'_>) {
 /// `a[0] = x + x` and
 /// `a[k] = a[k-1] + a[k-1]`; returns the right-hand side of every definition.
 fn definition_chain() -> (dae::Dae, Vec<u32>) {
-    let text = "Real x; Real a[n]; equation a[1] = x + x; a[k] = a[k-1] + a[k-1];";
+    chain(
+        CHAIN,
+        dae::BinaryOperator::Add,
+        "Real x; Real a[n]; equation a[1] = x + x; a[k] = a[k-1] + a[k-1];",
+    )
+}
+
+fn chain(length: usize, operator: dae::BinaryOperator, text: &str) -> (dae::Dae, Vec<u32>) {
     let mut sources = SourceMap::new();
     let source = sources.add("materialized_witnesses.mo", text);
     let at = source_provenance(source, text, text);
@@ -134,7 +141,7 @@ fn definition_chain() -> (dae::Dae, Vec<u32>) {
         let real = model
             .types(|types| types.derived(dae::ValueType::array(dae::ScalarType::Real, []), at))?;
         let x = model.variables(|v| v.state(VarName::new("x"), real, at, Default::default()))?;
-        let links = (0..CHAIN)
+        let links = (0..length)
             .map(|k| {
                 model.variables(|v| {
                     v.algebraic(VarName::new(format!("a{k}")), real, at, Default::default())
@@ -143,14 +150,14 @@ fn definition_chain() -> (dae::Dae, Vec<u32>) {
             .collect::<Result<Vec<_>, _>>()?;
         let rows = model.expressions(|e| {
             let mut rows = Vec::new();
-            for k in 0..CHAIN {
+            for k in 0..length {
                 let operand = match k {
                     0 => dae::CoordinateInput::State(x),
                     _ => dae::CoordinateInput::Algebraic(links[k - 1]),
                 };
                 let lhs = e.at(at).coordinate(operand)?;
                 let rhs = e.at(at).coordinate(operand)?;
-                let value = e.at(at).binary(dae::BinaryOperator::Add, lhs, rhs)?;
+                let value = e.at(at).binary(operator, lhs, rhs)?;
                 roots.push(value.index());
                 let link = e
                     .at(at)
@@ -171,4 +178,22 @@ fn definition_chain() -> (dae::Dae, Vec<u32>) {
     })
     .unwrap();
     (model, roots)
+}
+
+#[test]
+fn index_reduction_shares_value_proofs_across_lifted_definitions() {
+    const LENGTH: usize = 10;
+    let (model, _) = chain(
+        LENGTH,
+        dae::BinaryOperator::Multiply,
+        "Real x; Real a[n]; equation a[1] = x * x; a[k] = a[k-1] * a[k-1];",
+    );
+    model.inspect(|view| {
+        let facts = constraints::DifferentiationFacts::collect(view);
+        let before = constraints::witness_proofs();
+        let candidates = constraints::index_reduction_constraints(view, &facts);
+        let proved = constraints::witness_proofs() - before;
+        assert_eq!(candidates.len(), LENGTH, "each definition admits a lift");
+        assert_eq!(proved, LENGTH - 1, "only the final link has no reader");
+    });
 }

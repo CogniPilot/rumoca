@@ -7,14 +7,15 @@
 use super::super::smooth_order::{admits_live_guards, certificate_within, smooth_operands};
 use super::*;
 
-pub(super) struct HolonomicProofWalk<'facts, 'dae> {
+pub(super) struct HolonomicProofWalk<'walk, 'facts, 'dae> {
     pub(super) view: dae::DaeView<'dae>,
     pub(super) facts: &'facts DifferentiationFacts,
     pub(super) excluded_residual: u32,
     pub(super) derivative_anchors: DerivativeAnchors,
     pub(super) anchored_states: Vec<u32>,
     pub(super) function_context: FunctionCallContext<'dae>,
-    pub(super) scratch: &'facts mut HolonomicProofScratch,
+    pub(super) scratch: &'walk mut HolonomicProofScratch,
+    pub(super) values: &'walk mut MaterializedAnchors<'facts>,
     /// The differentiability order certified by the `smooth(p, ..)` enclosing
     /// the operand being walked (MLS §3.7.5); `None` outside one. It does not
     /// extend past a coordinate or a function argument, which the certificate
@@ -22,7 +23,7 @@ pub(super) struct HolonomicProofWalk<'facts, 'dae> {
     pub(super) smooth_order: Option<u8>,
 }
 
-impl<'facts, 'dae> HolonomicProofWalk<'facts, 'dae> {
+impl<'dae> HolonomicProofWalk<'_, '_, 'dae> {
     fn can_apply_derivative(
         &mut self,
         selected: super::super::function_derivatives::SelectedFunctionDerivative<'dae>,
@@ -31,9 +32,8 @@ impl<'facts, 'dae> HolonomicProofWalk<'facts, 'dae> {
         let mut value_visited = VisitMarks::default();
         selected.arguments.iter().all(|argument| {
             if argument.order == 0 {
-                can_materialize_holonomic_value(
+                self.values.can_materialize_in_context(
                     self.view,
-                    self.facts,
                     argument.source,
                     &mut value_visited,
                     &self.function_context,
