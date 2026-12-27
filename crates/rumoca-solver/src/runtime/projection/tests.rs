@@ -6,6 +6,7 @@ mod colored_rows;
 mod column_gradient;
 mod combined_names;
 mod converged_correction;
+mod coupled_tears;
 mod declined_singleton;
 mod failed_trials;
 mod manifold;

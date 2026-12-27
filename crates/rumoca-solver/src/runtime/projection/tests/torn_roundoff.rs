@@ -68,6 +68,9 @@ impl ImplicitProjectionModel for ParallelResistances {
         out[0] = y[0] - self.offset - self.resistance * y[1];
         out[1] = y[0] - self.offset - self.resistance * y[2];
         out[2] = self.equation_scale * (y[1] + y[2] - 0.1);
+        if y.len() == 4 {
+            out[3] = y[3] + y[3] * y[3] - 1e-6;
+        }
         Ok(())
     }
 
@@ -78,14 +81,14 @@ impl ImplicitProjectionModel for ParallelResistances {
         p: &[f64],
         t: f64,
     ) -> Result<Option<f64>, RuntimeSolveError> {
-        let mut residual = [0.0; 3];
+        let mut residual = [0.0; 4];
         self.eval_residual(y, p, t, &mut residual)?;
         Ok(residual.get(row).copied())
     }
 
     fn eval_jacobian_v(
         &self,
-        _y: &[f64],
+        y: &[f64],
         _p: &[f64],
         _t: f64,
         v: &[f64],
@@ -94,11 +97,14 @@ impl ImplicitProjectionModel for ParallelResistances {
         out[0] = v[0] - self.resistance * v[1];
         out[1] = v[0] - self.resistance * v[2];
         out[2] = self.equation_scale * (v[1] + v[2]);
+        if y.len() == 4 {
+            out[3] = (1.0 + 2.0 * y[3]) * v[3];
+        }
         Ok(())
     }
 
     fn implicit_target(&self, row: usize) -> Option<solve::ScalarSlot> {
-        [1, 2, 0].get(row).copied().map(solve::scalar_slot_y)
+        [1, 2, 0, 3].get(row).copied().map(solve::scalar_slot_y)
     }
 
     fn algebraic_projection_plan(&self) -> &solve::AlgebraicProjectionPlan {
@@ -106,7 +112,7 @@ impl ImplicitProjectionModel for ParallelResistances {
     }
 
     fn algebraic_projection_block_is_affine(&self, _block: usize) -> bool {
-        true
+        self.plan.blocks.scalar_blocks()[0].rows.len() == 3
     }
 
     fn implicit_target_assignment_is_exact(&self, row: usize, target: usize) -> bool {
@@ -236,4 +242,62 @@ fn certification_reuses_only_an_identical_sweep() {
         assert_eq!(y.map(f64::to_bits), [0.1_f64, 0.05, 0.05].map(f64::to_bits));
         assert_eq!(model.sweeps.get(), expected_sweeps);
     }
+}
+
+/// The voltage correction rounds away after the first step, while a second
+/// tear z still has a representable correction of about 1e-12. Even a small
+/// voltage correction moves the currents by several orders of magnitude more
+/// than tolerance. Hand the current point to the full equations for repair.
+#[test]
+fn a_reduced_solution_is_a_seed_until_the_complete_block_certifies_it() {
+    let mut model = ParallelResistances::new(1e-10, 10.0, 1.0);
+    let mut block = model.plan.blocks.scalar_blocks()[0].clone();
+    block.rows.push(3);
+    block.y_indices.push(3);
+    let tearing = block.tearing.as_mut().unwrap();
+    tearing.tear_y_indices.push(3);
+    tearing.residual_rows.push(3);
+    model.plan.blocks = vec![block].into();
+    let block = &model.plan.blocks.scalar_blocks()[0];
+    let initial = [10.0, 0.0, 0.0, 0.0];
+    let mut y = initial;
+    let update = tearing::project_torn_algebraic_block(
+        &model,
+        &mut y,
+        &[],
+        0.0,
+        TornBlock {
+            index: 0,
+            tearing: block.tearing.as_ref().unwrap(),
+        },
+        1e-8,
+        true,
+    )
+    .unwrap()
+    .expect("the reduced point is available");
+    assert!(update.changed && !update.settled);
+    assert!(
+        (y[1] - 0.05).abs() > 1e-8,
+        "the rounded voltage still loses current accuracy"
+    );
+    assert!((y[3] - 1e-6).abs() < 1e-10);
+    let mut y = initial;
+    project_algebraics_with_plan_certified(
+        &model,
+        &model.plan,
+        &mut y,
+        AlgebraicProjectionArgs {
+            parameters: &[],
+            time: 0.0,
+            state_count: 0,
+            tolerance: 1e-8,
+        },
+        ALGEBRAIC_PROJECTION_MAX_ITERS,
+    )
+    .unwrap();
+    assert!(
+        (y[1] - 0.05).abs() < 1e-8 && (y[2] - 0.05).abs() < 1e-8,
+        "{y:?}"
+    );
+    assert!((y[3] + y[3] * y[3] - 1e-6).abs() < 1e-8);
 }

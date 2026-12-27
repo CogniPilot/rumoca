@@ -24,10 +24,9 @@
 //! by the reduced residual rows. Models that can batch the sweep into a single
 //! call override it; the per-row default here is the reference semantics.
 //!
-//! The torn solve is a strict refinement: it either converges the block and
-//! reports it settled, or it declines (restoring the incoming values) and the
-//! caller falls back to the dense block Newton, so no block that solved before
-//! can regress.
+//! A torn solve can settle the block, pass a reduced solution requiring
+//! full-coordinate refinement to the block Newton solve, or decline and
+//! restore the incoming point.
 
 use nalgebra::DMatrix;
 use rumoca_ir_solve as solve;
@@ -48,10 +47,8 @@ use rumoca_eval_solve::projection_policy::{
 
 /// Attempt the torn solve of one coupled block.
 ///
-/// Returns `Ok(Some(update))` when the block converged (with `update.settled`
-/// set) and `Ok(None)` when the torn solve could not proceed, in which case
-/// `y` is restored to the values it held on entry and the caller solves the
-/// block densely.
+/// An unsettled update is a reduced solution that still needs full Newton
+/// refinement. A decline (`None`) restores every incoming value.
 pub(super) fn project_torn_algebraic_block<M: ImplicitProjectionModel>(
     model: &M,
     y: &mut [f64],
@@ -128,6 +125,7 @@ pub(super) fn project_torn_algebraic_block<M: ImplicitProjectionModel>(
             tol,
             certify_coordinates,
             previous_trial_base.as_ref().unwrap_or(&snapshot),
+            step_scales.is_some(),
         );
         match step.inspect_err(|_| snapshot.restore(tearing, y))? {
             TornStep::Settled => {
@@ -147,6 +145,12 @@ pub(super) fn project_torn_algebraic_block<M: ImplicitProjectionModel>(
                 previous_trial_base = Some(base);
                 residual = next;
                 step_scales = scales;
+            }
+            TornStep::Refine => {
+                return Ok(Some(ProjectionBlockUpdate {
+                    changed: moved,
+                    settled: false,
+                }));
             }
             TornStep::Decline => {
                 snapshot.restore(tearing, y);
@@ -187,6 +191,8 @@ enum TornStep {
     /// A new trial point and its pre-sweep causal values. Only an exact
     /// Newton step supplies row scales for the next convergence check.
     Advanced(Vec<f64>, Option<Vec<f64>>, TornValues),
+    /// The reduced point still needs a correction in the original coordinates.
+    Refine,
     /// The torn solve cannot proceed; the caller falls back to the dense solve.
     Decline,
 }
@@ -209,6 +215,7 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
     tol: f64,
     certify_coordinates: bool,
     previous_sweep_base: &TornValues,
+    stepped: bool,
 ) -> Result<TornStep, RuntimeSolveError> {
     let tearing = block.tearing;
     // A residual that is exactly zero rowwise satisfies every positive scaled
@@ -238,7 +245,7 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
         }
         return sweep_singular_seed(model, (y, p, t), tearing, &jacobian, variable_scales, base);
     }
-    let delta = scaled_newton_delta(ScaledNewtonSystem {
+    let system = ScaledNewtonSystem {
         revision: None,
         jacobian: &jacobian.residual,
         residual,
@@ -246,11 +253,13 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
         variable_scales,
         structure: None,
         tolerance: tol,
-    });
+    };
+    let delta = scaled_newton_delta(system);
     let Some(delta) = delta.filter(|delta| delta.iter().all(|value| value.is_finite())) else {
         return Ok(TornStep::Decline);
     };
     let step = LineSearchStep {
+        chord: (certify_coordinates && !converged && delta.len() > 1).then_some(system),
         base: &base,
         delta: delta.as_slice(),
         row_scales: &row_scales,
@@ -284,6 +293,13 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
         } else {
             TornStep::Settled
         });
+    }
+    // Reconstructing a sensitive coordinate from a tear displaced by
+    // a few ulps can alternate between inaccurate values indefinitely.
+    // Correct the complete block at this point instead of repeating the
+    // same back-substitution or discarding the Newton progress.
+    if stepped && converged && correction.converged() && !keep && !step.stalled() {
+        return Ok(TornStep::Refine);
     }
     match line_search(model, y, p, t, tearing, step)? {
         Some(next) => Ok(TornStep::Advanced(next, Some(row_scales), base)),
@@ -514,9 +530,8 @@ fn tangent_reduced_jacobian(
 }
 
 /// Backtracking line search along the reduced Newton direction. Accepts the
-/// first step that reaches tolerance or removes `TORN_SUFFICIENT_DECREASE *
-/// alpha` of the scaled residual norm, returning the residual at the accepted
-/// point. Each halving is counted at the projection site.
+/// first trial that reaches tolerance or demonstrates sufficient decrease.
+/// Each halving is counted at the projection site.
 fn line_search<M: ImplicitProjectionModel>(
     model: &M,
     y: &mut [f64],
@@ -527,12 +542,7 @@ fn line_search<M: ImplicitProjectionModel>(
 ) -> Result<Option<Vec<f64>>, RuntimeSolveError> {
     for _ in 0..TORN_BACKTRACK_STEPS {
         // Halving cannot recover progress once every tear update rounds away.
-        if step
-            .delta
-            .iter()
-            .enumerate()
-            .all(|(tear, &delta)| step.base.tear(tear) + step.alpha * delta == step.base.tear(tear))
-        {
+        if step.stalled() {
             break;
         }
         if let Some(residual) = line_search_step(model, y, p, t, tearing, &step)? {
@@ -548,12 +558,42 @@ fn line_search<M: ImplicitProjectionModel>(
 /// One backtracking candidate: the base point, Newton direction, acceptance
 /// scales, and the step fraction under trial.
 struct LineSearchStep<'a> {
+    chord: Option<ScaledNewtonSystem<'a>>,
     base: &'a TornValues,
     delta: &'a [f64],
     row_scales: &'a [f64],
     before: f64,
     tol: f64,
     alpha: f64,
+}
+
+impl LineSearchStep<'_> {
+    fn stalled(&self) -> bool {
+        self.delta.iter().enumerate().all(|(tear, &delta)| {
+            let current = self.base.tear(tear);
+            current + self.alpha * delta == current
+        })
+    }
+
+    fn sufficient_decrease(&self, before: f64, after: f64) -> bool {
+        before.is_finite() && after <= (1.0 - TORN_SUFFICIENT_DECREASE * self.alpha) * before
+    }
+
+    /// Compare both residuals in the same coordinates, using the Jacobian
+    /// and scales at the base point. This test only advances the iteration.
+    /// The next point still needs its own Jacobian and recovery checks.
+    fn chord_decreased(&self, residual: &[f64]) -> bool {
+        let Some(system) = self.chord.filter(|_| self.alpha == 1.0) else {
+            return false;
+        };
+        let Some(next) = scaled_newton_delta(ScaledNewtonSystem { residual, ..system }) else {
+            return false;
+        };
+        self.sufficient_decrease(
+            scaled_residual_norm(self.delta, system.variable_scales),
+            scaled_residual_norm(next.as_slice(), system.variable_scales),
+        )
+    }
 }
 
 fn recovered_correction_converged<M: ImplicitProjectionModel>(
@@ -660,7 +700,8 @@ fn line_search_step<M: ImplicitProjectionModel>(
     let norm = scaled_residual_norm(&residual, step.row_scales);
     let accepted = norm.is_finite()
         && (scaled_residual_converged(&residual, step.row_scales, step.tol)
-            || norm <= (1.0 - TORN_SUFFICIENT_DECREASE * step.alpha) * step.before);
+            || step.sufficient_decrease(step.before, norm)
+            || step.chord_decreased(&residual));
     Ok(accepted.then_some(residual))
 }
 

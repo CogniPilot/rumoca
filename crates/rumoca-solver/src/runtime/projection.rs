@@ -888,8 +888,8 @@ fn begin_block_call(site: Option<usize>, rows: usize) -> Option<super::fallbacks
 
 /// Solve a coupled block by its constructor-provided tearing when one is
 /// present. The torn solve iterates Newton over the tear variables and recovers
-/// the rest by exact back-substitution; it either converges the block or
-/// declines and restores `y`, so the dense path stays a faithful fallback.
+/// the rest by exact back-substitution. An unsettled update needs a
+/// correction in the complete system. A decline restores the incoming point.
 fn try_torn_algebraic_block<M: ImplicitProjectionModel>(
     model: &M,
     y: &mut [f64],
@@ -985,7 +985,7 @@ fn project_algebraic_block<M: ImplicitProjectionModel>(
     // and corpus-pin gates rather than by any runtime cross-check (there is no
     // second ground truth to compare against, and re-solving densely would give
     // back the cost the tearing removes).
-    if let Some(update) = try_torn_algebraic_block(
+    let reduced = try_torn_algebraic_block(
         model,
         y,
         p,
@@ -993,7 +993,8 @@ fn project_algebraic_block<M: ImplicitProjectionModel>(
         (block_index, block),
         tol,
         certify_coordinates,
-    )? {
+    )?;
+    if let Some(update) = reduced.filter(|update| update.settled) {
         return Ok(update);
     }
     if block.tearing.is_some() {
@@ -1012,7 +1013,7 @@ fn project_algebraic_block<M: ImplicitProjectionModel>(
     {
         return Ok(update);
     }
-    project_algebraic_residual_block(
+    let mut update = project_algebraic_residual_block(
         model,
         y,
         p,
@@ -1020,7 +1021,9 @@ fn project_algebraic_block<M: ImplicitProjectionModel>(
         (block, block_index),
         policy,
         declined_residual,
-    )
+    )?;
+    update.changed |= reduced.is_some_and(|prior| prior.changed);
+    Ok(update)
 }
 
 /// `known` is the one-row residual a declined singleton assignment already

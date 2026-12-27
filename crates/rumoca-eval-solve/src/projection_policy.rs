@@ -56,6 +56,8 @@ pub const TORN_BACKTRACK_STEPS: usize = 24;
 /// this decrease halves the step instead, and the halved step lands at the root
 /// of such a characteristic. A smooth residual near its root loses far more than
 /// half its norm in a full Newton step, so the full step stays accepted there.
+/// Coupled certified solves may prove the same full-step decrease in the
+/// scaled correction norm, using one linearization for both residuals.
 pub const TORN_SUFFICIENT_DECREASE: f64 = 0.5;
 
 /// Fraction of its scaled tolerance a converged Newton correction must exceed,

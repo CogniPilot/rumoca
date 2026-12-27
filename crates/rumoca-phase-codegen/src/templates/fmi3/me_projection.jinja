@@ -1172,8 +1172,19 @@ typedef struct { bool known; double value; } RmcKnownRow;
     for (size_t col = 0; col < k; ++col) { bool zero = true; for (size_t row = 0; row < k; ++row) zero &= jac[row * k + col] == 0.0; if (zero) return 0; }
     return 1;
 }
+/* An optional full-step merit test. The old step-scale buffer is free
+   until rmc_torn_newton advances and writes the next scales into it. */
+typedef struct { const double* jac; const double* vscale; double* correction; } RmcTornChord;
+{{ q }} bool rmc_torn_decrease(double before, double after, double alpha) {
+    return isfinite(before) && after <= (1.0 - RMC_TORN_DECREASE * alpha) * before;
+}
+{{ q }} bool rmc_torn_stalled(const RmcBlock* b, const double* base, const double* delta, double alpha) {
+    const size_t k = RMC_BS(b, k); const size_t* const tear = RMC_BP(b, tear_col);
+    for (size_t c = 0; c < k; ++c) if (base[tear[c]] + alpha * delta[c] != base[tear[c]]) return false;
+    return true;
+}
 /* tearing.rs: line_search_step; -1 error, 0 rejected, 1 accepted */
-{{ q }} int rmc_torn_trial(ModelInstance* m, const RmcBlock* b, const double* base, const double* delta, double alpha, const double* rscale, double before, double* residual) {
+{{ q }} int rmc_torn_trial(ModelInstance* m, const RmcBlock* b, const double* base, const double* delta, double alpha, const double* rscale, double before, double* residual, const RmcTornChord* chord) {
     const size_t b_k = RMC_BS(b, k); const size_t* const b_tear_col_pool = RMC_BP(b, tear_col); const size_t* const b_y_pool = RMC_BP(b, y);
     rmc_restore(m, b, base);
     for (size_t c = 0; c < b_k; ++c) {
@@ -1185,7 +1196,14 @@ typedef struct { bool known; double value; } RmcKnownRow;
     if (swept <= 0) return swept;
     if (!rmc_all_finite(residual, b_k)) return 0;
     double norm = rmc_scaled_norm(residual, rscale, b_k);
-    return isfinite(norm) && (rmc_scaled_converged(m->rmc_tol, residual, rscale, b_k) || norm <= (1.0 - RMC_TORN_DECREASE * alpha) * before) ? 1 : 0;
+    if (!isfinite(norm)) return 0;
+    if (rmc_scaled_converged(m->rmc_tol, residual, rscale, b_k) || rmc_torn_decrease(before, norm, alpha)) return 1;
+    if (!chord || alpha != 1.0) return 0;
+    int solved = rmc_scaled_newton_delta(m, chord->jac, b_k, residual, rscale, chord->vscale, chord->correction);
+    if (solved != 1) return solved;
+    double old_norm = rmc_scaled_norm(delta, chord->vscale, b_k);
+    double new_norm = rmc_scaled_norm(chord->correction, chord->vscale, b_k);
+    return rmc_torn_decrease(old_norm, new_norm, alpha) ? 1 : 0;
 }
 /* converged_correction.rs: Correction::significant */
 {{ q }} bool rmc_correction_significant(double tol, const double* delta, const double* scales, size_t n) {
@@ -1217,7 +1235,7 @@ typedef struct { bool known; double value; } RmcKnownRow;
     RMC_MARK;
     double* trial = rmc_dalloc(m, b_k + 1);
     if (!trial) { RMC_RELEASE; return rmc_exhausted(m); }
-    int accepted = rmc_torn_trial(m, b, base, delta, 1.0, rscale, before, trial);
+    int accepted = rmc_torn_trial(m, b, base, delta, 1.0, rscale, before, trial, NULL);
     int converged = accepted;
     for (size_t i = 0; accepted == 1 && i < b_ncausal; ++i) {
         double moved = m->y[b_causal_target_pool[i]] - base[b_causal_col_pool[i]];
@@ -1228,16 +1246,14 @@ typedef struct { bool known; double value; } RmcKnownRow;
     RMC_RELEASE; return converged;
 }
 /* tearing.rs: line_search; -1 error, 0 declined (y at base), 2 advanced */
-{{ q }} int rmc_torn_line_search(ModelInstance* m, const RmcBlock* b, const double* base, const double* delta, const double* rscale, double before, double* residual) {
-    const size_t b_k = RMC_BS(b, k); const size_t* const b_tear_col_pool = RMC_BP(b, tear_col);
+{{ q }} int rmc_torn_line_search(ModelInstance* m, const RmcBlock* b, const double* base, const double* delta, const double* rscale, double before, double* residual, const RmcTornChord* chord) {
+    const size_t b_k = RMC_BS(b, k);
     RMC_MARK; double alpha = 1.0; int result = 0;
     double* next = rmc_dalloc(m, b_k + 1);
     if (!next) { RMC_RELEASE; return rmc_exhausted(m); }
     for (int step = 0; step < RMC_TORN_BACKTRACKS; ++step) {
-        bool stalled = true;
-        for (size_t c = 0; c < b_k; ++c) if (base[b_tear_col_pool[c]] + alpha * delta[c] != base[b_tear_col_pool[c]]) stalled = false;
-        if (stalled) break;
-        int accepted = rmc_torn_trial(m, b, base, delta, alpha, rscale, before, next);
+        if (rmc_torn_stalled(b, base, delta, alpha)) break;
+        int accepted = rmc_torn_trial(m, b, base, delta, alpha, rscale, before, next, chord);
         if (accepted < 0) { result = -1; break; }
         if (accepted == 1) { for (size_t i = 0; i < b_k; ++i) residual[i] = next[i]; result = 2; break; }
         alpha *= 0.5;
@@ -1248,8 +1264,8 @@ typedef struct { bool known; double value; } RmcKnownRow;
 /* tearing.rs: advance_torn_newton; an exactly zero residual settles an
    uncertified refresh. An advanced step leaves its row scales in `step_scales`.
    -1 error, 0 declined, 1 settled, 2 advanced, 3 corrected (certified, y
-   moved by the converged correction above its floor) */
-{{ q }} int rmc_torn_newton(ModelInstance* m, const RmcBlock* b, double* residual, const double* vscale, double* step_scales) {
+   moved by the converged correction above its floor), 4 needs full correction */
+{{ q }} int rmc_torn_newton(ModelInstance* m, const RmcBlock* b, double* residual, const double* vscale, double* step_scales, bool stepped) {
     const size_t b_k = RMC_BS(b, k); const size_t b_n = RMC_BS(b, n); const size_t b_ncausal = RMC_BS(b, ncausal);
     if (!m->rmc_certify && rmc_all_zero(residual, b_k)) return 1;
     RMC_MARK; size_t k = b_k; int result = 0;
@@ -1272,18 +1288,25 @@ typedef struct { bool known; double value; } RmcKnownRow;
             double before = rmc_scaled_norm(residual, rscale, k);
             result = 0;
             if (converged && !m->rmc_certify) result = 1;
-            else if (converged && rmc_scaled_converged(m->rmc_tol, delta, vscale, k) && rmc_recovered_converged(m->rmc_tol, b, base, recovered, delta)) {
+            else if (converged && rmc_scaled_converged(m->rmc_tol, delta, vscale, k)) {
                 bool keep = rmc_correction_significant(m->rmc_tol, delta, vscale, k);
-                result = rmc_causal_converged(m, b, base, delta, rscale, before, keep);
-                if (result == 1 && keep) result = 3;
+                if (rmc_recovered_converged(m->rmc_tol, b, base, recovered, delta)) {
+                    result = rmc_causal_converged(m, b, base, delta, rscale, before, keep);
+                    if (result == 1 && keep) result = 3;
+                }
+                if (result == 0 && stepped && !keep && !rmc_torn_stalled(b, base, delta, 1.0)) result = 4;
             }
-            if (result == 0) result = rmc_torn_line_search(m, b, base, delta, rscale, before, residual);
+            if (result == 0) {
+                RmcTornChord chord = {jac, vscale, step_scales};
+                bool coupled = m->rmc_certify && !converged && k > 1;
+                result = rmc_torn_line_search(m, b, base, delta, rscale, before, residual, coupled ? &chord : NULL);
+            }
             if (result == 2) memcpy(step_scales, rscale, k * sizeof(double));
         }
     }
     RMC_RELEASE; return result;
 }
-/* tearing.rs: project_torn_algebraic_block; -1 error, 0 declined (y restored), 1 settled */
+/* tearing.rs: project_torn_algebraic_block; -1 error, 0 declined (y restored), 1 settled, 2 refine in full coordinates */
 {{ q }} int rmc_project_torn(ModelInstance* m, const RmcBlock* b, RmcUpdate* update) {
     const size_t b_k = RMC_BS(b, k); const size_t b_n = RMC_BS(b, n); const size_t* const b_y_pool = RMC_BP(b, y); const size_t* const b_tear_col_pool = RMC_BP(b, tear_col);
     RMC_MARK; size_t k = b_k; int result = 0;
@@ -1305,9 +1328,10 @@ typedef struct { bool known; double value; } RmcKnownRow;
                    if it had moved before the step that applies it. */
                 bool moved = false;
                 for (size_t i = 0; i < b_n; ++i) if (m->y[b_y_pool[i]] != snapshot[i]) moved = true;
-                int step = !m->rmc_certify && stepped && rmc_scaled_converged(m->rmc_tol, residual, step_scales, k) ? 1 : rmc_torn_newton(m, b, residual, vscale, step_scales);
+                int step = !m->rmc_certify && stepped && rmc_scaled_converged(m->rmc_tol, residual, step_scales, k) ? 1 : rmc_torn_newton(m, b, residual, vscale, step_scales, stepped);
                 if (step == 2) stepped = true;
                 if (step < 0) { rmc_restore(m, b, snapshot); RMC_RELEASE; return -1; }
+                if (step == 4) { update->changed = moved; update->settled = false; RMC_RELEASE; return 2; }
                 if (step == 3) { update->changed = moved; update->settled = true; RMC_RELEASE; return 1; }
                 if (step == 1) {
                     update->changed = false;
@@ -2062,8 +2086,15 @@ RMC_COLD {{ q }} int rmc_nudge(ModelInstance* m, const RmcBlock* b, const double
         return rmc_project_affine(m, b, update);
     }
     if (RMC_BS(b, torn)) {
-        if ((handled = rmc_project_torn(m, b, update)) != 0) return handled < 0 ? handled : 0;
+        handled = rmc_project_torn(m, b, update);
+        if (handled < 0 || handled == 1) return handled < 0 ? handled : 0;
         rmc_fb_note(m, b->id);
+        if (handled == 2) {
+            bool moved = update->changed;
+            int result = rmc_project_dense(m, b, &declined, update);
+            update->changed |= moved;
+            return result;
+        }
     }
     if (!singleton_tried && (handled = rmc_project_singleton(m, b, update, &declined)) != 0) return handled < 0 ? handled : 0;
     return rmc_project_dense(m, b, &declined, update);
