@@ -130,6 +130,11 @@ fn integration_controls_preserve_the_grid_and_require_the_reported_settings() {
     for (profile, method, flags) in [
         (Integration::Gbode, "gbode", ""),
         (
+            Integration::GbodeMaxStepSeconds(MaxStep::try_from(1e-4).unwrap()),
+            "gbode",
+            "-maxStepSize=1e-4",
+        ),
+        (
             Integration::MaxStepSeconds(MaxStep::try_from(2.5e-6).unwrap()),
             "dassl",
             "-maxStepSize=2.5e-6",
@@ -144,6 +149,9 @@ fn integration_controls_preserve_the_grid_and_require_the_reported_settings() {
         assert!(ordinary.validate(Some(&reply)).is_ok());
         assert!(request.validate(Some(&reply)).is_err());
         reply.method = Some(method.into());
+        if !flags.is_empty() {
+            assert!(request.validate(Some(&reply)).is_err());
+        }
         reply.simflags = Some(flags.into());
         assert_eq!(request.validate(Some(&reply)).unwrap(), 1e-8);
         assert_ne!(
@@ -151,11 +159,14 @@ fn integration_controls_preserve_the_grid_and_require_the_reported_settings() {
             Purpose::Comparison.relative("M", 1e-8, None),
         );
         assert!(request.options().contains("numberOfIntervals=4"));
-        assert!(
-            request
-                .options()
-                .contains(if flags.is_empty() { method } else { flags })
-        );
+        if method != "dassl" {
+            assert!(request.options().contains(method));
+        }
+        if flags.is_empty() {
+            assert!(!request.options().contains("simflags="));
+        } else {
+            assert!(request.options().contains(flags));
+        }
         assert!(Request::tighter(&reply, 1e-10, control).is_none());
     }
 }

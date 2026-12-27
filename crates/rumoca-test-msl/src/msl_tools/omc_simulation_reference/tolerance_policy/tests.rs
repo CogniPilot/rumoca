@@ -71,7 +71,7 @@ fn policy_rejects_unreviewable_or_ambiguous_settings() {
 }
 
 #[test]
-fn integration_investigations_must_change_one_known_solver_setting() {
+fn integration_investigations_require_one_checked_profile() {
     let read = |row| {
         parse(
             &json!({
@@ -83,7 +83,11 @@ fn integration_investigations_must_change_one_known_solver_setting() {
     };
     let mut row = json!(target());
     row["investigation"] = json!("openmodelica");
-    for profile in [json!("gbode"), json!({"max_step_seconds": 2.5e-6})] {
+    for profile in [
+        json!("gbode"),
+        json!({"max_step_seconds": 2.5e-6}),
+        json!({"gbode_max_step_seconds": 1e-4}),
+    ] {
         row["integration"] = profile;
         assert!(read(row.clone()).is_ok());
         let mut combined = row.clone();
@@ -91,8 +95,10 @@ fn integration_investigations_must_change_one_known_solver_setting() {
         assert!(read(combined).is_err());
     }
     for invalid in [json!(0), json!(-1e-6), json!("1e-6 -otherFlag")] {
-        row["integration"] = json!({"max_step_seconds": invalid});
-        assert!(read(row.clone()).is_err());
+        for key in ["max_step_seconds", "gbode_max_step_seconds"] {
+            row["integration"] = json!({(key): invalid});
+            assert!(read(row.clone()).is_err());
+        }
     }
     row["integration"] = json!("gbode -otherFlag");
     assert!(read(row).is_err());

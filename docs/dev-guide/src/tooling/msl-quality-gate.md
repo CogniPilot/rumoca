@@ -502,7 +502,7 @@ original trace. A missing or mismatched rerun leaves a missing reference.
 trace and timing beside the selected `comparison_reference`.
 `sim_trace_comparison.json` records the override on each affected score.
 
-An `openmodelica` investigation can vary one solver setting on untimed
+An `openmodelica` investigation can select one solver profile on untimed
 reruns when the original experiment uses DASSL with no simulation flags.
 
 | Policy field | Effect on the independent OMC run |
@@ -510,6 +510,7 @@ reruns when the original experiment uses DASSL with no simulation flags.
 | `"jacobian": "internal_numerical"` | Request `-jacobian=internalNumerical`. |
 | `"integration": {"max_step_seconds": 2.5e-6}` | Set `-maxStepSize` to a finite positive value in seconds. The requested output grid stays fixed. |
 | `"integration": "gbode"` | Request OMC's GBODE solver with `method="gbode"`. |
+| `"integration": {"gbode_max_step_seconds": 1e-4}` | Use GBODE with a maximum internal step in seconds. Keep the same output interval and verify both the method and step limit. |
 
 The harness verifies the reported method, flags, tolerance and output
 grid. Omitting `tolerance` preserves the timed trajectory for scoring

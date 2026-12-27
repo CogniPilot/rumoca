@@ -53,6 +53,14 @@
       "reason": "OMC a96aa1a-cmake. Keep the original comparison. The 1e-8 confirmation stalls near 0.02 s with the default Jacobian. The internal numerical Jacobian completes the same 100000 intervals."
     },
     {
+      "model_name": "Modelica.Electrical.Machines.Examples.SynchronousMachines.SMPM_Braking",
+      "tolerance": 1e-12,
+      "integration": {"gbode_max_step_seconds": 1e-4},
+      "channel": "voltageQuasiRMSSensor.ToSpacePhasor1.zero",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. Default DASSL misses five requested output times starting at 0.0001 s. GBODE with steps bounded by the output interval returns the complete grid at 1e-12 and 1e-14. The voltage changes by less than 0.00139 V between refinements."
+    },
+    {
       "model_name": "Modelica.Electrical.Machines.Examples.Transformers.TransformerTestbench",
       "tolerance": 1e-10,
       "channel": "electricalPowerSensorS.Q",

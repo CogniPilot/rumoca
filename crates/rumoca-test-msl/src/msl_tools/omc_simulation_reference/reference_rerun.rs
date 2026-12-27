@@ -54,6 +54,7 @@ impl TryFrom<f64> for MaxStep {
 pub(super) enum Integration {
     MaxStepSeconds(MaxStep),
     Gbode,
+    GbodeMaxStepSeconds(MaxStep),
 }
 
 /// A compiler change is eligible only for its recorded failure mode.
@@ -120,6 +121,9 @@ impl Control {
                 format!("maxStep{step:e}")
             }
             Self::Integration(Integration::Gbode) => "gbode".into(),
+            Self::Integration(Integration::GbodeMaxStepSeconds(MaxStep(step))) => {
+                format!("gbodeMaxStep{step:e}")
+            }
             Self::Compiler(CompilerWorkaround::DisableSimplifyIfEquations) => {
                 "withoutSimplifyIfEquations".into()
             }
@@ -129,28 +133,39 @@ impl Control {
 
     fn solver_option(self) -> Option<SolverOption> {
         match self {
-            Self::Jacobian(method) => {
-                Some(SolverOption::Flag(format!("-jacobian={}", method.method())))
+            Self::Jacobian(method) => Some(SolverOption::Dassl(format!(
+                "-jacobian={}",
+                method.method()
+            ))),
+            Self::Integration(Integration::MaxStepSeconds(step)) => {
+                Some(SolverOption::Dassl(step.flag()))
             }
-            Self::Integration(Integration::MaxStepSeconds(MaxStep(step))) => {
-                Some(SolverOption::Flag(format!("-maxStepSize={step:e}")))
+            Self::Integration(Integration::Gbode) => Some(SolverOption::Gbode(None)),
+            Self::Integration(Integration::GbodeMaxStepSeconds(step)) => {
+                Some(SolverOption::Gbode(Some(step)))
             }
-            Self::Integration(Integration::Gbode) => Some(SolverOption::Method("gbode")),
             Self::Compiler(_) => None,
         }
     }
 
     pub(super) fn solver_description(self) -> Option<String> {
         self.solver_option().map(|setting| match setting {
-            SolverOption::Flag(flag) => format!("DASSL with `{flag}`"),
-            SolverOption::Method(method) => format!("OMC's `{method}` integrator"),
+            SolverOption::Dassl(flag) => format!("DASSL with `{flag}`"),
+            SolverOption::Gbode(None) => "OMC's `gbode` integrator".into(),
+            SolverOption::Gbode(Some(step)) => format!("GBODE with `{}`", step.flag()),
         })
     }
 }
 
+impl MaxStep {
+    fn flag(self) -> String {
+        format!("-maxStepSize={:e}", self.0)
+    }
+}
+
 enum SolverOption {
-    Flag(String),
-    Method(&'static str),
+    Dassl(String),
+    Gbode(Option<MaxStep>),
 }
 
 impl SolverOption {
@@ -158,15 +173,17 @@ impl SolverOption {
         if settings.method.as_deref() != Some("dassl") || settings.simflags.as_deref() != Some("") {
             return None;
         }
-        match self {
-            Self::Flag(flags) => {
-                options.push_str(&format!(", simflags=\"{flags}\""));
-                settings.simflags = Some(flags);
+        let flags = match self {
+            Self::Dassl(flag) => Some(flag),
+            Self::Gbode(step) => {
+                options.push_str(", method=\"gbode\"");
+                settings.method = Some("gbode".into());
+                step.map(MaxStep::flag)
             }
-            Self::Method(method) => {
-                options.push_str(&format!(", method=\"{method}\""));
-                settings.method = Some(method.into());
-            }
+        };
+        if let Some(flags) = flags {
+            options.push_str(&format!(", simflags=\"{flags}\""));
+            settings.simflags = Some(flags);
         }
         Some(())
     }
