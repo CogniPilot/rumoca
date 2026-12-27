@@ -44,11 +44,18 @@
       "reason": "OMC a96aa1a-cmake. Three-phase reactive power changes by 0.00730 var at 0.0009 s. A 100-fold refinement changes the regular grid by at most 0.000004 var."
     },
     {
+      "model_name": "Modelica.Fluid.Examples.AST_BatchPlant.Test.TwoTanks",
+      "tolerance": 1e-11,
+      "channel": "tank1.medium.h",
+      "investigation": "unresolved",
+      "reason": "OMC a96aa1a-cmake. The draining tank should stay at 209200 J/kg. Default DASSL drifts by 0.0267 J/kg. The 1e-11 and 1e-13 runs both stay within 7e-7 J/kg of the invariant. MSL declares only StopTime. Track the separate Rumoca drift at default tolerance."
+    },
+    {
       "model_name": "Modelica.Fluid.Examples.IncompressibleFluidNetwork",
-      "tolerance": 1e-8,
+      "tolerance": 1e-9,
       "channel": "pipe1.mediums[1].T",
       "investigation": "unresolved",
-      "reason": "OMC a96aa1a-cmake. The temperature of the first pipe volume changes by 0.000388 K at 3.2 s. A 100-fold refinement changes the grid by at most 0.0000031 K. Investigate the remaining thermal transient separately."
+      "reason": "OMC a96aa1a-cmake. The temperature of the first pipe volume changes by 0.000386 K at 3.2 s. Refining from 1e-9 to 1e-11 changes the grid by at most 5.11e-7 K. Investigate the remaining thermal transient separately."
     },
     {
       "model_name": "Modelica.Magnetic.FluxTubes.Examples.Hysteresis.InductorWithHysteresis",
