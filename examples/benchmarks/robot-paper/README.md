@@ -43,14 +43,20 @@ newer changes. Rerun the acquisition on the publication revision.
   A compares the first build on CPU cores 12–17. B uses revised
   projection and Cholesky helpers on cores 16–17 with GPU monitoring.
   A later replication (C) uses B’s physics, the same core affinity and
-  a shared fused ELU and bias pullback on both arms. C is supplied for
-  follow-up analysis. Table 5 reports the two earlier series. All three
-  use the launch settings in `g1-deployment.toml`. Compare backends
-  within a series. Hardware load changed between acquisitions.
+  a shared fused ELU and bias pullback on both arms. These three use
+  `g1-deployment.toml`. Replication D uses `g1-cached-panels.toml` for
+  Rumoca and the same arithmetic-aware projection on both learners. The
+  learner keeps the tensor-core path when cuBLAS selects TF32. With
+  4,096 worlds, D measured 464,251 transitions/s for Rumoca and 437,465
+  for the NablaEngine backend (1.061×, paired 95% interval 1.047–1.080).
+  With one world the corresponding rates were 1,330 and 1,251 (1.063×).
+  Table 5 reports A and B. C and D are follow-ups. Compare backends
+  within a series. Hardware load and the shared learner changed between
+  acquisitions, so cross-series differences cannot isolate a layout effect.
 - `g1-ppo-inputs.tsv` identifies the starting tensors, external library,
   captured references and compiled modules. `g1-ppo-checks.tsv` records
   matched SHA-256 digests, including a digest of the whole list of 379
-  files. The two backends in all three series gave the same list for the
+  files. The two backends in all four series gave the same list for the
   same width and seed. The summary also records the reward, falls,
   maximum parameter change and flag count checked across all 40 timed
   samples for each width and seed.
