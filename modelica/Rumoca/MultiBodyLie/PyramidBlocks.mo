@@ -27,13 +27,16 @@ package PyramidBlocks "Compact joint limits and friction pyramids on a floating 
     input Real x, power, mid, low, high;
     output Real impedance;
   protected
-    Real t, lower, upper, blend;
+    Real t, lower, upper, blend, raw;
   algorithm
     t := min(x,1.0);
     lower := impedancePower(t,power)/impedancePower(mid,power-1);
     upper := 1-impedancePower(1-t,power)/impedancePower(1-mid,power-1);
     blend := if power == 1 then t else if t <= mid then lower else upper;
-    impedance := if x >= 1 then high else min(high,max(low,fma(blend,high-low,low)));
+    raw := fma(blend,high-low,low);
+    // Float rounding can put an interior value exactly on either plateau.
+    // Preserve its derivative unless the guard actually clips the blend.
+    impedance := if x >= 1 or raw > high then high else if raw < low then low else raw;
   end blendImpedance;
 
   function positiveCoefficients "Smooth branches for the checked time and impedance parameters"

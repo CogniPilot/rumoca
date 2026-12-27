@@ -3,9 +3,9 @@
 
 //! Compile a held-control Modelica interval and compare its GPU state with the reference.
 use super::{
-    CallPrecision, checked, compile_with_roots,
+    checked, compile_with_roots,
+    g1_deployment::{Policy, Program, stage},
     machine_code::instruction_hash,
-    prepare_resident_target,
     resident_sources::{modelica, subset},
 };
 use crate::benchmark_cmd::compute::tune;
@@ -22,7 +22,6 @@ use std::{
     process::Command,
     time::Instant,
 };
-use toml::{Table, Value};
 
 #[derive(clap::Args, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Args {
@@ -171,6 +170,7 @@ pub(super) fn sources(root: &Path, output: &Path, msl: &Path, full: bool) -> Res
             "MultiBodyLie/PyramidBlocks.mo",
             "MultiBodyLie/PyramidSteps.mo",
             "MultiBodyLie/HingeSteps.mo",
+            "MultiBodyLie/HingeSensitivity.mo",
         ],
     )?;
     subset(
@@ -189,78 +189,6 @@ pub(super) fn sources(root: &Path, output: &Path, msl: &Path, full: bool) -> Res
     let standard = local.join("Modelica");
     subset(&msl_package, &standard, icons)?;
     Ok(vec![library, entities, standard])
-}
-
-fn stage(root: &Path, fixture: &Path, target: &Path, binding: &str, args: &Args) -> Result<()> {
-    prepare_resident_target(
-        root,
-        fixture,
-        target,
-        CallPrecision::Binary32Wide,
-        binding,
-        &[],
-    )?;
-    if args.split {
-        let entry = target.join(format!("{binding}.jinja"));
-        let printer = root.join(
-            "crates/rumoca-phase-codegen/src/templates/cuda-ode/batch/resident_pair.cu.jinja",
-        );
-        let mut combined = fs::read_to_string(&entry)?;
-        if args.tiled {
-            let templates = root.join(super::NEWTON_TEMPLATES);
-            let mut units = vec!["operators", "factor", "blocks", "solve"];
-            if args.tree {
-                combined.insert_str(0, "{% set project_primal_calls = true %}\n");
-                combined.push_str("\n{% set pair_compact_columns = true %}\n");
-                units.extend(["tree", "dynamics", "contacts", "assembly"]);
-            }
-            combined.push_str("\n{% set pair_update_fold = true %}\n");
-            combined.push_str("\n{% macro pair_operators(fields,pair_launch) %}\n");
-            for unit in units {
-                let path = templates.join(format!("pyramid_{unit}.cuh.jinja"));
-                combined.push('\n');
-                combined.push_str(
-                    &fs::read_to_string(&path).with_context(|| path.display().to_string())?,
-                );
-            }
-            combined.push_str("\n{% endmacro %}\n");
-        }
-        combined.push('\n');
-        combined.push_str(&fs::read_to_string(printer)?);
-        fs::write(entry, combined)?;
-    }
-    let path = target.join("target.toml");
-    let mut manifest: Table = fs::read_to_string(&path)?.parse()?;
-    manifest.remove("partials");
-    if let Some(policy) = args.integer_deployment.as_deref() {
-        manifest["specialization"]["integer_deployment"] = Value::String(policy.to_owned());
-    }
-    manifest.insert("cuda_packed_calls".into(), Value::Boolean(true));
-    if let Some(path) = &args.deployment {
-        let overrides: Table = fs::read_to_string(path)?.parse()?;
-        ensure!(
-            overrides.len() == 1
-                && overrides
-                    .get("cuda_maps")
-                    .and_then(Value::as_table)
-                    .is_some_and(|v| v.contains_key("pair")),
-            "ordered split deployment requires only a [cuda_maps.pair] policy"
-        );
-        manifest.extend(overrides);
-    }
-    if args.warp_maps {
-        manifest.insert(
-            "cuda_maps".into(),
-            Value::Table(
-                "min_points = 16\nwarp_scratch_bytes = 24576\nwarp_local_bytes = 16384".parse()?,
-            ),
-        );
-    }
-    let files = manifest["files"].as_array_mut().context("CUDA files")?;
-    files.retain(|file| file["path"].as_str() == Some(binding));
-    ensure!(files.len() == 1, "expected one CUDA entry");
-    fs::write(path, toml::to_string(&manifest)?)?;
-    Ok(())
 }
 
 fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
@@ -287,7 +215,24 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
     } else {
         ("g1_owners.cuh", "G1ConstrainedInterval")
     };
-    stage(root, &fixture, &args.output.join("target"), binding, args)?;
+    let program = match (args.tree, args.tiled, args.split) {
+        (true, _, _) => Program::Tree,
+        (_, true, _) => Program::Tiles,
+        (_, _, true) => Program::Split,
+        _ => Program::Single,
+    };
+    stage(
+        root,
+        &fixture,
+        &args.output.join("target"),
+        binding,
+        Policy {
+            program,
+            integer: args.integer_deployment.as_deref(),
+            deployment: args.deployment.as_deref(),
+            warp_maps: args.warp_maps,
+        },
+    )?;
     compile_with_roots(
         compiler,
         &args.output,

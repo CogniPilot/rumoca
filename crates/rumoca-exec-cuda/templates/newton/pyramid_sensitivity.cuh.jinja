@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Implicit reverse schedule adapted from NablaEngine, Copyright 2026 The NablaEngine Authors.
+// https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine/adjoint.py
+// A controller only carries the state and acceleration, never the solver
+// scratch. Reissue the producer on the backward pass for the same state.
+namespace rumoca_pyramid {
+using System = Layout<RmcExchange>;
+static_assert(System::compact && bodies <= 32);
+struct Sample {
+    float q[n+1],v[n],warm[n],u[n-6],friction,com[3];
+};
+struct Step {
+    float next[3*n+4],advanced[n];
+    __device__ const float* velocity() const { return next+n+1; }
+    __device__ const float* acceleration() const { return next+2*n+1; }
+};
+struct Seed {
+    float q[n+1],v[n];
+};
+struct Gradient {
+    Seed previous;
+    float u[n-6];
+};
+struct Dual {
+    float y[n],lambda[n],saturated[n-6];
+};
+extern "C" {
+__device__ __constant__ unsigned {{ model_name }}_dual_bytes = sizeof(Dual);
+}
+
+// Every world has its own error slot. A failed owner invalidates the
+// entire world, including contributions from lanes without active rows.
+__device__ __forceinline__ void finishStage(bool valid,int* status,int stage) {
+    const bool failed=__any_sync(mask,!valid);
+    if(failed && !threadIdx.x) status[blockIdx.x]=stage;
+}
+extern "C" __global__ void __launch_bounds__(32)
+{{ model_name }}_system(const Sample* inputs,RmcExchange* systems,int* status) {
+    const auto& x=inputs[blockIdx.x];
+    const int error=assemble(systems[blockIdx.x],x.q,x.v,x.u,&x.friction,x.com);
+    const bool failed=__any_sync(mask,error);
+    if(!threadIdx.x) status[blockIdx.x]=failed;
+}
+extern "C" __global__ void __launch_bounds__(32)
+{{ model_name }}_step(const Sample* inputs,RmcExchange* systems,Step* steps,int* status) {
+    if(status[blockIdx.x]) return;
+    const auto& x=inputs[blockIdx.x];
+    auto& z=steps[blockIdx.x];
+    auto& e=systems[blockIdx.x];
+    const int error=advance(e,x.q,x.v,x.warm,z.next,z.advanced,&e.tape);
+    finishStage(!error,status,2);
+}
+}

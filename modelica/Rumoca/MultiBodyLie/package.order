@@ -24,6 +24,7 @@ ColumnCholesky
 PyramidBlocks
 PyramidSteps
 HingeSteps
+HingeSensitivity
 UnilateralNewton
 FusedKinematics
 RootFrame

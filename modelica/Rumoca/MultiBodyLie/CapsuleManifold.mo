@@ -26,34 +26,47 @@ package CapsuleManifold "Zero-margin contacts for spheres, capsules and a horizo
     basis[3,:] := vectorProduct(normal,basis[2,:]);
   end frame;
 
-  function floorPoints "One sample per distinct end. Use the projected shaft when well conditioned"
+  function floorWitness "Evaluate a selected endpoint without repeating contact selection"
     input Real center[3], axis[3], halfLength, radius;
-    output Integer count;
-    output Real point[2,3], basis[2,3,3], gap[2];
-    output Integer slot[2];
+    input Integer endpoint "Zero-based endpoint in the manifold";
+    output Real witness[13] "Point, normal, both tangents and signed gap";
   protected
-    Real normal[3], tangent[3], endPoint[3], squared;
+    Real normal[3], tangent[3], endPoint[3], squared, gap;
   algorithm
-    count := 0;
-    point := zeros(2,3);
-    basis := zeros(2,3,3);
-    gap := zeros(2);
-    slot := fill(0,2);
     normal := {0,0,1};
     // The frame uses the unit axis, independently of the capsule length.
     tangent := {axis[1],axis[2],0};
     squared := dot3(tangent,tangent);
     tangent := if halfLength > 0 and sqrt(squared) >= 0.5
       then tangent/sqrt(squared) else {0,1,0};
+    endPoint := center+(1-2*endpoint)*(axis*halfLength);
+    gap := endPoint[3]-radius;
+    witness := cat(1,{endPoint[1],endPoint[2],endPoint[3]-fma(0.5,gap,radius)},
+      normal,tangent,vectorProduct(normal,tangent),{gap});
+  end floorWitness;
+
+  function floorPoints "One sample per distinct end. Use the projected shaft when well conditioned"
+    input Real center[3], axis[3], halfLength, radius;
+    output Integer count;
+    output Real point[2,3], basis[2,3,3], gap[2];
+    output Integer slot[2];
+  protected
+    Real witness[13];
+  algorithm
+    count := 0;
+    point := zeros(2,3);
+    basis := zeros(2,3,3);
+    gap := zeros(2);
+    slot := fill(0,2);
     for e in 1:(if halfLength > 0 then 2 else 1) loop
-      endPoint := center+(3-2*e)*(axis*halfLength);
-      if endPoint[3] < radius then
+      witness := floorWitness(center,axis,halfLength,radius,e-1);
+      if witness[13] < 0 then
         count := count+1;
-        gap[count] := endPoint[3]-radius;
-        point[count,:] := {endPoint[1],endPoint[2],endPoint[3]-fma(0.5,gap[count],radius)};
-        basis[count,1,:] := normal;
-        basis[count,2,:] := tangent;
-        basis[count,3,:] := vectorProduct(normal,tangent);
+        gap[count] := witness[13];
+        point[count,:] := witness[1:3];
+        basis[count,1,:] := witness[4:6];
+        basis[count,2,:] := witness[7:9];
+        basis[count,3,:] := witness[10:12];
         slot[count] := e-1;
       end if;
     end for;

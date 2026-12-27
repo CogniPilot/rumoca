@@ -28,6 +28,11 @@ struct alignas(16) Packed {
     Counts slot9;
     Rows slot10;
     Limits slot11;
+{% if tree_adjoint|default(false) %}
+    using Tape=Factors<sizeof(W)/sizeof(float),groups>;
+    Tape tape;
+    Hit witness[groups];
+{% endif %}
 };
 template<class E>
 __device__ __forceinline__ int issueLimits(E& e,const Vector<6>& motor,const float* v,int lane) {
@@ -69,6 +74,9 @@ __device__ __forceinline__ bool issueContact(Tree<E>& t,E& e,const Hit& h,const 
     unsigned long long bits=(static_cast<unsigned long long>(support>>1)<<6)|((support&1)?63:0);
     if(__popcll(bits)>width) return false;
     e.support[g]=bits;
+{% if tree_adjoint|default(false) %}
+    e.witness[g]=h;
+{% endif %}
     float partial[2][3]={};
 {% set packet = pair_launch.jacobian_store_width|default(1) %}
 {% if packet > 1 and (fields[4].value_type.dimensions[-1] % 4 != 0) %}

@@ -45,7 +45,7 @@
     ("CANDIDATE", ["real","real","boolean"], [[4],[4],[]], "real", [2], false),
     ("MANIFOLD", ["real","real","boolean"], [[8],[8],[]], "real", [28], false),
     ("INVERSEWEIGHT", ["real","real","boolean"], [[2],[],[]], "real", [1], false),
-] %}
+] + (extra_tree_signatures|default([])) %}
 {%- set model_name = "G1Split" %}
 {%- set pair_inputs = [[36],[35],[35],[29],[],[3]] %}
 {%- set pair_state = 3 %}

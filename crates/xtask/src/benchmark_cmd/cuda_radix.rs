@@ -14,6 +14,7 @@ pub(crate) mod binned;
 pub(crate) mod counter;
 pub(crate) mod free_prefix;
 mod g1;
+mod g1_deployment;
 mod g1_ppo;
 mod g1_pullback;
 mod machine_code;

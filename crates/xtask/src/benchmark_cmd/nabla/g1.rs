@@ -101,6 +101,15 @@ pub(crate) struct Capture {
 }
 
 impl Capture {
+    pub(crate) fn check_exact_adjoint(&self) -> Result<()> {
+        ensure!(
+            self.meta.get("vjp.normal").map(String::as_str) == Some("0")
+                && self.meta.get("vjp.clamp_kv").map(String::as_str) == Some("1"),
+            "expected exact contact normals and clamped actuator gradients"
+        );
+        Ok(())
+    }
+
     pub(crate) fn check_split_replay(&self, dir: &Path, library: &Path) -> Result<()> {
         let matches = |key: &str, value: &str| self.meta.get(key).is_some_and(|v| v == value);
         ensure!(

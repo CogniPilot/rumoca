@@ -43,6 +43,9 @@ static __device__ __noinline__ int collectBatch(Manifold<capacity>& m,int hits,i
             #pragma unroll
             for(int j=0;j<13;++j) h.geometry[j]=first ? points[j] : points[14+j];
             h.pair=ticket&0x7fffffff;
+{% if tree_adjoint|default(false) %}
+            h.endpoint=(first ? one : two)-1;
+{% endif %}
         }
         hits+=__popc(append);
     }

@@ -1,0 +1,22 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation. #}
+{%- set tree_adjoint = true %}
+{%- set extra_tree_signatures = [
+  ("QUOTIENT", ["real","real"], [[],[]], "real", [1], false),
+  ("DUALDYNAMICS", ["integer","real"], [[],[5]], "real", [2], false),
+  ("FLOORWITNESS", ["real","real","real","real","integer"], [[3],[3],[],[],[]], "real", [13], false),
+  ("FRACTIONS", ["real","real","integer"], [[8],[8],[]], "real", [2], false),
+  ("PAIRWITNESS", ["real","real","real","real","boolean"], [[8],[8],[2],[3],[]], "real", [13], false),
+  ("TURN", ["real","real","real"], [[4],[3],[]], "real", [4], false),
+  ("ROOTDIRECTION", ["real","real","real"], [[7],[6],[24]], "real", [46], false),
+  ("DESCENDDIRECTION", ["real","real","real","real"], [[46],[3],[14],[5]], "real", [46], false),
+  ("CONSTRAINTWORK", ["real","real","real","real","real","boolean","boolean"], [[9],[],[],[],[4],[],[]], "real", [1], false),
+  ("WORK", ["real","real","real"], [[46],[3],[11]], "real", [1], false),
+  ("POINTVELOCITY", ["real","real","real","real","real","real"], [[9],[3],[3],[3],[3],[]], "real", [9], false),
+  ("LOCALFRAME", ["real","real"], [[9],[9]], "real", [9], false),
+  ("PROJECTIONS", ["real","real","real"], [[18],[3],[13]], "real", [9], false),
+] %}
+{%- set reverse_operators = [
+    "HINGEDATA", "JOINTDATA", "GEOMPOSE", "TURN", "ROOTDIRECTION", "DESCENDDIRECTION",
+    "WORK", "PROJECTIONS", "CONSTRAINTWORK", "FLOORWITNESS", "PAIRWITNESS",
+] %}

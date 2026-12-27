@@ -43,6 +43,9 @@ struct Shape {
 struct Hit {
     float geometry[13];
     unsigned pair;
+{% if tree_adjoint|default(false) %}
+    unsigned endpoint;
+{% endif %}
 };
 struct Joints {
     unsigned children[bodies];
@@ -82,6 +85,20 @@ __device__ __forceinline__ int prefix(unsigned set,int lane) {
     return __popc(set&((1u<<lane)-1u));
 }
 
+__device__ __forceinline__ unsigned ancestorMask(int parent,int& depth,int& height,int lane) {
+    // Doubling the covered ancestor range takes ceil(log2(bodies)) shuffles.
+    unsigned ancestry=1u<<lane;
+    int p=parent;
+    #pragma unroll
+    for(int stride=1;stride<bodies;stride*=2) {
+        ancestry|=__shfl_sync(mask,ancestry,p);
+        p=__shfl_sync(mask,p,p);
+    }
+    depth=__popc(ancestry)-1;
+    height=__reduce_max_sync(mask,depth);
+    return ancestry;
+}
+
 // All array coordinates in the issued Modelica table are one-based.
 template<class E>
 __device__ __forceinline__ Vector<6> poseSweep(Tree<E>& t,const float* q,const float* v,const float* u,
@@ -99,16 +116,7 @@ __device__ __forceinline__ Vector<6> poseSweep(Tree<E>& t,const float* q,const f
         height=-1;
         return motor;
     }
-    // Doubling the covered ancestor range takes ceil(log2(bodies)) shuffles.
-    unsigned ancestry=1u<<lane;
-    int p=parent;
-    #pragma unroll
-    for(int stride=1;stride<bodies;stride*=2) {
-        ancestry|=__shfl_sync(mask,ancestry,p);
-        p=__shfl_sync(mask,p,p);
-    }
-    depth=__popc(ancestry)-1;
-    height=__reduce_max_sync(mask,depth);
+    unsigned ancestry=ancestorMask(parent,depth,height,lane);
     if(lane < bodies) {
         t.ancestry[1+lane]=ancestry;
         t.sweep.children[lane]=0;

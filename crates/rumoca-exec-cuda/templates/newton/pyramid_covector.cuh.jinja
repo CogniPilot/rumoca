@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Implicit reverse schedule adapted from NablaEngine, Copyright 2026 The NablaEngine Authors.
+// https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine/adjoint.py
+namespace rumoca_pyramid {
+__device__ __forceinline__ bool integrateBack(float* rhs,float dt,const Sample& x,const Step& z,
+                                               const Seed& seed,Seed& previous,int lane) {
+    bool valid=true;
+    if(!lane) {
+        float turn[4],dtBar;
+        const void* args[]={x.q+3,z.velocity()+3,&dt,seed.q+3};
+        void* result[]={turn,previous.q+3,rhs+3,&dtBar};
+        valid=!RMC_PYRAMID_TURN_VJP(args,result,nullptr);
+    }
+    __syncwarp();
+    for(int i=lane;i<n;i+=32) {
+        const int position=i<6 ? i : i+1;
+        const bool rotate=i>=3 && i<6;
+        if(!rotate) previous.q[position]=seed.q[position];
+        const float bar=rotate ? add(seed.v[i],rhs[i]) : inc(dt,seed.q[position],seed.v[i]);
+        previous.v[i]=bar;
+        rhs[i]=mul(dt,bar);
+    }
+    return __all_sync(mask,valid);
+}
+
+// Two triangular solves in opposite order. Only the row holding the pivot
+// supplies the quotient. The other lanes update their remaining equations.
+// Keep division separate from the forward reciprocal-multiply schedule.
+template<bool transpose>
+static __device__ __noinline__ void triangular(const float* factor,float* rhs,int lane) {
+    static_assert(n<=64);
+    __syncwarp();
+    float x=lane<n ? rhs[lane] : 0;
+    float y=lane+32<n ? rhs[lane+32] : 0;
+    #pragma unroll 4
+    for(int t=0;t<n;++t) {
+        const int k=transpose ? n-1-t : t;
+        const float pivot=__shfl_sync(mask,k<32 ? x : y,k&31);
+        const float value=apply<1,RMC_PYRAMID_QUOTIENT>(&pivot,factor+lower(k,k))[0];
+        if(lane==k) x=value;
+        if(lane+32==k) y=value;
+        if(lane<n && (transpose ? lane<k : lane>k))
+            x=dec(factor[transpose ? lower(k,lane) : lower(lane,k)],value,x);
+        if(lane+32<n && (transpose ? lane+32<k : lane+32>k))
+            y=dec(factor[transpose ? lower(k,lane+32) : lower(lane+32,k)],value,y);
+    }
+    if(lane<n) rhs[lane]=x;
+    if(lane+32<n) rhs[lane+32]=y;
+    __syncwarp();
+}
+
+__device__ __forceinline__ bool dualSystem(const RmcExchange& e,const Sample& x,const Step& z,
+                                          const Seed& seed,Seed& previous,Dual& dual,int lane) {
+    __shared__ float rhs[n];
+    const float dt=e.tape.step;
+    if(!integrateBack(rhs,dt,x,z,seed,previous,lane)) return false;
+    triangular<false>(e.tape.q,rhs,lane);
+    triangular<true>(e.tape.q,rhs,lane);
+    for(int i=lane;i<n;i+=32) {
+        dual.y[i]=rhs[i];
+        const float bar=mul(dt,previous.v[i]);
+        if(i>=6) {
+            const int64_t id=i-5;
+            const float args[]={bar,rhs[i],x.q[i+1],x.v[i],x.u[i-6]};
+            const auto pair=apply<2,RMC_PYRAMID_DUALDYNAMICS>(&id,args);
+            rhs[i]=pair[0];
+            dual.saturated[i-6]=pair[1];
+        } else rhs[i]=bar;
+    }
+    triangular<false>(e.tape.h,rhs,lane);
+    triangular<true>(e.tape.h,rhs,lane);
+    bool valid=true;
+    for(int i=lane;i<n;i+=32) {
+        dual.lambda[i]=rhs[i];
+        valid &= isfinite(rhs[i]);
+    }
+    return valid;
+}
+extern "C" __global__ void __launch_bounds__(32)
+{{ model_name }}_dual(const Sample* inputs,const RmcExchange* systems,const Step* steps,
+                    const Seed* seeds,Dual* duals,Gradient* gradients,int* status) {
+    const int w=blockIdx.x;
+    if(status[w]) return;
+    finishStage(dualSystem(systems[w],inputs[w],steps[w],seeds[w],gradients[w].previous,
+                           duals[w],threadIdx.x),status,3);
+}
+}

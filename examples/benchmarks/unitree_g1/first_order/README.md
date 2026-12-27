@@ -66,6 +66,55 @@ function fails the build. This tests individual operators, leaving the
 implicit solve, contact transitions and closed-loop training as separate
 validation problems.
 
+### Constrained step and control interval
+
+For the next check the compiler builds [G1Sensitivity](../G1Sensitivity.mo)
+from the forward tree, [HingeSensitivity](../../../../modelica/Rumoca/MultiBodyLie/HingeSensitivity.mo)
+and the same pure operators. The backward pass solves two transposed systems
+using the accepted Newton active set and the implicit drive. It differentiates
+the motion and the contact witnesses, including the constraint residuals.
+Each discrete contact decision stays fixed. The acceleration warm start
+initializes the next solve and carries no gradient.
+
+```bash
+step=(verify cuda-g1-pullback "$out/step" --step --compiler "$RUMOCA"
+      --msl "$MSL" --nvcc "$(command -v nvcc)")
+cargo xtask "${step[@]}"
+```
+
+This tests all 36 position, 35 velocity and 29 control entries at four
+poses including free motion, a joint limit, floor contact and the contact
+impedance transition. The maximum difference divided by one plus the larger
+magnitude must stay below or equal to 0.002. Perturbations that change
+contact or constraint counts fail. A separate saturated drive check exercises
+the walking recipe's velocity derivative. It does not validate that recipe
+against a training trace.
+
+For an independent reference use the [G1 NablaEngine setup](../../robot-comparisons.md#reproduce-the-reference-runs)
+and its source revision. The external engine is needed only to produce
+the captures. Use the same GPU and driver for capture and replay.
+
+```bash
+for n in 1 4096
+do
+    cargo xtask verify nabla "$ENGINE" "$out/states-$n" --python "$ENGINE_PY" \
+        g1 --worlds "$n" --read-stages
+    cargo xtask "${step[@]}" --replay --reference "$out/states-$n" --worlds "$n"
+done
+```
+
+This uses the [reference adjoint](https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine/adjoint.py)
+with normal mode 0 and velocity clamping enabled. Hold the command for
+four physics ticks, seed the last position and velocity, and sum all
+four contributions to the command gradient in reverse time. Compare
+every world including refactored, unconverged and singular solves.
+Iteration, contact and row counts must agree. The state and warm-start
+absolute error must stay below 0.0001. Each gradient group must have
+relative L2 error below 0.0001 and a maximum elementwise error divided by
+one plus the reference magnitude below 0.001. These checks measure
+numerical agreement only. They exclude observation history, policy,
+rewards, resets and optimizer updates.
+
 ## What changes
 
 Each collector retains 1,000 states. Each state observes a sliding window

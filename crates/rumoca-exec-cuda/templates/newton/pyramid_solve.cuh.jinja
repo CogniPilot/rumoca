@@ -202,8 +202,17 @@ __device__ __forceinline__ bool move(Layout<E>& s,const E& e,float alpha,int lan
     return reuse;
 }
 
+{% if tree_adjoint|default(false) %}
+// The active row test belongs to the accepted Newton residual. Recomputing
+// J a - r after convergence may select the other branch near zero.
+template<int rows,int groups>
+struct Factors {
+    float q[packed],h[packed],residual[rows],step;
+    unsigned short start[groups];
+};
+{% endif %}
 template<class E>
-__device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane) {
+__device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane{% if tree_adjoint|default(false) %},bool& stable{% endif %}) {
     float cost=start(plan,s,e,warm,lane);
     gradient(s,e,lane);
     const int maxIterations=static_cast<int>(s.parameters[n-3]);
@@ -227,6 +236,9 @@ __device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E
 {% endif %}
         float trial;
         reuse=move<{{ "true" if pair_launch.fuse_update_fold else "false" }}>(s,e,alpha,lane,trial);
+{% if tree_adjoint|default(false) %}
+        stable=reuse;
+{% endif %}
         const float norm=gradient(s,e,lane);
         const auto decision=point<RMC_PYRAMID_CONVERGED,2>(
             cost,trial,norm,s.parameters[n-5],s.parameters[n-4]);
@@ -271,7 +283,7 @@ __device__ __forceinline__ bool configure(Layout<E>& s,const E& e,int lane) {
 }
 
 template<class E>
-__device__ __forceinline__ int advance(const E& e,const float* q,const float* v,const float* warm,float* result) {
+__device__ __forceinline__ int advance(const E& e,const float* q,const float* v,const float* warm,float* result{% if tree_adjoint|default(false) %},float* advanced=nullptr,typename E::Tape* tape=nullptr{% endif %}) {
     auto& s=blockStorage<Layout<E>>();
     const int lane=threadIdx.x & 31;
     if(!configure(s,e,lane)) return 1;
@@ -281,9 +293,28 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
 {% if cached_panels %}
     plan.load(s,lane);
 {% endif %}
+{% if tree_adjoint|default(false) %}
+    bool stable=false;
+    int steps=minimize(plan,s,e,warm,lane,stable);
+{% else %}
     int steps=minimize(plan,s,e,warm,lane);
+{% endif %}
 {% if pair_launch.uniform_control %}
     if(steps<0) return 1;
+{% endif %}
+{% if tree_adjoint|default(false) %}
+    if(tape) {
+        if(!stable) {
+            plan.restore(s,lane);
+            hessian(s,e,lane);
+            solve<Layout<E>,false>(lane);
+        }
+        for(int j=lane;j<packed;j+=32) tape->h[j]=s.factor[j];
+        for(int i=lane;i<s.groups;i+=32) tape->start[i]=s.start[i];
+        for(int i=lane;i<s.rows;i+=32) tape->residual[i]=s.residual[i];
+        if(!lane) tape->step=s.parameters[n-6];
+        __syncwarp();
+    }
 {% endif %}
     // Momentum is the RHS of the implicit system. Only the diagonal of
     // the joint submatrix differs from the free mass.
@@ -292,8 +323,14 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
     for(int i=lane+6;i<n;i+=32) s.factor[lower(i,i)]=s.parameters[i-6];
     __syncwarp();
     solve<Layout<E>,false>(lane);
+{% if tree_adjoint|default(false) %}
+    if(tape) for(int j=lane;j<packed;j+=32) tape->q[j]=s.factor[j];
+{% endif %}
     const float dt=s.parameters[n-6];
     for(int i=lane;i<n;i+=32) {
+{% if tree_adjoint|default(false) %}
+        if(advanced) advanced[i]=s.direction[i];
+{% endif %}
         const float next=inc(dt,s.direction[i],v[i]);
         s.direction[i]=next;
         result[n+1+i]=next;

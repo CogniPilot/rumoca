@@ -3,10 +3,12 @@
 
 //! A small numerical gate on the checked Modelica functions used by a
 //! differentiable control interval. No trace or external engine is needed.
+use super::g1_deployment::{self, Policy, Program};
 use super::{
     CallPrecision, NEWTON_TEMPLATES, checked, compile_with_roots, g1, prepare_resident_target,
 };
-use anyhow::Result;
+use crate::benchmark_cmd::{cuda_builds::split_compile, nabla::g1 as reference};
+use anyhow::{Result, ensure};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -31,6 +33,20 @@ pub(crate) struct Args {
     full_source_roots: bool,
     #[arg(long)]
     compile_only: bool,
+    /// Exercise the complete implicit step, including contacts.
+    #[arg(long)]
+    step: bool,
+    /// Checked Nabla g1 capture from the reference command. Enables a four-step VJP comparison.
+    #[arg(long, requires = "step", conflicts_with = "compile_only")]
+    reference: Option<PathBuf>,
+    #[arg(long, requires = "reference", default_value_t = 1)]
+    worlds: u32,
+    /// Launch policy for a different GPU.
+    #[arg(long, requires = "step")]
+    deployment: Option<PathBuf>,
+    /// Recheck the existing step cubin on another trace without compiling.
+    #[arg(long,requires="step",conflicts_with_all=["compile_only","deployment"])]
+    replay: bool,
 }
 
 // Complete Real-valued tensor entries with a smooth domain at the check points.
@@ -88,44 +104,106 @@ fn operators(root: &Path, args: &Args) -> Result<()> {
     )
 }
 
-pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
+fn step(root: &Path, args: &Args) -> Result<()> {
+    let fixture = root.join("examples/benchmarks/unitree_g1");
+    let policy = fixture.join("deployments/rtx3090-adjoint.toml");
+    ensure!(
+        args.arch == "sm_86" || args.deployment.is_some(),
+        "supply --deployment for {}",
+        args.arch
+    );
+    g1_deployment::stage(
+        root,
+        &fixture,
+        &args.output.join("target"),
+        "g1_tree.cuh",
+        Policy {
+            program: Program::Adjoint,
+            integer: None,
+            deployment: Some(args.deployment.as_deref().unwrap_or(&policy)),
+            warp_maps: false,
+        },
+    )?;
+    let sources = g1::sources(root, &args.output, &args.msl, args.full_source_roots)?;
+    compile_with_roots(
+        &args.compiler,
+        &args.output,
+        &fixture,
+        "G1Sensitivity",
+        &sources.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
+    )
+}
+
+fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
     fs::create_dir(&args.output)?;
     let start = Instant::now();
-    operators(root, args)?;
+    let mut command = Command::new(&args.nvcc);
+    if args.step {
+        step(root, args)?;
+        split_compile(&mut command);
+        command.arg("--Ofast-compile=mid");
+    } else {
+        operators(root, args)?;
+    }
     let generated = start.elapsed();
-    let cubin = args.output.join("pullback.cubin");
     checked(
-        Command::new(&args.nvcc)
+        command
             .args(["-std=c++17", "-x", "cu", "--fmad=false", "--cubin"])
             .arg(format!("-arch={}", args.arch))
             .arg(args.output.join("generated/g1_tree.cuh"))
             .arg("-o")
-            .arg(&cubin),
+            .arg(cubin),
     )?;
     println!(
         "Modelica to CUDA {:.3} s, through cubin {:.3} s",
         generated.as_secs_f64(),
         start.elapsed().as_secs_f64()
     );
+    Ok(())
+}
+
+pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
+    let (artifact, example) = if args.step {
+        ("adjoint.cubin", "g1_adjoint")
+    } else {
+        ("pullback.cubin", "check_pullbacks")
+    };
+    let cubin = args.output.join(artifact);
+    if !args.replay {
+        compile(root, args, &cubin)?;
+    }
     if args.compile_only {
         return Ok(());
     }
-    checked(
-        Command::new("cargo")
-            .current_dir(root)
-            .args([
-                "run",
-                "--quiet",
-                "--locked",
-                "--profile",
-                "msl-fast",
-                "-p",
-                "rumoca-exec-cuda",
-                "--example",
-                "check_pullbacks",
-                "--",
-            ])
-            .arg(cubin.canonicalize()?)
-            .args(CHECKS),
-    )
+    let mut command = Command::new("cargo");
+    command
+        .current_dir(root)
+        .args([
+            "run",
+            "--quiet",
+            "--locked",
+            "--profile",
+            "msl-fast",
+            "-p",
+            "rumoca-exec-cuda",
+            "--example",
+            example,
+            "--",
+        ])
+        .arg(cubin.canonicalize()?);
+    if args.step {
+        command.arg(root.join("modelica/packs/RumPakStd/Entities/UnitreeG1/Data.mo"));
+        if let Some(path) = args.reference.as_deref() {
+            let capture = reference::inspect(path, args.worlds, false)?;
+            capture.check_exact_adjoint()?;
+            reference::pin(&mut command, Some(path))?;
+            command
+                .arg(path.canonicalize()?)
+                .arg(args.worlds.to_string())
+                .args(capture.cases);
+        }
+    } else {
+        command.args(CHECKS);
+    }
+    checked(&mut command)
 }

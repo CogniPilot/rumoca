@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Implicit reverse schedule adapted from NablaEngine, Copyright 2026 The NablaEngine Authors.
+// https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine/adjoint.py
+namespace rumoca_pyramid {
+// One slot per contact in the current warp-sized batch. A body reads its
+// two incidence lists in contact order, so no unordered float atomics enter
+// the pullback, including when both ends belong to the same body.
+struct FaceBar {
+    unsigned a,b;
+    float poseA[7],poseB[7],relative[18];
+};
+struct ReverseTree {
+    float state[bodies][46],bar[bodies][46],toParent[bodies][46];
+    unsigned children[bodies],ancestry[bodies+1];
+    float axis[n][3],directions[n][3];
+    FaceBar face[32];
+};
+
+__device__ __forceinline__ bool rowBack(const RmcExchange::Tape& dual,int group,const float* motion,
+        const float* gap,const float* inverse,float mu,bool four,bool limit,float* bar,float& gapBar) {
+    const auto* r=dual.residual+dual.start[group];
+    const float residual[]={r[0],four ? r[1] : 0,four ? r[2] : 0,four ? r[3] : 0};
+    const float one=1;
+    const void* in[]={motion,gap,inverse,&mu,residual,&four,&limit,&one};
+    void* out[]={nullptr,bar,&gapBar,nullptr,nullptr,nullptr};
+    return !RMC_PYRAMID_CONSTRAINTWORK_VJP(in,out,nullptr);
+}
+
+struct Geometry {
+    Vector<11> data;
+    Vector<9> pose;
+    __device__ __forceinline__ bool load(const ReverseTree& tree,int64_t index,unsigned& body) {
+        body=0;
+        if(!index) {
+            data={};
+            return true;
+        }
+        data=apply<11,RMC_PYRAMID_GEOMDATA>(&index);
+        body=data[0];
+        if(!body || body>bodies) return false;
+        pose=apply<9,RMC_PYRAMID_GEOMPOSE>(tree.state[body-1],data.v+1);
+        return true;
+    }
+    __device__ __forceinline__ bool back(const ReverseTree& tree,const float* seed,float* dest) const {
+        const void* in[]={tree.state[int(data[0])-1],data.v+1,seed};
+        void* out[]={nullptr,dest,nullptr};
+        return !RMC_PYRAMID_GEOMPOSE_VJP(in,out,nullptr);
+    }
+};
+
+__device__ __forceinline__ bool witnessBack(const ReverseTree& tree,FaceBar& face,
+                           const Hit& h,const Geometry& a,const Geometry& b,const float* seed,bool regularize) {
+    const int64_t endpoint=h.endpoint;
+    float right[9]={};
+    bool valid=true;
+    if(!face.a) {
+        const float* p=b.pose.v;
+        const void* in[]={p,p+3,p+6,p+7,&endpoint,seed};
+        void* out[]={nullptr,right,right+3,right+6,right+7};
+        valid &= !RMC_PYRAMID_FLOORWITNESS_VJP(in,out,nullptr);
+    } else {
+        float left[9]={};
+        const auto xy=apply<2,RMC_PYRAMID_FRACTIONS>(a.pose.v,b.pose.v,&endpoint);
+        const void* in[]={a.pose.v,b.pose.v,xy.v,h.geometry+3,&regularize,seed};
+        void* out[]={nullptr,left,right,nullptr,nullptr};
+        valid &= !RMC_PYRAMID_PAIRWITNESS_VJP(in,out,nullptr);
+        valid &= a.back(tree,left,face.poseA);
+    }
+    return b.back(tree,right,face.poseB) && valid;
+}
+
+// At grazing contacts a small residual multiplies a steep impedance
+// derivative. Sum in joint order at the witness to avoid subtracting two
+// large velocities expressed at a distant origin.
+__device__ __forceinline__ Vector<9> pointMotion(const ReverseTree& tree,
+                                    unsigned long long bits,unsigned left,const float* geometry) {
+    Vector<9> velocity={};
+    if(bits&1) {
+        #pragma unroll
+        for(int j=0;j<3;++j)
+            for(int k=0;k<3;++k) velocity.v[3*k+j]=tree.directions[j][k];
+    }
+    bits&=~7ull;
+    #pragma unroll 1
+    while(bits) {
+        const int i=__ffsll(bits)-1,b=max(0,i-5);
+        const float sign=(left&(1u<<b)) ? -1.0f : 1.0f;
+        velocity=apply<9,RMC_PYRAMID_POINTVELOCITY>(velocity.v,tree.axis[i],tree.state[b],
+                                                    geometry,tree.directions[i],&sign);
+        bits&=bits-1;
+    }
+    return apply<9,RMC_PYRAMID_LOCALFRAME>(velocity.v,geometry+3);
+}
+
+__device__ __forceinline__ bool contactBack(ReverseTree& tree,const Sample& x,
+        const RmcExchange& e,int g,float* root,bool regularize,int lane) {
+    auto& face=tree.face[lane];
+    const auto& h=e.witness[g];
+    Geometry a,b;
+    if(!a.load(tree,h.pair&255,face.a) || !b.load(tree,(h.pair>>8)&255,face.b) || !face.b) return false;
+    const float mu=e.slot6[g];
+    const bool four=e.slot5[g]==4;
+    const float weights[]={a.data[10],b.data[10]};
+    const auto inverse=apply<1,RMC_PYRAMID_INVERSEWEIGHT>(weights,&mu,&four);
+    float relative[18];
+    #pragma unroll
+    for(int j=0;j<18;++j) {
+        const float right=tree.state[face.b-1][16+j];
+        relative[j]=face.a ? sub(right,tree.state[face.a-1][16+j]) : right;
+    }
+    const auto motion=pointMotion(tree,e.support[g],tree.ancestry[face.a],h.geometry);
+    float bar[9],gapBar,origin[3],geometry[13];
+    if(!rowBack(e.tape,g,motion.v,h.geometry+12,inverse.v,mu,four,false,bar,gapBar)) return false;
+    const void* in[]={relative,x.q,h.geometry,bar};
+    void* out[]={nullptr,face.relative,origin,geometry};
+    if(RMC_PYRAMID_PROJECTIONS_VJP(in,out,nullptr)) return false;
+    #pragma unroll
+    for(int j=0;j<3;++j) root[j]=add(root[j],origin[j]);
+    geometry[12]=add(geometry[12],gapBar);
+    return witnessBack(tree,face,h,a,b,geometry,regularize);
+}
+
+__device__ __forceinline__ void gatherFace(float* bar,const FaceBar& face,unsigned body) {
+    if(body==face.a) {
+        #pragma unroll
+        for(int j=0;j<7;++j) bar[j]=add(bar[j],face.poseA[j]);
+        #pragma unroll
+        for(int j=0;j<18;++j) bar[16+j]=sub(bar[16+j],face.relative[j]);
+    }
+    if(body==face.b) {
+        #pragma unroll
+        for(int j=0;j<7;++j) bar[j]=add(bar[j],face.poseB[j]);
+        #pragma unroll
+        for(int j=0;j<18;++j) bar[16+j]=add(bar[16+j],face.relative[j]);
+    }
+}
+
+__device__ __forceinline__ bool contactsBack(ReverseTree& tree,const Sample& x,
+                    const RmcExchange& e,float* root,bool regularize,int lane) {
+    const int contacts=e.slot9[0],limits=e.slot11[0];
+    for(int i=0;i<contacts;i+=32) {
+        const int count=min(32,contacts-i);
+        const bool ok=lane>=count || contactBack(tree,x,e,limits+i+lane,root,regularize,lane);
+        if(!__all_sync(mask,ok)) return false;
+        __syncwarp();
+        if(lane<bodies) {
+            for(int c=0;c<count;++c) gatherFace(tree.bar[lane],tree.face[c],lane+1);
+        }
+        __syncwarp();
+    }
+    return true;
+}
+}
