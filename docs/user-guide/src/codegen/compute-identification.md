@@ -152,6 +152,14 @@ residency. The device profile supplies the allocation units and partition
 count. See NVIDIA's [launch bounds](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/cpp-language-extensions.html#launch-bounds)
 for how the compiler uses these constraints.
 
+An unroll request that spans a complete pivot band can change how
+many live values the compiler keeps. For these requests with explicit
+launch bounds, the model learns the mean fraction of the available
+registers that the compiler used for that stage. It applies this
+fraction to a new budget only after a matching observation. Partial
+unrolls, default compiler settings and unobserved cases retain the
+ordinary allocation estimate.
+
 Check `measured.tsv` for the actual allocation and driver occupancy.
 Shared memory can still lower residency. A register budget cannot
 guarantee a speedup or validate a kernel's results.

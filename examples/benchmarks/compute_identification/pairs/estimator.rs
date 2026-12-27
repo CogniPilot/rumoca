@@ -6,7 +6,7 @@ use super::{
     data::{Device, Entry, Trial, columns},
     exploration_radius,
     regression::Update,
-    stage_attribution, stage_contrast, stage_design,
+    stage_attribution, stage_contrast, stage_design, stage_registers,
     storage::Storage,
 };
 
@@ -34,6 +34,7 @@ pub struct Model {
     origin: [f64; 32],
     reference: [u32; 4],
     resource: [Update; 3],
+    registers: [f64; 2],
     storage: Storage,
     elapsed: Update,
     share: f64,
@@ -57,6 +58,7 @@ impl Model {
             reference: first.used[stage],
             origin: [0.; 32],
             storage: Storage::fit(stage, trials)?,
+            registers: [0.; 2],
             resource: [
                 Update::new(PENALTY)?,
                 Update::new(PENALTY)?,
@@ -69,7 +71,10 @@ impl Model {
         for trial in trials {
             trial.check(first)?;
             let used = trial.used[stage];
-            let design = model.design(columns(trial.plan, stage))?;
+            let plan = columns(trial.plan, stage);
+            let design = model.design(plan)?;
+            let cap = model.register_limit(plan);
+            model.registers = model.register_response(plan, cap, used[0])?.0;
             let (resources, duration) = model.contrast(&design, used)?;
             for (i, fit) in model.resource.iter_mut().enumerate() {
                 fit.observe(
@@ -112,6 +117,27 @@ impl Model {
         Ok(design)
     }
 
+    fn register_limit(&self, plan: Entry) -> Option<u32> {
+        let hw = self.device.hw;
+        register_budget(hw, hw.warp_size, plan[2])
+    }
+
+    fn register_response(
+        &self,
+        plan: Entry,
+        limit: Option<u32>,
+        measured: u32,
+    ) -> Result<([f64; 2], f64)> {
+        stage_registers::apply(
+            plan[0].into(),
+            plan[1].into(),
+            limit.unwrap_or(0).into(),
+            measured.into(),
+            &self.registers,
+        )
+        .map_err(|e| format!("register response {e:?}").into())
+    }
+
     fn attribution(&self, trial: &Trial, base: &Trial, stage: usize) -> Result<f64> {
         // Attribute in stage order starting at the stage being fitted.
         let order = [stage, 1 - stage];
@@ -151,12 +177,13 @@ impl Model {
         }
         let (resources, _) = self.contrast(&design, self.reference)?;
         let mut allocation = [0; 4];
-        let shared = self.storage(plan);
+        let limit = self.register_limit(plan);
+        let (_, registers) = self.register_response(plan, limit, 0)?;
+        let predicted_registers = (registers > 0.).then(|| registers.round() as u32);
+        let direct = [predicted_registers, self.storage(plan), None];
         for (i, fit) in self.resource.iter().enumerate() {
-            if i == 1
-                && let Some(bytes) = shared
-            {
-                allocation[1] = bytes;
+            if let Some(value) = direct[i] {
+                allocation[i] = value;
                 continue;
             }
             let predicted = fit
@@ -166,8 +193,7 @@ impl Model {
         }
         // The kernel declaration sets a register budget even if shared
         // memory subsequently limits how many blocks actually fit.
-        let hw = self.device.hw;
-        let budget = register_budget(hw, hw.warp_size, plan[2]).unwrap_or(hw.registers_per_thread);
+        let budget = limit.unwrap_or(self.device.hw.registers_per_thread);
         allocation[0] = allocation[0].clamp(1, budget);
         allocation[3] = self
             .device
@@ -224,6 +250,23 @@ mod tests {
         stage_design::apply(plan.first_chunk().unwrap(), &HW, plan[8])
             .unwrap()
             .0
+    }
+
+    #[test]
+    fn exposed_register_fraction_transfers_between_budgets_only_after_observation() {
+        let charge = |unroll, limit, measured, history| {
+            stage_registers::apply(4., unroll, limit, measured, &history).unwrap()
+        };
+        let empty = [0.; 2];
+        let (one, cold) = charge(4., 128., 96., empty);
+        assert_eq!(cold, 0.);
+        assert_eq!(one, [0.75, 1.]);
+        assert_eq!(charge(4., 0., 200., one), (one, 0.));
+        assert_eq!(charge(2., 144., 114., one), (one, 0.));
+        assert_eq!(charge(4., 192., 0., one), (one, 144.));
+        let (two, prior) = charge(4., 192., 192., one);
+        assert_eq!(prior, 144.);
+        assert_eq!(charge(4., 160., 0., two), (two, 140.));
     }
 
     #[test]

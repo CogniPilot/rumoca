@@ -28,6 +28,8 @@ encodeStageDesign
 StageDesign
 fitTileStorage
 StageStorage
+fitRegisterFraction
+StageRegisters
 encodeStageService
 encodeStageContrast
 StageContrast

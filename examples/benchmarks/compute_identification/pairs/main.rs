@@ -22,6 +22,7 @@ mod search;
 mod stage_attribution;
 mod stage_contrast;
 mod stage_design;
+mod stage_registers;
 mod stage_storage;
 mod storage;
 

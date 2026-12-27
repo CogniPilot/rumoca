@@ -31,6 +31,7 @@ const MODELS: &[(&str, &str)] = &[
     ("StageAttribution", "stage_attribution"),
     ("ResidencyContrast", "residency_contrast"),
     ("StageStorage", "stage_storage"),
+    ("StageRegisters", "stage_registers"),
     ("ExplorationRadius", "exploration_radius"),
 ];
 
