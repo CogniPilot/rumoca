@@ -3,7 +3,7 @@
 
 //! Buffers between the generated G1 task and the reusable PPO learner.
 
-use super::{Args, Result, backend::Physics, download};
+use super::{Args, Result, backend::Physics, download, intervals::Intervals};
 use crate::mjlab_learner::environment::{Environment, Ports};
 use rumoca_exec_cuda::{
     CUdeviceptr, CUmodule, CUstream, CudaDriver, CudaGraph, CudaKernelArgument as Arg,
@@ -27,6 +27,7 @@ pub(super) struct Task<'d> {
     worlds: u32,
     next: usize,
     state_trace: Option<BufWriter<File>>,
+    intervals: Option<Intervals>,
 }
 
 fn kernel<'d>(
@@ -103,7 +104,15 @@ impl<'d> Task<'d> {
             worlds: n,
             next: 0,
             state_trace,
+            intervals: Intervals::new(args)?,
         })
+    }
+
+    pub(super) fn finish(self) -> Result<()> {
+        if let Some(intervals) = self.intervals {
+            intervals.finish()?;
+        }
+        Ok(())
     }
 
     fn enqueue(graph: &CudaGraph<'_>) -> Result<()> {
@@ -173,6 +182,9 @@ impl Environment for Task<'_> {
                 .flat_map(f32::to_le_bytes)
                 .collect::<Vec<_>>();
             trace.write_all(&raw)?;
+            if let Some(intervals) = &mut self.intervals {
+                intervals.sample(self.driver, self.physics.inputs, &raw)?;
+            }
         }
         Self::enqueue(&self.collect)
     }

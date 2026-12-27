@@ -19,6 +19,7 @@ use std::{
 };
 
 mod g1_diagnostics;
+mod rollout_samples;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const Q: usize = 36;
@@ -50,6 +51,8 @@ struct Args {
     /// Record device timings for each stage after checking the complete graph.
     #[arg(long,requires_all=["split","check_only"])]
     profile_stages: bool,
+    #[arg(long, requires_all=["profile_stages","capture"], conflicts_with_all=["free_only","warp_reference"])]
+    profile_rollout: Option<PathBuf>,
     #[arg(long)]
     reference: PathBuf,
     #[arg(long)]
@@ -168,11 +171,19 @@ fn main() -> Result<()> {
                 failures.push(name);
             }
         }
-        if failures.is_empty() {
-            Ok(())
-        } else {
-            Err(format!("G1 forward comparison failed for {}", failures.join(", ")).into())
+        if !failures.is_empty() {
+            return Err(format!("G1 forward comparison failed for {}", failures.join(", ")).into());
         }
+        if let Some(path) = &args.profile_rollout {
+            g1_diagnostics::control::rollout::check(
+                &driver,
+                diagnostic.ok_or("missing trace kernel")?,
+                pair.ok_or("missing split graph")?,
+                &args,
+                path,
+            )?;
+        }
+        Ok(())
     })
 }
 
@@ -193,6 +204,18 @@ fn field(dir: &Path, name: &str, count: usize) -> Result<Vec<f32>> {
         return Err(format!("nonfinite reference {name}").into());
     }
     Ok(values)
+}
+
+fn batch_inputs(dir: &Path, n: usize) -> Result<[Vec<f32>; 6]> {
+    let input = |key, width| field(dir, key, n * width);
+    Ok([
+        input("q", Q)?,
+        input("v", V)?,
+        input("w", V)?,
+        input("u", 29)?,
+        input("friction", 1)?,
+        input("com", 3)?,
+    ])
 }
 
 fn reference_contacts(info: &[f32]) -> Result<f64> {
@@ -280,22 +303,14 @@ fn run(
         );
         references.push(stock);
     }
-    let warm = field(&dir, "w", n * V)?;
-    let warm_worlds = warm
+    let inputs = batch_inputs(&dir, n)?;
+    let warm_worlds = inputs[2]
         .as_chunks::<V>()
         .0
         .iter()
         .filter(|row| row.iter().any(|&x| x != 0.))
         .count();
-    let input = |key, width| field(&dir, key, n * width);
-    let inputs = [
-        input("q", Q)?,
-        input("v", V)?,
-        warm,
-        input("u", 29)?,
-        input("friction", 1)?,
-        input("com", 3)?,
-    ];
+
     let (state, status, elapsed) = if let Some((trace, pair)) = diagnostic {
         g1_diagnostics::control::replay(
             driver,
@@ -304,7 +319,7 @@ fn run(
             args,
             name,
             inputs,
-            &references[0],
+            g1_diagnostics::control::Expected::Trace(&references[0].ticks),
         )?
     } else {
         execute(driver, kernel, args, name, inputs)?

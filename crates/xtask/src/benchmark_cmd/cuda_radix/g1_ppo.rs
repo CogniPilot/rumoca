@@ -59,6 +59,9 @@ struct Run {
     /// Save rollout and parameter tensors during untimed validation.
     #[arg(long)]
     capture: Option<PathBuf>,
+    /// Save evenly spaced whole batches from an untimed external rollout for scheduler calibration.
+    #[arg(long, requires_all=["nabla", "capture"], value_parser=clap::value_parser!(u32).range(1..=32))]
+    calibration_steps: Option<u32>,
 }
 
 #[derive(clap::Args, Clone, Debug, PartialEq, Eq)]
@@ -110,13 +113,17 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
                 (None, Some(path)) => Engine::Nabla(path),
                 _ => anyhow::bail!("expected exactly one physics backend"),
             };
-            checked(&mut command(
+            let mut runner = command(
                 root,
                 &args.workload,
                 engine,
                 args.seed,
                 args.capture.as_deref(),
-            )?)
+            )?;
+            if let Some(steps) = args.calibration_steps {
+                runner.arg("--calibration-steps").arg(steps.to_string());
+            }
+            checked(&mut runner)
         }
         Mode::Study(args) => args.run(root),
     }

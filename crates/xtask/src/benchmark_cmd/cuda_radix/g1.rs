@@ -82,6 +82,9 @@ pub(crate) struct Args {
     /// Record CUDA event times for each verified split stage on the recorded ticks.
     #[arg(long,requires_all=["split","check_only"],conflicts_with_all=["compile_only","fast_check"])]
     profile_stages: bool,
+    /// Add whole batches from an untimed calibration rollout to the first reference.
+    #[arg(long,requires_all=["split","check_only"],conflicts_with_all=["free_only","compile_only","fast_check","warp_reference"])]
+    profile_rollout: Option<PathBuf>,
     /// Override the split target's [cuda_maps] launch policy at compile time.
     #[arg(long, requires = "split", conflicts_with = "replay")]
     deployment: Option<PathBuf>,
@@ -321,6 +324,12 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
 }
 
 pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
+    ensure!(
+        args.profile_rollout.is_none()
+            || args.tune.is_some()
+            || (args.profile_stages && args.capture.is_some()),
+        "--profile-rollout requires --tune or both --profile-stages and --capture"
+    );
     if let Some(count) = args.tune {
         let request = tune::Request {
             root,
@@ -344,6 +353,7 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
                 measured.replay = i > 0;
                 measured.capture = Some(dir.join(format!("capture{i}")));
                 execute(root, &measured)?;
+                measured.profile_rollout = None;
             }
             Ok(())
         });
@@ -445,6 +455,9 @@ fn execute(root: &Path, args: &Args) -> Result<()> {
     }
     if args.profile_stages {
         runner.arg("--profile-stages");
+    }
+    if let Some(path) = &args.profile_rollout {
+        runner.arg("--profile-rollout").arg(path);
     }
     if args.warp_maps {
         runner.arg("--warp-maps");

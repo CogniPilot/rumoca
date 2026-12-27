@@ -3,10 +3,11 @@
 
 //! Validate all four ticks separately from the final-output timer.
 
+pub(crate) mod rollout;
 mod split;
 
 use super::super::{
-    Args, CUfunction, CudaDriver, Output, PHYSICAL, Reference, Result, STRIDE, TRACE, execute,
+    Args, CUfunction, CudaDriver, Output, PHYSICAL, Result, STRIDE, TRACE, execute,
 };
 use rumoca_exec_cuda::CudaStagePair;
 
@@ -46,6 +47,11 @@ fn final_state(trace: &[f32], output: &[f32], status: &[i32]) -> Result<()> {
     Ok(())
 }
 
+pub(crate) enum Expected<'a> {
+    Trace(&'a [f32]),
+    Final(&'a [f32]),
+}
+
 pub(crate) fn replay(
     driver: &CudaDriver,
     kernels: [CUfunction; 2],
@@ -53,7 +59,7 @@ pub(crate) fn replay(
     args: &Args,
     name: &str,
     inputs: [Vec<f32>; 6],
-    reference: &Reference,
+    reference: Expected<'_>,
 ) -> Result<Output> {
     let [diagnostic, timed] = kernels;
     let check = Args {
@@ -67,11 +73,10 @@ pub(crate) fn replay(
     if codes.iter().any(|&x| x != 0) {
         return Err("G1 diagnostic status failure".into());
     }
-    exact(
-        "four-tick G1 trace vs NablaEngine",
-        &trace,
-        &reference.ticks,
-    )?;
+    match reference {
+        Expected::Trace(ticks) => exact("four-tick G1 trace vs NablaEngine", &trace, ticks)?,
+        Expected::Final(state) => final_state(&trace, state, &codes)?,
+    }
     let (output, status, elapsed) = if let Some(pair) = pair {
         split::execute(driver, pair, args, name, inputs, &trace)?
     } else {

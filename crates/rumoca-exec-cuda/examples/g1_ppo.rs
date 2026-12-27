@@ -7,6 +7,7 @@
 
 mod g1_training;
 mod mjlab_learner;
+mod rollout_samples;
 
 use clap::Parser;
 use g1_training::{Args, Result};

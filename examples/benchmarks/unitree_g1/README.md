@@ -6,6 +6,14 @@ changing physics while retaining the same learner, task, initial parameters,
 sampling stream, resets and precision. It does not measure time to learn to
 walk or gradient propagation through the simulator.
 
+The [NablaEngine PPO benchmark](https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/README.md)
+also uses 4,096 worlds, 24 decisions and 20 optimizer steps. The controls
+here hold Rumoca's learner constant. Matching these counts alone does
+not reproduce the upstream training task or device.
+[Lu et al. (2026)](https://arxiv.org/abs/2611.39503) also train through
+the dynamics with ∇PO, a different algorithm. Comparing with that work
+requires a backward pass and a common criterion for policy quality.
+
 ## What runs
 
 [G1WalkingTask.mo](G1WalkingTask.mo) supplies joint targets, reset, observations
@@ -132,6 +140,44 @@ Smaller is faster. Only a checked plan with no measured slowdown on any
 supplied case can replace the baseline in `deployment.toml`. These timings
 cover forward dynamics. Rerun the paired PPO test on independent inputs
 with the chosen deployment before drawing training conclusions.
+
+### Calibrate with a policy rollout
+
+Short reference trajectories may exercise fewer simultaneous contacts than
+a policy that trips or falls. Use a separate seed to sample the external
+engine under the common learner. Keep the evaluation seeds out of this step.
+
+```bash
+cargo xtask verify cuda-g1-ppo run "$out/states-4096" "$out/task" \
+  --nabla "$NABLA_SO" --policy "$BUILD/mlp-replay" \
+  --initial "$BUILD/mlp-reference" --cublaslt "$BLAS/libcublasLt.so.13" \
+  --updates 6 --seed 991 --capture "$out/calibration" --calibration-steps 6
+cargo xtask verify cuda-g1 "$out/tuning-live" "$out/states-4096" --check-only \
+  --compiler "$RUMOCA" --msl "$MSL_ROOT" --nvcc "$NVCC" \
+  --trace-build "$out/trace" --split --tiled --tree --parallel-build \
+  --deployment examples/benchmarks/robot-paper/data/g1-jacobian-cache.toml \
+  --integer-deployment compact --tune 12 --tune-reference "$out/states-1" \
+  --profile-rollout "$out/calibration/intervals"
+```
+
+The first command disables timing. It selects the midpoint of each
+equal-length segment of the run, retaining **all** worlds in order.
+Here that gives zero-based intervals 12, 36, 60, 84, 108 and 132.
+The capture includes the warm start, held command, physical parameters
+and reference output before any resets. Set the sample count from 1 to
+32, up to the number of decisions. The final `intervals.tsv` records
+the width, length, seed and sample count.
+
+The second command adds those batches to the primary reference, which
+must have the same world count. Other widths keep their original fixtures.
+For each sample, the diagnostic kernel must reproduce the recorded final
+state and solver counters bit for bit. The split kernel must then match
+all four diagnostic ticks before and after profiling. Only the original
+three fixtures have external traces at every tick. To inspect a single
+deployment instead of searching, pass `--profile-rollout` with
+`--replay --check-only --split --trace-build "$out/trace" --profile-stages`
+and a fresh `--capture` directory. Time the selected policy separately
+with the paired study above.
 
 ### Replay schedule selection without a GPU
 

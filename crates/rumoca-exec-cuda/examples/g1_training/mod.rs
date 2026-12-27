@@ -4,6 +4,7 @@
 //! Only the forward graph and the format of its result change between arms.
 
 mod backend;
+mod intervals;
 mod nabla;
 mod ports;
 
@@ -57,6 +58,9 @@ pub(super) struct Args {
     updates: u32,
     #[arg(long)]
     capture: Option<PathBuf>,
+    /// Save evenly spaced whole batches from an untimed external rollout for scheduler calibration.
+    #[arg(long, requires_all=["nabla", "capture"], value_parser=clap::value_parser!(u32).range(1..=32))]
+    calibration_steps: Option<u32>,
 }
 
 fn read(path: &Path, count: usize) -> Result<Vec<f32>> {
@@ -138,7 +142,8 @@ pub(super) fn train(args: Args) -> Result<()> {
                 stream_seed: Some(args.seed),
             },
             false,
-        )
+        )?;
+        task.finish()
     })
 }
 
