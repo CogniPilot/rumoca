@@ -126,20 +126,6 @@
       }
     },
     {
-      "model_name": "Modelica.Electrical.Machines.Examples.SynchronousMachines.SMEE_Generator",
-      "kind": "reference_failure",
-      "reason": "Only seven aliases of the damper-cage loss power are non-high (571 of 578 channels high). After the start-up transient the loss power is a 0.29260696 W constant, and the default OMC reference carries integration residue of up to 9.7e-6 W on it, so the channel's p95-p05 reference range (4.05e-6 W) is that residue and Rumoca's own 1e-6 residue (mean difference 3.7e-6 W) scores as a deviation against it. With the same OMC model at 1e-10 as the converged reference, the default OMC trace differs by a mean 3.15e-6 W and the unchanged Rumoca trace by a mean 9.4e-7 W, and Rumoca at 1e-10 agrees with OMC at 1e-10 within 1.3e-8 W. The default reference is not accurate enough to identify this near-constant observable pointwise; this is not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "571 high and 7 deviating channels; all 7 are aliases of smee.damperCage.lossPower",
-          "damper-cage loss power after start-up: 0.29260696 W; default OMC p95-p05 range 4.05e-6 W",
-          "against OMC at 1e-10 on t in [1, 30]: default OMC mean difference 3.15e-6 W, Rumoca 1e-6 mean difference 9.4e-7 W",
-          "Rumoca at 1e-10 vs OMC at 1e-10: maximum difference 1.3e-8 W"
-        ],
-        "artifact": "msl:Modelica.Electrical.Machines.Examples.SynchronousMachines.SMEE_Generator"
-      }
-    },
-    {
       "model_name": "Modelica.Electrical.Machines.Examples.SynchronousMachines.SMPM_Braking",
       "kind": "reference_failure",
       "reason": "The default OMC reference does not resolve the four zero-sequence voltage observables: SMPM_Braking has 584 high and four deviating channels, with all 588 initial values high. The source and generated OMC equations give vzero=mean(vAC)+3*Rg*i0-mean(rs.v), Rg=1e6; current error is amplified by approximately 3e6 into voltage error. Both original traces satisfy this identity within 7e-8 V. Running the same OMC executable at 1e-9 and 1e-10 reduces the unchanged Rumoca comparison to four near channels, but those two OMC traces themselves have five deviating channels; the 1e-12 diagnostic times out after chattering. There is no converged reference or strict-high claim. An independent analytic stiff RL reproduction at unchanged 1e-6 tolerances has maximum voltage errors of 0.5054 V in OMC and 1.1509 V in Rumoca despite small current errors. This is a conditioned-observable reference limitation; bounding amplified output error remains an explicit numerical accuracy obligation, not certification credit. Source equations, failed diagnostics, and the analytic regression are recorded in docs/dev-guide/src/tooling/multibody-coverage.md at evidence commit 0de3f29c. Official reference traces and tolerances are unchanged.",
@@ -212,36 +198,6 @@
       }
     },
     {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_Steinmetz",
-      "kind": "reference_failure",
-      "reason": "Two deviating channels are the ComplexMath.arg channels of the orientation-0 stator and rotor-cage converters, which OMC folds to 0 (atan2(0, x) is pi for a negative real part). The third is idealCloser.v. Before the closer switches at t = 0.1 s the motor side is fed only through the open switch's 1e-5 S leakage, so the motor terminal potential is an ill-conditioned observable of about 3e-4 V; after closing the channel is Ron*i with a p95-p05 range of only 0.026 V, so the open-interval integration residue dominates the normalized error. Neither tool resolves that residue at its default tolerance: against OMC at 1e-10 the default OMC trace itself deviates on idealCloser.v, and default-tolerance Rumoca is noisier there than default OMC (a mean deviation from OMC at 1e-10 on t in [0, 0.1] of 0.33 V against 0.13 V). At 1e-10 Rumoca agrees with OMC at 1e-10 on idealCloser.v (1.3e-3 V), so the channel is an ill-conditioned observable both tools resolve only at tight tolerance. This is a reference limitation, not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "772/0/3 channels (high/minor/deviating); deviating: aimc.stator and aimc.rotorCage electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, idealCloser.v (bounded L1 0.60)",
-          "OMC generated code assigns both arg_V_m channels the literal 0.0; the OMC traces of their V_m.re are negative at 5101 and 3754 of 10006 samples",
-          "same comparator, default OMC trace against OMC at tolerance 1e-10: idealCloser.v deviates (bounded L1 0.33)",
-          "on t in [0, 0.1] the mean |idealCloser.n.v| is 2.8e-4 V in OMC at 1e-10; the mean deviation from it is 0.13 V for default OMC, 0.33 V for default Rumoca and 1.3e-3 V for Rumoca at 1e-10",
-          "Rumoca at 1e-10 against OMC at 1e-10: 773/0/2, only the two arg_V_m channels deviate"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_Steinmetz"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_YD",
-      "kind": "reference_failure",
-      "reason": "Two deviating channels are the ComplexMath.arg channels of the orientation-0 stator and rotor-cage converters, which OMC folds to 0 (atan2(0, x) is pi for a negative real part). Fourteen are the stator zero-sequence voltage and the star-point potentials that equal it, and six are the closer voltages before it switches, when the motor is fed only through the open switches' 1e-5 S leakage. The default OMC reference does not resolve these observables: its zero-sequence voltage makes a 2.1 V excursion that OMC at 1e-10 does not reproduce, and against OMC at 1e-10 the default OMC trace itself deviates on exactly these twenty channels. Rumoca at 1e-10 agrees with OMC at 1e-10 on all of them within the minor band. This is a reference limitation, not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "903/0/22 channels (high/minor/deviating): 2 arg_V_m, aimc.stator.zeroInductor.v0 and v[1..3], switchYD.star and switchYD.idealOpener node potentials (14 zero-sequence channels in all), idealCloser.v[1..3] and idealCloser.idealClosingSwitch[1..3].v",
-          "OMC generated code assigns both arg_V_m channels the literal 0.0; the OMC traces of their V_m.re are negative at 12399 and 12854 of 25006 samples",
-          "maximum |aimc.stator.zeroInductor.v0|: default OMC 2.1 V (t in [0.1, 0.17]), OMC at 1e-10 5.7e-5 V, default Rumoca 7.6e-9 V",
-          "same comparator, default OMC trace against OMC at tolerance 1e-10: 21 deviating channels, the 20 non-angle channels above plus der(aimc.stator.zeroInductor.i0)",
-          "Rumoca at 1e-10 against OMC at 1e-10: 909/14/2, only the two arg_V_m channels deviate"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_YD"
-      }
-    },
-    {
       "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_withLosses",
       "kind": "reference_failure",
       "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 stator and rotor-cage converters (V_m.im structurally zero, V_m.re alternating with the phase current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these two angles.",
@@ -253,21 +209,6 @@
           "Rumoca arg_V_m equals atan2(V_m.im, V_m.re) at every sample, of magnitude pi where V_m.re < 0"
         ],
         "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_withLosses"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_Generator",
-      "kind": "reference_failure",
-      "reason": "Two deviating channels are the ComplexMath.arg channels of the orientation-0 stator and rotor-cage converters, which OMC folds to 0 (atan2(0, x) is pi for a negative real part). The others are near-constant rotor-cage magnitudes: the damper-cage loss power with its six aliases, the rotor RMS current, and the rotor-cage |V_m|. After start-up the loss power is the 0.2926069 W constant of the converged reference, and the default OMC reference carries an integration error of a mean 5.6e-4 W on it, comparable to the 9.7e-4 W p95-p05 range the comparator normalizes by. Default-tolerance Rumoca is noisier on it than default OMC (a mean difference from OMC at 1e-10 of 1.2e-3 W against 5.6e-4 W), and at 1e-10 Rumoca agrees with OMC at 1e-10 within 1.6e-7 W, so these are ill-conditioned observables both tools resolve only at tight tolerance. The default reference is not accurate enough to identify them pointwise; this is not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "1316/1/14 channels (high/minor/deviating)",
-          "OMC generated code assigns smeeM.stator and smeeM.rotorCage electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m the literal 0.0",
-          "remaining deviations: smeeM.rotorCage.lossPower and its aliases, smeeM.irRMS, smeeM.rotorCage.iRMS, and the rotor-cage abs_V_m channels, each with a p95-p05 range below 0.2 percent of its magnitude",
-          "against OMC at 1e-10 on t in [1, 30]: default OMC loss power mean difference 5.6e-4 W, default Rumoca 1.2e-3 W, Rumoca at 1e-10 maximum 1.6e-7 W",
-          "rotorCage.i[1] against OMC at 1e-10: Rumoca at 1e-10 maximum difference 3.5e-6 A"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_Generator"
       }
     },
     {
@@ -326,80 +267,6 @@
       }
     },
     {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMC_DOL_CommonLeakage",
-      "kind": "reference_failure",
-      "reason": "The only deviating channels are the five ideal closer phase voltages and their five closing-switch aliases, and only while the switches are open. The switches close at 0.1 s. Until then an open switch passes only its leakage (Goff = 6e-6 S), so nearly all of the source voltage lies across it. The default OpenModelica trace is not converged there: it lets the node behind each open switch drift by tens of volts, and its own run at tolerance 1e-10 does not. Rumoca follows the tighter reference and the source voltage on every affected channel. After the switches close all three traces agree.",
-      "evidence": {
-        "facts": [
-          "3278/0/10 channels (high/minor/deviating)",
-          "Five deviating switch voltages: idealCloserM.v[1], idealCloserM.v[2], idealCloserM.v[3], idealCloserM.v[4], idealCloserM.v[5].",
-          "Five additional deviating aliases of those switch voltages: idealCloserM.idealClosingSwitch[1].v, idealCloserM.idealClosingSwitch[2].v, idealCloserM.idealClosingSwitch[3].v, idealCloserM.idealClosingSwitch[4].v, idealCloserM.idealClosingSwitch[5].v. In both OpenModelica traces each alias equals its switch voltage at every sample.",
-          "The row covers these ten channels during the open interval only. Every figure below for the open interval is taken from 3 ms to 99.5 ms; t = 0 is stated separately.",
-          "OpenModelica a96aa1a-cmake, dassl, 15000 intervals, at its default tolerance 1e-6 and at tolerance 1e-10 (966 samples in the open interval): the mean absolute difference between the two runs is 27.21 to 28.00 V per switch. After 100.5 ms it is 0.45 uV.",
-          "Against the model's own source voltage sineVoltageM.v[k] in the open interval, mean absolute error is 26.98 to 27.66 V for default OpenModelica, 5.2 to 7.5 mV for OpenModelica at tolerance 1e-10 (at most 48 mV at any sample) and 1.66 to 1.69 mV for default Rumoca (at most 11.7 mV at any sample).",
-          "Against OpenModelica at tolerance 1e-10 in the open interval, mean absolute error is 27.21 to 28.00 V for default OpenModelica and 5.85 to 7.98 mV for default Rumoca (966 samples, OpenModelica interpolated to Rumoca's times). After 100.5 ms it is 0.06 to 0.09 uV for default Rumoca.",
-          "At t = 0 both OpenModelica runs give exactly 0 V across all five switches and Rumoca gives at most 3e-15 V, as the model requires: the machine inductances start without current, so the leakage current Goff*v is zero.",
-          "Over the whole run the integral of |default OpenModelica - OpenModelica at tolerance 1e-10| is 2.658 to 2.732 V s per switch; the hosted comparison's integral_abs_error of Rumoca against default OpenModelica is 2.658 to 2.731 V s on the same channels.",
-          "Rumoca figures are from main 66c5c42d586b86f15e85468f229dcf36e9aceed4.",
-          "Hosted MSL run 51794394636, report artifact 17854437027 on pull-request head d0751863e7a3d588d7bd65f5c6a8d4a5daf46d59: 3278/0/10 high/minor/deviating channels, 10 severe."
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMC_DOL_CommonLeakage"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMC_DOL_Polyphase",
-      "kind": "reference_failure",
-      "reason": "OpenModelica generates a constant-zero result for atan2(0, x) on the four orientation-zero machine phasors even where x is negative, where the angle should have magnitude pi. The remaining deviations are the eight ideal closer phase voltages and their eight closing-switch aliases. The switches close at 0.1 s, after which the voltage is only the on-resistance drop. The default OpenModelica trace disagrees with its tighter reference during the open interval. Rumoca follows the tighter reference on every affected voltage.",
-      "evidence": {
-        "facts": [
-          "1945/0/20 channels (high/minor/deviating)",
-          "Four deviating angle channels: aimc3.rotorCage.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, aimc3.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, aimcM.rotorCage.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, aimcM.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m.",
-          "Eight deviating switch voltages: idealCloser3.v[1], idealCloser3.v[2], idealCloser3.v[3], idealCloserM.v[1], idealCloserM.v[2], idealCloserM.v[3], idealCloserM.v[4], idealCloserM.v[5].",
-          "Eight additional deviating aliases of those switch voltages in the generated OpenModelica initialization XML: idealCloser3.idealClosingSwitch[1].v, idealCloser3.idealClosingSwitch[2].v, idealCloser3.idealClosingSwitch[3].v, idealCloserM.idealClosingSwitch[1].v, idealCloserM.idealClosingSwitch[2].v, idealCloserM.idealClosingSwitch[3].v, idealCloserM.idealClosingSwitch[4].v, idealCloserM.idealClosingSwitch[5].v.",
-          "OMC generated code assigns each deviating arg_V_m channel the literal 0.0; the OMC traces of the matching imaginary parts are zero at every sample and the real parts are negative at 7420, 7426, 7420, 7426 of 15004 samples",
-          "Rumoca's angle equals atan2(im, re) of its own trace at every sample (15002-15003 samples at dt 1e-4), with |arg| = pi exactly where re < 0; its imaginary parts are at most 1.5e-28",
-          "Across all sixteen switch channels at t < 0.1 s, mean absolute error against OpenModelica at tolerance 1e-10 is 13.67 to 14.51 V for default OpenModelica and 2.44 to 2.87 mV for default Rumoca.",
-          "A full trace replay on tested merge 15af7b790ec38cedffafc869efaa37f88b6047e4 with the same OpenModelica revision reproduced the hosted channel-band counts and the ten highest scores. Expanding the comparator report accounts for every deviating channel.",
-          "Hosted MSL run 49160101247, report artifact 16698631924 on tested merge 15af7b790ec38cedffafc869efaa37f88b6047e4: 1945/0/20 high/minor/deviating channels, 20 severe."
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMC_DOL_Polyphase"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMS_Start_Polyphase",
-      "kind": "reference_failure",
-      "reason": "OpenModelica generates a constant-zero result for atan2(0, x) on the four orientation-zero machine phasors even where x is negative, where the angle should have magnitude pi. The remaining deviations are the eight ideal closer phase voltages and their eight closing-switch aliases. The switches close at 0.1 s, after which the voltage is only the on-resistance drop. The default OpenModelica trace disagrees with its tighter reference during the open interval. Rumoca follows the tighter reference on every affected voltage.",
-      "evidence": {
-        "facts": [
-          "2421/18/20 channels (high/minor/deviating)",
-          "Four deviating angle channels: aims3.rotor.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, aims3.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, aimsM.rotor.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, aimsM.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m.",
-          "Eight deviating switch voltages: idealCloser3.v[1], idealCloser3.v[2], idealCloser3.v[3], idealCloserM.v[1], idealCloserM.v[2], idealCloserM.v[3], idealCloserM.v[4], idealCloserM.v[5].",
-          "Eight additional deviating aliases of those switch voltages in the generated OpenModelica initialization XML: idealCloser3.idealClosingSwitch[1].v, idealCloser3.idealClosingSwitch[2].v, idealCloser3.idealClosingSwitch[3].v, idealCloserM.idealClosingSwitch[1].v, idealCloserM.idealClosingSwitch[2].v, idealCloserM.idealClosingSwitch[3].v, idealCloserM.idealClosingSwitch[4].v, idealCloserM.idealClosingSwitch[5].v.",
-          "OMC generated code assigns each deviating arg_V_m channel the literal 0.0; the OMC traces of the matching imaginary parts are zero at every sample and the real parts are negative at 7634, 7379, 7634, 7379 of 15006 samples",
-          "Rumoca's angle equals atan2(im, re) of its own trace at every sample (15002-15003 samples at dt 1e-4), with |arg| = pi exactly where re < 0; its imaginary parts are at most 1.5e-28",
-          "Across all sixteen switch channels at t < 0.1 s, mean absolute error against OpenModelica at tolerance 1e-10 is 4.26 to 4.37 V for default OpenModelica and 2.92 to 3.55 mV for default Rumoca.",
-          "A full trace replay on tested merge 15af7b790ec38cedffafc869efaa37f88b6047e4 with the same OpenModelica revision reproduced the hosted channel-band counts and the ten highest scores. Expanding the comparator report accounts for every deviating channel.",
-          "Hosted MSL run 49160101247, report artifact 16698631924 on tested merge 15af7b790ec38cedffafc869efaa37f88b6047e4: 2421/18/20 high/minor/deviating channels, 20 severe."
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMS_Start_Polyphase"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.ComparisonPolyphase.SMEE_Generator_Polyphase",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 phasors of both the three-phase and the polyphase machine (V_m.im structurally zero, the real part changing sign with the winding current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these angles.",
-      "evidence": {
-        "facts": [
-          "2082/25/4 channels (high/minor/deviating)",
-          "deviating: smee3.rotorCage.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, smee3.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, smeeM.rotorCage.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, smeeM.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
-          "OMC generated code assigns each deviating arg_V_m channel the literal 0.0; the OMC traces of the matching imaginary parts are zero at every sample and the real parts are negative at 15142, 14998, 15142, 14998 of 30004 samples",
-          "Rumoca's angle equals atan2(im, re) of its own trace at every sample (503 samples), with |arg| = pi exactly where re < 0; its imaginary parts are at most 1.5e-28",
-          "Hosted MSL run 49160101247, report artifact 16698631924 on tested merge 15af7b790ec38cedffafc869efaa37f88b6047e4: 2082/25/4 high/minor/deviating channels, 4 severe."
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.ComparisonPolyphase.SMEE_Generator_Polyphase"
-      }
-    },
-    {
       "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_DCBraking",
       "kind": "reference_failure",
       "reason": "OMC a96aa1a-cmake initializes this model and then cannot take a step: its linear system 185 is singular from time 0, every retry with a smaller step fails the same way, and the run stops on an assertion at 6.49e-10 s of the experiment's 25 s, so OMC writes no result file and there is no reference to compare. The model feeds the stator windings from a constant current source. Rumoca's first state selection for it is singular as well; its repaired selection initializes and simulates the model to the experiment's StopTime. This is a reference-generation failure, not strict-high credit: no second tool has simulated the model for comparison, so the Rumoca trace is checked against the machine's circuit, its energy balance and the steady-state braking torque instead. Retire the row once an OMC reference simulates.",
@@ -449,21 +316,6 @@
           "CCCV_Stack and CCCV_CellRC in the same run: all compared channels in the high band (hosted run 52075576780, commit bc5151632a0935dfc59717e59d483333bfb48f5b)"
         ],
         "artifact": "msl:Modelica.Electrical.Batteries.Examples.CCCV_StackRC"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_YD",
-      "kind": "reference_failure",
-      "reason": "OMC provides no tight reference for this model: the default reference has an excursion channel, and the rerun at the tight tolerance that would confirm or correct it times out, so the model cannot be scored. Run locally, OMC at tolerance 1e-8 stalls at t = 0.1104 s of 2.5 s, just after the main switch closes at 0.1 s. Over the part it covers the picture is the one recorded for the other switched machine examples: with the switches open, the default OMC trace is 7.7 to 7.9 V from OMC at 1e-8 on the six switch-voltage channels and Rumoca is within 0.10 V of it. From 0.11 s to 2.5 s there is no converged reference from either tolerance, so Rumoca's trace is unverified there. This is a reference limitation, not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "no trace comparison: the reference has an excursion channel but the tight rerun produced no reference: Timeout (hosted run 52075576780, commit bc5151632a0935dfc59717e59d483333bfb48f5b)",
-          "OMC ran dassl at tolerance 1e-06 with 25000 intervals to stop time 2.5 s and reports success",
-          "OMC at tolerance 1e-08, run locally: reaches t = 0.1104 s and then needs minutes per 10 ms; stopped by hand",
-          "mean absolute difference of idealCloser.v[1..3] and switchYD.idealCloser.v[1..3] over 3 ms to 99.5 ms: Rumoca to OMC at 1e-08 0.07 to 0.10 V; Rumoca to default OMC 7.7 to 8.0 V; default OMC to OMC at 1e-08 7.7 to 7.9 V; the supply is 51 to 53 V on average over that interval",
-          "between 0.1005 s and 0.110 s the zero-sequence voltage is 3.8e-3 V in the OMC 1e-08 run and at most 2.6e-6 V in both Rumoca and default OMC; which is right was not determined"
-        ],
-        "artifact": "msl:Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_YD"
       }
     },
     {

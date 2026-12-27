@@ -9,6 +9,20 @@
       "reason": "OMC a96aa1a-cmake. Open-switch voltage at 0.0841 s changes from -58.794 V to -58.9314 V. A 100-fold refinement gives -58.9315 V."
     },
     {
+      "model_name": "Modelica.Electrical.Machines.Examples.SynchronousMachines.SMEE_Generator",
+      "tolerance": 1e-8,
+      "channel": "smee.powerBalance.lossPowerRotorWinding",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. Rotor winding loss changes by 1.09e-5 W at the first refinement. The maximum change falls to 2.78e-6 W at the next refinement."
+    },
+    {
+      "model_name": "Modelica.Electrical.Machines.Examples.SynchronousMachines.SMEE_LoadDump",
+      "jacobian": "internal_numerical",
+      "channel": "voltageController.addI.u3",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. Keep the original comparison. The 1e-8 confirmation stalls near 0.02 s with the default Jacobian. The internal numerical Jacobian completes the same 100000 intervals."
+    },
+    {
       "model_name": "Modelica.Electrical.Machines.Examples.Transformers.TransformerTestbench",
       "tolerance": 1e-10,
       "channel": "electricalPowerSensorS.Q",
@@ -30,6 +44,49 @@
       "reason": "OMC a96aa1a-cmake. Near zero current at 0.012916 s the static inductance changes from 47.9172 H to 11.5350 H. A 100-fold refinement gives 11.5357 H."
     },
     {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMC_DOL_CommonLeakage",
+      "tolerance": 1e-10,
+      "channel": "idealCloserM.v[3]",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. At 0.0228 s the open-switch voltage changes from -73.633 V to -141.136 V. Refining to 1e-12 gives -141.142 V."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMC_DOL_Polyphase",
+      "tolerance": 1e-10,
+      "channel": "idealCloserM.v[4]",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. At 0.0068 s the open-switch voltage changes from -106.736 V to -141.141 V. Refining to 1e-12 gives -141.142 V."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMS_Start_Polyphase",
+      "tolerance": 1e-10,
+      "channel": "idealCloserM.v[2]",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. At 0.0993 s the open-switch voltage changes from -130.481 V to -140.791 V. Refining to 1e-12 gives -140.793 V."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_Steinmetz",
+      "tolerance": 1e-10,
+      "channel": "idealCloser.v",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. At 0.0995 s the open-switch voltage changes by 1.097 V. The maximum change across the grid falls to 0.00804 V at 1e-12."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_YD",
+      "tolerance": 1e-10,
+      "jacobian": "internal_numerical",
+      "channel": "idealCloser.v[2]",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. DASSL stalls near switch closure during the 1e-8 confirmation. Its internal numerical Jacobian completes the same grid through 1e-12."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_Generator",
+      "tolerance": 1e-10,
+      "channel": "smeeM.rotorCage.heatPortWinding.Q_flow",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. At 0.075 s the rotor winding heat flow changes by 0.02294 W. The maximum change across the grid falls to 0.00002757 W at 1e-12."
+    },
+    {
       "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_DOL",
       "tolerance": 1e-9,
       "channel": "idealCloser.v[2]",
@@ -37,11 +94,26 @@
       "reason": "OMC a96aa1a-cmake. Open-switch voltage at 0.0466 s changes from 108.453 V to 141.393 V. A 100-fold refinement gives 141.390 V."
     },
     {
+      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_YD",
+      "tolerance": 1e-10,
+      "jacobian": "internal_numerical",
+      "channel": "switchYD.idealOpener.idealOpeningSwitch[1].n.v",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. DASSL stalls at 0.1104 s with tolerance 1e-8. Its internal numerical Jacobian completes 2.5 s at 1e-8, 1e-10 and 1e-12."
+    },
+    {
       "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMS_Start",
       "tolerance": 1e-9,
       "channel": "idealCloser.v[1]",
       "investigation": "msl_experiment",
       "reason": "OMC a96aa1a-cmake. Open-switch voltage at 0.0151 s changes from -132.025 V to -141.358 V. A 100-fold refinement gives -141.351 V."
+    },
+    {
+      "model_name": "Modelica.Mechanics.MultiBody.Examples.Elementary.PointGravityWithPointMasses2",
+      "tolerance": 1e-8,
+      "channel": "referenceSystem.pointMass2.v_0[2]",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. One velocity component at 1.878 s changes from 1.53e-6 to 1.53e-8 m/s. Another 100-fold refinement gives 1.53e-10 m/s."
     },
     {
       "model_name": "Modelica.Mechanics.Translational.Examples.PreLoad",

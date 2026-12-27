@@ -329,7 +329,13 @@ fn verified_reference_recoveries_return_only_strict_high_models_to_comparison() 
             .expect("checked boundary chain"),
         MSL_QUALITY_GATE_VERSION,
     );
-    for (version, before, after) in [(30, 39, 33), (29, 40, 39), (28, 42, 40), (27, 70, 42)] {
+    for (version, before, after) in [
+        (31, 33, 24),
+        (30, 39, 33),
+        (29, 40, 39),
+        (28, 42, 40),
+        (27, 70, 42),
+    ] {
         assert_exclusions_balance(&link);
         assert_eq!(link.metric.to_quality_gate_version, version);
         assert_eq!(link.metric.from_quality_gate_version, version - 1);
