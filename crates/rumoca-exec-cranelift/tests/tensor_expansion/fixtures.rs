@@ -74,6 +74,30 @@ pub(crate) fn literal(n: u32) -> TypedFixture {
     }
 }
 
+/// The input in reverse order: an aggregate whose elements are computed, so
+/// it has no literal table to copy.
+pub(crate) fn gathered(n: u32) -> TypedFixture {
+    let at = span();
+    let input: Vec<_> = (0..n).map(|i| 0.25 + f64::from(i)).collect();
+    TypedFixture {
+        table: table(
+            vec![tensor(vec![n])],
+            tensor(vec![n]),
+            |b, inputs, outputs| {
+                let source = b.load(inputs[0], at)?;
+                let values = (0..n)
+                    .rev()
+                    .map(|i| b.project_element(source, vec![i], at))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let aggregate = b.construct_aggregate(&values, vec![n], at)?;
+                b.store(outputs[0], aggregate, at)
+            },
+        ),
+        expected: input.iter().rev().copied().collect(),
+        input,
+    }
+}
+
 pub(crate) fn map(n: u32) -> TypedFixture {
     let at = span();
     TypedFixture {

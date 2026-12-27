@@ -111,13 +111,33 @@ fn operation<'a>(report: &'a ExpansionReport, kind: &str, elements: u64) -> &'a 
 }
 
 #[test]
-fn literal_source_growth_is_visible_at_four_shapes_and_bits_do_not_change() {
+fn a_literal_table_is_one_copy_at_four_shapes_and_bits_do_not_change() {
+    let mut instructions = Vec::new();
     for n in [16, 17, 64, 128] {
         let report = measure(&format!("literal-{n}"), fixtures::literal(n));
         let construct = operation(&report, "ConstructAggregate", u64::from(n));
+        assert_eq!(construct.path, "literal-table");
+        let [copy] = construct.copies.as_slice() else {
+            panic!("one table copy: {construct:#?}")
+        };
+        assert_eq!((copy.cells, copy.method), (u64::from(n), "literal-table"));
+        assert!(copy.loop_bounds.is_empty());
+        assert!(!construct.is_suspect());
+        instructions.push(construct.instructions);
+    }
+    assert!(
+        instructions.iter().all(|&count| count == instructions[0]),
+        "the table's width must not expand the code: {instructions:?}"
+    );
+}
+
+#[test]
+fn computed_aggregate_growth_is_visible_at_four_shapes_and_bits_do_not_change() {
+    for n in [16, 17, 64, 128] {
+        let report = measure(&format!("gathered-{n}"), fixtures::gathered(n));
+        let construct = operation(&report, "ConstructAggregate", u64::from(n));
         assert!(construct.instructions >= u64::from(n));
         assert_eq!(construct.is_suspect(), n > 16);
-        retain(&format!("literal-{n}"), &report);
     }
 }
 
