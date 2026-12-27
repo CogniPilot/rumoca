@@ -10,6 +10,7 @@
 mod blas;
 mod graph;
 mod network;
+mod probe;
 mod sample;
 mod storage;
 mod train;
@@ -36,12 +37,32 @@ struct Args {
     /// Recompute slopes from saved pre-bias BF16 products and FP32 biases.
     #[arg(long)]
     recompute: bool,
+    /// Optional trusted cuBLASLt dynamic library.
+    #[arg(long, requires = "probe_products")]
+    cublas_lt: Option<PathBuf>,
+    /// Probe the products of one actual graph on independent device buffers.
+    #[arg(long, requires = "cublas_lt")]
+    probe_products: Option<PathBuf>,
+    /// Also admit split contractions with FP32 temporary sums.
+    #[arg(long, requires = "probe_products")]
+    parallel_products: bool,
 }
 
 fn execute(driver: &CudaDriver, args: &Args, fit: &Path, sample: &Sample) -> Result<()> {
     let module = driver.load_cubin(&args.cubin)?;
     let blas = blas::Blas::open(driver, &args.library)?;
     let store = sample.prepare(driver, args.full_adjoint, args.recompute)?;
+    if let (Some(lt), Some(path)) = (&args.cublas_lt, &args.probe_products) {
+        let plan = train::plan(driver, module, &sample.network, &store, 1)?;
+        return probe::run(
+            lt,
+            &blas,
+            driver,
+            plan.products(),
+            path,
+            args.parallel_products,
+        );
+    }
     let reset = sample.reset(driver, &store)?;
     let first = train::build(driver, module, &blas, &sample.network, &store, 1)?;
     let full = train::build(

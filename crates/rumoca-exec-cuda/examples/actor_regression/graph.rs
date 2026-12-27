@@ -64,6 +64,10 @@ impl<'d> Plan<'d> {
         self.order.push(None);
     }
 
+    pub(super) fn products(&self) -> &[[Matrix; 3]] {
+        &self.products
+    }
+
     pub(super) fn capture(&self, blas: &Blas) -> Result<CudaGraph<'d>> {
         let stages: Vec<_> = self
             .kernels
@@ -93,7 +97,7 @@ impl<'d> Plan<'d> {
         unsafe {
             self.driver
                 .build_graph_with_capture(&sections, |ordinal, stream| {
-                    let [a, b, out] = self.products[ordinal];
+                    let [a, b, out] = self.products()[ordinal];
                     blas.bind(stream)?;
                     blas.product(a, b, out)
                 })

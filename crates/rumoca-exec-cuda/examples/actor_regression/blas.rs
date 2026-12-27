@@ -4,14 +4,18 @@
 //! Device GEMM for dense maps and both transposes, with FP32 accumulation
 //! and BF16 operands and products at every layer boundary.
 
+pub(super) mod geometry;
+
 use super::{Ptr, Result};
+use geometry::Geometry;
 use libloading::Library;
 use rumoca_exec_cuda::{CUstream, CudaDriver};
 use std::{ffi::c_void, path::Path, ptr};
 
-type Handle = *mut c_void;
-type Init = unsafe extern "C" fn(*mut Handle) -> i32;
-type Destroy = unsafe extern "C" fn(Handle) -> i32;
+pub(super) type Handle = *mut c_void;
+pub(super) type Init = unsafe extern "C" fn(*mut Handle) -> i32;
+type Math = unsafe extern "C" fn(Handle, i32) -> i32;
+pub(super) type Destroy = unsafe extern "C" fn(Handle) -> i32;
 type Stream = unsafe extern "C" fn(Handle, Handle) -> i32;
 type Workspace = unsafe extern "C" fn(Handle, Handle, usize) -> i32;
 type Gemm = unsafe extern "C" fn(
@@ -35,12 +39,15 @@ type Gemm = unsafe extern "C" fn(
     i32,
     i32,
 ) -> i32;
-const BF16: i32 = 14;
-const COMPUTE_32F: i32 = 68;
+pub(super) const BF16: i32 = 14;
+pub(super) const COMPUTE_32F: i32 = 68;
+// cublasMath_t. An FP32 compute type alone permits split-K reductions
+// in the BF16 destination type, losing the partial sums before the join.
+const DISALLOW_REDUCED_PRECISION_REDUCTION: i32 = 16;
 const DEFAULT: i32 = -1;
-const BYTES: usize = 8 * 1024 * 1024;
+pub(super) const BYTES: usize = 8 * 1024 * 1024;
 
-fn check(status: i32, op: &str) -> Result<()> {
+pub(super) fn check(status: i32, op: &str) -> Result<()> {
     if status != 0 {
         return Err(format!("{op} failed with cuBLAS status {status}").into());
     }
@@ -54,7 +61,7 @@ pub(super) struct Blas {
     stream: Stream,
     workspace: Workspace,
     gemm: Gemm,
-    scratch: Ptr,
+    pub(super) scratch: Ptr,
 }
 
 impl Drop for Blas {
@@ -66,10 +73,10 @@ impl Drop for Blas {
 
 #[derive(Clone, Copy)]
 pub(super) struct Matrix {
-    data: Ptr,
-    rows: u32,
-    cols: u32,
-    transposed: bool,
+    pub(super) data: Ptr,
+    pub(super) rows: u32,
+    pub(super) cols: u32,
+    pub(super) transposed: bool,
 }
 
 impl Matrix {
@@ -89,7 +96,7 @@ impl Matrix {
         }
     }
 
-    fn shape(self) -> (u32, u32) {
+    pub(super) fn shape(self) -> (u32, u32) {
         if self.transposed {
             (self.cols, self.rows)
         } else {
@@ -111,9 +118,10 @@ impl Blas {
             let stream = *library.get::<Stream>(b"cublasSetStream_v2")?;
             let workspace = *library.get::<Workspace>(b"cublasSetWorkspace_v2")?;
             let gemm = *library.get::<Gemm>(b"cublasGemmEx")?;
+            let math = *library.get::<Math>(b"cublasSetMathMode")?;
             let mut handle = ptr::null_mut();
             check(init(&mut handle), "create")?;
-            Ok(Self {
+            let blas = Self {
                 _library: library,
                 handle,
                 destroy,
@@ -121,7 +129,12 @@ impl Blas {
                 workspace,
                 gemm,
                 scratch,
-            })
+            };
+            check(
+                math(handle, DISALLOW_REDUCED_PRECISION_REDUCTION),
+                "FP32 partial sums",
+            )?;
+            Ok(blas)
         }
     }
 
@@ -140,11 +153,7 @@ impl Blas {
     /// Inputs and destination must be disjoint device allocations with the
     /// given shapes, resident until the captured graph finishes.
     pub(super) unsafe fn product(&self, a: Matrix, b: Matrix, out: Matrix) -> Result<()> {
-        let (m, k) = a.shape();
-        let (inner, n) = b.shape();
-        if k != inner || out.transposed || out.shape() != (m, n) {
-            return Err("incompatible dense actor product".into());
-        }
+        let Geometry { m, n, k, .. } = Geometry::check([a, b, out])?;
         // SAFETY: compute (AB)^T = B^T A^T in column-major storage. All
         // leading dimensions are the original packed row widths. The driver
         // copies host scalar parameters at submission with this handle mode.

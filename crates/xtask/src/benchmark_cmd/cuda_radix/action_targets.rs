@@ -22,6 +22,15 @@ pub(crate) struct Args {
     /// Trusted cuBLAS shared library for regression replay.
     #[arg(long)]
     cublas: Option<PathBuf>,
+    /// Trusted cuBLASLt shared library for the dense-product comparison.
+    #[arg(long, requires_all=["cublas","capture"])]
+    cublas_lt: Option<PathBuf>,
+    /// Measure alternative matrix tiles in OUTPUT/products.tsv.
+    #[arg(long, requires = "cublas_lt")]
+    probe_products: bool,
+    /// Admit split products with FP32 partial sums in a private workspace.
+    #[arg(long, requires = "cublas_lt")]
+    parallel_products: bool,
     /// Benchmark the full input derivative including fixed observations.
     #[arg(long, requires = "cublas")]
     full_adjoint: bool,
@@ -81,6 +90,10 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     ensure!(
         args.stage == Stage::Regression || args.cublas.is_none(),
         "only regression accepts --cublas, --full-adjoint and --recompute"
+    );
+    ensure!(
+        args.cublas_lt.is_none() || args.probe_products,
+        "use --cublas-lt with --probe-products"
     );
     let start = Instant::now();
     let output = &args.output;
@@ -147,6 +160,15 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
                 anyhow::bail!("expected --cublas for actor regression");
             };
             replay.arg(library.canonicalize()?);
+            if let Some(lt) = &args.cublas_lt {
+                replay.arg("--cublas-lt").arg(lt.canonicalize()?);
+                replay
+                    .arg("--probe-products")
+                    .arg(output.canonicalize()?.join("products.tsv"));
+                if args.parallel_products {
+                    replay.arg("--parallel-products");
+                }
+            }
             if args.full_adjoint {
                 replay.arg("--full-adjoint");
             }

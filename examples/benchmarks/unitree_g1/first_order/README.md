@@ -218,6 +218,33 @@ The output `wall.tsv` contains 25 synchronized samples after three
 warmups. Compare these to the native wall times using the same capture
 and the same device. Neither measurement is a training throughput.
 
+### Check contraction precision
+
+The actor uses BF16 operands and output storage with FP32 accumulation.
+An FP32 compute type alone can still allow reduced-precision intermediate
+reductions. The actor requests full-precision partial sums. To check the
+actual products in one graph, set `CUBLAS_LT` to the corresponding trusted
+cuBLASLt library from the same CUDA installation as `CUBLAS`.
+
+```bash
+cargo xtask verify cuda-action-targets "$out/products" --stage regression \
+    --capture "$out/trace/targets" --cublas "$CUBLAS" --cublas-lt "$CUBLAS_LT" \
+    --compiler "$RUMOCA" --nvcc "$(command -v nvcc)" --arch sm_86 --probe-products
+```
+
+The check reproduces the matrix shapes, transposes and pointer alignments
+on separate allocations. Each contraction uses signed unit inputs chosen
+so the exact result has magnitude one or two after cancellation. The
+baseline must pass for every output. Only alternatives passing the same
+check enter the interleaved timing rounds in `products.tsv`. Add
+`--parallel-products` to also probe split contractions using FP32 workspace
+partials. This option controls the probe only. It leaves the training graph
+and its reduction policy unchanged.
+
+This is a targeted regression check for lost precision. Validate the
+real update separately against the recorded gradient and optimizer state.
+Product timings omit all other kernels and cannot measure training speed.
+
 ### Substitute the Rust policy fit in a live reference update
 
 Use this control to measure how a faster policy fit affects the full

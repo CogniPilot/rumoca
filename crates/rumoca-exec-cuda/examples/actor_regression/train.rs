@@ -242,6 +242,16 @@ pub(super) fn build<'d>(
     store: &Storage,
     steps: u32,
 ) -> Result<CudaGraph<'d>> {
+    plan(driver, module, net, store, steps)?.capture(blas)
+}
+
+pub(super) fn plan<'d>(
+    driver: &'d CudaDriver,
+    module: CUmodule,
+    net: &Network,
+    store: &Storage,
+    steps: u32,
+) -> Result<Plan<'d>> {
     if steps == 0 || steps > store.schedule.steps {
         return Err("regression schedule exceeds the allocated step count".into());
     }
@@ -260,5 +270,5 @@ pub(super) fn build<'d>(
         }
         pass.update(&mut graph, index)?;
     }
-    graph.capture(blas)
+    Ok(graph)
 }
