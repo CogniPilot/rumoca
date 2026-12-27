@@ -271,3 +271,50 @@ fn the_v25_boundary_adds_the_nine_newly_simulating_models() {
         }))
     );
 }
+
+/// The v26 boundary adds one typed row for the noise-driven actuator, which
+/// simulates for the first time on the same run as the nine of v25. Its
+/// non-high channels jump at events, and OMC stores the same values at the
+/// same instants: a comparator limitation. It was not strict-high (it did not
+/// simulate before) and no row is retired: strict-high stays 348 and the
+/// exception rows go from 69 to 70.
+#[test]
+fn the_v26_boundary_adds_only_the_actuator_with_noise_comparator_limitation() {
+    let baseline =
+        load_msl_quality_baseline(&msl_quality_baseline_path()).expect("load checked baseline");
+    let head = boundary_to(
+        baseline
+            .reference_boundary_migration
+            .expect("checked boundary chain"),
+        26,
+    );
+    assert_exclusions_balance(&head);
+    assert_eq!(head.metric.from_quality_gate_version, 25);
+    assert_eq!(
+        (
+            head.metric.strict_high_before,
+            head.metric.strict_high_after
+        ),
+        (348, 348)
+    );
+    assert_eq!(
+        (
+            head.metric.excluded_strict_high_before,
+            head.metric.excluded_non_high_before
+        ),
+        (0, 1)
+    );
+    assert_eq!(
+        (
+            head.policy_excluded_before,
+            head.metric.policy_excluded_after
+        ),
+        (69, 70)
+    );
+    assert_eq!(
+        head.reviewed_changes,
+        Some(serde_json::json!({
+            "newly_excluded": ["Modelica.Blocks.Examples.Noise.ActuatorWithNoise"]
+        }))
+    );
+}
