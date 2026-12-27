@@ -76,7 +76,7 @@ where
     };
     let mut steps = 0;
     let mut max_error = 0.0_f64;
-    for &time in checkpoints {
+    for (index, &time) in checkpoints.iter().enumerate() {
         solver.set_stop_time(time).expect("stop time");
         loop {
             steps += 1;
@@ -86,16 +86,14 @@ where
                 OdeSolverStopReason::RootFound(..) => unreachable!("no roots"),
             }
         }
-        if let Some(exact) = problem.exact {
-            for (got, expected) in solver.state().y.as_slice().iter().zip(exact(time)) {
-                max_error = max_error.max((got - expected).abs());
-            }
+        if problem.exact.is_some() {
+            max_error = max_error.max(problem.checkpoint_error(index, solver.state().y.as_slice()));
         }
     }
     (
         solver.state().y.as_slice().to_vec(),
         steps,
-        problem.exact.map(|_| max_error),
+        problem.exact.as_ref().map(|_| max_error),
     )
 }
 

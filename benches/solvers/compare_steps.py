@@ -38,7 +38,8 @@ def measure(command, problem, name, identifier, tolerance, repeats, timeout=60):
             raise ValueError(f"expected method {identifier}, got {row.get('method')}")
         if not all(math.isfinite(v) for v in [*row["x"], row["max_error"], row["worst_seconds"]]):
             raise ValueError("nonfinite state, checkpoint error or time")
-        if (len(row["x"]) != 2 or row["max_error"] < 0 or row["steps"] < 1
+        width = int(problem.removeprefix("heat-")) if problem.startswith("heat-") else 2
+        if (len(row["x"]) != width or row["max_error"] < 0 or row["steps"] < 1
                 or not 0 < row["best_seconds"] <= row["worst_seconds"]):
             raise ValueError("invalid benchmark measurements")
     except (subprocess.SubprocessError, ValueError, KeyError, TypeError, OSError) as error:
@@ -119,10 +120,12 @@ def work_precision(results, bounds, rounds=1):
 
 
 def methods(args, problem, program):
-    for index, (name, _) in enumerate(MODELICA_METHODS, 1):
-        yield [str(program.resolve()), problem, str(index)], name, index, 60
+    if program is not None:
+        for index, (name, _) in enumerate(MODELICA_METHODS, 1):
+            yield [str(program.resolve()), problem, str(index)], name, index, 60
     yield [str(args.runtime.resolve()), problem, "bdf"], "Rumoca runtime BDF", "Rumoca runtime bdf", 60
-    for method in dict.fromkeys(COUNTERPARTS.values()):
+    references = dict.fromkeys(COUNTERPARTS.values()) if program is not None else ["bdf"]
+    for method in references:
         yield [str(args.diffsol.resolve()), problem, method], f"Diffsol {method}", f"diffsol {method}", 60
     if args.julia:
         repo = Path(__file__).resolve().parents[2]
@@ -133,7 +136,9 @@ def methods(args, problem, program):
 
 def run_sweep(args):
     results, failures = [], []
-    for problem, program in [("stiff", args.stiff), ("oscillator", args.oscillator)]:
+    problems = ([(f"heat-{size}", None) for size in args.bdf_sizes] if args.bdf_sizes
+                else [("stiff", args.stiff), ("oscillator", args.oscillator)])
+    for problem, program in problems:
         runners = list(methods(args, problem, program))
         for tolerance in args.tolerances:
             for index in range(args.rounds):
@@ -165,7 +170,11 @@ def summary(comparisons):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for program in ["stiff", "oscillator", "runtime", "diffsol"]:
+    parser.add_argument("--stiff", type=Path)
+    parser.add_argument("--oscillator", type=Path)
+    parser.add_argument("--bdf-sizes", type=int, nargs="+", default=[],
+                        help="compare BDF on heat equations with these state counts")
+    for program in ["runtime", "diffsol"]:
         parser.add_argument(f"--{program}", type=Path, required=True)
     parser.add_argument("--julia", metavar="EXECUTABLE", help="include upstream OrdinaryDiffEq Tsit5")
     parser.add_argument("--repeats", type=int, default=12)
@@ -174,6 +183,13 @@ def main():
     parser.add_argument("--tolerances", nargs="+", type=positive,
                         default=["1e-4", "1e-5", "1e-6", "1e-7", "1e-8"])
     args = parser.parse_args()
+    if args.bdf_sizes:
+        if args.stiff or args.oscillator or args.julia:
+            parser.error("--bdf-sizes compares only runtime and Diffsol BDF")
+        if min(args.bdf_sizes) < 2 or len(set(args.bdf_sizes)) != len(args.bdf_sizes):
+            parser.error("heat equation sizes must be distinct integers of at least two")
+    elif not args.stiff or not args.oscillator:
+        parser.error("the method comparison requires --stiff and --oscillator")
     if args.repeats < 1 or args.rounds < 1:
         parser.error("positive repeat and round counts required")
     bounds = list(map(float, args.tolerances))

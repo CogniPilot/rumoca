@@ -13,6 +13,9 @@ pub(crate) struct Args {
     /// Use an existing production BDF benchmark executable.
     #[arg(long)]
     runtime: Option<PathBuf>,
+    /// Compare only production BDF and Diffsol BDF on heat equations of these sizes.
+    #[arg(long, num_args = 1.., value_parser = clap::value_parser!(u32).range(2..), conflicts_with_all = ["rumoca", "julia"])]
+    bdf_sizes: Vec<u32>,
     /// Number of solves per timed sample.
     #[arg(long)]
     repeats: Option<std::num::NonZeroU32>,
@@ -39,12 +42,6 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     let source = root.join("benches/solvers");
     let target = cargo_target_dir(root);
     let work = target.join("bench/solvers");
-    let rumoca = match &args.rumoca {
-        Some(path) => path
-            .canonicalize()
-            .with_context(|| format!("resolve {}", path.display()))?,
-        None => build(root, &target, "rumoca", "rumoca", Product::Binary)?,
-    };
     let runtime = match &args.runtime {
         Some(path) => path
             .canonicalize()
@@ -57,15 +54,6 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
             Product::Example,
         )?,
     };
-    for problem in ["Stiff", "Oscillator"] {
-        let mut step = Command::new("bash");
-        step.current_dir(root)
-            .env("RUMOCA", &rumoca)
-            .arg(source.join("build-step-bench.sh"))
-            .arg(problem)
-            .arg(work.join(problem));
-        run_status(step)?;
-    }
     let reference = build(
         &source.join("diffsol"),
         &work.join("diffsol"),
@@ -77,14 +65,22 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     comparison
         .current_dir(root)
         .arg(source.join("compare_steps.py"))
-        .arg("--stiff")
-        .arg(work.join("Stiff/step_bench"))
-        .arg("--oscillator")
-        .arg(work.join("Oscillator/step_bench"))
         .arg("--runtime")
         .arg(runtime)
         .arg("--diffsol")
         .arg(reference);
+    if args.bdf_sizes.is_empty() {
+        build_step_benches(root, &target, &work, args)?;
+        comparison
+            .arg("--stiff")
+            .arg(work.join("Stiff/step_bench"))
+            .arg("--oscillator")
+            .arg(work.join("Oscillator/step_bench"));
+    } else {
+        comparison
+            .arg("--bdf-sizes")
+            .args(args.bdf_sizes.iter().map(u32::to_string));
+    }
     if let Some(count) = args.repeats {
         comparison.arg("--repeats").arg(count.to_string());
     }
@@ -98,6 +94,25 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         comparison.arg("--julia").arg(julia);
     }
     run_status(comparison)
+}
+
+fn build_step_benches(root: &Path, target: &Path, work: &Path, args: &Args) -> Result<()> {
+    let rumoca = match &args.rumoca {
+        Some(path) => path
+            .canonicalize()
+            .with_context(|| format!("resolve {}", path.display()))?,
+        None => build(root, target, "rumoca", "rumoca", Product::Binary)?,
+    };
+    for problem in ["Stiff", "Oscillator"] {
+        let mut step = Command::new("bash");
+        step.current_dir(root)
+            .env("RUMOCA", &rumoca)
+            .arg(root.join("benches/solvers").join("build-step-bench.sh"))
+            .arg(problem)
+            .arg(work.join(problem));
+        run_status(step)?;
+    }
+    Ok(())
 }
 
 enum Product {
@@ -150,6 +165,9 @@ mod tests {
             "3",
             "--rounds",
             "5",
+            "--bdf-sizes",
+            "8",
+            "32",
             "--tolerances",
             "1e-4",
             "1e-7",
@@ -163,10 +181,13 @@ mod tests {
         };
         assert_eq!(benchmark.repeats.unwrap().get(), 3);
         assert_eq!(benchmark.rounds.unwrap().get(), 5);
+        assert_eq!(benchmark.bdf_sizes, [8, 32]);
         assert_eq!(benchmark.tolerances, ["1e-4", "1e-7"]);
         for bad in [
             ["--repeats", "0"],
             ["--rounds", "0"],
+            ["--bdf-sizes", "1"],
+            ["--bdf-sizes", "-2"],
             ["--tolerances", "0"],
             ["--tolerances", "NaN"],
             ["--tolerances", "inf"],

@@ -2,7 +2,7 @@
 
 The two-state stiff transient and harmonic oscillator have analytical solutions.
 Both implementations stop at 0.001, 0.01, 0.1, 1, 5, and 10 seconds. The report's
-error is the maximum absolute error over both state components and all six
+error is the maximum absolute error over all state components and all six
 checkpoints. Compare methods at the same measured error across the tolerance
 sweep. Requested tolerances alone can yield different trajectory errors.
 
@@ -16,12 +16,38 @@ cargo xtask verify solver-benchmark --rounds 1 --repeats 1 --tolerances 1e-6
 cargo xtask verify solver-benchmark --rounds 11 --repeats 43
 ```
 
+### How BDF scales with state count
+
+```sh
+cargo xtask verify solver-benchmark --bdf-sizes 2 8 32 128 --rounds 5 --repeats 3
+```
+
+This mode runs the production BDF plugin and Diffsol BDF directly. Each size
+selects the number of interior nodes of the unit-interval heat equation with
+zero boundary temperatures. At least two nodes are needed for distinct
+slow and fast modes. The initial profile combines the slowest mode and
+one tenth of the fastest. The analytic solution uses the eigenvalues of the
+discrete stencil, so the checkpoint errors measure time integration alone.
+
+Both runners call the same kernels generated from [HeatBench.mo](HeatBench.mo).
+They share the initial values, analytic Jacobian products, and checkpoint
+references, which are computed before timing. Both declare dense Jacobians.
+The timings include solver setup, factorization and integration. A compiled
+Modelica model may additionally use structural sparsity, algebraic projection,
+and event handling. Read each state count separately before applying a
+speed ratio to an application.
+
+Regenerate the kernels with
+`cargo run -p rumoca-sim --example numerics_codegen -- --write`.
+
+### Reading the report
+
 Only this benchmark builds the Diffsol reference. Its standalone Cargo
 workspace and lockfile live in `benches/solvers/diffsol`. Its pinned Git
 dependency is fetched on the first comparison. Ordinary Rumoca builds and
 other xtask commands do not resolve that dependency.
 
-The JSON report includes six comparisons against four reference methods.
+The default sweep compares six methods against four references.
 Tsitouras, TR-BDF2 and ESDIRK34 use their counterparts in Diffsol. The
 Modelica BDF and NDF formulas and the production Rumoca BDF integrator
 each run against Diffsol BDF. Dormand–Prince and Rosenbrock2 also report

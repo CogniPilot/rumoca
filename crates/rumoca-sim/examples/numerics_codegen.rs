@@ -80,6 +80,10 @@ fn session(root: &Path) -> Session {
             )
             .unwrap();
     }
+    let bench = "benches/solvers/HeatBench.mo";
+    compiler
+        .add_document(bench, &fs::read_to_string(root.join(bench)).unwrap())
+        .unwrap();
     compiler
 }
 
@@ -159,7 +163,7 @@ fn lu2() -> &'static [Entry<'static>] {
 }
 
 fn generate(compiler: &mut Session, package: &str, entries: &[Entry<'_>]) -> String {
-    let mut output = format!("// Generated from Rumoca.{package} by numerics_codegen.\n");
+    let mut output = format!("// Generated from {package} by numerics_codegen.\n");
     for &(name, inputs, outputs, expression) in entries {
         let kernel = Kernel {
             name,
@@ -181,18 +185,26 @@ fn regenerate(write: bool) {
     let mut compiler = session(&root);
     for (path, package, entries) in [
         (
-            "rumoca-solver-bdf/src/kernels.rs",
-            "DifferentialEquations",
+            "crates/rumoca-solver-bdf/src/kernels.rs",
+            "Rumoca.DifferentialEquations",
             backward_differences(),
         ),
         (
-            "rumoca-solver/src/sparse_lu/lu2.rs",
-            "LinearAlgebra.LU2",
+            "crates/rumoca-solver/src/sparse_lu/lu2.rs",
+            "Rumoca.LinearAlgebra.LU2",
             lu2(),
+        ),
+        (
+            "benches/solvers/workload/heat.rs",
+            "HeatBench",
+            &[
+                ("row", 4, 1, "{HeatBench.row(x[1], x[2], x[3], x[4])}"),
+                ("solution", 3, 1, "{HeatBench.solution(x[1], x[2], x[3])}"),
+            ],
         ),
     ] {
         let expected = generate(&mut compiler, package, entries);
-        update(&root.join("crates").join(path), &expected, write);
+        update(&root.join(path), &expected, write);
     }
 }
 

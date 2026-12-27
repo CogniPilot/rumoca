@@ -3,6 +3,7 @@
 
 import unittest
 from unittest.mock import patch
+from pathlib import Path
 from types import SimpleNamespace
 import json
 import subprocess
@@ -72,11 +73,35 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(report["BDF"], {"faster": 1, "comparable": 1, "median_speedup": 2})
         self.assertIsNone(report["NDF"]["median_speedup"])
 
+    @patch("compare_steps.subprocess.run")
+    def test_heat_equation_requires_the_requested_state_count(self, run):
+        row = sample("diffsol bdf", 1e-6, 0.0, 1, problem="heat-8")
+        row.update(repeats=1, best_seconds=1e-6, worst_seconds=2e-6)
+        for width in (2, 8, 9):
+            run.return_value = subprocess.CompletedProcess([], 0, json.dumps(row | {"x": [0.] * width}))
+            result, failure = measure([], "heat-8", "Diffsol bdf", "diffsol bdf", "1e-6", 1)
+            self.assertEqual(result is not None, width == 8)
+            self.assertEqual(failure is not None, width != 8)
+
+    @patch("compare_steps.measure")
+    def test_scaling_comparison_alternates_only_the_two_bdf_runners(self, measure):
+        args = SimpleNamespace(runtime=Path("runtime"), diffsol=Path("diffsol"), julia=None,
+                               tolerances=["1e-6"], repeats=1, rounds=2, bdf_sizes=[8, 32])
+        measure.return_value = ({}, None)
+        results, failures = run_sweep(args)
+        self.assertFalse(failures)
+        self.assertEqual(len(results), 8)
+        self.assertEqual([(call.args[1], call.args[2]) for call in measure.call_args_list], [
+            (problem, method) for problem in ("heat-8", "heat-32")
+            for method in ("Rumoca runtime BDF", "Diffsol bdf", "Diffsol bdf", "Rumoca runtime BDF")
+        ])
+
     @patch("compare_steps.measure")
     @patch("compare_steps.methods")
     def test_rounds_reverse_the_order_and_never_compare_an_incomplete_configuration(self, methods, measure):
         methods.side_effect = lambda *_: [([], name, 1, 60) for name in ["NDF", "Diffsol bdf"]]
-        args = SimpleNamespace(stiff=None, oscillator=None, tolerances=["1e-6"], repeats=1, rounds=2)
+        args = SimpleNamespace(stiff=None, oscillator=None, tolerances=["1e-6"],
+                               repeats=1, rounds=2, bdf_sizes=[])
         calls = []
 
         def run(_, problem, name, *unused):

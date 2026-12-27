@@ -11,13 +11,14 @@ use std::rc::Rc;
 use workload::{CHECKPOINTS, Measurement, Problem};
 
 struct System {
+    width: usize,
     rhs: fn(f64, &[f64], &mut [f64]),
     jacobian: DenseOdeJacobian,
 }
 
 impl ContinuousOde for System {
     fn width(&self) -> usize {
-        2
+        self.width
     }
 
     fn derivatives_into(&self, t: f64, x: &[f64], out: &mut [f64]) -> Result<(), String> {
@@ -32,7 +33,7 @@ impl ContinuousOde for System {
 
 fn solve(p: &Problem, method: &str, rtol: f64) -> Measurement {
     assert_eq!(method, "bdf");
-    let exact = p.exact.expect("problem with an analytic solution");
+    assert!(p.exact.is_some(), "problem with an analytic solution");
     let product = p.jacobian_product.expect("analytic state Jacobian");
     let jacobian = DenseOdeJacobian::new(p.x0.len(), move |_, _, seed, out| {
         product(seed, out);
@@ -40,6 +41,7 @@ fn solve(p: &Problem, method: &str, rtol: f64) -> Measurement {
     })
     .unwrap();
     let system = Rc::new(System {
+        width: p.x0.len(),
         rhs: p.rhs,
         jacobian,
     });
@@ -71,9 +73,7 @@ fn solve(p: &Problem, method: &str, rtol: f64) -> Measurement {
         |interval| {
             if interval.end_time() == CHECKPOINTS[checkpoint] {
                 x.copy_from_slice(interval.end_state());
-                for (&got, want) in x.iter().zip(exact(interval.end_time())) {
-                    max_error = max_error.max((got - want).abs());
-                }
+                max_error = max_error.max(p.checkpoint_error(checkpoint, &x));
                 checkpoint += 1;
             }
             Ok(())
