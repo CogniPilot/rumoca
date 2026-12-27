@@ -2,6 +2,7 @@
 
 use crate::linear_op::program_effects;
 mod projection_application;
+mod projection_kernel;
 mod seed_domain;
 
 #[cfg(test)]
@@ -17,6 +18,7 @@ use super::*;
 use projection_application::ProjectionJacobianSource;
 
 pub use projection_application::{ProjectionJacobianApplication, ProjectionJacobianColor};
+pub use projection_kernel::ProjectionKernelSource;
 pub use seed_domain::ProjectionJacobianSeedDomain;
 
 /// The programs of an algebraic block's residual selection that no block
@@ -301,13 +303,7 @@ impl ContinuousStructuralArtifacts {
                 && [&primal_outputs, &y_outputs, &full_outputs]
                     .iter()
                     .all(|catalog| catalog.covers_repeatable_rows(&block.rows));
-            let residual_rows = block
-                .rows
-                .iter()
-                .copied()
-                .enumerate()
-                .map(|(local, source)| (source, local))
-                .collect::<Vec<_>>();
+            let residual_rows = block_output_rows(&block.rows);
             structure.structure.residual_output_evaluation =
                 primal_outputs.shared_selection(&residual_rows, block.rows.len());
             structure.structure.fused_residual_evaluation = structure
@@ -346,6 +342,10 @@ impl ContinuousStructuralArtifacts {
         }
         self
     }
+}
+
+fn block_output_rows(rows: &[usize]) -> Vec<(usize, usize)> {
+    rows.iter().copied().zip(0..).collect()
 }
 
 fn color_output_evaluations(
@@ -417,10 +417,14 @@ impl ProgramOutputCatalog {
     }
 
     fn new(block: &ScalarProgramBlock) -> Self {
+        Self::with_effect_check(block, program_effects::program_is_repeatable)
+    }
+
+    fn with_effect_check(block: &ScalarProgramBlock, admissible: fn(&[LinearOp]) -> bool) -> Self {
         let repeatable = block
             .programs()
             .iter()
-            .map(|ops| program_effects::program_is_repeatable(ops))
+            .map(|ops| admissible(ops))
             .collect::<Vec<_>>();
         let rows = block
             .output_bindings()
