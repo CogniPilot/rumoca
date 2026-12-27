@@ -65,7 +65,8 @@ fn reviewed(entry: &Entry) -> bool {
                 | "simulation/inspect.md",
             "project-template-bash"
         ) | (
-            "codegen/targets.md"
+            "codegen/compute-identification.md"
+                | "codegen/targets.md"
                 | "fea/aca01.md"
                 | "getting-started/first-model.md"
                 | "simulation/canyon-run.md"
@@ -100,7 +101,7 @@ fn reviewed(entry: &Entry) -> bool {
 
 #[test]
 fn bash_sources_have_valid_syntax() {
-    assert_eq!(entries("syntax").len(), 75);
+    assert_eq!(entries("syntax").len(), 78);
 }
 
 #[test]
@@ -136,7 +137,7 @@ fn cli_commands_use_declared_teaching_contexts() {
     teaching_projects::execute(&entries);
     teaching_projects::first_model();
     teaching_projects::aca01(&entries);
-    eprintln!("75 reviewed bash spans; {parsed} original CLI argv parsed");
+    eprintln!("78 reviewed bash spans; {parsed} original CLI argv parsed");
 }
 
 fn execution_owner(entry: &Entry) -> &'static str {
@@ -155,6 +156,9 @@ fn execution_owner(entry: &Entry) -> &'static str {
             "actual HangingMass direct/scenario CLI and analytic trace"
         }
         ("fea/aca01.md", _) => "actual ACA01 scenario CLI and signed static outputs",
+        ("codegen/compute-identification.md", _) => {
+            "device calibration on the reader's CPU or GPU: xtask argv, no CLI argv to parse here"
+        }
         ("simulation/stdio-session.md", _) => "actual exact Python controller and JSON transcript",
         ("language/neural-odes.md", "executable-benchmark-bash") => {
             "required installed-wheel guide benchmark: actual Backprop1k/JAX"
