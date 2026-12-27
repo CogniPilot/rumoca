@@ -93,6 +93,31 @@ fn projection_coupled_state_model(k: f64) -> solve::SolveModel {
 }
 
 #[test]
+fn nonfinite_derivative_names_the_state_even_when_an_output_precedes_it() {
+    let model = crate::fixture_layout::with_visible_expressions(
+        projection_coupled_state_model(1.0),
+        vec!["a".into(), "x".into()],
+        solve::ScalarProgramBlock::default(),
+        Vec::new(),
+    );
+    let runtime = SolveRuntime::new_fixture(&model).unwrap();
+    let y = [0.0, f64::NAN];
+    let mut out = [0.0];
+    for result in [
+        runtime
+            .scalar_execution()
+            .unwrap()
+            .eval_derivative_rhs_from_solver_y(0.0, &y, &[], &mut out),
+        runtime.eval_derivative_rows_at_settled_y(0.0, &y, &[], &[0], &mut out),
+    ] {
+        assert!(
+            matches!(&result, Err(RuntimeSolveError::NonFiniteDerivative { state_name }) if state_name == "x"),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
 fn state_jacobian_includes_projection_forward_sensitivity() {
     let k = 2.0;
     let runtime = SolveRuntime::new_fixture(&projection_coupled_state_model(k))

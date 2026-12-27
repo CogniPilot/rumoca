@@ -1711,12 +1711,7 @@ impl ScalarExecutionView<'_> {
         )?;
         for &row in rows {
             if !out.get(row).is_some_and(|value| value.is_finite()) {
-                let state_name = self
-                    .model
-                    .visible_projection()
-                    .name(row)
-                    .unwrap_or_else(|| format!("state[{row}]"));
-                return Err(RuntimeSolveError::NonFiniteDerivative { state_name });
+                return Err(self.non_finite_derivative(row));
             }
         }
         Ok(())
@@ -1728,15 +1723,19 @@ impl ScalarExecutionView<'_> {
     ) -> Result<(), RuntimeSolveError> {
         for (idx, value) in derivative.iter().enumerate() {
             if !value.is_finite() {
-                let state_name = self
-                    .model
-                    .visible_projection()
-                    .name(idx)
-                    .unwrap_or_else(|| format!("state[{idx}]"));
-                return Err(RuntimeSolveError::NonFiniteDerivative { state_name });
+                return Err(self.non_finite_derivative(idx));
             }
         }
         Ok(())
+    }
+
+    fn non_finite_derivative(&self, row: usize) -> RuntimeSolveError {
+        let state_name = self
+            .model
+            .problem
+            .solver_name(row)
+            .unwrap_or_else(|| format!("state[{row}]"));
+        RuntimeSolveError::NonFiniteDerivative { state_name }
     }
 }
 
