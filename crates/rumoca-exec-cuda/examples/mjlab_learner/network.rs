@@ -4,12 +4,14 @@
 //! Persistent parameters, reverse pass and Adam state for one network.
 
 mod audit;
+mod hidden;
 
 use super::{
     Blas, Buffer, Checks, CudaGraphSection, Operators, Pass, Result, STEPS, clip::Clip,
     environment::Bridge, launch, normalization::reduction_blocks, rollout::Rollout,
     update_checks::UpdateChecks,
 };
+use hidden::Hidden;
 use rumoca_exec_cuda::{CUfunction, CUmodule, CUstream, CudaDriver};
 use std::path::Path;
 
@@ -179,6 +181,7 @@ pub(super) struct Network<'a> {
     pub(super) grad_affine: Vec<Buffer<'a>>,
     grad_elu: Vec<Buffer<'a>>,
     params: Vec<State<'a>>,
+    hidden: Option<Hidden<'a>>,
     clip: Clip<'a>,
     checks: Checks,
 }
@@ -262,6 +265,7 @@ impl<'a> Network<'a> {
                 grad_elu.push(Buffer::matrix(driver, rows, width)?);
             }
         }
+        let hidden = Hidden::new(&pass, rev)?;
         let clip = Clip::new(driver, rev.module, &parameters(&pass, scale.as_ref()))?;
         Ok(Self {
             pass,
@@ -269,6 +273,7 @@ impl<'a> Network<'a> {
             grad_affine,
             grad_elu,
             params,
+            hidden,
             clip,
             checks,
         })
@@ -303,24 +308,26 @@ impl<'a> Network<'a> {
         let offset = usize::from(self.scale.is_some());
         for i in (0..self.pass.layers.len()).rev() {
             let grad = &self.grad_affine[i];
-            if let Some(upstream) = self.grad_elu.get(i) {
-                ops.pointwise(
-                    rev.elu,
-                    stream,
-                    &[&self.pass.layers[i].affine, upstream],
-                    grad,
-                )?;
-            }
             let dx = i.checked_sub(1).map(|j| self.grad_elu[j].data);
             let param = offset + 2 * i;
             let w = &self.params[param].grad;
             let b = &self.params[param + 1].grad;
+            let affine = &self.pass.layers[i].affine;
+            let upstream = self.grad_elu.get(i);
+            let fused = upstream.zip(self.hidden.as_ref());
+            if let Some((adjoint, hidden)) = fused {
+                hidden.backward(stream, i, affine, adjoint, grad, b)?;
+            } else if let Some(adjoint) = upstream {
+                ops.pointwise(rev.elu, stream, &[affine, adjoint], grad)?;
+            }
             // All gradient matrices have the dimensions of their primal
             // buffers. Graph capture uses one stream and persistent storage.
             unsafe {
                 blas.backward(self.pass.linear(i)?, grad.data, w.data, dx, stream)?;
             }
-            rev.sum_columns(stream, grad, b)?;
+            if fused.is_none() {
+                rev.sum_columns(stream, grad, b)?;
+            }
         }
         let grads: Vec<_> = self.params.iter().map(|p| &p.grad).collect();
         let clipped: Vec<_> = self.params.iter().map(|p| &p.clipped).collect();
