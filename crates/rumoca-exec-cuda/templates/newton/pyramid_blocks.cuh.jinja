@@ -51,32 +51,43 @@ __device__ __forceinline__ bool prepare(Layout<E>& s,const E& e,int lane) {
     return total == rows;
 }
 
-// One lane per axis. Consecutive groups of four coefficients can be
-// fetched independently. The reduction still uses even and odd terms.
-template<class E>
-__device__ __forceinline__ float dot(const Layout<E>& s,const E& e,const float* v,int g,int axis) {
+// A start point and the smooth candidate share the same support and
+// coefficients. Load each once and retain the even/odd folds of both.
+template<bool both> struct Projection {
+    float partial[2], smooth[2];
+
+    __device__ __forceinline__ void update(int parity,float coefficient,int column,
+                                           const float* v,const float* other) {
+        partial[parity]=inc(coefficient,v[column],partial[parity]);
+        if constexpr(both) smooth[parity]=inc(coefficient,other[column],smooth[parity]);
+    }
+};
+
+template<bool both,class E>
+__device__ __forceinline__ float2 dot(const Layout<E>& s,const E& e,const float* v,int g,int axis) {
     constexpr int width=Layout<E>::width;
     const int count=__popcll(s.maskAt(e,g));
     const float* j=e.slot3+(3*g+axis)*width;
-    float partial[2]={};
+    Projection<both> p={};
     if constexpr(Layout<E>::compact && width%4==0) {
         #pragma unroll
         for(int k=0;k<width;k+=4) {
             if(k<count) {
                 const auto id=*reinterpret_cast<const uchar4*>(e.slot4+g*width+k);
                 const float4 r=*reinterpret_cast<const float4*>(j+k);
-                partial[0]=inc(r.x,v[id.x-1],partial[0]);
-                if(k+1<count) partial[1]=inc(r.y,v[id.y-1],partial[1]);
-                if(k+2<count) partial[0]=inc(r.z,v[id.z-1],partial[0]);
-                if(k+3<count) partial[1]=inc(r.w,v[id.w-1],partial[1]);
+                p.update(0,r.x,id.x-1,v,s.direction);
+                if(k+1<count) p.update(1,r.y,id.y-1,v,s.direction);
+                if(k+2<count) p.update(0,r.z,id.z-1,v,s.direction);
+                if(k+3<count) p.update(1,r.w,id.w-1,v,s.direction);
             }
         }
     } else {
         #pragma unroll
-        for(int k=0;k<width;++k)
-            if(k<count) partial[k&1]=inc(j[k],v[e.slot4[g*width+k]-1],partial[k&1]);
+        for(int k=0;k<width;++k) {
+            if(k<count) p.update(k&1,j[k],e.slot4[g*width+k]-1,v,s.direction);
+        }
     }
-    return add(partial[0],partial[1]);
+    return {add(p.partial[0],p.partial[1]),add(p.smooth[0],p.smooth[1])};
 }
 
 template<bool relative,class E>
@@ -86,19 +97,24 @@ __device__ __forceinline__ void project(Layout<E>& s,const E& e,const float* vec
     // participate in the shuffles, including lanes with no output row.
     for(int base=0;base<s.groups;base+=10) {
         const int count=min(10,s.groups-base);
-        const float value=lane<3*count ? dot(s,e,vector,base+lane/3,lane%3) : 0;
-        const int first=lane<count ? 3*lane : 0;
-        const float normal=broadcast(value,first);
-        const float side=broadcast(value,first+1);
-        const float up=broadcast(value,first+2);
-        if(lane<count) {
-            const int g=base+lane, r=s.start[g];
-            if(s.edges[g]==1) result[r]=relative ? sub(normal,e.slot8[r]) : normal;
-            else {
-                const auto rows=point<RMC_PYRAMID_PROJECT,4>(normal,side,up,e.slot6[g]);
-                #pragma unroll
-                for(int i=0;i<4;++i)
-                    result[r+i]=relative ? sub(rows[i],e.slot8[r+i]) : rows[i];
+        const auto pair=lane<3*count ? dot<relative>(s,e,vector,base+lane/3,lane%3) : float2{};
+        #pragma unroll
+        for(int t=0;t<(relative?2:1);++t) {
+            const float value=t?pair.y:pair.x;
+            float* out=t?s.projected:result;
+            const int first=lane<count ? 3*lane : 0;
+            const float normal=broadcast(value,first);
+            const float side=broadcast(value,first+1);
+            const float up=broadcast(value,first+2);
+            if(lane<count) {
+                const int g=base+lane, r=s.start[g];
+                if(s.edges[g]==1) out[r]=relative ? sub(normal,e.slot8[r]) : normal;
+                else {
+                    const auto rows=point<RMC_PYRAMID_PROJECT,4>(normal,side,up,e.slot6[g]);
+                    #pragma unroll
+                    for(int i=0;i<4;++i)
+                        out[r+i]=relative ? sub(rows[i],e.slot8[r+i]) : rows[i];
+                }
             }
         }
     }

@@ -44,7 +44,7 @@ __device__ __forceinline__ float start(Layout<E>& s,const E& e,const float* warm
     __syncwarp();
     matvec<true>(s,s.x,s.momentum,lane);
     project<true>(s,e,s.x,s.residual,lane);
-    project<true>(s,e,s.direction,s.projected,lane);
+
     const float warmCost=objective(s,e,s.x,s.momentum,s.residual,lane);
     const float smoothCost=objective(s,e,s.direction,s.product,s.projected,lane);
     if(smoothCost<=warmCost) {
@@ -132,10 +132,10 @@ __device__ __forceinline__ int minimize(Layout<E>& s,const E& e,const float* war
     bool reuse=false;
     int it=0;
     while(it<maxIterations) {
-        if(reuse) solve<true>(s.factor,s.direction,s.issued,lane);
+        if(reuse) solve<Layout<E>,true>(lane);
         else {
             hessian(s,e,lane);
-            solve<false>(s.factor,s.direction,s.issued,lane);
+            solve<Layout<E>,false>(lane);
         }
         matvec(s,s.direction,s.product,lane);
         project<false>(s,e,s.direction,s.projected,lane);
@@ -182,20 +182,21 @@ __device__ __forceinline__ bool configure(Layout<E>& s,const E& e,int lane) {
 
 template<class E>
 __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,const float* warm,float* result) {
-    __shared__ Layout<E> s;
+    auto& s=blockStorage<Layout<E>>();
     const int lane=threadIdx.x & 31;
     if(!configure(s,e,lane) || !prepare(s,e,lane)) return 1;
     int steps=minimize(s,e,warm,lane);
     // Momentum is the RHS of the implicit system. Only the diagonal of
     // the joint submatrix differs from the free mass.
+    for(int i=lane;i<n;i+=32) s.direction[i]=s.momentum[i];
     for(int k=lane;k<packed;k+=32) s.factor[k]=s.mass[k];
     __syncwarp();
     for(int i=lane+6;i<n;i+=32) s.factor[lower(i,i)]=s.parameters[i-6];
     __syncwarp();
-    solve<false>(s.factor,s.momentum,s.issued,lane);
+    solve<Layout<E>,false>(lane);
     const float dt=s.parameters[n-6];
     for(int i=lane;i<n;i+=32) {
-        const float next=inc(dt,s.momentum[i],v[i]);
+        const float next=inc(dt,s.direction[i],v[i]);
         s.direction[i]=next;
         result[n+1+i]=next;
         result[2*n+1+i]=s.x[i];

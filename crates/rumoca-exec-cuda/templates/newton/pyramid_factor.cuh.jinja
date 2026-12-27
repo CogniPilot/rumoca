@@ -118,10 +118,127 @@ __device__ __forceinline__ float backward(const float* factor,float y,float scal
     return y;
 }
 
+// Vector-load a published column while sliding the triangular row
+// to the next pivot. Entries past the active triangle are discarded.
+__device__ __forceinline__ void slide(float* values,const Column& b,float element,int base) {
+    #pragma unroll
+    for(int j=0;j<first-1-base;j+=4) {
+        const float4 c=*reinterpret_cast<const float4*>(b.coefficient+j);
+        values[j]=dec(element,c.x,values[j+1]);
+        if(j+1<first-1-base) values[j+1]=dec(element,c.y,values[j+2]);
+        if(j+2<first-1-base) values[j+2]=dec(element,c.z,values[j+3]);
+        if(j+3<first-1-base) values[j+3]=dec(element,c.w,values[j+4]);
+    }
+}
+
+// For matrices just wider than a warp, peel the first few pivots.
+// This lets all lanes own one row throughout the large trailing block.
+// Keep the original column order, including the distinct backward
+// reduction order of the high rows.
+template<int band,int unroll>
+__device__ __forceinline__ void peel(float* factor,float* rhs,Column* columns,int lane) {
+    float head[extra*(extra+1)/2],z[extra],scale[extra],side[extra];
+    const int row=tail+lane;
+    float y=rhs[row],invRow=0;
+    float values[first+1]={};
+    #pragma unroll
+    for(int k=0;k<tail;++k) {
+        z[k]=rhs[k];
+        side[k]=factor[lower(row,k)];
+        #pragma unroll
+        for(int j=0;j<=k;++j) head[lower(k,j)]=factor[lower(k,j)];
+    }
+    #pragma unroll
+    for(int j=0;j<first;++j)
+        if(j<=lane) values[j]=factor[lower(row,tail+j)];
+    __syncwarp();
+    #pragma unroll
+    for(int k=0;k<tail;++k) {
+        const auto d=point<RMC_PYRAMID_PIVOT,2>(head[lower(k,k)]);
+        head[lower(k,k)]=d[0];
+        scale[k]=d[1];
+        z[k]=mul(z[k],scale[k]);
+        side[k]=mul(side[k],scale[k]);
+        factor[lower(row,k)]=side[k];
+        if(!lane) factor[lower(k,k)]=d[0];
+        y=dec(side[k],z[k],y);
+        #pragma unroll
+        for(int i=k+1;i<tail;++i) {
+            const float a=mul(head[lower(i,k)],scale[k]);
+            head[lower(i,k)]=a;
+            if(!lane) factor[lower(i,k)]=a;
+            side[i]=dec(side[k],a,side[i]);
+            z[i]=dec(a,z[k],z[i]);
+            #pragma unroll
+            for(int j=k+1;j<=i;++j)
+                head[lower(i,j)]=dec(a,head[lower(j,k)],head[lower(i,j)]);
+        }
+        #pragma unroll
+        for(int j=0;j<first;++j)
+            values[j]=dec(side[k],broadcast(side[k],j),values[j]);
+    }
+    columns[0].coefficient[lane]=0;
+    columns[1].coefficient[lane]=0;
+    __syncwarp();
+    float diagonal=values[0];
+    #pragma unroll
+    for(int base=0;base<first;base+=band) {
+        #pragma unroll unroll
+        for(int k=base;k<min(first,base+band);++k) {
+            auto& b=columns[k&1];
+            const auto d=point<RMC_PYRAMID_PIVOT,2>(broadcast(diagonal,k));
+            const float element=lane>k ? mul(values[0],d[1]) : 0;
+            if(lane>k) b.coefficient[lane-k-1]=element;
+            if(lane>=k) factor[lower(row,tail+k)]=lane==k ? d[0] : element;
+            diagonal=dec(element,element,values[1]);
+            if(lane==k) {
+                invRow=d[1];
+                y=mul(y,invRow);
+                b.rhs=y;
+            }
+            __syncwarp();
+            y=dec(element,b.rhs,y);
+            slide(values,b,element,base);
+        }
+    }
+    __syncwarp();
+    float last[extra];
+    #pragma unroll
+    for(int i=tail-1;i>=0;--i) {
+        const int src=first+i-tail;
+        float value=broadcast(y,src);
+        #pragma unroll
+        for(int j=i+1;j<tail;++j) value=dec(factor[lower(first+j,first+i)],last[j],value);
+        last[i]=mul(value,broadcast(invRow,src));
+        if(lane==src) rhs[first+i]=last[i];
+    }
+    // Return each leading unknown to its original lane before reverse substitution.
+    y=broadcast(y,(lane+32-tail)&31);
+    invRow=broadcast(invRow,(lane+32-tail)&31);
+    #pragma unroll
+    for(int i=0;i<tail;++i) if(lane==i) {
+        y=z[i];
+        invRow=scale[i];
+    }
+    #pragma unroll
+    for(int k=0;k<tail;++k) y=dec(factor[lower(first+k,lane)],last[k],y);
+    rhs[lane]=backward<false>(factor,y,invRow,lane);
+    __syncwarp();
+}
+
 // A second column buffer decouples the next pivot from publication of
 // the current factors. Values outside the trailing triangle are dead.
-template<bool reuse, int band={{ pair_launch.pivot_band }}, int unroll={{ pair_launch.pivot_unroll }}>
-static __device__ __noinline__ void solve(float* factor,float* rhs,Column* columns,int lane) {
+template<class Storage,bool reuse, int band={{ pair_launch.pivot_band }}, int unroll={{ pair_launch.pivot_unroll }}>
+static __device__ __noinline__ void solve(int lane) {
+    static_assert(band>0 && unroll>0 && unroll<=band);
+    auto& state=blockStorage<Storage>();
+    auto* factor=state.matrix();
+    auto* rhs=state.right();
+    auto* columns=state.buffers();
+    if constexpr(!reuse && tail>0 && tail<=4) {
+        peel<band,unroll>(factor,rhs,columns,lane);
+        return;
+    }
     float values[first+1]={};
     float y=lane<first ? rhs[lane] : 0.0f;
     Corner border;
@@ -171,7 +288,6 @@ static __device__ __noinline__ void solve(float* factor,float* rhs,Column* colum
     __syncwarp();
     float scale=0;
     float diagonal=values[0];
-    static_assert(band>0 && unroll>0 && unroll<=band);
     #pragma unroll
     for(int base=0;base<first;base+=band) {
     #pragma unroll unroll
@@ -212,14 +328,7 @@ static __device__ __noinline__ void solve(float* factor,float* rhs,Column* colum
         if constexpr (!reuse) {
             #pragma unroll
             for(int t=0;t<tail;++t) border.column[t]=dec(element,b.extra[t],border.column[t]);
-            #pragma unroll
-            for(int j=0;j<first-1-base;j+=4) {
-                const float4 c=*reinterpret_cast<const float4*>(b.coefficient+j);
-                values[j]=dec(element,c.x,values[j+1]);
-                if(j+1<first-1-base) values[j+1]=dec(element,c.y,values[j+2]);
-                if(j+2<first-1-base) values[j+2]=dec(element,c.z,values[j+3]);
-                if(j+3<first-1-base) values[j+3]=dec(element,c.w,values[j+4]);
-            }
+            slide(values,b,element,base);
         }
         border.update<false>(b);
     }

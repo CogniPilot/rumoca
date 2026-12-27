@@ -97,5 +97,16 @@ template<class Exchange> struct Layout {
     unsigned char edges[blocks];
     float parameters[n];
     int groups, rows, limits;
+    __device__ float* matrix() {return factor;}
+    __device__ float* right() {return direction;}
+    __device__ Column* buffers() {return issued;}
 };
+
+// Giving the callee the same block-owned allocation avoids passing
+// unqualified pointers across a call boundary and losing its address space.
+template<class Storage>
+__device__ __forceinline__ Storage& blockStorage() {
+    __shared__ Storage state;
+    return state;
+}
 }

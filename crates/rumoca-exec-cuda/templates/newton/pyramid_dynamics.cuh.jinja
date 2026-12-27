@@ -73,7 +73,7 @@ __device__ __forceinline__ void smooth(Tree<E>& t,E& e,const Vector<6>& motor,in
     for(int k=lane;k<packed;k+=32) e.slot0[k]=t.system.factor[k];
     for(int i=lane;i<n;i+=32) t.system.rhs[i]=e.slot1[i];
     __syncwarp();
-    solve<false{% if pair_launch.producer_pivots %},{{ pair_launch.producer_pivots[0] }},{{ pair_launch.producer_pivots[1] }}{% endif %}>(t.system.factor,t.system.rhs,t.system.columns,lane);
+    solve<Tree<E>,false{% if pair_launch.producer_pivots %},{{ pair_launch.producer_pivots[0] }},{{ pair_launch.producer_pivots[1] }}{% endif %}>(lane);
     for(int i=lane;i<n;i+=32) e.slot2[i]=t.system.rhs[i];
     __syncwarp();
 }

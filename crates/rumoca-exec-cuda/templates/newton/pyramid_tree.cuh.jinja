@@ -73,6 +73,9 @@ struct Tree {
         Smooth system;
         Manifold<contacts> manifold;
     };
+    __device__ float* matrix() {return system.factor;}
+    __device__ float* right() {return system.rhs;}
+    __device__ Column* buffers() {return system.columns;}
 };
 
 __device__ __forceinline__ int prefix(unsigned set,int lane) {

@@ -150,7 +150,7 @@ __device__ __forceinline__ int constraints(Tree<E>& t,E& e,const float* v,const 
 template<class E>
 __device__ __forceinline__ int assemble(E& e,const float* q,const float* v,const float* u,
                                       const float* friction,const float* com) {
-    __shared__ Tree<E> t;
+    auto& t=blockStorage<Tree<E>>();
     const int lane=threadIdx.x&31;
     int parent,depth,height;
     const auto motor=poseSweep(t,q,v,u,parent,depth,height,lane);
