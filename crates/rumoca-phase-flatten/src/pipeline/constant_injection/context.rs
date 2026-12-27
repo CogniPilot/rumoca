@@ -78,6 +78,15 @@ pub(crate) struct Context {
         rumoca_core::InstanceId,
         rustc_hash::FxHashMap<rumoca_core::DefId, rumoca_core::DefId>,
     >,
+    /// The class modifications each component occurrence's package
+    /// redeclaration applies to its package constants, keyed by the occurrence
+    /// and the redeclared alias declaration: the ones it received through
+    /// `redeclare package M = M` first, then its own, each with the class
+    /// context its arguments are read in (MLS 3.7 §7.3).
+    pub(crate) package_selection_layers: rustc_hash::FxHashMap<
+        (rumoca_core::InstanceId, rumoca_core::DefId),
+        Vec<(rumoca_ir_ast::ClassOverride, String)>,
+    >,
     /// The class slot each component occurrence's type is spelled through
     /// (`Medium` in `Medium.BaseProperties medium`) and its owning class
     /// occurrence.

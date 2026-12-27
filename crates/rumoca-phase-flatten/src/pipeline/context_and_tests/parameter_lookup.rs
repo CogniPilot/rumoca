@@ -44,6 +44,7 @@ impl Context {
             constant_values_by_occurrence: rustc_hash::FxHashMap::default(),
             class_owner_components: rustc_hash::FxHashMap::default(),
             class_package_selections: rustc_hash::FxHashMap::default(),
+            package_selection_layers: rustc_hash::FxHashMap::default(),
             component_type_slots: rustc_hash::FxHashMap::default(),
             component_type_alias_packages: rustc_hash::FxHashMap::default(),
             component_instance_references: rustc_hash::FxHashMap::default(),
