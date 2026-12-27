@@ -40,7 +40,7 @@ impl Layout {
                 return Err("incremental Hessian row support exceeds reference capacity".into());
             }
         }
-        let slots = Ownership::Group.live_width(source, module, DELTA, BLOCK, slots, 0)?;
+        let slots = Ownership::DeltaGroup.live_width(source, module, DELTA, BLOCK, slots, 0)?;
         let entries = (support * (support + 1) / 2).div_ceil(WARP);
         let per_thread = (ROWS as u32).div_ceil(slots) * entries;
         Ok(Self {

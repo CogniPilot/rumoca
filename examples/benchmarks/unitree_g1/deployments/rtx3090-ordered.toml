@@ -1,0 +1,12 @@
+# A launch candidate for the resident producer and consumer. Explicitly
+# pricing this candidate does not make it the default for other devices.
+[cuda_maps]
+min_points = 0
+
+[cuda_maps.pair]
+threads = [32, 32]
+min_blocks_per_sm = [12, 12]
+
+[cuda_maps.pair.order]
+buckets = 64
+width = 2

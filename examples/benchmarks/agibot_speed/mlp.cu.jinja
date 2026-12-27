@@ -28,3 +28,53 @@ extern "C" __global__ void mlp_elu(const float *x, float *result, unsigned count
     void *out[] = {result + i};
     if (RMC_MLP_ELU(in, out, nullptr)) result[i] = NAN;
 }
+
+{% if solve.layout.shapes["observation"][0] == 32 %}
+
+// The 32-wide affine row is checked by the policy owner template.
+// Keep the preactivation for the reverse pass and publish the ELU at
+// the same time while the accumulator is still resident.
+extern "C" {
+__device__ __constant__ unsigned MlpProjectionV1 = 1;
+}
+extern "C" __global__ void mlp_observation_projection(
+    const float *input, const float *w, const float *b, float *z, float *y,
+    unsigned cols)
+{
+    constexpr unsigned width=32, tile=64;
+    __shared__ float inputs[tile][width+1], weights[tile][width+1];
+    const unsigned t=threadIdx.x;
+    const unsigned start=(blockIdx.x/(cols/tile))*tile;
+    const unsigned offset=(blockIdx.x%(cols/tile))*tile;
+    #pragma unroll
+    for(unsigned i=t;i<tile*width;i+=256) {
+        inputs[i/width][i%width]=input[start*width+i];
+        weights[i/width][i%width]=w[offset*width+i];
+    }
+    __syncthreads();
+    float values[4][4]={};
+    const unsigned row=t/16,col=t%16;
+    #pragma unroll
+    for(unsigned k=0;k<width;++k) {
+        #pragma unroll
+        for(unsigned i=0;i<4;++i) {
+            #pragma unroll
+            for(unsigned j=0;j<4;++j)
+                values[i][j]=__fmaf_rn(weights[col+j*16][k],inputs[row+i*16][k],values[i][j]);
+        }
+    }
+    #pragma unroll
+    for(unsigned i=0;i<4;++i) {
+        #pragma unroll
+        for(unsigned j=0;j<4;++j) {
+            const unsigned c=offset+col+16*j, index=(start+row+i*16)*cols+c;
+            const float value=__fadd_rn(values[i][j],b[c]);
+            z[index]=value;
+            const float negative=RMC_MLP_EXPM1(value);
+            const void* in[]={&value,&negative};
+            void* out[]={y+index};
+            if(RMC_MLP_ELU(in,out,nullptr)) y[index]=NAN;
+        }
+    }
+}
+{% endif %}

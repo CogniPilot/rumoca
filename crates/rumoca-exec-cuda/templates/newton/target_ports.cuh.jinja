@@ -1,0 +1,132 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation.
+
+   Shapes and arithmetic operators come from the checked Modelica calls.
+   All phases share an ordered stream or a chain of graph edges. #}
+static constexpr unsigned coordinates = {{ signatures[0][2][0][0] }};
+struct Projection {
+    unsigned active, maximum, median[2], error;
+    float limit, gain;
+};
+static_assert(sizeof(Projection) <= 8 * sizeof(unsigned));
+
+extern "C" __global__ void target_lengths(
+    const float* loss, float* norms, unsigned rows, Projection* state) {
+    unsigned i = blockIdx.x*blockDim.x + threadIdx.x;
+    if (i < rows) {
+        const void* inputs[] = {loss + i*coordinates};
+        void* outputs[] = {norms + i};
+        int rc = RMC_TARGET_NORM(inputs, outputs, nullptr);
+        if (rc || !isfinite(norms[i])) norms[i] = NAN;
+    }
+    if (i == 0) *state = {};
+}
+
+// Select the two middle positive lengths by most-significant bytes.
+// Nonnegative finite IEEE binary32 encodings are monotonically ordered.
+extern "C" __global__ void target_middle(
+    const float* norms, unsigned rows, Projection* state) {
+    __shared__ unsigned bins[256], left, prefix, maximum;
+    unsigned t = threadIdx.x;
+    if (!t) maximum = prefix = left = 0;
+    __syncthreads();
+    unsigned mask = 0;
+    for (int shift = 24; shift >= 0; shift -= 8) {
+        if (t < 256) bins[t] = 0;
+        __syncthreads();
+        unsigned high = 0;
+        for (unsigned i = t; i < rows; i += blockDim.x) {
+            float x = norms[i];
+            if (!isfinite(x) || x < 0) {
+                atomicOr(&state->error, 1u);
+                continue;
+            }
+            unsigned bits = __float_as_uint(x);
+            if (x > 0 && (bits & mask) == prefix) {
+                high = max(high, bits);
+                atomicAdd(&bins[(bits >> shift) & 255], 1u);
+            }
+        }
+        if (shift == 24) atomicMax(&maximum, high);
+        __syncthreads();
+        if (!t) {
+            if (shift == 24) {
+                unsigned n = 0;
+                for (unsigned count : bins) n += count;
+                left = n ? (n - 1 + blockIdx.x)/2 : 0;
+                if (!blockIdx.x) {
+                    state->active = n;
+                    state->maximum = maximum;
+                }
+            }
+            for (unsigned k = 0; k < 256; ++k) {
+                if (left < bins[k]) {
+                    prefix |= k << shift;
+                    break;
+                }
+                left -= bins[k];
+            }
+        }
+        mask |= 255u << shift;
+        __syncthreads();
+    }
+    if (!t) state->median[blockIdx.x] = prefix;
+}
+
+extern "C" __global__ void target_limit(Projection* state, float clip) {
+    float low = __uint_as_float(state->median[0]);
+    float high = __uint_as_float(state->median[1]);
+    float median = low + (high-low)*0.5f;
+    float largest = __uint_as_float(state->maximum);
+    const void* inputs[] = {&largest, &median, &clip};
+    void* outputs[] = {&state->limit};
+    if (RMC_TARGET_LIMIT(inputs, outputs, nullptr)) state->error |= 2u;
+}
+
+extern "C" __global__ void target_energy(
+    const float* loss, const float* scales, const float* norms,
+    unsigned count, Projection* state, float* partial) {
+    float sum = 0.0f;
+    for (unsigned i=blockIdx.x*blockDim.x + threadIdx.x; i<count; i+=gridDim.x*blockDim.x) {
+        float ascent = -loss[i], zero = 0.0f;
+        const void* inputs[] = {&ascent, norms+i/coordinates, &state->limit, scales+i%coordinates, &zero, &zero};
+        float pair[2];
+        void* outputs[] = {pair};
+        if (RMC_TARGET_COORD(inputs, outputs, nullptr)) atomicOr(&state->error, 4u);
+        sum += pair[0]*pair[0];
+    }
+    float total = rmc_block_sum(sum);
+    if (!threadIdx.x) partial[blockIdx.x] = total;
+}
+
+extern "C" __global__ void target_gain(
+    const float* partial, unsigned blocks, Projection* state, float step) {
+    float v = 0.0f;
+    for (unsigned i = threadIdx.x; i < blocks; i+=blockDim.x) v += partial[i];
+    float sum = rmc_block_sum(v);
+    if (threadIdx.x) return;
+    float peak = 1.0f, rms = 0.0f;
+    int64_t active = state->active, width = coordinates;
+    const void* inputs[] = {&peak, &sum, &active, &width};
+    void* outputs[] = {&rms};
+    const void* next[] = {&step, &rms};
+    void* result[] = {&state->gain};
+    if (RMC_TARGET_RMS(inputs, outputs, nullptr) || RMC_TARGET_GAIN(next, result, nullptr)
+        || !isfinite(state->gain) || (active && !(rms > 0.0f)))
+        state->error |= 8u;
+}
+
+extern "C" __global__ void target_apply(
+    const float* loss, const float* scales, const float* norms,
+    const float* action, unsigned count, Projection* state, float* target, float* weight) {
+    unsigned i = blockIdx.x*blockDim.x+threadIdx.x;
+    if (i >= count) return;
+    float ascent = -loss[i];
+    const void* inputs[] = {&ascent, norms+i/coordinates, &state->limit, scales+i%coordinates,
+                            action+i, &state->gain};
+    float pair[2];
+    void* outputs[] = {pair};
+    if (RMC_TARGET_COORD(inputs, outputs, nullptr)) atomicOr(&state->error, 16u);
+    target[i] = pair[1];
+    if (!(i%coordinates)) weight[i/coordinates] = norms[i/coordinates] > 0.0f;
+}

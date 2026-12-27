@@ -346,7 +346,8 @@ damping terms. See the <a href='https://mujoco.readthedocs.io/en/3.11.0/modeling
       assert(activeRows + used <= rowCapacity, "Point contacts exceed the constraint capacity");
       (referenceAtPoint, impedance) := referenceAcceleration(gap[index], jacobianAtPoint * velocity,
         contactReference[index, :], contactImpedance[index, :], step);
-      (regularizationAtPoint, unusedWeight) := regularization(bodyInverseWeight[first] + bodyInverseWeight[second],
+      (regularizationAtPoint, unusedWeight) := regularization(
+        (if first == 0 then 0 else bodyInverseWeight[first]) + bodyInverseWeight[second],
         friction[index, 1], contactDimension[index], frictionImpedanceRatio, impedance);
       for row in 1:used loop
         jacobian[activeRows + row, :] := jacobianAtPoint[row, :];

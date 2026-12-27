@@ -100,6 +100,7 @@ pub(super) fn hosted(library: &Path, output: &Path, actor: bool) -> Result<PathB
         &[
             "package.mo",
             "ReinforcementLearning/package.mo",
+            "ReinforcementLearning/Adam.mo",
             "ReinforcementLearning/PPO.mo",
             "ReinforcementLearning/Random.mo",
             "NeuralNetworks/package.mo",
@@ -242,6 +243,17 @@ pub(in crate::benchmark_cmd) fn local_entry(
     let fixture = source.parent().context("benchmark source directory")?;
     let file = source.file_name().context("benchmark source name")?;
     let siblings: &[&str] = match file.to_str() {
+        Some(
+            "G1ConstrainedInterval.mo"
+            | "G1Control.mo"
+            | "G1Split.mo"
+            | "G1IsolatedStep.mo"
+            | "G1SmoothCheck.mo"
+            | "G1NewtonCheck.mo"
+            | "G1ContactCheck.mo",
+        ) => &["DeviceRounding.mo"],
+        Some("G1Tree.mo") => &["G1Tiles.mo", "G1Split.mo", "DeviceRounding.mo"],
+        Some("G1Tiles.mo") => &["G1Split.mo", "DeviceRounding.mo"],
         Some("Agibot089NewtonCooperativeSearch.mo") => &["Agibot089NewtonTileProducts.mo"],
         Some("Agibot089ResidentNewtonInit.mo") => &["Agibot089NewtonRows.mo"],
         Some("Agibot089ConvexPublication.mo") => &["Agibot089PlaneCapsule.mo"],

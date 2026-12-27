@@ -66,20 +66,24 @@ impl ConstantTables {
             let op = issued.operation();
             let destination = match op {
                 SolveOperation::Constant { destination, .. }
+                | SolveOperation::Fill { destination, .. }
+                | SolveOperation::Binary { destination, .. }
+                | SolveOperation::ProjectElement { destination, .. }
                 | SolveOperation::Convert { destination, .. }
                 | SolveOperation::ConstructAggregate { destination, .. }
                 | SolveOperation::Select { destination, .. } => destination.index(),
                 _ => continue,
             };
-            if plan.values.contains_key(&destination) {
-                op.visit_input_registers(|register| reads[register.index()] -= 1);
-            } else if literals[destination].is_some()
+            if literals[destination].is_some()
                 && readers[destination] > 0
                 && reads[destination] == 0
             {
+                plan.values.remove(&destination);
                 plan.omitted_registers.insert(destination, true);
-                op.visit_input_registers(|register| reads[register.index()] -= 1);
+            } else if !plan.values.contains_key(&destination) {
+                continue;
             }
+            op.visit_input_registers(|register| reads[register.index()] -= 1);
         }
         plan
     }

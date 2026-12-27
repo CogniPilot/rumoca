@@ -59,7 +59,9 @@ __device__ inline float vector_sum(const float *x, unsigned count) {
         }
         return row_sum(value, 32);
     }
-    const unsigned width = count < 32 ? 16 : (count < 64 ? 32 : 64);
+    // Scalar reductions use the largest power of two within the row count.
+    // The remaining lanes must not read into a neighboring PPO metric.
+    const unsigned width = count ? 1u << (31 - __clz(count)) : 0;
     float value = 0;
     for (unsigned t = lane; t < width; t += 32) {
         float partial = x[t];
@@ -84,6 +86,8 @@ __device__ inline float sum_column(const float *x, unsigned col, unsigned rows,
 }
 extern "C" {
 __device__ __constant__ unsigned MlpBiasPartialsV1 = max_bias_partials;
+__device__ __constant__ unsigned MlpEluBiasV1 = 1;
+__device__ __constant__ unsigned MlpScalarMinimumRows = 1;
 }
 #include "mlp_clip.cuh"
 #include "mlp_rollout.cuh"
@@ -91,6 +95,55 @@ __device__ __constant__ unsigned MlpBiasPartialsV1 = max_bias_partials;
 extern "C" __global__ void mlp_elu_grad(const float *x, const float *gradient, float *out, unsigned n) {
     const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n) out[i] = elu_derivative(x[i], gradient[i], 1.0f);
+}
+
+// One block per logical row group and 32 adjacent hidden channels. Preserve
+// both reduction trees while coalescing the four workers' reads and writes.
+namespace {
+__device__ inline float merge_workers(float value) {
+    __shared__ float lanes[4][32];
+    const unsigned lane = threadIdx.x % 32;
+    lanes[threadIdx.x / 32][lane] = value;
+    __syncthreads();
+    if (threadIdx.x >= 32) return 0.0f;
+    return add(add(lanes[0][lane], lanes[2][lane]), add(lanes[1][lane], lanes[3][lane]));
+}
+}
+
+extern "C" __global__ void mlp_elu_partials(
+    const float *x, const float *gradient, float *out, float *partial,
+    unsigned rows, unsigned cols, unsigned groups) {
+    const unsigned tiles = cols / 32;
+    const unsigned col = (blockIdx.x % tiles) * 32 + threadIdx.x % 32;
+    const unsigned group = blockIdx.x / tiles;
+    const unsigned start = group * 4 + threadIdx.x / 32;
+    const unsigned stride = groups * 4;
+    float parts[4] = {};
+    for (unsigned base = start; base < rows; base += 4 * stride) {
+        #pragma unroll
+        for (unsigned j = 0; j < 4; ++j) {
+            const unsigned row = base + j * stride;
+            if (row < rows) {
+                const unsigned i = row * cols + col;
+                const float value = elu_derivative(x[i], gradient[i], 1.0f);
+                out[i] = value;
+                parts[j] = add(parts[j], value);
+            }
+        }
+    }
+    const float sum = merge_workers(add(add(add(parts[0], parts[1]), parts[2]), parts[3]));
+    if (threadIdx.x < 32) partial[group * cols + col] = sum;
+}
+
+extern "C" __global__ void mlp_bias_partials(
+    const float *partial, float *out, unsigned cols, unsigned groups) {
+    const unsigned col = blockIdx.x * 32 + threadIdx.x % 32;
+    float sum = 0.0f;
+    for (unsigned i = threadIdx.x / 32; i < groups; i += 4) {
+        sum = add(sum, partial[i * cols + col]);
+    }
+    sum = merge_workers(sum);
+    if (threadIdx.x < 32) out[col] = sum;
 }
 
 extern "C" __global__ void mlp_bias_grad_ordered(

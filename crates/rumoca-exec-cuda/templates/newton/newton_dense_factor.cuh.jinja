@@ -36,11 +36,41 @@ __device__ inline float eliminate(float entry, float first, float second)
     return RMC_NEWTON_SEARCH_ELIMINATE(in, out, nullptr) ? NAN : result;
 }
 
+// A packed work index visits each upper entry exactly once. Fold the
+// short ends of the last rows into the gaps below the first rows.
+// For even N the final partial row maps to the central row itself.
+template<int N>
+struct Upper {
+    static_assert(N > 0);
+    static constexpr unsigned size = N * (N + 1) / 2;
+    int row, col;
+    __host__ __device__ constexpr explicit Upper(unsigned index) : row(0), col(0)
+    {
+        const int r = index / N, c = index % N;
+        row = c < r ? N - r : r;
+        col = c < r ? N - 1 - c : c;
+    }
+
+    // There are exactly 'size' upper entries. An injective map into
+    // this triangle covers it, including partially occupied warps.
+    static constexpr bool covers_triangle()
+    {
+        bool seen[N][N] = {};
+        for (unsigned index = 0; index < size; ++index) {
+            const Upper e(index);
+            if (e.row < 0 || e.row > e.col || e.col >= N || seen[e.row][e.col])
+                return false;
+            seen[e.row][e.col] = true;
+        }
+        return true;
+    }
+};
+
 // Called by one full warp. Each participating lane owns one upper column
 // and one right-hand side entry. Keep the upper Hessian for later updates
 // and use the strict lower triangle as shared scratch for transpose(U).
 template<int N>
-__device__ float solve(float* matrix, float rhs)
+__device__ __noinline__ float solve(float* matrix, float rhs)
 {
     static_assert(N > 0 && N < 32);
     constexpr unsigned columns = (1u << N) - 1u;

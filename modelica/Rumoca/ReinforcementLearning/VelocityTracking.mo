@@ -10,8 +10,15 @@ package VelocityTracking "Common command convention for walking tasks"
     trackingError := {bodyVelocity[1],bodyVelocity[2],bodyAngularVelocity[3]} - command;
   end error;
 
+  function broadTracking "Bounded velocity guidance with a slowly decaying gradient"
+    input Real normalizedError[:] "Velocity residual divided by the error at half maximum";
+    output Real score(min=0,max=1);
+  algorithm
+    score := 1 / (1 + normalizedError * normalizedError);
+  end broadTracking;
+
   annotation(Documentation(info="<html><p>Walking tasks share the command order:
 forward speed, left speed and yaw rate. Express both measured velocity vectors
 in the robot's body frame before evaluating the error. Each task chooses how
-to scale and reward those three errors.</p></html>"));
+to scale and reward those three errors.</p><p>For first-order training, broadTracking supplies a Cauchy score. Its slope decays algebraically at large errors. Weight this term separately when testing alternative training gradients.</p></html>"));
 end VelocityTracking;

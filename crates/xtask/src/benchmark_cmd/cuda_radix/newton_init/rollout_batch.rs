@@ -7,6 +7,7 @@ use super::super::{
     CallPrecision, median_ns, policy_actor::build_signals, policy_fixture::stage_policy_updates,
 };
 use super::{DOFS, Format, NewtonInitArgs, checked, collision_trace, read_field, write_field};
+use crate::benchmark_cmd::training_drift::record_initial_policy;
 use anyhow::{Context, Result, ensure};
 use std::{
     fs::{self, File},
@@ -44,10 +45,22 @@ pub(super) fn mjlab_args(args: &NewtonInitArgs) -> Result<NewtonInitArgs> {
     );
     resolved.training.rollout_worlds = worlds;
     resolved.training.rollout_decisions = 24;
+    if let Some(dir) = &args.training.mjlab_check_sampling
+        && dir.join("seed.bin").try_exists()?
+    {
+        ensure!(
+            args.training.mjlab_live_worlds.is_some(),
+            "seeded trials require --mjlab-live-worlds"
+        );
+        record_initial_policy(dir)?;
+    }
     Ok(resolved)
 }
 
 pub(super) fn build_mjlab_signals(root: &Path, args: &NewtonInitArgs, output: &Path) -> Result<()> {
+    if let Some(measured) = &args.training.mjlab_measured_build {
+        return super::frozen::stage_signals(measured, output);
+    }
     if !args.training.mjlab_update.is_empty() {
         // MJLab's captured Modelica task has f64 signal ports but f32 typed
         // function calls, including the body velocity and gravity rotations.
@@ -76,6 +89,18 @@ pub(super) fn stage_mjlab_limits(target: &Path) -> Result<()> {
 }
 
 pub(super) fn validate(args: &NewtonInitArgs) -> Result<()> {
+    if let Some(measured) = &args.training.mjlab_measured_build {
+        ensure!(
+            measured.is_dir() && args.trace.len() == 1 && args.compare_warp.is_empty(),
+            "measured diagnostics require one trace and an existing build"
+        );
+    }
+    if let Some(output) = &args.training.mjlab_record_live {
+        ensure!(
+            args.training.mjlab_samples == Some(1) && !output.try_exists()?,
+            "live diagnostics require one sample and a new recording directory"
+        );
+    }
     ensure!(
         matches!(args.training.rollout_decisions, 6 | 24),
         "expected 6 or 24 decisions per rollout"

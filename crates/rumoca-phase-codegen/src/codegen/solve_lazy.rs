@@ -1640,6 +1640,7 @@ pub(super) fn solve_value(handle: SolveRenderHandle) -> Result<Value, CodegenErr
             "periodic_assignments",
             "periodic_pulse_memories",
             "state_names",
+            "input_names",
             "continuous",
             "initialization",
             "discrete",
@@ -1653,6 +1654,7 @@ pub(super) fn solve_value(handle: SolveRenderHandle) -> Result<Value, CodegenErr
             "periodic_pulse_memories" => Some(periodic::pulse_memories(handle.problem())),
             "periodic_assignments" => Some(periodic::assignments(handle.problem())),
             "solve_layout" => Some(Value::from_serialize(&handle.problem().solve_layout)),
+            "input_names" => Some(super::solver_names::input_names(handle.clone())),
             "state_names" => Some(Value::from_object(super::solver_names::SolverStateReport(
                 handle.clone(),
             ))),

@@ -1,5 +1,5 @@
-//! Capability gate of a lane target (`cuda-ode`, `wgsl-ode`): one model
-//! instance per thread, with the typed owners printed in the target's own
+//! Capability gate of a lane target: one model instance per invocation,
+//! with the typed owners printed in the target's own
 //! language (`[capabilities] typed_owners`).
 
 use anyhow::Result;

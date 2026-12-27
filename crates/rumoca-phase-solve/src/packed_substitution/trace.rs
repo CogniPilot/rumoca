@@ -7,7 +7,7 @@ mod tensors;
 
 use std::rc::Rc;
 
-use rumoca_core::native_body::NativeBody;
+use rumoca_core::native_body::{NativeBody, PtxArithmetic};
 use rumoca_core::{Span, flatten_coordinates, row_major_coordinates};
 use rumoca_ir_solve::{
     CompactPatternLayout, MAX_UNROLLED_PASSES, SolveAssertionMessage, SolveAssignedStateId,
@@ -269,6 +269,19 @@ impl<'source> Trace<'source> {
         }
     }
 
+    /// Counted loops stay compact in a square solve. The proof visits at
+    /// most one pass per row, independently of the renderer's unroll limit.
+    pub(super) fn for_square_solve(
+        table: &'source SolvePureCallTable,
+        work: usize,
+        n: usize,
+    ) -> Self {
+        Self {
+            max_passes: n.max(MAX_UNROLLED_PASSES),
+            ..Self::for_expression(table, work, n * n)
+        }
+    }
+
     /// A checked ancestry layout supplies the finite array and sweep extents.
     /// The trace still debits each interpreted operation from its work budget.
     pub(super) fn for_ancestry(
@@ -499,6 +512,19 @@ impl<'source> Trace<'source> {
                     SolveValueKind::Real32(bits) => self.expressions.real32(bits),
                 };
                 (*destination, vec![cell])
+            }
+            O::Native {
+                body: NativeBody::Ptx(PtxArithmetic::ReciprocalSquareRoot),
+                operands,
+                destinations,
+            } if self.real_format == SolveRealFormat::Binary32 && self.real32_arithmetic => {
+                let ([arg], [dest]) = (operands.as_ref(), destinations.as_ref()) else {
+                    return None;
+                };
+                (
+                    *dest,
+                    vec![self.expressions.reciprocal_sqrt32(frame.cell(*arg)?)],
+                )
             }
             O::Native {
                 body: NativeBody::FusedMultiplyAdd,

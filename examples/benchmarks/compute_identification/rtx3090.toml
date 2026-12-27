@@ -1,0 +1,4 @@
+# Calibration point for Rumoca.Compute.Hardware.Rtx3090.
+# Set these to the clock and launch method expected in the deployment.
+clockGHz = 1.9
+dispatchNs = 1000.0

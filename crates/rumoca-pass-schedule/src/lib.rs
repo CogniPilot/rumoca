@@ -9,9 +9,11 @@
 //! Independent groups on disjoint resources can overlap.
 
 pub mod layout;
+pub mod product;
 pub mod search;
 pub mod sensitivity;
 pub mod sequence;
+pub mod triangle;
 pub mod worksharing;
 
 use std::{collections::BTreeMap, fmt};

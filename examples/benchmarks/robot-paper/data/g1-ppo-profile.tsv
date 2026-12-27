@@ -1,0 +1,15 @@
+engine	group	kernels	ms	share_pct
+nabla	forward	384	209.164	46.66
+nabla	matrix kernels	1142	140.209	31.28
+nabla	ELU	774	49.792	11.11
+nabla	bias	360	27.973	6.24
+nabla	rest of PPO	1791	13.902	3.1
+nabla	task	96	5.048	1.13
+nabla	other	370	2.218	0.49
+rumoca	forward	384	198.403	45.17
+rumoca	matrix kernels	1142	140.952	32.09
+rumoca	ELU	774	49.027	11.16
+rumoca	bias	360	30.283	6.89
+rumoca	rest of PPO	1791	13.506	3.08
+rumoca	task	96	4.848	1.1
+rumoca	other	370	2.204	0.5

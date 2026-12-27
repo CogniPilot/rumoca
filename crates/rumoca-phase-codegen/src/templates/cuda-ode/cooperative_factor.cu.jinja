@@ -1,4 +1,63 @@
 {%- from "fmi-c-kernel.jinja" import read_only_table_storage -%}
+{% if warp_sweep|default(none) %}
+#if defined(RMC_CUDA_FACTOR_WORKER)
+// The issued sweep shares its buffers across the warp. A pivot publishes
+// every dependent value before any independent row can consume it.
+static __device__ bool {{ name }}_sweep(void* scratch, const void*, void* result, void* auxiliary) {
+    {% for buffer in plan.buffers %}
+    auto* {{ buffer.name }} = static_cast<{{ real_type() }}*>(scratch) + {{ warp_sweep[loop.index0] }}u;
+    {% if buffer.input is none %}
+    for (size_t k=threadIdx.x; k<{{ buffer.length }}u; k+=32) {{ buffer.name }}[k] = 0;
+    {% endif %}
+    {% endfor %}
+    __syncwarp();
+    {% for step in plan.body %}
+    {% if step.independent %}
+    {{ statements([step],true,true) }}
+    __syncwarp();
+    {% elif step.body[-1].independent|default(false) %}
+    {% if step.reverse %}
+    for (size_t {{ step.name }}={{ index(step.end) }}; {{ step.name }}>{{ index(step.first) }};) {
+        {{ step.name }} -= {{ step.stride }};
+    {% else %}
+    for (size_t {{ step.name }}={{ index(step.first) }}; {{ step.name }}<{{ index(step.end) }}; {{ step.name }}+={{ step.stride }}) {
+    {% endif %}
+        if (threadIdx.x == 0) {
+            {{ statements(step.body[:-1],true) }}
+        }
+        __syncwarp();
+        {{ statements(step.body[-1:],true,true) }}
+        __syncwarp();
+    }
+    {% else %}
+    if (threadIdx.x == 0) {
+        {{ statements([step],true) }}
+    }
+    __syncwarp();
+    {% endif %}
+    {% endfor %}
+    {% for buffer in plan.buffers if buffer.output is not none %}
+    {% set destination = "result" if buffer.output == 0 else "auxiliary" %}
+    if ({{ destination }}) rmc_factor_copy(static_cast<{{ real_type() }}*>({{ destination }}), {{ buffer.name }}, {{ buffer.length }}u);
+    {% endfor %}
+    return true;
+}
+static __device__ bool {{ name }}_try_warp(RmcCudaFactorWorker* worker, const void* const* inputs, void* const* outputs) {
+    {% for buffer in plan.buffers %}
+    {% if buffer.input is not none %}
+    rmc_device_copy(static_cast<{{ real_type() }}*>(worker->scratch) + {{ warp_sweep[loop.index0] }}u,
+        inputs[{{ buffer.input }}], {{ buffer.length }}u * sizeof({{ real_type() }}));
+    {% endif %}
+    {% endfor %}
+    worker->input = nullptr;
+    worker->output = outputs[0];
+    worker->auxiliary = outputs[1];
+    worker->run = {{ name }}_sweep;
+    rmc_factor_exchange(worker);
+    return worker->accepted;
+}
+#endif
+{% else %}
 {% set factor = cooperative_factor -%}
 #if defined(__CUDACC__)
 namespace {{ name }}_cooperative_tables {
@@ -93,3 +152,4 @@ extern "C" __global__ void {{ name }}_warp_batch(const {{ real_type() }}* input,
     if (lane == 0) status[world] = true;
 }
 #endif
+{% endif %}

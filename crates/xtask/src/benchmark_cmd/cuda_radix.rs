@@ -9,9 +9,12 @@ use std::{
 };
 use toml::{Table, Value};
 
+mod action_targets;
 pub(crate) mod binned;
 pub(crate) mod counter;
 pub(crate) mod free_prefix;
+mod g1;
+mod g1_ppo;
 mod machine_code;
 mod mass_layout;
 mod microduck_policy;
@@ -76,6 +79,15 @@ pub(crate) enum CudaCommand {
     /// Build and verify the native SONIC 089 sparse Newton initial state.
     #[command(name = "cuda-sonic-newton-init")]
     SonicNewtonInit(Box<newton_init::NewtonInitArgs>),
+    /// Replay G1 Modelica forward dynamics against a pinned NablaEngine capture.
+    #[command(name = "cuda-g1")]
+    G1(g1::Args),
+    /// Compile the Modelica action-target operators and replay a captured gradient batch.
+    #[command(name = "cuda-action-targets")]
+    ActionTargets(action_targets::Args),
+    /// Compare live G1 PPO with one common task and learner.
+    #[command(name = "cuda-g1-ppo")]
+    G1Ppo(g1_ppo::Args),
 }
 
 impl CudaCommand {
@@ -96,6 +108,9 @@ impl CudaCommand {
             Self::Radix(args) => run(root, args),
             Self::Counter(args) => counter::run(root, args),
             Self::Binned(args) => binned::run(root, args),
+            Self::G1(args) => g1::run(root, args),
+            Self::ActionTargets(args) => action_targets::run(root, args),
+            Self::G1Ppo(args) => g1_ppo::run(root, args),
             Self::SonicFreePrefix(args) => free_prefix::run(root, args),
             Self::SonicFreePrefixReplay(args) => free_prefix::run_replay(root, args),
             Self::SonicInertia(args) => sonic_inertia::run(root, args),
@@ -123,7 +138,7 @@ fn scatter_fixtures(root: &Path) -> PathBuf {
 }
 
 #[derive(Clone, Copy)]
-enum CallPrecision {
+pub(super) enum CallPrecision {
     Binary32,
     Binary32Wide,
     Binary64,
@@ -331,7 +346,7 @@ fn compile_with_roots(
     )
 }
 
-fn prepare_resident_target(
+pub(super) fn prepare_resident_target(
     root: &Path,
     fixture: &Path,
     target: &Path,
@@ -348,6 +363,38 @@ fn prepare_resident_target(
     let signatures = fs::read_to_string(&selector)?;
     let render = fs::read_to_string(shared.join("resident_owner_bindings.cuh.jinja"))?;
     fs::write(selector, format!("{owners}\n{signatures}\n{render}"))?;
+    Ok(())
+}
+
+fn operator_target(
+    root: &Path,
+    fixture: &Path,
+    target: &Path,
+    binding: &str,
+    ports: &str,
+) -> Result<()> {
+    prepare_resident_target(
+        root,
+        fixture,
+        target,
+        CallPrecision::Binary32Wide,
+        binding,
+        &[],
+    )?;
+    let entry = target.join(format!("{binding}.jinja"));
+    let bindings = fs::read_to_string(&entry)?;
+    let shared = root.join(NEWTON_TEMPLATES);
+    let reduction = fs::read_to_string(shared.join("ordered_reduction.cuh.jinja"))?;
+    let adapter = fs::read_to_string(shared.join(ports))?;
+    fs::write(entry, format!("{bindings}\n{reduction}\n{adapter}"))?;
+    let manifest = target.join("target.toml");
+    let mut table: Table = fs::read_to_string(&manifest)?.parse()?;
+    table.remove("partials");
+    table.insert("cuda_packed_calls".into(), Value::Boolean(true));
+    let files = table["files"].as_array_mut().context("CUDA files")?;
+    files.retain(|file| file["path"].as_str() == Some(binding));
+    ensure!(files.len() == 1, "expected a single operator entry");
+    fs::write(manifest, toml::to_string(&table)?)?;
     Ok(())
 }
 

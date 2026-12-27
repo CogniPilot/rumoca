@@ -7,13 +7,12 @@ use crate::{Arg, Buffers, CudaDriver, Result, Trace, kernel, read, real};
 use rumoca_exec_cuda::{CUmodule, CudaFrameUse, CudaGraphStage as Stage, CudaKernelStage};
 
 // A live scratch block holds both the initial Newton state and all subsequent
-// sweeps. Neither the staged solve nor its conditional loop needs host readback.
+// sweeps. The resident warp exits independently for each world.
 pub(crate) struct Solver<'a> {
     driver: &'a CudaDriver,
     module: CUmodule,
     worlds: usize,
     args: Vec<Arg>,
-    repeat: [Arg; 1],
 }
 
 impl<'a> Solver<'a> {
@@ -26,7 +25,6 @@ impl<'a> Solver<'a> {
         use Arg::{Address, Unsigned};
         let n = batch.samples;
         let input = |name, count| real(driver, &trace.reals(name, count)?);
-        let remaining = driver.alloc_bytes(size_of::<i32>())?;
         let scratch = driver.bind_frames(
             module,
             "RmcNewtonFrameBytes",
@@ -51,7 +49,7 @@ impl<'a> Solver<'a> {
             Address(batch.reset),
             Unsigned(u32::try_from(n)?),
             Address(scratch.address()),
-            Address(remaining),
+            Unsigned(u32::from(crate::resident_limits::config().atomic_scatter)),
             Address(driver.alloc::<f32>(batch.worlds)?),
         ];
 
@@ -60,7 +58,6 @@ impl<'a> Solver<'a> {
             module,
             worlds: batch.worlds,
             args,
-            repeat: [Address(remaining)],
         })
     }
 
@@ -74,18 +71,12 @@ impl<'a> Solver<'a> {
         ))
     }
 
-    fn tile(
-        &self,
-        name: &str,
-        threads: u32,
-        bytes: u32,
-        after: &'static [usize],
-    ) -> Result<Stage<'_>> {
+    fn tile(&self, name: &str, threads: u32, after: &'static [usize]) -> Result<Stage<'_>> {
         Ok(Stage::Kernel(CudaKernelStage {
             function: self.driver.get_function(self.module, name)?,
             grid: [self.worlds as u32, 1, 1],
             block: [threads, 1, 1],
-            shared_bytes: bytes,
+            shared_bytes: 0,
             arguments: &self.args,
             predecessors: after,
         }))
@@ -95,35 +86,13 @@ impl<'a> Solver<'a> {
         if crate::resident_limits::config().atomic_scatter {
             self.lanes("MicroDuckGradientNormAtomic", 21, after)
         } else {
-            self.tile("MicroDuckGradientNorm", 32, 0, after)
+            self.tile("MicroDuckGradientNorm", 32, after)
         }
     }
 
-    pub(crate) fn iteration(&self) -> Result<Vec<Stage<'_>>> {
+    pub(crate) fn solve(&self) -> Result<Vec<Stage<'_>>> {
         Ok(vec![
-            self.lanes("MicroDuckRay", 21, &[])?,
-            self.tile("MicroDuckLine", 32, 0, &[0])?,
-            self.lanes("MicroDuckConstraint", 64, &[1])?,
-            self.lanes("MicroDuckChangeHessian", 231, &[2])?,
-            self.lanes("MicroDuckTranspose", 21, &[2])?,
-            self.lanes("MicroDuckScale", 1, &[4])?,
-            self.gradient_norm(&[5])?,
-            self.tile("MicroDuckSearch", 32, 2512, &[3, 6])?,
-            self.lanes("MicroDuckDone", 1, &[7])?,
-        ])
-    }
-
-    pub(crate) fn solve<'s>(&'s self, body: &'s [Stage<'s>]) -> Result<Vec<Stage<'s>>> {
-        let repeat = CudaKernelStage {
-            function: self.driver.get_function(self.module, "MicroDuckContinue")?,
-            grid: [1; 3],
-            block: [1; 3],
-            shared_bytes: 0,
-            arguments: &self.repeat,
-            predecessors: &[],
-        };
-        Ok(vec![
-            self.tile("MicroDuckSmoothSolve", 32, 3744, &[])?,
+            self.tile("MicroDuckSmoothSolve", 32, &[])?,
             self.lanes("MicroDuckInit", 1, &[])?,
             self.lanes("MicroDuckSeed", 21, &[0, 1])?,
             self.lanes("MicroDuckResidual", 64, &[2])?,
@@ -131,14 +100,9 @@ impl<'a> Solver<'a> {
             self.lanes("MicroDuckConstraint", 64, &[3])?,
             self.lanes("MicroDuckTranspose", 21, &[5])?,
             self.gradient_norm(&[4, 6])?,
-            self.tile("MicroDuckHessian", 128, 7744, &[5])?,
-            self.tile("MicroDuckSearch", 32, 2512, &[7, 8])?,
-            Stage::While {
-                body,
-                repeat,
-                predecessors: &[9],
-            },
-            self.lanes("MicroDuckRecover", 21, &[10])?,
+            self.tile("MicroDuckHessian", 128, &[5])?,
+            self.tile("MicroDuckNewton", 32, &[7, 8])?,
+            self.lanes("MicroDuckRecover", 21, &[9])?,
         ])
     }
 
@@ -149,14 +113,14 @@ impl<'a> Solver<'a> {
     ) -> Result<Vec<Stage<'s>>> {
         // A forward refresh ends at force recovery. Only real ticks advance
         // the state history and cursor.
-        solve.push(self.tile("MicroDuckDampedSolve", 32, 3744, &[11])?);
-        solve.push(self.lanes("MicroDuckIntegrate", 1, &[12])?);
+        solve.push(self.tile("MicroDuckDampedSolve", 32, &[10])?);
+        solve.push(self.lanes("MicroDuckIntegrate", 1, &[11])?);
         solve.push(kernel(
             self.driver.get_function(self.module, "MicroDuckNext")?,
             1,
             1,
             next,
-            &[13],
+            &[12],
         ));
         Ok(solve)
     }

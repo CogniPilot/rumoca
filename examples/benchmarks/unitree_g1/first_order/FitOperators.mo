@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+within Rumoca.ReinforcementLearning;
+model FitOperators "Activation, regression and optimization around batched matrix products"
+  input Real product=0, bias=0, weight=0, paired=0, mirrorPenalty=0;
+  input Integer activation=0, actions=1, step=1;
+  input Real totals[2]=zeros(2);
+  input Real prediction=0, target=0, reflected=0, scale=0;
+  input Real gradient=0, sumSquares=0, normLimit=0, elementLimit=0;
+  input Real value=0, first=0, second=0, rate=0, beta1=0, beta2=0, epsilon=1e-8;
+  output Real pair[2], factors[2], lossAndGradient[3], clipped, correction[2], updated[3];
+equation
+  pair = ActorFit.activate(product,bias,activation);
+  factors = ActorFit.weights(weight,paired,totals,actions,mirrorPenalty);
+  lossAndGradient = ActorFit.objective(prediction,target,reflected,scale,factors);
+  clipped = ActorFit.clip(gradient,sumSquares,normLimit,elementLimit);
+  correction = Adam.corrections(step,beta1,beta2);
+  updated = Adam.advance(value,clipped,first,second,rate,beta1,beta2,epsilon,correction);
+end FitOperators;

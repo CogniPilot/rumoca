@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Adapted from the split solver in NablaEngine, Copyright 2026 The NablaEngine Authors.
+// https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py
+namespace rumoca_pyramid {
+// Fold the same even and odd chains on every path. In the sparse
+// schedule a panel only loads columns supported by at least one row.
+// The first warp covers the fully coupled base and may keep its row
+// across all Newton iterations. The Cholesky factors stay independent.
+struct Product {
+{% if cached_panels %}
+    float row[n];
+{% if pair_launch.jacobian_groups %}
+    // For a cached Jacobian the leading triangle moves into the warp.
+    // Keep a contiguous stripe per lane for coalesced factor resets.
+    float lowerPanel[(front+31)/32];
+{% endif %}
+
+    template<class E>
+    __device__ __forceinline__ void load(Layout<E>& s,int lane) {
+{% if pair_launch.jacobian_groups %}
+        #pragma unroll
+        for(int offset=0;offset<front;offset+=32)
+            if(offset+lane<front) lowerPanel[offset/32]=s.factor[offset+lane];
+        #pragma unroll
+        for(int j=lane;j<packed-front;j+=32) s.mass[j]=s.factor[front+j];
+        __syncwarp();
+{% endif %}
+        if(lane>=n) return;
+        #pragma unroll
+        for(int j=0;j<n;++j)
+            row[j]=s.original()[lane>=j ? lower(lane,j) : lower(j,lane)];
+    }
+{% endif %}
+
+    template<class E>
+    __device__ __forceinline__ void restore(Layout<E>& s,int lane) const {
+{% if cached_panels and pair_launch.jacobian_groups %}
+        #pragma unroll
+        for(int offset=0;offset<front;offset+=32)
+            if(offset+lane<front) s.factor[offset+lane]=lowerPanel[offset/32];
+{% endif %}
+        #pragma unroll
+        for(int j=lane;j<packed-front;j+=32) s.factor[front+j]=s.mass[j];
+        __syncwarp();
+    }
+};
+
+template<bool warmPair=false,class E>
+__device__ __forceinline__ void matvec(const Product& plan,Layout<E>& s,const float* x,float* out,int lane) {
+{% if sparse_panels %}
+    constexpr unsigned long long support[]={ {% for panel in panels %}{{ panel.columns }}ull, {% endfor %} };
+    static_assert(sizeof(support)/sizeof(support[0])==(n+31)/32);
+    #pragma unroll
+    for(int start=0;start<n;start+=32) {
+        const int i=lane+start;
+        if(i>=n) continue;
+{% else %}
+    for(int i=lane;i<n;i+=32) {
+{% endif %}
+        float a=0,b=0,c=0,d=0;
+        #pragma unroll
+        for(int j=0;j<n;++j) {
+{% if sparse_panels %}
+            if(!(support[start/32] & (1ull<<j))) continue;
+{% endif %}
+            const float value={% if cached_panels %}start==0 ? plan.row[j] : {% endif %}s.mass[(i>=j ? lower(i,j) : lower(j,i))-front];
+            if(j&1) {
+                b=inc(value,x[j],b);
+                if constexpr(warmPair) d=inc(value,s.direction[j],d);
+            } else {
+                a=inc(value,x[j],a);
+                if constexpr(warmPair) c=inc(value,s.direction[j],c);
+            }
+        }
+        out[i]=add(a,b);
+        if constexpr(warmPair) s.product[i]=add(c,d);
+    }
+    __syncwarp();
+}
+
+template<class E>
+__device__ __forceinline__ float objective(const Layout<E>& s,const E& e,const float* x,
+                                           const float* momentum,const float* residual,int lane) {
+    float value=0;
+    for(int i=lane;i<n;i+=32)
+        value=point<RMC_PYRAMID_LOSS,1>(momentum[i],e.slot1[i],x[i],e.slot2[i],value)[0];
+    for(int i=lane;i<s.rows;i+=32)
+        value=point<RMC_PYRAMID_PENALTY,3>(e.slot7[i],residual[i],value)[0];
+    return sum(value);
+}
+
+template<class E>
+__device__ __forceinline__ float start(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane) {
+    for(int i=lane;i<n;i+=32){
+        s.x[i]=warm[i];
+        s.direction[i]=e.slot2[i];
+    }
+    __syncwarp();
+    matvec<true>(plan,s,s.x,s.momentum,lane);
+    project<true>(s,e,s.x,s.residual,lane);
+
+    const float warmCost=objective(s,e,s.x,s.momentum,s.residual,lane);
+    const float smoothCost=objective(s,e,s.direction,s.product,s.projected,lane);
+    if(smoothCost<=warmCost) {
+        for(int i=lane;i<n;i+=32){
+            s.x[i]=s.direction[i];
+            s.momentum[i]=s.product[i];
+        }
+        for(int i=lane;i<s.rows;i+=32) s.residual[i]=s.projected[i];
+    }
+    __syncwarp();
+    return smoothCost<=warmCost ? smoothCost : warmCost;
+}
+
+template<class E>
+__device__ __forceinline__ float stepLength(Layout<E>& s,const E& e,int lane) {
+    float linear=0,quadratic=0;
+    for(int i=lane;i<n;i+=32) {
+        linear=inc(sub(s.momentum[i],e.slot1[i]),s.direction[i],linear);
+        quadratic=inc(s.direction[i],s.product[i],quadratic);
+    }
+    linear=sum(linear);
+    quadratic=sum(quadratic);
+    constexpr int passes=Layout<E>::passes;
+    float x[passes]={},p[passes]={},w[passes]={};
+    #pragma unroll
+    for(int k=0;k<passes;++k) {
+        const int i=lane+32*k;
+        if(i<s.rows) {
+            x[k]=s.residual[i];
+            p[k]=s.projected[i];
+            w[k]=e.slot7[i];
+        }
+    }
+    float alpha=0,lo=0,hi=s.parameters[n-1],initial=0;
+    unsigned history=0;
+    bool newton=false;
+    const int maxSteps=static_cast<int>(s.parameters[n-2]);
+    #pragma unroll 1
+    for(int j=0;j<maxSteps;++j) {
+        unsigned active=0;
+        float slope=0,curvature=0;
+        #pragma unroll
+        for(int k=0;k<passes;++k){
+            if(32*k>=s.rows) break;
+            const auto row=point<RMC_PYRAMID_RAY,3>(alpha,p[k],x[k],w[k],slope,curvature);
+            slope=row[0];
+            curvature=row[1];
+            if(row[2]) active|=1u<<k;
+        }
+        const bool same=__all_sync(mask,newton && history==active);
+        const auto result=point<RMC_PYRAMID_BRACKET,6>(alpha,lo,hi,initial,linear,quadratic,
+            sum(slope),sum(curvature),j==0 ? 1.0f : 0.0f,same ? 1.0f : 0.0f);
+        alpha=result[0];
+        lo=result[1];
+        hi=result[2];
+        initial=result[3];
+        newton=result[4];
+        history=active;
+        if(result[5]) break;
+    }
+    return alpha;
+}
+
+template<class E>
+__device__ __forceinline__ bool move(Layout<E>& s,float alpha,int lane) {
+    for(int i=lane;i<n;i+=32) {
+        s.x[i]=inc(alpha,s.direction[i],s.x[i]);
+        s.momentum[i]=inc(alpha,s.product[i],s.momentum[i]);
+    }
+    bool changed=false;
+    for(int i=lane;i<s.rows;i+=32){
+        const float r=s.residual[i], next=inc(alpha,s.projected[i],r);
+        s.residual[i]=next;
+        changed|=(next<0)!=(r<0);
+    }
+    __syncwarp();
+    return !__any_sync(mask,changed);
+}
+
+template<class E>
+__device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane) {
+    float cost=start(plan,s,e,warm,lane);
+    gradient(s,e,lane);
+    const int maxIterations=static_cast<int>(s.parameters[n-3]);
+    bool reuse=false;
+    int it=0;
+    while(it<maxIterations) {
+        if(reuse) solve<Layout<E>,true>(lane);
+        else {
+            plan.restore(s,lane);
+            hessian(s,e,lane);
+            solve<Layout<E>,false>(lane);
+        }
+        matvec(plan,s,s.direction,s.product,lane);
+        project<false>(s,e,s.direction,s.projected,lane);
+        const float alpha=stepLength(s,e,lane);
+        reuse=move(s,alpha,lane);
+        const float trial=objective(s,e,s.x,s.momentum,s.residual,lane);
+        const float norm=gradient(s,e,lane);
+        const auto decision=point<RMC_PYRAMID_CONVERGED,2>(
+            cost,trial,norm,s.parameters[n-5],s.parameters[n-4]);
+        cost=decision[0];
+        ++it;
+        if(decision[1]) break;
+    }
+    return it;
+}
+template<class E>
+__device__ __forceinline__ bool configure(Layout<E>& s,const E& e,int lane) {
+    // Load adjacent columns in a single transaction before reusing the
+    // diagonal for implicit damping. Both phases use the stored lower half.
+    auto* mass=s.original();
+    if constexpr(Layout<E>::compact) {
+        #pragma unroll
+        for(int i=lane;i<packed;i+=32) mass[i]=e.slot0[i];
+    } else {
+        for(int j=lane;j<n;j+=32)
+            for(int i=0;i<n;++i) if(i>=j) mass[lower(i,j)]=e.slot0[i*n+j];
+    }
+    __syncwarp();
+    bool ok=true;
+    for(int i=6+lane;i<n;i+=32) {
+        const int64_t index=i-5;
+        const void* in[]={&index,mass+lower(i,i)};
+        Vector<7> values;
+        void* out[]={values.v};
+        ok &= !RMC_PYRAMID_CONFIG(in,out,nullptr);
+        s.parameters[i-6]=values[0];
+        if(i==6) {
+            #pragma unroll
+            for(int k=0;k<6;++k) s.parameters[n-6+k]=values[k+1];
+        }
+    }
+    __syncwarp();
+    return __all_sync(mask,ok);
+}
+
+template<class E>
+__device__ __forceinline__ int advance(const E& e,const float* q,const float* v,const float* warm,float* result) {
+    auto& s=blockStorage<Layout<E>>();
+    const int lane=threadIdx.x & 31;
+    if(!configure(s,e,lane) || !prepare(s,e,lane)) return 1;
+    Product plan;
+{% if cached_panels %}
+    plan.load(s,lane);
+{% endif %}
+    int steps=minimize(plan,s,e,warm,lane);
+    // Momentum is the RHS of the implicit system. Only the diagonal of
+    // the joint submatrix differs from the free mass.
+    for(int i=lane;i<n;i+=32) s.direction[i]=s.momentum[i];
+    plan.restore(s,lane);
+    for(int i=lane+6;i<n;i+=32) s.factor[lower(i,i)]=s.parameters[i-6];
+    __syncwarp();
+    solve<Layout<E>,false>(lane);
+    const float dt=s.parameters[n-6];
+    for(int i=lane;i<n;i+=32) {
+        const float next=inc(dt,s.direction[i],v[i]);
+        s.direction[i]=next;
+        result[n+1+i]=next;
+        result[2*n+1+i]=s.x[i];
+        if(i>=6) result[i+1]=inc(dt,next,q[i+1]);
+    }
+    __syncwarp();
+    int error=0;
+    if(lane==0) {
+        const void* in[]={q,s.direction};
+        bool assertions[RMC_PYRAMID_BASE_PREDICATES+1]={};
+        void* out[1+RMC_PYRAMID_BASE_PREDICATES]={result};
+        #pragma unroll
+        for(int i=0;i<RMC_PYRAMID_BASE_PREDICATES;++i) out[1+i]=&assertions[i];
+        error=RMC_PYRAMID_BASE(in,out,nullptr);
+        #pragma unroll
+        for(int i=0;i<RMC_PYRAMID_BASE_PREDICATES;++i) error|=!assertions[i];
+        result[3*n+1]=steps;
+        result[3*n+2]=s.groups-s.limits;
+        result[3*n+3]=s.rows;
+    }
+    return error;
+}
+}

@@ -83,6 +83,7 @@ struct Source<'a> {
     warp_release: WarpRelease,
     row_budget: u32,
     contact_budget: u32,
+    launch_profile: Option<iteration::LaunchProfile>,
     atomic_scatter: bool,
     capacities: scatter_capacity::Capacities,
     peaks: Option<CUdeviceptr>,
@@ -141,13 +142,21 @@ impl<'a> Source<'a> {
         } else {
             None
         };
+        let row_budget = iteration::Budget::Rows.live(config, ROWS as u32)?;
+        let contact_budget = iteration::Budget::Contacts.live(config, ROWS as u32)?;
         let mut source = Self {
             root,
             device,
             standalone,
             warp_release,
-            row_budget: iteration::Budget::Rows.live(config, ROWS as u32)?,
-            contact_budget: iteration::Budget::Contacts.live(config, ROWS as u32)?,
+            row_budget,
+            contact_budget,
+            launch_profile: iteration::LaunchProfile::load(
+                config,
+                warp_release,
+                row_budget,
+                contact_budget,
+            )?,
             atomic_scatter,
             capacities,
             peaks: None,

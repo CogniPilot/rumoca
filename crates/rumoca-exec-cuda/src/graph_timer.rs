@@ -1,8 +1,10 @@
 //! Measure resident graphs with device events on their execution stream.
 
 mod calibration;
+mod sequence;
 pub(super) use calibration::Calibration;
 pub use calibration::CudaSubmissionCost;
+pub use sequence::CudaSequence;
 
 use super::{CUresult, CUstream, CUstreamRaw, CudaDriver, CudaError, CudaGraph, cuda_check};
 use std::{ffi::c_void, ptr, time::Duration};

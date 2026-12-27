@@ -104,7 +104,7 @@ fn coordinate_of(dimensions: &[u32], mut index: usize) -> Vec<i64> {
 
 /// The row-major offset of zero-based `coordinates`, when each lies inside
 /// its axis.
-pub(super) fn row_major_offset(
+pub(in crate::typed_program::program) fn row_major_offset(
     dimensions: &[u32],
     coordinates: impl IntoIterator<Item = i64>,
 ) -> Option<usize> {

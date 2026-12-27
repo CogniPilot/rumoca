@@ -1,0 +1,25 @@
+{%- from "rust-typed-owners.jinja" import owners, scal, rty %}
+// SPDX-License-Identifier: Apache-2.0
+#![allow(dead_code, unused_mut, unused_variables, unused_parens, non_snake_case)]
+#[derive(Debug)]
+pub enum SolveError { FunctionFault }
+{% set printed_body %}{{ owners(typed_pure_calls) }}{% endset %}
+{{ real_extremum_prelude("rust") }}{{ printed_body }}
+
+{# The printer also emits output-specialized functions with their own symbols. #}
+{% set primary = namespace(entries=[]) %}
+{% for owner in typed_pure_calls.owners %}
+{% if owner.symbol|default(none) is none %}{% set primary.entries = primary.entries + [owner] %}{% endif %}
+{% endfor %}
+{% if primary.entries|length != 1 %}
+compile_error!("expected exactly one public compute probe function");
+{% else %}
+{% set entry = primary.entries[0] %}
+pub fn apply(
+    {% for ty in entry.inputs -%}
+    i{{ loop.index0 }}: {% if ty.dimensions|length > 0 %}&[{{ scal(ty) }}; {{ ty.scalar_count }}]{% else %}{{ scal(ty) }}{% endif %},
+    {% endfor -%}
+) -> Result<({% for o in entry.outputs %}{{ rty(o.value_type) }}, {% endfor %}), SolveError> {
+    pure_{{ entry.id }}({% for ty in entry.inputs %}i{{ loop.index0 }}, {% endfor %})
+}
+{% endif %}

@@ -14,6 +14,10 @@ pub(super) fn array_value(entries: Arc<Vec<Json>>) -> Value {
     Value::from_object(JsonArray(entries))
 }
 
+pub(super) fn array_entries(array: &Value) -> Option<&[Json]> {
+    Some(array.downcast_object_ref::<JsonArray>()?.0.as_slice())
+}
+
 impl Object for JsonArray {
     fn repr(self: &Arc<Self>) -> ObjectRepr {
         ObjectRepr::Seq

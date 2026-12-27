@@ -17,6 +17,7 @@ use super::{SolveMapCompletion, SolveMapWorkers, prove_workers_for_arithmetic};
 pub struct SolveMapStage<'table> {
     owner: SolvePureCallOwnerId,
     operation: usize,
+    resources: crate::resource_profile::ResourceProfile,
     first: i64,
     points: u32,
     inputs: Vec<(usize, &'table SolveValueType)>,
@@ -38,6 +39,10 @@ impl SolveMapStage<'_> {
 
     pub fn point(&self) -> &rumoca_ir_solve::TypedProgram {
         self.point
+    }
+
+    pub fn resources(&self) -> crate::resource_profile::ResourceProfile {
+        self.resources
     }
 
     pub fn points(&self) -> u32 {
@@ -303,6 +308,7 @@ fn standalone(proof: SolveMapWorkers<'_>) -> Option<SolveMapStage<'_>> {
         SolveMapStage {
             owner,
             operation,
+            resources: crate::resource_profile::describe(body.body()),
             first: axis.lower,
             points,
             inputs,

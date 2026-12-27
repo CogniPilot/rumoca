@@ -20,6 +20,7 @@ enum Term {
     Real(u64),
     Real32(u32),
     FusedMultiplyAdd32(Cell, Cell, Cell),
+    ReciprocalSqrt32(Cell),
     Input(usize, usize),
     Binary(Binary, Cell, Cell),
     Compare(Compare, Cell, Cell),
@@ -46,6 +47,7 @@ impl Term {
             | Self::IntegerSubtract(lhs, rhs, ..) => vec![lhs, rhs],
             Self::Not(operand)
             | Self::Negate(operand)
+            | Self::ReciprocalSqrt32(operand)
             | Self::Sqrt(operand)
             | Self::Abs(operand)
             | Self::Math(_, operand) => vec![operand],
@@ -111,6 +113,10 @@ impl Expressions {
 
     pub(super) fn real32(&mut self, bits: u32) -> Cell {
         self.intern(Term::Real32(bits))
+    }
+
+    pub(super) fn reciprocal_sqrt32(&mut self, input: Cell) -> Cell {
+        self.intern(Term::ReciprocalSqrt32(input))
     }
 
     pub(super) fn fused_multiply_add32(&mut self, lhs: Cell, rhs: Cell, addend: Cell) -> Cell {

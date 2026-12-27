@@ -3,6 +3,7 @@
 
 //! A single minibatch graph reused for every epoch, with a shared KL schedule.
 
+mod clip_edges;
 mod timing;
 pub(super) use timing::Timing;
 
@@ -183,6 +184,7 @@ pub(super) fn verify_update(
     environment: Option<&mut dyn Environment>,
 ) -> Result<()> {
     let driver = ops.driver;
+    clip_edges::check(driver, gradient)?;
     let dir = capture.join("rollout");
     let rollout = Rollout::new(
         driver,

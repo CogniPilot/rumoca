@@ -67,10 +67,15 @@ fn replaceable_function_modifier_args(
                 span,
             ));
         };
-        if base_def_id != selection.implementation {
+        if base_def_id != selection.implementation
+            && !(selection.implementation == selection.exposure
+                && ext.modifications.iter().any(|modifier| modifier.redeclare))
+        {
             continue;
         }
-        for modifier in &ext.modifications {
+        // A redeclared class selects a member in the inherited body (MLS §7.3).
+        // Only value modifications can supply actual call arguments.
+        for modifier in ext.modifications.iter().filter(|m| !m.redeclare) {
             if let Some(arg) =
                 replaceable_function_modifier_arg(&modifier.expr, receiver_scope, ctx)
             {

@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Adapted from the split forward schedule in NablaEngine, Copyright 2026 The NablaEngine Authors.
+// https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py
+namespace rumoca_pyramid {
+// The cooperative entries share one triangle of the symmetric mass matrix.
+// Indices, row counts and group widths are bounded by the signature. The
+// mask records the exact support used when producing each compact row.
+template<class A,class B,class C,class D,class I,class L,class M,class W,class R,
+         class Counts,class Rows,class Limits>
+struct alignas(16) Packed {
+    static_assert(sizeof(A)==sizeof(float)*n*n);
+    static_assert(sizeof(Counts)==sizeof(int64_t) && sizeof(Rows)==sizeof(int64_t) && sizeof(Limits)==sizeof(int64_t));
+    static_assert(n<=64);
+    static constexpr int groups=sizeof(M)/sizeof(float);
+    static_assert(sizeof(L)==groups*sizeof(int64_t));
+    static_assert(sizeof(D)==sizeof(I)/sizeof(int64_t)*3*sizeof(float));
+    alignas(16) D slot3;
+    alignas(16) float slot0[packed];
+    B slot1;
+    C slot2;
+    W slot7;
+    R slot8;
+    M slot6;
+    unsigned long long support[groups];
+    alignas(16) unsigned char slot4[sizeof(I)/sizeof(int64_t)];
+    unsigned char slot5[groups];
+    Counts slot9;
+    Rows slot10;
+    Limits slot11;
+};
+template<class E>
+__device__ __forceinline__ int issueLimits(E& e,const Vector<6>& motor,const float* v,int lane) {
+    constexpr int width=Layout<E>::width;
+    const bool active=lane>0 && lane<bodies && motor[2]<0;
+    const unsigned members=__ballot_sync(mask,active);
+    const int limits=__popc(members);
+    if(limits>Layout<E>::capacity) return -1;
+    bool ok=true;
+    if(active) {
+        const int g=prefix(members,lane);
+        const auto terms=checked<3,RMC_PYRAMID_ROWTERMS,RMC_PYRAMID_ROWTERMS_PREDICATES>(ok,motor.v+2,motor.v+4);
+        const float speed=mul(motor[3],v[lane+5]);
+        e.slot3[3*g*width]=motor[3];
+        e.slot3[(3*g+1)*width]=e.slot3[(3*g+2)*width]=0;
+        e.slot4[g*width]=6+lane;
+        e.support[g]=1ull<<(5+lane);
+        #pragma unroll
+        for(int k=1;k<min(4,width);++k) {
+            e.slot4[g*width+k]=0;
+            #pragma unroll
+            for(int d=0;d<3;++d) e.slot3[(3*g+d)*width+k]=0;
+        }
+        e.slot5[g]=1;
+        e.slot6[g]=0;
+        e.slot7[g]=terms[2];
+        e.slot8[g]=apply<2,RMC_PYRAMID_REFERENCE>(terms.v,&speed,motor.v+2)[0];
+    }
+    return __all_sync(mask,ok) ? limits : -1;
+}
+
+template<class E>
+__device__ __forceinline__ bool issueContact(Tree<E>& t,E& e,const Hit& h,const float* v,
+                                            int g,int row,bool pyramid,float mu) {
+    constexpr int width=Layout<E>::width;
+    const auto& a=t.manifold.shapes[h.pair&255];
+    const auto& b=t.manifold.shapes[(h.pair>>8)&255];
+    const unsigned left=t.ancestry[a.body],support=left^t.ancestry[b.body];
+    unsigned long long bits=(static_cast<unsigned long long>(support>>1)<<6)|((support&1)?63:0);
+    if(__popcll(bits)>width) return false;
+    e.support[g]=bits;
+    float partial[2][3]={};
+    for(int step=0;step<width;step+=2) {
+        #pragma unroll
+        for(int u=0;u<2;++u) {
+        const int k=step+u;
+        if(k==width) break;
+        const int i=__ffsll(bits)-1;
+        e.slot4[g*width+k]=i+1;
+        if(!bits) break;
+        bits&=bits-1;
+        const float sign=(left&(1u<<max(0,i-5))) ? -1.0f : 1.0f;
+        const auto j=apply<3,RMC_PYRAMID_JACOBIAN>(t.column[i],t.pose[0],h.geometry,h.geometry+3,&sign);
+        #pragma unroll
+        for(int d=0;d<3;++d) {
+            e.slot3[(3*g+d)*width+k]=j[d];
+            partial[u][d]=inc(j[d],v[i],partial[u][d]);
+        }
+        }
+        if(!bits) {
+            if(step+2<width) e.slot4[g*width+step+2]=0;
+            break;
+        }
+    }
+    const int count=__popcll(e.support[g]);
+    for(int k=count;k<min(width,(count+3)&~3);++k) {
+        e.slot4[g*width+k]=0;
+        #pragma unroll
+        for(int d=0;d<3;++d) e.slot3[(3*g+d)*width+k]=0;
+    }
+    const float weights[]={a.inverseWeight,b.inverseWeight};
+    const auto inverse=apply<1,RMC_PYRAMID_INVERSEWEIGHT>(weights,&mu,&pyramid);
+    bool valid=true;
+    const float* gap=h.geometry+12;
+    const auto terms=checked<3,RMC_PYRAMID_ROWTERMS,RMC_PYRAMID_ROWTERMS_PREDICATES>(valid,gap,inverse.v);
+    const float normal=add(partial[0][0],partial[1][0]);
+    const auto speed=point<RMC_PYRAMID_PROJECT,4>(normal,add(partial[0][1],partial[1][1]),
+                                                 add(partial[0][2],partial[1][2]),mu);
+    e.slot5[g]=pyramid ? 4 : 1;
+    e.slot6[g]=mu;
+    #pragma unroll
+    for(int k=0;k<4;++k) if(pyramid || !k) {
+        const float value=pyramid ? speed[k] : normal;
+        e.slot7[row+k]=terms[2];
+        e.slot8[row+k]=apply<2,RMC_PYRAMID_REFERENCE>(terms.v,&value,gap)[1];
+    }
+    return valid;
+}
+
+template<class E>
+__device__ __forceinline__ int constraints(Tree<E>& t,E& e,const float* v,const float* friction,
+                                         int limits,int contacts,int lane) {
+    int rows=limits;
+    bool valid=true;
+    for(int base=0;base<contacts;base+=32) {
+        const int c=base+lane;
+        bool pyramid=false;
+        float mu=0;
+        if(c<contacts) {
+            const int64_t index=t.manifold.points[c].pair>>16;
+            const auto data=apply<2,RMC_PYRAMID_CONTACTDATA>(&index,friction);
+            pyramid=data[0]==3;
+            if(pyramid) mu=data[1];
+            else valid &= data[0]==1;
+        }
+        const unsigned four=__ballot_sync(mask,pyramid);
+        const int row=rows+lane+3*prefix(four,lane);
+        rows+=min(contacts-base,32)+3*__popc(four);
+        if(rows>Layout<E>::capacity) return 1;
+        if(c<contacts) valid &= issueContact(t,e,t.manifold.points[c],v,limits+c,row,pyramid,mu);
+    }
+    if(!lane) {
+        e.slot9[0]=contacts;
+        e.slot10[0]=rows;
+        e.slot11[0]=limits;
+    }
+    return !__all_sync(mask,valid);
+}
+
+template<class E>
+__device__ __forceinline__ int assemble(E& e,const float* q,const float* v,const float* u,
+                                      const float* friction,const float* com) {
+    auto& t=blockStorage<Tree<E>>();
+    const int lane=threadIdx.x&31;
+    int parent,depth,height;
+    const auto motor=poseSweep(t,q,v,u,parent,depth,height,lane);
+    if(height<0) return 1;
+    forces(t,e,com,motor,lane,depth,height);
+    smooth(t,e,motor,lane);
+    const int limits=issueLimits(e,motor,v,lane);
+    if(limits<0 || !locate(t,lane)) return 1;
+    const int contacts=scanPairs(t.manifold,lane);
+    if(contacts<0) return 1;
+    return constraints(t,e,v,friction,limits,contacts,lane);
+}
+}

@@ -274,6 +274,8 @@ pub enum TypedOwnerLanguage {
     C,
     /// The WGSL typed printers of `wgsl-ode`.
     Wgsl,
+    /// The checked Rust function printer (`rust-typed-owners.jinja`).
+    Rust,
 }
 
 #[derive(Debug, Clone, Deserialize)]

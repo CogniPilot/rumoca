@@ -4,11 +4,24 @@ within RumPakStd.Entities.UnitreeG1;
 package Contacts "Compliant floor and self-contact loads for the G1"
   import C = Rumoca.Collision;
 
+  function slidingCoefficient "Per-world floor override for both soles"
+    input Integer pairIndex;
+    input Real footFriction;
+    output Real friction;
+  algorithm
+    friction := if Data.contactDimension[pairIndex] == 3 then Data.slidingFriction[pairIndex] else 0;
+    if footFriction >= 0 and ((pairIndex >= 6 and pairIndex <= 12)
+        or (pairIndex >= 17 and pairIndex <= 23)) then
+      friction := footFriction;
+    end if;
+  end slidingCoefficient;
+
 protected
   function loads "Equal and opposite forces at one common point in world axes"
     input C.ContactPoint point;
     input Integer pairIndex;
     input Real vA[3], wA[3], vB[3], wB[3];
+    input Real footFriction;
     output Real wrenchA[6], wrenchB[6];
     output Integer loaded;
   protected
@@ -21,7 +34,7 @@ protected
     speed := relative*point.n;
     depth := max(0,-point.gap);
     normalLoad := max(0,4000*depth - 22*min(1,depth/0.001)*speed);
-    friction := if Data.contactDimension[pairIndex] == 3 then Data.slidingFriction[pairIndex] else 0;
+    friction := slidingCoefficient(pairIndex,footFriction);
     force := C.regularizedSlidingForce(point.n,relative-speed*point.n,normalLoad,
       friction,0.015 + friction*normalLoad/20);
     wrenchA := cat(1,cross(armA,force),force);
@@ -35,6 +48,7 @@ public
     input Real rotation[30,3,3] "Body to world rotation";
     input Real velocity[30,3] "Body origin velocity in world axes";
     input Real angular[30,3] "Body angular velocity in world axes";
+    input Real footFriction = -1 "Override floor friction for the 14 foot pairs if nonnegative";
     output Real bodyWrench[30,6] "Torque about origin then force, both in body axes";
     output Integer active "Number of contact points carrying a positive normal load";
     output Real minGap(unit="m") "Minimum signed gap among all eligible pairs";
@@ -64,7 +78,7 @@ public
         point := C.planeSphere(zeros(3),{0,0,1},position[a,:],arm,Data.radius[i]);
         minGap := if k == 1 and p == 1 then point.gap else min(minGap,point.gap);
         if point.gap < 0 then
-          (wrenchA,wrenchB,loaded) := loads(point,k,velocity[a,:],angular[a,:],zeros(3),zeros(3));
+          (wrenchA,wrenchB,loaded) := loads(point,k,velocity[a,:],angular[a,:],zeros(3),zeros(3),footFriction);
           bodyWrench[a,:] := bodyWrench[a,:]+wrenchA;
           active := active+loaded;
         end if;
@@ -82,7 +96,7 @@ public
           position[b,:],center[j,:],axis[j,:],halfLength[j],Data.radius[j]);
         minGap := min(minGap,point.gap);
         if point.gap < 0 then
-          (wrenchA,wrenchB,loaded) := loads(point,k,velocity[a,:],angular[a,:],velocity[b,:],angular[b,:]);
+          (wrenchA,wrenchB,loaded) := loads(point,k,velocity[a,:],angular[a,:],velocity[b,:],angular[b,:],footFriction);
           bodyWrench[a,:] := bodyWrench[a,:]+wrenchA;
           bodyWrench[b,:] := bodyWrench[b,:]+wrenchB;
           active := active+loaded;

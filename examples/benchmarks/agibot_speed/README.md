@@ -4067,15 +4067,18 @@ Each new world then samples its own actions and runs its own physics.
 nix develop .#ci-template-cuda --command cargo xtask verify cuda-sonic-newton-init \
   "$RUMOCA" "$MSL_ROOT" "$BUILD/live-8192" "${check_mjlab[@]}" \
   --mjlab-live-worlds 8192 --mjlab-samples 5 --mjlab-updates 2 \
-  --compare-atomic-scatter
+  --mjlab-check-sampling "$BUILD/large-sampling" --compare-nondeterministic
 nix develop .#ci-template-cuda --command cargo xtask verify mjlab-agibot \
   path/to/mjlab path/to/a3-089-assets path/to/Agibot089PolicySignals.cubin \
+  --warp41-libraries "$WARP41" \
   --python path/to/mjlab-venv/bin/python --worlds 8192 --updates 2 --repeats 5
 ```
 
-`--mjlab-live-worlds` takes 4–8,192 worlds. Optionally pass
-`--mjlab-check-sampling` with a separate capture at the live width and
-update count. With a deterministic sequence the ordered warmup checks
+`--mjlab-live-worlds` takes 1–8,192 worlds. For the 4.1 comparison, use
+the [pinned environment and sampling capture](../robot-rl.md#measure-the-same-work).
+Set `WARP41` to the same overlay used for that capture.
+The sampling capture must use the live width and update count.
+With a deterministic sequence the ordered warmup checks
 all physics ticks, rollout inputs, and updated learner state at the live
 width. It also checks that the initial physics state agrees with the
 sequence before the first action of every update. The seed capture

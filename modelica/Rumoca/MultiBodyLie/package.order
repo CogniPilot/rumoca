@@ -19,3 +19,10 @@ KinematicBranches
 TreeConstraints
 CenterOfMassFrame
 ArticulatedBody
+ColumnCholesky
+PyramidBlocks
+PyramidSteps
+HingeSteps
+UnilateralNewton
+FusedKinematics
+RootFrame

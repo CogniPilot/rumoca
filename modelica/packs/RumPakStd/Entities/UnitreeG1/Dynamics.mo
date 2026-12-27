@@ -6,10 +6,30 @@ package Dynamics "Fixed-step dynamics in the G1 training coordinates"
   import Tree = Rumoca.MultiBodyLie;
   import Rig = RumPakStd.Entities.UnitreeG1.Data;
 
+  function shiftedInertia "Shift a body's center of mass while preserving its central inertia"
+    input Real original[6,6];
+    input Real delta[3];
+    output Real shifted[6,6];
+  protected
+    Real mass;
+    Real x[3,3];
+    Real firstMoment[3,3];
+  algorithm
+    mass := original[4,4];
+    x := Tree.Math.skew(delta);
+    firstMoment := original[1:3,4:6];
+    shifted := original;
+    shifted[1:3,1:3] := original[1:3,1:3] + x*transpose(firstMoment)
+      + firstMoment*transpose(x) + mass*x*transpose(x);
+    shifted[1:3,4:6] := firstMoment + mass*x;
+    shifted[4:6,1:3] := transpose(shifted[1:3,4:6]);
+  end shiftedInertia;
+
   function bodyLoads "Propagate body origin velocities to evaluate the contact wrenches"
     input Real q[36];
     input Real v[35];
     input Real rootRotation[3,3];
+    input Real footFriction = -1;
     output Real wrench[30,6];
     output Integer active;
     output Real minGap;
@@ -21,7 +41,8 @@ package Dynamics "Fixed-step dynamics in the G1 training coordinates"
     Integer p;
   algorithm
     (position,rotation) := Tree.Math.revoluteTreePose(Rig.parent,Rig.offset,Rig.mount,
-      Rig.axis,q[8:36],q[1:3],rootRotation);
+      Rig.axis,q[8:36],q[1:3],rootRotation,
+      {Tree.Math.axisRotation(Rig.axis[j,:],q[7+j]) for j in 1:29});
     linear := zeros(30,3);
     angular := zeros(30,3);
     linear[1,:] := v[1:3];
@@ -31,10 +52,11 @@ package Dynamics "Fixed-step dynamics in the G1 training coordinates"
       linear[i,:] := linear[p,:]+cross(angular[p,:],position[i,:]-position[p,:]);
       angular[i,:] := angular[p,:]+(rotation[i,:,:]*Rig.axis[i-1,:])*v[i+5];
     end for;
-    (wrench,active,minGap) := Contacts.wrenches(position,rotation,linear,angular);
+    (wrench,active,minGap) := Contacts.wrenches(position,rotation,linear,angular,footFriction);
   end bodyLoads;
 
   function drive "Clamped setpoints, effort limits and implicit velocity coefficients"
+    import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
     input Real q[29];
     input Real v[29];
     input Real target[29];
@@ -46,7 +68,7 @@ package Dynamics "Fixed-step dynamics in the G1 training coordinates"
   algorithm
     for i in 1:29 loop
       command := min(Rig.controlRange[i,2],max(Rig.controlRange[i,1],target[i]));
-      demanded := Rig.kp[i]*(command-q[i])-Rig.kd[i]*v[i];
+      demanded := fma(Rig.kp[i],command-q[i],-Rig.kd[i]*v[i]);
       effort[i] := min(Rig.effortLimit[i],max(-Rig.effortLimit[i],demanded))-Rig.damping[i]*v[i];
       // The 3.17 fixture retains the implicit coefficient at the effort limit.
       effectiveArmature[i] := Rig.armature[i]+Rig.stepSize*(Rig.damping[i]+Rig.kd[i]);
@@ -58,6 +80,8 @@ package Dynamics "Fixed-step dynamics in the G1 training coordinates"
     input Real v[35];
     input Real target[29];
     input Boolean enableContact = true;
+    input Real footFriction = -1;
+    input Real torsoOffset[3] = zeros(3) "torso_link center of mass offset in body axes";
     output Real nextPosition[36];
     output Real nextVelocity[35];
     output Integer active;
@@ -70,19 +94,22 @@ package Dynamics "Fixed-step dynamics in the G1 training coordinates"
     Real wrench[30,6];
     Real derivative[35];
     Real acceleration[35];
+    Real inertia[30,6,6];
   algorithm
     rotation := Quat.to_DCM(Quat.normalize(q[4:7]));
     speed := cat(1,v[4:6],transpose(rotation)*v[1:3],v[7:35]);
     if enableContact then
-      (wrench,active,minGap) := bodyLoads(q,v,rotation);
+      (wrench,active,minGap) := bodyLoads(q,v,rotation,footFriction);
     else
       wrench := zeros(30,6);
       active := 0;
       minGap := 0;
     end if;
     (applied,diagonal) := drive(q[8:36],v[7:35],target);
+    inertia := Rig.inertia;
+    inertia[16,:,:] := shiftedInertia(Rig.inertia[16,:,:],torsoOffset);
     derivative := Tree.ArticulatedBody.acceleration(Rig.parent,Rig.offset,Rig.mount,Rig.axis,
-      q[8:36],speed,Rig.inertia,diagonal,transpose(rotation)*Rig.gravity,cat(1,zeros(6),applied),
+      q[8:36],speed,inertia,diagonal,transpose(rotation)*Rig.gravity,cat(1,zeros(6),applied),
       bodyWrench=wrench);
     acceleration := cat(1,rotation*(derivative[4:6]+cross(speed[1:3],speed[4:6])),
       derivative[1:3],derivative[7:35]);

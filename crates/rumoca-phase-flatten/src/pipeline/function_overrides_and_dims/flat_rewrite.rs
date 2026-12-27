@@ -450,7 +450,19 @@ pub(crate) fn rewrite_function_extends_aliases_in_function(
     tree: &ClassTree,
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
 ) -> Result<(), FlattenError> {
-    let override_functions = OverrideFunctionMap::default();
+    let mut override_functions = OverrideFunctionMap::default();
+    // Function algorithms are lowered directly from their declaration.
+    // Resolve inherited slots against the collecting class before the first
+    // override pass replaces them with their default implementation IDs.
+    if let Some(owner) = function.def_id.and_then(|id| class_index.get(id)) {
+        collect_extends_redeclare_aliases_for_class(
+            tree,
+            class_index,
+            owner,
+            function.name.as_str(),
+            &mut override_functions,
+        );
+    }
     let override_packages =
         function_package_override_chain(function.name.as_str(), tree, class_index)?;
     rewrite_function_overrides_in_function(

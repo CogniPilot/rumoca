@@ -1,5 +1,49 @@
 within Rumoca.Tests;
 package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and ground contact of MultiBodyLie"
+  model NewtonMatvecWidths "Even, odd and single-column reductions with an unpaired final term"
+    import Newton = Rumoca.MultiBodyLie.UnilateralNewton;
+    function check
+      input Real x;
+      output Real error;
+    protected
+      Real one[2], even[2], odd[2], cancellation[1];
+    algorithm
+      one := Newton.matvec([1;-2],{x});
+      even := Newton.matvec([1,2,3,4; 4,3,2,1],{1.0,x,-1.0,-x});
+      odd := Newton.matvec([1,2,3,4,5; 4,3,2,1,6],{1.0,x,-1.0,-x,x});
+      cancellation := Newton.matvec([1e20,1,-1e20,1],fill(1.0,4));
+      error := max(abs(one-{x,-2*x}))+max(abs(even-{-2-2*x,2+2*x}))
+        +max(abs(odd-{-2+3*x,2+8*x}))+abs(cancellation[1]-2);
+    end check;
+    Real error;
+  equation
+    error = check(0.5);
+    assert(error == 0, "Preserve both partial sums and include a final unpaired column exactly once");
+  end NewtonMatvecWidths;
+
+  model RepeatedCholesky "Use a second right-hand side across a 32-column boundary"
+    import Cholesky = Rumoca.MultiBodyLie.ColumnCholesky;
+    function check
+      input Real diagonal;
+      output Real error;
+    protected
+      Real matrix[35,35], factor[35,35];
+      Real x[35], y[35], first[35], second[35];
+    algorithm
+      // The rank-one term couples all columns, including the trailing three.
+      matrix := diagonal*identity(35)+fill(0.25,35,35);
+      x := {0.25*i for i in 1:35};
+      y := {0.5*mod(i,5)-1 for i in 1:35};
+      (first,factor) := Cholesky.solve(matrix,diagonal*x+fill(sum(x)/4,35));
+      second := Cholesky.solveFactored(factor,diagonal*y+fill(sum(y)/4,35));
+      error := max(abs(first-x))+max(abs(second-y));
+    end check;
+    Real error;
+  equation
+    error = check(2);
+    assert(error < 1e-10, "Cholesky and repeated triangular solves must recover both vectors");
+  end RepeatedCholesky;
+
   model CoupledJointProjection "Project inertia and effort through a shared independent coordinate"
     import Coordinates = Rumoca.MultiBodyLie.AffineCoordinates;
     constant Integer sourceRow[6]={1,2,2,3,3,3};

@@ -492,9 +492,20 @@ size_t map_point=0;
 {% endif -%}
 {% set retained_stores = retention.stores if retention else {} -%}
 {% set retained_outputs = retention.outputs if retention else {} -%}
-{% set publications = [] if carries else program.print.tensor_publications|default([]) -%}
+{% set publications = program.print.tensor_publications|default([]) -%}
+{% if carries -%}
+{#- A sibling edit keeps its checked path. Publish only unedited results
+    pinned to their own output slot, never a borrowed input or a shared root.
+    The final copy still follows every operation and fault check. -#}
+{% set carried_slots = carries|map(attribute="slot")|list -%}
+{% set independent = namespace(tensors=[]) -%}
+{% for tensor in publications if tensor.slot not in carried_slots and tensor.source == tensor.register and not tensor.private_outputs_only -%}
+{% set independent.tensors = independent.tensors + [tensor] -%}
+{% endfor -%}
+{% set publications = independent.tensors -%}
+{% endif -%}
 {% if not private_outputs or staged_values %}{% set publications = publications|rejectattr("private_outputs_only")|list %}{% endif -%}
-{% set bound_tensors = publications|selectattr("bind_private")|list if private_outputs and not staged_values else [] -%}
+{% set bound_tensors = publications|selectattr("bind_private")|list if private_outputs and not staged_values and not carries else [] -%}
 {#- An omitted store publishes nothing, so its output receives no address. -#}
 {% set kept_bound = namespace(tensors=[]) -%}
 {% for tensor in bound_tensors if not program.operations[tensor.store].omitted|default(false) %}{% set kept_bound.tensors = kept_bound.tensors + [tensor] %}{% endfor -%}
@@ -982,7 +993,7 @@ static RMC_UNUSED RMC_ALWAYS_INLINE int rumoca_pure_{{ kind }}{{ emitted_symbol(
     "rank_one_update": ("rmc_rank_update_", "fmi-rank-update.c.jinja"),
 } -%}
 {% set leaf_name = kernels[kernel.kind][0] ~ emitted_symbol(owner) -%}
-{% with name = leaf_name, plan = kernel.plan, cooperative_factor = owner.cooperative_factor|default(none) -%}
+{% with name = leaf_name, plan = kernel.plan, cooperative_factor = owner.cooperative_factor|default(none), warp_sweep = owner.warp_sweep|default(none) -%}
 {% include kernels[kernel.kind][1] -%}
 {% endwith %}
 {% set result_rows = owner.packed_leaf.private_result_rows -%}
@@ -997,7 +1008,7 @@ static RMC_ALWAYS_INLINE int {{ symbol }}{{ "_rank_result" if rank_work else "_w
     RMC_TYPED_FRAME(0);
     (void)observer;
 {% if kernel.kind == "loop_program" -%}
-{% if device and owner.cooperative_factor is defined -%}
+{% if device and (owner.cooperative_factor is defined or owner.warp_sweep is defined) -%}
 #if defined(RMC_CUDA_FACTOR_WORKER)
     if (!(observer && observer->factor_worker && {{ leaf_name }}_try_warp(observer->factor_worker, in, out)))
 #endif

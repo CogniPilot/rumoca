@@ -79,7 +79,10 @@ pub(super) fn resolve_function_extends_target_def_id(
         if class_def.class_type != rumoca_core::ClassType::Function {
             return None;
         }
-        if !class_def.algorithms.is_empty() || class_def.external.is_some() {
+        if !class_def.algorithms.is_empty()
+            || class_def.external.is_some()
+            || specializes_inherited_body(class_def)
+        {
             return (current != exposure).then_some(current);
         }
         let bases = function_bases(class_index, class_def);
@@ -216,11 +219,24 @@ pub(super) fn exact_package_function_exposure(
     Ok(selected)
 }
 
+/// Under MLS §7.3, a redeclaration changes the binding of calls inside the
+/// inherited algorithm. Its owner is a distinct function even when both
+/// functions inherit exactly the same algorithm section.
+fn specializes_inherited_body(class_def: &rumoca_ir_ast::ClassDef) -> bool {
+    class_def.extends.iter().any(|extend| {
+        extend
+            .modifications
+            .iter()
+            .any(|modifier| modifier.redeclare)
+    })
+}
+
 pub(super) fn function_alias_requires_exact_selection(class_def: &rumoca_ir_ast::ClassDef) -> bool {
     class_def.class_type == rumoca_core::ClassType::Function
         && class_def.algorithms.is_empty()
         && class_def.external.is_none()
         && !class_def.extends.is_empty()
+        && !specializes_inherited_body(class_def)
 }
 
 /// The distinct function classes `class_def` extends, in declaration order.

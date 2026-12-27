@@ -1,0 +1,51 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation
+   Only the physical buffers differ between the two replay backends. #}
+extern "C" __global__ void walking_target(const double* action, float* target,
+                                         int* errors, unsigned n) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    float a[29];
+    #pragma unroll
+    for (int j = 0; j < 29; ++j) a[j] = action[i*29+j];
+    const void* inputs[] = {a};
+    void* outputs[] = {target+i*29};
+    errors[i] |= RMC_WALK_TARGET(inputs, outputs, nullptr);
+}
+
+{% for packed in [false,true] %}
+extern "C" __global__ void walking_step_{{ "packed" if packed else "separate" }}(
+    const float* position, const float* velocity, const float* warm,
+    const int* status, const float* held, float* q, float* v, float* w,
+    double* signals, int* errors, unsigned n, unsigned reset) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    {% if packed %}
+    const float* p = position+i*109;
+    const float* r = p+36;
+    const float* a = p+71;
+    const int flag = status[i];
+    {% else %}
+    const float* p = position+i*36;
+    const float* r = velocity+i*35;
+    const float* a = warm+i*35;
+    const int flag = status[i*4+3];
+    {% endif %}
+    const float start = reset;
+    const void* inputs[] = {p, r, a, held+i*29, &start};
+    float state[140];
+    void* outputs[] = {state};
+    int err = RMC_WALK_TRANSITION(inputs, outputs, nullptr);
+    if (!reset) err |= flag | errors[i];
+    errors[i] = err;
+    #pragma unroll
+    for (int j = 0; j < 36; ++j) q[i*36+j] = state[j];
+    #pragma unroll
+    for (int j = 0; j < 35; ++j) {
+        v[i*35+j] = state[36+j];
+        w[i*35+j] = state[71+j];
+    }
+    #pragma unroll
+    for (int j = 0; j < 34; ++j) signals[i*34+j] = state[106+j];
+}
+{% endfor %}

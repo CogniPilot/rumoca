@@ -5,7 +5,10 @@
 //! Compare a fixed first fit with a rolling fit that sees only earlier probes.
 
 #[allow(non_snake_case, dead_code)]
+mod ProbeGrid_ode;
+#[allow(non_snake_case, dead_code)]
 mod Rumoca_Hardware_Rtx3090_ode;
+mod grid;
 
 use Rumoca_Hardware_Rtx3090_ode as model;
 use std::{
@@ -372,6 +375,7 @@ fn compare_replays(replays: &[Replay]) {
 
 fn main() -> Result<()> {
     check_equations();
+    grid::check();
     let mut history = Vec::new();
     let mut fixed = Score::default();
     let mut rolling = Score::default();

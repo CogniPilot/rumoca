@@ -1,0 +1,256 @@
+# G1 joystick training with simulator gradients
+
+This experiment runs the [NablaPO joystick recipe](https://github.com/sailab-ai/NablaPO/blob/7519cca7154688844a46f1864e962f509298730f/configs/demos/joystick_early.toml)
+from [Lu et al.](https://arxiv.org/abs/2611.39503) with its NablaEngine
+forest backend. It is separate from the [shared PPO learner](../README.md).
+The original and shared modes both run the external JAX trainer. Modelica
+supplies history addresses in shared mode and an optional tracking score
+for the gradient experiment.
+
+## Reproduction
+
+Use a dedicated checkout at `7519cca7154688844a46f1864e962f509298730f`
+of [NablaPO](https://github.com/sailab-ai/NablaPO). Set `NABLAPO` to
+its absolute path, `NABLAPO_PY` to the absolute interpreter path from
+its `scripts/setup_env.sh` environment and `MENAGERIE_DIR` to the
+MuJoCo Menagerie checkout verified by its `scripts/setup_menagerie.sh`.
+The reference uses Python 3.12, the pinned CUDA 12 environment and
+NablaEngine 1.0.5. The physics backend uses the G1 Menagerie constants
+and ten solver iterations. Record GPU, driver and allocator for each run.
+
+From the Rumoca repository, enter `nix develop .#ci-template-cuda`.
+Set `RUMOCA` to the absolute path of the compiler built from this checkout.
+Choose a fresh output directory for each run.
+
+```bash
+export MENAGERIE_DIR CUDA_VISIBLE_DEVICES=0 MUJOCO_GL=disable
+export XLA_PYTHON_CLIENT_ALLOCATOR=cuda_async XLA_PYTHON_CLIENT_MEM_FRACTION=0.875
+out=$(mktemp -d)
+for mode in original shared; do
+    cargo xtask verify nabla "$NABLAPO" "$out/$mode" --python "$NABLAPO_PY" \
+        joystick --worlds 2048 --collectors 2048 --seed 0 --updates 32 \
+        --replay "$mode" --compiler "$RUMOCA"
+done
+cargo xtask verify nabla "$NABLAPO" "$out/check" --python "$NABLAPO_PY" \
+    joystick --worlds 2048 --collectors 1024 --seed 0 --updates 12 \
+    --replay check --compiler "$RUMOCA"
+```
+
+The published learner and collector widths are both 4,096. Their original
+FIFO alone takes about 20.4 GiB. Size the **pair** to fit the same card.
+A larger successful run after the other layout exhausted memory establishes
+capacity only. Alternate run order and repeat with several seeds before
+reporting a speed ratio. Use `--report-only` before `joystick` with the
+same arguments to audit an existing result.
+
+## What changes
+
+Each collector retains 1,000 states. Each state observes a sliding window
+of ten proprioceptive frames and a second window of 96 pelvis samples.
+`Rumoca.ReinforcementLearning.ReplayHistory.address` defines the ring
+indices, order and reset boundary. Rust evaluates the compiled function to
+produce the gather tables. The extra nine and 95 slots keep the oldest
+readable windows intact. The comparison adapter supplies those indices to
+the original sampler and preserves its random draws. Shared replay requires
+about 4.7 GiB at full width. No history field is quantized.
+
+The diagnostic retains both layouts in the same process, compares the
+float bits of both histories on every sampled start and waits for all
+checks before accepting the run. It needs more memory and is excluded
+from timing. The check covers the sampled inputs. Independent runs of the
+GPU trainer can diverge numerically even from the same seed.
+
+## What counts
+
+Each learner update rolls out 64 control decisions per world, propagates
+the simulator gradients, fits the action targets with eight Adam steps
+and trains the critic. Count only learner decisions in the numerator.
+The denominator is elapsed training time between the second completed
+update and the last completed update. It includes collection and learning.
+The upstream clock excludes compilation and evaluation. Report cold start
+and evaluation separately. Keep the forward iteration-limit count visible.
+
+A short run checks throughput. For learning, follow the
+[published acceptance test](https://github.com/sailab-ai/NablaPO/blob/7519cca7154688844a46f1864e962f509298730f/docs/results/demos/joystick.md).
+The same EMA checkpoint must have mean planar error at most 0.10 m/s
+over the 15 commands, zero falls without randomization and at most 12
+falls in 240 randomized episodes. Each evaluation runs for ten seconds,
+scoring the last eight. Compare time to the first passing evaluation
+and report unsuccessful runs. Preserve the evaluation cadence and also
+inspect yaw error and gait, including double support at speed.
+
+## Policy experiments
+
+The unmodified actor has two networks, each with hidden widths 2,048,
+1,024, 512 and 256. Use `--actor-hidden 512,256,128` to test both at a
+smaller width. `--target-batch` changes the number of rows sampled in each
+regression step, and `--target-steps` changes the number of such steps.
+The defaults remain 16,384 rows and eight steps. These flags are explicit
+algorithm changes. They can be used with either replay layout. Repeat the
+same flags in report mode. The verifier checks both the resolved recipe
+and the exported policy architecture.
+
+A sample command for a shorter experiment with the same 64-step returns,
+solver, rewards, randomization and held-out command grids follows.
+
+```bash
+cargo xtask verify nabla "$NABLAPO" "$out/compact" --python "$NABLAPO_PY" \
+    joystick --worlds 1024 --collectors 1024 --seed 0 --updates 1500 \
+    --replay shared --compiler "$RUMOCA" --actor-hidden 512,256,128 \
+    --target-batch 8192
+```
+
+Compare learning curves on the training clock. Timing the smaller policy
+alone cannot establish a compiler speedup. To isolate the effect of replay,
+run each architecture once per layout with the same dimensions and seed.
+
+## Gradient experiment
+
+Add `--tracking-guidance` to either replay layout and repeat it when
+verifying the report. Keep all other options fixed in the paired run.
+The Modelica function `VelocityTracking.broadTracking` computes a Cauchy
+score. [TrackingGuidance.mo](TrackingGuidance.mo) uses a speed scale of
+1 m/s and a weight of 0.5. The benchmark compiles the function through
+the JAX ODE target and checks the emitted module against the registered
+experiment. The comparison adapter restores the trainer's FP32 precision
+before tracing the score.
+
+For the coarse planar tracking term, the adapter adds the score minus
+a copy with a stopped gradient. The added value is zero for finite inputs.
+The derivative contributes velocity guidance even where the exponential
+tracking term is flat. This is a biased training gradient. It changes the
+optimization algorithm, so compare time to the original walking thresholds
+and report it separately from fixed-work throughput. The command
+distribution, scalar rewards and evaluation procedure stay unchanged.
+
+## Native target verification
+
+Capture the first complete training window with the original replay. This
+records the policy output, loss gradients, physical scales, regression mask
+and expected target from the upstream learner. The diagnostic also compiles
+the Modelica projection for a Rust comparison. The callback is excluded from
+timed tests.
+
+```bash
+cargo xtask verify nabla "$NABLAPO" "$out/trace" --python "$NABLAPO_PY" \
+    joystick --worlds 2048 --collectors 2048 --updates 4 --capture-targets \
+    --compiler "$RUMOCA"
+cargo xtask verify cuda-action-targets "$out/device" --capture "$out/trace/targets" \
+    --compiler "$RUMOCA" --nvcc "$(command -v nvcc)" --arch sm_86
+```
+
+The Rust and CUDA deployments use the same Modelica operators for gradient
+lengths, clipping, physical RMS, gain and per-coordinate updates. A host
+order statistic and a device radix selection find the two middle positive
+lengths. The normalized directions receive a single batch-wide gain.
+The replay checks every weight and requires absolute target error at most
+`2e-6 * (1 + abs(reference))`. Device timing covers the resident projection
+graph only. It omits the simulator, its adjoint and neural network training.
+
+### Record the actor optimizer
+
+Add `--capture-fit` alongside `--capture-targets` on a fresh run to
+record the first policy update. This flag requires the original replay
+and disables the throughput report. The observer leaves the upstream loss,
+automatic differentiation, clipping and optimizer equations in place.
+It captures both input feature arrays as BF16, the two masks, the signed
+reflection maps, sampled rows, learning rates and the FP32 parameters. It
+also records the first unclipped gradient and the final Adam moments.
+The actor and moments use encoder layers followed by decoder layers, with
+each row-major weight matrix followed by its biases.
+
+The recorded row numbers index a single horizon in time-major order.
+A replay starts from the captured policy and zero moments. The first
+learning rate is zero during warmup. Checking the first gradient and
+both moments is necessary to detect errors on that step.
+
+### Replay a native policy fit
+
+Set `CUBLAS` to an absolute path to the trusted cuBLAS shared library.
+Make its dependencies available on the loader path. Use the trace above
+with `--capture-fit` enabled.
+
+```bash
+cargo xtask verify cuda-action-targets "$out/actor" \
+    --capture "$out/trace/targets" --stage regression --cublas "$CUBLAS" \
+    --compiler "$RUMOCA" --nvcc "$(command -v nvcc)" --arch sm_86
+```
+
+The Rust runner captures one CUDA graph for all the Adam steps. Dense
+products use BF16 inputs, FP32 accumulation and BF16 results. The
+Modelica operators in `Rumoca.ReinforcementLearning` compute activations,
+loss, derivatives, clipping and parameter updates in FP32. Every replay
+starts from identical device buffers. The test checks the first gradient,
+mean loss, parameter displacement and both uncorrected Adam moments
+across all coordinates. The relative L2 limits are 0.1% for loss and 1%
+for each vector. A zero reference requires a zero result. These are
+numerical regression checks. Different matrix reduction orders can
+produce different low bits.
+
+The clock covers the gather, both reflected branches, the backward
+sweep and the optimizer. Report the median of 25 synchronized wall
+times alongside CUDA event times, after three warmups. Restore parameters
+and moments outside each interval. The targets, sampled row IDs and
+rates are inputs. This measurement excludes simulation, the simulator
+adjoint, target generation, sampling, critic training, construction of
+the graph and transfers.
+
+The default pullback computes just the latent columns at the decoder
+input. The remaining columns end at fixed observations. Use
+`--full-adjoint` to time their derivatives as well. Use `--recompute`
+to retain BF16 products and re-evaluate activation slopes on the
+backward sweep instead of storing one FP32 slope per neuron. Both
+choices use the same captured rows and numerical checks.
+
+### Measure the upstream fit on the same rows
+
+```bash
+cargo xtask verify nabla "$NABLAPO" "$out/jax" --python "$NABLAPO_PY" \
+    actor-regression --capture "$out/trace"
+```
+
+This control isolates the original JAX regression scan and supplies the
+recorded targets and draws. It checks all parameters and optimizer state
+bitwise against the full upstream update. A change of one FP32 ULP in
+the final mean loss is allowed and both means are printed. A change to
+the pinned scan or draw sequence invalidates the isolation procedure.
+The output `wall.tsv` contains 25 synchronized samples after three
+warmups. Compare these to the native wall times using the same capture
+and the same device. Neither measurement is a training throughput.
+
+### Substitute the Rust policy fit in a live reference update
+
+Use this control to measure how a faster policy fit affects the full
+learner. Build both native binaries from the same revision. As with any
+executable code, supply only trusted artifacts. The adapter borrows
+the reference runtime's CUDA context. It passes device pointers and
+shapes to the Rust runner and uses a device event to order workspace
+reuse when the upstream runtime changes streams.
+
+```bash
+cargo build --locked --profile msl-fast -p rumoca-exec-cuda --example actor_update
+cp "${CARGO_TARGET_DIR:-target}/msl-fast/examples/libactor_update.so" "$out/actor/"
+native=(--native-fit "$out/actor" --cublas "$CUBLAS")
+cargo xtask verify nabla "$NABLAPO" "$out/check-fit" --python "$NABLAPO_PY" \
+    actor-regression --capture "$out/trace" "${native[@]}"
+common=(joystick --worlds 1024 --collectors 1024 --updates 32 --seed 0)
+cargo xtask verify nabla "$NABLAPO" "$out/control" --python "$NABLAPO_PY" "${common[@]}"
+cargo xtask verify nabla "$NABLAPO" "$out/substitution" --python "$NABLAPO_PY" \
+    "${common[@]}" "${native[@]}"
+```
+
+The first check runs three updates, starting each from the *same*
+upstream optimizer state for both implementations. It checks nonzero
+moments and learning-rate progression. This isolates one-update
+numerical errors. The live trial then feeds each implementation's own
+outputs into the next step, including its own moments. The control and
+substitution both run the original NablaPO simulator, adjoint, target
+builder, random draws and critic. Timings include the handoff and all
+device copies. The substitution is a mixed-engine experiment. It
+cannot establish native Rumoca training throughput.
+
+The run records hashes of the two deployment binaries and cuBLAS plus
+the number of completed fits. Use the same flags and files for
+`--report-only`. A missing fit, changed binary or unexpected substitution
+invalidates the comparison. Use the short trials for timing only and
+assess the walking threshold separately.

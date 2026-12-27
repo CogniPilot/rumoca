@@ -65,6 +65,7 @@
 # Code Generation
 
 - [Targets and Templates](./codegen/targets.md)
+- [Calibrate a CPU or GPU](./codegen/compute-identification.md)
 - [Custom Targets](./codegen/custom-targets.md)
 - [eFMI Algorithm Code Export (GALEC)](./codegen/galec-efmi.md)
 - [Optimal Control with CasADi (experimental)](./codegen/optimal-control.md)

@@ -360,15 +360,57 @@ fn mjlab_live_worlds_require_timing_and_allow_a_sampling_check() {
     let live = &["--mjlab-updates", "2"][..];
     let parse = |flags: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(flags));
     let width = &["--mjlab-live-worlds", "8192"][..];
+    let output = &["--mjlab-record-live", "recording"][..];
+    let sampling = &["--mjlab-check-sampling", "witness"][..];
+    assert!(parse(&[base, timed, live, width, output].concat()).is_err());
+    assert!(parse(&[base, timed, live, sampling, output].concat()).is_err());
+    assert!(parse(&[base, timed, live, width, sampling, output].concat()).is_ok());
     assert!(parse(&[base, timed, width].concat()).is_err());
     assert!(parse(&[base, live, width].concat()).is_err());
     assert!(parse(&[timed, live, width].concat()).is_err());
     let check = &["--mjlab-check-sampling", "witness"][..];
     assert!(parse(&[base, timed, live, width, check].concat()).is_ok());
-    for count in ["3", "4", "8192", "8193"] {
+    for count in ["0", "1", "3", "4", "8192", "8193"] {
         let flags = [base, timed, live, &["--mjlab-live-worlds", count]].concat();
-        assert_eq!(parse(&flags).is_ok(), matches!(count, "4" | "8192"));
+        assert_eq!(
+            parse(&flags).is_ok(),
+            matches!(count, "1" | "3" | "4" | "8192")
+        );
     }
+}
+
+#[test]
+fn mjlab_launch_profile_requires_two_pass_rows_and_a_live_witness() -> anyhow::Result<()> {
+    let base = &[
+        "--mjlab-update",
+        "build",
+        "capture",
+        "library",
+        "--mjlab-samples",
+        "1",
+        "--mjlab-updates",
+        "1",
+        "--mjlab-launch-profile",
+        ".",
+    ][..];
+    let width = &["--mjlab-live-worlds", "1"][..];
+    let witness = &["--mjlab-check-sampling", "."][..];
+    let counter = &["--row-counter", "counter"][..];
+    let parse = |flags: &[&str]| Cli::try_parse_from(ROLLOUT.iter().chain(flags));
+    assert!(parse(&[base, width, witness].concat()).is_err());
+    assert!(parse(&[base, width, counter].concat()).is_err());
+    assert!(parse(&[base, witness, counter].concat()).is_err());
+    let args = parse(&[base, width, witness, counter].concat())?.options;
+    let mut command = Command::new("runner");
+    append_replay_options(&mut command, &args, None)?;
+    let flags = command.get_args().collect::<Vec<_>>();
+    let path = PathBuf::from(".").canonicalize()?;
+    assert!(
+        flags
+            .windows(2)
+            .any(|pair| pair[0] == "--mjlab-launch-profile" && pair[1] == path.as_os_str())
+    );
+    Ok(())
 }
 
 #[test]

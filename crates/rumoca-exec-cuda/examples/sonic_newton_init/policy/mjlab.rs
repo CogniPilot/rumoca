@@ -195,7 +195,7 @@ impl Environment for Task<'_> {
         self.observations[self.next].enqueue(false)
     }
 
-    fn audit(&mut self, atomic: bool) -> Result<()> {
+    fn audit(&mut self, atomic: bool) -> Result<usize> {
         if atomic && self.update != self.boundaries.len() {
             return Err("incomplete live MJLab update sequence".into());
         }
@@ -323,7 +323,11 @@ pub(crate) fn verify_update(
         Some(&mut task),
         options.mjlab_samples,
         (options.mjlab_updates, options.mjlab_live_worlds),
-        options.mjlab_check_sampling.as_deref(),
+        mjlab_learner::Comparison {
+            witness: options.mjlab_check_sampling.as_deref(),
+            record_live: options.mjlab_record_live.as_deref(),
+            ..Default::default()
+        },
         source.atomic_scatter,
     )?;
     if options.mjlab_samples.is_some() {

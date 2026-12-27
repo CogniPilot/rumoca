@@ -4,6 +4,7 @@
 """Export stock Mjlab inputs and expected outputs for an independent Rust/CUDA check."""
 
 import argparse
+from hashlib import file_digest
 from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
@@ -12,7 +13,7 @@ import numpy as np
 import torch
 import warp as wp
 
-from verify_walking_step import DeterminismType, check_gpu_versions, walking_environment
+from verify_walking_step import GPU_PACKAGES, DeterminismType, check_gpu_versions, walking_environment
 
 
 def timed_walking_environment(args):
@@ -130,6 +131,87 @@ def ground_reset(env, data, worlds):
     raise ValueError("could not ground the walking reset")
 
 
+def restore_grounded_state(folder, data, worlds):
+    """Restore only the starting state. All 24 steps and the update run again."""
+    def read(key, width):
+        raw = np.fromfile(folder / f"{key}.bin", "<f4")
+        if raw.size != worlds * width or not np.isfinite(raw).all():
+            raise ValueError(f"invalid grounded state for {key}")
+        return raw.reshape(worlds, width)
+
+    for key, width in zip(STATE, (22, 21, 21), strict=True):
+        dst = getattr(data, key)
+        src = read(key, width)
+        if dst.shape != src.shape or dst.dtype != wp.float32:
+            raise ValueError(f"unexpected {key} layout")
+        wp.copy(dst, wp.array(src, device=dst.device))
+    wp.synchronize()
+    return read("bam_history_start", 45)
+
+
+def report_hosted_capture(args, sim):
+    """Emit exact raw observations after both timing loops have finished."""
+    root = args.output
+    ticks = 4 * args.steps
+    submissions, = np.fromfile(root / "warp_submissions.bin", "<u4")
+    expected = 2 * ticks + 2 * args.steps if args.reuse_physics_graphs else ticks + 1
+    if submissions != expected:
+        raise ValueError(f"expected {expected} graph submissions, captured {submissions}")
+    versions = "\t".join(f"{key}={value}" for key, value in GPU_PACKAGES.items())
+    print(f"microduck_capture_v1\tseed={args.seed}\tworlds={args.worlds}\t{versions}"
+          f"\tgpu={sim.wp_device.name}\tsm={sim.wp_device.arch}\tpower=unmeasured"
+          f"\tpolicy=linear_gaussian\tfeatures=32\tmotors=15\theads=29\tupdates=1"
+          f"\treset=grounded_each_sample\tforward_refreshes={args.steps - 1}"
+          f"\treuse_warp_physics_graphs={int(args.reuse_physics_graphs)}")
+    for path in (args.checkpoint, args.servo_cubin, args.policy_build / "microduck_policy.cubin",
+                 args.policy_build / "policy_actor.cubin", args.policy_build / "update/policy_update.cubin",
+                 root / "policy_weights.bin", root / "policy_noise.bin", root / "qpos.bin",
+                 root / "qvel.bin", root / "qacc_warmstart.bin", root / "bam_history_start.bin"):
+        with path.open("rb") as stream:
+            print(f"microduck_input_v1\tname={path.name}\tsha256={file_digest(stream, 'sha256').hexdigest()}")
+
+    # Counts describe the separate, untimed deterministic trace. NONE may
+    # follow another trajectory, even though it starts from the same reset.
+    counts = []
+    for name, length in (("nacon", ticks), ("nefc", ticks * args.worlds), ("solver_niter", ticks * args.worlds)):
+        values = np.fromfile(root / f"{name}.bin", "<i4")
+        if values.size != length or np.any(values < 0):
+            raise ValueError(f"invalid deterministic {name} count")
+        counts.append(f"{name}_sum={values.sum(dtype=np.int64)}")
+    print("microduck_trace_v1\tmode=ALL\t" + "\t".join(counts))
+
+    modes = [("ALL", "warp_ns.bin", "bitwise_replay")]
+    if args.default_warp_control:
+        modes.append(("NONE", "warp_default_ns.bin", "finite_uninterrupted"))
+    for mode, filename, check in modes:
+        raw = (root / filename).read_bytes()
+        if len(raw) != 8 * args.timing_samples:
+            raise ValueError(f"unexpected timing length for {mode}")
+        times = np.frombuffer(raw, "<u8")
+        if not times.all():
+            raise ValueError(f"zero duration for {mode}")
+        for sample, ns in enumerate(times, start=1):
+            print(f"microduck_sample_v1\tengine=mujoco_warp\tmode={mode}\tworlds={args.worlds}"
+                  f"\tdecisions={args.steps}\tticks_per_decision=4\tppo_epochs={args.ppo_epochs}"
+                  f"\tsample={sample}\telapsed_ns={ns}\tscope=submit_to_sync"
+                  f"\tsubmissions={submissions}\tcheck={check}\tgradient_threads=128")
+
+
+def record_constraint_rows(data, append):
+    """Keep the dense trace layout, clearing only unused capacity on the host."""
+    capacity = 64
+    counts = data.nefc.numpy()
+    if np.any((counts < 0) | (counts > capacity)):
+        raise ValueError("invalid walking constraint count")
+    padding = np.arange(capacity) >= counts[:, None]
+    for name in ("J", "D", "vel", "aref", "frictionloss", "force"):
+        # Warp may leave values from settling beyond nefc. Only the first
+        # nefc rows participate in a solve. Never write back into the solver.
+        rows = getattr(data.efc, name)[:, :capacity].contiguous().numpy().copy()
+        rows[padding] = 0
+        append(f"efc_{name}", rows)
+
+
 def capture(args, env, policy):
     sim = env.unwrapped.sim
     model, data = sim.wp_model, sim.wp_data
@@ -193,13 +275,7 @@ def capture(args, env, policy):
             append(name, getattr(data, name).numpy())
         for name in STATE:
             append(f"next_{name}", getattr(data, name).numpy())
-        if data.nefc.numpy().max() > 64:
-            raise ValueError("exceeded walking constraint capacity")
-        for name in ("J", "D", "vel", "aref", "frictionloss", "force"):
-            # Pack the validated rows before copying to the host. The dense
-            # Jacobian's full capacity exceeds 1 GiB at 8192 worlds.
-            rows = getattr(data.efc, name)[:, :64]
-            append(f"efc_{name}", rows.contiguous().numpy())
+        record_constraint_rows(data, append)
         for name in CONTACT:
             append(f"contact_{name}", getattr(data.contact, name).numpy()[:count])
 
@@ -207,7 +283,12 @@ def capture(args, env, policy):
     motors = servo_parameters(actuator)
     append("bam_motor", motors)
     if args.policy_build:
-        compare(args, sim, motors, *servo_state(actuator), servo, record)
+        supply, history = servo_state(actuator)
+        if args.grounded_state is not None:
+            history = restore_grounded_state(args.grounded_state, data, args.worlds)
+            print("Restored grounded qpos, qvel, warm acceleration and BAM history before timing")
+        compare(args, sim, motors, supply, history, servo, record)
+        report_hosted_capture(args, sim)
         return
     with patch.object(sim, "step", record), servo_capture(actuator, servo):
         for _ in range(args.steps):
@@ -227,13 +308,18 @@ def main():
     parser.add_argument("--ppo-epochs", type=int)
     parser.add_argument("--timing-samples", type=int)
     parser.add_argument("--default-warp-control", action="store_true")
+    parser.add_argument("--record-live", type=Path)
+    parser.add_argument("--grounded-state", type=Path,
+                        help="Restore a previous grounded reset for a second acquisition order.")
     parser.add_argument("--reuse-physics-graphs", action="store_true",
                         help="Reuse Mjlab's deterministic step and forward graphs across decisions.")
     args = parser.parse_args()
+    if args.record_live and not args.default_warp_control:
+        parser.error("--record-live requires --default-warp-control")
     if args.policy_build and (not 1 <= args.worlds <= 8192 or args.steps != 6 or not args.servo_cubin
                               or (args.ppo_epochs or 0) < 1 or (args.timing_samples or 0) < 1):
         parser.error("the hosted comparison requires 1–8192 worlds, 6 decisions, a servo cubin, epochs and samples")
-    if not args.policy_build and (args.reuse_physics_graphs or args.default_warp_control or args.servo_cubin
+    if not args.policy_build and (args.grounded_state or args.reuse_physics_graphs or args.default_warp_control or args.servo_cubin
                                   or args.ppo_epochs is not None or args.timing_samples is not None):
         parser.error("select --policy-build to run the hosted comparison")
     check_gpu_versions()

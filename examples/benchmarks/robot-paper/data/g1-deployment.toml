@@ -1,0 +1,17 @@
+[cuda_maps]
+min_points=99999
+warp_scratch_bytes=24576
+warp_local_bytes=16384
+[cuda_maps.pair]
+threads=[32,32]
+workers_per_world=[32,32]
+inline_calls=true
+triangle_rows=3
+pivot_band=8
+pivot_unroll=2
+producer_pivots=[8,2]
+queue_batches=1
+min_blocks_per_sm=[12,12]
+[cuda_maps.pair.order]
+buckets=64
+width=2

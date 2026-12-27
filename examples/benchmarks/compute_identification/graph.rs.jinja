@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+// Temporary Rust constants for the estimator, derived from checked Solve IR.
+#![allow(dead_code, unused_imports)]
+use super::workload::{Composition, Input, Invocation, Map, Profile};
+pub(super) const MAPS: &[Map] = &[
+{% for entry in typed_pure_calls.cuda_maps|default([]) -%}
+{% set m = entry.stage -%}
+    Map {
+        family: {{ entry.family }},
+        points: {{ m.points }},
+        output: ("{{ m.result.scalar.kind }}", {{ m.result.scalar_count }}),
+        inputs: &[{% for index, ty in m.inputs %}({{ index }}, "{{ ty.scalar.kind }}", {{ ty.scalar_count }}),{% endfor %}],
+        profile: Profile {
+            instructions: {{ m.resources.instructions }},
+            edges: {{ m.resources.edges }},
+            depth: {{ m.resources.dependency_depth }},
+            scalar_bits: {{ m.resources.peak_scalar_bits }},
+            temporary_bits: {{ m.resources.peak_temporary_bits }},
+            input_bits: {{ m.resources.peak_input_bits }},
+            scalar_bit_steps: {{ m.resources.sum_live_scalar_bits }},
+            reuse: {{ m.resources.reuses }},
+            indexed_reads: {{ m.resources.indexed_reads }},
+            indexed_writes: {{ m.resources.indexed_writes }},
+            mul: {{ m.resources.multiplications }},
+            add: {{ m.resources.additions }},
+            simple: {{ m.resources.simple_arithmetic }},
+        },
+    },
+{% endfor -%}
+];
+
+pub(super) const COMPOSITIONS: &[Composition] = &[
+{% for composition in typed_pure_calls.cuda_map_compositions|default([]) -%}
+    Composition {
+        family: {{ composition.family }},
+        stages: &[
+{% for stage in composition.stages -%}
+            Invocation {family: {{ stage.family }}, inputs: &[{% for src in stage.inputs %}{% if src.argument is defined %}Input::Argument({{ src.argument }}){% else %}Input::Stage({{ src.stage }}){% endif %},{% endfor %}]},
+{% endfor -%}
+        ],
+        results: &[{% for id in composition.results %}{{ id }},{% endfor %}],
+    },
+{% endfor -%}
+];
+const _: () = assert!(!MAPS.is_empty(), "no eligible pointwise stages in this model");

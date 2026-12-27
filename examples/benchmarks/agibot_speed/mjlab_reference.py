@@ -5,7 +5,7 @@
 
 import argparse
 import os
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from importlib.metadata import distribution, version
 import json
 from pathlib import Path
@@ -91,6 +91,15 @@ class MjlabSonic089(Sonic089Rollout):
         self.simulation.step()
 
 
+def checked_limits(environment):
+    """Read sticky iteration flags at sample end, after the last per-world reset."""
+    status = wp.to_torch(environment.data.overflow)
+    iteration_limits = int(OverflowType.ITERATIONS | OverflowType.LS_ITERATIONS)
+    if environment.signals.status.any() or (status & ~iteration_limits).any():
+        raise RuntimeError("AgiBot rollout reported a policy-signal failure or physics capacity error")
+    return (status & iteration_limits).count_nonzero().item()
+
+
 def rollout_sample(environment, steps, seed, config):
     from copy import deepcopy
 
@@ -111,14 +120,10 @@ def rollout_sample(environment, steps, seed, config):
         seconds = perf_counter() - start
         if not torch.isfinite(observation["policy"]).all() or not torch.isfinite(reward).all():
             raise RuntimeError("Nonfinite AgiBot rollout")
-        status = wp.to_torch(environment.data.overflow)
-        iteration_limits = int(OverflowType.ITERATIONS | OverflowType.LS_ITERATIONS)
-        if environment.signals.status.any() or (status & ~iteration_limits).any():
-            raise RuntimeError("AgiBot rollout reported a policy-signal failure or physics capacity error")
-        limited_worlds = (status & iteration_limits).count_nonzero().item()
+        limited_worlds = checked_limits(environment)
     return dict(transitions=steps * environment.num_envs, wall_seconds=seconds,
                 transitions_per_wall_second=steps * environment.num_envs / seconds,
-                worlds_at_iteration_limit_on_last_step=limited_worlds)
+                worlds_with_iteration_flags=limited_worlds)
 
 
 def profiled_training(environment, decisions, updates, seed, config):
@@ -144,6 +149,8 @@ def profiled_training(environment, decisions, updates, seed, config):
 def measure(args, worlds):
     task = unitree_g1_flat_env_cfg()
     agent = unitree_g1_ppo_runner_cfg(terrain="flat")
+    if args.seed is not None:
+        agent = replace(agent, seed=args.seed)
     config = asdict(agent)
     config["obs_groups"] = {"actor": ["policy"], "critic": ["policy"]}
     config["multi_gpu"] = None
@@ -165,7 +172,7 @@ def measure(args, worlds):
         raise RuntimeError(f"Expected four 5 ms physics substeps per action, got {seconds} s")
     stream = wp.Stream("cuda:0")
     with wp.ScopedStream(stream), torch.cuda.stream(wp.stream_to_torch(stream)):
-        if args.capture_policy is not None or args.capture_sampling is not None:
+        if args.capture_policy is not None or args.capture_sampling is not None or args.preallocate_adam:
             if agent.num_steps_per_env != 24:
                 raise RuntimeError("Expected a 24-decision MJLab rollout")
             sim = CaptureSimulation(worlds, task.sim, model, device="cuda:0", deterministic=args.deterministic)
@@ -196,11 +203,20 @@ def measure(args, worlds):
                     if deterministic:
                         capture.watch_physics(environment)
                     train(environment, agent.num_steps_per_env, args.updates, agent.seed, config, capture=capture)
+                if args.seed is not None:
+                    (args.capture_sampling / "seed.bin").write_bytes(agent.seed.to_bytes(4, "little"))
             elif args.rollout_steps is None:
-                train(environment, agent.num_steps_per_env, 1, agent.seed, config)
+                settings = {"preallocate_adam": True} if args.preallocate_adam else {}
+                # The paired Rust harness warms up one complete sample, including every update.
+                warmup_updates = args.updates if args.preallocate_adam else 1
+                train(environment, agent.num_steps_per_env, warmup_updates, agent.seed, config, **settings)
                 training = profiled_training if args.profile else train
-                samples = [training(environment, agent.num_steps_per_env, args.updates, agent.seed, config)
-                           for _ in range(args.repeats)]
+                samples = []
+                for _ in range(args.repeats):
+                    sample = training(environment, agent.num_steps_per_env, args.updates, agent.seed,
+                                      config, **settings)
+                    sample["worlds_with_iteration_flags"] = checked_limits(environment)
+                    samples.append(sample)
             else:
                 samples = [rollout_sample(environment, args.rollout_steps, agent.seed, config)
                            for _ in range(args.repeats)]
@@ -221,6 +237,10 @@ def measure(args, worlds):
                 physics=asdict(task.sim.mujoco), policy=config,
                 transitions_per_second=median(row["transitions_per_wall_second"] for row in samples),
                 samples=samples, device=torch.cuda.get_device_name(),
+                preallocate_adam=args.preallocate_adam,
+                warmup_updates=warmup_updates if args.rollout_steps is None else None,
+                default_graph_verified=bool(isinstance(sim, CaptureSimulation)
+                                            and sim.captured_mode == DeterminismType.NONE),
                 simulator="MJLab CUDA graph" if args.warp41_libraries is None else "MJLab Warp 4.1 compatibility",
                 mujoco_warp=version("mujoco-warp"), rsl_rl=version("rsl-rl-lib"))
 
@@ -234,13 +254,20 @@ def main():
     parser.add_argument("--worlds", nargs="+", required=True, type=int)
     parser.add_argument("--updates", type=int, default=3)
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--seed", type=int)
     parser.add_argument("--rollout-steps", type=int)
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--preallocate-adam", action="store_true")
     capture = parser.add_mutually_exclusive_group()
     capture.add_argument("--capture-policy", type=Path)
     capture.add_argument("--capture-sampling", type=Path)
     parser.add_argument("--deterministic", action="store_true")
     args = parser.parse_args()
+    if args.seed is not None and (not 0 <= args.seed < 2**32 or args.deterministic):
+        parser.error("--seed requires an unsigned 32-bit seed and default Warp reductions")
+    if args.preallocate_adam and (args.profile or args.capture_policy or args.capture_sampling
+                                  or args.rollout_steps is not None):
+        parser.error("--preallocate-adam requires an unprofiled training measurement")
     if args.deterministic and args.capture_policy is None and args.capture_sampling is None:
         parser.error("--deterministic requires --capture-policy or --capture-sampling")
     verify_reference(args.mjlab_source, args.warp41_libraries)
@@ -253,8 +280,8 @@ def main():
     if args.capture_sampling is not None:
         if not 1 <= args.updates <= 41 or args.repeats != 1 or args.profile or args.rollout_steps is not None:
             parser.error("--capture-sampling requires --updates 1..41 --repeats 1 without --profile or --rollout-steps")
-        if len(args.worlds) != 1 or not 4 <= args.worlds[0] <= 8192:
-            parser.error("--capture-sampling requires one --worlds count from 4 to 8192")
+        if len(args.worlds) != 1 or not 1 <= args.worlds[0] <= 8192:
+            parser.error("--capture-sampling requires one --worlds count from 1 to 8192")
         args.capture_sampling.mkdir(parents=True)
     configure_torch_backends()
     wp.init()

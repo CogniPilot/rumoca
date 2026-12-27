@@ -68,6 +68,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
+    /// Identify and evaluate a target machine's execution costs
+    Compute(benchmark_cmd::compute::Args),
     /// Run verification jobs used locally and in CI
     Verify(VerifyArgs),
     /// VS Code extension workflows
@@ -472,6 +474,7 @@ enum RepoPolicyCommand {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
+        Commands::Compute(args) => benchmark_cmd::compute::run(&repo_root(), &args),
         Commands::Verify(args) => verify_cmd::run(args, &repo_root()),
         Commands::Vscode(args) => cmd_vscode(args),
         Commands::Web(args) => cmd_web(args),

@@ -18,7 +18,7 @@
 
 mod calls;
 mod fact;
-mod shape;
+pub(super) mod shape;
 
 use calls::Calls;
 pub use fact::SolveRealFact;

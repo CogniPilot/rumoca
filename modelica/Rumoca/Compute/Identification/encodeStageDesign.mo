@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+within Rumoca.Compute.Identification;
+function encodeStageDesign "Features for predicting compiler resource allocation"
+  input Real plan[8] "Pivot band, unroll, residency, tile extent, buckets, width, product layout, cached groups";
+  input Real device[6] "Warp width, block slots, registers per thread, shared bytes, SM count, grid size";
+  output Real design[32] "Predict compiled allocations from the proposed schedule";
+protected
+  Real band, unroll, tile, bound, bins, span;
+algorithm
+  band := plan[1]/device[1];
+  unroll := plan[2]/plan[1];
+  bound := plan[3]/device[2];
+  tile := plan[4]/(1+plan[4]);
+  bins := log(1+plan[5])/log(1+device[1]);
+  span := log(1+plan[6])/log(1+device[1]);
+  design := zeros(32);
+  design[1] := 1;
+  design[2] := band;
+  design[3] := unroll;
+  design[4] := tile;
+  design[5] := bound;
+  design[6] := bins;
+  design[7] := span;
+  design[8] := if plan[5]>0 then 1 else 0;
+  design[9] := if plan[3]>0 then 1 else 0;
+  design[10] := if plan[4]>0 then 1 else 0;
+  design[11] := log(plan[1])/log(device[1]);
+  design[12] := log(plan[2])/log(device[1]);
+  design[13] := band*unroll;
+  design[14] := tile*tile;
+  design[15] := unroll*bound;
+  design[16] := band*bound;
+  design[17] := band*tile;
+  design[18] := design[12]*bound;
+  design[19] := design[11]*design[12];
+  design[20] := bins*span;
+  design[21] := bins*bins;
+  design[22] := span*span;
+  design[23] := tile*bound;
+  design[24] := band*band;
+  design[25] := bound*bound;
+  design[26] := unroll*unroll;
+  // The first cached contact group enables the register backup of the
+  // leading triangle only when the product already uses resident rows.
+  design[27] := if plan[8]>0 then 1 else 0;
+  design[28] := plan[8]/device[1];
+  design[29] := if plan[8]>0 and plan[7]>1 then 1 else 0;
+  design[30] := if plan[3]>0 then 1/plan[3] else 0;
+  // Distinguish sparse reads and caching. Layout indices have no metric.
+  design[31] := if plan[7]>0 then 1 else 0;
+  design[32] := if plan[7]>1 then 1 else 0;
+end encodeStageDesign;

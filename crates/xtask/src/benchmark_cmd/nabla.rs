@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Invoke upstream G1 benchmarks in their own environments, outside compilation.
+//! Invoke upstream robot benchmarks in their own environments, outside compilation.
+
+pub(crate) mod g1;
+mod joystick;
+mod microduck;
 
 use super::{cuda_builds::checked, git, is_checkout_root};
 use anyhow::{Context, Result, ensure};
@@ -13,11 +17,12 @@ use std::{
 };
 
 const ENGINE: &str = "ac6f419878f4da47dfe6859a8316b5a409fbd656";
+const NABLAPO: &str = "7519cca7154688844a46f1864e962f509298730f";
 const MIMIC: &str = "98ff672828bdadd88753cb9eb3e40e76d7b8e7b6";
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Args {
-    /// Local checkout of sailab-ai/NablaEngine or sailab-ai/NablaMimic.
+    /// Local checkout of sailab-ai/NablaEngine, sailab-ai/NablaMimic or sailab-ai/NablaPO.
     checkout: PathBuf,
     /// New output directory for the reference results.
     output: PathBuf,
@@ -33,10 +38,43 @@ pub(crate) struct Args {
 
 #[derive(clap::Subcommand, Clone, Debug, Eq, PartialEq)]
 enum Benchmark {
+    /// Capture the G1 paper inputs and forward states for native replay.
+    G1 {
+        #[arg(long, default_value_t = 4096, value_parser = g1_width)]
+        worlds: u32,
+        /// Run MuJoCo Warp 3.17 on this exact NablaEngine capture.
+        #[arg(long)]
+        warp_inputs: Option<PathBuf>,
+        /// Diagnostic only. Request Nabla's Newton tolerance and line-search cap in Warp.
+        #[arg(long, requires = "warp_inputs")]
+        align_solver_budget: bool,
+        /// After timing, replay the split forward and check its intermediate data against JAX.
+        #[arg(long, conflicts_with = "warp_inputs")]
+        read_stages: bool,
+        /// Reserve mf_s2 and mf_s3 for validation after development on mf_s0 and mf_s1.
+        #[arg(long, conflicts_with = "warp_inputs")]
+        held_out: bool,
+    },
     /// 4096-world G1 forward and adjoint timings on both paper corpora.
     Engine,
     /// Native MuJoCo Warp 3.17.0 forward timings at the paper's procedure capacity.
     Warp,
+    /// Verify MicroDuck BAM and time one control step with one and many worlds.
+    Microduck {
+        /// Number of distinct states in the batched measurement.
+        #[arg(long, default_value_t = 8192, value_parser = clap::value_parser!(u32).range(64..))]
+        worlds: u32,
+    },
+    /// Upstream G1 joystick training with simulator gradients and domain randomization.
+    Joystick(joystick::Run),
+    /// Replay the pinned G1 policy fit on an existing joystick capture.
+    ActorRegression {
+        /// Directory recorded by joystick --capture-targets --capture-fit.
+        #[arg(long)]
+        capture: PathBuf,
+        #[command(flatten)]
+        native: joystick::NativeFit,
+    },
     /// Short first-order tracking run with 64-step windows, including optimizer updates.
     Mimic {
         #[arg(long, default_value_t = 512, value_parser = clap::value_parser!(u32).range(1..))]
@@ -46,16 +84,35 @@ enum Benchmark {
     },
 }
 
-fn invoke(args: &Args) -> Result<()> {
+fn g1_width(text: &str) -> Result<u32, String> {
+    match text {
+        "1" => Ok(1),
+        "4096" => Ok(4096),
+        _ => Err("use 1 world or the 4096-world G1 corpus".into()),
+    }
+}
+
+fn verify_checkout(args: &Args) -> Result<PathBuf> {
     let (rev, paths) = match args.benchmark {
-        Benchmark::Engine | Benchmark::Warp => (
+        Benchmark::Engine | Benchmark::Warp | Benchmark::G1 { .. } => (
             ENGINE,
             &["scripts/paper_bench", "fixtures", "benchmarks/data", "src"][..],
         ),
+        Benchmark::Microduck { .. } => (
+            ENGINE,
+            &[
+                "scripts/paper_bench",
+                "scripts/bam_check.py",
+                "fixtures",
+                "src",
+            ][..],
+        ),
+        Benchmark::Joystick(_) | Benchmark::ActorRegression { .. } => {
+            (NABLAPO, &["configs", "src", "requirements-lock.txt"][..])
+        }
         Benchmark::Mimic { .. } => (MIMIC, &["configs/lafan1_tracking.toml"][..]),
     };
     let dir = args.checkout.canonicalize()?;
-    let output = absolute(&args.output)?;
     let mut status = vec!["status", "--porcelain", "--untracked-files=all", "--"];
     status.extend_from_slice(paths);
     ensure!(
@@ -64,12 +121,61 @@ fn invoke(args: &Args) -> Result<()> {
             && git(&dir, &status)?.is_empty(),
         "expected unchanged reference sources at {rev}"
     );
-    ensure!(!output.try_exists()?, "expected a fresh output directory");
-    let mut cmd = Command::new(absolute(&args.python)?);
-    cmd.current_dir(&dir)
+    Ok(dir)
+}
+
+fn reference_command(python: &Path, dir: &Path) -> Command {
+    let mut cmd = Command::new(python);
+    cmd.current_dir(dir)
         .env_remove("PYTHONPATH")
         .env("PYTHONNOUSERSITE", "1");
+    cmd
+}
+
+fn invoke(args: &Args) -> Result<()> {
+    let dir = verify_checkout(args)?;
+    let output = absolute(&args.output)?;
+    ensure!(!output.try_exists()?, "expected a fresh output directory");
+    let python = absolute(&args.python)?;
+    let reference = || reference_command(&python, &dir);
+    let mut cmd = reference();
     match args.benchmark {
+        Benchmark::G1 {
+            worlds,
+            ref warp_inputs,
+            align_solver_budget,
+            read_stages,
+            held_out,
+        } => {
+            let fixtures = crate::repo_root().join("examples/benchmarks/unitree_g1");
+            g1::pin(&mut cmd, warp_inputs.as_deref())?;
+            cmd.env("DK_ENGINE", "tree")
+                .env("DK_FIXTURES", dir.join("fixtures/mjlab"))
+                .env("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+                .env_remove("PAPER_BENCH_QUICK");
+            if let Some(inputs) = warp_inputs {
+                let capture = g1::inspect(inputs, worlds, false)?;
+                cmd.arg(fixtures.join("warp_reference.py"))
+                    .arg("--cases")
+                    .arg(capture.cases.join(","))
+                    .arg("--inputs")
+                    .arg(inputs.canonicalize()?);
+                if align_solver_budget {
+                    cmd.arg("--align-solver-budget");
+                }
+            } else {
+                cmd.arg(fixtures.join("nabla_reference.py"))
+                    .arg("--cases")
+                    .arg(g1::corpora(held_out).join(","));
+                if read_stages {
+                    cmd.arg("--read-stages");
+                }
+            }
+            cmd.arg("--worlds")
+                .arg(worlds.to_string())
+                .arg("--output")
+                .arg(output);
+        }
         Benchmark::Engine => {
             fs::create_dir_all(&output)?;
             cmd.env("DK_ENGINE", "tree")
@@ -98,6 +204,16 @@ fn invoke(args: &Args) -> Result<()> {
                 ])
                 .arg(output.join("warp.json"));
         }
+        Benchmark::Microduck { worlds } => {
+            return microduck::invoke(&dir, &output, worlds, reference);
+        }
+        Benchmark::Joystick(ref run) => return run.invoke(cmd, &dir, &output),
+        Benchmark::ActorRegression {
+            ref capture,
+            ref native,
+        } => {
+            return joystick::compare_regression(cmd, &dir, capture, &output, native);
+        }
         Benchmark::Mimic { worlds, updates } => {
             cmd.args([
                 "-m",
@@ -120,8 +236,44 @@ pub(crate) fn run(args: &Args) -> Result<()> {
     }
     match args.benchmark {
         Benchmark::Engine => report_engine(&args.output),
+        Benchmark::G1 {
+            worlds,
+            ref warp_inputs,
+            align_solver_budget,
+            held_out,
+            ..
+        } => {
+            if let Some(inputs) = warp_inputs {
+                let aligned = g1::compare(inputs, &args.output, worlds)?.aligned_budget;
+                ensure!(
+                    aligned == align_solver_budget,
+                    "unexpected Warp solver budget"
+                );
+                Ok(())
+            } else {
+                let capture = g1::inspect(&args.output, worlds, false)?;
+                ensure!(
+                    capture.cases == g1::corpora(held_out),
+                    "unexpected G1 corpus selection"
+                );
+                Ok(())
+            }
+        }
         Benchmark::Warp => report_warp(&args.output),
-        Benchmark::Mimic { worlds, updates } => {
+        Benchmark::ActorRegression { ref native, .. } => {
+            native.verify(&args.output, 3)?;
+            if native.enabled() {
+                println!("Checked three native Adam updates against the original training scan");
+                Ok(())
+            } else {
+                joystick::regression_timing(&args.output)
+            }
+        }
+        Benchmark::Microduck { worlds } => microduck::report(&args.output, worlds),
+        Benchmark::Mimic { worlds, updates }
+        | Benchmark::Joystick(joystick::Run {
+            worlds, updates, ..
+        }) => {
             let done =
                 fs::read_to_string(args.output.join("DONE")).context("training did not finish")?;
             ensure!(
@@ -130,6 +282,11 @@ pub(crate) fn run(args: &Args) -> Result<()> {
             );
             let log = fs::read_to_string(args.output.join("log.jsonl"))?;
             let rate = training_rate(&log, worlds, updates)?;
+            if let Benchmark::Joystick(run) = &args.benchmark
+                && !run.metadata(&args.output, &log)?
+            {
+                return Ok(());
+            }
             println!(
                 "{worlds} G1 worlds, {} measured updates, {rate:.1} environment steps/s (2 warmups)",
                 updates - 2

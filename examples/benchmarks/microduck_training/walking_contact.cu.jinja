@@ -323,10 +323,12 @@ void MicroDuckRows(const float* spatial, const float* qpos, const float* velocit
     if (blockIdx.x >= worlds) return;
     const unsigned world = *cursor + blockIdx.x;
     const unsigned lane = threadIdx.x % 32, warp = threadIdx.x / 32;
-    float* table = rows + world * 64 * 28;
+    __shared__ float4 storage[64*7];
+    float* table = reinterpret_cast<float*>(storage);
     const float* points = contacts + 112 * world;
     __shared__ unsigned firstContact, contactMask;
-    for (unsigned i = threadIdx.x; i < 64 * 28; i += blockDim.x) table[i] = 0;
+    for (unsigned i = threadIdx.x; i < 64 * 7; i += blockDim.x)
+        storage[i] = make_float4(0,0,0,0);
     __syncthreads();
 
     if (warp < 2) {
@@ -345,10 +347,14 @@ void MicroDuckRows(const float* spatial, const float* qpos, const float* velocit
         if (threadIdx.x == 0) atomicExch(status, 9);
         return;
     }
-    if (!(contactMask & (1u << warp))) return;
-    const unsigned row = firstContact + 4*__popc(contactMask & ((1u << warp) - 1));
-    const unsigned sole = warp / 4;
-    walking::contact_rows(lane, sole + 1, spatial + 21 * 26 * world, velocity + 21 * world,
-        points + 14*warp, material + 28*world + 14*sole, bodyWeight + 2*(world*BODIES + 1),
-        ratio, timestep, table + 28*row, status);
+    if (contactMask & (1u << warp)) {
+        const unsigned row = firstContact + 4*__popc(contactMask & ((1u << warp) - 1));
+        const unsigned sole = warp / 4;
+        walking::contact_rows(lane, sole + 1, spatial + 21 * 26 * world, velocity + 21 * world,
+            points + 14*warp, material + 28*world + 14*sole, bodyWeight + 2*(world*BODIES + 1),
+            ratio, timestep, table + 28*row, status);
+    }
+    __syncthreads();
+    for (unsigned i = threadIdx.x; i < 64 * 7; i += blockDim.x)
+        reinterpret_cast<float4*>(rows + world * 64 * 28)[i] = storage[i];
 }

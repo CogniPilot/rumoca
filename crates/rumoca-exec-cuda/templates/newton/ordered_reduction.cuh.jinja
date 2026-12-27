@@ -1,0 +1,18 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation.
+
+   Blocks contain a whole number of warps. The sum is valid on thread zero.
+   Barrier before another call from the same block when reusing scratch. #}
+__device__ __forceinline__ float rmc_block_sum(float v) {
+    __shared__ float warp_sums[32];
+    const unsigned lane = threadIdx.x & 31;
+    const unsigned warp = threadIdx.x >> 5;
+    for (int d=16; d; d >>= 1) v += __shfl_down_sync(0xffffffffu,v,d);
+    if (!lane) warp_sums[warp] = v;
+    __syncthreads();
+    v = lane < blockDim.x / 32 ? warp_sums[lane] : 0.0f;
+    if (!warp) {
+        for (int d=16; d; d >>= 1) v += __shfl_down_sync(0xffffffffu,v,d);
+    }
+    return v;
+}

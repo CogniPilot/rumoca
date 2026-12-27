@@ -50,7 +50,9 @@ static __device__ bool {{ name }}_work(void* scratch, const void* inputs, void* 
     const auto* captured = static_cast<const void* const*>(inputs);
     auto* result = reinterpret_cast<{{ ctype(result) }}*>(static_cast<unsigned char*>(scratch) + {{ plan.result_offset }}u * sizeof(uint64_t));
 {% if plan.worker_workspace_bytes -%}
+#ifdef RMC_TYPED_WORKSPACE_OFFSET
     alignas(uint64_t) unsigned char point_workspace[{{ plan.worker_workspace_bytes }}u];
+#endif
 {% endif -%}
     int64_t index;
     const void* point_inputs[] = {
@@ -63,7 +65,11 @@ static __device__ bool {{ name }}_work(void* scratch, const void* inputs, void* 
     for (size_t point = threadIdx.x; point < {{ plan.points }}u; point += 32) {
         index = {{ integer(plan.stage_first) }} + (int64_t)point;
         void* point_output[] = { result + point * {{ result.scalar_count }}u };
-        const int status = {{ name }}(point_inputs, point_output, nullptr, {% if plan.worker_workspace_bytes %}point_workspace{% else %}static_cast<unsigned char*>(scratch){% endif %});
+        const int status = {{ name }}(point_inputs, point_output, nullptr
+#ifdef RMC_TYPED_WORKSPACE_OFFSET
+            , {% if plan.worker_workspace_bytes %}point_workspace{% else %}static_cast<unsigned char*>(scratch){% endif %}
+#endif
+        );
         accepted = accepted && status == 0;
     }
     if (!__all_sync(0xffffffffu, accepted)) return false;
@@ -104,39 +110,23 @@ RMC_UNUSED static __device__ RMC_NOINLINE void rmc_device_copy(void* destination
     unsigned char* dst = (unsigned char*)destination;
     const unsigned char* src = (const unsigned char*)source;
 #if defined(__CUDA_ARCH__)
-    /* The untyped pointer ABI leaves memcpy without an alignment guarantee.
-     * Two aligned words fit in one vector load and store. */
+    /* Keep alignment through the void-pointer ABI without imposing it on
+     * callers. The copy can start halfway through an aligned vector. */
     const size_t address_bits = (size_t)dst | (size_t)src;
-    if ((address_bits & 15u) == 0) {
+{% for width in [16, 8, 4] %}
+    if ((address_bits & {{ width - 1 }}u) == 0) {
 #pragma unroll 1
-        while (bytes >= 16u) {
-            asm volatile ("{ .reg .b64 lo, hi; ld.v2.b64 {lo, hi}, [%0]; st.v2.b64 [%1], {lo, hi}; }"
-                :: "l"(src), "l"(dst) : "memory");
-            src += 16u;
-            dst += 16u;
-            bytes -= 16u;
+        while (bytes >= {{ width }}u) {
+            memcpy(__builtin_assume_aligned(dst, {{ width }}),
+                   __builtin_assume_aligned(src, {{ width }}), {{ width }}u);
+            src += {{ width }}u;
+            dst += {{ width }}u;
+            bytes -= {{ width }}u;
         }
     }
-    if ((address_bits & 7u) == 0) {
-#pragma unroll 1
-        while (bytes >= sizeof(uint64_t)) {
-            asm volatile ("{ .reg .b64 word; ld.b64 word, [%0]; st.b64 [%1], word; }"
-                :: "l"(src), "l"(dst) : "memory");
-            src += sizeof(uint64_t);
-            dst += sizeof(uint64_t);
-            bytes -= sizeof(uint64_t);
-        }
-    }
+{% endfor %}
 #pragma unroll 1
 #endif
-    while (bytes >= sizeof(uint64_t)) {
-        uint64_t word;
-        memcpy(&word, src, sizeof word);
-        memcpy(dst, &word, sizeof word);
-        src += sizeof word;
-        dst += sizeof word;
-        bytes -= sizeof word;
-    }
     for (size_t i = 0; i < bytes; ++i) dst[i] = src[i];
 }
 {%- endmacro %}

@@ -40,6 +40,9 @@ pub(crate) struct Config {
     /// Compare unordered FP32 additions for AgiBot scatter or MicroDuck gradient norms.
     #[arg(long, conflicts_with = "calibrate_scatter")]
     pub(crate) atomic_scatter: bool,
+    /// Record the last synchronized nondeterministic walking update for offline comparison.
+    #[arg(long, requires = "atomic_scatter")]
+    pub(crate) walking_record_live: Option<PathBuf>,
     /// Separate MicroDuck Newton cubin. Omit for a combined walking contact replay.
     #[arg(long, value_name = "PATH", conflicts_with = "mjlab_update")]
     pub(crate) walking_newton: Option<PathBuf>,
@@ -57,11 +60,17 @@ pub(crate) struct Config {
     pub(crate) mjlab_updates: Option<u32>,
     /// Use only the checkpoint and initial state, with independent live trajectories.
     #[arg(long, requires = "mjlab_updates",
-        value_parser = clap::value_parser!(u32).range(4..=8192))]
+        value_parser = clap::value_parser!(u32).range(1..=8192))]
     pub(crate) mjlab_live_worlds: Option<u32>,
     /// Check random streams and ordered task signals against a separate MJLab run.
     #[arg(long, requires = "mjlab_updates")]
     pub(crate) mjlab_check_sampling: Option<PathBuf>,
+    /// Save live PPO inputs outside timing after checking the reference learner.
+    #[arg(long, requires_all = ["mjlab_live_worlds", "mjlab_check_sampling"])]
+    pub(crate) mjlab_record_live: Option<PathBuf>,
+    /// Sizes from an ordered reference graph for the two sparse Hessians and force transpose.
+    #[arg(long, requires_all = ["mjlab_live_worlds", "mjlab_check_sampling"], conflicts_with = "atomic_scatter")]
+    pub(crate) mjlab_launch_profile: Option<PathBuf>,
     /// Replay captured physics ticks for MJLab policy diagnostics.
     #[arg(long, requires = "mjlab_update")]
     pub(crate) mjlab_recorded_physics: bool,

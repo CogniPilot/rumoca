@@ -152,8 +152,8 @@ equation
       sample(residual),sample(weight),sample(loss),sample(equalityRow),sample(frictionRow),sample(oldState));
     transposeValue = transposeRow(sample(rows),sample(prior),sample(count),sample(columnIndex));
     h = Hessian.cell(sample(smooth),sample(rows),sample(states),sample(count),sample(rowIndex),sample(columnIndex));
-    adjusted = Hessian.update(sample(entry),sample(rows),sample(states),sample(prior),
-      sample(count),sample(rowIndex),sample(columnIndex));
+    adjusted = Arithmetic.hessianDelta(sample(entry),sample(factor),sample(previousValue),
+      sample(weight),newState);
     (grad,gradSquare) = Stages.gradientAndSquare(sample(smoothForce),sample(entry),sample(massAcceleration));
     (nextScale,nextNorm,nextDecrement) = Stages.update(sample(scale),sample(norm),sample(decrement),
       sample(alpha),sample(changed));

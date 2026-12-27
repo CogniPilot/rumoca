@@ -60,6 +60,67 @@ protected
   end positiveMedian;
 
 public
+  function rowNorm "Length of an action gradient without squaring large entries"
+    input Real gradient[:];
+    output Real length;
+  protected
+    Real peak;
+    Real squares;
+  algorithm
+    peak := 0;
+    for j in 1:size(gradient,1) loop
+      peak := max(peak,abs(gradient[j]));
+    end for;
+    squares := 0;
+    for j in 1:size(gradient,1) loop
+      squares := squares + (if peak > 0 then (gradient[j]/peak)^2 else 0);
+    end for;
+    length := peak*sqrt(squares);
+  end rowNorm;
+
+  function normLimit "Common scale from a reduction over positive row norms"
+    input Real largest;
+    input Real positiveMiddle;
+    input Real factor;
+    output Real limit;
+  algorithm
+    limit := if factor > 0 then min(largest,factor*positiveMiddle) else largest;
+  end normLimit;
+
+  function coordinate "Direction in physical units and proposal in policy units"
+    input Real gradient;
+    input Real length;
+    input Real limit;
+    input Real actionScale;
+    input Real action;
+    input Real gain;
+    output Real pair[2];
+  protected
+    Real direction;
+  algorithm
+    direction := if length > 0 then gradient/max(limit,length) else 0;
+    pair[1] := actionScale*direction;
+    pair[2] := action + gain*direction;
+  end coordinate;
+
+  function physicalRms "Displacement from a max-scaled sum of squares"
+    input Real peak;
+    input Real squares;
+    input Integer live;
+    input Integer width;
+    output Real rms;
+  algorithm
+    rms := if live > 0 and width > 0 then peak*sqrt(squares/live/width) else 0;
+  end physicalRms;
+
+  function stepGain "Match the requested physical displacement across active coordinates"
+    input Real stepRms;
+    input Real rms;
+    output Real gain;
+  algorithm
+    gain := if rms > 0 then stepRms/rms else 0;
+  end stepGain;
+
   function build "Clip each ascent direction and set the batch RMS in physical units"
     input Real action[:, :] "Policy output at each sampled observation";
     input Real gradient[size(action,1),size(action,2)] "Return gradient with respect to policy output";
@@ -74,7 +135,9 @@ public
     Real squares;
     Real limit;
     Real physical;
+    Real gain;
     Real rms;
+    Real entry[2];
   algorithm
     assert(size(action,1) > 0 and size(action,2) > 0, "Action targets require a nonempty batch and action vector");
     assert(stepRms >= 0 and clipFactor >= 0, "Step RMS and clipping factor must be nonnegative");
@@ -85,17 +148,9 @@ public
     lengths := zeros(size(action,1));
     limit := 0;
     for i in 1:size(action,1) loop
-      peak := 0;
-      for j in 1:size(action,2) loop
-        peak := max(peak,abs(gradient[i,j]));
-      end for;
-      if peak > 0 then
+      lengths[i] := rowNorm(gradient[i,:]);
+      if lengths[i] > 0 then
         liveCount := liveCount + 1;
-        squares := 0;
-        for j in 1:size(action,2) loop
-          squares := squares + (gradient[i,j]/peak)^2;
-        end for;
-        lengths[i] := peak*sqrt(squares);
         limit := max(limit,lengths[i]);
       end if;
     end for;
@@ -104,7 +159,7 @@ public
       return;
     end if;
     if clipFactor > 0 then
-      limit := min(limit,clipFactor*positiveMedian(lengths));
+      limit := normLimit(limit,positiveMedian(lengths),clipFactor);
     end if;
     // Divide all clipped directions by the same limit before squaring.
     // This scale cancels in the RMS and keeps large outliers bounded.
@@ -112,8 +167,9 @@ public
     squares := 0;
     for i in 1:size(action,1) loop
       for j in 1:size(action,2) loop
-        target[i,j] := if lengths[i] > 0 then gradient[i,j]/max(limit,lengths[i]) else 0;
-        physical := abs(actionScale[j]*target[i,j]);
+        entry := coordinate(gradient[i,j],lengths[i],limit,actionScale[j],0,1);
+        target[i,j] := entry[2];
+        physical := abs(entry[1]);
         // Keep the sum of squares relative to the largest physical term.
         if physical > peak then
           squares := 1 + squares*(peak/physical)^2;
@@ -123,11 +179,12 @@ public
         end if;
       end for;
     end for;
-    rms := peak*sqrt(squares/liveCount/size(action,2));
+    rms := physicalRms(peak,squares,liveCount,size(action,2));
     assert(rms > 0, "Physical action RMS is outside the representable range");
+    gain := stepGain(stepRms,rms);
     for i in 1:size(action,1) loop
       for j in 1:size(action,2) loop
-        target[i,j] := action[i,j] + (stepRms/rms)*target[i,j];
+        target[i,j] := action[i,j] + gain*target[i,j];
       end for;
     end for;
   end build;

@@ -194,7 +194,31 @@ class TrainingProfile:
                 for name, records in self.events.items()}
 
 
-def train(environment, steps, updates, seed, learner_config=None, profile=None, *, capture=None):
+def allocate_adam(learner):
+    """Prepare the reference's lazy Adam tensors without advancing an optimization step."""
+    optimizer = learner.optimizer
+    if type(optimizer) is not torch.optim.Adam or optimizer.state:
+        raise RuntimeError("Expected a new torch.optim.Adam in the pinned RSL-RL learner")
+    # Use PyTorch's own initializer with the same device, precision and flags
+    # as the real update. Its private signature is checked by the pinned run.
+    try:
+        for group in optimizer.param_groups:
+            for p in group["params"]:
+                p.grad = torch.zeros_like(p)
+            optimizer._init_group(group, [], [], [], [], [], [])
+            for p in group["params"]:
+                state = optimizer.state[p]
+                if state["step"].item() or set(state) != {"step", "exp_avg", "exp_avg_sq"}:
+                    raise RuntimeError("Unexpected initial Adam state")
+                for key in ("exp_avg", "exp_avg_sq"):
+                    if state[key].shape != p.shape or torch.count_nonzero(state[key]).item():
+                        raise RuntimeError("Adam moment must start at zero for every parameter")
+    finally:
+        optimizer.zero_grad(set_to_none=True)
+
+
+def train(environment, steps, updates, seed, learner_config=None, profile=None, *, capture=None,
+          preallocate_adam=False):
     phase = profile.phase if profile is not None else lambda _: nullcontext()
     def synchronize():
         if environment.device.type == "cuda":
@@ -207,6 +231,8 @@ def train(environment, steps, updates, seed, learner_config=None, profile=None, 
         observation = environment.observation()
     config = rollout_configuration(steps) if learner_config is None else deepcopy(learner_config)
     learner = PPO.construct_algorithm(observation, environment, config, str(environment.device))
+    if preallocate_adam:
+        allocate_adam(learner)
     if capture is not None:
         capture.attach(learner)
     clock = perf_counter if capture is None else lambda: 0.0
@@ -250,6 +276,8 @@ def train(environment, steps, updates, seed, learner_config=None, profile=None, 
                 **({"phase_device_interval_ms": profile.milliseconds()} if profile else {}),
                 last_losses=losses[-1], weight_change=changes, last_reward=reward.mean().item(),
                 mean_reward=totals[0].item() / transitions, fall_resets=int(totals[1].item()),
+                initial_weight_sha256={name: hashlib.sha256(value.cpu().numpy().tobytes()).hexdigest()
+                                       for name, value in before.items()},
                 weight_sha256={name: hashlib.sha256(value.cpu().numpy().tobytes()).hexdigest()
                                for name, value in weights.items()})
 

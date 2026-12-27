@@ -5,12 +5,19 @@
 #include <curand_kernel.h>
 #include <cub/block/block_radix_sort.cuh>
 
+// ATen normal_(0, 1) still adds the positive-zero mean. A Box-Muller
+// draw can be negative zero. Preserve the rounded standard normal before
+// passing it to the policy, including the small-batch entry.
+static __device__ __forceinline__ float standard_sample(float value) {
+    return __fadd_rn(value, 0.0f);
+}
+
 extern "C" __global__ void mlp_noise(
     float *draws, unsigned seed, unsigned offset, unsigned width) {
     for (unsigned i = threadIdx.x; i < width; i += blockDim.x) {
         curandStatePhilox4_32_10_t rng;
         curand_init(seed, i, offset + 4 * blockIdx.x, &rng);
-        draws[blockIdx.x * width + i] = curand_normal4(&rng).x;
+        draws[blockIdx.x * width + i] = standard_sample(curand_normal4(&rng).x);
     }
 }
 
@@ -28,10 +35,10 @@ extern "C" __global__ void mlp_noise_strided(
     float *row = draws + step * width;
     for (unsigned i = lane; i < width; i += 4 * stride) {
         const float4 normal = curand_normal4(&rng);
-        row[i] = normal.x;
-        if (i + stride < width) row[i + stride] = normal.y;
-        if (i + 2 * stride < width) row[i + 2 * stride] = normal.z;
-        if (i + 3 * stride < width) row[i + 3 * stride] = normal.w;
+        row[i] = standard_sample(normal.x);
+        if (i + stride < width) row[i + stride] = standard_sample(normal.y);
+        if (i + 2 * stride < width) row[i + 2 * stride] = standard_sample(normal.z);
+        if (i + 3 * stride < width) row[i + 3 * stride] = standard_sample(normal.w);
     }
 }
 

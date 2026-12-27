@@ -1,0 +1,202 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation.
+
+   Matrix products and the two transposed products use the same BF16
+   representation. The checked Modelica owners consume their FP32 lifts.
+   Each signed permutation uses one-based column numbers. #}
+#include <cuda_bf16.h>
+using Packed = __nv_bfloat16;
+
+struct FitState {
+    float totals[2], squares, correction[2];
+    unsigned error;
+};
+
+__device__ __forceinline__ float mapped_value(const Packed* src, int address) {
+    return copysignf(1.0f, float(address)) * __bfloat162float(src[abs(address)-1]);
+}
+
+extern "C" __global__ void fit_gather(
+    const Packed* pool, const unsigned* ids, const int* mirror, Packed* inputs,
+    unsigned rows, unsigned columns, unsigned offset) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= rows * columns) return;
+    unsigned r = i / columns, j = i % columns;
+    const Packed* src = pool + ids[r]*columns;
+    unsigned stride = columns + offset;
+    unsigned dst = r*stride + offset + j;
+    inputs[dst] = src[j];
+    inputs[dst+rows*stride] = __float2bfloat16(mapped_value(src,mirror[j]));
+}
+
+extern "C" __global__ void fit_counts(
+    const unsigned* ids, const float* weight, const float* paired,
+    unsigned rows, FitState* state) {
+    unsigned t = threadIdx.x;
+    float w = 0.0f, s = 0.0f;
+    for (unsigned i = t; i < rows; i += blockDim.x) {
+        unsigned row = ids[i];
+        w += weight[row];
+        s += weight[row]*paired[row];
+    }
+    float total = rmc_block_sum(w);
+    __syncthreads();
+    float pairs = rmc_block_sum(s);
+    if (!t) {
+        state->totals[0] = total;
+        state->totals[1] = pairs;
+    }
+}
+
+extern "C" __global__ void fit_cast(const float* value, Packed* result, unsigned size) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < size) result[i] = __float2bfloat16(value[i]);
+}
+
+__device__ __forceinline__ void fit_pair(
+    Packed product, const float* bias, int64_t kind, float* pair, FitState* state) {
+    float x = __bfloat162float(product);
+    const void* inputs[] = {&x,bias,&kind};
+    void* outputs[] = {pair};
+    if (RMC_FIT_ACT(inputs,outputs,nullptr)) atomicOr(&state->error,1u);
+}
+
+extern "C" __global__ void fit_activate(
+    const Packed* product, const float* bias, Packed* next, float* slope, float* prediction,
+    unsigned rows, unsigned columns, unsigned stride, unsigned activation, FitState* state) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= rows*columns) return;
+    float pair[2];
+    fit_pair(product[i],bias+i%columns,activation,pair,state);
+    if (prediction) {
+        prediction[i] = pair[0];
+    } else {
+        next[(i/columns)*stride+i%columns] = __float2bfloat16(pair[0]);
+        if (slope) slope[i] = pair[1];
+    }
+}
+
+extern "C" __global__ void fit_loss(
+    const float* prediction, const float* target, const float* scale, const unsigned* ids,
+    const float* weight, const float* paired, const int* mirror, float* loss, float* seed,
+    unsigned rows, unsigned columns, float consistency, FitState* state) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= rows*columns) return;
+    unsigned r = i/columns, j = i%columns, id = ids[r];
+    int64_t n = columns;
+    const void* row[] = {weight+id, paired+id, state->totals, &n, &consistency};
+    float factors[2];
+    void* result[] = {factors};
+    if (RMC_FIT_WEIGHTS(row,result,nullptr)) atomicOr(&state->error,2u);
+    int index = mirror[j];
+    float sign = index < 0 ? -1.0f : 1.0f;
+    unsigned dst = (rows+r)*columns+abs(index)-1;
+    float mapped = sign*prediction[dst];
+    const void* inputs[] = {prediction+i,target+id*columns+j,&mapped,scale+j,factors};
+    float out[3];
+    void* outputs[] = {out};
+    if (RMC_FIT_LOSS(inputs,outputs,nullptr)) atomicOr(&state->error,4u);
+    loss[i] = out[0];
+    seed[i] = out[1];
+    seed[dst] = sign*out[2];
+}
+
+// Pull through the activation, gather the unrounded bias derivative and
+// pack the two matrix-product seeds. Each grid tile owns 32 columns.
+extern "C" __global__ void fit_pull_saved(
+    const Packed* incoming, const float* slope, const float* seed, Packed* delta,
+    float* partial, unsigned rows, unsigned columns, unsigned stride,
+    const Packed* product, const float* bias, unsigned activation, FitState* state) {
+    __shared__ float block[8][32];
+    unsigned t = threadIdx.x, lane = t%32, warp = t/32;
+    unsigned j = blockIdx.x*32 + lane;
+    float sum = 0.0f;
+    if (j < columns) {
+        for (unsigned r = blockIdx.y*8+warp; r < rows; r += gridDim.y*8) {
+            unsigned i = r*columns+j;
+            float pair[2];
+            if (!seed && !slope) fit_pair(product[i],bias+j,activation,pair,state);
+            float g = seed ? seed[i] :
+                __bfloat162float(incoming[r*stride+j]) * (slope ? slope[i] : pair[1]);
+            sum += g;
+            delta[i] = __float2bfloat16(g);
+        }
+    }
+    block[warp][lane] = sum;
+    __syncthreads();
+    if (!warp && j < columns) {
+        float v = 0.0f;
+        #pragma unroll
+        for (unsigned w = 0; w < 8; ++w) v += block[w][lane];
+        partial[blockIdx.y*columns+j] = v;
+    }
+}
+
+extern "C" __global__ void fit_parameter_gradient(
+    const Packed* first, const Packed* second, const float* partial,
+    float* gradient, unsigned weights, unsigned biases, unsigned tiles) {
+    unsigned i = blockIdx.x*blockDim.x + threadIdx.x;
+    if (i < weights) {
+        gradient[i] = __bfloat162float(first[i]) + __bfloat162float(second[i]);
+    } else if (i < weights+biases) {
+        float total = 0.0f;
+        for (unsigned k = 0; k < tiles; ++k) total += partial[k*biases+i-weights];
+        gradient[i] = total;
+    }
+}
+
+extern "C" __global__ void fit_sum(
+    const float* loss, const float* gradient, float* partial, unsigned outputs, unsigned size) {
+    unsigned i = blockIdx.x*blockDim.x + threadIdx.x, stride = gridDim.x*blockDim.x;
+    float l = 0.0f, n = 0.0f;
+    for (unsigned j = i; j < size; j += stride) n += gradient[j]*gradient[j];
+    for (unsigned j = i; j < outputs; j += stride) l += loss[j];
+    float norm = rmc_block_sum(n);
+    __syncthreads();
+    float err = rmc_block_sum(l);
+    if (threadIdx.x == 0) {
+        partial[blockIdx.x] = norm;
+        partial[blockIdx.x+gridDim.x] = err;
+    }
+}
+
+extern "C" __global__ void fit_summary_at(
+    const float* partial, float* loss, FitState* state, unsigned tiles, unsigned step, const unsigned* completed,
+    float beta1, float beta2) {
+    float n = 0.0f, l = 0.0f;
+    for (unsigned j = threadIdx.x; j < tiles; j += blockDim.x) {
+        n += partial[j];
+        l += partial[j+tiles];
+    }
+    float norm = rmc_block_sum(n);
+    __syncthreads();
+    float total = rmc_block_sum(l);
+    if (threadIdx.x == 0) {
+        int64_t k = int64_t(*completed) + step;
+        const void* inputs[] = {&k,&beta1,&beta2};
+        void* outputs[] = {state->correction};
+        if (RMC_FIT_CORRECTIONS(inputs,outputs,nullptr)
+            || !isfinite(norm) || !isfinite(total)) state->error |= 8u;
+        state->squares = norm;
+        *loss = total;
+    }
+}
+
+extern "C" __global__ void fit_advance_at(
+    const float* gradient, float* value, float* m, float* v, FitState* state, unsigned size,
+    const float* rate, float beta1, float beta2, float epsilon, float norm_limit, float element_limit) {
+    unsigned i = blockIdx.x*blockDim.x + threadIdx.x;
+    if (i >= size) return;
+    float g;
+    const void* raw[] = {gradient+i, &state->squares, &norm_limit, &element_limit};
+    void* clipped[] = {&g};
+    if (RMC_FIT_CLIP(raw,clipped,nullptr)) atomicOr(&state->error,16u);
+    const void* inputs[] = {value+i, &g, m+i, v+i, rate, &beta1, &beta2, &epsilon, state->correction};
+    float result[3];
+    void* out[] = {result};
+    if (RMC_FIT_ADAM(inputs,out,nullptr)) atomicOr(&state->error,32u);
+    value[i] = result[0];
+    m[i] = result[1];
+    v[i] = result[2];
+}
+static_assert(sizeof(FitState) == 6*sizeof(unsigned));

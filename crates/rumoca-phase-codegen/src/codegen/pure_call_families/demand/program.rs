@@ -1,4 +1,5 @@
 //! Attach the Solve liveness facts to the C view without changing a typed body.
+use super::super::routed::{definition_symbol, visit_calls};
 use super::{CodegenError, Demand, Json, owner_entry_json, route_calls};
 use crate::codegen::packed_substitution;
 use rumoca_ir_solve::{
@@ -1032,7 +1033,11 @@ impl<'table> Entry<'_, 'table> {
 pub(super) fn mark_private_definitions(views: &mut [Json], directional: &[Json]) {
     let mut callers = BTreeMap::<String, bool>::new();
     for view in views.iter().chain(directional) {
-        collect_private_calls(view, &mut callers);
+        visit_calls(view, &mut |callee, private| {
+            if let Some(callee) = callee {
+                *callers.entry(callee).or_insert(true) &= private;
+            }
+        });
     }
     for view in views {
         let symbol = definition_symbol(view);
@@ -1041,39 +1046,6 @@ pub(super) fn mark_private_definitions(views: &mut [Json], directional: &[Json])
         {
             view["private_destinations"] = Json::Bool(true);
         }
-    }
-}
-
-fn definition_symbol(view: &Json) -> Option<String> {
-    match (&view["symbol"], &view["id"]) {
-        (Json::String(symbol), _) => Some(symbol.clone()),
-        (_, Json::Number(id)) => Some(id.to_string()),
-        _ => None,
-    }
-}
-
-fn collect_private_calls(view: &Json, callers: &mut BTreeMap<String, bool>) {
-    match view {
-        Json::Object(fields) => {
-            if fields.get("operation").and_then(Json::as_str) == Some("call") {
-                let callee = match (fields.get("callee_symbol"), fields.get("owner")) {
-                    (Some(Json::String(symbol)), _) => Some(symbol.clone()),
-                    (_, Some(Json::Number(owner))) => Some(owner.to_string()),
-                    _ => None,
-                };
-                if let Some(callee) = callee {
-                    let private = fields.get("private_call").and_then(Json::as_bool) == Some(true);
-                    *callers.entry(callee).or_insert(true) &= private;
-                }
-            }
-            fields
-                .values()
-                .for_each(|field| collect_private_calls(field, callers));
-        }
-        Json::Array(items) => items
-            .iter()
-            .for_each(|item| collect_private_calls(item, callers)),
-        _ => {}
     }
 }
 

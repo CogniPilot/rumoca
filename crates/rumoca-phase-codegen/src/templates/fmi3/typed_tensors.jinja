@@ -119,10 +119,12 @@ memcpy(&{{ dst }}[{{ row }}{{ cursor.value }}], &r{{ operand }}[{{ src }}], {{ w
 {% endif -%}
 {% elif op.operation == "construct_aggregate" -%}
 {% for element in op.elements -%}
-{% if packed -%}
+{% set width = program.register_types[element].scalar_count -%}
+{% if packed and width > 1 -%}
+for (size_t k=0; k<{{ width }}; ++k) {{ dst }}[{{ loop.index0 * width }}+k]=({{ ctype(ty, packed) }})r{{ element }}[k];
+{% elif packed -%}
 {{ dst }}[{{ loop.index0 }}]=({{ ctype(ty, packed) }})r{{ element }}[0];
 {% else -%}
-{% set width = program.register_types[element].scalar_count -%}
 {% if device and device != "host_unit" and width == 1 -%}
 {{ dst }}[{{ loop.index0 }}]=r{{ element }}[0];
 {% else -%}

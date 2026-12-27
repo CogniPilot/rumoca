@@ -7,9 +7,10 @@ has broken apart. Conversely a sparse gather can be an excellent input to a
 small dense computation.
 
 Rumoca can preserve one structured Solve program and make separate decisions
-about expression granularity, storage and execution. The new Rust planner
-tests layout selection given legal alternatives. Automatic discovery of
-regions and deployment of the selected variants in training remain open.
+about expression granularity, storage and execution. The Rust planner
+tests layout selection given legal alternatives. The resident CUDA pair
+tuner deploys alternatives for a repeated mass product. Finding candidate
+regions automatically throughout the equation graph remains open.
 
 ## What to borrow from the literature
 
@@ -281,3 +282,25 @@ component prices. Even a free panel conversion would have lost to
 direct reads in these trials. Grouping the rows saved 1.8–2.8% of
 product time on AgiBot and 7.9–8.6% on MicroDuck. The measurements
 cover a single operator. No robot training default uses these results.
+
+## Select a layout inside the training graph
+
+The paired CUDA deployment accepts three values of
+`[cuda_maps.pair].mass_product`. `packed` visits every column of the
+symmetric matrix stored by triangle. `sparse_panels` omits columns outside
+the union of the rows assigned to a warp. `cached_panels` also retains
+entries between products. The order of the remaining terms is unchanged.
+
+The compiler builds an ancestry pattern from the joint tree and validates
+it with Solve’s packed layout checker. A base row can keep a whole panel
+dense. A panel of distal joints can skip sibling branches. The producer
+checks the body support used by this layout. This check concerns the free
+mass product. Contacts and elimination can introduce nonzero entries
+outside that support, so the solver still factors a dense triangle.
+
+The deployment tuner times these choices together with scheduling
+parameters on a complete physics graph. The objective includes the cost of
+the cache, register pressure and their effect on other operations. The
+[paired G1 study](../../../../examples/benchmarks/robot-paper/README.md)
+records the winning configuration and measures a separate comparison with
+PPO included.

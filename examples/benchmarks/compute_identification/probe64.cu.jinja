@@ -1,0 +1,13 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+#include "probe64.cuh"
+
+// The mixed placement experiment uses the same binary64 call on both devices.
+extern "C" __global__ void rumoca_map64(
+    const double* input, double* output, unsigned points, double scale,
+    double offset, double iterations) {
+    const size_t i = (size_t) blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= points) return;
+    const void* src[] = {input + i, &scale, &offset, &iterations};
+    void* dst[] = {output + i};
+    if (RMC_COMPUTE_PROBE(src, dst, nullptr)) output[i] = NAN;
+}

@@ -10,12 +10,17 @@ use super::{
     Environment, Inputs, MINIBATCHES, Network, Operators, Result, Reverse, Rollout, STEPS,
     batch_graph,
 };
-use std::{fs, path::Path, time::Instant};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 pub(in super::super) struct Timing {
     pub(in super::super) samples: u32,
     pub(in super::super) worlds: usize,
     pub(in super::super) atomic: bool,
+    pub(in super::super) record_live: Option<PathBuf>,
     pub(in super::super) sampling: Option<Sampler>,
 }
 
@@ -23,6 +28,7 @@ pub(in super::super) struct Timing {
 struct Metrics {
     reward: f64,
     falls: usize,
+    flagged_worlds: usize,
     losses: [f64; 3],
 }
 
@@ -100,9 +106,9 @@ struct Update<'d, 'e> {
 }
 
 impl Update<'_, '_> {
-    fn reset(&mut self, capture: &Path) -> Result<()> {
-        self.actor.training.reset(&capture.join("actor/000"))?;
-        self.critic.training.reset(&capture.join("critic/000"))?;
+    fn reset(&mut self, initial: &[PathBuf; 2]) -> Result<()> {
+        self.actor.training.reset(&initial[0])?;
+        self.critic.training.reset(&initial[1])?;
         let driver = self.batch.rate.driver;
         self.batch.reset()?;
         self.bridge.reset(&self.rollout)?;
@@ -121,8 +127,14 @@ impl Update<'_, '_> {
 
     // This diagnostic runs before warmup. It exercises the same inference,
     // estimation and optimizer graphs as live training on MJLab's inputs.
-    fn check_learner(&mut self, sampler: &Sampler, capture: &Path, root: &Path) -> Result<()> {
-        self.reset(capture)?;
+    fn check_learner(
+        &mut self,
+        sampler: &Sampler,
+        capture: &Path,
+        root: &Path,
+        initial: &[PathBuf; 2],
+    ) -> Result<()> {
+        self.reset(initial)?;
         for (name, model) in [("actor", &self.actor), ("critic", &self.critic)] {
             model
                 .training
@@ -165,6 +177,24 @@ impl Update<'_, '_> {
         if let Some(metrics) = metrics {
             metrics.losses = self.batch.loss_metrics()?;
         }
+        Ok(())
+    }
+
+    fn record_live(&self, root: &Path, count: u32, losses: [f64; 3]) -> Result<()> {
+        self.check_steps(count)?;
+        let dir = root.join(format!("update-{count:03}"));
+        fs::create_dir(&dir)?;
+        self.rollout.record_live(root, &dir)?;
+        for (name, model) in [("actor", &self.actor), ("critic", &self.critic)] {
+            let path = dir.join(name);
+            fs::create_dir(&path)?;
+            self.batch.rate.record(&path, "lr", false)?;
+            model.training.record_live(&path)?;
+        }
+        fs::write(
+            dir.join("losses.bin"),
+            losses.map(f64::to_le_bytes).as_flattened(),
+        )?;
         Ok(())
     }
 
@@ -212,20 +242,19 @@ impl Update<'_, '_> {
         Ok(())
     }
 
-    fn audit_live(&mut self, capture: &Path, count: u32) -> Result<f32> {
-        self.bridge.audit(true)?;
+    fn audit_live(&mut self, initial: &[PathBuf; 2], count: u32) -> Result<(f32, usize)> {
+        let flagged_worlds = self.bridge.audit(true)?;
         self.check_steps(count)?;
         self.rollout.audit_finite(true)?;
         let mut changed = 0.0_f32;
-        for (name, model) in [("actor", &self.actor), ("critic", &self.critic)] {
-            let dir = capture.join(name).join("000");
-            changed = changed.max(model.training.audit_finite(&dir)?);
+        for (dir, model) in initial.iter().zip([&self.actor, &self.critic]) {
+            changed = changed.max(model.training.audit_finite(dir)?);
             model
                 .pass
                 .normalizer
                 .audit(self.rollout.worlds * STEPS as u32 * count)?;
         }
-        Ok(changed)
+        Ok((changed, flagged_worlds))
     }
 
     fn audit(&mut self, capture: &Path, atomic: bool) -> Result<f32> {
@@ -258,13 +287,29 @@ impl Update<'_, '_> {
 }
 
 impl Timing {
+    fn initial_policy(&self, capture: &Path) -> [PathBuf; 2] {
+        if let Some(root) = self.sampling.as_ref().and_then(Sampler::initial_weights) {
+            [root.join("actor"), root.join("critic")]
+        } else {
+            [capture.join("actor/000"), capture.join("critic/000")]
+        }
+    }
+
     fn sample(
         &self,
         update: &mut Update<'_, '_>,
         capture: &Path,
         warmup: bool,
     ) -> Result<(f64, f32, Metrics)> {
-        update.reset(capture)?;
+        let initial = self.initial_policy(capture);
+        update.reset(&initial)?;
+        if warmup && let Some(root) = &self.record_live {
+            for (name, model) in [("actor", &update.actor), ("critic", &update.critic)] {
+                let path = root.join("initial").join(name);
+                fs::create_dir_all(&path)?;
+                model.training.record_initial(&path)?;
+            }
+        }
         let mut metrics = Metrics::default();
         let start = Instant::now();
         let Some(sampler) = &self.sampling else {
@@ -289,6 +334,9 @@ impl Timing {
             if warmup {
                 sampler.check(&update.rollout, i, capture, self.atomic)?;
             }
+            if warmup && let Some(root) = &self.record_live {
+                update.record_live(root, i + 1, metrics.losses)?;
+            }
             if warmup && sampler.seed_only && i + 1 < sampler.updates {
                 update.rollout.audit_finite(true)?;
             }
@@ -304,7 +352,8 @@ impl Timing {
             update.bridge.check_final(&dir, dones)?;
             update.check_witness(&dir, sampler.updates, metrics.losses)?;
         }
-        let change = update.audit_live(capture, sampler.updates)?;
+        let (change, flagged_worlds) = update.audit_live(&initial, sampler.updates)?;
+        metrics.flagged_worlds = flagged_worlds;
         Ok((seconds, change, metrics))
     }
 
@@ -354,36 +403,73 @@ impl Timing {
         if let Some(sampler) = &self.sampling
             && let Some(root) = sampler.learner_inputs()
         {
-            update.check_learner(sampler, capture, root)?;
+            update.check_learner(sampler, capture, root, &self.initial_policy(capture))?;
         }
-        let mut times = Vec::new();
-        let mut delta = 0.0_f32;
-        let mut totals = Metrics::default();
+        if let Some(root) = &self.record_live {
+            let sampler = self
+                .sampling
+                .as_ref()
+                .filter(|s| s.records_own_trajectory() || s.learner_inputs().is_some())
+                .ok_or("recording requires live sampling or a complete learner witness")?;
+            fs::create_dir_all(root.parent().ok_or("missing live directory")?)?;
+            fs::create_dir(root)?;
+            self.sample(&mut update, capture, true)?;
+            fs::write(
+                root.join("worlds.bin"),
+                u32::try_from(self.worlds)?.to_le_bytes(),
+            )?;
+            fs::write(root.join("deterministic.bin"), [u8::from(!self.atomic)])?;
+            fs::write(root.join("updates.bin"), sampler.updates.to_le_bytes())?;
+            println!("Recorded live PPO at {}. Timing disabled.", root.display());
+            return Ok(());
+        }
+        let mut measured = Vec::new();
         for index in 0..=self.samples {
-            let (seconds, change, metrics) = self.sample(&mut update, capture, index == 0)?;
-            delta = delta.max(change);
+            let sample = self.sample(&mut update, capture, index == 0)?;
             if index > 0 {
-                times.push(seconds);
-                totals.falls += metrics.falls;
-                totals.reward += metrics.reward;
-                totals.losses = metrics.losses;
+                measured.push(sample);
             }
         }
-        self.report(times, delta, totals)
+        self.report(measured)
     }
 
-    fn report(&self, mut samples: Vec<f64>, delta: f32, totals: Metrics) -> Result<()> {
+    fn report(&self, measured: Vec<(f64, f32, Metrics)>) -> Result<()> {
+        let mut samples = Vec::with_capacity(measured.len());
+        let mut totals = Metrics::default();
+        let mut delta = 0.0_f32;
+        for (seconds, change, metrics) in &measured {
+            samples.push(*seconds);
+            delta = delta.max(*change);
+            totals.falls += metrics.falls;
+            totals.reward += metrics.reward;
+            totals.losses = metrics.losses;
+        }
         if samples.is_empty() || samples.iter().any(|v| !v.is_finite() || *v <= 0.0) {
             return Err("missing or invalid MJLab update samples".into());
+        }
+        let mode = if self.atomic {
+            "nondeterministic"
+        } else {
+            "deterministic"
+        };
+        // Emit only completed live samples, in acquisition order, after all measurements.
+        if let Some(sampler) = &self.sampling {
+            let worlds = self.worlds;
+            let updates = sampler.updates;
+            let transitions = worlds * STEPS * updates as usize;
+            for (index, (elapsed, change, metrics)) in measured.iter().enumerate() {
+                let sample = index + 1;
+                let reward = metrics.reward / transitions as f64;
+                let falls = metrics.falls;
+                let flags = metrics.flagged_worlds;
+                println!(
+                    "rumoca_mjlab_sample mode={mode} worlds={worlds} updates={updates} sample={sample} transitions={transitions} wall_seconds={elapsed:.9} warmup_updates={updates} mean_reward={reward:.12} falls={falls} max_change={change:e} worlds_with_iteration_flags={flags}"
+                );
+            }
         }
         samples.sort_by(f64::total_cmp);
         let n = samples.len();
         let seconds = (samples[(n - 1) / 2] + samples[n / 2]) * 0.5;
-        let mode = if self.atomic {
-            "nondeterministic reductions"
-        } else {
-            "deterministic reductions"
-        };
         if let Some(sampler) = &self.sampling {
             let updates = f64::from(sampler.updates);
             let transitions = (self.worlds * STEPS) as f64 * updates;
@@ -392,7 +478,7 @@ impl Timing {
                 totals.losses
             );
             println!(
-                "Native MJLab {mode}, {} worlds, {} continuous updates, {n} warmed samples, median {:.3} ms/update ({:.3}–{:.3}), {:.2} transitions/s, mean reward {:.9}, {} falls over {n} samples, max weight change {delta:e}",
+                "Native MJLab {mode} reductions, {} worlds, {} continuous updates, {n} warmed samples, median {:.3} ms/update ({:.3}–{:.3}), {:.2} transitions/s, mean reward {:.9}, {} falls over {n} samples, max weight change {delta:e}",
                 self.worlds,
                 sampler.updates,
                 seconds * 1e3 / updates,
@@ -405,7 +491,7 @@ impl Timing {
             return Ok(());
         }
         println!(
-            "Native MJLab {mode}, {} worlds, {} decisions, {} PPO minibatches, {n} warmed samples, median {:.3} ms ({:.3}–{:.3}), {:.2} transitions/s, max parameter or moment delta {delta:e}",
+            "Native MJLab {mode} reductions, {} worlds, {} decisions, {} PPO minibatches, {n} warmed samples, median {:.3} ms ({:.3}–{:.3}), {:.2} transitions/s, max parameter or moment delta {delta:e}",
             self.worlds,
             STEPS,
             EPOCHS * MINIBATCHES,

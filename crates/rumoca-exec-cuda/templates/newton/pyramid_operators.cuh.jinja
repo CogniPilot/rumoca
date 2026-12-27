@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Adapted from the split solver in NablaEngine, Copyright 2026 The NablaEngine Authors.
+// https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py
+// The binding table checks every input and output extent and scalar type.
+// The only arithmetic here is the application of the emitted point functions.
+{% set sparse_panels = pair_launch.mass_product != "packed" %}
+{% set cached_panels = pair_launch.mass_product == "cached_panels" %}
+{% if sparse_panels %}
+{% if tree_geometries is not defined or "treeParent" not in solve.layout.shapes %}
+{{ fail("Sparse mass products require a checked tree producer and treeParent") }}
+{% endif %}
+{% set shape = solve.layout.shapes["treeParent"][0] %}
+{% set begin = solve.layout.bindings["treeParent"].P.index %}
+{% set panels = cuda_mass_panels(pair_inputs[1][0], 6, solve_blocks.lanes.starts.p[begin:begin+shape]) %}
+{% endif %}
+namespace rumoca_pyramid {
+constexpr unsigned mask = 0xffffffffu;
+constexpr int n = {{ pair_inputs[1][0] }};
+constexpr int first = n < 32 ? n : 32;
+constexpr int tail = n - first;
+
+template<int count> struct Vector {
+    float v[count];
+    __device__ __forceinline__ float operator[](int i) const { return v[i]; }
+};
+
+template<auto owner, int count, typename... Args>
+__device__ __forceinline__ Vector<count> point(Args... args) {
+    const float values[] = {args...};
+    const void* inputs[] = {values};
+    Vector<count> result;
+    void* outputs[] = {result.v};
+    if (owner(inputs,outputs,nullptr)) {
+        #pragma unroll
+        for (auto &value: result.v) value = NAN;
+    }
+    return result;
+}
+__device__ __forceinline__ float add(float a, float b) {
+    return point<RMC_PYRAMID_COMBINE,2>(a,b)[0];
+}
+__device__ __forceinline__ float sub(float a, float b) {
+    return point<RMC_PYRAMID_COMBINE,2>(a,b)[1];
+}
+__device__ __forceinline__ float mul(float a, float b) {
+    return point<RMC_PYRAMID_SCALE,1>(a,b)[0];
+}
+__device__ __forceinline__ float inc(float a, float b, float c) {
+    return point<RMC_PYRAMID_ACCUMULATE,2>(a,b,c)[0];
+}
+__device__ __forceinline__ float dec(float a, float b, float c) {
+    return point<RMC_PYRAMID_ACCUMULATE,2>(a,b,c)[1];
+}
+__device__ __forceinline__ float inv(float x) {
+    return point<RMC_PYRAMID_RECIPROCAL,1>(x)[0];
+}
+__device__ __forceinline__ float broadcast(float x, int from) {
+    return __shfl_sync(mask,x,from);
+}
+__device__ __forceinline__ float sum(float x) {
+    #pragma unroll
+    for (int d=16; d; d>>=1) x = add(x,__shfl_xor_sync(mask,x,d));
+    return x;
+}
+
+constexpr __device__ int lower(int i,int j) { return i*(i+1)/2+j; }
+constexpr int front={% if cached_panels and pair_launch.jacobian_groups %}first*(first+1)/2{% else %}0{% endif %};
+constexpr int packed = n*(n+1)/2;
+
+// A warp owns a single active set. The column scratch is live during
+// factorization only, the projected row buffer only outside that interval.
+struct alignas(16) Column {
+    float rhs, extra[tail ? tail : 1];
+    alignas(16) float coefficient[32];
+};
+
+template<class Exchange> struct Layout {
+    static constexpr int columns = sizeof(Exchange::slot4)/sizeof(Exchange::slot4[0]);
+    static constexpr int blocks = sizeof(Exchange::slot5)/sizeof(Exchange::slot5[0]);
+    static constexpr int width = columns/blocks;
+    static constexpr int capacity = sizeof(Exchange::slot7)/sizeof(float);
+    static constexpr int passes = (capacity+31)/32;
+    static_assert(columns == width*blocks && width <= 32 && passes <= 32);
+    static constexpr bool compact = sizeof(Exchange::slot0) == sizeof(float)*packed;
+    static_assert(compact || sizeof(Exchange::slot0) == sizeof(float)*n*n);
+    static_assert(sizeof(Exchange::slot1) == sizeof(float)*n);
+    static_assert(sizeof(Exchange::slot2) == sizeof(float)*n);
+    static_assert(sizeof(Exchange::slot3) == sizeof(float)*3*columns);
+    static_assert(sizeof(Exchange::slot6) == sizeof(float)*blocks);
+    static_assert(sizeof(Exchange::slot8) == sizeof(float)*capacity);
+    static_assert(n >= 7 && n <= 40 && capacity <= 65535);
+    float mass[packed>front ? packed-front : 1], factor[packed];
+    float x[n], momentum[n], direction[n], product[n];
+    static constexpr int cachedGroups={{ pair_launch.jacobian_groups }};
+{% if pair_launch.jacobian_groups %}
+    alignas(16) float jacobian[3*cachedGroups*width];
+
+    // The compact producer pads the last live vector of every axis.
+    // Never read past that vector, including on a one-column limit.
+    __device__ __forceinline__ void loadJacobian(const Exchange& e,int lane) {
+        const int stop=min(cachedGroups,groups)*3*width;
+        if constexpr(compact && width%4==0) {
+            for(int k=4*lane;k<stop;k+=4*32) {
+                if(k%width < __popcll(support[k/(3*width)]))
+                    *reinterpret_cast<float4*>(jacobian+k)=*reinterpret_cast<const float4*>(e.slot3+k);
+            }
+        } else {
+            for(int k=lane;k<stop;k+=32) {
+                if(k%width < __popcll(support[k/(3*width)])) jacobian[k]=e.slot3[k];
+            }
+        }
+        __syncwarp();
+    }
+{% endif %}
+    __device__ __forceinline__ const float* axisAt(const Exchange& e,int i) const {
+{% if pair_launch.jacobian_groups %}
+        if(i<3*cachedGroups) return jacobian+i*width;
+{% endif %}
+        return e.slot3+i*width;
+    }
+
+    __device__ __forceinline__ float* original() {
+        return front ? factor : mass;
+    }
+    float residual[capacity];
+    union {
+        Column issued[2];
+        float projected[capacity];
+        float sums[32][5];
+    };
+    unsigned long long activeColumns;
+    unsigned long long support[compact ? 32 : blocks];
+    __device__ __forceinline__ unsigned long long maskAt(const Exchange& e,int i) const {
+        if constexpr(compact) if(i>=32) return e.support[i];
+        return support[i];
+    }
+    unsigned short start[blocks];
+    unsigned char edges[blocks];
+    float parameters[n];
+    int groups, rows, limits;
+    __device__ float* matrix() {return factor;}
+    __device__ float* right() {return direction;}
+    __device__ Column* buffers() {return issued;}
+};
+
+// Giving the callee the same block-owned allocation avoids passing
+// unqualified pointers across a call boundary and losing its address space.
+template<class Storage>
+__device__ __forceinline__ Storage& blockStorage() {
+    __shared__ Storage state;
+    return state;
+}
+}

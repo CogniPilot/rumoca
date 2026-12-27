@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Adapted from the split forward schedule in NablaEngine, Copyright 2026 The NablaEngine Authors.
+// https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py
+namespace rumoca_pyramid {
+template<class E>
+__device__ __forceinline__ bool locate(Tree<E>& t,int lane) {
+    auto *shapes=t.manifold.shapes;
+    if(!lane) shapes[0]={};
+    bool ok=true;
+    for(int64_t id=lane+1;id<=geometries;id+=32) {
+        const auto data=apply<11,RMC_PYRAMID_GEOMDATA>(&id);
+        const unsigned body=data[0];
+        if(body==0 || body>bodies) { ok=false; continue; }
+        auto pose=apply<9,RMC_PYRAMID_GEOMPOSE>(t.pose[body-1],data.v+1);
+        #pragma unroll
+        for(int i=0;i<9;++i) shapes[id].pose[i]=pose[i];
+        shapes[id].inverseWeight=data[10];
+        shapes[id].body=body;
+    }
+    __syncwarp();
+    return __all_sync(mask,ok);
+}
+
+template<int capacity>
+static __device__ __noinline__ int collectBatch(Manifold<capacity>& m,int hits,int begin,int batch,int lane) {
+    const unsigned ticket=lane<batch ? m.active[begin+lane] : 0;
+    const unsigned a=ticket&255,b=(ticket>>8)&255;
+    const bool plane=!a;
+    const unsigned floors=__ballot_sync(mask,lane<batch && plane);
+    const bool firstFloor=2*__popc(floors)<batch;
+    Vector<28> points={};
+    if(ticket>>31) points=apply<28,RMC_PYRAMID_MANIFOLD>(m.shapes[a].pose,m.shapes[b].pose,&plane);
+    const int off=plane==firstFloor ? 0 : 4;
+    const int one=points[13], two=points[27];
+    for(int key=1;key<=8;++key) {
+        const bool first=one && one+off==key;
+        const bool second=two && two+off==key;
+        const unsigned append=__ballot_sync(mask,first||second);
+        if(hits+__popc(append)>capacity) return -1;
+        if(first||second) {
+            auto& h=m.points[hits+prefix(append,lane)];
+            #pragma unroll
+            for(int j=0;j<13;++j) h.geometry[j]=first ? points[j] : points[14+j];
+            h.pair=ticket&0x7fffffff;
+        }
+        hits+=__popc(append);
+    }
+    __syncwarp();
+    return hits;
+}
+
+// Preserve broad phase ordering, including the padded candidates that do
+// not reach narrow phase. Each ticket holds the pair, both shapes and a bit
+// telling narrow phase whether there is an exact bounding-sphere overlap.
+template<int capacity>
+__device__ __forceinline__ int scanPairs(Manifold<capacity>& m,int lane) {
+    int count=0,hits=0;
+    bool ok=true;
+    for(int base=1;base<=pairs;base+=32) {
+        const int64_t id=base+lane;
+        unsigned ticket=0;
+        if(id<=pairs) {
+            const auto pair=apply<2,RMC_PYRAMID_PAIRDATA>(&id);
+            const unsigned a=pair[0],b=pair[1];
+            if(a<=geometries && b>0 && b<=geometries) {
+                const float *p=m.shapes[a].pose,*q=m.shapes[b].pose;
+                const float first[]={p[0],p[1],p[2],p[8]},second[]={q[0],q[1],q[2],q[8]};
+                const bool plane=!a;
+                const auto result=apply<2,RMC_PYRAMID_CANDIDATE>(first,second,&plane);
+                if(result[0]) ticket=a|(b<<8)|(unsigned(id)<<16)|(unsigned(result[1])<<31);
+            } else ok=false;
+        }
+        unsigned members=__ballot_sync(mask,ticket!=0);
+        if(ticket) m.active[count+prefix(members,lane)]=ticket;
+        count+=__popc(members);
+        if constexpr(drain && drain+32<pairs) {
+            if(count>=drain) {
+                __syncwarp();
+                #pragma unroll 1
+                for(int start=0;start<drain;start+=32){
+                    hits=collectBatch(m,hits,start,32,lane);
+                    if(hits<0) return -1;
+                }
+                count-=drain;
+                if(lane<count) m.active[lane]=m.active[drain+lane];
+                __syncwarp();
+            }
+        }
+    }
+    __syncwarp();
+    if(!__all_sync(mask,ok)) return -1;
+    for(int start=0;start<count;start+=32) {
+        hits=collectBatch(m,hits,start,min(32,count-start),lane);
+        if(hits<0) return -1;
+    }
+    return hits;
+}
+
+}

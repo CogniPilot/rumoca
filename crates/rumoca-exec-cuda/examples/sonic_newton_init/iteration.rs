@@ -6,7 +6,9 @@
 //! Replay the remaining Newton iterations on the resident solver buffers.
 
 mod occupancy;
+mod profile;
 pub(crate) use occupancy::{Budget, Ownership};
+pub(crate) use profile::LaunchProfile;
 
 use crate::hessian::scatter::Scatter;
 use crate::{
@@ -43,6 +45,18 @@ impl Ownership {
         let Some(worlds) = crate::resident_limits::config().mjlab_live_worlds else {
             return Ok(captured);
         };
+        if let Some(width) = source
+            .launch_profile
+            .and_then(|profile| profile.width(self))
+        {
+            if width > captured {
+                return Err(
+                    format!("{entry} reference width {width} exceeds capacity {captured}").into(),
+                );
+            }
+            println!("Live MJLab {entry} reference width {width} per world (capture {captured})");
+            return Ok(width);
+        }
         let kernel = source.device.get_function(module, entry)?;
         let (threads, blocks) = match self {
             Self::Sparse | Self::Contact => source.device.suggested_launch(kernel, shared_bytes)?,
