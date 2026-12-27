@@ -22,6 +22,7 @@ const MODELS: &[(&str, &str)] = &[
     ("PredictStep", "predict_step"),
     ("LaunchContrast", "launch_contrast"),
     ("LaunchCurve", "launch_curve"),
+    ("LaunchCost", "launch_cost"),
     ("ExplorationRadius", "exploration_radius"),
 ];
 

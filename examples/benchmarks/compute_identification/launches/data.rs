@@ -78,9 +78,13 @@ fn decode(row: &[&str], device: Device) -> Result<Entry> {
                 .ok_or("invalid cyclic work domain")?,
         )
     };
-    let domain = Domain::new(worlds, teams / worlds, team)
-        .filter(|d| d.teams() == teams)
-        .ok_or("invalid work domain")?;
+    // Only cyclic assignments partition equal capacities per world.
+    // A guarded flat launch can have one output per batch coefficient.
+    let domain = match cyclic {
+        Some(grid) if grid.domain().teams() == teams => grid.domain(),
+        Some(_) => return Err("incomplete cyclic capacity".into()),
+        None => Domain::new(1, teams, team).ok_or("invalid work domain")?,
+    };
     let baseline = positive(row[8])?;
     let mut residency = BTreeMap::new();
     for value in row[13].split(',') {
@@ -181,17 +185,79 @@ pub fn check(base: &Dataset, data: &Dataset) -> Result<()> {
     Ok(())
 }
 
+fn median_ns(values: &[u64]) -> Result<f64> {
+    if values.len() < 3 {
+        return Err("need at least three GPU events per partition".into());
+    }
+    let mut ns = values.to_vec();
+    ns.sort_unstable();
+    Ok((ns[(ns.len() - 1) / 2] as f64 + ns[ns.len() / 2] as f64) * 0.5)
+}
+
 impl Series {
     pub fn median(&self, width: u32) -> Result<f64> {
-        let mut ns = self.samples.get(&width).ok_or("unobserved launch")?.clone();
-        if ns.len() < 3 {
-            return Err("need at least three GPU events per partition".into());
+        median_ns(self.samples.get(&width).ok_or("unobserved launch")?)
+    }
+
+    /// Preserve event order until after splitting. Repeated launches in
+    /// one trace measure drift and do not count as independent trials.
+    pub fn windows(&self, width: u32) -> Result<[f64; 3]> {
+        let series = self.samples.get(&width).ok_or("unobserved launch")?;
+        let mut result = [0.; 3];
+        if series.len() >= 9 {
+            for (i, value) in result.iter_mut().enumerate() {
+                *value = median_ns(&series[i * series.len() / 3..(i + 1) * series.len() / 3])?;
+            }
         }
-        ns.sort_unstable();
-        Ok((ns[(ns.len() - 1) / 2] as f64 + ns[ns.len() / 2] as f64) * 0.5)
+        Ok(result)
     }
 
     pub fn base(&self) -> Result<f64> {
         self.median(self.entry.baseline)
     }
+}
+
+#[test]
+fn a_flat_output_count_can_be_smaller_than_the_batch() -> Result<()> {
+    let mut row = [
+        "deterministic",
+        "Fit",
+        "8192",
+        "8",
+        "6",
+        "82",
+        "32",
+        "960",
+        "128",
+        "32",
+        "38",
+        "0",
+        "0",
+        "32:16,128:12",
+        "0",
+        "1",
+        "48",
+        "16",
+        "65536",
+        "102400",
+        "5100",
+    ];
+    let profile = device(&row)?;
+    let map = decode(&row, profile)?;
+    assert_eq!(map.worlds, 8192);
+    assert_eq!(map.domain.teams(), 960);
+    assert_eq!(map.domain.partition(32).unwrap().blocks(), 30);
+    assert_eq!(map.domain.partition(128).unwrap().blocks(), 8);
+    row[7] = "2147483648";
+    assert!(decode(&row, profile).is_err());
+    row[7] = "32769";
+    row[8] = "1";
+    row[9] = "1";
+    row[13] = "1:12";
+    row[15] = "32";
+    row[14] = "128";
+    assert!(decode(&row, profile).is_err());
+    row[7] = "32768";
+    assert_eq!(decode(&row, profile)?.domain.teams(), 32768);
+    Ok(())
 }

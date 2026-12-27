@@ -4,7 +4,7 @@
 use super::{
     Result,
     data::{self, Device, Entry, Key, Series},
-    launch_contrast, launch_curve,
+    launch_contrast, launch_cost, launch_curve,
     model::{Method, Model},
     propose, validate,
 };
@@ -178,4 +178,44 @@ fn validation_can_only_veto_an_existing_proposal_in_its_own_mode() {
     assert!(checks["deterministic"].accepts());
     assert!(!checks["nondeterministic"].accepts());
     assert!(!super::Check::default().accepts());
+}
+
+#[test]
+fn drift_guard_compares_ordered_thirds_before_sorting() -> Result<()> {
+    let mut samples = specimen(&[(128, 100)]);
+    let series = samples.values_mut().next().unwrap();
+    assert_eq!(series.windows(128)?, [0.; 3]);
+    assert!(series.windows(64).is_err());
+    series
+        .samples
+        .insert(64, vec![90, 300, 88, 12, 11, 10, 109, 108, 110, 111]);
+    let thirds = series.windows(64)?;
+    assert_eq!(thirds, [90., 11., 109.5]);
+    let (cost, guard) = launch_cost::apply(0.9, 0.2, 1., &[100.; 3], &thirds).unwrap();
+    assert_eq!(guard, 1.095);
+    assert_eq!(cost, guard);
+    Ok(())
+}
+
+#[test]
+fn short_or_unseen_measurements_retain_the_prediction_penalty() {
+    for (control, observed) in [
+        ([0.; 3], [90.; 3]),
+        ([100.; 3], [0.; 3]),
+        ([0.; 3], [0.; 3]),
+    ] {
+        let (cost, guard) = launch_cost::apply(0.9, 0.2, 1., &control, &observed).unwrap();
+        assert_eq!(guard, 0.);
+        assert!((cost - 0.9 * 0.4_f64.exp()).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn measured_curve_knots_retain_the_more_conservative_ratio() {
+    for (pooled, observation, bound) in [(0.94, 91., 0.94), (0.89, 91., 0.91), (1., 100., 1.)] {
+        let (cost, guard) =
+            launch_cost::apply(pooled, 0.2, 1., &[100.; 3], &[observation; 3]).unwrap();
+        assert_eq!(cost, bound);
+        assert_eq!(guard, observation / 100.);
+    }
 }

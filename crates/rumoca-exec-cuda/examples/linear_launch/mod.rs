@@ -289,7 +289,23 @@ pub(crate) fn partition(
     items: u32,
     baseline: u32,
 ) -> Result<Partition> {
-    let domain = Domain::new(worlds, items, 1).ok_or("invalid scalar map extent")?;
+    let cells = worlds
+        .checked_mul(items)
+        .ok_or("scalar map size overflow")?;
+    batch_partition(driver, function, symbol, worlds, cells, baseline)
+}
+
+/// A guarded scalar map over the entire batch. A coefficient can visit
+/// all worlds in sequence. Only its outer, independent output ID moves.
+pub(crate) fn batch_partition(
+    driver: &CudaDriver,
+    function: CUfunction,
+    symbol: &str,
+    worlds: u32,
+    cells: u32,
+    baseline: u32,
+) -> Result<Partition> {
+    let domain = Domain::new(1, cells, 1).ok_or("invalid scalar map extent")?;
     let grid = Request {
         domain,
         worlds,

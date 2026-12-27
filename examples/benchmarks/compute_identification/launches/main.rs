@@ -9,6 +9,7 @@ mod exploration_radius;
 mod fit_step;
 mod initialize_fit;
 mod launch_contrast;
+mod launch_cost;
 mod launch_curve;
 mod model;
 mod predict_step;
@@ -114,7 +115,7 @@ fn propose(
         for (index, (width, estimate)) in variants.iter().enumerate() {
             writeln!(
                 table,
-                "{}\t{}\t{}\t{}\t{:.7}\t{:.7}\t{:.7}\t{}",
+                "{}\t{}\t{}\t{}\t{:.7}\t{:.7}\t{:.7}\t{}\t{:.7}",
                 key.mode,
                 key.symbol,
                 width,
@@ -122,7 +123,8 @@ fn propose(
                 estimate.ratio,
                 estimate.radius,
                 estimate.cost,
-                index == *chosen
+                index == *chosen,
+                estimate.worst_window,
             )?;
         }
         if *chosen != 0 {
@@ -166,7 +168,7 @@ fn select(model: &Model, base: &Dataset, validation: &Checks) -> Result<()> {
     let mut plan = File::create("map-target.toml")?;
     writeln!(
         table,
-        "mode\tsymbol\tcoordinate\treference_ns\tratio\tradius\tguarded_cost\tselected"
+        "mode\tsymbol\tcoordinate\treference_ns\tratio\tradius\tguarded_cost\tselected\tworst_window"
     )?;
     writeln!(
         plan,

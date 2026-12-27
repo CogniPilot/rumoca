@@ -8,7 +8,7 @@
 use super::{
     Result,
     data::{Dataset, Key, Series},
-    exploration_radius, launch_contrast, launch_curve,
+    exploration_radius, launch_contrast, launch_cost, launch_curve,
     regression::Update,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,12 +79,65 @@ struct Row {
     ratio: f64,
 }
 
+type Points = BTreeMap<u32, [f64; 5]>;
+
+fn interpolate(points: &Points, width: u32, query: [f64; 4]) -> Result<[f64; 3]> {
+    let Some((_, a)) = points
+        .range(..=width)
+        .next_back()
+        .or_else(|| points.first_key_value())
+    else {
+        return Err("empty launch curve".into());
+    };
+    let (_, b) = points
+        .range(width..)
+        .next()
+        .or_else(|| points.last_key_value())
+        .ok_or("empty launch curve")?;
+    let (curve,) =
+        launch_curve::apply(a, b, &query).map_err(|e| format!("launch interpolation {e:?}"))?;
+    Ok(curve)
+}
+
+/// Retain the inflation of each measured time relative to its pooled
+/// median. Interpolation uses the same log weights as the nominal curve.
+#[derive(Default)]
+struct Drift {
+    ratios: Points,
+    windows: BTreeMap<u32, f64>,
+}
+
+impl Drift {
+    fn observe(
+        &mut self,
+        width: u32,
+        ratio: f64,
+        reference: [f64; 3],
+        observed: [f64; 3],
+    ) -> Result<()> {
+        let (upper, worst) = launch_cost::apply(ratio, 0., 0., &reference, &observed)
+            .map_err(|e| format!("launch drift {e:?}"))?;
+        self.ratios
+            .insert(width, [f64::from(width), upper, ratio, ratio, ratio]);
+        if worst > 0. {
+            self.windows.insert(width, worst);
+        }
+        Ok(())
+    }
+
+    fn bound(&self, width: u32, ratio: f64) -> Result<f64> {
+        let query = [f64::from(width), ratio, ratio, ratio];
+        Ok(interpolate(&self.ratios, width, query)?[0].max(ratio))
+    }
+}
+
 pub struct Model {
     pub method: Method,
     pub schedulers: u32,
     pub error: f64,
     pub support: BTreeSet<u32>,
-    anchors: BTreeMap<Key, BTreeMap<u32, [f64; 5]>>,
+    anchors: BTreeMap<Key, Points>,
+    drift: BTreeMap<Key, Drift>,
     direct: Update,
     hybrid: Update,
 }
@@ -120,6 +173,7 @@ impl Model {
             error: 0.0,
             support: BTreeSet::new(),
             anchors: BTreeMap::new(),
+            drift: BTreeMap::new(),
             direct: Update::new(1.0)?,
             hybrid: Update::new(1.0)?,
         };
@@ -162,19 +216,7 @@ impl Model {
             fitted,
         ];
         if let Some(points) = self.anchors.get(key) {
-            let left = points
-                .range(..=width)
-                .next_back()
-                .or_else(|| points.first_key_value());
-            let right = points
-                .range(width..)
-                .next()
-                .or_else(|| points.last_key_value());
-            if let (Some((_, a)), Some((_, b))) = (left, right) {
-                let (curve,) = launch_curve::apply(a, b, &query)
-                    .map_err(|e| format!("launch interpolation {e:?}"))?;
-                out[4..].copy_from_slice(&curve);
-            }
+            out[4..].copy_from_slice(&interpolate(points, width, query)?);
         }
         Ok(out)
     }
@@ -213,12 +255,39 @@ impl Model {
         let (best, errors) = select_method(&losses)?;
         model.method = METHODS[best];
         model.error = errors[best];
+        model.observe_windows(base, probes)?;
         println!(
             "{} calibration contrasts, leave-one-width-out mean absolute log error {errors:.5?}, selected {:?}",
             rows.len(),
             model.method
         );
         Ok(model)
+    }
+
+    fn observe_windows(&mut self, base: &Dataset, probes: &Dataset) -> Result<()> {
+        // Only the residual curves interpolate their measured knots
+        // exactly. Never use the validation traces to choose a cost.
+        if matches!(
+            self.method,
+            Method::Curve | Method::IssueCurve | Method::HybridCurve
+        ) {
+            for (key, series) in base {
+                let control = series.entry.baseline;
+                let reference = series.windows(control)?;
+                let mut drift = Drift::default();
+                drift.observe(control, 1., reference, reference)?;
+                let Some(points) = self.anchors.get(key) else {
+                    continue;
+                };
+                for (&width, point) in points {
+                    if width != control {
+                        drift.observe(width, point[1], reference, probes[key].windows(width)?)?;
+                    }
+                }
+                self.drift.insert(key.clone(), drift);
+            }
+        }
+        Ok(())
     }
 
     pub fn estimate(&self, key: &Key, series: &Series, width: u32) -> Result<Estimate> {
@@ -228,17 +297,37 @@ impl Model {
         let (radius,) = exploration_radius::apply(&features.x, &self.direct.covariance)
             .map_err(|e| format!("launch uncertainty {e:?}"))?;
         let ratio = ratios[self.method as usize];
-        let surcharge = if width == series.entry.baseline {
-            0.0
-        } else {
-            self.error * (1.0 + radius)
-        };
+        let (cost, worst_window) =
+            self.guarded(key, series.entry.baseline, width, ratio, radius)?;
         Ok(Estimate {
             ratios,
             ratio,
             radius,
-            cost: ratio * surcharge.exp(),
+            cost,
+            worst_window,
         })
+    }
+
+    fn guarded(
+        &self,
+        key: &Key,
+        baseline: u32,
+        width: u32,
+        ratio: f64,
+        radius: f64,
+    ) -> Result<(f64, f64)> {
+        if width == baseline {
+            return Ok((1., 0.));
+        }
+        let mut guarded = ratio;
+        if let Some(drift) = self.drift.get(key) {
+            if let Some(&worst) = drift.windows.get(&width) {
+                return Ok((drift.ratios[&width][1], worst));
+            }
+            guarded = drift.bound(width, ratio)?;
+        }
+        launch_cost::apply(guarded, self.error, radius, &[0.; 3], &[0.; 3])
+            .map_err(|e| format!("launch cost {e:?}").into())
     }
 }
 
@@ -247,4 +336,19 @@ pub struct Estimate {
     pub ratio: f64,
     pub radius: f64,
     pub cost: f64,
+    pub worst_window: f64,
+}
+
+#[test]
+fn interpolating_next_to_a_noisy_measurement_cannot_hide_its_drift() -> Result<()> {
+    let mut drift = Drift::default();
+    let control = [100.; 3];
+    drift.observe(128, 1., control, control)?;
+    drift.observe(512, 0.81, control, [79., 81., 121.])?;
+    // 256 lies exactly halfway between the two widths in log space.
+    // The apparent 10% gain becomes a 10% loss at the upper envelope.
+    assert!((drift.bound(256, 0.90)? - 1.10).abs() < 1e-12);
+    assert!(!drift.windows.contains_key(&256));
+    assert_eq!(drift.bound(128, 1.)?, 1.);
+    Ok(())
 }

@@ -41,6 +41,8 @@ encodeLaunchContrast
 LaunchContrast
 encodeLaunchCurve
 LaunchCurve
+guardLaunchCost
+LaunchCost
 banditRadius
 ExplorationRadius
 encodeStageFeatures

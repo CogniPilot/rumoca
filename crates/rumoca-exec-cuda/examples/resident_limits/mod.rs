@@ -44,7 +44,7 @@ pub(crate) struct Config {
     #[arg(long)]
     pub(crate) estimate_time: bool,
     /// Sweep the generated gradient with guarded private buffers.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "profile_maps")]
     pub(crate) calibrate_gradient: bool,
     /// Block width in the hosted PPO gradient only.
     #[arg(long, default_value = "128", value_parser = width)]

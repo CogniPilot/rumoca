@@ -194,6 +194,14 @@ final partial block guard. A scatter already using unordered atomics may
 use different partitions in that mode. A launch with a fixed reduction
 tree, shared temporary storage, or a captured reference width stays fixed.
 
+A map can also have one independent output per coefficient across a
+batch. In MicroDuck, each PPO gradient thread accumulates over the same
+ordered sequence of decisions and worlds whatever the block width. The
+scheduler can change the number of coefficients per block. It cannot
+split or reassociate a coefficient's sum. The matched Warp benchmark
+requires the same learner launch in both engines. Use its reference
+width of 128 threads for that comparison.
+
 Collect a baseline and several widths with the same build, seed, input
 capture, world count and GPU. In the following example, `replay` is a Bash
 array containing the complete working `cargo xtask verify microduck-cuda`
@@ -250,8 +258,19 @@ either reduction mode when its mean absolute percentage error reaches
 or exceeds the error from always predicting the reference time. This
 check never refits the model or uses the validation widths to choose a
 plan. Use a fresh run to measure throughput.
-`ranking.tsv` lists admitted choices and an uncertainty penalty for
-each mode that passed validation.
+`ranking.tsv` shows the predicted time ratio and the cost used to rank
+each choice in each mode that passed validation. The reference costs one.
+For an estimated width, the cost includes a penalty for calibration error
+and distance from the fitted observations. At a measured width that the
+selected curve reproduces exactly, the fitter splits each trace into
+three consecutive groups of launches and compares their median times
+with the corresponding groups in the reference. It uses the larger of
+the pooled ratio and the worst of the three ratios (`worst_window`).
+The fitter interpolates the resulting increase in cost along with the
+curve so nearby estimates inherit the observed drift. The groups share
+a run and cannot establish statistical significance. A zero in that
+column means no direct comparison was made, including when either sample
+has fewer than nine events.
 The scheduler scores total service time for those maps at the observed
 launch counts. Its lower bound applies only to this additive cost.
 
