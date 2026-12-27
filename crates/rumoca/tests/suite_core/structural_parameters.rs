@@ -183,6 +183,31 @@ package Structural
   equation
     der(x) = -x;
   end UnevaluatedRecordDimension;
+  model WhenChoice
+    parameter Real selector = -0.5;
+    parameter Real gain = 2;
+    discrete Real y(start=0, fixed=true);
+  equation
+    when sample(0,1) then
+      if integer(selector)/2 < 0 then
+        y = gain;
+      else
+        y = 0;
+      end if;
+    end when;
+  end WhenChoice;
+  model WhenCheck
+    parameter Real selector = -0.5;
+    parameter Real gain = 2;
+    discrete Real y(start=0, fixed=true);
+  equation
+    when sample(0,1) then
+      if integer(selector)/2 >= 0 then
+        assert(false, "invalid selector");
+      end if;
+      y = gain;
+    end when;
+  end WhenCheck;
 end Structural;
 "#;
 
@@ -203,6 +228,21 @@ fn evaluable(model: &dae::Dae) -> Vec<String> {
     });
     names.sort();
     names
+}
+
+#[test]
+fn a_folded_when_branch_pins_only_its_guard_parameter() {
+    let model = "Structural.WhenCheck";
+    assert_eq!(evaluable(&compile(model)), ["selector"]);
+    assert_eq!(final_value_with(model, &[("gain", 4.0)]), 4.0);
+}
+
+#[test]
+fn an_equal_count_when_branch_keeps_its_guard_tunable() {
+    let model = "Structural.WhenChoice";
+    assert!(evaluable(&compile(model)).is_empty());
+    assert_eq!(final_value_with(model, &[]), 2.0);
+    assert_eq!(final_value_with(model, &[("selector", 1.0)]), 0.0);
 }
 
 #[test]

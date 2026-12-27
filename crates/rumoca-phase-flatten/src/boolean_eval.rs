@@ -52,6 +52,10 @@ impl FlattenScalarAdapter<'_> {
     }
 }
 
+fn is_integer_conversion(function: &ast::ComponentReference) -> bool {
+    matches!(function.parts.as_slice(), [part] if part.subs.is_none() && part.ident.text.as_ref() == "integer")
+}
+
 impl rumoca_eval_ast::ast_scalar::AstScalarContext for FlattenScalarAdapter<'_> {
     fn lookup_integer(&self, expr: &ast::Expression, scope: &str, _depth: usize) -> Option<i64> {
         let ctx = self.ctx?;
@@ -89,9 +93,16 @@ impl rumoca_eval_ast::ast_scalar::AstScalarContext for FlattenScalarAdapter<'_> 
         function: &ast::ComponentReference,
         args: &[ast::Expression],
         scope: &str,
-        _depth: usize,
-        _span: rumoca_core::Span,
+        depth: usize,
+        span: rumoca_core::Span,
     ) -> Option<i64> {
+        // MLS §3.7.2. Keep the caller's lookup policy while evaluating the
+        // operand, including a structural guard inside a when-equation.
+        if is_integer_conversion(function) {
+            let [arg] = args else { return None };
+            let real = rumoca_eval_ast::ast_scalar::eval_real(arg, self, scope, depth)?;
+            return self.coerce_integral_real(rumoca_core::modelica_integer_value(real), span);
+        }
         let ctx = self.ctx?;
         if function.to_string() == "cardinality" {
             return lookup_cardinality(Some(ctx), args, &ast::QualifiedName::from_dotted(scope));
@@ -123,9 +134,14 @@ impl rumoca_eval_ast::ast_scalar::AstScalarContext for FlattenScalarAdapter<'_> 
         function: &ast::ComponentReference,
         args: &[ast::Expression],
         scope: &str,
-        _depth: usize,
-        _span: rumoca_core::Span,
+        depth: usize,
+        span: rumoca_core::Span,
     ) -> Option<f64> {
+        if is_integer_conversion(function) {
+            return self
+                .call_integer(function, args, scope, depth, span)
+                .map(|n| n as f64);
+        }
         if self.structural_only {
             return None;
         }

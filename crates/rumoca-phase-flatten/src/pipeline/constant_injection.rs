@@ -555,7 +555,6 @@ pub(crate) fn eval_const_real_function_with_scope(
         "abs" if args.len() == 1 => eval(&args[0]).map(f64::abs),
         "sign" if args.len() == 1 => eval(&args[0]).map(rumoca_core::modelica_sign),
         "sqrt" if args.len() == 1 => eval(&args[0]).map(f64::sqrt),
-        "integer" if args.len() == 1 => Some(rumoca_core::modelica_integer_value(eval(&args[0])?)),
         _ => None,
     }
 }
@@ -1407,7 +1406,6 @@ pub(crate) fn eval_const_integer_function_with_scope(
         "size" if args.len() == 2 => eval_size_call_with_scope(&args[0], &args[1], ctx, scope),
         "abs" if args.len() == 1 => eval(&args[0]).map(|v| v.abs()),
         "sign" if args.len() == 1 => eval(&args[0]).map(|v| v.signum()),
-        "integer" if args.len() == 1 => eval(&args[0]),
         "max" if args.len() == 2 => Some(eval(&args[0])?.max(eval(&args[1])?)),
         "min" if args.len() == 2 => Some(eval(&args[0])?.min(eval(&args[1])?)),
         "div" if args.len() == 2 => {
