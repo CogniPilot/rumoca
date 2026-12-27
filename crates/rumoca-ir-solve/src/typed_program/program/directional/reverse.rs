@@ -274,7 +274,7 @@ fn body_admitted(program: &TypedProgram, callees: &[SolvePureCallOwner], depth: 
                         && body_admitted(if_true.body(), callees, depth)
                         && body_admitted(otherwise.body(), callees, depth)
                 }
-                // One binder: the reverse counts the passes back down.
+                // Early exits count and reverse the visited prefix on one axis.
                 SolveOperation::Fold {
                     domain,
                     state_captures,
@@ -282,7 +282,7 @@ fn body_admitted(program: &TypedProgram, callees: &[SolvePureCallOwner], depth: 
                     continuation,
                     ..
                 } => {
-                    domain.binders.len() == 1
+                    (continuation.is_none() || domain.binders.len() == 1)
                         && state_captures.is_empty()
                         && body_admitted(transition.body(), callees, depth)
                         && continuation
