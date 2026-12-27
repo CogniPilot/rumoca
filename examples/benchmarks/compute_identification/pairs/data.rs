@@ -7,8 +7,8 @@ use rumoca_pass_schedule::worksharing::{
 };
 use std::{collections::BTreeMap, fs, path::Path};
 
-pub type Plan = [u32; 11];
-pub type Entry = [u32; 7];
+pub type Plan = [u32; 12];
+pub type Entry = [u32; 8];
 
 pub fn columns(plan: Plan, stage: usize) -> Entry {
     let i = stage * 4;
@@ -24,6 +24,7 @@ pub fn columns(plan: Plan, stage: usize) -> Entry {
         } else {
             plan[10]
         },
+        if stage == 0 { 0 } else { plan[11] },
     ]
 }
 

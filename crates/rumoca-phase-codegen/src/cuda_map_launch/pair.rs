@@ -40,6 +40,9 @@ pub struct CudaPairLaunch {
     /// the fixed strided assignment. Both orders preserve each cell's fold.
     pub triangle_rows: u32,
     pub mass_product: MassProduct,
+    /// Number of contact groups to retain in shared memory for repeated
+    /// Jacobian products. Zero reads all groups from the exchange buffer.
+    pub jacobian_groups: u32,
     /// Optional independent band width and unroll for the producer's factor.
     pub producer_pivots: Option<[u32; 2]>,
     /// Number of complete warp batches to accumulate before draining the
@@ -59,6 +62,7 @@ impl Default for CudaPairLaunch {
             pivot_unroll: 2,
             triangle_rows: 0,
             mass_product: MassProduct::Packed,
+            jacobian_groups: 0,
             producer_pivots: None,
             queue_batches: 1,
         }
@@ -75,6 +79,11 @@ pub struct BucketOrder {
 
 impl CudaPairLaunch {
     pub(super) fn validate(self) -> Result<(), CodegenError> {
+        if self.jacobian_groups > 32 {
+            return Err(CodegenError::template(
+                "CUDA contact cache cannot exceed one warp of groups",
+            ));
+        }
         if self.queue_batches > 32 {
             return Err(CodegenError::template(
                 "CUDA prefix queues support at most 32 batches before draining",
@@ -150,6 +159,17 @@ pub(crate) fn triangle_tiles(side: u32, max_rows: u32) -> Result<Value, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn jacobian_prefix_cannot_exceed_one_warp_of_groups() {
+        for jacobian_groups in [0, 1, 32, 33] {
+            let plan = CudaPairLaunch {
+                jacobian_groups,
+                ..Default::default()
+            };
+            assert_eq!(plan.validate().is_ok(), jacobian_groups <= 32);
+        }
+    }
+
     #[test]
     fn validate_each_region_and_the_optional_work_order() {
         let launch = CudaPairLaunch {

@@ -10,15 +10,40 @@ namespace rumoca_pyramid {
 struct Product {
 {% if cached_panels %}
     float row[n];
+{% if pair_launch.jacobian_groups %}
+    // For a cached Jacobian the leading triangle moves into the warp.
+    // Keep a contiguous stripe per lane for coalesced factor resets.
+    float lowerPanel[(front+31)/32];
+{% endif %}
 
     template<class E>
-    __device__ __forceinline__ void load(const Layout<E>& s,int lane) {
+    __device__ __forceinline__ void load(Layout<E>& s,int lane) {
+{% if pair_launch.jacobian_groups %}
+        #pragma unroll
+        for(int offset=0;offset<front;offset+=32)
+            if(offset+lane<front) lowerPanel[offset/32]=s.factor[offset+lane];
+        #pragma unroll
+        for(int j=lane;j<packed-front;j+=32) s.mass[j]=s.factor[front+j];
+        __syncwarp();
+{% endif %}
         if(lane>=n) return;
         #pragma unroll
         for(int j=0;j<n;++j)
-            row[j]=s.mass[lane>=j ? lower(lane,j) : lower(j,lane)];
+            row[j]=s.original()[lane>=j ? lower(lane,j) : lower(j,lane)];
     }
 {% endif %}
+
+    template<class E>
+    __device__ __forceinline__ void restore(Layout<E>& s,int lane) const {
+{% if cached_panels and pair_launch.jacobian_groups %}
+        #pragma unroll
+        for(int offset=0;offset<front;offset+=32)
+            if(offset+lane<front) s.factor[offset+lane]=lowerPanel[offset/32];
+{% endif %}
+        #pragma unroll
+        for(int j=lane;j<packed-front;j+=32) s.factor[front+j]=s.mass[j];
+        __syncwarp();
+    }
 };
 
 template<bool warmPair=false,class E>
@@ -39,7 +64,7 @@ __device__ __forceinline__ void matvec(const Product& plan,Layout<E>& s,const fl
 {% if sparse_panels %}
             if(!(support[start/32] & (1ull<<j))) continue;
 {% endif %}
-            const float value={% if cached_panels %}start==0 ? plan.row[j] : {% endif %}s.mass[i>=j ? lower(i,j) : lower(j,i)];
+            const float value={% if cached_panels %}start==0 ? plan.row[j] : {% endif %}s.mass[(i>=j ? lower(i,j) : lower(j,i))-front];
             if(j&1) {
                 b=inc(value,x[j],b);
                 if constexpr(warmPair) d=inc(value,s.direction[j],d);
@@ -155,11 +180,7 @@ __device__ __forceinline__ bool move(Layout<E>& s,float alpha,int lane) {
 }
 
 template<class E>
-__device__ __forceinline__ int minimize(Layout<E>& s,const E& e,const float* warm,int lane) {
-    Product plan;
-{% if cached_panels %}
-    plan.load(s,lane);
-{% endif %}
+__device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane) {
     float cost=start(plan,s,e,warm,lane);
     gradient(s,e,lane);
     const int maxIterations=static_cast<int>(s.parameters[n-3]);
@@ -168,6 +189,7 @@ __device__ __forceinline__ int minimize(Layout<E>& s,const E& e,const float* war
     while(it<maxIterations) {
         if(reuse) solve<Layout<E>,true>(lane);
         else {
+            plan.restore(s,lane);
             hessian(s,e,lane);
             solve<Layout<E>,false>(lane);
         }
@@ -189,18 +211,19 @@ template<class E>
 __device__ __forceinline__ bool configure(Layout<E>& s,const E& e,int lane) {
     // Load adjacent columns in a single transaction before reusing the
     // diagonal for implicit damping. Both phases use the stored lower half.
+    auto* mass=s.original();
     if constexpr(Layout<E>::compact) {
         #pragma unroll
-        for(int i=lane;i<packed;i+=32) s.mass[i]=e.slot0[i];
+        for(int i=lane;i<packed;i+=32) mass[i]=e.slot0[i];
     } else {
         for(int j=lane;j<n;j+=32)
-            for(int i=0;i<n;++i) if(i>=j) s.mass[lower(i,j)]=e.slot0[i*n+j];
+            for(int i=0;i<n;++i) if(i>=j) mass[lower(i,j)]=e.slot0[i*n+j];
     }
     __syncwarp();
     bool ok=true;
     for(int i=6+lane;i<n;i+=32) {
         const int64_t index=i-5;
-        const void* in[]={&index,s.mass+lower(i,i)};
+        const void* in[]={&index,mass+lower(i,i)};
         Vector<7> values;
         void* out[]={values.v};
         ok &= !RMC_PYRAMID_CONFIG(in,out,nullptr);
@@ -219,12 +242,15 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
     auto& s=blockStorage<Layout<E>>();
     const int lane=threadIdx.x & 31;
     if(!configure(s,e,lane) || !prepare(s,e,lane)) return 1;
-    int steps=minimize(s,e,warm,lane);
+    Product plan;
+{% if cached_panels %}
+    plan.load(s,lane);
+{% endif %}
+    int steps=minimize(plan,s,e,warm,lane);
     // Momentum is the RHS of the implicit system. Only the diagonal of
     // the joint submatrix differs from the free mass.
     for(int i=lane;i<n;i+=32) s.direction[i]=s.momentum[i];
-    for(int k=lane;k<packed;k+=32) s.factor[k]=s.mass[k];
-    __syncwarp();
+    plan.restore(s,lane);
     for(int i=lane+6;i<n;i+=32) s.factor[lower(i,i)]=s.parameters[i-6];
     __syncwarp();
     solve<Layout<E>,false>(lane);

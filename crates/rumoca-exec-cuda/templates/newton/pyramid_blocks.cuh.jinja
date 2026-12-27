@@ -48,6 +48,9 @@ __device__ __forceinline__ bool prepare(Layout<E>& s,const E& e,int lane) {
     const auto high=__reduce_or_sync(mask,static_cast<unsigned>(touched>>32));
     if(!lane) s.activeColumns=low|(static_cast<unsigned long long>(high)<<32);
     __syncwarp();
+{% if pair_launch.jacobian_groups %}
+    s.loadJacobian(e,lane);
+{% endif %}
     return total == rows;
 }
 
@@ -67,7 +70,7 @@ template<bool both,class E>
 __device__ __forceinline__ float2 dot(const Layout<E>& s,const E& e,const float* v,int g,int axis) {
     constexpr int width=Layout<E>::width;
     const int count=__popcll(s.maskAt(e,g));
-    const float* j=e.slot3+(3*g+axis)*width;
+    const float* j=s.axisAt(e,3*g+axis);
     Projection<both> p={};
     if constexpr(Layout<E>::compact && width%4==0) {
         #pragma unroll
@@ -148,8 +151,20 @@ __device__ __forceinline__ void partials(Layout<E>& s,const E& e,int lane,int ba
 }
 
 template<class E>
+__device__ __forceinline__ float accumulateColumn(const Layout<E>& s,const E& e,int base,
+                                                 int g,unsigned long long bit,float value) {
+    constexpr int width=Layout<E>::width;
+    const auto bits=s.maskAt(e,g);
+    if(!(bits&bit)) return value;
+    const int k=__popcll(bits&(bit-1));
+    const auto* j=s.axisAt(e,3*g)+k;
+    const auto* f=s.sums[g-base];
+    return add(value,point<RMC_PYRAMID_TRANSPOSETERM,1>(
+        f[0],f[1],f[2],j[0],j[width],j[2*width])[0]);
+}
+
+template<class E>
 __device__ __forceinline__ float gradient(Layout<E>& s,const E& e,int lane) {
-    constexpr int width = Layout<E>::width;
     float values[(n+31)/32]={};
     for(int base=0;base<s.groups;base+=32) {
         partials<false>(s,e,lane,base);
@@ -159,16 +174,17 @@ __device__ __forceinline__ float gradient(Layout<E>& s,const E& e,int lane) {
             const auto bit=1ull<<i;
             float value=values[start/32];
             if(i<n && (s.activeColumns&bit)) {
-                for(int g=base;g<min(base+32,s.groups);++g) {
-                    const auto bits=s.maskAt(e,g);
-                    if(bits&bit) {
-                        const int k=__popcll(bits&(bit-1));
-                        const auto* j=e.slot3+3*width*g+k;
-                        const auto* f=s.sums[g-base];
-                        value=add(value,point<RMC_PYRAMID_TRANSPOSETERM,1>(
-                            f[0],f[1],f[2],j[0],j[width],j[2*width])[0]);
+{% if pair_launch.jacobian_groups %}
+                if(s.groups<=Layout<E>::cachedGroups) {
+                    #pragma unroll
+                    for(int g=0;g<Layout<E>::cachedGroups;++g) {
+                        if(g>=s.groups) break;
+                        value=accumulateColumn(s,e,0,g,bit,value);
                     }
-                }
+                } else
+{% endif %}
+                for(int g=base;g<min(base+32,s.groups);++g)
+                    value=accumulateColumn(s,e,base,g,bit,value);
             }
             values[start/32]=value;
         }
@@ -209,7 +225,7 @@ __device__ __forceinline__ void accumulateBand(Layout<E>& s,const E& e,int base,
         while(group) {
             const int h = base+__ffs(group)-1;
             group &= group-1;
-            const auto* j=e.slot3+3*width*h;
+            const auto* j=s.axisAt(e,3*h);
             const auto* w=s.sums[h-base];
             const auto c=point<RMC_PYRAMID_APPLYCURVATURE,3>(w[0],w[1],w[2],w[3],w[4],
                     j[l],j[width+l],j[2*width+l]);
@@ -260,8 +276,7 @@ __device__ __forceinline__ void block(Layout<E>& s,const E& e,int base,
 }
 template<class E>
 __device__ __forceinline__ void hessian(Layout<E>& s,const E& e,int lane) {
-    for (int i=lane;i<packed;i+=32) s.factor[i]=s.mass[i];
-    __syncwarp();
+
     // Leading hinge limits arrive in DOF order with one distinct diagonal per entry.
     for(int g=lane;g<s.limits;g+=32) {
         const int i=e.slot4[g*Layout<E>::width]-1;

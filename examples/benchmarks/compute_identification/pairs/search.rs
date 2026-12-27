@@ -16,6 +16,10 @@ pub struct Proposal {
     pub scored: usize,
 }
 
+// Cache size only affects the consumer. One warp can index at most one
+// support word per lane without starting another group batch.
+const GROUP_COUNTS: [u32; 7] = [0, 4, 8, 12, 16, 24, 32];
+
 struct Options {
     entries: Vec<Entry>,
     costs: Vec<u64>,
@@ -28,7 +32,7 @@ fn shapes(base: &Trial, stage: usize, ordering: [u32; 3]) -> BTreeSet<Entry> {
     let [bins, span, product] = ordering;
     let mut shapes = BTreeSet::new();
     let mut prototype = anchor;
-    prototype[4..].copy_from_slice(&ordering);
+    prototype[4..7].copy_from_slice(&ordering);
     shapes.insert(prototype);
     let extents = if stage == 0 {
         vec![0, 1, 2, 4, 8]
@@ -40,18 +44,35 @@ fn shapes(base: &Trial, stage: usize, ordering: [u32; 3]) -> BTreeSet<Entry> {
     let bounds = base
         .device
         .bounds(base.worlds(), base.used[stage][1], anchor[2]);
-    for &bound in &bounds {
-        for &tile in &extents {
-            for band in [2, 4, 8, 16, 32] {
-                for unroll in [1, 2, 4, 8] {
-                    if band <= width && unroll <= band {
-                        shapes.insert([band, unroll, bound, tile, bins, span, product]);
-                    }
-                }
+    let caches = if stage == 0 {
+        &[0][..]
+    } else {
+        &GROUP_COUNTS[..]
+    };
+    for [band, unroll] in pivot_choices(width) {
+        for &bound in &bounds {
+            for &tile in &extents {
+                shapes.extend(
+                    caches
+                        .iter()
+                        .map(|&groups| [band, unroll, bound, tile, bins, span, product, groups]),
+                );
             }
         }
     }
     shapes
+}
+
+fn pivot_choices(width: u32) -> impl Iterator<Item = [u32; 2]> {
+    [2, 4, 8, 16, 32]
+        .into_iter()
+        .filter(move |&n| n <= width)
+        .flat_map(|band| {
+            [1, 2, 4, 8]
+                .into_iter()
+                .take_while(move |&n| n <= band)
+                .map(move |n| [band, n])
+        })
 }
 
 fn variants(
@@ -87,7 +108,7 @@ fn compose(a: Entry, b: Entry) -> Plan {
     debug_assert_eq!(a[4..6], b[4..6]);
     debug_assert_eq!(a[6], b[6].min(1));
     [
-        a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], a[4], a[5], b[6],
+        a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], a[4], a[5], b[6], b[7],
     ]
 }
 
@@ -99,9 +120,12 @@ fn isolate_layout(
     seen: &BTreeSet<Plan>,
     models: &[Model; 2],
 ) -> Result<Option<Proposal>> {
-    for product in 0..3 {
+    let products = (0..3).map(|product| [product, base[11]]);
+    // Pair an uncached control with a middle-sized prefix. All other
+    // extents stay in the global search and the single-change probes.
+    for layout in products.chain([[2, 0], [2, 12]]) {
         let mut plan = base;
-        plan[10] = product;
+        plan[10..].copy_from_slice(&layout);
         if !seen.contains(&plan) {
             let estimate = [
                 models[0].predict(columns(plan, 0))?,
@@ -129,6 +153,9 @@ fn single_changes(base: &Trial, center: Plan, orders: &BTreeSet<[u32; 2]>) -> BT
         for shape in shapes(base, stage, order) {
             let mut plan = center;
             plan[4 * stage..4 * stage + 4].copy_from_slice(&shape[..4]);
+            if stage == 1 {
+                plan[11] = shape[7];
+            }
             if plan.iter().zip(center).filter(|(a, b)| **a != *b).count() == 1 {
                 plans.insert(plan);
             }

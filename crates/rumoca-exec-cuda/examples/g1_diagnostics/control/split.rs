@@ -133,11 +133,18 @@ pub(super) fn execute(
         // timings out of the external comparison, which uses a host stopwatch.
         let mut timer = driver.graph_timer()?;
         let mut whole = String::from("round\tns\n");
-        for round in 0..17 {
-            let elapsed = unsafe { timer.measure(&graph, CUstream::null())? };
-            if round > 1 {
-                writeln!(whole, "{}\t{}", round - 1, elapsed.as_nanos())?;
+        // A one-world replay can finish dozens of times before the clock
+        // ramps up. Give each fixture the same minimum warm-up duration.
+        let mut warm = Duration::ZERO;
+        for round in 0..4096 {
+            warm += unsafe { timer.measure(&graph, CUstream::null())? };
+            if round >= 4 && warm >= Duration::from_millis(100) {
+                break;
             }
+        }
+        for round in 1..=63 {
+            let elapsed = unsafe { timer.measure(&graph, CUstream::null())? };
+            writeln!(whole, "{round}\t{}", elapsed.as_nanos())?;
         }
         let samples = unsafe { pair.profile(driver, args.worlds, &buffers, 6)? };
         for (round, record) in samples.iter().enumerate().skip(1) {

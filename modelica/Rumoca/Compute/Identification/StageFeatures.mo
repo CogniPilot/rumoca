@@ -2,7 +2,7 @@
 // Copyright 2026 CogniPilot Foundation.
 within Rumoca.Compute.Identification;
 model StageFeatures "Features for prediction of a compiled stage on a known device"
-  input Real plan[7] = {1,1,1,1,1,1,0};
+  input Real plan[8] = {1,1,1,1,1,1,0,0};
   input Real device[6] = {32,1,1,1,1,1};
   input Real allocation[4] = ones(4);
   input Real projection[31,13] = zeros(31,13);

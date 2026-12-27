@@ -173,13 +173,18 @@ __device__ __forceinline__ void peel(float* factor,float* rhs,Column* columns,in
             for(int j=k+1;j<=i;++j)
                 head[lower(i,j)]=dec(a,head[lower(j,k)],head[lower(i,j)]);
         }
-        #pragma unroll
-        for(int j=0;j<first;++j)
-            values[j]=dec(side[k],broadcast(side[k],j),values[j]);
     }
-    columns[0].coefficient[lane]=0;
-    columns[1].coefficient[lane]=0;
     __syncwarp();
+    #pragma unroll
+    for(int j=0;j<first;++j) {
+        #pragma unroll
+        for(int k=0;k<tail;++k)
+            values[j]=dec(side[k],factor[lower(tail+j,k)],values[j]);
+    }
+
+    // A cyclic shift puts the pivot RHS and its first three trailing
+    // coefficients in the same aligned transaction. The entire warp
+    // publishes each column before any lane consumes it.
     float diagonal=values[0];
     #pragma unroll
     for(int base=0;base<first;base+=band) {
@@ -187,18 +192,30 @@ __device__ __forceinline__ void peel(float* factor,float* rhs,Column* columns,in
         for(int k=base;k<min(first,base+band);++k) {
             auto& b=columns[k&1];
             const auto d=point<RMC_PYRAMID_PIVOT,2>(broadcast(diagonal,k));
+            const int shift=(lane-k)&31;
+            const float solved=mul(y,d[1]);
             const float element=lane>k ? mul(values[0],d[1]) : 0;
-            if(lane>k) b.coefficient[lane-k-1]=element;
+            b.coefficient[shift]=lane==k ? solved : element;
             if(lane>=k) factor[lower(row,tail+k)]=lane==k ? d[0] : element;
             diagonal=dec(element,element,values[1]);
             if(lane==k) {
                 invRow=d[1];
-                y=mul(y,invRow);
-                b.rhs=y;
+                y=solved;
             }
             __syncwarp();
-            y=dec(element,b.rhs,y);
-            slide(values,b,element,base);
+            const float4 head=*reinterpret_cast<const float4*>(b.coefficient);
+            y=dec(element,head.x,y);
+            values[0]=dec(element,head.y,values[1]);
+            values[1]=dec(element,head.z,values[2]);
+            values[2]=dec(element,head.w,values[3]);
+            #pragma unroll
+            for(int j=4;j<first-base;j+=4) {
+                const float4 c=*reinterpret_cast<const float4*>(b.coefficient+j);
+                values[j-1]=dec(element,c.x,values[j]);
+                values[j]=dec(element,c.y,values[j+1]);
+                values[j+1]=dec(element,c.z,values[j+2]);
+                values[j+2]=dec(element,c.w,values[j+3]);
+            }
         }
     }
     __syncwarp();

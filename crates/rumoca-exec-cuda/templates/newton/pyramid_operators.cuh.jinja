@@ -65,6 +65,7 @@ __device__ __forceinline__ float sum(float x) {
 }
 
 constexpr __device__ int lower(int i,int j) { return i*(i+1)/2+j; }
+constexpr int front={% if cached_panels and pair_launch.jacobian_groups %}first*(first+1)/2{% else %}0{% endif %};
 constexpr int packed = n*(n+1)/2;
 
 // A warp owns a single active set. The column scratch is live during
@@ -89,8 +90,39 @@ template<class Exchange> struct Layout {
     static_assert(sizeof(Exchange::slot6) == sizeof(float)*blocks);
     static_assert(sizeof(Exchange::slot8) == sizeof(float)*capacity);
     static_assert(n >= 7 && n <= 40 && capacity <= 65535);
-    float mass[packed], factor[packed];
+    float mass[packed>front ? packed-front : 1], factor[packed];
     float x[n], momentum[n], direction[n], product[n];
+    static constexpr int cachedGroups={{ pair_launch.jacobian_groups }};
+{% if pair_launch.jacobian_groups %}
+    alignas(16) float jacobian[3*cachedGroups*width];
+
+    // The compact producer pads the last live vector of every axis.
+    // Never read past that vector, including on a one-column limit.
+    __device__ __forceinline__ void loadJacobian(const Exchange& e,int lane) {
+        const int stop=min(cachedGroups,groups)*3*width;
+        if constexpr(compact && width%4==0) {
+            for(int k=4*lane;k<stop;k+=4*32) {
+                if(k%width < __popcll(support[k/(3*width)]))
+                    *reinterpret_cast<float4*>(jacobian+k)=*reinterpret_cast<const float4*>(e.slot3+k);
+            }
+        } else {
+            for(int k=lane;k<stop;k+=32) {
+                if(k%width < __popcll(support[k/(3*width)])) jacobian[k]=e.slot3[k];
+            }
+        }
+        __syncwarp();
+    }
+{% endif %}
+    __device__ __forceinline__ const float* axisAt(const Exchange& e,int i) const {
+{% if pair_launch.jacobian_groups %}
+        if(i<3*cachedGroups) return jacobian+i*width;
+{% endif %}
+        return e.slot3+i*width;
+    }
+
+    __device__ __forceinline__ float* original() {
+        return front ? factor : mass;
+    }
     float residual[capacity];
     union {
         Column issued[2];

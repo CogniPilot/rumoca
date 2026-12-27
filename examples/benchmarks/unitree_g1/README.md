@@ -100,12 +100,24 @@ warp, using the parent table in the Modelica model. The cached variant
 also retains the first panel's coefficients across Newton iterations.
 All three keep the pivot order and the complete triangle for Cholesky.
 
+The next control compares zero and twelve cached Jacobian groups under
+`cached_panels`. The consumer can retain the leading mass triangle in
+registers, use the freed shared memory for the contact Jacobian and read
+any remaining groups from the exchange buffer. The same solve covers
+both parts. Set `jacobian_groups` in `[cuda_maps.pair]` to an integer
+from 0 (default) through 32. More cached groups can reduce residency.
+
 Later trials combine the two stages' estimated costs and also test local
 changes around the best checked plan. The estimator learns allocation and
-duration from measured launches. The eleven choices include pivot grouping,
+duration from measured launches. The twelve choices include pivot grouping,
 unrolling and requested residency for each stage, queue capacity, triangular
-tile height, two work ordering fields and the mass product.
+tile height, two work ordering fields, the mass product and the contact
+cache size. Only the consumer cost depends on the cache size. The search
+tests 0, 4, 8, 12, 16, 24 and 32 groups without rescoring the producer.
 
+For each fixture the tuner warms up the intact graph for at least five
+calls and 100 ms of device time, capped at 4,096 calls. It uses the median
+of the next 63 calls. Each trial's `graph.tsv` retains every timed sample.
 Inspect `measured.tsv` for each trial's elapsed time divided by the baseline.
 Smaller is faster. Only a checked plan with no measured slowdown on any
 supplied case can replace the baseline in `deployment.toml`. These timings
