@@ -142,10 +142,25 @@ fn check_policy(driver: &CudaDriver, module: CUmodule, q: &[f32; NQ]) -> Result<
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let cubin = args.next().ok_or("missing cubin")?;
-    let q = home(Path::new(&args.next().ok_or("missing Data.mo")?))?;
+    let mode = args.next().ok_or("missing Data.mo or --objective")?;
+    let objective = mode == "--objective";
     let driver = CudaDriver::new()?;
     driver.in_context(|| {
         let module = driver.load_cubin(Path::new(&cubin))?;
+        if objective {
+            let _source = args.next().ok_or("missing tree inputs")?;
+            let n = args
+                .next()
+                .ok_or("missing world count")?
+                .to_string_lossy()
+                .parse()?;
+            if !args.next().is_some_and(|s| s == "--walking") {
+                return Err("missing --walking".into());
+            }
+            let root = args.next().ok_or("missing task directory")?;
+            return g1_sensitivity::objective::check(&driver, module, n, Path::new(&root), args);
+        }
+        let q = home(Path::new(&mode))?;
         check_policy(&driver, module, &q)?;
         if let Some(dir) = args.next() {
             let n = args

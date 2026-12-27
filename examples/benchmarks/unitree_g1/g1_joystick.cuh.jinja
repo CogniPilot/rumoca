@@ -1,0 +1,10 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation. #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_WALK" %}
+{%- set signatures = [
+    ("CLOCK", ["real"], [[9]], "real", [18], false),
+    ("REFERENCE", ["real","real"], [[36],[35]], "real", [2], false),
+    ("EVALUATE", ["real","real","real","real"], [[627],[72],[18],[2]], "real", [225], false)
+] %}
+{%- set reverse_operators = ["EVALUATE"] %}

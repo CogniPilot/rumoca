@@ -48,14 +48,22 @@ impl Layout {
     }
 }
 
-struct Pool<'d> {
+pub(super) struct Pool<'d> {
     driver: &'d CudaDriver,
     n: usize,
     allocations: Vec<Ptr>,
 }
 
-impl Pool<'_> {
-    fn rows(&mut self, width: usize) -> Result<Ptr> {
+impl<'d> Pool<'d> {
+    pub(super) fn new(driver: &'d CudaDriver, n: usize) -> Self {
+        Self {
+            driver,
+            n,
+            allocations: Vec::new(),
+        }
+    }
+
+    pub(super) fn rows(&mut self, width: usize) -> Result<Ptr> {
         let len = width
             .checked_mul(self.n)
             .ok_or("interval buffer overflow")?;
@@ -123,11 +131,7 @@ impl<'d> Interval<'d> {
             return Err("invalid interval shape".into());
         }
         let layout = Layout::load(driver, module)?;
-        let mut pool = Pool {
-            driver,
-            n,
-            allocations: vec![],
-        };
+        let mut pool = Pool::new(driver, n);
         let seed = pool.rows(4 * STATE)?;
         let status = pool.rows(4)?;
         let dual = pool.rows(layout.dual)?;

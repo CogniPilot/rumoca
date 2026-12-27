@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+extern "C" __global__ void rmc_task(
+    const float* features, const float* parameters, const float* cotangent,
+    float* values, float* gradient, unsigned* status, unsigned count) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=count) return;
+    const float *x=features+627u*i, *p=parameters+72u*i;
+    float clock[18], target[2], dp[72], dc[18], dt[2];
+    const void* ci[]={p+63};
+    void* co[]={clock};
+    const void* ti[]={x,x+36};
+    void* to[]={target};
+    int rc=RMC_WALK_CLOCK(ci,co,nullptr);
+    if(!rc) rc=RMC_WALK_REFERENCE(ti,to,nullptr);
+    const void* in[]={x,p,clock,target,cotangent+225u*i};
+    void* out[]={values+225u*i,gradient+627u*i,dp,dc,dt};
+    if(!rc) rc=RMC_WALK_EVALUATE_VJP(in,out,nullptr);
+    status[i]=rc;
+}

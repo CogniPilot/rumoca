@@ -37,6 +37,12 @@ const RETURNS: &[(&str, u64)] = &[
     ("grad_q", 36),
     ("grad_v", 35),
     ("grad_u", 29),
+    ("features", 627),
+    ("context", 72),
+    ("cot_task", 225),
+    ("task", 225),
+    ("grad_reward", 627),
+    ("grad_task", 627),
 ];
 const CONSTANTS: &str = "2621b0e51e7c3ea3e1c7dcb05bcc9ffbbf816f7c76fe68c7f2ea676d95e6f7b0";
 
@@ -124,6 +130,8 @@ pub(crate) fn check(capture: &Capture, inputs: &Path, out: &Path, worlds: u32) -
     );
     let meta = fields(&fs::read_to_string(out.join("forest.tsv"))?, "key\tvalue")?;
     for (key, expected) in [
+        ("task.recipe", "demos/joystick_early"),
+        ("task.matmul", "highest"),
         ("engine", "forest"),
         ("consts_sha256", CONSTANTS),
         ("iterations", "10"),

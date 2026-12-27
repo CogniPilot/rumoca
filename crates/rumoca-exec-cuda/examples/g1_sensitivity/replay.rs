@@ -13,7 +13,7 @@ use std::{fs, path::Path};
 const TICKS: usize = 4;
 const RECORD: usize = STATE + NV + 4;
 
-fn read(dir: &Path, key: &str, count: usize) -> Result<Vec<f32>> {
+pub(super) fn read(dir: &Path, key: &str, count: usize) -> Result<Vec<f32>> {
     let file = dir.join(format!("{key}.bin"));
     let bytes = fs::read(&file)?;
     let values = bytes
@@ -44,7 +44,7 @@ fn gather(dir: &Path, n: usize, keys: &[(&str, usize)]) -> Result<Vec<f32>> {
 }
 
 #[derive(Default)]
-struct Delta {
+pub(super) struct Delta {
     error: f64,
     norm: f64,
     max: f64,
@@ -53,7 +53,7 @@ struct Delta {
     changed: usize,
 }
 impl Delta {
-    fn update(&mut self, k: usize, a: f32, b: f32) {
+    pub(super) fn update(&mut self, k: usize, a: f32, b: f32) {
         let diff = (f64::from(a) - f64::from(b)).abs();
         let scaled = diff / (1. + f64::from(b.abs()));
         self.error += diff * diff;
@@ -71,7 +71,13 @@ impl Delta {
     fn identical(&self) -> bool {
         self.changed == 0 && self.error.is_finite()
     }
-    fn report(&self, key: &str) {
+    pub(super) fn within(&self, relative: f64, floor: f64) -> bool {
+        self.error.is_finite()
+            && self.norm.is_finite()
+            && self.scaled < relative
+            && (self.relative() < relative || self.scaled < floor)
+    }
+    pub(super) fn report(&self, key: &str) {
         println!(
             "{key} relL2={:.5e} max={:.5e} scaled={:.5e} changed={} worst={:?}",
             self.relative(),
@@ -327,6 +333,24 @@ pub(crate) fn compare(
 #[cfg(test)]
 mod tests {
     use super::Delta;
+
+    #[test]
+    fn task_tolerance_checks_both_the_peak_and_the_group_error() {
+        let mut group = Delta::default();
+        group.update(0, 1e-7, 0.);
+        assert!(group.within(1e-4, 1e-6));
+        group.update(1, 3e-6, 0.);
+        assert!(!group.within(1e-4, 1e-6));
+        group.update(2, 100., 100.);
+        assert!(group.within(1e-4, 1e-6));
+        group.update(3, 2e-4, 0.);
+        assert!(!group.within(1e-4, 1e-6));
+        for value in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            let mut invalid = Delta::default();
+            invalid.update(0, value, value);
+            assert!(!invalid.within(1e-4, 1e-6));
+        }
+    }
 
     #[test]
     fn exact_replay_rejects_one_ulp_signed_zero_and_matching_nonfinite_values() {

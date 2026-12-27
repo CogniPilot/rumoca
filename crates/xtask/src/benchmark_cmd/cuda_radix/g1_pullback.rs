@@ -17,6 +17,7 @@ use std::{
 };
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
+#[command(group(clap::ArgGroup::new("execution").args(["step", "objective"])))]
 pub(crate) struct Args {
     /// Fresh build directory.
     output: PathBuf,
@@ -36,8 +37,11 @@ pub(crate) struct Args {
     /// Exercise the complete implicit step, including contacts.
     #[arg(long)]
     step: bool,
+    /// Exercise the walking reward, observation and drive operators.
+    #[arg(long, conflicts_with = "step")]
+    objective: bool,
     /// Checked Nabla g1 capture from the reference command. Enables a four-step VJP comparison.
-    #[arg(long, requires = "step", conflicts_with = "compile_only")]
+    #[arg(long, requires = "execution", conflicts_with = "compile_only")]
     reference: Option<PathBuf>,
     /// Also compare the walking recipe on the same inputs (joystick-gradient capture).
     #[arg(long, requires = "reference")]
@@ -48,7 +52,7 @@ pub(crate) struct Args {
     #[arg(long, requires = "step")]
     deployment: Option<PathBuf>,
     /// Recheck the existing step cubin on another trace without compiling.
-    #[arg(long,requires="step",conflicts_with_all=["compile_only","deployment"])]
+    #[arg(long,requires="execution",conflicts_with_all=["compile_only","deployment"])]
     replay: bool,
 }
 
@@ -118,6 +122,35 @@ fn operators(root: &Path, args: &Args) -> Result<()> {
     )
 }
 
+fn objective(root: &Path, args: &Args) -> Result<()> {
+    let target = args.output.join("target");
+    let fixture = root.join("examples/benchmarks/unitree_g1");
+    let binding = "g1_joystick.cuh";
+    prepare_resident_target(
+        root,
+        &fixture,
+        &target,
+        CallPrecision::Binary32Wide,
+        binding,
+        &[],
+    )?;
+    let entry = target.join(format!("{binding}.jinja"));
+    let source = fs::read_to_string(&entry)?;
+    let ports = fs::read_to_string(fixture.join("first_order/task_ports.cuh.jinja"))?;
+    fs::write(
+        entry,
+        format!("{{% set project_primal_calls = true %}}\n{source}\n{ports}"),
+    )?;
+    let sources = g1::sources(root, &args.output, &args.msl, args.full_source_roots)?;
+    compile_with_roots(
+        &args.compiler,
+        &args.output,
+        &fixture,
+        "G1Joystick",
+        &sources.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
+    )
+}
+
 fn step(root: &Path, args: &Args) -> Result<()> {
     let fixture = root.join("examples/benchmarks/unitree_g1");
     let policy = fixture.join("deployments/rtx3090-adjoint.toml");
@@ -156,6 +189,10 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
         step(root, args)?;
         split_compile(&mut command);
         command.arg("--Ofast-compile=mid");
+    } else if args.objective {
+        objective(root, args)?;
+        split_compile(&mut command);
+        command.arg("--Ofast-compile=mid");
     } else {
         operators(root, args)?;
     }
@@ -164,7 +201,11 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
         command
             .args(["-std=c++17", "-x", "cu", "--fmad=false", "--cubin"])
             .arg(format!("-arch={}", args.arch))
-            .arg(args.output.join("generated/g1_tree.cuh"))
+            .arg(args.output.join(if args.objective {
+                "generated/g1_joystick.cuh"
+            } else {
+                "generated/g1_tree.cuh"
+            }))
             .arg("-o")
             .arg(cubin),
     )?;
@@ -179,6 +220,8 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
 pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     let (artifact, example) = if args.step {
         ("adjoint.cubin", "g1_adjoint")
+    } else if args.objective {
+        ("objective.cubin", "g1_adjoint")
     } else {
         ("pullback.cubin", "check_pullbacks")
     };
@@ -205,8 +248,16 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
             "--",
         ])
         .arg(cubin.canonicalize()?);
-    if args.step {
-        command.arg(root.join("modelica/packs/RumPakStd/Entities/UnitreeG1/Data.mo"));
+    if args.step || args.objective {
+        if args.step {
+            command.arg(root.join("modelica/packs/RumPakStd/Entities/UnitreeG1/Data.mo"));
+        } else {
+            command.arg("--objective");
+            ensure!(
+                args.walking_reference.is_some(),
+                "objective replay requires --reference and --walking-reference"
+            );
+        }
         if let Some(path) = args.reference.as_deref() {
             let capture = reference::inspect(path, args.worlds, false)?;
             capture.check_exact_adjoint()?;

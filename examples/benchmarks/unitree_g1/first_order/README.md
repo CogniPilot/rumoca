@@ -160,6 +160,51 @@ the toolchain, device or reference version. These are synthetic dynamics
 tests. They exclude observation history, policy, rewards, resets, optimizer
 updates and measurements of training throughput.
 
+### Walking reward and observations
+
+[The Modelica task](../G1Joystick.mo) consumes the final motion from a
+forest step, a previous and a proposed action, sampled episode parameters,
+a gait clock and a stride velocity. The pinned `joystick_early` demo
+enables 23 reward terms including the arm curriculum. Use the same
+checked captures as the dynamics comparison.
+
+```bash
+task=(verify cuda-g1-pullback "$out/task" --objective --compiler "$RUMOCA"
+      --msl "$MSL" --nvcc "$(command -v nvcc)")
+cargo xtask "${task[@]}" --compile-only
+for n in 1 4096
+do
+    cargo xtask "${task[@]}" --replay --reference "$out/states-$n" --worlds "$n" \
+        --walking-reference "$out/forest-$n"
+done
+```
+
+The 225 outputs include the weighted terms, termination penalty, total
+reward, termination flag, 170 critic features and 29 motor targets. Check
+two reverse products with respect to all 627 input values. One seeds only
+the total reward. The other seeds every output independently. The gait
+clock and frozen arm targets stay fixed in the backward pass, as they do
+in the reference. Sampling covers standing and moving commands, delayed
+actuation, saturation, variable gains and different arm weights.
+
+The comparison runs the pinned trainer's JAX setup, including its highest
+matrix precision. Evaluate each scalar objective separately. On the RTX
+3090, staging two pullbacks from the same tape together changed some
+batched wrist quaternion gradients. Separate calls agreed with centered
+differences and single-world differentiation. Before recording any
+reference, check the inner products of a forward derivative and each
+reverse product per world. Divide the absolute difference by one plus
+the sums of the absolute products on both sides and reject values above
+`1e-5`.
+
+For each group of outputs require a maximum `abs(actual - ref)/(1 + abs(ref))`
+below `1e-4` and either a relative L2 error below `1e-4` or a maximum scaled
+error below `1e-6`. Reject nonfinite values. The one-world suite and both
+4,096-world suites passed 252 group comparisons with maximum scaled
+error `3.03e-6` or less. The synthetic stride velocities and action pairs
+isolate the local task derivative. This test does not measure the speed or
+learning quality of the full policy update.
+
 ## What changes
 
 Each collector retains 1,000 states. Each state observes a sliding window

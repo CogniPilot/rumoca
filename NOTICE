@@ -4,6 +4,22 @@ Copyright 2025-2026 CogniPilot Foundation
 This product includes software developed by the CogniPilot Foundation.
 See LICENSE for the Apache License, Version 2.0.
 
+NablaPO
+-------
+Copyright 2026 The NablaPO Authors
+
+The G1 joystick benchmark in examples/benchmarks/unitree_g1 adapts
+the joystick environment, gait schedule and window termination penalty
+to Modelica. The PD-gain rule and reference joint angles follow mjlab,
+Copyright 2025 The mjlab Developers. Both projects use the Apache License,
+Version 2.0. The G1 fixture carries its own notice.
+https://github.com/sailab-ai/NablaPO/tree/7519cca7154688844a46f1864e962f509298730f/src/nablapo
+https://github.com/mujocolab/mjlab
+
+The G1Joystick.mo quaternion rotation adapts MJX math.rotate,
+Copyright 2023 DeepMind Technologies Limited, Apache License, Version 2.0.
+https://github.com/google-deepmind/mujoco/tree/main/mjx/mujoco/mjx/_src/math.py
+
 The sections below concern the Rumoca Library in modelica/Rumoca/, released as
 rumoca-library-<version>.zip; their paths are relative to modelica/Rumoca/.
 
@@ -19,6 +35,10 @@ and register-resident factor schedule to the Modelica point functions.
 The parallel work queue lookup in the CUDA resident pair template adapts
 the warp-level prefix scan in NablaEngine's host.py.
 Source: https://github.com/sailab-ai/NablaEngine/tree/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine
+The motion and contact derivatives in HingeObservations.mo,
+HingeLoads.mo and CapsuleLoads.mo adapt the forest engine's reverse
+kinematics and contact loads.
+https://github.com/sailab-ai/NablaEngine/tree/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine
 Licensed under the Apache License, Version 2.0. The separate G1 fixture
 attribution is in modelica/packs/RumPakStd/Entities/UnitreeG1/Resources/NOTICE.
 

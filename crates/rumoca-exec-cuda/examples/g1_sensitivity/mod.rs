@@ -5,6 +5,7 @@
 //! Layout matches the Modelica-derived G1 step, with a separate warm start.
 //! The implicit derivative is with respect to state and commands only.
 mod interval;
+pub(crate) mod objective;
 pub(crate) mod replay;
 
 use interval::Interval;
