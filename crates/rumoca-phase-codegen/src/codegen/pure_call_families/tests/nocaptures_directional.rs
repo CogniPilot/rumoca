@@ -1,3 +1,6 @@
+use minijinja::Value;
+
+use super::super::{OwnerView, directional_owners_value, source_predicate_outputs};
 use super::*;
 
 fn square_table(level: solve::SolveAssertionLevel) -> solve::SolvePureCallTable {
@@ -123,4 +126,36 @@ fn model_templates_see_each_directional_owner_of_the_retained_pure_call_table() 
         )
         .unwrap();
     assert_eq!(rendered, "1:0");
+}
+
+#[test]
+fn deferred_directional_entries_preserve_the_complete_template_view() {
+    let table = square_table(solve::SolveAssertionLevel::Warning);
+    let owner = &table.owners()[0];
+    let direction = owner.directional().unwrap();
+    let eager = Value::from_serialize(OwnerView {
+        id: owner.id(),
+        inputs: direction.inputs(),
+        outputs: direction.outputs(),
+        body: direction.body(),
+        source_predicate_outputs: source_predicate_outputs(owner, direction.outputs(), true)
+            .unwrap(),
+    });
+    let entries = directional_owners_value(&table).unwrap();
+    let view = entries.get_item_by_index(0).unwrap();
+    for key in [
+        "id",
+        "inputs",
+        "outputs",
+        "source_predicate_outputs",
+        "body",
+        "body",
+    ] {
+        assert_eq!(
+            view.get_attr(key).unwrap(),
+            eager.get_attr(key).unwrap(),
+            "{key}"
+        );
+    }
+    assert!(view.get_attr("absent").unwrap().is_undefined());
 }

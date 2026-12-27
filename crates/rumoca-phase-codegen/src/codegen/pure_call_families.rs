@@ -12,7 +12,7 @@
 //! symbol.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use minijinja::Value;
 use rayon::prelude::*;
@@ -21,6 +21,7 @@ use rumoca_phase_solve::call_reachability::ReachableCallOwners;
 use rumoca_phase_solve::packed_substitution::PackedCallPaths;
 use serde_json::Value as Json;
 
+use super::solve_lazy::lazy_map;
 use crate::errors::CodegenError;
 
 mod canonical;
@@ -327,35 +328,40 @@ fn observes_assertion(json: &Json) -> bool {
 pub(super) fn directional_owners_value(
     table: &solve::SolvePureCallTable,
 ) -> Result<Value, CodegenError> {
-    let views = table
-        .owners()
-        .iter()
-        .map(directional_owner_view)
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Value::from_serialize(
-        views.into_iter().flatten().collect::<Vec<_>>(),
-    ))
-}
-
-fn directional_owner_view(
-    owner: &solve::SolvePureCallOwner,
-) -> Result<Option<OwnerView<'_, &solve::TypedProgram>>, CodegenError> {
-    owner
-        .directional()
-        .map(|directional| {
-            Ok(OwnerView {
-                id: owner.id(),
-                inputs: directional.inputs(),
-                outputs: directional.outputs(),
-                body: directional.body(),
-                source_predicate_outputs: source_predicate_outputs(
-                    owner,
-                    directional.outputs(),
-                    true,
-                )?,
-            })
-        })
-        .transpose()
+    let mut entries = Vec::new();
+    for owner in table.owners() {
+        let Some(direction) = owner.directional() else {
+            continue;
+        };
+        // Validate the link to each primal assertion even if a template
+        // never asks for the directional program. The checked body and
+        // interfaces are shared with the table until a field is requested.
+        let predicates = source_predicate_outputs(owner, direction.outputs(), true)?;
+        let id = owner.id();
+        let direction = direction.clone();
+        let body = OnceLock::new();
+        entries.push(lazy_map(
+            &[
+                "id",
+                "inputs",
+                "outputs",
+                "body",
+                "source_predicate_outputs",
+            ],
+            move |key| match key {
+                "id" => Some(Value::from_serialize(id)),
+                "inputs" => Some(Value::from_serialize(direction.inputs())),
+                "outputs" => Some(Value::from_serialize(direction.outputs())),
+                "body" => Some(
+                    body.get_or_init(|| Value::from_serialize(direction.body()))
+                        .clone(),
+                ),
+                "source_predicate_outputs" => Some(Value::from_serialize(&predicates)),
+                _ => None,
+            },
+        ));
+    }
+    Ok(Value::from_iter(entries))
 }
 
 fn owner_entry_json(
