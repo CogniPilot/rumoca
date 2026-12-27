@@ -236,6 +236,27 @@ end ContradictoryMatrix;
 }
 
 #[test]
+fn an_initial_guard_keeps_the_steady_state_equation_in_the_projection() {
+    // MLS §8.6. The derivative constraint determines x while initial()
+    // is true. The same algebraic definition then supplies exponential decay.
+    check_trace(
+        r#"
+model InitialDerivative
+  Real x(start=0.1);
+  Real y;
+initial equation
+  der(x) = 0;
+equation
+  der(x) = y;
+  y = if initial() then 1-x else -x;
+end InitialDerivative;
+"#,
+        "InitialDerivative",
+        &[("x", 1.0)],
+    );
+}
+
+#[test]
 fn source_initial_equations_follow_array_algebraics_to_independent_states() {
     let compiled = Compiler::new()
         .model("InitArrayAlias")
