@@ -80,14 +80,20 @@ newer changes. Rerun the acquisition on the publication revision.
   were 1,480 and 1,295 (1.142×, 1.140–1.146). These short PPO runs
   checked update throughput. Both engines recorded two falls per
   world over the six updates. No walking threshold was tested.
-  Table 5 reports A and B. C through I are follow-ups. Compare backends
+  J repeats I with one optimizer worker per concurrently compiled
+  stage. Repeated builds now produce identical instruction hashes for
+  both stages on this toolchain. J measured 503,913 versus 445,817
+  transitions/s at 4,096 worlds (1.130×, paired 95% interval
+  1.129–1.132) and 1,468 versus 1,290 at one world (1.139×,
+  1.132–1.144).
+  Table 5 reports A and B. C through J are follow-ups. Compare backends
   within a series. Hardware load and the shared learner changed between
   acquisitions, so cross-series differences cannot isolate a layout effect.
 - `g1-ppo-inputs.tsv` identifies the starting tensors, external library,
   captured references and compiled modules. `g1-ppo-checks.tsv` records
   matched SHA-256 digests, including a digest of the whole list of 379
   files. The two backends gave the same list for the same width and
-  seed across all nine series. The summary also records the reward,
+  seed across all ten series. The summary also records the reward,
   falls, maximum parameter change and flag count checked across the
   20 timed samples per series, width and seed.
 - `g1-paired-search.tsv` records the separate 16-build tuning run for H.
@@ -112,6 +118,30 @@ newer changes. Rerun the acquisition on the publication revision.
   trial 16 but measured 0.9264. Selection used observed complete graph
   timings and required no regression on any tuning fixture. The
   independent PPO test used the winning binary for both grid sizes.
+- `g1-heldout-plans.tsv` gives the 64 schedules used to test time
+  prediction. The first 18 are the tuning sequence for I. We fixed
+  the remaining 46 before timing them. Trials 18–51 sample a broader
+  range of schedules and 52–63 vary the incumbent locally. We fit
+  the estimator once per calibration budget, using trials with index
+  less than `calibrated`. Compare both budgets on trials 32–63.
+  The files `g1-heldout.tsv`, `g1-heldout-grids.tsv` and
+  `g1-heldout-resources.tsv` report pooled graph durations relative
+  to trial 0, predictions for each deployment size and stage resource
+  counts. Only the diagnostic `compiled_ratio` uses measured resource
+  counts for unseen trials.
+
+  | Calibration builds | Mean absolute percentage error | Correctly ranked pairs | Chosen trial | Time above best |
+  | ---: | ---: | ---: | ---: | ---: |
+  | 18 | 2.75% | 429/496 | 63 | 2.56% |
+  | 32 | 1.75% | 444/496 | 61 | 0.17% |
+
+  Predicting the reference time on every trial gives 7.21% error.
+  Trial 52 has the lowest observed time in this subset. For the 12
+  nearby schedules the two fits rank 50 and 60 of 66 pairs correctly.
+  These results test schedule transfer on the same GPU, model and
+  calibration scenes. A small measured timing difference can fall
+  within run-to-run variation. The holdout measures the simulator
+  graph alone. Use the separate series above for PPO throughput.
 - Figure 5 uses `g1-ppo-profile.tsv`. An independent Nsight Systems
   run kept two updates after two warmup updates. Starting at the third
   sampling launch, group the GPU kernel events by function and sum
