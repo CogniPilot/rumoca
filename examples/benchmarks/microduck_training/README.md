@@ -240,7 +240,7 @@ Repeat `--walking-contact DIR` to check several traces against the same
 build. Add `--replay-walking` to reuse `walking-contact.cubin` and
 `newton/walking-newton.cubin` together in the output directory. The
 runner also accepts older single-module builds. If the solver lacks
-`MicroDuckGradientNorm` or the
+`MicroDuckNewton`, `MicroDuckGradientNorm` or the
 `RmcNewtonFrameBytes` descriptor, rerun without `--replay-walking` in a
 fresh output directory. Use a fresh `--walking-servo-build` directory
 or reuse the existing servo with `--walking-servo-cubin PATH`. Omitting
@@ -256,7 +256,7 @@ or malformed metadata fails verification.
 The solver separately allocates one persistent Newton frame per live
 world using the stride published in `RmcNewtonFrameBytes`. The `CUDA frames`
 log reports the allocation. For example, the 8,192-world build used
-3,720 bytes per world, or 30,474,240 bytes total. All frames must fit
+2,088 bytes per world, or 17,104,896 bytes total. All frames must fit
 `--cuda-frame-mib` (default 2,048 MiB). If they exceed that budget,
 reduce the world count on both sides or increase the pool budget. Worlds
 retain their own state across graph stages, so the runner cannot reuse
@@ -303,14 +303,15 @@ For the recorded-target check, the reference supplies the delayed position
 targets, randomization schedule and reset events. This excludes observation
 generation, policy inference, rewards and PPO updates. The runner retains
 intermediate results for every step. Newton scratch is allocated once per
-live world. A conditional CUDA graph repeats the line search, constraint
-updates, dense factorization and convergence check while any world remains
-active. Finished worlds keep their accepted state until force recovery.
+live world. One 32-thread warp owns the line search, constraint updates,
+factorization and convergence check for a world. It exits as soon as that
+world finishes, leaving its accepted state for force recovery.
 
 The two robots share `NewtonStages`, `NewtonLine` and `NewtonArithmetic`
 in the Modelica Warp package. The CUDA adapters live in
 `crates/rumoca-exec-cuda/templates/newton`. MicroDuck uses 21 physical
-coordinates, a 24-column padded dense Newton matrix and 64 row slots.
+coordinates, 24 columns in the padded constraint Jacobian and 64 row
+slots. Its dense Newton matrix uses only the 21 physical coordinates.
 Each world has a 256-thread block to assemble constraints. Ballot masks
 preserve the order of active joint stops and sole contacts. Each contact
 uses one warp to reduce the 24 velocity products in the original order.
@@ -318,8 +319,13 @@ Spatial frames use one warp per world. Dynamics uses two warps per world
 to evaluate the ordered body forces and packed inertia rows in parallel.
 The mass product reads the Modelica layout tables in place, avoiding a
 private copy of the gather indices in every thread.
-The initial Hessian uses 128 threads per world. Each search and factorization
-uses a 32-thread warp. Changed rows update the 231 physical upper entries.
+The initial Hessian uses 128 threads per world. The Newton warp copies
+its 231 upper entries into shared memory and uses the lower triangle for
+factorization scratch. The packed index map is checked at compile time.
+Two ballot masks identify changes in quadratic row membership. Each
+upper entry visits only the changed rows in ascending order and applies
+the signed update from `NewtonArithmetic.hessianDelta`. The full dense
+triangle is still required because contacts can couple different limbs.
 
 ## Compare one hosted walking PPO update
 

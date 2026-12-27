@@ -434,6 +434,21 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
     end for;
   end advance;
 
+  function hessianDelta "Accumulate one changed quadratic row in the upper triangle"
+    input Real previous, left, right, inverseRegularization;
+    input Integer state "Constraint state after the step";
+    output Real delta;
+  protected
+    Real weight;
+  algorithm
+    delta := previous;
+    if left <> 0 and right <> 0 then
+      weight := inverseRegularization*left;
+      delta := if state == ConstraintState.Quadratic then
+        previous + weight*right else previous - weight*right;
+    end if;
+  end hessianDelta;
+
   function updateHessian "Adjust the upper Hessian for changes in quadratic row membership"
     input Real H[:, :];
     input Real jacobian[:, size(H, 2)];
@@ -446,9 +461,6 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
   protected
     Integer constraint;
     Real delta;
-    Real left;
-    Real right;
-    Real weight;
   algorithm
     updated := H;
     if changedRows > 0 then
@@ -457,16 +469,8 @@ package NewtonArithmetic "Shared dense primal arithmetic and Newton updates in M
           delta := 0;
           for change in 1:changedRows loop
             constraint := changes[change];
-            left := jacobian[constraint, row];
-            right := jacobian[constraint, column];
-            if left <> 0 and right <> 0 then
-              weight := inverseRegularization[constraint]*left;
-              if state[constraint] == ConstraintState.Quadratic then
-                delta := delta + weight*right;
-              else
-                delta := delta - weight*right;
-              end if;
-            end if;
+            delta := hessianDelta(delta, jacobian[constraint, row], jacobian[constraint, column],
+              inverseRegularization[constraint], state[constraint]);
           end for;
           if delta <> 0 then
             updated[row, column] := H[row, column] + delta;

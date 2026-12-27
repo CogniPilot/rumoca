@@ -436,8 +436,7 @@ fn with_stages(
     let smooth = dynamics::smooth(batch, driver, trace)?;
     let rows = dynamics::rows(batch, driver, trace)?;
     let solver = advance::Solver::new(driver, newton, batch, trace)?;
-    let body = solver.iteration()?;
-    let forward = solver.solve(&body)?;
+    let forward = solver.solve()?;
     let n = batch.worlds;
     let next = [Arg::Address(batch.cursor), Arg::Unsigned(n as u32)];
     let servo = batch.actuation.arguments(batch);

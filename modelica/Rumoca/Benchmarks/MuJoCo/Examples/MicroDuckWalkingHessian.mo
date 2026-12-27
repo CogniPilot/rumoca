@@ -4,6 +4,7 @@
 // Copyright 2026 CogniPilot Foundation.
 within Rumoca.Benchmarks.MuJoCo.Examples;
 package MicroDuckWalkingHessian "One entry of the padded MicroDuck Newton matrix"
+  import Arithmetic = Rumoca.Benchmarks.MuJoCo.Warp.NewtonArithmetic;
   import Layout = Rumoca.Benchmarks.MuJoCo.Examples.MicroDuckLayout;
   import Rumoca.Benchmarks.MuJoCo.ConstraintState;
   import Rumoca.MathUtilities.fusedMultiplyAdd;
@@ -59,7 +60,7 @@ package MicroDuckWalkingHessian "One entry of the padded MicroDuck Newton matrix
     output Real value;
   protected
     Boolean quadratic;
-    Real delta, left, right, weight;
+    Real delta;
   algorithm
     value := previous;
     if i > j or j > 21 then
@@ -72,12 +73,8 @@ package MicroDuckWalkingHessian "One entry of the padded MicroDuck Newton matrix
       end if;
       quadratic := states[row] == ConstraintState.Quadratic;
       if quadratic <> (prior[row] == ConstraintState.Quadratic) then
-        left := rows[row,i];
-        right := rows[row,j];
-        if left <> 0 and right <> 0 then
-          weight := rows[row,27]*left;
-          delta := if quadratic then delta + weight*right else delta - weight*right;
-        end if;
+        delta := Arithmetic.hessianDelta(delta, rows[row,i], rows[row,j], rows[row,27],
+          integer(states[row]));
       end if;
     end for;
     if delta <> 0 then
