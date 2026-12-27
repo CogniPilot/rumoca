@@ -74,7 +74,10 @@ pub struct RootLocationPlan {
 impl RootLocationPlan {
     /// The plan every component is constructed with.
     pub const STANDARD: Self = Self {
-        scan_fraction: 1.0 / 8.0,
+        // A nearly linear state can admit a step spanning many changes of
+        // a time-dependent indicator. Sample even on such an interval. A
+        // sign excursion longer than this spacing must contain a probe.
+        scan_fraction: 1.0 / 64.0,
         fallback_scan_resolution: 1.0e-3,
         maximum_scan_resolution: None,
         minimum_refinement_tolerance: None,
@@ -196,8 +199,8 @@ mod tests {
     #[test]
     fn the_standard_plan_scales_with_the_experiment() {
         let plan = RootLocationPlan::STANDARD;
-        assert_eq!(plan.scan_resolution(8.0), 1.0);
-        assert_eq!(plan.scan_resolution(-8.0), 1.0);
+        assert_eq!(plan.scan_resolution(8.0), 0.125);
+        assert_eq!(plan.scan_resolution(-8.0), 0.125);
         assert_eq!(plan.scan_resolution(0.0), 1.0e-3);
         assert_eq!(plan.scan_resolution(f64::INFINITY), 1.0e-3);
         assert_eq!(plan.location_tolerance(1.0e-12, 0.5), 1.0e-12);
@@ -223,7 +226,7 @@ mod tests {
         let plan = RootLocationPlan::STANDARD.with_accuracy(accuracy);
         assert_eq!(plan.scan_resolution(0.0), 0.02);
         assert_eq!(plan.scan_resolution(8.0), 0.02);
-        assert_eq!(plan.scan_resolution(0.08), 0.01);
+        assert_eq!(plan.scan_resolution(0.08), 0.00125);
         let view = serde_json::to_value(plan).unwrap();
         assert_eq!(view["maximum_scan_resolution"], 0.02);
         assert_eq!(view["minimum_refinement_tolerance"], 0.00001);
