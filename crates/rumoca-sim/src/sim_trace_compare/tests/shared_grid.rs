@@ -70,6 +70,35 @@ fn bits(value: Option<f64>) -> Option<u64> {
     value.map(f64::to_bits)
 }
 
+/// Independent construction from the original comparison times. At a
+/// repeated time the first row is the limit from below. Intermediate
+/// iterations have no duration and the last row is still the point read.
+fn interval_endpoints(
+    grid: Vec<f64>,
+    a: &[f64],
+    b: &[f64],
+    held: bool,
+) -> Vec<(u64, Bracket, Bracket)> {
+    let mut expected = Vec::new();
+    for t in grid {
+        let incoming = |times: &[f64]| {
+            let first = times.partition_point(|x| *x < t);
+            if times.get(first + 1) == Some(&t) {
+                Bracket::LeftLimit(first)
+            } else {
+                bracket(times, t)
+            }
+        };
+        let point = (t.to_bits(), bracket(a, t), bracket(b, t));
+        let left = (t.to_bits(), incoming(a), incoming(b));
+        if !held && !expected.is_empty() && left != point {
+            expected.push(left);
+        }
+        expected.push(point);
+    }
+    expected
+}
+
 proptest! {
     /// Reading a channel through a bracket gives the pre-change lone read's
     /// bits, for every rule, at every time worth reading.
@@ -102,11 +131,10 @@ proptest! {
         }
     }
 
-    /// The shared grid is the pre-change per-channel grid, bit for bit, in
-    /// both grid modes, over the overlap and over a scored window; each of
-    /// its times is located in each trace where a lone read locates it.
+    /// Each settled read preserves the original time and both brackets.
+    /// Only a continuous interval can require a second, incoming read.
     #[test]
-    fn the_shared_grid_is_the_pre_change_grid(
+    fn the_shared_grid_preserves_point_reads_and_both_event_limits(
         rumoca in times_strategy(),
         omc in times_strategy(),
         window in prop::option::of((-1.0..1.0f64, 0.0..2.0f64)),
@@ -117,13 +145,10 @@ proptest! {
             let expected = pre_change::channel_comparison_grid(window, &rumoca, &omc, use_step_hold);
             let shared = cell.grid(use_step_hold);
             prop_assert_eq!(
-                shared.map(|grid| grid.probes().iter().map(|p| p.t.to_bits()).collect::<Vec<_>>()),
-                expected.map(|grid| grid.into_iter().map(f64::to_bits).collect::<Vec<_>>()),
+                shared.map(|grid| grid.probes().iter()
+                    .map(|p| (p.t.to_bits(), p.rumoca, p.omc)).collect::<Vec<_>>()),
+                expected.map(|grid| interval_endpoints(grid, &rumoca, &omc, use_step_hold)),
             );
-            for probe in shared.into_iter().flat_map(|grid| grid.probes()) {
-                prop_assert_eq!(probe.rumoca, bracket(&rumoca, probe.t));
-                prop_assert_eq!(probe.omc, bracket(&omc, probe.t));
-            }
         }
     }
 }

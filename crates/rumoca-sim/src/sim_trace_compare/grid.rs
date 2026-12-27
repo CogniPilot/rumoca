@@ -28,6 +28,9 @@ pub(super) enum Bracket {
     /// On a sample with exactly this time: the index the search found, which
     /// need not be the last of a run of equal times.
     At(usize),
+    /// First observation at a repeated coordinate, for the interval ending
+    /// there. The interval starting there uses the settled observation.
+    LeftLimit(usize),
     /// Strictly between samples: the index of the first later sample.
     Before(usize),
 }
@@ -43,6 +46,22 @@ pub(super) fn bracket(times: &[f64], t: f64) -> Bracket {
     match times.binary_search_by(|probe| probe.partial_cmp(&t).unwrap_or(Ordering::Less)) {
         Ok(index) => Bracket::At(index),
         Err(right) => Bracket::Before(right),
+    }
+}
+
+impl Bracket {
+    fn incoming(self, times: &[f64], t: f64) -> Self {
+        let Self::At(mut first) = self else {
+            return self;
+        };
+        while first > 0 && times[first - 1] == t {
+            first -= 1;
+        }
+        if times.get(first + 1) == Some(&t) {
+            Self::LeftLimit(first)
+        } else {
+            self
+        }
     }
 }
 
@@ -119,6 +138,7 @@ fn eval_linear_by(
     }
     match at {
         Bracket::Outside => None,
+        Bracket::LeftLimit(first) => values.get(first).copied().flatten(),
         Bracket::At(mut index) => {
             while index + 1 < times.len() && times[index + 1] == t {
                 index += 1;
@@ -154,6 +174,7 @@ fn eval_step_hold(times: &[f64], values: &[Option<f64>], t: f64, at: Bracket) ->
     }
     match at {
         Bracket::Outside => None,
+        Bracket::LeftLimit(first) => values.get(first).copied().flatten(),
         Bracket::At(mut index) => {
             while index + 1 < times.len() && (times[index + 1] - t).abs() <= GRID_DEDUP_EPS {
                 index += 1;
@@ -183,6 +204,18 @@ impl Probe {
             omc: bracket(omc_times, t),
         }
     }
+
+    /// The incoming endpoint of a continuous interval. If neither trace
+    /// records both sides at this coordinate, its ordinary probe suffices.
+    fn incoming(self, rumoca_times: &[f64], omc_times: &[f64]) -> Option<Self> {
+        let rumoca = self.rumoca.incoming(rumoca_times, self.t);
+        let omc = self.omc.incoming(omc_times, self.t);
+        (rumoca != self.rumoca || omc != self.omc).then_some(Self {
+            t: self.t,
+            rumoca,
+            omc,
+        })
+    }
 }
 
 /// The comparison grid of every channel of one grid mode, located in both
@@ -193,6 +226,22 @@ pub(super) struct SharedGrid {
 }
 
 impl SharedGrid {
+    fn new(times: Vec<f64>, rumoca_times: &[f64], omc_times: &[f64], use_step_hold: bool) -> Self {
+        let mut probes = Vec::with_capacity(times.len());
+        for t in times {
+            let probe = Probe::new(rumoca_times, omc_times, t);
+            // A trapezoid ends at the incoming value and the next
+            // begins at the settled value. Their shared time gives
+            // the event itself zero duration. A held channel only
+            // uses the settled value at the start of its interval.
+            if !use_step_hold && !probes.is_empty() {
+                probes.extend(probe.incoming(rumoca_times, omc_times));
+            }
+            probes.push(probe);
+        }
+        Self { probes }
+    }
+
     pub(super) fn probes(&self) -> &[Probe] {
         &self.probes
     }
@@ -233,11 +282,12 @@ impl<'a> GridCell<'a> {
                     self.omc_times,
                     use_step_hold,
                 )?;
-                let probes = times
-                    .into_iter()
-                    .map(|t| Probe::new(self.rumoca_times, self.omc_times, t))
-                    .collect();
-                Some(SharedGrid { probes })
+                Some(SharedGrid::new(
+                    times,
+                    self.rumoca_times,
+                    self.omc_times,
+                    use_step_hold,
+                ))
             })
             .as_ref()
     }
