@@ -731,52 +731,52 @@ impl GuardFacts {
     /// Keep only the arms of the Boolean `name` that store `value`, and narrow
     /// the Booleans every remaining arm proves.
     fn narrow_boolean(&mut self, name: &VarName, value: bool, depth: usize) {
-        let selection = self
-            .selections
-            .entry(name.clone())
-            .or_insert_with(Selection::booleans);
-        selection.retain(|arm| arm.is_boolean(value));
+        let arm = match self.selections.get(name) {
+            Some(selected) if selected.boolean_arm().is_some_and(|(v, _)| v == value) => {
+                selected.clone()
+            }
+            _ => {
+                let selected = self
+                    .selections
+                    .entry(name.clone())
+                    .or_insert_with(Selection::booleans);
+                selected.retain(|arm| arm.is_boolean(value));
+                selected.clone()
+            }
+        };
         if depth >= MAX_IMPLICATION_DEPTH {
             return;
         }
-        for (other, holds) in selection.implied_when(|arm| arm.is_boolean(value)) {
-            self.narrow_boolean(&other, holds, depth + 1);
+        // Even a known Boolean may now prove something on the narrower path.
+        if let Some((_, implied)) = arm.boolean_arm() {
+            for (other, holds) in implied {
+                self.narrow_boolean(other, *holds, depth + 1);
+            }
         }
         self.narrow_boolean_exclusions(depth);
     }
 
-    fn remaining_boolean_exclusion(
-        &self,
-        clause: Vec<(VarName, bool)>,
-    ) -> Option<Vec<(VarName, bool)>> {
-        let mut remaining = Vec::new();
-        for (name, holds) in clause {
-            match self.known_boolean(&name) {
-                Some(actual) if actual != holds => return None,
-                None => remaining.push((name, holds)),
-                _ => {}
-            }
-        }
-        Some(remaining)
-    }
-
     fn narrow_boolean_exclusions(&mut self, depth: usize) {
-        let clauses = self
-            .selections
-            .values()
-            .flat_map(Selection::exclusions)
-            .collect::<Vec<_>>();
-        for clause in clauses {
-            let Some(remaining) = self.remaining_boolean_exclusion(clause) else {
-                continue;
-            };
-            match remaining.as_slice() {
-                [] => {
+        // Keep the same clauses throughout this pass. Consult the live facts
+        // for each literal, including consequences of earlier clauses.
+        let snapshot = self.selections.clone();
+        'clause: for clause in snapshot.values().flat_map(Selection::exclusions) {
+            let mut remaining = None;
+            for (name, holds) in clause {
+                match self.known_boolean(name) {
+                    Some(actual) if actual != *holds => continue 'clause,
+                    None if remaining.is_some() => continue 'clause,
+                    None => remaining = Some((name, *holds)),
+                    Some(_) => continue,
+                }
+            }
+            match remaining {
+                None => {
                     self.path = None;
                     self.selections.clear();
                     return;
                 }
-                [(name, holds)] if depth < MAX_IMPLICATION_DEPTH => {
+                Some((name, holds)) if depth < MAX_IMPLICATION_DEPTH => {
                     self.narrow_boolean(name, !holds, depth + 1)
                 }
                 _ => {}

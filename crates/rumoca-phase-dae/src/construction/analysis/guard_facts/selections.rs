@@ -150,29 +150,32 @@ impl Selection {
             .fold(None, |joined, (facts, _)| disjoin(joined, facts.clone()))
     }
 
-    /// The Booleans every arm `admitted` keeps proves.
-    pub(super) fn implied_when(&self, admitted: impl Fn(ArmValue) -> bool) -> Vec<(VarName, bool)> {
-        let mut arms = self.arms_when(admitted).map(|(_, implied)| implied);
-        let Some(first) = arms.next() else {
-            return Vec::new();
-        };
-        let mut common = first.to_vec();
-        for implied in arms {
-            common.retain(|entry| implied.contains(entry));
+    /// Only a single Boolean arm can remain after retaining one truth value.
+    pub(super) fn boolean_arm(&self) -> Option<(bool, &[(VarName, bool)])> {
+        match self.arms.as_slice() {
+            [
+                Arm {
+                    value: ArmValue::Boolean(value),
+                    implied,
+                    ..
+                },
+            ] => Some((*value, implied)),
+            _ => None,
         }
-        common
     }
 
-    pub(super) fn exclusions(&self) -> Vec<Vec<(VarName, bool)>> {
-        let mut arms = self.arms.iter();
-        let Some(first) = arms.next() else {
-            return Vec::new();
-        };
-        let mut common = first.excluded.clone();
-        for arm in arms {
-            common.retain(|clause| arm.excluded.contains(clause));
-        }
-        common
+    /// Visit common clauses in the order they appear in the first arm.
+    pub(super) fn exclusions(&self) -> impl Iterator<Item = &[(VarName, bool)]> {
+        self.arms
+            .split_first()
+            .into_iter()
+            .flat_map(|(first, rest)| {
+                first
+                    .excluded
+                    .iter()
+                    .filter(move |clause| rest.iter().all(|arm| arm.excluded.contains(clause)))
+                    .map(Vec::as_slice)
+            })
     }
 
     pub(super) fn retain(&mut self, admitted: impl Fn(ArmValue) -> bool) {
@@ -523,15 +526,10 @@ impl GuardFacts {
     /// The value the Boolean `name` holds on every path reaching here, when
     /// one literal arm is left.
     pub(super) fn known_boolean(&self, name: &VarName) -> Option<bool> {
-        match self.selections.get(name)?.arms.as_slice() {
-            [
-                Arm {
-                    value: ArmValue::Boolean(value),
-                    ..
-                },
-            ] => Some(*value),
-            _ => None,
-        }
+        self.selections
+            .get(name)?
+            .boolean_arm()
+            .map(|(value, _)| value)
     }
 }
 
@@ -584,7 +582,7 @@ fn merge_boolean_cubes(
 
 #[cfg(test)]
 mod tests {
-    use super::{ArmValue, Selection};
+    use super::{ArmValue, GuardFacts, Selection, VarName};
     use std::sync::Arc;
 
     #[test]
@@ -603,5 +601,58 @@ mod tests {
         assert!(joined.join(Some(&before)));
         assert_eq!(joined.arms.len(), 2);
         assert!(!joined.join(None));
+    }
+
+    #[test]
+    fn repeated_boolean_guard_does_not_fork_the_selection_table() {
+        let mut facts = GuardFacts::entry();
+        let flag = VarName::new("flag");
+        facts.narrow_boolean(&flag, true, 0);
+        let fork = facts.clone();
+        facts.narrow_boolean(&flag, true, 0);
+        assert!(Arc::ptr_eq(&facts.selections.0, &fork.selections.0));
+        facts.narrow_boolean(&flag, false, 0);
+        assert_eq!(fork.known_boolean(&flag), Some(true));
+        assert!(facts.selections[&flag].is_empty());
+    }
+
+    #[test]
+    fn propagate_only_common_exclusions_until_one_arm_remains() {
+        let mut facts = GuardFacts::entry();
+        let [flag, a, b, c, d] = ["flag", "a", "b", "c", "d"].map(VarName::new);
+        let mut selection = Selection::booleans();
+        let arms = Arc::make_mut(&mut selection.arms);
+        for arm in &mut *arms {
+            arm.excluded
+                .push(vec![(a.clone(), true), (b.clone(), false)]);
+            arm.excluded
+                .push(vec![(b.clone(), true), (c.clone(), true)]);
+        }
+        arms[0].excluded.push(vec![(d.clone(), false)]);
+        facts.selections.insert(flag.clone(), selection);
+        let mut other = facts.clone();
+        other.narrow_boolean(&a, false, 0);
+        assert_eq!(other.known_boolean(&b), None);
+        assert_eq!(other.known_boolean(&c), None);
+        facts.narrow_boolean(&a, true, 0);
+        assert_eq!(facts.known_boolean(&b), Some(true));
+        assert_eq!(facts.known_boolean(&c), Some(false));
+        assert_eq!(facts.known_boolean(&d), None);
+        facts.narrow_boolean(&flag, true, 0);
+        assert_eq!(facts.known_boolean(&d), Some(true));
+    }
+
+    #[test]
+    fn satisfied_excluded_cube_closes_the_path() {
+        let mut facts = GuardFacts::entry();
+        let name = VarName::new("flag");
+        let mut selection = Selection::booleans();
+        Arc::make_mut(&mut selection.arms)[0]
+            .excluded
+            .push(vec![(name.clone(), true)]);
+        facts.selections.insert(name.clone(), selection);
+        facts.narrow_boolean(&name, true, 0);
+        assert!(facts.path.is_none());
+        assert!(facts.selections.is_empty());
     }
 }
