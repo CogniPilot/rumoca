@@ -174,7 +174,7 @@ impl<'source, 'target> FormalDerivativeView<'_, 'source, 'target> {
 }
 
 impl<'dae> FormalDerivativeView<'_, 'dae, '_> {
-    /// Whole Real coordinates whose neutral initial guess can be read directly
+    /// Whole Real coordinates with no authored start can take a trial guess
     /// from a unique initial equation. The equation remains an initialization
     /// obligation, including when a parameter on its other side is unknown.
     pub fn initial_equation_guesses(
@@ -220,6 +220,7 @@ fn neutral_coordinate<'dae>(
     let variable = view.variable(id)?;
     (is_scalar_real(variable)
         && variable.fixed_scalar(0) != Some(true)
+        && variable.start_confidence(0).is_none()
         && variable
             .start()
             .is_none_or(|start| is_zero_seed(view, start)))
