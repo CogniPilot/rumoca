@@ -446,6 +446,36 @@ fn agreement_after_a_jump_cannot_erase_its_incoming_error() {
 }
 
 #[test]
+fn the_limit_before_an_event_does_not_change_the_reference_scale() {
+    // A current that is zero except in the settled sample of each event, as in
+    // a switched-capacitor filter. Events are 8 % of the grid times, so the
+    // spikes belong to the 5 % to 95 % band the scale is read from.
+    let (mut times, mut reference) = (Vec::new(), Vec::new());
+    for step in 0..100 {
+        let time = f64::from(step);
+        times.push(time);
+        reference.push(Some(0.0));
+        if step % 12 == 6 {
+            times.push(time);
+            reference.push(Some(1.0));
+        }
+    }
+    let rumoca = reference
+        .iter()
+        .map(|value| value.map(|value| value * 1.001))
+        .collect::<Vec<_>>();
+    let metric = compare_lone_channel(
+        "spikes",
+        ChannelSeries::new(&times, &rumoca),
+        ChannelSeries::new(&times, &reference),
+        ChannelRule::pointwise(false),
+    )
+    .unwrap();
+    assert_eq!(metric.reference_range, 1.0, "{metric:?}");
+    assert!(metric.bounded_normalized_l1_error < 1e-3, "{metric:?}");
+}
+
+#[test]
 fn discrete_event_shift_integrates_only_the_different_hold_interval() {
     let rumoca_times = [0.0, 0.5, 1.0];
     let rumoca_values = [Some(0.0), Some(1.0), Some(1.0)];

@@ -1178,6 +1178,7 @@ impl<'a> ChannelSeries<'a> {
 
 /// Accumulated per-window error statistics for a single channel.
 struct ChannelErrorAccumulator {
+    /// The settled reference value at both ends of every interval.
     ref_samples: Vec<f64>,
     paired_samples: Vec<(f64, f64, f64)>,
     integral_abs_error: f64,
@@ -1196,7 +1197,7 @@ fn accumulate_channel_error(
         integral_duration: 0.0,
         max_abs_error: 0.0,
     };
-    for window in samples.windows(2) {
+    for (index, window) in samples.windows(2).enumerate() {
         let (t0, r0, o0) = window[0];
         let (t1, r1, o1) = window[1];
         let dt = t1 - t0;
@@ -1220,8 +1221,17 @@ fn accumulate_channel_error(
         };
         acc.integral_duration += dt;
         acc.max_abs_error = acc.max_abs_error.max(e0).max(e1);
+        // An interval that ends at an event ends at the left limit, and the
+        // settled value follows at the same time. The error needs the limit;
+        // the scale reads the reference once settled at both ends, or an event
+        // spike would weigh half as much as any other sample and could drop
+        // out of the percentile band that sets the scale.
+        let settled = samples
+            .get(index + 2)
+            .filter(|next| next.0 == t1)
+            .and_then(|next| next.2);
         acc.ref_samples.push(o0);
-        acc.ref_samples.push(o1);
+        acc.ref_samples.push(settled.unwrap_or(o1));
         acc.paired_samples.push((t0, r0, o0));
         acc.paired_samples.push((t1, r1, o1));
     }
