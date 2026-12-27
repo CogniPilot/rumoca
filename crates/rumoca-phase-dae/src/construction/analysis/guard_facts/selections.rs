@@ -11,7 +11,7 @@
 //! unreachable path.
 
 use super::*;
-use std::cmp::Ordering;
+use std::{cmp::Ordering, sync::Arc};
 
 /// One literal value a selection arm stores.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -86,7 +86,7 @@ struct Arm {
 /// arm cannot be held.
 #[derive(Clone, PartialEq, Debug)]
 pub(super) struct Selection {
-    arms: std::sync::Arc<Vec<Arm>>,
+    arms: Arc<Vec<Arm>>,
 }
 
 impl Selection {
@@ -99,7 +99,7 @@ impl Selection {
             excluded: Vec::new(),
         };
         Self {
-            arms: std::sync::Arc::new(vec![arm(true), arm(false)]),
+            arms: Arc::new(vec![arm(true), arm(false)]),
         }
     }
 
@@ -113,7 +113,7 @@ impl Selection {
         if facts.is_none() {
             return;
         }
-        match std::sync::Arc::make_mut(&mut self.arms)
+        match Arc::make_mut(&mut self.arms)
             .iter_mut()
             .find(|arm| arm.value == value)
         {
@@ -123,7 +123,7 @@ impl Selection {
                 existing.implied.retain(|entry| implied.contains(entry));
                 existing.excluded.retain(|clause| excluded.contains(clause));
             }
-            None => std::sync::Arc::make_mut(&mut self.arms).push(Arm {
+            None => Arc::make_mut(&mut self.arms).push(Arm {
                 value,
                 facts,
                 implied,
@@ -176,7 +176,11 @@ impl Selection {
     }
 
     pub(super) fn retain(&mut self, admitted: impl Fn(ArmValue) -> bool) {
-        std::sync::Arc::make_mut(&mut self.arms).retain(|arm| admitted(arm.value));
+        if Arc::get_mut(&mut self.arms).is_none() && self.arms.iter().all(|arm| admitted(arm.value))
+        {
+            return;
+        }
+        Arc::make_mut(&mut self.arms).retain(|arm| admitted(arm.value));
     }
 
     /// Whether any arm records something about the value `name`, which a write
@@ -197,7 +201,7 @@ impl Selection {
     /// Drop everything the arms record about the value `name`, which a write
     /// changes.
     pub(super) fn forget_name(&mut self, name: &VarName) {
-        for arm in std::sync::Arc::make_mut(&mut self.arms).iter_mut() {
+        for arm in Arc::make_mut(&mut self.arms).iter_mut() {
             forget_in(&mut arm.facts, name);
             arm.implied.retain(|(implied, _)| implied != name);
             arm.excluded
@@ -211,6 +215,11 @@ impl Selection {
         let Some(other) = other else {
             return false;
         };
+        // A branch can assign another local while leaving this selection
+        // untouched. Its two copies then prove exactly the same facts.
+        if Arc::ptr_eq(&self.arms, &other.arms) {
+            return true;
+        }
         for arm in other.arms.iter() {
             self.insert(
                 arm.value,
@@ -422,7 +431,7 @@ impl GuardFacts {
             return self.literal_selection(value, scope);
         }
         let mut selection = Selection {
-            arms: std::sync::Arc::default(),
+            arms: Arc::default(),
         };
         let when_true = self.facts(value, true, scope);
         let when_false = self.facts(value, false, scope);
@@ -463,7 +472,7 @@ impl GuardFacts {
             return None;
         }
         let mut selection = Selection {
-            arms: std::sync::Arc::default(),
+            arms: Arc::default(),
         };
         for (conditions, literal) in arms {
             let path = conditions
@@ -571,4 +580,28 @@ fn merge_boolean_cubes(
         }
     }
     Some(cube)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ArmValue, Selection};
+    use std::sync::Arc;
+
+    #[test]
+    fn joining_unchanged_selection_does_not_copy_arms() {
+        let before = Selection::booleans();
+        let mut joined = before.clone();
+        assert!(joined.join(Some(&before)));
+        assert!(Arc::ptr_eq(&joined.arms, &before.arms));
+        joined.retain(|_| true);
+        assert!(Arc::ptr_eq(&joined.arms, &before.arms));
+
+        joined.retain(|value| value == ArmValue::Boolean(false));
+        assert!(!Arc::ptr_eq(&joined.arms, &before.arms));
+        assert_eq!(joined.arms.len(), 1);
+        assert_eq!(before.arms.len(), 2);
+        assert!(joined.join(Some(&before)));
+        assert_eq!(joined.arms.len(), 2);
+        assert!(!joined.join(None));
+    }
 }

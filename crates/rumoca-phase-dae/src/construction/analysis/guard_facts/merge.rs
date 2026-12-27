@@ -47,7 +47,7 @@ pub(super) fn disjoin(left: PathFacts, right: PathFacts) -> PathFacts {
         (Some(a), Some(b)) => (a, b),
         (a, b) => return a.or(b),
     };
-    if left.is_empty() {
+    if left.is_empty() || Arc::ptr_eq(&left.0, &right.0) {
         return Some(left);
     }
     if right.is_empty() {
