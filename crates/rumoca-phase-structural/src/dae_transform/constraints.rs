@@ -45,7 +45,7 @@ use crate::residual_normalization::equation_sides;
 use super::builtin_profiles::{
     is_differentiable_binary, is_differentiable_builtin, is_differentiable_power,
 };
-use super::component_constraint::ComponentConstraint;
+use super::component_constraint::{ComponentConstraint, ComponentDefinition};
 use super::component_projection::projected_element;
 use super::equalities::{
     DerivativeAnchors, EqualityAnchor, EqualitySign, SystemEqualities, forwarded_call_argument,
@@ -79,11 +79,10 @@ pub(super) struct DifferentiationFacts {
     /// alternative ones to `algebraic_definitions`. A holonomic lift may only
     /// differentiate a causal definition (`causal_definition`).
     causal_definitions: Vec<Option<u32>>,
-    indexed_definitions: std::collections::BTreeMap<(u32, u32), u32>,
     /// Per variable ordinal: an event holds it, so no continuous causal
     /// definition may be differentiated for it (`CausalDefinitions`).
     event_held: Vec<bool>,
-    pub(super) component_definitions: Vec<Option<std::sync::Arc<ComponentConstraint>>>,
+    pub(super) component_definitions: Vec<Option<std::sync::Arc<ComponentDefinition>>>,
     pub(super) auxiliary_blocks:
         Vec<Option<std::sync::Arc<super::auxiliary_blocks::AuxiliaryBlock>>>,
     /// Algebraic variables whose value is a parameter-constant and the pure
@@ -119,16 +118,15 @@ impl DifferentiationFacts {
             additive_values: lifted_values::AdditiveValueFacts::collect(view),
             derivative_definitions: explicit_derivative_definitions(view),
             causal_definitions: algebraic_definitions.clone(),
-            indexed_definitions: causal
-                .indexed_expressions()
-                .map(|(key, expression)| (key, expression.index()))
-                .collect(),
             algebraic_definitions,
             event_held: view
                 .variables()
                 .map(|(id, _)| causal.event_holds_variable(id))
                 .collect(),
-            component_definitions: vec![None; view.variable_count()],
+            component_definitions: view
+                .variables()
+                .map(|(id, _)| ComponentDefinition::indexed(view, &causal, id))
+                .collect(),
             auxiliary_blocks: vec![None; view.variable_count()],
             invariance: crate::time_invariant::TimeInvariance::derive_with_causal(view, &causal),
             input_derivatives: super::input_derivatives::derivative_inputs(view),
@@ -297,7 +295,7 @@ impl<'facts> AlgebraicFacts<'facts> {
         self.facts.auxiliary_blocks[self.algebraic as usize].as_ref()
     }
 
-    pub(super) fn component_definition(self) -> Option<&'facts ComponentConstraint> {
+    pub(super) fn component_definition(self) -> Option<&'facts ComponentDefinition> {
         self.facts.component_definitions[self.algebraic as usize].as_deref()
     }
 
@@ -306,11 +304,8 @@ impl<'facts> AlgebraicFacts<'facts> {
         view: dae::DaeView<'dae>,
         scalar: u32,
     ) -> Option<dae::ExprId<'dae>> {
-        let expression = self
-            .facts
-            .indexed_definitions
-            .get(&(self.algebraic, scalar))?;
-        view.expression_id(*expression as usize)
+        let expression = self.component_definition()?.indexed_element(scalar)?;
+        view.expression_id(expression as usize)
     }
 
     pub(super) fn is_zero_pinned(self) -> bool {

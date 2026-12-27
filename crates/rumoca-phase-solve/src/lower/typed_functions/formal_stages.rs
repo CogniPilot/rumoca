@@ -233,11 +233,15 @@ fn lower_guesses<'formal>(
         }
     }
     for seed in seeds.iter().rev() {
-        if !needed.contains(&seed.target.index()) {
+        if !needed.contains(&seed.target().index()) {
             continue;
         }
-        let coordinates =
-            FormalCoordinates::collect(view, [seed.value], projection, span(seed.value)?)?;
+        let coordinates = FormalCoordinates::collect(
+            view,
+            seed.values().iter().copied(),
+            projection,
+            span(seed.values()[0])?,
+        )?;
         for (coordinate, _) in coordinates.inputs {
             if let dae::CoordinateView::Algebraic(variable) = coordinate.coordinate() {
                 needed.insert(variable.index());
@@ -246,37 +250,39 @@ fn lower_guesses<'formal>(
     }
     seeds
         .iter()
-        .filter(|seed| needed.contains(&seed.target.index()))
+        .filter(|seed| needed.contains(&seed.target().index()))
         .map(|seed| {
-            let (value_type, domain) = match seed.domain {
-                None => (
-                    view.variable(seed.target.into())
+            let domain = match seed.domain() {
+                None => None,
+                Some(id) => Some(ResidualBodyDomain {
+                    id,
+                    domain: view
+                        .domain(id)
                         .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
-                        .value_type_id(),
-                    None,
-                ),
-                Some(id) => (
-                    view.expression(seed.value)
-                        .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
-                        .value_type_id(),
-                    Some(ResidualBodyDomain {
-                        id,
-                        domain: view
-                            .domain(id)
+                        .structured()
+                        .clone(),
+                }),
+            };
+            let at = span(seed.values()[0])?;
+            let bodies = seed
+                .values()
+                .iter()
+                .map(|&value| {
+                    let value_type = if seed.is_whole() {
+                        view.variable(seed.target().into())
                             .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
-                            .structured()
-                            .clone(),
-                    }),
-                ),
-            };
-            let body = FormalExpressionBody {
-                value: seed.value,
-                value_type,
-            };
-            let at = span(seed.value)?;
-            let program = registry.formal_expressions(view, vec![body], domain, projection, at)?;
+                            .value_type_id()
+                    } else {
+                        view.expression(value)
+                            .ok_or(solve::SolveProgramConstructionError::WireMismatch)?
+                            .value_type_id()
+                    };
+                    Ok::<_, CallLoweringError>(FormalExpressionBody { value, value_type })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let program = registry.formal_expressions(view, bodies, domain, projection, at)?;
             Ok(FormalCausalGuess {
-                target: seed.target,
+                target: seed.target(),
                 program,
             })
         })

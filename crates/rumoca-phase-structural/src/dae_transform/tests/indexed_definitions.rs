@@ -2,11 +2,11 @@
 //! array is fully defined, including arrays defined later in source order.
 
 use super::*;
-use crate::CausalDefinitions;
 use crate::dae_transform::{
     component_projection::projected_element, constraints::DifferentiationFacts,
 };
 use crate::residual_normalization::equation_sides;
+use crate::{CausalDefinitions, causal_seeds};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Source {
@@ -132,6 +132,15 @@ fn dependent_arrays_project_in_dependency_order_and_inherit_time_variation() {
                 assert!(proof.fully_defines_variable(id));
                 assert_eq!(proof.event_holds_variable(id), source == Source::Constant);
             }
+            let seeds = causal_seeds(view);
+            assert_eq!(seeds.len(), 2);
+            for (seed, &target) in seeds.iter().zip(proof.order()) {
+                assert_eq!(seed.target(), target);
+                assert!(!seed.is_whole());
+                assert!(seed.domain().is_none());
+                assert_eq!(seed.values().len(), 2);
+                assert_eq!(Some(seed.values()), proof.indexed_definition(target.into()));
+            }
             assert_projections(view);
         });
     }
@@ -147,7 +156,10 @@ fn partial_duplicate_and_cyclic_arrays_keep_every_owner_including_their_dependen
                 view.continuous_owners().count()
             );
             assert!(proof.order().is_empty());
+            assert!(causal_seeds(view).is_empty());
+            let facts = DifferentiationFacts::collect(view);
             for (id, _) in view.variables() {
+                assert!(facts.component_definitions[id.index() as usize].is_none());
                 assert!(!proof.fully_defines_variable(id));
                 assert!(!proof.event_holds_variable(id));
                 assert!(proof.scalar_definition_for_variable(id, 0).is_none());

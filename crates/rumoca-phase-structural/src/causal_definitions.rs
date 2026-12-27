@@ -25,15 +25,27 @@ pub use seeds::{CausalSeed, causal_seeds};
 
 /// Immutable elimination evidence tied to one branded DAE view.
 pub struct CausalDefinitions<'dae> {
-    definitions: HashMap<u32, dae::ExprId<'dae>>,
-    scalar_definitions: HashMap<(u32, u32), dae::ExprId<'dae>>,
-    fully_scalar_defined: HashSet<u32>,
+    definitions: HashMap<u32, DefinedValue<'dae>>,
     event_held: HashSet<u32>,
     consumed_equations: HashSet<u32>,
     consumed_discrete_real_equations: HashSet<u32>,
     consumed_families: HashSet<u32>,
     order: Vec<dae::AlgebraicId<'dae>>,
     remaining_owners: usize,
+}
+
+enum DefinedValue<'dae> {
+    Whole(dae::ExprId<'dae>),
+    Indexed(Box<[dae::ExprId<'dae>]>),
+}
+
+impl<'dae> DefinedValue<'dae> {
+    fn expressions(&self) -> &[dae::ExprId<'dae>] {
+        match self {
+            Self::Whole(value) => std::slice::from_ref(value),
+            Self::Indexed(elements) => elements,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -65,8 +77,6 @@ impl<'dae> CausalDefinitions<'dae> {
             .collect::<Vec<_>>();
         let mut proof = Self {
             definitions: HashMap::default(),
-            scalar_definitions: HashMap::default(),
-            fully_scalar_defined: HashSet::default(),
             event_held: HashSet::default(),
             consumed_equations: HashSet::default(),
             consumed_discrete_real_equations: HashSet::default(),
@@ -102,18 +112,13 @@ impl<'dae> CausalDefinitions<'dae> {
 
     fn emit(&mut self, target: dae::AlgebraicId<'dae>, definitions: &Definitions<'dae>) {
         self.order.push(target);
-        match definitions {
-            Definitions::Whole(row) => {
-                self.definitions.insert(target.index(), row.value);
-            }
+        let value = match definitions {
+            Definitions::Whole(row) => DefinedValue::Whole(row.value),
             Definitions::Indexed(elements) => {
-                self.fully_scalar_defined.insert(target.index());
-                for (scalar, row) in elements.iter().enumerate() {
-                    self.scalar_definitions
-                        .insert((target.index(), scalar as u32), row.value);
-                }
+                DefinedValue::Indexed(elements.iter().map(|row| row.value).collect())
             }
-        }
+        };
+        self.definitions.insert(target.index(), value);
         for row in definitions.rows() {
             match row.owner {
                 DefinitionOwner::Residual(id) => self.consumed_equations.insert(id),
@@ -125,23 +130,29 @@ impl<'dae> CausalDefinitions<'dae> {
         }
     }
 
-    pub(crate) fn indexed_expressions(
+    /// The complete non-cyclic definition, in the declaration's row-major order.
+    pub(crate) fn indexed_definition(
         &self,
-    ) -> impl Iterator<Item = ((u32, u32), dae::ExprId<'dae>)> {
-        self.scalar_definitions
-            .iter()
-            .map(|(&key, &value)| (key, value))
+        variable: dae::VariableId<'dae>,
+    ) -> Option<&[dae::ExprId<'dae>]> {
+        match self.definitions.get(&variable.index())? {
+            DefinedValue::Indexed(elements) => Some(elements),
+            DefinedValue::Whole(_) => None,
+        }
     }
 
     pub fn definition(&self, variable: dae::AlgebraicId<'dae>) -> Option<dae::ExprId<'dae>> {
-        self.definitions.get(&variable.index()).copied()
+        self.definition_for_variable(variable.into())
     }
 
     pub fn definition_for_variable(
         &self,
         variable: dae::VariableId<'dae>,
     ) -> Option<dae::ExprId<'dae>> {
-        self.definitions.get(&variable.index()).copied()
+        match self.definitions.get(&variable.index())? {
+            DefinedValue::Whole(value) => Some(*value),
+            DefinedValue::Indexed(_) => None,
+        }
     }
 
     /// Exact scalar boundary definition for one array coordinate.
@@ -150,14 +161,14 @@ impl<'dae> CausalDefinitions<'dae> {
         variable: dae::VariableId<'dae>,
         scalar: u32,
     ) -> Option<dae::ExprId<'dae>> {
-        self.scalar_definitions
-            .get(&(variable.index(), scalar))
+        self.indexed_definition(variable)?
+            .get(scalar as usize)
             .copied()
     }
 
     /// Whether every scalar of this aggregate has one non-cyclic definition.
     pub fn fully_defines_variable(&self, variable: dae::VariableId<'dae>) -> bool {
-        self.fully_scalar_defined.contains(&variable.index())
+        self.indexed_definition(variable).is_some()
     }
 
     /// Whether this complete algebraic/output declaration is constant between
@@ -194,19 +205,12 @@ impl<'dae> CausalDefinitions<'dae> {
         let mut keyed = self
             .definitions
             .iter()
-            .map(|(variable, expression)| ((*variable, None), *expression))
-            .chain(
-                self.scalar_definitions
-                    .iter()
-                    .map(|((variable, scalar), expression)| {
-                        ((*variable, Some(*scalar)), *expression)
-                    }),
-            )
+            .map(|(&variable, definition)| (variable, definition.expressions()))
             .collect::<Vec<_>>();
         keyed.sort_unstable_by_key(|(key, _)| *key);
         keyed
             .into_iter()
-            .map(|(_, expression)| expression)
+            .flat_map(|(_, expressions)| expressions.iter().copied())
             .collect()
     }
 
