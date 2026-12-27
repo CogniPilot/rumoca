@@ -54,6 +54,13 @@ fn broadcast_sum_table(rows: u32, width: u32) -> solve::SolvePureCallTable {
 }
 
 #[test]
+fn a_map_uses_the_shared_entry_even_with_room_to_inline() {
+    let calls = broadcast_sum_table(8, 16);
+    let body = calls.owners()[0].body();
+    assert!(!inline_call::fits_inline_budget(body, usize::MAX));
+}
+
+#[test]
 fn a_fused_broadcast_row_gives_the_interpreters_bits_at_even_and_odd_widths() {
     use rumoca_eval_solve::{PureCallInvocation, TypedValue, eval_pure_call};
     for (rows, width) in [(3u32, 4u32), (5, 8), (4, 3), (7, 5)] {
