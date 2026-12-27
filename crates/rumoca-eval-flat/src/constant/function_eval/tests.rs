@@ -655,6 +655,84 @@ fn element_assignment_writes_into_the_declared_extent() {
     );
 }
 
+/// An element write into an input is refused, as a whole write is (MLS 3.6
+/// §12.2): the element is written in place, and an input has no slot to write.
+#[test]
+fn an_element_write_to_an_input_is_refused() {
+    let mut func = Function::new("test.writeInput", Span::DUMMY);
+    func.add_input(integer_param("n"));
+    func.add_input(real_vector_param("u", "n"));
+    func.add_output(real_param("y"));
+    func.pure = true;
+    func.body = vec![assign(
+        element_target(
+            "u",
+            vec![Subscript::Index {
+                value: 1,
+                span: test_span(),
+            }],
+        ),
+        real_literal(1.0),
+    )];
+
+    let error = eval_function(
+        &func,
+        vec![
+            Value::Integer(2),
+            Value::Array(vec![Value::Real(0.0), Value::Real(0.0)]),
+        ],
+        &EvalContext::new(),
+        &EvalLimits::default(),
+        0,
+        Span::DUMMY,
+    )
+    .expect_err("an input element is not assignable");
+    assert!(
+        error.to_string().contains("cannot assign to array: u"),
+        "{error}"
+    );
+}
+
+/// `y[4] := 1.0` into a declared `Real y[3]` is refused as out of bounds.
+#[test]
+fn an_element_write_past_the_extent_is_refused() {
+    let mut func = Function::new("test.writePast", Span::DUMMY);
+    func.add_input(integer_param("n"));
+    func.add_output(real_vector_param("y", "n"));
+    func.pure = true;
+    func.body = vec![assign(
+        element_target(
+            "y",
+            vec![Subscript::Index {
+                value: 4,
+                span: test_span(),
+            }],
+        ),
+        real_literal(1.0),
+    )];
+
+    let error = eval_function(
+        &func,
+        vec![Value::Integer(3)],
+        &EvalContext::new(),
+        &EvalLimits::default(),
+        0,
+        Span::DUMMY,
+    )
+    .expect_err("index 4 of a 3-vector");
+    assert!(
+        matches!(
+            error,
+            EvalError::IndexOutOfBounds {
+                index: 4,
+                size: 3,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}
+
 /// The same rule for a range target: `y[1:2] := {1.0, 2.0}` writes the first
 /// two elements of the declared `Real y[n]` and leaves the extent alone.
 #[test]
