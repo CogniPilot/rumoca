@@ -384,9 +384,19 @@ impl<'dae> ScalarSelection<'_, 'dae> {
                 is_zero(self.resolve(lhs, context, &[])).then_some(dae::DaeLiteral::Real(0.0))
             }
             Op::Add | Op::ElementwiseAdd | Op::Subtract | Op::ElementwiseSubtract => {
-                (is_zero(self.resolve(lhs, context, &[]))
-                    && is_zero(self.resolve(rhs, context, &[])))
-                .then_some(dae::DaeLiteral::Real(0.0))
+                let left = self.resolve(lhs, context, &[])?;
+                let right = self.resolve(rhs, context, &[])?;
+                // Identical finite literals cancel exactly. Neither rounding a
+                // difference nor promoting a large Integer can prove equality.
+                let cancels = matches!(operator, Op::Subtract | Op::ElementwiseSubtract)
+                    && left == right
+                    && match left {
+                        dae::DaeLiteral::Real(value) => value.is_finite(),
+                        dae::DaeLiteral::Integer(_) => true,
+                        _ => false,
+                    };
+                (cancels || (is_zero(Some(left)) && is_zero(Some(right))))
+                    .then_some(dae::DaeLiteral::Real(0.0))
             }
             Op::And
             | Op::Or

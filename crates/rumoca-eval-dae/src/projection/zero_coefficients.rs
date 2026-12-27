@@ -46,27 +46,32 @@ impl<'dae> ZeroCoefficients<'dae> {
         scalar_product(view, node).is_some_and(|(lhs, rhs)| self.omits_term(view, lhs, rhs, 0, 0))
     }
 
-    /// Nominate independent arguments of a retained parameter field for
+    /// Nominate independent arguments of a retained result field for
     /// binding in a closed simulation. Only the rebuilt DAE's own ordinary
     /// proof may omit the product.
     pub fn instance_candidates(
         &mut self,
         view: dae::DaeView<'dae>,
         node: dae::ExpressionView<'dae>,
-        value: impl FnMut(dae::VariableView<'dae>) -> Option<f64>,
+        mut value: impl FnMut(dae::VariableView<'dae>) -> Option<f64>,
     ) -> Vec<(dae::VariableId<'dae>, f64)> {
         let Some((lhs, rhs)) = scalar_product(view, node) else {
             return Vec::new();
         };
-        let Some((field, factor)) =
-            retained_coefficient(view, lhs, rhs).or_else(|| retained_coefficient(view, rhs, lhs))
-        else {
-            return Vec::new();
-        };
-        if !self.removable_factor(view, factor) || self.omits_term(view, lhs, rhs, 0, 0) {
-            return Vec::new();
+        for (coefficient, factor) in [(lhs, rhs), (rhs, lhs)] {
+            let Some(field) = self.retained_coefficient(view, coefficient, factor) else {
+                continue;
+            };
+            if !self.removable_factor(view, factor) || self.omits_term(view, lhs, rhs, 0, 0) {
+                return Vec::new();
+            }
+            let inputs =
+                crate::FunctionCallContext::retained_zero_candidates(view, field, &mut value);
+            if !inputs.is_empty() {
+                return inputs;
+            }
         }
-        crate::FunctionCallContext::retained_zero_candidates(view, field, value)
+        Vec::new()
     }
 
     /// Whether the term `(lhs_index, rhs_index)` of `lhs * rhs` is an exactly
@@ -228,6 +233,34 @@ impl<'dae> ZeroCoefficients<'dae> {
         }
     }
 
+    fn retained_coefficient(
+        &mut self,
+        view: dae::DaeView<'dae>,
+        coefficient: dae::ExprId<'dae>,
+        factor: dae::ExprId<'dae>,
+    ) -> Option<dae::ExprId<'dae>> {
+        let other = view.expression(factor)?;
+        if other.variability() != dae::ExpressionVariability::Continuous
+            || other.value_type().scalar_type() != dae::ScalarType::Real
+        {
+            return None;
+        }
+        let binding = match view.expression(coefficient)?.operation() {
+            dae::ExpressionOperation::Coordinate(dae::CoordinateView::Parameter(id)) => {
+                crate::function_context::fixed_parameter_binding(view.variable(id.into())?)?
+            }
+            dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(id)) => {
+                self.owner_binding(view, dae::VariableId::from(id).index() as usize)?
+            }
+            _ => return None,
+        };
+        matches!(
+            view.expression(binding)?.operation(),
+            dae::ExpressionOperation::Field { .. }
+        )
+        .then_some(binding)
+    }
+
     /// The literal a declaration's own continuous owner binds it to.
     fn literal_binding(
         &mut self,
@@ -273,30 +306,6 @@ enum Reach {
     /// and a sum or difference of zero terms (MLS 3.7 §3.3 leaves the other
     /// operand free to be skipped; here it is evaluated anyway).
     OwnerValue,
-}
-
-fn retained_coefficient<'dae>(
-    view: dae::DaeView<'dae>,
-    coefficient: dae::ExprId<'dae>,
-    factor: dae::ExprId<'dae>,
-) -> Option<(dae::ExprId<'dae>, dae::ExprId<'dae>)> {
-    let dae::ExpressionOperation::Coordinate(dae::CoordinateView::Parameter(id)) =
-        view.expression(coefficient)?.operation()
-    else {
-        return None;
-    };
-    let other = view.expression(factor)?;
-    if other.variability() != dae::ExpressionVariability::Continuous
-        || other.value_type().scalar_type() != dae::ScalarType::Real
-    {
-        return None;
-    }
-    let binding = crate::function_context::fixed_parameter_binding(view.variable(id.into())?)?;
-    matches!(
-        view.expression(binding)?.operation(),
-        dae::ExpressionOperation::Field { .. }
-    )
-    .then_some((binding, factor))
 }
 
 fn scalar_product<'dae>(

@@ -173,6 +173,28 @@ equation
   i = a.mark;
 end RetainedSwitch;
 
+function splitScale
+  input Real gate;
+  input Real fraction;
+  output Scale result;
+algorithm
+  if gate > 0.05 then
+    result.factor := (1.0 - fraction) * (1.0 + gate);
+  else
+    result.factor := 1.0 - fraction;
+  end if;
+  result.length := gate;
+  assert(fraction <= 1.0, "fraction exceeds one");
+end splitScale;
+
+model SplitCoefficient
+  parameter Real n = 0.5;
+  Scale a = splitScale(time, n);
+  Real y;
+equation
+  der(y) * a.factor = time - y;
+end SplitCoefficient;
+
 "#;
 
 fn returned_coefficient(model: &str, length: f64) -> Result<Vec<(String, f64)>, String> {
@@ -232,6 +254,30 @@ fn continuous_returned_field_requires_agreement_of_all_reachable_assignments() {
     }
     let error = returned_coefficient("RetainedSwitch", 1.0).unwrap_err();
     assert!(error.contains("active arm"), "{error}");
+}
+
+#[test]
+fn closed_instance_proves_exact_cancellation_in_a_continuous_record_owner() {
+    let model = "SplitCoefficient";
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(RETURNED_COEFFICIENT, "SplitCoefficient.mo")
+        .unwrap();
+    let bind = |fraction| {
+        rumoca_phase_structural::bind_instance_parameters(&compiled.dae, |name| {
+            (name == "n").then_some(fraction)
+        })
+        .unwrap()
+    };
+    assert!(bind(1.0_f64.next_down()).is_none());
+    assert_eq!(bind(1.0).unwrap().1, ["n"]);
+    assert!(bind(1.0_f64.next_up()).is_none());
+
+    let values = returned_coefficient(model, 1.0).unwrap();
+    for (name, expected) in [("y", 0.1), ("a.length", 0.1), ("a.factor", 0.0)] {
+        let (_, actual) = values.iter().find(|(key, _)| key == name).unwrap();
+        assert!((actual - expected).abs() < 1e-9, "{name}={actual}");
+    }
 }
 
 #[test]
