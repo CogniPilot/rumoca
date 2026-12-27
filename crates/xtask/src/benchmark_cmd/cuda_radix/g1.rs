@@ -210,6 +210,7 @@ fn stage(root: &Path, fixture: &Path, target: &Path, binding: &str, args: &Args)
             let mut units = vec!["operators", "factor", "blocks", "solve"];
             if args.tree {
                 combined.insert_str(0, "{% set project_primal_calls = true %}\n");
+                combined.push_str("\n{% set pair_compact_columns = true %}\n");
                 units.extend(["tree", "dynamics", "contacts", "assembly"]);
             }
             combined.push_str("\n{% set pair_update_fold = true %}\n");

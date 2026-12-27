@@ -27,6 +27,7 @@ const MODELS: &[(&str, &str)] = &[
     ("FitStep", "fit_step"),
     ("PredictStep", "predict_step"),
     ("StageDesign", "stage_design"),
+    ("StageTraffic", "stage_traffic"),
     ("StageContrast", "stage_contrast"),
     ("StageAttribution", "stage_attribution"),
     ("ResidencyContrast", "residency_contrast"),
@@ -65,7 +66,7 @@ fn product(pair: &Value) -> Result<u32> {
         .context("unknown mass product layout")
 }
 
-type Plan = [u32; 14];
+type Plan = [u32; 15];
 
 fn bit(pair: &Value, name: &str) -> Result<u32> {
     match pair.get(name) {
@@ -137,6 +138,10 @@ fn read(policy: &Table) -> Result<Plan> {
             .unwrap_or(0),
         bit(pair, "uniform_control")?,
         bit(pair, "fuse_update_fold")?,
+        pair.get("jacobian_store_width")
+            .map(number)
+            .transpose()?
+            .unwrap_or(1),
     ])
 }
 
@@ -162,7 +167,9 @@ fn assign(base: &Table, p: Plan) -> Result<Table> {
         groups,
         vote,
         fold,
+        packet,
     ] = p;
+    ensure!(matches!(packet, 1 | 2 | 4), "invalid compact store width");
     ensure!(fold <= 1, "invalid fold fusion option");
     pair.insert("fuse_update_fold".into(), Value::Boolean(fold == 1));
     ensure!(vote <= 1, "invalid cooperative control option");
@@ -184,6 +191,7 @@ fn assign(base: &Table, p: Plan) -> Result<Table> {
         ("pivot_unroll", unroll),
         ("triangle_rows", rows),
         ("jacobian_groups", groups),
+        ("jacobian_store_width", packet),
     ] {
         pair.insert(key.into(), Value::from(value));
     }
@@ -271,8 +279,8 @@ mod tests {
     #[test]
     fn search_preserves_unrelated_deployment_fields_and_can_remove_ordering() {
         let base:Table="[cuda_maps]\nmin_points=700\n[cuda_maps.pair]\ninline_calls=true\nthreads=[32,32]\nworkers_per_world=[32,32]".parse().unwrap();
-        let first = [8, 2, 10, 1, 16, 4, 12, 3, 64, 2, 1, 12, 1, 1];
-        let second = [16, 4, 0, 0, 8, 1, 10, 0, 0, 0, 2, 0, 0, 0];
+        let first = [8, 2, 10, 1, 16, 4, 12, 3, 64, 2, 1, 12, 1, 1, 2];
+        let second = [16, 4, 0, 0, 8, 1, 10, 0, 0, 0, 2, 0, 0, 0, 4];
         let ordered = assign(&base, first).unwrap();
         assert_eq!(read(&ordered).unwrap(), first);
         let result = assign(&ordered, second).unwrap();
@@ -298,7 +306,12 @@ mod tests {
         .parse()
         .unwrap();
         let mut plan = read(&target).unwrap();
-        assert_eq!(plan[10..], [0, 0, 0, 0]);
+        assert_eq!(plan[10..], [0, 0, 0, 0, 1]);
+        for width in [0, 3, 8] {
+            plan[14] = width;
+            assert!(assign(&target, plan).is_err());
+        }
+        plan[14] = 1;
         plan[13] = 2;
         assert!(assign(&target, plan).is_err());
         plan[13] = 0;

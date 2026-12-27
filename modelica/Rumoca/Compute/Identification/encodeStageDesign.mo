@@ -7,6 +7,7 @@ function encodeStageDesign "Features for predicting compiler resource allocation
   input Real uniformControl = 0 "One for voted decisions, zero for direct branches";
   input Real bands[2] = zeros(2) "Band count for this partition and for one row per worker, or zeros if unavailable";
   input Real fuseUpdateFold = 0 "One when each worker feeds its own updated entries into the ordered fold";
+  input Real storeSavings = 0 "Producer sector savings from encodeStageTraffic, zero on the consumer";
   output Real design[32] "Predict compiled allocations from the proposed schedule";
 protected
   Real band, unroll, tile, bound, bins, span;
@@ -21,9 +22,9 @@ algorithm
   bins := log(1+plan[5])/log(1+device[1]);
   span := log(1+plan[6])/log(1+device[1]);
   design := zeros(32);
-  // A free constant cancels in the contrast. Use this coordinate for
-  // the lifetime change when the update and fold share a traversal.
-  design[1] := fuseUpdateFold;
+  // Stages are fit separately. The producer may combine adjacent
+  // stores, while only the consumer may fold on the update traversal.
+  design[1] := storeSavings+fuseUpdateFold;
   design[2] := band;
   design[3] := unroll;
   design[4] := tile;

@@ -70,23 +70,64 @@ __device__ __forceinline__ bool issueContact(Tree<E>& t,E& e,const Hit& h,const 
     if(__popcll(bits)>width) return false;
     e.support[g]=bits;
     float partial[2][3]={};
-    for(int step=0;step<width;step+=2) {
+{% set packet = pair_launch.jacobian_store_width|default(1) %}
+{% if packet > 1 and (fields[4].value_type.dimensions[-1] % 4 != 0) %}
+{{ fail("Compact vector stores require rows aligned to a complete four-column consumer read") }}
+{% endif %}
+{% if packet > 1 %}
+    // Each writer owns a disjoint row in both buffers. Align the row
+    // start and the step, then fill every element of the final float4
+    // read by a compact consumer. Only live columns enter either fold.
+    static_assert(width%4==0 && Layout<E>::compact);
+    constexpr int packet={{ packet }};
+{% if packet == 2 %}
+    const int end=(__popcll(bits)+3)&~3;
+    for(int step=0;step<end;step+=packet) {
+{% else %}
+    for(int step=0;step<width && bits;step+=packet) {
+{% endif %}
+        alignas(16) float values[3][packet]={};
+        alignas(4) unsigned char columns[packet]={};
+{% else %}
+    constexpr int packet=2;
+    for(int step=0;step<width;step+=packet) {
+{% endif %}
         #pragma unroll
-        for(int u=0;u<2;++u) {
-        const int k=step+u;
-        if(k==width) break;
-        const int i=__ffsll(bits)-1;
-        e.slot4[g*width+k]=i+1;
-        if(!bits) break;
-        bits&=bits-1;
-        const float sign=(left&(1u<<max(0,i-5))) ? -1.0f : 1.0f;
-        const auto j=apply<3,RMC_PYRAMID_JACOBIAN>(t.column[i],t.pose[0],h.geometry,h.geometry+3,&sign);
+        for(int u=0;u<packet;++u) {
+{% if packet > 1 %}
+            if(!bits) break;
+            const int i=__ffsll(bits)-1;
+            columns[u]=i+1;
+{% else %}
+            const int k=step+u;
+            if(k==width) break;
+            const int i=__ffsll(bits)-1;
+            e.slot4[g*width+k]=i+1;
+            if(!bits) break;
+{% endif %}
+            bits&=bits-1;
+            const float sign=(left&(1u<<max(0,i-5))) ? -1.0f : 1.0f;
+            const auto j=apply<3,RMC_PYRAMID_JACOBIAN>(t.column[i],t.pose[0],h.geometry,h.geometry+3,&sign);
+            #pragma unroll
+            for(int d=0;d<3;++d) {
+{% if packet > 1 %}
+                values[d][u]=j[d];
+{% else %}
+                e.slot3[(3*g+d)*width+k]=j[d];
+{% endif %}
+                partial[u&1][d]=inc(j[d],v[i],partial[u&1][d]);
+            }
+        }
+{% if packet > 1 %}
+        *reinterpret_cast<uchar{{ packet }}*>(e.slot4+g*width+step)=
+            *reinterpret_cast<const uchar{{ packet }}*>(columns);
         #pragma unroll
         for(int d=0;d<3;++d) {
-            e.slot3[(3*g+d)*width+k]=j[d];
-            partial[u][d]=inc(j[d],v[i],partial[u][d]);
+            *reinterpret_cast<float{{ packet }}*>(e.slot3+(3*g+d)*width+step)=
+                *reinterpret_cast<const float{{ packet }}*>(values[d]);
         }
-        }
+    }
+{% else %}
         if(!bits) {
             if(step+2<width) e.slot4[g*width+step+2]=0;
             break;
@@ -98,6 +139,7 @@ __device__ __forceinline__ bool issueContact(Tree<E>& t,E& e,const Hit& h,const 
         #pragma unroll
         for(int d=0;d<3;++d) e.slot3[(3*g+d)*width+k]=0;
     }
+{% endif %}
     const float weights[]={a.inverseWeight,b.inverseWeight};
     const auto inverse=apply<1,RMC_PYRAMID_INVERSEWEIGHT>(weights,&mu,&pyramid);
     bool valid=true;

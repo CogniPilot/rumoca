@@ -34,7 +34,8 @@ fn shapes(model: &Model, base: &Trial, stage: usize, ordering: [u32; 3]) -> Vec<
     prototype[4..7].copy_from_slice(&ordering);
     // Enumerate each allocation once before crossing it with the
     // admitted consumer schedules. Producer launches stay identical.
-    prototype[8..].fill(0);
+    prototype[8..10].fill(0);
+    prototype[10] = 1;
     shapes.insert(prototype);
     let extents = if stage == 0 {
         vec![0, 1, 2, 4, 8]
@@ -51,26 +52,32 @@ fn shapes(model: &Model, base: &Trial, stage: usize, ordering: [u32; 3]) -> Vec<
     for &tile in &extents {
         for &groups in caches {
             let probe = [
-                anchor[0], anchor[1], anchor[2], tile, bins, span, product, groups, 0, 0,
+                anchor[0], anchor[1], anchor[2], tile, bins, span, product, groups, 0, 0, 1,
             ];
             let shared = model.storage(probe).unwrap_or(base.used[stage][1]);
             let bounds = base.device.bounds(base.worlds(), shared, anchor[2]);
             for bound in bounds {
                 shapes.extend(pivot_choices(width).map(|[band, unroll]| {
-                    [band, unroll, bound, tile, bins, span, product, groups, 0, 0]
+                    [
+                        band, unroll, bound, tile, bins, span, product, groups, 0, 0, 1,
+                    ]
                 }));
             }
         }
     }
     let modes = if stage == 1 { 4 } else { 1 };
-    let mut entries = Vec::with_capacity(shapes.len() * modes);
+    let widths = model.traffic.choices();
+    let mut entries = Vec::with_capacity(shapes.len() * modes * widths.len());
     for mut shape in shapes {
         // The trailing bits sort after all of the unique allocation
         // fields. Expanding them in order preserves deterministic ties.
         for index in 0..modes {
             shape[8] = (index >> 1) as u32;
             shape[9] = (index & 1) as u32;
-            entries.push(shape);
+            for &width in widths {
+                shape[10] = width;
+                entries.push(shape);
+            }
         }
     }
     entries
@@ -107,7 +114,7 @@ fn compose(a: Entry, b: Entry) -> Plan {
     debug_assert_eq!(a[4..6], b[4..6]);
     debug_assert_eq!(a[6], b[6].min(1));
     [
-        a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], a[4], a[5], b[6], b[7], b[8], b[9],
+        a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], a[4], a[5], b[6], b[7], b[8], b[9], a[10],
     ]
 }
 
@@ -142,22 +149,54 @@ fn alternative_limit(base: &Trial) -> Option<u32> {
         .find(|&limit| limit > resident)
 }
 
+// Cross the best stage-isolated measurements before searching unmeasured
+// shapes. Fixing the other entry also fixes the work order and the shared
+// packed/sparse ABI. A joint proposal still needs an intact graph replay.
+fn cross_stages(base: Plan, measured: impl IntoIterator<Item = (Plan, f64)>) -> Option<Plan> {
+    let anchor = [columns(base, 0), columns(base, 1)];
+    let mut best = anchor;
+    let mut cost = [1.; 2];
+    for (plan, ratio) in measured {
+        let proposed = [columns(plan, 0), columns(plan, 1)];
+        for i in 0..2 {
+            if proposed[1 - i] == anchor[1 - i] && proposed[i] != anchor[i] && ratio < cost[i] {
+                best[i] = proposed[i];
+                cost[i] = ratio;
+            }
+        }
+    }
+    (cost[0] < 1. && cost[1] < 1.).then(|| compose(best[0], best[1]))
+}
+
 fn isolate_layout(
-    first: &Trial,
+    trials: &[Trial],
     seen: &BTreeSet<Plan>,
     models: &[Model; 2],
 ) -> Result<Option<Proposal>> {
+    let first = &trials[0];
     let base = first.plan;
+    let measured = trials.iter().map(|trial| {
+        (
+            models[1].tiles.canonical(trial.plan),
+            trial.ratio(first, None).0,
+        )
+    });
+    let joint = cross_stages(base, measured);
     let products = (0..3).map(|product| [product, base[11]]);
     // Pair an uncached control with a middle-sized prefix. All other
     // extents stay in the global search and the single-change probes.
+    let stores = models[0].traffic.choices().iter().rev().map(|&width| {
+        let mut plan = base;
+        plan[14] = width;
+        plan
+    });
     let controls = control_probes(base, alternative_limit(first));
     let layouts = products.chain([[2, 0], [2, 12]]).map(|layout| {
         let mut plan = base;
         plan[10..12].copy_from_slice(&layout);
         plan
     });
-    for plan in controls.chain(layouts) {
+    for plan in stores.chain(controls).chain(layouts).chain(joint) {
         if !seen.contains(&plan) {
             let estimate = [
                 models[0].predict(columns(plan, 0))?,
@@ -192,7 +231,9 @@ fn single_changes(
             plan[4 * stage..4 * stage + 4].copy_from_slice(&shape[..4]);
             if stage == 1 {
                 plan[11] = shape[7];
-                plan[12..].copy_from_slice(&shape[8..]);
+                plan[12..14].copy_from_slice(&shape[8..10]);
+            } else {
+                plan[14] = shape[10];
             }
             if plan.iter().zip(center).filter(|(a, b)| **a != *b).count() == 1 {
                 plans.insert(plan);
@@ -254,7 +295,7 @@ pub fn next(trials: &[Trial], total: usize, incumbent: Plan) -> Result<Proposal>
         .map(|t| tiles.canonical(t.plan))
         .collect::<BTreeSet<_>>();
     let incumbent = tiles.canonical(incumbent);
-    if let Some(proposal) = isolate_layout(base, &seen, &models)? {
+    if let Some(proposal) = isolate_layout(trials, &seen, &models)? {
         return Ok(proposal);
     }
     // Probe uncertain regions early and revisit the current predicted minimum
@@ -360,8 +401,46 @@ mod tests {
             assert_eq!(base[13], 0);
             assert_eq!(columns(base, 0), columns(fused, 0));
             assert_eq!(columns(base, 1)[..9], columns(fused, 1)[..9]);
-            assert_eq!(columns(fused, 1)[8..], [control, 1]);
+            assert_eq!(columns(fused, 1)[8..], [control, 1, 1]);
             assert_eq!(compose(columns(base, 0), columns(fused, 1)), fused);
+        }
+    }
+
+    #[test]
+    fn combine_isolated_gains_and_reject_shared_changes() {
+        let base = decode_plan("8 2 3 1 4 1 8 2 64 2 2 12 0").unwrap();
+        let mut a = base;
+        a[14] = 4;
+        let mut b = base;
+        b[12] = 1;
+        let mut joint = b;
+        joint[14] = 4;
+        let mut change = base;
+        change[8] = 32;
+        for ratio in [1., 1.05] {
+            assert_eq!(
+                cross_stages(base, [(a, ratio), (b, 0.95), (change, 0.5)]),
+                None
+            );
+        }
+        assert_eq!(
+            cross_stages(base, [(b, 0.97), (change, 0.5), (a, 0.96)]),
+            Some(joint)
+        );
+    }
+
+    #[test]
+    fn store_width_changes_only_the_producer() {
+        let old = "8 1 2 0 4 2 4 0 4 8 2 16 1 1";
+        let base = decode_plan(old).unwrap();
+        assert_eq!(base[14], 1);
+        for width in [1, 2, 4] {
+            let plan = decode_plan(&format!("{old} {width}")).unwrap();
+            let consumer = columns(base, 1);
+            assert_eq!(columns(plan, 1), consumer);
+            let producer = columns(plan, 0);
+            assert_eq!(producer[8..], [0, 0, width]);
+            assert_eq!(compose(producer, consumer), plan);
         }
     }
 
@@ -385,6 +464,7 @@ mod tests {
                 input[8],
                 &[0.; 2],
                 input[9],
+                0.,
             )
             .unwrap();
             assert_eq!(design[29], f64::from(control));
@@ -397,11 +477,12 @@ mod tests {
                 input[8],
                 &[0.; 2],
                 input[9],
+                0.,
             )
             .unwrap();
             assert_eq!(other[24], f64::from(control));
         }
-        for invalid in ["2", "-1", "0 2", "0 1 1", "x"] {
+        for invalid in ["2", "-1", "0 2", "0 1 0", "0 0 3", "0 1 2 3", "x"] {
             assert!(decode_plan(&format!("{old} {invalid}")).is_err());
         }
     }

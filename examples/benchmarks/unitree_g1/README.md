@@ -109,10 +109,12 @@ cargo xtask verify cuda-g1 "$out/tuning" "$out/states-4096" --check-only \
   --compiler "$RUMOCA" --msl "$MSL_ROOT" --nvcc "$NVCC" \
   --trace-build "$out/trace" --split --tiled --tree --parallel-build \
   --deployment examples/benchmarks/robot-paper/data/g1-deployment.toml \
-  --tune 12 --tune-reference "$out/states-1"
+  --tune 18 --tune-reference "$out/states-1"
 ```
 
-The budget includes the baseline. The first three probes toggle
+The budget includes the baseline. On aligned compact rows the first
+probes vary `jacobian_store_width` between 4, 2 and 1, skipping the
+baseline. These change only the producer stores. Three probes then toggle
 `uniform_control`, `fuse_update_fold` and their combination for the
 single-warp consumer. When an alternative compiler bound exists the
 next four probes test all four combinations at that bound. This separates
@@ -140,11 +142,18 @@ duration relative to the first measured build. Its Modelica stage model
 learns both signed differences and the magnitude of changes, including
 jumps in the number of waves on the measured GPU. The graph timer sets
 the total and the stage timers estimate the split. The estimator rejects
-duplicate rounds and missing ticks. The fourteen choices include pivot grouping,
+duplicate rounds and missing ticks. The fifteen choices include pivot grouping,
 unrolling and requested residency for each stage, queue capacity, triangular
-tile height, two work ordering fields, the mass product, warp control,
-update and fold placement and the contact cache size. The last three
-affect only the consumer estimate. The search tests 0, 4, 8, 12, 16, 24 and 32 groups without rescoring the producer.
+tile height, two work ordering fields, the mass product, compact store
+width, warp control, update and fold placement and the contact cache size.
+The last three affect only the consumer estimate. The search tests 0, 4,
+8, 12, 16, 24 and 32 groups without rescoring the producer.
+
+When separate changes to each stage both improve total graph time, the
+tuner can test them together. It only crosses isolated measurements with
+the same shared work order and exchange layout. A combined deployment
+must pass the same state checks and time comparisons as every other
+candidate.
 
 For each fixture the tuner warms up the intact graphs for at least five
 calls and 100 ms of device time per graph, capped at 4,096 calls. The
@@ -210,7 +219,7 @@ cargo xtask verify cuda-g1 "$out/tuning-live" "$out/states-4096" --check-only \
   --compiler "$RUMOCA" --msl "$MSL_ROOT" --nvcc "$NVCC" \
   --trace-build "$out/trace" --split --tiled --tree --parallel-build \
   --deployment examples/benchmarks/robot-paper/data/g1-jacobian-cache.toml \
-  --integer-deployment compact --tune 12 --tune-reference "$out/states-1" \
+  --integer-deployment compact --tune 18 --tune-reference "$out/states-1" \
   --profile-rollout "$out/calibration/intervals"
 ```
 

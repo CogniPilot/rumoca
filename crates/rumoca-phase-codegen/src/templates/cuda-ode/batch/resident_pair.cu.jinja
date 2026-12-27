@@ -49,6 +49,10 @@
         or fields[pair_work].value_type.dimensions) %}
     {{- fail("Ordered batches need an Integer scalar work count from the producer") }}
 {%- endif %}
+{% if pair_launch.jacobian_store_width|default(1) > 1 and
+      (not pair_compact_columns|default(false) or pair_storage is undefined or pair_operators is undefined) %}
+    {{ fail("Grouped stores require a compact exchange and cooperating operators") }}
+{% endif %}
 {% if pair_launch.fuse_update_fold and (not pair_update_fold|default(false) or not pair_consumer|default(none) or pair_operators is undefined) %}
     {{ fail("Update and fold fusion requires a consumer with matching lane ownership") }}
 {% endif %}

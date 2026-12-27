@@ -138,6 +138,35 @@ every choice. A study must use the same triangle extent throughout.
 When scoring unseen trials, an alias of an observed partition with all
 other settings unchanged counts as an observed schedule.
 
+### Estimate traffic before combining adjacent stores
+
+For a tree producer with a compact exchange, set `jacobian_store_width`
+in `[cuda_maps.pair]` to 1 (the default), 2 or 4. The two vector widths
+require cooperating producer and consumer warps and a row width divisible
+by four. One lane writes the coefficients and column IDs for its own row.
+The layout aligns each row, pads the last consumer read with zeros and
+keeps the even and odd accumulation chains in their original order.
+
+`Rumoca.Compute.Execution.warpSectors` counts requested, ideal and excess
+sectors for one aligned instruction on consecutive active lanes. Supply
+the lane count, transfer width, lane stride, first offset and sector size
+in bytes. The function returns three negative values for an incompatible
+alignment. For 32 lanes writing 64 bytes each with a 192-byte stride on a
+device with 32-byte sectors, the model gives these totals per axis.
+
+| Coefficients per store | Instructions | Requested sectors | Ideal | Excess |
+|---:|---:|---:|---:|---:|
+| 1 | 16 | 512 | 64 | 448 |
+| 2 | 8 | 256 | 64 | 192 |
+| 4 | 4 | 128 | 64 | 64 |
+
+The fit uses the fractional savings for full rows as a feature. The
+device profile supplies the sector size. The compiled layout supplies
+the pitch. Partial rows, inactive lanes, cache hits and register pressure
+affect actual time. A 75% reduction in store requests does not imply a
+75% reduction in kernel time. If an older capture lacks the pitch the
+search retains scalar stores.
+
 ### Check warp control and register use together
 
 The cooperative pyramid solver can publish a shared loop decision with a
@@ -152,7 +181,7 @@ A separate `fuse_update_fold = true` option feeds each updated value
 directly to its lane's cost accumulator. The default is false. This
 requires the tiled solver with a single 32-thread consumer warp per block.
 Each lane visits its original entries in order. Reduction across lanes
-still follows the update barrier. Older captures omit the final flag
+still follows the update barrier. Older captures omit this flag
 and retain the separate traversals.
 
 The CUDA compiler can remove reconvergence checks after a vote. Reusing

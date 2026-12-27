@@ -11,16 +11,21 @@ use rumoca_pass_schedule::worksharing::{
 };
 use std::{collections::BTreeMap, fs, path::Path};
 
-pub type Plan = [u32; 14];
-pub type Entry = [u32; 10];
+pub type Plan = [u32; 15];
+pub type Entry = [u32; 11];
 
 pub(super) fn decode_plan(line: &str) -> Result<Plan> {
-    // Legacy captures predate the warp vote and then the fused fold.
+    // Older traces used scalar stores and omitted one or both consumer flags.
     let mut plan = Plan::default();
+    plan[14] = 1;
     match line.split_whitespace().count() {
         12 => plan[..12].copy_from_slice(&fields::<12>(line)?),
         13 => plan[..13].copy_from_slice(&fields::<13>(line)?),
+        14 => plan[..14].copy_from_slice(&fields::<14>(line)?),
         _ => plan = fields(line)?,
+    }
+    if !matches!(plan[14], 1 | 2 | 4) {
+        return Err("invalid compact store width".into());
     }
     if plan[13] > 1 {
         return Err("unknown fold placement".into());
@@ -51,6 +56,7 @@ pub fn columns(plan: Plan, stage: usize) -> Entry {
         if stage == 0 { 0 } else { plan[11] },
         if stage == 0 { 0 } else { plan[12] },
         if stage == 0 { 0 } else { plan[13] },
+        if stage == 0 { plan[14] } else { 1 },
     ]
 }
 
@@ -67,6 +73,7 @@ pub(super) fn fields<const N: usize>(row: &str) -> Result<[u32; N]> {
 pub struct Device {
     pub hw: LaunchLimits,
     pub reserve: u32,
+    pub sector_bytes: u32,
     quantum: u32,
     capability: (u32, u32),
 }
@@ -132,6 +139,7 @@ impl Device {
                 shared_bytes_per_sm: shared,
             },
             reserve,
+            sector_bytes: get("sectorBytes")?,
             quantum: get("sharedQuantum")?,
             capability: (major, minor),
         })
@@ -414,9 +422,10 @@ mod measurement_tests {
                 reserve: 0,
                 quantum: 256,
                 capability: (8, 6),
+                sector_bytes: 32,
             },
             used: [[32, 0, 0, 8]; 2],
-            plan: [8, 2, 0, 1, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+            plan: [8, 2, 0, 1, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1],
             cases: BTreeMap::from([
                 ("batch/a".into(), sample(128, 20.)),
                 ("batch/b".into(), sample(128, 50.)),

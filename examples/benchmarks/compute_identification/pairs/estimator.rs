@@ -9,6 +9,7 @@ use super::{
     stage_attribution, stage_contrast, stage_design, stage_registers,
     storage::Storage,
     tiles::Tiles,
+    traffic::Traffic,
 };
 
 use rumoca_pass_schedule::worksharing::register_budget;
@@ -38,6 +39,7 @@ pub struct Model {
     registers: [f64; 2],
     storage: Storage,
     pub(super) tiles: Tiles,
+    pub(super) traffic: Traffic,
     elapsed: Update,
     share: f64,
 }
@@ -60,6 +62,11 @@ impl Model {
             reference: first.used[stage],
             origin: [0.; 32],
             storage: Storage::fit(stage, trials)?,
+            traffic: Traffic::new(
+                if stage == 0 { first.side } else { None },
+                first.device.hw.warp_size,
+                first.device.sector_bytes,
+            )?,
             tiles: Tiles::new(
                 if stage == 1 { first.side } else { None },
                 first.device.hw.warp_size,
@@ -121,6 +128,7 @@ impl Model {
             values[8],
             &self.tiles.counts(plan[3])?,
             values[9],
+            self.traffic.savings(plan[10])?,
         )
         .map_err(|e| format!("allocation features {e:?}"))?;
         Ok(design)
@@ -256,14 +264,21 @@ mod tests {
 
     fn design(plan: Entry) -> [f64; 32] {
         let plan = plan.map(f64::from);
-        stage_design::apply(plan.first_chunk().unwrap(), &HW, plan[8], &[0.; 2], plan[9])
-            .unwrap()
-            .0
+        stage_design::apply(
+            plan.first_chunk().unwrap(),
+            &HW,
+            plan[8],
+            &[0.; 2],
+            plan[9],
+            0.,
+        )
+        .unwrap()
+        .0
     }
 
     #[test]
     fn moving_a_fold_changes_the_features_even_at_equal_residency() {
-        let mut plan = [8, 2, 12, 3, 64, 2, 2, 12, 1, 0];
+        let mut plan = [8, 2, 12, 3, 64, 2, 2, 12, 1, 0, 1];
         let base = design(plan);
         plan[9] = 1;
         let fused = design(plan);
@@ -277,12 +292,13 @@ mod tests {
 
     #[test]
     fn design_tracks_emitted_visits_for_the_same_row_cap() {
-        let plan = [8, 2, 12, 3, 64, 2, 2, 12, 0, 0];
+        let plan = [8, 2, 12, 3, 64, 2, 2, 12, 0, 0, 1];
         let request = plan.map(f64::from);
         let base = design(plan);
         assert_eq!(base[3], 0.75);
         let (actual,) =
-            stage_design::apply(request.first_chunk().unwrap(), &HW, 0., &[2., 5.], 0.).unwrap();
+            stage_design::apply(request.first_chunk().unwrap(), &HW, 0., &[2., 5.], 0., 0.)
+                .unwrap();
         assert_eq!(actual[3], 0.4);
         assert_eq!(actual[9], 1.);
     }
@@ -306,7 +322,7 @@ mod tests {
 
     #[test]
     fn same_request_and_allocation_have_unit_ratios_even_after_a_fit() {
-        let initial = design([8, 2, 12, 3, 64, 2, 2, 12, 0, 0]);
+        let initial = design([8, 2, 12, 3, 64, 2, 2, 12, 0, 0, 1]);
         let used = [168., 8032., 56., 11.];
         let (r, t) = stage_contrast::apply(&initial, &initial, &HW, &used, &used).unwrap();
         assert_eq!((r, t), ([0.; 32], [0.; 32]));
@@ -317,7 +333,7 @@ mod tests {
 
     #[test]
     fn residency_changes_grid_waves_only_when_the_grid_crosses_a_boundary() {
-        let x = design([8, 2, 12, 3, 64, 2, 2, 12, 0, 0]);
+        let x = design([8, 2, 12, 3, 64, 2, 2, 12, 0, 0, 1]);
         let reference = [168., 8032., 56., 11.];
         let reduced = [178., 8032., 56., 8.];
         for (grid, waves) in [(1., 1.), (4096., 7. / 5.)] {

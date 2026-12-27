@@ -26,6 +26,8 @@ CacheCurve
 ResourceGrid
 encodeStageDesign
 StageDesign
+encodeStageTraffic
+StageTraffic
 fitTileStorage
 StageStorage
 fitRegisterFraction

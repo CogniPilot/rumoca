@@ -24,8 +24,10 @@ mod stage_contrast;
 mod stage_design;
 mod stage_registers;
 mod stage_storage;
+mod stage_traffic;
 mod storage;
 mod tiles;
+mod traffic;
 
 use data::{Plan, Trial};
 use std::{env, fs, io::Write, path::PathBuf};

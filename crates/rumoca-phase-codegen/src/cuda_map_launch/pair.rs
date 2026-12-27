@@ -46,6 +46,9 @@ pub struct CudaPairLaunch {
     /// Number of contact groups to retain in shared memory for repeated
     /// Jacobian products. Zero reads all groups from the exchange buffer.
     pub jacobian_groups: u32,
+    /// Adjacent compact columns per store. The binding must also prove
+    /// the row stride and the consumer's padded read extent.
+    pub jacobian_store_width: u32,
     /// Publish proved warp-wide consumer loop decisions with CUDA votes.
     /// Lane-local predicates and the producer's work ordering stay unchanged.
     pub uniform_control: bool,
@@ -73,6 +76,7 @@ impl Default for CudaPairLaunch {
             triangle_rows: 0,
             mass_product: MassProduct::Packed,
             jacobian_groups: 0,
+            jacobian_store_width: 1,
             uniform_control: false,
             fuse_update_fold: false,
             producer_pivots: None,
@@ -94,6 +98,13 @@ impl CudaPairLaunch {
         if self.max_blocks_per_sm.into_iter().any(|limit| limit > 32) {
             return Err(CodegenError::template(
                 "CUDA residency ceilings must be zero or at most 32 blocks per SM",
+            ));
+        }
+        if !matches!(self.jacobian_store_width, 1 | 2 | 4)
+            || (self.jacobian_store_width > 1 && self.workers_per_world != [32; 2])
+        {
+            return Err(CodegenError::template(
+                "CUDA compact stores require width 1, or width 2 or 4 for cooperative stages",
             ));
         }
         if self.fuse_update_fold && self.workers_per_world[1] != 32 {
@@ -190,6 +201,23 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(plan.validate().is_ok(), workers[1] == 32);
+        }
+    }
+
+    #[test]
+    fn grouped_stores_need_both_cooperative_stages_and_a_native_width() {
+        for workers in [[1, 1], [1, 32], [32, 1], [32, 32]] {
+            for width in 0..=8 {
+                let plan = CudaPairLaunch {
+                    workers_per_world: workers,
+                    jacobian_store_width: width,
+                    ..Default::default()
+                };
+                assert_eq!(
+                    plan.validate().is_ok(),
+                    width == 1 || (matches!(width, 2 | 4) && workers == [32, 32])
+                );
+            }
         }
     }
 

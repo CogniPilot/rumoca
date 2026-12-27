@@ -37,7 +37,7 @@ algorithm
   duration[23] := abs(resources[28]);
   turns := duration[13]*log(1+device[2]);
   // Retain the log wave ratio once, in natural units. Its scaled copy
-  // gives way to the change in update and fold placement.
+  // gives way to a change in the stage’s memory accesses.
   duration[13] := resources[1];
   duration[24] := turns;
   duration[25] := abs(turns);
