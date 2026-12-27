@@ -85,7 +85,8 @@ fn pack_sources(out_dir: &Path, files: Vec<Staged>) -> String {
         bytes.extend_from_slice(&file);
     }
     index.push_str(&format!("];\nconst SOURCE_LEN: usize = {};\n", bytes.len()));
-    let packed = miniz_oxide::deflate::compress_to_vec_zlib(&bytes, 1);
+    let level = miniz_oxide::deflate::CompressionLevel::DefaultLevel;
+    let packed = miniz_oxide::deflate::compress_to_vec_zlib(&bytes, level as u8);
     fs::write(out_dir.join("fixed_guest_sources.zlib"), packed).expect("packed guest sources");
     index
 }
