@@ -164,7 +164,7 @@ impl Source for MovingStiffness {
 }
 
 #[test]
-fn a_rejected_defect_can_retire_a_stale_chord_without_discarding_history() {
+fn a_changing_stiff_slope_is_resolved_with_the_retained_factorization() {
     let mut test = Experiment::new(MovingStiffness, 0.001, 1e-10, &[1.0], &[vec![0]]);
     while test.method.history.time < 1.0 {
         let start = test.method.history.time;
@@ -177,7 +177,27 @@ fn a_rejected_defect_can_retire_a_stale_chord_without_discarding_history() {
             "step size collapsed on a smooth trajectory"
         );
     }
-    assert!(test.work.jacobian_products > 1);
-    assert!(test.work.jacobian_products < test.work.steps);
+    assert_eq!(test.work.jacobian_products, 1);
     assert!(test.work.rejected_steps < 30);
+}
+
+/// The stiff correction rounds back to the same floating-point endpoint.
+/// A failed midpoint check with an unresolved residual must still retire
+/// the chord, even when secant refinement cannot move the endpoint.
+#[test]
+fn an_unresolved_endpoint_and_rejected_defect_retire_the_chord() {
+    let stiffness = 1e12;
+    let h = 0.001;
+    let exact = |t: f64| 1.0 + t * t;
+    let mut test = scalar(
+        |t, x| -stiffness * (x - exact(t)) + 2.0 * t,
+        -stiffness,
+        h,
+        1.0,
+    );
+    let step = test.advance(h).unwrap();
+    assert!(test.work.rejected_steps > 0);
+    assert!(test.work.jacobian_products > 1);
+    assert!(step.accepted_time() < h);
+    assert!((step.accepted_states()[0] - exact(step.accepted_time())).abs() < 1e-12);
 }

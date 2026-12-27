@@ -253,10 +253,13 @@ impl Newton {
             if self.current.norm > problem.settings.newton_tolerance {
                 continue;
             }
-            // Give a retained chord one refinement before relying on its
-            // correction norm. Another iteration measures the new point
-            // even when this correction rounds away.
-            if retained && iteration == 0 && self.unresolved_residual(problem.settings) {
+            // A retained inverse can hide a large equation residual behind
+            // a small correction. Use that measured secant while the point
+            // still moves, with one recheck when the first step rounds away.
+            let can_refine = iteration + 1 < MAX_ITERATIONS
+                && (iteration == 0 || self.current.state != self.trial.state);
+            if retained && can_refine && self.unresolved_residual(problem.settings) {
+                self.secants.record(problem, &self.trial, &self.current);
                 continue;
             }
             self.retire_slow_jacobian(iteration);
