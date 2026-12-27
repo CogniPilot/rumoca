@@ -3742,9 +3742,9 @@ RMC_COLD {{ q }} int rmc_init_jacobian(ModelInstance* m, const RmcInitBlock* b, 
     RMC_RELEASE; return result;
 }
 {%- endif %}
-/* scaling.rs: initial_block_scales (variable scales, the row-target
-   fallbacks, and jacobian_row_scales over the issued pattern when present). */
-RMC_COLD {{ q }} void rmc_init_scales(ModelInstance* m, const RmcInitBlock* b, const double* pscale, const double* jac, double* rscale, double* vscale) {
+/* scaling.rs: initial_block_row_scales. Preserve the equilibrating scales
+   for the Newton solve and bound the convergence scales independently. */
+RMC_COLD {{ q }} void rmc_init_scales(ModelInstance* m, const RmcInitBlock* b, const double* pscale, const double* jac, double* rscale, double* vscale, double* newton) {
     size_t n = b->n;
     for (size_t i = 0; i < n; ++i) { size_t u = rmc_init_pool[b->unknowns + i]; vscale[i] = rmc_init_scale(pscale, u, *rmc_init_slot(m, u)); }
     for (size_t row = 0; row < n; ++row) {
@@ -3757,28 +3757,32 @@ RMC_COLD {{ q }} void rmc_init_scales(ModelInstance* m, const RmcInitBlock* b, c
         }
         size_t target = rmc_init_pool[b->fallback + row];
         rscale[row] = scale > 0.0 ? scale : (target != 0 ? rmc_init_scale(pscale, target - 1, m->y[target - 1]) : vscale[row]);
+        if (newton) newton[row] = rscale[row];
         size_t coordinate = rmc_init_pool[b->constraint + row];
         if (coordinate != 0) rscale[row] = fmin(rscale[row], rmc_init_scale(pscale, coordinate - 1, m->y[coordinate - 1]));
     }
 }
-/* initial.rs: initial_selected_residual_norm; -1 error */
-RMC_COLD {{ q }} int rmc_init_norm(ModelInstance* m, const RmcInitBlock* b, const double* rscale, double* norm) {
+/* initial.rs: initial_block_residual at one trial point. */
+RMC_COLD {{ q }} int rmc_init_trial(ModelInstance* m, const RmcInitBlock* b, const double* descent, const double* rscale, double* norm, bool* settled) {
     RMC_MARK;
     double* residual = rmc_dalloc(m, RMC_INIT_ROWS); double* selected = rmc_dalloc(m, b->n);
     if (!residual || !selected) { RMC_RELEASE; return rmc_exhausted(m); }
     int result = rmc_init_settled(m, residual);
-    *norm = 0.0;
-    for (size_t i = 0; i < b->n && result == 0; ++i) selected[i] = residual[rmc_init_pool[b->rows + i]];
-    if (result == 0) *norm = rmc_all_finite(selected, b->n) ? rmc_scaled_norm(selected, rscale, b->n) : INFINITY;
+    if (result == 0) {
+        for (size_t i = 0; i < b->n; ++i) selected[i] = residual[rmc_init_pool[b->rows + i]];
+        *norm = rmc_scaled_norm(selected, descent, b->n);
+        *settled = rmc_scaled_converged(m->rmc_tol, selected, rscale, b->n);
+    }
     RMC_RELEASE; return result;
 }
 /* initial.rs: accept_initial_block_delta; -1 error */
-RMC_COLD {{ q }} int rmc_init_accept(ModelInstance* m, const RmcInitBlock* b, const double* delta, const double* rscale, RmcUpdate* update) {
-    RMC_MARK; size_t n = b->n; int result = 0; double before = 0.0, after = 0.0, alpha = 1.0;
+RMC_COLD {{ q }} int rmc_init_accept(ModelInstance* m, const RmcInitBlock* b, const double* delta, const double* selected, const double* newton, const double* rscale, RmcUpdate* update) {
+    RMC_MARK; size_t n = b->n; int result = 0; double after = 0.0, alpha = 1.0;
+    const double* descent = rmc_scaled_converged(m->rmc_tol, selected, newton, n) ? rscale : newton;
+    double before = rmc_scaled_norm(selected, descent, n);
     double* snapshot = rmc_dalloc(m, n);
     if (!snapshot) { RMC_RELEASE; return rmc_exhausted(m); }
     for (size_t i = 0; i < n; ++i) snapshot[i] = *rmc_init_slot(m, rmc_init_pool[b->unknowns + i]);
-    if (rmc_init_norm(m, b, rscale, &before) != 0) { RMC_RELEASE; return -1; }
     for (int attempt = 0; attempt < 12; ++attempt) {
         bool changed = false, finite = true;
         for (size_t i = 0; i < n; ++i) *rmc_init_slot(m, rmc_init_pool[b->unknowns + i]) = snapshot[i];
@@ -3789,8 +3793,9 @@ RMC_COLD {{ q }} int rmc_init_accept(ModelInstance* m, const RmcInitBlock* b, co
             changed = changed || candidate != *slot; *slot = candidate;
         }
         if (!finite || !changed) break;
-        if (rmc_init_norm(m, b, rscale, &after) != 0) { result = -1; break; }
-        if (isfinite(after) && (after <= m->rmc_tol || after < before)) { update->changed = true; update->settled = after <= m->rmc_tol; RMC_RELEASE; return 0; }
+        bool settled = false;
+        if (rmc_init_trial(m, b, descent, rscale, &after, &settled) != 0) { result = -1; break; }
+        if (settled || after < before) { update->changed = true; update->settled = settled; RMC_RELEASE; return 0; }
         alpha *= 0.5;
     }
     for (size_t i = 0; i < n; ++i) *rmc_init_slot(m, rmc_init_pool[b->unknowns + i]) = snapshot[i];
@@ -3880,7 +3885,10 @@ RMC_COLD {{ q }} int rmc_init_block(ModelInstance* m, const RmcInitBlock* b, con
     for (size_t i = 0; i < n; ++i) selected[i] = residual[rmc_init_pool[b->rows + i]];
     if (!rmc_all_finite(selected, n)) { RMC_RELEASE; return 0; }
     if (rmc_init_jacobian(m, b, jac) != 0) { RMC_RELEASE; return -1; }
-    rmc_init_scales(m, b, pscale, jac, rscale, vscale);
+    /* The selected rows own their values now. The full residual buffer
+       has room for every distinct row of this block. */
+    double* newton = residual;
+    rmc_init_scales(m, b, pscale, jac, rscale, vscale, newton);
     if (rmc_scaled_converged(m->rmc_tol, selected, rscale, n)) { update->settled = true; RMC_RELEASE; return 0; }
 {%- if not init.settled and init.single_rows.programs|length > 0 %}
     if (b->single != 0) {
@@ -3892,8 +3900,8 @@ RMC_COLD {{ q }} int rmc_init_block(ModelInstance* m, const RmcInitBlock* b, con
         int relaxed = rmc_init_relax(m, b, selected, jac, rscale, vscale);
         if (relaxed != 0) { update->changed = relaxed == 1; RMC_RELEASE; return relaxed < 0 ? -1 : 0; }
     }
-    if (rmc_scaled_newton_delta(m, jac, n, selected, rscale, vscale, delta) != 1) result = -1;
-    else result = rmc_init_accept(m, b, delta, rscale, update);
+    if (rmc_scaled_newton_delta(m, jac, n, selected, newton, vscale, delta) != 1) result = -1;
+    else result = rmc_init_accept(m, b, delta, selected, newton, rscale, update);
     RMC_RELEASE; return result;
 }
 {{ q }} bool rmc_init_converged(const double* residual, double tol) {
@@ -3943,7 +3951,7 @@ RMC_COLD {{ q }} int rmc_init_project(ModelInstance* m) {
         if (!jac || !rscale || !vscale) result = rmc_exhausted(m);
         else if (rmc_init_jacobian(m, b, jac) != 0) result = -1;
         else {
-            rmc_init_scales(m, b, pscale, jac, rscale, vscale);
+            rmc_init_scales(m, b, pscale, jac, rscale, vscale, NULL);
             for (size_t i = 0; i < b->n; ++i) scales[rmc_init_pool[b->rows + i]] = rscale[i];
         }
         RMC_RELEASE;

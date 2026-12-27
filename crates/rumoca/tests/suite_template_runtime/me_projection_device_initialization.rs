@@ -463,3 +463,47 @@ fn a_direct_initial_equation_bounds_the_reconstructed_coordinate() {
         check(&values);
     }
 }
+
+#[test]
+fn a_curved_initial_constraint_uses_the_newton_metric_for_descent() {
+    // At (1,1) a Newton step along the tangent reduces the linear error
+    // while moving away from z=x^2. A line search in clearance units
+    // alone refuses even the shortest trial. Both equations must still
+    // pass in their own units when the block finishes.
+    let model = "CurvedInitialConstraint";
+    let compiled = compile(
+        "model CurvedInitialConstraint
+           Real x(start=1);
+           Real z(start=1);
+           Real clearance;
+           Real sumXZ;
+         initial equation
+           clearance = 0;
+           sumXZ = 0;
+         equation
+           clearance = 1e8*(z-x*x);
+           sumXZ = x+z;
+           der(x) = -x;
+           der(z) = -z;
+         end CurvedInitialConstraint;",
+        model,
+    );
+    assert_eq!(
+        lowered(&compiled).problem.solve_layout.state_scalar_count,
+        2
+    );
+    let check = |state: &[f64]| {
+        let (x, z) = (state[0], state[1]);
+        assert!((1.0e8 * (z - x * x)).abs() <= TOLERANCE, "x={x}, z={z}");
+        assert!((x + z).abs() <= TOLERANCE);
+    };
+    let runtime = runtime_lanes(&compiled);
+    let device = device_lanes(&compiled, model);
+    assert_eq!(device.len(), GUESSES);
+    for ((ok, y, _), (ry, _)) in device.iter().zip(&runtime) {
+        assert!(*ok);
+        check(ry);
+        check(y);
+        assert!(close(y, ry));
+    }
+}

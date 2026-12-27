@@ -201,7 +201,7 @@ pub fn affine_elimination_capacity(
 /// A residual of the form `±(x - value)` with just one solver coordinate
 /// measures error in x's units. A nearly singular reconstruction can amplify
 /// its derivative with respect to the selected states without changing those
-/// units. Both ME executors bound the Newton row scale by x's scale there.
+/// units. Both ME executors bound the convergence scale by x's scale there.
 #[must_use]
 pub fn initial_coordinate_constraints(
     initialization: &rumoca_ir_solve::InitializationSolveSystem,

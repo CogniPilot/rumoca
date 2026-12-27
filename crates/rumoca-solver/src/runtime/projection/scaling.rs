@@ -206,6 +206,23 @@ pub(super) fn initial_block_coordinate_scales<M: AlgebraicProjectionModel + ?Siz
     (variable_scales, fallback)
 }
 
+/// Equilibrate the linear system by its Jacobian. A reconstructed
+/// coordinate can impose a stricter scale for certifying convergence.
+pub(super) struct InitialRowScales {
+    pub(super) newton: Vec<f64>,
+    bounded: Option<Vec<f64>>,
+}
+
+impl InitialRowScales {
+    pub(super) fn convergence(&self) -> &[f64] {
+        self.bounded.as_deref().unwrap_or(&self.newton)
+    }
+
+    pub(super) fn into_convergence(self) -> Vec<f64> {
+        self.bounded.unwrap_or(self.newton)
+    }
+}
+
 pub(super) fn initial_block_row_scales<M: AlgebraicProjectionModel + ?Sized>(
     model: &M,
     y: &[f64],
@@ -213,14 +230,18 @@ pub(super) fn initial_block_row_scales<M: AlgebraicProjectionModel + ?Sized>(
     jacobian: &BlockJacobian,
     (variables, fallback): (&[f64], &[f64]),
     structure: Option<&solve::StructuralPattern>,
-) -> Vec<f64> {
-    let mut scales = jacobian_row_scales(jacobian, variables, fallback, structure);
-    for (&row, scale) in block.rows.iter().zip(&mut scales) {
+) -> InitialRowScales {
+    let newton = jacobian_row_scales(jacobian, variables, fallback, structure);
+    let mut bounded = None;
+    for (offset, &row) in block.rows.iter().enumerate() {
         if let Some(index) = model.initial_coordinate_constraint(row) {
-            *scale = scale.min(model_variable_scale(model, index, y[index]));
+            let cap = model_variable_scale(model, index, y[index]);
+            if cap < newton[offset] {
+                bounded.get_or_insert_with(|| newton.clone())[offset] = cap;
+            }
         }
     }
-    scales
+    InitialRowScales { newton, bounded }
 }
 
 pub(super) fn jacobian_row_scales(
@@ -298,7 +319,7 @@ pub(super) fn initial_residual_scales<M: AlgebraicProjectionModel>(
                 (&variables, &fallback),
                 structure,
             );
-            &fresh
+            fresh.convergence()
         } else {
             &measured[block_index - first]
         };

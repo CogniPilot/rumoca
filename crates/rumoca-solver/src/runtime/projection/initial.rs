@@ -484,12 +484,7 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
     if let Some(update) = project_initial_singleton_assignment(assignment_context, y, changed)? {
         return Ok(InitialBlockStep::Attempt(update));
     }
-    let mut residual = vec![0.0; model.initial_residual_len()];
-    model.eval_initial_residual(y, p, t, Some(rows), &mut residual)?;
-    let selected = rows
-        .iter()
-        .map(|row| initial_residual_at(&residual, *row, "algebraic projection block"))
-        .collect::<Result<Vec<_>, _>>()?;
+    let selected = initial_block_residual(model, y, p, t, rows)?;
     if !selected.iter().all(|value| value.is_finite()) {
         return Ok(InitialBlockStep::Attempt(ProjectionBlockUpdate {
             changed: false,
@@ -508,11 +503,11 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
         structure,
     );
     let context = InitialBlockDeltaCtx {
-        row_scales: &row_scales,
+        row_scales: row_scales.convergence(),
         ..assignment_context
     };
-    if scaled_residual_converged(&selected, &row_scales, tol) {
-        return Ok(InitialBlockStep::Measured(row_scales));
+    if scaled_residual_converged(&selected, context.row_scales, tol) {
+        return Ok(InitialBlockStep::Measured(row_scales.into_convergence()));
     }
     tracing::debug!(
         target: "rumoca_solver::projection",
@@ -533,7 +528,7 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
             settled: false,
         }));
     }
-    let update = solve_coupled_initial_block(context, y, &selected, jacobian)?;
+    let update = solve_coupled_initial_block(context, y, &selected, jacobian, &row_scales.newton)?;
     Ok(InitialBlockStep::Attempt(update))
 }
 
@@ -542,12 +537,13 @@ fn solve_coupled_initial_block<M: AlgebraicProjectionModel>(
     y: &mut [f64],
     residual: &[f64],
     jacobian: BlockJacobian,
+    newton_scales: &[f64],
 ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
     let delta = scaled_newton_delta(ScaledNewtonSystem {
         revision: None,
         jacobian: &jacobian,
         residual,
-        row_scales: context.row_scales,
+        row_scales: newton_scales,
         variable_scales: context.variable_scales,
         structure: context
             .model
@@ -567,7 +563,15 @@ fn solve_coupled_initial_block<M: AlgebraicProjectionModel>(
             settled: false,
         });
     };
-    let update = accept_initial_block_delta(context, y, residual, delta.as_slice())?;
+    // A step tangent to a curved constraint can increase its physical
+    // residual while reducing the equilibrated system. Once that system
+    // meets tolerance, require further progress in the constrained units.
+    let descent = if scaled_residual_converged(residual, newton_scales, context.tol) {
+        context.row_scales
+    } else {
+        newton_scales
+    };
+    let update = accept_initial_block_delta(context, y, residual, delta.as_slice(), descent)?;
     tracing::debug!(
         target: "rumoca_solver::projection",
         rows = ?context.rows,
@@ -794,9 +798,10 @@ fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
     y: &mut [f64],
     residual: &[f64],
     delta: &[f64],
+    descent: &[f64],
 ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
     let snapshot = y.to_vec();
-    let before = scaled_residual_norm(residual, ctx.row_scales);
+    let before = scaled_residual_norm(residual, descent);
     let mut alpha = 1.0;
     for _ in 0..12 {
         y.copy_from_slice(&snapshot);
@@ -828,20 +833,15 @@ fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
                 settled: false,
             });
         }
-        let after = at_trial(initial_selected_residual_norm(
-            ctx.model,
-            y,
-            ctx.p,
-            ctx.t,
-            ctx.rows,
-            ctx.row_scales,
-        ))?
-        .unwrap_or(f64::INFINITY);
-        if after.is_finite() && (after <= ctx.tol || after < before) {
-            return Ok(ProjectionBlockUpdate {
-                changed: true,
-                settled: after <= ctx.tol,
-            });
+        let trial = at_trial(initial_block_residual(ctx.model, y, ctx.p, ctx.t, ctx.rows))?;
+        if let Some(after) = trial {
+            let settled = scaled_residual_converged(&after, ctx.row_scales, ctx.tol);
+            if settled || scaled_residual_norm(&after, descent) < before {
+                return Ok(ProjectionBlockUpdate {
+                    changed: true,
+                    settled,
+                });
+            }
         }
         alpha *= 0.5;
     }
@@ -933,25 +933,18 @@ fn at_trial<T>(evaluation: Result<T, RuntimeSolveError>) -> Result<Option<T>, Ru
     }
 }
 
-pub(super) fn initial_selected_residual_norm<M: AlgebraicProjectionModel>(
+fn initial_block_residual<M: AlgebraicProjectionModel>(
     model: &M,
     y: &[f64],
     p: &[f64],
     t: f64,
     rows: &[usize],
-    row_scales: &[f64],
-) -> Result<f64, RuntimeSolveError> {
+) -> Result<Vec<f64>, RuntimeSolveError> {
     let mut residual = vec![0.0; model.initial_residual_len()];
     model.eval_initial_residual(y, p, t, Some(rows), &mut residual)?;
-    let mut selected = Vec::with_capacity(rows.len());
-    for row in rows {
-        let value = initial_residual_at(&residual, *row, "selected initial projection rows")?;
-        if !value.is_finite() {
-            return Ok(f64::INFINITY);
-        }
-        selected.push(value);
-    }
-    Ok(scaled_residual_norm(&selected, row_scales))
+    rows.iter()
+        .map(|&row| initial_residual_at(&residual, row, "algebraic projection block"))
+        .collect()
 }
 
 pub(super) fn residual_sort_key(value: f64) -> f64 {
