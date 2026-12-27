@@ -2,20 +2,6 @@
   "schema": "msl_trace_exceptions_v2",
   "exceptions": [
     {
-      "model_name": "Modelica.Electrical.Analog.Examples.AmplifierWithOpAmpDetailed",
-      "kind": "reference_failure",
-      "reason": "The default OMC reference (tolerance 2e-7) shows a one-cycle excursion of the op-amp internal states between 0.9 and 1.4 ms that the periodic Rumoca trace does not have, giving 11 deviating channels. OMC cannot refine its own reference: the same model at tolerance 1e-10 terminates at t = 1.369e-4 s with 'DASKR-- NONLINEAR SOLVER FAILED TO CONVERGE' and 'Integrator failed'. No converged OMC reference exists, so the pointwise comparison is not identifying; this is not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "11 deviating channels against the default OMC reference; the OMC excursion lies in 0.9-1.4 ms",
-          "OMC at tolerance 1e-10 terminates at t=1.369e-4 s: DASKR nonlinear solver failed to converge, integrator failed",
-          "OMC at default tolerance 2e-7 finishes successfully"
-        ],
-        "commit": "305c8ce49",
-        "artifact": "docs/dev-guide/src/tooling/electrical-coverage.md"
-      }
-    },
-    {
       "model_name": "Modelica.Electrical.Analog.Examples.ChuaCircuit",
       "kind": "model_issue",
       "reason": "The MSL model is explicitly chaotic and runs for 50000 seconds. Exponential trajectory separation makes one solver's pointwise trajectory non-identifying; this model requires invariant or statistical comparison.",
@@ -39,20 +25,6 @@
           "OMC at 1e-8 and 1e-10 fails at the hidden discontinuity"
         ],
         "artifact": "msl:Modelica.Electrical.Analog.Examples.OpAmps.Multivibrator"
-      }
-    },
-    {
-      "model_name": "Modelica.Electrical.Analog.Examples.OpAmps.SignalGenerator",
-      "kind": "reference_failure",
-      "reason": "The Schmitt-trigger op-amp uses strict=false, so its saturation branches are event relations and the rectangle output may only switch when V0*v_in crosses a supply limit. For R1=1000, R2=1500, Vps=15 and V0=15000 that crossing is at |vOutTriangle| = (Vps*R1 - (R1+R2)*Vps/V0)/R2 = 9.998333 V, so the ideal circuit is strictly periodic. Rumoca switches at exactly that amplitude every half period at both 1e-6 and 1e-10. The default OMC reference switches early and irregularly (amplitudes from 1.886 V to 9.994 V, half periods from 0.0237 s to 0.0498 s), so its phase drifts and 47 of 66 channels deviate. OMC at 1e-10 moves toward the analytic amplitude but still switches irregularly, and OMC at 1e-12 does not finish within 600 s, so there is no converged reference. This is a reference-generation failure, not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "analytic switching amplitude (Vps*R1 - (R1+R2)*Vps/V0)/R2 = 9.998333 V; ideal circuit is periodic",
-          "Rumoca switches at |vOutTriangle| = 9.998333 V at 1e-6 and 1e-10; first switch at t=0.02499805516 (1e-6) and t=0.02499805515 (1e-10), half period 0.0499950 s",
-          "default OMC (1e-6) switch amplitudes 1.886 V to 9.994 V, half periods 0.0237 s to 0.0498 s; 19 high and 47 deviating channels",
-          "OMC at 1e-10 switch amplitudes 9.805 V to 9.998 V, still irregular; OMC at 1e-12 does not finish within 600 s"
-        ],
-        "artifact": "msl:Modelica.Electrical.Analog.Examples.OpAmps.SignalGenerator"
       }
     },
     {
