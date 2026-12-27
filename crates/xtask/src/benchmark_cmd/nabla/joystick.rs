@@ -5,6 +5,7 @@
 //! comparison changes only the storage used for overlapping histories.
 
 mod report;
+mod trial;
 
 use super::checked;
 use anyhow::{Result, ensure};
@@ -32,6 +33,8 @@ pub(super) struct Run {
     /// Local compiler used only for the shared-history and witness runs.
     #[arg(long, default_value = "rumoca")]
     compiler: PathBuf,
+    #[command(flatten)]
+    trial: trial::Trial,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,6 +76,7 @@ impl Run {
             .arg(format!("run.updates={}", self.updates))
             .arg(format!("learner.num_envs={}", self.worlds))
             .arg(format!("learner.collector.envs={}", self.collectors));
+        self.trial.configure(&mut cmd);
         checked(&mut cmd)?;
         if self.replay == Replay::Check {
             fs::copy(plan.with_extension("checks"), out.join("history.checks"))?;
@@ -86,6 +90,7 @@ impl Run {
 
     pub(super) fn metadata(&self, out: &Path, log: &str) -> Result<bool> {
         let title = match self.replay {
+            Replay::Original if self.trial.modified() => "NablaPO policy experiment",
             Replay::Original => "NablaPO reference",
             Replay::Shared => "NablaPO with Rumoca replay",
             Replay::Check => "NablaPO with replay checks (diagnostic only)",
@@ -124,6 +129,7 @@ impl Run {
             "{title}, {} collectors, seed {}",
             self.collectors, self.seed
         );
+        self.trial.describe();
         report::verify(self, out, log)?;
         Ok(self.replay != Replay::Check)
     }

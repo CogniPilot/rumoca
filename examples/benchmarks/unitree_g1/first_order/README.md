@@ -77,3 +77,28 @@ falls in 240 randomized episodes. Each evaluation runs for ten seconds,
 scoring the last eight. Compare time to the first passing evaluation
 and report unsuccessful runs. Preserve the evaluation cadence and also
 inspect yaw error and gait, including double support at speed.
+
+## Policy experiments
+
+The unmodified actor has two networks, each with hidden widths 2,048,
+1,024, 512 and 256. Use `--actor-hidden 512,256,128` to test both at a
+smaller width. `--target-batch` changes the number of rows sampled in each
+regression step, and `--target-steps` changes the number of such steps.
+The defaults remain 16,384 rows and eight steps. These flags are explicit
+algorithm changes. They can be used with either replay layout. Repeat the
+same flags in report mode. The verifier checks both the resolved recipe
+and the exported policy architecture.
+
+A sample command for a shorter experiment with the same 64-step returns,
+solver, rewards, randomization and held-out command grids follows.
+
+```bash
+cargo xtask verify nabla "$NABLAPO" "$out/compact" --python "$NABLAPO_PY" \
+    joystick --worlds 1024 --collectors 1024 --seed 0 --updates 1500 \
+    --replay shared --compiler "$RUMOCA" --actor-hidden 512,256,128 \
+    --target-batch 8192
+```
+
+Compare learning curves on the training clock. Timing the smaller policy
+alone cannot establish a compiler speedup. To isolate the effect of replay,
+run each architecture once per layout with the same dimensions and seed.

@@ -11,7 +11,8 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, path::Path};
 
 // Pinned config.resolved.toml (NablaPO 0.1.1, joystick_early, log_every=1).
-// Only the four launch arguments checked below are removed before hashing.
+// Remove the four launch arguments checked below and restore the defaults
+// of any explicitly requested policy experiment after checking its values.
 const RECIPE: &str = "d2d38053c05eec7c4c58892003d2504ed9f9235554217576a4d5a21cd3163e7a";
 const PHYSICS: &str = "2621b0e51e7c3ea3e1c7dcb05bcc9ffbbf816f7c76fe68c7f2ea676d95e6f7b0";
 
@@ -22,6 +23,7 @@ fn recipe(run: &Run, text: &str) -> Result<()> {
         (("[run]", "updates"), run.updates),
         (("[run]", "seed"), run.seed),
     ]);
+    let mut fields = run.trial.fields();
     let mut section = "";
     let mut hash = Sha256::new();
     for line in text.lines() {
@@ -34,11 +36,18 @@ fn recipe(run: &Run, text: &str) -> Result<()> {
             ensure!(value == expected.to_string(), "unexpected {section} {key}");
             continue;
         }
-        hash.update(line.as_bytes());
+        if let Some((key, value)) = line.split_once(" = ")
+            && let Some((wanted, reference)) = fields.remove(&(section, key))
+        {
+            ensure!(value == wanted, "unexpected {section} {key}");
+            hash.update(format!("{key} = {reference}"));
+        } else {
+            hash.update(line.as_bytes());
+        }
         hash.update(b"\n");
     }
     ensure!(
-        keys.is_empty() && format!("{:x}", hash.finalize()) == RECIPE,
+        keys.is_empty() && fields.is_empty() && format!("{:x}", hash.finalize()) == RECIPE,
         "expected the pinned NablaPO joystick task and learner"
     );
     Ok(())
@@ -270,6 +279,8 @@ fn quality(run: &Run, out: &Path) -> Result<()> {
 pub(super) fn verify(run: &Run, out: &Path, log: &str) -> Result<()> {
     recipe(run, &fs::read_to_string(out.join("config.resolved.toml"))?)?;
     backend(run, &fs::read_to_string(out.join("run.jsonl"))?)?;
+    run.trial
+        .verify_policy(&fs::read_to_string(out.join("policy_spec.json"))?)?;
     gradients(run, log)?;
     quality(run, out)
 }
@@ -295,6 +306,7 @@ mod tests {
             seed: 0,
             replay: super::super::Replay::Original,
             compiler: "rumoca".into(),
+            trial: Default::default(),
         }
     }
 
