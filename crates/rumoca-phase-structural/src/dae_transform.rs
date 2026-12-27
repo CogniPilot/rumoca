@@ -88,6 +88,7 @@ mod variables;
 
 use rumoca_ir_dae as dae;
 use std::collections::BTreeSet;
+use std::ops::ControlFlow;
 
 #[cfg(test)]
 use self::constraints::holonomic_constraints;
@@ -654,7 +655,9 @@ fn prepare_for_solve_with_observer<'source>(
     model: &'source dae::Dae,
     observer: &mut impl ReductionObserver,
 ) -> Result<PreparedDae<'source>, StructuralError> {
-    lc_repair::prepare_with_dependence_repair(model, None, observer)
+    lc_repair::prepare_with_dependence_repair(model, None, observer, &mut || {
+        ControlFlow::Continue(())
+    })
 }
 
 /// [`prepare_for_solve_with_observer`] given the source system's first
@@ -664,6 +667,7 @@ fn prepare_with_source_round<'source>(
     model: &'source dae::Dae,
     source_round: Option<SourceRound>,
     observer: &mut impl ReductionObserver,
+    before_pass_b: &mut dyn FnMut() -> ControlFlow<()>,
 ) -> Result<PreparedDae<'source>, StructuralError> {
     let (selected, first) = match reconstruction::rebuild_requested_states(model) {
         Ok(Some(selected)) => {
@@ -674,13 +678,13 @@ fn prepare_with_source_round<'source>(
             let first =
                 source_round.unwrap_or_else(|| structural_analysis_capturing(model, None, None));
             let Some(reduced) = equal_states::reduce(model, &first, observer) else {
-                return reduce_from_first_round(model, first, observer);
+                return reduce_from_first_round(model, first, observer, before_pass_b);
             };
             reduced
         }
         Err(error) => return observed_failure(error, observer),
     };
-    match reduce_from_first_round(&selected, first, observer)? {
+    match reduce_from_first_round(&selected, first, observer, before_pass_b)? {
         PreparedDae::Borrowed {
             pins, structural, ..
         } => Ok(PreparedDae::Transformed {
@@ -713,6 +717,7 @@ fn reduce_from_first_round<'source>(
     model: &'source dae::Dae,
     first: SourceRound,
     observer: &mut impl ReductionObserver,
+    before_pass_b: &mut dyn FnMut() -> ControlFlow<()>,
 ) -> Result<PreparedDae<'source>, StructuralError> {
     let (singular, current_reusable) = match first {
         (Ok(structural), _) => return borrowed_with_observer(model, structural, observer),
@@ -727,7 +732,7 @@ fn reduce_from_first_round<'source>(
             return Err(error);
         }
     };
-    pristine_retry::reduce_singular(model, singular, current_reusable, observer)
+    pristine_retry::reduce_singular(model, singular, current_reusable, observer, before_pass_b)
 }
 
 /// Turn the final holonomic round into a prepared system: a reduction becomes a
@@ -1576,23 +1581,9 @@ fn reduce_holonomic_constraint_with_enumeration(
 /// `prepare_for_solve_with_observer` both delegate to.
 fn reduce_holonomic_constraint_with_observer(
     model: &dae::Dae,
-    perturb_enumeration: impl FnMut(&mut Vec<HolonomicConstraint>),
-    observer: &mut impl ReductionObserver,
-) -> Result<HolonomicRound, StructuralError> {
-    let Some(round) = holonomic_rounds(model, perturb_enumeration, observer, &|| false)? else {
-        unreachable!("a reduction that is never cancelled finishes");
-    };
-    Ok(round)
-}
-
-/// [`reduce_holonomic_constraint_with_observer`], polling `cancelled` before
-/// each round: `None` once it is set, never a stalled round in its place.
-fn holonomic_rounds(
-    model: &dae::Dae,
     mut perturb_enumeration: impl FnMut(&mut Vec<HolonomicConstraint>),
     observer: &mut impl ReductionObserver,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<Option<HolonomicRound>, StructuralError> {
+) -> Result<HolonomicRound, StructuralError> {
     let mut outcome = structural_analysis(model);
     let normalized = if matches!(outcome, Err(StructuralError::Singular { .. })) {
         derivative_aliases::normalize_tensors(model)?
@@ -1606,20 +1597,20 @@ fn holonomic_rounds(
     let (residue, current_error) = match outcome {
         Ok(structural) => {
             if let Some(normalized) = normalized {
-                return sorted_holonomic_round(normalized, Vec::new(), structural).map(Some);
+                return sorted_holonomic_round(normalized, Vec::new(), structural);
             }
-            return Ok(Some(HolonomicRound {
+            return Ok(HolonomicRound {
                 step: None,
                 blocked: None,
-            }));
+            });
         }
         Err(error) => match unmatched_residue(&error) {
             Some(residue) => (residue, error),
             None => {
-                return Ok(Some(HolonomicRound {
+                return Ok(HolonomicRound {
                     step: None,
                     blocked: None,
-                }));
+                });
             }
         },
     };
@@ -1628,12 +1619,9 @@ fn holonomic_rounds(
     if state.model.is_reduced()
         && let Some(round) = state.exhaust_direct(model, observer)?
     {
-        return Ok(Some(round));
+        return Ok(round);
     }
     loop {
-        if cancelled() {
-            return Ok(None);
-        }
         state.round_number += 1;
         observer.observe(ReductionEvent::Round {
             lane: Lane::Holonomic,
@@ -1657,12 +1645,12 @@ fn holonomic_rounds(
                 manifold,
                 structural,
             }) => {
-                return sorted_holonomic_round(dae, manifold, structural).map(Some);
+                return sorted_holonomic_round(dae, manifold, structural);
             }
             Some(step @ HolonomicStep::Reduced { .. }) => state.accept_reduced(step),
             None => {
                 if let Some(round) = state.direct_or_held(model, pass.held, observer)? {
-                    return Ok(Some(round));
+                    return Ok(round);
                 }
             }
         }
