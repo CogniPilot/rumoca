@@ -161,3 +161,43 @@ fn a_preferred_coordinate_borrows_an_alias_guess_for_formal_selection() {
     assert_eq!(result.names[0], "p");
     assert!((result.data[0][0] - 3.0).abs() < 1e-6);
 }
+
+#[test]
+fn a_signed_identity_uses_the_current_parameter_value_only_for_the_start_guess() {
+    use rumoca_ir_solve::ScalarSlot;
+    let source = r#"
+    model GainTrial
+      parameter Real k=1;
+      Real x;
+      Real y(start=4);
+    equation
+      der(x) = -x;
+      y = x / k;
+    end GainTrial;
+    "#;
+    for equation in ["x / k", "x * k", "k * x"] {
+        let compiled = Compiler::new()
+            .model("GainTrial")
+            .compile_str(&source.replace("x / k", equation), "GainTrial.mo")
+            .unwrap();
+        for (k, expected) in [
+            (1.0, 4.0),
+            (-1.0, -4.0),
+            (2.0, 0.0),
+            (1.0 + f64::EPSILON, 0.0),
+        ] {
+            let overrides = std::collections::HashMap::from([("k".to_owned(), k)]);
+            let lowered =
+                rumoca_phase_solve::lower_solve_model(&compiled.dae, &overrides, |_| {}).unwrap();
+            let model = lowered.model();
+            let Some(ScalarSlot::Y { index, .. }) = model.problem.layout.binding("x") else {
+                panic!("missing state x")
+            };
+            assert_eq!(
+                model.initial_y.value(index),
+                Some(expected),
+                "{equation}, k={k}"
+            );
+        }
+    }
+}
