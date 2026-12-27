@@ -1088,7 +1088,7 @@ fn normalize_omc_trace_artifact(trace_path: &Path, spill_dir: &Path) -> Result<(
     let trace = TraceStore::from_trace_json(trace_path, spill_dir)
         .with_context(|| format!("failed to load '{}'", trace_path.display()))?;
     if let Some(normalized) = trace.normalized(spill_dir)? {
-        normalized.write_pretty_json(trace_path)?;
+        normalized.write_trace_json(trace_path)?;
     }
     Ok(())
 }
@@ -1182,7 +1182,7 @@ fn write_omc_trace_artifact(
         .join("omc")
         .join(format!("{model_name}.json"));
     let trace_path = paths.results_dir.join(&relative);
-    if let Err(error) = trace.write_pretty_json(&trace_path) {
+    if let Err(error) = trace.write_trace_json(&trace_path) {
         return (None, Some(format!("failed to write trace JSON: {error}")));
     }
     (Some(relative.to_string_lossy().replace('\\', "/")), None)

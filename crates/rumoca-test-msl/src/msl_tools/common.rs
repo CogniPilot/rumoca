@@ -713,6 +713,18 @@ fn parse_retired_by(
 }
 
 pub fn write_pretty_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    write_json(path, value, serde_json::ser::PrettyFormatter::new())
+}
+
+pub(super) fn write_compact_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    write_json(path, value, serde_json::ser::CompactFormatter)
+}
+
+fn write_json(
+    path: &Path,
+    value: &impl Serialize,
+    formatter: impl serde_json::ser::Formatter,
+) -> Result<()> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -723,11 +735,13 @@ pub fn write_pretty_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     // only after the new payload is complete, preserving the other links.
     let mut replacement = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("failed to create replacement for '{}'", path.display()))?;
-    // Serialized straight into the file: a trace can be gigabytes of JSON,
-    // which must never be held as one string (the bytes are those of
-    // `to_string_pretty`).
+    // A trace may span gigabytes. Stream it directly to the replacement.
     let mut writer = std::io::BufWriter::new(replacement.as_file_mut());
-    serde_json::to_writer_pretty(&mut writer, value)
+    value
+        .serialize(&mut serde_json::Serializer::with_formatter(
+            &mut writer,
+            formatter,
+        ))
         .with_context(|| format!("failed to write '{}'", path.display()))?;
     writer
         .flush()
