@@ -216,6 +216,19 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     tolerance := min(0.03,max(sqrt(rtol),10*epsilon/max(rtol,epsilon)));
   end newtonTolerance;
 
+  function probeLimit "Limit a startup prediction to one percent of a coordinate's scale"
+    input Real bound "Step bound from the caller and prior coordinates";
+    input Real value;
+    input Real rate;
+    input Real nominal "Positive state nominal supplied by the component";
+    output Real limit;
+  algorithm
+    // An Euler trial can leave a component's domain before firstStep has
+    // measured curvature. Near zero the nominal supplies the state scale.
+    limit := if abs(rate) > 0 then
+      min(bound, 0.01*max(abs(value),nominal)/abs(rate)) else bound;
+  end probeLimit;
+
   function firstStep "Start from a forward Euler probe and its rate increment"
     input Real probe;
     input Real change "Weighted norm of h times the increment in the rate";

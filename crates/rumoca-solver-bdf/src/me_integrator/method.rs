@@ -93,9 +93,10 @@ impl Method {
         calls: &mut Equations<M>,
         time: f64,
         state: &[f64],
+        nominals: &[f64],
         stage: MeNumericalFailure,
     ) -> Result<(), MeIntegrationError> {
-        if state.len() != self.settings.atol.len() {
+        if state.len() != self.settings.atol.len() || nominals.len() != state.len() {
             return Err(numerical(stage, "BDF restart width changed"));
         }
         calls
@@ -110,8 +111,12 @@ impl Method {
                 .initialize(calls, time, state)
                 .map_err(|error| error.error(stage))?;
         }
-        let initial = self.settings.initial;
-        let h = initial.max(step_floor(time, initial));
+        // Bound the Euler probe before building the first difference.
+        // A failed projection at that point can be a terminal refusal.
+        let h = self
+            .settings
+            .probe_limit(state, &self.initial_rate, nominals)
+            .max(step_floor(time, self.settings.initial));
         self.history.restart(time, state, &self.initial_rate, h);
         self.origin.copy_from_slice(state);
         self.startup = true;

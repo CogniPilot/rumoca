@@ -144,6 +144,7 @@ fn backward_differences() -> &'static [Entry<'static>] {
             "B.midpointDefect(x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8])",
         ),
         ("newton_tolerance", 2, 1, "{B.newtonTolerance(x[1],x[2])}"),
+        ("probe_limit", 4, 1, "{B.probeLimit(x[1],x[2],x[3],x[4])}"),
         ("first_step", 3, 2, "B.firstStep(x[1],x[2],x[3])"),
         ("growth_limit", 4, 1, "{B.growthLimit(x[1],x[2],x[3],x[4])}"),
         ("chord_tail_limit", 1, 1, "{B.chordTailLimit(x[1])}"),

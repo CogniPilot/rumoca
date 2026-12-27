@@ -501,6 +501,48 @@ pub(super) fn newton_tolerance(y: [f64; 2]) -> [f64; 1] {
 }
 
 #[inline]
+pub(super) fn probe_limit(y: [f64; 4]) -> [f64; 1] {
+    #[allow(dead_code, unused_parens)]
+    #[inline]
+    fn rumoca_real_min(a: f64, b: f64) -> f64 {
+        (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a < b)) { a } else { b }) })
+    }
+    #[allow(dead_code, unused_parens)]
+    #[inline]
+    fn rumoca_real_max(a: f64, b: f64) -> f64 {
+        (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a > b)) { a } else { b }) })
+    }
+    let mut __out = [0.0; 4];
+    let __r0: f64 = y[0];
+    let __r1: f64 = y[1];
+    let __r2: f64 = y[2];
+    let __r3: f64 = y[3];
+    let __r4: f64 = __r2.abs();
+    let __r5: f64 = 0.0;
+    let __r6: f64 = if __r4 > __r5 { 1.0 } else { 0.0 };
+    let __r7: f64 = y[0];
+    let __r8: f64 = 0.01;
+    let __r9: f64 = y[1];
+    let __r10: f64 = __r9.abs();
+    let __r11: f64 = y[3];
+    let __r12: f64 = rumoca_real_max(__r10, __r11);
+    let __r13: f64 = __r8 * __r12;
+    let __r14: f64 = y[2];
+    let __r15: f64 = __r14.abs();
+    let __r16: f64 = __r13 / __r15;
+    let __r17: f64 = rumoca_real_min(__r7, __r16);
+    let __r18: f64 = if __r6 != 0.0 { __r17 } else { __r7 };
+    let __r19: f64 = 0.0;
+    let __r20: f64 = 0.0;
+    let __r21: f64 = 0.0;
+    __out[0] = __r18;
+    __out[1] = __r19;
+    __out[2] = __r20;
+    __out[3] = __r21;
+    [__out[0]]
+}
+
+#[inline]
 pub(super) fn first_step(y: [f64; 3]) -> [f64; 2] {
     let mut __out = [0.0; 3];
     let __r0: f64 = y[0];

@@ -111,6 +111,15 @@ impl Settings {
         kernels::scaled_square([error, value, self.atol[index], self.rtol])[0]
     }
 
+    fn probe_limit(&self, state: &[f64], rate: &[f64], nominals: &[f64]) -> f64 {
+        state.iter().zip(rate).zip(nominals).fold(
+            self.initial,
+            |bound, ((&value, &rate), &nominal)| {
+                kernels::probe_limit([bound, value, rate, nominal])[0]
+            },
+        )
+    }
+
     fn scaled_norm(&self, state: &[f64], error: &[f64]) -> f64 {
         debug_assert_eq!(state.len(), self.atol.len());
         debug_assert_eq!(error.len(), state.len());
@@ -161,7 +170,13 @@ impl BdfIntegrator {
         };
         method.settings.observe(writer, SettingsStage::Constructed);
         let mut calls = Equations::new(&source, &mut self.counts);
-        method.restart(&mut calls, point.time(), point.states(), failure)?;
+        method.restart(
+            &mut calls,
+            point.time(),
+            point.states(),
+            self.setup.state_nominals(),
+            failure,
+        )?;
         if let Some(writer) = writer {
             writer.initialized();
         }
@@ -245,6 +260,7 @@ impl MeIntegratorBackend for BdfIntegrator {
             &mut calls,
             point.time(),
             point.states(),
+            self.setup.state_nominals(),
             MeNumericalFailure::Reset,
         );
         self.publish_work();

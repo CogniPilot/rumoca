@@ -35,6 +35,7 @@ impl Source for Oscillator {
 }
 
 pub(super) struct Experiment<M> {
+    setup: MeNumericalSetup,
     pub(super) source: M,
     pub(super) method: Method,
     pub(super) work: MeWorkCounts,
@@ -48,6 +49,7 @@ impl<M: Source> Experiment<M> {
         let mut result = Self {
             source,
             method,
+            setup,
             work: MeWorkCounts::default(),
         };
         result.reset(0.0, state);
@@ -57,7 +59,13 @@ impl<M: Source> Experiment<M> {
     pub(super) fn reset(&mut self, time: f64, state: &[f64]) {
         let mut calls = Equations::new(&self.source, &mut self.work);
         self.method
-            .restart(&mut calls, time, state, MeNumericalFailure::Reset)
+            .restart(
+                &mut calls,
+                time,
+                state,
+                self.setup.state_nominals(),
+                MeNumericalFailure::Reset,
+            )
             .unwrap();
     }
 
@@ -90,6 +98,7 @@ pub(super) fn scalar<F: Fn(f64, f64) -> f64>(
     let mut test = Experiment::new(Scalar(rhs, jacobian), h, 1e-10, &[initial], &[vec![0]]);
     // Force the stated trial size, bypassing only the startup heuristic.
     test.method.startup = false;
+    test.method.next.h = h;
     test
 }
 
@@ -110,6 +119,39 @@ fn startup_after_reset_respects_the_hosts_roundoff_window() {
     let duration = step.accepted_time() - time;
     assert!(duration > super::accepted_step_roundoff(time, duration));
     assert_eq!(step.accepted_states(), &[1.0]);
+}
+
+#[test]
+fn startup_probe_keeps_the_tighter_bound_and_ignores_stationary_coordinates() {
+    let bound = super::kernels::probe_limit([0.1, -2.0, 100.0, 1.0])[0];
+    assert!((bound - 0.0002).abs() < 1e-18);
+    for rate in [0.0, 0.5, -0.5] {
+        assert_eq!(
+            super::kernels::probe_limit([bound, 0.0, rate, 1.0]),
+            [bound]
+        );
+    }
+}
+
+#[test]
+fn startup_limits_the_first_trial_before_evaluating_a_fast_coordinate() {
+    let rate = 5.0e19;
+    let source = Scalar(
+        |_: f64, x: f64| {
+            assert!(x.abs() <= 0.02, "trial outside the initial domain at {x}");
+            rate
+        },
+        0.0,
+    );
+    let mut test = Experiment::new(source, 1e-10, 1e-6, &[0.0], &[vec![0]]);
+    for start in [0.0, 2e-9] {
+        test.reset(start, &[0.0]);
+        let step = test.advance(start + 1e-10).unwrap();
+        let dt = step.accepted_time() - start;
+        assert!(dt > 0.0);
+        let rounding = rate * start * f64::EPSILON;
+        assert!((step.accepted_states()[0] - rate * dt).abs() < 1e-6 + rounding);
+    }
 }
 
 #[test]
