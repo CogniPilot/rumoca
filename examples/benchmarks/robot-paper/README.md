@@ -73,14 +73,21 @@ newer changes. Rerun the acquisition on the publication revision.
   corresponding one-world ratios were 1.119× and 1.122×. The two
   Rumoca rates at full width are almost identical. Neither series
   times the separate simulator-gradient learner.
-  Table 5 reports A and B. C through H are follow-ups. Compare backends
+  Replication I uses the same cores and learner as H. Its separate
+  18-build search selected `g1-packet.toml`. At 4,096 worlds, Rumoca
+  measured 502,887 transitions/s and NablaEngine measured 444,940
+  (1.130×, paired 95% interval 1.127–1.133). With one world, the rates
+  were 1,480 and 1,295 (1.142×, 1.140–1.146). These short PPO runs
+  checked update throughput. Both engines recorded two falls per
+  world over the six updates. No walking threshold was tested.
+  Table 5 reports A and B. C through I are follow-ups. Compare backends
   within a series. Hardware load and the shared learner changed between
   acquisitions, so cross-series differences cannot isolate a layout effect.
 - `g1-ppo-inputs.tsv` identifies the starting tensors, external library,
   captured references and compiled modules. `g1-ppo-checks.tsv` records
   matched SHA-256 digests, including a digest of the whole list of 379
   files. The two backends gave the same list for the same width and
-  seed across all eight series. The summary also records the reward,
+  seed across all nine series. The summary also records the reward,
   falls, maximum parameter change and flag count checked across the
   20 timed samples per series, width and seed.
 - `g1-paired-search.tsv` records the separate 16-build tuning run for H.
@@ -94,6 +101,17 @@ newer changes. Rerun the acquisition on the publication revision.
   against that reference with worst fixture 0.9527. This is the cost of
   the physics section on tuning inputs. Use the separate PPO measurements
   for training throughput.
+- `g1-packet-search.tsv` records the tuning inputs, predictions and
+  outcomes for I. Use [the rollout protocol](../unitree_g1/README.md#calibrate-with-a-policy-rollout)
+  with the same seed 991 calibration and reference as H. The search
+  added lane-local update fusion and aligned compact stores with one,
+  two or four columns. Trial 13 combined the best isolated changes to
+  each stage. Trial 16 also changed the queue size. Its predicted time
+  ratio was 0.9233, the measured ratio was 0.9205, and the slowest
+  relative fixture was 0.9481. Trial 17 was predicted to improve on
+  trial 16 but measured 0.9264. Selection used observed complete graph
+  timings and required no regression on any tuning fixture. The
+  independent PPO test used the winning binary for both grid sizes.
 - Figure 5 uses `g1-ppo-profile.tsv`. An independent Nsight Systems
   run kept two updates after two warmup updates. Starting at the third
   sampling launch, group the GPU kernel events by function and sum
