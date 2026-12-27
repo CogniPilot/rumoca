@@ -5,6 +5,7 @@ function encodeStageDesign "Features for predicting compiler resource allocation
   input Real plan[8] "Pivot band, unroll, residency, tile extent, buckets, width, product layout, cached groups";
   input Real device[6] "Warp width, block slots, registers per thread, shared bytes, SM count, grid size";
   input Real uniformControl = 0 "One for voted decisions, zero for direct branches";
+  input Real bands[2] = zeros(2) "Band count for this partition and for one row per worker, or zeros if unavailable";
   output Real design[32] "Predict compiled allocations from the proposed schedule";
 protected
   Real band, unroll, tile, bound, bins, span;
@@ -12,7 +13,10 @@ algorithm
   band := plan[1]/device[1];
   unroll := plan[2]/plan[1];
   bound := plan[3]/device[2];
-  tile := plan[4]/(1+plan[4]);
+  // Use the number of visits in the selected partition. The unpartitioned
+  // path has zero visits and its own indicator. For queues and older traces
+  // without a structural extent, keep the bounded knob feature.
+  tile := if bands[2]>0 then bands[1]/max(1,bands[2]) else plan[4]/(1+plan[4]);
   bins := log(1+plan[5])/log(1+device[1]);
   span := log(1+plan[6])/log(1+device[1]);
   design := zeros(32);

@@ -154,12 +154,7 @@ pub(crate) fn triangle_tiles(side: u32, max_rows: u32) -> Result<Value, Error> {
             "expected 1..8 rows per lane",
         ));
     }
-    // Minimize the number of bands, then the number of rank update slots.
-    // The latter is at most side, since rows never exceeds the band height.
-    let bands = triangle::schedule(side, 32, max_rows, |band| {
-        Some(u64::from(side + 1 + band.rows))
-    })
-    .ok_or_else(|| {
+    let bands = triangle::fewest_bands(side, 32, max_rows).ok_or_else(|| {
         Error::new(
             ErrorKind::InvalidOperation,
             "triangular tile exceeds a warp",

@@ -4,6 +4,7 @@
 use super::{
     Result, grid,
     interleaved::{self, Images},
+    tiles,
 };
 use rumoca_pass_schedule::worksharing::{
     LaunchLimits, LaunchShape, launch_bounds_candidates, register_bound_candidates, resident_blocks,
@@ -22,6 +23,9 @@ pub(super) fn decode_plan(line: &str) -> Result<Plan> {
     } else {
         fields(line)?
     };
+    if plan[7] > 8 {
+        return Err("invalid maximum triangle rows".into());
+    }
     if plan[12] > 1 {
         return Err("unknown warp control deployment".into());
     }
@@ -174,6 +178,7 @@ pub struct Case {
 pub struct Trial {
     pub device: Device,
     images: Option<Images>,
+    pub side: Option<u32>,
     pub plan: Plan,
     pub used: [[u32; 4]; 2],
     pub cases: BTreeMap<String, Case>,
@@ -287,13 +292,14 @@ impl Trial {
                 break;
             }
             let images = Images::read(&dir)?;
+            let side = tiles::read_side(&dir)?;
             for item in fs::read_dir(dir)? {
                 let case = item?.path();
                 if !case.is_dir() {
                     continue;
                 }
                 let (data, used) = sample(&case, plan, images.is_some_and(Images::paired))?;
-                let config = (Device::read(&case)?, used, images);
+                let config = (Device::read(&case)?, used, images, side);
                 if machine
                     .replace(config)
                     .is_some_and(|previous| previous != config)
@@ -306,10 +312,11 @@ impl Trial {
                 );
             }
         }
-        let (device, used, images) = machine.ok_or("missing stage profiles")?;
+        let (device, used, images, side) = machine.ok_or("missing stage profiles")?;
         Ok(Self {
             device,
             images,
+            side,
             plan,
             used,
             cases,
@@ -321,6 +328,7 @@ impl Trial {
             images.check(base.images)?;
         }
         if self.device != base.device
+            || self.side != base.side
             || self.cases.len() != base.cases.len()
             || self.cases.iter().any(|(key, c)| {
                 base.cases
@@ -387,6 +395,7 @@ mod measurement_tests {
         };
         let trial = Trial {
             images: None,
+            side: Some(16),
             device: Device {
                 hw: LaunchLimits {
                     multiprocessors: 2,
@@ -414,6 +423,12 @@ mod measurement_tests {
         let mut batch = trial.at_size(128).unwrap();
         assert_eq!(batch.cases.len(), 2);
         assert_eq!(batch.used, trial.used);
+        assert_eq!(batch.side, trial.side);
+        let mut other = trial.at_size(128).unwrap();
+        other.side = Some(12);
+        assert!(other.check(&batch).is_err());
+        other.side = None;
+        assert!(other.check(&batch).is_err());
         assert_eq!(batch.worlds(), 128);
         assert_eq!(trial.at_size(1).unwrap().worlds(), 1);
         assert!(trial.at_size(2).is_err());

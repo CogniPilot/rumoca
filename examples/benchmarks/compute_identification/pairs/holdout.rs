@@ -228,10 +228,15 @@ pub fn run(input: &Path, prefix: &[Trial], budget: u32) -> Result<()> {
         resources,
         "trial\tstage\tpredicted_fraction\tcompiled_fraction\tpredicted_registers\tpredicted_shared\tpredicted_local\tpredicted_resident\tregisters\tshared\tlocal\tresident"
     )?;
+    let tiles = &models[1].tiles;
+    let fitted = prefix
+        .iter()
+        .map(|t| tiles.canonical(t.plan))
+        .collect::<BTreeSet<_>>();
     let mut rows = Vec::new();
     for id in prefix.len() as u32..budget {
         let candidate = Trial::read(input, id)?;
-        if prefix.iter().any(|t| t.plan == candidate.plan) {
+        if fitted.contains(&tiles.canonical(candidate.plan)) {
             return Err(format!("held-out plan {id} was in the fit set").into());
         }
         let r = evaluate(&models, base, &candidate, id, &mut resources)?;

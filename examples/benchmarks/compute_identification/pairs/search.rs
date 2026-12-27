@@ -36,7 +36,7 @@ fn shapes(model: &Model, base: &Trial, stage: usize, ordering: [u32; 3]) -> BTre
     let extents = if stage == 0 {
         vec![0, 1, 2, 4, 8]
     } else {
-        (0..=8).collect()
+        model.tiles.choices()
     };
     let caches = if stage == 0 {
         &[0][..]
@@ -239,8 +239,13 @@ fn near(
 
 pub fn next(trials: &[Trial], total: usize, incumbent: Plan) -> Result<Proposal> {
     let base = &trials[0];
-    let seen = trials.iter().map(|t| t.plan).collect::<BTreeSet<_>>();
     let models = [Model::fit(trials, 0)?, Model::fit(trials, 1)?];
+    let tiles = &models[1].tiles;
+    let seen = trials
+        .iter()
+        .map(|t| tiles.canonical(t.plan))
+        .collect::<BTreeSet<_>>();
+    let incumbent = tiles.canonical(incumbent);
     if let Some(proposal) = isolate_layout(base, &seen, &models)? {
         return Ok(proposal);
     }
@@ -342,14 +347,19 @@ mod tests {
             let input = consumer.map(f64::from);
             let device = [32., 32., 1024., 65536., 49152., 1.];
             let (design,) =
-                stage_design::apply(input.first_chunk().unwrap(), &device, input[8]).unwrap();
+                stage_design::apply(input.first_chunk().unwrap(), &device, input[8], &[0.; 2])
+                    .unwrap();
             assert_eq!(design[29], f64::from(control));
             assert_eq!(design[24], 0.);
             let mut unrestricted = input;
             unrestricted[2] = 0.;
-            let (other,) =
-                stage_design::apply(unrestricted.first_chunk().unwrap(), &device, input[8])
-                    .unwrap();
+            let (other,) = stage_design::apply(
+                unrestricted.first_chunk().unwrap(),
+                &device,
+                input[8],
+                &[0.; 2],
+            )
+            .unwrap();
             assert_eq!(other[24], f64::from(control));
         }
         for invalid in ["2", "-1", "0 1", "x"] {

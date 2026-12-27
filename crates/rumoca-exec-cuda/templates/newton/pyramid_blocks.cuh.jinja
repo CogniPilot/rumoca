@@ -220,8 +220,11 @@ __device__ __forceinline__ float gradient(Layout<E>& s,const E& e,int lane) {
 // One warp processes a group of world contacts with identical support.
 // Each (k,l) cell has a single writer across the group. The addition to
 // the old Hessian is outside its ordered reduction, including singleton groups.
-{% if pair_launch.triangle_rows %}
 {% set side = fields[4].value_type.dimensions[-1] %}
+extern "C" {
+__device__ __constant__ unsigned {{ model_name }}_triangle_side = {{ side }}u;
+}
+{% if pair_launch.triangle_rows %}
 {% set tiles = cuda_triangle_tiles(side,pair_launch.triangle_rows) %}
 static __device__ __constant__ unsigned tileMap[{{ tiles|length }}][32] = {
     {% for tile in tiles %}{ {{ tile.lanes|join(", ") }} },

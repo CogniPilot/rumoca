@@ -114,6 +114,30 @@ Check the generated register count and the measured time. Reuse can help
 a long solve and cost more on a short solve. Include both batch sizes when
 you need one target to serve both, then verify on separate inputs.
 
+### Estimate triangular work from generated bands
+
+The cooperative contact solver assigns each lower-triangle entry to one
+lane. `triangle_rows` limits the number of row entries a lane visits per
+column in a band. The compiler partitions the triangle under this limit.
+Raising the limit can reduce the number of bands, or it can leave the
+entire partition unchanged.
+
+Each new tiled capture saves the kernel's declared triangle side in
+`triangle.tsv`. The tuner runs the compiler's partition algorithm once
+per candidate row limit. It keeps one representative for identical
+partitions and prefers the original setting if it belongs to that group.
+Different assignments with the same band count remain candidates.
+The fit scales the band count by the count for one row per worker.
+For example, a 16-column triangle with 32 lanes takes five bands at
+one row per lane and two at three rows. Limits of four and five give
+the same two-band assignment as each other. Zero retains the separate
+untiled implementation.
+
+Older captures without a side use the row limit as a proxy and keep
+every choice. A study must use the same triangle extent throughout.
+When scoring unseen trials, an alias of an observed partition with all
+other settings unchanged counts as an observed schedule.
+
 ### Check warp control and register use together
 
 The cooperative pyramid solver can publish a shared loop decision with a

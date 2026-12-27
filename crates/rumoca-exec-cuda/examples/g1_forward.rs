@@ -123,6 +123,16 @@ fn entry_name(args: &Args) -> &'static str {
     }
 }
 
+fn record_partition(args: &Args, driver: &CudaDriver, module: CUmodule) -> Result<()> {
+    if args.profile_stages
+        && let Some(dir) = &args.capture
+        && let Some(side) = driver.optional_global_u32(module, "G1Split_triangle_side")?
+    {
+        fs::write(dir.join("triangle.tsv"), format!("{side}\n"))?;
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut args = Args::parse();
     if !matches!(args.worlds, 1 | 4096) {
@@ -144,6 +154,7 @@ fn main() -> Result<()> {
     let driver = driver.with_cubin_stack_limit(limit);
     driver.in_context(|| {
         let module = driver.load_cubin(&args.cubin)?;
+        record_partition(&args, &driver, module)?;
         let diagnostic = if let Some(path) = &args.trace_cubin {
             let trace = driver.load_cubin(path)?;
             Some(driver.get_function(trace, "G1ConstrainedInterval_batch")?)

@@ -5,7 +5,8 @@ model StageDesign "Allocation features for a candidate schedule"
   input Real plan[8] = {1,1,1,1,1,1,0,0};
   input Real device[6] = {32,1,1,1,1,1};
   input Real uniformControl = 0 "Warp votes on shared loop bounds and stopping decisions";
+  input Real bands[2] = zeros(2) "Band count for this partition and for one row per worker, or zeros if unavailable";
   output Real design[32];
 equation
-  design = encodeStageDesign(plan,device,uniformControl);
+  design = encodeStageDesign(plan,device,uniformControl,bands);
 end StageDesign;

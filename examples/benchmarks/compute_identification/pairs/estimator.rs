@@ -8,6 +8,7 @@ use super::{
     regression::Update,
     stage_attribution, stage_contrast, stage_design, stage_registers,
     storage::Storage,
+    tiles::Tiles,
 };
 
 use rumoca_pass_schedule::worksharing::register_budget;
@@ -36,6 +37,7 @@ pub struct Model {
     resource: [Update; 3],
     registers: [f64; 2],
     storage: Storage,
+    pub(super) tiles: Tiles,
     elapsed: Update,
     share: f64,
 }
@@ -58,6 +60,11 @@ impl Model {
             reference: first.used[stage],
             origin: [0.; 32],
             storage: Storage::fit(stage, trials)?,
+            tiles: Tiles::new(
+                if stage == 1 { first.side } else { None },
+                first.device.hw.warp_size,
+                first.plan[7],
+            )?,
             registers: [0.; 2],
             resource: [
                 Update::new(PENALTY)?,
@@ -112,6 +119,7 @@ impl Model {
             values.first_chunk::<8>().unwrap(),
             &self.hardware(),
             values[8],
+            &self.tiles.counts(plan[3])?,
         )
         .map_err(|e| format!("allocation features {e:?}"))?;
         Ok(design)
@@ -247,9 +255,21 @@ mod tests {
 
     fn design(plan: Entry) -> [f64; 32] {
         let plan = plan.map(f64::from);
-        stage_design::apply(plan.first_chunk().unwrap(), &HW, plan[8])
+        stage_design::apply(plan.first_chunk().unwrap(), &HW, plan[8], &[0.; 2])
             .unwrap()
             .0
+    }
+
+    #[test]
+    fn design_tracks_emitted_visits_for_the_same_row_cap() {
+        let plan = [8, 2, 12, 3, 64, 2, 2, 12, 0];
+        let request = plan.map(f64::from);
+        let base = design(plan);
+        assert_eq!(base[3], 0.75);
+        let (actual,) =
+            stage_design::apply(request.first_chunk().unwrap(), &HW, 0., &[2., 5.]).unwrap();
+        assert_eq!(actual[3], 0.4);
+        assert_eq!(actual[9], 1.);
     }
 
     #[test]

@@ -57,6 +57,15 @@ impl Band {
     }
 }
 
+/// Minimize visits to the bands, then the total number of row slots.
+/// Summed row counts cannot exceed the side, so one fewer band always wins.
+/// Code generation and schedule estimation must use the same partition.
+pub fn fewest_bands(side: u32, workers: u32, max_rows: u32) -> Option<Vec<Band>> {
+    schedule(side, workers, max_rows, |band| {
+        Some(u64::from(side) + 1 + u64::from(band.rows))
+    })
+}
+
 /// Minimum additive cost partition for a team that can cover a full row.
 /// The caller can charge only executions that reach a given band, using
 /// the support distribution of the workload. Equal costs favor fewer
@@ -113,14 +122,14 @@ mod tests {
     #[test]
     fn every_cell_has_one_writer_for_every_leading_submatrix() {
         for side in 1..=32 {
-            for cap in [1, 2, 3, 4, 6, 8] {
+            for cap in 1..=8 {
                 check_partition(side, cap);
             }
         }
     }
 
     fn check_partition(side: u32, cap: u32) {
-        let bands = schedule(side, 32, cap, |b| Some(1 + u64::from(b.rows))).unwrap();
+        let bands = fewest_bands(side, 32, cap).unwrap();
         let mut visits = [[0u8; 32]; 32];
         for band in bands {
             assert!(band.active <= 32 && band.rows <= cap);
