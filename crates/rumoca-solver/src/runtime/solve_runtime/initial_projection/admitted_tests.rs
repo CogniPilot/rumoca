@@ -110,6 +110,7 @@ fn admitted_initial_full_and_partial_faults_preserve_output_bits() {
             _ => install_mock_initial_jacobian(&mut runtime, compiled),
         }
         let projection = InitialProjectionModel {
+            view: Default::default(),
             runtime: runtime.scalar_execution().unwrap(),
             tol: 1e-10,
             max_iters: 16,

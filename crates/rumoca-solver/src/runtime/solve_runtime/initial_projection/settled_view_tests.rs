@@ -123,6 +123,7 @@ fn an_outer_step_inside_the_tolerance_band_moves_the_settled_algebraics() {
     let runtime = SolveRuntime::new_fixture(&model).unwrap();
     let tol = 1e-6;
     let projection = InitialProjectionModel {
+        view: Default::default(),
         runtime: runtime.scalar_execution().unwrap(),
         tol,
         max_iters: 16,
@@ -150,4 +151,93 @@ fn an_outer_step_inside_the_tolerance_band_moves_the_settled_algebraics() {
             moved - at
         );
     }
+}
+
+#[test]
+fn residual_and_tangent_share_only_the_same_certified_view() {
+    let model = settled_read_model();
+    let runtime = SolveRuntime::new_fixture(&model).unwrap();
+    let projection = InitialProjectionModel::new(
+        runtime.scalar_execution().unwrap(),
+        AlgebraicSettle {
+            tol: 1e-7,
+            max_iters: 16,
+        },
+    );
+    let y = [2.0, 0.0];
+    let selected = projection
+        .runtime
+        .settled_execution_blocks_read_by(&[0])
+        .unwrap();
+    assert_eq!(selected, [0]);
+    let initial = projection
+        .settled_initial_coordinates(&y, &[], 0.0, Some(selected))
+        .unwrap();
+    assert_ne!(initial.y[1], y[1]);
+    let independent = projection
+        .settled_initial_coordinates(&y, &[], 0.0, Some(Vec::new()))
+        .unwrap();
+    assert_eq!(independent.y, y);
+    let tangent = projection
+        .initial_tangent_point((&y, &[], 0.0), 2, Some(&[0]))
+        .unwrap();
+    assert!(Rc::ptr_eq(&initial, &tangent.coordinates));
+    let moved = projection
+        .initial_tangent_point((&[2.0, -0.0], &[], 0.0), 2, Some(&[0]))
+        .unwrap();
+    assert!(!Rc::ptr_eq(&initial, &moved.coordinates));
+    assert!(Rc::ptr_eq(
+        tangent.subset.as_ref().unwrap(),
+        moved.subset.as_ref().unwrap()
+    ));
+}
+
+#[test]
+fn a_nonrepeatable_pass_reexecutes_even_with_the_same_projection_plan() {
+    let model = settled_read_model();
+    let mut runtime = SolveRuntime::new_fixture(&model).unwrap();
+    match &mut runtime.execution {
+        RuntimeExecutionInventory::Scalar(scalar) => scalar.initial_scales_repeatable = false,
+        #[cfg(feature = "native-wasm")]
+        RuntimeExecutionInventory::Native(_) => unreachable!("scalar fixture"),
+    }
+    let projection = InitialProjectionModel::new(
+        runtime.scalar_execution().unwrap(),
+        AlgebraicSettle {
+            tol: 1e-7,
+            max_iters: 16,
+        },
+    );
+    let evaluate = || {
+        projection
+            .initial_tangent_point((&[2.0, 0.0], &[], 0.0), 2, Some(&[0]))
+            .unwrap()
+    };
+    let first = evaluate();
+    let second = evaluate();
+    assert!(Rc::ptr_eq(
+        first.subset.as_ref().unwrap(),
+        second.subset.as_ref().unwrap()
+    ));
+    assert!(!Rc::ptr_eq(&first.coordinates, &second.coordinates));
+}
+
+#[test]
+fn an_unsolved_trial_cannot_publish_or_reuse_the_previous_coordinates() {
+    let model = settled_read_model();
+    let runtime = SolveRuntime::new_fixture(&model).unwrap();
+    let projection = InitialProjectionModel::new(
+        runtime.scalar_execution().unwrap(),
+        AlgebraicSettle {
+            tol: 1e-7,
+            max_iters: 16,
+        },
+    );
+    let evaluate = |x| projection.initial_tangent_point((&[x, 0.0], &[], 0.0), 2, Some(&[0]));
+    let previous = evaluate(2.0).unwrap();
+    assert!(evaluate(f64::NAN).is_err());
+    assert!(evaluate(f64::NAN).is_err());
+    let fresh = evaluate(2.0).unwrap();
+    assert!(!Rc::ptr_eq(&previous.coordinates, &fresh.coordinates));
+    assert_eq!(previous.coordinates.y, fresh.coordinates.y);
 }

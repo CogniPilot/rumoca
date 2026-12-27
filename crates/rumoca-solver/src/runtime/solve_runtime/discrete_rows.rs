@@ -10,11 +10,11 @@ use super::event_update::{
     DiscretePreSnapshot, DiscreteRowEvalInput, DiscreteRowsSettleInput, EventEvalParamCache,
     EventUpdateRowFilter, overridden_event_params,
 };
-use super::native_specialization::{RowEvalPoint, SpecializedRows};
 use super::support::{
     copy_runtime_values, copy_runtime_values_into, reserve_runtime_vec_capacity,
     resize_runtime_values,
 };
+use super::{RowEvalPoint, SpecializedRows};
 
 mod clock_seed;
 mod clock_sets;

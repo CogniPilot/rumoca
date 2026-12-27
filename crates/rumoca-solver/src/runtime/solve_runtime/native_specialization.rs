@@ -22,17 +22,6 @@ pub(super) struct SpecializedRows<'a> {
     pub(super) failed: &'a RefCell<BTreeSet<usize>>,
 }
 
-/// The point a scalar row is evaluated at: solver state, parameters, and time.
-///
-/// A compiled specialization and the reference interpreter must be handed the
-/// same point for the interpreter to stay an oracle for the compiled form.
-#[derive(Clone, Copy)]
-pub(super) struct RowEvalPoint<'a> {
-    pub(super) y: &'a [f64],
-    pub(super) p: &'a [f64],
-    pub(super) t: f64,
-}
-
 impl ScalarExecutionView<'_> {
     pub(super) fn compile_discrete_specialization(&self, program: usize) {
         let Some(backend) = &self.scalar.execution_backend else {

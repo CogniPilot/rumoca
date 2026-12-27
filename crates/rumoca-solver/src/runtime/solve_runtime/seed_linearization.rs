@@ -6,9 +6,7 @@ use std::cell::RefMut;
 
 #[derive(Default)]
 pub(super) struct SeedProjectionCache {
-    time_bits: Option<u64>,
-    y_bits: Vec<u64>,
-    p_bits: Vec<u64>,
+    key: PointBits,
     blocks: Vec<Option<Rc<SeedBlockLinearization>>>,
 }
 
@@ -26,23 +24,13 @@ impl SeedProjectionCache {
         block_count: usize,
     ) -> RefMut<'a, Self> {
         let mut point = cache.borrow_mut();
-        let matches = point.time_bits == Some(lin.t.to_bits())
-            && point
-                .y_bits
-                .iter()
-                .copied()
-                .eq(y.iter().map(|v| v.to_bits()))
-            && point
-                .p_bits
-                .iter()
-                .copied()
-                .eq(lin.params.iter().map(|v| v.to_bits()));
-        if !matches {
-            point.time_bits = Some(lin.t.to_bits());
-            point.y_bits.clear();
-            point.y_bits.extend(y.iter().map(|v| v.to_bits()));
-            point.p_bits.clear();
-            point.p_bits.extend(lin.params.iter().map(|v| v.to_bits()));
+        let inputs = RowEvalPoint {
+            y,
+            p: lin.params,
+            t: lin.t,
+        };
+        if !point.key.matches(inputs) {
+            point.key.record(inputs);
             point.clear();
             point.blocks.resize_with(block_count, || None);
         }
