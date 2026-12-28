@@ -55,6 +55,41 @@ package Checked
   model Inactive
     Real y = delegated(-2*time);
   end Inactive;
+  function checkRegion
+    input Real x;
+  protected
+    Real edge;
+    Real sign=1;
+  algorithm
+    if x < 0 then
+      edge := 2;
+      sign := -1;
+    elseif x < 1 then
+      edge := 1;
+    else
+      edge := 3;
+    end if;
+    if x > 2 then
+      edge := edge - 0.5;
+    end if;
+    assert(sign*x <= edge, "outside selected region");
+  end checkRegion;
+  function bounded
+    input Real x;
+    output Real y;
+  algorithm
+    checkRegion(x);
+    y := x;
+  end bounded;
+  model Regions
+    Real y = bounded(4.5*time - 2);
+  end Regions;
+  model PastUpper
+    Real y = bounded(2.75*time);
+  end PastUpper;
+  model PastLower
+    Real y = bounded(-2.25*time);
+  end PastLower;
 end Checked;
 "#;
 
@@ -101,6 +136,29 @@ fn a_recursive_check_remains_a_call() {
     let message = format!("{error:#}");
     assert!(
         message.contains("calls `Checked.requireLimit` as a statement without reading a result"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_checked_local_keeps_the_value_of_the_branch_taken() {
+    simulate("Checked.Regions").expect("every region includes the sampled points");
+    for model in ["Checked.PastUpper", "Checked.PastLower"] {
+        let error = simulate(model).expect_err("the selected bound must be observed");
+        assert!(error.contains("outside selected region"), "{error}");
+    }
+}
+
+#[test]
+fn a_checked_local_must_be_defined_on_every_path_that_reaches_its_read() {
+    let source = SOURCE.replace("edge := 3;", "sign := 1;");
+    let error = Compiler::new()
+        .model("Checked.Regions")
+        .compile_str(&source, "Checked.mo")
+        .expect_err("one arm leaves edge unbound");
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("calls `Checked.checkRegion` as a statement without reading a result"),
         "{message}"
     );
 }

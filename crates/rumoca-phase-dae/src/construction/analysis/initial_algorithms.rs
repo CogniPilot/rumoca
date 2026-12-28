@@ -1042,34 +1042,48 @@ fn merge_target(
     let mut merged = Vec::with_capacity(branches.len());
     for (condition, branch) in branches {
         let value = branch_value(target, branch, entry, span)?;
-        merged.push((condition.clone(), value.expression));
+        merged.push((condition, &value.expression));
     }
-    if merged
-        .iter()
-        .all(|(_, value)| rumoca_core::expressions_semantically_equal(value, &fallback.expression))
-    {
-        return Ok(fallback);
-    }
-    Ok(ReplayedValue {
-        expression: Expression::If {
-            branches: merged,
-            else_branch: Box::new(fallback.expression),
-            span,
+    Ok(
+        match conditional_selection(&merged, &fallback.expression, span) {
+            Some(expression) => ReplayedValue { expression, span },
+            None => fallback.clone(),
         },
+    )
+}
+
+/// MLS §11.5 first-match order, shared by the section and local checking
+/// frames. Keep the fallback's original binding when all paths agree.
+fn conditional_selection(
+    branches: &[(&Expression, &Expression)],
+    fallback: &Expression,
+    span: Span,
+) -> Option<Expression> {
+    if branches
+        .iter()
+        .all(|(_, value)| rumoca_core::expressions_semantically_equal(value, fallback))
+    {
+        return None;
+    }
+    Some(Expression::If {
+        branches: branches
+            .iter()
+            .map(|&(condition, value)| (condition.clone(), value.clone()))
+            .collect(),
+        else_branch: Box::new(fallback.clone()),
         span,
     })
 }
 
-fn branch_value(
+fn branch_value<'a>(
     target: &VarName,
-    branch: &ReplayValues,
-    entry: &ReplayValues,
+    branch: &'a ReplayValues,
+    entry: &'a ReplayValues,
     span: Span,
-) -> Result<ReplayedValue, ToDaeError> {
+) -> Result<&'a ReplayedValue, ToDaeError> {
     branch
         .get(target)
         .or_else(|| entry.get(target))
-        .cloned()
         .ok_or_else(|| {
             unsupported(
                 format!(
