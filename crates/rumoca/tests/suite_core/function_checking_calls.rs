@@ -28,6 +28,33 @@ package Checked
   model Beyond
     Real y = checked(2*time);
   end Beyond;
+  function delegated
+    input Real x;
+    output Real y;
+  algorithm
+    if x > 0 then
+      requireLimit(x, "nested limit exceeded");
+    end if;
+    y := x;
+  end delegated;
+  function requireLimit
+    input Real x;
+    input String message;
+    input Real limit=1;
+  algorithm
+    if abs(x) > limit then
+      error(message);
+    end if;
+  end requireLimit;
+  model NestedWithin
+    Real y = delegated(time);
+  end NestedWithin;
+  model NestedBeyond
+    Real y = delegated(2*time);
+  end NestedBeyond;
+  model Inactive
+    Real y = delegated(-2*time);
+  end Inactive;
 end Checked;
 "#;
 
@@ -52,6 +79,30 @@ fn a_checking_call_in_a_function_body_computes_while_its_check_holds() {
 fn a_checking_call_in_a_function_body_fails_with_its_message() {
     let error = simulate("Checked.Beyond").expect_err("the check fails from t = 0.5");
     assert!(error.contains("x exceeds one"), "{error}");
+}
+
+#[test]
+fn nested_checks_retain_their_arguments_defaults_and_activation() {
+    let result = simulate("Checked.NestedWithin").expect("the default limit includes one");
+    let y = result.names.iter().position(|name| name == "y").unwrap();
+    assert_eq!(result.data[y].last(), Some(&1.));
+    simulate("Checked.Inactive").expect("the outer guard disables the inner failure");
+    let error = simulate("Checked.NestedBeyond").expect_err("the inner condition becomes true");
+    assert!(error.contains("nested limit exceeded"), "{error}");
+}
+
+#[test]
+fn a_recursive_check_remains_a_call() {
+    let source = SOURCE.replace("error(message);", "requireLimit(x - 1, message);");
+    let error = Compiler::new()
+        .model("Checked.NestedBeyond")
+        .compile_str(&source, "Checked.mo")
+        .expect_err("a recursive call is not a finite sequence of assertions");
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("calls `Checked.requireLimit` as a statement without reading a result"),
+        "{message}"
+    );
 }
 
 /// A callee outside the checking contract (its body loops) is left as the

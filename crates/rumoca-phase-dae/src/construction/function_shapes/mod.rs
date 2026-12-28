@@ -45,7 +45,8 @@ pub(in crate::construction) use specialization_key::{KeyedArgumentReads, non_eva
 pub(super) use tuple_extents::TupleExtentCheck;
 use value_relevance::ValueReadInputs;
 pub(super) use value_relevance::{
-    dimension_reads, for_each_call, function_expressions, statement_expression_roots,
+    dimension_reads, for_each_call, for_each_statement, function_expressions,
+    statement_expression_roots,
 };
 
 pub(super) type ValueShape = Vec<u32>;
