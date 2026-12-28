@@ -76,6 +76,7 @@ impl SolveAliasPlan {
         alias_consumed_functional_updates(register_types, operations, last_reads, &mut homes);
         alias_consumed_fold_carries(register_types, operations, last_reads, &mut homes);
         alias_carried_conditional_captures(register_types, operations, last_reads, &mut homes);
+        resolve_private_roots(&mut homes);
         super::scalar::issue(register_types, operations, fusion, &mut homes);
         Self {
             homes: homes.into_boxed_slice(),
@@ -86,6 +87,20 @@ impl SolveAliasPlan {
     #[must_use]
     pub fn registers(&self) -> &[SolveRegisterHome] {
         &self.homes
+    }
+}
+
+/// A later rule can relocate an earlier rule's source, e.g. an update
+/// consuming a fold result whose entry the fold then takes. Every edge
+/// goes to a previously issued operand. Compress in definition order
+/// before scalar lifetimes and frame cells rely on the private roots.
+fn resolve_private_roots(homes: &mut [SolveRegisterHome]) {
+    for id in 0..homes.len() {
+        if let SolveRegisterHome::Register { register } = homes[id]
+            && let SolveRegisterHome::Register { register: root } = homes[register]
+        {
+            homes[id] = SolveRegisterHome::Register { register: root };
+        }
     }
 }
 
