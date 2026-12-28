@@ -76,12 +76,7 @@ pub(super) fn model_variable_scale<M: ImplicitProjectionModel + ?Sized>(
     index: usize,
     current_value: f64,
 ) -> f64 {
-    let current_magnitude = if current_value.is_finite() {
-        current_value.abs()
-    } else {
-        0.0
-    };
-    valid_variable_scale(model.variable_scale_for_y_index(index)).max(current_magnitude)
+    declared_variable_scale(model.variable_scale_for_y_index(index), current_value)
 }
 
 /// The solver-Y coordinate whose scale is each row's fallback: its implicit
@@ -683,6 +678,15 @@ impl RowMeasure {
         variable_scales: &[f64],
         structure: Option<&solve::StructuralPattern>,
     ) -> Self {
+        Self::at_scales(jacobian, row, |column| variable_scales[column], structure)
+    }
+
+    fn at_scales(
+        jacobian: &BlockJacobian,
+        row: usize,
+        variable_scale: impl Fn(usize) -> f64,
+        structure: Option<&solve::StructuralPattern>,
+    ) -> Self {
         let mut measure = Self {
             contribution: 0.0,
             magnitude: 0.0,
@@ -691,7 +695,7 @@ impl RowMeasure {
             row,
             matching_pattern(jacobian, structure),
             &mut |column, value| {
-                let entry = Self::entry(value, variable_scales[column]);
+                let entry = Self::entry(value, variable_scale(column));
                 measure.magnitude = measure.magnitude.max(entry.magnitude);
                 measure.contribution = measure.contribution.max(entry.contribution);
             },
@@ -745,22 +749,9 @@ impl RowMeasure {
 pub(super) struct OriginRowScales<'a> {
     pub(super) jacobian: &'a BlockJacobian,
     pub(super) structure: Option<&'a solve::StructuralPattern>,
-    /// [`algebraic_block_scales`] at the origin.
-    pub(super) scales: &'a [f64],
-    /// [`BlockMeasures::row_magnitudes`] of the same Jacobian.
-    pub(super) magnitudes: &'a [f64],
-    /// [`BlockMeasures::row_derived`] at the origin variable scales.
-    pub(super) derived: &'a [bool],
-}
-
-/// The model data the origin-bounded certificate reads, resolved once per
-/// affine projection: each block unknown's y index and declared scale, and
-/// each row's fallback coordinate (its implicit target, or the unknown at the
-/// same offset) with that coordinate's declared scale.
-#[derive(Clone, Default)]
-pub(super) struct CertificateScales {
-    pub(super) unknowns: Vec<(usize, f64)>,
-    pub(super) fallbacks: Vec<Option<(usize, f64)>>,
+    pub(super) measures: &'a BlockMeasures,
+    pub(super) unknowns: &'a [usize],
+    pub(super) fallbacks: &'a [Option<usize>],
 }
 
 /// [`model_variable_scale`] of a coordinate with declared scale `declared`.
@@ -785,56 +776,46 @@ fn declared_variable_scale(declared: f64, current_value: f64) -> f64 {
 /// tolerance of that origin scale, therefore converges under its scale at
 /// `y`; any other row forms that scale exactly. The decision equals
 /// [`scaled_residual_converged`] over the full scales.
-pub(super) fn origin_bounded_residual_converged(
+pub(super) fn origin_bounded_residual_converged<M: ImplicitProjectionModel>(
+    model: &M,
     y: &[f64],
-    scales: &CertificateScales,
     origin: &OriginRowScales<'_>,
     residual: &[f64],
     tol: f64,
 ) -> bool {
-    if residual.len() != origin.scales.len() {
+    let measures = origin.measures;
+    if residual.len() != measures.row_scales.len() {
         return false;
     }
-    let variable_scale =
-        |&(index, declared): &(usize, f64)| declared_variable_scale(declared, y[index]);
-    let largest = scales
-        .unknowns
-        .iter()
+    let variable_scale = |column: usize| {
+        declared_variable_scale(measures.variable_scales[column], y[origin.unknowns[column]])
+    };
+    let largest = (0..origin.unknowns.len())
         .map(variable_scale)
-        .fold(0.0_f64, |largest, scale| {
-            largest.max(valid_variable_scale(scale))
-        });
+        .fold(0.0_f64, f64::max);
     // Only a row its origin scale does not bound forms its scale at `y`.
-    let mut variable_scales = None;
     for (row, &value) in residual.iter().enumerate() {
         // A contribution only grows from the origin, so an origin scale formed
         // from a nonzero contribution bounds the scale at `y` from below. A row
         // on its fallback at the origin with a nonzero entry may form a
         // smaller scale from contributions at `y` (an underflowed product), so
         // only a row with no nonzero entry keeps its growing fallback.
-        let bounded = (origin.magnitudes[row] * largest).is_finite()
-            && (origin.derived[row] || origin.magnitudes[row] == 0.0);
-        if bounded && value.abs() <= scaled_tolerance(tol, origin.scales[row]) {
+        let bounded = (measures.row_magnitudes[row] * largest).is_finite()
+            && (measures.row_derived[row] || measures.row_magnitudes[row] == 0.0);
+        if bounded && value.abs() <= scaled_tolerance(tol, measures.row_scales[row]) {
             continue;
         }
-        let variable_scales = variable_scales.get_or_insert_with(|| {
-            scales
+        let measure = RowMeasure::at_scales(origin.jacobian, row, variable_scale, origin.structure);
+        let scale = if measure.derived() {
+            measure.contribution
+        } else if let Some(index) = origin.fallbacks[row] {
+            model_variable_scale(model, index, y[index])
+        } else {
+            origin
                 .unknowns
-                .iter()
-                .map(variable_scale)
-                .collect::<Vec<_>>()
-        });
-        let fallback = match scales.fallbacks[row] {
-            Some((index, declared)) => declared_variable_scale(declared, y[index]),
-            None => variable_scales.get(row).copied().unwrap_or(1.0),
+                .get(row)
+                .map_or(1.0, |_| variable_scale(row))
         };
-        let scale = jacobian_row_scale(
-            origin.jacobian,
-            row,
-            variable_scales,
-            fallback,
-            origin.structure,
-        );
         if !(value.is_finite() && value.abs() <= scaled_tolerance(tol, scale)) {
             return false;
         }

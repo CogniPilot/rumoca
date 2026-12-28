@@ -6,9 +6,8 @@ use rumoca_ir_solve as solve;
 
 use super::super::{BlockJacobian, ImplicitProjectionModel, RuntimeSolveError};
 use super::{
-    BlockMeasures, CertificateScales, OriginRowScales, algebraic_block_measures,
-    algebraic_block_scales, fallback_targets, model_variable_scale,
-    origin_bounded_residual_converged, scaled_residual_converged,
+    BlockMeasures, OriginRowScales, algebraic_block_measures, algebraic_block_scales,
+    fallback_targets, origin_bounded_residual_converged, scaled_residual_converged,
 };
 
 /// A block over `y[0..n]` whose rows target the unknowns, a coordinate
@@ -122,12 +121,7 @@ fn origin_bounded_certificate_decides_as_the_full_row_scales() {
             origin_y[index] = 0.0;
             y[index] = (random.unit() - 0.5) * [1.0, 1e3, 1e10][random.choose(3)];
         }
-        let BlockMeasures {
-            row_scales: origin_scales,
-            variable_scales: origin_variable_scales,
-            row_magnitudes: magnitudes,
-            row_derived: derived,
-        } = origin_measures(&model, &origin_y, &block, &jacobian);
+        let measures = origin_measures(&model, &origin_y, &block, &jacobian);
         let (scales, _) = algebraic_block_scales(&model, &y, (&block, None), &jacobian, None);
         let tol = 1e-8;
         let residual = scales
@@ -137,17 +131,11 @@ fn origin_bounded_certificate_decides_as_the_full_row_scales() {
         let origin = OriginRowScales {
             jacobian: &jacobian,
             structure: None,
-            scales: &origin_scales,
-            magnitudes: &magnitudes,
-            derived: &derived,
+            measures: &measures,
+            unknowns: &block.y_indices,
+            fallbacks: &fallback_targets(&model, None, &block),
         };
-        let bounded = origin_bounded_residual_converged(
-            &y,
-            &certificate_scales(&model, &block, &origin_y, &origin_variable_scales),
-            &origin,
-            &residual,
-            tol,
-        );
+        let bounded = origin_bounded_residual_converged(&model, &y, &origin, &residual, tol);
         let full = scaled_residual_converged(&residual, &scales, tol);
         disagreements += usize::from(bounded != full);
         if full {
@@ -184,68 +172,67 @@ fn an_underflowed_origin_contribution_does_not_bound_the_row_scale() {
     let jacobian = DMatrix::from_element(1, 1, 5e-324);
     let jacobian = BlockJacobian::dense(jacobian);
     let (origin_y, y) = (vec![0.0, 0.0], vec![100.0, 0.0]);
-    let BlockMeasures {
-        row_scales: origin_scales,
-        variable_scales: origin_variable_scales,
-        row_magnitudes: magnitudes,
-        row_derived: derived,
-    } = origin_measures(&model, &origin_y, &block, &jacobian);
+    let measures = origin_measures(&model, &origin_y, &block, &jacobian);
     assert_eq!(
         5e-324 * 0.5,
         0.0,
         "the origin contribution underflows to zero"
     );
-    assert_eq!(derived, [false]);
+    assert_eq!(measures.row_derived, [false]);
     let (scales, _) = algebraic_block_scales(&model, &y, (&block, None), &jacobian, None);
     let (residual, tol) = ([1e-12], 1e-8);
     let origin = OriginRowScales {
         jacobian: &jacobian,
         structure: None,
-        scales: &origin_scales,
-        magnitudes: &magnitudes,
-        derived: &derived,
+        measures: &measures,
+        unknowns: &block.y_indices,
+        fallbacks: &fallback_targets(&model, None, &block),
     };
     let full = scaled_residual_converged(&residual, &scales, tol);
     assert!(!full, "the full row scale at y rejects the residual");
     assert_eq!(
-        origin_bounded_residual_converged(
-            &y,
-            &certificate_scales(&model, &block, &origin_y, &origin_variable_scales),
-            &origin,
-            &residual,
-            tol
-        ),
+        origin_bounded_residual_converged(&model, &y, &origin, &residual, tol),
         full
     );
 }
 
-/// The certificate scales the affine projection resolves for `block` at the
-/// origin `origin_y`, whose unknown scales are `origin_variable_scales`.
-fn certificate_scales(
-    model: &ScaledBlock,
-    block: &solve::AlgebraicProjectionBlock,
-    origin_y: &[f64],
-    origin_variable_scales: &[f64],
-) -> CertificateScales {
-    CertificateScales {
-        unknowns: block
-            .y_indices
-            .iter()
-            .copied()
-            .zip(origin_variable_scales.iter().copied())
-            .collect(),
-        fallbacks: fallback_targets(model, None, block)
-            .into_iter()
-            .map(|target| {
-                target.map(|index| (index, model_variable_scale(model, index, origin_y[index])))
-            })
-            .collect(),
+#[test]
+fn overflowing_contributions_use_the_target_or_the_owning_coordinate() {
+    let block = solve::AlgebraicProjectionBlock {
+        rows: vec![0, 1],
+        y_indices: vec![2, 0],
+        tearing: None,
+        alternate_charts: Vec::new(),
+    };
+    let model = ScaledBlock {
+        plan: solve::AlgebraicProjectionPlan {
+            blocks: vec![block.clone()].into(),
+        },
+        targets: vec![Some(1), None],
+        nominals: vec![1.0, 5.0, 1.0],
+    };
+    let jacobian = BlockJacobian::dense(DMatrix::from_element(2, 2, f64::MAX));
+    let measures = origin_measures(&model, &[0.0, 7.0, 0.0], &block, &jacobian);
+    let origin = OriginRowScales {
+        jacobian: &jacobian,
+        structure: None,
+        measures: &measures,
+        unknowns: &block.y_indices,
+        fallbacks: &fallback_targets(&model, None, &block),
+    };
+    // Both products overflow at the candidate. Row zero falls back to the
+    // external target, row one to the block's second unknown (y[0]).
+    let y = [3.0, 7.0, 11.0];
+    let (scales, _) = algebraic_block_scales(&model, &y, (&block, None), &jacobian, None);
+    assert_eq!(scales, [7.0, 3.0]);
+    for residual in [[7.0, 3.0], [7.1, 3.0], [7.0, 3.1], [f64::NAN, 0.0]] {
+        assert_eq!(
+            origin_bounded_residual_converged(&model, &y, &origin, &residual, 1.0),
+            scaled_residual_converged(&residual, &scales, 1.0)
+        );
     }
 }
 
-/// The fixture is a projection model whose residual and directional
-/// derivative the certificate never evaluates: both leave their outputs
-/// untouched, and its plan is the one it was given.
 /// One pass over each row gives its scale, its magnitude and whether the
 /// scale is derived: a non-finite entry counts toward neither maximum, and a
 /// row without a positive contribution takes its target's scale, or the scale

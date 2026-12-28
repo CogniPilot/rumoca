@@ -71,7 +71,6 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
         linearization,
         incoming,
         residual,
-        certificate,
         delta,
     } = work;
     let point = OriginPoint {
@@ -84,14 +83,12 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
         layout: structure.map(|_| &*layout.get_or_insert_with(|| KeyLayout::of(model, block))),
     };
     let linearization = AffineLinearization::at_origin(model, point, linearization)?;
-    linearization.certificate_scales(model, candidate, block, certificate);
     let mut system = AffineBlockSystem {
         model,
         parameters: p,
         time: t,
         block,
         block_index,
-        certificate_scales: certificate,
         linearization,
         structure,
         tolerance: tol,
@@ -154,7 +151,6 @@ pub(crate) struct AffineWorkspace {
     incoming: Vec<f64>,
     delta: DVector<f64>,
     residual: Vec<f64>,
-    certificate: CertificateScales,
 }
 
 /// The certified rows' input snapshot in the owning block's key layout.
@@ -507,33 +503,6 @@ impl AffineLinearization {
         assert_eq!(fresh.measures.row_derived, self.measures.row_derived);
         Ok(())
     }
-
-    /// The model scales the refinement's certificate reads at `candidate`.
-    /// Every block unknown is zero there, so its origin scale is its declared
-    /// scale, and a fallback coordinate outside the block keeps its value for
-    /// the whole call, so its origin scale serves every pass.
-    fn certificate_scales<M: ImplicitProjectionModel>(
-        &self,
-        model: &M,
-        candidate: &[f64],
-        block: &solve::AlgebraicProjectionBlock,
-        scales: &mut CertificateScales,
-    ) {
-        scales.unknowns.clear();
-        scales.unknowns.extend(
-            block
-                .y_indices
-                .iter()
-                .copied()
-                .zip(self.measures.variable_scales.iter().copied()),
-        );
-        scales.fallbacks.clear();
-        scales
-            .fallbacks
-            .extend(self.fallback_targets.iter().map(|target| {
-                target.map(|index| (index, model_variable_scale(model, index, candidate[index])))
-            }));
-    }
 }
 
 /// The block Jacobian at `candidate`, refilled into `storage`, the compact
@@ -574,8 +543,6 @@ struct AffineBlockSystem<'a, M> {
     block: &'a solve::AlgebraicProjectionBlock,
     block_index: usize,
     linearization: &'a AffineLinearization,
-    /// The model scales the refinement's certificate reads.
-    certificate_scales: &'a CertificateScales,
     structure: Option<&'a solve::ColoredJacobianStructure>,
     tolerance: f64,
     prefer_torn: bool,
@@ -690,17 +657,11 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
         let origin = OriginRowScales {
             jacobian: &self.linearization.jacobian,
             structure: self.structure.map(solve::ColoredJacobianStructure::pattern),
-            scales: &self.linearization.measures.row_scales,
-            magnitudes: &self.linearization.measures.row_magnitudes,
-            derived: &self.linearization.measures.row_derived,
+            measures: &self.linearization.measures,
+            unknowns: &self.block.y_indices,
+            fallbacks: &self.linearization.fallback_targets,
         };
-        origin_bounded_residual_converged(
-            y,
-            self.certificate_scales,
-            &origin,
-            residual,
-            self.tolerance,
-        )
+        origin_bounded_residual_converged(self.model, y, &origin, residual, self.tolerance)
     }
 
     fn refine(
@@ -713,9 +674,12 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
             self.residual(y, residual)?;
             // A nonzero first residual always needs one correction. Only
             // a point we might return needs a certificate at its own scales.
-            if (iteration > 0 || residual.iter().all(|&value| value == 0.0))
-                && self.certified(y, residual)
-            {
+            let converged = if iteration == 0 {
+                residual.iter().all(|&value| value == 0.0)
+            } else {
+                self.certified(y, residual)
+            };
+            if converged {
                 return Ok(true);
             }
             // Factorization roundoff can leave small coordinates inaccurate
