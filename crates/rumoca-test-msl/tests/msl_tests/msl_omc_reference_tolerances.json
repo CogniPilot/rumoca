@@ -32,6 +32,13 @@
       "reason": "OMC a96aa1a-cmake. DASSL misses five grid times and switches early. Limiting the step to R*C/V0 returns the complete grid at 1e-8 and 1e-10. All 20 switches in both runs are within 0.00067 V of the 9.998333 V threshold."
     },
     {
+      "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_InverterDrive",
+      "compiler_workaround": "omc_tearing",
+      "channel": "aimc.wMechanical",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake initializes successfully but fails to solve nonlinear system 809 at 0.098376 s. Using the omcTearing algorithm completes all 30000 intervals to 1.5 s with the original DASSL settings."
+    },
+    {
       "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_YDarc",
       "tolerance": 1e-8,
       "integration_after_timeout": {"gbode_max_step_seconds": 1e-4},

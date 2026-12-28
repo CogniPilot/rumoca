@@ -1,7 +1,7 @@
 //! Untimed OMC runs. One request owns the settings checked on the reply,
 //! the output prefix and the trace declaration, independently of speed data.
 
-use super::diagnostics::{HomotopyFailure, diagnostic};
+use super::diagnostics::{HomotopyFailure, diagnostic, integration_failure_time};
 use super::omc_session::{OmcSession, OmcSimSettings, OutputFormat};
 use super::session_pool::{SessionJob, run_session_pool};
 use super::simulation_result::build_session_model_result;
@@ -78,20 +78,24 @@ pub(super) enum CompilerWorkaround {
 
 impl CompilerWorkaround {
     pub(super) fn implicated(self, result: &SimModelResult) -> bool {
-        result.status == "error"
-            && result
-                .omc_diagnostics
-                .as_deref()
-                .is_some_and(|text| self.matches_diagnostic(text))
-    }
-
-    fn matches_diagnostic(self, text: &str) -> bool {
+        let ("error", Some(text)) = (result.status.as_str(), result.omc_diagnostics.as_deref())
+        else {
+            return false;
+        };
         match self {
             Self::DisableSimplifyIfEquations => text.lines().any(|line| line.trim().starts_with(
                 "Error: Internal error - BackendDAEOptimize.makeEquationToResidualExp failed to transform equation:",
             )),
             Self::LegacyInstantiation => text.lines().any(event_iteration_limit),
-            Self::OmcTearing => HomotopyFailure::parse(text).is_some(),
+            Self::OmcTearing => {
+                HomotopyFailure::parse(text).is_some()
+                    || integration_failure_time(text)
+                        .zip(result.omc_settings.as_ref())
+                        .is_some_and(|(t, settings)| {
+                            settings.start_time.zip(settings.stop_time)
+                                .is_some_and(|(start, stop)| start < t && t <= stop)
+                        })
+            }
         }
     }
 

@@ -25,17 +25,39 @@ fn rejected_system(text: &str) -> Option<&str> {
     else {
         return None;
     };
-    let ("LOG_ASSERT", "debug", message) = diagnostic(lines.next()?)? else {
+    let (id, "0") = failed_system(lines.next()?)? else {
         return None;
     };
-    let id = message
-        .strip_prefix("Solving non-linear system ")?
-        .strip_suffix(" failed at time=0.")?;
-    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
     termination(lines)?;
     Some(id)
+}
+
+fn failed_system(line: &str) -> Option<(&str, &str)> {
+    let ("LOG_ASSERT", "debug", message) = diagnostic(line)? else {
+        return None;
+    };
+    let (id, time) = message
+        .strip_prefix("Solving non-linear system ")?
+        .strip_suffix('.')?
+        .split_once(" failed at time=")?;
+    (!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())).then_some((id, time))
+}
+
+/// A failed nonlinear solve *after* initialization can depend on the tearing
+/// order too. Match the whole log so a separate assertion remains visible.
+pub(super) fn integration_failure_time(text: &str) -> Option<f64> {
+    let mut lines = text.lines().map(str::trim).filter(|line| !advisory(line));
+    let (
+        "LOG_SUCCESS",
+        "info",
+        "The initialization finished successfully without homotopy method.",
+    ) = diagnostic(lines.next()?)?
+    else {
+        return None;
+    };
+    let (_, time) = failed_system(lines.next()?)?;
+    let time: f64 = time.parse().ok()?;
+    (time.is_finite() && lines.next().is_none()).then_some(time)
 }
 
 /// OMC's solver_main.c emits a generic assertion footer on *any* exception

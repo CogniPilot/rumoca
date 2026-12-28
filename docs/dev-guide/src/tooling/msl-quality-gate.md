@@ -543,7 +543,7 @@ For a failed OMC attempt, a reviewed `openmodelica` row can request one
 | --- | --- | --- |
 | `disable_simplify_if_equations` | Internal error in `makeEquationToResidualExp` | Disable `simplifyIfEquations`. |
 | `legacy_instantiation` | Simulation terminated on the event iteration limit | Use `-d=-newInst`. |
-| `omc_tearing` | A nonfinite iterate at time zero, failure of the same nonlinear system and failed equidistant global homotopy | Use `--tearingMethod=omcTearing`. |
+| `omc_tearing` | A nonfinite iterate at time zero followed by failure of the same nonlinear system and equidistant global homotopy, or successful initialization without homotopy followed by a single nonlinear system failure during the experiment | Use `--tearingMethod=omcTearing`. |
 
 OMC emits a generic assertion footer when an exception escapes initialization.
 The report identifies a solver failure only when the complete sequence matches,

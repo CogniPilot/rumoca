@@ -543,6 +543,44 @@ fn direct_initialization_requires_a_complete_solver_failure_and_clean_independen
 }
 
 #[test]
+fn a_runtime_tearing_retry_requires_the_whole_integration_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = MslPaths::current().with_results_dir(dir.path());
+    let policy = Target {
+        compiler_workaround: Some(CompilerWorkaround::OmcTearing),
+        ..compiler_target()
+    };
+    let mut result = internal_error(&paths);
+    let start =
+        "LOG_SUCCESS | info | The initialization finished successfully without homotopy method.";
+    let failure = "LOG_ASSERT | debug | Solving non-linear system 42 failed at time=0.098.";
+    let log = format!(
+        "{start}\n{failure}\n|  |  | For more information please use -lv LOG_NLS.\nOMC simulation returned no result file"
+    );
+    for other in [
+        failure.into(),
+        log.replace("42", "-42"),
+        log.replace("0.098", "0"),
+        log.replace("0.098", "1.1"),
+        log.replace("0.098", "NaN"),
+        log.replace("debug", "error"),
+        format!("{log}\nLOG_ASSERT | error | a model assertion failed"),
+        format!("{log}\n{failure}"),
+    ] {
+        result.omc_diagnostics = Some(other);
+        assert!(!policy.applies_to(&result));
+    }
+    result.omc_diagnostics = Some(log);
+    assert!(policy.applies_to(&result));
+    assert_eq!(
+        policy.comparison_request(&result).unwrap().options(),
+        ", tolerance=1e-6, startTime=0, stopTime=1, numberOfIntervals=500"
+    );
+    result.status = "success".into();
+    assert!(!policy.applies_to(&result));
+}
+
+#[test]
 fn tearing_retry_requires_a_nonfinite_iterate_then_failed_initialization() {
     let dir = tempfile::tempdir().unwrap();
     let paths = MslPaths::current().with_results_dir(dir.path());
