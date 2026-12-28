@@ -2,29 +2,64 @@
 use super::*;
 use crate::{ScalarProgramBlock, SolveModel};
 use self_cell::self_cell;
+use std::sync::OnceLock;
+
+self_cell!(
+    struct EventActionCell {
+        owner: Arc<SolveModel>,
+        #[covariant]
+        dependent: AssertionActionIndex,
+    }
+);
 
 /// A standalone execution source. This grants no FMI component capability.
-#[derive(Clone, Debug)]
-pub struct SolveExecutionSource(Arc<SolveModel>);
+#[derive(Clone)]
+pub struct SolveExecutionSource {
+    model: Arc<SolveModel>,
+    actions: Arc<OnceLock<EventActionCell>>,
+}
+
+impl std::fmt::Debug for SolveExecutionSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SolveExecutionSource")
+            .field(&self.model)
+            .finish()
+    }
+}
 
 impl SolveExecutionSource {
     pub(super) fn from_shared(model: Arc<SolveModel>) -> Self {
-        Self(model)
+        Self {
+            model,
+            actions: Arc::default(),
+        }
+    }
+
+    fn action_index(&self) -> &AssertionActionIndex<'_> {
+        self.actions
+            .get_or_init(|| {
+                EventActionCell::new(Arc::clone(&self.model), |model| {
+                    AssertionActionIndex::new(&model.pure_calls, &model.problem.events.actions)
+                })
+            })
+            .borrow_dependent()
     }
     pub fn resolved_periodic_schedules_at(
         &self,
         start_time: f64,
     ) -> Result<Self, rumoca_core::ClockLatticeErrorKind> {
-        Ok(match self.0.resolved_periodic_schedules_at(start_time)? {
-            std::borrow::Cow::Borrowed(_) => self.clone(),
-            std::borrow::Cow::Owned(model) => Self::new(model),
-        })
+        Ok(
+            match self.model.resolved_periodic_schedules_at(start_time)? {
+                std::borrow::Cow::Borrowed(_) => self.clone(),
+                std::borrow::Cow::Owned(model) => Self::new(model),
+            },
+        )
     }
     pub fn new(model: SolveModel) -> Self {
-        Self(Arc::new(model))
+        Self::from_shared(Arc::new(model))
     }
     pub fn model(&self) -> &SolveModel {
-        &self.0
+        &self.model
     }
     pub fn event_program(
         &self,
@@ -42,13 +77,8 @@ impl SolveExecutionSource {
             let span = block.program_span(owner.index).ok_or(())?;
             AssertionProgramProof::derive(program).ok_or(())?;
             let mut invocations = Vec::new();
-            collect_invocations(
-                program,
-                owner.source.model(),
-                &mut Vec::new(),
-                &mut invocations,
-            )
-            .ok_or(())?;
+            collect_invocations(program, &owner.source, &mut Vec::new(), &mut invocations)
+                .ok_or(())?;
             Ok::<_, ()>(IssuedEventProgram {
                 program,
                 span,
@@ -187,18 +217,15 @@ fn child_regions(operation: &LinearOp) -> Vec<&[LinearOp]> {
 }
 fn collect_invocations<'source>(
     program: &'source [LinearOp],
-    model: &'source SolveModel,
+    source: &'source SolveExecutionSource,
     path: &mut Vec<(usize, usize)>,
     bindings: &mut Vec<EventInvocationBinding<'source>>,
 ) -> Option<()> {
     for (operation, op) in program.iter().enumerate() {
         if matches!(op, LinearOp::PureCallObservation { .. }) {
             // The root's register-flow proof covers each region in its real capture/fold context.
-            let checked = CheckedAssertionProgram { program }.invocation(
-                &model.pure_calls,
-                operation,
-                &model.problem.events.actions,
-            )?;
+            let checked = CheckedAssertionProgram { program }
+                .indexed_invocation(operation, source.action_index())?;
             bindings.push(EventInvocationBinding {
                 path: path.clone(),
                 checked,
@@ -206,7 +233,7 @@ fn collect_invocations<'source>(
         }
         for (region, child) in child_regions(op).into_iter().enumerate() {
             path.push((operation, region));
-            collect_invocations(child, model, path, bindings)?;
+            collect_invocations(child, source, path, bindings)?;
             path.pop();
         }
     }

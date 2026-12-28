@@ -96,14 +96,14 @@ use scalar_output_placements::{ScalarOutputPlacements, ScalarOutputPlacementsWir
 use storage_run_index::ProducerStorage;
 
 pub use assertion_observation::{
-    AssertionCaptureSelector, AssertionProgramProof, CheckedAssertionAction,
-    CheckedAssertionConversion, CheckedAssertionInvocation, CheckedAssertionMessagePart,
-    ParameterAssertionReceipts, ParameterAssertionReuse, RetainedAssertionAction,
-    RetainedAssertionInputError, RetainedAssertionInvocation, RetainedAssertionMessagePart,
-    RetainedAssertionResolutionError, RetainedAssertionRoot, RetainedAssertionSource,
-    RetainedEventInvocation, RetainedEventProgram, RetainedNativePreparation,
-    RetainedNativeSchedule, RetainedNativeScheduleError, SolveAssertionObservationSite,
-    SolveExecutionSource,
+    AssertionCaptureSelector, AssertionObservationChecker, AssertionProgramProof,
+    CheckedAssertionAction, CheckedAssertionConversion, CheckedAssertionInvocation,
+    CheckedAssertionMessagePart, ParameterAssertionReceipts, ParameterAssertionReuse,
+    RetainedAssertionAction, RetainedAssertionInputError, RetainedAssertionInvocation,
+    RetainedAssertionMessagePart, RetainedAssertionResolutionError, RetainedAssertionRoot,
+    RetainedAssertionSource, RetainedEventInvocation, RetainedEventProgram,
+    RetainedNativePreparation, RetainedNativeSchedule, RetainedNativeScheduleError,
+    SolveAssertionObservationSite, SolveExecutionSource,
 };
 pub use certificate::{
     derive_root_reachable_runtime_rows, derive_root_relation_refresh_roles,
@@ -1204,7 +1204,7 @@ struct ModelPureCallSiteValidator<'model> {
     table: &'model SolvePureCallTable,
     events: &'model SolveEventPartition,
     observation_allowed: bool,
-    action_index: Option<assertion_observation::AssertionActionIndex<'model>>,
+    observations: AssertionObservationChecker<'model>,
 }
 
 impl SolveVisitor for ModelPureCallSiteValidator<'_> {
@@ -1227,24 +1227,20 @@ impl SolveVisitor for ModelPureCallSiteValidator<'_> {
         kind: LinearOpSliceKind,
         ops: &[LinearOp],
     ) -> Result<(), Self::Error> {
-        let mut checked_program = None;
-        for (index, operation) in ops.iter().enumerate() {
-            if let LinearOp::PureCallObservation { site, .. } = operation
-                && (!self.observation_allowed
-                    || !assertion_observation::admitted_observation(
-                        self.table,
-                        (&self.events.actions, &mut self.action_index),
-                        ops,
-                        index,
-                        &mut checked_program,
-                    ))
-            {
-                return Err(SolveProblemShapeContractError::PureCallSiteMismatch {
-                    context: "checked event-action assertion observation",
-                    owner: site.value_site().owner().index(),
-                    span: linear_op_slice_span(kind),
-                });
-            }
+        let invalid_owner = if self.observation_allowed {
+            self.observations.check_program(ops).err()
+        } else {
+            ops.iter().find_map(|op| match op {
+                LinearOp::PureCallObservation { site, .. } => Some(site.value_site().owner()),
+                _ => None,
+            })
+        };
+        if let Some(owner) = invalid_owner {
+            return Err(SolveProblemShapeContractError::PureCallSiteMismatch {
+                context: "checked event-action assertion observation",
+                owner: owner.index(),
+                span: linear_op_slice_span(kind),
+            });
         }
         visitor::walk_linear_op_slice(self, kind, ops)
     }
@@ -1284,7 +1280,7 @@ impl<'model> ModelPureCallSiteValidator<'model> {
             table,
             events: &problem.events,
             observation_allowed: false,
-            action_index: None,
+            observations: AssertionObservationChecker::new(table, &problem.events.actions),
         }
     }
 

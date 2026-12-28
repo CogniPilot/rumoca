@@ -5,8 +5,8 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use rumoca_ir_solve::{
-    AssertionProgramProof, CheckedAssertionInvocation, LinearOp, ScalarProgramBlock,
-    SolveEventAction, SolvePureCallTable, SolveVisitor,
+    AssertionObservationChecker, AssertionProgramProof, CheckedAssertionInvocation, LinearOp,
+    ScalarProgramBlock, SolveEventAction, SolvePureCallTable, SolveVisitor,
 };
 
 use crate::{
@@ -32,8 +32,7 @@ impl EventObservationAuthority {
         blocks: impl IntoIterator<Item = &'block ScalarProgramBlock>,
     ) -> Result<Self, EvalSolveError> {
         let mut collector = ObservationPrograms {
-            table,
-            actions,
+            observations: AssertionObservationChecker::new(table, actions),
             programs: BTreeMap::new(),
         };
         for block in blocks {
@@ -179,39 +178,8 @@ fn program_identity(program: &[LinearOp]) -> (usize, usize) {
 }
 
 struct ObservationPrograms<'model> {
-    table: &'model SolvePureCallTable,
-    actions: &'model [SolveEventAction],
+    observations: AssertionObservationChecker<'model>,
     programs: BTreeMap<(usize, usize), Option<AssertionProgramProof>>,
-}
-
-impl ObservationPrograms<'_> {
-    /// The register-flow proof of a program holding observations, after every
-    /// observation of it is bound to its invocation and actions.
-    fn prove(&self, program: &[LinearOp]) -> Result<Option<AssertionProgramProof>, EvalSolveError> {
-        let mut observations = program
-            .iter()
-            .enumerate()
-            .filter(|(_, op)| matches!(op, LinearOp::PureCallObservation { .. }))
-            .peekable();
-        if observations.peek().is_none() {
-            return Ok(None);
-        }
-        let proof = AssertionProgramProof::derive(program)
-            .ok_or_else(|| invalid_row("event observation program has no register-flow proof"))?;
-        for (operation, _) in observations {
-            CheckedAssertionInvocation::with_proof(
-                &proof,
-                self.table,
-                program,
-                operation,
-                self.actions,
-            )
-            .ok_or_else(|| {
-                invalid_row("event observation has no checked invocation/action binding")
-            })?;
-        }
-        Ok(Some(proof))
-    }
 }
 
 impl SolveVisitor for ObservationPrograms<'_> {
@@ -222,7 +190,9 @@ impl SolveVisitor for ObservationPrograms<'_> {
         _kind: rumoca_ir_solve::LinearOpSliceKind,
         program: &[LinearOp],
     ) -> Result<(), Self::Error> {
-        let proof = self.prove(program)?;
+        let proof = self.observations.check_program(program).map_err(|_| {
+            invalid_row("event observation has no checked invocation/action binding")
+        })?;
         self.programs.insert(program_identity(program), proof);
         Ok(())
     }
