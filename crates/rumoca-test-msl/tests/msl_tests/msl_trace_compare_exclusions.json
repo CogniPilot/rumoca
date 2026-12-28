@@ -56,26 +56,6 @@
       }
     },
     {
-      "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_DCBraking",
-      "kind": "reference_failure",
-      "reason": "OMC a96aa1a-cmake initializes this model and then cannot take a step: its linear system 185 is singular from time 0, every retry with a smaller step fails the same way, and the run stops on an assertion at 6.49e-10 s of the experiment's 25 s, so OMC writes no result file and there is no reference to compare. The model feeds the stator windings from a constant current source. Rumoca's first state selection for it is singular as well; its repaired selection initializes and simulates the model to the experiment's StopTime. This is a reference-generation failure, not strict-high credit: no second tool has simulated the model for comparison, so the Rumoca trace is checked against the machine's circuit, its energy balance and the steady-state braking torque instead. Retire the row once an OMC reference simulates.",
-      "evidence": {
-        "facts": [
-          "OMC log: The default linear solver fails, the fallback solver with total pivoting is started at time 0.000000; The initialization finished successfully without homotopy method",
-          "OMC log: Error solving linear system of equations (no. 185) at time 0.000000; Solving linear system 185 failed at 38 attempted times, all between 9.27e-11 s and 1.48e-9 s",
-          "OMC log: model terminate, Simulation terminated by an assert at time: 6.49236e-10; OMC simulation returned no result file",
-          "OMC ran dassl at tolerance 1e-06 with 25000 intervals to stop time 25 s (hosted run 52075576780, commit bc5151632a0935dfc59717e59d483333bfb48f5b)",
-          "Rumoca state selection on the same commit: the source selection is singular, the repaired selection is delivered (17 states, 300 algebraic variables, balanced)",
-          "Rumoca simulates to t = 25 s (experiment StopTime): 25001 time points, 31650 BDF steps, no events",
-          "Rumoca trace, circuit (one run of the same commit, 58 channels every 10 ms): the delta connection joins terminals 2 and 3, so winding 2 is short-circuited and the source imposes only is[1] - is[3] = Idc = 100*sqrt(6) A; the trace holds that to 2.8e-14 A, and the winding currents start and end at Idc*{1/2, 0, -1/2}",
-          "Rumoca trace, energy: stator input 22764.12 J plus the initial kinetic energy 17888.66 J equals the heat 40519.18 J plus the rise in magnetic energy 133.66 J to within 0.06 J; the magnetic energy (3/4)(Lssigma |is|^2 + Lrsigma |ir|^2 + |psi_m|^2/Lm) is computed from the trace and is not a model variable",
-          "Rumoca trace, torque: from 157.08 rad/s down to 55.25 rad/s (t = 0 to 14 s) the electrical torque equals the steady-state DC braking torque (3/2) p Lm^2 |is|^2 Rr wr/(Rr^2 + wr^2 Lr^2), wr = p w, to 0.01 N.m of up to 20.2 N.m; (Jr + JLoad) der(w) equals it to 0.007 N.m",
-          "Rumoca trace, standstill: below about 27 rad/s the speed falls faster than the rotor time constant Lr/Rr = 0.24 s allows the steady-state formula to follow; the speed reaches zero at 16.07 s, swings back to -1.79 rad/s and stays below 5.2e-7 rad/s from 20 s. Only the energy balance covers this phase"
-        ],
-        "artifact": "msl:Modelica.Electrical.Machines.Examples.InductionMachines.IMC_DCBraking"
-      }
-    },
-    {
       "model_name": "Modelica.Electrical.Batteries.Examples.CCCV_StackRC",
       "kind": "reference_failure",
       "reason": "The OMC reference does not follow the cells' open-circuit voltage table. In OMC's run every cell's state of charge (ocv_soc.u) rises from 0.1 to 1 while the table output ocv_soc.y stays at 0.656 for the whole 1200 s, although the model's table gives 0.761 at a state of charge of 0.1 and 1.0 at 1; the cell voltages therefore stay between 2.76 and 2.84 V while the charger delivers 25 A. Rumoca starts at 3.1962 V, which is 0.761 times the 4.2 V nominal voltage, and charges to 4.2002 V. The fault appears in OMC only for the stack built from transient cell records (rcData); CCCV_Stack, with the same bus and table, and CCCV_CellRC, with the same record as a scalar, match the reference on every channel. The state sets are identical. This is a reference limitation, not strict-high credit; the OMC defect itself was narrowed but not located.",

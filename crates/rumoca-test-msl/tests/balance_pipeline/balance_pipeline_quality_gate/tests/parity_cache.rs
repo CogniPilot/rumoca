@@ -123,11 +123,13 @@ fn simulation_parity_cache_requires_runtime_and_trace_metrics() {
     first_shard_says_none["pipeline_progress"] = json!({ "omc_assertion_failure_models": 0 });
     assert_cache_metric_check(&path, first_shard_says_none, false);
     assert_cache_metric_check(&path, assertion_failure(HEATING_SYSTEM), false);
-    assert_cache_metric_check(&path, assertion_failure(DC_BRAKING), true);
+    assert_cache_metric_check(&path, assertion_failure(DC_BRAKING), false);
+    assert_cache_metric_check(&path, assertion_failure(COUNTER), true);
 }
 
 const HEATING_SYSTEM: &str = "Modelica.Fluid.Examples.HeatingSystem";
 const DC_BRAKING: &str = "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_DCBraking";
+const COUNTER: &str = "Modelica.Electrical.Digital.Examples.Counter";
 
 fn assertion_parity(count: usize, models: &[&str]) -> MslParityGateInput {
     MslParityGateInput {
@@ -220,26 +222,21 @@ fn only_a_tracked_reference_failure_excuses_an_omc_assertion() {
 #[test]
 fn a_model_assertion_is_not_excused_by_a_solver_retry() {
     let tracked = tracked_trace_exceptions().expect("tracked exceptions");
-    assert!(
-        omc_assertion_failure_refusal(&assertion_parity(1, &[HEATING_SYSTEM]), &tracked).is_some()
-    );
+    for model in [HEATING_SYSTEM, DC_BRAKING] {
+        assert!(omc_assertion_failure_refusal(&assertion_parity(1, &[model]), &tracked).is_some());
+    }
 }
 
-/// The tracked list excuses the DC braking machine, whose OMC run stops on an
-/// assertion right after initialization, and no other machine example with it.
 #[test]
-fn the_tracked_list_excuses_dc_braking_as_a_reference_failure() {
+fn a_tracked_reference_failure_is_specific_to_the_exact_model() {
     let tracked = tracked_trace_exceptions().expect("tracked exceptions");
     assert_eq!(
-        omc_assertion_failure_refusal(&assertion_parity(1, &[DC_BRAKING]), &tracked),
+        omc_assertion_failure_refusal(&assertion_parity(1, &[COUNTER]), &tracked),
         None
     );
     assert!(
         omc_assertion_failure_refusal(
-            &assertion_parity(
-                1,
-                &["Modelica.Electrical.Machines.Examples.InductionMachines.IMC_Initialize"]
-            ),
+            &assertion_parity(1, &["Modelica.Electrical.Digital.Examples.Counter3"]),
             &tracked
         )
         .is_some()
