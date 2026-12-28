@@ -12,13 +12,11 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
     Integer values[:],element[:],compressed[:];
     Integer padding=mod(8-mod(n,8),8);
   algorithm
-    assert(n>0,"Expected a nonempty MAT variable name");
     assert(format=="4" or format=="6" or format=="7","Unsupported MAT format");
     if format=="4" then
-      // MOPT=0 selects little-endian doubles. The name includes a trailing NUL.
-      values:=columnBytes(matrix,maxSize-21-n);
-      bytes:=cat(1,words({0,rows,cols,0,n+1}),name,{0},values);
+      bytes:=encodeLevel4(name,matrix);
     else
+      assert(n>0,"Expected a nonempty MAT variable name");
       // A level 5 miMATRIX contains flags, dimensions, name and real data.
       values:=columnBytes(matrix,maxSize-128-56-padding-n);
       element:=cat(1,words({14,48+n+padding+size(values,1),6,8,6,0,5,8,rows,cols,1,n}),
@@ -34,6 +32,22 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
     end if;
   end encodeRealMatrix;
 
+  function encodeLevel4 "Encode one dense MAT v4 record from the name octets and matrix"
+    input Integer name[:] "Nonempty printable ASCII variable name";
+    input Real matrix[:,:] "Finite entries";
+    output Integer bytes[:];
+  protected
+    Integer n=size(name,1);
+  algorithm
+    assert(n>0 and n<=maxSize-21,"Invalid MAT variable name length");
+    for i in 1:n loop
+      assert(name[i]>=32 and name[i]<=126,"Expected a printable ASCII MAT variable name");
+    end for;
+    // MOPT=0 selects little-endian doubles. The name includes a trailing NUL.
+    bytes:=cat(1,words({0,size(matrix,1),size(matrix,2),0,n+1}),name,{0},
+      columnBytes(matrix,maxSize-21-n));
+  end encodeLevel4;
+
   function appendRealMatrix "Add or replace a matrix in a little-endian dense real MAT v4 buffer"
     input Integer original[:];
     input String matrixName;
@@ -41,7 +55,7 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
     output Integer bytes[:];
   protected
     Integer total=size(original,1);
-    Integer addition[:]=encodeRealMatrix(matrixName,matrix);
+    Integer addition[:]=encodeLevel4(Bytes.asciiOctets(matrixName),matrix);
     Integer offset=0,next,first=total,last=total;
     Boolean matches;
   algorithm
@@ -152,7 +166,7 @@ protected
     input Real value;
     output Integer bytes[8];
   protected
-    Integer exponent=1023;
+    Integer exponent=1023,shift=512;
     Real x=abs(value),scale;
   algorithm
     if x<2.0^(-1022) then
@@ -160,7 +174,7 @@ protected
       exponent:=0;
     else
       // Normalize without rounding log2 near powers of two.
-      for shift in {512,256,128,64,32,16,8,4,2,1} loop
+      for step in 1:10 loop
         scale:=2.0^shift;
         if x>=scale then
           x:=x/scale;
@@ -169,6 +183,7 @@ protected
           x:=x*scale;
           exponent:=exponent-shift;
         end if;
+        shift:=div(shift,2);
       end for;
       assert(x>=1 and x<2,"Expected a finite binary64 value");
       x:=x-1;
