@@ -9,7 +9,7 @@ mod source;
 mod tests;
 
 use super::omc_session::{OmcSimSettings, OutputFormat, simulation_options};
-use super::reference_rerun::{Purpose, ReferenceTrace};
+use super::reference_rerun::{Purpose, ReferenceTrace, Request};
 use super::tolerance_policy::{AxisEvidence, Investigation, Target};
 use super::{Args, MSL_VERSION, MslPaths, SimModelResult, msl_load_lines, write_pretty_json};
 use anyhow::{Context, Result};
@@ -96,6 +96,27 @@ fn commands(args: &Args, model: &str, result: &SimModelResult) -> Vec<String> {
         lines.push(command.to_owned());
     }
     let mut controls = Vec::new();
+    // Keep a same-tolerance control on the second compiler as well.
+    // The timed run alone cannot distinguish the effects of its compiler
+    // from those of a different solver and tighter tolerance.
+    if result.requires_confirmation()
+        && selected.target.tolerance.is_some()
+        && let Some(control) = result.rerun_control()
+        && let Some(base) = Request::original_tolerance(settings, control)
+    {
+        let prefix = format!("{model}_original_tolerance");
+        controls.push(
+            base.output_format()
+                .expression(model, base.options(), &prefix),
+        );
+        if let Some(default) = base.with_original_solver(settings) {
+            controls.push(default.output_format().expression(
+                model,
+                default.options(),
+                &format!("{prefix}_default"),
+            ));
+        }
+    }
     for (purpose, request) in [
         (
             Purpose::Comparison,
@@ -136,7 +157,11 @@ fn investigate<'a>(
 ) -> Case<'a> {
     let origin = Origin::inspect(paths, model);
     let study = target
-        .filter(|t| result.status == "success" && t.tolerance.is_some())
+        .filter(|t| {
+            result.status == "success"
+                && t.tolerance.is_some()
+                && t.legacy_instantiation_for.is_none()
+        })
         .map(|target| convergence::check(paths, result, target))
         .transpose();
     let (evidence, mut incomplete, output_grid) = match study {
@@ -179,7 +204,7 @@ fn investigate<'a>(
         target,
         timed_settings: result.omc_settings.as_ref(),
         timed_status: &result.status,
-        diagnostics: (result.status != "success")
+        diagnostics: (result.status != "success" || result.requires_confirmation())
             .then(|| {
                 result
                     .omc_diagnostics

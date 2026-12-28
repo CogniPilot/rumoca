@@ -83,10 +83,20 @@ fn output_times(out: &mut String, grid: &super::output_grid::GridFailure) -> std
 
 fn solver_control(out: &mut String, case: &Case<'_>, method: &str) -> std::fmt::Result {
     use super::ReferenceTrace;
-    writeln!(
-        out,
-        "The timed run used OMC’s original settings. Untimed reruns request {method}. Use the timed run as the control at the original tolerance. At tighter tolerances, run the `_default` controls separately with a timeout on affected versions. Changing solver settings prevents drawing an MSL conclusion from this study.\n"
-    )?;
+    if case
+        .target
+        .is_some_and(|target| target.legacy_instantiation_for.is_some())
+    {
+        writeln!(
+            out,
+            "The timed run used OMC’s original settings. The independent compilation uses legacy instantiation and {method}. Compare the `_original_tolerance` run with the tighter runs, then check the `_default` controls with DASSL. Run controls separately with a timeout on affected versions.\n"
+        )?;
+    } else {
+        writeln!(
+            out,
+            "The timed run used OMC’s original settings. Untimed reruns request {method}. Use the timed run as the control at the original tolerance. At tighter tolerances, run the `_default` controls separately with a timeout on affected versions. Changing solver settings prevents drawing an MSL conclusion from this study.\n"
+        )?;
+    }
     match case.confirmation {
         Some(ReferenceTrace::Trace { tolerance, .. }) => {
             writeln!(
@@ -139,6 +149,13 @@ fn body(out: &mut String, audit: &Audit<'_>, case: &Case<'_>) -> std::fmt::Resul
         Destination::OmcInternalError => "Investigate an internal compiler error",
         Destination::OmcInvestigation if case.negative_axis.is_some() => {
             "Check the negative real axis"
+        }
+        Destination::OmcInvestigation
+            if case
+                .target
+                .is_some_and(|t| t.legacy_instantiation_for.is_some()) =>
+        {
+            "Investigate invalid output after a success report"
         }
         Destination::OmcInvestigation => "Investigate solver sensitivity",
         Destination::OmcOutputGrid => "Reproduce missing OMC output times",

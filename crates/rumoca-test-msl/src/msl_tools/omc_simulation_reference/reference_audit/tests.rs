@@ -155,6 +155,7 @@ fn route_by_evidence_separately_from_who_set_the_tolerance() {
         compiler_workaround: None,
         initialization: None,
         negative_axis: None,
+        legacy_instantiation_for: None,
         channel: "x".into(),
         investigation: Investigation::MslExperiment,
         reason: "Inspect x.".into(),
@@ -213,6 +214,52 @@ fn route_by_evidence_separately_from_who_set_the_tolerance() {
 }
 
 #[test]
+fn invalid_output_report_keeps_frontend_and_solver_controls_separate() {
+    use super::super::tolerance_policy::ComparisonReference;
+    let target: Target = serde_json::from_value(serde_json::json!({
+        "model_name": "Modelica.P.A",
+        "legacy_instantiation_for": "no_time_advance",
+        "integration": "gbode",
+        "tolerance": 1e-9,
+        "channel": "x",
+        "investigation": "openmodelica",
+        "reason": "OMC divided by x at time zero."
+    }))
+    .unwrap();
+    let result = SimModelResult {
+        status: "success".into(),
+        omc_settings: Some(OmcSimSettings {
+            method: Some("dassl".into()),
+            simflags: Some(String::new()),
+            ..settings()
+        }),
+        comparison_reference: Some(ComparisonReference {
+            target: target.clone(),
+            outcome: ReferenceTrace::Unavailable {
+                reason: "test".into(),
+                attempted_in: serde_json::json!(1),
+            },
+        }),
+        ..empty_omc_result()
+    };
+    let commands = commands(&test_args(), &target.model_name, &result);
+    assert_eq!(commands.len(), 8);
+    assert!(!commands[0].contains("gbode"));
+    assert!(commands[1].contains("-d=-newInst"));
+    for (index, tolerance) in [(2, "1e-9"), (4, "1e-6")] {
+        assert!(commands[index].contains(&format!("tolerance={tolerance}")));
+        assert!(commands[index].contains("gbode"));
+    }
+    assert!(commands[5].contains("tolerance=1e-6"));
+    assert!(commands[6].contains("tolerance=1e-9"));
+    assert!(
+        commands[5..]
+            .iter()
+            .all(|cmd| cmd.contains("_default") && !cmd.contains("gbode"))
+    );
+}
+
+#[test]
 fn jacobian_investigation_emits_a_same_tolerance_control_after_the_confirmation() {
     use super::super::reference_rerun::Jacobian;
     use super::super::tolerance_policy::ComparisonReference;
@@ -224,6 +271,7 @@ fn jacobian_investigation_emits_a_same_tolerance_control_after_the_confirmation(
         compiler_workaround: None,
         initialization: None,
         negative_axis: None,
+        legacy_instantiation_for: None,
         channel: "x".into(),
         investigation: Investigation::Openmodelica,
         reason: "DASSL stalls during the confirmation.".into(),

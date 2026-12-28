@@ -1,3 +1,5 @@
+mod invalid_output;
+
 use super::super::{
     empty_omc_result, omc_session::OmcSimSettings, tight_reference::tight_tolerance,
 };
@@ -12,6 +14,7 @@ fn target() -> Target {
         integration: None,
         initialization: None,
         negative_axis: None,
+        legacy_instantiation_for: None,
         compiler_workaround: None,
         channel: "x".into(),
         reason: "Observe the displacement.".into(),
@@ -430,28 +433,28 @@ fn only_a_contradiction_in_omc_can_select_the_negative_axis_control() {
     let mut selected = trace("selected.json", -pi, -1.0);
     let tight = trace("tight.json", pi, -1.0);
     result
-        .verify_angle_reference(&paths, &bad.names, &selected, Some(&tight))
+        .verify_recompilation(&paths, &bad.names, &selected, Some(&tight))
         .unwrap();
     assert!(
         result
-            .verify_angle_reference(&paths, &bad.names, &bad, None)
+            .verify_recompilation(&paths, &bad.names, &bad, None)
             .is_err()
     );
     assert!(
         result
-            .verify_angle_reference(&paths, &bad.names, &selected, Some(&bad))
+            .verify_recompilation(&paths, &bad.names, &selected, Some(&bad))
             .is_err()
     );
     selected.names.pop();
     assert!(
         result
-            .verify_angle_reference(&paths, &bad.names, &selected, None)
+            .verify_recompilation(&paths, &bad.names, &selected, None)
             .is_err()
     );
     trace("original.json", pi, -1.0);
     assert!(
         result
-            .verify_angle_reference(&paths, &bad.names, &tight, None)
+            .verify_recompilation(&paths, &bad.names, &tight, None)
             .is_err()
     );
     assert_eq!(result.sim_system_seconds, Some(0.123));

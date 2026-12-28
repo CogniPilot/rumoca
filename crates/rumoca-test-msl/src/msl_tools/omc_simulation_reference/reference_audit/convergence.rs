@@ -107,28 +107,17 @@ pub(super) fn measure(
     tolerances: [f64; 3],
     traces: [SimTrace; 3],
 ) -> Result<Evidence> {
-    let (start, stop) = settings
-        .start_time
-        .zip(settings.stop_time)
-        .context("missing horizon")?;
-    let n = settings
-        .number_of_intervals
-        .context("missing interval count")?;
-    ensure!(
-        n > 0 && traces.iter().any(|trace| n < trace.times.len() as u64),
-        "all three traces are shorter than the requested grid"
-    );
+    let available = traces
+        .iter()
+        .map(|trace| trace.times.len())
+        .max()
+        .unwrap_or(0);
     let mut grid = GridFailure::new(tolerances);
     let mut all_samples = ChangeBounds::default();
     let (mut initial, mut confirmation) = (None, None);
     let mut samples = 0;
     let mut ambiguous = 0;
-    for i in 0..=n {
-        let time = if i == n {
-            stop
-        } else {
-            start + (stop - start) * (i as f64 / n as f64)
-        };
+    for time in settings.output_grid(available)? {
         let [a, b, c] = traces.each_ref().map(|trace| sample(trace, time));
         let observed = [a?, b?, c?];
         grid.record(time, observed)?;

@@ -13,7 +13,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod invalid_output;
 mod negative_axis;
+mod recompilation;
+use invalid_output::Defect;
 pub(super) use negative_axis::AxisEvidence;
 use negative_axis::Components;
 #[cfg(test)]
@@ -56,6 +59,8 @@ pub(super) struct Target {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) compiler_workaround: Option<CompilerWorkaround>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) legacy_instantiation_for: Option<Defect>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) negative_axis: Option<Components>,
     pub(super) channel: String,
     pub(super) investigation: Investigation,
@@ -87,6 +92,16 @@ impl Target {
             self.initialization.is_some(),
             self.compiler_workaround.is_some(),
         ];
+        if let Some(defect) = self.legacy_instantiation_for {
+            ensure!(
+                self.negative_axis.is_none()
+                    && self.compiler_workaround.is_none()
+                    && self.initialization.is_none()
+                    && self.jacobian.is_none()
+                    && defect.admits(self.integration, self.tolerance),
+                "{model}: incompatible settings for an invalid OMC trajectory"
+            );
+        }
         if let Some(axis) = &self.negative_axis {
             axis.validate(&self.channel)?;
             ensure!(
@@ -113,6 +128,9 @@ impl Target {
     }
 
     fn control(&self) -> Option<Control> {
+        if self.legacy_instantiation_for.is_some() {
+            return Some(Control::InvalidOutput(self.integration));
+        }
         if self.negative_axis.is_some() {
             return Some(Control::NegativeAxis(self.integration));
         }
@@ -146,7 +164,7 @@ impl Target {
     }
 
     fn requested_tolerance(&self, result: &SimModelResult) -> Option<f64> {
-        if self.negative_axis.is_some() {
+        if self.recompilation().is_some() {
             let original = result.omc_settings.as_ref()?.tolerance?;
             Some(self.tolerance.map_or(original, |t| t.min(original)))
         } else if self.replaces_failure() {
@@ -340,8 +358,8 @@ impl SimModelResult {
             self.replace_reference(None);
             return None;
         };
-        let channels = if let Some(axis) = &target.negative_axis {
-            match axis.timed_channels(paths, self, target) {
+        let channels = if let Some(check) = target.recompilation() {
+            match check.timed_channels(paths, self, target) {
                 Ok(Some(channels)) => channels,
                 Ok(None) => {
                     self.replace_reference(None);
@@ -351,7 +369,7 @@ impl SimModelResult {
                     self.replace_reference(Some(ComparisonReference {
                         target: target.clone(),
                         outcome: ReferenceTrace::Unavailable {
-                            reason: format!("cannot verify the original OMC angle: {error:#}"),
+                            reason: format!("cannot verify the original OMC trace: {error:#}"),
                             attempted_in: current.clone(),
                         },
                     }));
@@ -361,7 +379,10 @@ impl SimModelResult {
         } else {
             Vec::new()
         };
-        if target.requested_tolerance(self).is_none() && !target.replaces_failure() {
+        if target.requested_tolerance(self).is_none()
+            && !target.replaces_failure()
+            && target.recompilation().is_none()
+        {
             if !self.comparison_reference.as_ref().is_some_and(|prior| {
                 prior.target == *target && matches!(prior.outcome, ReferenceTrace::Timed)
             }) {
@@ -372,7 +393,7 @@ impl SimModelResult {
             }
             return None;
         };
-        if target.negative_axis.is_none()
+        if target.recompilation().is_none()
             && let Some(tolerance) = target.tolerance
             && self
                 .omc_settings

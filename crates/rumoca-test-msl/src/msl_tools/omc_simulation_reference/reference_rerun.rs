@@ -123,12 +123,14 @@ pub(super) enum Control {
     Integration(Integration),
     Compiler(CompilerWorkaround),
     NegativeAxis(Option<Integration>),
+    InvalidOutput(Option<Integration>),
 }
 
 impl Control {
     pub(super) fn compiler_command(self) -> Option<&'static str> {
         match self {
             Self::Compiler(setting) => Some(setting.command()),
+            Self::InvalidOutput(_) => Some(CompilerWorkaround::LegacyInstantiation.command()),
             Self::NegativeAxis(_) => {
                 Some(r#"setCommandLineOptions("--replaceEvaluatedParameters=false")"#)
             }
@@ -156,13 +158,17 @@ impl Control {
             }
             Self::Compiler(CompilerWorkaround::LegacyInstantiation) => "legacyInstantiation".into(),
             Self::Compiler(CompilerWorkaround::OmcTearing) => "omcTearing".into(),
-            Self::NegativeAxis(integration) => format!(
-                "preserveParameters{}",
-                integration
-                    .map(|setting| Self::Integration(setting).suffix())
-                    .unwrap_or_default()
-            ),
+            Self::NegativeAxis(setting) => Self::profile("preserveParameters", setting),
+            Self::InvalidOutput(setting) => Self::profile("legacyTrace", setting),
         }
+    }
+
+    fn profile(prefix: &str, setting: Option<Integration>) -> String {
+        let mut name = String::from(prefix);
+        if let Some(setting) = setting {
+            name.push_str(&Self::Integration(setting).suffix());
+        }
+        name
     }
 
     fn solver_option(self) -> Option<SolverOption> {
@@ -185,7 +191,7 @@ impl Control {
             Self::Integration(Integration::GbodeMaxStepSeconds(step)) => {
                 Some(SolverOption::Gbode(Some(step)))
             }
-            Self::NegativeAxis(integration) => {
+            Self::NegativeAxis(integration) | Self::InvalidOutput(integration) => {
                 integration.and_then(|setting| Self::Integration(setting).solver_option())
             }
             Self::Compiler(_) => None,
@@ -378,9 +384,17 @@ impl Request {
     pub(super) fn with_original_solver(&self, original: &OmcSimSettings) -> Option<Self> {
         let control = self.control?;
         control.solver_option()?;
-        let compiler =
-            matches!(control, Control::NegativeAxis(_)).then_some(Control::NegativeAxis(None));
-        Self::tighter(original, self.settings.tolerance?, compiler)
+        let compiler = match control {
+            Control::NegativeAxis(_) => Some(Control::NegativeAxis(None)),
+            Control::InvalidOutput(_) => Some(Control::InvalidOutput(None)),
+            _ => None,
+        };
+        let tolerance = self.settings.tolerance?;
+        if compiler.is_some() {
+            Self::on_grid(original, tolerance, compiler)
+        } else {
+            Self::tighter(original, tolerance, None)
+        }
     }
 
     pub(super) fn output_format(&self) -> OutputFormat {

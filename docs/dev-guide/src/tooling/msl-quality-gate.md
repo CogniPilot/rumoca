@@ -535,6 +535,21 @@ including the residual and system numbers. A separate assertion, an unknown
 diagnostic or an incomplete sequence prevents this classification and the retry.
 The timed attempt remains an error and keeps its full log in `omc_diagnostics`.
 
+OMC can also report success with an unusable trajectory. For these cases,
+`legacy_instantiation_for` requests an untimed `-d=-newInst` compilation
+only when the recorded channel and the original OMC log agree.
+
+| Value | Required evidence from the original run | Independent run |
+| --- | --- | --- |
+| `nonfinite_channel` | A missing or nonfinite sample and a NaN lower-bound warning for the same channel | Retain the solver and tolerance. |
+| `no_time_advance` | Only initial samples over a positive interval and a zero-over-zero diagnostic naming the channel at the start | Retain the original settings or request `"integration": "gbode"` with an optional tighter tolerance. |
+
+Both the selected trace and its 100-fold tighter confirmation must contain
+every nominal output time and finite values on every channel, including
+event samples. The two compilations must preserve the signals shared with
+Rumoca. A complete, finite original trace on a newer OMC build retires the
+retry automatically. A different failure requires a new investigation.
+
 An initialization investigation can instead request
 `"initialization": "actual_first"`. This requires two rejected nonlinear
 solver trials, failure of a numbered system at time zero and the complete

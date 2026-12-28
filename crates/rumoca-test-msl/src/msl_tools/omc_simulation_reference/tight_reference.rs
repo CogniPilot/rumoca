@@ -97,7 +97,7 @@ fn tight_rerun_options(
     if declared_tight_trace(paths, result).is_ok() {
         return None;
     }
-    if audit && options.output_format() == OutputFormat::Csv {
+    if (audit || result.requires_confirmation()) && options.output_format() == OutputFormat::Csv {
         return Some(options);
     }
     let candidate = TraceStore::from_trace_json(&trace_path, &trace_store::spill_dir(paths))
@@ -175,11 +175,16 @@ pub(super) fn required_tight_reference(
     result: &SimModelResult,
     reference: &TraceStore,
 ) -> Result<Option<TraceStore>, String> {
-    if !needs_tight_reference(reference)? {
+    let required = result.requires_confirmation();
+    if !required && !needs_tight_reference(reference)? {
         return Ok(None);
     }
-    let path = declared_tight_trace(paths, result)
-        .map_err(|why| format!("the reference has an excursion channel but {why}"))?;
+    let reason = if required {
+        "the replacement must be confirmed"
+    } else {
+        "the reference has an excursion channel"
+    };
+    let path = declared_tight_trace(paths, result).map_err(|why| format!("{reason} but {why}"))?;
     TraceStore::from_trace_json(&path, &trace_store::spill_dir(paths))
         .map(Some)
         .map_err(|error| format!("failed to load the declared tight reference: {error:#}"))

@@ -74,21 +74,12 @@ impl Components {
         Ok(counts)
     }
 
-    pub(super) fn timed_channels(
-        &self,
-        paths: &MslPaths,
-        result: &SimModelResult,
-        target: &Target,
-    ) -> Result<Option<Vec<String>>> {
-        let path = result
-            .timed_path(paths, &target.model_name)
-            .map_err(|why| anyhow!(why))?;
-        let timed = TraceStore::from_trace_json(&path, &trace_store::spill_dir(paths))?;
-        let counts = self.inspect(&timed, target)?;
-        Ok((counts.negative > 0 && counts.zero_angle == counts.negative).then_some(timed.names))
+    pub(super) fn implicated(&self, timed: &TraceStore, target: &Target) -> Result<bool> {
+        let counts = self.inspect(timed, target)?;
+        Ok(counts.negative > 0 && counts.zero_angle == counts.negative)
     }
 
-    fn verify(&self, trace: &TraceStore, target: &Target) -> Result<()> {
+    pub(super) fn verify(&self, trace: &TraceStore, target: &Target) -> Result<()> {
         let counts = self.inspect(trace, target)?;
         ensure!(
             counts.negative > 0 && counts.branch_angle == counts.negative,
@@ -124,46 +115,5 @@ impl Components {
             timed_only: before.difference(&after).cloned().collect(),
             selected_only: after.difference(&before).cloned().collect(),
         })
-    }
-}
-
-impl SimModelResult {
-    /// Recheck the original and the independent evidence on cache replay too.
-    pub(in super::super) fn verify_angle_reference(
-        &self,
-        paths: &MslPaths,
-        candidate: &[String],
-        selected: &TraceStore,
-        tight: Option<&TraceStore>,
-    ) -> Result<()> {
-        let Some(reference) = &self.comparison_reference else {
-            return Ok(());
-        };
-        let target = &reference.target;
-        let Some(axis) = &target.negative_axis else {
-            return Ok(());
-        };
-        let names = axis
-            .timed_channels(paths, self, target)?
-            .context("original OMC trace has no negative-axis defect")?;
-        // Compiler-generated derivatives can differ across OMC builds. The
-        // exact comparison set must remain unchanged in both directions.
-        let before: BTreeSet<_> = names.iter().collect();
-        let after: BTreeSet<_> = selected.names.iter().collect();
-        for name in candidate {
-            ensure!(
-                before.contains(name) == after.contains(name),
-                "OMC recompile changed coverage for `{name}`"
-            );
-        }
-        axis.verify(selected, target)?;
-        if let Some(tight) = tight {
-            ensure!(
-                tight.names == selected.names,
-                "OMC confirmation changed signal inventory"
-            );
-            axis.verify(tight, target)?;
-        }
-        Ok(())
     }
 }

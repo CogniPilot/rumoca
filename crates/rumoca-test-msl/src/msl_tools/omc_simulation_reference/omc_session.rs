@@ -53,6 +53,31 @@ pub(super) struct OmcSimSettings {
     pub(super) stop_time: Option<f64>,
 }
 
+impl OmcSimSettings {
+    /// Nominal coordinates of the reported experiment. Event samples do
+    /// not contribute to the interval count.
+    pub(super) fn output_grid(&self, available: usize) -> Result<impl Iterator<Item = f64>> {
+        let (start, stop) = self
+            .start_time
+            .zip(self.stop_time)
+            .context("missing horizon")?;
+        let n = self.number_of_intervals.context("missing interval count")?;
+        if !start.is_finite() || !stop.is_finite() || start >= stop || !(stop - start).is_finite() {
+            bail!("invalid OMC output horizon");
+        }
+        if n == 0 || n >= available as u64 {
+            bail!("insufficient samples for the requested OMC grid");
+        }
+        Ok((0..=n).map(move |i| {
+            if i == n {
+                stop
+            } else {
+                start + (stop - start) * (i as f64 / n as f64)
+            }
+        }))
+    }
+}
+
 /// Outcome of a single `simulate(...)` request inside a session.
 #[derive(Debug, Clone)]
 pub(super) struct OmcSimOutcome {

@@ -68,6 +68,22 @@
       "reason": "OMC a96aa1a-cmake. Three-phase reactive power changes by 0.00730 var at 0.0009 s. A 100-fold refinement changes the regular grid by at most 0.000004 var."
     },
     {
+      "model_name": "Modelica.Electrical.Spice3.Examples.Spice3BenchmarkDifferentialPair",
+      "legacy_instantiation_for": "no_time_advance",
+      "integration": "gbode",
+      "tolerance": 1e-9,
+      "channel": "Q1.cc.capbx",
+      "investigation": "openmodelica",
+      "reason": "OMC reports success after division by zero at Q1.cc.capbx and writes only t=0. With legacy instantiation DASSL rejects the initial transient. Both GBODE and DASSL with a 1e-12 s initial step put the 2 ns ramp transition at 3 ns at tolerance 1e-5. Tightening to 1e-9 places it within 1 ps of 2 ns in both solvers."
+    },
+    {
+      "model_name": "Modelica.Electrical.Spice3.Examples.Spice3BenchmarkRtlInverter",
+      "legacy_instantiation_for": "nonfinite_channel",
+      "channel": "Q1.cc.capbx",
+      "investigation": "openmodelica",
+      "reason": "OMC reports success but writes nonfinite values on 46 signals after initialization, including Q1.cc.capbx. Legacy instantiation restores a finite trajectory on the original grid with DASSL unchanged."
+    },
+    {
       "model_name": "Modelica.Fluid.Examples.AST_BatchPlant.Test.TwoTanks",
       "tolerance": 1e-11,
       "channel": "tank1.medium.h",

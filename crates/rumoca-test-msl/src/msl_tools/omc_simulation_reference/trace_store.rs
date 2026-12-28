@@ -330,6 +330,30 @@ impl TraceStore {
         Ok(())
     }
 
+    /// Every requested time has a separate observation. Extra event
+    /// samples are retained and must also be finite in every channel.
+    pub(super) fn check_finite_grid(
+        &self,
+        settings: &super::omc_session::OmcSimSettings,
+    ) -> Result<()> {
+        let mut times = self.times.iter().copied();
+        for time in settings.output_grid(self.times.len())? {
+            ensure!(
+                times.any(|observed| sample_time_match_with_tol(observed, time)),
+                "missing nominal OMC sample at {time}"
+            );
+        }
+        for (index, name) in self.names.iter().enumerate() {
+            let samples = self.column(index)?;
+            ensure!(
+                samples.len() == self.times.len()
+                    && samples.into_iter().all(|x| x.is_some_and(f64::is_finite)),
+                "incomplete OMC channel `{name}`"
+            );
+        }
+        Ok(())
+    }
+
     /// The channels `names` (each must be one of this store's) as a
     /// [`SimTrace`] with the full time grid, every sample, and the metadata
     /// of exactly those channels in the store's order.
