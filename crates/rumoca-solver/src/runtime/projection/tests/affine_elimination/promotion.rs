@@ -352,6 +352,38 @@ fn incremental_conditioning_matches_a_fresh_cache() {
     }
 }
 
+/// A change next to the tear reaches every earlier row until a zero
+/// coefficient cuts the cycle. A later change can reconnect the chain
+/// without changing the tear set. Use independent right-hand sides so
+/// errors in the recovery cannot cancel against the manufactured solution.
+#[test]
+fn recovery_propagates_through_live_dependencies_after_a_cut_reopens() {
+    let (held, mut matrix) = cycle_with_diagonal(&[]);
+    let (_, mut forcing) = cycle_with_diagonal(&[(3, 2.0)]);
+    for (step, (coupling, pivot)) in [
+        (-1.0, 1.0),
+        (-1.0, 1.5),
+        (0.0, 1.5),
+        (-0.0, 0.75),
+        (0.0, 0.5),
+        (-1.0, 0.5),
+        (-1.0, 1.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        matrix[(9, 10)] = coupling;
+        matrix[(DIMENSION - 2, DIMENSION - 2)] = pivot;
+        forcing[(6, 6)] = step as f64 + 0.25;
+        let (fresh, _) = cycle_with_diagonal(&[]);
+        assert_eq!(
+            delta_under(&held, (&matrix, &forcing), None),
+            delta_under(&fresh, (&matrix, &forcing), None),
+            "recovery at step {step}"
+        );
+    }
+}
+
 /// A source stored in the block pattern's compact layout is read by slot and
 /// gives the bits a dense source gives.
 #[test]

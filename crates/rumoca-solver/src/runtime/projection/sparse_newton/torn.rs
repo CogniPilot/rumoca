@@ -134,6 +134,10 @@ struct TornSystem {
     variable_scales: Box<[f64]>,
     /// Per variable, whether its scale differs from the one held.
     rescaled: Box<[bool]>,
+    /// Rows to revisit in causal order. Conditioning marks a row when its
+    /// coefficients change. A changed recovery marks its consumers in turn.
+    revisit: Box<[bool]>,
+    consumers: Vec<Vec<usize>>,
     /// The compact layout of the block pattern, whose slots are this system's
     /// entries in order: both list each row's pattern columns ascending.
     compact: rumoca_ir_solve::CompactPatternLayout,
@@ -246,6 +250,8 @@ impl TornSystem {
             row_scales: vec![0.0; n].into_boxed_slice(),
             variable_scales: vec![0.0; n].into_boxed_slice(),
             rescaled: vec![true; n].into_boxed_slice(),
+            revisit: vec![false; n].into_boxed_slice(),
+            consumers: layout.pattern().column_rows(),
             compact: rumoca_ir_solve::CompactPatternLayout::of(layout.pattern()),
             matched: None,
             conditioned: false,
@@ -320,7 +326,8 @@ impl TornSystem {
             let row_scaled = fresh || row_scale.to_bits() != self.row_scales[row].to_bits();
             self.row_scales[row] = row_scale;
             let read = SourceRow { source, compact };
-            changed |= self.condition_row(read, (row, row_scale, row_scaled), columns);
+            self.revisit[row] = self.condition_row(read, (row, row_scale, row_scaled), columns);
+            changed |= self.revisit[row];
         }
         if changed {
             // Revoke the previous factor before changing its recovery relation.
@@ -432,7 +439,6 @@ impl TornSystem {
             self.eliminated = true;
             self.eliminated_guards.copy_from_slice(&self.guarded);
         }
-        let stride = self.capacity;
         let k = self.tear_columns.len();
         let mut reduced = DMatrix::from_element(k, k, -0.0);
         for (row, &source) in self.residual_rows.iter().enumerate() {
@@ -445,16 +451,7 @@ impl TornSystem {
                 self.add_recovered(&mut reduced, row, (dependency, value));
             }
         }
-        let recovered_finite = self
-            .support
-            .iter()
-            .enumerate()
-            .all(|(coordinate, columns)| {
-                columns
-                    .iter()
-                    .all(|&column| self.recovery[coordinate * stride + column].is_finite())
-            });
-        if !recovered_finite || !reduced.iter().all(|value| value.is_finite()) {
+        if !reduced.iter().all(|value| value.is_finite()) {
             return None;
         }
         if self.reduced_rhs.len() != k {
@@ -481,7 +478,7 @@ impl TornSystem {
                 }
                 Pivot::NonFinite => return None,
             };
-            self.recover((row, target), pivot);
+            self.recover((row, target), pivot)?;
         }
         Some(())
     }
@@ -502,6 +499,12 @@ impl TornSystem {
     /// when it is recovered.
     fn repeat_step(&mut self, position: usize) -> bool {
         let (row, target) = self.layout.causal()[position];
+        // Under the same raw guards, an unchanged row has the same pivot
+        // decision. Every recovery it reads is also unchanged unless an
+        // earlier step marked it. Later causal reads have exact zero guards.
+        if !self.revisit[row] {
+            return true;
+        }
         let pivot = self.pivot(row, target);
         if self.promoted[position] {
             return self.guarded[position] || matches!(pivot, Pivot::Weak);
@@ -512,7 +515,14 @@ impl TornSystem {
         for &column in &self.support[target] {
             self.accumulator[column] = 0.0;
         }
-        self.accumulate((row, target), pivot);
+        let Some(changed) = self.accumulate((row, target), pivot) else {
+            return false;
+        };
+        if changed {
+            for &consumer in &self.consumers[target] {
+                self.revisit[consumer] = true;
+            }
+        }
         true
     }
 
@@ -522,7 +532,7 @@ impl TornSystem {
     /// the entries in pattern order; a dependency without the column holds an
     /// exact zero there, whose product leaves the (never negative-zero) sum
     /// unchanged, so skipping it is exact.
-    fn recover(&mut self, (row, target): (usize, usize), pivot: f64) {
+    fn recover(&mut self, (row, target): (usize, usize), pivot: f64) -> Option<()> {
         self.unions += 1;
         let mark = self.unions;
         let mut union = std::mem::take(&mut self.support[target]);
@@ -535,12 +545,14 @@ impl TornSystem {
         }
         union.sort_unstable();
         self.support[target] = union;
-        self.accumulate((row, target), pivot);
+        self.accumulate((row, target), pivot)?;
+        Some(())
     }
 
     /// Write `target`'s recovery row over its support, whose accumulators
-    /// hold zero.
-    fn accumulate(&mut self, (row, target): (usize, usize), pivot: f64) {
+    /// hold zero. Only a complete finite recovery can be retained. The
+    /// result says whether its bits changed on that support.
+    fn accumulate(&mut self, (row, target): (usize, usize), pivot: f64) -> Option<bool> {
         let stride = self.capacity;
         let entries = self.offsets[row]..self.offsets[row + 1];
         for (&dependency, &value) in self
@@ -556,9 +568,17 @@ impl TornSystem {
                 self.accumulator[column] -= value * self.recovery[dependency * stride + column];
             }
         }
+        let mut changed = false;
         for &column in &self.support[target] {
-            self.recovery[target * stride + column] = self.accumulator[column] / pivot;
+            let value = self.accumulator[column] / pivot;
+            if !value.is_finite() {
+                return None;
+            }
+            let held = &mut self.recovery[target * stride + column];
+            changed |= held.to_bits() != value.to_bits();
+            *held = value;
         }
+        Some(changed)
     }
 
     /// Add `dependency`'s recovery columns not yet in the union marked `mark`,
