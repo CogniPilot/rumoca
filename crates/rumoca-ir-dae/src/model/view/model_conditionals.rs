@@ -13,23 +13,11 @@ impl<'dae> ModelConditionalView<'dae> {
         self.owner
     }
     pub fn kind(self) -> ModelConditionalKind {
-        self.entry().kind
+        self.entry().kind()
     }
     /// The selected operand of a scalar logical operation, if any.
     pub fn logical_rhs(self) -> Option<ExprId<'dae>> {
-        let short = self.kind().short_circuit_value()?;
-        let expression = self
-            .view
-            .expression(self.expression())
-            .expect("checked model conditional");
-        let ExpressionOperation::Conditional(operands) = expression.operation() else {
-            unreachable!("closed model conditional owns its expression")
-        };
-        Some(
-            operands
-                .get(1 + usize::from(short))
-                .expect("checked logical operand"),
-        )
+        self.entry().logical_rhs().map(ExprId::from_raw)
     }
     pub fn condition(self) -> ExprId<'dae> {
         ExprId::from_raw(self.entry().condition)

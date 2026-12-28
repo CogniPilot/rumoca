@@ -63,15 +63,30 @@ valid LOC reductions.
 
 | Trigger | Threshold | Acknowledged ceiling | Reduction owner |
 |---|---|---|---|
-| `dae-core-loc` | 11,000 | 22,500 | Retain checked conditional/tensor/loop-region, selected coordinate ownership, initialization parameter identity and MAT interface evidence. The `rumoca-ir-dae::model::external_functions` owner can consolidate native and MAT argument role and value-type lookup while preserving their separate extent checks. Retire downstream recovery during Solve Algorithm Block cutover. |
+| `dae-core-loc` | 11,000 | 23,000 | Retain checked conditional/tensor/loop-region, selected coordinate ownership, initialization parameter identity and MAT interface evidence. The `rumoca-ir-dae::model::external_functions` owner can consolidate native and MAT argument role and value-type lookup while preserving their separate extent checks. Retire downstream recovery during Solve Algorithm Block cutover. |
 | `dae-wire-loc` | 3,250 | 6,750 | Operation-shaped replay; consolidate correlation replay after construction coverage lands |
-| `dae-total-loc` | 14,250 | 29,250 | Both items above; total follows their sum |
+| `dae-total-loc` | 14,250 | 29,500 | Both items above; total follows their sum |
 
 **Why:** the triggers were unenforced and all three were exceeded in silence.
 The gate makes exceedance loud without blocking a landing: any measured value is
 legal once its ledger row records it, and only crossing a 250-line step forces
 the row to be rewritten. Measured, checked, and stated as an acceptance contract
 in `crates/rumoca/tests/suite_gates/dae_loc_trigger_test.rs`.
+
+**2026-12-28 model selection and table review (#1142)**
+
+The §1a count is 22,810 core and 6,656 wire lines, totaling 29,466.
+Compared with `ce473b156`, core grew by 330 lines and wire by 21.
+The main additions bind table operands in declaration order, retain
+directed equation ownership and carry the checked logical operand to
+Solve. The wire reader rebuilds that operand from the validated arms.
+This removes three view assertions. The core and total ledger entries
+follow the measured counts. The wire entry, review triggers and totality
+ceilings stay unchanged.
+
+The native table binder can share declaration and operand lookup with
+`model::external_functions`. Each interface still needs its own argument
+roles, ranks and result checks. The module review remains open.
 
 **2026-12-27 condition-walk acknowledgment (#1127):** the §1a measurement
 on `bc515163` is 22,436 core + 6,635 wire = 29,071 production lines.

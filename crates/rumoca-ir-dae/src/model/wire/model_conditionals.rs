@@ -33,7 +33,7 @@ impl Serialize for ModelConditionalsOutput<'_> {
         for entry in &self.0.model_conditionals {
             let arms = entry.arms.map(|arm| &self.0.model_arms[arm as usize]);
             sequence.serialize_element(&Operation {
-                kind: entry.kind,
+                kind: entry.kind(),
                 condition: entry.condition,
                 guards: arms.map(|arm| arm.guard),
                 parent: arms[0].parent,
