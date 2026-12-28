@@ -29,7 +29,7 @@ pub(super) fn validate_model_algorithm(
         &mut HashSet::new(),
         &mut HashSet::new(),
         SequentialScope {
-            event_guarded: false,
+            when_writes: None,
             later_writes: &HashSet::new(),
             earlier_when_writes: &HashSet::new(),
         },
@@ -39,8 +39,8 @@ pub(super) fn validate_model_algorithm(
 /// Where one statement sequence of a model algorithm stands.
 #[derive(Clone, Copy)]
 struct SequentialScope<'scope> {
-    /// The sequence runs inside a `when` body.
-    event_guarded: bool,
+    /// The enclosing `when`, including through any nested `if` branches.
+    when_writes: Option<&'scope WhenWrites>,
     /// Values some statement after this sequence, in an enclosing sequence,
     /// may still write.
     later_writes: &'scope HashSet<VarName>,
@@ -65,7 +65,7 @@ fn reject_unrepresented_sequential_reads(
         // can replace the value read by its own right-hand side or guard.
         let pending = || suffix_writes(index);
         let check_history = |expression: &Expression, guard: bool| {
-            if scope.event_guarded && !written.is_empty() {
+            if scope.when_writes.is_some() && !written.is_empty() {
                 reject_intermediate_history_reads(flat, expression, guard, written, pending)?;
             }
             Ok::<_, ToDaeError>(())
@@ -120,7 +120,7 @@ fn reject_unrepresented_sequential_reads(
                     blocks,
                     written,
                     unrepresented,
-                    &suffix_writes(index + 1),
+                    suffix_writes(index + 1),
                     &earlier_when_writes,
                 )?;
                 collect_algorithm_writes(std::slice::from_ref(statement), &mut earlier_when_writes);
@@ -136,7 +136,7 @@ fn reject_unrepresented_sequential_reads(
                 level,
                 ..
             } => {
-                let later = scope.event_guarded.then(pending);
+                let later = scope.when_writes.map(|writes| (writes, pending()));
                 for operand in [condition, message].into_iter().chain(level.as_deref()) {
                     reject_assertion_reads(flat, operand, written, later.as_ref())?;
                 }
@@ -148,19 +148,24 @@ fn reject_unrepresented_sequential_reads(
 }
 
 /// A `when` action can read the final assignment (MLS §11.1.2). A later
-/// write can hide it. History of a written coordinate would also require the
-/// activating pass's `pre` snapshot, which the settled action does not own.
+/// write can hide it. A `pre` of a sampled target can read the value held at
+/// tick entry. An ordinary event pass has no such retained snapshot.
 fn reject_assertion_reads(
     flat: &flat::Model,
     operand: &Expression,
     written: &HashSet<VarName>,
-    event_suffix: Option<&HashSet<VarName>>,
+    event_suffix: Option<&(&WhenWrites, HashSet<VarName>)>,
 ) -> Result<(), ToDaeError> {
-    let Some(later) = event_suffix else {
+    let Some((writes, later)) = event_suffix else {
         return reject_reads_of_written(flat, operand, written);
     };
-    reject_reads_of_written(flat, operand, later)?;
+    for target in coordinate_reads(flat, operand, CoordinateView::Current) {
+        reject_sequential_read(&target, later, expression_span(operand)?)?;
+    }
     for target in coordinate_reads(flat, operand, CoordinateView::History) {
+        if !writes.retains(&target) {
+            reject_sequential_read(&target, later, expression_span(operand)?)?;
+        }
         if written.iter().any(|name| names_overlap(name, &target)) {
             return Err(ToDaeError::unsupported_algorithm(
                 "model",
@@ -287,7 +292,7 @@ fn reject_sequential_assignment(
             _ => None,
         })
     {
-        let unavailable: &HashSet<_> = if scope.event_guarded
+        let unavailable: &HashSet<_> = if scope.when_writes.is_some()
             && super::model_algorithms::uses_sequential_values(flat, expression)
         {
             unrepresented
@@ -335,7 +340,7 @@ fn reject_sequential_if(
     let mut exits = Vec::with_capacity(blocks.len() + usize::from(fallback.is_some()));
     let mut unsupported_exits = Vec::with_capacity(exits.capacity());
     for block in blocks {
-        let unavailable = if scope.event_guarded {
+        let unavailable = if scope.when_writes.is_some() {
             &incoming_unrepresented
         } else {
             &incoming
@@ -397,18 +402,16 @@ fn reject_sequential_when(
     blocks: &[rumoca_core::StatementBlock],
     written: &mut HashSet<VarName>,
     unrepresented: &mut HashSet<VarName>,
-    later_writes: &HashSet<VarName>,
+    later_writes: HashSet<VarName>,
     earlier_when_writes: &HashSet<VarName>,
 ) -> Result<(), ToDaeError> {
     let incoming = written.clone();
     let incoming_unrepresented = unrepresented.clone();
-    let mut body_writes = HashSet::new();
-    for block in blocks {
-        collect_algorithm_writes(&block.stmts, &mut body_writes);
-    }
-    let unavailable = later_writes
+    let writes = WhenWrites::new(blocks, later_writes);
+    let unavailable = writes
+        .later
         .iter()
-        .chain(&overlapping_names(&incoming, &body_writes))
+        .chain(&overlapping_names(&incoming, &writes.targets))
         .chain(&incoming_unrepresented)
         .cloned()
         .collect::<HashSet<_>>();
@@ -424,19 +427,71 @@ fn reject_sequential_when(
             &mut branch,
             &mut unsupported,
             SequentialScope {
-                event_guarded: true,
-                later_writes,
+                when_writes: Some(&writes),
+                later_writes: &writes.later,
                 earlier_when_writes,
             },
         )?;
         let mut block_writes = HashSet::new();
         collect_algorithm_writes(&block.stmts, &mut block_writes);
-        unsupported.extend(overlapping_names(&block_writes, later_writes));
+        unsupported.extend(overlapping_names(&block_writes, &writes.later));
         exits.push(branch);
         unsupported_exits.push(unsupported);
     }
     merge_sequential_exits(written, unrepresented, exits, unsupported_exits);
     Ok(())
+}
+
+/// A direct time sample owns one periodic update. Only that update's own
+/// targets can use its retained tick history. Lowering must also establish
+/// the exact clock ownership of each requested coordinate.
+pub(in crate::construction) struct WhenWrites {
+    targets: HashSet<VarName>,
+    later: HashSet<VarName>,
+    sampled: bool,
+}
+
+impl WhenWrites {
+    pub(in crate::construction) fn new(
+        blocks: &[rumoca_core::StatementBlock],
+        later: HashSet<VarName>,
+    ) -> Self {
+        let mut targets = HashSet::new();
+        for block in blocks {
+            collect_algorithm_writes(&block.stmts, &mut targets);
+        }
+        let sampled = matches!(
+            blocks,
+            [rumoca_core::StatementBlock {
+                cond: Expression::BuiltinCall { function: BuiltinFunction::Sample, args, .. },
+                ..
+            }] if args.len() == 2
+        );
+        Self {
+            targets,
+            later,
+            sampled,
+        }
+    }
+
+    pub(in crate::construction) fn retains(&self, name: &VarName) -> bool {
+        self.sampled && self.targets.contains(name) && !self.overwritten(name)
+    }
+
+    fn overwritten(&self, key: &VarName) -> bool {
+        self.later.iter().any(|name| names_overlap(name, key))
+    }
+
+    /// MLS §11.1.2, §11.2.7. A read after a top-level `when` can use the
+    /// model coordinate for a final write. Releasing a record must release
+    /// each seeded leaf unless a later write also covers that leaf.
+    pub(in crate::construction) fn releases(&self, key: &VarName) -> bool {
+        self.targets.iter().any(|name| names_overlap(name, key)) && !self.overwritten(key)
+    }
+
+    pub(in crate::construction) fn sampled(&self) -> Option<&Self> {
+        self.sampled.then_some(self)
+    }
 }
 
 /// Whether two variable names share storage: they are equal, or one names a

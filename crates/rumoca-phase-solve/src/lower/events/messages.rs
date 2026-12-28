@@ -1,8 +1,7 @@
 //! Solve lowering of event-action messages (`assert`/`terminate` text).
 //!
-//! Message lowering is string-shaped work with no bearing on discrete row
-//! ownership or on the clock partition, so it lives beside the event lowering
-//! rather than inside it.
+//! Every numeric conversion and format operand runs under the same clock
+//! as the action guard. Text concatenation introduces no clock of its own.
 
 use super::*;
 
@@ -27,9 +26,14 @@ pub(super) fn push_message_action<'dae>(
         clocks,
     } = context;
     let span = action.provenance().span();
-    let message = lower_message(view, layout, message)?;
     let compiler = layout.scalar_compiler(view, None);
     let clock = condition_clock_owner(view, action.guard());
+    let message = MessageOperands {
+        view,
+        layout,
+        clock,
+    }
+    .lower(message)?;
     let program = match (clock, holds) {
         (Some(clock), None) => {
             compiler.clocked_action_condition_program(clock, action.guard(), span)?
@@ -68,119 +72,130 @@ pub(super) fn push_message_action<'dae>(
     Ok(())
 }
 
-fn lower_message<'dae>(
+#[derive(Clone, Copy)]
+struct MessageOperands<'borrow, 'dae> {
     view: dae::DaeView<'dae>,
-    layout: &EventCompilationContext<'_, 'dae>,
-    message: dae::ExprId<'dae>,
-) -> Result<solve::SolveEventMessage, LowerError> {
-    let mut parts = Vec::new();
-    lower_message_parts(view, layout, message, &mut parts)?;
-    Ok(solve::SolveEventMessage { parts })
+    layout: &'borrow EventCompilationContext<'borrow, 'dae>,
+    clock: Option<dae::ClockId<'dae>>,
 }
 
-fn lower_message_parts<'dae>(
-    view: dae::DaeView<'dae>,
-    layout: &EventCompilationContext<'_, 'dae>,
-    message: dae::ExprId<'dae>,
-    parts: &mut Vec<solve::SolveEventMessagePart>,
-) -> Result<(), LowerError> {
-    let expression = view
-        .expression(message)
-        .expect("checked event message expression resolves");
-    match expression.operation() {
-        dae::ExpressionOperation::Literal(dae::DaeLiteral::String(message)) => {
-            parts.push(solve::SolveEventMessagePart::Text(message.clone()));
-            Ok(())
+impl<'dae> MessageOperands<'_, 'dae> {
+    fn program(self, value: dae::ExprId<'dae>) -> Result<Vec<solve::LinearOp>, LowerError> {
+        let compiler = self.layout.scalar_compiler(self.view, None);
+        match self.clock {
+            Some(clock) => compiler.clocked_program(clock, value, 0),
+            None => compiler.program(value, 0),
         }
-        dae::ExpressionOperation::Binary {
-            operator: dae::BinaryOperator::Add,
-            lhs,
-            rhs,
-        } if expression.value_type().scalar_type() == dae::ScalarType::String => {
-            lower_message_parts(view, layout, lhs, parts)?;
-            lower_message_parts(view, layout, rhs, parts)
-        }
-        dae::ExpressionOperation::StringConversion { value, format, .. } => {
-            let source = match view
-                .expression(value)
-                .expect("checked String conversion value resolves")
-                .value_type()
-                .scalar_type()
+    }
+
+    fn lower(self, message: dae::ExprId<'dae>) -> Result<solve::SolveEventMessage, LowerError> {
+        let mut parts = Vec::new();
+        self.append_parts(message, &mut parts)?;
+        Ok(solve::SolveEventMessage { parts })
+    }
+
+    fn append_parts(
+        self,
+        message: dae::ExprId<'dae>,
+        parts: &mut Vec<solve::SolveEventMessagePart>,
+    ) -> Result<(), LowerError> {
+        let expression = self
+            .view
+            .expression(message)
+            .expect("checked event message expression resolves");
+        match expression.operation() {
+            dae::ExpressionOperation::Literal(dae::DaeLiteral::String(message)) => {
+                parts.push(solve::SolveEventMessagePart::Text(message.clone()));
+                Ok(())
+            }
+            dae::ExpressionOperation::Binary {
+                operator: dae::BinaryOperator::Add,
+                lhs,
+                rhs,
+            } if expression.value_type().scalar_type() == dae::ScalarType::String => {
+                self.append_parts(lhs, parts)?;
+                self.append_parts(rhs, parts)
+            }
+            dae::ExpressionOperation::StringConversion { value, format, .. } => {
+                let source = match self
+                    .view
+                    .expression(value)
+                    .expect("checked String conversion value resolves")
+                    .value_type()
+                    .scalar_type()
+                {
+                    dae::ScalarType::Real => solve::SolveStringConversionSource::Real,
+                    dae::ScalarType::Integer => solve::SolveStringConversionSource::Integer,
+                    dae::ScalarType::Boolean => solve::SolveStringConversionSource::Boolean,
+                    dae::ScalarType::Enumeration
+                    | dae::ScalarType::String
+                    | dae::ScalarType::Record => {
+                        unreachable!("checked String conversion has a supported scalar source")
+                    }
+                };
+                let value = self.program(value)?;
+                let format = self.format(format)?;
+                parts.push(solve::SolveEventMessagePart::Conversion {
+                    value,
+                    source,
+                    format,
+                });
+                Ok(())
+            }
+            // MLS 3.7 §8.3.7, §8.3.8: a message is any String expression. A
+            // String parameter (`terminate(terminationText)` in
+            // `Modelica.Blocks.Logical.TerminateSimulation`) has the value of
+            // its declaration; the runtime owns no String storage, so that
+            // value is the message.
+            dae::ExpressionOperation::Coordinate(dae::CoordinateView::Parameter(parameter))
+                if expression.value_type().scalar_type() == dae::ScalarType::String =>
             {
-                dae::ScalarType::Real => solve::SolveStringConversionSource::Real,
-                dae::ScalarType::Integer => solve::SolveStringConversionSource::Integer,
-                dae::ScalarType::Boolean => solve::SolveStringConversionSource::Boolean,
-                dae::ScalarType::Enumeration
-                | dae::ScalarType::String
-                | dae::ScalarType::Record => {
-                    unreachable!("checked String conversion has a supported scalar source")
-                }
-            };
-            let value = layout.scalar_compiler(view, None).program(value, 0)?;
-            let format = lower_message_format(view, layout, format)?;
-            parts.push(solve::SolveEventMessagePart::Conversion {
-                value,
-                source,
-                format,
-            });
-            Ok(())
-        }
-        // MLS 3.7 §8.3.7, §8.3.8: a message is any String expression. A
-        // String parameter (`terminate(terminationText)` in
-        // `Modelica.Blocks.Logical.TerminateSimulation`) has the value of
-        // its declaration; the runtime owns no String storage, so that
-        // value is the message.
-        dae::ExpressionOperation::Coordinate(dae::CoordinateView::Parameter(parameter))
-            if expression.value_type().scalar_type() == dae::ScalarType::String =>
-        {
-            let value = crate::lower::message_text::declared(view, parameter).ok_or_else(|| {
+                let value = crate::lower::message_text::declared(self.view, parameter).ok_or_else(|| {
                 LowerError::unsupported(
                     "a String parameter read by a Solve event message has no declared value",
                     expression.provenance().span(),
                 )
             })?;
-            lower_message_parts(view, layout, value, parts)
-        }
-        _ => Err(LowerError::unsupported(
-            "Solve event messages require String literals, concatenation, or checked String conversions",
-            expression.provenance().span(),
-        )),
-    }
-}
-
-fn lower_message_format<'dae>(
-    view: dae::DaeView<'dae>,
-    layout: &EventCompilationContext<'_, 'dae>,
-    format: dae::StringConversionFormatView<'dae>,
-) -> Result<solve::SolveStringConversionFormat, LowerError> {
-    Ok(match format {
-        dae::StringConversionFormatView::Options {
-            minimum_length,
-            left_justified,
-            significant_digits,
-        } => solve::SolveStringConversionFormat::Options {
-            minimum_length: lower_message_option(view, layout, minimum_length)?,
-            left_justified: lower_message_option(view, layout, left_justified)?,
-            significant_digits: lower_message_option(view, layout, significant_digits)?,
-        },
-        dae::StringConversionFormatView::Format { value } => {
-            let expression = view
-                .expression(value)
-                .expect("checked String format expression resolves");
-            return Err(LowerError::unsupported(
-                "explicit String format is not representable in checked Solve event messages",
+                self.append_parts(value, parts)
+            }
+            _ => Err(LowerError::unsupported(
+                "Solve event messages require String literals, concatenation, or checked String conversions",
                 expression.provenance().span(),
-            ));
+            )),
         }
-    })
-}
+    }
 
-fn lower_message_option<'dae>(
-    view: dae::DaeView<'dae>,
-    layout: &EventCompilationContext<'_, 'dae>,
-    value: Option<dae::ExprId<'dae>>,
-) -> Result<Option<Vec<solve::LinearOp>>, LowerError> {
-    value
-        .map(|value| layout.scalar_compiler(view, None).program(value, 0))
-        .transpose()
+    fn format(
+        self,
+        format: dae::StringConversionFormatView<'dae>,
+    ) -> Result<solve::SolveStringConversionFormat, LowerError> {
+        Ok(match format {
+            dae::StringConversionFormatView::Options {
+                minimum_length,
+                left_justified,
+                significant_digits,
+            } => solve::SolveStringConversionFormat::Options {
+                minimum_length: self.option(minimum_length)?,
+                left_justified: self.option(left_justified)?,
+                significant_digits: self.option(significant_digits)?,
+            },
+            dae::StringConversionFormatView::Format { value } => {
+                let expression = self
+                    .view
+                    .expression(value)
+                    .expect("checked String format expression resolves");
+                return Err(LowerError::unsupported(
+                    "explicit String format is not representable in checked Solve event messages",
+                    expression.provenance().span(),
+                ));
+            }
+        })
+    }
+
+    fn option(
+        self,
+        value: Option<dae::ExprId<'dae>>,
+    ) -> Result<Option<Vec<solve::LinearOp>>, LowerError> {
+        value.map(|value| self.program(value)).transpose()
+    }
 }

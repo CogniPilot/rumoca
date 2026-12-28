@@ -103,6 +103,58 @@ end Probe;
 }
 
 #[test]
+fn a_sampled_assertion_reads_the_previous_count_before_its_update() {
+    let source = r#"
+model SampledHistory
+  Integer count(start=0, fixed=true);
+algorithm
+  when sample(0.25, 0.25) then
+    if time > 0.25 then
+      assert(pre(count) + 1 == integer(4*time), "previous count " + String(pre(count)));
+    end if;
+    count := pre(count) + 1;
+  end when;
+end SampledHistory;
+"#;
+    simulate_source("SampledHistory", source).unwrap();
+    let wrong = source.replace("pre(count) + 1 ==", "pre(count) ==");
+    let error = simulate_source("SampledHistory", &wrong).unwrap_err();
+    assert!(error.contains("previous count 1"), "{error}");
+}
+
+#[test]
+fn only_a_sampled_targets_own_pre_can_read_through_a_later_write() {
+    for (trigger, operand) in [
+        ("sample(0.25, 0.25)", "count == 0"),
+        ("sample(0.25, 0.25)", "change(count)"),
+        ("sample(0.25, 0.25)", "a[pre(count) + count] == 0"),
+        ("time >= 0.25", "pre(count) == 0"),
+    ] {
+        let source = format!(
+            r#"
+model Probe
+  Integer count(start=0, fixed=true);
+  parameter Integer a[2] = {{0, 1}};
+algorithm
+  when {trigger} then
+    assert({operand}, "wrong pass");
+    count := 1;
+  end when;
+end Probe;
+"#
+        );
+        let error = Compiler::new()
+            .model("Probe")
+            .compile_str(&source, "Probe.mo")
+            .expect_err("a current read or ordinary event history has no entry slot");
+        assert!(
+            format!("{error:?}").contains("sequential read"),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
 fn a_when_assertion_cannot_reconstruct_the_activating_pass_from_settled_history() {
     let source = r#"
 model Previous

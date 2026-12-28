@@ -80,7 +80,7 @@ pub(super) fn lower_function_record_value<'dae>(
                 functions: symbols.functions,
                 shapes: symbols.shapes,
                 function_body: Some(body),
-                values: Some(&staged_values),
+                values: Some(ScopedValues::Current(&staged_values)),
                 owner_clock: None,
                 source_comprehension_binders: None,
             },

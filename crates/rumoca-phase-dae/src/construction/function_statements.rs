@@ -507,7 +507,7 @@ pub(super) fn lower_function_tuple_receivers<'dae>(
                         functions: symbols.functions,
                         shapes: symbols.shapes,
                         function_body: Some(body),
-                        values: Some(&pending),
+                        values: Some(ScopedValues::Current(&pending)),
                         owner_clock: None,
                         source_comprehension_binders: None,
                     },

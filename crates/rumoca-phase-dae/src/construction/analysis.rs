@@ -167,7 +167,7 @@ pub(super) use model_algorithm_calls::{
 };
 use model_algorithm_calls::{analyze_event_function_calls, analyze_when_function_calls};
 use model_algorithm_statements::validate_model_algorithm;
-pub(super) use model_algorithm_statements::{collect_algorithm_writes, names_overlap};
+pub(super) use model_algorithm_statements::{WhenWrites, collect_algorithm_writes, names_overlap};
 use model_algorithms::analyze_model_algorithm;
 pub(super) use model_algorithms::{ModelAlgorithmPlan, ModelEventTensorLoopPlan};
 pub(super) use model_algorithms::{

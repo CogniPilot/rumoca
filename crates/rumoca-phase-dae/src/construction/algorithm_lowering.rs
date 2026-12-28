@@ -7,6 +7,7 @@ pub(super) struct AlgorithmEnvironment<'scope, 'shape, 'dae> {
     pub(super) sample_lattices: &'scope [(Span, PeriodicClockSchedule)],
     pub(super) tensor_loops: Option<&'scope HashMap<Span, ModelEventTensorLoopPlan>>,
     pub(super) function_calls: Option<&'scope HashMap<Span, ModelEventFunctionCallPlan>>,
+    pub(super) when_writes: Option<&'scope analysis::WhenWrites>,
     pub(super) transaction_steps: Option<&'scope RefCell<Vec<dae::ModelEventStep<'dae>>>>,
     /// See [`AlgorithmStatementContext::deferred_reals`].
     pub(super) deferred_reals: Option<&'scope RefCell<Vec<(VarName, dae::DaeProvenance)>>>,
@@ -387,6 +388,18 @@ fn lower_algorithm_statements<'dae>(
         discrete_values.record_branch_parent(handle, guard)?;
     }
     for (index, statement) in statements.iter().enumerate() {
+        let writes = match statement {
+            rumoca_core::Statement::When { blocks, .. } => {
+                let mut later = HashSet::new();
+                collect_algorithm_writes(&statements[index + 1..], &mut later);
+                Some(analysis::WhenWrites::new(blocks, later))
+            }
+            _ => None,
+        };
+        let environment = AlgorithmEnvironment {
+            when_writes: writes.as_ref().or(environment.when_writes),
+            ..environment
+        };
         lower_algorithm_statement(
             construction,
             discrete_values,
@@ -395,38 +408,11 @@ fn lower_algorithm_statements<'dae>(
             values,
             statement,
         )?;
-        if let rumoca_core::Statement::When { blocks, .. } = statement {
-            release_when_written_values(values, blocks, &statements[index + 1..]);
+        if let Some(writes) = writes {
+            values.retain(|key, _| !writes.releases(key));
         }
     }
     Ok(())
-}
-
-/// After a `when` statement, a value its body writes and no later statement
-/// writes again is the value after the algorithm (MLS §11.1.2), so a later
-/// read takes the variable's current value instead of the pre-seeded one.
-/// MLS §11.2.7 places `when` statements only at the top level of a section,
-/// so the statements after it in this sequence are every later write.
-///
-/// The seeded values are keyed by leaf variable, so a write releases every
-/// seeded key it shares storage with: a whole record write `r := make(1, 2)`
-/// releases `r.a` and `r.b`, unless a later statement writes that field
-/// (or the whole record) again.
-fn release_when_written_values(
-    values: &mut HashMap<VarName, dae::ExprId<'_>>,
-    blocks: &[rumoca_core::StatementBlock],
-    later: &[rumoca_core::Statement],
-) {
-    let mut written = HashSet::new();
-    for block in blocks {
-        collect_algorithm_writes(&block.stmts, &mut written);
-    }
-    let mut later_writes = HashSet::new();
-    collect_algorithm_writes(later, &mut later_writes);
-    values.retain(|key, _| {
-        !written.iter().any(|name| names_overlap(name, key))
-            || later_writes.iter().any(|name| names_overlap(name, key))
-    });
 }
 
 fn lower_algorithm_statement<'dae>(
@@ -700,21 +686,32 @@ fn lower_algorithm_assertion<'dae>(
 ) -> Result<(), dae::DaeConstructionError> {
     let activation = owner.activation();
     let provenance = dae::DaeProvenance::source(span)?;
+    let operand = |construction: &mut dae::DaeConstruction<'dae>, expression: &Expression| {
+        if let Some(writes) = environment
+            .when_writes
+            .and_then(analysis::WhenWrites::sampled)
+        {
+            return lower_scoped_model_algorithm_expression(
+                construction,
+                environment.coordinates,
+                environment.functions,
+                ScopedValues::Assertion(writes),
+                activation.owner_clock,
+                &HashMap::new(),
+                expression,
+            );
+        }
+        lower_expression(
+            construction,
+            environment.coordinates,
+            environment.functions,
+            expression,
+            None,
+        )
+    };
     if settled_assertion_level(level, span)? == dae::AssertionLevel::Warning {
-        let holds = lower_expression(
-            construction,
-            environment.coordinates,
-            environment.functions,
-            condition,
-            None,
-        )?;
-        let message = lower_expression(
-            construction,
-            environment.coordinates,
-            environment.functions,
-            message,
-            None,
-        )?;
+        let holds = operand(construction, condition)?;
+        let message = operand(construction, message)?;
         construction.events(|events| {
             events.warning(
                 activation.trigger,
@@ -741,13 +738,7 @@ fn lower_algorithm_assertion<'dae>(
         )?
         .0
     } else {
-        let value = lower_expression(
-            construction,
-            environment.coordinates,
-            environment.functions,
-            condition,
-            None,
-        )?;
+        let value = operand(construction, condition)?;
         let lowered = construction.conditions(|conditions| conditions.reserve(provenance))?;
         construction.conditions(|conditions| {
             conditions.define(lowered, dae::ConditionInput::Discrete(value), provenance)
@@ -763,13 +754,7 @@ fn lower_algorithm_assertion<'dae>(
         combine_conditions(construction, activation.condition, failed, false, span)?
     };
     let trigger = activation.trigger;
-    let message = lower_expression(
-        construction,
-        environment.coordinates,
-        environment.functions,
-        message,
-        None,
-    )?;
+    let message = operand(construction, message)?;
     construction.events(|events| events.assert(trigger, action_guard, message, provenance))?;
     Ok(())
 }
