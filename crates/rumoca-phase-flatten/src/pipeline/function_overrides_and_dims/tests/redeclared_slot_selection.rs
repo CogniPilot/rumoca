@@ -123,7 +123,10 @@ fn new_exposure_of_the_default_implementation_resolves_its_structured_path() {
     };
     assert_eq!(name.as_str(), "Pkg.Double");
     assert_eq!(name.target_def_id(), Some(ids.double_def));
-    assert_eq!(name.component_ref().unwrap().to_var_name(), *name.var_name());
+    assert_eq!(
+        name.component_ref().unwrap().to_var_name(),
+        *name.var_name()
+    );
 }
 
 #[test]

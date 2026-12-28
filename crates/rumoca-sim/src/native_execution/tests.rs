@@ -199,7 +199,8 @@ fn native_backend_rejects_a_foreign_call_table_during_context_admission() {
         ..Default::default()
     };
     model.problem.continuous.refresh_owners =
-        rumoca_eval_solve::refresh_plan::build_continuous_refresh_owners(&mut model.problem).unwrap();
+        rumoca_eval_solve::refresh_plan::build_continuous_refresh_owners(&mut model.problem)
+            .unwrap();
     assert!(backend.validate_model_context(&model).is_ok());
     assert!(backend.validate_model_context(&model.clone()).is_ok());
     let foreign = solve::SolveModel {
