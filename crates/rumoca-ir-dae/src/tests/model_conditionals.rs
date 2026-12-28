@@ -177,6 +177,47 @@ fn replay_model_conditional_preserves_every_entry_invariant() {
 }
 
 #[test]
+fn logical_selection_replay_checks_the_skipped_value_and_operand() {
+    for (kind, short, other) in [
+        (ModelConditionalKind::And, false, "or"),
+        (ModelConditionalKind::Or, true, "and"),
+    ] {
+        let source = TestSource::new("a and b");
+        let at = source.source("a and b", 0);
+        let original = Dae::construct(source.map, |dae| {
+            let condition = dae.expressions(|e| e.at(at).literal(DaeLiteral::Boolean(short)))?;
+            let owner = dae.begin_model_conditional(condition, at)?;
+            let first = dae.model_conditional_arm(&owner, true, |dae| {
+                dae.expressions(|e| e.at(at).literal(DaeLiteral::Boolean(short)))
+            })?;
+            let second = dae.model_conditional_arm(&owner, false, |dae| {
+                dae.expressions(|e| e.at(at).literal(DaeLiteral::Boolean(short)))
+            })?;
+            dae.finish_model_selection(owner, [first, second], kind)?;
+            Ok(())
+        })
+        .unwrap();
+        let mut wire = serde_json::to_value(&original).unwrap();
+        let replay: Dae = serde_json::from_value(wire.clone()).unwrap();
+        replay.inspect(|view| {
+            let selection = view.model_conditional_at(0).unwrap();
+            assert_eq!(selection.kind(), kind);
+            let rhs = selection.logical_rhs().unwrap();
+            assert_eq!(
+                view.model_arm_of(rhs).unwrap().index(),
+                selection.arm(!short).index()
+            );
+            assert_eq!(
+                view.enclosing_model_conditional(rhs).unwrap().index(),
+                selection.index()
+            );
+        });
+        wire["storage"]["model_conditionals"][0]["kind"] = serde_json::json!(other);
+        assert!(serde_json::from_value::<Dae>(wire).is_err());
+    }
+}
+
+#[test]
 fn model_conditional_wire_reissues_authority_and_rejects_context_tampering() {
     let original = conditional_fixture();
     assert_closed_guard_operations(&original);
@@ -185,6 +226,9 @@ fn model_conditional_wire_reissues_authority_and_rejects_context_tampering() {
     decoded.inspect(|view| assert_eq!(view.model_conditional_count(), 1));
     assert_closed_guard_operations(&decoded);
     assert_eq!(serde_json::to_value(&decoded).unwrap(), value);
+    let mut invalid = value.clone();
+    invalid["storage"]["model_conditionals"][0]["kind"] = serde_json::json!("and");
+    assert!(serde_json::from_value::<Dae>(invalid).is_err());
     let last = value["storage"]["expressions"]["nodes"]
         .as_array()
         .unwrap()

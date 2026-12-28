@@ -67,7 +67,7 @@ fn lower_model_conditional<'dae>(
                 construction,
                 condition,
                 provenance,
-                false,
+                Some(dae::ModelConditionalKind::If),
                 |construction| lower_expression_scoped(construction, symbols, binders, value, None),
                 |construction| {
                     lower_model_conditional(
@@ -146,7 +146,7 @@ pub(super) fn lower_value_conditional<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
     condition: dae::ExprId<'dae>,
     provenance: dae::DaeProvenance,
-    function_value: bool,
+    model_kind: Option<dae::ModelConditionalKind>,
     taken: impl FnOnce(
         &mut dae::DaeConstruction<'dae>,
     ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError>,
@@ -154,7 +154,7 @@ pub(super) fn lower_value_conditional<'dae>(
         &mut dae::DaeConstruction<'dae>,
     ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError>,
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
-    if function_value {
+    let Some(kind) = model_kind else {
         let taken = taken(construction)?;
         let fallback = fallback(construction)?;
         return construction.expressions(|expressions| {
@@ -162,9 +162,9 @@ pub(super) fn lower_value_conditional<'dae>(
                 .at(provenance)
                 .conditional([(condition, taken)], fallback)
         });
-    }
+    };
     let owner = construction.begin_model_conditional(condition, provenance)?;
     let taken = construction.model_conditional_arm(&owner, true, taken)?;
     let fallback = construction.model_conditional_arm(&owner, false, fallback)?;
-    construction.finish_model_conditional(owner, [taken, fallback])
+    construction.finish_model_selection(owner, [taken, fallback], kind)
 }

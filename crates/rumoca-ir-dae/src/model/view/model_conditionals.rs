@@ -12,6 +12,25 @@ impl<'dae> ModelConditionalView<'dae> {
     pub const fn index(self) -> u32 {
         self.owner
     }
+    pub fn kind(self) -> ModelConditionalKind {
+        self.entry().kind
+    }
+    /// The selected operand of a scalar logical operation, if any.
+    pub fn logical_rhs(self) -> Option<ExprId<'dae>> {
+        let short = self.kind().short_circuit_value()?;
+        let expression = self
+            .view
+            .expression(self.expression())
+            .expect("checked model conditional");
+        let ExpressionOperation::Conditional(operands) = expression.operation() else {
+            unreachable!("closed model conditional owns its expression")
+        };
+        Some(
+            operands
+                .get(1 + usize::from(short))
+                .expect("checked logical operand"),
+        )
+    }
     pub fn condition(self) -> ExprId<'dae> {
         ExprId::from_raw(self.entry().condition)
     }
@@ -72,9 +91,19 @@ impl<'dae> DaeView<'dae> {
         self.dae.storage.expressions.model_conditional_owners[expression.index() as usize]
             .map(|owner| ModelConditionalView { view: self, owner })
     }
-    /// Exact activation of an expression constructed in a model arm.
-    /// Consumers of a separately published relation must use this same guard
-    /// for its lazy numeric surface and Boolean observation.
+    /// The immediately enclosing conditional, independent of any nested
+    /// conditional the expression may itself introduce.
+    pub fn enclosing_model_conditional(
+        self,
+        expression: ExprId<'dae>,
+    ) -> Option<ModelConditionalView<'dae>> {
+        let arm = self.model_arm_of(expression)?;
+        let owner = self.dae.storage.model_arms[arm.index() as usize].owner;
+        Some(ModelConditionalView { view: self, owner })
+    }
+    /// Value activation of an expression constructed in a model arm.
+    /// Its separately published numeric surface and Boolean observation
+    /// must use the same activation policy.
     pub fn model_activation_guard(self, expression: ExprId<'dae>) -> Option<ExprId<'dae>> {
         crate::model::model_conditionals::activation_guard(
             &self.dae.storage.expressions.model_arm_scopes,

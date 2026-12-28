@@ -49,7 +49,7 @@ impl<'dae> CoordinateReads<'dae> for ScalarCompiler<'_, 'dae> {
 }
 
 impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
-    fn faults(&self) -> DaeFaults<'_, 'dae> {
+    pub(super) fn faults(&self) -> DaeFaults<'_, 'dae> {
         DaeFaults::new(self.view, &self.domain_points)
             .with_coordinates(self)
             .differentiable()

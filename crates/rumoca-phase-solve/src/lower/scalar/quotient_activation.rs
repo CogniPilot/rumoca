@@ -72,7 +72,7 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         expression: dae::ExprId<'dae>,
         span: Span,
     ) -> Result<solve::Reg, LowerError> {
-        let Some(guard) = self.view.model_activation_guard(expression) else {
+        let Some(guard) = self.relation_observation_guard(expression) else {
             return self.expression(expression, 0);
         };
         let mut selected = self.selected_arm_region(&[(guard, true)], span)?;
