@@ -127,6 +127,14 @@
       "reason": "OMC a96aa1a-cmake. The temperature of the first pipe volume changes by 0.000386 K at 3.2 s. Refining from 1e-9 to 1e-11 changes the grid by at most 5.11e-7 K. Investigate the remaining thermal transient separately."
     },
     {
+      "model_name": "Modelica.Fluid.Examples.PumpingSystem",
+      "tolerance": 1e-10,
+      "integration": "dassl_hybrid",
+      "channel": "pumps.mb_flow",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. At 1910 s the timed flow differs from the hybrid solve by 0.00983 kg/s. Refining the hybrid solve from 1e-10 to 1e-12 changes flow by at most 1.05e-6 kg/s on the original grid. The upstream density still switches near zero flow. Both hybrid runs agree on all 233 signals under the trace metric."
+    },
+    {
       "model_name": "Modelica.Magnetic.FluxTubes.Examples.Hysteresis.InductorWithHysteresis",
       "tolerance": 1e-8,
       "channel": "winding.L_stat",
