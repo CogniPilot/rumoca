@@ -7,7 +7,23 @@ use std::cell::RefMut;
 #[derive(Default)]
 pub(super) struct SeedProjectionCache {
     key: PointBits,
-    blocks: Vec<Option<Rc<SeedBlockLinearization>>>,
+    blocks: Vec<SeedSlot>,
+}
+
+#[derive(Default)]
+enum SeedSlot {
+    #[default]
+    Empty,
+    Current(Rc<SeedBlockLinearization>),
+    Retired(Rc<SeedBlockLinearization>),
+}
+
+impl SeedSlot {
+    fn retire(&mut self) {
+        if let Self::Current(active) = self {
+            *self = Self::Retired(Rc::clone(active));
+        }
+    }
 }
 
 impl Clone for SeedProjectionCache {
@@ -31,14 +47,14 @@ impl SeedProjectionCache {
         };
         if !point.key.matches(inputs) {
             point.key.record(inputs);
-            point.clear();
-            point.blocks.resize_with(block_count, || None);
+            point.blocks.iter_mut().for_each(SeedSlot::retire);
+            point.blocks.resize_with(block_count, SeedSlot::default);
         }
         point
     }
 
     pub(super) fn clear(&mut self) {
-        self.blocks.fill(None);
+        self.blocks.fill_with(SeedSlot::default);
     }
 }
 
@@ -59,17 +75,23 @@ impl RefreshProjectionModel<'_> {
             let entry = cache.blocks.get_mut(index).ok_or_else(|| {
                 RuntimeSolveError::solve_ir("seed linearization has no issued block slot")
             })?;
-            if let Some(linearization) = entry {
-                return Ok(linearization.clone());
-            }
-            let linearization = Rc::new(SeedBlockLinearization::build(
+            let previous = match std::mem::take(entry) {
+                SeedSlot::Current(active) => {
+                    *entry = SeedSlot::Current(Rc::clone(&active));
+                    return Ok(active);
+                }
+                SeedSlot::Retired(old) => Rc::into_inner(old),
+                SeedSlot::Empty => None,
+            };
+            let linearization = Rc::new(SeedBlockLinearization::rebuild(
                 self,
                 (block_index, self.projection_site(block_index)),
                 block,
                 y,
                 args,
+                previous,
             )?);
-            *entry = Some(linearization.clone());
+            *entry = SeedSlot::Current(Rc::clone(&linearization));
             return Ok(linearization);
         }
         SeedBlockLinearization::build(

@@ -1026,14 +1026,19 @@ pub(super) fn y_index_for_slot(slot: solve::ScalarSlot) -> Option<usize> {
     }
 }
 
-fn projection_storage(
+pub(super) fn projection_storage(
     rows: usize,
     columns: usize,
     structure: Option<&solve::ColoredJacobianStructure>,
+    retained: Option<BlockJacobian>,
 ) -> BlockJacobian {
-    match structure {
-        Some(structure) => BlockJacobian::compact(structure.compact_layout()),
-        None => BlockJacobian::zeros(rows, columns),
+    match (retained, structure) {
+        (Some(mut stored), Some(structure)) if stored.is_stored_in(structure.compact_layout()) => {
+            stored.clear();
+            stored
+        }
+        (_, Some(structure)) => BlockJacobian::compact(structure.compact_layout()),
+        (_, None) => BlockJacobian::zeros(rows, columns),
     }
 }
 
@@ -1046,7 +1051,7 @@ pub(super) fn algebraic_block_jacobian(
     y_indices: &[usize],
     structure: Option<&solve::ColoredJacobianStructure>,
 ) -> Result<BlockJacobian, RuntimeSolveError> {
-    let jacobian = projection_storage(rows.len(), y_indices.len(), structure);
+    let jacobian = projection_storage(rows.len(), y_indices.len(), structure, None);
     algebraic_block_jacobian_in(model, y, p, t, (rows, y_indices), structure, jacobian)
 }
 
@@ -1551,7 +1556,7 @@ pub(super) fn initial_block_jacobian(
         validate_projection_structure(structure.pattern(), rows.len(), columns.len(), "initial")?;
     }
     let directions = InitialDirections::for_block(block, structure);
-    let mut jacobian = projection_storage(rows.len(), columns.len(), structure);
+    let mut jacobian = projection_storage(rows.len(), columns.len(), structure, None);
     model.eval_initial_products((y, p, t), y.len(), directions, &mut |product, jvp| {
         directions.for_each_entry(product, |row, column| {
             jacobian[(row, column)] =

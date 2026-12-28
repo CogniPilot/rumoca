@@ -9,6 +9,17 @@ use rumoca_ir_solve::StructuralPattern;
 use super::affine::Revision;
 use super::scaling::valid_variable_scale;
 use crate::sparse_lu::SparseLuSystem;
+pub(super) use torn::TornDirections;
+
+/// Primal and directional solves must admit exactly the same layouts.
+pub(super) fn admitted_elimination(
+    structure: &rumoca_ir_solve::ColoredJacobianStructure,
+) -> Option<&rumoca_ir_solve::AffineEliminationLayout> {
+    structure.affine_elimination().filter(|layout| {
+        layout.pattern() == structure.pattern()
+            && rumoca_eval_solve::projection_policy::affine_elimination_capacity(layout).is_some()
+    })
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct SparseNewtonCache {
@@ -26,17 +37,10 @@ impl SparseNewtonCache {
     /// and stated in the block's own pattern has its torn system issued here,
     /// once, rather than admitted and compared on every solve.
     pub(crate) fn for_block(structure: &rumoca_ir_solve::ColoredJacobianStructure) -> Self {
-        let torn = structure
-            .affine_elimination()
-            .filter(|layout| {
-                layout.pattern() == structure.pattern()
-                    && rumoca_eval_solve::projection_policy::affine_elimination_capacity(layout)
-                        .is_some()
-            })
-            .map_or_else(
-                torn::TornNewtonCache::default,
-                torn::TornNewtonCache::issued,
-            );
+        let torn = admitted_elimination(structure).map_or_else(
+            torn::TornNewtonCache::default,
+            torn::TornNewtonCache::issued,
+        );
         Self {
             torn,
             ..Self::default()

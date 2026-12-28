@@ -542,16 +542,12 @@ fn affine_block_jacobian<M: ImplicitProjectionModel>(
     structure: Option<&solve::ColoredJacobianStructure>,
     storage: Option<BlockJacobian>,
 ) -> Result<(BlockJacobian, bool), RuntimeSolveError> {
-    let storage = match (storage, structure) {
-        (Some(mut retained), Some(structure))
-            if retained.is_stored_in(structure.compact_layout()) =>
-        {
-            retained.clear();
-            retained
-        }
-        (_, Some(structure)) => BlockJacobian::compact(structure.compact_layout()),
-        (_, None) => BlockJacobian::zeros(block.rows.len(), block.y_indices.len()),
-    };
+    let storage = super::initial::projection_storage(
+        block.rows.len(),
+        block.y_indices.len(),
+        structure,
+        storage,
+    );
     super::initial::algebraic_block_jacobian_by_rows_in(
         model,
         (candidate, p, t),

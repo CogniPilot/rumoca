@@ -4,6 +4,55 @@ use rumoca_ir_solve as solve;
 
 use super::{Revision, valid_variable_scale};
 
+/// An unscaled factor bound to one immutable sensitivity matrix. Only
+/// rebinding can change the matrix, never a right-hand side.
+pub(in crate::runtime::projection) struct TornDirections {
+    system: Box<TornSystem>,
+    unit: Box<[f64]>,
+}
+
+impl TornDirections {
+    pub(in crate::runtime::projection) fn bind(
+        layout: &solve::AffineEliminationLayout,
+        source: &super::super::BlockJacobian,
+        previous: Option<Self>,
+    ) -> Option<Self> {
+        let n = layout.pattern().rows() as usize;
+        if source.shape() != (n, n) {
+            return None;
+        }
+        let mut bound = match previous {
+            Some(held) if held.system.layout == *layout => held,
+            _ => Self {
+                system: Box::new(TornSystem::new(layout)?),
+                unit: vec![1.0; n].into_boxed_slice(),
+            },
+        };
+        // No revision shortcut between points. Recheck every raw guard
+        // and coefficient, even for an identical layout.
+        bound
+            .system
+            .update(source, (&bound.unit, &bound.unit), None);
+        Some(bound)
+    }
+
+    pub(in crate::runtime::projection) fn solve_into(
+        &mut self,
+        rhs: &DVector<f64>,
+        solution: &mut DVector<f64>,
+    ) -> bool {
+        if rhs.len() != self.unit.len() || !self.system.solve_in_place(rhs) {
+            return false;
+        }
+        if solution.len() == rhs.len() {
+            solution.copy_from(&self.system.work);
+        } else {
+            *solution = self.system.work.clone();
+        }
+        true
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct TornNewtonCache {
     system: Option<TornSystem>,
