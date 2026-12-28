@@ -3,6 +3,17 @@
 // Adapted from the split solver in NablaEngine, Copyright 2026 The NablaEngine Authors.
 // https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py
 namespace rumoca_pyramid {
+{% if pair_launch.uniform_control %}
+// Each warp owns one solve. Bounds and counters are read from its shared
+// layout after publication. The two stop tests consume the same butterfly
+// reductions and Modelica point function on every lane. Reject a mixed
+// result before any lane can leave a loop containing a full-mask shuffle.
+__device__ __forceinline__ bool stopVote(bool stop, bool& valid) {
+    if (!__any_sync(mask,stop)) return false;
+    valid &= __all_sync(mask,stop);
+    return true;
+}
+{% endif %}
 // Fold the same even and odd chains on every path. In the sparse
 // schedule a panel only loads columns supported by at least one row.
 // The first warp covers the fully coupled base and may keep its row
@@ -114,7 +125,7 @@ __device__ __forceinline__ float start(const Product& plan,Layout<E>& s,const E&
 }
 
 template<class E>
-__device__ __forceinline__ float stepLength(Layout<E>& s,const E& e,int lane) {
+__device__ __forceinline__ float stepLength(Layout<E>& s,const E& e,int lane{% if pair_launch.uniform_control %},bool& valid{% endif %}) {
     float linear=0,quadratic=0;
     for(int i=lane;i<n;i+=32) {
         linear=inc(sub(s.momentum[i],e.slot1[i]),s.direction[i],linear);
@@ -138,12 +149,12 @@ __device__ __forceinline__ float stepLength(Layout<E>& s,const E& e,int lane) {
     bool newton=false;
     const int maxSteps=static_cast<int>(s.parameters[n-2]);
     #pragma unroll 1
-    for(int j=0;j<maxSteps;++j) {
+    for(int j=0;sharedDecision(j<maxSteps);++j) {
         unsigned active=0;
         float slope=0,curvature=0;
         #pragma unroll
         for(int k=0;k<passes;++k){
-            if(32*k>=s.rows) break;
+            if(sharedDecision(32*k>=s.rows)) break;
             const auto row=point<RMC_PYRAMID_RAY,3>(alpha,p[k],x[k],w[k],slope,curvature);
             slope=row[0];
             curvature=row[1];
@@ -158,36 +169,63 @@ __device__ __forceinline__ float stepLength(Layout<E>& s,const E& e,int lane) {
         initial=result[3];
         newton=result[4];
         history=active;
-        if(result[5]) break;
+        if({% if pair_launch.uniform_control %}stopVote(result[5],valid){% else %}result[5]{% endif %}) break;
     }
     return alpha;
 }
 
-template<class E>
-__device__ __forceinline__ bool move(Layout<E>& s,float alpha,int lane) {
+// Update and objective traverse the same two domains in the same order.
+// Thread L owns every term congruent to L modulo 32 in both traversals.
+// Only its partial sum moves before the barrier. The warp reduction and
+// reads of other lanes' state stay after all writers have finished.
+template<bool fuse,class E>
+__device__ __forceinline__ bool move(Layout<E>& s,const E& e,float alpha,int lane,float& trial) {
+    float value=0;
     for(int i=lane;i<n;i+=32) {
         s.x[i]=inc(alpha,s.direction[i],s.x[i]);
         s.momentum[i]=inc(alpha,s.product[i],s.momentum[i]);
+        if constexpr(fuse)
+            value=point<RMC_PYRAMID_LOSS,1>(s.momentum[i],e.slot1[i],s.x[i],e.slot2[i],value)[0];
     }
     bool changed=false;
     for(int i=lane;i<s.rows;i+=32){
         const float r=s.residual[i], next=inc(alpha,s.projected[i],r);
         s.residual[i]=next;
+        if constexpr(fuse)
+            value=point<RMC_PYRAMID_PENALTY,3>(e.slot7[i],next,value)[0];
         changed|=(next<0)!=(r<0);
     }
     __syncwarp();
-    return !__any_sync(mask,changed);
+    const bool reuse=!__any_sync(mask,changed);
+    if constexpr(fuse) trial=sum(value);
+    else trial=objective(s,e,s.x,s.momentum,s.residual,lane);
+    return reuse;
 }
 
+{% if tree_adjoint|default(false) %}
+// The active row test belongs to the accepted Newton residual. Recomputing
+// J a - r after convergence may select the other branch near zero.
+template<int rows,int groups>
+struct Factors {
+    float q[packed],h[packed],residual[rows],step;
+    unsigned short start[groups];
+
+    template<class Scratch,class E>
+    __device__ __forceinline__ void activeSet(const Scratch& s,const E&,int lane) {
+        for(int i=lane;i<s.groups;i+=32) start[i]=s.start[i];
+        for(int i=lane;i<s.rows;i+=32) residual[i]=s.residual[i];
+    }
+};
+{% endif %}
 template<class E>
-__device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane) {
+__device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane{% if tree_adjoint|default(false) %},bool& stable{% endif %}) {
     float cost=start(plan,s,e,warm,lane);
     gradient(s,e,lane);
     const int maxIterations=static_cast<int>(s.parameters[n-3]);
     bool reuse=false;
     int it=0;
-    while(it<maxIterations) {
-        if(reuse) solve<Layout<E>,true>(lane);
+    while(sharedDecision(it<maxIterations)) {
+        if(sharedDecision(reuse)) solve<Layout<E>,true>(lane);
         else {
             plan.restore(s,lane);
             hessian(s,e,lane);
@@ -195,15 +233,28 @@ __device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E
         }
         matvec(plan,s,s.direction,s.product,lane);
         project<false>(s,e,s.direction,s.projected,lane);
+{% if pair_launch.uniform_control %}
+        bool valid=true;
+        const float alpha=stepLength(s,e,lane,valid);
+        if(__any_sync(mask,!valid)) return -1;
+{% else %}
         const float alpha=stepLength(s,e,lane);
-        reuse=move(s,alpha,lane);
-        const float trial=objective(s,e,s.x,s.momentum,s.residual,lane);
+{% endif %}
+        float trial;
+        reuse=move<{{ "true" if pair_launch.fuse_update_fold else "false" }}>(s,e,alpha,lane,trial);
+{% if tree_adjoint|default(false) %}
+        stable=reuse;
+{% endif %}
         const float norm=gradient(s,e,lane);
         const auto decision=point<RMC_PYRAMID_CONVERGED,2>(
             cost,trial,norm,s.parameters[n-5],s.parameters[n-4]);
         cost=decision[0];
         ++it;
+{% if pair_launch.uniform_control %}
+        if(stopVote(decision[1],valid)) return valid ? it : -1;
+{% else %}
         if(decision[1]) break;
+{% endif %}
     }
     return it;
 }
@@ -237,16 +288,39 @@ __device__ __forceinline__ bool configure(Layout<E>& s,const E& e,int lane) {
     return __all_sync(mask,ok);
 }
 
-template<class E>
-__device__ __forceinline__ int advance(const E& e,const float* q,const float* v,const float* warm,float* result) {
+template<class E{% if tree_adjoint|default(false) %},class Record=typename E::Tape{% endif %}>
+__device__ __forceinline__ int advance(const E& e,const float* q,const float* v,const float* warm,float* result{% if tree_adjoint|default(false) %},float* advanced=nullptr,Record* tape=nullptr{% endif %}) {
     auto& s=blockStorage<Layout<E>>();
     const int lane=threadIdx.x & 31;
-    if(!configure(s,e,lane) || !prepare(s,e,lane)) return 1;
+    if(!configure(s,e,lane)) return 1;
+    const bool prepared=prepare(s,e,lane);
+    if(warpError(!prepared)) return 1;
     Product plan;
 {% if cached_panels %}
     plan.load(s,lane);
 {% endif %}
+{% if tree_adjoint|default(false) %}
+    bool stable=false;
+    int steps=minimize(plan,s,e,warm,lane,stable);
+{% else %}
     int steps=minimize(plan,s,e,warm,lane);
+{% endif %}
+{% if pair_launch.uniform_control %}
+    if(steps<0) return 1;
+{% endif %}
+{% if tree_adjoint|default(false) %}
+    if(tape) {
+        if(!stable) {
+            plan.restore(s,lane);
+            hessian(s,e,lane);
+            solve<Layout<E>,false>(lane);
+        }
+        for(int j=lane;j<packed;j+=32) tape->h[j]=s.factor[j];
+        tape->activeSet(s,e,lane);
+        if(!lane) tape->step=s.parameters[n-6];
+        __syncwarp();
+    }
+{% endif %}
     // Momentum is the RHS of the implicit system. Only the diagonal of
     // the joint submatrix differs from the free mass.
     for(int i=lane;i<n;i+=32) s.direction[i]=s.momentum[i];
@@ -254,8 +328,14 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
     for(int i=lane+6;i<n;i+=32) s.factor[lower(i,i)]=s.parameters[i-6];
     __syncwarp();
     solve<Layout<E>,false>(lane);
+{% if tree_adjoint|default(false) %}
+    if(tape) for(int j=lane;j<packed;j+=32) tape->q[j]=s.factor[j];
+{% endif %}
     const float dt=s.parameters[n-6];
     for(int i=lane;i<n;i+=32) {
+{% if tree_adjoint|default(false) %}
+        if(advanced) advanced[i]=s.direction[i];
+{% endif %}
         const float next=inc(dt,s.direction[i],v[i]);
         s.direction[i]=next;
         result[n+1+i]=next;

@@ -252,6 +252,7 @@ pub(in crate::benchmark_cmd) fn local_entry(
             | "G1NewtonCheck.mo"
             | "G1ContactCheck.mo",
         ) => &["DeviceRounding.mo"],
+        Some("G1Sensitivity.mo") => &["G1Tree.mo", "G1Tiles.mo", "G1Split.mo", "DeviceRounding.mo"],
         Some("G1Tree.mo") => &["G1Tiles.mo", "G1Split.mo", "DeviceRounding.mo"],
         Some("G1Tiles.mo") => &["G1Split.mo", "DeviceRounding.mo"],
         Some("Agibot089NewtonCooperativeSearch.mo") => &["Agibot089NewtonTileProducts.mo"],

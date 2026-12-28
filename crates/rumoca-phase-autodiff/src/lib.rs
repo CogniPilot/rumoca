@@ -1,6 +1,6 @@
-//! Jacobian synthesis: forward-mode differentiation of Modelica functions.
+//! Portable gradients, Jacobians and their products for Modelica.
 //!
-//! A `jacobian(f(a, b), a)` call is recognized after parsing, expanded into a
+//! A derivative request is recognized after parsing, expanded into a
 //! plain generated Modelica function, and replaced by a call to it. The
 //! expansion happens before any flattening, so every later phase, every
 //! target, and OpenModelica all see ordinary Modelica.
@@ -70,17 +70,19 @@ pub(crate) struct Rewrite {
 /// A cheap check that a source text can possibly need expansion.
 ///
 /// The check is a scan, not a parse, so the overwhelming majority of sources
-/// pay nothing. It looks for the surface name spelled as its own identifier
+/// pay nothing. Look for a registered spelling used as its own identifier
 /// and followed by an argument list: `right_jacobian(` and `Lib.jacobian(` are
 /// other names and do not wake the expander.
 pub fn may_expand(source: &str) -> bool {
-    source
-        .match_indices(sites::SURFACE)
-        .any(|(offset, _)| heads_a_call(source, offset))
+    sites::Surface::ALL.into_iter().any(|form| {
+        source
+            .match_indices(form.name())
+            .any(|(offset, name)| heads_a_call(source, offset, name.len()))
+    })
 }
 
 /// Whether the surface name at `offset` stands alone and opens a call.
-fn heads_a_call(source: &str, offset: usize) -> bool {
+fn heads_a_call(source: &str, offset: usize, name_len: usize) -> bool {
     let preceding = source[..offset].chars().next_back();
     if preceding.is_some_and(|character| {
         character.is_alphanumeric() || character == '_' || character == '.'
@@ -88,7 +90,7 @@ fn heads_a_call(source: &str, offset: usize) -> bool {
         return false;
     }
     source
-        .get(offset + sites::SURFACE.len()..)
+        .get(offset + name_len..)
         .and_then(|tail| tail.chars().find(|character| !character.is_whitespace()))
         == Some('(')
 }
@@ -105,9 +107,16 @@ pub(crate) fn plan(definition: &ast::StoredDefinition, file: &str) -> Refusable<
             .map(String::as_str)
             .chain(std::iter::once(wrapper.as_str()))
             .collect();
+        let mut args = site.arguments.join(", ");
+        if let Some(seed) = &site.seed {
+            args.push_str(", ");
+            args.push_str(&seed.to_string());
+        } else if site.form == sites::Surface::Grad {
+            args.push_str(", 1.0");
+        }
         expansion.rewrites.push(Rewrite {
             span: site.span,
-            text: format!("{}({})", qualified.join("."), site.arguments.join(", ")),
+            text: format!("{}({args})", qualified.join(".")),
         });
     }
     Ok(expansion)
@@ -217,7 +226,29 @@ fn synthesize(
     // than its formal is evaluated once per element instead (MLS 12.4.6).
     actuals::check_actual_ranks(definition, site, &model, &at)?;
     let provenance = provenance_text(site, &at);
-    let wrapper = emit::jacobian_wrapper(&model, &formal, &at, &provenance)?;
+    let wrapper = match site.form {
+        sites::Surface::Jacobian => emit::jacobian_wrapper(&model, &formal, &at, &provenance)?,
+        form => {
+            let output = emit::single_output(&model, &at)?;
+            let seed_port = if form == sites::Surface::Jvp {
+                &formal
+            } else {
+                output
+            };
+            actuals::check_seed(definition, site, seed_port, &at)?;
+            emit::product::wrapper(&model, &formal, output, &at, &provenance, form)?
+        }
+    };
+    let mut lookup = site.callee.clone();
+    lookup.pop();
+    lookup.push(wrapper.name.clone());
+    if scope.locate(&lookup).is_some() {
+        return Err(Refusal::new(
+            Rule::NameCollision,
+            at,
+            format!("generated function `{}` is already declared", wrapper.name),
+        ));
+    }
     let name = wrapper.name.clone();
     record(expansion, &owner, wrapper, class.location.end);
     synthesize_tangents(definition, &model, &owner, &at, expansion)?;
@@ -289,6 +320,13 @@ fn synthesize_tangents(
             continue;
         }
         let scope = FunctionScope::reaching(definition, &owner);
+        if scope.find(&name).is_some() {
+            return Err(Refusal::new(
+                Rule::NameCollision,
+                at.clone(),
+                format!("generated function `{name}` is already declared"),
+            ));
+        }
         let provenance = format!("forward tangent of {}, {}", model.name, at);
         let generated = emit::tangent_function(&model, &scope, at, &provenance)?;
         let anchor = scope
@@ -376,11 +414,16 @@ fn record(
 }
 
 fn provenance_text(site: &sites::CallSite, at: &Site) -> String {
+    let extra = site
+        .seed
+        .as_ref()
+        .map(|seed| format!(", {seed}"))
+        .unwrap_or_default();
     format!(
-        "jacobian({}({}), {}) at {}",
+        "{}({}({}), {}{extra}) at {at}",
+        site.form.name(),
         site.callee.join("."),
         site.arguments.join(", "),
         site.argument,
-        at
     )
 }

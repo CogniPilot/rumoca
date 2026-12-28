@@ -9,6 +9,7 @@ Forces
 Contact
 Collision
 Geometry
+LoopClosure
 FloatingTree
 AffineCoordinates
 Integration
@@ -23,7 +24,11 @@ ColumnCholesky
 PyramidBlocks
 PyramidSteps
 HingeSteps
+HingeSensitivity
+HingeObservations
+HingeLoads
 UnilateralNewton
 FusedKinematics
 RootFrame
 CapsuleManifold
+CapsuleLoads

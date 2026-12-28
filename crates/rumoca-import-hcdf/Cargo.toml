@@ -1,0 +1,21 @@
+[package]
+name = "rumoca-import-hcdf"
+description = "HCDF to Modelica hardware model importer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+rumoca-core = { workspace = true }
+anyhow = { workspace = true }
+glam = { workspace = true }
+rumoca-import-robot = { workspace = true }
+hcdformat = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

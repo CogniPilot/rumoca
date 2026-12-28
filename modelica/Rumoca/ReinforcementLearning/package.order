@@ -3,10 +3,13 @@ Step
 Random
 Adam
 ActorFit
+ValueFit
 PPO
 HostedPPO
 ActionTargets
 ReplayHistory
+DiscountedWindow
+PolicyWindow
 FirstOrderPolicyOptimization
 SonicNetwork
 CrossEntropy

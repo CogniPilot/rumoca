@@ -7,6 +7,7 @@
 mod inputs;
 pub(crate) mod study;
 
+use super::gradient_widths::GradientWidths;
 pub(super) use inputs::{record_task, time_arm};
 
 use anyhow::{Context, Result, ensure};
@@ -49,6 +50,7 @@ struct Group {
     deployment: BTreeMap<String, String>,
     order: Option<inputs::Order>,
     device: Option<String>,
+    gradient: Option<GradientWidths>,
     ordered: Vec<f64>,
     native: Vec<f64>,
     warp: Vec<f64>,
@@ -263,7 +265,13 @@ fn agibot(
     Ok(group)
 }
 
-fn microduck_submissions(log: &str, worlds: u64, seed: u32) -> Result<u64> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Capture {
+    submissions: u64,
+    gradient: GradientWidths,
+}
+
+fn microduck_capture(log: &str, worlds: u64, seed: u32) -> Result<Capture> {
     let first = log
         .lines()
         .find(|l| l.starts_with("microduck_sample_v1\t"))
@@ -304,11 +312,18 @@ fn microduck_submissions(log: &str, worlds: u64, seed: u32) -> Result<u64> {
             && f.get("reset") == Some(&"grounded_each_sample"),
         "unexpected MicroDuck capture"
     );
-    match number(&f, "reuse_warp_physics_graphs")? {
-        0 => Ok(25),
-        1 => Ok(60),
+    let submissions = match number(&f, "reuse_warp_physics_graphs")? {
+        0 => 25,
+        1 => 60,
         _ => anyhow::bail!("invalid graph configuration"),
-    }
+    };
+    Ok(Capture {
+        submissions,
+        gradient: GradientWidths::recorded(
+            f.get("gradient_threads_all").copied(),
+            f.get("gradient_threads_none").copied(),
+        )?,
+    })
 }
 
 fn microduck(log: &str, worlds: u64, matched: bool, seed: u32) -> Result<Group> {
@@ -321,9 +336,10 @@ fn microduck(log: &str, worlds: u64, matched: bool, seed: u32) -> Result<Group> 
         device,
         ..Group::default()
     };
-    let submissions = matched
-        .then(|| microduck_submissions(log, worlds, seed))
+    let capture = matched
+        .then(|| microduck_capture(log, worlds, seed))
         .transpose()?;
+    group.gradient = capture.map(|c| c.gradient);
     for line in log
         .lines()
         .filter(|l| l.starts_with("microduck_sample_v1\t"))
@@ -337,7 +353,8 @@ fn microduck(log: &str, worlds: u64, matched: bool, seed: u32) -> Result<Group> 
                 && f.get("scope") == Some(&"submit_to_sync"),
             "unexpected MicroDuck workload"
         );
-        let (target, check) = match (f.get("engine").copied(), f.get("mode").copied()) {
+        let mode = f.get("mode").copied();
+        let (target, check) = match (f.get("engine").copied(), mode) {
             (Some("rumoca"), Some("ordered")) => {
                 (&mut group.ordered, "bitwise_final_state_and_ppo")
             }
@@ -348,10 +365,14 @@ fn microduck(log: &str, worlds: u64, matched: bool, seed: u32) -> Result<Group> 
             (Some("mujoco_warp"), Some("NONE")) => (&mut group.warp, "finite_uninterrupted"),
             _ => anyhow::bail!("unexpected MicroDuck engine or reduction mode"),
         };
-        if let Some(expected) = submissions {
+        if let Some(expected) = capture {
+            let width = match mode {
+                Some("ordered" | "ALL") => expected.gradient.deterministic,
+                _ => expected.gradient.nondeterministic,
+            };
             ensure!(
-                number(&f, "submissions")? == expected
-                    && number(&f, "gradient_threads")? == 128
+                number(&f, "submissions")? == expected.submissions
+                    && number(&f, "gradient_threads")? == u64::from(width)
                     && f.get("check") == Some(&check),
                 "mismatched MicroDuck submissions, gradient threads or verification"
             );
@@ -548,14 +569,14 @@ fn blocks(args: &Args) -> Result<Blocks> {
         if task == "microduck" {
             let seed = args.seed.unwrap_or(17);
             let manifest = duck_fingerprint(&log, "mujoco_warp")?;
-            let submissions = microduck_submissions(&log, worlds, seed)?;
+            let capture = microduck_capture(&log, worlds, seed)?;
             ensure!(
                 manifest == duck_fingerprint(&other, "rumoca")?
-                    && submissions == microduck_submissions(&other, worlds, seed)?,
+                    && capture == microduck_capture(&other, worlds, seed)?,
                 "different MicroDuck inputs or launch groups between blocks"
             );
             matched.inputs = manifest;
-            matched.submissions = Some(submissions);
+            matched.submissions = Some(capture.submissions);
         }
         matched.second = Some(reversed);
     }
@@ -695,6 +716,21 @@ mod tests {
             .is_err()
         );
         assert_eq!(microduck(log, 8, true, 17).unwrap().ordered, [1.]);
+        let schedule = log
+            .replace(
+                "seed=17",
+                "seed=17\tgradient_threads_all=32\tgradient_threads_none=64",
+            )
+            .replace("gradient_threads=128", "gradient_threads=32");
+        let arm = "microduck_sample_v1\tengine=mujoco_warp mode=NONE worlds=8 decisions=6 ticks_per_decision=4 ppo_epochs=5 scope=submit_to_sync sample=1 elapsed_ns=1000000000 submissions=60 gradient_threads=64 check=finite_uninterrupted";
+        let tuned = format!("{schedule}\n{arm}");
+        assert!(microduck(&tuned, 8, true, 17).is_ok());
+        for mismatch in [
+            tuned.replace("gradient_threads=64", "gradient_threads=32"),
+            tuned.replace("gradient_threads=32", "gradient_threads=128"),
+        ] {
+            assert!(microduck(&mismatch, 8, true, 17).is_err());
+        }
         assert!(microduck(log, 8, true, 18).is_err());
         assert!(microduck(&log.replace("seed=17", "seed=18"), 8, true, 18).is_ok());
         for (before, after) in [

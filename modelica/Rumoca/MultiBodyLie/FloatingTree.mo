@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.MultiBodyLie;
 record FloatingTree "Imported rigid tree and its independent-coordinate projection"
-  parameter Integer bodies(min=2) annotation(Evaluate=true);
-  parameter Integer joints(min=1) "Independent joint coordinates" annotation(Evaluate=true);
+  parameter Integer bodies(min=1) annotation(Evaluate=true);
+  parameter Integer joints(min=0) "Independent joint coordinates" annotation(Evaluate=true);
   parameter Integer physicalEntries(min=1) "Stored entries before applying the mimic constraints"
     annotation(Evaluate=true);
   parameter Integer entries(min=1) "Stored entries in the reduced lower triangle" annotation(Evaluate=true);
@@ -30,6 +30,8 @@ record FloatingTree "Imported rigid tree and its independent-coordinate projecti
     Rumoca.MultiBodyLie.Geometry.ConvexColliders(
       body=fill(1,0),pair=fill(1,0,2),center=zeros(0,3),bound=zeros(0),sweep=zeros(0),vertices=zeros(0,1,3))
     "Self-collision geometry and filtering";
+  parameter Rumoca.MultiBodyLie.LoopClosure.Attachments closures=
+    Rumoca.MultiBodyLie.LoopClosure.Attachments(basis=zeros(0,2,3,3)) "Loop attachments in the merged body frames";
   parameter Integer sphereBody[spheres] = fill(1,spheres) annotation(Evaluate=true);
   parameter Real sphereCentre[spheres,3](each unit="m") = zeros(spheres,3);
   parameter Real sphereRadius[spheres](each min=0, each unit="m") = zeros(spheres);

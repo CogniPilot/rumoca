@@ -3,25 +3,49 @@
 
 within Rumoca.ReinforcementLearning;
 package ActorFit "Mirrored action regression for a deterministic policy"
+  function activationInput "Linear response and the nonpositive input of the ELU"
+    input Real terms[2] "Matrix product and bias";
+    output Real values[2];
+  algorithm
+    values[1] := terms[1]+terms[2];
+    values[2] := min(values[1],0.0);
+  end activationInput;
+
+  function exponentialMinusOne "The binary32 policy target evaluates this expression with expm1"
+    input Real x;
+    output Real y;
+  algorithm
+    y := exp(x)-1;
+  end exponentialMinusOne;
+
+  function activationOutput "Evaluate both branches with the same rounded activation"
+    input Real pre;
+    input Real negative "Exponential minus one at min(pre,0)";
+    input Integer kind "0 for identity, 1 for ELU, 2 for tanh";
+    output Real pair[2];
+  protected
+    Real v;
+  algorithm
+    if kind == 2 then
+      v := tanh(pre);
+      pair := {v,(1-v)*(1+v)};
+    elseif kind == 1 and pre < 0 then
+      pair := {negative,negative+1};
+    else
+      pair := {pre,1};
+    end if;
+  end activationOutput;
+
   function activate "Value and local slope for a hidden channel or a code"
     input Real product;
     input Real bias;
     input Integer kind "0 for identity, 1 for ELU, 2 for tanh";
     output Real pair[2];
   protected
-    Real pre;
-    Real v;
+    Real affine[2];
   algorithm
-    pre := product + bias;
-    if kind == 2 then
-      v := tanh(pre);
-      pair := {v,(1-v)*(1+v)};
-    elseif kind == 1 and pre < 0 then
-      v := exp(pre);
-      pair := {v-1,v};
-    else
-      pair := {pre,1};
-    end if;
+    affine := activationInput({product,bias});
+    pair := activationOutput(affine[1],exponentialMinusOne(affine[2]),kind);
   end activate;
 
   function weights "Normalize each masked loss independently across rows and actions"

@@ -4,13 +4,14 @@ model G1Split "One substep with an explicit interface after constraint assembly"
   import Body = RumPakStd.Entities.UnitreeG1;
   function buildSystem
     input Real q[36], v[35], target[29], friction, offset[3];
-    output Real mass[35,35], rhs[35], smooth[35], J[93,3,Body.Data.maxContactColumns];
-    output Integer column[93,Body.Data.maxContactColumns], edges[93];
-    output Real mu[93], weight[192], reference[192];
+    output Real mass[35,35], rhs[35], smooth[35], J[Body.Constrained.maxGroups,3,Body.Data.maxContactColumns];
+    output Integer column[Body.Constrained.maxGroups,Body.Data.maxContactColumns], edges[Body.Constrained.maxGroups];
+    output Real mu[Body.Constrained.maxGroups], weight[Body.Constrained.maxRows], reference[Body.Constrained.maxRows];
     output Integer contacts, rows, limits;
   algorithm
     (mass,rhs,J,column,edges,mu,weight,reference,contacts,rows,limits) :=
-      Body.Constrained.assemble(q,v,target,friction,offset,DeviceRounding.inverseNorm(q[4:7]));
+      Body.Constrained.assemble(q,v,target,friction,offset,DeviceRounding.inverseNorm(q[4:7]),
+        Body.Constrained.maxRows);
     smooth := DeviceRounding.solve(mass,rhs);
   end buildSystem;
 
@@ -35,9 +36,9 @@ model G1Split "One substep with an explicit interface after constraint assembly"
     input Real q[36], v[35], warm[35], target[29], friction, offset[3];
     output Real state[109];
   protected
-    Real mass[35,35], rhs[35], smooth[35], J[93,3,Body.Data.maxContactColumns];
-    Integer column[93,Body.Data.maxContactColumns], edges[93];
-    Real mu[93], weight[192], reference[192];
+    Real mass[35,35], rhs[35], smooth[35], J[Body.Constrained.maxGroups,3,Body.Data.maxContactColumns];
+    Integer column[Body.Constrained.maxGroups,Body.Data.maxContactColumns], edges[Body.Constrained.maxGroups];
+    Real mu[Body.Constrained.maxGroups], weight[Body.Constrained.maxRows], reference[Body.Constrained.maxRows];
     Integer contacts, rows, limits;
   algorithm
     (mass,rhs,smooth,J,column,edges,mu,weight,reference,contacts,rows,limits) :=

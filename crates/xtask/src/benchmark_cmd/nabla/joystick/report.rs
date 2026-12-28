@@ -4,6 +4,7 @@
 //! Audit the recorded training configuration and both published walking tests.
 
 use super::Run;
+use crate::benchmark_cmd::nabla::g1::window::actor;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::Value;
@@ -24,6 +25,12 @@ fn recipe(run: &Run, text: &str) -> Result<()> {
         (("[run]", "seed"), run.seed),
     ]);
     let mut fields = run.trial.fields();
+    if let Some(rows) = run.replay_override()? {
+        fields.insert(
+            ("[learner.collector]", "replay_steps"),
+            (rows.to_string(), "1000"),
+        );
+    }
     let mut section = "";
     let mut hash = Sha256::new();
     for line in text.lines() {
@@ -53,7 +60,7 @@ fn recipe(run: &Run, text: &str) -> Result<()> {
     Ok(())
 }
 
-fn backend(run: &Run, metadata: &str) -> Result<()> {
+fn backend(run: &Run, metadata: &str) -> Result<String> {
     let job: Value = serde_json::from_str(metadata)?;
     let physics = &job["task"]["physics"];
     ensure!(
@@ -75,7 +82,7 @@ fn backend(run: &Run, metadata: &str) -> Result<()> {
         "expected CUDA training"
     );
     println!("{gpu} ({arch}), NablaEngine 1.0.5 forest, NablaPO 0.1.1");
-    Ok(())
+    Ok(gpu.to_owned())
 }
 
 #[derive(Deserialize)]
@@ -99,8 +106,7 @@ fn gradients(run: &Run, log: &str) -> Result<()> {
     let mut rows = 0_u64;
     for (i, line) in log.lines().enumerate() {
         let step: Step = serde_json::from_str(line)?;
-        // One initial state per collector, then floor(2.5 * completed updates) steps.
-        let fill = (1 + 5 * (i as u64 + 1) / 2).min(1000) * u64::from(run.collectors);
+        let fill = super::filled_rows(i as u64 + 1) * u64::from(run.collectors);
         ensure!(
             step.update_s > 0.0
                 && step.grad_norm.is_finite()
@@ -305,7 +311,10 @@ pub(super) fn capture(run: &Run, directory: &Path) -> Result<()> {
 
 pub(super) fn verify(run: &Run, out: &Path, log: &str) -> Result<()> {
     recipe(run, &fs::read_to_string(out.join("config.resolved.toml"))?)?;
-    backend(run, &fs::read_to_string(out.join("run.jsonl"))?)?;
+    let gpu = backend(run, &fs::read_to_string(out.join("run.jsonl"))?)?;
+    if let Some(capture) = &run.check_window {
+        actor::verify(capture, out, run.worlds, run.seed, &gpu)?;
+    }
     run.trial
         .verify_policy(&fs::read_to_string(out.join("policy_spec.json"))?)?;
     gradients(run, log)?;
@@ -325,6 +334,50 @@ mod tests {
         assert!(!passed(None, 0, 0));
     }
 
+    #[test]
+    fn reachable_replay_keeps_all_drawable_states_through_wraparound() {
+        let mut run = baseline();
+        run.reachable_replay = true;
+        for updates in [3, 4, 9, 10, 398, 399, 400, 401, 800] {
+            run.updates = updates;
+            let capacity = run.replay_override().unwrap().unwrap() as usize;
+            assert_replay_prefix(updates, capacity);
+        }
+    }
+
+    fn assert_replay_prefix(updates: u32, capacity: usize) {
+        // One collector batch per write. A draw is a row and a lane in
+        // that batch. The row must contain the same batch in both rings.
+        let mut full = [0; 1000];
+        let mut short = vec![0; capacity];
+        let mut writes = 1;
+        for i in 0..updates {
+            for _ in 0..(2 + i % 2) {
+                full[writes % 1000] = writes;
+                short[writes % capacity] = writes;
+                writes += 1;
+            }
+            assert_eq!(short[..writes.min(capacity)], full[..writes.min(1000)]);
+        }
+        assert_eq!(capacity, writes.min(1000));
+    }
+
+    #[test]
+    fn reachable_replay_is_explicit_and_requires_original_recipe() {
+        let mut run = baseline();
+        assert_eq!(run.replay_override().unwrap(), None);
+        run.reachable_replay = true;
+        run.updates = u32::MAX;
+        assert_eq!(run.replay_override().unwrap(), Some(1000));
+        run.updates = 10;
+        assert_eq!(run.replay_override().unwrap(), Some(26));
+        run.replay = super::super::Replay::Shared;
+        assert!(run.replay_override().is_err());
+        run.replay = super::super::Replay::Original;
+        run.tracking_guidance = true;
+        assert!(run.replay_override().is_err());
+    }
+
     fn baseline() -> Run {
         Run {
             worlds: 4,
@@ -332,6 +385,8 @@ mod tests {
             updates: 12,
             seed: 0,
             replay: super::super::Replay::Original,
+            reachable_replay: false,
+            check_window: None,
             compiler: "rumoca".into(),
             trial: Default::default(),
             capture_targets: false,

@@ -242,6 +242,7 @@ fn pinned_kernels(
     let abi = inertia_abi::InertiaAbi::new(driver)?;
     let worlds = buffers.worlds;
     let launch = |mass, rhs, output, factor: Option<FactorOutput>| Kernel {
+        independent_rows: None,
         module: "inertia_abi",
         symbol: PINNED_ENTRY,
         grid: worlds as u32,
@@ -373,6 +374,7 @@ pub(crate) fn schedule(buffers: &Buffers) -> [Stage; 2] {
             .collect();
         arguments.push(Arg::Unsigned(buffers.worlds as u32));
         Stage::Kernel(Kernel {
+            independent_rows: None,
             module: "inertia",
             symbol: "SonicResidentInertia",
             grid: buffers.worlds as u32,

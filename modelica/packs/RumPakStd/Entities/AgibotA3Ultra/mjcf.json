@@ -7,6 +7,37 @@
     "InstrumentedSystem",
     "Dock"
   ],
+  "link_shells": {
+    "class": "collision",
+    "boxes": [
+      "left_wrist_yaw_Link",
+      "right_wrist_yaw_Link",
+      "L_thumb_mcp_link",
+      "L_thumb_pip_link",
+      "R_thumb_mcp_link",
+      "R_thumb_pip_link"
+    ],
+    "rounded_cylinders": [
+      "L_thumb_dip_link",
+      "L_index_pip_link",
+      "L_index_dip_link",
+      "L_middle_pip_link",
+      "L_middle_dip_link",
+      "L_ring_pip_link",
+      "L_ring_dip_link",
+      "L_pinky_pip_link",
+      "L_pinky_dip_link",
+      "R_thumb_dip_link",
+      "R_index_pip_link",
+      "R_index_dip_link",
+      "R_middle_pip_link",
+      "R_middle_dip_link",
+      "R_ring_pip_link",
+      "R_ring_dip_link",
+      "R_pinky_pip_link",
+      "R_pinky_dip_link"
+    ]
+  },
   "contact_suffix": "_collision",
   "lidar": "neck-mid360",
   "contact_prefixes": [

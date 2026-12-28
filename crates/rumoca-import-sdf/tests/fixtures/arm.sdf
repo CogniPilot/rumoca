@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<sdf version="1.12">
+  <model name="arm">
+    <pose>0.7 0 0.4 0 0 0</pose>
+    <link name="base">
+      <inertial><mass>2</mass><inertia><ixx>0.08</ixx><iyy>0.08</iyy><izz>0.08</izz></inertia></inertial>
+      <visual name="stand"><geometry><cylinder><radius>0.2</radius><length>0.4</length></cylinder></geometry>
+        <material><diffuse>0.14 0.20 0.30 1</diffuse></material></visual>
+    </link>
+    <link name="arm">
+      <pose relative_to="base">0.25 0 0.25 0 0 0</pose>
+      <inertial><mass>0.4</mass><inertia><ixx>0.01</ixx><iyy>0.02</iyy><izz>0.02</izz></inertia></inertial>
+      <visual name="forearm"><geometry><box><size>0.6 0.13 0.08</size></box></geometry>
+        <material><diffuse>0.93 0.52 0.08 1</diffuse></material></visual>
+      <collision name="forearm"><geometry><box><size>0.6 0.13 0.08</size></box></geometry></collision>
+    </link>
+    <joint name="mount" type="fixed"><parent>world</parent><child>base</child></joint>
+    <joint name="elbow" type="revolute">
+      <pose>-0.25 0 0 0 0 0</pose>
+      <parent>base</parent><child>arm</child>
+      <axis><xyz>0 1 0</xyz><limit><lower>-1</lower><upper>1</upper></limit></axis>
+    </joint>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>elbow</joint_name><initial_position>0.3</initial_position>
+      <p_gain>12</p_gain><i_gain>0.5</i_gain><d_gain>0.7</d_gain>
+    </plugin>
+  </model>
+</sdf>

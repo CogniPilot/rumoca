@@ -42,6 +42,7 @@ pub mod linearization;
 pub mod metadata;
 pub mod model;
 pub mod result;
+mod robot_import;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scenario;
 pub mod session;
@@ -594,6 +595,7 @@ pub(crate) fn path_string(value: &Bound<'_, PyAny>) -> error::ApiResult<String> 
 /// everything here and adds the `%%modelica` Jupyter cell magic.
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    robot_import::register(m)?;
     // module-level functions
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_function(wrap_pyfunction!(build_identity, m)?)?;

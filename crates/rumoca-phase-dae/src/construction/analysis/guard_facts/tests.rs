@@ -133,6 +133,28 @@ fn a_write_forgets_every_fact_that_mentions_it() {
 }
 
 #[test]
+fn loops_check_conditional_facts_and_nested_writes_before_reusing_entry() {
+    let names = Names::new();
+    let scope = names.scope();
+    let mut entry = GuardFacts::entry();
+    entry.after(
+        &assign("b", binary(OpBinary::Le, var("r"), integer(4))),
+        scope,
+    );
+    // Only selecting b proves the bound on r.
+    assert!(bound(&entry, "r").is_unbounded());
+    let upper = |state: &GuardFacts| bound(&state.assuming(&var("b"), true, scope), "r").upper;
+    assert_eq!(upper(&entry), Some(4));
+
+    let mut unchanged = entry.clone();
+    unchanged.after(&for_loop("i", 8, vec![assign("w", integer(9))]), scope);
+    assert_eq!(unchanged, entry);
+    let nested = for_loop("k", 2, vec![assign("r", var("n"))]);
+    entry.after(&for_loop("i", 8, vec![nested]), scope);
+    assert_eq!(upper(&entry), None);
+}
+
+#[test]
 fn a_write_forgets_only_the_facts_about_its_own_name() {
     let names = Names::new();
     let mut facts = GuardFacts::entry();
@@ -687,6 +709,9 @@ fn a_mutable_generated_store_invalidates_a_loop_entry_selection() {
     )];
     let head = entry.loop_entry_on_path(&body, &[], scope);
     assert!(!head.assuming(&var("g"), true, scope).is_unreachable());
+    let mut after = entry.clone();
+    after.after(&for_loop("i", 2, body.into()), scope);
+    assert!(!after.assuming(&var("g"), true, scope).is_unreachable());
     assert!(!head.assuming(&var("g"), false, scope).is_unreachable());
 }
 

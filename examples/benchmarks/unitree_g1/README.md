@@ -109,12 +109,21 @@ cargo xtask verify cuda-g1 "$out/tuning" "$out/states-4096" --check-only \
   --compiler "$RUMOCA" --msl "$MSL_ROOT" --nvcc "$NVCC" \
   --trace-build "$out/trace" --split --tiled --tree --parallel-build \
   --deployment examples/benchmarks/robot-paper/data/g1-deployment.toml \
-  --tune 12 --tune-reference "$out/states-1"
+  --tune 18 --tune-reference "$out/states-1"
 ```
 
-The budget includes the baseline. With at least three trials, the first
-three isolate `packed`, `sparse_panels` and `cached_panels` in the mass
-product while holding launch settings fixed. The two sparse variants
+The budget includes the baseline. On aligned compact rows the first
+probes vary `jacobian_store_width` between 4, 2 and 1, skipping the
+baseline. These change only the producer stores. Three probes then toggle
+`uniform_control`, `fuse_update_fold` and their combination for the
+single-warp consumer. When an alternative compiler bound exists the
+next four probes test all four combinations at that bound. This separates
+the effects of voting and fold placement from changes in register use
+and spills. See the
+[compute identification guide](../../../docs/user-guide/src/codegen/compute-identification.md#check-warp-control-and-register-use-together).
+
+The next probes isolate `packed`, `sparse_panels` and `cached_panels`
+in the mass product while holding launch settings fixed. The two sparse variants
 share the same producer. They skip columns absent from every row in a
 warp, using the parent table in the Modelica model. The cached variant
 also retains the first panel's coefficients across Newton iterations.
@@ -129,20 +138,81 @@ from 0 (default) through 32. More cached groups can reduce residency.
 
 Later trials combine the two stages' estimated costs and also test local
 changes around the best checked plan. The estimator learns allocation and
-duration from measured launches. The twelve choices include pivot grouping,
+duration relative to the first measured build. Its Modelica stage model
+learns both signed differences and the magnitude of changes, including
+jumps in the number of waves on the measured GPU. The graph timer sets
+the total and the stage timers estimate the split. The estimator rejects
+duplicate rounds and missing ticks. The fifteen choices include pivot grouping,
 unrolling and requested residency for each stage, queue capacity, triangular
-tile height, two work ordering fields, the mass product and the contact
-cache size. Only the consumer cost depends on the cache size. The search
-tests 0, 4, 8, 12, 16, 24 and 32 groups without rescoring the producer.
+tile height, two work ordering fields, the mass product, compact store
+width, warp control, update and fold placement and the contact cache size.
+The last three affect only the consumer estimate. The search tests 0, 4,
+8, 12, 16, 24 and 32 groups without rescoring the producer.
 
-For each fixture the tuner warms up the intact graph for at least five
-calls and 100 ms of device time, capped at 4,096 calls. It uses the median
-of the next 63 calls. Each trial's `graph.tsv` retains every timed sample.
-Inspect `measured.tsv` for each trial's elapsed time divided by the baseline.
-Smaller is faster. Only a checked plan with no measured slowdown on any
-supplied case can replace the baseline in `deployment.toml`. These timings
-cover forward dynamics. Rerun the paired PPO test on independent inputs
-with the chosen deployment before drawing training conclusions.
+When separate changes to each stage both improve total graph time, the
+tuner can test them together. It only crosses isolated measurements with
+the same shared work order and exchange layout. A combined deployment
+must pass the same state checks and time comparisons as every other
+candidate.
+
+For each fixture the tuner warms up the intact graphs for at least five
+calls and 100 ms of device time per graph, capped at 4,096 calls. The
+initial build runs alone for 63 timed calls. Every subsequent build
+runs against that original binary in the same process. Both use the
+same inputs, separate writable buffers and the same tick checks.
+Each block of four launches runs the original, the proposal, the
+proposal again and the original again. The tuner divides the sum of
+the two proposal times by the sum of the two original times, then
+takes the median of 32 such ratios. Alternating order helps control
+for clock drift during a long search.
+
+With `--parallel-build`, the producer and consumer compile concurrently.
+Each compiler invocation optimizes one entry with `--split-compile=1`.
+On the RTX 3090 toolchain, splitting optimization within a single
+entry could change constant offsets and register assignments between
+builds of identical CUDA. Check the two instruction SHA-256 lines when
+repeating a build. They cover the resolved executable sections only.
+Line information can change full cubin digests across build directories,
+and matching instructions alone do not verify the parameter data or the
+trajectory. Arithmetic reduction order is a separate runtime choice.
+
+Inspect `graph.tsv` for the trial timings and `graph-control.tsv` for
+the matching baseline timings and order. Each capture's `images.tsv`
+identifies the compiled programs by SHA-256. The reader checks the
+control against trial zero. Older recordings without paired measurements
+use the ratio of separate medians. To compare two archived builds
+directly, add `--timing-control path/to/first/build` to a
+`--replay --profile-stages --check-only --split --capture DIR` command.
+
+Smaller ratios in `measured.tsv` are faster. Only a checked plan with
+no measured slowdown on any supplied case can replace the baseline in
+`deployment.toml`. These timings cover forward dynamics. Rerun the
+paired PPO test on independent inputs with the chosen deployment before
+drawing training conclusions.
+
+### Test launch occupancy separately from compilation
+
+Add `--profile-residency` to the tuning command to test the reachable
+producer and consumer block limits on the baseline. The sweep records
+one row per CUDA graph replay in each fixture's `residency.tsv`. It
+changes one limit at a time and leaves actions, block widths, register
+allocation and world assignments fixed. Each variant must agree with the
+reference at every tick. The search uses the fitted Modelica response to
+rank limits on the best measured build in `residency-ranking.tsv`.
+
+If the proposal changes a limit, the runner reuses that build and checks
+the combined choice in `reserved/`. Each comparison takes two runs per
+variant in opposite orders. A grid with no more blocks in total than
+the requested ceiling needs no additional reservation. These unchanged
+launches are listed as `identical` and have no vote in the timing test.
+Over 32 such pairs, the geometric mean time
+ratio across fixtures must favor the proposal at least 23 times, and
+no fixture's median paired time ratio may exceed one. Inspect
+`residency-cases.tsv` and `residency-verification.tsv` before deploying.
+These repetitions check timing stability on this device. They cannot
+establish generalization to other GPUs or policies. An unreachable
+proposal leaves the existing launch in place. Omitting the flag
+preserves the compile-only search space.
 
 ### Calibrate with a policy rollout
 
@@ -159,7 +229,7 @@ cargo xtask verify cuda-g1 "$out/tuning-live" "$out/states-4096" --check-only \
   --compiler "$RUMOCA" --msl "$MSL_ROOT" --nvcc "$NVCC" \
   --trace-build "$out/trace" --split --tiled --tree --parallel-build \
   --deployment examples/benchmarks/robot-paper/data/g1-jacobian-cache.toml \
-  --integer-deployment compact --tune 12 --tune-reference "$out/states-1" \
+  --integer-deployment compact --tune 18 --tune-reference "$out/states-1" \
   --profile-rollout "$out/calibration/intervals"
 ```
 
@@ -217,12 +287,36 @@ the prefix. Keep the same fixtures and GPU across the whole recording.
   space. The compiled column repeats the estimate using the actual register
   count, shared and local memory and occupancy to isolate resource errors.
   Only the prediction with estimated resources enters the ranking.
+- `holdout-resources.tsv` separates the prediction from the measured
+  allocation for each stage. Check the resident block count as well as
+  register error. One extra register can cross an allocation boundary.
+  The two duration columns are fractions of the reference graph time.
 - `holdout-summary.tsv` compares mean absolute percentage error with
   predicting no change. Check how often the order agrees for pairs of
   schedules and how much time the predicted winner loses to the fastest
   measured alternative. Ties count separately and the first minimum wins.
   The comparison is within the held-out set. The deployment still requires
   the per-fixture checks against the original baseline.
+- `holdout-grids.tsv` repeats the prediction for each world count. The
+  pooled prediction is for the combined workload. The grid prediction
+  comes from fitting just the fixtures at that size on the same prefix.
+  Both are frozen before reading any of the remaining measurements.
+- `holdout-grids-summary.tsv` scores these two predictions against each
+  size's measurements separately. The `pooled` rows show the cost at each
+  size of choosing one schedule for the combined workload. The `grid`
+  rows show which schedule an independent fit would pick. Lower average
+  error can still lead to a slower choice. These diagnostics leave the
+  search and its acceptance checks unchanged.
+
+When an occupancy sweep is available, `residency-holdout.tsv` reports
+predictions for the perturbations on each held-out binary using its
+unrestricted stage costs and measured resources. The separate
+`residency-holdout-summary.tsv` scores them by fixture and stage. The
+chosen limit is shared across fixtures. Zero keeps the control. Regret
+measures the percentage of extra time relative to the best measured
+single-stage limit including the control. An unavailable choice gets
+`NaN`. This diagnostic tests transfer after compilation and does not
+replace the paired verification of the combined deployment.
 
 Select the prefix size before inspecting scores. Replaying a search
 measures transfer within its recorded candidates. Use independent runs

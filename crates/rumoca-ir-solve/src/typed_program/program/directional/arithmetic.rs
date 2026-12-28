@@ -419,11 +419,7 @@ impl<'program> DirectionalArithmetic<'_, 'program> {
                 self.derive_atan2(lhs, rhs, [lhs_tangent, rhs_tangent], zero, provenance)?
             }
             SolveBinaryOperator::Min | SolveBinaryOperator::Max => {
-                let comparison = if operator == SolveBinaryOperator::Max {
-                    SolveCompareOperator::GreaterEqual
-                } else {
-                    SolveCompareOperator::LessEqual
-                };
+                let comparison = super::reduction::prefer_prefix(operator, provenance)?;
                 let condition = self
                     .builder
                     .compare(comparison, lhs.primal, rhs.primal, provenance)?;

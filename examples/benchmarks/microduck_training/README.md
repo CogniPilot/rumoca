@@ -437,6 +437,30 @@ pass them to `cargo xtask verify training-samples` with `--matched` and
 `--reverse-log`. The short linear-policy benchmark measures the simulator
 inside a common training loop. Compare the released learner separately.
 
+Use the same `--map-target` in both orders. The two reduction modes
+can have different launch widths for `hosted_policy_gradient`. The
+comparison runs the same compiled learner with the same width on both
+engines within each mode. The sample verifier rejects differences in
+launch width between engines or orders. The study verifier also rejects
+a change of width across seeds for a given world count.
+
+For a study, put each pair of `warp-first.log` and `rumoca-first.log`
+in `$root/<seed>/<worlds>/`. List the seed and world count on each
+line of `$root/plan.tsv`. Include at least four distinct seeds and
+repeat the same seeds for each grid size. These commands aggregate the
+two comparisons separately.
+
+```bash
+cargo xtask verify training-study microduck "$root" --sample-report "$root/samples.tsv"
+cargo xtask verify training-study microduck "$root" --deterministic
+```
+
+The default compares nondeterministic reductions with Warp NONE.
+`--deterministic` compares against Warp ALL and requires both
+deterministic timing series. Each row includes both order-specific
+ratios and a paired bootstrap interval over seeds. The live trajectory
+report applies only to the nondeterministic captures.
+
 ## Watch a run
 
 Open TensorBoard for live reward, loss, and throughput charts.

@@ -1,14 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-use super::{Result, grid};
+use super::{
+    Result, grid,
+    interleaved::{self, Images},
+    tiles,
+};
 use rumoca_pass_schedule::worksharing::{
-    LaunchLimits, LaunchShape, launch_bounds_candidates, resident_blocks,
+    LaunchLimits, LaunchShape, launch_bounds_candidates, register_bound_candidates, resident_blocks,
 };
 use std::{collections::BTreeMap, fs, path::Path};
 
-pub type Plan = [u32; 12];
-pub type Entry = [u32; 8];
+pub type Plan = [u32; 15];
+pub type Entry = [u32; 11];
+
+pub(super) fn decode_plan(line: &str) -> Result<Plan> {
+    // Older traces used scalar stores and omitted one or both consumer flags.
+    let mut plan = Plan::default();
+    plan[14] = 1;
+    match line.split_whitespace().count() {
+        12 => plan[..12].copy_from_slice(&fields::<12>(line)?),
+        13 => plan[..13].copy_from_slice(&fields::<13>(line)?),
+        14 => plan[..14].copy_from_slice(&fields::<14>(line)?),
+        _ => plan = fields(line)?,
+    }
+    if !matches!(plan[14], 1 | 2 | 4) {
+        return Err("invalid compact store width".into());
+    }
+    if plan[13] > 1 {
+        return Err("unknown fold placement".into());
+    }
+    if plan[7] > 8 {
+        return Err("invalid maximum triangle rows".into());
+    }
+    if plan[12] > 1 {
+        return Err("unknown warp control deployment".into());
+    }
+    Ok(plan)
+}
 
 pub fn columns(plan: Plan, stage: usize) -> Entry {
     let i = stage * 4;
@@ -25,10 +54,13 @@ pub fn columns(plan: Plan, stage: usize) -> Entry {
             plan[10]
         },
         if stage == 0 { 0 } else { plan[11] },
+        if stage == 0 { 0 } else { plan[12] },
+        if stage == 0 { 0 } else { plan[13] },
+        if stage == 0 { plan[14] } else { 1 },
     ]
 }
 
-fn fields<const N: usize>(row: &str) -> Result<[u32; N]> {
+pub(super) fn fields<const N: usize>(row: &str) -> Result<[u32; N]> {
     Ok(row
         .split_whitespace()
         .map(str::parse)
@@ -41,6 +73,7 @@ fn fields<const N: usize>(row: &str) -> Result<[u32; N]> {
 pub struct Device {
     pub hw: LaunchLimits,
     pub reserve: u32,
+    pub sector_bytes: u32,
     quantum: u32,
     capability: (u32, u32),
 }
@@ -106,6 +139,7 @@ impl Device {
                 shared_bytes_per_sm: shared,
             },
             reserve,
+            sector_bytes: get("sectorBytes")?,
             quantum: get("sharedQuantum")?,
             capability: (major, minor),
         })
@@ -135,28 +169,33 @@ impl Device {
                 .into_iter()
                 .flatten(),
         );
+        choices.extend(register_bound_candidates(self.hw, self.hw.warp_size));
         choices.sort_unstable();
         choices.dedup();
         choices
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Case {
     pub worlds: u32,
+    ticks: usize,
     pub graph: f64,
+    paired: Option<f64>,
     pub stages: [f64; 2],
 }
 
 #[derive(Debug)]
 pub struct Trial {
     pub device: Device,
+    images: Option<Images>,
+    pub side: Option<u32>,
     pub plan: Plan,
     pub used: [[u32; 4]; 2],
     pub cases: BTreeMap<String, Case>,
 }
 
-fn median(mut values: Vec<u64>) -> Result<f64> {
+pub(super) fn median(mut values: Vec<u64>) -> Result<f64> {
     if values.len() < 3 || values.contains(&0) {
         return Err("expected positive repeated measurements".into());
     }
@@ -166,7 +205,7 @@ fn median(mut values: Vec<u64>) -> Result<f64> {
 
 type StageRows = BTreeMap<(u32, u32), [u32; 2]>;
 
-fn sample(path: &Path, plan: Plan) -> Result<(Case, [[u32; 4]; 2])> {
+fn sample(path: &Path, plan: Plan, paired: bool) -> Result<(Case, [[u32; 4]; 2])> {
     let mut events = StageRows::new();
     let mut allocated = [[0; 4]; 2];
     let mut n = 0;
@@ -213,37 +252,49 @@ fn sample(path: &Path, plan: Plan) -> Result<(Case, [[u32; 4]; 2])> {
         }
         *slot = ns;
     }
-    let mut sums = BTreeMap::<u32, [u64; 2]>::new();
-    let mut last = None;
-    for ((round, tick), time) in events {
-        if time.contains(&0) || (tick > 0 && last != Some((round, tick - 1))) {
-            return Err("missing stage or tick".into());
-        }
-        last = Some((round, tick));
-        for (i, ns) in time.into_iter().enumerate() {
-            sums.entry(round).or_default()[i] += u64::from(ns);
-        }
-    }
-    let intact = fs::read_to_string(path.join("graph.tsv"))?
-        .lines()
-        .skip(1)
-        .map(|line| Ok(fields::<2>(line)?[1] as u64))
-        .collect::<Result<_>>()?;
-    let stage = |i: usize| median(sums.values().map(|x| x[i]).collect());
+    let (ticks, stages) = measured_stages(events)?;
+    let (graph, paired) = interleaved::measure(path, paired)?;
     Ok((
         Case {
             worlds: n,
-            graph: median(intact)?,
-            stages: [stage(0)?, stage(1)?],
+            ticks,
+            graph,
+            paired,
+            stages,
         },
         allocated,
     ))
 }
 
+// Stage markers and intact replays have independent repetition counts.
+// Each round of the stage measurement must cover the same whole trajectory.
+fn measured_stages(events: StageRows) -> Result<(usize, [f64; 2])> {
+    let ticks = events.keys().take_while(|(round, _)| *round == 1).count();
+    if ticks == 0 || !events.len().is_multiple_of(ticks) {
+        return Err("incomplete stage round".into());
+    }
+    let mut sums = vec![[0u64; 2]; events.len() / ticks];
+    for (index, ((round, tick), time)) in events.into_iter().enumerate() {
+        if time.contains(&0)
+            || (round as usize, tick as usize) != (1 + index / ticks, index % ticks)
+        {
+            return Err("missing stage, round or tick".into());
+        }
+        for (i, ns) in time.into_iter().enumerate() {
+            sums[index / ticks][i] += u64::from(ns);
+        }
+    }
+    let stage = |i: usize| median(sums.iter().map(|x| x[i]).collect());
+    Ok((ticks, [stage(0)?, stage(1)?]))
+}
+
 impl Trial {
     pub fn read(input: &Path, index: u32) -> Result<Self> {
-        let path = input.join(format!("trial-{index:03}"));
-        let plan = fields(&fs::read_to_string(path.join("knobs.tsv"))?)?;
+        Self::load(&input.join(format!("trial-{index:03}")))
+    }
+
+    pub fn load(path: &Path) -> Result<Self> {
+        let plan = decode_plan(&fs::read_to_string(path.join("knobs.tsv"))?)?;
         let mut machine = None;
         let mut cases = BTreeMap::new();
         for i in 0.. {
@@ -251,13 +302,15 @@ impl Trial {
             if !dir.is_dir() {
                 break;
             }
+            let images = Images::read(&dir)?;
+            let side = tiles::read_side(&dir)?;
             for item in fs::read_dir(dir)? {
                 let case = item?.path();
                 if !case.is_dir() {
                     continue;
                 }
-                let (data, used) = sample(&case, plan)?;
-                let config = (Device::read(&case)?, used);
+                let (data, used) = sample(&case, plan, images.is_some_and(Images::paired))?;
+                let config = (Device::read(&case)?, used, images, side);
                 if machine
                     .replace(config)
                     .is_some_and(|previous| previous != config)
@@ -270,9 +323,11 @@ impl Trial {
                 );
             }
         }
-        let (device, used) = machine.ok_or("missing stage profiles")?;
+        let (device, used, images, side) = machine.ok_or("missing stage profiles")?;
         Ok(Self {
             device,
+            images,
+            side,
             plan,
             used,
             cases,
@@ -280,16 +335,36 @@ impl Trial {
     }
 
     pub fn check(&self, base: &Self) -> Result<()> {
+        if let Some(images) = self.images {
+            images.check(base.images)?;
+        }
         if self.device != base.device
+            || self.side != base.side
             || self.cases.len() != base.cases.len()
-            || self
-                .cases
-                .iter()
-                .any(|(key, c)| base.cases.get(key).is_none_or(|b| b.worlds != c.worlds))
+            || self.cases.iter().any(|(key, c)| {
+                base.cases
+                    .get(key)
+                    .is_none_or(|b| b.worlds != c.worlds || b.ticks != c.ticks)
+            })
         {
             return Err("tuning workload changed".into());
         }
         Ok(())
+    }
+
+    /// Retain every fixture at this grid size, preserving the case keys
+    /// used for same-workload checks and the measured device allocation.
+    pub fn at_size(&self, worlds: u32) -> Result<Self> {
+        let cases: BTreeMap<_, _> = self
+            .cases
+            .iter()
+            .filter(|(_, case)| case.worlds == worlds)
+            .map(|(key, case)| (key.clone(), *case))
+            .collect();
+        if cases.is_empty() {
+            return Err("missing grid size in trial".into());
+        }
+        Ok(Self { cases, ..*self })
     }
 
     pub fn worlds(&self) -> u32 {
@@ -305,11 +380,92 @@ impl Trial {
         let mut worst = 0.0_f64;
         for (k, c) in &self.cases {
             let b = &base.cases[k];
-            let cost = |x: &Case| stage.map_or(x.graph, |i| x.stages[i]);
-            let ratio = cost(c) / cost(b);
+            let ratio = match stage {
+                Some(i) => c.stages[i] / b.stages[i],
+                None => c.paired.unwrap_or(c.graph / b.graph),
+            };
             worst = worst.max(ratio);
             logs += ratio.ln();
         }
         ((logs / self.cases.len() as f64).exp(), worst)
+    }
+}
+
+#[cfg(test)]
+mod measurement_tests {
+    use super::*;
+
+    #[test]
+    fn grid_subsets_keep_all_matching_fixtures_and_their_identity() {
+        let sample = |worlds, graph| Case {
+            worlds,
+            graph,
+            paired: None,
+            ticks: 2,
+            stages: [graph * 0.25, graph * 0.75],
+        };
+        let trial = Trial {
+            images: None,
+            side: Some(16),
+            device: Device {
+                hw: LaunchLimits {
+                    multiprocessors: 2,
+                    warp_size: 32,
+                    warps_per_sm: 16,
+                    blocks_per_sm: 8,
+                    registers_per_sm: 32768,
+                    register_partitions: 2,
+                    registers_per_thread: 255,
+                    register_granularity: 8,
+                    shared_bytes_per_sm: 49152,
+                },
+                reserve: 0,
+                quantum: 256,
+                capability: (8, 6),
+                sector_bytes: 32,
+            },
+            used: [[32, 0, 0, 8]; 2],
+            plan: [8, 2, 0, 1, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            cases: BTreeMap::from([
+                ("batch/a".into(), sample(128, 20.)),
+                ("batch/b".into(), sample(128, 50.)),
+                ("single/a".into(), sample(1, 2.)),
+            ]),
+        };
+        let mut batch = trial.at_size(128).unwrap();
+        assert_eq!(batch.cases.len(), 2);
+        assert_eq!(batch.used, trial.used);
+        assert_eq!(batch.side, trial.side);
+        let mut other = trial.at_size(128).unwrap();
+        other.side = Some(12);
+        assert!(other.check(&batch).is_err());
+        other.side = None;
+        assert!(other.check(&batch).is_err());
+        assert_eq!(batch.worlds(), 128);
+        assert_eq!(trial.at_size(1).unwrap().worlds(), 1);
+        assert!(trial.at_size(2).is_err());
+        batch.cases.get_mut("batch/b").unwrap().graph *= 4.;
+        let reference = trial.at_size(128).unwrap();
+        assert_eq!(batch.ratio(&reference, None), (2., 4.));
+        let renamed = batch.cases.remove("batch/b").unwrap();
+        batch.cases.insert("batch/c".into(), renamed);
+        assert!(batch.check(&reference).is_err());
+    }
+
+    #[test]
+    fn marker_pairs_cover_each_complete_round_once() {
+        let mut rows = StageRows::new();
+        for round in 1..=4 {
+            for tick in 0..4 {
+                rows.insert((round, tick), [round, 2 * round]);
+            }
+        }
+        assert_eq!(measured_stages(rows.clone()).unwrap(), (4, [10., 20.]));
+        rows.remove(&(4, 3));
+        assert!(measured_stages(rows.clone()).is_err());
+        rows.insert((4, 4), [1, 1]);
+        assert!(measured_stages(rows.clone()).is_err());
+        rows.retain(|(r, _), _| *r != 2);
+        assert!(measured_stages(rows).is_err());
     }
 }

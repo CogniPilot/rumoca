@@ -7,6 +7,9 @@
 //! residue classes. The maximum is a legal upper bound on the stride, not
 //! a bound on how many elements the loop visits.
 
+pub mod cyclic;
+pub mod grid;
+
 /// Allocate whole groups per instance. A group may represent a scalar
 /// worker, a vector of lanes, or one team working on a single item.
 /// Even when instances outnumber available workers, each instance gets
@@ -103,16 +106,78 @@ impl Residency {
             .min(per_partition * self.partitions / self.warps)
     }
 
-    fn cliff(&self, required: u32) -> Option<u32> {
-        if required > self.capacity {
+    fn budget(&self, required: u32) -> Option<u32> {
+        if required == 0 || required > self.capacity {
             return None;
         }
-        // Find the loosest register ceiling that can meet this request.
-        // Its full residency represents every bound on this same plateau.
-        let busiest = (required * self.warps).div_ceil(self.partitions);
-        let ceiling = self.quanta / busiest;
-        (ceiling > 0).then(|| self.blocks(ceiling))
+        // Even an otherwise balanced assignment must fit this many
+        // whole warps into the busiest register partition.
+        let busiest = required.checked_mul(self.warps)?.div_ceil(self.partitions);
+        let quanta = self.quanta.checked_div(busiest)?;
+        (quanta > 0).then_some(quanta)
     }
+
+    fn cliff(&self, required: u32) -> Option<u32> {
+        // The loosest ceiling represents every bound on its plateau.
+        self.budget(required).map(|quanta| self.blocks(quanta))
+    }
+}
+
+fn register_geometry(limits: LaunchLimits, threads: u32) -> Option<Residency> {
+    Residency::new(
+        limits,
+        LaunchShape {
+            blocks: 1,
+            threads,
+            shared_bytes: 0,
+            default_registers: 0,
+        },
+    )
+}
+
+/// Largest per-thread register allocation compatible with the declared
+/// block size and minimum blocks per multiprocessor. This is the register
+/// budget alone. Shared memory and the actual grid can lower residency.
+///
+/// Return `None` for an absent request or missing or infeasible geometry.
+/// The budget constrains predictions. Use the compiled allocation and
+/// driver occupancy when verifying a launch.
+pub fn register_budget(limits: LaunchLimits, threads: u32, minimum_blocks: u32) -> Option<u32> {
+    let model = register_geometry(limits, threads)?;
+    let quanta = model.budget(minimum_blocks)?;
+    let ceiling = quanta
+        .checked_mul(limits.register_granularity)?
+        .min(limits.registers_per_thread);
+    (ceiling > 0).then_some(ceiling)
+}
+
+/// One explicit minimum block count per distinct compiler register budget.
+/// A different budget can change instructions and spills even if the grid
+/// fits in a single wave or shared memory already limits concurrency.
+/// Keep the compiler default separately, as well as occupancy-based choices.
+pub fn register_bound_candidates(limits: LaunchLimits, threads: u32) -> Vec<u32> {
+    let Some(model) = register_geometry(limits, threads) else {
+        return Vec::new();
+    };
+    if limits.registers_per_thread == 0 {
+        return Vec::new();
+    }
+    let maximum = limits
+        .registers_per_thread
+        .div_ceil(limits.register_granularity);
+    let mut candidates = Vec::new();
+    let mut required = 1;
+    while let Some(quanta) = model.budget(required) {
+        // Jump to the last count with this budget, including the first
+        // plateau where the per-thread architectural limit is binding.
+        let last = model.blocks(quanta.min(maximum));
+        candidates.push(last);
+        let Some(next) = last.checked_add(1) else {
+            break;
+        };
+        required = next;
+    }
+    candidates
 }
 
 /// Estimate blocks per multiprocessor for a compiled or predicted allocation.
@@ -174,7 +239,8 @@ pub fn launch_bounds_candidates(limits: LaunchLimits, shape: LaunchShape) -> Vec
 #[cfg(test)]
 mod tests {
     use super::{
-        LaunchLimits, LaunchShape, launch_bounds_candidates, resident_blocks, strided_width,
+        LaunchLimits, LaunchShape, launch_bounds_candidates, register_bound_candidates,
+        register_budget, resident_blocks, strided_width,
     };
 
     #[test]
@@ -263,6 +329,79 @@ mod tests {
         shared_bytes: 0,
         default_registers: 0,
     };
+
+    fn check_budgets(hw: LaunchLimits, threads: u32) {
+        for minimum in 1..=hw.blocks_per_sm + 1 {
+            let expected = (1..=hw.registers_per_thread).rev().find(|&registers| {
+                let shape = LaunchShape {
+                    threads,
+                    default_registers: registers,
+                    ..GRID
+                };
+                resident_blocks(hw, shape) >= minimum
+            });
+            assert_eq!(register_budget(hw, threads, minimum), expected);
+        }
+    }
+
+    fn check_boundaries(hw: LaunchLimits, threads: u32) {
+        let all = (1..=hw.blocks_per_sm)
+            .filter(|&n| register_budget(hw, threads, n) != register_budget(hw, threads, n + 1))
+            .collect::<Vec<_>>();
+        assert_eq!(register_bound_candidates(hw, threads), all);
+    }
+
+    #[test]
+    fn allocation_budget_is_the_last_feasible_register_across_targets() {
+        for (partitions, granularity) in [(1, 1), (1, 16), (2, 4), (4, 8), (6, 12)] {
+            let hw = LaunchLimits {
+                register_partitions: partitions,
+                register_granularity: granularity,
+                ..LIMITS
+            };
+            for threads in [1, 32, 33, 64, 128, 256, 1024] {
+                check_budgets(hw, threads);
+            }
+        }
+    }
+
+    #[test]
+    fn compiler_budgets_cover_even_thresholds_hidden_by_wave_pruning() {
+        assert_eq!(register_bound_candidates(LIMITS, 32), [8, 12, 16]);
+        assert_eq!(register_bound_candidates(LIMITS, 0), []);
+        for partitions in [1, 2, 3, 4, 8] {
+            let hw = LaunchLimits {
+                register_partitions: partitions,
+                ..LIMITS
+            };
+            for threads in [1, 32, 33, 64, 128, 192, 256, 512, 1024] {
+                check_boundaries(hw, threads);
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_bounds_include_the_partial_partition_and_the_thread_cap() {
+        assert_eq!(register_budget(LIMITS, 32, 0), None);
+        assert_eq!(register_budget(LIMITS, 32, 8), Some(255));
+        for minimum in 9..=12 {
+            assert_eq!(register_budget(LIMITS, 32, minimum), Some(168));
+        }
+        assert_eq!(register_budget(LIMITS, 32, 13), Some(128));
+        assert_eq!(register_budget(LIMITS, 33, 5), Some(168));
+        assert_eq!(register_budget(LIMITS, 0, 1), None);
+        assert_eq!(
+            register_budget(
+                LaunchLimits {
+                    register_partitions: 0,
+                    ..LIMITS
+                },
+                32,
+                12
+            ),
+            None
+        );
+    }
 
     #[test]
     fn only_distinct_register_cliffs_survive() {

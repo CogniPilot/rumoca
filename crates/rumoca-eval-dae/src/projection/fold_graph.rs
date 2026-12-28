@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod closure;
+mod coverage;
 mod fragments;
 
 use crate::projection::{HashMap, HashSet};
@@ -9,6 +10,7 @@ use rumoca_ir_dae as dae;
 
 use super::dependencies::OrderedDependencies;
 use super::domain_context::Context;
+use super::fold_calls::ProjectedCall;
 use super::fold_nodes::Node;
 use super::{FieldPath, FunctionParameterDependency};
 
@@ -32,16 +34,18 @@ pub(super) struct FoldNode<'dae> {
 pub(super) struct FoldRecipe<'dae> {
     direct: Arc<[FunctionParameterDependency]>,
     edges: Arc<[Node<'dae>]>,
+    targets: Option<Arc<coverage::Targets>>,
 }
 
 impl<'dae> FoldRecipe<'dae> {
-    pub(super) fn direct(&self) -> &[FunctionParameterDependency] {
+    pub(super) fn direct(&self) -> &Arc<[FunctionParameterDependency]> {
         &self.direct
     }
 }
 
 #[derive(Debug, Default)]
 pub(super) struct FoldReads {
+    call: Option<ProjectedCall>,
     dependencies: fragments::Recording,
     edges: Vec<usize>,
     membership: HashSet<usize>,
@@ -63,6 +67,7 @@ impl FoldReads {
 #[derive(Debug, Default)]
 pub(super) struct FoldGraph<'dae> {
     inventory: HashMap<Node<'dae>, usize>,
+    queued: coverage::Coverage,
     nodes: Vec<Node<'dae>>,
     from_source: Vec<bool>,
     edges: Vec<Vec<usize>>,
@@ -78,12 +83,22 @@ pub(super) struct FoldGraph<'dae> {
     #[cfg(test)]
     pub(super) replayed_edges: usize,
     #[cfg(test)]
+    pub(super) skipped_interns: usize,
+    #[cfg(test)]
     pub(super) recipe_emissions: std::cell::Cell<usize>,
 }
 
 impl<'dae> FoldGraph<'dae> {
+    pub(super) fn projected_call(&self) -> Option<&ProjectedCall> {
+        self.active_reads.call.as_ref()
+    }
+
+    pub(super) fn active_call_slot(&mut self) -> Option<&mut Option<ProjectedCall>> {
+        self.active.map(|_| &mut self.active_reads.call)
+    }
+
     pub(super) fn enqueue(&mut self, node: Node<'dae>) {
-        let index = self.node_index(node);
+        let index = self.node_index(&node);
         let _inserted = self.active.is_some() && self.active_reads.edge(index);
         #[cfg(test)]
         if _inserted {
@@ -91,8 +106,8 @@ impl<'dae> FoldGraph<'dae> {
         }
     }
 
-    fn node_index(&mut self, node: Node<'dae>) -> usize {
-        if let Some(index) = self.inventory.get(&node) {
+    fn node_index(&mut self, node: &Node<'dae>) -> usize {
+        if let Some(index) = self.inventory.get(node) {
             #[cfg(test)]
             {
                 self.repeated_edges += 1;
@@ -101,7 +116,8 @@ impl<'dae> FoldGraph<'dae> {
         } else {
             let index = self.nodes.len();
             self.inventory.insert(node.clone(), index);
-            self.nodes.push(node);
+            self.queued.insert(node);
+            self.nodes.push(node.clone());
             self.from_source.push(true);
             self.edges.push(Vec::new());
             self.direct.push(None);
@@ -118,11 +134,27 @@ impl<'dae> FoldGraph<'dae> {
             self.active_reads.edges.is_empty(),
             "replay replaces no source walk"
         );
-        for node in recipe.edges.iter().cloned() {
-            let _index = self.node_index(node);
+        // If every edge is already queued, replay cannot append any nodes
+        // or change their first-occurrence order. Never skip a node body.
+        if !recipe
+            .targets
+            .as_ref()
+            .is_some_and(|targets| self.queued.contains(targets))
+        {
+            for node in recipe.edges.iter() {
+                self.node_index(node);
+            }
+        } else {
             #[cfg(test)]
-            self.active_reads.edges.push(_index);
+            {
+                self.skipped_interns += recipe.edges.len();
+                self.repeated_edges += recipe.edges.len();
+            }
         }
+        #[cfg(test)]
+        self.active_reads
+            .edges
+            .extend(recipe.edges.iter().map(|node| self.inventory[node]));
         self.direct[active] = Some(Arc::clone(&recipe.direct));
         self.from_source[active] = false;
         #[cfg(test)]
@@ -148,6 +180,7 @@ impl<'dae> FoldGraph<'dae> {
         }
         self.edges[index] = std::mem::take(&mut self.active_reads.edges);
         self.active_reads.membership.clear();
+        self.active_reads.call = None;
         self.active = None;
     }
 
@@ -180,7 +213,11 @@ impl<'dae> FoldGraph<'dae> {
             })
             .collect::<Vec<_>>()
             .into();
-        FoldRecipe { direct, edges }
+        FoldRecipe {
+            direct,
+            edges,
+            targets: None,
+        }
     }
 
     pub(super) fn replay_fragment(&mut self, recipe: &FoldRecipe<'dae>) {
@@ -237,6 +274,7 @@ impl<'dae> FoldGraph<'dae> {
                                 .as_ref()
                                 .expect("the source node finished"),
                         ),
+                        targets: coverage::Targets::new(&edges),
                         edges: edges.into(),
                     },
                 )

@@ -1,7 +1,9 @@
 //! Construct a resident graph from prepared CUDA kernel launches.
 
+mod buffers;
 mod conditional;
 
+pub use buffers::CudaBufferGraph;
 pub use conditional::{CudaGraphSection, CudaWhileGraph, CudaWhileSection};
 use std::{ffi::c_void, ptr};
 
@@ -98,6 +100,34 @@ struct GraphApi {
 }
 
 impl GraphApi {
+    fn definition<'d>(&self, driver: &'d CudaDriver) -> Result<GraphDefinition<'d>, CudaError> {
+        let mut handle = ptr::null_mut();
+        cuda_check(unsafe { (self.create)(&mut handle, 0) }, "cuGraphCreate")?;
+        Ok(GraphDefinition {
+            handle,
+            destroy: self.destroy,
+            driver,
+        })
+    }
+
+    fn executable<'d>(
+        &self,
+        driver: &'d CudaDriver,
+        definition: &GraphDefinition<'_>,
+    ) -> Result<CudaGraph<'d>, CudaError> {
+        let mut executable = ptr::null_mut();
+        cuda_check(
+            unsafe { (self.instantiate)(&mut executable, definition.handle, 0) },
+            "cuGraphInstantiateWithFlags",
+        )?;
+        Ok(CudaGraph {
+            driver,
+            executable,
+            launch: self.launch,
+            destroy: self.destroy_executable,
+        })
+    }
+
     fn load(driver: &CudaDriver) -> Result<Self, CudaError> {
         macro_rules! graph_symbol {
             ($name:literal) => {{
@@ -120,12 +150,18 @@ impl GraphApi {
     }
 }
 
-struct GraphDefinition(RawGraph, Destroy);
+struct GraphDefinition<'d> {
+    handle: RawGraph,
+    destroy: Destroy,
+    driver: &'d CudaDriver,
+}
 
-impl Drop for GraphDefinition {
+impl Drop for GraphDefinition<'_> {
     fn drop(&mut self) {
-        // The definition is scoped to the current driver's context.
-        unsafe { (self.1)(self.0) };
+        // A rebindable executable can retain its definition beyond capture.
+        let _ = self.driver.in_context::<_, CudaError>(|| {
+            cuda_check(unsafe { (self.destroy)(self.handle) }, "cuGraphDestroy")
+        });
     }
 }
 
@@ -156,6 +192,28 @@ impl CudaKernelArgument {
             Self::Boolean(value) => ptr::from_ref(value).cast_mut().cast(),
             Self::Aggregate(words) => words.as_ptr().cast_mut().cast(),
         }
+    }
+}
+
+impl CudaDriver {
+    /// Submit a single launch with the same argument storage used for a captured graph.
+    ///
+    /// # Safety
+    /// The arguments must match the kernel ABI. The caller must keep the module,
+    /// context, stream and all referenced device allocations live through completion.
+    pub unsafe fn enqueue_arguments(
+        &self,
+        function: CUfunction,
+        grid: [u32; 3],
+        block: [u32; 3],
+        stream: CUstream,
+        arguments: &[CudaKernelArgument],
+        operation: &'static str,
+    ) -> Result<(), CudaError> {
+        let mut pointers: Vec<_> = arguments.iter().map(CudaKernelArgument::pointer).collect();
+        // SAFETY: CUDA takes a snapshot of each argument on launch. The caller
+        // guarantees the argument layout and the lifetime of the device data.
+        unsafe { self.enqueue_kernel(function, grid, block, stream, &mut pointers, operation) }
     }
 }
 
@@ -302,24 +360,12 @@ impl CudaDriver {
     ) -> Result<CudaGraph<'_>, CudaError> {
         let api = GraphApi::load(self)?;
         self.in_context(|| {
-            let mut handle = ptr::null_mut();
-            cuda_check(unsafe { (api.create)(&mut handle, 0) }, "cuGraphCreate")?;
-            let definition = GraphDefinition(handle, api.destroy);
+            let definition = api.definition(self)?;
             let mut roots = Vec::new();
             for stages in sections.iter().filter(|stages| !stages.is_empty()) {
-                roots = append_stages(self, &api, handle, stages, &roots)?;
+                roots = append_stages(self, &api, definition.handle, stages, &roots)?;
             }
-            let mut executable = ptr::null_mut();
-            cuda_check(
-                unsafe { (api.instantiate)(&mut executable, definition.0, 0) },
-                "cuGraphInstantiateWithFlags",
-            )?;
-            Ok(CudaGraph {
-                driver: self,
-                executable,
-                launch: api.launch,
-                destroy: api.destroy_executable,
-            })
+            api.executable(self, &definition)
         })
     }
 }
@@ -490,6 +536,21 @@ fn add_empty(api: &GraphApi, graph: RawGraph, parents: &[RawNode]) -> Result<Raw
     Ok(node)
 }
 
+impl CudaKernelStage<'_> {
+    fn params(&self, arguments: &mut [*mut c_void]) -> KernelParams {
+        KernelParams {
+            function: self.function.0,
+            grid: self.grid,
+            block: self.block,
+            shared_bytes: self.shared_bytes,
+            arguments: arguments.as_mut_ptr(),
+            extra: ptr::null_mut(),
+            kernel: ptr::null_mut(),
+            context: ptr::null_mut(),
+        }
+    }
+}
+
 fn add_kernel(
     api: &GraphApi,
     graph: RawGraph,
@@ -505,16 +566,7 @@ fn add_kernel(
         .iter()
         .map(CudaKernelArgument::pointer)
         .collect();
-    let params = KernelParams {
-        function: stage.function.0,
-        grid: stage.grid,
-        block: stage.block,
-        shared_bytes: stage.shared_bytes,
-        arguments: arguments.as_mut_ptr(),
-        extra: ptr::null_mut(),
-        kernel: ptr::null_mut(),
-        context: ptr::null_mut(),
-    };
+    let params = stage.params(&mut arguments);
     // CUDA copies each kernel parameter value on successful node creation.
     cuda_check(
         unsafe { (api.add_kernel)(&mut node, graph, parents.as_ptr(), parents.len(), &params) },
@@ -531,13 +583,16 @@ impl CudaGraph<'_> {
     /// The stream must belong to the graph's CUDA context. The caller must
     /// coordinate accesses to resident buffers and finish before freeing them.
     pub unsafe fn enqueue(&self, stream: CUstream) -> Result<(), CudaError> {
-        self.driver.in_context(|| {
-            let launch = || unsafe { self.launch_in_context(stream) };
-            if let Some(active) = self.driver.calibration.borrow_mut().as_mut() {
-                return active.record(self.executable as usize, stream, launch);
-            }
-            launch()
-        })
+        self.driver
+            .in_context(|| unsafe { self.enqueue_current(stream) })
+    }
+
+    unsafe fn enqueue_current(&self, stream: CUstream) -> Result<(), CudaError> {
+        let launch = || unsafe { self.launch_in_context(stream) };
+        if let Some(active) = self.driver.calibration.borrow_mut().as_mut() {
+            return active.record(self.executable as usize, stream, launch);
+        }
+        launch()
     }
 
     // Same safety contract as enqueue, with this graph's context already current.

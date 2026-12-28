@@ -3,7 +3,9 @@
 
 //! Compile a held-control Modelica interval and compare its GPU state with the reference.
 use super::{
-    CallPrecision, checked, compile_with_roots, prepare_resident_target,
+    checked, compile_with_roots,
+    g1_deployment::{Policy, Program, stage},
+    machine_code::instruction_hash,
     resident_sources::{modelica, subset},
 };
 use crate::benchmark_cmd::compute::tune;
@@ -20,7 +22,6 @@ use std::{
     process::Command,
     time::Instant,
 };
-use toml::{Table, Value};
 
 #[derive(clap::Args, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Args {
@@ -67,7 +68,7 @@ pub(crate) struct Args {
     /// Schedule the full hinge tree and contact manifold by level on the warp.
     #[arg(long, requires = "tiled")]
     tree: bool,
-    /// Compile both independent CUDA entries concurrently as whole programs.
+    /// Compile two independent entries in parallel, each with one optimizer partition.
     #[arg(long,requires="tree",conflicts_with_all=["fast_check","replay"])]
     parallel_build: bool,
     /// Tune this checked deployment with N fresh builds including the baseline.
@@ -82,6 +83,14 @@ pub(crate) struct Args {
     /// Record CUDA event times for each verified split stage on the recorded ticks.
     #[arg(long,requires_all=["split","check_only"],conflicts_with_all=["compile_only","fast_check"])]
     profile_stages: bool,
+    /// Interleave the same input on an existing checked build as a timing control.
+    #[arg(long,requires_all=["profile_stages","capture"],conflicts_with_all=["profile_residency","tune"])]
+    timing_control: Option<PathBuf>,
+    /// Identify the response to launch-time residency limits on both stages.
+    #[arg(long, requires_all=["split","check_only"], conflicts_with_all=["compile_only","fast_check"])]
+    profile_residency: bool,
+    #[arg(skip)]
+    compare_residency: Option<[u32; 2]>,
     /// Add whole batches from an untimed calibration rollout to the first reference.
     #[arg(long,requires_all=["split","check_only"],conflicts_with_all=["free_only","compile_only","fast_check","warp_reference"])]
     profile_rollout: Option<PathBuf>,
@@ -117,15 +126,14 @@ pub(crate) struct Args {
     cuda_stack_bytes: Option<std::num::NonZeroU32>,
 }
 
-fn sources(root: &Path, args: &Args) -> Result<Vec<PathBuf>> {
+pub(super) fn sources(root: &Path, output: &Path, msl: &Path, full: bool) -> Result<Vec<PathBuf>> {
     let rumoca = root.join("modelica/Rumoca");
     let packs = root.join("modelica/packs/RumPakStd");
-    let msl = args.msl.as_ref().context("missing MSL root")?;
     let icons = &["package.mo", "Icons.mo"];
-    let Some(msl_package) = modelica(msl, icons).filter(|_| !args.full_source_roots) else {
-        return Ok(vec![rumoca, packs, msl.clone()]);
+    let Some(msl_package) = modelica(msl, icons).filter(|_| !full) else {
+        return Ok(vec![rumoca, packs, msl.to_owned()]);
     };
-    let local = args.output.join("sources");
+    let local = output.join("sources");
     let library = local.join("Rumoca");
     let entities = local.join("RumPakStd");
     subset(
@@ -137,6 +145,9 @@ fn sources(root: &Path, args: &Args) -> Result<Vec<PathBuf>> {
             "Collision/PyramidalContact.mo",
             "MathUtilities/package.mo",
             "MathUtilities/fusedMultiplyAdd.mo",
+            "ReinforcementLearning/package.mo",
+            "ReinforcementLearning/DiscountedWindow.mo",
+            "ReinforcementLearning/ReplayHistory.mo",
             "LieGroups/package.mo",
             "LieGroups/SO3/package.mo",
             "LieGroups/SO3/Dcm/package.mo",
@@ -156,12 +167,16 @@ fn sources(root: &Path, args: &Args) -> Result<Vec<PathBuf>> {
             "MultiBodyLie/FusedKinematics.mo",
             "MultiBodyLie/RootFrame.mo",
             "MultiBodyLie/CapsuleManifold.mo",
+            "MultiBodyLie/CapsuleLoads.mo",
             "MultiBodyLie/ColumnCholesky.mo",
             "MultiBodyLie/Integration.mo",
             "MultiBodyLie/UnilateralNewton.mo",
             "MultiBodyLie/PyramidBlocks.mo",
             "MultiBodyLie/PyramidSteps.mo",
             "MultiBodyLie/HingeSteps.mo",
+            "MultiBodyLie/HingeSensitivity.mo",
+            "MultiBodyLie/HingeObservations.mo",
+            "MultiBodyLie/HingeLoads.mo",
         ],
     )?;
     subset(
@@ -180,76 +195,6 @@ fn sources(root: &Path, args: &Args) -> Result<Vec<PathBuf>> {
     let standard = local.join("Modelica");
     subset(&msl_package, &standard, icons)?;
     Ok(vec![library, entities, standard])
-}
-
-fn stage(root: &Path, fixture: &Path, target: &Path, binding: &str, args: &Args) -> Result<()> {
-    prepare_resident_target(
-        root,
-        fixture,
-        target,
-        CallPrecision::Binary32Wide,
-        binding,
-        &[],
-    )?;
-    if args.split {
-        let entry = target.join(format!("{binding}.jinja"));
-        let printer = root.join(
-            "crates/rumoca-phase-codegen/src/templates/cuda-ode/batch/resident_pair.cu.jinja",
-        );
-        let mut combined = fs::read_to_string(&entry)?;
-        if args.tiled {
-            let templates = root.join(super::NEWTON_TEMPLATES);
-            let mut units = vec!["operators", "factor", "blocks", "solve"];
-            if args.tree {
-                combined.insert_str(0, "{% set project_primal_calls = true %}\n");
-                units.extend(["tree", "dynamics", "contacts", "assembly"]);
-            }
-            combined.push_str("\n{% macro pair_operators(fields,pair_launch) %}\n");
-            for unit in units {
-                let path = templates.join(format!("pyramid_{unit}.cuh.jinja"));
-                combined.push('\n');
-                combined.push_str(
-                    &fs::read_to_string(&path).with_context(|| path.display().to_string())?,
-                );
-            }
-            combined.push_str("\n{% endmacro %}\n");
-        }
-        combined.push('\n');
-        combined.push_str(&fs::read_to_string(printer)?);
-        fs::write(entry, combined)?;
-    }
-    let path = target.join("target.toml");
-    let mut manifest: Table = fs::read_to_string(&path)?.parse()?;
-    manifest.remove("partials");
-    if let Some(policy) = args.integer_deployment.as_deref() {
-        manifest["specialization"]["integer_deployment"] = Value::String(policy.to_owned());
-    }
-    manifest.insert("cuda_packed_calls".into(), Value::Boolean(true));
-    if let Some(path) = &args.deployment {
-        let overrides: Table = fs::read_to_string(path)?.parse()?;
-        ensure!(
-            overrides.len() == 1
-                && overrides
-                    .get("cuda_maps")
-                    .and_then(Value::as_table)
-                    .is_some_and(|v| v.contains_key("pair")),
-            "ordered split deployment requires only a [cuda_maps.pair] policy"
-        );
-        manifest.extend(overrides);
-    }
-    if args.warp_maps {
-        manifest.insert(
-            "cuda_maps".into(),
-            Value::Table(
-                "min_points = 16\nwarp_scratch_bytes = 24576\nwarp_local_bytes = 16384".parse()?,
-            ),
-        );
-    }
-    let files = manifest["files"].as_array_mut().context("CUDA files")?;
-    files.retain(|file| file["path"].as_str() == Some(binding));
-    ensure!(files.len() == 1, "expected one CUDA entry");
-    fs::write(path, toml::to_string(&manifest)?)?;
-    Ok(())
 }
 
 fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
@@ -276,16 +221,38 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
     } else {
         ("g1_owners.cuh", "G1ConstrainedInterval")
     };
-    stage(root, &fixture, &args.output.join("target"), binding, args)?;
+    let program = match (args.tree, args.tiled, args.split) {
+        (true, _, _) => Program::Tree,
+        (_, true, _) => Program::Tiles,
+        (_, _, true) => Program::Split,
+        _ => Program::Single,
+    };
+    stage(
+        root,
+        &fixture,
+        &args.output.join("target"),
+        binding,
+        Policy {
+            program,
+            integer: args.integer_deployment.as_deref(),
+            deployment: args.deployment.as_deref(),
+            warp_maps: args.warp_maps,
+        },
+    )?;
     compile_with_roots(
         compiler,
         &args.output,
         &fixture,
         model,
-        &sources(root, args)?
-            .iter()
-            .map(PathBuf::as_path)
-            .collect::<Vec<_>>(),
+        &sources(
+            root,
+            &args.output,
+            args.msl.as_deref().context("missing MSL root")?,
+            args.full_source_roots,
+        )?
+        .iter()
+        .map(PathBuf::as_path)
+        .collect::<Vec<_>>(),
     )?;
     let generated = start.elapsed().as_secs_f64();
     if args.parallel_build {
@@ -325,6 +292,12 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
 
 pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     ensure!(
+        !args.profile_residency
+            || args.tune.is_some()
+            || (args.profile_stages && args.capture.is_some()),
+        "--profile-residency requires --tune or both --profile-stages and --capture"
+    );
+    ensure!(
         args.profile_rollout.is_none()
             || args.tune.is_some()
             || (args.profile_stages && args.capture.is_some()),
@@ -339,18 +312,31 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
             baseline: args.deployment.as_deref().context("missing deployment")?,
             device: args.tune_device.as_deref(),
         };
-        return request.search(|dir, config| {
+        return request.search(|dir, sample| {
             let mut measured = args.clone();
-            measured.output = dir.join("build");
-            measured.deployment = Some(config.to_owned());
             measured.tune = None;
             measured.profile_stages = true;
+            measured.profile_residency = false;
+            match sample {
+                tune::Sample::Compile { target, calibrate } => {
+                    measured.output = dir.join("build");
+                    measured.deployment = Some(target.to_owned());
+                    measured.profile_residency = args.profile_residency && calibrate;
+                    measured.timing_control =
+                        (!calibrate).then(|| args.output.join("trial-000/build"));
+                }
+                tune::Sample::Replay { build, limits } => {
+                    measured.output = build.to_owned();
+                    measured.deployment = None;
+                    measured.compare_residency = Some(limits);
+                }
+            }
             for (i, path) in std::iter::once(&args.reference)
                 .chain(&args.tune_reference)
                 .enumerate()
             {
                 measured.reference = path.clone();
-                measured.replay = i > 0;
+                measured.replay = measured.compare_residency.is_some() || i > 0;
                 measured.capture = Some(dir.join(format!("capture{i}")));
                 execute(root, &measured)?;
                 measured.profile_rollout = None;
@@ -361,7 +347,13 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     execute(root, args)
 }
 
-fn resolve_modules(root: &Path, args: &Args) -> Result<(PathBuf, Option<PathBuf>)> {
+struct Modules {
+    cubin: PathBuf,
+    consumer: Option<PathBuf>,
+    digest: String,
+}
+
+fn resolve_modules(root: &Path, args: &Args) -> Result<Modules> {
     let cubin = args.output.join(if args.trace_build.is_some() {
         "control.cubin"
     } else if args.contact_check {
@@ -383,6 +375,15 @@ fn resolve_modules(root: &Path, args: &Args) -> Result<(PathBuf, Option<PathBuf>
     let mut digest = hash(&cubin)?;
     if second {
         let other = hash(&consumer)?;
+        for (module, entry) in [
+            (&cubin, "G1Split_producer"),
+            (&consumer, "G1Split_consumer"),
+        ] {
+            println!(
+                "{entry} instructions SHA-256 {}",
+                instruction_hash(module, entry)?
+            );
+        }
         println!("G1 producer SHA-256 {digest} consumer SHA-256 {other}");
         digest = format!(
             "{:x}",
@@ -390,7 +391,11 @@ fn resolve_modules(root: &Path, args: &Args) -> Result<(PathBuf, Option<PathBuf>
         );
     }
     println!("G1 native cubin SHA-256 {digest}");
-    Ok((cubin, second.then_some(consumer)))
+    Ok(Modules {
+        cubin,
+        consumer: second.then_some(consumer),
+        digest,
+    })
 }
 
 fn execute(root: &Path, args: &Args) -> Result<()> {
@@ -415,7 +420,11 @@ fn execute(root: &Path, args: &Args) -> Result<()> {
     } else {
         g1::inspect(&args.reference, worlds, false)?.cases
     };
-    let (cubin, consumer) = resolve_modules(root, args)?;
+    let Modules {
+        cubin,
+        consumer,
+        digest,
+    } = resolve_modules(root, args)?;
     if args.compile_only {
         return Ok(());
     }
@@ -453,12 +462,30 @@ fn execute(root: &Path, args: &Args) -> Result<()> {
     if args.split {
         runner.arg("--split");
     }
-    if args.profile_stages {
-        runner.arg("--profile-stages");
+    let mut control = String::from("-");
+    if let Some(output) = &args.timing_control {
+        let mut baseline = args.clone();
+        baseline.replay = true;
+        baseline.output.clone_from(output);
+        let files = resolve_modules(root, &baseline)?;
+        runner.arg("--control-cubin").arg(files.cubin);
+        if let Some(consumer) = files.consumer {
+            runner.arg("--control-consumer").arg(consumer);
+        }
+        control = files.digest;
     }
-    if let Some(path) = &args.profile_rollout {
-        runner.arg("--profile-rollout").arg(path);
+    profile_flags(&mut runner, args);
+    diagnostic_flags(&mut runner, args);
+    checked(&mut runner)?;
+    if args.profile_stages
+        && let Some(dir) = &args.capture
+    {
+        fs::write(dir.join("images.tsv"), format!("{digest}\t{control}\n"))?;
     }
+    Ok(())
+}
+
+fn diagnostic_flags(runner: &mut Command, args: &Args) {
     if args.warp_maps {
         runner.arg("--warp-maps");
     }
@@ -489,5 +516,21 @@ fn execute(root: &Path, args: &Args) -> Result<()> {
     if let Some(bytes) = args.cuda_stack_bytes {
         runner.arg("--cuda-stack-bytes").arg(bytes.to_string());
     }
-    checked(&mut runner)
+}
+
+fn profile_flags(runner: &mut Command, args: &Args) {
+    if args.profile_stages {
+        runner.arg("--profile-stages");
+    }
+    if args.profile_residency {
+        runner.arg("--profile-residency");
+    }
+    if let Some(limits) = args.compare_residency {
+        runner
+            .arg("--compare-residency")
+            .args(limits.map(|x| x.to_string()));
+    }
+    if let Some(path) = &args.profile_rollout {
+        runner.arg("--profile-rollout").arg(path);
+    }
 }

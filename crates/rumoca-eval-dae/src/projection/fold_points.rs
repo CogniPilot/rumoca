@@ -44,12 +44,28 @@ impl<'dae> Projection<'_, 'dae> {
             // summary records once each in first-occurrence order. A `while`
             // loop compacted to `for w in 1:B loop if c then S end if` is such
             // a fold whenever its body never reads `w`.
-            if pass == 0 && !self.read_binder_within(reads, domain) {
+            if pass == 0
+                && (!self.read_binder_within(reads, domain) || !self.uses_binder_value(domain))
+            {
                 break;
             }
         }
         self.forget_binder_reads_within(reads, domain);
         Ok(())
+    }
+
+    /// A nested fold records its entire enclosing point for replay, even
+    /// when its outer loop is a compacted while with an unused counter.
+    /// Such a key change cannot affect the result. Only an explicit Binder
+    /// coordinate can observe that counter, including through a conditional
+    /// subscript. Index the whole checked arena once so that the proof also
+    /// covers deferred reads in nested folds and shared expressions.
+    fn uses_binder_value(&mut self, domain: dae::DomainId<'dae>) -> bool {
+        let referenced = self
+            .cache
+            .bound_values
+            .get_or_insert_with(|| bound_values(self.view));
+        referenced[domain.index() as usize]
     }
 
     /// Whether a binder value read since `reads` belongs to `domain` or a
@@ -80,4 +96,18 @@ impl<'dae> Projection<'_, 'dae> {
         kept.dedup();
         self.binder_reads.extend(kept);
     }
+}
+
+fn bound_values(view: dae::DaeView<'_>) -> Box<[bool]> {
+    let mut referenced = vec![false; view.domain_count()];
+    for index in 0..view.expression_count() {
+        let id = view.expression_id(index).expect("checked expression index");
+        let node = view.expression(id).expect("checked expression");
+        if let dae::ExpressionOperation::Coordinate(dae::CoordinateView::Binder(binder)) =
+            node.operation()
+        {
+            referenced[binder.domain().index() as usize] = true;
+        }
+    }
+    referenced.into_boxed_slice()
 }

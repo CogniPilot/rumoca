@@ -8,6 +8,8 @@
 //! per cut suffices. For N steps and maximum span M this takes O(NM) time
 //! and O(N) space, independent of the number of possible partitions.
 
+pub mod profile;
+pub mod retention;
 #[cfg(test)]
 mod tests;
 

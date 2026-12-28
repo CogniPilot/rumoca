@@ -22,9 +22,9 @@ package Collision "Collision shapes, the scene tables and contact points between
   // functions that read them.
   //
   // maxPoints gives an upper bound on the number of points for each kind pair. Zero marks an
-  // unsupported pair. The shared shapePair dispatch supplies one witness for finite pairs, and
-  // pairWrenches returns the balanced wrenches. Plane contacts are sampled against fixed world
-  // planes. An enabled pair without geometry raises an assertion.
+  // unsupported pair. finitePairWrenches uses a manifold for boxes and a single shapePair witness
+  // for other supported finite pairs. Plane contacts are sampled against fixed world planes.
+  // An enabled pair without geometry raises an assertion.
   //
   // Where two centres coincide the line between them gives no normal. Two spheres then take the
   // world z axis by convention. A capsule has an axis, so a point on its centreline takes a normal

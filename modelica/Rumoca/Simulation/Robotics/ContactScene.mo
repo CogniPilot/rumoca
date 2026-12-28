@@ -9,7 +9,7 @@ partial model ContactScene "The static shapes of the world, the materials and th
   parameter ShapeKind staticKind[nStatic] = fill(ShapeKind.Plane, nStatic)
     "Kind of each fixed shape";
   parameter Real staticR[nStatic, 3](each unit = "m") = zeros(nStatic, 3) "Origin of each static shape, world frame";
-  parameter Real staticT[nStatic, 3, 3] = {identity(3) for i in 1:nStatic}
+  parameter Real staticT[nStatic, 3, 3] = fill([1.0,0,0;0,1,0;0,0,1], nStatic)
     "Rotation from the world frame to each static shape's frame";
   parameter Real staticSize[nStatic, 3](each unit = "m") = zeros(nStatic, 3)
     "Dimensions of each static shape; their meaning is given by the kind";

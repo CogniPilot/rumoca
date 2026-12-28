@@ -190,7 +190,10 @@ fn prove_write_domain<'dae>(
     })
 }
 
-fn transparent<'dae>(view: dae::DaeView<'dae>, mut value: dae::ExprId<'dae>) -> dae::ExprId<'dae> {
+pub(super) fn transparent<'dae>(
+    view: dae::DaeView<'dae>,
+    mut value: dae::ExprId<'dae>,
+) -> dae::ExprId<'dae> {
     while let dae::ExpressionOperation::FunctionValue { definition, .. } = view
         .expression(value)
         .expect("construction-owned expression resolves")

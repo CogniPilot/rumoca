@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<hcdf version="1.0" name="arm">
+  <comp name="base" role="parent">
+    <visual name="stand">
+      <geometry><cylinder><radius>0.2</radius><length>0.4</length></cylinder></geometry>
+      <color name="slate"/>
+    </visual>
+  </comp>
+  <comp name="arm">
+    <inertial>
+      <mass>0.4</mass>
+      <inertia_origin xyz="0.25 0 0"/>
+      <inertia>0.01 0 0 0.02 0 0.02</inertia>
+    </inertial>
+    <visual name="forearm">
+      <pose xyz="0.25 0 0"/>
+      <geometry><box><size>0.6 0.13 0.08</size></box></geometry>
+      <color name="ochre"/>
+    </visual>
+    <collision name="forearm">
+      <pose xyz="0.25 0 0"/>
+      <geometry><box><size>0.6 0.13 0.08</size></box></geometry>
+    </collision>
+  </comp>
+  <joint name="elbow" type="revolute">
+    <parent comp="base"/>
+    <child comp="arm"/>
+    <origin xyz="0 0 0.25"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-1" upper="1" effort="20" velocity="3"/>
+  </joint>
+  <color name="slate" rgba="0.14 0.20 0.30 1"/>
+  <color name="ochre" rgba="0.93 0.52 0.08 1"/>
+</hcdf>

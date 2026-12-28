@@ -42,9 +42,11 @@ use std::rc::Rc;
 use rumoca_ir_solve as solve;
 
 use crate::fmi_me::ode_driver::{ContinuousOde, OdeDriveError, OdeInterval, integrate_ode};
-use crate::runtime::iterative_solve::{GmresConfig, gmres};
+use crate::runtime::iterative_solve::{GmresConfig, gmres_with_start};
 use crate::runtime::solve_ops::RuntimeSolveError;
-use crate::runtime::solve_runtime::SolveRuntime;
+use crate::runtime::solve_runtime::{
+    AlgebraicLinearization, ReferenceReverseExecution, SolveRuntime,
+};
 use crate::runtime::trajectory::{
     PluginBuilder, QuadratureIntegrand, TrajectoryError, TrajectoryProblem,
     forward_sensitivity_trajectory, invalid_request,
@@ -488,13 +490,78 @@ impl AdjointOde {
                 .runtime
                 .full_solver_y(t, &x, &problem.params, settle.tol, settle.max_iters)?;
         let c = self.objective.running_gradient(t, &y);
-        let (state_cotangent, parameter_cotangent) =
-            total_cotangent(&problem.runtime, t, &y, &problem.params, &state[..n], &c)?;
+        let (state_cotangent, parameter_cotangent) = total_cotangent(
+            &problem.runtime.prepare_reverse_sensitivity()?,
+            t,
+            &y,
+            &problem.params,
+            &state[..n],
+            &c,
+        )?;
         out[..n].copy_from_slice(&state_cotangent);
         for (slot, parameter) in out[n..].iter_mut().zip(problem.parameters()) {
             *slot = parameter_cotangent[parameter.slot];
         }
         Ok(())
+    }
+}
+
+impl SolveRuntime {
+    /// Local transpose of the state RHS, including the algebraic projection.
+    ///
+    /// Returns cotangents for independent states and parameter slots (including
+    /// inputs), in that order. The row programs differentiate the active branch
+    /// at this point only. For an objective over time use
+    /// [`adjoint_objective_gradient`] with a checked [`TrajectoryProblem`].
+    pub fn projected_rhs_vjp(
+        &self,
+        lin: AlgebraicLinearization<'_>,
+        state: &[f64],
+        lambda: &[f64],
+    ) -> Result<(Vec<f64>, Vec<f64>), TrajectoryError> {
+        self.prepare_reverse_sensitivity()?
+            .projected_rhs_vjp(lin, state, lambda)
+    }
+}
+
+impl ReferenceReverseExecution<'_> {
+    /// Apply [SolveRuntime::projected_rhs_vjp] with this reference sweep's
+    /// prepared call helpers.
+    pub fn projected_rhs_vjp(
+        &self,
+        lin: AlgebraicLinearization<'_>,
+        state: &[f64],
+        lambda: &[f64],
+    ) -> Result<(Vec<f64>, Vec<f64>), TrajectoryError> {
+        let runtime = self.runtime();
+        let n = runtime.state_count();
+        let p = runtime.model().problem.layout.p_scalars();
+        if state.len() != n || lambda.len() != n || lin.params.len() != p {
+            return Err(invalid_request(format!(
+                "projected RHS VJP expects {n} states, {n} cotangents and {p} parameter slots, got {}, {} and {}",
+                state.len(),
+                lambda.len(),
+                lin.params.len()
+            )));
+        }
+        if !lambda.iter().all(|v| v.is_finite()) {
+            return Err(invalid_request("non-finite RHS cotangent"));
+        }
+        let y = runtime.full_solver_y(
+            lin.t,
+            state,
+            lin.params,
+            lin.settle.tol,
+            lin.settle.max_iters,
+        )?;
+        let c = vec![0.0; runtime.solver_count()];
+        let (dx, dp) = total_cotangent(self, lin.t, &y, lin.params, lambda, &c)?;
+        if !dx.iter().chain(&dp).all(|v| v.is_finite()) {
+            return Err(TrajectoryError::LinearSolve {
+                reason: "non-finite projected RHS cotangent".into(),
+            });
+        }
+        Ok((dx, dp))
     }
 }
 
@@ -506,13 +573,14 @@ impl AdjointOde {
 /// remaining state and parameter blocks are then the total derivatives through
 /// the projection.
 pub(crate) fn total_cotangent(
-    runtime: &SolveRuntime,
+    reverse: &ReferenceReverseExecution<'_>,
     t: f64,
     y: &[f64],
     params: &[f64],
     lambda: &[f64],
     c: &[f64],
 ) -> Result<(Vec<f64>, Vec<f64>), TrajectoryError> {
+    let runtime = reverse.runtime();
     let n = runtime.state_count();
     let solver = runtime.solver_count();
     let width = solver + runtime.model().problem.layout.p_scalars();
@@ -520,26 +588,27 @@ pub(crate) fn total_cotangent(
     full[..n].copy_from_slice(lambda);
     let mut out = vec![0.0; width];
     if solver > n {
-        runtime.apply_steady_residual_transpose(t, y, params, &full, &mut out)?;
+        reverse.apply_steady_residual_transpose(t, y, params, &full, &mut out)?;
         let rhs: Vec<f64> = (n..solver).map(|k| -(out[k] + c[k])).collect();
         let mut basis = vec![0.0; solver];
         let mut transposed = vec![0.0; width];
-        let multipliers = gmres(
+        let multipliers = gmres_with_start(
             |v: &[f64], result: &mut [f64]| -> Result<(), RuntimeSolveError> {
                 basis[n..].copy_from_slice(v);
-                runtime.apply_steady_residual_transpose(t, y, params, &basis, &mut transposed)?;
+                reverse.apply_steady_residual_transpose(t, y, params, &basis, &mut transposed)?;
                 result.copy_from_slice(&transposed[n..solver]);
                 Ok(())
             },
             &rhs,
             GmresConfig::default(),
+            |mu| reverse.seed_algebraic_transpose(t, y, params, &rhs, mu),
         )
         .map_err(|error| TrajectoryError::LinearSolve {
             reason: format!("the algebraic cotangent solve failed: {error}"),
         })?;
         full[n..].copy_from_slice(&multipliers);
     }
-    runtime.apply_steady_residual_transpose(t, y, params, &full, &mut out)?;
+    reverse.apply_steady_residual_transpose(t, y, params, &full, &mut out)?;
     let state_cotangent = (0..n).map(|i| out[i] + c[i]).collect();
     Ok((state_cotangent, out[solver..].to_vec()))
 }
@@ -610,7 +679,7 @@ pub fn adjoint_objective_gradient(
 
     // Terminal cotangent: lambda(T) and the explicit-parameter part of h.
     let (lambda_end, terminal_parameter) = total_cotangent(
-        &problem.runtime,
+        &problem.runtime.prepare_reverse_sensitivity()?,
         config_end(problem),
         &y_end,
         &problem.params,

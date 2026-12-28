@@ -1,0 +1,23 @@
+[package]
+name = "rumoca-import-sdf"
+description = "SDFormat to Modelica importer for Gazebo robots"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+rumoca-core = { workspace = true }
+anyhow = { workspace = true }
+glam = { workspace = true }
+rumoca-import-robot = { workspace = true }
+roxmltree = { workspace = true }
+hcdformat = { workspace = true, features = ["sdf"] }
+rumoca-import-hcdf = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

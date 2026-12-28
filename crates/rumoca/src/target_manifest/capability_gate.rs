@@ -178,11 +178,14 @@ fn validate_lowered_solve_export(
     let selected = manifest.specialization.as_ref();
     let target = selected.unwrap_or(&default_profile);
     let calls = rumoca_phase_codegen::CudaLaneCalls {
+        differentiation: manifest.differentiation.as_ref(),
         packed: selected.filter(|_| manifest.cuda_packed_calls),
         maps: manifest
             .cuda_maps
             .as_ref()
-            .filter(|launch| launch.min_points != 0 || launch.pair.is_some())
+            .filter(|launch| {
+                launch.min_points != 0 || launch.pair.is_some() || launch.inline_copy_bytes != 0
+            })
             .map(|launch| (target, launch)),
         local_arrays: selected.filter(|_| manifest.cuda_local_arrays),
     };

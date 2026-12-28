@@ -32,6 +32,7 @@
 - [Solvers and Accuracy](./simulation/solvers.md)
 - [Interactive Simulation](./simulation/interactive.md)
 - [Entity-Component-System Worlds and Viewers](./simulation/ecs-worlds.md)
+- [Import a Robot into an ECS World](./simulation/importing-robots.md)
 - [Driving a Session over stdio](./simulation/stdio-session.md)
 - [Reusable Booster Autonomous Landing](./simulation/reusable-booster-landing.md)
 - [Inspecting and Debugging Models](./simulation/inspect.md)

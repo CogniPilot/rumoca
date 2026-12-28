@@ -81,7 +81,7 @@ fn serve(
     requests: impl Iterator<Item = Request>,
 ) -> Result<usize> {
     let module = driver.load_cubin(&setup.cubin)?;
-    let blas = Blas::open(driver, &setup.blas)?;
+    let blas = Blas::open(driver, &setup.blas, true)?;
     let memory = Workspace::new(driver, &setup.net, setup.rows, setup.plan)?;
     let graph = train::build(
         driver,

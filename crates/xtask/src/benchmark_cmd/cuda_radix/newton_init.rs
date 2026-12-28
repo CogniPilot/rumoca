@@ -15,11 +15,11 @@ use super::{
     prepare_target,
 };
 use crate::benchmark_cmd::cuda_builds::{self as builds, BuildOptions, Builds};
+use crate::benchmark_cmd::numpy::{Format, read_field};
 use crate::benchmark_cmd::training_samples::time_arm;
 use anyhow::{Context, Result, ensure};
 use std::{
     env, fs,
-    io::Read,
     path::{Path, PathBuf, absolute},
     process::Command,
     time::Instant,
@@ -821,30 +821,6 @@ fn search_artifact(output: &Path) -> Result<(PathBuf, Vec<String>)> {
     Ok((cubin, layout))
 }
 
-#[derive(Clone, Copy)]
-enum Format {
-    Bool,
-    F32,
-    I32,
-    WideI32,
-    U64,
-    F64,
-    I64,
-}
-
-impl Format {
-    fn numpy(self) -> (&'static str, usize) {
-        match self {
-            Self::Bool => ("|b1", 1),
-            Self::F32 => ("<f4", 4),
-            Self::I32 | Self::WideI32 => ("<i4", 4),
-            Self::U64 => ("<u8", 8),
-            Self::F64 => ("<f8", 8),
-            Self::I64 => ("<i8", 8),
-        }
-    }
-}
-
 impl solver::Kernels<'_> {
     fn stage_fixture(
         &self,
@@ -1288,51 +1264,6 @@ fn write_field(
     let payload = read_field(zip, name, format, shape)?;
     fs::write(target.join(format!("{name}.bin")), payload)?;
     Ok(())
-}
-
-fn read_field(
-    zip: &mut ZipArchive<fs::File>,
-    name: &str,
-    format: Format,
-    shape: &[usize],
-) -> Result<Vec<u8>> {
-    let mut entry = zip
-        .by_name(&format!("{name}.npy"))
-        .with_context(|| format!("missing field {name}"))?;
-    let (descr, width) = format.numpy();
-    let mut prefix = [0; 10];
-    entry.read_exact(&mut prefix)?;
-    ensure!(
-        &prefix[..8] == b"\x93NUMPY\x01\x00",
-        "unexpected NumPy format for {name}"
-    );
-    let header_size = usize::from(u16::from_le_bytes([prefix[8], prefix[9]]));
-    let mut header = vec![0; header_size];
-    entry.read_exact(&mut header)?;
-    let tuple = shape
-        .iter()
-        .map(usize::to_string)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let comma = if shape.len() == 1 { "," } else { "" };
-    let expected =
-        format!("{{'descr': '{descr}', 'fortran_order': False, 'shape': ({tuple}{comma}), }}");
-    ensure!(
-        std::str::from_utf8(&header)?.trim() == expected,
-        "unexpected shape or storage for {name}"
-    );
-    let mut payload = vec![0; shape.iter().product::<usize>() * width];
-    entry.read_exact(&mut payload)?;
-    ensure!(entry.read(&mut [0])? == 0, "extra data in {name}");
-    if matches!(format, Format::WideI32) {
-        payload = payload
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|&word| i64::from(i32::from_le_bytes(word)).to_le_bytes())
-            .collect();
-    }
-    Ok(payload)
 }
 
 #[cfg(test)]

@@ -1,0 +1,27 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation. #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_WALK" %}
+{%- set signatures = [
+    ("RESET", ["real"], [[187]], "real", [304], false),
+    ("STIMULI", ["real"], [[83]], "real", [104], false),
+    ("SCHEDULE", ["real"], [[]], "real", [30], false),
+    ("HISTORY", ["real"], [[5]], "real", [], false),
+    ("TIMELINE", ["real","real","real"], [[9],[4],[11]], "real", [18], false),
+    ("RESET_OBS", ["real"], [[304]], "real", [170], false),
+    ("CREDIT", ["real","real","real"], [[3],[6],[2]], "real", [7], false),
+    ("FEEDBACK", ["real","real","real","real"], [[3],[100],[170],[93]], "real", [360], false),
+    ("STRIDE", ["real","real","real","real"], [[131],[2],[2],[]], "real", [4], false),
+    ("CLOCK", ["real"], [[9]], "real", [18], false),
+    ("REFERENCE", ["real"], [[627]], "real", [6], false),
+    ("COMMAND", ["real","real","real","real","real"], [[29],[29],[29],[29],[]], "real", [29], false),
+    ("FINISH", ["real","real","real","real","real"], [[627],[72],[18],[6],[97]], "real", [360], false),
+    ("ACCUMULATE", ["real","real","real","real","real"], [[71],[29],[29],[29],[60]], "real", [131], false)
+] %}
+{%- set reverse_operators = ["COMMAND","FINISH"] %}
+{%- if not window_only|default(false) %}
+  {%- set signatures = signatures + [
+    ("EVALUATE", ["real","real","real","real"], [[627],[72],[18],[6]], "real", [225], false)
+  ] %}
+  {%- set reverse_operators = reverse_operators + ["EVALUATE"] %}
+{%- endif %}

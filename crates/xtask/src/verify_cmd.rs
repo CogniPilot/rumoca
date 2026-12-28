@@ -17,6 +17,7 @@ mod parity_sweep;
 #[cfg(test)]
 mod parity_sweep_tests;
 mod rf_reference;
+mod robot_import;
 mod template_runtime_groups;
 #[cfg(test)]
 mod template_runtime_tests;
@@ -604,6 +605,8 @@ pub(crate) enum VerifyCommand {
     GpuExecutionTime(bench::gpu_execution_time::Args),
     /// Run the pinned MicroDuck CUDA replay and optionally compare it against Warp.
     MicroduckCuda(Box<bench::microduck_cuda::MicroduckCudaArgs>),
+    /// Import and simulate articulated robots, optionally checking upstream references.
+    RobotImport(robot_import::Args),
     /// Run pinned external NablaEngine, Warp and motion tracking references.
     Nabla(bench::nabla::Args),
     /// Acquire or reduce both process orders for the four-tick G1 forward workload.
@@ -868,6 +871,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::EphemerisBenchmark(args) => bench::ephemeris::run(root, &args),
         VerifyCommand::GpuExecutionTime(args) => bench::gpu_execution_time::run(root, &args),
         VerifyCommand::MicroduckCuda(args) => bench::microduck_cuda::run(root, *args),
+        VerifyCommand::RobotImport(args) => robot_import::run(root, &args),
         VerifyCommand::Nabla(args) => bench::nabla::run(&args),
         VerifyCommand::G1Pair(args) => bench::nabla::g1::samples::run(root, &args),
         VerifyCommand::TrainingSamples(args) => bench::training_samples::run(&args),

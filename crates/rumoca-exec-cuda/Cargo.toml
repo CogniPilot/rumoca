@@ -12,6 +12,11 @@ name = "actor_update"
 path = "examples/actor_regression/bridge.rs"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "g1_tracking"
+path = "examples/g1_tracking.rs"
+crate-type = ["cdylib"]
+
 [dependencies]
 libloading = { workspace = true }
 object = { version = "0.37", default-features = false, features = ["elf", "read_core", "std"] }
@@ -20,7 +25,9 @@ thiserror = { workspace = true }
 [dev-dependencies]
 clap = { workspace = true }
 rumoca-pass-schedule = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
+toml = { workspace = true }
 
 [lints]
 workspace = true

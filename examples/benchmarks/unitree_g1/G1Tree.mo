@@ -48,18 +48,27 @@ model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
     data := cat(1,{D.bodyMass[i]},center,D.principal[i,:],D.inertiaOrientation[i,:]);
   end bodyData;
 
-  function jointData "Actuator, hinge limit and inertia parameters of one joint"
+  function jointLaw "Actuator, hinge limit and inertia parameters of one joint"
     input Integer i;
     input Real qv[3] "Angle, angular velocity and commanded angle";
+    input Boolean affine;
     output Real data[6];
   protected
     Real command, demanded, effort, limit[2];
   algorithm
     command := min(D.controlRange[i,2],max(D.controlRange[i,1],qv[3]));
-    demanded := fma(D.kp[i],command-qv[1],-D.kd[i]*qv[2]);
+    demanded := H.pdDemand(D.kp[i],D.kd[i],qv[1],qv[2],command,affine);
     effort := min(D.effortLimit[i],max(-D.effortLimit[i],demanded))-D.damping[i]*qv[2];
     limit := H.limit(qv[1],D.jointRange[i,:]);
     data := {effort,D.armature[i],limit[1],limit[2],D.hingeInvWeight[i],D.bodyInvWeight[i+1]};
+  end jointLaw;
+
+  function jointData
+    input Integer i;
+    input Real qv[3];
+    output Real data[6];
+  algorithm
+    data := jointLaw(i,qv,false);
   end jointData;
 
   function baseAxes
@@ -117,6 +126,7 @@ model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
   input Real sampleValues[18] = ones(18);
   input Integer index(min=1,max=29) = 1;
   input Boolean plane = false;
+  input Boolean regularize = false;
   output Real initializeResult[16];
   output Real hingeDataResult[15];
   output Real bodyDataResult[11];
@@ -165,7 +175,7 @@ equation
     jacobianResult = H.jacobian(sample(sampleValues[1:6]),sample(sampleValues[2:4]),sample(sampleValues[3:5]),sample(sampleValues[4:12]),sample(sampleValues[5]));
     geomPoseResult = H.geomPose(sample(sampleValues[1:7]),sample(sampleValues[2:10]));
     candidateResult = H.candidate(sample(sampleValues[1:4]),sample(sampleValues[2:5]),sample(plane));
-    manifoldResult = H.manifold(sample(sampleValues[1:8]),sample(sampleValues[2:9]),sample(plane));
+    manifoldResult = H.manifold(sample(sampleValues[1:8]),sample(sampleValues[2:9]),sample(plane),sample(regularize));
     inverseWeightResult = H.inverseWeight(sample(sampleValues[1:2]),sample(sampleValues[2]),sample(plane));
   end when;
 end G1Tree;

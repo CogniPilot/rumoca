@@ -14,7 +14,9 @@ pub(crate) mod binned;
 pub(crate) mod counter;
 pub(crate) mod free_prefix;
 mod g1;
+mod g1_deployment;
 mod g1_ppo;
+mod g1_pullback;
 mod machine_code;
 mod mass_layout;
 mod microduck_policy;
@@ -70,6 +72,9 @@ pub(crate) enum CudaCommand {
     /// Build the SONIC 089 task signals shared by MJLab and native PPO.
     #[command(name = "cuda-mjlab-signals")]
     MjlabSignals(Args),
+    /// Build the standalone GPU sampling kernels shared by PPO and first-order learning.
+    #[command(name = "cuda-policy-sampler")]
+    PolicySampler(mjlab_policy::SamplerArgs),
     /// Check a Modelica PPO update against the pinned MJLab actor, critic and optimizer.
     #[command(name = "cuda-mjlab-policy")]
     MjlabPolicy(mjlab_policy::PolicyArgs),
@@ -82,6 +87,9 @@ pub(crate) enum CudaCommand {
     /// Replay G1 Modelica forward dynamics against a pinned NablaEngine capture.
     #[command(name = "cuda-g1")]
     G1(g1::Args),
+    /// Check device pullbacks against central differences of the same compiled dynamics operators.
+    #[command(name = "cuda-g1-pullback")]
+    G1Pullback(Box<g1_pullback::Args>),
     /// Compile the Modelica action-target operators and replay a captured gradient batch.
     #[command(name = "cuda-action-targets")]
     ActionTargets(action_targets::Args),
@@ -109,6 +117,7 @@ impl CudaCommand {
             Self::Counter(args) => counter::run(root, args),
             Self::Binned(args) => binned::run(root, args),
             Self::G1(args) => g1::run(root, args),
+            Self::G1Pullback(args) => g1_pullback::run(root, args),
             Self::ActionTargets(args) => action_targets::run(root, args),
             Self::G1Ppo(args) => g1_ppo::run(root, args),
             Self::SonicFreePrefix(args) => free_prefix::run(root, args),
@@ -126,6 +135,7 @@ impl CudaCommand {
                     CallPrecision::Binary32Wide,
                 )
             }
+            Self::PolicySampler(args) => args.compile(root),
             Self::MjlabPolicy(args) => mjlab_policy::run(root, args),
             Self::MassLayout(args) => mass_layout::run(root, args),
             Self::SonicNewtonInit(args) => newton_init::run(root, args),

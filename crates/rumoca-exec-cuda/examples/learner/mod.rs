@@ -10,6 +10,7 @@ use rumoca_exec_cuda::{
     CUdeviceptr, CUmodule, CUstream, CudaDriver, CudaGraph, CudaGraphStage,
     CudaKernelArgument as Arg, CudaKernelStage,
 };
+use rumoca_pass_schedule::worksharing::grid::Partition;
 use std::{
     cell::Cell,
     error::Error,
@@ -272,6 +273,7 @@ impl Buffers {
         module: CUmodule,
         noise: CUdeviceptr,
         steps: std::ops::RangeInclusive<u32>,
+        gradient: Partition,
     ) -> Result<CudaGraph<'d>> {
         // WarpUpdate captures all epochs on one stream. Each predict after
         // epoch one reads the weights written by the preceding Adam node.
@@ -280,21 +282,21 @@ impl Buffers {
             // Freeze this rollout's actor and critic before the first Adam mutation.
             nodes.push(copy(self.weights, self.old, BYTES));
         }
-        let gradient_width = gradient_profile::selected_width();
         let stages: Vec<_> = steps.flat_map(|step| self.epoch(step, noise)).collect();
         let parents: Vec<_> = (0..stages.len()).collect();
         for (name, cells, arguments) in &stages {
             let i = nodes.len();
-            let threads = match (*name, *cells) {
-                (_, 1) => 1,
-                ("gradient", _) => gradient_width,
-                _ => 128,
+            let (blocks, threads) = match (*name, *cells) {
+                ("gradient", PARAMETERS) => (gradient.blocks(), gradient.threads()),
+                ("gradient", _) => return Err("wrong policy gradient extent".into()),
+                (_, 1) => (1, 1),
+                _ => (u32::try_from(*cells)?.div_ceil(128), 128),
             };
             nodes.push(CudaGraphStage::Kernel(CudaKernelStage {
                 function: source
                     .device
                     .get_function(module, &format!("hosted_policy_{name}"))?,
-                grid: [(*cells as u32).div_ceil(threads), 1, 1],
+                grid: [blocks, 1, 1],
                 block: [threads, 1, 1],
                 shared_bytes: 0,
                 arguments,
@@ -337,6 +339,7 @@ pub(crate) struct Learner<'d> {
     buffers: Buffers,
     reset: CudaGraph<'d>,
     schedule: Vec<Episode<'d>>,
+    gradient: Partition,
     epochs: usize,
     verified: Cell<Option<Verified>>,
 }
@@ -375,10 +378,7 @@ impl<'d> Learner<'d> {
             device.optional_global_u32(module, "HostedPolicyDecisionsV1")?,
         )?;
         gradient_profile::if_requested(device, module)?;
-        println!(
-            "Hosted PPO gradient block {} threads",
-            gradient_profile::selected_width()
-        );
+        let gradient = gradient_profile::partition(device, module)?;
         let buffers = Buffers::new(&source, weights, inputs)?;
         let reset = unsafe {
             device.build_graph(&[
@@ -397,7 +397,7 @@ impl<'d> Learner<'d> {
             let noise = source.normalized_noise()?;
             let steps = adam_steps(index, epochs)?;
             let first_step = *steps.start() as usize;
-            let graph = buffers.update(&source, module, noise, steps)?;
+            let graph = buffers.update(&source, module, noise, steps, gradient)?;
             schedule.push(Episode {
                 source,
                 graph,
@@ -405,13 +405,23 @@ impl<'d> Learner<'d> {
                 first_step,
             });
         }
-        Ok(Self {
+        let learner = Self {
             buffers,
             reset,
             schedule,
+            gradient,
             epochs,
             verified: Cell::new(None),
-        })
+        };
+        println!(
+            "Hosted PPO gradient block {} threads",
+            learner.gradient_threads()
+        );
+        Ok(learner)
+    }
+
+    pub(crate) fn gradient_threads(&self) -> u32 {
+        self.gradient.threads()
     }
 
     fn episode(&self, index: usize) -> Result<&Episode<'d>> {

@@ -1,6 +1,9 @@
 import {createServer} from 'node:http';
 import {createReadStream} from 'node:fs';
 import {spawn} from 'node:child_process';
+import {pipeline} from 'node:stream/promises';
+import {createGzip} from 'node:zlib';
+import {movingCompany} from './moving-company.mjs';
 import {readFile, stat} from 'node:fs/promises';
 import {extname, join, resolve, sep} from 'node:path';
 import {createInterface} from 'node:readline';
@@ -90,7 +93,14 @@ async function entry(path) {
     const [, kind, model, name] = modelAsset;
     const folder = join(content, kind, model);
     if (name.startsWith('audio/')) return fileIn(join(folder, 'Resources/Audio'), name.slice(6));
-    return fileIn(name === 'model.json' ? folder : join(folder, 'Resources/Visualization'), name);
+    const source = name === 'model.json' ? folder : join(folder, 'Resources/Visualization');
+    // The published library packs GLBs. Serve the same byte format directly
+    // from an editable checkout without a second set of files on disk.
+    if (name.endsWith('.glb.gz')) {
+      const model = await fileIn(source, name.slice(0, -3));
+      return model && {...model, pack: true};
+    }
+    return fileIn(source, name);
   }
   if (!path.startsWith('/sim/')) return null;
   const relative = path.slice('/sim/'.length) || 'index.html';
@@ -193,6 +203,11 @@ const server = createServer(async (request, response) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') return response.writeHead(405).end();
     if (path === '/sim/weather/gfs') return await serveGfsWeather(request, response, url);
     if (staged) return await serveStaged(path, request, response);
+    if (path === '/sim/moving-company.json') {
+      const data = await movingCompany();
+      response.writeHead(200, {'Content-Type': mime['.json'], 'Cache-Control': 'no-store'});
+      return response.end(request.method === 'HEAD' ? undefined : JSON.stringify(data));
+    }
     const gui = bevyHud ? ' data-bevy-hud="true"' : '';
     const renderer = shaderFile ? ' data-modelica-renderer="true"' : '';
     if (/^\/sim\/(city|empty|indianapolis|purdue-airport)\.html$/.test(path)) {
@@ -219,6 +234,11 @@ const server = createServer(async (request, response) => {
     const asset = await entry(path === '/sim/ocean.html' ? '/sim/index.html' : path);
     if (!asset) return response.writeHead(404).end('Preview resource unavailable');
     const headers = assetHeaders(asset);
+    if (asset.pack) {
+      response.writeHead(200, {...headers, 'Content-Type': 'application/gzip'});
+      if (request.method === 'HEAD') return response.end();
+      return await pipeline(createReadStream(asset.file), createGzip({level: 1}), response);
+    }
     if (path === '/sim/ocean.html') {
       const walking = agibotRunner ? ' data-agibot-walking="true"' : '';
       const sky = await fileIn(preview, 'modelica-render/sky.wgsl');

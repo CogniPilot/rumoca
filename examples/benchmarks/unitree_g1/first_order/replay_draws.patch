@@ -1,0 +1,82 @@
+SPDX-License-Identifier: Apache-2.0
+NablaPO, Copyright 2026 The NablaPO Authors
+Changes Copyright 2026 CogniPilot Foundation.
+
+Comparison-only adaptation of sailab-ai/NablaPO at 7519cca7154688844a46f1864e962f509298730f.
+Supply the captured disturbances, exploration noise and sample order to the
+original scans as device inputs. Only apply to an isolated reference copy.
+
+diff --git base/joystick_policy.py recorded/joystick_policy.py
+index 5a6a679..d290709 100644
+--- base/joystick_policy.py
++++ recorded/joystick_policy.py
+@@ -66,0 +67,6 @@ def run(env, physics, cfg, n, horizon, seed, observe=None):
++    def recorded(name, width):
++        values = np.fromfile(Path(sys.argv[6]) / (name + ".bin"), dtype="<f4")
++        return jnp.asarray(values.reshape(horizon, n, width))
++
++    inputs = recorded("noise", env.nu)
++
+@@ -68 +74 @@ def run(env, physics, cfg, n, horizon, seed, observe=None):
+-        return window_grad(zero, policy, value_net, initial, restart, k3)
++        return window_grad(zero, policy, value_net, initial, restart, inputs)
+diff --git base/joystick_update.py recorded/joystick_update.py
+index 2fbb9ab..610f863 100644
+--- base/joystick_update.py
++++ recorded/joystick_update.py
+@@ -9,0 +10 @@ from time import perf_counter_ns
++import numpy as np
+@@ -44 +45,7 @@ def update(env, cfg, seed, actor, value, norm, gradient, outs, replay,
+-    after, batch, actor_loss, _ = fit(actor, buf, gradient, outs, ka)
++    def recorded(name, count):
++        values = np.fromfile(Path(sys.argv[6]) / (name + ".bin"), dtype="<f4")
++        return jnp.asarray(values.reshape(count, -1), dtype=jnp.int32)
++
++    actor_order = recorded("actor_ids", t.steps)
++    critic_order = recorded("critic_ids", c.epochs)
++    after, batch, actor_loss, _ = fit(actor, buf, gradient, outs, actor_order)
+@@ -63 +70 @@ def update(env, cfg, seed, actor, value, norm, gradient, outs, replay,
+-    learned, st, loss, returns, quality = fit_value(value, initial, norm, outs, kc)
++    learned, st, loss, returns, quality = fit_value(value, initial, norm, outs, critic_order)
+@@ -80,2 +87,2 @@ def update(env, cfg, seed, actor, value, norm, gradient, outs, replay,
+-            actor_out = fit(actor, buf, bar, observations, ka)
+-            value_out = fit_value(value, initial, norm, observations, kc)
++            actor_out = fit(actor, buf, bar, observations, actor_order)
++            value_out = fit_value(value, initial, norm, observations, critic_order)
+diff --git base/src/nablapo/core/critic.py recorded/src/nablapo/core/critic.py
+index 9ce7bea..0d174ff 100644
+--- base/src/nablapo/core/critic.py
++++ recorded/src/nablapo/core/critic.py
+@@ -74 +74 @@ def make_fit(cfg, gamma, critic_apply, opt):
+-            perm = jax.random.permutation(k, m)
++            perm = k
+@@ -99 +99 @@ def make_fit(cfg, gamma, critic_apply, opt):
+-            (critic, st), ls = jax.lax.scan(epoch, (critic, st), jax.random.split(key, cfg.epochs))
++            (critic, st), ls = jax.lax.scan(epoch, (critic, st), key)
+diff --git base/src/nablapo/core/targets.py recorded/src/nablapo/core/targets.py
+index 66b0e91..db43b28 100644
+--- base/src/nablapo/core/targets.py
++++ recorded/src/nablapo/core/targets.py
+@@ -124,4 +124,2 @@ def make_update(cfg, horizon, n, cot_clip, decay_steps, action_scale, actor_appl
+-            ka, kb, kc = jax.random.split(kk, 3)
+-            si = jax.random.randint(ka, (cfg.batch,), 0, nfill)
+-            ti = jax.random.randint(kb, (cfg.batch,), 0, horizon)
+-            ei = jax.random.randint(kc, (cfg.batch,), 0, n)
++            si = jnp.zeros_like(kk)
++            ti, ei = kk // n, kk % n
+@@ -147 +145 @@ def make_update(cfg, horizon, n, cot_clip, decay_steps, action_scale, actor_appl
+-        (actor, st), ls = jax.lax.scan(reg, (actor, buf["opt"]), jax.random.split(key, steps or cfg.steps))
++        (actor, st), ls = jax.lax.scan(reg, (actor, buf["opt"]), key)
+diff --git base/src/nablapo/core/windows.py recorded/src/nablapo/core/windows.py
+index 24b5040..e51833f 100644
+--- base/src/nablapo/core/windows.py
++++ recorded/src/nablapo/core/windows.py
+@@ -135 +135 @@ def make_window(env, cfg, gamma, actor_fns, critic_apply, g_max=None, record_pre
+-            hist, goal = f["policy_obs"](state, jax.random.split(k, n))
++            hist, goal = f["policy_obs"](state, state.key)
+@@ -143 +143 @@ def make_window(env, cfg, gamma, actor_fns, critic_apply, g_max=None, record_pre
+-                a = a + cfg.act_noise * jax.random.normal(jax.random.fold_in(k, 7), a.shape)
++                a = a + cfg.act_noise * k
+@@ -212 +212 @@ def make_window(env, cfg, gamma, actor_fns, critic_apply, g_max=None, record_pre
+-        keys = jax.random.split(key, horizon)
++        keys = key

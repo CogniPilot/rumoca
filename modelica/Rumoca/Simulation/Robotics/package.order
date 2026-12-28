@@ -6,6 +6,7 @@ SensedSlot
 Motion
 ShellPort
 ShellSlot
+LinkContact
 ObstacleBoxesPort
 ObstacleBoxesSlot
 CollidablePort
@@ -29,6 +30,14 @@ SeabedSystem
 AirTerrainSystem
 SurfaceContactInputs
 SurfaceContactQuery
+ContactDynamics
+JointDrive
+SampledJointDrive
+FloatingPlant
+linkTransforms
+KinematicEntity
+TreeSensors
+FloatingEntity
 UniformWorld
 FieldProbe
 SceneryPage

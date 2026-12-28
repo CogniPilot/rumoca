@@ -16,6 +16,7 @@ mod private_destinations;
 #[cfg(target_os = "linux")]
 mod private_unread_results;
 mod reductions;
+mod reverse;
 #[cfg(target_os = "linux")]
 mod shared_selections;
 #[cfg(target_os = "linux")]

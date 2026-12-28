@@ -15,9 +15,54 @@ use super::*;
 /// The deepest chain of calls a reverse form inlines.
 pub(super) const MAX_INLINED_CALL_DEPTH: usize = 8;
 
+/// An owner or region exposes slots at its ABI. A call replayed inside the
+/// same SSA body has no such boundary. Track the register bound by the last
+/// store instead of materializing each tensor argument and result twice.
+/// Later assignments only replace the binding. Previously read registers
+/// remain live until their last use, including uses by the reverse sweep.
+pub(super) enum ReplaySlots<'program> {
+    Region(Vec<ProgramSlot<'program>>),
+    Inline(Vec<Option<ProgramRegister<'program>>>),
+}
+
+impl<'program> ReplaySlots<'program> {
+    pub(super) fn read(
+        &self,
+        builder: &mut TypedProgramBuilder<'program>,
+        slot: usize,
+        provenance: Span,
+    ) -> Result<ProgramRegister<'program>, SolveProgramConstructionError> {
+        match self {
+            Self::Region(slots) => builder.load(slots[slot], provenance),
+            Self::Inline(bindings) => bindings[slot]
+                .ok_or(SolveProgramConstructionError::UninitializedSlot { provenance }),
+        }
+    }
+
+    pub(super) fn write(
+        &mut self,
+        builder: &mut TypedProgramBuilder<'program>,
+        primal: &TypedProgram,
+        slot: usize,
+        value: ProgramRegister<'program>,
+        provenance: Span,
+    ) -> Result<(), SolveProgramConstructionError> {
+        match self {
+            Self::Region(slots) => builder.store(slots[slot], value, provenance),
+            Self::Inline(bindings) => {
+                if builder.register_type(value, provenance)? != primal.slots()[slot].value_type() {
+                    return Err(SolveProgramConstructionError::TypeMismatch { provenance });
+                }
+                bindings[slot] = Some(value);
+                Ok(())
+            }
+        }
+    }
+}
+
 /// A nested sweep's state between the forward and backward sweeps.
 pub(super) struct CallFrame<'program> {
-    slots: Vec<ProgramSlot<'program>>,
+    slots: ReplaySlots<'program>,
     values: Vec<Option<ProgramRegister<'program>>>,
     unavailable: Vec<bool>,
     slot_unavailable: Vec<bool>,
@@ -43,37 +88,23 @@ impl<'program> ReverseBuilder<'_, 'program> {
         let first = destinations
             .first()
             .ok_or(SolveProgramConstructionError::InvalidCallOutput { provenance })?;
-        let available: Vec<_> = arguments
-            .iter()
-            .map(|argument| !self.unavailable[argument.index()])
-            .collect();
-        let mut slots = Vec::with_capacity(body.slots().len());
-        for slot in body.slots() {
-            slots.push(self.builder.declare_slot(
-                slot.value_type().clone(),
-                SolveStorageClass::MethodLocal,
-                SolveSlotAccess::ReadWrite,
-                slot.provenance(),
-            )?);
-        }
-        if arguments.len() != input_count || slots.len() < input_count + destinations.len() {
+        if arguments.len() != input_count || body.slots().len() < input_count + destinations.len() {
             return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
         }
-        for ((slot, argument), &present) in slots.iter().zip(arguments).zip(&available) {
-            if present {
-                let value = self.value(*argument, provenance)?;
-                self.builder.store(*slot, value, provenance)?;
-            }
-        }
-        let mut nested = ReverseBuilder::new(body, &mut *self.builder, slots.clone(), scope);
-        // An argument this sweep has no value for is one the callee has none
-        // for either.
-        for (index, &present) in available.iter().enumerate() {
-            nested.slot_unavailable[index] = !present;
+        let mut bindings = self.present_values(arguments, provenance)?;
+        bindings.resize(body.slots().len(), None);
+        let mut nested = ReverseBuilder::new(
+            body,
+            &mut *self.builder,
+            ReplaySlots::Inline(bindings),
+            scope,
+        );
+        for (index, arg) in arguments.iter().enumerate() {
+            nested.slot_unavailable[index] = self.unavailable[arg.index()];
         }
         nested.forward()?;
         let frame = CallFrame {
-            slots,
+            slots: nested.slots,
             values: nested.values,
             unavailable: nested.unavailable,
             slot_unavailable: nested.slot_unavailable,
@@ -84,9 +115,9 @@ impl<'program> ReverseBuilder<'_, 'program> {
                 self.unavailable[destination.index()] = true;
                 continue;
             }
-            let value = self
-                .builder
-                .load(frame.slots[input_count + index], provenance)?;
+            let value = frame
+                .slots
+                .read(self.builder, input_count + index, provenance)?;
             self.set(*destination, value, provenance)?;
         }
         self.frames.insert(first.index(), frame);

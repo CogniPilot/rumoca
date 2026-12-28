@@ -33,6 +33,8 @@
 //!   holds here by construction, with no second statement of a partial.
 //! - **Tensor algebra** (`Scale`, `Transpose`, `MatrixMultiply`, `Fill`,
 //!   `Reduce(Sum)`, static `ProjectElement`) uses its linear adjoint.
+//! - **`Reduce(Minimum/Maximum)`** scatters the seed to the same ordered
+//!   coordinate used to gather the directional derivative.
 //! - **`LinearSolve`** (`x = A⁻¹b`): `μ = A⁻ᵀλ`, then `λ_b += μ` and
 //!   `λ_A −= μ xᵀ`.
 //! - **`ProjectElementDynamic`** adds `λ` to one element of the aggregate's
@@ -47,7 +49,7 @@
 //! map that gathers one element of a capture per iteration costs O(1) per
 //! iteration in that capture's adjoint.
 //!
-//! - **`Select`, broadcasts, `Cross`, aggregate construction, views and
+//! - **`Select`, broadcasts, `Cross`, aggregate construction, slices, views and
 //!   element updates** use their linear adjoints (`tensor`), with a guard for
 //!   the zero an untaken `Select` operand receives.
 //! - **`Call`**: the callee's body is inlined as a nested sweep (`inlined`).
@@ -73,13 +75,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod branched;
+mod columns;
 mod folded;
 mod forwarded;
 mod inlined;
 mod linear;
 mod tensor;
 
-use inlined::{CallFrame, MAX_INLINED_CALL_DEPTH};
+use inlined::{CallFrame, MAX_INLINED_CALL_DEPTH, ReplaySlots};
 
 /// One owner's checked reverse form.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +108,33 @@ impl SolvePureCallReverseOwner {
     }
 }
 
+fn pullback_interface(
+    inputs: &[SolveValueType],
+    outputs: &[SolvePureCallOutput],
+) -> (Vec<SolveValueType>, Vec<SolvePureCallOutput>) {
+    let reverse_inputs: Vec<_> = inputs
+        .iter()
+        .cloned()
+        .chain(
+            outputs
+                .iter()
+                .filter(|output| output.carries_tangent())
+                .map(|output| output.value_type().clone()),
+        )
+        .collect();
+    let reverse_outputs: Vec<_> = outputs
+        .iter()
+        .cloned()
+        .chain(
+            inputs
+                .iter()
+                .filter(|value_type| is_real(value_type))
+                .map(|value_type| SolvePureCallOutput::result(value_type.clone())),
+        )
+        .collect();
+    (reverse_inputs, reverse_outputs)
+}
+
 impl TypedProgram {
     pub(in crate::typed_program) fn derive_reverse_owner(
         &self,
@@ -119,26 +149,7 @@ impl TypedProgram {
         {
             return Ok(None);
         }
-        let reverse_inputs: Vec<_> = inputs
-            .iter()
-            .cloned()
-            .chain(
-                outputs
-                    .iter()
-                    .filter(|output| output.carries_tangent())
-                    .map(|output| output.value_type().clone()),
-            )
-            .collect();
-        let reverse_outputs: Vec<_> = outputs
-            .iter()
-            .cloned()
-            .chain(
-                inputs
-                    .iter()
-                    .filter(|value_type| is_real(value_type))
-                    .map(|value_type| SolvePureCallOutput::result(value_type.clone())),
-            )
-            .collect();
+        let (reverse_inputs, reverse_outputs) = pullback_interface(inputs, outputs);
         let refusal = Cell::new(None);
         let scope = Scope {
             callees,
@@ -184,6 +195,38 @@ fn reverse_admitted(
         && body_admitted(program, callees, 0)
 }
 
+fn call_admitted(operation: &SolveOperation, callees: &[SolvePureCallOwner], depth: usize) -> bool {
+    let SolveOperation::Call {
+        assertion_forwarding,
+        owner,
+        destinations,
+        state_arguments,
+        state_destinations,
+        runtime_arguments,
+        runtime_destinations,
+        ..
+    } = operation
+    else {
+        return false;
+    };
+    depth < MAX_INLINED_CALL_DEPTH
+        && assertion_forwarding.is_empty()
+        && state_arguments.is_empty()
+        && state_destinations.is_empty()
+        && runtime_arguments.is_empty()
+        && runtime_destinations.is_empty()
+        && !destinations.is_empty()
+        && callees.get(owner.index() as usize).is_some_and(|callee| {
+            callee.id() == *owner
+                && callee.outputs().len() == destinations.len()
+                && callee
+                    .outputs()
+                    .iter()
+                    .all(|output| output.assertion_level().is_none())
+                && body_admitted(callee.body(), callees, depth + 1)
+        })
+}
+
 /// Whether `program` reads and writes plain values only, and every operation
 /// has a reverse rule here (a map's body recursively).
 fn body_admitted(program: &TypedProgram, callees: &[SolvePureCallOwner], depth: usize) -> bool {
@@ -211,44 +254,25 @@ fn body_admitted(program: &TypedProgram, callees: &[SolvePureCallOwner], depth: 
                 | SolveOperation::Select { .. }
                 | SolveOperation::BroadcastBinary { .. }
                 | SolveOperation::Cross { .. }
+                | SolveOperation::Concatenate { .. }
                 | SolveOperation::ConstructAggregate { .. }
                 | SolveOperation::ProjectView { .. }
                 | SolveOperation::UpdateElement { .. }
                 | SolveOperation::UpdateView { .. }
                 | SolveOperation::Convert { .. }
+                | SolveOperation::ProjectSlice { .. }
+                | SolveOperation::UpdateSlice { .. }
+                | SolveOperation::Native {
+                    body: NativeBody::FusedMultiplyAdd,
+                    ..
+                }
                 | SolveOperation::LinearSolve { .. } => true,
                 SolveOperation::Map { body, .. } => {
                     body.outputs().len() == 1
                         && body.body().slots().len() > body.inputs().len()
                         && body_admitted(body.body(), callees, depth)
                 }
-                SolveOperation::Call {
-                    assertion_forwarding,
-                    owner,
-                    destinations,
-                    state_arguments,
-                    state_destinations,
-                    runtime_arguments,
-                    runtime_destinations,
-                    ..
-                } => {
-                    depth < MAX_INLINED_CALL_DEPTH
-                        && assertion_forwarding.is_empty()
-                        && state_arguments.is_empty()
-                        && state_destinations.is_empty()
-                        && runtime_arguments.is_empty()
-                        && runtime_destinations.is_empty()
-                        && !destinations.is_empty()
-                        && callees.get(owner.index() as usize).is_some_and(|callee| {
-                            callee.id() == *owner
-                                && callee.outputs().len() == destinations.len()
-                                && callee
-                                    .outputs()
-                                    .iter()
-                                    .all(|output| output.assertion_level().is_none())
-                                && body_admitted(callee.body(), callees, depth + 1)
-                        })
-                }
+                call @ SolveOperation::Call { .. } => call_admitted(call, callees, depth),
                 // Two arms: the backward sweep branches on the same condition.
                 SolveOperation::Conditional {
                     if_true,
@@ -260,7 +284,7 @@ fn body_admitted(program: &TypedProgram, callees: &[SolvePureCallOwner], depth: 
                         && body_admitted(if_true.body(), callees, depth)
                         && body_admitted(otherwise.body(), callees, depth)
                 }
-                // One binder: the reverse counts the passes back down.
+                // Early exits count and reverse the visited prefix on one axis.
                 SolveOperation::Fold {
                     domain,
                     state_captures,
@@ -268,7 +292,7 @@ fn body_admitted(program: &TypedProgram, callees: &[SolvePureCallOwner], depth: 
                     continuation,
                     ..
                 } => {
-                    domain.binders.len() == 1
+                    (continuation.is_none() || domain.binders.len() == 1)
                         && state_captures.is_empty()
                         && body_admitted(transition.body(), callees, depth)
                         && continuation
@@ -277,7 +301,14 @@ fn body_admitted(program: &TypedProgram, callees: &[SolvePureCallOwner], depth: 
                 }
                 SolveOperation::Reduce {
                     operator, operand, ..
-                } => *operator == SolveReductionOperator::Sum || !real(operand),
+                } => {
+                    matches!(
+                        operator,
+                        SolveReductionOperator::Sum
+                            | SolveReductionOperator::Minimum
+                            | SolveReductionOperator::Maximum
+                    ) || !real(operand)
+                }
                 SolveOperation::ProjectElement {
                     aggregate, indices, ..
                 } => types
@@ -305,8 +336,8 @@ struct ReverseBuilder<'primal, 'program> {
     /// sweeps, by its first destination.
     frames: HashMap<usize, CallFrame<'program>>,
     builder: &'primal mut TypedProgramBuilder<'program>,
-    /// Each primal slot's slot in the reverse body.
-    slots: Vec<ProgramSlot<'program>>,
+    /// The owner or region's external slots, or an inlined call's bindings.
+    slots: ReplaySlots<'program>,
     /// Each primal register's replayed value.
     values: Vec<Option<ProgramRegister<'program>>>,
     /// Registers with no value in this sweep: they depend on a value the
@@ -399,7 +430,7 @@ fn derive_owner_body<'program>(
     for index in input_count + output_count..primal_slots.len() {
         slots.push(declare(builder, index)?);
     }
-    let mut sweep = ReverseBuilder::new(primal, builder, slots, scope);
+    let mut sweep = ReverseBuilder::new(primal, builder, ReplaySlots::Region(slots), scope);
     sweep.forward()?;
     for (output, cotangent) in output_cotangents.into_iter().enumerate() {
         if let Some(cotangent) = cotangent {
@@ -429,11 +460,11 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
     fn new(
         primal: &'primal TypedProgram,
         builder: &'primal mut TypedProgramBuilder<'program>,
-        slots: Vec<ProgramSlot<'program>>,
+        slots: ReplaySlots<'program>,
         scope: Scope<'primal>,
     ) -> Self {
         let registers = primal.register_types().len();
-        let slot_count = slots.len();
+        let slot_count = primal.slots().len();
         Self {
             primal,
             scope,
@@ -559,7 +590,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
         scope: Scope<'primal>,
     ) -> Result<Self, SolveProgramConstructionError> {
         let slots = region_slots(builder, region, inputs, outputs)?;
-        let mut sweep = Self::new(region.body(), builder, slots, scope);
+        let mut sweep = Self::new(region.body(), builder, ReplaySlots::Region(slots), scope);
         for (index, input) in inputs.iter().enumerate() {
             sweep.slot_unavailable[index] = input.is_none();
         }
@@ -658,14 +689,18 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                 (*destination, b.constant(value.clone(), provenance)?)
             }
             SolveOperation::Load { destination, slot } => {
-                (*destination, b.load(self.slots[slot.index()], provenance)?)
+                (*destination, self.slots.read(b, slot.index(), provenance)?)
             }
             SolveOperation::Store { slot, source } => {
                 let source = self.value(*source, provenance)?;
                 self.slot_unavailable[slot.index()] = false;
-                return self
-                    .builder
-                    .store(self.slots[slot.index()], source, provenance);
+                return self.slots.write(
+                    self.builder,
+                    self.primal,
+                    slot.index(),
+                    source,
+                    provenance,
+                );
             }
             SolveOperation::Unary {
                 destination,
@@ -787,9 +822,24 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                         .project_element_dynamic(aggregate, &indices, provenance)?,
                 )
             }
+            SolveOperation::Native {
+                body: NativeBody::FusedMultiplyAdd,
+                operands,
+                destinations,
+            } => {
+                let inputs = self.values_of(operands, provenance)?;
+                (
+                    destinations[0],
+                    self.builder
+                        .native(NativeBody::FusedMultiplyAdd, &inputs, provenance)?[0],
+                )
+            }
             SolveOperation::Select { destination, .. }
+            | SolveOperation::ProjectSlice { destination, .. }
+            | SolveOperation::UpdateSlice { destination, .. }
             | SolveOperation::BroadcastBinary { destination, .. }
             | SolveOperation::Cross { destination, .. }
+            | SolveOperation::Concatenate { destination, .. }
             | SolveOperation::ConstructAggregate { destination, .. }
             | SolveOperation::ProjectView { destination, .. }
             | SolveOperation::UpdateElement { destination, .. }
@@ -987,11 +1037,9 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
             SolveOperation::MatrixMultiply { lhs, rhs, .. } => {
                 self.pull_back_product(*lhs, *rhs, cotangent, provenance)
             }
-            SolveOperation::Reduce { operand, .. } => {
-                let dimensions = self.type_of(*operand).dimensions().to_vec();
-                let contribution = self.builder.fill(cotangent, dimensions, provenance)?;
-                self.accumulate(*operand, contribution, provenance)
-            }
+            SolveOperation::Reduce {
+                operand, operator, ..
+            } => self.pull_back_reduction(*operand, *operator, cotangent, provenance),
             SolveOperation::Fill { value, .. } => {
                 let contribution =
                     self.builder
@@ -1048,9 +1096,26 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                 self.replace_adjoint(*aggregate, updated);
                 Ok(())
             }
+            SolveOperation::Native {
+                body: NativeBody::FusedMultiplyAdd,
+                operands,
+                ..
+            } => {
+                // The product shares the directional owner's two partials.
+                // Replay retains the fused primal even at a cancellation.
+                self.pull_back_pointwise_product(
+                    [operands[0], operands[1]],
+                    cotangent,
+                    provenance,
+                )?;
+                self.accumulate(operands[2], cotangent, provenance)
+            }
             SolveOperation::Select { .. }
+            | SolveOperation::ProjectSlice { .. }
+            | SolveOperation::UpdateSlice { .. }
             | SolveOperation::BroadcastBinary { .. }
             | SolveOperation::Cross { .. }
+            | SolveOperation::Concatenate { .. }
             | SolveOperation::ConstructAggregate { .. }
             | SolveOperation::ProjectView { .. }
             | SolveOperation::UpdateElement { .. }
@@ -1371,11 +1436,19 @@ fn operation_destination(operation: &SolveOperation) -> Option<SolveRegisterId> 
         | SolveOperation::Select { destination, .. }
         | SolveOperation::BroadcastBinary { destination, .. }
         | SolveOperation::Cross { destination, .. }
+        | SolveOperation::Concatenate { destination, .. }
         | SolveOperation::ConstructAggregate { destination, .. }
         | SolveOperation::ProjectView { destination, .. }
         | SolveOperation::UpdateElement { destination, .. }
         | SolveOperation::UpdateView { destination, .. }
+        | SolveOperation::ProjectSlice { destination, .. }
+        | SolveOperation::UpdateSlice { destination, .. }
         | SolveOperation::LinearSolve { destination, .. } => Some(*destination),
+        SolveOperation::Native {
+            body: NativeBody::FusedMultiplyAdd,
+            destinations,
+            ..
+        } => destinations.first().copied(),
         _ => None,
     }
 }

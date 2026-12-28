@@ -509,7 +509,7 @@ pub(crate) fn run(
              \tscope=submit_to_sync\tsubmissions={submissions}\tcheck={check}\tgradient_threads={}",
             batch.worlds,
             index + 1,
-            crate::resident_limits::config().gradient_threads
+            training.learner.gradient_threads()
         );
     }
     Ok(())

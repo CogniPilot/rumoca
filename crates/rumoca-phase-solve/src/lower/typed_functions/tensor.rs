@@ -437,6 +437,11 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             let mut operands = Vec::with_capacity(arguments.len());
             for argument in arguments.iter() {
                 let value = self.expression(argument)?;
+                // Zero-width operands affect promotion in DAE, but contribute
+                // no cells and have no register in the typed program.
+                if self.is_zero_size(value.value_type)? {
+                    continue;
+                }
                 let source_scalar = self
                     .view
                     .value_type(value.value_type)

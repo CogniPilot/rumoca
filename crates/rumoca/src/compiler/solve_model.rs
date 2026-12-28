@@ -33,7 +33,7 @@ pub(crate) fn build_solve_model_template_renderer(
         || manifold
     {
         SolveTemplateRenderer::new_owned_model_with_projection_calls(model, prepared, None, calls)
-    } else if initializes_cuda_lanes {
+    } else if initializes_cuda_lanes || calls.differentiation.is_some() {
         SolveTemplateRenderer::new_owned_model_with_lane_calls(model, prepared, calls)
     } else {
         SolveTemplateRenderer::new_owned_model(model, prepared)

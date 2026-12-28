@@ -1,0 +1,10 @@
+NablaPO
+Copyright 2026 The NablaPO Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes or adapts third-party material, listed with its licences in THIRD_PARTY_NOTICES.md:
+patches to MuJoCo Warp (Apache-2.0, The Newton Developers), constants transcribed from mjlab (Apache-2.0,
+The mjlab Developers), a re-implementation following rsl_rl's PPO (BSD-3-Clause, ETH Zurich and NVIDIA) and the
+tracking reward terms, observations and adaptive sampling of BeyondMimic (MIT, The Isaac Lab Project Developers) and
+the BONES-SEED name filter of GR00T-WholeBodyControl (Apache-2.0, NVIDIA).

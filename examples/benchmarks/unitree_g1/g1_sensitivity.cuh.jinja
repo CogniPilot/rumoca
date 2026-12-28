@@ -1,0 +1,43 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation. #}
+{%- set tree_adjoint = true %}
+{%- set emit_pair_kernels = false %}
+{%- set extra_tree_signatures = [
+  ("TWISTLOAD", ["real","real","real"], [[13],[3],[6]], "real", [9], false),
+  ("BODYLOAD", ["real","real","real","real","real","real"], [[4],[4],[3],[3],[3],[4]], "real", [6], false),
+  ("HINGELOAD", ["real","real","real","real","real"], [[12],[3],[3],[],[3]], "real", [14], false),
+  ("BODYWORK", ["real","real"], [[34],[11]], "real", [34], false),
+  ("ROOTWORK", ["real","real","real"], [[34],[4],[34]], "real", [13], false),
+  ("ROOTLOAD", ["real","real","real","real","real","real"], [[12],[4],[4],[3],[4],[4]], "real", [13], false),
+  ("OBSERVEDROOT", ["real","real"], [[7],[6]], "real", [13], false),
+  ("OBSERVEDCHILD", ["real","real","real"], [[13],[14],[]], "real", [13], false),
+  ("FIRSTMOMENT", ["real","real"], [[7],[4]], "real", [4], false),
+  ("SUBTREECENTER", ["real"], [[4]], "real", [3], false),
+  ("CENTERVELOCITY", ["real","real"], [[13],[3]], "real", [6], false),
+  ("JOINTLAW", ["integer","real","boolean"], [[],[3],[]], "real", [6], false),
+  ("QUOTIENT", ["real","real"], [[],[]], "real", [1], false),
+  ("DUALDYNAMICS", ["integer","real"], [[],[5]], "real", [2], false),
+  ("FLOORLOAD", ["real","real","integer","real"], [[8],[13],[],[13]], "real", [6], false),
+  ("FLOORWITNESS", ["real","real","real","real","integer"], [[3],[3],[],[],[]], "real", [13], false),
+  ("FRACTIONS", ["real","real","integer"], [[8],[8],[]], "real", [2], false),
+  ("PAIRLOAD", ["real","real","real","real","real","boolean"], [[8],[8],[2],[13],[13],[]], "real", [12], false),
+  ("PAIRWITNESS", ["real","real","real","real","boolean"], [[8],[8],[2],[3],[]], "real", [13], false),
+  ("TURNGRADIENT", ["real","real","real","real"], [[4],[3],[],[4]], "real", [7], false),
+  ("TURN", ["real","real","real"], [[4],[3],[]], "real", [4], false),
+  ("ROOTDIRECTION", ["real","real","real"], [[7],[6],[24]], "real", [34], false),
+  ("DESCENDDIRECTION", ["real","real","real"], [[34],[14],[5]], "real", [34], false),
+  ("CONSTRAINTWORK", ["real","real","real","real","real","boolean","boolean"], [[9],[],[],[],[4],[],[]], "real", [1], false),
+  ("CONSTRAINTLOAD", ["real","real","real","real","real","boolean","boolean"], [[9],[],[],[],[4],[],[]], "real", [11], false),
+  ("WORK", ["real","real"], [[34],[11]], "real", [1], false),
+  ("POINTVELOCITY", ["real","real","real","real","real","real"], [[18],[3],[3],[3],[3],[]], "real", [18], false),
+  ("WORLDLOAD", ["real","real","real"], [[9],[11],[18]], "real", [21], false),
+  ("COLUMNLOAD", ["real","real","real","real","real","real"], [[3],[3],[3],[3],[9],[]], "real", [7], false),
+  ("GEOMETRYLOAD", ["real","real","real"], [[3],[3],[6]], "real", [6], false),
+  ("ROTATIONTORQUE", ["real","real"], [[4],[4]], "real", [3], false),
+  ("JOINTWORK", ["real","real","real","real","real","boolean"], [[34],[3],[3],[5],[34],[]], "real", [42], false),
+  ("LOCALFRAME", ["real","real"], [[9],[9]], "real", [9], false),
+  ("PROJECTIONS", ["real","real","real"], [[18],[3],[13]], "real", [9], false),
+] %}
+{%- set reverse_operators = [
+    "JOINTLAW",
+] %}

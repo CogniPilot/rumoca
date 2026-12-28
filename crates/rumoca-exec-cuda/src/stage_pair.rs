@@ -4,6 +4,8 @@
 //! Two ordered device regions sharing a typed exchange. Each tick's state
 //! becomes the following tick's input without a host transfer.
 
+mod residency;
+
 use crate::{
     CUdeviceptr, CUfunction, CUmodule, CudaDriver, CudaError, CudaGraph, CudaGraphStage,
     CudaKernelArgument as Arg, CudaKernelStage,
@@ -16,6 +18,7 @@ pub struct CudaStagePair {
     bins: u32,
     threads: [u32; 2],
     workers: [u32; 2],
+    reservations: [residency::Reservation; 2],
 }
 
 pub struct StagePairBuffers<'a> {
@@ -95,6 +98,8 @@ impl CudaDriver {
             "consumer_threads",
             "producer_workers",
             "consumer_workers",
+            "producer_max_blocks_per_sm",
+            "consumer_max_blocks_per_sm",
             "buckets",
         ] {
             let name = format!("{model}_{field}");
@@ -122,21 +127,26 @@ impl CudaDriver {
         let bins = self
             .optional_global_u32(module, &format!("{model}_buckets"))?
             .unwrap_or(0);
-        let layout = |name: &str| {
+        let layout = |name: &str, kernel| {
             let read = |suffix: &str| {
                 self.optional_global_u32(module, &format!("{model}_{name}_{suffix}"))
             };
-            stage_layout(
+            let (threads, workers) = stage_layout(
                 read("threads")?.unwrap_or(32),
                 read("workers")?.unwrap_or(1),
-            )
+            )?;
+            let cap = read("max_blocks_per_sm")?.unwrap_or(0);
+            let reservation = residency::Reservation::bind(self, kernel, threads, cap)?
+                .ok_or_else(|| invalid(&format!("{name} cannot enforce {cap} blocks per SM")))?;
+            Ok::<_, CudaError>((threads, workers, reservation))
         };
-        let (first, left) = layout("producer")?;
-        let (second, right) = layout("consumer")?;
+        let (first, left, a) = layout("producer", producer)?;
+        let (second, right, b) = layout("consumer", consumer)?;
         Ok(CudaStagePair {
             bins,
             threads: [first, second],
             workers: [left, right],
+            reservations: [a, b],
             functions: [producer, consumer],
             bytes,
         })
@@ -240,6 +250,15 @@ impl CudaStagePair {
         self.workers
     }
 
+    fn blocks(self, entry: usize, worlds: u32) -> u32 {
+        worlds.div_ceil(self.threads[entry] / self.workers[entry])
+    }
+
+    /// Extra shared bytes in each launch after checking actual grid demand.
+    pub fn dynamic_shared_bytes(self, worlds: u32) -> [u32; 2] {
+        std::array::from_fn(|i| self.reservations[i].for_grid(self.blocks(i, worlds)))
+    }
+
     pub fn record_bytes(self) -> u32 {
         self.bytes
     }
@@ -262,9 +281,9 @@ impl CudaStagePair {
         let width = self.threads[entry];
         CudaKernelStage {
             function: self.functions[entry],
-            grid: [worlds.div_ceil(width / self.workers[entry]), 1, 1],
+            grid: [self.blocks(entry, worlds), 1, 1],
             block: [width, 1, 1],
-            shared_bytes: 0,
+            shared_bytes: self.dynamic_shared_bytes(worlds)[entry],
             arguments,
             predecessors,
         }

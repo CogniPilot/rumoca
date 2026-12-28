@@ -105,6 +105,31 @@ fn slot_call() -> (Expression, DefId) {
 }
 
 #[test]
+fn new_exposure_of_the_default_implementation_resolves_its_structured_path() {
+    let (tree, ids) = redeclare_fixture_tree();
+    let index = rumoca_ir_ast::ClassDefIndex::from_tree(&tree);
+    let mut overrides = OverrideFunctionMap::default();
+    let (alias, target) = redeclare_override(
+        "Pkg.Double",
+        ids.double_def,
+        FunctionSlot::Exact(ids.slot_def),
+    );
+    overrides.insert(alias, target);
+    let ctx = FunctionOverrideRewriteContext::new(&tree, &index, &[], &overrides);
+    let (mut expr, _) = slot_call();
+    rewrite_function_overrides_in_expression_with_ctx(&mut expr, &ctx).unwrap();
+    let Expression::FunctionCall { name, .. } = expr else {
+        panic!("expected function call");
+    };
+    assert_eq!(name.as_str(), "Pkg.Double");
+    assert_eq!(name.target_def_id(), Some(ids.double_def));
+    assert_eq!(
+        name.component_ref().unwrap().to_var_name(),
+        *name.var_name()
+    );
+}
+
+#[test]
 fn exact_slot_redeclare_retargets_call_to_redeclared_implementation() {
     let (tree, ids) = redeclare_fixture_tree();
     let class_index = rumoca_ir_ast::ClassDefIndex::from_tree(&tree);

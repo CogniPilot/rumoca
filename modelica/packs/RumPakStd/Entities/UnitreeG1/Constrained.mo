@@ -5,19 +5,24 @@ package Constrained "Floating-base G1 with pyramidal contact and joint limits"
   import Tree = Rumoca.MultiBodyLie;
   import Rig = RumPakStd.Entities.UnitreeG1.Data;
 
+  constant Integer maxContacts = 64;
+  constant Integer maxGroups = size(Rig.jointRange,1)+maxContacts;
+  constant Integer maxRows = maxGroups+3*maxContacts
+    "One unilateral limit per joint plus every face of every friction pyramid";
+
   function manifold "Enumerate active frames and apply the randomized sole friction"
     input Real position[30,3], orientation[30,4], footFriction;
-    output Integer contacts, ids[64], slots[64];
-    output Real gap[64];
-    output Integer pairs[64,2], dimension[64];
-    output Real point[64,3], basis[64,3,3], friction[64];
+    output Integer contacts, ids[maxContacts], slots[maxContacts];
+    output Real gap[maxContacts];
+    output Integer pairs[maxContacts,2], dimension[maxContacts];
+    output Real point[maxContacts,3], basis[maxContacts,3,3], friction[maxContacts];
   algorithm
-    (contacts,pairs,ids,slots,point,basis,gap) := Tree.CapsuleManifold.collect(64,
+    (contacts,pairs,ids,slots,point,basis,gap) := Tree.CapsuleManifold.collect(maxContacts,
       position,orientation,Rig.body,Rig.geomCenter,Rig.geomOrientation,Rig.geomHalfLength,
       Rig.radius,Rig.pair);
-    dimension := fill(1,64);
-    friction := zeros(64);
-    for k in 1:64 loop
+    dimension := fill(1,maxContacts);
+    friction := zeros(maxContacts);
+    for k in 1:maxContacts loop
       if k > contacts then
         break;
       end if;
@@ -37,34 +42,52 @@ package Constrained "Floating-base G1 with pyramidal contact and joint limits"
     end for;
   end implicitMass;
 
-  function assemble "Prepare the mass, generalized effort and active constraints of one step"
-    input Real q[36], v[35], target[29], footFriction, torsoOffset[3], inverseNorm;
-    output Real mass[35,35], force[35], J[93,3,Rig.maxContactColumns];
-    output Integer column[93,Rig.maxContactColumns], edges[93];
-    output Real mu[93], weight[192], reference[192];
-    output Integer contacts, rows, limits;
-    output Integer ids[64], slots[64];
-    output Real gap[64];
+  function systemAtPose "Mass, drive and constraint rows for one sampled ECS contact prefix"
+    input Real q[36], v[35], target[29], torsoOffset[3], gravity[3];
+    input Real position[30,3], orientation[30,4], axis[29,3], rotation[30,3,3];
+    input Integer contacts, pairs[maxContacts,2], dimension[maxContacts];
+    input Real point[maxContacts,3], basis[maxContacts,3,3], friction[maxContacts], gap[maxContacts];
+    input Integer rowCapacity = 192 "Use the reference diagnostic width unless the caller requests all rows";
+    output Real mass[35,35], force[35], J[maxGroups,3,Rig.maxContactColumns];
+    output Integer column[maxGroups,Rig.maxContactColumns], edges[maxGroups];
+    output Real mu[maxGroups], weight[rowCapacity], reference[rowCapacity];
+    output Integer rows, limits;
   protected
-    Real position[30,3], orientation[30,4], rotation[30,3,3], axis[29,3];
     Real center[30,3], bias[35], effort[29];
-    Integer pairs[64,2], dimension[64];
-    Real point[64,3], basis[64,3,3], friction[64];
   algorithm
-    (position,orientation,axis,rotation) := Tree.FusedKinematics.poses(Rig.parent,
-      Rig.offset,Rig.mountOrientation,Rig.axis,q,inverseNorm);
     center := Rig.center;
     center[16,:] := center[16,:]+torsoOffset;
     (mass,bias) := Tree.RootFrame.massAndBias(Rig.parent,position,orientation,rotation,
-      axis,Rig.bodyMass,center,Rig.principal,Rig.inertiaOrientation,Rig.armature,v,Rig.gravity);
+      axis,Rig.bodyMass,center,Rig.principal,Rig.inertiaOrientation,Rig.armature,v,gravity);
     effort := Dynamics.drive(q[8:36],v[7:35],target);
-    (contacts,ids,slots,gap,pairs,dimension,point,basis,friction) :=
-      manifold(position,orientation,footFriction);
-    (J,column,edges,mu,weight,reference,rows,limits) := Tree.PyramidBlocks.assemble(192,
+    (J,column,edges,mu,weight,reference,rows,limits) := Tree.PyramidBlocks.assemble(rowCapacity,
       Rig.parent,position,rotation[1,:,:],axis,Rig.bodyInvWeight,Rig.hingeInvWeight,
       q[8:36],Rig.jointRange,v,contacts,pairs,dimension,point,basis,friction,gap,
       Rig.solref,Rig.solimp,Rig.stepSize,Rig.maxContactColumns);
     force := cat(1,zeros(6),effort)-bias;
+  end systemAtPose;
+
+  function assemble "Prepare the mass, generalized effort and active constraints of one step"
+    input Real q[36], v[35], target[29], footFriction, torsoOffset[3], inverseNorm;
+    input Integer rowCapacity = 192 "Use the reference diagnostic width unless the caller requests all rows";
+    output Real mass[35,35], force[35], J[maxGroups,3,Rig.maxContactColumns];
+    output Integer column[maxGroups,Rig.maxContactColumns], edges[maxGroups];
+    output Real mu[maxGroups], weight[rowCapacity], reference[rowCapacity];
+    output Integer contacts, rows, limits;
+    output Integer ids[maxContacts], slots[maxContacts];
+    output Real gap[maxContacts];
+  protected
+    Real position[30,3], orientation[30,4], rotation[30,3,3], axis[29,3];
+    Integer pairs[maxContacts,2], dimension[maxContacts];
+    Real point[maxContacts,3], basis[maxContacts,3,3], friction[maxContacts];
+  algorithm
+    (position,orientation,axis,rotation) := Tree.FusedKinematics.poses(Rig.parent,
+      Rig.offset,Rig.mountOrientation,Rig.axis,q,inverseNorm);
+    (contacts,ids,slots,gap,pairs,dimension,point,basis,friction) :=
+      manifold(position,orientation,footFriction);
+    (mass,force,J,column,edges,mu,weight,reference,rows,limits) := systemAtPose(
+      q,v,target,torsoOffset,Rig.gravity,position,orientation,axis,rotation,
+      contacts,pairs,dimension,point,basis,friction,gap,rowCapacity);
   end assemble;
 
   function integrateRate "Apply the implicit damping and advance a floating tree"
@@ -89,14 +112,14 @@ package Constrained "Floating-base G1 with pyramidal contact and joint limits"
     output Real nextPosition[36], nextVelocity[35], nextWarm[35];
     output Integer iterations, contacts, rows, limits;
     output Real advanced[35] "Acceleration used by the velocity integrator after joint damping";
-    output Integer ids[64], slots[64] "Contact identities before row expansion";
-    output Real gap[64];
+    output Integer ids[maxContacts], slots[maxContacts] "Contact identities before row expansion";
+    output Real gap[maxContacts];
     output Real weight[192], reference[192] "Constraint weights and desired accelerations in solver order";
     output Real directionFactor[35,35] "Lower factor used to obtain the last search direction";
   protected
     Real mass[35,35], force[35], rate[35];
-    Real J[93,3,Rig.maxContactColumns], mu[93];
-    Integer column[93,Rig.maxContactColumns], edges[93];
+    Real J[maxGroups,3,Rig.maxContactColumns], mu[maxGroups];
+    Integer column[maxGroups,Rig.maxContactColumns], edges[maxGroups];
   algorithm
     (mass,force,J,column,edges,mu,weight,reference,contacts,rows,limits,ids,slots,gap) :=
       assemble(q,v,target,footFriction,torsoOffset,inverseNorm);

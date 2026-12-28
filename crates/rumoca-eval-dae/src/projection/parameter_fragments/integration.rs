@@ -38,6 +38,11 @@ impl<'dae> Projection<'_, 'dae> {
         if !matches!(result, Start::Checking) {
             return result;
         }
+        // A repeated hash of a whole index table can cost more than the
+        // fragment itself. The invocation-local cache still owns this walk.
+        if capture.integer_profile.len() > crate::projection::literal_profile::SMALL_PROFILE {
+            return result;
+        }
         let reusable = reuse::Key {
             activation: self.activation,
             function,
@@ -48,7 +53,7 @@ impl<'dae> Projection<'_, 'dae> {
             parent: self.domain_contexts.snapshot(context),
         };
         if let Some(values) = self.cache.parameter_fragments.get(&reusable) {
-            capture.fragments.import(Arc::clone(&values));
+            capture.fragments.import(Rc::clone(&values));
             #[cfg(test)]
             {
                 self.cache.imported_fragment_hits += 1;
@@ -80,6 +85,30 @@ impl<'dae> Projection<'_, 'dae> {
         self.binder_reads.extend_from_slice(&fragment.reads);
     }
 
+    /// A call forwarding a prefix of its caller's formals unchanged has
+    /// the same parameter ordinals, scalar offsets and field paths. There
+    /// are no addresses, fold edges or binder reads to substitute. The
+    /// callee summary was checked under this invocation's activation.
+    pub(in crate::projection) fn forwards_summary_inputs(
+        &self,
+        arguments: &[dae::ExprId<'dae>],
+    ) -> bool {
+        #[cfg(test)]
+        if self.cache.uncached_parameter_fragments {
+            return false;
+        }
+        let Some(FunctionFrame::Summary { function, .. }) = self.function_frames.last() else {
+            return false;
+        };
+        self.omitted.is_none() && arguments.iter().enumerate().all(|(index, &argument)| {
+            matches!(
+                self.node(argument).operation(),
+                dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(input))
+                    if input.function() == *function && input.ordinal() as usize == index
+            )
+        })
+    }
+
     pub(in crate::projection) fn replay_parameter_fragment(
         &mut self,
         dependencies: &Arc<[FunctionParameterDependency]>,
@@ -98,9 +127,9 @@ impl<'dae> Projection<'_, 'dae> {
             "fragments cannot cross function-summary invocations"
         );
         if imported {
-            for dependency in dependencies.iter() {
-                capture.dependencies.insert(dependency);
-            }
+            capture
+                .dependencies
+                .insert_completed(dependencies, &self.cache.replay_plans);
         }
         // Construction of this completed fragment already captured every key
         // into its original invocation's global ordered summary. An imported

@@ -172,6 +172,44 @@ package TreeInertia "Sparse inertia factorization for parent-ordered generalized
   end solveScaled;
 
 protected
+  function eliminateRow "Eliminate one leaf from a packed tree without changing the row order"
+    input Real incoming[:];
+    input Integer start[:];
+    input Integer column[size(incoming,1)];
+    input Integer first;
+    input Integer diagonal;
+    input Real inverse;
+    output Real lower[size(incoming,1)];
+  protected
+    Integer slot;
+    Integer ancestor;
+    Integer target;
+    Integer source;
+    Integer endTarget;
+    Real multiplier;
+  algorithm
+    lower := incoming;
+    slot := diagonal-1;
+    while slot >= first loop
+      ancestor := column[slot];
+      multiplier := lower[slot]*inverse;
+      target := start[ancestor];
+      endTarget := start[ancestor+1];
+      source := first;
+      // An ancestor row is a prefix of the leaf row, so elimination
+      // updates only represented entries and introduces no fill.
+      while target < endTarget loop
+        lower[target] := lower[target]-multiplier*lower[source];
+        target := target+1;
+        source := source+1;
+      end while;
+      // Each remaining ancestor reads a strictly shorter prefix of this
+      // row. The unscaled entry at slot has just had its last use.
+      lower[slot] := multiplier;
+      slot := slot-1;
+    end while;
+  end eliminateRow;
+
   function factorWithPivotWindow
     input Real packed[:];
     input Integer start[:];
@@ -184,13 +222,7 @@ protected
   protected
     Integer first;
     Integer diagonal;
-    Integer slot;
-    Integer ancestor;
-    Integer target;
-    Integer source;
-    Integer endTarget;
     Real inverse;
-    Real multiplier;
   algorithm
     lower := packed;
     inverseDiagonal := zeros(size(start,1)-1);
@@ -203,25 +235,7 @@ protected
       end if;
       inverse := 1/lower[diagonal];
       inverseDiagonal[i] := inverse;
-      slot := diagonal-1;
-      while slot >= first loop
-        ancestor := column[slot];
-        multiplier := lower[slot]*inverse;
-        target := start[ancestor];
-        endTarget := start[ancestor+1];
-        source := first;
-        // An ancestor row is a prefix of the leaf row, so elimination
-        // updates only represented entries and introduces no fill.
-        while target < endTarget loop
-          lower[target] := lower[target]-multiplier*lower[source];
-          target := target+1;
-          source := source+1;
-        end while;
-        // Each remaining ancestor reads a strictly shorter prefix of this
-        // row. The unscaled entry at slot has just had its last use.
-        lower[slot] := multiplier;
-        slot := slot-1;
-      end while;
+      lower := eliminateRow(lower,start,column,first,diagonal,inverse);
     end for;
     ok := true;
   end factorWithPivotWindow;

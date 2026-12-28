@@ -4,6 +4,8 @@
 //! Check both external arms before allowing a native replay on their inputs.
 mod contacts;
 pub(crate) mod samples;
+pub(crate) mod walking;
+pub(crate) mod window;
 
 use crate::benchmark_cmd::microduck_cuda::hash;
 use anyhow::{Context, Result, ensure};
@@ -55,7 +57,7 @@ type Fields = BTreeMap<String, String>;
 
 /// The G1 experiment targets the same physical device across three processes.
 /// Bind by UUID, since the CUDA and nvidia-smi ordinal orders can differ.
-pub(crate) fn pin(command: &mut Command, reference: Option<&Path>) -> Result<()> {
+fn device_stamp(command: &mut Command) -> Result<String> {
     let device = Command::new("nvidia-smi")
         .args([
             "--id=0",
@@ -73,24 +75,28 @@ pub(crate) fn pin(command: &mut Command, reference: Option<&Path>) -> Result<()>
     let name = columns.next().context("missing GPU name")?;
     let driver = columns.next().context("missing driver")?;
     let identity = format!("{:x}", Sha256::digest(uuid.as_bytes()));
+    command.env("CUDA_VISIBLE_DEVICES", uuid);
+    println!("G1 GPU 0: {name}, driver {driver}, device SHA-256 {identity}");
+    Ok(format!(
+        "key\tvalue\ngpu.name\t{name}\ngpu.driver\t{driver}\ndevice_sha256\t{identity}\n"
+    ))
+}
+
+/// Bind the reference and replay to the same physical device and driver.
+pub(crate) fn pin(command: &mut Command, reference: Option<&Path>) -> Result<()> {
+    let stamp = device_stamp(command)?;
     if let Some(root) = reference {
         let data = fields(
             &fs::read_to_string(root.join("provenance.tsv"))?,
             "key\tvalue",
         )?;
-        for (key, value) in [
-            ("gpu.name", name),
-            ("gpu.driver", driver),
-            ("device_sha256", identity.as_str()),
-        ] {
+        for (key, value) in fields(&stamp, "key\tvalue")? {
             ensure!(
-                data.get(key).map(String::as_str) == Some(value),
+                data.get(&key) == Some(&value),
                 "G1 reference differs from local {key}"
             );
         }
     }
-    command.env("CUDA_VISIBLE_DEVICES", uuid);
-    println!("G1 GPU 0: {name}, driver {driver}, device SHA-256 {identity}");
     Ok(())
 }
 
@@ -101,6 +107,15 @@ pub(crate) struct Capture {
 }
 
 impl Capture {
+    pub(crate) fn check_exact_adjoint(&self) -> Result<()> {
+        ensure!(
+            self.meta.get("vjp.normal").map(String::as_str) == Some("0")
+                && self.meta.get("vjp.clamp_kv").map(String::as_str) == Some("1"),
+            "expected exact contact normals and clamped actuator gradients"
+        );
+        Ok(())
+    }
+
     pub(crate) fn check_split_replay(&self, dir: &Path, library: &Path) -> Result<()> {
         let matches = |key: &str, value: &str| self.meta.get(key).is_some_and(|v| v == value);
         ensure!(

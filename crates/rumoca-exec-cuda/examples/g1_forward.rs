@@ -7,8 +7,8 @@
 
 use clap::Parser;
 use rumoca_exec_cuda::{
-    CUdeviceptr, CUfunction, CUstream, CudaDriver, CudaGraph, CudaKernelArgument as Arg,
-    CudaKernelStage,
+    CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, CudaGraph, CudaKernelArgument as Arg,
+    CudaKernelStage, CudaStagePair,
 };
 use std::{
     error::Error,
@@ -38,6 +38,13 @@ struct Args {
     /// Optional second compilation of the same typed stage-pair source.
     #[arg(long, requires = "split")]
     consumer_cubin: Option<PathBuf>,
+    /// Interleave a second checked deployment as the timing control.
+    #[arg(long, requires_all=["profile_stages","capture"], conflicts_with_all=["profile_residency","compare_residency"])]
+    control_cubin: Option<PathBuf>,
+    #[arg(long, requires = "control_cubin")]
+    control_consumer: Option<PathBuf>,
+    #[arg(skip)]
+    control: Option<CudaStagePair>,
     #[arg(long, required_unless_present = "check_only", conflicts_with_all = [
         "isolated", "smooth_check", "contact_check", "newton_check"
     ])]
@@ -51,6 +58,12 @@ struct Args {
     /// Record device timings for each stage after checking the complete graph.
     #[arg(long,requires_all=["split","check_only"])]
     profile_stages: bool,
+    /// Sweep attainable SM residency limits on the same binaries.
+    #[arg(long, requires_all=["profile_stages","capture"])]
+    profile_residency: bool,
+    /// Compare a checked pair against stricter limits on the same binary.
+    #[arg(long, num_args=2, requires_all=["profile_stages","capture"], conflicts_with="profile_residency")]
+    compare_residency: Option<Vec<u32>>,
     #[arg(long, requires_all=["profile_stages","capture"], conflicts_with_all=["free_only","warp_reference"])]
     profile_rollout: Option<PathBuf>,
     #[arg(long)]
@@ -82,8 +95,46 @@ struct Args {
     cuda_stack_bytes: Option<NonZeroU32>,
 }
 
+fn bind(driver: &CudaDriver, producer: CUmodule, second: Option<&Path>) -> Result<CudaStagePair> {
+    if let Some(path) = second {
+        Ok(driver.bind_stage_pair_modules(producer, driver.load_cubin(path)?, "G1Split")?)
+    } else {
+        Ok(driver.bind_stage_pair(producer, "G1Split")?)
+    }
+}
+
+fn entry_name(args: &Args) -> &'static str {
+    if args.split {
+        "G1Split_producer"
+    } else if args.warp_maps {
+        "G1Control_warp_batch"
+    } else if args.trace_cubin.is_some() {
+        "G1Control_batch"
+    } else if args.contact_check {
+        "G1ContactCheck_batch"
+    } else if args.newton_check {
+        "G1NewtonCheck_batch"
+    } else if args.smooth_check {
+        "G1SmoothCheck_batch"
+    } else if args.isolated {
+        "G1IsolatedStep_batch"
+    } else {
+        "G1ConstrainedInterval_batch"
+    }
+}
+
+fn record_partition(args: &Args, driver: &CudaDriver, module: CUmodule) -> Result<()> {
+    if args.profile_stages
+        && let Some(dir) = &args.capture
+        && let Some(side) = driver.optional_global_u32(module, "G1Split_triangle_side")?
+    {
+        fs::write(dir.join("triangle.tsv"), format!("{side}\n"))?;
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
-    let args = Args::parse();
+    let mut args = Args::parse();
     if !matches!(args.worlds, 1 | 4096) {
         return Err("expected --worlds 1 or 4096".into());
     }
@@ -103,37 +154,25 @@ fn main() -> Result<()> {
     let driver = driver.with_cubin_stack_limit(limit);
     driver.in_context(|| {
         let module = driver.load_cubin(&args.cubin)?;
+        record_partition(&args, &driver, module)?;
         let diagnostic = if let Some(path) = &args.trace_cubin {
             let trace = driver.load_cubin(path)?;
             Some(driver.get_function(trace, "G1ConstrainedInterval_batch")?)
         } else {
             None
         };
-        let pair = if let Some(path) = &args.consumer_cubin {
-            let consumer = driver.load_cubin(path)?;
-            Some(driver.bind_stage_pair_modules(module, consumer, "G1Split")?)
-        } else if args.split {
-            Some(driver.bind_stage_pair(module, "G1Split")?)
-        } else {
-            None
-        };
-        let entry = if pair.is_some() {
-            "G1Split_producer"
-        } else if args.warp_maps {
-            "G1Control_warp_batch"
-        } else if diagnostic.is_some() {
-            "G1Control_batch"
-        } else if args.contact_check {
-            "G1ContactCheck_batch"
-        } else if args.newton_check {
-            "G1NewtonCheck_batch"
-        } else if args.smooth_check {
-            "G1SmoothCheck_batch"
-        } else if args.isolated {
-            "G1IsolatedStep_batch"
-        } else {
-            "G1ConstrainedInterval_batch"
-        };
+        let pair = args
+            .split
+            .then(|| bind(&driver, module, args.consumer_cubin.as_deref()))
+            .transpose()?;
+        if let Some(path) = &args.control_cubin {
+            args.control = Some(bind(
+                &driver,
+                driver.load_cubin(path)?,
+                args.control_consumer.as_deref(),
+            )?);
+        }
+        let entry = entry_name(&args);
         let kernel = if let Some(pair) = pair {
             let [producer, consumer] = pair.functions();
             println!(

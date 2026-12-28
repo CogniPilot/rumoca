@@ -3,6 +3,7 @@ mod coordinate_query;
 mod dependencies;
 mod domain_context;
 mod error;
+mod fold_calls;
 mod fold_graph;
 mod forwarded_components;
 pub use forwarded_components::ForwardedComponents;
@@ -89,7 +90,11 @@ pub struct ScalarCoordinateProjectionCache<'dae> {
     #[cfg(test)]
     plain_argument_cache_lookups: std::cell::Cell<u64>,
     function_results: HashMap<FunctionSummaryKey, FunctionSummaryEntry>,
+    literal_profiles: literal_profile::Profiles,
+    /// Domains whose binders occur as values anywhere in this DAE.
+    bound_values: Option<Box<[bool]>>,
     conditional_inputs: function_conditionals::ConditionalInputs<'dae>,
+    replay_plans: dependencies::ReplayPlans,
     fold_nodes: fold_nodes::Nodes<'dae>,
     fold_recipes: HashMap<fold_nodes::Node<'dae>, fold_graph::FoldRecipe<'dae>>,
     #[cfg(test)]
@@ -107,6 +112,8 @@ pub struct ScalarCoordinateProjectionCache<'dae> {
     all_scalar_entries: u64,
     #[cfg(test)]
     uncached_fold_reference: bool,
+    #[cfg(test)]
+    root_call_replays: usize,
     #[cfg(test)]
     uncached_indexed_write_folds: bool,
     #[cfg(test)]
@@ -142,6 +149,9 @@ pub struct ScalarCoordinateProjectionCache<'dae> {
 
 impl ScalarCoordinateProjectionCache<'_> {
     fn cache_function_summary(&mut self, key: FunctionSummaryKey, entry: &FunctionSummaryEntry) {
+        if let FunctionSummaryEntry::Complete(values) = entry {
+            self.replay_plans.index_published(values);
+        }
         if !matches!(entry, FunctionSummaryEntry::Direct) {
             self.function_results.insert(key, entry.clone());
         }
@@ -393,7 +403,7 @@ enum FunctionFrame<'dae> {
     /// to the proven values of the integer parameter scalars it reads.
     Summary {
         function: dae::FunctionId<'dae>,
-        integers: Vec<IntegerBinding>,
+        integers: Arc<[IntegerBinding]>,
     },
 }
 
@@ -418,14 +428,14 @@ struct IntegerBinding {
 struct FunctionSummaryKey {
     activation: Activation,
     dependency: FunctionResultDependency,
-    integers: Vec<IntegerBinding>,
+    integers: Arc<[IntegerBinding]>,
 }
 
 /// What a function result depends on under one [`FunctionSummaryKey`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum FunctionSummaryEntry {
     /// Conservative parameter incidence, retaining each read's activation.
-    Complete(Vec<FunctionParameterDependency>),
+    Complete(Arc<[FunctionParameterDependency]>),
     /// The result also reads the values of these integer parameter scalars
     /// (an index or a size), which the key does not bind yet.
     NeedsIntegers(Vec<(u32, usize)>),
@@ -961,12 +971,7 @@ impl<'dae> Projection<'_, 'dae> {
             field: None,
             scalar: scalar_index,
         };
-        self.project_function_result(
-            dependency,
-            function,
-            arguments,
-            self.node(call).provenance().span(),
-        )
+        self.project_function_result(dependency, function, arguments, call)
     }
 
     /// Whether `function` is already being projected on this walk, so the call
@@ -1030,12 +1035,7 @@ impl<'dae> Projection<'_, 'dae> {
             field: Some(field.clone()),
             scalar,
         };
-        self.project_function_result(
-            dependency,
-            function,
-            arguments,
-            self.node(call).provenance().span(),
-        )
+        self.project_function_result(dependency, function, arguments, call)
     }
 
     /// Project one function result scalar at a call site.
@@ -1052,14 +1052,20 @@ impl<'dae> Projection<'_, 'dae> {
         dependency: FunctionResultDependency,
         function: dae::FunctionId<'dae>,
         arguments: Vec<dae::ExprId<'dae>>,
-        span: Span,
+        call: dae::ExprId<'dae>,
     ) -> Result<(), ProjectionError> {
-        let mut integers = literal_profile::arguments(self.view, &arguments);
+        let span = self.node(call).provenance().span();
+        let mut integers = self.cache.literal_profiles.for_call(
+            self.view,
+            call,
+            &arguments,
+            self.function_frames.last(),
+        );
         loop {
             let key = FunctionSummaryKey {
                 activation: self.activation,
                 dependency: dependency.clone(),
-                integers: integers.clone(),
+                integers: Arc::clone(&integers),
             };
             let entry = match self.cache.function_results.get(&key).cloned() {
                 Some(entry) => entry,
@@ -1072,7 +1078,7 @@ impl<'dae> Projection<'_, 'dae> {
             };
             let needed = match entry {
                 FunctionSummaryEntry::Complete(summary) => {
-                    return self.apply_function_summary(&summary, &arguments, span);
+                    return self.apply_function_summary(call, &summary, &arguments, span);
                 }
                 FunctionSummaryEntry::NeedsIntegers(needed) => needed,
                 FunctionSummaryEntry::Direct => {
@@ -1094,15 +1100,12 @@ impl<'dae> Projection<'_, 'dae> {
         &mut self,
         needed: &[(u32, usize)],
         arguments: &[dae::ExprId<'dae>],
-        integers: &mut Vec<IntegerBinding>,
+        integers: &mut Arc<[IntegerBinding]>,
         span: Span,
     ) -> Result<bool, ProjectionError> {
-        let mut bound_more = false;
+        let mut additional = Vec::new();
         for &(parameter, scalar) in needed {
-            let bound = integers
-                .iter()
-                .any(|binding| binding.parameter == parameter && binding.scalar == scalar);
-            if bound {
+            if literal_profile::lookup(integers, parameter, scalar).is_some() {
                 continue;
             }
             let argument = arguments
@@ -1114,25 +1117,42 @@ impl<'dae> Projection<'_, 'dae> {
                 Err(ProjectionError::DynamicSubscript { .. }) => return Ok(false),
                 Err(error) => return Err(error),
             };
-            integers.push(IntegerBinding {
+            additional.push(IntegerBinding {
                 parameter,
                 scalar,
                 value,
             });
-            bound_more = true;
         }
-        integers.sort_unstable();
-        Ok(bound_more)
+        if additional.is_empty() {
+            return Ok(false);
+        }
+        additional.extend_from_slice(integers);
+        additional.sort_unstable();
+        *integers = additional.into();
+        Ok(true)
     }
 
     fn apply_function_summary(
         &mut self,
-        summary: &[FunctionParameterDependency],
+        call: dae::ExprId<'dae>,
+        summary: &Arc<[FunctionParameterDependency]>,
         arguments: &[dae::ExprId<'dae>],
         span: Span,
     ) -> Result<(), ProjectionError> {
-        for parameter in summary {
+        if self.forwards_summary_inputs(arguments) {
+            self.replay_parameter_fragment(summary, true);
+            return Ok(());
+        }
+        let remaining = self.remaining_reads(call, summary);
+        for parameter in remaining.as_ref().unwrap_or(summary).iter() {
             self.apply_function_parameter(parameter, arguments, span)?;
+        }
+        if remaining.is_none() {
+            self.remember_root_reads(call, arguments, summary);
+        }
+        #[cfg(test)]
+        if remaining.is_some() {
+            self.cache.root_call_replays += 1;
         }
         Ok(())
     }
@@ -1180,7 +1200,7 @@ impl<'dae> Projection<'_, 'dae> {
         &mut self,
         dependency: &FunctionResultDependency,
         function: dae::FunctionId<'dae>,
-        integers: &[IntegerBinding],
+        integers: &Arc<[IntegerBinding]>,
         span: Span,
     ) -> Result<FunctionSummaryEntry, ProjectionError> {
         // Preserve the local error boundary before opening a frame or graph.
@@ -1190,7 +1210,7 @@ impl<'dae> Projection<'_, 'dae> {
         }
         self.function_summary_captures.push(FunctionSummaryCapture {
             function: function.index(),
-            integer_profile: Arc::from(integers),
+            integer_profile: Arc::clone(integers),
             dependencies: dependencies::OrderedDependencies::default(),
             needed_integers: Vec::new(),
             cacheable: true,
@@ -1204,7 +1224,7 @@ impl<'dae> Projection<'_, 'dae> {
         });
         self.push_frame(FunctionFrame::Summary {
             function,
-            integers: integers.to_vec(),
+            integers: Arc::clone(integers),
         });
         let projected = match &dependency.field {
             Some(field) => self.record_field(result, field, dependency.scalar),
@@ -1236,12 +1256,13 @@ impl<'dae> Projection<'_, 'dae> {
         }
         let available = 65_536usize.saturating_sub(self.cache.fold_recipes.len());
         for (node, recipe) in capture.folds.recipes(available) {
+            self.cache.replay_plans.index_published(recipe.direct());
             self.cache.fold_recipes.insert(node, recipe);
         }
         #[cfg(test)]
         self.cache.completed_folds.extend(capture.folds.completed());
         Ok(FunctionSummaryEntry::Complete(
-            capture.dependencies.into_values(),
+            capture.dependencies.into_values().into(),
         ))
     }
 

@@ -4,8 +4,11 @@
 //! Run the same Modelica system identification workloads on a deployment device.
 
 mod fit;
+mod launches;
 mod machine;
 mod plans;
+mod schedule;
+mod sequence;
 pub(super) mod tune;
 
 use super::cuda_radix::{CallPrecision, prepare_resident_target};
@@ -30,6 +33,12 @@ enum Action {
     Identify(Measure),
     /// Refit an existing acquisition without access to the original hardware.
     Fit(fit::Args),
+    /// Fit linear kernel launch costs and propose a checked map target.
+    RankLaunches(launches::Args),
+    /// Choose a schedule for a fixed batch or maximize aggregate training throughput.
+    Schedule(schedule::Args),
+    /// Check reverse sequence timing estimates against captured training runs.
+    MeasureSequence(sequence::Args),
     /// Time schedule selection on previously recorded GPU trials.
     ReplaySearch(tune::replay::Args),
     /// Replay all placements of a binary64 graph using measured CPU, GPU and link costs.
@@ -76,6 +85,22 @@ enum Device {
     Cpu,
     /// Measure CPU, CUDA, both transfer directions and placement in binary64 on Linux.
     Workstation,
+}
+
+fn device_events(sqlite: &Path, path: &Path, query: &str) -> Result<String> {
+    let result = Command::new(sqlite)
+        .args(["-batch", "-readonly", "-noheader", "-tabs"])
+        .arg(path)
+        .arg(query)
+        .output()
+        .context("starting sqlite3")?;
+    ensure!(
+        result.status.success(),
+        "cannot read GPU events from {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    Ok(String::from_utf8(result.stdout)?)
 }
 
 fn stage(root: &Path, dir: &Path) -> Result<()> {
@@ -210,6 +235,9 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
             machine::fit(root, config)
         }
         Action::Fit(config) => fit::run(root, config),
+        Action::RankLaunches(config) => launches::run(root, config),
+        Action::Schedule(config) => schedule::run(root, config),
+        Action::MeasureSequence(config) => sequence::run(config),
         Action::ReplaySearch(config) => tune::replay::run(root, config),
         Action::VerifyPlacement(config) => machine::verify(root, config),
     }

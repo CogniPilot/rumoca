@@ -1,0 +1,14 @@
+# One warp per tree, with the same split order as the RTX 3090 forward run.
+[cuda_maps]
+min_points = 16
+inline_copy_bytes = 512
+warp_scratch_bytes = 4096
+
+[cuda_maps.pair]
+threads = [32, 32]
+workers_per_world = [32, 32]
+min_blocks_per_sm = [12, 12]
+
+[cuda_maps.pair.order]
+buckets = 64
+width = 2

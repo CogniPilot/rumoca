@@ -5,16 +5,14 @@
 
 #![allow(unsafe_code)]
 
-use rumoca_exec_cuda::{
-    CUdeviceptr as Ptr, CUmodule, CUstream, CudaDriver, CudaGraph, CudaKernelArgument as Arg,
-    CudaKernelStage,
-};
+mod graph;
+
+use graph::{BLOCK, Batch, PARTIAL, PROJECTION};
+use rumoca_exec_cuda::{CUdeviceptr as Ptr, CUstream, CudaDriver};
 use std::{env, error::Error, fs, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const N: usize = 29;
-const BLOCK: u32 = 256;
-const PARTIAL: u32 = 1024;
 const SAMPLES: usize = 25;
 
 fn main() -> Result<()> {
@@ -26,7 +24,7 @@ fn main() -> Result<()> {
     device.in_context(|| {
         let module = device.load_cubin(Path::new(&cubin))?;
         let buffers = Batch::upload(&device, &sample)?;
-        let graph = buffers.graph(&device, module)?;
+        let graph = buffers.graph(&device, module, N as u32, 0.03)?;
         let mut timer = device.graph_timer()?;
         // SAFETY: all buffers live until after the last synchronized graph launch.
         unsafe { timer.measure(&graph, CUstream::null())? };
@@ -97,18 +95,6 @@ impl Sample {
     }
 }
 
-struct Batch {
-    rows: u32,
-    loss: Ptr,
-    scale: Ptr,
-    action: Ptr,
-    weight: Ptr,
-    target: Ptr,
-    norms: Ptr,
-    state: Ptr,
-    partial: Ptr,
-}
-
 impl Batch {
     fn upload(driver: &CudaDriver, batch: &Sample) -> Result<Self> {
         let data = |values: &[f32]| -> Result<Ptr> {
@@ -126,84 +112,12 @@ impl Batch {
             target: data(&vec![f32::NAN; n * N])?,
             norms: driver.alloc::<f32>(n)?,
             partial: driver.alloc::<f32>(PARTIAL as usize)?,
-            state: driver.alloc_bytes(32)?,
+            state: driver.alloc_bytes(PROJECTION)?,
         })
     }
 
-    fn graph<'d>(&self, driver: &'d CudaDriver, module: CUmodule) -> Result<CudaGraph<'d>> {
-        use Arg::{Address as A, Float32 as F, Unsigned as U};
-        let cells = self.rows * N as u32;
-        let s = self.state;
-        let tiles = PARTIAL.min(cells.div_ceil(BLOCK));
-        let calls = [
-            (
-                "target_lengths",
-                self.rows.div_ceil(BLOCK),
-                BLOCK,
-                vec![A(self.loss), A(self.norms), U(self.rows), A(s)],
-            ),
-            (
-                "target_middle",
-                2,
-                512,
-                vec![A(self.norms), U(self.rows), A(s)],
-            ),
-            ("target_limit", 1, 1, vec![A(s), F(3.)]),
-            (
-                "target_energy",
-                tiles,
-                BLOCK,
-                vec![
-                    A(self.loss),
-                    A(self.scale),
-                    A(self.norms),
-                    U(cells),
-                    A(s),
-                    A(self.partial),
-                ],
-            ),
-            (
-                "target_gain",
-                1,
-                BLOCK,
-                vec![A(self.partial), U(tiles), A(s), F(0.03)],
-            ),
-            (
-                "target_apply",
-                cells.div_ceil(BLOCK),
-                BLOCK,
-                vec![
-                    A(self.loss),
-                    A(self.scale),
-                    A(self.norms),
-                    A(self.action),
-                    U(cells),
-                    A(s),
-                    A(self.target),
-                    A(self.weight),
-                ],
-            ),
-        ];
-        let order: Vec<_> = (0..calls.len()).collect();
-        let mut stages = Vec::with_capacity(calls.len());
-        for (i, (name, grid, block, args)) in calls.iter().enumerate() {
-            stages.push(CudaKernelStage {
-                function: driver.get_function(module, name)?,
-                grid: [*grid, 1, 1],
-                block: [*block, 1, 1],
-                shared_bytes: 0,
-                arguments: args,
-                predecessors: &order[i.saturating_sub(1)..i],
-            });
-        }
-        // SAFETY: The validated shapes match the generated operator ABI.
-        // All scratch and outputs are allocated for this grid. Every stage
-        // that consumes partials or summary data follows its producer.
-        Ok(unsafe { driver.build_kernel_graph(&stages)? })
-    }
-
     fn verify(&self, driver: &CudaDriver, batch: &Sample) -> Result<f32> {
-        let mut state = [0_u8; 32];
+        let mut state = [0_u8; PROJECTION];
         driver.copy_bytes_d2h(&mut state, self.state)?;
         let active = u32::from_le_bytes(state[0..4].try_into()?);
         let status = u32::from_le_bytes(state[16..20].try_into()?);

@@ -4,8 +4,10 @@
 //! Invoke upstream robot benchmarks in their own environments, outside compilation.
 
 pub(crate) mod g1;
+mod hoi;
 mod joystick;
 mod microduck;
+mod mimic;
 
 use super::{cuda_builds::checked, git, is_checkout_root};
 use anyhow::{Context, Result, ensure};
@@ -65,8 +67,16 @@ enum Benchmark {
         #[arg(long, default_value_t = 8192, value_parser = clap::value_parser!(u32).range(64..))]
         worlds: u32,
     },
+    /// Lift and carry a free box with the pinned G1 humanoid-object trainer.
+    Hoi(hoi::Run),
     /// Upstream G1 joystick training with simulator gradients and domain randomization.
     Joystick(joystick::Run),
+    /// Capture the unmodified joystick physics and its four-tick VJP on checked inputs.
+    JoystickGradient(g1::walking::Request),
+    /// Differentiate a full window of fixed actions through the upstream trainer.
+    JoystickWindow(g1::window::Request),
+    /// Time the same feedback update with captured draws in both engines.
+    JoystickReplay(g1::window::replay::Request),
     /// Replay the pinned G1 policy fit on an existing joystick capture.
     ActorRegression {
         /// Directory recorded by joystick --capture-targets --capture-fit.
@@ -75,13 +85,8 @@ enum Benchmark {
         #[command(flatten)]
         native: joystick::NativeFit,
     },
-    /// Short first-order tracking run with 64-step windows, including optimizer updates.
-    Mimic {
-        #[arg(long, default_value_t = 512, value_parser = clap::value_parser!(u32).range(1..))]
-        worlds: u32,
-        #[arg(long, default_value_t = 12, value_parser = clap::value_parser!(u32).range(3..))]
-        updates: u32,
-    },
+    /// G1 LAFAN1 tracking. Measure update throughput or record full-clip returns.
+    Mimic(mimic::Run),
 }
 
 fn g1_width(text: &str) -> Result<u32, String> {
@@ -107,10 +112,15 @@ fn verify_checkout(args: &Args) -> Result<PathBuf> {
                 "src",
             ][..],
         ),
-        Benchmark::Joystick(_) | Benchmark::ActorRegression { .. } => {
+        Benchmark::Hoi(_)
+        | Benchmark::Joystick(_)
+        | Benchmark::JoystickGradient(_)
+        | Benchmark::JoystickWindow(_)
+        | Benchmark::JoystickReplay(_)
+        | Benchmark::ActorRegression { .. } => {
             (NABLAPO, &["configs", "src", "requirements-lock.txt"][..])
         }
-        Benchmark::Mimic { .. } => (MIMIC, &["configs/lafan1_tracking.toml"][..]),
+        Benchmark::Mimic(_) => (MIMIC, &["configs/lafan1_tracking.toml"][..]),
     };
     let dir = args.checkout.canonicalize()?;
     let mut status = vec!["status", "--porcelain", "--untracked-files=all", "--"];
@@ -135,9 +145,14 @@ fn reference_command(python: &Path, dir: &Path) -> Command {
 fn invoke(args: &Args) -> Result<()> {
     let dir = verify_checkout(args)?;
     let output = absolute(&args.output)?;
-    ensure!(!output.try_exists()?, "expected a fresh output directory");
     let python = absolute(&args.python)?;
     let reference = || reference_command(&python, &dir);
+    if let Benchmark::Mimic(ref run) = args.benchmark
+        && run.evaluate
+    {
+        return run.score(reference(), &output);
+    }
+    ensure!(!output.try_exists()?, "expected a fresh output directory");
     let mut cmd = reference();
     match args.benchmark {
         Benchmark::G1 {
@@ -207,30 +222,28 @@ fn invoke(args: &Args) -> Result<()> {
         Benchmark::Microduck { worlds } => {
             return microduck::invoke(&dir, &output, worlds, reference);
         }
+        Benchmark::Hoi(ref run) => return run.invoke(cmd, &dir, &output),
         Benchmark::Joystick(ref run) => return run.invoke(cmd, &dir, &output),
+        Benchmark::JoystickGradient(ref request) => return request.invoke(cmd, &dir, &output),
+        Benchmark::JoystickWindow(ref request) => return request.invoke(cmd, &dir, &output),
+        Benchmark::JoystickReplay(ref request) => return request.invoke(cmd, &dir, &output),
         Benchmark::ActorRegression {
             ref capture,
             ref native,
         } => {
             return joystick::compare_regression(cmd, &dir, capture, &output, native);
         }
-        Benchmark::Mimic { worlds, updates } => {
-            cmd.args([
-                "-m",
-                "nablapo.cli.train",
-                "configs/lafan1_tracking.toml",
-                "--out",
-            ])
-            .arg(output)
-            .args(["--set", "run.seed=0", "run.log_every=1"])
-            .arg(format!("run.updates={updates}"))
-            .arg(format!("learner.num_envs={worlds}"));
-        }
+        Benchmark::Mimic(ref run) => run.invoke(&mut cmd, &output)?,
     }
     checked(&mut cmd)
 }
 
 pub(crate) fn run(args: &Args) -> Result<()> {
+    if let Benchmark::Mimic(ref run) = args.benchmark
+        && let Some(baseline) = &run.against
+    {
+        return mimic::compare(&args.output, baseline);
+    }
     if !args.report_only {
         invoke(args)?;
     }
@@ -260,6 +273,9 @@ pub(crate) fn run(args: &Args) -> Result<()> {
             }
         }
         Benchmark::Warp => report_warp(&args.output),
+        Benchmark::JoystickGradient(ref request) => request.report(&args.output),
+        Benchmark::JoystickWindow(ref request) => request.report(&args.output),
+        Benchmark::JoystickReplay(ref request) => request.report(&args.output),
         Benchmark::ActorRegression { ref native, .. } => {
             native.verify(&args.output, 3)?;
             if native.enabled() {
@@ -270,8 +286,9 @@ pub(crate) fn run(args: &Args) -> Result<()> {
             }
         }
         Benchmark::Microduck { worlds } => microduck::report(&args.output, worlds),
-        Benchmark::Mimic { worlds, updates }
-        | Benchmark::Joystick(joystick::Run {
+        Benchmark::Hoi(ref run) => run.report(&args.output),
+        Benchmark::Mimic(ref run) => run.report(&args.output),
+        Benchmark::Joystick(joystick::Run {
             worlds, updates, ..
         }) => {
             let done =
@@ -405,13 +422,37 @@ struct Update {
 }
 
 #[derive(Deserialize)]
-struct Diagnostics {
-    nonfinite_rows: u64,
-    nonfinite_cotangent_rows: u64,
-    replay_mismatch_worlds: u64,
+#[serde(untagged)]
+enum Diagnostics {
+    Reference {
+        nonfinite_rows: u64,
+        nonfinite_cotangent_rows: u64,
+        replay_mismatch_worlds: u64,
+    },
+    Interval {
+        rumoca: String,
+    },
+}
+
+impl Diagnostics {
+    fn valid(&self, interval: bool) -> bool {
+        match self {
+            Self::Reference {
+                nonfinite_rows: 0,
+                nonfinite_cotangent_rows: 0,
+                replay_mismatch_worlds: 0,
+            } => !interval,
+            Self::Interval { rumoca } => interval && rumoca == "checked_at_close",
+            _ => false,
+        }
+    }
 }
 
 fn training_rate(log: &str, worlds: u32, updates: u32) -> Result<f64> {
+    measured_rate(log, worlds, updates, false)
+}
+
+fn measured_rate(log: &str, worlds: u32, updates: u32, interval: bool) -> Result<f64> {
     let mut wall = 0.;
     let mut warm = 0.;
     let mut count = 0_u32;
@@ -430,9 +471,7 @@ fn training_rate(log: &str, worlds: u32, updates: u32) -> Result<f64> {
                 && u.wall_s > wall
                 && u.actor_loss.is_finite()
                 && u.critic_loss.is_finite()
-                && d.nonfinite_rows == 0
-                && d.nonfinite_cotangent_rows == 0
-                && d.replay_mismatch_worlds == 0,
+                && d.valid(interval),
             "invalid G1 training update {count}"
         );
         count += 1;

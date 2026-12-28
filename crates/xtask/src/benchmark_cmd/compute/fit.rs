@@ -63,6 +63,7 @@ pub(super) fn stage(root: &Path, output: &Path, host: &str) -> Result<()> {
     fs::create_dir(&source)?;
     for path in [
         "Execution/WarpGrid.mo",
+        "Execution/warpSectors.mo",
         "Hardware/Rtx3090.mo",
         "Hardware/Gpu.mo",
     ] {

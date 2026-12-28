@@ -1,0 +1,16 @@
+version = 1
+name = "view-function"
+description = "Screen-space equations shared by the view and fragment stage"
+ir = "solve"
+reads = ["solve"]
+execution_mode = "jit"
+deployment_class = "gpu"
+readiness_level = 0
+
+[capabilities]
+exact_algebraic_assignments = true
+scalar_fallback = true
+
+[[files]]
+path = "{{ model_name }}.mjs"
+template = "function.mjs.jinja"

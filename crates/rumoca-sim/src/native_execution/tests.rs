@@ -194,15 +194,18 @@ fn native_table_mirror_preserves_values_and_source_fault_category() {
 fn native_backend_rejects_a_foreign_call_table_during_context_admission() {
     let table = quadratic_table();
     let backend = super::backend(&table).unwrap();
-    let model = solve::SolveModel {
+    let mut model = solve::SolveModel {
         pure_calls: table.clone(),
         ..Default::default()
     };
+    model.problem.continuous.refresh_owners =
+        rumoca_eval_solve::refresh_plan::build_continuous_refresh_owners(&mut model.problem)
+            .unwrap();
     assert!(backend.validate_model_context(&model).is_ok());
     assert!(backend.validate_model_context(&model.clone()).is_ok());
     let foreign = solve::SolveModel {
         pure_calls: quadratic_table(),
-        ..Default::default()
+        ..model.clone()
     };
     assert_eq!(
         foreign.pure_calls, table,
@@ -212,6 +215,24 @@ fn native_backend_rejects_a_foreign_call_table_during_context_admission() {
     assert!(
         backend.validate_model_context(&foreign).is_err(),
         "native code must remain bound to its original call-table owner"
+    );
+    let local_runtime = rumoca_solver::SolveRuntime::new(&model).unwrap();
+    local_runtime
+        .prepare_reverse_sensitivity()
+        .unwrap()
+        .with_call_backend(backend.as_ref())
+        .expect("same owner admitted");
+    let foreign_runtime = rumoca_solver::SolveRuntime::new(&foreign).unwrap();
+    let mismatch = foreign_runtime
+        .prepare_reverse_sensitivity()
+        .unwrap()
+        .with_call_backend(backend.as_ref())
+        .err()
+        .expect("foreign reverse helper");
+    assert!(
+        mismatch
+            .to_string()
+            .contains("different canonical call table")
     );
     let error = rumoca_solver::SolveRuntime::new_with_execution_backend(&foreign, Some(backend))
         .err()

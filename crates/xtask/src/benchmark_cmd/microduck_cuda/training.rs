@@ -5,6 +5,7 @@
 
 use super::{Benchmark, MicroduckCudaArgs, checked, cuda_runtime, hash};
 use crate::benchmark_cmd::cuda_radix::{self, median_ns, stage_policy_draws};
+use crate::benchmark_cmd::gradient_widths::GradientWidths;
 use crate::benchmark_cmd::training_drift::MICRODUCK_INPUTS;
 use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeSet, env, ffi::OsString, fs, path::Path, process::Command};
@@ -193,6 +194,8 @@ pub(super) fn prepare(
                 .arg(build)
                 .arg("--servo-cubin")
                 .arg(servo)
+                .arg("--gradient-threads")
+                .args(GradientWidths::arguments(&args.replay)?)
                 .arg("--ppo-epochs")
                 .arg(args.ppo_epochs.unwrap_or(5).to_string())
                 .arg("--timing-samples")

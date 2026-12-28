@@ -56,6 +56,19 @@ pub(crate) fn prepare(source: &Source<'_>, state: &State) -> Result<Prepared> {
     let mut kernels = std::array::from_fn(|_| Vec::new());
     for (phase, launches) in kernels.iter_mut().zip(schedule) {
         for kernel in launches {
+            if let Some(rows) = kernel.independent_rows {
+                let parents = phase.len().checked_sub(1);
+                phase.push(Kernel::independent(
+                    source,
+                    modules[kernel.module],
+                    kernel.symbol,
+                    rows.try_into()?,
+                    kernel.block,
+                    kernel.arguments,
+                    parents.as_slice(),
+                )?);
+                continue;
+            }
             phase.push(Kernel::bind(
                 source,
                 modules[kernel.module],

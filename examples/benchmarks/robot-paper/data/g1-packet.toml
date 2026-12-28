@@ -1,0 +1,24 @@
+[cuda_maps]
+min_points = 99999
+warp_local_bytes = 16384
+warp_scratch_bytes = 24576
+
+[cuda_maps.pair]
+fuse_update_fold = true
+inline_calls = true
+jacobian_groups = 12
+jacobian_store_width = 4
+mass_product = "cached_panels"
+min_blocks_per_sm = [12, 0]
+pivot_band = 8
+pivot_unroll = 2
+producer_pivots = [32, 2]
+queue_batches = 0
+threads = [32, 32]
+triangle_rows = 3
+uniform_control = true
+workers_per_world = [32, 32]
+
+[cuda_maps.pair.order]
+buckets = 64
+width = 2

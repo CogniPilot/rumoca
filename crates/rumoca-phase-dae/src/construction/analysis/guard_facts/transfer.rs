@@ -317,6 +317,11 @@ impl GuardFacts {
         scope: FactScope<'_>,
         pass: impl Fn(&Self) -> Self,
     ) -> Self {
+        // The head includes the path before the first iteration. Joining
+        // any result with an empty entry cannot add a fact.
+        if self.is_trivial() {
+            return self.clone();
+        }
         if statements_break(body) {
             return self.loop_entry_on_path(body, binders, scope);
         }
@@ -325,10 +330,16 @@ impl GuardFacts {
             joined.join_path(&pass(head));
             joined
         };
-        let thresholds = widening_thresholds(body, scope);
+        let mut thresholds = None;
         let mut head = self.clone();
         for round in 0..MAX_HEAD_ROUNDS {
             let candidate = next(&head);
+            // The complete transfer just proved next(head) == head.
+            // Repeating it for an equal candidate doubles the work at
+            // each nesting level. Strict refinements still need a check.
+            if candidate == head {
+                return candidate;
+            }
             if candidate.within(&head) {
                 // `head` is invariant; `candidate` is tighter and is kept when
                 // it is invariant too.
@@ -339,7 +350,9 @@ impl GuardFacts {
             // A moving bound first steps to the next threshold; late rounds
             // drop it, so the head rounds stay bounded.
             let steps = if round < MAX_HEAD_ROUNDS / 2 {
-                thresholds.as_slice()
+                thresholds
+                    .get_or_insert_with(|| widening_thresholds(body, scope))
+                    .as_slice()
             } else {
                 &[]
             };
@@ -714,5 +727,77 @@ fn reads_through_captures(
         {
             reads_through_captures(&definition.value, scope, reads, depth + 1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn head_after(entry: &GuardFacts, pass: impl Fn(&GuardFacts) -> GuardFacts) -> GuardFacts {
+        let scope = FactScope {
+            shapes: &ShapeEnvironment::default(),
+            integers: &HashSet::default(),
+            reals: &HashSet::default(),
+            generated: &[],
+        };
+        entry.loop_head(&[], &[], scope, pass)
+    }
+
+    #[test]
+    fn empty_entry_never_requires_a_speculative_pass() {
+        let entry = GuardFacts::entry();
+        let head = head_after(&entry, |_| panic!("no entry fact can be invalidated"));
+        assert_eq!(entry, head);
+    }
+
+    #[test]
+    fn nested_fixed_points_visit_the_inner_body_once() {
+        let trips = Cell::new(0);
+        let mut entry = GuardFacts::entry();
+        entry
+            .selections
+            .insert(VarName::new("active"), Selection::booleans());
+        let head = head_after(&entry, |outer| {
+            head_after(outer, |inner| {
+                trips.set(trips.get() + 1);
+                inner.clone()
+            })
+        });
+        assert_eq!(entry, head);
+        assert_eq!(trips.get(), 1);
+    }
+
+    #[test]
+    fn a_tighter_candidate_still_needs_the_inductive_check() {
+        let counter = FactSubject::scalar(VarName::new("i"));
+        let fact = |upper| {
+            ValueFact::Integer(IntegerInterval {
+                lower: Some(0),
+                upper,
+            })
+        };
+        let mut entry = GuardFacts::entry();
+        entry
+            .path
+            .as_mut()
+            .unwrap()
+            .insert(counter.clone(), fact(Some(0)));
+        let observed = Cell::new(0);
+        let head = head_after(&entry, |before| {
+            observed.set(observed.get() + 1);
+            let mut after = before.clone();
+            after
+                .path
+                .as_mut()
+                .unwrap()
+                .insert(counter.clone(), fact(Some(1)));
+            after
+        });
+        // The first widening drops the upper bound. Re-establish 1 only
+        // after applying the transfer to the narrower candidate itself.
+        assert_eq!(observed.get(), 3);
+        assert_eq!(head.path.unwrap()[&counter], fact(Some(1)));
     }
 }

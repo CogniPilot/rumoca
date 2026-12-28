@@ -22,6 +22,24 @@ package ConvexManifold "Clip incident contact features against a finite referenc
     output Real gaps[4] "Signed gap of each witness pair; negative for penetration";
     output Integer count;
   protected
+    Real unusedArea;
+  algorithm
+    (referencePoints,incidentPoints,gaps,count,unusedArea):=clipWithArea(
+      reference,referenceCount,incident,incidentCount,referenceNormal,witnessNormal,margin,tolerance,false);
+  end clip;
+
+  function clipWithArea "Clip the same contact features, optionally measuring projected coverage"
+    input Real reference[:,3];
+    input Integer referenceCount;
+    input Real incident[:,3];
+    input Integer incidentCount;
+    input Real referenceNormal[3],witnessNormal[3],margin;
+    input Real tolerance=1e-12;
+    input Boolean measure=true;
+    output Real referencePoints[4,3],incidentPoints[4,3],gaps[4];
+    output Integer count;
+    output Real area "Projected area within the side planes before depth filtering and point reduction";
+  protected
     Real polygon[size(reference, 1) + size(incident, 1), 3];
     Real kept[size(reference, 1) + size(incident, 1), 3];
     Real centroid[3];
@@ -62,6 +80,15 @@ package ConvexManifold "Clip incident contact features against a finite referenc
         (polygon, active) := clipHalfSpace(polygon, active, reference[i,:], inward, tolerance);
       end if;
     end for;
+    area:=0;
+    if measure then
+      for i in 3:size(polygon,1) loop
+        if i > active then
+          break;
+        end if;
+        area:=area+0.5*abs(referenceNormal*cross(polygon[i-1,:]-polygon[1,:],polygon[i,:]-polygon[1,:]));
+      end for;
+    end if;
     // Drop clipped vertices that lie farther than the margin above the reference plane.
     kept := zeros(size(kept, 1), 3);
     next := 0;
@@ -99,7 +126,7 @@ defaults to the reference face normal, so every pair has its own gap. See
 <p>The polygon clip follows
 <a href='https://doi.org/10.1145/360767.360802'>Sutherland and Hodgman (1974)</a>.</p>
 </html>"));
-  end clip;
+  end clipWithArea;
 
   function boxHull "Recover a finite box–mesh manifold from the box and hull topology"
     input Real boxOrigin[3];
@@ -805,7 +832,7 @@ protected
           end if;
           d := candidate;
           best := measure;
-          indices := {a, b, c, d} .+ 1;
+          indices := {a + 1, b + 1, c + 1, d + 1};
           for step in 1:capacity loop
             candidate := mod(c + 1, active);
             measure := quadArea(polygon, a, b, candidate, d);
@@ -814,7 +841,7 @@ protected
             end if;
             c := candidate;
             best := measure;
-            indices := {a, b, c, d} .+ 1;
+            indices := {a + 1, b + 1, c + 1, d + 1};
           end for;
           for step in 1:capacity loop
             candidate := mod(b + 1, active);
@@ -824,7 +851,7 @@ protected
             end if;
             b := candidate;
             best := measure;
-            indices := {a, b, c, d} .+ 1;
+            indices := {a + 1, b + 1, c + 1, d + 1};
           end for;
         end for;
         if b == a then

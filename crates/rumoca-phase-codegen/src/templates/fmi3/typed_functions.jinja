@@ -240,7 +240,7 @@ if (!r{{ op.condition }}[0]) {
 {% elif op.operation == "native" -%}
 {{ native_operation(op, program) -}}
 {% elif op.operation in ["constant", "unary", "binary", "broadcast_binary", "compare", "convert"] -%}
-{{ arithmetic(op, program, checked_span) -}}
+{{ arithmetic(op, program, checked_span, device) -}}
 {% elif op.operation == "load" -%}
 {{ copy("r" ~ op.destination, "s" ~ op.slot, program.register_types[op.destination].scalar_count, device) -}}
 {% elif op.operation == "store" -%}
@@ -1069,7 +1069,8 @@ static {% if owner.placed_at_calls|default(false) %}RMC_ALWAYS_INLINE {% endif %
 {% else -%}
 {#- Solve places a short entry called inside a loop at its call
     sites (`placed_at_calls`); the C spells that as a forced inline. -#}
-{{ definition(owner.body, prefix ~ emitted_symbol(owner), prefix, owner.outputs, owner.source_predicate_outputs, device, entry=true, inline=owner.placed_at_calls|default(false), workspace=workspace, staged_call_output=staged_output, private_outputs=owner.private_destinations|default(false)) -}}
+{% set callees = "rumoca_pure_vjp_directional_" if owner.ad_mode|default("") == "forward" else prefix -%}
+{{ definition(owner.body, prefix ~ emitted_symbol(owner), callees, owner.outputs, owner.source_predicate_outputs, device, entry=true, inline=owner.placed_at_calls|default(false), workspace=workspace, staged_call_output=staged_output, private_outputs=owner.private_destinations|default(false)) -}}
 {% endif -%}
 {% if not owner.typed_only|default(false) -%}
 {{ wrapper(owner, kind, device) -}}
@@ -1089,7 +1090,7 @@ static {% if owner.placed_at_calls|default(false) %}RMC_ALWAYS_INLINE {% endif %
 {% endif -%}
 {% if table.owners|length > 0 -%}
 {% if device and device != "host_unit" -%}
-{{ cuda_typed_copy() }}
+{{ cuda_typed_copy(table.cuda_inline_copy_bytes|default(0),table.cuda_copy_unroll|default(1)) }}
 {% endif -%}
 typedef struct { size_t index; union { double real; int64_t integer; bool boolean; } value; } RmcFoldEdit;
 typedef struct { size_t offset; void* values; } RmcFoldSpan;
@@ -1200,6 +1201,27 @@ __attribute__((unused))
 #undef RMC_GROUPED_PREFIX_AVX
 {% endif -%}
 {% endmacro %}
+
+{# Both pullback plans take primal inputs followed by result cotangents.
+   A column sweep calls the exact directional closure linked by Solve. #}
+{%- macro pullbacks(owners, device=false) -%}
+{% if owners %}
+{{ output_alignment(device) -}}
+{% set issued = namespace(ids=[], directions=[]) %}
+{% for product in owners %}
+{% for tangent in product.directions|default([]) if tangent.id not in issued.ids %}
+{% set issued.ids = issued.ids + [tangent.id] %}
+{% set issued.directions = issued.directions + [tangent] %}
+{% endfor %}
+{% endfor %}
+{% if issued.directions %}
+{{ render_items_in_order("fmi-owner-definition.c.jinja", issued.directions, {"kind": "vjp_directional_", "device": device, "workspace": false}) }}
+{% endif %}
+{{ render_items_in_order("fmi-owner-definition.c.jinja", owners, {"kind": "reverse_", "device": device, "workspace": false}) }}
+#undef RMC_TYPED_OUTPUT
+#undef RMC_PRESENT_OUTPUT
+{% endif %}
+{%- endmacro %}
 
 {%- macro cuda_map_point(program, name) -%}
 {{ output_alignment(true) }}

@@ -11,6 +11,17 @@ package HingeSteps "Independent row operations on a floating-base tree"
   import dot3 = Rumoca.MultiBodyLie.RootFrame.dot3;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
 
+  function pdDemand "Evaluate either an error feedback drive or a gain with affine bias"
+    input Real kp, kd, angle, speed, command;
+    input Boolean affine "Evaluate the position bias before adding the velocity bias";
+    output Real demanded;
+  algorithm
+    // Round the separate position bias as in NablaEngine forest_engine/step.py
+    // (The NablaEngine Authors, Apache-2.0, version 1.0.5).
+    demanded := if affine then fma(-kd,speed,fma(kp,command,-kp*angle))
+      else fma(kp,command-angle,-kd*speed);
+  end pdDemand;
+
   function place "Compose parent, mount and hinge rotations before rotating the axis"
     input Real parent[7] "Position and scalar-first quaternion";
     input Real joint[14] "Offset, mount quaternion, turn quaternion and axis";
@@ -37,22 +48,31 @@ package HingeSteps "Independent row operations on a floating-base tree"
     motion[7:9] := upstream[7:9]+crossProduct(alpha,r)+crossProduct(omega,crossProduct(omega,r));
   end descend;
 
+  function wrench "Newton-Euler force and moment at a body's origin"
+    input Real c[3], frame[4], principal[3], massValue, motion[9];
+    output Real load[6];
+  protected
+    Real omega[3], alpha[3], force[3];
+  algorithm
+    omega := motion[1:3];
+    alpha := motion[4:6];
+    force := massValue*(motion[7:9]+crossProduct(alpha,c)+crossProduct(omega,crossProduct(omega,c)));
+    load[1:3] := force;
+    load[4:6] := R.inertiaVector(frame,principal,alpha)
+      +crossProduct(omega,R.inertiaVector(frame,principal,omega))+crossProduct(c,force);
+  end wrench;
+
   function spatial "Bias wrench and ten composite-inertia coefficients for one isolated body"
     input Real pose[7], root[3], motion[9];
     input Real body[11] "Mass, center in body frame, principal moments and inertia quaternion";
     output Real state[16];
   protected
-    Real c[3], frame[4], omega[3], alpha[3], force[3], principal[3];
+    Real c[3], frame[4], principal[3];
   algorithm
-    omega := motion[1:3];
-    alpha := motion[4:6];
     principal := body[5:7];
     c := K.rotate(pose[4:7],body[2:4]);
     frame := K.product(pose[4:7],body[8:11]);
-    force := body[1]*(motion[7:9]+crossProduct(alpha,c)+crossProduct(omega,crossProduct(omega,c)));
-    state[1:3] := force;
-    state[4:6] := R.inertiaVector(frame,principal,alpha)
-      +crossProduct(omega,R.inertiaVector(frame,principal,omega))+crossProduct(c,force);
+    state[1:6] := wrench(c,frame,principal,body[1],motion);
     state[7:16] := R.spatialInertia(frame,principal,pose[1:3]+c-root,body[1]);
   end spatial;
 
@@ -145,6 +165,7 @@ package HingeSteps "Independent row operations on a floating-base tree"
     import M = Rumoca.MultiBodyLie.CapsuleManifold;
     input Real a[8], b[8];
     input Boolean floorPair;
+    input Boolean regularize = false;
     output Real result[28] "Two positions, three basis vectors, gap and one-based endpoint per frame";
   protected
     Integer count, slot[2];
@@ -153,7 +174,7 @@ package HingeSteps "Independent row operations on a floating-base tree"
     if floorPair then
       (count,position,frame,gap,slot) := M.floorPoints(b[1:3],b[4:6],b[7],b[8]);
     else
-      (count,position,frame,gap,slot) := M.pairPoints(a[1:3],a[4:6],a[7],a[8],b[1:3],b[4:6],b[7],b[8]);
+      (count,position,frame,gap,slot) := M.pairPoints(a[1:3],a[4:6],a[7],a[8],b[1:3],b[4:6],b[7],b[8],regularize);
     end if;
     result := cat(1,position[1,:],frame[1,1,:],frame[1,2,:],frame[1,3,:],
       {gap[1],if count>0 then 1.0+slot[1] else 0.0},

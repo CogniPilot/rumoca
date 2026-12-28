@@ -1,6 +1,6 @@
 //! Complete parameter-relative fragments, shared only within one immutable DAE.
 use crate::projection::HashMap;
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use crate::projection::{
     FieldPath, FunctionParameterDependency, IntegerBinding, domain_context::Context,
@@ -21,16 +21,16 @@ pub(in crate::projection) struct Key {
 
 #[derive(Default)]
 pub(in crate::projection) struct Cache {
-    values: HashMap<Key, Arc<Fragment>>,
+    values: HashMap<Key, Rc<Fragment>>,
     retained_charge: usize,
 }
 
 impl Cache {
-    pub(in crate::projection) fn get(&self, key: &Key) -> Option<Arc<Fragment>> {
-        self.values.get(key).map(Arc::clone)
+    pub(in crate::projection) fn get(&self, key: &Key) -> Option<Rc<Fragment>> {
+        self.values.get(key).map(Rc::clone)
     }
 
-    pub(in crate::projection) fn insert(&mut self, key: Key, values: Arc<Fragment>) {
+    pub(in crate::projection) fn insert(&mut self, key: Key, values: Rc<Fragment>) {
         // A performance cache cannot require unbounded retention as function
         // output cardinality grows. Reaching the cap keeps the original exact
         // uncached walk; it changes neither dependencies nor failure behavior.

@@ -43,6 +43,9 @@ struct Shape {
 struct Hit {
     float geometry[13];
     unsigned pair;
+{% if tree_adjoint|default(false) %}
+    unsigned endpoint;
+{% endif %}
 };
 struct Joints {
     unsigned children[bodies];
@@ -82,23 +85,12 @@ __device__ __forceinline__ int prefix(unsigned set,int lane) {
     return __popc(set&((1u<<lane)-1u));
 }
 
-// All array coordinates in the issued Modelica table are one-based.
-template<class E>
-__device__ __forceinline__ Vector<6> poseSweep(Tree<E>& t,const float* q,const float* v,const float* u,
-                                               int& parent,int& depth,int& height,int lane) {
-    const int64_t index = lane;
-    Vector<15> joint={};
-    Vector<6> motor={};
-    if (lane>0 && lane<bodies) {
-        const float drive[]={q[6+lane],v[5+lane],u[lane-1]};
-        motor=apply<6,RMC_PYRAMID_JOINTDATA>(&index,drive);
-        joint=apply<15,RMC_PYRAMID_HINGEDATA>(&index,q+6+lane);
-    }
-    parent=lane>0 && lane<bodies ? static_cast<int>(joint[14])-1 : 0;
-    if(!__all_sync(mask,lane==0 || (parent>=0 && parent<lane))) {
-        height=-1;
-        return motor;
-    }
+__device__ __forceinline__ unsigned long long contactSupport(unsigned left,unsigned right) {
+    const unsigned path=left^right;
+    return (static_cast<unsigned long long>(path>>1)<<6)|((path&1)?63:0);
+}
+
+__device__ __forceinline__ unsigned ancestorMask(int parent,int& depth,int& height,int lane) {
     // Doubling the covered ancestor range takes ceil(log2(bodies)) shuffles.
     unsigned ancestry=1u<<lane;
     int p=parent;
@@ -109,6 +101,31 @@ __device__ __forceinline__ Vector<6> poseSweep(Tree<E>& t,const float* q,const f
     }
     depth=__popc(ancestry)-1;
     height=__reduce_max_sync(mask,depth);
+    return ancestry;
+}
+
+// All array coordinates in the issued Modelica table are one-based.
+template<class E>
+__device__ __forceinline__ Vector<6> poseSweep(Tree<E>& t,const float* q,const float* v,const float* u,
+                                               int& parent,int& depth,int& height,int lane,bool affine) {
+    const int64_t index = lane;
+    Vector<15> joint={};
+    Vector<6> motor={};
+    if (lane>0 && lane<bodies) {
+        const float drive[]={q[6+lane],v[5+lane],u[lane-1]};
+{% if tree_adjoint|default(false) %}
+        motor=apply<6,RMC_PYRAMID_JOINTLAW>(&index,drive,&affine);
+{% else %}
+        motor=apply<6,RMC_PYRAMID_JOINTDATA>(&index,drive);
+{% endif %}
+        joint=apply<15,RMC_PYRAMID_HINGEDATA>(&index,q+6+lane);
+    }
+    parent=lane>0 && lane<bodies ? static_cast<int>(joint[14])-1 : 0;
+    if(!__all_sync(mask,lane==0 || (parent>=0 && parent<lane))) {
+        height=-1;
+        return motor;
+    }
+    unsigned ancestry=ancestorMask(parent,depth,height,lane);
     if(lane < bodies) {
         t.ancestry[1+lane]=ancestry;
         t.sweep.children[lane]=0;

@@ -3,12 +3,35 @@
 
 //! Exchange each tick on device and check its state before measuring the graph.
 
+mod residency;
+mod timing;
+
 use super::super::super::{
     Args, CUstream, CudaDriver, Output, Result, STRIDE, TICKS, TRACE, integers, time, upload,
 };
 use super::{FINAL, exact};
 use rumoca_exec_cuda::{CudaStagePair, StagePairBuffers};
 use std::{fmt::Write as _, fs, path::Path, time::Duration};
+
+fn verify(
+    driver: &CudaDriver,
+    buffers: &StagePairBuffers<'_>,
+    trace: &[f32],
+    worlds: usize,
+) -> Result<()> {
+    if integers(driver, buffers.status, worlds)?
+        .iter()
+        .any(|&code| code != 0)
+    {
+        return Err("nonzero status during control step replay".into());
+    }
+    let mut state = vec![f32::NAN; worlds * FINAL];
+    for (tick, &ptr) in buffers.states.iter().enumerate() {
+        driver.copy_d2h(&mut state, ptr)?;
+        check_tick(&state, trace, tick)?;
+    }
+    Ok(())
+}
 
 fn check_tick(state: &[f32], trace: &[f32], tick: usize) -> Result<()> {
     if tick >= TICKS
@@ -50,7 +73,7 @@ fn write_samples(
     for (stage, function) in pair.functions().into_iter().enumerate() {
         let used = driver.kernel_resources(function)?;
         let threads = pair.block_threads()[stage];
-        let resident = driver.resident_blocks(function, threads)? / u64::from(sms);
+        let resident = pair.residency(driver)?[stage];
         let geometry = format!(
             "{stage}\t{worlds}\t{threads}\t{}\t{}\t{}\t{}\t{}\t{}\t{resident}",
             pair.workers_per_world()[stage],
@@ -81,6 +104,11 @@ fn write_samples(
             limits.shared_bytes,
             limits.reserved_bytes_per_block
         ),
+    )?;
+    let [a, b] = pair.dynamic_shared_bytes(worlds);
+    fs::write(
+        path.join("reservations.tsv"),
+        format!("producer_bytes\tconsumer_bytes\n{a}\t{b}\n"),
     )?;
     fs::write(path.join("stages.tsv"), rows)?;
     Ok(())
@@ -131,21 +159,7 @@ pub(super) fn execute(
         // measured entries use the very same arguments and state slots.
         // Record an intact replay independently of the split samples. Keep all
         // timings out of the external comparison, which uses a host stopwatch.
-        let mut timer = driver.graph_timer()?;
-        let mut whole = String::from("round\tns\n");
-        // A one-world replay can finish dozens of times before the clock
-        // ramps up. Give each fixture the same minimum warm-up duration.
-        let mut warm = Duration::ZERO;
-        for round in 0..4096 {
-            warm += unsafe { timer.measure(&graph, CUstream::null())? };
-            if round >= 4 && warm >= Duration::from_millis(100) {
-                break;
-            }
-        }
-        for round in 1..=63 {
-            let elapsed = unsafe { timer.measure(&graph, CUstream::null())? };
-            writeln!(whole, "{round}\t{}", elapsed.as_nanos())?;
-        }
+        let timings = unsafe { timing::measure(driver, args, &graph, &buffers, trace)? };
         let samples = unsafe { pair.profile(driver, args.worlds, &buffers, 6)? };
         for (round, record) in samples.iter().enumerate().skip(1) {
             for (tick, [producer, consumer]) in record.iter().enumerate() {
@@ -162,7 +176,21 @@ pub(super) fn execute(
         }
         if let Some(dir) = &args.capture {
             write_samples(driver, pair, args.worlds, &samples, &dir.join(name))?;
-            fs::write(dir.join(name).join("graph.tsv"), whole)?;
+            timings.write(&dir.join(name))?;
+            if args.profile_residency || args.compare_residency.is_some() {
+                // SAFETY: same verified ABI and allocations as the intact graph above.
+                unsafe {
+                    residency::sweep(
+                        driver,
+                        pair,
+                        args.worlds,
+                        &buffers,
+                        trace,
+                        &dir.join(name),
+                        args.compare_residency.as_deref(),
+                    )?;
+                }
+            }
         }
     }
     let elapsed = if args.check_only {

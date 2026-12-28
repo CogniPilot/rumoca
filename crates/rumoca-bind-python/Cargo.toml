@@ -25,6 +25,10 @@ rumoca-sim = { workspace = true, features = ["solver-rk45"] }
 rumoca-compile = { workspace = true }
 rumoca-tool-fmt = { workspace = true }
 rumoca-tool-lint = { workspace = true }
+rumoca-import-robot = { workspace = true }
+rumoca-import-mjcf = { workspace = true }
+rumoca-import-sdf = { workspace = true }
+rumoca-import-hcdf = { workspace = true }
 pyo3 = { version = "0.27", features = ["extension-module"] }
 serde_json = { workspace = true }
 

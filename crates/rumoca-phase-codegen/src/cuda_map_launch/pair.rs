@@ -30,6 +30,9 @@ pub struct CudaPairLaunch {
     /// Inline nested typed calls, or let NVCC compile owners separately.
     pub inline_calls: bool,
     pub min_blocks_per_sm: [u32; 2],
+    /// Optional launch-time occupancy ceilings, independent of the compiler's
+    /// register budget. Zero leaves a stage's compiled occupancy unchanged.
+    pub max_blocks_per_sm: [u32; 2],
     /// Optional descending order by the producer's declared work count.
     pub order: Option<BucketOrder>,
     /// Number of consecutive factor pivots that share a trailing loop extent.
@@ -43,6 +46,15 @@ pub struct CudaPairLaunch {
     /// Number of contact groups to retain in shared memory for repeated
     /// Jacobian products. Zero reads all groups from the exchange buffer.
     pub jacobian_groups: u32,
+    /// Adjacent compact columns per store. The binding must also prove
+    /// the row stride and the consumer's padded read extent.
+    pub jacobian_store_width: u32,
+    /// Publish proved warp-wide consumer loop decisions with CUDA votes.
+    /// Lane-local predicates and the producer's work ordering stay unchanged.
+    pub uniform_control: bool,
+    /// Schedule a proven lane-local ordered fold with the update that
+    /// produces each term. Requires a cooperating operator implementation.
+    pub fuse_update_fold: bool,
     /// Optional independent band width and unroll for the producer's factor.
     pub producer_pivots: Option<[u32; 2]>,
     /// Number of complete warp batches to accumulate before draining the
@@ -57,12 +69,16 @@ impl Default for CudaPairLaunch {
             workers_per_world: [1; 2],
             inline_calls: true,
             min_blocks_per_sm: [0; 2],
+            max_blocks_per_sm: [0; 2],
             order: None,
             pivot_band: 32,
             pivot_unroll: 2,
             triangle_rows: 0,
             mass_product: MassProduct::Packed,
             jacobian_groups: 0,
+            jacobian_store_width: 1,
+            uniform_control: false,
+            fuse_update_fold: false,
             producer_pivots: None,
             queue_batches: 1,
         }
@@ -79,6 +95,28 @@ pub struct BucketOrder {
 
 impl CudaPairLaunch {
     pub(super) fn validate(self) -> Result<(), CodegenError> {
+        if self.max_blocks_per_sm.into_iter().any(|limit| limit > 32) {
+            return Err(CodegenError::template(
+                "CUDA residency ceilings must be zero or at most 32 blocks per SM",
+            ));
+        }
+        if !matches!(self.jacobian_store_width, 1 | 2 | 4)
+            || (self.jacobian_store_width > 1 && self.workers_per_world != [32; 2])
+        {
+            return Err(CodegenError::template(
+                "CUDA compact stores require width 1, or width 2 or 4 for cooperative stages",
+            ));
+        }
+        if self.fuse_update_fold && self.workers_per_world[1] != 32 {
+            return Err(CodegenError::template(
+                "CUDA update and fold fusion requires a full cooperative consumer",
+            ));
+        }
+        if self.uniform_control && self.workers_per_world[1] != 32 {
+            return Err(CodegenError::template(
+                "CUDA warp-wide control requires a full cooperative consumer",
+            ));
+        }
         if self.jacobian_groups > 32 {
             return Err(CodegenError::template(
                 "CUDA contact cache cannot exceed one warp of groups",
@@ -136,12 +174,7 @@ pub(crate) fn triangle_tiles(side: u32, max_rows: u32) -> Result<Value, Error> {
             "expected 1..8 rows per lane",
         ));
     }
-    // Minimize the number of bands, then the number of rank update slots.
-    // The latter is at most side, since rows never exceeds the band height.
-    let bands = triangle::schedule(side, 32, max_rows, |band| {
-        Some(u64::from(side + 1 + band.rows))
-    })
-    .ok_or_else(|| {
+    let bands = triangle::fewest_bands(side, 32, max_rows).ok_or_else(|| {
         Error::new(
             ErrorKind::InvalidOperation,
             "triangular tile exceeds a warp",
@@ -160,6 +193,48 @@ pub(crate) fn triangle_tiles(side: u32, max_rows: u32) -> Result<Value, Error> {
 mod tests {
     use super::*;
     #[test]
+    fn warp_control_requires_a_cooperative_consumer() {
+        for workers in [[1, 1], [32, 1], [1, 32], [32, 32]] {
+            let plan = CudaPairLaunch {
+                workers_per_world: workers,
+                uniform_control: true,
+                ..Default::default()
+            };
+            assert_eq!(plan.validate().is_ok(), workers[1] == 32);
+        }
+    }
+
+    #[test]
+    fn grouped_stores_need_both_cooperative_stages_and_a_native_width() {
+        for workers in [[1, 1], [1, 32], [32, 1], [32, 32]] {
+            for width in 0..=8 {
+                let plan = CudaPairLaunch {
+                    workers_per_world: workers,
+                    jacobian_store_width: width,
+                    ..Default::default()
+                };
+                assert_eq!(
+                    plan.validate().is_ok(),
+                    width == 1 || (matches!(width, 2 | 4) && workers == [32, 32])
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn update_fold_requires_single_warp_ownership() {
+        for (threads, lanes, valid) in [(32, 32, true), (64, 32, false), (32, 1, false)] {
+            let plan = CudaPairLaunch {
+                threads: [32, threads],
+                workers_per_world: [1, lanes],
+                fuse_update_fold: true,
+                ..Default::default()
+            };
+            assert_eq!(plan.validate().is_ok(), valid);
+        }
+    }
+
+    #[test]
     fn jacobian_prefix_cannot_exceed_one_warp_of_groups() {
         for jacobian_groups in [0, 1, 32, 33] {
             let plan = CudaPairLaunch {
@@ -175,6 +250,7 @@ mod tests {
         let launch = CudaPairLaunch {
             threads: [32, 64],
             min_blocks_per_sm: [12, 11],
+            max_blocks_per_sm: [0, 4],
             order: Some(BucketOrder {
                 buckets: 64,
                 width: 2,
@@ -184,6 +260,10 @@ mod tests {
         launch.validate().unwrap();
         CudaPairLaunch::default().validate().unwrap();
         for t in [
+            CudaPairLaunch {
+                max_blocks_per_sm: [33, 0],
+                ..launch
+            },
             CudaPairLaunch {
                 pivot_band: 0,
                 ..launch

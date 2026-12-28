@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+{% if not window_only|default(false) %}
+extern "C" __global__ void rmc_task(
+    const float* features, const float* parameters, const float* cotangent,
+    float* values, float* gradient, unsigned* status, unsigned count) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=count) return;
+    const float *x=features+627u*i, *p=parameters+72u*i;
+    float clock[18], target[6], dp[72], dc[18], dt[6];
+    const void* ci[]={p+63};
+    void* co[]={clock};
+    const void* ti[]={x};
+    void* to[]={target};
+    int rc=RMC_WALK_CLOCK(ci,co,nullptr);
+    if(!rc) rc=RMC_WALK_REFERENCE(ti,to,nullptr);
+    const void* in[]={x,p,clock,target,cotangent+225u*i};
+    void* out[]={values+225u*i,gradient+627u*i,dp,dc,dt};
+    if(!rc) rc=RMC_WALK_EVALUATE_VJP(in,out,nullptr);
+    status[i]=rc;
+}
+{% endif %}
+
+// Row layouts are checked against both modules before recording the graph.
+// These ports only bind buffers and dispatch the Modelica functions.
+extern "C" {
+__device__ __constant__ unsigned rmc_cycle_layout[] = {
+    1, 139, 144, 532, 71, 100, 131, 72, 97, 360, 60, 3
+};
+}
+
+namespace rmc_cycle {
+template<unsigned size>
+__device__ __forceinline__ void copy(float* to, const float* from) {
+    #pragma unroll {{ typed_pure_calls.cuda_copy_unroll|default(1) }}
+    for(unsigned j=0; j<size; ++j) to[j]=from[j];
+}
+
+extern "C" __global__ void rmc_motor(
+    const float* state, const float* warm, const float* context, float* sample,
+    unsigned* status, unsigned count) {
+    const unsigned i = blockIdx.x*blockDim.x + threadIdx.x;
+    if(i>=count) return;
+    const float* x=state+131u*i;
+    const float* p=context+72u*i;
+    float* frame=sample+139u*i;
+    copy<71>(frame,x);
+    copy<35>(frame+71,warm+35u*i);
+    frame[135]=p[0];
+    copy<3>(frame+136,p+30);
+    const void* in[]={x+7,x+71,x+100,p+33,p+62};
+    void* out[]={frame+106};
+    status[3*i]=RMC_WALK_COMMAND(in,out,nullptr);
+    if(status[3*i]) for(unsigned j=0; j<29; ++j) frame[106+j]=0;
+}
+
+extern "C" __global__ void rmc_finish(
+    const float* state, const float* context, const float* events,
+    const float* step, const float* motion, const float* cotangent,
+    float* values, float* motion_bar, float* seed, float* direct,
+    unsigned* physics_status, unsigned* status, unsigned count) {
+    const unsigned i = blockIdx.x*blockDim.x + threadIdx.x;
+    if(i>=count || physics_status[i]) return;
+    if(status[3*i]) { physics_status[i]=7; return; }
+    const float* x=state+131u*i;
+    const float* p=context+72u*i;
+    const float* o=motion+532u*i;
+    float row[627],clock[18],target[6];
+    copy<36>(row,o);
+    copy<35>(row+36,step+144u*i+36);
+    copy<496>(row+71,o+36);
+    copy<2>(row+567,x+129);
+    copy<58>(row+569,x+71);
+    const void* ci[]={p+63};
+    void* co[]={clock};
+    const void* ti[]={row};
+    void* to[]={target};
+    int rc=RMC_WALK_CLOCK(ci,co,nullptr);
+    if(!rc) rc=RMC_WALK_REFERENCE(ti,to,nullptr);
+    if(!motion_bar){
+        const void* in[]={row,p,clock,target,events+97u*i};
+        void* out[]={values+360u*i};
+        if(!rc) rc=RMC_WALK_FINISH(in,out,nullptr);
+        status[3*i+1]=rc;
+        if(rc) physics_status[i]=8;
+        return;
+    }
+    float dx[627],dp[72],dc[18],dt[6],de[97];
+    const void* in[]={row,p,clock,target,events+97u*i,cotangent+360u*i};
+    void* out[]={values+360u*i,dx,dp,dc,dt,de};
+    if(!rc) rc=RMC_WALK_FINISH_VJP(in,out,nullptr);
+    status[3*i+1]=rc;
+    if(rc) { physics_status[i]=8; return; }
+    // The normalized pose belongs to the observation pullback. The
+    // velocity seed goes directly to the final integrator step.
+    copy<36>(motion_bar+532u*i,dx);
+    copy<496>(motion_bar+532u*i+36,dx+71);
+    for(unsigned j=0; j<36; ++j) seed[71u*i+j]=0;
+    copy<35>(seed+71u*i+36,dx+36);
+    copy<60>(direct+60u*i,dx+567);
+}
+
+extern "C" __global__ void rmc_motor_reverse(
+    const float* state, const float* context, const float* gradient, const float* direct,
+    float* result, const unsigned* physics_status, unsigned* status, unsigned count) {
+    const unsigned i = blockIdx.x*blockDim.x + threadIdx.x;
+    if(i>=count || physics_status[i] || status[3*i] || status[3*i+1]) return;
+    const float* x=state+131u*i;
+    const float* p=context+72u*i;
+    const float* bar=gradient+100u*i;
+    float motor[29],dq[29],dprior[29],da[29],dk[29],dd;
+    const void* in[]={x+7,x+71,x+100,p+33,p+62,bar+71};
+    void* out[]={motor,dq,dprior,da,dk,&dd};
+    int rc=RMC_WALK_COMMAND_VJP(in,out,nullptr);
+    const void* ai[]={bar,dq,dprior,da,direct+60u*i};
+    void* ao[]={result+131u*i};
+    if(!rc) rc=RMC_WALK_ACCUMULATE(ai,ao,nullptr);
+    status[3*i+2]=rc;
+}
+}

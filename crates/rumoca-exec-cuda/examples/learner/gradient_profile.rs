@@ -7,6 +7,7 @@ use super::{ACTIONS, Arg, FEATURES, PARAMETERS, Result, decisions};
 use rumoca_exec_cuda::{
     CUdeviceptr, CUfunction, CUmodule, CUstream, CudaDriver, CudaGraph, CudaKernelStage,
 };
+use rumoca_pass_schedule::worksharing::grid::Partition;
 use std::{sync::OnceLock, time::Duration};
 
 const MAX_WORLDS: usize = 8192;
@@ -18,8 +19,16 @@ const PREFIX: usize = 32;
 const WORDS: usize = PREFIX + PARAMETERS.next_multiple_of(128);
 const UNWRITTEN: f64 = f64::MAX;
 
-pub(super) fn selected_width() -> u32 {
-    crate::resident_limits::config().gradient_threads
+pub(super) fn partition(device: &CudaDriver, module: CUmodule) -> Result<Partition> {
+    let name = "hosted_policy_gradient";
+    crate::linear_launch::batch_partition(
+        device,
+        device.get_function(module, name)?,
+        name,
+        crate::worlds(),
+        PARAMETERS.try_into()?,
+        crate::resident_limits::config().gradient_threads,
+    )
 }
 
 pub(super) fn if_requested(device: &CudaDriver, module: CUmodule) -> Result<()> {

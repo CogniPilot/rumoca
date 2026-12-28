@@ -530,6 +530,101 @@ fn inactive_guard_does_not_hide_an_unimplemented_nested_rule() {
 }
 
 #[test]
+fn reverse_selected_output_respects_stride_register_reuse_and_last_writer() {
+    let span =
+        rumoca_core::Span::from_offsets(rumoca_core::SourceId::from_source_name(file!()), 0, 1);
+    let block = ScalarProgramBlock::with_output_indices(
+        vec![
+            vec![LoadY { dst: 0, index: 2 }, StoreOutput { src: 0 }],
+            vec![
+                LoadY { dst: 0, index: 0 },
+                LoadY { dst: 1, index: 1 },
+                Binary {
+                    dst: 2,
+                    op: BinaryOp::Mul,
+                    lhs: 0,
+                    rhs: 1,
+                },
+                StoreOutputRange {
+                    start: 0,
+                    count: 2,
+                    stride: 2,
+                },
+                LoadY { dst: 0, index: 2 },
+                StoreOutput { src: 0 },
+            ],
+        ],
+        vec![span, span],
+        vec![0, 2, 0, 1],
+    )
+    .unwrap();
+    let prepared = PreparedScalarProgramBlock::new(block).unwrap();
+    let inputs = ReverseInputs {
+        y: &[3., 4., 5.],
+        p: &[],
+        t: 0.,
+        context: Default::default(),
+    };
+    let mut scratch = ReverseScratch::default();
+    let mut gy = [8.; 3];
+    assert!(
+        !prepared
+            .reverse_row_y_gradient(1, &inputs, &mut gy, &mut scratch)
+            .unwrap()
+    );
+    assert!(
+        !prepared
+            .reverse_output_y_gradient(3, &inputs, &mut gy, &mut scratch)
+            .unwrap()
+    );
+    assert_eq!(gy, [8.; 3]);
+    assert!(
+        prepared
+            .reverse_outputs_y_gradient(
+                &[(1, 2.), (2, -1.), (0, 1.), (0, 2.)],
+                &inputs,
+                &mut gy,
+                &mut scratch
+            )
+            .unwrap()
+    );
+    assert_eq!(gy, [11., 9., 2.]);
+    assert!(
+        !prepared
+            .reverse_outputs_y_gradient(&[(0, 1.), (3, 5.)], &inputs, &mut gy, &mut scratch)
+            .unwrap()
+    );
+    assert_eq!(gy, [11., 9., 2.]);
+    for (output, expected) in [[4., 3., 0.], [0., 0., 1.], [1., 0., 0.]]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(
+            prepared
+                .reverse_output_y_gradient(output, &inputs, &mut gy, &mut scratch)
+                .unwrap()
+        );
+        assert_eq!(gy, expected);
+        let mut w = [0.; 3];
+        w[output] = 1.;
+        let mut full = [0.; 3];
+        prepared
+            .reverse_vjp(
+                &inputs,
+                &w,
+                &mut ReverseCotangents {
+                    y: &mut full,
+                    p: &mut [],
+                    seed: &mut [],
+                },
+                &mut scratch,
+            )
+            .unwrap();
+        assert_eq!(gy, full);
+    }
+}
+
+#[test]
 fn unselected_singular_output_of_nested_fold_does_not_poison_selected_output() {
     let inner = Arc::new(
         FunctionFoldProgram::checked(

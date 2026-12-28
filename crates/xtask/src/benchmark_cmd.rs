@@ -10,6 +10,7 @@ pub(crate) mod cuda_map_stages;
 pub(crate) mod cuda_radix;
 pub(crate) mod ephemeris;
 pub(crate) mod gpu_execution_time;
+mod gradient_widths;
 pub(crate) mod hobie_replay;
 pub(crate) mod manifest;
 pub(crate) mod microduck_cpu;
@@ -19,6 +20,7 @@ pub(crate) mod microduck_speed;
 pub(crate) mod mjlab_agibot;
 pub(crate) mod nabla;
 pub(crate) mod neural;
+mod numpy;
 pub(crate) mod python_reference;
 pub(crate) mod solvers;
 pub(crate) mod training_drift;
@@ -49,6 +51,21 @@ fn compile_cuda_scene(
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
 struct CudaReplayArgs {
+    /// Report eligible cyclic maps with a fixed CUDA block width.
+    #[arg(long, conflicts_with = "profile_maps")]
+    profile_groups: bool,
+    /// Probe this many groups of workers per instance, preserving the storage pitch.
+    #[arg(long, requires = "profile_groups", conflicts_with = "map_target")]
+    probe_map_groups: Option<std::num::NonZeroU32>,
+    /// Report device-legal partitions of independent maps for timing calibration.
+    #[arg(long)]
+    profile_maps: bool,
+    /// Probe this width on eligible maps when supported by the loaded kernel.
+    #[arg(long, requires = "profile_maps", conflicts_with = "map_target")]
+    probe_map_threads: Option<std::num::NonZeroU32>,
+    /// Use a measured map partition target for this device, shape and reduction mode.
+    #[arg(long)]
+    map_target: Option<std::path::PathBuf>,
     /// Estimate elapsed time using a separate calibrated replay.
     #[arg(long)]
     estimate_time: bool,
@@ -89,6 +106,21 @@ impl CudaReplayArgs {
             .args(self.limits())
             .arg("--gradient-threads")
             .arg(self.gradient_threads.to_string());
+        if self.profile_groups {
+            run.arg("--profile-groups");
+        }
+        if let Some(groups) = self.probe_map_groups {
+            run.arg("--probe-map-groups").arg(groups.to_string());
+        }
+        if self.profile_maps {
+            run.arg("--profile-maps");
+        }
+        if let Some(width) = self.probe_map_threads {
+            run.arg("--probe-map-threads").arg(width.to_string());
+        }
+        if let Some(path) = &self.map_target {
+            run.arg("--map-target").arg(path);
+        }
         if self.estimate_time {
             run.arg("--estimate-time");
         }

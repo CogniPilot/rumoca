@@ -110,6 +110,7 @@ impl Bridge {
         let worlds = buffers.worlds as u32;
         let kernel = |symbol, workers: u32, arguments| {
             Stage::Kernel(Kernel {
+                independent_rows: None,
                 module: "policy_bridge",
                 symbol,
                 grid: workers.div_ceil(THREADS),

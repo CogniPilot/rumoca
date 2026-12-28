@@ -29,8 +29,8 @@ impl Layer {
     }
 }
 
-#[derive(Debug)]
-pub(super) struct Network {
+#[derive(Clone, Debug)]
+pub(crate) struct Network {
     pub(super) layers: Vec<Layer>,
     pub(super) parameters: u32,
     pub(super) decoder: usize,
@@ -41,7 +41,7 @@ pub(super) struct Network {
 }
 
 impl Network {
-    pub(super) fn new(encoder: &[u32], decoder: &[u32]) -> Result<Self> {
+    pub(crate) fn new(encoder: &[u32], decoder: &[u32]) -> Result<Self> {
         if encoder.len() < 2
             || decoder.len() < 2
             || encoder
@@ -70,7 +70,7 @@ impl Network {
         Ok(net)
     }
 
-    fn append(&mut self, widths: &[u32], last: Activation, stride: u32) -> Result<()> {
+    pub(super) fn append(&mut self, widths: &[u32], last: Activation, stride: u32) -> Result<()> {
         for (i, pair) in widths.windows(2).enumerate() {
             let end = i + 2 == widths.len();
             let layer = Layer {

@@ -12,7 +12,7 @@
 //! symbol.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use minijinja::Value;
 use rayon::prelude::*;
@@ -21,12 +21,14 @@ use rumoca_phase_solve::call_reachability::ReachableCallOwners;
 use rumoca_phase_solve::packed_substitution::PackedCallPaths;
 use serde_json::Value as Json;
 
+use super::solve_lazy::lazy_map;
 use crate::errors::CodegenError;
 
 mod canonical;
 mod cuda_maps;
 mod demand;
 mod json_view;
+mod reverse;
 mod routed;
 pub(super) use demand::{demand_suffix, scalar_boolean_call_value, scalar_packed_call_value};
 pub(super) use routed::primal_closure;
@@ -146,7 +148,10 @@ pub(super) struct PureCallFamilies {
     /// (SOLVE-C152), 0 without a target profile.
     local_budget: u64,
     cuda_maps: Vec<Json>,
+    cuda_inline_copy_bytes: u32,
+    cuda_copy_unroll: u32,
     cuda_pair: crate::CudaPairLaunch,
+    cuda_pullback: crate::CudaPullback,
     cuda_map_compositions: Vec<cuda_maps::MapComposition>,
     cuda_map_bodies: BTreeMap<String, Json>,
 }
@@ -210,7 +215,10 @@ impl PureCallFamilies {
             emit_directional,
             local_budget,
             cuda_maps: Vec::new(),
+            cuda_inline_copy_bytes: 0,
+            cuda_copy_unroll: 1,
             cuda_pair: crate::CudaPairLaunch::default(),
+            cuda_pullback: crate::CudaPullback::default(),
             cuda_map_compositions: Vec::new(),
             cuda_map_bodies: BTreeMap::new(),
         })
@@ -223,7 +231,10 @@ impl PureCallFamilies {
             forwards_assertions => self.forwards_assertions,
             observes_assertions => self.observes_assertions,
             cuda_maps => Value::from_serialize(&self.cuda_maps),
+            cuda_inline_copy_bytes => self.cuda_inline_copy_bytes,
+            cuda_copy_unroll => self.cuda_copy_unroll,
             cuda_pair => Value::from_serialize(self.cuda_pair),
+            cuda_pullback => Value::from_serialize(&self.cuda_pullback),
             cuda_map_compositions => Value::from_serialize(&self.cuda_map_compositions),
             cuda_map_bodies => Value::from_serialize(&self.cuda_map_bodies),
             cooperative_scratch_cells => self.owners.iter()
@@ -327,35 +338,40 @@ fn observes_assertion(json: &Json) -> bool {
 pub(super) fn directional_owners_value(
     table: &solve::SolvePureCallTable,
 ) -> Result<Value, CodegenError> {
-    let views = table
-        .owners()
-        .iter()
-        .map(directional_owner_view)
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Value::from_serialize(
-        views.into_iter().flatten().collect::<Vec<_>>(),
-    ))
-}
-
-fn directional_owner_view(
-    owner: &solve::SolvePureCallOwner,
-) -> Result<Option<OwnerView<'_, &solve::TypedProgram>>, CodegenError> {
-    owner
-        .directional()
-        .map(|directional| {
-            Ok(OwnerView {
-                id: owner.id(),
-                inputs: directional.inputs(),
-                outputs: directional.outputs(),
-                body: directional.body(),
-                source_predicate_outputs: source_predicate_outputs(
-                    owner,
-                    directional.outputs(),
-                    true,
-                )?,
-            })
-        })
-        .transpose()
+    let mut entries = Vec::new();
+    for owner in table.owners() {
+        let Some(direction) = owner.directional() else {
+            continue;
+        };
+        // Validate the link to each primal assertion even if a template
+        // never asks for the directional program. The checked body and
+        // interfaces are shared with the table until a field is requested.
+        let predicates = source_predicate_outputs(owner, direction.outputs(), true)?;
+        let id = owner.id();
+        let direction = direction.clone();
+        let body = OnceLock::new();
+        entries.push(lazy_map(
+            &[
+                "id",
+                "inputs",
+                "outputs",
+                "body",
+                "source_predicate_outputs",
+            ],
+            move |key| match key {
+                "id" => Some(Value::from_serialize(id)),
+                "inputs" => Some(Value::from_serialize(direction.inputs())),
+                "outputs" => Some(Value::from_serialize(direction.outputs())),
+                "body" => Some(
+                    body.get_or_init(|| Value::from_serialize(direction.body()))
+                        .clone(),
+                ),
+                "source_predicate_outputs" => Some(Value::from_serialize(&predicates)),
+                _ => None,
+            },
+        ));
+    }
+    Ok(Value::from_iter(entries))
 }
 
 fn owner_entry_json(

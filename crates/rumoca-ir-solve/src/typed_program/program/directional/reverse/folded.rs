@@ -160,59 +160,62 @@ impl<'program> ReverseBuilder<'_, 'program> {
         }
         let present = self.present_values(fold.captures, provenance)?;
         let mut captures: Vec<_> = present.iter().flatten().copied().collect();
-        let capture_count = captures.len();
-        let passes = match fold.continuation {
-            Some(predicate) => self.passes_run(fold, predicate, &present, provenance)?,
-            None => {
-                let extent = fold
-                    .domain
-                    .extents()
-                    .ok()
-                    .and_then(|extents| extents.first().copied())
-                    .ok_or(SolveProgramConstructionError::InvalidFold { provenance })?;
-                let passes = i64::try_from(extent)
-                    .map_err(|_| SolveProgramConstructionError::InvalidFold { provenance })?;
-                integer_constant(self.builder, passes, provenance)?
-            }
-        };
-        captures.push(passes);
         let scope = self.scope;
-        let (fold_ref, present, carries, reals) = (fold, &present, &real_carries, &real_captures);
-        let totals = self.builder.fold_while(
-            ordinal_domain(fold.domain, provenance)?,
-            &initial,
-            &captures,
-            provenance,
-            // Pass k runs while k ≤ the number of passes the fold ran.
-            |builder, _, captured, binders, outputs| {
-                let ordinal = builder.load(binders[0], provenance)?;
-                let passes = builder.load(captured[capture_count], provenance)?;
-                let running = builder.compare(
-                    SolveCompareOperator::LessEqual,
-                    ordinal,
-                    passes,
-                    provenance,
-                )?;
-                builder.store(outputs[0], running, provenance)
-            },
-            |builder, carried, captured, binders, outputs| {
-                let pass = ReversePass {
-                    fold: fold_ref,
-                    present,
-                    carries,
-                    reals,
-                    guard,
-                    scope,
-                };
-                pass.build(
-                    builder,
-                    (carried, &captured[..capture_count]),
-                    (binders[0], captured[capture_count]),
-                    outputs,
-                    provenance,
-                )
-            },
-        )?;
+        let pass = ReversePass {
+            fold,
+            present: &present,
+            carries: &real_carries,
+            reals: &real_captures,
+            guard,
+            scope,
+        };
+        let totals = if let Some(predicate) = fold.continuation {
+            let capture_count = captures.len();
+            captures.push(self.passes_run(fold, predicate, &present, provenance)?);
+            self.builder.fold_while(
+                ordinal_domain(fold.domain, provenance)?,
+                &initial,
+                &captures,
+                provenance,
+                // Pass k runs while k ≤ the number of passes the fold ran.
+                |builder, _, captured, binders, outputs| {
+                    let ordinal = builder.load(binders[0], provenance)?;
+                    let passes = builder.load(captured[capture_count], provenance)?;
+                    let running = builder.compare(
+                        SolveCompareOperator::LessEqual,
+                        ordinal,
+                        passes,
+                        provenance,
+                    )?;
+                    builder.store(outputs[0], running, provenance)
+                },
+                |builder, carried, captured, binders, outputs| {
+                    let source = pass.source_binders(
+                        builder,
+                        binders[0],
+                        captured[capture_count],
+                        provenance,
+                    )?;
+                    pass.build(
+                        builder,
+                        (carried, &captured[..capture_count]),
+                        &source,
+                        outputs,
+                        provenance,
+                    )
+                },
+            )?
+        } else {
+            self.builder.fold(
+                reverse_domain(fold.domain, provenance)?,
+                &initial,
+                &captures,
+                provenance,
+                |builder, carried, captured, binders, outputs| {
+                    pass.build(builder, (carried, captured), binders, outputs, provenance)
+                },
+            )?
+        };
         self.current_guard =
             guard || tensor::contains_select(fold.transition.body(), scope.callees);
         for (&index, total) in real_carries.iter().zip(&totals) {
@@ -281,6 +284,34 @@ impl<'program> ReverseBuilder<'_, 'program> {
     }
 }
 
+/// Reversing every axis, without permuting axes, reverses lexicographic
+/// iteration. A strided range need not land on its declared upper bound.
+fn reverse_domain(
+    domain: &StructuredIndexDomain,
+    provenance: Span,
+) -> Result<StructuredIndexDomain, SolveProgramConstructionError> {
+    let invalid = || SolveProgramConstructionError::InvalidFold { provenance };
+    let count = domain.scalar_count().map_err(|_| invalid())?;
+    let Some(ordinal) = count.checked_sub(1) else {
+        return Ok(domain.clone());
+    };
+    let last = domain
+        .index_tuple_at(ordinal)
+        .map_err(|_| invalid())?
+        .ok_or_else(invalid)?;
+    let mut reverse = domain.clone();
+    for (axis, end) in reverse.binders.iter_mut().zip(last) {
+        axis.upper = axis.lower;
+        axis.lower = end;
+        axis.step = if axis.lower == axis.upper {
+            1
+        } else {
+            axis.step.checked_neg().ok_or_else(invalid)?
+        };
+    }
+    Ok(reverse)
+}
+
 /// One pass of a fold's reverse.
 struct ReversePass<'a, 'program> {
     fold: &'a Fold<'a>,
@@ -292,24 +323,20 @@ struct ReversePass<'a, 'program> {
 }
 
 impl ReversePass<'_, '_> {
-    /// Pass `k` of the reverse pulls back pass `n + 1 − k` of the fold, for
-    /// the `n` passes it ran. The carried slots hold the carries' adjoints,
-    /// then the Real captures'.
-    fn build<'region>(
+    /// A short-circuited loop visited only a prefix. Convert the reversed
+    /// ordinal of that prefix back to its original source binder.
+    fn source_binders<'region>(
         &self,
         builder: &mut TypedProgramBuilder<'region>,
-        (carried, captured): (&[ProgramSlot<'region>], &[ProgramSlot<'region>]),
-        (ordinal, passes): (ProgramSlot<'region>, ProgramSlot<'region>),
-        outputs: &[ProgramSlot<'region>],
+        ordinal: ProgramSlot<'region>,
+        passes: ProgramSlot<'region>,
         provenance: Span,
-    ) -> Result<(), SolveProgramConstructionError> {
-        let transition = self.fold.transition;
-        let carry_count = self.fold.initial.len();
+    ) -> Result<Vec<ProgramSlot<'region>>, SolveProgramConstructionError> {
         let k = builder.load(ordinal, provenance)?;
         let n = builder.load(passes, provenance)?;
         let one = integer_constant(builder, 1, provenance)?;
-        let after = builder.binary(SolveBinaryOperator::Add, n, one, provenance)?;
-        let reversed = builder.binary(SolveBinaryOperator::Subtract, after, k, provenance)?;
+        let remaining = builder.binary(SolveBinaryOperator::Subtract, n, k, provenance)?;
+        let reversed = builder.binary(SolveBinaryOperator::Add, remaining, one, provenance)?;
         let reversed_slot = builder.declare_slot(
             SolveValueType::scalar(SolveScalarType::integer(builder.arithmetic)),
             SolveStorageClass::MethodLocal,
@@ -317,10 +344,23 @@ impl ReversePass<'_, '_> {
             provenance,
         )?;
         builder.store(reversed_slot, reversed, provenance)?;
-        let binders = source_binders(builder, self.fold.domain, &[reversed_slot], provenance)?;
+        source_binders(builder, self.fold.domain, &[reversed_slot], provenance)
+    }
+
+    /// The carried slots hold the carries' adjoints, then the Real captures'.
+    fn build<'region>(
+        &self,
+        builder: &mut TypedProgramBuilder<'region>,
+        (carried, captured): (&[ProgramSlot<'region>], &[ProgramSlot<'region>]),
+        binders: &[ProgramSlot<'region>],
+        outputs: &[ProgramSlot<'region>],
+        provenance: Span,
+    ) -> Result<(), SolveProgramConstructionError> {
+        let transition = self.fold.transition;
+        let carry_count = self.fold.initial.len();
         let mut inputs = vec![None; carry_count];
         inputs.extend(present_inputs(self.present, captured));
-        inputs.extend(binders.into_iter().map(Some));
+        inputs.extend(binders.iter().copied().map(Some));
         let mut transition_outputs = Vec::with_capacity(transition.outputs().len());
         for output in transition.outputs() {
             transition_outputs.push(builder.declare_slot(

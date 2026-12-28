@@ -904,8 +904,8 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
       "The default scene is the ground plane");
     assert(Collision.maxPoints[Collision.ShapeKind.Plane,Collision.ShapeKind.Sphere]==1
       and Collision.maxPoints[Collision.ShapeKind.Plane,Collision.ShapeKind.Box]==8
-      and Collision.maxPoints[Collision.ShapeKind.Box,Collision.ShapeKind.Box]==0,
-      "The pair table gives one point for plane-sphere, eight for plane-box and marks box-box as unsupported");
+      and Collision.maxPoints[Collision.ShapeKind.Box,Collision.ShapeKind.Box]==4,
+      "The pair table gives one point for plane-sphere, eight for plane-box and up to four for box-box");
   end SceneTables;
 
   model StandaloneGeometry "A standalone shape query feeds the multibody force API"

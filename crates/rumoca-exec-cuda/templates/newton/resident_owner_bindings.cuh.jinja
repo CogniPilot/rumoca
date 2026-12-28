@@ -1,4 +1,4 @@
-{%- set resident = namespace(ids=[]) %}
+{%- set resident = namespace(ids=[], pullbacks=[], pullback_names=[]) %}
 {%- for name, kinds, shapes, kind, shape, predicates in signatures %}
   {%- set found = namespace(owners=[]) %}
   {%- set operator = (scalar_binary_operators|default({}))[name]|default(none) %}
@@ -51,6 +51,14 @@
     {%- endif %}
   {%- endfor %}
 #define {{ prefix }}_{{ name }} rumoca_pure_{{ owner.id }}
+  {%- if name in reverse_operators|default([]) %}
+    {%- set reverse = typed_pullback_call(owner.id) %}
+    {%- if reverse is none %}{{ fail("No checked pullback program for " ~ name) }}{% endif %}
+    {%- set resident.pullbacks = resident.pullbacks + [reverse] %}
+    {%- set resident.pullback_names = resident.pullback_names + [name] %}
+// {{ name }} VJP uses {{ reverse.ad_mode }} mode, {{ reverse.ad_sweeps }} seed direction(s).
+#define {{ prefix }}_{{ name }}_VJP rumoca_pure_reverse_{{ owner.id }}
+  {%- endif %}
   {%- if predicates %}
 #define {{ prefix }}_{{ name }}_PREDICATES {{ owner.outputs|length - result_count }}
   {%- endif %}
@@ -102,15 +110,22 @@ extern "C" __global__ void {{ model_name }}{% if cells %}_warp{% endif %}_batch(
 }
   {%- endif %}
 {%- endfor %}
+{% if reverse_operators|default([]) %}
+  {% if not project_primal_calls|default(false) or resident.pullbacks|length != reverse_operators|length %}
+    {{ fail("Every reverse operator needs a unique checked signature in a projected table") }}
+  {% endif %}
+{% endif %}
 {% if project_primal_calls|default(false) %}
   {% if batch_entry|default(false) %}
     {{ fail("Batch entries require owners before their entry point") }}
   {% endif %}
   {{ resident_definitions({
+        "cuda_inline_copy_bytes": typed_pure_calls.cuda_inline_copy_bytes|default(0),
+        "cuda_copy_unroll": typed_pure_calls.cuda_copy_unroll|default(1),
         "owners": primal_closure(typed_pure_calls.owners, resident.ids),
         "forwards_assertions": typed_pure_calls.forwards_assertions,
         "observes_assertions": typed_pure_calls.observes_assertions,
         "cooperative_scratch_cells": typed_pure_calls.cooperative_scratch_cells,
         "cooperative_map_cells": typed_pure_calls.cooperative_map_cells
-  }) }}
+  }, resident.pullbacks) }}
 {% endif %}

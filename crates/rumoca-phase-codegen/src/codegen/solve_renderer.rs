@@ -21,7 +21,7 @@ use crate::views::solve_variables::solve_variables;
 static SOLVE_ENVIRONMENT: LazyLock<Environment<'static>> = LazyLock::new(create_environment);
 
 fn typed_call_context(
-    model: &solve::SolveModel,
+    model: &std::sync::Arc<solve::SolveModel>,
     emit_directional: bool,
     host_forks: Option<&solve::SolveHostForks>,
     calls: crate::CudaLaneCalls<'_>,
@@ -38,6 +38,8 @@ fn typed_call_context(
     Ok(minijinja::context! {
         typed_pure_calls => pure_calls.owners_value(),
         typed_directional_calls => pure_calls.directional_value(),
+        typed_reverse_call => pure_calls.reverse_lookup(model.clone()),
+        typed_pullback_call => pure_calls.pullback_lookup(model.clone(), calls.differentiation)?,
         pure_call_symbols => pure_calls.symbols_value(),
         pure_call_variants => pure_calls.variants_value(),
         lane_call_entry => pure_calls.lane_call_entries(),

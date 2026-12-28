@@ -9,6 +9,8 @@
 //!   filled operand's.
 //! - `Cross` (`c = a × b`): `λ_a += b × λ`, `λ_b += λ × a`, since
 //!   `λ·(a × b) = a·(b × λ) = b·(λ × a)`.
+//! - `Concatenate`: split the output adjoint along the same axis, dropping
+//!   the trailing singleton axes added by promotion.
 //! - `ConstructAggregate`: each element's adjoint is its element (or row)
 //!   of `λ`.
 //! - `ProjectView`: `λ` is added to the same view of the aggregate's adjoint.
@@ -32,6 +34,40 @@
 use super::*;
 
 impl<'program> ReverseBuilder<'_, 'program> {
+    pub(super) fn pull_back_reduction(
+        &mut self,
+        operand: SolveRegisterId,
+        operator: SolveReductionOperator,
+        cotangent: ProgramRegister<'program>,
+        provenance: Span,
+    ) -> Result<(), SolveProgramConstructionError> {
+        let value_type = self.type_of(operand);
+        let comparison = match operator {
+            SolveReductionOperator::Sum => {
+                let contribution =
+                    self.builder
+                        .fill(cotangent, value_type.dimensions().to_vec(), provenance)?;
+                return self.accumulate(operand, contribution, provenance);
+            }
+            SolveReductionOperator::Minimum => SolveBinaryOperator::Min,
+            SolveReductionOperator::Maximum => SolveBinaryOperator::Max,
+            _ => return Err(SolveProgramConstructionError::InvalidTensorAlgebra { provenance }),
+        };
+        let source = self.value(operand, provenance)?;
+        let indices = reduction::winning_indices(
+            self.builder,
+            comparison,
+            source,
+            value_type.dimensions(),
+            provenance,
+        )?;
+        let zero = self.zero(&value_type, provenance)?;
+        let contribution = self
+            .builder
+            .update_element(zero, cotangent, &indices, provenance)?;
+        self.accumulate(operand, contribution, provenance)
+    }
+
     /// The forward replay of the operations this module pulls back.
     pub(super) fn replay_tensor(
         &mut self,
@@ -72,6 +108,10 @@ impl<'program> ReverseBuilder<'_, 'program> {
                 let (lhs, rhs) = (self.value(*lhs, provenance)?, self.value(*rhs, provenance)?);
                 self.builder.cross(lhs, rhs, provenance)
             }
+            SolveOperation::Concatenate { axis, operands, .. } => {
+                let values = self.values_of(operands, provenance)?;
+                self.builder.concatenate(*axis, &values, provenance)
+            }
             SolveOperation::ConstructAggregate {
                 destination,
                 elements,
@@ -80,6 +120,37 @@ impl<'program> ReverseBuilder<'_, 'program> {
                 let elements = self.values_of(elements, provenance)?;
                 self.builder
                     .construct_aggregate(&elements, dimensions, provenance)
+            }
+            _ => self.replay_view(operation, provenance),
+        }
+    }
+
+    fn replay_view(
+        &mut self,
+        operation: &SolveOperation,
+        provenance: Span,
+    ) -> Result<ProgramRegister<'program>, SolveProgramConstructionError> {
+        match operation {
+            SolveOperation::ProjectSlice {
+                destination,
+                aggregate,
+                origin,
+            } => {
+                let shape = self.type_of(*destination).dimensions().to_vec();
+                let source = self.value(*aggregate, provenance)?;
+                self.builder
+                    .project_slice(source, origin.to_vec(), shape, provenance)
+            }
+            SolveOperation::UpdateSlice {
+                aggregate,
+                value,
+                origin,
+                ..
+            } => {
+                let source = self.value(*aggregate, provenance)?;
+                let written = self.value(*value, provenance)?;
+                self.builder
+                    .update_slice(source, written, origin.to_vec(), provenance)
             }
             SolveOperation::ProjectView {
                 aggregate, axes, ..
@@ -163,8 +234,65 @@ impl<'program> ReverseBuilder<'_, 'program> {
                 self.accumulate(*lhs, to_lhs, provenance)?;
                 self.accumulate(*rhs, to_rhs, provenance)
             }
+            SolveOperation::Concatenate { axis, operands, .. } => self.pull_back_concatenate(
+                operands,
+                *axis as usize,
+                destination,
+                cotangent,
+                provenance,
+            ),
             SolveOperation::ConstructAggregate { elements, .. } => {
                 self.pull_back_construct(elements, destination, cotangent, provenance)
+            }
+            _ => self.pull_back_view(operation, destination, cotangent, provenance),
+        }
+    }
+
+    fn pull_back_view(
+        &mut self,
+        operation: &SolveOperation,
+        destination: SolveRegisterId,
+        cotangent: ProgramRegister<'program>,
+        provenance: Span,
+    ) -> Result<(), SolveProgramConstructionError> {
+        match operation {
+            SolveOperation::ProjectSlice {
+                aggregate, origin, ..
+            } => {
+                // Contributions can overlap, even if no two forward stores do.
+                let current = self.adjoint_or_zero(*aggregate, provenance)?;
+                let shape = self.type_of(destination).dimensions().to_vec();
+                let part =
+                    self.builder
+                        .project_slice(current, origin.to_vec(), shape, provenance)?;
+                let sum =
+                    self.builder
+                        .binary(SolveBinaryOperator::Add, part, cotangent, provenance)?;
+                let updated =
+                    self.builder
+                        .update_slice(current, sum, origin.to_vec(), provenance)?;
+                self.replace_adjoint(*aggregate, updated);
+                Ok(())
+            }
+            SolveOperation::UpdateSlice {
+                aggregate,
+                value,
+                origin,
+                ..
+            } => {
+                let shape = self.type_of(*value);
+                let part = self.builder.project_slice(
+                    cotangent,
+                    origin.to_vec(),
+                    shape.dimensions().to_vec(),
+                    provenance,
+                )?;
+                self.accumulate(*value, part, provenance)?;
+                let zero = self.zero(&shape, provenance)?;
+                let cleared =
+                    self.builder
+                        .update_slice(cotangent, zero, origin.to_vec(), provenance)?;
+                self.accumulate(*aggregate, cleared, provenance)
             }
             SolveOperation::ProjectView {
                 aggregate, axes, ..
@@ -271,6 +399,62 @@ impl<'program> ReverseBuilder<'_, 'program> {
             self.accumulate(register, contribution, provenance)?;
         }
         Ok(())
+    }
+
+    /// Checked concatenation partitions the output along one axis. Traverse
+    /// the original operand list so a repeated register receives every part.
+    fn pull_back_concatenate(
+        &mut self,
+        operands: &[SolveRegisterId],
+        axis: usize,
+        destination: SolveRegisterId,
+        cotangent: ProgramRegister<'program>,
+        provenance: Span,
+    ) -> Result<(), SolveProgramConstructionError> {
+        let rank = self.type_of(destination).dimensions().len();
+        let mut origin = vec![0; rank];
+        for &operand in operands {
+            let ty = self.type_of(operand);
+            let shape = ty.dimensions();
+            let part = if shape.is_empty() {
+                self.builder
+                    .project_element(cotangent, origin.clone(), provenance)?
+            } else if shape.len() == rank {
+                self.builder
+                    .project_slice(cotangent, origin.clone(), shape.to_vec(), provenance)?
+            } else {
+                self.project_promoted_operand(cotangent, &origin, shape, provenance)?
+            };
+            self.accumulate(operand, part, provenance)?;
+            origin[axis] += shape.get(axis).copied().unwrap_or(1);
+        }
+        Ok(())
+    }
+
+    /// Each trailing unit axis introduced by promotion becomes a one-based
+    /// index. Retain every original axis, including any unit extents.
+    fn project_promoted_operand(
+        &mut self,
+        cotangent: ProgramRegister<'program>,
+        origin: &[u32],
+        shape: &[u32],
+        provenance: Span,
+    ) -> Result<ProgramRegister<'program>, SolveProgramConstructionError> {
+        let mut axes = Vec::with_capacity(origin.len());
+        for (&start, &extent) in origin.iter().zip(shape) {
+            axes.push(ProgramTensorViewAxis::Span {
+                origin: start,
+                extent,
+            });
+        }
+        for &start in &origin[shape.len()..] {
+            let index = SolveValue::integer(self.builder.arithmetic, i64::from(start) + 1)
+                .map_err(|_| SolveProgramConstructionError::ProfileMismatch { provenance })?;
+            axes.push(ProgramTensorViewAxis::Index(
+                self.builder.constant(index, provenance)?,
+            ));
+        }
+        self.builder.project_view(cotangent, &axes, provenance)
     }
 
     /// Element `k` of a construction is element `k` (row-major) of `λ`, or

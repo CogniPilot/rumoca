@@ -68,6 +68,8 @@ try {
     }
   }
   advertised.push(...previews.map(entry => ({...entry,model:worlds.city.model})));
+  advertised.push({model: 'RumPakStd.Worlds.MovingCompany.World', system: 'AgibotA3Ultra',
+    variant: 'Rumoca.Simulation.Robotics.Stationary', preview: true});
   for (const test of advertised) {
     assert(environments.includes(test.model), 'Unknown world ' + test.model);
     assert(test.preview || variants.has(test.variant), 'Unknown adapter ' + test.variant);

@@ -10,10 +10,16 @@ const SCOPE_LIMIT: usize = 65_536;
 const MAX_WORD_GAP: usize = 8;
 
 #[derive(Debug, Default)]
-struct Scalars {
+pub(super) struct Scalars {
     words: Vec<u64>,
     sparse_from: Option<usize>,
     generation: u64,
+}
+
+impl Scalars {
+    pub(super) fn covers(&self, word: usize, mask: u64) -> bool {
+        self.words.get(word).is_some_and(|bits| bits & mask == mask)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -203,7 +209,7 @@ fn insert_scoped(
     Some(inserted)
 }
 
-fn insert_bits(
+pub(super) fn insert_bits(
     bits: &mut Scalars,
     scalar: usize,
     words: &mut usize,

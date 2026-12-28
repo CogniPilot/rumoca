@@ -6,6 +6,7 @@
 //! legal schedules and produces the next trial without access to holdouts.
 
 pub(crate) mod replay;
+mod residency;
 
 use super::fit;
 use crate::run_status;
@@ -13,14 +14,25 @@ use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path, process::Command};
 use toml::{Table, Value};
 
+/// Only a baseline can calibrate an occupancy model. Verification always
+/// replays a measured binary with a stricter launch reservation.
+pub(crate) enum Sample<'a> {
+    Compile { target: &'a Path, calibrate: bool },
+    Replay { build: &'a Path, limits: [u32; 2] },
+}
+
 const MODELS: &[(&str, &str)] = &[
     ("ChainGrid", "grid"),
     ("InitializeFit", "initialize_fit"),
     ("FitStep", "fit_step"),
     ("PredictStep", "predict_step"),
     ("StageDesign", "stage_design"),
-    ("StageDuration", "stage_duration"),
+    ("StageTraffic", "stage_traffic"),
+    ("StageContrast", "stage_contrast"),
+    ("StageAttribution", "stage_attribution"),
+    ("ResidencyContrast", "residency_contrast"),
     ("StageStorage", "stage_storage"),
+    ("StageRegisters", "stage_registers"),
     ("ExplorationRadius", "exploration_radius"),
 ];
 
@@ -54,7 +66,19 @@ fn product(pair: &Value) -> Result<u32> {
         .context("unknown mass product layout")
 }
 
-fn read(policy: &Table) -> Result<[u32; 12]> {
+type Plan = [u32; 15];
+
+fn bit(pair: &Value, name: &str) -> Result<u32> {
+    match pair.get(name) {
+        Some(value) => value
+            .as_bool()
+            .map(u32::from)
+            .with_context(|| format!("expected a boolean for {name}")),
+        None => Ok(0),
+    }
+}
+
+fn read(policy: &Table) -> Result<Plan> {
     let pair = policy
         .get("cuda_maps")
         .and_then(|v| v.get("pair"))
@@ -112,10 +136,16 @@ fn read(policy: &Table) -> Result<[u32; 12]> {
             .map(number)
             .transpose()?
             .unwrap_or(0),
+        bit(pair, "uniform_control")?,
+        bit(pair, "fuse_update_fold")?,
+        pair.get("jacobian_store_width")
+            .map(number)
+            .transpose()?
+            .unwrap_or(1),
     ])
 }
 
-fn assign(base: &Table, p: [u32; 12]) -> Result<Table> {
+fn assign(base: &Table, p: Plan) -> Result<Table> {
     let mut policy = base.clone();
     let pair = policy
         .get_mut("cuda_maps")
@@ -135,7 +165,15 @@ fn assign(base: &Table, p: [u32; 12]) -> Result<Table> {
         width,
         layout,
         groups,
+        vote,
+        fold,
+        packet,
     ] = p;
+    ensure!(matches!(packet, 1 | 2 | 4), "invalid compact store width");
+    ensure!(fold <= 1, "invalid fold fusion option");
+    pair.insert("fuse_update_fold".into(), Value::Boolean(fold == 1));
+    ensure!(vote <= 1, "invalid cooperative control option");
+    pair.insert("uniform_control".into(), Value::Boolean(vote == 1));
     ensure!(groups <= 32, "contact cache needs at most 32 groups");
     let product = PRODUCTS
         .get(layout as usize)
@@ -153,6 +191,7 @@ fn assign(base: &Table, p: [u32; 12]) -> Result<Table> {
         ("pivot_unroll", unroll),
         ("triangle_rows", rows),
         ("jacobian_groups", groups),
+        ("jacobian_store_width", packet),
     ] {
         pair.insert(key.into(), Value::from(value));
     }
@@ -198,7 +237,10 @@ impl Request<'_> {
         Ok(())
     }
 
-    pub(crate) fn search(&self, mut measure: impl FnMut(&Path, &Path) -> Result<()>) -> Result<()> {
+    pub(crate) fn search(
+        &self,
+        mut measure: impl FnMut(&Path, Sample<'_>) -> Result<()>,
+    ) -> Result<()> {
         let base = fs::read_to_string(self.baseline)?.parse::<Table>()?;
         let mut knobs = read(&base)?;
         self.prepare()?;
@@ -210,19 +252,23 @@ impl Request<'_> {
             let record = knobs.map(|x| x.to_string()).join("\t");
             fs::write(dir.join("knobs.tsv"), format!("{record}\n"))?;
             println!("Trial {trial} of {} with {knobs:?}", self.count);
-            measure(&dir, &target)?;
+            measure(
+                &dir,
+                Sample::Compile {
+                    target: &target,
+                    calibrate: trial == 0,
+                },
+            )?;
             let choice = rank(self.output, self.output, trial + 1, self.count)?;
             knobs = choice
                 .split_whitespace()
                 .map(str::parse)
                 .collect::<Result<Vec<_>, _>>()?
                 .try_into()
-                .map_err(|_| anyhow::anyhow!("expected twelve schedule values"))?;
+                .map_err(|_| anyhow::anyhow!("wrong number of schedule values"))?;
         }
-        fs::write(
-            self.output.join("deployment.toml"),
-            toml::to_string(&assign(&base, knobs)?)?,
-        )?;
+        let best = self.check_residency(assign(&base, knobs)?, measure)?;
+        fs::write(self.output.join("deployment.toml"), toml::to_string(&best)?)?;
         Ok(())
     }
 }
@@ -233,8 +279,8 @@ mod tests {
     #[test]
     fn search_preserves_unrelated_deployment_fields_and_can_remove_ordering() {
         let base:Table="[cuda_maps]\nmin_points=700\n[cuda_maps.pair]\ninline_calls=true\nthreads=[32,32]\nworkers_per_world=[32,32]".parse().unwrap();
-        let first = [8, 2, 10, 1, 16, 4, 12, 3, 64, 2, 1, 12];
-        let second = [16, 4, 0, 0, 8, 1, 10, 0, 0, 0, 2, 0];
+        let first = [8, 2, 10, 1, 16, 4, 12, 3, 64, 2, 1, 12, 1, 1, 2];
+        let second = [16, 4, 0, 0, 8, 1, 10, 0, 0, 0, 2, 0, 0, 0, 4];
         let ordered = assign(&base, first).unwrap();
         assert_eq!(read(&ordered).unwrap(), first);
         let result = assign(&ordered, second).unwrap();
@@ -260,7 +306,18 @@ mod tests {
         .parse()
         .unwrap();
         let mut plan = read(&target).unwrap();
-        assert_eq!(plan[10..], [0, 0]);
+        assert_eq!(plan[10..], [0, 0, 0, 0, 1]);
+        for width in [0, 3, 8] {
+            plan[14] = width;
+            assert!(assign(&target, plan).is_err());
+        }
+        plan[14] = 1;
+        plan[13] = 2;
+        assert!(assign(&target, plan).is_err());
+        plan[13] = 0;
+        plan[12] = 2;
+        assert!(assign(&target, plan).is_err());
+        plan[12] = 0;
         plan[11] = 33;
         assert!(assign(&target, plan).is_err());
         plan[11] = 32;

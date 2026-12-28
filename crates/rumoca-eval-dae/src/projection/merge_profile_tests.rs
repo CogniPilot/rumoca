@@ -1,6 +1,7 @@
 //! Merge controls: exact Integer profiles cannot share unprofiled fold facts.
 use super::*;
 use rumoca_core::{SourceMap, StructuredIndexBinder, StructuredIndexDomain, VarName};
+use std::rc::Rc;
 
 fn function<'dae>(
     model: &mut dae::DaeConstruction<'dae>,
@@ -174,7 +175,7 @@ fn exact_profiles_keep_fold_results_separate_and_restore_generic_shared_caches()
             let generic=cache.completed_folds.iter().filter(|(node,_)|node.integer_profile.is_empty()).map(|(node,values)|(node.clone(),Arc::clone(values))).collect::<HashMap<_,_>>();
             assert_eq!(generic,folds,"exact profiles preserve every generic closure");
             for (key,values) in &fragments {
-                assert!(Arc::ptr_eq(values,&cache.parameter_fragments.get(key).unwrap()));
+                assert!(Rc::ptr_eq(values,&cache.parameter_fragments.get(key).unwrap()));
             }
         }
         let profile_values=cache.function_results.iter().filter_map(|(key,value)| {

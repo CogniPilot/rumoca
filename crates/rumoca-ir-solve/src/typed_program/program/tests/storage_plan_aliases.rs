@@ -499,3 +499,44 @@ fn a_conditional_result_keeps_its_cells_when_another_arm_reads_the_capture() {
     assert_resolved(homes);
     assert_eq!(homes[4], SolveRegisterHome::Own);
 }
+
+#[test]
+fn consumed_updates_follow_a_relocated_fold_result_to_its_private_root() {
+    let program = TypedProgram::construct(profile(), |builder| {
+        let src = slot(
+            builder,
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            0,
+        )?;
+        let out = slot(
+            builder,
+            SolveStorageClass::Output,
+            SolveSlotAccess::ReadWrite,
+            1,
+        )?;
+        let input = builder.load(src, span(2))?;
+        let entry = builder.unary(SolveUnaryOperator::Negate, input, span(3))?;
+        let folded = builder.fold(
+            one_pass(),
+            &[entry],
+            &[],
+            span(4),
+            |region, carried, _, _, outputs| {
+                let old = region.load(carried[0], span(5))?;
+                let next = region.unary(SolveUnaryOperator::Negate, old, span(6))?;
+                region.store(outputs[0], next, span(7))
+            },
+        )?[0];
+        let index = builder.constant(SolveValue::integer(profile(), 2).unwrap(), span(8))?;
+        let value = builder.constant(SolveValue::real(profile(), 9.0), span(9))?;
+        let updated = builder.update_element(folded, value, &[index], span(10))?;
+        let doubled = builder.binary(SolveBinaryOperator::Add, updated, updated, span(11))?;
+        builder.store(out, doubled, span(12))
+    })
+    .unwrap();
+    let homes = program.storage_plan().aliases().registers();
+    assert_resolved(homes);
+    assert_eq!(homes[2], SolveRegisterHome::Register { register: 1 });
+    assert_eq!(homes[5], homes[2]);
+}

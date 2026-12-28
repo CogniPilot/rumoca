@@ -57,7 +57,7 @@ class Controller:
         # gearbox history to the same servo at a fixed slot on every tick.
         self.cursor = wp.zeros(1, dtype=wp.int32)
         self.seeded = wp.ones(1, dtype=wp.int32)
-        self.update = WarpUpdate(self, build, args.ppo_epochs)
+        self.update = WarpUpdate(self, build, args.ppo_epochs, args.gradient_threads[0])
         self.restore = [(getattr(data, key), wp.clone(getattr(data, key))) for key in (*STATE, "ctrl")]
         model = sim.wp_model
         for array in (self.history, model.dof_damping, model.dof_frictionloss):
@@ -229,6 +229,7 @@ def compare(args, sim, motors, supply, history, servo, record):
     controller = Controller(args, sim, motors, supply, history)
     try:
         graphs = controller.reuse_physics() if args.reuse_physics_graphs else controller.capture()
+        widths = {"ALL": controller.update.gradient_threads}
         submissions = len(graphs) + 1  # One update graph after the rollout.
         np.array([submissions], dtype="<u4").tofile(args.output / "warp_submissions.bin")
         if args.reuse_physics_graphs:
@@ -244,6 +245,8 @@ def compare(args, sim, motors, supply, history, servo, record):
         elapsed.tofile(args.output / "warp_ns.bin")
         if args.default_warp_control:
             del graphs, trace
+            controller.update.select_gradient_width(args.gradient_threads[1])
+            widths["NONE"] = controller.update.gradient_threads
             sim.wp_model.opt.deterministic = DeterminismType.NONE
             if args.reuse_physics_graphs:
                 # Recapture after switching reductions so the default run
@@ -256,6 +259,7 @@ def compare(args, sim, motors, supply, history, servo, record):
                 raise RuntimeError("Warp reduction modes changed the graph submission count")
             default = time_updates(controller, graphs, args.timing_samples, record_live=args.record_live)
             default.tofile(args.output / "warp_default_ns.bin")
+        return widths
     finally:
         sim.wp_model.opt.deterministic = DeterminismType.ALL
         controller.close()

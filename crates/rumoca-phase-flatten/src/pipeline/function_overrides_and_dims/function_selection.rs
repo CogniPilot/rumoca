@@ -365,7 +365,7 @@ fn exact_redeclared_function_rewrite(
     })?;
     let implementation =
         exact_function_implementation(reference, target.def_id, target_class, ctx, span)?;
-    if implementation == selection.implementation {
+    if implementation == selection.implementation && target.def_id == selection.exposure {
         return Ok(None);
     }
     let projected = FunctionSelection {

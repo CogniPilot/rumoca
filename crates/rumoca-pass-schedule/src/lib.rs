@@ -8,6 +8,9 @@
 //! Later users cannot fill an idle gap ahead of an earlier reservation.
 //! Independent groups on disjoint resources can overlap.
 
+pub mod batch;
+mod calibration;
+pub mod differentiation;
 pub mod layout;
 pub mod product;
 pub mod search;

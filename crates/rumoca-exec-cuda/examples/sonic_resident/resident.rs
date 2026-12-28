@@ -99,6 +99,7 @@ pub(crate) const STATE: &[(&str, usize)] = &[
 pub(crate) struct Kernel {
     pub(crate) module: &'static str,
     pub(crate) symbol: &'static str,
+    pub(crate) independent_rows: Option<usize>,
     pub(crate) grid: u32,
     pub(crate) block: u32,
     pub(crate) shared_bytes: u32,
@@ -116,11 +117,26 @@ pub(crate) fn kernel(
     Kernel {
         module,
         symbol,
+        independent_rows: None,
         grid: ((worlds * rows) as u32).div_ceil(BLOCK),
         block: BLOCK,
         shared_bytes: 0,
         arguments,
     }
+}
+
+// The branch launch visits shared prefixes, so it remains on its original
+// partition. Only guarded, independently owned output rows opt in here.
+fn independent(
+    worlds: usize,
+    module: &'static str,
+    symbol: &'static str,
+    rows: usize,
+    arguments: Vec<Arg>,
+) -> Kernel {
+    let mut launch = kernel(worlds, module, symbol, rows, arguments);
+    launch.independent_rows = Some(rows);
+    launch
 }
 
 fn frame_schedule(buffers: &Buffers) -> [Kernel; 4] {
@@ -170,7 +186,7 @@ fn frame_schedule(buffers: &Buffers) -> [Kernel; 4] {
                 u(BODIES),
             ],
         ),
-        kernel(
+        independent(
             buffers.worlds,
             "center",
             "Agibot089SubtreeCenters",
@@ -185,7 +201,7 @@ fn frame_schedule(buffers: &Buffers) -> [Kernel; 4] {
                 d(3),
             ],
         ),
-        kernel(
+        independent(
             buffers.worlds,
             "center",
             "Agibot089WorldCenter",
@@ -207,7 +223,7 @@ fn mass_schedule(buffers: &Buffers) -> [Kernel; 4] {
     let p = |field| Arg::Address(buffers[field]);
     let d = Arg::Size;
     [
-        kernel(
+        independent(
             buffers.worlds,
             "center",
             "Agibot089BodyInertias",
@@ -226,7 +242,7 @@ fn mass_schedule(buffers: &Buffers) -> [Kernel; 4] {
                 d(4),
             ],
         ),
-        kernel(
+        independent(
             buffers.worlds,
             "center",
             "Agibot089MotionAxes",
@@ -243,14 +259,14 @@ fn mass_schedule(buffers: &Buffers) -> [Kernel; 4] {
                 p("cdof"),
             ],
         ),
-        kernel(
+        independent(
             buffers.worlds,
             "mass",
             "Agibot089CompositeInertia",
             BODIES,
             vec![p("body_subtreenum"), p("cinert"), p("crb")],
         ),
-        kernel(
+        independent(
             buffers.worlds,
             "mass",
             "Agibot089SparseMass",

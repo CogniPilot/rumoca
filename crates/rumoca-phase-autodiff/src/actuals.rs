@@ -16,7 +16,7 @@
 
 use rumoca_ir_ast as ast;
 
-use crate::model::{FunctionModel, PortRole};
+use crate::model::{FunctionModel, Port, PortRole};
 use crate::refusal::{Refusable, Refusal, Rule, Site};
 use crate::sites::CallSite;
 
@@ -56,6 +56,41 @@ pub(crate) fn check_actual_ranks(
                 ),
             ));
         }
+    }
+    Ok(())
+}
+
+/// Reject a seed that would vectorize the wrapper or collapse an axis.
+/// The generated port states the result dimensions for normal shape checking.
+pub(crate) fn check_seed(
+    definition: &ast::StoredDefinition,
+    site: &CallSite,
+    port: &Port,
+    at: &Site,
+) -> Refusable<()> {
+    let Some(seed) = &site.seed else {
+        return if port.rank() == 0 {
+            Ok(())
+        } else {
+            Err(Refusal::new(
+                Rule::Signature,
+                at.clone(),
+                "grad requires a scalar Real result",
+            ))
+        };
+    };
+    let chain = declaring_chain(definition, &site.owner);
+    if rank(&chain, seed) != Some(port.rank()) {
+        return Err(Refusal::new(
+            Rule::ActualShape,
+            at.clone(),
+            format!(
+                "{} seed `{seed}` must have the declared rank {} of `{}`",
+                site.form.name(),
+                port.rank(),
+                port.name
+            ),
+        ));
     }
     Ok(())
 }

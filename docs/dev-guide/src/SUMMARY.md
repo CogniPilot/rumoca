@@ -40,6 +40,7 @@
 - [Predicting execution time for GPU training](./architecture/execution-time-model.md)
 - [Learning a cost model for the scheduler](./architecture/compute-identification.md)
 - [Choosing scalar, sparse and dense regions](./architecture/hybrid-expression-graphs.md)
+- [Verifying GPU schedules with CUDA Rust and Lean](./architecture/cuda-kernel-verification.md)
 - [Totality Debt Audit, 2026-08-22](./architecture/totality-debt-audit-2026-08-22.md)
 
 # Tooling

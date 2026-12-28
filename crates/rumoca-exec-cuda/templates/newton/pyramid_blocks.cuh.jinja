@@ -5,12 +5,26 @@
 // A column mask represents a sorted, one-based support from PyramidBlocks.
 // The lowest set bit maps to the first compact Jacobian column.
 namespace rumoca_pyramid {
+// One block owns one solve. These predicates compare shared dimensions
+// and counters or values from the previous warp vote. Lane-local work
+// (row support, column ownership) must never pass through these helpers.
+// For the use of uniform bounds in a warp solver see NablaEngine
+// https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine/step.py#L545-L568
+__device__ __forceinline__ bool sharedDecision(bool bound) {
+    return {% if pair_launch.uniform_control %}__all_sync(mask,bound){% else %}bound{% endif %};
+}
+
+__device__ __forceinline__ bool warpError(bool invalid) {
+    return {% if pair_launch.uniform_control %}__any_sync(mask,invalid){% else %}invalid{% endif %};
+}
+
 template<class E>
 __device__ __forceinline__ bool prepare(Layout<E>& s,const E& e,int lane) {
     constexpr int width = Layout<E>::width;
     const int limits = e.slot11[0], groups = e.slot9[0]+limits, rows = e.slot10[0];
-    if (limits<0 || groups<limits || groups>Layout<E>::blocks ||
-        rows<0 || rows>Layout<E>::capacity) return false;
+    const bool invalid=limits<0 || groups<limits || groups>Layout<E>::blocks ||
+        rows<0 || rows>Layout<E>::capacity;
+    if (warpError(invalid)) return false;
     if(lane==0) { s.groups=groups; s.limits=limits; s.rows=rows; }
     unsigned total=0;
     unsigned long long touched=0;
@@ -98,7 +112,7 @@ __device__ __forceinline__ void project(Layout<E>& s,const E& e,const float* vec
                                        float* result,int lane) {
     // Ten complete three-axis projections fit in one warp. All readers
     // participate in the shuffles, including lanes with no output row.
-    for(int base=0;base<s.groups;base+=10) {
+    for(int base=0;sharedDecision(base<s.groups);base+=10) {
         const int count=min(10,s.groups-base);
         const auto pair=lane<3*count ? dot<relative>(s,e,vector,base+lane/3,lane%3) : float2{};
         #pragma unroll
@@ -166,7 +180,7 @@ __device__ __forceinline__ float accumulateColumn(const Layout<E>& s,const E& e,
 template<class E>
 __device__ __forceinline__ float gradient(Layout<E>& s,const E& e,int lane) {
     float values[(n+31)/32]={};
-    for(int base=0;base<s.groups;base+=32) {
+    for(int base=0;sharedDecision(base<s.groups);base+=32) {
         partials<false>(s,e,lane,base);
         #pragma unroll
         for(int start=0;start<n;start+=32) {
@@ -206,8 +220,11 @@ __device__ __forceinline__ float gradient(Layout<E>& s,const E& e,int lane) {
 // One warp processes a group of world contacts with identical support.
 // Each (k,l) cell has a single writer across the group. The addition to
 // the old Hessian is outside its ordered reduction, including singleton groups.
-{% if pair_launch.triangle_rows %}
 {% set side = fields[4].value_type.dimensions[-1] %}
+extern "C" {
+__device__ __constant__ unsigned {{ model_name }}_triangle_side = {{ side }}u;
+}
+{% if pair_launch.triangle_rows %}
 {% set tiles = cuda_triangle_tiles(side,pair_launch.triangle_rows) %}
 static __device__ __constant__ unsigned tileMap[{{ tiles|length }}][32] = {
     {% for tile in tiles %}{ {{ tile.lanes|join(", ") }} },
@@ -286,14 +303,14 @@ __device__ __forceinline__ void hessian(Layout<E>& s,const E& e,int lane) {
     __syncwarp();
     #pragma unroll
     for(int pass=0;pass<2;++pass) {
-        for(int base=s.limits;base<s.groups;base+=32) {
-            if(!pass || s.groups-s.limits>32) partials<true>(s,e,lane,base);
+        for(int base=s.limits;sharedDecision(base<s.groups);base+=32) {
+            if(!pass || sharedDecision(s.groups-s.limits>32)) partials<true>(s,e,lane,base);
             const int g=base+lane;
             const auto bits = g<s.groups ? s.maskAt(e,g) : 0ull;
             const bool live = g<s.groups && s.sums[lane][0]>0 && (bits&1ull)==1-pass;
             const unsigned matches = pass ? (1u<<lane) : __match_any_sync(mask,bits);
             unsigned pending=__ballot_sync(mask,live);
-            while(pending) {
+            while(sharedDecision(pending!=0)) {
                 const unsigned next=__shfl_sync(mask,matches,__ffs(pending)-1);
                 block(s,e,base,next&pending,lane);
                 pending &= ~next;

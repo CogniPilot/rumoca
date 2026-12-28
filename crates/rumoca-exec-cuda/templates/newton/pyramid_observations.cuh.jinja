@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+// Tree traversal adapted from NablaEngine forest_engine/kinematics.py, Copyright 2026 The NablaEngine Authors.
+// https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine/kinematics.py
+namespace rumoca_pyramid {
+struct MotionTree {
+    unsigned children[bodies];
+    float state[bodies][13],moment[bodies][4],center[bodies][3];
+};
+struct MotionReverse: MotionTree {
+    float bar[bodies][12],toParent[bodies][12],weight[bodies][3];
+};
+
+struct Motion: Branch {
+    Vector<11> body;
+
+    __device__ __forceinline__ bool sweep(MotionTree& t,const Step& z,const float* com,int lane) {
+        unsigned ancestry;
+        if(!discover(z.next,t.children,ancestry,lane)) return false;
+        bool valid=true;
+        if(!lane) {
+            const auto root=checked<16,RMC_PYRAMID_INITIALIZE,RMC_PYRAMID_INITIALIZE_PREDICATES>(
+                valid,z.next,z.velocity());
+            #pragma unroll
+            for(int i=0;i<10;++i) t.state[0][i]=root[i];
+            for(int i=0;i<3;++i) t.state[0][i+10]=z.velocity()[i];
+        }
+        __syncwarp();
+        for(int level=1;level<=height;++level) {
+            if(lane<bodies && depth==level) {
+                const auto child=apply<13,RMC_PYRAMID_OBSERVEDCHILD>(t.state[parent],hinge.v,z.velocity()+5+lane);
+                #pragma unroll
+                for(int k=0;k<13;++k) t.state[lane][k]=child[k];
+            }
+            __syncwarp();
+        }
+        if(lane<bodies) {
+            const int64_t id=lane+1;
+            body=apply<11,RMC_PYRAMID_BODYDATA>(&id,com);
+            const auto local=apply<4,RMC_PYRAMID_FIRSTMOMENT>(t.state[lane],body.v);
+            for(int k=0;k<4;++k) t.moment[lane][k]=local[k];
+        }
+        __syncwarp();
+        for(int level=height-1;level>=0;--level) {
+            if(lane<bodies && depth==level) collect(t.children[lane],t.moment[lane],t.moment);
+            __syncwarp();
+        }
+        if(lane<bodies) {
+            valid &= t.moment[lane][3]>0;
+            const auto center=apply<3,RMC_PYRAMID_SUBTREECENTER>(t.moment[lane]);
+            for(int k=0;k<3;++k) {
+                t.center[lane][k]=center[k];
+                valid &= isfinite(center[k]);
+            }
+        }
+        __syncwarp();
+        return __all_sync(mask,valid);
+    }
+
+    __device__ __forceinline__ void emit(const MotionTree& t,const Step& z,Observation& out,int lane) const {
+        for(int i=lane;i<=n;i+=32) out.q[i]=i>=3 && i<7 ? t.state[0][i] : z.next[i];
+        if(!lane) {
+            for(int k=0;k<3;++k) {
+                out.position[0][k]=0;
+                out.center[0][k]=t.center[0][k];
+            }
+            for(int k=0;k<4;++k) out.rotation[0][k]=k==0;
+            for(int k=0;k<6;++k) out.motion[0][k]=0;
+        }
+        if(lane>=bodies) return;
+        const auto vel=apply<6,RMC_PYRAMID_CENTERVELOCITY>(t.state[lane],t.center[0]);
+        for(int k=0;k<3;++k) {
+            out.position[1+lane][k]=t.state[lane][k];
+            out.center[1+lane][k]=t.center[lane][k];
+        }
+        for(int k=0;k<4;++k) out.rotation[1+lane][k]=t.state[lane][k+3];
+        for(int k=0;k<6;++k) out.motion[1+lane][k]=vel[k];
+    }
+
+    __device__ __forceinline__ void local(MotionReverse& t,const Observation& bar,int lane) const {
+        float ref[3]={};
+        if(lane<bodies) {
+            const auto v=apply<9,RMC_PYRAMID_TWISTLOAD>(t.state[lane],t.center[0],bar.motion[lane+1]);
+            for(int k=0;k<3;++k) ref[k]=v[k];
+            for(int k=0;k<6;++k) t.bar[lane][k+6]=v[k+3];
+        }
+        for(int k=0;k<3;++k) {
+            // Preserve the reduction order including the fixed world frame in slot zero.
+            const float total=sum(__shfl_sync(mask,ref[k],(lane+31)&31));
+            if(lane<bodies) {
+                float center=bar.center[lane+1][k];
+                if(!lane) center=add(add(center,bar.center[0][k]),total);
+                t.weight[lane][k]=apply<1,RMC_PYRAMID_QUOTIENT>(&center,t.moment[lane]+3)[0];
+            }
+        }
+        __syncwarp();
+        for(int level=1;level<=height;++level) {
+            if(lane<bodies && depth==level) {
+                for(int k=0;k<3;++k) t.weight[lane][k]=add(t.weight[lane][k],t.weight[parent][k]);
+            }
+            __syncwarp();
+        }
+        if(lane<bodies) {
+            const float zero[4]={};
+            const auto load=apply<6,RMC_PYRAMID_BODYLOAD>(t.state[lane]+3,body.v,t.weight[lane],ref,
+                                                          bar.position[lane+1],lane?bar.rotation[lane+1]:zero);
+            for(int k=0;k<6;++k) t.bar[lane][k]=load[k];
+        }
+        __syncwarp();
+    }
+
+    __device__ __forceinline__ void raise(MotionReverse& t,const Step& z,const Observation& bar,
+                                          const Seed& direct,Seed& seed,int lane) const {
+        float arm[3];
+        for(int k=0;k<3;++k) arm[k]=sub(t.state[lane][k],t.state[parent][k]);
+        const auto placed=apply<10,RMC_PYRAMID_PLACE>(t.state[parent],hinge.v);
+        const auto y=apply<14,RMC_PYRAMID_HINGELOAD>(t.bar[lane],arm,placed.v+7,z.velocity()+5+lane,t.state[parent]+7);
+        for(int k=0;k<12;++k) t.toParent[lane][k]=y[k];
+        seed.q[6+lane]=add(add(y[12],bar.q[6+lane]),direct.q[6+lane]);
+        seed.v[5+lane]=add(y[13],direct.v[5+lane]);
+    }
+
+    __device__ __forceinline__ bool pull(MotionReverse& t,const Step& z,const Observation& bar,
+                                         const Seed& direct,Seed& seed,int lane) const {
+        local(t,bar,lane);
+        for(int level=height;level>0;--level) {
+            if(lane<bodies && depth==level) raise(t,z,bar,direct,seed,lane);
+            __syncwarp();
+            if(lane<bodies && depth==level-1) collect(t.children[lane],t.bar[lane],t.toParent);
+            __syncwarp();
+        }
+        if(!lane) {
+            const auto y=apply<13,RMC_PYRAMID_ROOTLOAD>(t.bar[0],t.state[0]+3,z.next+3,
+                                                       t.state[0]+7,bar.rotation[1],bar.q+3);
+            for(int k=0;k<7;++k) seed.q[k]=add(k<3?add(y[k],bar.q[k]):y[k],direct.q[k]);
+            for(int k=0;k<6;++k) seed.v[k]=add(y[7+k],direct.v[k]);
+        }
+        __syncwarp();
+        bool valid=true;
+        for(int i=lane;i<n;i+=32) valid &= isfinite(seed.v[i]);
+        for(int i=lane;i<=n;i+=32) valid &= isfinite(seed.q[i]);
+        return valid;
+    }
+};
+
+extern "C" __global__ void __launch_bounds__(32)
+{{ model_name }}_observe(const Sample* x,const Step* z,Observation* y,int* status) {
+    const int w=blockIdx.x,lane=threadIdx.x;
+    if(status[w]) return;
+    __shared__ MotionTree tree;
+    Motion m;
+    const bool ok=m.sweep(tree,z[w],x[w].com,lane);
+    if(ok) m.emit(tree,z[w],y[w],lane);
+    finishStage(ok,status,5);
+}
+
+extern "C" __global__ void __launch_bounds__(32)
+{{ model_name }}_observe_reverse(const Sample* x,const Step* z,const Observation* bar,
+                                const Seed* direct,Seed* seed,int* status) {
+    const int w=blockIdx.x,lane=threadIdx.x;
+    if(status[w]) return;
+    __shared__ MotionReverse tree;
+    Motion m;
+    bool ok=m.sweep(tree,z[w],x[w].com,lane);
+    if(ok) ok=m.pull(tree,z[w],bar[w],direct[w],seed[w],lane);
+    finishStage(ok,status,6);
+}
+extern "C" __global__ void __launch_bounds__(32)
+{{ model_name }}_saved_observe_reverse(const Sample* x,SavedStep* const* slot,const Observation* bar,
+                                     const Seed* direct,Seed* seed,int* status,unsigned tick) {
+    const int w=blockIdx.x,lane=threadIdx.x&31;
+    if(status[w]) return;
+    const auto& z=checkpoint(slot,tick).z;
+    __shared__ MotionReverse tree;
+    Motion m;
+    bool ok=m.sweep(tree,z,x[w].com,lane);
+    if(ok) ok=m.pull(tree,z,bar[w],direct[w],seed[w],lane);
+    finishStage(ok,status,6);
+}
+}

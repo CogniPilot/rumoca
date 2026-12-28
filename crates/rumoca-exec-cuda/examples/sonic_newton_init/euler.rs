@@ -265,7 +265,7 @@ impl Replay {
         let warn = source.words::<1>("euler_warn_badqacc", 1)?[0][0] != 0;
         let stage = |(module, entry), width, mut arguments: Vec<Arg>, parents: &[usize]| {
             arguments.push(Unsigned(worlds()));
-            Kernel::linear(source, module, entry, width, BLOCK, arguments, parents)
+            Kernel::independent(source, module, entry, width, BLOCK, arguments, parents)
         };
         let damping = Damping::bind(source, euler, &buffers, timestep.clone())?;
         let solve_stage = damping.stages(&buffers).len();

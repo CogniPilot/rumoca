@@ -23,7 +23,8 @@
     "RumPakStd.Entities.RealSenseD435.System",
     "RumPakStd.Entities.RealSenseD457.System",
     "RumPakStd.Entities.ScubaDiver.System",
-    "RumPakStd.Entities.SeaRaySundancer320.System"
+    "RumPakStd.Entities.SeaRaySundancer320.System",
+    "RumPakStd.Entities.UnitreeG1.System"
   ],
   "worlds": {
     "RumPakCities.Worlds.Indianapolis.World": {
@@ -189,6 +190,38 @@
     },
     "RumPakStd.Worlds.IihrWaveBasin.Basin": {},
     "RumPakStd.Worlds.McAllisterPark.World": {},
+    "RumPakStd.Worlds.MovingCompany.World": {
+      "RumPakStd.Entities.BostonWhaler190.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.GreatWhite.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.HerringGull.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Hobie16.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Humpback.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.MantaRay.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.Piccard.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.PilothouseSloop.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.ScubaDiver.System": [
+        "water field"
+      ],
+      "RumPakStd.Entities.SeaRaySundancer320.System": [
+        "water field"
+      ]
+    },
     "RumPakStd.Worlds.Ocean.World": {},
     "RumPakStd.Worlds.PurdueAirport.World": {
       "RumPakStd.Entities.BostonWhaler190.System": [

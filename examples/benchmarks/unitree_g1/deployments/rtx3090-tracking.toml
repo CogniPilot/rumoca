@@ -1,0 +1,40 @@
+# One warp per tree, with the same split order as the RTX 3090 forward run.
+[cuda_maps]
+min_points = 16
+inline_copy_bytes = 512
+warp_scratch_bytes = 4096
+
+[cuda_maps.pullback]
+separate_contacts = true
+max_span = 4
+# Per invocation, in ns. See first_order/tracking.md for calibration.
+timings = [
+    { worlds = 1792, span = 0, duration_ns = 144461 },
+    { worlds = 1792, span = 1, duration_ns = 144733 },
+    { worlds = 1792, span = 2, duration_ns = 267514 },
+    { worlds = 1792, span = 4, duration_ns = 515251 },
+    { worlds = 2048, span = 0, duration_ns = 159429 },
+    { worlds = 2048, span = 1, duration_ns = 165505 },
+    { worlds = 2048, span = 2, duration_ns = 305242 },
+    { worlds = 2048, span = 4, duration_ns = 588868 },
+]
+
+[cuda_maps.pair]
+fuse_update_fold = true
+inline_calls = true
+jacobian_groups = 12
+jacobian_store_width = 4
+mass_product = "cached_panels"
+min_blocks_per_sm = [12, 0]
+pivot_band = 8
+pivot_unroll = 2
+producer_pivots = [32, 2]
+queue_batches = 0
+threads = [32, 32]
+triangle_rows = 3
+uniform_control = true
+workers_per_world = [32, 32]
+
+[cuda_maps.pair.order]
+buckets = 64
+width = 2

@@ -4,6 +4,25 @@ package ReinforcementLearningTests "Tests for native policy training"
   import RL = Rumoca.ReinforcementLearning;
   import PPO = Rumoca.ReinforcementLearning.PPO;
 
+  model ValueRegression "The return cannot leak through a reset into the previous episode"
+    Real continuing, timeout, terminal, averaged;
+    Real loss[2], stats[2], residuals[2], quality[2];
+  equation
+    continuing = RL.ValueFit.lambdaReturn(2,4,10,false,false,0.5,0.75);
+    timeout = RL.ValueFit.lambdaReturn(2,4,10,false,true,0.5,0.75);
+    terminal = RL.ValueFit.lambdaReturn(2,4,10,true,true,0.5,0.75);
+    loss = RL.ValueFit.objective(8,2,4);
+    stats = RL.ValueFit.updateStatistics(0,4,8,20,4,0.25,1e-6);
+    residuals = RL.ValueFit.qualityContribution(1,2,8,2) + RL.ValueFit.qualityContribution(8,6,8,2);
+    quality = RL.ValueFit.quality(2,residuals);
+    assert(abs(quality[1]-2.5)+abs(quality[2]-0.375)<1e-12,"Incorrect critic quality");
+    averaged = RL.PolicyWindow.average(1,5,0.75);
+    assert(abs(continuing-6.25)+abs(timeout-4)+abs(terminal-2)<1e-12,"Incorrect return");
+    assert(max(abs(loss-{0.5,-0.5}))<1e-12,"Incorrect squared loss or derivative");
+    assert(max(abs(stats-{0.5,3.25}))<1e-12,"Incorrect statistics");
+    assert(abs(averaged-2)<1e-12,"Incorrect averaged parameter");
+  end ValueRegression;
+
   model PollenVelocityChannels "Pollen flat-velocity policy networks receive every channel in the reference order"
     import Walk = RumPakStd.Entities.Microduck.FlatWalking;
     Real observation[Walk.pollenActorObservations];

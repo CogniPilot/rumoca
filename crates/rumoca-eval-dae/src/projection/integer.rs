@@ -259,11 +259,8 @@ impl<'dae> Projection<'_, 'dae> {
                 self.in_caller_context(|projection| projection.integer(argument, scalar_index))
             }
             FunctionFrame::Summary { function, integers } => {
-                if let Some(binding) = integers
-                    .iter()
-                    .find(|binding| binding.parameter == ordinal && binding.scalar == scalar_index)
-                {
-                    return Ok(binding.value);
+                if let Some(value) = literal_profile::lookup(integers, ordinal, scalar_index) {
+                    return Ok(value);
                 }
                 // An unbound conditional selector retains the ordinary dynamic
                 // base/subscript union. Do not request a stronger actual-value

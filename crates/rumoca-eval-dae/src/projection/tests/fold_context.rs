@@ -18,17 +18,18 @@ fn nested_index<'dae>(
     outer: dae::DomainId<'dae>,
     inner: dae::DomainId<'dae>,
     offset: i64,
-    only_outer: bool,
+    only_inner: bool,
     at: dae::DaeProvenance,
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
     let p = model.domains(|domains| domains.binder(outer, 0, at))?;
     let q = model.domains(|domains| domains.binder(inner, 0, at))?;
     model.expressions(|expressions| {
-        let p = expressions.at(at).binder(p)?;
         let q = expressions.at(at).binder(q)?;
-        if only_outer {
-            return Ok(p);
+        if only_inner {
+            let two = expressions.at(at).literal(dae::DaeLiteral::Integer(2))?;
+            return expressions.at(at).binary(dae::BinaryOperator::Add, q, two);
         }
+        let p = expressions.at(at).binder(p)?;
         let one = expressions.at(at).literal(dae::DaeLiteral::Integer(1))?;
         let two = expressions.at(at).literal(dae::DaeLiteral::Integer(2))?;
         let last = expressions
@@ -84,7 +85,7 @@ pub(super) fn nested_function<'dae>(
     vector: dae::ValueTypeId<'dae>,
     scalar: dae::ValueTypeId<'dae>,
     offset: i64,
-    only_outer: bool,
+    only_inner: bool,
     at: dae::DaeProvenance,
 ) -> Result<dae::FunctionId<'dae>, dae::DaeConstructionError> {
     model
@@ -123,7 +124,11 @@ pub(super) fn nested_function<'dae>(
                     model
                         .functions(|functions| functions.assign(&mut body, target, selected, at))?;
                 }
-                let outer_domain = model.domains(|domains| domains.structured(range("i"), at))?;
+                let mut outer_range = range("i");
+                if only_inner {
+                    outer_range.binders[0].upper = 64;
+                }
+                let outer_domain = model.domains(|domains| domains.structured(outer_range, at))?;
                 let inner_domain =
                     model.domains(|domains| domains.nested(outer_domain, range("i"), at))?;
                 let outer = model.functions(|functions| {
@@ -133,7 +138,7 @@ pub(super) fn nested_function<'dae>(
                     functions.begin_nested_loop(outer, inner_domain, [y, z], at)
                 })?;
                 let index =
-                    nested_index(model, outer_domain, inner_domain, offset, only_outer, at)?;
+                    nested_index(model, outer_domain, inner_domain, offset, only_inner, at)?;
                 let selected = model.expressions(|expressions| {
                     expressions.at(at).index(
                         u,
@@ -167,7 +172,7 @@ pub(in crate::projection) fn fold_model(offset: i64) -> dae::Dae {
     fold_model_used_axes(offset, false)
 }
 
-pub(in crate::projection) fn fold_model_used_axes(offset: i64, only_outer: bool) -> dae::Dae {
+pub(in crate::projection) fn fold_model_used_axes(offset: i64, only_inner: bool) -> dae::Dae {
     let text = "nested accumulation with shadowed i, sequential y/z reads and an unrelated carry";
     let mut sources = SourceMap::new();
     let source = sources.add("nested_projection.mo", text);
@@ -177,7 +182,7 @@ pub(in crate::projection) fn fold_model_used_axes(offset: i64, only_outer: bool)
             .types(|types| types.derived(dae::ValueType::array(dae::ScalarType::Real, [7]), at))?;
         let scalar = model
             .types(|types| types.derived(dae::ValueType::scalar(dae::ScalarType::Real), at))?;
-        let function = nested_function(model, vector, scalar, offset, only_outer, at)?;
+        let function = nested_function(model, vector, scalar, offset, only_inner, at)?;
         for name in ["a", "b"] {
             let variable = model.variables(|variables| {
                 variables.algebraic(VarName::new(name), vector, at, Default::default())
@@ -241,6 +246,27 @@ fn check_offset_incidence(view: dae::DaeView<'_>, offset: usize) {
         assert_eq!(dependencies(view, root, &mut original), expected);
         assert_eq!(dependencies(view, root, &mut graph), expected);
     }
+}
+
+#[test]
+fn nested_update_ignoring_the_outer_counter_has_one_outer_walk() {
+    fold_model_used_axes(0, true).inspect(|view| {
+        let root = view.expression_id(view.expression_count() - 1).unwrap();
+        let mut reference = ScalarCoordinateProjectionCache {
+            uncached_fold_reference: true,
+            ..Default::default()
+        };
+        let mut cached = ScalarCoordinateProjectionCache::default();
+        assert_eq!(
+            ordered_dependencies(view, root, &mut cached),
+            ordered_dependencies(view, root, &mut reference)
+        );
+        assert!(cached.fold_point_walks < 64);
+        assert_eq!(
+            dependencies(view, root, &mut cached),
+            [(1, 0), (1, 1), (1, 2), (1, 3)]
+        );
+    });
 }
 
 #[test]
@@ -524,7 +550,7 @@ fn specialized_actual_arguments_remain_distinct_and_out_of_bounds_stays_a_refusa
                     let binding = key.integers[0];
                     assert_eq!((binding.parameter, binding.scalar), (1, 0));
                     assert_eq!(
-                        dependencies,
+                        dependencies.as_ref(),
                         &[FunctionParameterDependency::Scalar {
                             activation: crate::projection::Activation::Guaranteed,
                             parameter: 0,
@@ -841,6 +867,86 @@ fn retained_node_hashing_is_constant_after_exact_construction() {
         let local = fallback.with_test_limit(large, 0);
         assert!(node_hash_bytes(&local) > 4096 * std::mem::size_of::<i64>());
     });
+}
+
+#[test]
+fn dense_replay_requires_every_target_from_the_same_interner() {
+    positive_model().inspect(check_dense_replay);
+}
+
+fn check_dense_replay(view: dae::DaeView<'_>) {
+    use crate::projection::{fold_graph::FoldGraph, fold_nodes::Nodes};
+    let [root, input] = checked_graph_nodes(view);
+    let mut owner = Nodes::default();
+    let mut foreign = Nodes::default();
+    let first = owner.intern(root.clone());
+    let other = foreign.intern(root);
+    let targets: Vec<_> = (0..130)
+        .map(|i| {
+            let mut value = input.clone();
+            value.parent = Arc::new(vec![(0, vec![i])]);
+            (owner.intern(value.clone()), foreign.intern(value))
+        })
+        .collect();
+    let mut source = FoldGraph::default();
+    source.enqueue(first.clone());
+    source.begin_next().unwrap();
+    for (target, _) in targets.iter().rev() {
+        source.enqueue(target.clone());
+    }
+    source.finish_node();
+    while source.begin_next().is_some() {
+        source.finish_node();
+    }
+    let (_, recipe) = source.recipes(1).next().unwrap();
+    for (different_owner, missing_last) in [(false, false), (false, true), (true, false)] {
+        let mut graph = FoldGraph::default();
+        graph.enqueue(if different_owner {
+            other.clone()
+        } else {
+            first.clone()
+        });
+        let keep = targets.len() - usize::from(missing_last);
+        for (local, foreign) in &targets[..keep] {
+            graph.enqueue(if different_owner {
+                foreign.clone()
+            } else {
+                local.clone()
+            });
+        }
+        graph.begin_next().unwrap();
+        graph.replay_edges(&recipe);
+        graph.finish_node();
+        let expected = if different_owner || missing_last {
+            0
+        } else {
+            targets.len()
+        };
+        assert_eq!(graph.skipped_interns, expected);
+        assert_eq!(graph.ordered_edges()[0].1, source.ordered_edges()[0].1);
+        let mut pending = Vec::new();
+        while let Some(node) = graph.begin_next() {
+            pending.push(node);
+            graph.finish_node();
+        }
+        assert_eq!(
+            pending.len(),
+            if different_owner {
+                2 * targets.len()
+            } else {
+                targets.len()
+            }
+        );
+        if different_owner {
+            assert!(
+                pending[keep..]
+                    .iter()
+                    .eq(targets.iter().rev().map(|pair| &pair.0))
+            );
+        } else {
+            assert!(pending.iter().eq(targets.iter().map(|pair| &pair.0)));
+        }
+    }
 }
 
 #[test]

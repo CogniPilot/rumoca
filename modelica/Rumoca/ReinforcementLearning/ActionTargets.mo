@@ -87,6 +87,15 @@ public
     limit := if factor > 0 then min(largest,factor*positiveMiddle) else largest;
   end normLimit;
 
+  function clipCotangent "Limit a row's Euclidean norm and preserve the direction and sign"
+    input Real gradient[:];
+    input Real length;
+    input Real limit;
+    output Real clipped[size(gradient,1)];
+  algorithm
+    clipped := if length > limit then gradient*(limit/length) else gradient;
+  end clipCotangent;
+
   function coordinate "Direction in physical units and proposal in policy units"
     input Real gradient;
     input Real length;

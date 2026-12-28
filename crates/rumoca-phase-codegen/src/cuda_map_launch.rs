@@ -2,10 +2,12 @@
 
 mod pair;
 mod panels;
+mod pullback;
 pub(crate) use pair::triangle_tiles;
 pub(crate) use panels::mass_panels;
 
 pub use pair::{BucketOrder, CudaPairLaunch, MassProduct};
+pub use pullback::{CudaPullback, CudaPullbackTiming};
 use rumoca_pass_schedule::search::{Task, Variant, search};
 use serde::Deserialize;
 use std::{collections::BTreeSet, num::NonZeroU32};
@@ -26,10 +28,16 @@ pub struct CudaMapLaunch {
     /// Private bytes per worker, including bounded linked calls. An omitted
     /// value uses the target's usual local storage budget.
     pub warp_local_bytes: Option<u32>,
+    /// Permit fixed-size copies up to this many bytes to expand at the
+    /// call site. Zero preserves the usual counted walk for wide arrays.
+    pub inline_copy_bytes: u32,
+    /// Independent transfers per loop iteration in the counted copy path.
+    pub copy_unroll: u32,
     /// Costs for the same model, target, device and deployment batch.
     pub timings: Vec<CudaMapTiming>,
     /// Two independent batch regions ordered by an intermediate count.
     pub pair: Option<CudaPairLaunch>,
+    pub pullback: CudaPullback,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -59,8 +67,11 @@ impl Default for CudaMapLaunch {
             occupancy_waves: 8,
             warp_scratch_bytes: 0,
             warp_local_bytes: None,
+            inline_copy_bytes: 0,
+            copy_unroll: 1,
             timings: Vec::new(),
             pair: None,
+            pullback: CudaPullback::default(),
         }
     }
 }
@@ -78,6 +89,10 @@ impl CudaMapLaunch {
             ));
         }
         check_width(self.block_threads)?;
+        if !(1..=32).contains(&self.copy_unroll) {
+            return Err(CodegenError::template("CUDA copy_unroll must be in 1..=32"));
+        }
+        self.pullback.validate(self.pair)?;
         if let Some(pair) = self.pair {
             pair.validate()?;
             if pair.workers_per_world.contains(&32)

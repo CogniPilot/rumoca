@@ -1,0 +1,26 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Batched primal + pullback checks for real vector signatures. Each row
+   carries flattened inputs followed by one output cotangent. #}
+{% set scalar = "double" if real_format == "binary64" else "float" %}
+{% for name,kinds,shapes,kind,shape,predicates in signatures if name in reverse_operators %}
+{% if kinds|reject("equalto","real")|list or kind!="real" or predicates or shape|length!=1 %}
+  {{ fail("Expected real vector probe " ~ name) }}
+{% endif %}
+{% set offsets=namespace(count=0,starts=[]) %}
+{% for dims in shapes %}
+  {% if dims|length > 1 %}{{ fail("Expected scalar or vector argument") }}{% endif %}
+  {% set offsets.starts=offsets.starts+[offsets.count] %}
+  {% set offsets.count=offsets.count+(dims[0] if dims else 1) %}
+{% endfor %}
+extern "C" __global__ void verify_{{ name }}(const {{ scalar }}* inRows,
+     {{ scalar }}* outRows, unsigned count) {
+    const unsigned row = blockIdx.x*blockDim.x + threadIdx.x;
+    if (row >= count) return;
+    const auto* x = inRows + row*{{ offsets.count + shape[0] }};
+    auto* y = outRows + row*{{ offsets.count + 2*shape[0] }};
+    const void* in[] = { {% for start in offsets.starts %}x+{{ start }}, {% endfor %}x+{{ offsets.count }} };
+    void* out[] = { y+{{ shape[0] }}{% for start in offsets.starts %},y+{{ 2*shape[0]+start }}{% endfor %} };
+    void* primal[] = { y };
+    if ({{ prefix }}_{{ name }}(in,primal,nullptr) || {{ prefix }}_{{ name }}_VJP(in,out,nullptr)) y[0]=NAN;
+}
+{% endfor %}

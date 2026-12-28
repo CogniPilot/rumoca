@@ -1,0 +1,25 @@
+[package]
+name = "rumoca-import-mjcf"
+description = "MJCF and MJB to Modelica importer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+rumoca-core = { workspace = true }
+anyhow = { workspace = true }
+glam = { workspace = true }
+rumoca-import-robot = { workspace = true }
+clap = { workspace = true }
+roxmltree = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

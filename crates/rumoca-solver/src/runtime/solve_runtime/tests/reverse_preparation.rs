@@ -72,6 +72,12 @@ fn compiled_state_vjp_cannot_enter_the_reference_interpreter() {
         },
     };
     assert!(matches!(
+        runtime.projected_rhs_vjp(lin, &[1.0, 2.0], &[3.0, 4.0]),
+        Err(crate::TrajectoryError::Runtime(
+            RuntimeSolveError::CompiledExecution { .. }
+        ))
+    ));
+    assert!(matches!(
         runtime.reverse_state_derivative_vjp(lin, &[1.0, 2.0], &[3.0, 4.0], &mut out),
         Err(RuntimeSolveError::CompiledExecution { .. })
     ));
@@ -97,6 +103,13 @@ fn compiled_steady_transpose_cannot_enter_the_reference_interpreter() {
 #[test]
 fn explicit_reference_reverse_products_preserve_their_results() {
     let runtime = SolveRuntime::new_fixture(&model()).unwrap();
+    let absent = runtime
+        .prepare_reverse_sensitivity()
+        .unwrap()
+        .with_call_backend(&super::super::test_kernels::ReferenceBackend)
+        .err()
+        .expect("a backend without a pure call adapter must decline");
+    assert!(absent.to_string().contains("no typed call execution"));
     let reverse = runtime.prepare_reverse_sensitivity().unwrap();
     let mut out = [11.0, -0.0];
     reverse

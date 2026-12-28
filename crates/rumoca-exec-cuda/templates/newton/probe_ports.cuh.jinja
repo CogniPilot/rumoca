@@ -1,0 +1,26 @@
+{# SPDX-License-Identifier: Apache-2.0
+   A trace row is one exact step input and its 3x5 VJP basis. A single
+   thread owns a trajectory. The host contracts the saved partials. #}
+extern "C" __global__ void lift_trace(const {{ scalar }}* path, {{ scalar }}* rows,
+                                      unsigned count, unsigned ticks) {
+    const unsigned lane = blockIdx.x*blockDim.x + threadIdx.x;
+    if (lane>=count) return;
+    using Real = {{ scalar }};
+    Real state[3]={};
+    for(unsigned t=0; t<ticks; ++t) {
+        const auto index = lane*ticks+t;
+        const auto* drive = path+index*6;
+        Real* dst = rows+index*18;
+        const void* in[]={state,drive,drive+3};
+        void* out[]={dst};
+        if (RMC_PROBE_TRANSFER(in,out,nullptr)) dst[0]=NAN;
+        for(unsigned j=0; j<3; ++j) {
+            Real seed[3]={}; seed[j]=1;
+            const void* reverse[]={state,drive,drive+3,seed};
+            void* bars[]={nullptr,dst+3+5*j,dst+5+5*j,nullptr};
+            if (RMC_PROBE_TRANSFER_VJP(reverse,bars,nullptr)) dst[0]=NAN;
+        }
+        state[0]=dst[0];
+        state[1]=dst[1];
+    }
+}

@@ -1,5 +1,7 @@
 //! Launch the compiler-issued pointwise Map with the target's occupancy budget.
 
+mod residency;
+
 use std::ptr;
 
 use super::{
@@ -23,9 +25,13 @@ pub struct CudaSmLimits {
 /// Resources of a compiled kernel before adding any dynamic shared memory.
 #[derive(Clone, Copy, Debug)]
 pub struct CudaKernelResources {
+    /// Maximum legal block width of the loaded entry, including launch bounds.
+    pub max_threads_per_block: u32,
     pub registers_per_thread: u32,
     pub shared_bytes_per_block: u32,
     pub local_bytes_per_thread: u32,
+    /// Per-function limit, after accounting for static storage and any opt-in.
+    pub max_dynamic_shared_bytes: u32,
 }
 
 /// Launch fields from a compiled CUDA Map's dispatch manifest.
@@ -131,9 +137,11 @@ impl CudaDriver {
             };
             // CUfunction_attribute values from cuda.h.
             Ok(CudaKernelResources {
+                max_threads_per_block: attribute(0)?,
                 registers_per_thread: attribute(4)?,
                 shared_bytes_per_block: attribute(1)?,
                 local_bytes_per_thread: attribute(3)?,
+                max_dynamic_shared_bytes: attribute(8)?,
             })
         })
     }

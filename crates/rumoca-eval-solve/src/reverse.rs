@@ -278,25 +278,34 @@ pub fn reverse_scalar_row_y_gradient(
     y_gradient: &mut [f64],
     scratch: &mut ReverseScratch,
 ) -> Result<bool, EvalSolveError> {
+    reverse_y_component(program, row_idx, None, inputs, y_gradient, scratch)
+}
+
+/// A row's stores share a primal tape. Seed each register exactly at the
+/// store, before any later reuse, including stores of strided subarrays.
+pub(crate) fn reverse_y_component(
+    program: &ScalarVjpProgram<'_>,
+    row_idx: usize,
+    weights: Option<&[f64]>,
+    inputs: &ReverseInputs<'_>,
+    y_gradient: &mut [f64],
+    scratch: &mut ReverseScratch,
+) -> Result<bool, EvalSolveError> {
     let Some(row) = program.block.programs().get(row_idx) else {
         return Ok(false);
     };
-    let mut output_sources = row.iter().enumerate().filter_map(|(i, op)| match op {
-        LinearOp::StoreOutput { src } => Some((i, *src)),
-        _ => None,
-    });
-    let Some((instruction, output_source)) = output_sources.next() else {
-        return Ok(false);
-    };
-    // A range stores further outputs, so the row has more than one and the
-    // single-output gradient does not apply to it.
-    let stores_a_range = row
-        .iter()
-        .any(|op| matches!(op, LinearOp::StoreOutputRange { .. }));
-    if output_sources.next().is_some() || stores_a_range {
-        return Ok(false);
+    let count = ScalarProgramBlock::program_output_count(row);
+    match weights {
+        Some(w) if w.len() != count => return Ok(false),
+        None if count != 1
+            || row
+                .iter()
+                .any(|op| matches!(op, LinearOp::StoreOutputRange { .. })) =>
+        {
+            return Ok(false);
+        }
+        _ => {}
     }
-
     let span = program.block.program_span(row_idx);
     region::Admission::default()
         .row(row, row_idx)
@@ -304,9 +313,11 @@ pub fn reverse_scalar_row_y_gradient(
     scratch.prepare(program.row_registers[row_idx]);
     forward_row_tape(row, inputs, &mut scratch.regs, &mut scratch.history)
         .map_err(|error| error.with_source_span(program.block.program_span(row_idx)))?;
-    scratch
-        .history
-        .output(instruction, output_source, 1.0, false);
+    for (index, (instruction, source)) in output_sources(row).enumerate() {
+        scratch
+            .history
+            .output(instruction, source, weights.map_or(1., |w| w[index]), false);
+    }
     let mut pending = std::mem::take(&mut scratch.pending[0]);
     pending.clear();
     pending.resize(y_gradient.len(), 0.0);
@@ -358,10 +369,18 @@ fn seed_row_output_adjoints(
     last_store: &[usize],
     history: &mut history::History,
 ) -> usize {
-    for (i, op) in row.iter().enumerate() {
-        // `ordinal` and the dense output slot are in bounds by block invariant
-        // (one `output_indices` entry per stored scalar, values < output_count)
-        // and the caller's `output_cotangents` length is validated up front.
+    for (i, src) in output_sources(row) {
+        let dense = block.output_indices()[ordinal];
+        if last_store[dense] == ordinal {
+            history.output(i, src, output_cotangents[dense], false);
+        }
+        ordinal += 1;
+    }
+    ordinal
+}
+
+fn output_sources(row: &[LinearOp]) -> impl Iterator<Item = (usize, Reg)> + '_ {
+    row.iter().enumerate().flat_map(|(i, op)| {
         let (start, count, stride) = match *op {
             LinearOp::StoreOutput { src } => (src, 1, 1),
             LinearOp::StoreOutputRange {
@@ -369,22 +388,10 @@ fn seed_row_output_adjoints(
                 count,
                 stride,
             } => (start, count, stride),
-            _ => continue,
+            _ => (0, 0, 0),
         };
-        for k in 0..count {
-            let dense = block.output_indices()[ordinal];
-            if last_store[dense] == ordinal {
-                history.output(
-                    i,
-                    start + (k * stride) as Reg,
-                    output_cotangents[dense],
-                    false,
-                );
-            }
-            ordinal += 1;
-        }
-    }
-    ordinal
+        (0..count).map(move |k| (i, start + (k * stride) as Reg))
+    })
 }
 
 /// Forward pass: evaluate `row` (primal semantics identical to the canonical

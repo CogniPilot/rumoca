@@ -1,11 +1,88 @@
 //! Immutable Integer literal facts available before the first summary walk.
-use super::{IntegerBinding, dae};
+use super::{FunctionFrame, HashMap, IntegerBinding, dae};
+use std::sync::Arc;
+
+#[derive(Default)]
+pub(super) struct Profiles {
+    model_calls: HashMap<u32, Arc<[IntegerBinding]>>,
+    forwarded: HashMap<u32, Forwarded>,
+}
+
+struct Forwarded {
+    caller: Arc<[IntegerBinding]>,
+    inputs: Arc<[IntegerBinding]>,
+}
+
+pub(super) const SMALL_PROFILE: usize = 64;
+const TABLE_PROFILE: usize = 4096;
+
+impl Profiles {
+    pub(super) fn for_call<'dae>(
+        &mut self,
+        view: dae::DaeView<'dae>,
+        call: dae::ExprId<'dae>,
+        inputs: &[dae::ExprId<'dae>],
+        caller: Option<&FunctionFrame<'dae>>,
+    ) -> Arc<[IntegerBinding]> {
+        let width = view
+            .expression(call)
+            .unwrap()
+            .value_type()
+            .scalar_count()
+            .unwrap_or(1);
+        let limit = if width > SMALL_PROFILE {
+            TABLE_PROFILE
+        } else {
+            SMALL_PROFILE
+        };
+        // A model call has a fixed actual expression list. Only immutable
+        // literals can issue entries without an enclosing function frame.
+        if caller.is_none() {
+            return Arc::clone(
+                self.model_calls
+                    .entry(call.index())
+                    .or_insert_with(|| arguments(view, inputs, None, limit).into()),
+            );
+        }
+        // Retain at most one caller profile per wide nested call. A new
+        // invocation with different facts must substitute all inputs again.
+        if let Some(FunctionFrame::Summary { integers, .. }) = caller
+            && limit > SMALL_PROFILE
+            && integers.len() > SMALL_PROFILE
+        {
+            if let Some(known) = self.forwarded.get(&call.index())
+                && known.caller == *integers
+            {
+                return Arc::clone(&known.inputs);
+            }
+            let facts: Arc<[_]> = arguments(view, inputs, caller, limit).into();
+            self.forwarded.insert(
+                call.index(),
+                Forwarded {
+                    caller: Arc::clone(integers),
+                    inputs: Arc::clone(&facts),
+                },
+            );
+            return facts;
+        }
+        arguments(view, inputs, caller, SMALL_PROFILE).into()
+    }
+}
+
+pub(super) fn lookup(bindings: &[IntegerBinding], parameter: u32, scalar: usize) -> Option<i64> {
+    let index = bindings
+        .binary_search_by_key(&(parameter, scalar), |b| (b.parameter, b.scalar))
+        .ok()?;
+    Some(bindings[index].value)
+}
 
 /// A bounded set of literal cells; all remaining facts retain lazy discovery.
 /// No parameter binding, runtime value or function execution proves a literal.
 pub(super) fn arguments<'dae>(
     view: dae::DaeView<'dae>,
     arguments: &[dae::ExprId<'dae>],
+    caller: Option<&FunctionFrame<'dae>>,
+    limit: usize,
 ) -> Vec<IntegerBinding> {
     let mut result = Vec::new();
     for (parameter, &argument) in arguments.iter().enumerate() {
@@ -19,7 +96,27 @@ pub(super) fn arguments<'dae>(
             .value_type()
             .scalar_count()
             .expect("checked Integer argument has fixed shape");
-        if result.len().saturating_add(count) > 64 {
+        if result.len().saturating_add(count) > limit {
+            continue;
+        }
+        // A plain forwarded input can reuse the caller's proven cells.
+        // The new profile still uses the callee's argument order.
+        if let Some(FunctionFrame::Summary { function, integers }) = caller
+            && let dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(
+                input,
+            )) = node.operation()
+            && input.function() == *function
+        {
+            result.extend(
+                integers
+                    .iter()
+                    .filter(|fact| fact.parameter == input.ordinal())
+                    .map(|fact| IntegerBinding {
+                        parameter: u32::try_from(parameter)
+                            .expect("checked argument ordinal fits u32"),
+                        ..*fact
+                    }),
+            );
             continue;
         }
         for scalar in 0..count {
@@ -112,7 +209,7 @@ mod tests {
                 .map(|id| view.expression_id(*id as usize).unwrap())
                 .collect::<Vec<_>>();
             assert_eq!(
-                super::arguments(view, &arguments),
+                super::arguments(view, &arguments, None, 64),
                 vec![
                     IntegerBinding {
                         parameter: 0,

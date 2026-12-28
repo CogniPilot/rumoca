@@ -1,0 +1,17 @@
+<mujoco model="Unitree Go2 terrain stairs">
+  <!-- Extract from scene_terrain.xml. See LICENSE-Unitree.txt and ../README.md. -->
+  <worldbody>
+    <body name="stairs">
+      <geom pos="1.2 4.0 0.075" type="box" size="0.1 0.75 0.075" quat="1.0 0.0 0.0 0.0" />
+      <geom pos="1.4 4.0 0.22499999999999998" type="box" size="0.1 0.75 0.075" quat="1.0 0.0 0.0 0.0" />
+      <geom pos="1.6 4.0 0.375" type="box" size="0.1 0.75 0.075" quat="1.0 0.0 0.0 0.0" />
+      <geom pos="1.8 4.0 0.525" type="box" size="0.1 0.75 0.075" quat="1.0 0.0 0.0 0.0" />
+      <geom pos="2.0 4.0 0.675" type="box" size="0.1 0.75 0.075" quat="1.0 0.0 0.0 0.0" />
+      <geom pos="2.2 4.0 0.8250000000000001" type="box" size="0.1 0.75 0.075" quat="1.0 0.0 0.0 0.0" />
+      <geom pos="2.4 4.0 0.9750000000000001" type="box" size="0.1 0.75 0.075" quat="1.0 0.0 0.0 0.0" />
+      <geom pos="2.5999999999999996 4.0 1.125" type="box" size="0.1 0.75 0.075" quat="1.0 0.0 0.0 0.0" />
+      <geom pos="2.8 4.0 1.275" type="box" size="0.1 0.75 0.075" quat="1.0 0.0 0.0 0.0" />
+      <geom pos="3.0 4.0 1.4249999999999998" type="box" size="0.1 0.75 0.075" quat="1.0 0.0 0.0 0.0" />
+    </body>
+  </worldbody>
+</mujoco>

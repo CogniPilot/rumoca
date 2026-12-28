@@ -360,10 +360,9 @@ pub struct CompileArgs {
     #[arg(long, value_name = "TARGET", conflicts_with_all = COMPILE_TARGET_EXCLUDES)]
     pub target: Option<String>,
 
-    /// Write the portable standard Modelica this source expands to: every
-    /// `jacobian(f(a, b), a)` replaced by the generated function it mints. The
-    /// result carries no extension construct, so any Modelica tool elaborates
-    /// exactly what this compiler compiled.
+    /// Write portable Modelica to stdout or --output. Expand grad, jvp, vjp
+    /// and jacobian requests into calls to ordinary generated functions.
+    /// This uses the same source expansion as normal compilation.
     #[arg(long, conflicts_with_all = ["emit", "target", "inspect"])]
     pub emit_standard_modelica: bool,
 

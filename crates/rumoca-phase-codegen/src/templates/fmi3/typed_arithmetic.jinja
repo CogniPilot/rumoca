@@ -114,7 +114,7 @@ if ({{ dst }} != 0 && (({{ dst }} < 0) != ({{ b }} < 0))) {{ dst }} += {{ b }};
 {% else %}{{ fail("unsupported-feature:fmi.c.pure-call: integer binary " ~ operator) }}{% endif -%}
 {% endmacro %}
 
-{%- macro arithmetic(op, program, checked_span=false) -%}
+{%- macro arithmetic(op, program, checked_span=false, device=false) -%}
 {% set dst = "r" ~ op.destination -%}
 {% set ty = program.register_types[op.destination] -%}
 {% if op.operation == "constant" -%}
@@ -140,7 +140,11 @@ for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {{ dst }}[k] = ({{ ctype(ty) }})r
 {{ to_integer(dst, ("trunc" if op.operator == "real_to_integer_toward_zero" else "floor") ~ "(r" ~ op.operand ~ "[k])", ty) -}}
 {% else %}{{ fail("unsupported-feature:fmi.c.pure-call: conversion") }}{% endif -%}
 {% else -%}
+{% if device == true and ty.scalar_count == 1 -%}
+{ const size_t k=0;
+{% else -%}
 for (size_t k=0; k<{{ ty.scalar_count }}; ++k) {
+{% endif -%}
 {% if op.operation == "unary" -%}
 {% set a = "r" ~ op.operand ~ "[k]" -%}
 {% if ty.scalar.kind == "integer" and op.operator in ["negate", "abs"] -%}

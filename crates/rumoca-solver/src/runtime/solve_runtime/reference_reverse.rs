@@ -14,6 +14,7 @@ use super::*;
 /// ```
 pub struct ReferenceReverseExecution<'runtime> {
     view: ScalarExecutionView<'runtime>,
+    calls: Option<&'runtime dyn solve_eval::PureCallExecution>,
 }
 
 impl SolveRuntime {
@@ -40,11 +41,41 @@ impl<'runtime> ScalarExecutionView<'runtime> {
                 source_spans: Box::new([]),
             });
         }
-        Ok(ReferenceReverseExecution { view: self })
+        Ok(ReferenceReverseExecution {
+            view: self,
+            calls: None,
+        })
     }
 }
 
-impl ReferenceReverseExecution<'_> {
+impl<'runtime> ReferenceReverseExecution<'runtime> {
+    /// Use an explicit model-bound helper for typed calls inside the reference
+    /// sweep. The projection, tape, and transpose solve remain reference code.
+    /// A helper only executes the forms it admitted for this model.
+    pub fn with_call_backend(
+        mut self,
+        backend: &'runtime dyn SolveExecutionBackend,
+    ) -> Result<Self, RuntimeSolveError> {
+        backend
+            .validate_model_context(self.view.model())
+            .map_err(RuntimeSolveError::solve_ir)?;
+        self.calls = Some(backend.pure_call_execution().ok_or_else(|| {
+            RuntimeSolveError::solve_ir("reverse call backend supplies no typed call execution")
+        })?);
+        Ok(self)
+    }
+
+    pub(crate) fn runtime(&self) -> &SolveRuntime {
+        self.view.runtime
+    }
+
+    fn reverse_context(&self) -> RowEvalContext<'_> {
+        RowEvalContext {
+            pure_call_execution: self.calls,
+            ..self.view.row_eval_context()
+        }
+    }
+
     /// Reverse-mode VJP of the state-derivative function: given the output
     /// cotangent `output_cotangents` (`λ`, one per state derivative), compute
     /// `(∂der/∂[solver_y|p])ᵀ · λ` in a single reverse sweep over the primal
@@ -116,7 +147,7 @@ impl ReferenceReverseExecution<'_> {
                 y: solver_y,
                 p: params,
                 t,
-                context: self.view.row_eval_context(),
+                context: self.reverse_context(),
             },
             output_cotangents,
             &mut rumoca_eval_solve::reverse::ReverseCotangents {
@@ -176,7 +207,7 @@ impl ReferenceReverseExecution<'_> {
                     y: solver_y,
                     p: params,
                     t,
-                    context: self.view.row_eval_context(),
+                    context: self.reverse_context(),
                 },
                 output_cotangents,
                 &mut rumoca_eval_solve::reverse::ReverseCotangents {
@@ -186,6 +217,70 @@ impl ReferenceReverseExecution<'_> {
                 },
                 &mut scratch,
             )?;
+        Ok(())
+    }
+
+    /// Back-substitution in the compiler's projection order gives a candidate
+    /// for g_z^T mu = rhs. The residual operator verifies it in GMRES. In
+    /// particular, row order and solver variable order may be unrelated.
+    pub(crate) fn seed_algebraic_transpose(
+        &self,
+        t: f64,
+        y: &[f64],
+        p: &[f64],
+        rhs: &[f64],
+        mu: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        let blocks = self
+            .view
+            .model
+            .problem
+            .continuous
+            .algebraic_projection_plan
+            .blocks
+            .scalar_blocks();
+        if blocks.len() != rhs.len() || blocks.len() != mu.len() {
+            return Ok(());
+        }
+        let implicit = &self.view.scalar.implicit_scalar_rhs;
+        let Some(reference) = implicit.reference() else {
+            return Ok(());
+        };
+        let inputs = rumoca_eval_solve::reverse::ReverseInputs {
+            y,
+            p,
+            t,
+            context: self.reverse_context(),
+        };
+        let n = self.view.state_count;
+        let mut sweep = TransposeCandidate {
+            n,
+            remaining: rhs.to_vec(),
+            gradient: vec![0.0; y.len()],
+            seeds: Vec::new(),
+        };
+        let mut scratch = rumoca_eval_solve::reverse::ReverseScratch::default();
+        let source = implicit.source();
+        let program = |block: &solve::AlgebraicProjectionBlock| {
+            source.row_output_position(block.rows[0]).map(|(r, _)| r)
+        };
+        if !blocks.iter().all(|b| {
+            b.rows.len() == 1 && b.y_indices.len() == 1 && (n..y.len()).contains(&b.y_indices[0])
+        }) {
+            return Ok(());
+        }
+        let mut end = blocks.len();
+        for group in blocks.chunk_by(|a, b| program(a) == program(b)).rev() {
+            end -= group.len();
+            let mut evaluate = |seeds: &[(usize, f64)], gradient: &mut [f64]| {
+                reference.reverse_outputs_y_gradient(seeds, &inputs, gradient, &mut scratch)
+            };
+            let multipliers = &mut mu[end..end + group.len()];
+            if !sweep.substitute(group, multipliers, &mut evaluate)? {
+                mu.fill(0.0);
+                return Ok(());
+            }
+        }
         Ok(())
     }
 
@@ -328,7 +423,7 @@ impl ReferenceReverseExecution<'_> {
                 y: solver_y,
                 p: params,
                 t,
-                context: self.view.row_eval_context(),
+                context: self.reverse_context(),
             },
             &mut rumoca_eval_solve::reverse::ReverseCotangents {
                 y: cot_y,
@@ -352,5 +447,132 @@ impl ReferenceReverseExecution<'_> {
             }
         }
         mu
+    }
+}
+
+struct TransposeCandidate {
+    n: usize,
+    remaining: Vec<f64>,
+    gradient: Vec<f64>,
+    seeds: Vec<(usize, f64)>,
+}
+
+impl TransposeCandidate {
+    fn subtract(&mut self, multiplier: f64) {
+        for (residual, coefficient) in self.remaining.iter_mut().zip(&self.gradient[self.n..]) {
+            *residual -= multiplier * coefficient;
+        }
+    }
+
+    fn substitute(
+        &mut self,
+        group: &[solve::AlgebraicProjectionBlock],
+        mu: &mut [f64],
+        evaluate: &mut impl FnMut(&[(usize, f64)], &mut [f64]) -> Result<bool, RuntimeSolveError>,
+    ) -> Result<bool, RuntimeSolveError> {
+        let n = self.n;
+        if group
+            .iter()
+            .all(|b| self.remaining[b.y_indices[0] - n] == 0.0)
+        {
+            return Ok(true);
+        }
+        if group.len() > 1 && self.batch(group, mu, evaluate)? {
+            return Ok(true);
+        }
+        for (block, value) in group.iter().zip(mu).rev() {
+            let target = block.y_indices[0];
+            let weight = self.remaining[target - n];
+            if weight == 0.0 {
+                continue;
+            }
+            if !evaluate(&[(block.rows[0], 1.0)], &mut self.gradient)?
+                || !self.gradient[target].is_finite()
+                || self.gradient[target] == 0.0
+            {
+                return Ok(false);
+            }
+            *value = weight / self.gradient[target];
+            if !value.is_finite() {
+                return Ok(false);
+            }
+            self.subtract(*value);
+        }
+        Ok(true)
+    }
+
+    // Consecutive tensor assignments often have an identity pivot block.
+    // Verify its action on this cotangent. Keep scalar back-substitution
+    // available for other pivots and dependent assignments.
+    fn batch(
+        &mut self,
+        group: &[solve::AlgebraicProjectionBlock],
+        mu: &mut [f64],
+        evaluate: &mut impl FnMut(&[(usize, f64)], &mut [f64]) -> Result<bool, RuntimeSolveError>,
+    ) -> Result<bool, RuntimeSolveError> {
+        self.seeds.clear();
+        self.seeds.extend(
+            group
+                .iter()
+                .map(|b| (b.rows[0], self.remaining[b.y_indices[0] - self.n])),
+        );
+        if !evaluate(&self.seeds, &mut self.gradient)?
+            || !group
+                .iter()
+                .zip(&self.seeds)
+                .all(|(b, &(_, w))| self.gradient[b.y_indices[0]] == w && w.is_finite())
+        {
+            return Ok(false);
+        }
+        for (m, &(_, w)) in mu.iter_mut().zip(&self.seeds) {
+            *m = w;
+        }
+        self.subtract(1.);
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TransposeCandidate, solve};
+
+    #[test]
+    fn batch_checks_pivots_in_target_order_and_retries_dependent_outputs() {
+        let blocks = [(6, 3), (8, 2)].map(|(row, target)| solve::AlgebraicProjectionBlock {
+            rows: vec![row],
+            y_indices: vec![target],
+            ..Default::default()
+        });
+        for (coupling, expected, sweeps) in [(0., [4., 2.], 1), (-3., [10., 2.], 3)] {
+            let mut sweep = TransposeCandidate {
+                n: 1,
+                remaining: vec![1., 2., 4.],
+                gradient: vec![0.; 4],
+                seeds: Vec::new(),
+            };
+            let mut mu = [0.; 2];
+            let mut count = 0;
+            let solved = sweep
+                .substitute(&blocks, &mut mu, &mut |weights, gradient| {
+                    count += 1;
+                    gradient.fill(0.);
+                    for &(row, w) in weights {
+                        if row == 6 {
+                            gradient[3] += w;
+                            gradient[1] -= 2. * w;
+                        } else {
+                            assert_eq!(row, 8);
+                            gradient[2] += w;
+                            gradient[3] += coupling * w;
+                        }
+                    }
+                    Ok(true)
+                })
+                .unwrap();
+            assert!(solved);
+            assert_eq!(count, sweeps);
+            assert_eq!(mu, expected);
+            assert_eq!(sweep.remaining, [1. + 2. * expected[0], 0., 0.]);
+        }
     }
 }

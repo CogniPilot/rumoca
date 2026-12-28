@@ -16,6 +16,21 @@ use std::{
 #[derive(Debug, Parser)]
 #[command(trailing_var_arg = true)]
 pub(crate) struct Config {
+    /// Report eligible cyclic maps with a fixed CUDA block width.
+    #[arg(long, conflicts_with_all = ["profile_maps","mjlab_launch_profile"])]
+    pub(crate) profile_groups: bool,
+    /// Probe this many groups of workers per instance, preserving the storage pitch.
+    #[arg(long, requires = "profile_groups", conflicts_with = "map_target")]
+    pub(crate) probe_map_groups: Option<NonZeroU32>,
+    /// Report device-legal partitions of independent maps for timing calibration.
+    #[arg(long, conflicts_with = "mjlab_launch_profile")]
+    pub(crate) profile_maps: bool,
+    /// Probe this width on eligible maps when supported by the loaded kernel.
+    #[arg(long, requires = "profile_maps", conflicts_with = "map_target")]
+    pub(crate) probe_map_threads: Option<NonZeroU32>,
+    /// Use a measured map partition target for this device, shape and reduction mode.
+    #[arg(long, conflicts_with = "mjlab_launch_profile")]
+    pub(crate) map_target: Option<PathBuf>,
     /// Independent control streams in the staged rollout.
     #[arg(long, default_value_t = 24, value_parser = clap::value_parser!(u32).range(1..=8192))]
     pub(crate) worlds: u32,
@@ -29,7 +44,7 @@ pub(crate) struct Config {
     #[arg(long)]
     pub(crate) estimate_time: bool,
     /// Sweep the generated gradient with guarded private buffers.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "profile_maps")]
     pub(crate) calibrate_gradient: bool,
     /// Block width in the hosted PPO gradient only.
     #[arg(long, default_value = "128", value_parser = width)]

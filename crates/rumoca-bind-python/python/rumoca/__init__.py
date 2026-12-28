@@ -31,6 +31,11 @@ from ._magic import load_ipython_extension, unload_ipython_extension
 # ── module-level stateless tools ────────────────────────────────────────────
 validate = _native.validate
 validate_source = _native.validate_source
+import_mjcf = _native.import_mjcf
+import_sdf = _native.import_sdf
+import_hcdf = _native.import_hcdf
+RobotImport = _native.RobotImport
+ImportFinding = _native.ImportFinding
 format = _native.format  # noqa: A001 — mirrors `rumoca format`, intentional
 version = _native.version
 targets = _native.targets
@@ -72,6 +77,11 @@ __all__ = [
     # functions
     "validate",
     "validate_source",
+    "import_mjcf",
+    "import_sdf",
+    "import_hcdf",
+    "RobotImport",
+    "ImportFinding",
     "format",
     "version",
     "targets",

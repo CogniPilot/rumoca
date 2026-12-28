@@ -49,6 +49,13 @@
         or fields[pair_work].value_type.dimensions) %}
     {{- fail("Ordered batches need an Integer scalar work count from the producer") }}
 {%- endif %}
+{% if pair_launch.jacobian_store_width|default(1) > 1 and
+      (not pair_compact_columns|default(false) or pair_storage is undefined or pair_operators is undefined) %}
+    {{ fail("Grouped stores require a compact exchange and cooperating operators") }}
+{% endif %}
+{% if pair_launch.fuse_update_fold and (not pair_update_fold|default(false) or not pair_consumer|default(none) or pair_operators is undefined) %}
+    {{ fail("Update and fold fusion requires a consumer with matching lane ownership") }}
+{% endif %}
 {% if pair_operators is defined %}
 {{ pair_operators(fields,pair_launch) }}
 {% endif %}
@@ -80,6 +87,11 @@ __device__ __constant__ unsigned {{ model_name }}_producer_threads = {{ pair_lau
 __device__ __constant__ unsigned {{ model_name }}_consumer_threads = {{ pair_launch.threads[1] }}u;
 __device__ __constant__ unsigned {{ model_name }}_producer_workers = {{ pair_launch.workers_per_world[0] }}u;
 __device__ __constant__ unsigned {{ model_name }}_consumer_workers = {{ pair_launch.workers_per_world[1] }}u;
+{% for name in ["producer","consumer"] %}
+{% if pair_launch.max_blocks_per_sm[loop.index0]|default(0) %}
+__device__ __constant__ unsigned {{ model_name }}_{{ name }}_max_blocks_per_sm = {{ pair_launch.max_blocks_per_sm[loop.index0] }}u;
+{% endif %}
+{% endfor %}
 {% if order %}
 __device__ __constant__ unsigned {{ model_name }}_buckets = {{ order.buckets }}u;
 {% endif %}
@@ -175,6 +187,8 @@ input{{ k }} + (size_t)i * {{ width }}u
 {%- if team and not cells and not cooperative %}
     {{- fail("A cooperative batch entry requires at least one checked Map that fits the deployment") }}
 {%- endif %}
+{# Interval kernels can call the proven pair without exposing an independent pair entry. #}
+{% if emit_pair_kernels|default(true) %}
 #if !defined({{ "RMC_CONSUMER_ONLY" if producer else "RMC_PRODUCER_ONLY" }})
 extern "C" __global__ void {% if minimum %}__launch_bounds__({{ pair_launch.threads[loop.index0] }},{{ minimum }}) {% endif %}{{ model_name }}_{{ "producer" if producer else "consumer" }}(
     {% for shape in pair_inputs %}const float* input{{ loop.index0 }}, {% endfor %}
@@ -257,4 +271,5 @@ extern "C" __global__ void {% if minimum %}__launch_bounds__({{ pair_launch.thre
     {% endif %}
 }
 #endif
+{% endif %}
 {%- endfor %}

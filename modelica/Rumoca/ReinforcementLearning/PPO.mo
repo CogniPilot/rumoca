@@ -323,6 +323,10 @@ observation. Use the same observation layout and action units as in training.</p
     Real second[parameterCount];
     Real state[worlds,stateCount];
     Real currentObservation[worlds,observationCount];
+    Real worldState[stateCount];
+    Real worldObservation[observationCount];
+    Real worldAdvantage[rolloutSteps];
+    Real worldTarget[rolloutSteps];
     Real observation[worlds,rolloutSteps,observationCount];
     Real actions[worlds,rolloutSteps,actionCount];
     Real reward[worlds,rolloutSteps];
@@ -359,7 +363,9 @@ observation. Use the same observation layout and action units as in training.</p
     stepFailures := 0;
     for world in 1:worlds loop
       (resetSeed,resetDraw) := uniform(resetSeed);
-      (state[world,:],currentObservation[world,:]) := reset(stateCount,observationCount,resetSeed);
+      (worldState,worldObservation) := reset(stateCount,observationCount,resetSeed);
+      state[world,:] := worldState;
+      currentObservation[world,:] := worldObservation;
     end for;
     observation := zeros(worlds,rolloutSteps,observationCount);
     actions := zeros(worlds,rolloutSteps,actionCount);
@@ -373,26 +379,32 @@ observation. Use the same observation layout and action units as in training.</p
     meanLoss := zeros(updates);
     for update in 1:updates loop
       for world in 1:worlds loop
+        worldState := state[world,:];
+        worldObservation := currentObservation[world,:];
         for frame in 1:rolloutSteps loop
-          observation[world,frame,:] := currentObservation[world,:];
-          (mean,value[world,frame],hidden) := policy(weights,currentObservation[world,:],actionCount,hiddenCount);
+          observation[world,frame,:] := worldObservation;
+          (mean,value[world,frame],hidden) := policy(weights,worldObservation,actionCount,hiddenCount);
           (action,randomState) := sampleAction(mean,randomState);
           actions[world,frame,:] := action;
           oldLogDensity[world,frame] := logProbability(action,mean);
-          (state[world,:],currentObservation[world,:],reward[world,frame],terminal[world,frame],succeeded) :=
-            step(state[world,:],action,observationCount);
+          (worldState,worldObservation,reward[world,frame],terminal[world,frame],succeeded) :=
+            step(worldState,action,observationCount);
           completedTransitions := completedTransitions+1;
           if not succeeded then
             stepFailures := stepFailures+1;
           end if;
           if terminal[world,frame] then
             (resetSeed,resetDraw) := uniform(resetSeed);
-            (state[world,:],currentObservation[world,:]) := reset(stateCount,observationCount,resetSeed);
+            (worldState,worldObservation) := reset(stateCount,observationCount,resetSeed);
           end if;
         end for;
-        (mean,finalValue,hidden) := policy(weights,currentObservation[world,:],actionCount,hiddenCount);
-        (advantage[world,:],target[world,:]) := advantages(
+        state[world,:] := worldState;
+        currentObservation[world,:] := worldObservation;
+        (mean,finalValue,hidden) := policy(weights,worldObservation,actionCount,hiddenCount);
+        (worldAdvantage,worldTarget) := advantages(
           reward[world,:],value[world,:],terminal[world,:],finalValue,0.99,0.95);
+        advantage[world,:] := worldAdvantage;
+        target[world,:] := worldTarget;
       end for;
       meanReward[update] := sum(reward)/samples;
       average := sum(advantage)/samples;

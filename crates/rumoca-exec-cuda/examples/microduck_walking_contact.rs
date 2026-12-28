@@ -7,6 +7,7 @@
 
 mod estimate;
 mod learner;
+mod linear_launch;
 mod microduck_walking_contact {
     pub(super) mod advance;
     pub(super) mod branches;
@@ -326,6 +327,10 @@ fn kernel<'a>(
 }
 
 fn main() -> Result<()> {
+    linear_launch::replay(run)
+}
+
+fn run() -> Result<()> {
     let args: Vec<_> = resident_limits::args().collect();
     if !matches!(args.len(), 2 | 3 | 5) {
         return Err("usage: microduck_walking_contact [--walking-newton PATH] CUBIN TRACE_DIRECTORY [SERVO_CUBIN [POLICY_BUILD TIMING_SAMPLES]]".into());

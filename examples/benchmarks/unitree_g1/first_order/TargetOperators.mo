@@ -10,11 +10,12 @@ model TargetOperators "Action target operations around parallel batch reductions
   input Integer live=0, width=29;
   input Real ascent=0, length=0, limit=0;
   input Real actionScale=1, action=0, gain=0;
-  output Real norm, ceiling, rms, multiplier, pair[2];
+  output Real norm, ceiling, rms, multiplier, pair[2], clipped[29];
 equation
   norm = ActionTargets.rowNorm(lossGradient);
   ceiling = ActionTargets.normLimit(largest,middle,clipFactor);
   rms = ActionTargets.physicalRms(peak,squares,live,width);
   multiplier = ActionTargets.stepGain(stepRms,measuredRms);
   pair = ActionTargets.coordinate(ascent,length,limit,actionScale,action,gain);
+  clipped = ActionTargets.clipCotangent(lossGradient,length,limit);
 end TargetOperators;
