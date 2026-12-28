@@ -71,15 +71,16 @@ pub(super) struct Target {
     pub(super) reason: String,
 }
 
+pub(super) fn qualified_class(model: &str) -> Result<(&str, &str)> {
+    rumoca_core::split_first_top_level(model)
+        .filter(|_| rumoca_core::is_plain_class_path(model))
+        .with_context(|| format!("expected a qualified MSL class name: {model:?}"))
+}
+
 impl Target {
     fn validate(&self) -> Result<()> {
         let model = &self.model_name;
-        ensure!(
-            model.contains('.')
-                && model.split('.').all(|part| !part.is_empty()
-                    && part.chars().all(|c| c.is_alphanumeric() || c == '_')),
-            "expected a qualified MSL class name: {model:?}"
-        );
+        qualified_class(model)?;
         ensure!(
             self.tolerance
                 .is_none_or(|tol| tol.is_finite() && tol > 0.0)

@@ -9,6 +9,25 @@ use super::super::{
 use super::*;
 use serde_json::{Value, json};
 
+#[test]
+fn reference_sources_require_plain_qualified_class_paths() {
+    assert_eq!(
+        qualified_class("Modelica.Examples.X_2").unwrap(),
+        ("Modelica", "Examples.X_2")
+    );
+    for invalid in [
+        "Modelica",
+        ".Modelica.X",
+        "Modelica..X",
+        "Modelica.X.",
+        "Modelica.2X",
+        "Modelica.a[b.c]",
+        "Modelica.abc/def",
+    ] {
+        assert!(qualified_class(invalid).is_err(), "{invalid}");
+    }
+}
+
 fn write(paths: &MslPaths, name: &str, times: &[f64], samples: &[Option<f64>]) -> TraceStore {
     let path = paths.results_dir.join(name);
     let data = json!({

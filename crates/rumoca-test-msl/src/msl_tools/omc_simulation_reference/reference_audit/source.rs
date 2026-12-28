@@ -2,8 +2,9 @@
 //! classes nested in a single package file. No inference from solver output.
 
 use super::super::super::common::resolve_msl_packages;
+use super::super::tolerance_policy::qualified_class;
 use super::MslPaths;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use rumoca_compile::parsing::{
     ast::ClassTree, experiment_tolerance_declaration, merge_stored_definitions, parse_source_to_ast,
 };
@@ -40,7 +41,7 @@ impl Origin {
 }
 
 fn source_file(paths: &MslPaths, name: &str) -> Result<(PathBuf, String)> {
-    let (package, nested) = name.split_once('.').context("no library name")?;
+    let (package, nested) = qualified_class(name)?;
     let (_, file) = resolve_msl_packages(paths)
         .into_iter()
         .find(|(key, _)| *key == package)
@@ -51,10 +52,7 @@ fn source_file(paths: &MslPaths, name: &str) -> Result<(PathBuf, String)> {
     let root = file.parent().context("missing package directory")?;
     let mut path = root.to_path_buf();
     let mut found = file.clone();
-    for segment in nested.split('.') {
-        if !segment.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
-            bail!("unsupported package component {segment:?}");
-        }
+    for segment in rumoca_core::split_path_with_indices(nested) {
         path.push(segment);
         let single = path.with_extension("mo");
         if single.is_file() {
