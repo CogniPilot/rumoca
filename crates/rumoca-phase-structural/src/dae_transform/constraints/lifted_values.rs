@@ -136,30 +136,139 @@ impl AdditiveValueFacts {
         definition: dae::ExprId<'dae>,
     ) -> Option<LiftedValueProof> {
         let operands = additive_operands(view, definition)?;
-        let mut walk = ValueWalk {
-            facts: self,
-            view,
+        self.prove_in(
+            &ViewModel(view),
             owner,
-            visiting: vec![false; view.variable_count()],
-            proved: vec![None; view.variable_count()],
-            nodes: Vec::new(),
-        };
-        walk.visiting[lifted as usize] = true;
-        let root = walk.sum(definition.index(), &operands, None)?;
+            lifted,
+            definition.index(),
+            &operands,
+        )
+    }
+
+    /// [`Self::prove`] over any [`ValueModel`]; `definition` is the source
+    /// expression whose additive `operands` define the lifted value.
+    fn prove_in(
+        &self,
+        model: &impl ValueModel,
+        owner: u32,
+        lifted: u32,
+        definition: u32,
+        operands: &AdditiveOperands,
+    ) -> Option<LiftedValueProof> {
+        let mut walk = ValueWalk::new(self, model, owner, lifted);
+        let root = walk.sum(definition, operands, None)?;
         Some(LiftedValueProof::issue(walk.nodes, root))
     }
 }
 
-struct ValueWalk<'facts, 'dae> {
-    facts: &'facts AdditiveValueFacts,
-    view: dae::DaeView<'dae>,
-    owner: u32,
-    visiting: Vec<bool>,
-    proved: Vec<Option<usize>>,
-    nodes: Vec<ValueNode>,
+/// What the walk asks of the model beyond the additive rows.
+trait ValueModel {
+    /// Whether `variable` is a state; `None` when it does not resolve.
+    fn is_state(&self, variable: u32) -> Option<bool>;
+    /// Whether two source expressions have the same dimensions.
+    fn same_shape(&self, left: u32, right: u32) -> bool;
 }
 
-impl ValueWalk<'_, '_> {
+struct ViewModel<'dae>(dae::DaeView<'dae>);
+
+impl ValueModel for ViewModel<'_> {
+    fn is_state(&self, variable: u32) -> Option<bool> {
+        let declaration = self.0.variable(self.0.variable_id(variable as usize)?)?;
+        Some(declaration.role() == dae::VariableRole::State)
+    }
+
+    fn same_shape(&self, left: u32, right: u32) -> bool {
+        let dimensions = |expression| {
+            self.0
+                .expression(self.0.expression_id(expression as usize).unwrap())
+                .unwrap()
+                .value_type()
+                .dimensions()
+        };
+        dimensions(left) == dimensions(right)
+    }
+}
+
+/// `on_path` mark of the lifted variable, which no proof may use.
+const LIFTED: u32 = u32::MAX;
+/// "No cut": a failed search met no variable on the path above it.
+const NO_CUT: u32 = u32::MAX;
+
+/// What is known about a variable whose search failed.
+#[derive(Clone, Copy)]
+enum Failure {
+    /// Never searched, or its failure no longer holds.
+    Unknown,
+    /// The search met no variable on the path: no derivation exists at all.
+    Everywhere,
+    /// The search was cut at path variables, the shallowest at `depth`.
+    /// It fails again while no variable has been proved since (`epoch`) and
+    /// the frame at `depth` is still the one it was cut at (`frame`): every
+    /// cut it rests on is then still on the path, or itself failed in the
+    /// same epoch.
+    Cut { epoch: u64, depth: u32, frame: u64 },
+}
+
+/// Today's depth-first walk, which takes for each variable the first
+/// incident row (in row order) that is provable without the variables on
+/// the current path, and remembers each proof. It also remembers failures,
+/// each with the cut it rests on, and answers a repeated search from that
+/// record only where the search would fail again: a failure that met no cut
+/// fails from every path, and one that met cuts fails again while those
+/// cuts stand and nothing new has been proved. A skipped search would have
+/// created no node that [`LiftedValueProof::issue`] keeps (the proofs below
+/// it are already remembered), so every proof, its rows and its node order
+/// stay those of the plain walk. Each variable is searched again at most
+/// once per proof found or cut withdrawn, so the walk is polynomial where
+/// the plain one is exponential on chains of additive rows.
+struct ValueWalk<'facts, 'model, M> {
+    facts: &'facts AdditiveValueFacts,
+    model: &'model M,
+    owner: u32,
+    /// The depth of each variable on the current path (0: not on it).
+    on_path: Vec<u32>,
+    /// A unique id for the frame at each depth; index 0 is unused.
+    frames: Vec<u64>,
+    next_frame: u64,
+    /// Bumped by every proof of a non-state variable.
+    epoch: u64,
+    /// The shallowest path depth the current frame's search was cut at.
+    low: u32,
+    proved: Vec<Option<usize>>,
+    failed: Vec<Failure>,
+    nodes: Vec<ValueNode>,
+    #[cfg(test)]
+    row_attempts: usize,
+    /// Control switches for the tests' deliberate mistakes; always false
+    /// outside them.
+    remember_every_failure: bool,
+    ignore_new_proofs: bool,
+}
+
+impl<'facts, 'model, M: ValueModel> ValueWalk<'facts, 'model, M> {
+    fn new(facts: &'facts AdditiveValueFacts, model: &'model M, owner: u32, lifted: u32) -> Self {
+        let count = facts.coordinates.len();
+        let mut on_path = vec![0; count];
+        on_path[lifted as usize] = LIFTED;
+        Self {
+            facts,
+            model,
+            owner,
+            on_path,
+            frames: vec![0],
+            next_frame: 0,
+            epoch: 0,
+            low: NO_CUT,
+            proved: vec![None; count],
+            failed: vec![Failure::Unknown; count],
+            nodes: Vec::new(),
+            #[cfg(test)]
+            row_attempts: 0,
+            remember_every_failure: false,
+            ignore_new_proofs: false,
+        }
+    }
+
     fn source(&mut self, expression: u32) -> usize {
         let index = self.nodes.len();
         self.nodes.push(ValueNode::Source(expression));
@@ -168,23 +277,74 @@ impl ValueWalk<'_, '_> {
 
     fn variable(&mut self, variable: u32) -> Option<usize> {
         let index = variable as usize;
-        if self.visiting[index] {
-            return None;
+        match self.on_path[index] {
+            0 => {}
+            LIFTED => return None,
+            depth => {
+                self.low = self.low.min(depth);
+                return None;
+            }
         }
         if let Some(proved) = self.proved[index] {
             return Some(proved);
         }
+        match self.failed[index] {
+            Failure::Everywhere => return None,
+            // One depth is enough although a failure may rest on several
+            // cuts: if the frame at the shallowest cut is the same, so is
+            // every frame above it, and each frame between it and this
+            // variable that has changed left failed (a proof bumps the
+            // epoch), resting on cuts above itself that again still stand.
+            // The epoch alone keeps a stored failure true; the frame check
+            // keeps the depth it hands on from naming another variable.
+            Failure::Cut {
+                epoch,
+                depth,
+                frame,
+            } if (epoch == self.epoch || self.ignore_new_proofs)
+                && self.frames.get(depth as usize) == Some(&frame) =>
+            {
+                self.low = self.low.min(depth);
+                return None;
+            }
+            Failure::Cut { .. } | Failure::Unknown => {}
+        }
         let coordinate = self.facts.coordinates[index]?;
-        let declaration = self.view.variable(self.view.variable_id(index)?)?;
-        let proof = if declaration.role() == dae::VariableRole::State {
-            Some(self.source(coordinate))
-        } else {
-            self.visiting[index] = true;
-            let proof = self.definition(variable, coordinate);
-            self.visiting[index] = false;
-            proof
-        };
-        self.proved[index] = proof;
+        if self.model.is_state(variable)? {
+            let proof = self.source(coordinate);
+            self.proved[index] = Some(proof);
+            return Some(proof);
+        }
+        let depth = u32::try_from(self.frames.len()).expect("path depth fits u32");
+        self.next_frame += 1;
+        self.frames.push(self.next_frame);
+        self.on_path[index] = depth;
+        let outer = std::mem::replace(&mut self.low, NO_CUT);
+        let proof = self.definition(variable, coordinate);
+        self.on_path[index] = 0;
+        self.frames.pop();
+        let cut = if self.low < depth { self.low } else { NO_CUT };
+        self.low = outer;
+        match proof {
+            Some(proof) => {
+                // A proof never rests on the path: it is final, and it may
+                // turn any failure that met a cut into a success.
+                self.proved[index] = Some(proof);
+                self.epoch += 1;
+            }
+            None => {
+                self.low = self.low.min(cut);
+                self.failed[index] = if cut == NO_CUT || self.remember_every_failure {
+                    Failure::Everywhere
+                } else {
+                    Failure::Cut {
+                        epoch: self.epoch,
+                        depth: cut,
+                        frame: self.frames[cut as usize],
+                    }
+                };
+            }
+        }
         proof
     }
 
@@ -203,6 +363,10 @@ impl ValueWalk<'_, '_> {
             let &(_, negated) = occurrences.next()?;
             if occurrences.next().is_some() {
                 continue;
+            }
+            #[cfg(test)]
+            {
+                self.row_attempts += 1;
             }
             if let Some(proof) = self.sum(coordinate, &row.operands, Some((variable, negated))) {
                 return Some(proof);
@@ -224,7 +388,7 @@ impl ValueWalk<'_, '_> {
                 continue;
             }
             let coordinate = self.facts.coordinates[variable as usize]?;
-            if !self.same_shape(source, coordinate) {
+            if !self.model.same_shape(source, coordinate) {
                 return None;
             }
             terms.push((self.variable(variable)?, negated != flip));
@@ -241,18 +405,10 @@ impl ValueWalk<'_, '_> {
         });
         Some(index)
     }
-
-    fn same_shape(&self, left: u32, right: u32) -> bool {
-        let dimensions = |expression| {
-            self.view
-                .expression(self.view.expression_id(expression as usize).unwrap())
-                .unwrap()
-                .value_type()
-                .dimensions()
-        };
-        dimensions(left) == dimensions(right)
-    }
 }
+
+#[cfg(test)]
+mod tests;
 
 fn whole_coordinates(view: dae::DaeView<'_>) -> Vec<Option<u32>> {
     let mut coordinates = vec![None; view.variable_count()];
