@@ -56,10 +56,15 @@ impl TornNewtonCache {
                 && row_scales.len() == n
                 && variable_scales.len() == n
         });
-        for ((rhs, &value), &scale) in rhs.iter_mut().zip(residual).zip(row_scales) {
-            *rhs = -value / valid_variable_scale(scale);
-        }
         system.update(source, (row_scales, variable_scales), revision);
+        for ((rhs, &value), &scale) in rhs
+            .as_mut_slice()
+            .iter_mut()
+            .zip(residual)
+            .zip(&system.row_scales)
+        {
+            *rhs = -value / scale;
+        }
         if !system.solve_in_place(rhs) {
             return None;
         }
@@ -67,11 +72,12 @@ impl TornNewtonCache {
             *delta = DVector::zeros(system.work.len());
         }
         for ((out, &value), &scale) in delta
+            .as_mut_slice()
             .iter_mut()
-            .zip(system.work.iter())
-            .zip(variable_scales)
+            .zip(system.work.as_slice())
+            .zip(&system.variable_scales)
         {
-            *out = value * valid_variable_scale(scale);
+            *out = value * scale;
         }
         Some(())
     }
@@ -130,6 +136,8 @@ struct TornSystem {
     /// recomputes only the entries whose inputs changed: an entry is a pure
     /// function of its source value and its two scales.
     sources: Box<[f64]>,
+    /// Effective scales shared by conditioning, the right-hand side and
+    /// recovery. An invalid source scale always means a unit scale.
     row_scales: Box<[f64]>,
     variable_scales: Box<[f64]>,
     /// Per variable, whether its scale differs from the one held.
@@ -319,12 +327,12 @@ impl TornSystem {
             debug_assert!(self.conditioned);
             self.revisit.fill(false);
             self.rescaled.fill(false);
-            changed |= self.condition_rows(read, (rows, columns), indices.iter().copied());
+            changed |= self.condition_rows(read, rows, indices.iter().copied());
             #[cfg(debug_assertions)]
             self.assert_conditioning_inputs(read, rows, columns);
         } else {
             self.update_scales(columns);
-            changed |= self.condition_rows(read, (rows, columns), 0..rows.len());
+            changed |= self.condition_rows(read, rows, 0..rows.len());
         }
         self.conditioned = true;
         if changed {
@@ -339,10 +347,10 @@ impl TornSystem {
     #[cfg(debug_assertions)]
     fn assert_conditioning_inputs(&self, read: SourceRow<'_>, rows: &[f64], columns: &[f64]) {
         for (column, scale) in columns.iter().enumerate() {
-            assert_eq!(self.variable_scales[column].to_bits(), scale.to_bits());
+            assert_eq!(self.variable_scales[column], valid_variable_scale(*scale));
         }
         for (row, scale) in rows.iter().enumerate() {
-            assert_eq!(self.row_scales[row].to_bits(), scale.to_bits());
+            assert_eq!(self.row_scales[row], valid_variable_scale(*scale));
             for (index, &column) in self.layout.row_columns(row).iter().enumerate() {
                 let slot = self.offsets[row] + index;
                 assert_eq!(
@@ -360,7 +368,8 @@ impl TornSystem {
             .zip(self.variable_scales.iter_mut())
             .zip(self.rescaled.iter_mut())
         {
-            *rescaled = fresh || scale.to_bits() != held.to_bits();
+            let scale = valid_variable_scale(scale);
+            *rescaled = fresh || scale != *held;
             *held = scale;
         }
     }
@@ -368,16 +377,15 @@ impl TornSystem {
     fn condition_rows(
         &mut self,
         read: SourceRow<'_>,
-        (rows, columns): (&[f64], &[f64]),
+        rows: &[f64],
         indices: impl Iterator<Item = usize>,
     ) -> bool {
         let mut changed = false;
         for row in indices {
-            let row_scale = rows[row];
-            let row_scaled =
-                !self.conditioned || row_scale.to_bits() != self.row_scales[row].to_bits();
+            let row_scale = valid_variable_scale(rows[row]);
+            let row_scaled = !self.conditioned || row_scale != self.row_scales[row];
             self.row_scales[row] = row_scale;
-            self.revisit[row] = self.condition_row(read, (row, row_scale, row_scaled), columns);
+            self.revisit[row] = self.condition_row(read, row, row_scaled);
             changed |= self.revisit[row];
         }
         changed
@@ -385,12 +393,7 @@ impl TornSystem {
 
     /// Recondition the entries of `row` whose source value or scales changed;
     /// whether any conditioned value changed.
-    fn condition_row(
-        &mut self,
-        read: SourceRow<'_>,
-        (row, row_scale, row_scaled): (usize, f64, bool),
-        columns: &[f64],
-    ) -> bool {
+    fn condition_row(&mut self, read: SourceRow<'_>, row: usize, row_scaled: bool) -> bool {
         let mut changed = false;
         let entries = self.offsets[row]..self.offsets[row + 1];
         for (((value, held), &column), slot) in self.values[entries.clone()]
@@ -402,8 +405,7 @@ impl TornSystem {
             let raw = read.value(row, column, slot);
             if row_scaled || self.rescaled[column] || raw.to_bits() != held.to_bits() {
                 *held = raw;
-                let next =
-                    raw * valid_variable_scale(columns[column]) / valid_variable_scale(row_scale);
+                let next = raw * self.variable_scales[column] / self.row_scales[row];
                 changed |= value.to_bits() != next.to_bits();
                 *value = next;
             }
@@ -496,7 +498,7 @@ impl TornSystem {
                 self.add_recovered(&mut reduced, row, (dependency, value));
             }
         }
-        if !reduced.iter().all(|value| value.is_finite()) {
+        if !reduced.as_slice().iter().all(|value| value.is_finite()) {
             return None;
         }
         if self.reduced_rhs.len() != k {
@@ -720,7 +722,7 @@ impl TornSystem {
         for (&target, &value) in self.tear_columns.iter().zip(self.reduced_rhs.iter()) {
             self.work[target] = value;
         }
-        self.work.iter().all(|value| value.is_finite())
+        self.work.as_slice().iter().all(|value| value.is_finite())
     }
 }
 

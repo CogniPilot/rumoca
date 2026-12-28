@@ -457,6 +457,43 @@ fn a_held_revision_reuses_its_factor_and_a_new_one_reconditions() {
     assert_ne!(renamed, factored);
 }
 
+#[test]
+fn issued_rhs_and_recovery_use_the_scales_of_the_current_factor() {
+    let (model, matrix) = cycle_with_diagonal(&[(7, 0.0)]);
+    let structure = &model.structures.algebraic_projection()[0];
+    let layout = structure.affine_elimination().unwrap();
+    let jacobian = BlockJacobian::dense(matrix.clone());
+    let mut cache = SparseNewtonCache::for_block(structure);
+    let mut out = DVector::zeros(0);
+    for value in [3.5, 0.0, -1.0, f64::NAN, f64::INFINITY, 0.5] {
+        let revision = Revision::new();
+        let mut rows = row_scales();
+        let mut columns = variable_scales();
+        rows[11] = value;
+        columns[9] = value;
+        for gain in [1.0, -0.75] {
+            let residual = &matrix * expected() * gain;
+            let system = || ScaledNewtonSystem {
+                revision: Some(&revision),
+                jacobian: &jacobian,
+                residual: residual.as_slice(),
+                row_scales: &rows,
+                variable_scales: &columns,
+                structure: Some(layout.pattern()),
+                tolerance: 1e-10,
+            };
+            let reference = scaled_newton_delta_with_tearing(
+                system(),
+                &mut SparseNewtonCache::default(),
+                layout,
+            )
+            .unwrap();
+            scaled_newton_delta_issued_torn(system(), &mut cache, &mut out).unwrap();
+            assert_eq!(fingerprint(&out), fingerprint(&reference));
+        }
+    }
+}
+
 /// An issued solve can reuse the output of a previous solve even after a
 /// changed pivot moves a coordinate into the reduced system.
 #[test]
