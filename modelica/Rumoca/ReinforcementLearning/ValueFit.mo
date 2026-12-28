@@ -31,6 +31,23 @@ package ValueFit "Value regression on a window of transitions"
     pair := {residual^2/batch, 2*residual/batch};
   end objective;
 
+  function qualityContribution "Squared prediction error and centered target"
+    input Real prediction, target, targetTotal;
+    input Integer samples(min=1);
+    output Real pair[2];
+  algorithm
+    pair := {(prediction-target)^2,(target-targetTotal/samples)^2};
+  end qualityContribution;
+
+  function quality "Mean squared error and fraction of target variance explained"
+    input Integer samples(min=1);
+    input Real totals[2] "Sum of qualityContribution over the training window";
+    output Real metrics[2];
+  algorithm
+    metrics[1] := totals[1]/samples;
+    metrics[2] := 1-metrics[1]/(totals[2]/samples+1e-12);
+  end quality;
+
   function updateStatistics "Blend population statistics after a window"
     input Real mean;
     input Real variance(min=0);

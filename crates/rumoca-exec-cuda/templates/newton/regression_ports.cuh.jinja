@@ -465,3 +465,54 @@ extern "C" __global__ void fit_statistics(
     stats[col]=pair[0];
     stats[width+col]=pair[1];
 }
+
+// Use one global target mean for all critic partitions. Both evaluations
+// use the same frozen targets and features as the minibatch updates.
+extern "C" __global__ void fit_target_total(
+    const float* targets, unsigned rows, float* total) {
+    float local=0;
+    for (unsigned i=threadIdx.x; i<rows; i+=blockDim.x) local+=targets[i];
+    float result=rmc_block_sum(local);
+    if (!threadIdx.x) *total=result;
+}
+
+extern "C" __global__ void fit_quality_parts(
+    const float* prediction, const float* targets, const float* total, const unsigned* ids,
+    unsigned batch, unsigned rows, float* parts, FitState* state) {
+    float loss=0, centered=0;
+    const int64_t n=rows;
+    for (unsigned i=blockIdx.x*blockDim.x+threadIdx.x; i<batch; i+=blockDim.x*gridDim.x) {
+        const void* in[]={prediction+i,targets+ids[i],total,&n};
+        float pair[2]={};
+        void* out[]={pair};
+        if (RMC_FIT_ERRORS(in,out,nullptr)) atomicOr(&state->error,16u);
+        loss+=pair[0];
+        centered+=pair[1];
+    }
+    const float a=rmc_block_sum(loss);
+    __syncthreads();
+    const float b=rmc_block_sum(centered);
+    if (!threadIdx.x) { parts[2*blockIdx.x]=a; parts[2*blockIdx.x+1]=b; }
+}
+
+extern "C" __global__ void fit_quality(
+    const float* parts, unsigned count, unsigned rows, float* result, FitState* state) {
+    float loss=0, centered=0;
+    for (unsigned i=threadIdx.x; i<count; i+=blockDim.x) {
+        loss+=parts[2*i];
+        centered+=parts[2*i+1];
+    }
+    float sums[2];
+    sums[0]=rmc_block_sum(loss);
+    __syncthreads();
+    sums[1]=rmc_block_sum(centered);
+    if (threadIdx.x) return;
+    const int64_t n=rows;
+    const void* in[]={&n,sums};
+    float pair[2]={};
+    void* out[]={pair};
+    if (RMC_FIT_QUALITY(in,out,nullptr) || !isfinite(pair[0]) || !isfinite(pair[1]))
+        atomicOr(&state->error,16u);
+    result[0]=pair[0];
+    result[2]=pair[1];
+}

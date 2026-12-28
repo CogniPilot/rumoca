@@ -91,6 +91,20 @@ impl Learner {
         let mut ok = audit.compare("live", self.projection.weight, n, None, 0.)?;
         ok &= audit.compare("target", self.projection.target, n * NU, None, 0.0001)?;
         ok &= audit.compare("critic_targets", self.critic.data.targets, n, None, 0.0001)?;
+        let measured = audit.values(self.quality.metrics, 4)?;
+        let reference = read(dir, "quality", 4)?;
+        for (i, name) in [
+            "mse_before",
+            "mse_after",
+            "explained_before",
+            "explained_after",
+        ]
+        .iter()
+        .enumerate()
+        {
+            ok &=
+                Difference::measure(&measured[i..=i], &reference[i..=i], None)?.report(name, 0.001);
+        }
         ok &= audit.compare("norm_after", p.norm, 2 * CRITIC, None, 0.0001)?;
         ok &= audit.fit("actor", &self.actor, p.actor.count(), Some(self.average))?;
         ok &= audit.fit("critic", &self.critic, p.critic.count(), None)?;

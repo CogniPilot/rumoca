@@ -6,6 +6,7 @@
 //! Expected actions, targets and learned parameters are read only by checks.
 mod check;
 mod data;
+mod quality;
 mod repeat;
 
 use super::{CRITIC, METRICS, NU, Plan, Policy, Pool, Ptr, Result, Window, read};
@@ -20,6 +21,7 @@ use crate::{
     },
 };
 use data::Samples;
+use quality::Quality;
 use repeat::Initial;
 use rumoca_exec_cuda::{
     CUstream, CudaDriver, CudaGraph,
@@ -36,6 +38,7 @@ pub(super) struct Learner {
     actor: Storage<Batch>,
     critic: Storage<Value>,
     head: Dense,
+    quality: Quality,
     projection: Projection,
     average: Ptr,
     initial: Initial,
@@ -96,6 +99,7 @@ impl Learner {
             partial: w.pool.bytes(4 * PARTIAL as usize)?,
         };
         let average = w.pool.bytes(4 * p.actor.count())?;
+        let quality = Quality::new(&mut w.pool, critic.schedule.batch)?;
         let initial = Initial::new(&mut w.pool, p, dir)?;
         let driver = w.pool.driver();
         Ok(Self {
@@ -103,6 +107,7 @@ impl Learner {
             actor,
             critic,
             head,
+            quality,
             projection,
             average,
             blas: Blas::open(driver, library, true)?,
@@ -156,6 +161,7 @@ impl Learner {
                 U(2),
             ],
         )?;
+        self.score(&mut plan, false)?;
         plan.capture(&self.blas)
     }
 
@@ -166,6 +172,7 @@ impl Learner {
         driver: &'d CudaDriver,
     ) -> Result<CudaGraph<'d>> {
         let mut plan = Plan::new(driver, p.fit);
+        self.score(&mut plan, true)?;
         let count = u32::try_from(p.actor.count())?;
         plan.map(
             "fit_average",

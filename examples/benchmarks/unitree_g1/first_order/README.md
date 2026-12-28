@@ -450,10 +450,12 @@ examples with replacement. The number of transitions is only 64.
 The native graph takes exogenous samples, reflection maps, learning rates
 and minibatch indices from the reference. It computes the actions, targets,
 gradients and parameters on device. It checks the live mask exactly. It
-compares returns, normalizer state, losses, optimizer moments and **changes**
-in weights, including the moving average. The relative L2 tolerances are
-0.0001 for targets and normalizer, 0.001 for losses and 0.01 for parameter
-changes and moments. The scalar critic readout consumes the last hidden
+evaluates the critic on the entire frozen window before and after fitting.
+It compares both mean squared errors and both explained variances
+individually, as well as returns, normalizer state, losses, optimizer
+moments and **changes** in weights, including the moving average. The
+relative L2 tolerances are 0.0001 for targets and normalizer, 0.001 for
+losses and critic diagnostics and 0.01 for parameter changes and moments. The scalar critic readout consumes the last hidden
 activation in FP32. Rounding it to BF16 before the dot changed the
 single-world critic loss beyond tolerance.
 
@@ -462,8 +464,8 @@ The reference writes `timing.tsv` and the CUDA runner prints
 warmup. Divide worlds times horizon by elapsed seconds for control
 transitions per second. Neither measurement includes code generation,
 fixture I/O, graph capture or validation. The reference still computes
-its random samples, permutations and quality diagnostics. Rumoca replays
-the samples and omits the quality diagnostics. Neither run collects
+its random samples and permutations. Rumoca replays those inputs.
+Neither run collects
 a replay buffer or continues to a second learned policy. Measure those
 costs and validate learning curves before reporting training speed.
 
