@@ -390,14 +390,14 @@ fn collect_algorithm_owners(
             )?;
             continue;
         }
-        let target_names =
-            stable_discrete_targets(flat, roles, model_algorithm_targets(flat, algorithm));
+        let targets = model_algorithm_targets(flat, algorithm);
+        let event_algorithm =
+            super::model_algorithms::needs_event_owner(algorithm, &targets, roles);
+        let target_names = stable_discrete_targets(flat, roles, targets);
         let target_instances = target_names
             .iter()
             .map(|name| flat.variables[name].instance_id)
             .collect::<HashSet<_>>();
-        let event_algorithm =
-            super::model_algorithms::contains_event_control(&algorithm.statements);
         if target_names.is_empty() {
             continue;
         }

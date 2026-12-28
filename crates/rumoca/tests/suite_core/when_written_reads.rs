@@ -145,6 +145,40 @@ fn simulate_section(source: &str) -> rumoca_sim::SimResult {
 }
 
 #[test]
+fn an_initial_guard_seeds_discrete_values_for_later_statements_and_events() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer address(start = 1, fixed = true);
+  Integer memory[2](each start = 0, each fixed = true);
+  Integer readback(start = 0, fixed = true);
+algorithm
+  if initial() then
+    memory := {1,2};
+  end if;
+  if time >= 0.25 then
+    address := 2;
+    if address > 1 then
+      memory[address] := address + 10;
+    end if;
+    address := 1;
+  end if;
+  readback := memory[2];
+end Probe;
+"#,
+    );
+    assert!(column(&result, "address").iter().all(|&v| v == 1.0));
+    assert!(column(&result, "memory[1]").iter().all(|&v| v == 1.0));
+    let second = column(&result, "memory[2]");
+    assert_eq!(column(&result, "readback"), second);
+    assert_eq!(second.first(), Some(&2.0));
+    assert_eq!(second.last(), Some(&12.0));
+    for (&time, &value) in result.times.iter().zip(second) {
+        assert_eq!(value, if time < 0.25 { 2.0 } else { 12.0 });
+    }
+}
+
+#[test]
 fn a_nested_if_uses_the_reaching_value_for_its_guard_and_index() {
     let result = simulate_section(
         r#"

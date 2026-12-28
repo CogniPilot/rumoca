@@ -63,7 +63,7 @@ pub(super) fn analyze_model_algorithm(
         return analyze_algorithm_sections(flat, sections, roles, shapes);
     }
     let targets = model_algorithm_targets(flat, algorithm);
-    if contains_event_control(&algorithm.statements)
+    if needs_event_owner(algorithm, &targets, roles)
         || is_total_discrete_sequence(flat, algorithm, &targets, roles)
     {
         if targets.iter().any(|target| {
@@ -1174,7 +1174,41 @@ fn collect_statement_targets(
     }
 }
 
-pub(super) fn contains_event_control(statements: &[rumoca_core::Statement]) -> bool {
+/// A discrete algorithm can explicitly initialize its memory in an
+/// `if initial()` arm (MLS §11.1.2). The initial predicate has a Boolean
+/// value, so the ordinary if-join still supplies subsequent statements.
+/// Checking a constant at initialization alone does not create storage.
+pub(super) fn needs_event_owner(
+    algorithm: &flat::Algorithm,
+    targets: &[VarName],
+    roles: &HashMap<VarName, PlannedRole>,
+) -> bool {
+    contains_event_control(&algorithm.statements)
+        || (targets
+            .iter()
+            .all(|target| matches!(roles.get(target), Some(PlannedRole::DiscreteValue)))
+            && algorithm.statements.iter().any(initializes_discrete_value))
+}
+
+fn initializes_discrete_value(statement: &rumoca_core::Statement) -> bool {
+    let rumoca_core::Statement::If { cond_blocks, .. } = statement else {
+        return false;
+    };
+    let Some(first) = cond_blocks.first() else {
+        return false;
+    };
+    if !matches!(
+        &first.cond,
+        Expression::BuiltinCall { function: BuiltinFunction::Initial, args, .. } if args.is_empty()
+    ) {
+        return false;
+    }
+    let mut written = HashSet::new();
+    collect_statement_targets(&first.stmts, &mut written);
+    !written.is_empty()
+}
+
+fn contains_event_control(statements: &[rumoca_core::Statement]) -> bool {
     statements.iter().any(|statement| match statement {
         rumoca_core::Statement::When { .. } => true,
         rumoca_core::Statement::For { equations, .. } => contains_event_control(equations),
