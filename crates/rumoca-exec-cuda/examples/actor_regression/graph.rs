@@ -5,7 +5,7 @@
 
 use super::{
     Ptr, Result,
-    blas::{Blas, Matrix, Storage},
+    blas::{Blas, Matrix, Storage, geometry::Geometry},
     network::Layer,
 };
 use rumoca_exec_cuda::{
@@ -141,7 +141,7 @@ impl Forward {
         [input, output, next]: [Storage; 3],
         round: bool,
     ) -> Result<()> {
-        plan.product(
+        let matrices = [
             Matrix::new(self.input, rows, l.inputs).stored(input),
             Matrix::new(
                 self.packed + input.bytes() * u64::from(l.start),
@@ -150,7 +150,34 @@ impl Forward {
             )
             .stored(input),
             Matrix::new(self.product, rows, l.outputs).stored(output),
-        );
+        ];
+        let [x, weights, result] = matrices;
+        if rows == 1 && output == Storage::Float && l.outputs > 1 {
+            Geometry::check(matrices)?;
+            // Small reductions and reductions fused into a concatenation
+            // accumulate in index order. The other products use a warp.
+            let lanes = if l.inputs < 32 || l.stride != l.outputs {
+                1
+            } else {
+                32
+            };
+            plan.grid(
+                "fit_vector",
+                [l.outputs.div_ceil(BLOCK / lanes), 1, 1],
+                vec![
+                    A(x.data),
+                    A(weights.data),
+                    A(result.data),
+                    U(l.inputs),
+                    U(l.outputs),
+                    U(input.bytes() as u32),
+                    U(lanes),
+                    A(self.state),
+                ],
+            )?;
+        } else {
+            plan.product(x, weights, result);
+        }
         let prediction = if self.next.is_none() {
             self.prediction
         } else {

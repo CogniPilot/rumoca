@@ -325,7 +325,7 @@ do
     cargo xtask verify cuda-action-targets "$out/$stage" --stage "$stage" \
         --compiler "$RUMOCA" --nvcc "$(command -v nvcc)" --arch sm_86
 done
-for n in 2048 4096
+for n in 1 2048 4096
 do
     cargo xtask verify nabla "$NABLAPO" "$out/policy-$n" --python "$NABLAPO_PY" \
         joystick-window --policy --worlds "$n" --horizon 64 --seed 20261228
@@ -354,22 +354,30 @@ on a dense BF16 deployment. The trace is accepted only if instrumenting
 the network preserved the first action. Use `--dump-hlo` to inspect
 the optimized loss and pullback.
 
+For single-world matrix-vector products the graph uses ordered sums for
+short vectors and the code concatenation, and a fixed warp reduction
+for wide columns. The CUDA adapter checks the data flow of the Modelica
+exponential minus one before using the binary32 intrinsic. Use the same
+NVCC 12.9.86 build from `.#ci-template-cuda` as for the MJLab learner.
+
 RTX 3090, NablaEngine 1.0.5, JAX 0.12.0.1, 64 control intervals, 4
 physics ticks per interval. All solver iteration limits are retained.
 The counts include recomputation on the reverse sweep.
 
 | Worlds | Seed | Action gradient relative L2 error | Maximum absolute error | Nonconverged solver records |
 | ---: | ---: | ---: | ---: | ---: |
-| 2,048 | 20261228 | 4.29e-5 | 4.73e-7 | 1,222 of 1,048,576 |
-| 2,048 | 42 | 4.06e-5 | 4.77e-7 | 1,352 of 1,048,576 |
-| 4,096 | 20261228 | 3.89e-5 | 2.37e-7 | 2,454 of 2,097,152 |
+| 1 | 20261228 | 1.55e-6 | 3.84e-6 | 0 of 512 |
+| 1 | 42 | 1.77e-6 | 1.26e-6 | 0 of 512 |
+| 2,048 | 20261228 | 4.20e-5 | 4.73e-7 | 1,222 of 1,048,576 |
+| 2,048 | 42 | 4.13e-5 | 4.77e-7 | 1,352 of 1,048,576 |
+| 4,096 | 20261228 | 3.76e-5 | 2.37e-7 | 2,454 of 2,097,152 |
 
 Errors are rounded up. Policy outputs, exploration actions, final physical
 states, both histories and reset decisions matched bitwise in these runs.
 The loss, rewards, value predictions and action derivatives are compared
-numerically. Report each batch size separately. In particular the
-single-world deployment uses different matrix-vector reductions and
-has yet to pass the bitwise final-state check. The window uses frozen
+numerically. Report each batch size separately. The 32-world
+deployment uses a different split contraction schedule and has yet
+to pass the bitwise final-state check. The window uses frozen
 parameters and excludes replay sampling and optimizer updates. It
 cannot establish training throughput.
 

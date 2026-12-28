@@ -55,7 +55,12 @@ extern "C" __global__ void fit_cast(const float* value, Packed* result, unsigned
 
 __device__ __forceinline__ void fit_pair(
     float x, const float* bias, int64_t kind, float* pair, FitState* state) {
-    const void* inputs[] = {&x,bias,&kind};
+    float terms[2]={x,*bias}, affine[2]={};
+    const void* in[]={terms};
+    void* out[]={affine};
+    if (RMC_FIT_AFFINE(in,out,nullptr)) atomicOr(&state->error,1u);
+    const float negative=RMC_FIT_EXPM1(affine[1]);
+    const void* inputs[] = {affine,&negative,&kind};
     void* outputs[] = {pair};
     if (RMC_FIT_ACT(inputs,outputs,nullptr)) atomicOr(&state->error,1u);
 }
@@ -203,7 +208,7 @@ static_assert(sizeof(FitState) == 6*sizeof(unsigned));
 // Rollout ports share the activation, packed weights and matrix products
 // with regression. The adjoint here is with respect to observations only.
 extern "C" {
-__device__ __constant__ unsigned rmc_policy_layout[] = {4,sizeof(Packed),sizeof(FitState)};
+__device__ __constant__ unsigned rmc_policy_layout[] = {5,sizeof(Packed),sizeof(FitState)};
 }
 
 __device__ __forceinline__ float fit_add(
@@ -333,4 +338,27 @@ extern "C" __global__ void fit_sensitivity(
     const float d=fit_add(g,slope ? slope[i] : 1,0,state);
     if (lifted) lifted[i]=d;
     else delta[i]=__float2bfloat16(d);
+}
+
+{# A column reduction uses the Modelica multiply-accumulate on each
+   partition, followed by the same fixed binary tree for every column. #}
+__device__ __forceinline__ float fit_read(const void* p, unsigned i, unsigned bytes) {
+    return bytes==4 ? static_cast<const float*>(p)[i] :
+        __bfloat162float(static_cast<const Packed*>(p)[i]);
+}
+
+extern "C" __global__ void fit_vector(
+    const void* x, const void* matrix, float* result,
+    unsigned k, unsigned columns, unsigned bytes, unsigned lanes, FitState* state) {
+    const unsigned lane=threadIdx.x%lanes;
+    const unsigned j=blockIdx.x*(blockDim.x/lanes)+threadIdx.x/lanes;
+    if (j>=columns) return;
+    float partial=0;
+    for (unsigned i=lane; i<k; i+=lanes)
+        partial=fit_add(fit_read(x,i,bytes),fit_read(matrix,i*columns+j,bytes),partial,state);
+    for (unsigned distance=lanes/2; distance; distance/=2) {
+        const float remote=__shfl_down_sync(0xffffffffu,partial,distance);
+        if (lane<distance) partial=fit_add(remote,1,partial,state);
+    }
+    if (lane==0) result[j]=partial;
 }

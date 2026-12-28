@@ -58,7 +58,7 @@ impl Policy {
         library: &Path,
     ) -> Result<Self> {
         let n = u32::try_from(pool.worlds())?;
-        verify_layout(pool.driver(), fit, "rmc_policy_layout", &[4, 2, FIT_STATE])?;
+        verify_layout(pool.driver(), fit, "rmc_policy_layout", &[5, 2, FIT_STATE])?;
         verify_layout(
             pool.driver(),
             target,
