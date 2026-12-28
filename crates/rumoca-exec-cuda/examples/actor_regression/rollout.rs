@@ -15,6 +15,7 @@ use super::{
     },
     graph::{Forward, Plan},
     network::{Activation, Network},
+    precision::LayerPrecision,
 };
 use super::{storage::Storage as TapeStorage, value::Value};
 use partition::Partition;
@@ -45,8 +46,7 @@ impl Network {
 struct LayerBuffers {
     input: Ptr,
     slope: Ptr,
-    input_type: Storage,
-    result_type: Storage,
+    precision: LayerPrecision,
     split: Option<Partition>,
     backward: Option<Partition>,
 }
@@ -106,25 +106,15 @@ impl Dense {
         network.check(rows, rows)?;
         let mut layers = Vec::new();
         for (i, l) in network.layers.iter().enumerate() {
-            // A matrix-vector reduction feeds the activation without an intervening
-            // packed store. Concatenation and the encoder input remain packed.
-            let boundary = network.goals > 0 && (i == 0 || i == network.decoder);
-            let input_type = if !boundary && (rows == 1 || l.outputs == 1) {
-                Float
-            } else {
-                Bfloat
-            };
             let split = Partition::new(schedule, rows, l.outputs, l.inputs, false, &mut alloc)?;
             let backward = if training.is_none() && i >= network.decoder {
                 Partition::new(schedule, rows, l.inputs, l.outputs, true, &mut alloc)?
             } else {
                 None
             };
-            let result_type = if rows == 1 || l.outputs == 1 || split.is_some() {
-                Float
-            } else {
-                Bfloat
-            };
+            let precision =
+                LayerPrecision::new(&network, i, rows, split.is_some(), backward.is_some())?;
+            let input_type = precision.input();
             let input = match training {
                 Some(tape) if input_type == Bfloat => tape.tape[i].input,
                 _ => alloc(input_type.bytes() as usize * (rows * l.inputs) as usize)?,
@@ -139,14 +129,13 @@ impl Dense {
             layers.push(LayerBuffers {
                 input,
                 slope,
-                input_type,
-                result_type,
+                precision,
                 split,
                 backward,
             });
         }
         let bytes = 4 * (rows * network.widest()) as usize;
-        let lifted = if layers.iter().any(|l| l.input_type == Float) {
+        let lifted = if layers.iter().any(|l| l.precision.needs_lifted_weights()) {
             alloc(4 * network.parameters as usize)?
         } else {
             0
@@ -177,7 +166,7 @@ impl Dense {
     /// scalar readouts wide through the dot, rounding only for the adjoint.
     pub(crate) fn predict(&self, plan: &mut Plan<'_>, store: &TapeStorage<Value>) -> Result<()> {
         self.pack(plan)?;
-        if self.layers[0].input_type == Float {
+        if self.layers[0].precision.input() == Float {
             let size = self.rows * self.network.layers[0].inputs;
             plan.map(
                 "fit_lift",
@@ -187,7 +176,7 @@ impl Dense {
         }
         self.forward(plan, store.prediction, false)?;
         for (i, layer) in self.layers.iter().enumerate().skip(1) {
-            if layer.input_type == Float {
+            if layer.precision.input() == Float {
                 let size = self.rows * self.network.layers[i].inputs;
                 plan.map(
                     "fit_cast",
@@ -207,7 +196,7 @@ impl Dense {
         self.layers
             .iter()
             .zip(&self.network.layers)
-            .filter(|(t, _)| t.input_type == Bfloat)
+            .filter(|(t, _)| t.precision.input() == Bfloat)
             .map(|(t, l)| (t.input, (self.rows * l.inputs) as usize))
     }
 
@@ -223,7 +212,7 @@ impl Dense {
     }
 
     pub(crate) fn input_bytes(&self) -> u32 {
-        self.layers[0].input_type.bytes() as u32
+        self.layers[0].precision.input().bytes() as u32
     }
     pub(crate) fn bar_bytes(&self) -> u32 {
         self.adjoint(self.network.decoder).1.bytes() as u32
@@ -263,23 +252,24 @@ impl Dense {
 
     pub(crate) fn forward(&self, plan: &mut Plan<'_>, prediction: Ptr, remat: bool) -> Result<()> {
         for (i, &l) in self.network.layers.iter().enumerate() {
-            let mut input = self.layers[i].input_type;
+            let p = &self.layers[i].precision;
+            let next = self
+                .layers
+                .get(i + 1)
+                .map_or(Bfloat, |l| l.precision.input());
+            let activation = p.activation(remat, next);
             let mut x = self.layers[i].input;
-            let fused = remat && self.rows == 1 && l.outputs != 1;
-            if fused && input == Bfloat {
+            if p.original_weights(remat) && p.input() == Bfloat {
                 plan.map("fit_lift", l.inputs, vec![A(x), A(self.delta), U(l.inputs)])?;
                 x = self.delta;
-                input = Float;
             }
-            let result = self.layers[i].result_type;
-            let next = self.layers.get(i + 1).map_or(Bfloat, |x| x.input_type);
             let op = Forward {
                 input: x,
                 params: self.params,
-                packed: if fused {
+                packed: if p.original_weights(remat) {
                     self.params
                 } else {
-                    self.weights(input)
+                    self.weights(p.input())
                 },
                 product: self.product,
                 next: self.layers.get(i + 1).map(|t| t.input),
@@ -287,32 +277,18 @@ impl Dense {
                 prediction,
                 state: self.state,
             };
-            let storage = [input, result, next];
             if let Some(split) = &self.layers[i].split {
                 split.launch(plan, x, self.product, self.state)?;
-                op.activate(plan, l, self.rows, storage, false)?;
+                op.activate(plan, l, self.rows, activation)?;
             } else {
-                op.forward(
-                    plan,
-                    l,
-                    self.rows,
-                    storage,
-                    self.rows == 1 && l.outputs == 1,
-                )?;
+                op.forward(plan, l, self.rows, activation)?;
             }
         }
         Ok(())
     }
 
     fn adjoint(&self, i: usize) -> (Storage, Storage) {
-        let layer = self.network.layers[i];
-        if self.rows == 1 || layer.outputs == 1 {
-            (Float, Float)
-        } else if self.layers[i].backward.is_some() {
-            (Bfloat, Float)
-        } else {
-            (Bfloat, Bfloat)
-        }
+        self.layers[i].precision.adjoint()
     }
 
     /// The encoder consumes only exogenous goals. The first transposed
@@ -345,10 +321,7 @@ impl Dense {
                     U(stride),
                     A(self.state),
                     U(incoming.bytes() as u32),
-                    U(
-                        (self.rows == 1 && (end || (i + 2 == self.layers.len() && n.actions == 1)))
-                            .into(),
-                    ),
+                    U(self.layers[i].precision.round_seed().into()),
                 ],
             )?;
             if let Some(split) = &self.layers[i].backward {
@@ -377,6 +350,36 @@ impl Dense {
                 Matrix::new(self.input_bar, self.rows, columns).stored(output),
             );
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scalar_actor_adjoint_has_widened_weights_at_a_packed_boundary() -> Result<()> {
+        let network = Network::new(&[3, 2], &[6, 1])?;
+        let mut next = 0x1000;
+        let dense = Dense::new(
+            network,
+            8,
+            16,
+            &schedule::Schedule::parse("split_k=[]")?,
+            |n| {
+                let address = next;
+                next += n.next_multiple_of(16) as u64;
+                Ok(address)
+            },
+        )?;
+        let (input, _) = dense.adjoint(dense.network.decoder);
+        assert_eq!(input, Float);
+        assert_ne!(
+            dense.weights(input),
+            0,
+            "no backing memory for readout pullback"
+        );
         Ok(())
     }
 }

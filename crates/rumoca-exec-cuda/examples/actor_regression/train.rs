@@ -5,9 +5,10 @@
 
 use super::{
     Ptr, Result,
-    blas::{Blas, Matrix, Storage as Precision},
+    blas::{Blas, Matrix},
     graph::{BLOCK, Forward, Plan},
     network::{Layer, Network},
+    precision::ActivationPlan,
     storage::{BIAS_TILES, Batch, Objective, Storage, TILES},
 };
 use rumoca_exec_cuda::{
@@ -246,7 +247,7 @@ pub(super) fn plan<'d>(
                 prediction: b.prediction,
                 state: b.state,
             }
-            .forward(plan, *l, rows, [Precision::Bfloat; 3], false)?;
+            .forward(plan, *l, rows, ActivationPlan::REGRESSION)?;
         }
 
         Ok(())

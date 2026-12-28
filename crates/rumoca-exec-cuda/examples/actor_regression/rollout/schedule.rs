@@ -39,7 +39,7 @@ impl Schedule {
         Self::parse(&fs::read_to_string(path)?)
     }
 
-    fn parse(source: &str) -> Result<Self> {
+    pub(super) fn parse(source: &str) -> Result<Self> {
         let table: Table = toml::from_str(source)?;
         let mut counts = BTreeMap::new();
         for group in table.split_k {

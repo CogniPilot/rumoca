@@ -6,6 +6,7 @@ pub(crate) mod blas;
 pub(crate) mod difference;
 pub(crate) mod graph;
 pub(crate) mod network;
+mod precision;
 pub(crate) mod reflection;
 pub(crate) mod rollout;
 pub(crate) mod storage;

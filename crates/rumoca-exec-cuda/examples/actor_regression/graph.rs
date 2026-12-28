@@ -7,6 +7,7 @@ use super::{
     Ptr, Result,
     blas::{Blas, Matrix, Storage, geometry::Geometry},
     network::Layer,
+    precision::ActivationPlan,
 };
 use rumoca_exec_cuda::{
     CUfunction, CUmodule, CudaDriver, CudaGraph, CudaGraphSection, CudaGraphStage,
@@ -141,9 +142,9 @@ impl Forward {
         plan: &mut Plan<'_>,
         l: Layer,
         rows: u32,
-        [input, output, next]: [Storage; 3],
-        round: bool,
+        precision: ActivationPlan,
     ) -> Result<()> {
+        let [input, output, _] = precision.storage();
         let matrices = [
             Matrix::new(self.input, rows, l.inputs).stored(input),
             Matrix::new(
@@ -181,7 +182,7 @@ impl Forward {
         } else {
             plan.product(x, weights, result);
         }
-        self.activate(plan, l, rows, [input, output, next], round)
+        self.activate(plan, l, rows, precision)
     }
 
     pub(super) fn activate(
@@ -189,9 +190,10 @@ impl Forward {
         plan: &mut Plan<'_>,
         l: Layer,
         rows: u32,
-        [input, output, next]: [Storage; 3],
-        round: bool,
+        precision: ActivationPlan,
     ) -> Result<()> {
+        let [input, output, next] = precision.storage();
+        let round = precision.round();
         let prediction = if self.next.is_none() {
             self.prediction
         } else {
