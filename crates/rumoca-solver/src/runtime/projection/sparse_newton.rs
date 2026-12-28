@@ -46,6 +46,16 @@ impl SparseNewtonCache {
         self.torn.is_issued()
     }
 
+    /// Issue the block's private snapshot from the same checked residual
+    /// selection as its native entry.
+    pub(crate) fn prepare_affine_replay(
+        &mut self,
+        programs: &rumoca_ir_solve::ScalarProgramBlock,
+        block: &rumoca_ir_solve::AlgebraicProjectionBlock,
+    ) {
+        self.affine_workspace = super::affine::AffineWorkspace::with_replay(programs, block);
+    }
+
     pub(super) fn solve_torn_issued(
         &mut self,
         source: &super::BlockJacobian,

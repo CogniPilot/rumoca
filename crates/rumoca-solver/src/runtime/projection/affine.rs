@@ -1,8 +1,11 @@
 //! Evaluate a certified affine block independently of its incoming guess,
 //! except for an unknown the block does not determine.
 
+mod replay;
+
 use super::*;
 use crate::runtime::hotpath_stats;
+use replay::{AffineReplay, Attempt};
 
 pub(super) fn project_affine_block<M: ImplicitProjectionModel>(
     model: &M,
@@ -69,10 +72,23 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
     let AffineWorkspace {
         layout,
         linearization,
+        replay,
         incoming,
         residual,
         delta,
     } = work;
+    // The unknowns are zeroed at entry. A previous solve can only supply
+    // values from before the per-call restoration of undetermined columns.
+    let attempt = replay
+        .as_mut()
+        .and_then(|saved| saved.begin(candidate, p, t, tol));
+    if let Some(Attempt::Reuse(values)) = attempt
+        && let Some(held) = linearization
+    {
+        super::restore_block_values(candidate, &block.y_indices, values);
+        held.keep_undetermined(candidate, block, structure, incoming);
+        return Ok(true);
+    }
     let point = OriginPoint {
         candidate,
         p,
@@ -104,6 +120,16 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
         settled = system.project(candidate, residual, delta)?;
     }
     if settled {
+        if let Some(Attempt::Solve(saved)) = attempt
+            && system
+                .linearization
+                .measures
+                .row_derived
+                .iter()
+                .all(|&derived| derived)
+        {
+            saved.commit(candidate, block);
+        }
         system
             .linearization
             .keep_undetermined(candidate, block, structure, incoming);
@@ -148,6 +174,7 @@ pub(crate) struct AffineWorkspace {
     /// Derived once from the block, independent of point or matrix revision.
     layout: Option<KeyLayout>,
     linearization: Option<AffineLinearization>,
+    replay: Option<AffineReplay>,
     incoming: Vec<f64>,
     delta: DVector<f64>,
     residual: Vec<f64>,

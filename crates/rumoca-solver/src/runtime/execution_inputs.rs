@@ -1,0 +1,174 @@
+//! Snapshot the complete reads of repeatable scalar programs. Checked
+//! obligations contribute reads even when their results are discarded.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use rumoca_ir_solve as solve;
+
+#[derive(Clone, Default)]
+pub(super) struct Extent {
+    y: usize,
+    p: usize,
+    pub(super) packed: usize,
+}
+
+impl Extent {
+    pub(super) fn fits(&self, y: &[f64], p: &[f64]) -> bool {
+        y.len() >= self.y && p.len() >= self.p
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct ExecutionInputs {
+    y: Box<[ReadRange]>,
+    p: Box<[ReadRange]>,
+    time: bool,
+}
+
+/// One complete read range and the corresponding private snapshot slots.
+#[derive(Clone)]
+struct ReadRange {
+    source: Range<usize>,
+    saved: Range<usize>,
+}
+
+impl ReadRange {
+    fn pack(
+        indices: &solve::IndexIntervals,
+        end: &mut usize,
+        packed: &mut usize,
+    ) -> Option<Box<[Self]>> {
+        indices
+            .intervals()
+            .map(|range| {
+                let source = *range.start()..range.end().checked_add(1)?;
+                *end = (*end).max(source.end);
+                let saved = *packed..packed.checked_add(source.len())?;
+                *packed = saved.end;
+                Some(Self { source, saved })
+            })
+            .collect()
+    }
+
+    #[inline]
+    fn update(&self, data: &[f64], saved: &mut [f64]) -> bool {
+        if self.source.len() == 1 {
+            let slot = &mut saved[self.saved.start];
+            let value = data[self.source.start];
+            let changed = value.to_bits() != slot.to_bits();
+            *slot = value;
+            return changed;
+        }
+        publish_changed_range(&mut saved[self.saved.clone()], &data[self.source.clone()])
+    }
+}
+
+struct Reads {
+    y: Arc<solve::IndexIntervals>,
+    p: Arc<solve::IndexIntervals>,
+    time: bool,
+}
+
+impl Reads {
+    fn of(program: &[solve::LinearOp], span: rumoca_core::Span) -> Option<Self> {
+        use solve::StructuralPattern as Pattern;
+        let span = Some(span);
+        if Pattern::execution_has_effect(program, span).ok()?
+            || Pattern::execution_reads_seed(program, span).ok()?
+        {
+            return None;
+        }
+        Some(Self {
+            y: Pattern::derive_execution_y_dependency_ranges(program, span).ok()?,
+            p: Pattern::derive_execution_p_dependency_ranges(program, span).ok()?,
+            time: Pattern::execution_reads_time(program, span).ok()?,
+        })
+    }
+}
+
+impl ExecutionInputs {
+    pub(super) fn for_program(
+        program: &[solve::LinearOp],
+        span: rumoca_core::Span,
+        extent: &mut Extent,
+    ) -> Option<Self> {
+        let reads = Reads::of(program, span)?;
+        Self::prepare(&reads.y, &reads.p, reads.time, extent)
+    }
+
+    /// Projection starts with all local unknowns zero. Reading those
+    /// constants along with the outside inputs gives the same key for
+    /// every incoming guess.
+    pub(super) fn for_block(
+        block: &solve::ScalarProgramBlock,
+        extent: &mut Extent,
+    ) -> Option<Self> {
+        if !block.success_can_be_reused() {
+            return None;
+        }
+        // Merge all ranges once. Repeated unions would copy an
+        // increasingly large prefix for a sparse block.
+        let mut y = Vec::new();
+        let mut p = Vec::new();
+        let mut time = false;
+        for (program, &span) in block.programs().iter().zip(block.program_spans()) {
+            let reads = Reads::of(program, span)?;
+            y.extend(reads.y.intervals());
+            p.extend(reads.p.intervals());
+            time |= reads.time;
+        }
+        Self::prepare(
+            &solve::IndexIntervals::of_intervals(y),
+            &solve::IndexIntervals::of_intervals(p),
+            time,
+            extent,
+        )
+    }
+
+    fn prepare(
+        y: &solve::IndexIntervals,
+        p: &solve::IndexIntervals,
+        time: bool,
+        extent: &mut Extent,
+    ) -> Option<Self> {
+        Some(Self {
+            y: ReadRange::pack(y, &mut extent.y, &mut extent.packed)?,
+            p: ReadRange::pack(p, &mut extent.p, &mut extent.packed)?,
+            time,
+        })
+    }
+
+    /// Check every range even when the first changed, so the new snapshot
+    /// describes precisely this point.
+    pub(super) fn update(
+        &self,
+        (y, p, t): (&[f64], &[f64], f64),
+        previous_time: u64,
+        inputs: &mut [f64],
+    ) -> bool {
+        let mut changed = self.time && previous_time != t.to_bits();
+        for read in &self.y {
+            changed |= read.update(y, inputs);
+        }
+        for read in &self.p {
+            changed |= read.update(p, inputs);
+        }
+        changed
+    }
+}
+
+/// Copy equal-width slices when any lane's bits differ. The reduction
+/// compares a whole stored range, including signed zeros and NaN payloads.
+pub(super) fn publish_changed_range(target: &mut [f64], source: &[f64]) -> bool {
+    debug_assert_eq!(target.len(), source.len());
+    let different = target
+        .iter()
+        .zip(source)
+        .fold(0u64, |bits, (a, b)| bits | (a.to_bits() ^ b.to_bits()));
+    if different == 0 {
+        return false;
+    }
+    target.copy_from_slice(source);
+    true
+}

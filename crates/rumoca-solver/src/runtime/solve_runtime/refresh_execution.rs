@@ -357,6 +357,9 @@ impl ScalarExecutionView<'_> {
         solver_y: &mut [f64],
         params: &[f64],
     ) -> Result<(), RuntimeSolveError> {
+        if rows.is_empty() {
+            return Ok(());
+        }
         if self
             .scalar
             .static_refresh_cache
@@ -628,6 +631,9 @@ impl ScalarExecutionView<'_> {
         solver_y: &mut [f64],
         params: &[f64],
     ) -> Result<(), RuntimeSolveError> {
+        if plan.is_empty() {
+            return Ok(());
+        }
         if self.try_native_assignment_refresh(sequence, t, solver_y, params)?
             || self.try_interpreted_assignment_refresh(sequence, t, solver_y, params)?
         {

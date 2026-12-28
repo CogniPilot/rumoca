@@ -3,6 +3,8 @@
 //! programs, the split program keeps its own evaluation, and every decline
 //! leaves the program-by-program pass exactly as it was.
 
+mod replay;
+
 use super::*;
 use std::cell::Cell;
 

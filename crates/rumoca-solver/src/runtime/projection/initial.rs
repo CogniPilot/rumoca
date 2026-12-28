@@ -155,11 +155,13 @@ pub(super) fn projection_unknown_values(
     plan: &solve::AlgebraicProjectionPlan,
     y: &[f64],
 ) -> Vec<f64> {
-    plan.blocks
-        .scalar_blocks()
-        .iter()
-        .flat_map(|block| block.y_indices.iter().map(|&index| y[index]))
-        .collect()
+    let blocks = plan.blocks.scalar_blocks();
+    let count = blocks.iter().map(|block| block.y_indices.len()).sum();
+    let mut values = Vec::with_capacity(count);
+    for block in blocks {
+        values.extend(block.y_indices.iter().map(|&index| y[index]));
+    }
+    values
 }
 
 pub(super) fn restore_projection_unknown_values(

@@ -89,7 +89,7 @@ impl SolveRuntime {
         let implicit_scalar_programs = implicit_scalar_projection.into_block();
         let (continuous_structural, implicit_projection_scalar_jacobian) =
             refresh_projection::projection_programs(model, &implicit_scalar_programs)?;
-        let algebraic_newton_caches = continuous_structural
+        let mut algebraic_newton_caches: Vec<_> = continuous_structural
             .algebraic_projection()
             .iter()
             .map(|structure| {
@@ -406,6 +406,7 @@ impl SolveRuntime {
                 execution_backend
                     .as_deref()
                     .filter(|_| implicit_scalar_rhs.is_compiled()),
+                &mut algebraic_newton_caches,
             )
             .into();
         // A block with a fused residual kernel evaluates its whole residual

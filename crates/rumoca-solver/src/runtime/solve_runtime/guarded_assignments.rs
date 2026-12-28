@@ -1,5 +1,5 @@
 use super::ScalarExecutionView;
-use super::support::publish_changed_range;
+use crate::runtime::execution_inputs::publish_changed_range;
 use rumoca_eval_solve as solve_eval;
 use rumoca_ir_solve as solve;
 
