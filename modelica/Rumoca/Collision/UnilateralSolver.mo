@@ -493,6 +493,29 @@ protected
     end for;
   end evaluate;
 
+  function addQuadraticTerm "Accumulate one active row in the lower triangle"
+    input Real previous[:,size(previous,1)];
+    input Real jacobian[size(previous,1)];
+    input Real regularization;
+    output Real hessian[size(previous,1),size(previous,2)];
+  protected
+    Real updateEntry;
+  algorithm
+    hessian := previous;
+    // Dry friction rows touch one coordinate and contact rows touch only
+    // their ancestor chains. Skip zero rows before visiting the lower triangle.
+    for left in 1:size(previous,1) loop
+      if jacobian[left] <> 0 then
+        for right in 1:left loop
+          if jacobian[right] <> 0 then
+            updateEntry := jacobian[left]*jacobian[right]/regularization;
+            hessian[left,right] := hessian[left,right]+updateEntry;
+          end if;
+        end for;
+      end if;
+    end for;
+  end addQuadraticTerm;
+
   function factorNewtonMatrix
     input Real mass[:, size(mass, 1)];
     input Real jacobian[:, size(mass, 1)];
@@ -502,38 +525,14 @@ protected
     output Real upper[size(mass, 1), size(mass, 1)];
   protected
     Real hessian[size(mass, 1), size(mass, 2)];
-    Real updateEntry;
-    Integer columns[size(mass, 1)];
-    Integer count;
-    Integer left;
-    Integer right;
   algorithm
     hessian := mass;
-    columns := fill(0, size(mass, 1));
-    for row in 1:size(quadratic, 1) loop
+    for row in 1:size(quadratic,1) loop
       if row > activeRows then
         break;
       end if;
       if quadratic[row] then
-        // A dry friction row touches one coordinate, while a contact row only
-        // touches its two ancestor chains. Accumulate the same rank-one term
-        // using their nonzero columns. The Cholesky solve reads only the
-        // lower triangle, so upper entries need no contact updates.
-        count := 0;
-        for column in 1:size(mass, 1) loop
-          if jacobian[row, column] <> 0 then
-            count := count + 1;
-            columns[count] := column;
-          end if;
-        end for;
-        for i in 1:count loop
-          left := columns[i];
-          for j in 1:i loop
-            right := columns[j];
-            updateEntry := jacobian[row, left] * jacobian[row, right] / regularization[row];
-            hessian[left, right] := hessian[left, right] + updateEntry;
-          end for;
-        end for;
+        hessian := addQuadraticTerm(hessian,jacobian[row,:],regularization[row]);
       end if;
     end for;
     upper := factorPositiveDefinite(hessian);
@@ -542,19 +541,16 @@ protected
   // Rank-one update equations adapted from MuJoCo 3.11.0, engine_util_solve.c.
   // Copyright 2021 DeepMind Technologies Limited
   // https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_util_solve.c
-  function updateNewtonFactor "Add or subtract the quadratic term of each changed row"
-    input Real upper[:, size(upper, 1)];
-    input Real jacobian[:, size(upper, 1)];
-    input Real regularization[size(jacobian, 1)];
-    input Integer rowChange[size(jacobian, 1)];
-    input Integer activeRows;
-    output Real factor[size(upper, 1), size(upper, 2)];
+  function updateRankOne "Apply a single signed row to a transposed Cholesky factor"
+    input Real upper[:,size(upper,1)];
+    input Real scaled[size(upper,1)] "Constraint row divided by the regularization scale";
+    input Real change "Sign of the change in the active quadratic term";
+    output Real factor[size(upper,1),size(upper,2)];
     output Boolean valid;
   protected
     Integer n = size(upper, 1);
     Real work[n];
     Real column[n];
-    Real change;
     Real diagonal;
     Real pivot;
     Real ratio;
@@ -564,36 +560,52 @@ protected
   algorithm
     factor := upper;
     valid := true;
+    work := scaled;
+    for k in 1:n loop
+      if work[k] <> 0 then
+        // The factor stores each mathematical column as a contiguous
+        // row so the updated slice can be written together.
+        column := factor[k,:];
+        diagonal := column[k];
+        pivot := diagonal * diagonal + change * work[k] * work[k];
+        if pivot < 1e-15 then
+          valid := false;
+          return;
+        end if;
+        column[k] := sqrt(pivot);
+        ratio := column[k] / diagonal;
+        inverseRatio := 1 / ratio;
+        projection := work[k] / diagonal;
+        for i in k+1:n loop
+          entry := (column[i] + change * projection * work[i]) * inverseRatio;
+          work[i] := ratio * work[i] - projection * entry;
+          column[i] := entry;
+        end for;
+        factor[k,:] := column;
+      end if;
+    end for;
+  end updateRankOne;
+
+  function updateNewtonFactor "Add or subtract the quadratic term of each changed row"
+    input Real upper[:, size(upper, 1)];
+    input Real jacobian[:, size(upper, 1)];
+    input Real regularization[size(jacobian, 1)];
+    input Integer rowChange[size(jacobian, 1)];
+    input Integer activeRows;
+    output Real factor[size(upper, 1), size(upper, 2)];
+    output Boolean valid;
+  algorithm
+    factor := upper;
+    valid := true;
     for row in 1:size(jacobian, 1) loop
       if row > activeRows then
         break;
       end if;
       if rowChange[row] <> 0 then
-        change := rowChange[row];
-        work := jacobian[row,:] * sqrt(1 / regularization[row]);
-        for k in 1:n loop
-          if work[k] <> 0 then
-            // The factor stores each mathematical column as a contiguous
-            // row so the updated slice can be written together.
-            column := factor[k,:];
-            diagonal := column[k];
-            pivot := diagonal * diagonal + change * work[k] * work[k];
-            if pivot < 1e-15 then
-              valid := false;
-              return;
-            end if;
-            column[k] := sqrt(pivot);
-            ratio := column[k] / diagonal;
-            inverseRatio := 1 / ratio;
-            projection := work[k] / diagonal;
-            for i in k+1:n loop
-              entry := (column[i] + change * projection * work[i]) * inverseRatio;
-              work[i] := ratio * work[i] - projection * entry;
-              column[i] := entry;
-            end for;
-            factor[k,:] := column;
-          end if;
-        end for;
+        (factor,valid) := updateRankOne(factor,jacobian[row,:]*sqrt(1/regularization[row]),rowChange[row]);
+        if not valid then
+          return;
+        end if;
       end if;
     end for;
   end updateNewtonFactor;
@@ -640,11 +652,36 @@ protected
     nextMassCorrection := massCorrection + alpha * massDirection;
   end newtonStep;
 
+  function factorColumn "Build one column using the preceding columns of the transposed factor"
+    input Real previous[:, size(previous, 1)];
+    input Real row[size(previous,1)];
+    input Integer i;
+    input Real floor;
+    output Real column[size(previous,1)];
+  protected
+    Real value;
+  algorithm
+    column := zeros(size(row,1));
+    for j in 1:size(row,1) loop
+      if j <= i then
+        value := row[j];
+        for k in 1:j-1 loop
+          value := value - column[k] * (if j == i then column[k] else previous[k,j]);
+        end for;
+        if i == j then
+          assert(value > floor, "Unilateral constraint Newton system requires positive-definite mass");
+          column[i] := sqrt(value);
+        else
+          column[j] := value / previous[j,j];
+        end if;
+      end if;
+    end for;
+  end factorColumn;
+
   function factorPositiveDefinite "Factor the lower triangle and return the transposed factor"
     input Real matrix[:, size(matrix, 1)];
     output Real upper[size(matrix, 1), size(matrix, 1)];
   protected
-    Real value;
     Real scale;
     Real workingEpsilon;
     Real one;
@@ -664,18 +701,7 @@ protected
     end for;
     floor := size(matrix, 1) * workingEpsilon * scale;
     for i in 1:size(matrix, 1) loop
-      for j in 1:i loop
-        value := matrix[i,j];
-        for k in 1:j-1 loop
-          value := value - upper[k,i] * upper[k,j];
-        end for;
-        if i == j then
-          assert(value > floor, "Unilateral constraint Newton system requires positive-definite mass");
-          upper[i,i] := sqrt(value);
-        else
-          upper[j,i] := value / upper[j,j];
-        end if;
-      end for;
+      upper[:,i] := factorColumn(upper,matrix[i,:],i,floor);
     end for;
   end factorPositiveDefinite;
 

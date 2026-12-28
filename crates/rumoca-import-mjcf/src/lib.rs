@@ -18,6 +18,7 @@ mod coordinates;
 pub mod mjb;
 mod preview;
 mod scene;
+mod shells;
 #[cfg(test)]
 mod tests;
 pub mod xml;
@@ -58,6 +59,7 @@ struct Profile {
     models: Vec<String>,
     contact_prefixes: Vec<String>,
     contact_suffix: String,
+    link_shells: Option<shells::Selection>,
     lidar: Option<String>,
     imu_sites: Vec<String>,
     optics: BTreeMap<String, [String; 2]>,

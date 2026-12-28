@@ -88,6 +88,8 @@ RevoluteArmatureTests
 MultiBodyLieTests
 FloatingGeometryTests
 CollisionTests
+BoxManifoldTests
+LinkContactTests
 RollingContactTests
 WorldObstacleContractTests
 YawBoxTests

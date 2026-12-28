@@ -30,7 +30,7 @@ Interacting contacts and friction require a coupled solve.</p>
     {0, 1, 2, 8},
     {1, 1, 1, 1},
     {2, 1, 2, 1},
-    {8, 1, 1, 0}}
+    {8, 1, 1, 4}}
     "Largest number of contact points of each pair of kinds; 0 marks a pair that is not supported";
 
   record ContactPoint "One contact point between a shape a and a shape b; a pair function returns its points in a fixed order, so a point's position is its feature"
@@ -1318,27 +1318,33 @@ public
     end if;
   end contactSoftplus;
 
+  function forceAtGap "Contact force in the world frame from a signed gap and unit normal"
+    input Real gap(unit="m");
+    input Real n[3];
+    input Real v[3](each unit="m/s");
+    input Real k(unit="N/m"), d(unit="s/m"), mu, eps(unit="m"), v_eps(unit="m/s");
+    output Real f[3](each unit="N");
+  protected
+    Real vn(unit="m/s"), vt[3](each unit="m/s"), fn(unit="N"), speed(unit="m/s");
+  algorithm
+    if gap < clearMargin * eps then
+      vn := v * n;
+      vt := v - vn * n;
+      fn := k * contactSoftplus(-gap, eps) * contactSoftplus(1 - d * vn, dampingSmoothing);
+      speed := sqrt(vt * vt + v_eps ^ 2);
+      f := fn * n - mu * fn * vt / speed;
+    else
+      f := zeros(3);
+    end if;
+  end forceAtGap;
+
   function contactForce "Force on shape a at its witness point: Hunt-Crossley normal force and regularized Coulomb friction"
     input ContactPoint point "The contact point";
     input Real v[3](each unit = "m/s") "Velocity of shape a's witness point relative to shape b's, world frame";
     input Material material "Material of the pair";
     output Real f[3](each unit = "N") "Force on shape a, world frame; shape b receives its opposite";
-  protected
-    Real vn(unit = "m/s") "Speed along the normal, positive when the shapes separate";
-    Real vt[3](each unit = "m/s") "Sliding velocity in the tangent plane";
-    Real fn(unit = "N") "Normal force";
-    Real speed(unit = "m/s") "Regularized sliding speed";
   algorithm
-    if point.gap < clearMargin * material.eps then
-      vn := v * point.n;
-      vt := v - vn * point.n;
-      fn := material.k * contactSoftplus(-point.gap, material.eps)
-        * contactSoftplus(1 - material.d * vn, dampingSmoothing);
-      speed := sqrt(vt * vt + material.v_eps ^ 2);
-      f := fn * point.n - material.mu * fn * vt / speed;
-    else
-      f := zeros(3);
-    end if;
+    f := forceAtGap(point.gap, point.n, v, material.k, material.d, material.mu, material.eps, material.v_eps);
     annotation(Documentation(info="<html><p>The normal load uses a regularized linear-penetration form of the impact model described by Hunt and Crossley (1975), <a href=\"https://doi.org/10.1115/1.3423596\">Coefficient of Restitution Interpreted as Damping in Vibroimpact</a>. Tangential friction is regularized by the slip-speed scale in the material.</p></html>"));
   end contactForce;
 
@@ -1456,6 +1462,26 @@ public
     material := Material(k = k[row], d = d[row], mu = mu[row], eps = eps[row], v_eps = v_eps[row]);
   end materialRow;
 
+  function finitePairWrenches "Resolve a finite shape pair, including multi-point box contacts"
+    input ShapeKind kindA,kindB;
+    input Real originA[3],originB[3],centreA[3],centreB[3];
+    input Real worldToA[3,3],worldToB[3,3],dimensionsA[3],dimensionsB[3];
+    input Real vA[3],vB[3],wA[3],wB[3];
+    input Material material;
+    output Real forceA[3],torqueA[3],forceB[3],torqueB[3];
+  protected
+    ContactPoint point;
+  algorithm
+    if kindA==ShapeKind.Box and kindB==ShapeKind.Box then
+      (forceA,torqueA,forceB,torqueB):=BoxManifold.wrenches(
+        originA,originB,centreA,centreB,worldToA,worldToB,dimensionsA,dimensionsB,
+        vA,vB,wA,wB,material);
+    else
+      point:=shapePair(kindA,originA,centreA,worldToA,dimensionsA,kindB,originB,centreB,worldToB,dimensionsB);
+      (forceA,torqueA,forceB,torqueB):=pairWrenches(point,vA,wA,vB,wB,material);
+    end if;
+  end finitePairWrenches;
+
   function bodiesWrench "Balanced forces and torques on two bodies from the contacts between their shapes"
     input Real r0A[3](each unit = "m") "Origin of body a's frame, world frame";
     input Real TA[3, 3] "World-to-frame rotation of body a";
@@ -1488,7 +1514,6 @@ public
     output Real fB[3](each unit = "N") "Force on body b, world frame: the opposite of fA";
     output Real tauB[3](each unit = "N.m") "Torque on body b about r0B, world frame";
   protected
-    ContactPoint point "The contact point of the pair of shapes at hand";
     Real wAWorld[3](each unit = "rad/s") "Angular velocity of body a, world frame";
     Real wBWorld[3](each unit = "rad/s") "Angular velocity of body b, world frame";
     Real fi[3](each unit = "N") "Force of one contact point on a";
@@ -1505,9 +1530,9 @@ public
     for i in 1:size(kindA, 1) loop
       for j in 1:size(kindB, 1) loop
         if collides[groupA[i], groupB[j]] then
-          point := shapePair(kindA[i], r0A, transpose(TA) * rA[i, :], shapeTA[i, :, :] * TA, sizeA[i, :],
-            kindB[j], r0B, transpose(TB) * rB[j, :], shapeTB[j, :, :] * TB, sizeB[j, :]);
-          (fi, taui, fj, tauj) := pairWrenches(point, v0A, wAWorld, v0B, wBWorld,
+          (fi, taui, fj, tauj) := finitePairWrenches(kindA[i], kindB[j], r0A, r0B,
+            transpose(TA) * rA[i, :], transpose(TB) * rB[j, :], shapeTA[i, :, :] * TA,
+            shapeTB[j, :, :] * TB, sizeA[i, :], sizeB[j, :], v0A, v0B, wAWorld, wBWorld,
             pairMaterial(materialRow(materialA[i], k, d, mu, eps, v_eps), materialRow(materialB[j], k, d, mu, eps, v_eps)));
           fA := fA + fi;
           tauA := tauA + taui;
@@ -1624,10 +1649,62 @@ public
       end if;
     elseif sphereBoundsOverlap(delta,radiusA,zeros(3),radiusB+margin) then
       evaluated:=true;
-      point:=shapePair(kindA,originA,centreA,worldToA,dimensionsA,kindB,originB,centreB,worldToB,dimensionsB);
-      (forceA,torqueA,forceB,torqueB):=pairWrenches(point,vA,wA,vB,wB,material);
+      (forceA,torqueA,forceB,torqueB):=finitePairWrenches(kindA,kindB,originA,originB,centreA,centreB,
+        worldToA,worldToB,dimensionsA,dimensionsB,vA,vB,wA,wB,material);
     end if;
   end boundedPairWrenches;
+
+  function accumulateShape "Add the remaining allowed pairs for one shape in world order"
+    input Real origin[:,3] "Body origins in world axes";
+    input Real velocity[size(origin,1),3],angularVelocity[size(origin,1),3] "Origin and angular velocities in world axes";
+    input ShapeKind kind[:];
+    input Integer owner[size(kind,1)] "One-based body frame index for each shape";
+    input Real dimensions[size(kind,1),3];
+    input Integer material[size(kind,1)],group[size(kind,1)];
+    input ShapeKind staticKind[:];
+    input Real staticR[size(staticKind,1),3],staticT[size(staticKind,1),3,3],staticSize[size(staticKind,1),3];
+    input Integer staticMaterial[size(staticKind,1)],staticGroup[size(staticKind,1)];
+    input Real k[:],d[size(k,1)],mu[size(k,1)],eps[size(k,1)],v_eps[size(k,1)];
+    input Boolean collides[:,:] "Symmetric shape group mask";
+    input Boolean bodyPairs[:,:] "Empty or one symmetric row per owner";
+    input Integer i "The first shape in every pair in this row";
+    input Real centre[size(kind,1),3],worldToShape[size(kind,1),3,3],radius[size(kind,1)],staticRadius[size(staticKind,1)];
+    input Real incomingForce[size(origin,1),3],incomingTorque[size(origin,1),3],incomingPairs;
+    output Real force[size(origin,1),3],torque[size(origin,1),3] "World-frame forces and torques about each origin";
+    output Real evaluatedPairs "Number of mask-eligible shape pairs surviving the broad phase, a diagnostic that creates no events";
+  protected
+    Real fa[3],ta[3],fb[3],tb[3];
+    Integer a,b;
+    Boolean evaluated;
+    Material pair;
+  algorithm
+    force:=incomingForce;
+    torque:=incomingTorque;
+    evaluatedPairs:=incomingPairs;
+    a:=owner[i];
+    for j in 1:size(kind,1) loop
+      b:=owner[j];
+      if j>i and a<>b and (if size(bodyPairs,1)==0 then true else bodyPairs[a,b]) and collides[group[i],group[j]] then
+        pair:=pairMaterial(materialRow(material[i],k,d,mu,eps,v_eps),materialRow(material[j],k,d,mu,eps,v_eps));
+        (fa,ta,fb,tb,evaluated):=boundedPairWrenches(kind[i],kind[j],origin[a,:],origin[b,:],centre[i,:],centre[j,:],
+          worldToShape[i,:,:],worldToShape[j,:,:],dimensions[i,:],dimensions[j,:],radius[i],radius[j],
+          velocity[a,:],velocity[b,:],angularVelocity[a,:],angularVelocity[b,:],pair);
+        force[a,:]:=force[a,:]+fa;torque[a,:]:=torque[a,:]+ta;
+        force[b,:]:=force[b,:]+fb;torque[b,:]:=torque[b,:]+tb;
+        evaluatedPairs:=evaluatedPairs+(if evaluated then 1 else 0);
+      end if;
+    end for;
+    for j in 1:size(staticKind,1) loop
+      if collides[group[i],staticGroup[j]] then
+        pair:=pairMaterial(materialRow(material[i],k,d,mu,eps,v_eps),materialRow(staticMaterial[j],k,d,mu,eps,v_eps));
+        (fa,ta,fb,tb,evaluated):=boundedPairWrenches(kind[i],staticKind[j],origin[a,:],staticR[j,:],centre[i,:],zeros(3),
+          worldToShape[i,:,:],staticT[j,:,:],dimensions[i,:],staticSize[j,:],radius[i],staticRadius[j],
+          velocity[a,:],zeros(3),angularVelocity[a,:],zeros(3),pair);
+        force[a,:]:=force[a,:]+fa;torque[a,:]:=torque[a,:]+ta;
+        evaluatedPairs:=evaluatedPairs+(if evaluated then 1 else 0);
+      end if;
+    end for;
+  end accumulateShape;
 
   function worldWrenches "Evaluate each allowed pair once and accumulate world-frame wrenches on its owning bodies"
     input Real origin[:,3] "Body origins in world axes";
@@ -1648,10 +1725,7 @@ public
   protected
     Real centre[size(kind,1),3],worldToShape[size(kind,1),3,3],radius[size(kind,1)],staticRadius[size(staticKind,1)];
     Real rotation[size(origin,1),3,3];
-    Real fa[3],ta[3],fb[3],tb[3];
-    Integer a,b;
-    Boolean evaluated;
-    Material pair;
+    Integer a;
   algorithm
     force:=zeros(size(origin,1),3);torque:=zeros(size(origin,1),3);evaluatedPairs:=0;
     for i in 1:size(origin,1) loop
@@ -1670,30 +1744,13 @@ public
     for i in 1:size(staticKind,1) loop
       staticRadius[i]:=shapeRadius(staticKind[i],staticSize[i,:]);
     end for;
+    // A separate function gives every row the same dependency graph.
+    // Carry the previous wrenches through it to retain the exact order of addition.
     for i in 1:size(kind,1) loop
-      a:=owner[i];
-      for j in 1:size(kind,1) loop
-        b:=owner[j];
-        if j>i and a<>b and (if size(bodyPairs,1)==0 then true else bodyPairs[a,b]) and collides[group[i],group[j]] then
-          pair:=pairMaterial(materialRow(material[i],k,d,mu,eps,v_eps),materialRow(material[j],k,d,mu,eps,v_eps));
-          (fa,ta,fb,tb,evaluated):=boundedPairWrenches(kind[i],kind[j],origin[a,:],origin[b,:],centre[i,:],centre[j,:],
-            worldToShape[i,:,:],worldToShape[j,:,:],dimensions[i,:],dimensions[j,:],radius[i],radius[j],
-            velocity[a,:],velocity[b,:],angularVelocity[a,:],angularVelocity[b,:],pair);
-          force[a,:]:=force[a,:]+fa;torque[a,:]:=torque[a,:]+ta;
-          force[b,:]:=force[b,:]+fb;torque[b,:]:=torque[b,:]+tb;
-          evaluatedPairs:=evaluatedPairs+(if evaluated then 1 else 0);
-        end if;
-      end for;
-      for j in 1:size(staticKind,1) loop
-        if collides[group[i],staticGroup[j]] then
-          pair:=pairMaterial(materialRow(material[i],k,d,mu,eps,v_eps),materialRow(staticMaterial[j],k,d,mu,eps,v_eps));
-          (fa,ta,fb,tb,evaluated):=boundedPairWrenches(kind[i],staticKind[j],origin[a,:],staticR[j,:],centre[i,:],zeros(3),
-            worldToShape[i,:,:],staticT[j,:,:],dimensions[i,:],staticSize[j,:],radius[i],staticRadius[j],
-            velocity[a,:],zeros(3),angularVelocity[a,:],zeros(3),pair);
-          force[a,:]:=force[a,:]+fa;torque[a,:]:=torque[a,:]+ta;
-          evaluatedPairs:=evaluatedPairs+(if evaluated then 1 else 0);
-        end if;
-      end for;
+      (force,torque,evaluatedPairs):=accumulateShape(origin,velocity,angularVelocity,
+        kind,owner,dimensions,material,group,staticKind,staticR,staticT,staticSize,
+        staticMaterial,staticGroup,k,d,mu,eps,v_eps,collides,bodyPairs,i,
+        centre,worldToShape,radius,staticRadius,force,torque,evaluatedPairs);
     end for;
   end worldWrenches;
 

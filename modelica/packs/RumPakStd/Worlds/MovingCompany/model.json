@@ -1,0 +1,7 @@
+{
+  "name": "Moving Company",
+  "tags": ["Indoor"],
+  "spawnPoints": [
+    {"id":"approach","label":"Stair approach","positionENU":[-1.35,0,0],"heading":0}
+  ]
+}

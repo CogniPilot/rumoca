@@ -1,0 +1,43 @@
+* {box-sizing:border-box}
+body {margin:0; overflow:hidden; background:#eef1f3; font:500 14px system-ui,sans-serif; color:#223949}
+canvas {display:block; width:100vw; height:100dvh; touch-action:none; cursor:grab; outline:none}
+canvas:active {cursor:grabbing}
+header,aside,nav,output {display:flex; position:fixed; align-items:center}
+header,aside {top:24px}
+header {left:28px; gap:10px; font-size:17px; letter-spacing:-.04em; height:42px}
+header span {padding-left:16px; margin-left:6px; border-left:1px solid #8c9aa699; font-size:15px; letter-spacing:-.015em}
+aside {right:28px; gap:8px}
+button {color:inherit; font:inherit; border:0; cursor:pointer; background:none; border-radius:99px; height:40px}
+aside button,nav,output {background:#ffffffdc; border:1px solid #fffffffc; box-shadow:0 4px 15px #1d354316,0 1px 3px #1525350d; backdrop-filter:blur(16px)}
+aside button {width:42px;height:42px; display:grid; place-items:center}
+svg {fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; width:20px}
+nav,output {left:50%; transform:translateX(-50%); border-radius:32px; padding:5px; bottom:28px}
+nav button {padding:0 22px; font-size:14px; letter-spacing:-.015em}
+button:hover {background:#e0e7eb}
+button[aria-pressed="true"] {background:#1d3749; color:white}
+output {bottom:49%; padding:12px 20px}
+[hidden],.clean header,.clean nav,.clean aside {display:none}
+@media(max-width:600px) {header {left:14px} header span {display:none} aside {right:14px} nav button {padding:0 13px} nav {bottom:15px}}
+#dimensions {position:fixed;top:84px;right:28px;border-radius:16px;padding:15px 19px;background:#fffffff2;box-shadow:0 6px 24px #1d354315}
+header {padding:4px 14px 4px 6px;border-radius:15px;background:#f8fafcec;box-shadow:0 2px 8px #1e31400c}
+nav {white-space:nowrap}
+.clean #dimensions {display:none}
+@media(max-width:670px){header span{display:none}nav button{font-size:12px;padding:0 10px}}
+nav.lift-controls {display:grid;gap:8px;bottom:20px;padding:16px 20px 12px;width:min(475px,94vw);border-radius:22px;font-size:14px}
+.lift-row,.lift-metrics {display:flex;align-items:center;gap:8px;justify-content:space-between}
+.lift-row span,.lift-metrics,.lift-row a {font-size:12px;color:#516575}
+.lift-row a {margin-left:auto;color:#036470;font-weight:600;text-underline-offset:3px}
+.lift-row button {font-size:13px;padding:0 15px;height:34px}
+.lift-row input {flex:1;accent-color:#116875;min-width:20px;cursor:pointer}
+.lift-row select {border:none;border-radius:10px;padding:6px;background:#e7eef1;color:#163448}
+.lift-metrics {padding:8px 0;border-block:1px solid #ccd7df;font-variant-numeric:tabular-nums}
+.lift-metrics b {color:#14374a;display:block;line-height:1.45;font-size:16px}
+.lift-row #play-lift {background:#116875;color:white;width:78px}
+.clean nav.lift-controls {display:none}
+@media(max-width:500px),(max-height:575px){
+  nav.lift-controls {font-size:12px;bottom:8px;gap:4px;padding:10px}
+  .lift-row span,.lift-metrics,.lift-row a {font-size:10px}
+  .lift-metrics {padding:4px 0}
+  .lift-row button {padding:0 9px}
+  .lift-metrics b {font-size:13px}
+}

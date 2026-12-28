@@ -1,0 +1,9 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_PROBE" %}
+{%- set reverse_operators = ["FINGER","SUPPORT","TRANSFER"] %}
+{%- set signatures = [
+    ("SUPPORT", ["real","real","real"], [[9],[6],[]], "real", [4], false),
+    ("TRANSFER", ["real","real","real"], [[2],[3],[3]], "real", [3], false),
+    ("FINGER", ["real","real"], [[9],[6]], "real", [4], false)
+] %}

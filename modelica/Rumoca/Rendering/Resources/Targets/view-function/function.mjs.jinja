@@ -1,0 +1,32 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set algebraic = solve_blocks.continuous.algebraic_assignments %}
+{%- if not algebraic or solve.layout.p_scalars != 5 or solve.layout.y_scalars != 5 %}
+{{ fail("Expected five scalar inputs and five solved values for LevelOfDetail") }}
+{%- endif %}
+{%- set bind = namespace(near=none, threshold=none) %}
+{%- for name, slot in solve.layout.bindings | dictsort %}
+{%- if name == "nearWeight" %}{%- set bind.near = slot.Y.index %}{%- endif %}
+{%- if name == "threshold" %}{%- set bind.threshold = slot.Y.index %}{%- endif %}
+{%- endfor %}
+{% macro solve(language) -%}
+{%- set cfg = {"time": "time", "y": "y[{}]", "p": "p[{}]"} %}
+{%- for program in algebraic.scalar_plan.programs %}
+{%- set ops = algebraic.fallback_programs[loop.index0] %}
+{%- for target in program.output_indices %}
+{%- set expression = render_solve_row_output_wgsl(ops, loop.index0, cfg) | replace("rumoca_real_min(", "min(") | replace("rumoca_real_max(", "max(") %}
+  y[{{ target }}] = {{ expression }};
+{%- endfor %}
+{%- endfor %}
+{%- endmacro -%}
+// Generated from Rumoca.Rendering.LevelOfDetail. Rebuild with build-render-lod.mjs.
+const {min, max, floor} = Math;
+export function nearWeight(pixels, center, band) {
+  const p = [pixels, center, band, 0, 0], y = [];{{ solve("js") }}
+  return y[{{ bind.near }}];
+}
+export const pixelThreshold = `
+float lodThreshold(vec2 pixel) {
+  float p[5] = float[5](0.,0.,1.,pixel.x,pixel.y);
+  float y[5];{{ solve("glsl") }}
+  return y[{{ bind.threshold }}];
+}`;

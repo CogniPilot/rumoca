@@ -1,0 +1,19 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set real_format = "binary32" %}
+{%- set prefix = "RMC_TARGET" %}
+{%- set reverse_operators = ["STEP","ACTOR","OBSERVE"] %}
+{%- set signatures = [
+    ("NORM", ["real"], [[2]], "real", [], false),
+    ("LIMIT", ["real","real","real"], [[],[],[]], "real", [], false),
+    ("RMS", ["real","real","integer","integer"], [[],[],[],[]], "real", [], false),
+    ("GAIN", ["real","real"], [[],[]], "real", [], false),
+    ("COORD", ["real","real","real","real","real","real"], [[],[],[],[],[],[]], "real", [2], false),
+    ("CLIP", ["real","real","real"], [[2],[],[]], "real", [2], false),
+    ("ACTOR", ["real","real"], [[75],[8]], "real", [2], false),
+    ("OBSERVE", ["real","real"], [[4],[9]], "real", [8], false),
+    ("STEP", ["real","real","real"], [[4],[9],[2]], "real", [9], false),
+    ("ACT", ["real","real","real"], [[75],[8],[2]], "real", [4], false),
+    ("GRADIENT", ["real","real","real","real"], [[75],[8],[4],[2]], "real", [75], false),
+    ("ADVANTAGE", ["real"], [[4]], "real", [2], false),
+    ("UPDATE", ["real","real","real","real","real"], [[3],[],[],[],[]], "real", [3], false)
+] %}

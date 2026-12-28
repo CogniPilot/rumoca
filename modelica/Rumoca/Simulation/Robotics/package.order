@@ -6,6 +6,7 @@ SensedSlot
 Motion
 ShellPort
 ShellSlot
+LinkContact
 ObstacleBoxesPort
 ObstacleBoxesSlot
 CollidablePort

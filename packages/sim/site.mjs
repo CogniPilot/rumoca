@@ -8,6 +8,7 @@ import {citiesSourcePack, withBuiltinLibrary} from '../../modelica/packs/assembl
 import {splitLocators} from './split-files.mjs';
 import {addSessions} from './session-pack.mjs';
 import {worlds} from './viewer/worlds.mjs';
+import {movingCompany} from './moving-company.mjs';
 import {modelMetadata} from '../../modelica/packs/model-metadata.mjs';
 
 // What /sim is made of. The development server answers requests from this
@@ -234,6 +235,7 @@ export async function describeSite({ocean, generated, runtime, microduck, actorS
   // (viewer-provenance.json), replaces the checkout's file of the same path.
   for (const path of await filesUnder(shell)) add(path, {source: 'sim', file: join(shell, path)});
   add('favicon.svg', {source: 'sim', file: simIcon});
+  add('moving-company.json', {source: 'sim', text: async () => JSON.stringify(await movingCompany())});
   const kernels = join(packageDir, '../../modelica/Rumoca/Rendering/Resources/Generated');
   for (const name of await readdir(kernels)) {
     if (name.endsWith('.wgsl')) add('assets/modelica-render/' + name, {source: 'sim', file: join(kernels, name)});

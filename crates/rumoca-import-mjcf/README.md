@@ -61,6 +61,13 @@ keeps robot-specific names and view offsets in the entity.
 
 - `source` names the package containing a `Geometry` record derived from the
   floating tree. Each entry in `models` names a class accepting `rig=Data()`.
+- `link_shells` selects a single explicit geometry per named body in the
+  specified `class`. List bodies in `boxes` and `rounded_cylinders`. Each
+  cylinder becomes an inscribed capsule with its original axis, radius and
+  tip-to-tip length. The rounded end leaves space near the flat rim.
+  The exporter rejects missing or ambiguous shapes, repeated owners, short
+  cylinders and `fromto` placement. This opt-in binding requires a receiving
+  geometry record with the fields in [Geometry.mo](../../modelica/packs/RumPakStd/Entities/AgibotA3Ultra/Geometry.mo).
 - `contact_prefixes` and `contact_suffix` select collision spheres by name.
   Without filters the importer includes all spheres outside the visual class.
 - `imu_sites` orders the selected sites. `optics` maps visual mesh names to

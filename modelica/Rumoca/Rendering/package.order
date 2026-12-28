@@ -8,6 +8,7 @@ StraightEdgeCoverage
 VisibilityEdge
 MeshEdgeSample
 LayeredTrianglePixel
+LevelOfDetail
 ViewportVertex
 OceanEnvironment
 OceanSky

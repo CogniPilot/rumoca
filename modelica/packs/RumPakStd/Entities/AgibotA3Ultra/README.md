@@ -35,6 +35,19 @@ MJCF. The first six effort channels are world-linear and body-angular root
 efforts. The remaining channels follow MJCF traversal order with dependent
 finger joints omitted.
 
+## Hand contact frames
+
+The P1 profile also exports both palm boxes, four thumb boxes and 18
+cylinders represented by inscribed capsules. These 24 shapes reference
+moving links in the same order as the imported tree. They omit wrist
+flanges, mesh collisions and hand self-contact. A cylinder and its
+inscribed capsule differ at the rim.
+
+[Moving Company](../../Worlds/MovingCompany/Resources/README.md) uses the
+frames to transfer carton forces and torques through coupled finger
+joints to the floating base. The velocity task still uses its usual
+contact set.
+
 ## Ocean preview
 
 The imported geometry can drive `PosePreview` for a kinematic inspection of

@@ -70,6 +70,44 @@ fn dependent_limits_and_inertia_use_the_reduced_coordinate() {
     assert_eq!(data["multiplicity"][34], 2.);
 }
 
+fn link_shells(source: &str) -> Result<Value> {
+    let profile = serde_json::from_value(json!({
+        "source": "Robot",
+        "link_shells": {
+            "class": "collision",
+            "boxes": ["upper"],
+            "rounded_cylinders": ["lower"]
+        }
+    }))?;
+    let doc = Document::parse(source)?;
+    let root = doc.root_element();
+    let mut tree = Tree::read(root)?;
+    scene::build(root, &mut tree, &profile, "test", false)?;
+    Ok(tree.data)
+}
+
+#[test]
+fn shell_axes_and_link_indices_follow_the_floating_tree() {
+    let box_geom = r#"<geom class="collision" type="box" size=".1 .2 .3" pos=".05 0 0"/>"#;
+    let finger = r#"<geom class="collision" type="cylinder" size=".007 .017" quat=".5 .5 .5 .5"/>"#;
+    let source = ARM
+        .replace("<site", &format!("{box_geom}<site"))
+        .replace("<geom name", &format!("{finger}<geom name"));
+    let data = link_shells(&source).unwrap();
+    assert_eq!(data["shellBody"], json!([2, 3]));
+    assert_eq!(data["shellBox"], json!([true, false]));
+    assert_eq!(data["shellR"][0], json!([0.05, 0., 0.]));
+    assert_eq!(data["shellT"][1][0], json!([1., 0., 0.]));
+    assert_eq!(data["shellSize"][0], json!([0.1, 0.2, 0.3]));
+    assert!((data["shellSize"][1][1].as_f64().unwrap() - 0.010).abs() < 1e-12);
+    assert!(link_shells(&source.replace(finger, "")).is_err());
+    assert!(link_shells(&source.replace(finger, &finger.repeat(2))).is_err());
+    assert!(link_shells(&source.replace(".007 .017", ".007 .004")).is_err());
+    assert!(
+        link_shells(&source.replace("size=\".007", "fromto=\"0 0 0 0 0 1\" size=\".007")).is_err()
+    );
+}
+
 #[test]
 fn only_present_mounts_are_bound() {
     let profile = Profile {

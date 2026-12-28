@@ -194,6 +194,13 @@ pub(super) fn build(
     export: bool,
 ) -> Result<Value> {
     let spheres = contacts(tree, profile)?;
+    if let Some(selection) = &profile.link_shells {
+        ensure!(
+            profile.source.is_some(),
+            "link shells require a receiving Geometry record"
+        );
+        selection.bind(tree)?;
+    }
     let sensors = sensor_bindings(tree, profile)?;
     if !export {
         return Ok(Value::Null);
