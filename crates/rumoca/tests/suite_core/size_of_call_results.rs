@@ -53,3 +53,43 @@ fn size_of_a_call_result_is_its_static_extent() {
         assert!((result.data[index][sample] - (time + 2.0)).abs() < 1e-12);
     }
 }
+
+#[test]
+fn a_colon_result_uses_the_specialized_shapes_of_concatenated_calls() {
+    let source = r#"
+function twice
+  input Real x[:];
+  output Real y[size(x,1)];
+algorithm
+  y := x + x;
+end twice;
+
+function pack
+  input Real x[:];
+  output Real y[:];
+algorithm
+  y := cat(1, {1.0}, twice(x), x);
+end pack;
+
+model PackedValues
+  Real a[3] = pack({time});
+  Real b[5] = pack({time, time + 1});
+end PackedValues;
+"#;
+    let compiled = Compiler::new()
+        .model("PackedValues")
+        .compile_str(source, "PackedValues.mo")
+        .expect("each call sizes its own concatenation");
+    let result = simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default())
+        .expect("the fixed concatenations should simulate");
+    for (name, scale, offset) in [("a[2]", 2.0, 0.0), ("b[3]", 2.0, 2.0), ("b[5]", 1.0, 1.0)] {
+        let index = result
+            .names
+            .iter()
+            .position(|v| v == name)
+            .expect("visible element");
+        for (time, value) in result.times.iter().zip(&result.data[index]) {
+            assert!((value - (scale * time + offset)).abs() < 1e-12, "{name}");
+        }
+    }
+}

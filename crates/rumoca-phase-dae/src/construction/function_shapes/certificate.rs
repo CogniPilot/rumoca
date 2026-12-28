@@ -327,6 +327,10 @@ fn whole_value_shape(
     for source in sources {
         let inferred = if let Some(axes) = values.runtime_expression_axes(source)? {
             FunctionValueShape::Runtime(axes)
+        } else if is_concatenation(source) {
+            // MLS §10.4 and §12.4.5: the lengths being concatenated can
+            // depend on the specialized shapes of nested calls.
+            projected_expression_shape(flat, analysis, source, values)?
         } else if let Some(shape) = ordinary_call_result_shape(flat, analysis, source, values)? {
             shape
         } else {
@@ -349,6 +353,14 @@ fn whole_value_shape(
         proven = Some(shape);
     }
     Ok(proven)
+}
+
+fn is_concatenation(source: &Expression) -> bool {
+    match source {
+        Expression::Array { kind, .. } => kind.concatenation_axis().is_some(),
+        Expression::BuiltinCall { function, .. } => *function == BuiltinFunction::Cat,
+        _ => false,
+    }
 }
 
 fn ordinary_call_result_shape(
@@ -394,7 +406,7 @@ fn projected_result(
 /// The caller's shape is needed before its body can issue call occurrences.
 /// Project each nested call using the ordinary expression rules, suspending
 /// the caller on the first result that still needs a certificate.
-fn argument_shape(
+fn projected_expression_shape(
     flat: &flat::Model,
     analysis: &FunctionShapeAnalysis,
     expression: &Expression,
@@ -439,7 +451,7 @@ fn certify_result_call<'analysis>(
     reject_function_partial_application(Some(callee.inputs.len()), name, args, span)?;
     let inputs = args
         .iter()
-        .map(|argument| argument_shape(flat, analysis, argument, values))
+        .map(|argument| projected_expression_shape(flat, analysis, argument, values))
         .collect::<Result<Vec<_>, _>>()?;
     let input_values = analysis.proven_input_values(name.var_name(), args, values);
     let call = project_regular_call(name, callee, &inputs, &input_values, span)?;
