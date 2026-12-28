@@ -801,7 +801,7 @@ fn lower_algorithm_if<'dae>(
             .expect("analysis proves algorithm condition provenance");
         let guard = algorithm_if_guard(
             construction,
-            owner.parent,
+            owner,
             available,
             owner_clock,
             condition_span,
@@ -1037,14 +1037,14 @@ fn algorithm_ssa_value<'dae>(
 
 fn algorithm_if_guard<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
-    parent: Option<EventGuard<'dae>>,
+    owner: AlgorithmOwner<'dae>,
     available: dae::ConditionId<'dae>,
     owner_clock: Option<dae::ClockId<'dae>>,
     provenance_span: Span,
     span: Span,
 ) -> Result<EventGuard<'dae>, dae::DaeConstructionError> {
     let branch_provenance = dae::DaeProvenance::source(provenance_span)?;
-    match parent {
+    match owner.parent {
         Some(parent) => Ok(EventGuard {
             trigger: parent.trigger,
             condition: combine_conditions(construction, parent.condition, available, false, span)?,
@@ -1058,7 +1058,13 @@ fn algorithm_if_guard<'dae>(
             statement: parent.statement,
         }),
         None => Ok(EventGuard {
-            trigger: available,
+            // MLS §11.2.6: an ordinary if selects an arm every time the
+            // section executes. Only a clock supplies a separate activation.
+            trigger: if owner_clock.is_some() {
+                available
+            } else {
+                owner.unconditional.trigger
+            },
             condition: available,
             owner_clock,
             branch_provenance,
@@ -1094,7 +1100,7 @@ fn lower_algorithm_else<'dae>(
         Some(previous) => negate_condition(construction, previous, span)?,
         None => always_condition(construction, span)?,
     };
-    let guard = algorithm_if_guard(construction, owner.parent, available, None, span, span)?;
+    let guard = algorithm_if_guard(construction, owner, available, None, span, span)?;
     lower_algorithm_statements(
         construction,
         discrete_values,

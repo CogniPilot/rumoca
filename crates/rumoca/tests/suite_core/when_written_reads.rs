@@ -477,6 +477,34 @@ end Probe;
 }
 
 #[test]
+fn a_true_if_keeps_reading_new_values_while_a_when_holds_its_sample() {
+    for (keyword, expected) in [("if", 12.), ("when", 3.)] {
+        let result = simulate_section(&format!(
+            r#"
+model Probe
+  Integer memory(start=1, fixed=true);
+  Integer readback(start=-1, fixed=true);
+algorithm
+  if initial() then
+    memory := 2;
+  end if;
+  if time >= 0.25 then
+    memory := 11;
+  end if;
+  {keyword} time >= 0.125 then
+    readback := memory + 1;
+  end {keyword};
+end Probe;
+"#,
+        ));
+        let values = column(&result, "readback");
+        assert_eq!(values[0], -1.);
+        assert!(values.contains(&3.));
+        assert_eq!(values.last(), Some(&expected), "{keyword}");
+    }
+}
+
+#[test]
 fn a_discrete_assignment_sequence_publishes_both_final_values() {
     let result = simulate_section(
         r#"
