@@ -181,6 +181,7 @@ pub(crate) fn simulate_artifact(
     instance_name: &'static str,
     integrator: IntegratorFactory,
     observation: Option<&SettingsCollector>,
+    schedule: Option<&rumoca_solver::InputSchedule>,
 ) -> Result<SimResult, SimError> {
     crate::backend_options::validate_for_backend(opts, integrator.backend)?;
     let execution_backend =
@@ -212,8 +213,43 @@ pub(crate) fn simulate_artifact(
         Some(work.clone()),
     )?;
     let mut session = host.into_session_with_numerical_observation(plugin, writer)?;
-    session.run_to_stop(&mut cursor)?;
+    run_batch_to_stop(&mut session, &mut cursor, opts, schedule)?;
     Ok(with_work_counts(session.finish(), &work))
+}
+
+/// Drive a batch session to its stop time. Without a schedule this is the
+/// session's own `run_to_stop` and nothing else. With one, each breakpoint
+/// inside the run is applied as an input event at its exact time; the output
+/// cursor spans every segment, so the trace is one run's trace, and a row that
+/// falls on a breakpoint records the left limit (the value held before the
+/// change).
+pub(crate) fn run_batch_to_stop(
+    session: &mut MeSimulationSession<'_, '_>,
+    cursor: &mut rumoca_solver::fmi_me::MeOutputCursor,
+    opts: &SimOptions,
+    schedule: Option<&rumoca_solver::InputSchedule>,
+) -> Result<(), SimError> {
+    let Some(schedule) = schedule else {
+        session.run_to_stop(cursor)?;
+        return Ok(());
+    };
+    for point in schedule.events_within(opts.t_start, opts.t_end) {
+        if matches!(
+            session.advance_to(point.time, cursor)?,
+            rumoca_solver::fmi_me::MeAdvanceOutcome::Terminated
+                | rumoca_solver::fmi_me::MeAdvanceOutcome::ReachedStop
+        ) {
+            return Ok(());
+        }
+        let values: Vec<(&str, f64)> = point
+            .values
+            .iter()
+            .map(|(name, value)| (name.as_str(), *value))
+            .collect();
+        session.set_inputs(&values)?;
+    }
+    session.run_to_stop(cursor)?;
+    Ok(())
 }
 
 pub(crate) fn default_step_size(opts: &SimOptions) -> f64 {

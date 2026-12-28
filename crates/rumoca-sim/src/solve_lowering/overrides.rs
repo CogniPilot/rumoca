@@ -193,6 +193,32 @@ pub(super) fn initial_input_values(
     Ok(values)
 }
 
+/// The options a run with an input schedule lowers with: the values the
+/// schedule holds at `t_start` join the initial inputs, an explicit initial
+/// input winning over a scheduled one. A name the schedule writes only mid-run
+/// is rejected here, before any solve, rather than at the input event that
+/// would first apply it.
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
+pub(crate) fn options_with_scheduled_start_inputs(
+    model: &dae::Dae,
+    opts: &SimOptions,
+    schedule: &rumoca_solver::InputSchedule,
+) -> Result<SimOptions, SimulationDiagnosticError> {
+    let input_names = input_scalar_names(model);
+    if let Some(name) = schedule
+        .input_names()
+        .find(|name| !input_names.contains(*name))
+    {
+        return Err(invalid(format!("`{name}` is not an input of this model")));
+    }
+    let mut initial_inputs = schedule.values_at_start(opts.t_start);
+    initial_inputs.extend(opts.initial_inputs.iter().cloned());
+    Ok(SimOptions {
+        initial_inputs,
+        ..opts.clone()
+    })
+}
+
 fn record_parameter_names(
     variable: dae::VariableView<'_>,
     tunable_names: &mut HashSet<String>,

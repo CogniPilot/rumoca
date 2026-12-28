@@ -32,20 +32,21 @@ pub mod algorithm_block {
 }
 
 pub use rumoca_solver::{
-    BackendOptions, BackendOptionsError, DataSeries, HotpathStatsSnapshot, NumericalBackend,
-    ObjectiveGradient, ProjectionFallback, ProjectionFallbackCounts, ProjectionFallbackReport,
-    ProjectionSite, RunningKind, RunningTerm, RuntimeProgressSnapshot, RuntimeStopSchedule,
-    RuntimeTraceContext, SimBackend, SimExecutionEngine, SimExecutionPolicy, SimExecutionReceipt,
-    SimNativeDecline, SimNativeRefusal, SimOptions, SimPacingMode, SimResult, SimSolverMode,
-    SimVariableMeta, SimulationRequestSummary, SimulationRunMetrics, SolverDeadlineGuard,
-    TerminalTerm, TimeoutBudget, TimeoutExceeded, TrajectoryObjective,
-    build_simulation_metrics_value, build_simulation_payload, fmi_me::MeWorkCounts,
-    fmi_me::take_native_declines, is_solver_timeout_panic, panic_on_expired_solver_deadline,
-    projection_fallbacks, projection_fallbacks_value, reset_projection_fallbacks,
-    reset_step_counts, run_timeout_result, run_timeout_step, run_timeout_step_result,
-    runtime_progress_snapshot, shared_value_proof_failures, step_counts,
-    stop_time_reached_with_tol, time_advanced_with_tol, time_match_with_tol, trace_runtime_done,
-    trace_runtime_progress, trace_runtime_start, trace_runtime_step_fail, trace_runtime_timeout,
+    BackendOptions, BackendOptionsError, DataSeries, HotpathStatsSnapshot, InputBreakpoint,
+    InputSchedule, NumericalBackend, ObjectiveGradient, ProjectionFallback,
+    ProjectionFallbackCounts, ProjectionFallbackReport, ProjectionSite, RunningKind, RunningTerm,
+    RuntimeProgressSnapshot, RuntimeStopSchedule, RuntimeTraceContext, SimBackend,
+    SimExecutionEngine, SimExecutionPolicy, SimExecutionReceipt, SimNativeDecline,
+    SimNativeRefusal, SimOptions, SimPacingMode, SimResult, SimSolverMode, SimVariableMeta,
+    SimulationRequestSummary, SimulationRunMetrics, SolverDeadlineGuard, TerminalTerm,
+    TimeoutBudget, TimeoutExceeded, TrajectoryObjective, build_simulation_metrics_value,
+    build_simulation_payload, fmi_me::MeWorkCounts, fmi_me::take_native_declines,
+    is_solver_timeout_panic, panic_on_expired_solver_deadline, projection_fallbacks,
+    projection_fallbacks_value, reset_projection_fallbacks, reset_step_counts, run_timeout_result,
+    run_timeout_step, run_timeout_step_result, runtime_progress_snapshot,
+    shared_value_proof_failures, step_counts, stop_time_reached_with_tol, time_advanced_with_tol,
+    time_match_with_tol, trace_runtime_done, trace_runtime_progress, trace_runtime_start,
+    trace_runtime_step_fail, trace_runtime_timeout,
 };
 
 macro_rules! scheduled_executor_items {
@@ -271,6 +272,42 @@ fn simulate_with_observation(
 #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub use simulate_with_diagnostics as simulate_dae_with_diagnostics;
 
+/// Simulate with piecewise-constant (zero-order-hold) inputs.
+///
+/// The values `schedule` holds at `opts.t_start` initialize the inputs (an
+/// explicit `opts.initial_inputs` entry wins); every breakpoint inside the run
+/// is applied as an input event at its exact time. An empty schedule is
+/// [`simulate_with_diagnostics`] itself.
+///
+/// The schedule is an argument of this entry and not a simulation option, so
+/// no other caller carries or checks one.
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
+pub fn simulate_with_input_schedule(
+    dae_model: &dae::Dae,
+    opts: &SimOptions,
+    schedule: &InputSchedule,
+) -> Result<SimResult, SimulationDiagnosticError> {
+    if schedule.is_empty() {
+        return simulate_with_diagnostics(dae_model, opts);
+    }
+    backend_options::validate(opts)?;
+    let opts = &solve_lowering::options_with_scheduled_start_inputs(dae_model, opts, schedule)?;
+    let (artifact, execution_backend) =
+        solve_lowering::lower_runtime_fmi_artifact(dae_model, opts)?;
+    let schedule = Some(schedule);
+    match opts.solver_mode {
+        SimSolverMode::Auto => {
+            simulate_artifact_auto(artifact, opts, execution_backend, None, schedule)
+        }
+        SimSolverMode::RkLike | SimSolverMode::VelImplicit | SimSolverMode::FixedStep => {
+            simulate_artifact_rk45(artifact, opts, execution_backend, None, schedule)
+        }
+        SimSolverMode::Bdf => {
+            simulate_artifact_bdf(artifact, opts, execution_backend, None, schedule)
+        }
+    }
+}
+
 /// Simulate one already-constructed correlated FMI component, dispatching by
 /// `opts.solver_mode`.
 ///
@@ -291,11 +328,13 @@ pub fn simulate_fmi_component(
     let artifact =
         rumoca_solver::fmi_me::MeModelArtifact::new(component).with_execution_receipt(receipt);
     match opts.solver_mode {
-        SimSolverMode::Auto => simulate_artifact_auto(artifact, opts, execution_backend, None),
-        SimSolverMode::RkLike | SimSolverMode::VelImplicit | SimSolverMode::FixedStep => {
-            simulate_artifact_rk45(artifact, opts, execution_backend, None)
+        SimSolverMode::Auto => {
+            simulate_artifact_auto(artifact, opts, execution_backend, None, None)
         }
-        SimSolverMode::Bdf => simulate_artifact_bdf(artifact, opts, execution_backend, None),
+        SimSolverMode::RkLike | SimSolverMode::VelImplicit | SimSolverMode::FixedStep => {
+            simulate_artifact_rk45(artifact, opts, execution_backend, None, None)
+        }
+        SimSolverMode::Bdf => simulate_artifact_bdf(artifact, opts, execution_backend, None, None),
     }
 }
 
@@ -305,6 +344,7 @@ fn simulate_artifact_auto(
     opts: &SimOptions,
     execution_backend: Option<rumoca_solver::fmi_me::MeExecutionBackend>,
     observation: Option<&rumoca_solver::fmi_me::numerical_observation::SettingsCollector>,
+    schedule: Option<&InputSchedule>,
 ) -> Result<SimResult, SimulationDiagnosticError> {
     match bdf::select_auto_integrator_with_observation(
         &artifact,
@@ -315,14 +355,14 @@ fn simulate_artifact_auto(
     .map_err(SimulationDiagnosticError::from)?
     {
         bdf::SelectedAutoIntegrator::Bdf(Some(prepared)) => {
-            bdf::simulate_prepared_with_observation(&prepared, observation)
+            bdf::simulate_prepared_with_schedule(&prepared, observation, schedule)
                 .map_err(SimulationDiagnosticError::from)
         }
         bdf::SelectedAutoIntegrator::Bdf(None) => {
-            simulate_artifact_bdf(artifact, opts, execution_backend, observation)
+            simulate_artifact_bdf(artifact, opts, execution_backend, observation, schedule)
         }
         bdf::SelectedAutoIntegrator::RkLike => {
-            simulate_artifact_rk45(artifact, opts, execution_backend, observation)
+            simulate_artifact_rk45(artifact, opts, execution_backend, observation, schedule)
         }
     }
 }
@@ -333,8 +373,9 @@ fn simulate_artifact_auto(
     opts: &SimOptions,
     execution_backend: Option<rumoca_solver::fmi_me::MeExecutionBackend>,
     observation: Option<&rumoca_solver::fmi_me::numerical_observation::SettingsCollector>,
+    schedule: Option<&InputSchedule>,
 ) -> Result<SimResult, SimulationDiagnosticError> {
-    simulate_artifact_bdf(artifact, opts, execution_backend, observation)
+    simulate_artifact_bdf(artifact, opts, execution_backend, observation, schedule)
 }
 
 #[cfg(all(not(feature = "solver-bdf"), feature = "solver-rk45"))]
@@ -343,8 +384,9 @@ fn simulate_artifact_auto(
     opts: &SimOptions,
     execution_backend: Option<rumoca_solver::fmi_me::MeExecutionBackend>,
     observation: Option<&rumoca_solver::fmi_me::numerical_observation::SettingsCollector>,
+    schedule: Option<&InputSchedule>,
 ) -> Result<SimResult, SimulationDiagnosticError> {
-    simulate_artifact_rk45(artifact, opts, execution_backend, observation)
+    simulate_artifact_rk45(artifact, opts, execution_backend, observation, schedule)
 }
 
 #[cfg(feature = "solver-rk45")]
@@ -353,9 +395,16 @@ fn simulate_artifact_rk45(
     opts: &SimOptions,
     execution_backend: Option<rumoca_solver::fmi_me::MeExecutionBackend>,
     observation: Option<&rumoca_solver::fmi_me::numerical_observation::SettingsCollector>,
+    schedule: Option<&InputSchedule>,
 ) -> Result<SimResult, SimulationDiagnosticError> {
-    rk45::simulate_artifact_with_observation(artifact, opts, execution_backend, observation)
-        .map_err(SimulationDiagnosticError::from)
+    rk45::simulate_artifact_with_observation(
+        artifact,
+        opts,
+        execution_backend,
+        observation,
+        schedule,
+    )
+    .map_err(SimulationDiagnosticError::from)
 }
 
 #[cfg(all(
@@ -367,6 +416,7 @@ fn simulate_artifact_rk45(
     _opts: &SimOptions,
     _execution_backend: Option<rumoca_solver::fmi_me::MeExecutionBackend>,
     _observation: Option<&rumoca_solver::fmi_me::numerical_observation::SettingsCollector>,
+    _schedule: Option<&InputSchedule>,
 ) -> Result<SimResult, SimulationDiagnosticError> {
     Err(SimulationDiagnosticError::Solver(
         "rk-like solver requested, but this build does not include the rk45 backend".to_string(),
@@ -379,9 +429,16 @@ fn simulate_artifact_bdf(
     opts: &SimOptions,
     execution_backend: Option<rumoca_solver::fmi_me::MeExecutionBackend>,
     observation: Option<&rumoca_solver::fmi_me::numerical_observation::SettingsCollector>,
+    schedule: Option<&InputSchedule>,
 ) -> Result<SimResult, SimulationDiagnosticError> {
-    bdf::simulate_artifact_with_observation(artifact, opts, execution_backend, observation)
-        .map_err(SimulationDiagnosticError::from)
+    bdf::simulate_artifact_with_observation(
+        artifact,
+        opts,
+        execution_backend,
+        observation,
+        schedule,
+    )
+    .map_err(SimulationDiagnosticError::from)
 }
 
 #[cfg(all(
@@ -393,6 +450,7 @@ fn simulate_artifact_bdf(
     _opts: &SimOptions,
     _execution_backend: Option<rumoca_solver::fmi_me::MeExecutionBackend>,
     _observation: Option<&rumoca_solver::fmi_me::numerical_observation::SettingsCollector>,
+    _schedule: Option<&InputSchedule>,
 ) -> Result<SimResult, SimulationDiagnosticError> {
     Err(SimulationDiagnosticError::Solver(
         "BDF solver requested, but this build does not include the BDF backend".to_string(),
@@ -434,7 +492,7 @@ fn simulate_with_auto_diagnostics(
 ) -> Result<SimResult, SimulationDiagnosticError> {
     let (artifact, execution_backend) =
         solve_lowering::lower_runtime_fmi_artifact(dae_model, opts)?;
-    simulate_artifact_auto(artifact, opts, execution_backend, observation)
+    simulate_artifact_auto(artifact, opts, execution_backend, observation, None)
 }
 
 #[cfg(all(feature = "solver-bdf", not(feature = "solver-rk45")))]

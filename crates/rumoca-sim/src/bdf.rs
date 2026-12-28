@@ -25,9 +25,11 @@ const BDF_INTEGRATOR: crate::me_backend::IntegratorFactory = crate::me_backend::
 use crate::solve_lowering::SimulationDiagnosticError;
 use crate::{SimError, SimFailureStage};
 
-pub(crate) use numerical_observation::simulate_prepared_with_observation;
 use numerical_observation::{
     build_simulation_with_observation, check_prepared_component_with_observation,
+};
+pub(crate) use numerical_observation::{
+    simulate_prepared_with_observation, simulate_prepared_with_schedule,
 };
 
 // Native-backend composition for the BDF host goes through the ONE shared
@@ -267,7 +269,7 @@ fn simulate_artifact(
     opts: &rumoca_solver::SimOptions,
     execution_backend: Option<rumoca_solver::fmi_me::MeExecutionBackend>,
 ) -> Result<rumoca_solver::SimResult, SimError> {
-    simulate_artifact_with_observation(artifact, opts, execution_backend, None)
+    simulate_artifact_with_observation(artifact, opts, execution_backend, None, None)
 }
 
 pub(crate) fn simulate_artifact_with_observation(
@@ -275,10 +277,11 @@ pub(crate) fn simulate_artifact_with_observation(
     opts: &rumoca_solver::SimOptions,
     execution_backend: Option<rumoca_solver::fmi_me::MeExecutionBackend>,
     observation: Option<&SettingsCollector>,
+    schedule: Option<&rumoca_solver::InputSchedule>,
 ) -> Result<rumoca_solver::SimResult, SimError> {
     let prepared = instantiate_prepared_simulation(artifact, opts, execution_backend)
         .map_err(|error| error.at_stage(SimFailureStage::BackendBuild))?;
-    simulate_prepared_with_observation(&prepared, observation)
+    simulate_prepared_with_schedule(&prepared, observation, schedule)
 }
 
 fn simulate_prepared(prepared: &PreparedSimulation) -> Result<rumoca_solver::SimResult, SimError> {

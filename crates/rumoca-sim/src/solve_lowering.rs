@@ -57,6 +57,8 @@ pub use structure_report::{
 pub(crate) use fmi::{finish_runtime_fmi_artifact, lower_runtime_fmi_artifact};
 #[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
 pub(crate) use instance::SimulationInstance;
+#[cfg(any(feature = "solver-bdf", feature = "solver-rk45"))]
+pub(crate) use overrides::options_with_scheduled_start_inputs;
 pub use overrides::{
     lower_correlated_for_lanes, lower_correlated_for_native_execution_with_overrides,
     lower_correlated_for_simulation_with_call_arithmetic,
