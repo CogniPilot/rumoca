@@ -72,6 +72,14 @@ pub struct Component {
     /// None for built-in types (Real, Integer, Boolean, String).
     /// Populated during name resolution, used by instantiate phase for O(1) type lookup.
     pub type_def_id: Option<DefId>,
+    /// DefId of the package whose redeclarations a qualified type name sees
+    /// (`Lie.WithB` in `Lie.WithB.Element`), found from the scope that writes
+    /// it (MLS §5.3, §7.3): recorded when the package part names it from the
+    /// top level or the package inherits the type. None for a simple name, a
+    /// predefined type, a type its package declares under a relative or
+    /// imported name, or a package part only instantiation can select.
+    /// Populated during name resolution.
+    pub type_package_def_id: Option<DefId>,
     pub name: String,
     /// The token for the component name with exact source location
     pub name_token: Token,
@@ -229,6 +237,7 @@ impl Component {
             def_id: None,
             type_id: None,
             type_def_id: None,
+            type_package_def_id: None,
             name: String::new(),
             name_token: Token::default(),
             type_name: Name::default(),

@@ -246,6 +246,7 @@ impl<'tree, 'index, 'name> ClassDependencyCollector<'tree, 'index, 'name> {
         if let Some(type_def_id) = component.type_def_id {
             self.add_class_dep_by_def_id(type_def_id);
             self.collect_component_redeclare_slots(component, type_def_id);
+            self.collect_inheriting_type_package(component, type_def_id);
         }
         self.visit_component(component)?;
         if let Some(binding) = &component.binding {
@@ -255,6 +256,24 @@ impl<'tree, 'index, 'name> ClassDependencyCollector<'tree, 'index, 'name> {
             self.visit_subscript(shape)?;
         }
         Continue(())
+    }
+
+    /// Retain the package a qualified type name reaches its type through when
+    /// the type is inherited into it (MLS §5.3, §7.3): `WithB` in
+    /// `Lie.WithB.Element`, where `Element` is declared in `Generic` and
+    /// `WithB extends Generic(redeclare package Rotation = RotB)`. Without this
+    /// edge, pruning keeps `Element` and drops the redeclaration that gives it
+    /// its meaning. A package that lexically contains the type is already
+    /// retained with it.
+    fn collect_inheriting_type_package(&mut self, component: &ast::Component, type_def_id: DefId) {
+        if let Some(package) = component.type_package_def_id
+            && !self
+                .class_index
+                .def_ancestry(type_def_id)
+                .contains(&package)
+        {
+            self.add_class_dep_by_def_id(package);
+        }
     }
 
     /// Retain the exact declared member slot targeted by a component
