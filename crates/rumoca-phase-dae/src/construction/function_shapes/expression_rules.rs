@@ -126,20 +126,22 @@ pub(in crate::construction) fn call_free_target_shape(
 /// The result shape of one call, with its arguments shaped in `scope`: the
 /// environment of the call site, which inside an MLS §10.4.1 comprehension
 /// binds the comprehension indices.
-pub(super) type FunctionResultShape<'scope> = dyn FnMut(
+/// Construction can suspend a proof until a callee's result is available.
+/// Consumers of completed proofs have only the normal diagnostic channel.
+pub(super) type FunctionResultShape<'scope, E> = dyn FnMut(
         &rumoca_core::Reference,
         &[Expression],
         bool,
         &ShapeEnvironment,
         Span,
-    ) -> Result<FunctionValueShape, ToDaeError>
+    ) -> Result<FunctionValueShape, E>
     + 'scope;
 
-pub(super) fn expression_value_shape(
+pub(super) fn expression_value_shape<E: From<ToDaeError>>(
     expression: &Expression,
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
-) -> Result<FunctionValueShape, ToDaeError> {
+    function_result: &mut FunctionResultShape<'_, E>,
+) -> Result<FunctionValueShape, E> {
     if let Some(axes) = values.runtime_operand_axes(expression) {
         return Ok(FunctionValueShape::Runtime(axes.into()));
     }
@@ -188,31 +190,31 @@ fn reference_shape(
     apply_subscripts(shape, subscripts, values)
 }
 
-pub(super) fn expression_shape(
+pub(super) fn expression_shape<E: From<ToDaeError>>(
     expression: &Expression,
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
-) -> Result<ValueShape, ToDaeError> {
+    function_result: &mut FunctionResultShape<'_, E>,
+) -> Result<ValueShape, E> {
     let span = expression_span(expression)?;
     match expression {
         Expression::Literal { .. } => Ok(Vec::new()),
         Expression::VarRef {
             name, subscripts, ..
-        } => reference_shape(name, subscripts, values, span),
+        } => reference_shape(name, subscripts, values, span).map_err(E::from),
         Expression::Index {
             base, subscripts, ..
         } => {
             if let Some(axes) = values.runtime_expression_axes(base)? {
-                return runtime_selection_shape(&axes, subscripts, values, span);
+                return runtime_selection_shape(&axes, subscripts, values, span).map_err(E::from);
             }
             let shape = expression_shape(base, values, function_result)?;
-            apply_subscripts(shape, subscripts, values)
+            apply_subscripts(shape, subscripts, values).map_err(E::from)
         }
         Expression::Unary { rhs, .. } => expression_shape(rhs, values, function_result),
         Expression::Binary { op, lhs, rhs, .. } => {
             let lhs = expression_shape(lhs, values, function_result)?;
             let rhs = expression_shape(rhs, values, function_result)?;
-            binary_shape(op.clone(), lhs, rhs, span)
+            binary_shape(op.clone(), lhs, rhs, span).map_err(E::from)
         }
         Expression::BuiltinCall { function, args, .. } => {
             builtin_shape(*function, args, values, function_result, span)
@@ -227,8 +229,7 @@ pub(super) fn expression_shape(
             ..
         } if *is_constructor && name.as_str().starts_with("__rumoca_named_arg__.") => {
             let [value] = args.as_slice() else {
-                return Err(ToDaeError::unsupported_flat(
-                    "function shape proof",
+                return Err(invalid_shape(
                     "named argument wrapper must contain one value",
                     span,
                 ));
@@ -240,7 +241,9 @@ pub(super) fn expression_shape(
             args,
             is_constructor,
             ..
-        } => function_result(name, args, *is_constructor, values, span)?.into_fixed(span),
+        } => function_result(name, args, *is_constructor, values, span)?
+            .into_fixed(span)
+            .map_err(E::from),
         Expression::If {
             branches,
             else_branch,
@@ -266,7 +269,7 @@ pub(super) fn expression_shape(
             if let Some(plan) = super::super::affine_slices::plan(expression, values) {
                 return Ok(vec![plan.extent]);
             }
-            range_expression_shape(start, step.as_deref(), end, values, span)
+            range_expression_shape(start, step.as_deref(), end, values, span).map_err(E::from)
         }
         Expression::ArrayComprehension {
             expr,
@@ -285,7 +288,7 @@ pub(super) fn expression_shape(
             field_access_shape(expression, values, function_result, span)
         }
         Expression::Tuple { .. } | Expression::Empty { .. } | Expression::CallResult { .. } => {
-            Err(unshaped_expression_form(expression, span))
+            Err(unshaped_expression_form(expression, span).into())
         }
     }
 }
@@ -297,19 +300,19 @@ pub(super) fn expression_shape(
 /// structural access combines the recursively proven base shape with the exact
 /// trailing dimensions retained for its field `DefId`. Neither route recovers
 /// a field from spelling or from scalarized variable rows.
-fn field_access_shape(
+fn field_access_shape<E: From<ToDaeError>>(
     expression: &Expression,
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let plans = values
         .record_array_fields()
         .ok_or_else(|| unshaped_expression_form(expression, span))?;
     if let Some(plan) = plans.get(expression) {
         return match plan {
             RecordArrayFieldPlan::MaterializedCoordinate { shape, .. } => {
-                concrete_dimensions(shape, span, "record field coordinate")
+                concrete_dimensions(shape, span, "record field coordinate").map_err(E::from)
             }
             RecordArrayFieldPlan::Projection {
                 extents,
@@ -323,7 +326,7 @@ fn field_access_shape(
                     span,
                     "record field projection element",
                 )?);
-                apply_subscripts(projected, subscripts, values)
+                apply_subscripts(projected, subscripts, values).map_err(E::from)
             }
         };
     }
@@ -380,13 +383,13 @@ fn unshaped_expression_form(expression: &Expression, span: Span) -> ToDaeError {
     ToDaeError::unsupported_flat("function shape proof", detail, span)
 }
 
-fn string_conversion_shape(
+fn string_conversion_shape<E: From<ToDaeError>>(
     value: &Expression,
     format: &rumoca_core::StringConversionFormat,
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     if !expression_shape(value, values, function_result)?.is_empty() {
         return shape_mismatch(span);
     }
@@ -398,12 +401,12 @@ fn string_conversion_shape(
     Ok(Vec::new())
 }
 
-fn array_expression_shape(
+fn array_expression_shape<E: From<ToDaeError>>(
     elements: &[Expression],
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let Some(first) = elements.first() else {
         return Ok(vec![0]);
     };
@@ -422,13 +425,13 @@ fn array_expression_shape(
     Ok(std::iter::once(count).chain(child).collect())
 }
 
-fn promoted_concatenation_shape(
+fn promoted_concatenation_shape<E: From<ToDaeError>>(
     axis: usize,
     operands: &[Expression],
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let shapes = operands
         .iter()
         .map(|operand| expression_shape(operand, values, function_result))
@@ -441,7 +444,7 @@ fn promoted_concatenation_shape(
             shape
         })
         .collect::<Vec<_>>();
-    concatenate_proven_shapes(axis, &promoted, span)
+    concatenate_proven_shapes(axis, &promoted, span).map_err(E::from)
 }
 
 fn concatenate_proven_shapes(
@@ -450,8 +453,7 @@ fn concatenate_proven_shapes(
     span: Span,
 ) -> Result<ValueShape, ToDaeError> {
     let Some((first, rest)) = shapes.split_first() else {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
+        return Err(invalid_shape(
             "MLS §10.4.2.1 leaves an empty concatenation undefined",
             span,
         ));
@@ -487,14 +489,14 @@ fn concatenate_proven_shapes(
 /// fresh scalar that shadows any enclosing coordinate of the same flat name,
 /// and its shape is the same on every iteration because that scope binds the
 /// indices as scalars rather than as any particular value.
-fn comprehension_expression_shape(
+fn comprehension_expression_shape<E: From<ToDaeError>>(
     body: &Expression,
     indices: &[rumoca_core::ComprehensionIndex],
     filter: Option<&Expression>,
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let plan = specialized_comprehension_plan(indices, filter, values, span)?;
     let extents = plan.domain.extents().map_err(|error| {
         ToDaeError::unsupported_flat(
@@ -551,8 +553,7 @@ pub(super) fn reject_shape_call(
     _scope: &ShapeEnvironment,
     span: Span,
 ) -> Result<FunctionValueShape, ToDaeError> {
-    Err(ToDaeError::unsupported_flat(
-        "function shape proof",
+    Err(invalid_shape(
         format!(
             "dependent extents cannot call runtime function `{}`",
             name.as_str()
@@ -561,13 +562,13 @@ pub(super) fn reject_shape_call(
     ))
 }
 
-fn builtin_shape(
+fn builtin_shape<E: From<ToDaeError>>(
     function: BuiltinFunction,
     arguments: &[Expression],
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     if let Some(shape) = basic_builtin_shape(function, arguments, values, function_result, span) {
         return shape;
     }
@@ -580,8 +581,7 @@ fn builtin_shape(
             if shape.is_empty() {
                 Ok(shape)
             } else {
-                Err(ToDaeError::unsupported_flat(
-                    "function shape proof",
+                Err(invalid_shape(
                     format!("{} requires a scalar argument", function.name()),
                     span,
                 ))
@@ -607,6 +607,7 @@ fn builtin_shape(
                     span,
                 )
             })
+            .map_err(E::from)
             .and_then(|value| expression_shape(value, values, function_result)),
         BuiltinFunction::Integer => scalar_integer_shape(arguments, values, function_result, span),
         BuiltinFunction::Min | BuiltinFunction::Max if arguments.len() == 1 => Ok(Vec::new()),
@@ -647,9 +648,10 @@ fn builtin_shape(
                     span,
                 )
             })
+            .map_err(E::from)
             .and_then(|value| expression_shape(value, values, function_result)),
         BuiltinFunction::Interval | BuiltinFunction::FirstTick => {
-            scalar_interval_shape(arguments, span)
+            scalar_interval_shape(arguments, span).map_err(E::from)
         }
         // MLS §3.7.4.5 `semiLinear` returns `if x >= 0 then positiveSlope*x else
         // negativeSlope*x`, so its shape is the common shape of its operands.
@@ -662,30 +664,27 @@ fn builtin_shape(
         | BuiltinFunction::SemiLinear => {
             shared_operand_shape(function, arguments, values, function_result, span)
         }
-        _ => Err(ToDaeError::unsupported_flat(
-            "function shape proof",
+        _ => Err(invalid_shape(
             format!("{} has no exact checked shape rule", function.name()),
             span,
         )),
     }
 }
 
-fn fill_shape(
+fn fill_shape<E: From<ToDaeError>>(
     arguments: &[Expression],
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let [value, extents @ ..] = arguments else {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
+        return Err(invalid_shape(
             "fill requires a value and at least one extent",
             span,
         ));
     };
     if extents.is_empty() {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
+        return Err(invalid_shape(
             "fill requires a value and at least one extent",
             span,
         ));
@@ -700,23 +699,23 @@ fn fill_shape(
     Ok(shape)
 }
 
-fn basic_builtin_shape(
+fn basic_builtin_shape<E: From<ToDaeError>>(
     function: BuiltinFunction,
     arguments: &[Expression],
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Option<Result<ValueShape, ToDaeError>> {
+) -> Option<Result<ValueShape, E>> {
     let result = match function {
         BuiltinFunction::Size if arguments.len() == 1 => {
             let rank = operand_rank(&arguments[0], values, function_result);
             rank.and_then(|rank| {
                 u32::try_from(rank).map(|rank| vec![rank]).map_err(|_| {
-                    ToDaeError::unsupported_flat(
+                    E::from(ToDaeError::unsupported_flat(
                         "function shape proof",
                         "rank exceeds the DAE shape domain",
                         span,
-                    )
+                    ))
                 })
             })
         }
@@ -731,12 +730,11 @@ fn basic_builtin_shape(
         }
         BuiltinFunction::Product if arguments.len() == 1 => {
             reduction_operand_shape(&arguments[0], values, function_result, span)
-                .and_then(|shape| shape.into_fixed(span))
+                .and_then(|shape| shape.into_fixed(span).map_err(E::from))
                 .map(|_| Vec::new())
         }
         BuiltinFunction::Size | BuiltinFunction::Sum | BuiltinFunction::Product => {
-            Err(ToDaeError::unsupported_flat(
-                "function shape proof",
+            Err(invalid_shape(
                 format!(
                     "{function:?} has invalid argument count {}",
                     arguments.len()
@@ -747,17 +745,18 @@ fn basic_builtin_shape(
         BuiltinFunction::Zeros | BuiltinFunction::Ones => arguments
             .iter()
             .map(|argument| checked_builtin_extent(function, argument, values, span))
-            .collect(),
+            .collect::<Result<_, _>>()
+            .map_err(E::from),
         _ => return None,
     };
     Some(result)
 }
 
-fn operand_rank(
+fn operand_rank<E: From<ToDaeError>>(
     operand: &Expression,
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
-) -> Result<usize, ToDaeError> {
+    function_result: &mut FunctionResultShape<'_, E>,
+) -> Result<usize, E> {
     expression_value_shape(operand, values, function_result).map(|shape| shape.rank())
 }
 
@@ -765,12 +764,12 @@ fn operand_rank(
 /// extent. Validate the iterator expressions and body in lexical scope without
 /// demanding a translation-time length here; function-loop normalization must
 /// still prove and construct one fixed compact domain before DAE insertion.
-fn reduction_operand_shape(
+fn reduction_operand_shape<E: From<ToDaeError>>(
     argument: &Expression,
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<FunctionValueShape, ToDaeError> {
+) -> Result<FunctionValueShape, E> {
     let Expression::ArrayComprehension {
         expr,
         indices,
@@ -786,7 +785,7 @@ fn reduction_operand_shape(
             start, step, end, ..
         } = &index.range
         else {
-            return Err(unshaped_expression_form(&index.range, span));
+            return Err(unshaped_expression_form(&index.range, span).into());
         };
         expression_shape(start, &scoped, function_result)?;
         if let Some(step) = step {
@@ -826,23 +825,21 @@ fn checked_builtin_extent(
 /// summing their extent there while every other extent must match. The checked
 /// rule here settles dimensions 1 and 2: the result extent along the selected
 /// axis is the sum of the operand extents, and every other extent is shared.
-fn cat_shape(
+fn cat_shape<E: From<ToDaeError>>(
     arguments: &[Expression],
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let [dimension, operands @ ..] = arguments else {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
+        return Err(invalid_shape(
             "cat requires a dimension and at least one operand",
             span,
         ));
     };
     let dimension = evaluate_shape_integer(dimension, values)?;
     if !(1..=2).contains(&dimension) || operands.is_empty() {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
+        return Err(invalid_shape(
             "cat has an exact checked shape only along dimensions 1 and 2",
             span,
         ));
@@ -881,15 +878,14 @@ fn cat_shape(
 
 /// MLS §10.3.2: one scalar or array with at most one non-unit dimension
 /// reshapes to a vector whose extent is the checked product of all dimensions.
-fn vector_shape(
+fn vector_shape<E: From<ToDaeError>>(
     arguments: &[Expression],
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let [argument] = arguments else {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
+        return Err(invalid_shape(
             format!("vector requires one argument, found {}", arguments.len()),
             span,
         ));
@@ -912,15 +908,14 @@ fn vector_shape(
 
 /// MLS §10.3.5 / ARR-038: transpose requires rank two or greater and exchanges
 /// only the first two extents of the compact operand shape.
-fn transpose_shape(
+fn transpose_shape<E: From<ToDaeError>>(
     arguments: &[Expression],
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let [argument] = arguments else {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
+        return Err(invalid_shape(
             format!("transpose requires one argument, found {}", arguments.len()),
             span,
         ));
@@ -936,15 +931,14 @@ fn transpose_shape(
 /// MLS §10.3.5 / ARR-041: a vector's one compact extent owns both axes of
 /// the square diagonal matrix. The constructor retains the domain; it never
 /// materializes the off-diagonal zeros as scalar expressions.
-fn diagonal_shape(
+fn diagonal_shape<E: From<ToDaeError>>(
     arguments: &[Expression],
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let [argument] = arguments else {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
+        return Err(invalid_shape(
             format!(
                 "diagonal requires one vector, found {} arguments",
                 arguments.len()
@@ -961,15 +955,14 @@ fn diagonal_shape(
 
 /// MLS §10.3.5 / ARR-042: the two vector domains become the two matrix axes
 /// in source order. Unequal vector lengths are valid and remain compact.
-fn outer_product_shape(
+fn outer_product_shape<E: From<ToDaeError>>(
     arguments: &[Expression],
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let [lhs, rhs] = arguments else {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
+        return Err(invalid_shape(
             format!(
                 "outerProduct requires two vectors, found {} arguments",
                 arguments.len()
@@ -989,15 +982,14 @@ fn outer_product_shape(
 }
 
 /// MLS §10.3.3: one proven scalar Integer `n` owns an exact `n x n` result.
-fn identity_shape(
+fn identity_shape<E: From<ToDaeError>>(
     arguments: &[Expression],
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let [extent] = arguments else {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
+        return Err(invalid_shape(
             "identity requires one scalar Integer extent",
             span,
         ));
@@ -1021,18 +1013,14 @@ fn identity_shape(
 /// Scalar type compatibility is owned by typecheck and rechecked by the DAE
 /// constructor. This scope proves only the exact rank/extents used to mint a
 /// function specialization.
-fn cross_shape(
+fn cross_shape<E: From<ToDaeError>>(
     arguments: &[Expression],
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let [lhs, rhs] = arguments else {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
-            "cross requires two 3-vector arguments",
-            span,
-        ));
+        return Err(invalid_shape("cross requires two 3-vector arguments", span));
     };
     let lhs = expression_shape(lhs, values, function_result)?;
     let rhs = expression_shape(rhs, values, function_result)?;
@@ -1047,18 +1035,14 @@ fn cross_shape(
 ///
 /// Scalar type is owned by typecheck and rechecked by the DAE constructor.
 /// This scope proves the exact rank/extents used for function specialization.
-fn skew_shape(
+fn skew_shape<E: From<ToDaeError>>(
     arguments: &[Expression],
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let [argument] = arguments else {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
-            "skew requires one 3-vector argument",
-            span,
-        ));
+        return Err(invalid_shape("skew requires one 3-vector argument", span));
     };
     if expression_shape(argument, values, function_result)? == [3] {
         Ok(vec![3, 3])
@@ -1068,16 +1052,15 @@ fn skew_shape(
 }
 
 /// The one shape every operand of an elementwise builtin must agree on.
-fn shared_operand_shape(
+fn shared_operand_shape<E: From<ToDaeError>>(
     function: BuiltinFunction,
     arguments: &[Expression],
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let Some((first, rest)) = arguments.split_first() else {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
+        return Err(invalid_shape(
             format!("{} requires arguments", function.name()),
             span,
         ));
@@ -1092,8 +1075,7 @@ fn shared_operand_shape(
 
 fn scalar_interval_shape(arguments: &[Expression], span: Span) -> Result<ValueShape, ToDaeError> {
     if arguments.len() > 1 {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
+        return Err(invalid_shape(
             "interval accepts at most one inference operand",
             span,
         ));
@@ -1101,20 +1083,20 @@ fn scalar_interval_shape(arguments: &[Expression], span: Span) -> Result<ValueSh
     Ok(Vec::new())
 }
 
-fn scalar_integer_shape(
+fn scalar_integer_shape<E: From<ToDaeError>>(
     arguments: &[Expression],
     values: &ShapeEnvironment,
-    function_result: &mut FunctionResultShape<'_>,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let [value] = arguments else {
-        return Err(invalid_integer_shape(span));
+        return Err(invalid_integer_shape(span).into());
     };
     let shape = expression_shape(value, values, function_result)?;
     if shape.is_empty() {
         Ok(shape)
     } else {
-        Err(invalid_integer_shape(span))
+        Err(invalid_integer_shape(span).into())
     }
 }
 
@@ -1216,8 +1198,7 @@ fn apply_subscripts(
                         .ok()
                         .is_none_or(|value| value > source_extent)
                 {
-                    return Err(ToDaeError::unsupported_flat(
-                        "function shape proof",
+                    return Err(invalid_shape(
                         format!("literal index `{value}` is outside extent {source_extent}"),
                         *span,
                     ));
@@ -1242,21 +1223,17 @@ fn require_same_shape(expected: &[u32], found: &[u32], span: Span) -> Result<(),
     }
 }
 
-fn shape_mismatch<T>(span: Span) -> Result<T, ToDaeError> {
-    Err(ToDaeError::unsupported_flat(
-        "function shape proof",
-        "expression shapes are inconsistent",
-        span,
-    ))
+fn invalid_shape<E: From<ToDaeError>>(detail: impl Into<String>, span: Span) -> E {
+    ToDaeError::unsupported_flat("function shape proof", detail, span).into()
+}
+
+fn shape_mismatch<T, E: From<ToDaeError>>(span: Span) -> Result<T, E> {
+    Err(invalid_shape("expression shapes are inconsistent", span))
 }
 
 fn range_cardinality(start: i64, step: i64, end: i64, span: Span) -> Result<u32, ToDaeError> {
     if step == 0 {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
-            "range step cannot be zero",
-            span,
-        ));
+        return Err(invalid_shape("range step cannot be zero", span));
     }
     let distance = if step > 0 {
         end.checked_sub(start)
@@ -1264,11 +1241,7 @@ fn range_cardinality(start: i64, step: i64, end: i64, span: Span) -> Result<u32,
         start.checked_sub(end)
     };
     let Some(distance) = distance else {
-        return Err(ToDaeError::unsupported_flat(
-            "function shape proof",
-            "range cardinality overflowed",
-            span,
-        ));
+        return Err(invalid_shape("range cardinality overflowed", span));
     };
     if distance < 0 {
         return Ok(0);
