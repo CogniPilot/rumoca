@@ -8,6 +8,7 @@ mod environment;
 mod iterator_identity;
 mod record_fields;
 mod slice_blocks;
+mod unassigned_values;
 
 use super::*;
 use crate::constant::EvalContext;
@@ -175,13 +176,17 @@ fn test_named_argument_binding() {
         vec![
             FunctionCallArg::positional(Value::Integer(1)),
             FunctionCallArg::positional(Value::Integer(2)),
-            FunctionCallArg::named("z".to_string(), Value::Integer(7)),
+            FunctionCallArg {
+                name: Some("z".to_string()),
+                value: Held::Value(Value::Integer(7)),
+            },
         ],
         &EvalContext::new(),
         &EvalLimits::default(),
         0,
         Span::DUMMY,
     )
+    .and_then(|result| result.present(Span::DUMMY))
     .unwrap();
 
     assert_eq!(result.as_integer(), Some(7));
@@ -211,7 +216,7 @@ fn eval_var_ref_reads_only_registered_enumeration_literals() {
         span: Span::DUMMY,
     };
 
-    let enum_value = eval_var_ref(
+    let enum_value = eval_var_ref::<Held>(
         &rumoca_core::Reference::new("Modelica.Types.Color.red"),
         &[],
         &env,
@@ -220,14 +225,17 @@ fn eval_var_ref_reads_only_registered_enumeration_literals() {
     .expect("registered enumeration literal");
     assert_eq!(
         enum_value,
-        Value::Enum("Modelica.Types.Color".to_string(), "red".to_string())
+        Held::Value(Value::Enum(
+            "Modelica.Types.Color".to_string(),
+            "red".to_string()
+        ))
     );
 
     // A qualified name that names no value is unknown, never a guessed
     // enumeration literal (an unevaluated package constant read this way
     // became the enumeration value of its own name).
     assert!(
-        eval_var_ref(
+        eval_var_ref::<Held>(
             &rumoca_core::Reference::new("Medium.poly_rho"),
             &[],
             &env,
@@ -237,7 +245,7 @@ fn eval_var_ref_reads_only_registered_enumeration_literals() {
     );
 
     assert!(
-        eval_var_ref(
+        eval_var_ref::<Held>(
             &rumoca_core::Reference::new("data[index.with.dot]"),
             &[],
             &env,
@@ -566,14 +574,14 @@ fn record_field_read_is_not_guessed_as_an_enumeration_literal() {
     let mut locals = IndexMap::new();
     locals.insert(
         "z".to_string(),
-        Value::Record(
+        Slot::Value(Value::Record(
             [
                 ("re".to_string(), Value::Real(3.0)),
                 ("im".to_string(), Value::Real(4.5)),
             ]
             .into_iter()
             .collect(),
-        ),
+        )),
     );
     let env = FunctionEnv {
         inputs: IndexMap::new(),
@@ -585,11 +593,11 @@ fn record_field_read_is_not_guessed_as_an_enumeration_literal() {
         declared: IndexMap::new(),
     };
 
-    let field = eval_var_ref(&rumoca_core::Reference::new("z.im"), &[], &env, &eval)
+    let field = eval_var_ref::<Held>(&rumoca_core::Reference::new("z.im"), &[], &env, &eval)
         .expect("record field read");
-    assert_eq!(field, Value::Real(4.5));
+    assert_eq!(field, Held::Value(Value::Real(4.5)));
 
-    let missing = eval_var_ref(&rumoca_core::Reference::new("z.absent"), &[], &env, &eval)
+    let missing = eval_var_ref::<Held>(&rumoca_core::Reference::new("z.absent"), &[], &env, &eval)
         .expect_err("a bound head settles the reference");
     assert_eq!(
         missing.runtime_dependent_reason(),
@@ -600,7 +608,7 @@ fn record_field_read_is_not_guessed_as_an_enumeration_literal() {
     // A head that names nothing in scope and no registered literal is
     // unknown rather than a guessed enumeration literal.
     assert!(
-        eval_var_ref(
+        eval_var_ref::<Held>(
             &rumoca_core::Reference::new("Modelica.Types.Init.NoInit"),
             &[],
             &env,
@@ -759,8 +767,12 @@ fn user_defined_is_equal_is_interpreted_and_absence_is_unknown() {
         span: Span::DUMMY,
     };
 
-    let result =
-        call_function("isEqual", vec![Value::Real(3.0), Value::Real(3.0)], &state).unwrap();
+    let result = call_value(
+        "isEqual",
+        positional(vec![Value::Real(3.0), Value::Real(3.0)]),
+        &state,
+    )
+    .unwrap();
     assert!((result.to_real().unwrap() - 6.0).abs() < 1e-12);
 
     // Without a registered function, every spelling is an unknown function:
@@ -779,7 +791,12 @@ fn user_defined_is_equal_is_interpreted_and_absence_is_unknown() {
         "Modelica.Math.Matrices.isEqual",
     ] {
         assert!(
-            call_function(spelling, vec![Value::Real(3.0), Value::Real(3.0)], &state).is_err(),
+            call_value(
+                spelling,
+                positional(vec![Value::Real(3.0), Value::Real(3.0)]),
+                &state
+            )
+            .is_err(),
             "unregistered {spelling} must be an unknown function"
         );
     }
@@ -818,7 +835,12 @@ fn registered_external_body_fails_closed() {
     };
     for spelling in ["isEqual", "Modelica.Math.Vectors.isEqual"] {
         assert!(
-            call_function(spelling, vec![Value::Real(3.0), Value::Real(3.0)], &state).is_err(),
+            call_value(
+                spelling,
+                positional(vec![Value::Real(3.0), Value::Real(3.0)]),
+                &state
+            )
+            .is_err(),
             "{spelling} must fail closed, not fall back to the emulation"
         );
     }
@@ -845,8 +867,12 @@ fn user_owned_qualified_msl_spelling_wins_by_body_not_by_name() {
         span: Span::DUMMY,
     };
     for spelling in ["isEqual", "Modelica.Math.Vectors.isEqual"] {
-        let result =
-            call_function(spelling, vec![Value::Real(3.0), Value::Real(3.0)], &state).unwrap();
+        let result = call_value(
+            spelling,
+            positional(vec![Value::Real(3.0), Value::Real(3.0)]),
+            &state,
+        )
+        .unwrap();
         assert!(
             (result.to_real().unwrap() - 6.0).abs() < 1e-12,
             "{spelling} must interpret the registered body"
@@ -906,8 +932,12 @@ fn user_bare_shadow_wins_even_with_qualified_msl_registered() {
         depth: 0,
         span: Span::DUMMY,
     };
-    let result =
-        call_function("isEqual", vec![Value::Real(3.0), Value::Real(3.0)], &state).unwrap();
+    let result = call_value(
+        "isEqual",
+        positional(vec![Value::Real(3.0), Value::Real(3.0)]),
+        &state,
+    )
+    .unwrap();
     assert!((result.to_real().unwrap() - 6.0).abs() < 1e-12);
 
     // Registration order B: user first, MSL second (the alias slot is taken).
@@ -921,8 +951,12 @@ fn user_bare_shadow_wins_even_with_qualified_msl_registered() {
         depth: 0,
         span: Span::DUMMY,
     };
-    let result =
-        call_function("isEqual", vec![Value::Real(3.0), Value::Real(3.0)], &state).unwrap();
+    let result = call_value(
+        "isEqual",
+        positional(vec![Value::Real(3.0), Value::Real(3.0)]),
+        &state,
+    )
+    .unwrap();
     assert!((result.to_real().unwrap() - 6.0).abs() < 1e-12);
 }
 
@@ -944,8 +978,12 @@ fn short_alias_of_user_library_function_answers_bare_calls() {
         depth: 0,
         span: Span::DUMMY,
     };
-    let result =
-        call_function("isEqual", vec![Value::Real(3.0), Value::Real(3.0)], &state).unwrap();
+    let result = call_value(
+        "isEqual",
+        positional(vec![Value::Real(3.0), Value::Real(3.0)]),
+        &state,
+    )
+    .unwrap();
     assert!((result.to_real().unwrap() - 6.0).abs() < 1e-12);
 }
 
@@ -962,6 +1000,23 @@ fn unknown_vector_param(name: &str) -> rumoca_core::FunctionParam {
     let real = rumoca_core::TypeId::new(1);
     let effective_type = rumoca_core::EffectiveType::new(real, real, vec![0]).expect("vector type");
     rumoca_core::FunctionParam::new(name, "Real", effective_type, test_span())
+}
+
+/// What `call_function` gives back, as the value a caller computes with.
+fn call_value(
+    name: &str,
+    args: Vec<FunctionCallArg>,
+    eval: &EvalState<'_>,
+) -> Result<Value, EvalError> {
+    call_function(name, args, eval)?.present(eval.span)
+}
+
+/// Evaluated values as positional call arguments.
+fn positional(values: Vec<Value>) -> Vec<FunctionCallArg> {
+    values
+        .into_iter()
+        .map(FunctionCallArg::positional)
+        .collect()
 }
 
 fn call(name: &str, args: Vec<Expression>) -> Expression {
@@ -1088,37 +1143,41 @@ fn real_msl_is_equal_body_interprets_through_the_general_evaluator() {
     let vec_of =
         |values: &[f64]| Value::Array(values.iter().map(|value| Value::Real(*value)).collect());
     for spelling in ["isEqual", "Modelica.Math.Vectors.isEqual"] {
-        let equal = call_function(
+        let equal = call_value(
             spelling,
-            vec![vec_of(&[1.0, 2.0]), vec_of(&[1.0, 2.0])],
+            positional(vec![vec_of(&[1.0, 2.0]), vec_of(&[1.0, 2.0])]),
             &state,
         )
         .unwrap();
         assert_eq!(equal, Value::Bool(true), "{spelling} equal vectors");
 
-        let unequal = call_function(
+        let unequal = call_value(
             spelling,
-            vec![vec_of(&[1.0, 2.0]), vec_of(&[1.0, 3.0])],
+            positional(vec![vec_of(&[1.0, 2.0]), vec_of(&[1.0, 3.0])]),
             &state,
         )
         .unwrap();
         assert_eq!(unequal, Value::Bool(false), "{spelling} unequal vectors");
 
-        let length_mismatch =
-            call_function(spelling, vec![vec_of(&[1.0, 2.0]), vec_of(&[1.0])], &state).unwrap();
+        let length_mismatch = call_value(
+            spelling,
+            positional(vec![vec_of(&[1.0, 2.0]), vec_of(&[1.0])]),
+            &state,
+        )
+        .unwrap();
         assert_eq!(
             length_mismatch,
             Value::Bool(false),
             "{spelling} length mismatch"
         );
 
-        let with_eps = call_function(
+        let with_eps = call_value(
             spelling,
-            vec![
+            positional(vec![
                 vec_of(&[1.0, 2.0]),
                 vec_of(&[1.0005, 2.0]),
                 Value::Real(0.01),
-            ],
+            ]),
             &state,
         )
         .unwrap();
@@ -1171,14 +1230,21 @@ fn omitted_input_defaults_follow_declaration_semantics() {
     let result = eval_function_with_call_args(
         &func,
         vec![
-            FunctionCallArg::named("a".to_string(), Value::Integer(4)),
-            FunctionCallArg::named("c".to_string(), Value::Integer(7)),
+            FunctionCallArg {
+                name: Some("a".to_string()),
+                value: Held::Value(Value::Integer(4)),
+            },
+            FunctionCallArg {
+                name: Some("c".to_string()),
+                value: Held::Value(Value::Integer(7)),
+            },
         ],
         &ctx,
         &limits,
         0,
         Span::DUMMY,
     )
+    .and_then(|result| result.present(Span::DUMMY))
     .unwrap();
     assert_eq!(result.as_integer(), Some(7));
 

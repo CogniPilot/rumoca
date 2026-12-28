@@ -17,10 +17,11 @@ pub(super) fn assign_array_slice(
     value: Value,
     eval: &EvalState<'_>,
 ) -> Result<(), EvalError> {
-    let target = env
+    let slot = env
         .get(base_name)
         .ok_or_else(|| EvalError::unknown_variable(base_name, eval.span))?;
-    let extents = array_extents(target);
+    let target = slot.value(base_name, eval.span)?;
+    let extents = array_extents(&target);
     if subscripts.len() > extents.len() {
         return Err(EvalError::type_mismatch(
             format!("array of at least {} dimensions", subscripts.len()),
@@ -46,10 +47,12 @@ pub(super) fn assign_array_slice(
     {
         return assign_array_element(env, base_name, &indices, value, eval);
     }
+    // Part of an array is written into its value.
     let target = env
         .get(base_name)
         .ok_or_else(|| EvalError::unknown_variable(base_name, eval.span))?
-        .clone();
+        .value(base_name, eval.span)?
+        .into_owned();
     let new_value = write_selection(target, &selections, value, eval.span)?;
     if !env.set(base_name, new_value, eval.span)? {
         return Err(EvalError::function_error(
