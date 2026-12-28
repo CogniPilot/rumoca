@@ -855,6 +855,8 @@ fn process_extends_clause(
 
     let (modifications, break_names) =
         extract_extends_mods(&clause.extends_clause.extends_clause_opt);
+    rumoca_ir_ast::check_extend_modifications(&modifications)
+        .map_err(|error| modification_derive_error(*error))?;
     let annotation = extract_extends_annotation(&clause.extends_clause)?;
 
     def.extends.push(rumoca_ir_ast::Extend {
@@ -970,7 +972,9 @@ fn process_mod_arg(
         .map_err(|error| modification_derive_error(*error))
 }
 
-fn modification_derive_error(error: rumoca_ir_ast::ModificationDeriveError) -> anyhow::Error {
+pub(crate) fn modification_derive_error(
+    error: rumoca_ir_ast::ModificationDeriveError,
+) -> anyhow::Error {
     use rumoca_ir_ast::ModificationDeriveError as E;
     match error {
         E::Duplicate { name, target } => semantic_error_from_component_reference(

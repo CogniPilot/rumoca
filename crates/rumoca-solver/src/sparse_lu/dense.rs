@@ -8,6 +8,8 @@ use faer::{
     perm::Perm,
 };
 
+use rumoca_eval_solve::dense_basis::with_wide_registers;
+
 use super::LuWorkspace;
 
 #[derive(Clone)]
@@ -56,14 +58,16 @@ impl DenseLu {
             .map(Perm::into_arrays)
             .unwrap_or_else(|| (vec![0; n].into_boxed_slice(), vec![0; n].into_boxed_slice()));
         self.values.copy_from_slice(values);
-        factor::lu_in_place(
-            MatMut::from_column_major_slice_mut(&mut self.values, n, n),
-            &mut forward,
-            &mut inverse,
-            workspace.parallelism,
-            MemStack::new(&mut workspace.storage),
-            Default::default(),
-        );
+        with_wide_registers(|| {
+            factor::lu_in_place(
+                MatMut::from_column_major_slice_mut(&mut self.values, n, n),
+                &mut forward,
+                &mut inverse,
+                workspace.parallelism,
+                MemStack::new(&mut workspace.storage),
+                Default::default(),
+            );
+        });
         // faer also returns factors for singular matrices. Reject a zero
         // pivot or a nonfinite factor before any right-hand side can use it.
         if self.values.iter().all(|v| v.is_finite())
@@ -80,15 +84,17 @@ impl DenseLu {
         let n = self.dimension;
         // faer accepts the two triangles of the same in-place factor.
         let factors = MatRef::from_column_major_slice(&self.values, n, n);
-        solve::solve_in_place_with_conj(
-            factors,
-            factors,
-            pivots.as_ref(),
-            Conj::No,
-            MatMut::from_column_major_slice_mut(rhs, n, 1),
-            workspace.parallelism,
-            MemStack::new(&mut workspace.storage),
-        );
+        with_wide_registers(|| {
+            solve::solve_in_place_with_conj(
+                factors,
+                factors,
+                pivots.as_ref(),
+                Conj::No,
+                MatMut::from_column_major_slice_mut(rhs, n, 1),
+                workspace.parallelism,
+                MemStack::new(&mut workspace.storage),
+            );
+        });
         true
     }
 }

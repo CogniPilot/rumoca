@@ -2,12 +2,12 @@ use std::collections::BTreeMap;
 
 use faer::{
     Col,
-    prelude::Solve,
-    sparse::{SparseColMat, Triplet, linalg::solvers::Lu},
+    sparse::{SparseColMat, Triplet},
 };
 use rumoca_ir_solve as solve;
 
 use super::solve_ops::RuntimeSolveError;
+use crate::sparse_lu::OneMatrixLu;
 
 #[derive(Debug, Clone)]
 pub struct PreparedMassMatrix {
@@ -21,7 +21,7 @@ enum MassMatrixKind {
     Diagonal(Vec<f64>),
     Sparse {
         entries: Vec<solve::MassMatrixEntry>,
-        factorization: Box<Lu<usize, f64>>,
+        factorization: Box<OneMatrixLu>,
     },
 }
 
@@ -154,7 +154,7 @@ fn validate_diagonal(values: &[f64], state_count: usize) -> Result<(), RuntimeSo
 fn factor_sparse_matrix(
     entries: &[solve::MassMatrixEntry],
     state_count: usize,
-) -> Result<Lu<usize, f64>, RuntimeSolveError> {
+) -> Result<OneMatrixLu, RuntimeSolveError> {
     let mut coefficients = BTreeMap::<(usize, usize), f64>::new();
     for entry in entries {
         if entry.row >= state_count || entry.column >= state_count {
@@ -185,9 +185,7 @@ fn factor_sparse_matrix(
             .map_err(|error| {
                 invalid_mass_matrix(format!("invalid sparse state mass matrix: {error}"))
             })?;
-    matrix
-        .sp_lu()
-        .map_err(|_| invalid_mass_matrix("singular state mass matrix"))
+    OneMatrixLu::factor(&matrix).ok_or_else(|| invalid_mass_matrix("singular state mass matrix"))
 }
 
 fn invalid_mass_matrix(reason: impl Into<String>) -> RuntimeSolveError {

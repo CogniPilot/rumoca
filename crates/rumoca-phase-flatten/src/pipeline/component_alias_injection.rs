@@ -727,11 +727,15 @@ pub(crate) fn inject_component_declared_class_overrides(
         .and_then(|class| class_index.qualified_name(class))
         .map(str::to_string)
         .unwrap_or_else(|| resolve_context.to_string());
+    let owner_component = comp
+        .owner_class_id
+        .and_then(|class| ctx.class_owner_components.get(&class).copied());
     let request = ComponentClassOverrideInject {
         tree,
         class_index,
         comp_scope,
         component_instance_id: comp.instance_id,
+        owner_component,
         active_alias,
         modifier_context: &modifier_context,
     };
@@ -746,8 +750,51 @@ struct ComponentClassOverrideInject<'a, 'tree> {
     class_index: &'a rumoca_ir_ast::ClassDefIndex<'tree>,
     comp_scope: &'a str,
     component_instance_id: rumoca_core::InstanceId,
+    /// The component occurrence whose class declares this one.
+    owner_component: Option<rumoca_core::InstanceId>,
     active_alias: Option<&'a str>,
     modifier_context: &'a str,
+}
+
+/// Applies the package selection layers of this component's override (its own
+/// modifier and those it forwards) to the alias scope, under both spellings of
+/// the alias, and records them for components that forward this alias again.
+fn apply_package_selection_layers(
+    request: &ComponentClassOverrideInject<'_, '_>,
+    class_override: &rumoca_ir_ast::ClassOverride,
+    alias_scope: &str,
+    ctx: &mut Context,
+) {
+    let alias_name = &class_override.alias;
+    let lowered_alias_name = lower_initial(alias_name);
+    let layers = package_selection_layers(request, class_override, ctx);
+    for (layer, modifier_context) in &layers {
+        apply_class_override_constant_modifiers(
+            request.tree,
+            request.class_index,
+            alias_scope,
+            request.component_instance_id,
+            layer,
+            modifier_context,
+            ctx,
+        );
+        if lowered_alias_name != *alias_name {
+            let lowered_alias_scope = format!("{}.{lowered_alias_name}", request.comp_scope);
+            apply_class_override_constant_modifiers(
+                request.tree,
+                request.class_index,
+                &lowered_alias_scope,
+                request.component_instance_id,
+                layer,
+                modifier_context,
+                ctx,
+            );
+        }
+    }
+    ctx.package_selection_layers.insert(
+        (request.component_instance_id, class_override.alias_def_id),
+        layers,
+    );
 }
 
 fn inject_component_declared_class_override(
@@ -819,27 +866,7 @@ fn inject_component_declared_class_override(
         request.component_instance_id,
         ctx,
     );
-    apply_class_override_constant_modifiers(
-        request.tree,
-        request.class_index,
-        &alias_scope,
-        request.component_instance_id,
-        class_override,
-        request.modifier_context,
-        ctx,
-    );
-    if lowered_alias_name != *alias_name {
-        let lowered_alias_scope = format!("{}.{lowered_alias_name}", request.comp_scope);
-        apply_class_override_constant_modifiers(
-            request.tree,
-            request.class_index,
-            &lowered_alias_scope,
-            request.component_instance_id,
-            class_override,
-            request.modifier_context,
-            ctx,
-        );
-    }
+    apply_package_selection_layers(request, class_override, &alias_scope, ctx);
 
     // Only expose unqualified component-scope constants (`comp_scope.nX`) for
     // the alias actually used by this component's declared type. This avoids
@@ -902,6 +929,33 @@ fn lower_initial(name: &str) -> String {
     let mut lowered = first.to_lowercase().collect::<String>();
     lowered.push_str(chars.as_str());
     lowered
+}
+
+/// The class modifications a component's package redeclaration applies, outer
+/// first.
+///
+/// MLS 3.7 §7.3: `redeclare package M = M` hands this component the package
+/// its enclosing component selected for its own `M`, modifiers included, so
+/// `Mid m(redeclare package M = A(c = 30))` gives `m.i` the `c = 30` too.
+/// The enclosing component's layers come first, each read in the class it was
+/// written in; this component's own arguments follow and take precedence
+/// (`redeclare package M = M(d = 5)` keeps `c = 30` and sets `d = 5`).
+fn package_selection_layers(
+    request: &ComponentClassOverrideInject<'_, '_>,
+    class_override: &rumoca_ir_ast::ClassOverride,
+    ctx: &Context,
+) -> Vec<(rumoca_ir_ast::ClassOverride, String)> {
+    let mut layers = class_override
+        .target_ref
+        .as_ref()
+        .and_then(rumoca_ir_ast::ComponentReference::target_def_id)
+        .filter(|referenced| *referenced != class_override.target_def_id)
+        .zip(request.owner_component)
+        .and_then(|(referenced, owner)| ctx.package_selection_layers.get(&(owner, referenced)))
+        .cloned()
+        .unwrap_or_default();
+    layers.push((class_override.clone(), request.modifier_context.to_string()));
+    layers
 }
 
 /// Apply the class modification following a component-local redeclare to the

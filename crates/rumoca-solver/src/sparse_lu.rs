@@ -10,8 +10,12 @@ mod dense;
 mod iteration;
 #[rustfmt::skip]
 mod lu2;
+mod one_matrix;
 use dense::DenseLu;
 pub use iteration::SparseIterationLu;
+pub(crate) use one_matrix::OneMatrixLu;
+
+use rumoca_eval_solve::dense_basis::with_wide_registers;
 
 use faer::{
     Conj, MatMut, Par,
@@ -236,16 +240,17 @@ impl SparseFactors {
             NumericFactor::Unfactored => NumericLu::new(),
             NumericFactor::Ready(stored) | NumericFactor::Rejected(stored) => stored,
         };
-        let succeeded = self
-            .symbolic
-            .factorize_numeric_lu(
-                &mut numeric,
-                matrix.as_ref(),
-                workspace.parallelism,
-                MemStack::new(&mut workspace.storage),
-                Default::default(),
-            )
-            .is_ok();
+        let succeeded = with_wide_registers(|| {
+            self.symbolic
+                .factorize_numeric_lu(
+                    &mut numeric,
+                    matrix.as_ref(),
+                    workspace.parallelism,
+                    MemStack::new(&mut workspace.storage),
+                    Default::default(),
+                )
+                .is_ok()
+        });
         self.numeric = if succeeded {
             NumericFactor::Ready(numeric)
         } else {
@@ -262,12 +267,14 @@ impl SparseFactors {
         // constructs Ready; cloning preserves that pair, and refactoring takes
         // it out of Ready before mutating numeric storage.
         let factor = LuRef::new_unchecked(&self.symbolic, numeric);
-        factor.solve_in_place_with_conj(
-            Conj::No,
-            MatMut::from_column_major_slice_mut(rhs, rows, 1),
-            workspace.parallelism,
-            MemStack::new(&mut workspace.storage),
-        );
+        with_wide_registers(|| {
+            factor.solve_in_place_with_conj(
+                Conj::No,
+                MatMut::from_column_major_slice_mut(rhs, rows, 1),
+                workspace.parallelism,
+                MemStack::new(&mut workspace.storage),
+            );
+        });
         true
     }
 }

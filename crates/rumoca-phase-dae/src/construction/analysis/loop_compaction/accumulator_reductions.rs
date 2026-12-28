@@ -111,7 +111,7 @@ fn compact_one_accumulator(
     shapes: &ShapeEnvironment,
     ordered: &HashSet<VarName>,
 ) -> Option<rumoca_core::Statement> {
-    if let Some(compacted) = compact_first_match_accumulator(seed, loop_statement) {
+    if let Some(compacted) = compact_first_match_accumulator(seed, loop_statement, shapes) {
         return Some(compacted);
     }
     if matches!(seed, rumoca_core::Statement::Assignment { comp, .. }
@@ -388,11 +388,17 @@ fn bounded_reduction_domain(
 /// end for` is the minimum matching index over the ascending unit-step range.
 /// Appending `upper + 1` makes the reduction total even when the range is empty;
 /// the final conditional maps that sentinel back to the source seed.
+///
+/// The reduction is a comprehension, whose domain this specialization must
+/// settle (MLS 3.7 §10.4.1). A range bounded by an enclosing loop index, such
+/// as `i + 1:3` inside `for i in 1:3`, is not settled here: that loop is left
+/// to `rectangularize_dependent_loops`, the owner of dependent loop domains.
 fn compact_first_match_accumulator(
     seed: &rumoca_core::Statement,
     loop_statement: &rumoca_core::Statement,
+    shapes: &ShapeEnvironment,
 ) -> Option<rumoca_core::Statement> {
-    let proof = first_match_accumulator(seed, loop_statement)?;
+    let proof = first_match_accumulator(seed, loop_statement, shapes)?;
     Some(lower_first_match_accumulator(proof))
 }
 
@@ -408,6 +414,7 @@ struct FirstMatchAccumulator {
 fn first_match_accumulator(
     seed: &rumoca_core::Statement,
     loop_statement: &rumoca_core::Statement,
+    shapes: &ShapeEnvironment,
 ) -> Option<FirstMatchAccumulator> {
     let rumoca_core::Statement::Assignment {
         comp: target,
@@ -437,7 +444,7 @@ fn first_match_accumulator(
         return None;
     };
     let Expression::Range {
-        start: _,
+        start,
         step: None,
         end,
         ..
@@ -445,6 +452,8 @@ fn first_match_accumulator(
     else {
         return None;
     };
+    shapes.proven_extent(start)?;
+    shapes.proven_extent(end)?;
     let [
         rumoca_core::Statement::If {
             cond_blocks,

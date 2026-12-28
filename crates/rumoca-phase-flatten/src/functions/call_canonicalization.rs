@@ -417,6 +417,81 @@ impl CollectedFunctionCallCanonicalizer<'_> {
             })
     }
 
+    /// A call's arguments, where a bare name denoting a collected function
+    /// becomes that declaration's canonical function, found by the callee
+    /// lookup (MLS §12.4.2.1): the function-argument specialization then binds
+    /// the formal to the function of that declaration, never to another
+    /// function that happens to share its spelling. Unlike a callee, the
+    /// argument skips the scope reconciliation and the spelling check; the
+    /// match must instead belong to the argument's own declaration.
+    fn rewrite_call_arguments(
+        &mut self,
+        args: &[rumoca_core::Expression],
+    ) -> Vec<rumoca_core::Expression> {
+        args.iter()
+            .map(|arg| {
+                self.canonical_function_argument(arg)
+                    .unwrap_or_else(|| self.rewrite_expression(arg))
+            })
+            .collect()
+    }
+
+    fn canonical_function_argument(
+        &mut self,
+        arg: &rumoca_core::Expression,
+    ) -> Option<rumoca_core::Expression> {
+        let rumoca_core::Expression::VarRef {
+            name,
+            subscripts,
+            span,
+        } = arg
+        else {
+            return None;
+        };
+        if !subscripts.is_empty() {
+            return None;
+        }
+        let declaration = name.target_def_id()?;
+        // Only a declaration with a collected function can match; a plain
+        // variable argument stops here instead of scanning the functions.
+        if !self
+            .canonical_functions
+            .unique_by_def
+            .contains_key(&declaration)
+        {
+            return None;
+        }
+        // A callee is spelled by its structured path; a name argument carries
+        // its component prefix in the spelling. Looked up as a callee, both
+        // forms of one declaration reach the same canonical function.
+        let as_callee = name.with_var_name(name.component_ref()?.to_var_name());
+        let matched = self.canonical_function_for_reference(&as_callee)?;
+        // A constructor named as an argument keeps its call kind open, as a
+        // callee whose kind is not yet established does.
+        if matched.function.def_id != Some(declaration) || matched.function.is_constructor {
+            return None;
+        }
+        let canonical_name = matched.function.name.clone();
+        let instance_id = matched.function.instance_id;
+        let base_part_count = name
+            .component_ref()
+            .map(|reference| reference.parts().len())
+            .unwrap_or(0);
+        let transitively_non_replaceable =
+            self.occurrence_proves_transitive_nonreplaceability(name);
+        Some(rumoca_core::Expression::VarRef {
+            name: name.with_var_name(canonical_name).with_resolved_function(
+                rumoca_core::ResolvedFunctionReference {
+                    instance_id,
+                    base_part_count,
+                    transitively_non_replaceable,
+                },
+            ),
+            subscripts: Vec::new(),
+            span: *span,
+        })
+    }
+
     fn occurrence_proves_transitive_nonreplaceability(
         &mut self,
         reference: &rumoca_core::Reference,
@@ -482,7 +557,7 @@ impl ExpressionRewriter for CollectedFunctionCallCanonicalizer<'_> {
             });
             return self.walk_expression(expr);
         }
-        let args = self.rewrite_expressions(args);
+        let args = self.rewrite_call_arguments(args);
         if let Some((
             canonical_name,
             canonical_instance,
@@ -579,7 +654,7 @@ impl StatementRewriter for CollectedFunctionCallCanonicalizer<'_> {
         debug_assert!(empty_args.is_empty());
         rumoca_core::Statement::FunctionCall {
             comp,
-            args: self.rewrite_expressions(args),
+            args: self.rewrite_call_arguments(args),
             outputs: outputs
                 .iter()
                 .map(|output| {

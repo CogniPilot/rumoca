@@ -2,6 +2,9 @@
 
 #[cfg(test)]
 mod tests;
+mod wide_registers;
+
+pub use wide_registers::with_wide_registers;
 
 use nalgebra::{DMatrix, DVector};
 
@@ -278,9 +281,8 @@ fn minimum_norm_solve(
 ) -> Result<DVector<f64>, DenseBasisError> {
     let (rows, columns) = values.shape();
     let matrix = faer::Mat::<f64>::from_fn(rows, columns, |r, c| values[(r, c)]);
-    let svd = matrix
-        .thin_svd()
-        .map_err(|_| DenseBasisError::Decomposition)?;
+    let svd =
+        with_wide_registers(|| matrix.thin_svd()).map_err(|_| DenseBasisError::Decomposition)?;
     let (u, s, v) = (svd.U(), svd.S().column_vector(), svd.V());
     let largest = (0..s.nrows()).map(|k| s[k].abs()).fold(0.0, f64::max);
     let least = threshold(values, largest);

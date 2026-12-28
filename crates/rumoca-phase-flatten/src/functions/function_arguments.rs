@@ -161,18 +161,26 @@ impl Specializer {
         }
     }
 
-    /// The function a bare name argument denotes: the Flat function of that
-    /// name, or the one function whose declaration the name resolved to.
+    /// The function a bare name argument denotes. A name the call
+    /// canonicalization resolved by declaration denotes exactly that function
+    /// instance; an unresolved name denotes the Flat function of that name, or
+    /// the one function of its declaration.
     fn named_function(&self, name: &rumoca_core::Reference) -> Option<rumoca_core::Reference> {
-        let function = self.functions.get(name.var_name()).or_else(|| {
-            let declaration = name.target_def_id()?;
-            let mut matches = self
+        let function = match name.resolved_function() {
+            Some(resolved) => self
                 .functions
                 .values()
-                .filter(|function| function.def_id == Some(declaration));
-            let function = matches.next()?;
-            matches.next().is_none().then_some(function)
-        })?;
+                .find(|function| function.instance_id == Some(resolved.instance_id)),
+            None => self.functions.get(name.var_name()).or_else(|| {
+                let declaration = name.target_def_id()?;
+                let mut matches = self
+                    .functions
+                    .values()
+                    .filter(|function| function.def_id == Some(declaration));
+                let function = matches.next()?;
+                matches.next().is_none().then_some(function)
+            }),
+        }?;
         let instance_id = function.instance_id?;
         Some(
             name.with_var_name(function.name.clone())

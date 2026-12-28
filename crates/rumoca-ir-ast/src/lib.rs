@@ -48,7 +48,9 @@ pub mod instance;
 mod lexical_names;
 mod modelica;
 mod predefined;
-pub use component_modifications::{DeriveResult, ModificationDeriveError};
+pub use component_modifications::{
+    DeriveResult, ModificationDeriveError, check_extend_modifications,
+};
 mod modification_merge;
 pub use modification_merge::{ClassifyNested, MergeRefusal, NestedArguments};
 mod nodes;

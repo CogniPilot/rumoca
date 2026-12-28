@@ -41,10 +41,10 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     Real compact[2];
     Real retained[2];
     Real unconstrained[2];
-    Real warm[2];
-    Real warmPrefix[2];
-    Real warmForce[4];
-    Real prefixForce[4];
+    discrete Real warm[2];
+    discrete Real warmPrefix[2];
+    discrete Real warmForce[4];
+    discrete Real prefixForce[4];
     Boolean warmConverged;
     Boolean prefixConverged;
     Integer warmSteps;
@@ -58,12 +58,17 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
       {0.1,0,0,0},free,2,compactCapacity=1,frictionLimit=frictionLimit,scaledTolerance=1e-13);
     (unconstrained,)=Constraints.solveAccelerationPrefix(mass,zeros(4,2),
       ones(4),zeros(4),free,0);
-    (warm,warmForce,warmConverged,warmSteps) = Constraints.solveWithStatistics(
-      mass,jacobian,regularization,{0.1,0,0,0},free,frictionLimit=frictionLimit,
-      warmAcceleration={0.2,0.3},scaledTolerance=1e-13);
-    (warmPrefix,prefixForce,prefixConverged,prefixSteps) = Constraints.solveWithStatistics(
-      mass,jacobian,regularization,{0.1,0,0,0},free,frictionLimit=frictionLimit,
-      warmAcceleration={0.2,0.3},scaledTolerance=1e-13,activeRows=2);
+    // The convergence flag and the step count are discrete-valued, so the
+    // warm-started solves run at initialization and at sample events
+    // (MLS 3.7 §3.8.5).
+    when {initial(), sample(0.05, 0.05)} then
+      (warm,warmForce,warmConverged,warmSteps) = Constraints.solveWithStatistics(
+        mass,jacobian,regularization,{0.1,0,0,0},free,frictionLimit=frictionLimit,
+        warmAcceleration={0.2,0.3},scaledTolerance=1e-13);
+      (warmPrefix,prefixForce,prefixConverged,prefixSteps) = Constraints.solveWithStatistics(
+        mass,jacobian,regularization,{0.1,0,0,0},free,frictionLimit=frictionLimit,
+        warmAcceleration={0.2,0.3},scaledTolerance=1e-13,activeRows=2);
+    end when;
     assert(max(abs(compact-full)) < 1e-12 and
       max(abs(retained-full)) < 1e-12,"Both capacity routes must solve the same contact problem");
     assert(max(abs(unconstrained-free)) == 0,
@@ -1015,12 +1020,18 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
 
   model SweptSpheres "Exact first hit for fixed-radius spheres over a finite sweep"
     Boolean crossing, tangent, miss, overlap, apart, offsetHit;
-    Real crossTime, tangentTime, missTime, overlapTime, apartTime, offsetTime;
+    Real crossTime, missTime, overlapTime, apartTime, offsetTime;
+    discrete Real tangentTime;
   equation
     (crossing,crossTime)=Collision.sweptSphereSphere({4,0,0},zeros(3),.5,{-4,0,0},
       zeros(3),zeros(3),.5,zeros(3),1);
-    (tangent,tangentTime)=Collision.sweptSphereSphere({4,1,0},zeros(3),.5,{-4,0,0},
-      zeros(3),zeros(3),.5,zeros(3),1+time);
+    // The query horizon grows with time, and the hit flag is discrete-valued,
+    // so this query runs at initialization and at sample events
+    // (MLS 3.7 §3.8.5).
+    when {initial(), sample(0.05, 0.05)} then
+      (tangent,tangentTime)=Collision.sweptSphereSphere({4,1,0},zeros(3),.5,{-4,0,0},
+        zeros(3),zeros(3),.5,zeros(3),1+time);
+    end when;
     (miss,missTime)=Collision.sweptSphereSphere({4,1.000001,0},zeros(3),.5,{-4,0,0},
       zeros(3),zeros(3),.5,zeros(3),2);
     (overlap,overlapTime)=Collision.sweptSphereSphere({.75,0,0},zeros(3),.5,{2,0,0},

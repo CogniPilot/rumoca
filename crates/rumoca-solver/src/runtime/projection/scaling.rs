@@ -9,8 +9,7 @@
 
 use faer::{
     Col,
-    prelude::Solve,
-    sparse::{SparseColMat, Triplet, linalg::solvers::Lu},
+    sparse::{SparseColMat, Triplet},
 };
 use nalgebra::{DMatrix, DVector};
 use rumoca_eval_solve::tensor_policy::{LinearSolveKernel, select_linear_solve_kernel};
@@ -20,6 +19,7 @@ use super::{
     AlgebraicProjectionModel, BlockJacobian, ImplicitProjectionModel, RuntimeSolveError,
     SparseNewtonCache, algebraic_block_jacobian, initial_block_jacobian, y_index_for_slot,
 };
+use crate::sparse_lu::OneMatrixLu;
 
 pub(super) fn scaled_residual_converged(residual: &[f64], scales: &[f64], tol: f64) -> bool {
     residual.len() == scales.len()
@@ -590,12 +590,12 @@ fn solve_sparse_triplets(
 ) -> Option<DVector<f64>> {
     let sparse =
         SparseColMat::<usize, f64>::try_new_from_triplets(dimension, dimension, triplets).ok()?;
-    let factorization = sparse.sp_lu().ok()?;
+    let factorization = OneMatrixLu::factor(&sparse)?;
     solve_with_sparse_factor(&factorization, rhs)
 }
 
 fn solve_with_sparse_factor(
-    factorization: &Lu<usize, f64>,
+    factorization: &OneMatrixLu,
     rhs: &DVector<f64>,
 ) -> Option<DVector<f64>> {
     let dimension = rhs.len();
