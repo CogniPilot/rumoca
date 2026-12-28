@@ -247,8 +247,8 @@ impl CompiledJacobianV {
         Ok(prepared.remove(0))
     }
 
-    /// Retain exact colored applications of this compiled source owner, all
-    /// compiled into its one projection module and finalized together.
+    /// Retain exact colored applications of this compiled source owner.
+    /// Reuse single program entries and finalize the fused batches together.
     pub fn prepare_projections(
         &self,
         applications: &[&rumoca_ir_solve::ProjectionJacobianApplication],

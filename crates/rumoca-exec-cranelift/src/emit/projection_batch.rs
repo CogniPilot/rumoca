@@ -1,6 +1,6 @@
 //! Native execution of the complete construction-issued colored application.
 //!
-//! Every application prepared from one compiled Jacobian source is emitted
+//! Every fused batch prepared from one compiled Jacobian source is emitted
 //! into one shared JIT module: host symbols are registered and pure-call
 //! imports declared once, and fold kernels and owned conditional helpers are
 //! defined once and called by every application whose programs carry them.
@@ -168,6 +168,9 @@ impl ProjectionBatch {
         pure_calls: Option<&Rc<typed_program::CompiledPureCallTable>>,
         shared: &SharedProjectionModule,
     ) -> Result<Vec<Self>, CompileError> {
+        if applications.is_empty() {
+            return Ok(Vec::new());
+        }
         let module = shared.module(pure_calls)?;
         let reservation = pure_calls.map_or(0, |calls| calls.frame_reservation());
         match module.compile_all(applications) {

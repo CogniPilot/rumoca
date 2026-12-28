@@ -8,7 +8,7 @@
 4087	crates/rumoca-eval-solve/src/lib.rs
 2126	crates/rumoca-eval-solve/src/prepared.rs
 2305	crates/rumoca-eval-solve/src/tests.rs
-9240	crates/rumoca-exec-cranelift/src/emit.rs
+9199	crates/rumoca-exec-cranelift/src/emit.rs
 3088	crates/rumoca-ir-solve/src/lib.rs
 3262	crates/rumoca-ir-solve/src/linear_op.rs
 4389	crates/rumoca-ir-solve/src/structural_pattern.rs

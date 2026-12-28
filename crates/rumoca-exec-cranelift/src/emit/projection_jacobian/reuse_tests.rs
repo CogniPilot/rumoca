@@ -6,17 +6,25 @@ use rumoca_ir_solve::{
 };
 
 fn application(source: &ScalarProgramBlock) -> ProjectionJacobianApplication {
+    block_application(source, vec![0, 1])
+}
+
+fn block_application(
+    source: &ScalarProgramBlock,
+    indices: Vec<usize>,
+) -> ProjectionJacobianApplication {
     let span =
         rumoca_core::Span::from_offsets(rumoca_core::SourceId::from_source_name("reuse.mo"), 0, 1);
     let provenance =
         PatternProvenance::derived(PatternDerivation::DependencyPropagation, span).unwrap();
+    let width = indices.len();
+    let rows = vec![(0..width).collect::<Vec<_>>(); width];
     let pattern =
-        StructuralPattern::from_row_dependencies(2, 2, &[vec![0, 1], vec![0, 1]], provenance)
-            .unwrap();
+        StructuralPattern::from_row_dependencies(width, width, &rows, provenance).unwrap();
     let plan = AlgebraicProjectionPlan {
         blocks: (vec![AlgebraicProjectionBlock {
-            rows: vec![0, 1],
-            y_indices: vec![0, 1],
+            rows: indices.clone(),
+            y_indices: indices,
             tearing: None,
             alternate_charts: Vec::new(),
         }])
@@ -35,6 +43,84 @@ fn application(source: &ScalarProgramBlock) -> ProjectionJacobianApplication {
         .jacobian_application()
         .unwrap()
         .clone()
+}
+
+#[test]
+fn scalar_blocks_share_the_source_entry_across_seeds_and_batch_boundaries() {
+    use LinearOp as L;
+    let row = vec![
+        L::LoadSeed { dst: 0, index: 0 },
+        L::LoadSeed { dst: 1, index: 1 },
+        L::LoadP { dst: 2, index: 0 },
+        L::Binary {
+            dst: 3,
+            op: BinaryOp::Mul,
+            lhs: 2,
+            rhs: 1,
+        },
+        L::Binary {
+            dst: 4,
+            op: BinaryOp::Add,
+            lhs: 0,
+            rhs: 1,
+        },
+        L::Binary {
+            dst: 5,
+            op: BinaryOp::Add,
+            lhs: 0,
+            rhs: 3,
+        },
+        L::StoreOutputRange {
+            start: 4,
+            count: 2,
+            stride: 1,
+        },
+    ];
+    let span =
+        rumoca_core::Span::from_offsets(rumoca_core::SourceId::from_source_name("reuse.mo"), 0, 1);
+    let source =
+        ScalarProgramBlock::with_output_indices(vec![row], vec![span], vec![0, 1]).unwrap();
+    let compiled = crate::compile_jacobian_scalar_program_block(&source).unwrap();
+    let first = block_application(&source, vec![0]);
+    let second = block_application(&source, vec![1]);
+    let both = application(&source);
+    let blocks = compiled
+        .prepare_projections(&[&second, &both, &first])
+        .unwrap();
+    drop(compiled);
+    assert!(matches!(
+        blocks[0].kernel,
+        ProjectionKernel::Selected { .. }
+    ));
+    assert!(matches!(blocks[1].kernel, ProjectionKernel::Batch(_)));
+    assert!(matches!(
+        blocks[2].kernel,
+        ProjectionKernel::Selected { .. }
+    ));
+    let y = [1.0, 2.0];
+    let mut entry = [99.0];
+    {
+        let _lease = blocks[0].jit.output_scratch.borrow_mut();
+        assert!(blocks[0].call(&y, &[3.0], 0.0, &[], &mut entry).is_err());
+        assert_eq!(entry, [99.0]);
+    }
+    assert!(blocks[0].call(&y, &[], 0.0, &[], &mut entry).is_err());
+    assert_eq!(entry, [99.0]);
+    for parameter in [3.0, -4.0] {
+        blocks[2]
+            .call(&y, &[parameter], 0.0, &[], &mut entry)
+            .unwrap();
+        assert_eq!(entry, [1.0]);
+        let mut matrix = [0.0; 4];
+        blocks[1]
+            .call(&y, &[parameter], 0.0, &[], &mut matrix)
+            .unwrap();
+        assert_eq!(matrix, [1.0, 1.0, 1.0, parameter]);
+        blocks[0]
+            .call(&y, &[parameter], 0.0, &[], &mut entry)
+            .unwrap();
+        assert_eq!(entry, [parameter]);
+    }
 }
 
 #[test]
