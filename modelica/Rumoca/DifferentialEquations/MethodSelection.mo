@@ -9,6 +9,20 @@ package MethodSelection "Estimate explicit step costs from available linearizati
     margin := 0.5 - step*jacobianNorm;
   end initialMargin;
 
+  function restartStep "Bound a controller suggestion using the new linearization"
+    input Real initialStep;
+    input Real jacobianNorm;
+    input Real suggestion;
+    output Real step;
+  protected
+    Real trial = min(2*initialStep, max(initialStep, suggestion));
+    Boolean roomToGrow = initialMargin(trial, jacobianNorm) > 0;
+  algorithm
+    // At most one doubling, and only with the same headroom required
+    // to start explicitly. The embedded error test still checks the trial.
+    step := if roomToGrow then trial else initialStep;
+  end restartStep;
+
   function endpointDistance "One term in a scaled difference of the two stages at c = 1"
     input Real a;
     input Real b;
@@ -32,7 +46,10 @@ package MethodSelection "Estimate explicit step costs from available linearizati
   annotation (Documentation(info="<html>
 <p>The initial test leaves headroom for step growth. The nominal-scaled
 Jacobian infinity norm bounds the spectral radius at the initial point.
-It need not describe the system later in the integration.</p>
+It need not describe the system later in the integration. When restarting
+at the end of an explicit interval the previous controller can suggest a
+first spacing. The new Jacobian bounds that suggestion. The step starts
+with a new slope and no previous stages.</p>
 <p>The two Dormand-Prince stages at the end of a step evaluate the same
 right-hand side at the same time but different states. For a scalar linear
 equation, the ratio of the derivative difference to the state difference

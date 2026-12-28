@@ -262,6 +262,7 @@ fn regenerate(write: bool) {
             "Rumoca.DifferentialEquations.MethodSelection",
             &[
                 ("initial_margin", 2, 1, "{MS.initialMargin(x[1],x[2])}"),
+                ("restart_step", 3, 1, "{MS.restartStep(x[1],x[2],x[3])}"),
                 (
                     "endpoint_distance",
                     3,

@@ -36,20 +36,20 @@ impl Choice {
                 // an event may momentarily cease to show that mode.
                 *self = match method.explicit_seed() {
                     None => Self::Fixed,
-                    Some(rate) => Self::Adaptive(Box::new(Phases {
-                        explicit: ExplicitPhase::start(setup, point, source, rate)?,
+                    Some(seed) => Self::Adaptive(Box::new(Phases {
+                        explicit: ExplicitPhase::start(setup, point, source, seed)?,
                         advancing_explicitly: true,
                     })),
                 };
             }
             Self::Adaptive(phases) => {
-                let rate = method.explicit_seed();
-                if let Some(rate) = rate {
-                    phases.explicit.restart(point, source, rate)?;
+                phases.advancing_explicitly = if let Some(seed) = method.explicit_seed() {
+                    phases.explicit.restart(point, source, seed)?;
+                    true
                 } else {
                     phases.explicit.truncate_reset(point)?;
-                }
-                phases.advancing_explicitly = rate.is_some();
+                    false
+                };
             }
         }
         Ok(())

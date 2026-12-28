@@ -21,7 +21,7 @@ mod numerical_observation;
 #[rustfmt::skip]
 mod switching;
 
-pub use automatic::ExplicitPhase;
+pub use automatic::{ExplicitPhase, ExplicitSeed};
 
 use rumoca_solver::fmi_me::numerical_observation::{AdapterWriter, SettingsStage};
 use rumoca_solver::fmi_me::{

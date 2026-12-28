@@ -14,7 +14,8 @@ pub use fixed_step::{
     FixedStepConfig, FixedStepOptionsKey, FixedStepScheme, fixed_step_integrator,
 };
 pub use me_integrator::{
-    ExplicitPhase, model_exchange_integrator, model_exchange_integrator_with_observation,
+    ExplicitPhase, ExplicitSeed, model_exchange_integrator,
+    model_exchange_integrator_with_observation,
 };
 
 /// The explicit adapter currently has no backend-specific knobs. Supplying

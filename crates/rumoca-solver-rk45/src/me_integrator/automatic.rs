@@ -9,43 +9,61 @@ use super::{
 const CHECK_INTERVAL: u8 = 8;
 const PERSISTENCE: u8 = 3;
 
+/// The slope and Jacobian norm used to admit the explicit formula at
+/// the current point. Neither is retained as evidence for another start.
+pub struct ExplicitSeed<'a> {
+    rate: &'a [f64],
+    jacobian_norm: f64,
+}
+
+impl<'a> ExplicitSeed<'a> {
+    /// Check that the initial step has room to grow in nominal coordinates.
+    #[must_use]
+    pub fn new(rate: &'a [f64], step: f64, jacobian_norm: f64) -> Option<Self> {
+        (switching::initial_margin([step, jacobian_norm])[0] > 0.0).then_some(Self {
+            rate,
+            jacobian_norm,
+        })
+    }
+}
+
 /// Owns the explicit stages and their continuous extension. No stage or
 /// derivative handle crosses a restart.
 pub struct ExplicitPhase {
     method: Rk45Integrator,
     monitor: Monitor,
+    suggested_at: Option<f64>,
 }
 
 impl ExplicitPhase {
-    /// Estimate whether the initial step has room to grow in nominal
-    /// coordinates. This is a cost decision only, never an acceptance test.
-    #[must_use]
-    pub fn can_start(step: f64, jacobian_norm: f64) -> bool {
-        switching::initial_margin([step, jacobian_norm])[0] > 0.0
-    }
-
     /// Construct a phase at a checked point with its evaluated slope.
     pub fn start(
         setup: &MeNumericalSetup,
         point: &MeContinuousPoint,
         derivatives: &MeDerivativeHandle,
-        rate: &[f64],
+        seed: ExplicitSeed<'_>,
     ) -> Result<Self, MeIntegrationError> {
         let mut phase = Self {
             method: Rk45Integrator::new(setup),
             monitor: Monitor::default(),
+            suggested_at: None,
         };
-        phase.restart(point, derivatives, rate)?;
+        phase.restart(point, derivatives, seed)?;
         Ok(phase)
     }
 
-    /// Reuse the just-evaluated slope at the checked initial point.
+    /// At an accepted or truncated endpoint, keep only a spacing hint.
+    /// All stages start over with the new point's slope and linearization.
     pub fn restart(
         &mut self,
         point: &MeContinuousPoint,
         derivatives: &MeDerivativeHandle,
-        rate: &[f64],
+        seed: ExplicitSeed<'_>,
     ) -> Result<(), MeIntegrationError> {
+        let ExplicitSeed {
+            rate,
+            jacobian_norm,
+        } = seed;
         if rate.len() != point.width() {
             return Err(MeIntegrationError::numerical(
                 super::METHOD,
@@ -53,7 +71,12 @@ impl ExplicitPhase {
                 "the initial rate and point have different widths",
             ));
         }
+        let suggestion = self.method.next_step;
         self.method.initialize(point, derivatives)?;
+        if self.suggested_at.take() == Some(point.time()) {
+            [self.method.next_step] =
+                switching::restart_step([self.method.initial_step, jacobian_norm, suggestion]);
+        }
         self.monitor = Monitor::default();
         self.method.work.derivatives[6].copy_from_slice(rate);
         self.method.fsal_time = Some(point.time());
@@ -68,6 +91,7 @@ impl ExplicitPhase {
         counts: &mut MeWorkCounts,
     ) -> Result<MeStepCandidate, MeIntegrationError> {
         let (candidate, step) = self.method.advance(request, derivatives, counts)?;
+        self.suggested_at = self.method.fsal_time;
         if self.monitor.due() {
             self.monitor.observe(self.method.fast_rate(step));
         }
@@ -90,6 +114,11 @@ impl ExplicitPhase {
 
     /// A root or discontinuous input invalidates the endpoint slope and rate estimate.
     pub fn truncate_reset(&mut self, point: &MeContinuousPoint) -> Result<(), MeIntegrationError> {
+        self.suggested_at = self
+            .method
+            .accepted_interval
+            .is_some()
+            .then_some(point.time());
         self.monitor = Monitor::default();
         self.method.truncate_reset(point)
     }

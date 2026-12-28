@@ -86,6 +86,38 @@ fn default_and_prepared_runs_restart_the_explicit_phase_at_reinit() {
 }
 
 #[test]
+fn recurring_resets_reuse_only_the_explicit_step_suggestion() {
+    let mut compiler = Session::new(SessionConfig::default());
+    compiler
+        .add_document(
+            "Alternating.mo",
+            r#"model Alternating
+                 discrete Real direction(start=1, fixed=true);
+                 Real x(start=0, fixed=true);
+               equation
+                 der(x) = direction;
+                 when sample(0.015, 0.015) then
+                   direction = -pre(direction);
+                 end when;
+               end Alternating;"#,
+        )
+        .unwrap();
+    let model = compiler.compile_model("Alternating").unwrap().dae;
+    let opts = options(SimSolverMode::Auto, 0.145);
+    let result = simulate_with_diagnostics(&model, &opts).unwrap();
+    let index = result.names.iter().position(|name| name == "x").unwrap();
+    for (&time, &value) in result.times.iter().zip(&result.data[index]) {
+        let expected = 0.015 - (time.rem_euclid(0.03) - 0.015).abs();
+        assert!((value - expected).abs() < 1e-10, "x({time}) = {value}");
+    }
+    let work = result.work_counts.unwrap();
+    assert_eq!(work.explicit_steps, work.steps);
+    // Two steps establish the first interval. The new slope is evaluated
+    // after each reversal, but a single checked trial now spans the gap.
+    assert_eq!(work.steps, 11, "{work:?}");
+}
+
+#[test]
 fn a_run_whose_backend_keeps_no_statistics_reports_none_not_zeros() {
     let result =
         simulate_with_diagnostics(&kicked(), &options(SimSolverMode::RkLike, 0.55)).unwrap();

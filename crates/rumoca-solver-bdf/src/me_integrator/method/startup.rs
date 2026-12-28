@@ -47,11 +47,12 @@ impl Method {
     }
 
     #[cfg(feature = "automatic")]
-    pub(in super::super) fn explicit_seed(&mut self) -> Option<&[f64]> {
+    pub(in super::super) fn explicit_seed(
+        &mut self,
+    ) -> Option<rumoca_solver_rk45::ExplicitSeed<'_>> {
         let matrix = self.newton.startup_jacobian()?;
         let norm = decay::jacobian_norm(matrix, &self.settings, &mut self.rhs)?;
-        rumoca_solver_rk45::ExplicitPhase::can_start(self.settings.initial, norm)
-            .then_some(&self.startup_rate)
+        rumoca_solver_rk45::ExplicitSeed::new(&self.startup_rate, self.settings.initial, norm)
     }
 
     #[cfg(feature = "automatic")]
