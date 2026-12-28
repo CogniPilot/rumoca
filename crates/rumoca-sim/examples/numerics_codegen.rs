@@ -95,195 +95,189 @@ fn session(root: &Path) -> Session {
 
 type Entry<'a> = (&'a str, usize, usize, &'a str);
 
-fn backward_differences() -> &'static [Entry<'static>] {
-    &[
-        ("order_threshold", 2, 1, "{B.orderThreshold(x[1],x[2])}"),
-        ("grid_step", 2, 1, "{B.gridStep(x[1],x[2])}"),
-        (
-            "supported_growth",
-            5,
-            1,
-            "{B.supportedGrowth(x[1],x[2],x[3],x[4],x[5])}",
-        ),
-        ("step_factor", 4, 1, "{B.stepFactor(x[1],x[2],x[3],x[4])}"),
-        (
-            "error_margin_factor",
-            4,
-            1,
-            "{B.errorMarginFactor(x[1],x[2],x[3],x[4])}",
-        ),
-        (
-            "rejection_factor",
-            3,
-            1,
-            "{B.rejectionFactor(x[1],x[2],noEvent(x[3]>0))}",
-        ),
-        ("basis", 4, 2, "B.basis(x[1],x[2],{x[3],x[4]})"),
-        ("predict", 4, 2, "B.predict({x[1],x[2]},x[3],x[4])"),
-        ("residual", 5, 1, "{B.residual(x[1],x[2],x[3],x[4],x[5])}"),
-        ("correct", 4, 2, "B.correct(x[1],x[2],x[3],x[4])"),
-        (
-            "scaled_square",
-            4,
-            1,
-            "{B.scaledSquare(x[1],x[2],x[3],x[4])}",
-        ),
-        ("secant_weight", 3, 1, "{B.secantWeight(x[1],x[2],x[3])}"),
-        (
-            "inner_product_term",
-            3,
-            1,
-            "{B.innerProductTerm(x[1],x[2],x[3])}",
-        ),
-        ("secant_pair", 4, 2, "B.secantPair({x[1],x[2]},{x[3],x[4]})"),
-        (
-            "orthogonalize",
-            5,
-            2,
-            "B.orthogonalize({x[1],x[2]},{x[3],x[4]},x[5])",
-        ),
-        (
-            "independent_scale",
-            3,
-            1,
-            "{B.independentScale(x[1],x[2],x[3])}",
-        ),
-        ("normalize_pair", 3, 2, "B.normalizePair({x[1],x[2]},x[3])"),
-        (
-            "accelerated_step",
-            4,
-            1,
-            "{B.acceleratedStep(x[1],{x[2],x[3]},x[4])}",
-        ),
-        (
-            "midpoint_defect",
-            8,
-            2,
-            "B.midpointDefect(x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8])",
-        ),
-        (
-            "correction_uncertainty",
-            7,
-            3,
-            "B.correctionUncertainty(x[1],x[2],x[3],x[4],x[5],x[6],x[7])",
-        ),
-        (
-            "coupled_rate",
-            7,
-            1,
-            "{B.coupledRate(x[1],x[2],x[3],x[4],x[5],x[6],x[7])}",
-        ),
-        (
-            "coupled_square",
-            8,
-            1,
-            "{B.coupledSquare(x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8])}",
-        ),
-        ("newton_tolerance", 2, 1, "{B.newtonTolerance(x[1],x[2])}"),
-        ("probe_limit", 4, 1, "{B.probeLimit(x[1],x[2],x[3],x[4])}"),
-        ("start_grid", 4, 3, "B.startGrid(x[1],x[2],x[3],x[4])"),
-        (
-            "tangent_probe",
-            5,
-            1,
-            "{B.tangentProbe(x[1],x[2],x[3],x[4],x[5])}",
-        ),
-        (
-            "curvature_grid",
-            4,
-            1,
-            "{B.curvatureGrid(x[1],x[2],x[3],x[4])}",
-        ),
-        (
-            "forecast_defect",
-            8,
-            2,
-            "B.forecastDefect(x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8])",
-        ),
-        (
-            "forecast_grid",
-            4,
-            1,
-            "{B.forecastGrid(x[1],x[2],x[3],x[4])}",
-        ),
-        (
-            "starter_differences",
-            4,
-            2,
-            "B.starterDifferences(x[1],x[2],x[3],x[4])",
-        ),
-        (
-            "anchored_curvature",
-            2,
-            1,
-            "{B.anchoredCurvature(x[1],x[2])}",
-        ),
-        ("growth_limit", 4, 1, "{B.growthLimit(x[1],x[2],x[3],x[4])}"),
-        ("chord_tail_limit", 1, 1, "{B.chordTailLimit(x[1])}"),
-        ("contraction", 2, 1, "{B.contraction(x[1],x[2])}"),
-        ("root_mean_square", 2, 1, "{B.rootMeanSquare(x[1],x[2])}"),
-        ("order_1", 0, 3, "B.coefficients(1,true)"),
-        ("order_2", 0, 3, "B.coefficients(2,true)"),
-        ("order_3", 0, 3, "B.coefficients(3,true)"),
-        ("order_4", 0, 3, "B.coefficients(4,true)"),
-        ("order_5", 0, 3, "B.coefficients(5,true)"),
-    ]
-}
+const BACKWARD_DIFFERENCES: &[Entry<'static>] = &[
+    ("order_threshold", 2, 1, "{B.orderThreshold(x[1],x[2])}"),
+    ("grid_step", 2, 1, "{B.gridStep(x[1],x[2])}"),
+    (
+        "supported_growth",
+        5,
+        1,
+        "{B.supportedGrowth(x[1],x[2],x[3],x[4],x[5])}",
+    ),
+    ("step_factor", 4, 1, "{B.stepFactor(x[1],x[2],x[3],x[4])}"),
+    (
+        "error_margin_factor",
+        4,
+        1,
+        "{B.errorMarginFactor(x[1],x[2],x[3],x[4])}",
+    ),
+    (
+        "rejection_factor",
+        3,
+        1,
+        "{B.rejectionFactor(x[1],x[2],noEvent(x[3]>0))}",
+    ),
+    ("basis", 4, 2, "B.basis(x[1],x[2],{x[3],x[4]})"),
+    ("predict", 4, 2, "B.predict({x[1],x[2]},x[3],x[4])"),
+    ("residual", 5, 1, "{B.residual(x[1],x[2],x[3],x[4],x[5])}"),
+    ("correct", 4, 2, "B.correct(x[1],x[2],x[3],x[4])"),
+    (
+        "scaled_square",
+        4,
+        1,
+        "{B.scaledSquare(x[1],x[2],x[3],x[4])}",
+    ),
+    ("secant_weight", 3, 1, "{B.secantWeight(x[1],x[2],x[3])}"),
+    (
+        "inner_product_term",
+        3,
+        1,
+        "{B.innerProductTerm(x[1],x[2],x[3])}",
+    ),
+    ("secant_pair", 4, 2, "B.secantPair({x[1],x[2]},{x[3],x[4]})"),
+    (
+        "orthogonalize",
+        5,
+        2,
+        "B.orthogonalize({x[1],x[2]},{x[3],x[4]},x[5])",
+    ),
+    (
+        "independent_scale",
+        3,
+        1,
+        "{B.independentScale(x[1],x[2],x[3])}",
+    ),
+    ("normalize_pair", 3, 2, "B.normalizePair({x[1],x[2]},x[3])"),
+    (
+        "accelerated_step",
+        4,
+        1,
+        "{B.acceleratedStep(x[1],{x[2],x[3]},x[4])}",
+    ),
+    (
+        "midpoint_defect",
+        8,
+        2,
+        "B.midpointDefect(x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8])",
+    ),
+    (
+        "correction_uncertainty",
+        7,
+        3,
+        "B.correctionUncertainty(x[1],x[2],x[3],x[4],x[5],x[6],x[7])",
+    ),
+    (
+        "coupled_rate",
+        7,
+        1,
+        "{B.coupledRate(x[1],x[2],x[3],x[4],x[5],x[6],x[7])}",
+    ),
+    (
+        "coupled_square",
+        8,
+        1,
+        "{B.coupledSquare(x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8])}",
+    ),
+    ("newton_tolerance", 2, 1, "{B.newtonTolerance(x[1],x[2])}"),
+    ("probe_limit", 4, 1, "{B.probeLimit(x[1],x[2],x[3],x[4])}"),
+    ("start_grid", 4, 3, "B.startGrid(x[1],x[2],x[3],x[4])"),
+    (
+        "tangent_probe",
+        5,
+        1,
+        "{B.tangentProbe(x[1],x[2],x[3],x[4],x[5])}",
+    ),
+    (
+        "curvature_grid",
+        4,
+        1,
+        "{B.curvatureGrid(x[1],x[2],x[3],x[4])}",
+    ),
+    (
+        "forecast_defect",
+        8,
+        2,
+        "B.forecastDefect(x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8])",
+    ),
+    (
+        "forecast_grid",
+        4,
+        1,
+        "{B.forecastGrid(x[1],x[2],x[3],x[4])}",
+    ),
+    (
+        "starter_differences",
+        4,
+        2,
+        "B.starterDifferences(x[1],x[2],x[3],x[4])",
+    ),
+    (
+        "anchored_curvature",
+        2,
+        1,
+        "{B.anchoredCurvature(x[1],x[2])}",
+    ),
+    ("growth_limit", 4, 1, "{B.growthLimit(x[1],x[2],x[3],x[4])}"),
+    ("chord_tail_limit", 1, 1, "{B.chordTailLimit(x[1])}"),
+    ("contraction", 2, 1, "{B.contraction(x[1],x[2])}"),
+    ("root_mean_square", 2, 1, "{B.rootMeanSquare(x[1],x[2])}"),
+    ("order_1", 0, 3, "B.coefficients(1,true)"),
+    ("order_2", 0, 3, "B.coefficients(2,true)"),
+    ("order_3", 0, 3, "B.coefficients(3,true)"),
+    ("order_4", 0, 3, "B.coefficients(4,true)"),
+    ("order_5", 0, 3, "B.coefficients(5,true)"),
+];
 
-fn exponential_start() -> &'static [Entry<'static>] {
-    &[
-        (
-            "decay_margin",
-            5,
-            1,
-            "{E.decayMargin(x[1],x[2],x[3],x[4],x[5])}",
-        ),
-        ("row_norm", 4, 1, "{E.rowNorm(x[1],x[2],x[3],x[4])}"),
-        ("spacing", 2, 1, "{E.spacing(x[1],x[2])}"),
-        ("tangent", 4, 1, "{E.tangent(x[1],x[2],x[3],x[4])}"),
-        (
-            "probe_error",
-            6,
-            1,
-            "{E.probeError(x[1],x[2],x[3],x[4],x[5],x[6])}",
-        ),
-        ("accumulate", 3, 1, "{E.accumulate(x[1],x[2],x[3])}"),
-        ("coefficient", 3, 1, "{E.coefficient(x[1],x[2],x[3])}"),
-        ("horner", 5, 2, "E.horner({x[1],x[2]},x[3],x[4],x[5])"),
-        ("tail_weight", 3, 1, "{E.tailWeight(x[1],x[2],x[3])}"),
-        ("tail_bound", 3, 1, "{E.tailBound(x[1],x[2],x[3])}"),
-        (
-            "endpoint",
-            7,
-            4,
-            "E.endpoint(x[1],x[2],x[3],x[4],x[5],x[6],x[7])",
-        ),
-        (
-            "handoff",
-            6,
-            1,
-            "{E.handoff(x[1],x[2],x[3],x[4],x[5],x[6])}",
-        ),
-    ]
-}
+const EXPONENTIAL_START: &[Entry<'static>] = &[
+    (
+        "decay_margin",
+        5,
+        1,
+        "{E.decayMargin(x[1],x[2],x[3],x[4],x[5])}",
+    ),
+    ("row_norm", 4, 1, "{E.rowNorm(x[1],x[2],x[3],x[4])}"),
+    ("spacing", 2, 1, "{E.spacing(x[1],x[2])}"),
+    ("tangent", 4, 1, "{E.tangent(x[1],x[2],x[3],x[4])}"),
+    (
+        "probe_error",
+        6,
+        1,
+        "{E.probeError(x[1],x[2],x[3],x[4],x[5],x[6])}",
+    ),
+    ("accumulate", 3, 1, "{E.accumulate(x[1],x[2],x[3])}"),
+    ("coefficient", 3, 1, "{E.coefficient(x[1],x[2],x[3])}"),
+    ("horner", 5, 2, "E.horner({x[1],x[2]},x[3],x[4],x[5])"),
+    ("tail_weight", 3, 1, "{E.tailWeight(x[1],x[2],x[3])}"),
+    ("tail_bound", 3, 1, "{E.tailBound(x[1],x[2],x[3])}"),
+    (
+        "endpoint",
+        7,
+        4,
+        "E.endpoint(x[1],x[2],x[3],x[4],x[5],x[6],x[7])",
+    ),
+    (
+        "handoff",
+        6,
+        1,
+        "{E.handoff(x[1],x[2],x[3],x[4],x[5],x[6])}",
+    ),
+];
 
-fn lu2() -> &'static [Entry<'static>] {
-    &[
-        ("factor", 4, 5, "L.factor([x[1], x[2]; x[3], x[4]])"),
-        (
-            "nonsingular",
-            5,
-            1,
-            "{if L.nonsingular({x[1],x[2],x[3],x[4],x[5]}) then 1 else 0}",
-        ),
-        (
-            "solve",
-            7,
-            2,
-            "L.solve({x[1],x[2],x[3],x[4],x[5]}, {x[6],x[7]})",
-        ),
-    ]
-}
+const LU2: &[Entry<'static>] = &[
+    ("factor", 4, 5, "L.factor([x[1], x[2]; x[3], x[4]])"),
+    (
+        "nonsingular",
+        5,
+        1,
+        "{if L.nonsingular({x[1],x[2],x[3],x[4],x[5]}) then 1 else 0}",
+    ),
+    (
+        "solve",
+        7,
+        2,
+        "L.solve({x[1],x[2],x[3],x[4],x[5]}, {x[6],x[7]})",
+    ),
+];
 
 fn generate(compiler: &mut Session, package: &str, entries: &[Entry<'_>]) -> String {
     let mut output = format!("// Generated from {package} by numerics_codegen.\n");
@@ -310,12 +304,12 @@ fn regenerate(write: bool) {
         (
             "crates/rumoca-solver-bdf/src/kernels.rs",
             "Rumoca.DifferentialEquations",
-            backward_differences(),
+            BACKWARD_DIFFERENCES,
         ),
         (
             "crates/rumoca-solver-bdf/src/me_integrator/decay/kernels.rs",
             "Rumoca.DifferentialEquations.ExponentialStart",
-            exponential_start(),
+            EXPONENTIAL_START,
         ),
         (
             "crates/rumoca-solver-rk45/src/me_integrator/switching.rs",
@@ -349,7 +343,7 @@ fn regenerate(write: bool) {
         (
             "crates/rumoca-solver/src/sparse_lu/lu2.rs",
             "Rumoca.LinearAlgebra.LU2",
-            lu2(),
+            LU2,
         ),
         (
             "infra/benchmarks/solvers/workload/heat.rs",
