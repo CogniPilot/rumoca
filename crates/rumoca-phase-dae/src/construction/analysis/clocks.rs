@@ -1,4 +1,5 @@
 mod conversions;
+mod discretization;
 
 use super::*;
 use conversions::{
@@ -9,13 +10,18 @@ use conversions::{
 pub(in crate::construction) use conversions::{
     inferred_clock_transfer, when_conditional_selects_clock_structure,
 };
+use discretization::SolverMethod;
+pub(super) use discretization::discretize;
 
 /// What decides when a clock ticks.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(in crate::construction) enum ClockSchedule {
     /// MLS §16.3 Operators 16.2 and 16.3: a periodic clock on its exact
     /// lattice.
-    Periodic(ClockLattice),
+    Periodic {
+        lattice: ClockLattice,
+        method: Option<SolverMethod>,
+    },
     /// MLS §16.3 Operator 16.4: an event clock, identified by the clock
     /// coordinate its `Clock(condition)` constructor defines, without its
     /// first `skip` ticks (MLS §16.5.2 `shiftSample`; 0 for the clock itself).
@@ -34,7 +40,10 @@ impl ClockPlan {
         constructor_span: Span,
     ) -> Self {
         Self {
-            schedule: ClockSchedule::Periodic(lattice),
+            schedule: ClockSchedule::Periodic {
+                lattice,
+                method: None,
+            },
             constructor_span,
         }
     }
@@ -42,7 +51,7 @@ impl ClockPlan {
     /// The exact lattice of a periodic clock; an event clock has none.
     pub(in crate::construction) const fn lattice(&self) -> Option<ClockLattice> {
         match self.schedule {
-            ClockSchedule::Periodic(lattice) => Some(lattice),
+            ClockSchedule::Periodic { lattice, .. } => Some(lattice),
             ClockSchedule::Event { .. } => None,
         }
     }
@@ -52,7 +61,7 @@ impl ClockPlan {
     pub(in crate::construction) const fn event(&self) -> Option<(InstanceId, u32)> {
         match self.schedule {
             ClockSchedule::Event { source, skip } => Some((source, skip)),
-            ClockSchedule::Periodic(_) => None,
+            ClockSchedule::Periodic { .. } => None,
         }
     }
 
@@ -222,7 +231,8 @@ pub(super) fn analyze_clocks(
             equation_rows.insert(row);
             continue;
         }
-        match (lhs_clock, rhs_clock, periodic_constructor(rhs, constants)?) {
+        let periodic = periodic_constructor(rhs, constants, &clocks)?;
+        match (lhs_clock, rhs_clock, periodic) {
             (Some(target), None, Some(plan)) => {
                 insert_plan(&mut plans, target, plan, equation.span)?;
                 equation_rows.insert(row);
@@ -388,7 +398,7 @@ fn bound_clock_plan(
     if let Some(event) = event_constructor(clocks.flat, expression)? {
         return Err(event_clock_conversion("clock conversion", event.span));
     }
-    if let Some(plan) = periodic_constructor(expression, constants)? {
+    if let Some(plan) = periodic_constructor(expression, constants, clocks)? {
         return Ok(Some(plan));
     }
     if let Some(source) = whole_clock_reference(expression, clocks) {
@@ -423,6 +433,9 @@ fn bound_clock_plan(
     let Some(source_lattice) = source_plan.lattice() else {
         return Err(event_clock_conversion(operator, *span));
     };
+    if let (BuiltinFunction::Clock, [_, method]) = (function, args.as_slice()) {
+        return discretization::solver_clock(source_plan, method, constants, *span).map(Some);
+    }
     let lattice = match (function, args.as_slice()) {
         (BuiltinFunction::SubSample, [_, factor]) => {
             source_lattice.sub_sample(clock_integer(factor, constants, operator, *span)?)
@@ -624,17 +637,11 @@ fn register_equation_rows(
     Ok((equation_members, conversion_edges))
 }
 
-pub(super) fn analyze_clock_domains(
+fn runtime_ordinals(
     flat: &flat::Model,
     roles: &HashMap<VarName, PlannedRole>,
-    plans: &HashMap<InstanceId, ClockPlan>,
-    clock_equation_rows: &HashSet<usize>,
-    sampled_targets: &HashMap<InstanceId, SampledTarget>,
-    constants: &EvalContext,
-) -> Result<ClockDomainAnalysis, ToDaeError> {
-    reject_initial_clock_ownership(flat)?;
-    let ordinals = flat
-        .variables
+) -> HashMap<InstanceId, usize> {
+    flat.variables
         .iter()
         .filter(|(name, _)| {
             roles
@@ -643,7 +650,23 @@ pub(super) fn analyze_clock_domains(
         })
         .enumerate()
         .map(|(ordinal, (_, variable))| (variable.instance_id, ordinal))
-        .collect::<HashMap<_, _>>();
+        .collect()
+}
+
+pub(super) fn analyze_clock_domains(
+    flat: &flat::Model,
+    roles: &HashMap<VarName, PlannedRole>,
+    clocks: &ClockAnalysis,
+    constants: &EvalContext,
+) -> Result<ClockDomainAnalysis, ToDaeError> {
+    let ClockAnalysis {
+        plans,
+        equation_rows: clock_equation_rows,
+        sampled_targets,
+        ..
+    } = clocks;
+    reject_initial_clock_ownership(flat)?;
+    let ordinals = runtime_ordinals(flat, roles);
     let mut domains = DisjointDomains::new(ordinals.len());
     let mut occurrences = vec![None; ordinals.len()];
     let (equation_members, mut conversion_edges) = register_equation_rows(
@@ -1335,7 +1358,6 @@ fn assign_equation_owners(
             .map(|(clock, _)| *clock);
         let equation = &flat.equations[row];
         if let Some(owner) = owner {
-            reject_discretized_partition(flat, &equation.residual)?;
             equation_owners.insert(row, owner);
             continue;
         }
@@ -1348,26 +1370,6 @@ fn assign_equation_owners(
         }
     }
     Ok(equation_owners)
-}
-
-/// MLS §16.8.1: a clocked partition whose equations contain `der()` is a
-/// discretized continuous-time partition, integrated between ticks by its
-/// clock's `solverMethod`. Reading its derivative as an ordinary continuous
-/// equation would integrate the state continuously and silently replace the
-/// discretization, so such a partition is refused until it is discretized.
-fn reject_discretized_partition(
-    flat: &flat::Model,
-    residual: &Expression,
-) -> Result<(), ToDaeError> {
-    let Some(span) = derivative_span(flat, residual) else {
-        return Ok(());
-    };
-    Err(ToDaeError::unsupported_flat(
-        "discretized clocked partition",
-        "an equation of a clocked partition contains der(); MLS §16.8.1 discretizes such a \
-         partition with its solverMethod, which is not supported",
-        span,
-    ))
 }
 
 fn derivative_span(flat: &flat::Model, expression: &Expression) -> Option<Span> {
@@ -1611,6 +1613,7 @@ fn clock_element_reference(
 fn periodic_constructor(
     expression: &Expression,
     constants: &EvalContext,
+    clocks: &ClockCoordinates<'_>,
 ) -> Result<Option<ClockPlan>, ToDaeError> {
     let Expression::BuiltinCall {
         function: BuiltinFunction::Clock,
@@ -1627,6 +1630,9 @@ fn periodic_constructor(
             ClockRational::from_seconds(seconds)
                 .and_then(|period| ClockLattice::new(period, ClockRational::ZERO))
         }
+        // Clock(c, solverMethod) must wait for its source clock, just like
+        // subSample(c, factor). It is not the integer resolution overload.
+        [source, _] if expression_mentions_clock(source, clocks) => return Ok(None),
         // MLS §16.3 `Clock(intervalCounter, resolution)`: the exact rational
         // period `intervalCounter / resolution` seconds, which is the only form
         // that keeps sub-millisecond periods free of binary rounding.

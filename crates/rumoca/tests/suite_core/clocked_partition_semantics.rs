@@ -418,11 +418,109 @@ end ConnectedFeedback;
     }
 }
 
+/// The fixed start is the first tick. The next tick uses the slope that
+/// was computed with the previous input *and* the previous state.
+#[test]
+fn explicit_euler_uses_the_previous_tick_for_the_whole_rate() {
+    let source = r#"
+model ExplicitPartition
+  Clock base = Clock(1, 4);
+  Clock c = Clock(base, solverMethod="ExplicitEuler");
+  Real signal;
+  Real u;
+  Real x(start=1, fixed=true);
+  Real y;
+equation
+  signal = 2 + 2*time;
+  u = sample(signal, c);
+  der(x) = -x + u;
+  y = hold(x);
+end ExplicitPartition;
+"#;
+    let result = simulate(source, "ExplicitPartition", 1.0, 0.025);
+    for (time, expected) in [(0.1, 1.0), (0.3, 1.25), (0.6, 1.5625), (0.8, 1.921875)] {
+        assert_eq!(value_at(&result, "y", time), expected);
+    }
+}
+
+/// Solve the initial output constraint against the first sample, then use
+/// the *current* input for each subsequent step. The free start is a guess.
+#[test]
+fn implicit_euler_initializes_from_the_output_at_the_first_tick() {
+    let source = r#"
+model ImplicitPartition
+  parameter String method = "ImplicitEuler";
+  Clock c;
+  Clock aliasClock;
+  Real signal;
+  Real u;
+  Real x(start=-7);
+  Real outputSignal;
+  Real y;
+initial equation
+  outputSignal = 9;
+equation
+  c = Clock(Clock(0.25), solverMethod=method);
+  aliasClock = c;
+  signal = 2 + time;
+  u = sample(signal, aliasClock);
+  der(x) = u;
+  outputSignal = 3*(x + u);
+  y = hold(x);
+end ImplicitPartition;
+"#;
+    let result = simulate(source, "ImplicitPartition", 1.0, 0.025);
+    for (time, expected) in [(0.1, 1.0), (0.3, 1.5625), (0.6, 2.1875)] {
+        assert_eq!(value_at(&result, "y", time), expected);
+    }
+}
+
+#[test]
+fn solver_clock_rejects_unsupported_methods_and_unproven_initial_conditions() {
+    for (method, fixed, initial, expected) in [
+        ("ExplicitRungeKutta4", true, "", "expected ExplicitEuler"),
+        ("ImplicitEuler", false, "", "fixed start"),
+        (
+            "ImplicitEuler",
+            true,
+            "x = 2;",
+            "conflicting initial conditions",
+        ),
+        ("ImplicitEuler", false, "o = 2;", "uniquely determine"),
+    ] {
+        let source = format!(
+            r#"
+model UnsupportedPartition
+  Clock c = Clock(Clock(0.1), solverMethod="{method}");
+  Real u;
+  Real x(start=8, fixed={fixed});
+  Real o;
+  Real y;
+initial equation
+  {initial}
+equation
+  u = sample(time, c);
+  der(x) = u;
+  o = x*x;
+  y = hold(o);
+end UnsupportedPartition;
+"#
+        );
+        let Err(error) = Compiler::new()
+            .model("UnsupportedPartition")
+            .compile_str(&source, "UnsupportedPartition.mo")
+        else {
+            panic!("expected {expected} for {source}");
+        };
+        assert!(format!("{error:?}").contains(expected), "{error:?}");
+    }
+}
+
 /// MLS §16.8.1: an equation that reads a clocked value and contains `der()`
 /// belongs to a discretized partition. Integrating it continuously would
 /// silently replace the clock's discretization, so it is refused.
 #[test]
-fn discretized_partition_is_refused_before_simulation() {
+fn partition_without_a_proven_solver_method_is_refused_before_simulation() {
     let source = r#"
 model Discretized
   Clock c = Clock(0.1);

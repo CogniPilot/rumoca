@@ -1,0 +1,277 @@
+//! MLS §16.8.2. Expand supported continuous partitions into
+//! ordinary clocked equations before the model acquires any DAE state or
+//! history coordinates. The clock proof is repeated on those equations.
+
+mod initial;
+
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(in crate::construction) enum SolverMethod {
+    ExplicitEuler,
+    ImplicitEuler,
+}
+
+pub(super) fn solver_clock(
+    source: ClockPlan,
+    method: &Expression,
+    constants: &EvalContext,
+    span: Span,
+) -> Result<ClockPlan, ToDaeError> {
+    let ClockSchedule::Periodic {
+        lattice,
+        method: None,
+    } = source.schedule
+    else {
+        return Err(invalid_clock_operator(
+            "Clock",
+            "one periodic source must own the solver method",
+            span,
+        ));
+    };
+    let Ok(EvalValue::String(value)) = eval_expr(method, constants) else {
+        return Err(invalid_clock_operator(
+            "Clock",
+            "solverMethod must be a parameter-evaluable String",
+            span,
+        ));
+    };
+    let method = match value.as_str() {
+        "ExplicitEuler" => SolverMethod::ExplicitEuler,
+        "ImplicitEuler" => SolverMethod::ImplicitEuler,
+        _ => return Err(unsupported("expected ExplicitEuler or ImplicitEuler", span)),
+    };
+    Ok(ClockPlan {
+        schedule: ClockSchedule::Periodic {
+            lattice,
+            method: Some(method),
+        },
+        constructor_span: span,
+    })
+}
+
+fn unsupported(detail: &str, span: Span) -> ToDaeError {
+    ToDaeError::unsupported_flat("discretized clocked partition", detail, span)
+}
+
+impl ClockPlan {
+    fn method(self) -> Option<SolverMethod> {
+        match self.schedule {
+            ClockSchedule::Periodic { method, .. } => method,
+            ClockSchedule::Event { .. } => None,
+        }
+    }
+}
+
+impl ClockDomainAnalysis {
+    /// A derivative left over in a clocked partition must never enter the
+    /// continuous state set, even for a clock with no explicit method.
+    pub(in crate::construction::analysis) fn require_discrete_equations(
+        &self,
+        flat: &flat::Model,
+    ) -> Result<(), ToDaeError> {
+        if self.equation_owners.is_empty() {
+            return Ok(());
+        }
+        for (row, equation) in flat.equations.iter().enumerate() {
+            if self.equation_owners.contains_key(&row)
+                && let Some(span) = derivative_span(flat, &equation.residual)
+            {
+                return Err(unsupported(
+                    "der() needs a supported periodic solverMethod",
+                    span,
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(in crate::construction::analysis) fn discretize(
+    prepared: &mut Cow<'_, flat::Model>,
+    clocks: &ClockAnalysis,
+    constants: &EvalContext,
+) -> Result<(), ToDaeError> {
+    if !clocks.plans.values().any(|plan| plan.method().is_some()) {
+        return Ok(());
+    }
+    let flat = prepared.as_ref();
+    let roles = analyze_model_roles(flat, &clocks.sampled_targets)?;
+    let domains = analyze_clock_domains(flat, &roles.variables, clocks, constants)?;
+    let mut initial = initial::Conditions::collect(flat, &domains, &roles, constants)?;
+    let mut updates = Vec::new();
+    let mut states = HashSet::new();
+    for (row, equation) in flat.equations.iter().enumerate() {
+        let Some(clock) = domains.equation_owners.get(&row) else {
+            continue;
+        };
+        let Some(span) = derivative_span(flat, &equation.residual) else {
+            continue;
+        };
+        let method = clock
+            .method()
+            .ok_or_else(|| unsupported("der() needs a supported periodic solverMethod", span))?;
+        let ode = Ode::from_equation(flat, equation, span)?;
+        if !matches!(
+            roles.variables.get(&ode.state.name),
+            Some(PlannedRole::State)
+        ) || !states.insert(ode.state.instance_id)
+        {
+            return Err(unsupported(
+                "expected one derivative definition per clocked state",
+                span,
+            ));
+        }
+        let start = initial.take(ode.state, span)?;
+        let residual = ode.tick_equation(method, start, flat, &domains)?;
+        updates.push((row, residual));
+    }
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let flat = prepared.to_mut();
+    for (row, residual) in updates {
+        flat.equations[row].residual = residual;
+    }
+    initial.consume(flat)
+}
+
+struct Ode<'flat> {
+    state: &'flat flat::Variable,
+    coordinate: &'flat Expression,
+    rate: &'flat Expression,
+    span: Span,
+}
+
+impl<'flat> Ode<'flat> {
+    fn from_equation(
+        flat: &'flat flat::Model,
+        equation: &'flat flat::Equation,
+        span: Span,
+    ) -> Result<Self, ToDaeError> {
+        let invalid = || unsupported("expected a scalar equation der(x) = f(x, u)", span);
+        let (left, right) = subtraction_operands(&equation.residual).ok_or_else(invalid)?;
+        for (derivative, rate) in [(left, right), (right, left)] {
+            if let Expression::BuiltinCall {
+                function: BuiltinFunction::Der,
+                args,
+                ..
+            } = derivative
+                && let [coordinate] = args.as_slice()
+                && let Some(state) = scalar_variable(flat, coordinate)
+                && derivative_span(flat, rate).is_none()
+            {
+                return Ok(Self {
+                    state,
+                    coordinate,
+                    rate,
+                    span,
+                });
+            }
+        }
+        Err(invalid())
+    }
+
+    fn tick_equation(
+        &self,
+        method: SolverMethod,
+        start: Option<Expression>,
+        flat: &flat::Model,
+        domains: &ClockDomainAnalysis,
+    ) -> Result<Expression, ToDaeError> {
+        let span = self.span;
+        let state = self.coordinate.clone();
+        let previous = call(BuiltinFunction::Previous, vec![state.clone()], span);
+        let rate = match method {
+            SolverMethod::ImplicitEuler => self.rate.clone(),
+            SolverMethod::ExplicitEuler => {
+                previous_rate(flat, domains, self.rate).ok_or_else(|| {
+                    unsupported(
+                        "cannot prove a previous-tick derivative for this expression",
+                        span,
+                    )
+                })?
+            }
+        };
+        let interval = call(BuiltinFunction::Interval, vec![], span);
+        let increment = binary(OpBinary::Mul, interval, rate, span);
+        let initial = start.unwrap_or_else(|| previous.clone());
+        let next = binary(OpBinary::Add, previous, increment, span);
+        let value = Expression::If {
+            branches: vec![(call(BuiltinFunction::FirstTick, vec![], span), initial)],
+            else_branch: Box::new(next),
+            span,
+        };
+        Ok(binary(OpBinary::Sub, state, value, span))
+    }
+}
+
+/// For a pure arithmetic rate, evaluate the same expression tree over the
+/// previous tick's coordinates. A time read, call or nested clock operator
+/// would require retaining a separate derivative sample.
+fn previous_rate(
+    flat: &flat::Model,
+    domains: &ClockDomainAnalysis,
+    rate: &Expression,
+) -> Option<Expression> {
+    let previous = |expr| previous_rate(flat, domains, expr);
+    match rate {
+        Expression::Literal { .. } => Some(rate.clone()),
+        Expression::VarRef { span, .. } => {
+            let variable = scalar_variable(flat, rate)?;
+            if domains
+                .coordinate_owners
+                .contains_key(&variable.instance_id)
+            {
+                Some(call(BuiltinFunction::Previous, vec![rate.clone()], *span))
+            } else if matches!(
+                variable.variability,
+                Variability::Parameter(_) | Variability::Constant(_)
+            ) {
+                Some(rate.clone())
+            } else {
+                None
+            }
+        }
+        Expression::Binary { op, lhs, rhs, span } => {
+            Some(binary(op.clone(), previous(lhs)?, previous(rhs)?, *span))
+        }
+        Expression::Unary { op, rhs, span } => Some(Expression::Unary {
+            op: op.clone(),
+            rhs: Box::new(previous(rhs)?),
+            span: *span,
+        }),
+        _ => None,
+    }
+}
+
+fn scalar_variable<'flat>(
+    flat: &'flat flat::Model,
+    expr: &Expression,
+) -> Option<&'flat flat::Variable> {
+    let Expression::VarRef {
+        name, subscripts, ..
+    } = expr
+    else {
+        return None;
+    };
+    let variable = flat.variables.get(name.var_name())?;
+    (subscripts.is_empty() && variable.dims.is_empty()).then_some(variable)
+}
+
+fn call(function: BuiltinFunction, args: Vec<Expression>, span: Span) -> Expression {
+    Expression::BuiltinCall {
+        function,
+        args,
+        span,
+    }
+}
+
+fn binary(op: OpBinary, lhs: Expression, rhs: Expression, span: Span) -> Expression {
+    Expression::Binary {
+        op,
+        lhs: Box::new(lhs),
+        rhs: Box::new(rhs),
+        span,
+    }
+}

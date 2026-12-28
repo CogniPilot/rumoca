@@ -931,10 +931,15 @@ areas.
   connection hub that carries the scalar clock connected to it; an element
   with no connected clock, or a clock array used other than through element
   connections, has no resolved schedule and is refused.
-- Not yet supported: `Clock(c, solverMethod)` discretized
-  partitions (§16.8.1), refused at construction when a clock-owned equation
-  contains `der()` so a partition is never integrated continuously; external C noise generators with Integer state
-  arrays (`Xorshift64star`).
+- Periodic `Clock(c, solverMethod)` partitions (§16.8) support scalar
+  `der(x) = f` with `ExplicitEuler` over arithmetic on clocked coordinates
+  and parameters, or `ImplicitEuler` when the tick equations are causal.
+  A fixed start or a scalar initial equation, including an invertible
+  single-state output constraint, determines the first tick. Later ticks
+  use the previous or current slope respectively. Unresolved derivatives
+  in a clocked partition are refused before continuous integration.
+- Not yet supported: external C noise generators with Integer state arrays
+  (`Xorshift64star`).
 - State-machine support currently covers library-style `Modelica.StateGraph`
   models that lower as ordinary discrete/event equations, with
   `Modelica.StateGraph.Examples.ExecutionPaths` as the OMC-backed

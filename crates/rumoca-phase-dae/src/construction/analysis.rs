@@ -750,8 +750,8 @@ pub(super) fn analyze_prepared_model(
             (prepared, bindings)
         }
     };
-    let (prepared, unevaluated_calls) = unevaluated_calls::split_unevaluated_calls(prepared);
-    let mut analysis = analyze_with_bindings(prepared.as_ref(), Some(bindings), options)?;
+    let (mut prepared, unevaluated_calls) = unevaluated_calls::split_unevaluated_calls(prepared);
+    let mut analysis = analyze_with_bindings(&mut prepared, Some(bindings), options)?;
     analysis.unevaluated_calls = unevaluated_calls;
     Ok((prepared, analysis))
 }
@@ -810,7 +810,11 @@ fn fold_structural_call_bindings<'flat>(
 
 #[cfg(test)]
 pub(super) fn analyze(flat: &flat::Model) -> Result<Analysis, ToDaeError> {
-    analyze_with_bindings(flat, None, crate::ToDaeOptions::default())
+    analyze_with_bindings(
+        &mut Cow::Borrowed(flat),
+        None,
+        crate::ToDaeOptions::default(),
+    )
 }
 
 // SPEC_0021: Exception - ToDAE analysis entry point assembling every Analysis field
@@ -819,10 +823,11 @@ pub(super) fn analyze(flat: &flat::Model) -> Result<Analysis, ToDaeError> {
     reason = "the ToDAE analysis entry point runs each ordered pass once and assembles its result"
 )]
 fn analyze_with_bindings(
-    flat: &flat::Model,
+    prepared: &mut Cow<'_, flat::Model>,
     prepared_bindings: Option<ParameterBindings>,
     options: crate::ToDaeOptions,
 ) -> Result<Analysis, ToDaeError> {
+    let flat = prepared.as_ref();
     validate_source_model(flat)?;
     // Fold the parameter fixed point before shape analysis: MLS §12.2 array
     // dimensions can depend on the settled parameter values from MLS §4.5.
@@ -837,12 +842,14 @@ fn analyze_with_bindings(
     // Structural selection can change the initial equation that determines
     // a deferred parameter. Refresh that evidence for the selected equations.
     register_deferred_parameters(flat, &mut constants);
+    let clocks = analyze_clocks(flat, &constants)?;
+    clocks::discretize(prepared, &clocks, &constants)?;
+    let flat = prepared.as_ref();
     let (mut function_shapes, templates, record_array_fields) =
         analyze_selected_shape_owners(flat, &constants, &evaluable, options)?;
     let function_plans = validate_functions(flat, &function_shapes)?;
     let record_equations = analyze_record_equation_sets(flat, function_shapes.model_values())?;
     let expression_support = analyze_expression_support(flat, &constants, &templates)?;
-    let clocks = analyze_clocks(flat, &constants)?;
     let ModelRoles {
         states,
         variables: mut roles,
@@ -853,6 +860,7 @@ fn analyze_with_bindings(
     apply_derived_parameter_roles(&derived_parameters.plans, &mut roles, &mut expression_roles);
     let clock_domains =
         analyze_clocked_partitions(flat, &clocks, &constants, &mut roles, &mut expression_roles)?;
+    clock_domains.require_discrete_equations(flat)?;
     let history_operators = analyze_history_operators(flat, &roles, &templates)?;
     let multi_output_equations =
         analyze_multi_output_equation_sets(flat, &expression_roles, &states, &function_shapes)?;
@@ -1332,25 +1340,11 @@ fn analyze_clocked_partitions(
     roles: &mut HashMap<VarName, PlannedRole>,
     expression_roles: &mut HashMap<VarName, PlannedRole>,
 ) -> Result<ClockDomainAnalysis, ToDaeError> {
-    let domains = clocks::analyze_clock_domains(
-        flat,
-        roles,
-        &clocks.plans,
-        &clocks.equation_rows,
-        &clocks.sampled_targets,
-        constants,
-    )?;
+    let domains = clocks::analyze_clock_domains(flat, roles, clocks, constants)?;
     if !apply_clocked_partition_roles(flat, &domains.coordinate_owners, roles, expression_roles)? {
         return Ok(domains);
     }
-    clocks::analyze_clock_domains(
-        flat,
-        roles,
-        &clocks.plans,
-        &clocks.equation_rows,
-        &clocks.sampled_targets,
-        constants,
-    )
+    clocks::analyze_clock_domains(flat, roles, clocks, constants)
 }
 
 fn analyze_model_algorithms(
