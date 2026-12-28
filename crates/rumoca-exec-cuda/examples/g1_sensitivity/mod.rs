@@ -4,6 +4,7 @@
 //! GPU buffers for a batch of constrained steps and their implicit pullbacks.
 //! Layout matches the Modelica-derived G1 step, with a separate warm start.
 //! The implicit derivative is with respect to state and commands only.
+pub(crate) mod cycle;
 mod interval;
 pub(crate) mod objective;
 pub(crate) mod replay;

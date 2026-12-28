@@ -3,15 +3,28 @@
 // Adapted to Modelica from the NablaPO joystick task and termination penalty.
 // Copyright 2026 The NablaPO Authors. See the repository NOTICE.
 model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the physical plant"
+  import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
   import D = RumPakStd.Entities.UnitreeG1.Data;
-  import cross3 = Rumoca.MultiBodyLie.RootFrame.vectorProduct;
 
   constant Real height = 0.7570215778091745 "Root z with the lowest sole point on the floor";
   constant Real ankle = 0.035323548214762676 "Ankle z at the same pose";
   constant Real neutral[29] = {-0.312,0,0,0.669,-0.363,0,-0.312,0,0,0.669,-0.363,0,
     0,0,0,0.2,0.2,0,0.6,0,0,0,0.2,-0.2,0,0.6,0,0,0};
-  constant Real weights[23] = {1.5,0.5,0.75,0.25,0.5,0.25,0.5,0.5,-1,-20,-1,-2,1,0.5,
-    -100,-2,-0.8,-1,-0.4,-2,-2,-0.1,-2};
+  // The checkpoint's fixed action normalization is computed in binary64 as
+  // 0.25 * D.effortLimit ./ D.kp, then rounded once to the policy precision.
+  // Keep these values fixed during domain randomization of the physical gains.
+  constant Real actionScale[29] = {
+    0.5475464630309466, 0.35066146635877904, 0.5475464630309466, 0.35066146635877904,
+    0.43857731389829635, 0.43857731389829635, 0.5475464630309466, 0.35066146635877904,
+    0.5475464630309466, 0.35066146635877904, 0.43857731389829635, 0.43857731389829635,
+    0.5475464630309466, 0.43857731389829635, 0.43857731389829635, 0.43857731389829635,
+    0.43857731389829635, 0.43857731389829635, 0.43857731389829635, 0.43857731389829635,
+    0.07450087032524835, 0.07450087032524835, 0.43857731389829635, 0.43857731389829635,
+    0.43857731389829635, 0.43857731389829635, 0.43857731389829635, 0.07450087032524835,
+    0.07450087032524835};
+  // Integrate each coefficient over one 20 ms control interval before conversion to Real32.
+  constant Real integratedWeights[23] = {0.03,0.01,0.015,0.005,0.01,0.005,0.01,0.01,
+    -0.02,-0.4,-0.02,-0.04,0.02,0.01,-2,-0.04,-0.016,-0.02,-0.008,-0.04,-0.04,-0.002,-0.04};
 
   // The reward differentiates the homogeneous quaternion action, including
   // radial perturbations before the state-normalization pullback.
@@ -23,17 +36,25 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     Real u[3];
   algorithm
     u := q[2:4];
-    r := 2*((u*v)*u)+(q[1]*q[1]-u*u)*v+2*q[1]*cross3(u,v);
+    r := 2*((u*v)*u)+(q[1]*q[1]-u*u)*v+2*q[1]*cross(u,v);
   end rotate;
 
-  function logistic
+  function geometryVector "Constant point columns use a fused inner product in coordinate order"
+    input Real q[4], v[3];
+    output Real r[3];
+  protected
+    Real u[3], projection;
+  algorithm
+    u := q[2:4];
+    projection := fma(u[3],v[3],fma(u[2],v[2],u[1]*v[1]));
+    r := 2*(projection*u)+(q[1]*q[1]-u*u)*v+2*q[1]*cross(u,v);
+  end geometryVector;
+
+  function logistic "Use the reciprocal form on the finite range of the exponential"
     input Real x;
     output Real value;
-  protected
-    Real a;
   algorithm
-    a := exp(-abs(x));
-    value := if x >= 0 then 1/(1+a) else a/(1+a);
+    value := if x < -80 then exp(x) else 1/(1+exp(-x));
   end logistic;
 
   function tableValue "Linearly interpolate and hold both ends"
@@ -48,6 +69,9 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
           min(1.0, (x - knots[i-1])/(knots[i] - knots[i-1]));
       end if;
     end for;
+    if x >= knots[size(knots,1)] then
+      y := values[size(knots,1)];
+    end if;
   end tableValue;
 
   function clockFeatures "Command, gait multipliers, phase, command age and arm ramp"
@@ -68,7 +92,7 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     walking := if abs(c[1])+abs(c[2])+yawRate > 1e-6 then 1.0 else 0.0;
     angle := 6.283185307179586*c[7];
     t[1:8] := {c[1],2*c[2],c[3],walking*sin(angle),walking*cos(angle),
-      walking*(freq-1.9)/0.3,walking*(lift-0.07)/0.03,walking*(support-0.15)/0.1};
+      walking*(freq-1.9)*(1/0.3),walking*(lift-0.07)*(1/0.03),walking*(support-0.15)*(1/0.1)};
     t[9] := walking;
     t[10] := if c[8]*0.02 >= stride then walking else 0.0;
     middle := 0.5*beta;
@@ -76,30 +100,45 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
       phase := c[7]+0.5*(i-1);
       phase := if phase >= 1.0 then phase-1 else phase;
       distance := abs(phase-middle);
-      t[10+i] := logistic((middle-min(distance,1-distance))/0.03);
+      t[10+i] := logistic((middle-min(distance,1-distance))*(1/0.03));
       progress := min(1.0,max(0.0,(phase-beta)/(1-beta)));
       t[12+i] := lift*sin(3.141592653589793*progress);
     end for;
-    t[15:18] := {lift,min(1.0,lateral/0.3+yawRate/0.6),stride,c[9]};
+    t[15:18] := {lift,min(1.0,lateral*(1/0.3)+yawRate*(1/0.6)),stride,c[9]};
   end clockFeatures;
 
-  function armReference "Frozen targets in the pullback of the walking objective"
-    input Real q[36], v[35];
-    output Real target[2];
+  function localFrame "Arm targets and the two sole and impact linearization points"
+    input Real x[627];
+    output Real target[6];
+  protected
+    Real q[36],v[35];
   algorithm
-    target := {-0.7*(q[8]-q[14]),0.5*(q[23]-q[30])-0.03*(v[22]-v[29])};
-  end armReference;
+    q := x[1:36];
+    v := x[37:71];
+    target := {-0.7*(q[8]-q[14]),0.5*(q[23]-q[30])-0.03*(v[22]-v[29]),
+      (0.01-soleHeight(x[95],x[193:196],6))*(1/0.003),(0.04-(x[95]-ankle))*100,
+      (0.01-soleHeight(x[113],x[217:220],17))*(1/0.003),(0.04-(x[113]-ankle))*100};
+  end localFrame;
+
+  function localLogistic "First-order jet of sigma at the current contact sample"
+    input Real x, at;
+    output Real result;
+  protected
+    Real y;
+  algorithm
+    y := logistic(at);
+    result := y + (x-at)*(y*(1-y));
+  end localLogistic;
 
   function command "Actuation delay, PD gain randomization and motor limits"
     input Real position[29], previous[29], action[29], gain[29], delay;
     output Real control[29];
   protected
-    Real applied, clipped, scale;
+    Real applied, clipped;
   algorithm
     for i in 1:29 loop
       applied := if delay > 0 then previous[i] else action[i];
-      scale := 0.25*D.effortLimit[i]/D.kp[i];
-      clipped := min(D.controlRange[i,2],max(D.controlRange[i,1],neutral[i]+scale*applied));
+      clipped := min(D.controlRange[i,2],max(D.controlRange[i,1],neutral[i]+actionScale[i]*applied));
       control[i] := min(D.controlRange[i,2],max(D.controlRange[i,1],
         position[i]+gain[i]*(clipped-position[i])));
     end for;
@@ -134,8 +173,8 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     sv := min(0.03+0.25*sqrt(cmd[1]^2+cmd[2]^2),0.08);
     sw := min(0.05+0.25*abs(cmd[3]),0.1);
     g := down(torso);
-    terms := {exp(-ev/0.0625),exp(-fine/(sv*sv)),exp(-ew/0.09),exp(-ew/(sw*sw)),
-      exp(-(g[1]^2+g[2]^2)/0.0225),exp(-((z-height)^2)/0.0064)};
+    terms := {exp(-ev*(1/0.0625)),exp(-fine/(sv*sv)),exp(-ew*(1/0.09)),exp(-ew/(sw*sw)),
+      exp(-(g[1]^2+g[2]^2)*(1/0.0225)),exp(-((z-height)^2)*(1/0.0064))};
   end tracking;
 
   function proprioception
@@ -146,11 +185,11 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
   end proprioception;
 
   function criticFrame "Privileged state includes noiseless sensors and the episode parameters"
-    input Real q[36], v[35], action[29], p[72], goal[8], velocity[3], avg[2];
+    input Real q[36], v[35], action[29], p[72], goal[8], avg[2];
     output Real obs[170];
   algorithm
-    obs := cat(1,proprioception(q,v,action,p[2:30]),goal,{q[3]-height},velocity,
-      {(p[1]-0.75)/0.45},100*p[2:30],20*p[31:33],5*(p[34:62]-ones(29)),{p[63]},avg);
+    obs := cat(1,proprioception(q,v,action,p[2:30]),goal,{q[3]-height},rotate(headingInverse(q[4:7]),v[1:3]),
+      {(p[1]-0.75)*(1/0.45)},100*p[2:30],20*p[31:33],5*(p[34:62]-ones(29)),{p[63]},avg);
   end criticFrame;
 
   function hazard "Running penalty and hard episode boundary"
@@ -166,7 +205,7 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     for i in 1:35 loop
       bad := if abs(v[i]) > 100 then 1.0 else bad;
     end for;
-    pair := {-0.04*((max(0.0,dz-0.08)/0.17)^2 + (max(0.0,tilt-0.1)/0.7)^2),bad};
+    pair := {-0.04*((max(0.0,dz-0.08)*(1/0.17))^2 + (max(0.0,tilt-0.1)*(1/0.7))^2),bad};
   end hazard;
 
 
@@ -195,7 +234,7 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
       margin := margin + max(0.0,position[i]-(center+halfRange)) + max(0.0,(center-halfRange)-position[i]);
     end for;
     width := if walking > 0 then 0.5 else 0.15;
-    terms := {(1-walking)*exp(-upper/(17*0.0625)),exp(-leg/(12*width^2)),effort,rate,margin};
+    terms := {(1-walking)*exp(-upper*(1/17)*16),exp(-leg*(1/12)/(width^2)),effort,rate,margin};
   end jointScores;
 
 
@@ -203,8 +242,24 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     input Real position[3], spatial[6], center[3];
     output Real velocity[3];
   algorithm
-    velocity := spatial[4:6] - cross3(position-center,spatial[1:3]);
+    velocity := spatial[4:6] - cross(position-center,spatial[1:3]);
   end bodyVelocity;
+
+  function symmetricMinimum "Distribute the derivative equally across tied minima, as in JAX"
+    input Real x[:];
+    output Real y;
+  protected
+    Real winning, total, count;
+  algorithm
+    winning := min(x);
+    total := 0;
+    count := 0;
+    for i in 1:size(x,1) loop
+      total := total + (if x[i] == winning then x[i] else 0.0);
+      count := count + (if x[i] == winning then 1.0 else 0.0);
+    end for;
+    y := total/count;
+  end symmetricMinimum;
 
   function soleHeight "Least height of all fourteen cap centers less sole radius"
     input Real z, rotation[4];
@@ -214,18 +269,18 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     Real a[3], b[3], elevations[14];
   algorithm
     for i in 0:6 loop
-      a := rotate(rotation,D.endpointA[first+i,:]);
-      b := rotate(rotation,D.endpointB[first+i,:]);
+      a := geometryVector(rotation,D.endpointA[first+i,:]);
+      b := geometryVector(rotation,D.endpointB[first+i,:]);
       elevations[2*i+1] := z+a[3]-D.radius[first+i];
       elevations[2*i+2] := z+b[3]-D.radius[first+i];
     end for;
-    lowest := min(elevations);
+    lowest := symmetricMinimum(elevations);
   end soleHeight;
 
   function foot "Soft floor contact, speed, clearance, impact, stance and swing"
     input Real position[3], rotation[4], spatial[6], center[3];
     input Integer first;
-    input Real lift, stance, swing;
+    input Real lift, stance, swing, at[2];
     output Real terms[6];
   protected
     Real h, c, velocity[3], speed2;
@@ -233,21 +288,21 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     velocity := bodyVelocity(position,spatial,center);
     speed2 := velocity[1]^2+velocity[2]^2;
     h := position[3]-ankle;
-    c := logistic((0.01-soleHeight(position[3],rotation,first))/0.003);
+    c := localLogistic((0.01-soleHeight(position[3],rotation,first))*(1/0.003),at[1]);
     terms := {c,c*speed2,max(0.0,lift-h)^2*sqrt(speed2+1e-6),
-      logistic((0.04-h)/0.01)*max(0.0,-velocity[3])^2,
-      stance*c+(1-stance)*(1-c),(1-stance)*exp(-((h-swing)^2)/0.0004)};
+      localLogistic((0.04-h)*100,at[2])*max(0.0,-velocity[3])^2,
+      stance*c+(1-stance)*(1-c),(1-stance)*exp(-((h-swing)^2)*(1/0.0004))};
   end foot;
 
   function footScores
     input Real left[3], right[3], leftQuat[4], rightQuat[4], leftTwist[6], rightTwist[6];
-    input Real center[3], gait[18], heading[4];
+    input Real center[3], gait[18], heading[4], at[4];
     output Real terms[7];
   protected
     Real a[6], b[6], separation[3];
   algorithm
-    a := foot(left,leftQuat,leftTwist,center,6,gait[15],gait[11],gait[13]);
-    b := foot(right,rightQuat,rightTwist,center,17,gait[15],gait[12],gait[14]);
+    a := foot(left,leftQuat,leftTwist,center,6,gait[15],gait[11],gait[13],at[1:2]);
+    b := foot(right,rightQuat,rightTwist,center,17,gait[15],gait[12],gait[14],at[3:4]);
     separation := rotate(heading,left-right);
     terms := {a[2]+b[2],gait[9]*gait[16]*(a[3]+b[3]),(1-a[1])*(1-b[1]),a[4]+b[4],
       0.5*gait[9]*(a[5]+b[5]),0.5*gait[9]*(a[6]+b[6]),max(0.0,0.13-separation[2])^2};
@@ -272,33 +327,70 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     shoulder := q[23]-q[30];
     elbow := q[26]-q[33];
     meanAngle := 0.5*(q[26]+q[33]);
-    terms[1] := (max(0.0,leftReach[2]-0.26)/0.1)^2+(max(0.0,-rightReach[2]-0.26)/0.1)^2;
+    terms[1] := (max(0.0,leftReach[2]-0.26)*(1/0.1))^2+(max(0.0,-rightReach[2]-0.26)*(1/0.1))^2;
     terms[2] := walking*(0.5*(leftSpeed[2]+rightSpeed[2]))^2;
-    terms[3] := walking*(1-exp(-((shoulder-target[1])/0.5)^2));
-    terms[4] := 0.5*walking*((1-exp(-((elbow-target[2])/0.5)^2))+(1-exp(-((meanAngle-0.68)/0.3)^2)));
+    terms[3] := walking*(1-exp(-((shoulder-target[1])*(1/0.5))^2));
+    terms[4] := 0.5*walking*((1-exp(-((elbow-target[2])*(1/0.5))^2))+(1-exp(-((meanAngle-0.68)*(1/0.3))^2)));
   end swingScores;
 
 
-  function worldSegment "Two cap centers and radius of a link in world axes"
+  function crossPair "Cross both endpoints with the same axis"
+    input Real u[3], a[3], b[3];
+    output Real result[6];
+  protected
+    Real dx[2], dy[2], dz[2];
+  algorithm
+    dx := u[2]*{a[3],b[3]} - u[3]*{a[2],b[2]};
+    dy := u[3]*{a[1],b[1]} - u[1]*{a[3],b[3]};
+    dz := u[1]*{a[2],b[2]} - u[2]*{a[1],b[1]};
+    result := {dx[1],dy[1],dz[1],dx[2],dy[2],dz[2]};
+  end crossPair;
+
+  function axialPair "Project both offsets onto the common rotation axis"
+    input Real u[3], left, right;
+    output Real result[6];
+  algorithm
+    result := cat(1,left*u,right*u);
+  end axialPair;
+
+  function geometryFrame "Position and quaternion of the link carrying a collision shape"
     input Real position[93], orientation[124];
     input Integer id;
-    output Real segment[7];
+    output Real pose[7];
   protected
     Integer body;
-    Real p[3], q[4];
   algorithm
     body := D.body[id];
     for k in 1:3 loop
-      p[k] := position[3*body+k];
+      pose[k] := position[3*body+k];
     end for;
     for k in 1:4 loop
-      q[k] := orientation[4*body+k];
+      pose[3+k] := orientation[4*body+k];
     end for;
-    segment := cat(1,p+rotate(q,D.endpointB[id,:]),p+rotate(q,D.endpointA[id,:]),{D.radius[id]});
+  end geometryFrame;
+
+  function worldSegment "Two cap centers of a link in world axes"
+    input Real pose[7];
+    input Integer id;
+    output Real segment[6];
+  protected
+    Real p[3], q[4], u[3], a[3], b[3], along[6], radial[6], around[6], spin;
+  algorithm
+    p := pose[1:3];
+    q := pose[4:7];
+    u := q[2:4];
+    a := D.endpointB[id,:];
+    b := D.endpointA[id,:];
+    along := axialPair(u,fma(u[3],a[3],fma(u[2],a[2],u[1]*a[1])),
+      fma(u[3],b[3],fma(u[2],b[2],u[1]*b[1])));
+    radial := (q[1]*q[1]-u*u)*cat(1,a,b);
+    spin := 2*q[1];
+    around := spin*crossPair(u,a,b);
+    segment := cat(1,p,p)+(2*along+radial+around);
   end worldSegment;
 
   function clearance "Squared intrusion into the surface safety margin, Ericson (2005), section 5.1.9"
-    input Real arm[7], trunk[7];
+    input Real arm[6], trunk[6], separation;
     output Real loss;
   protected
     Real d1[3], d2[3], r[3], delta[3], a, b, c, e, f, s, t, gap;
@@ -317,8 +409,8 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
       else if t > 1 then min(1.0,max(0.0,(b-c)/a)) else s;
     t := min(1.0,max(0.0,t));
     delta := arm[1:3]+d1*s-trunk[1:3]-d2*t;
-    gap := sqrt(delta*delta+1e-10)-(arm[7]+trunk[7]);
-    loss := min(2.0,max(0.0,(0.04-gap)/0.04))^2;
+    gap := sqrt(delta*delta+1e-10)-separation;
+    loss := min(2.0,max(0.0,(0.04-gap)*(1/0.04)))^2;
   end clearance;
 
   function armScores "Elbows, wrists and hands against pelvis, hips and thighs"
@@ -326,27 +418,39 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     output Real loss;
   protected
     constant Integer arm[6]={27,28,29,31,32,33}, trunk[5]={1,2,13,3,14};
-    Real links[6,7], core[5,7];
+    // The reference sums link radii in the source precision before deploying the policy.
+    constant Real distance[5]={0.105,0.095,0.095,0.090,0.090};
+    // Reduce contributions by limb in the transpose of the pose broadcast.
+    // Trunk columns are pelvis, left/right hip and left/right thigh.
+    // Each arm contributes three shapes, left first and right second.
+    constant Integer leg[5]={1,2,3,2,3}, side[6]={1,1,1,2,2,2};
+    Real armFrame[6,3,7], trunkFrame[5,2,7], link[6], part[6];
   algorithm
-    for i in 1:6 loop
-      links[i,:] := worldSegment(xp,xq,arm[i]);
+    for k in 1:3 loop
+      for i in 1:6 loop
+        armFrame[i,k,:] := geometryFrame(xp,xq,arm[i]);
+      end for;
     end for;
-    for j in 1:5 loop
-      core[j,:] := worldSegment(xp,xq,trunk[j]);
+    for k in 1:2 loop
+      for j in 1:5 loop
+        trunkFrame[j,k,:] := geometryFrame(xp,xq,trunk[j]);
+      end for;
     end for;
     loss := 0;
     for i in 1:6 loop
       for j in 1:5 loop
-        loss := loss + clearance(links[i,:],core[j,:]);
+        link := worldSegment(armFrame[i,leg[j],:],arm[i]);
+        part := worldSegment(trunkFrame[j,side[i],:],trunk[j]);
+        loss := loss + clearance(link,part,distance[j]);
       end for;
     end for;
   end armScores;
 
-  function evaluate "The local Jacobian holds the gait schedule and arm targets fixed"
+  function scores "The local Jacobian holds the gait schedule and arm targets fixed"
     input Real x[627] "q, v, body xyz, quaternion, spatial velocity, COM, stride velocity, previous and current actions";
     input Real p[72] "Friction, encoders, COM offset, motor gains, action delay and clock inputs";
-    input Real gait[18], reference[2];
-    output Real y[225] "Weighted rewards, penalty, return, termination, critic input and controls";
+    input Real gait[18], reference[6];
+    output Real y[26] "Weighted rewards, penalty, return and termination";
   protected
     Real q[36], v[35], previous[29], action[29], avg[2], heading[4], velocity[3], angular[3];
     Real terms[23], warning[2], total, limits[5];
@@ -363,28 +467,89 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     limits := jointScores(q[8:36],v[7:35],previous,action,p[34:62],gait[9]);
     terms[7:8] := limits[1:2];
     terms[21:23] := limits[3:5];
-    terms[9:15] := footScores(x[93:95],x[111:113],x[193:196],x[217:220],x[331:336],x[367:372],x[478:480],gait,heading);
-    terms[17:20] := gait[18]*swingScores(q,x[72:164],x[289:474],x[478:480],heading,reference,gait[9]);
+    terms[9:15] := footScores(x[93:95],x[111:113],x[193:196],x[217:220],x[331:336],x[367:372],x[478:480],gait,heading,reference[3:6]);
+    terms[17:20] := gait[18]*swingScores(q,x[72:164],x[289:474],x[478:480],heading,reference[1:2],gait[9]);
     terms[16] := armScores(x[72:164],x[165:288]);
     warning := hazard(q[1:7],v);
     total := 0;
     for i in 1:23 loop
-      y[i] := (0.02*weights[i])*terms[i];
+      y[i] := integratedWeights[i]*terms[i];
       total := total+y[i];
     end for;
     y[24:26] := {warning[1],total+warning[1],warning[2]};
-    y[27:196] := criticFrame(q,v,action,p,gait[1:8],velocity,avg);
+  end scores;
+
+  function evaluate "Local values and command for the isolated task checks"
+    input Real x[627], p[72], gait[18], reference[6];
+    output Real y[225];
+  protected
+    Real q[36], v[35], action[29], previous[29], avg[2];
+  algorithm
+    q := x[1:36];
+    v := x[37:71];
+    previous := x[570:598];
+    action := x[599:627];
+    avg := x[568:569];
+    y[1:26] := scores(x,p,gait,reference);
+    y[27:196] := criticFrame(q,v,action,p,gait[1:8],avg);
     y[197:225] := command(q[8:36],previous,action,p[34:62],p[63]);
   end evaluate;
 
+  function finish "Update the sensors, apply a rigid push and read the previous stride"
+    input Real x[627] "Motion, selected pelvis history sample and two actions";
+    input Real p[72], gait[18], reference[6];
+    input Real events[97] "93 sensor noise values, world push x/y/yaw, age of history sample";
+    output Real y[360] "Scores, value observations, next actor frame and physical state";
+  protected
+    Real z[627], sampleBeforePush[93], q[4], dv[3], dw[3], shift[6], delta[2];
+    Real angle, c, s, task[26], critic[170];
+  algorithm
+    sampleBeforePush := proprioception(x[1:36],x[37:71],x[599:627],p[2:30]);
+    q := x[4:7];
+    dv := {events[94], events[95], 0.0};
+    dw := {0.0, 0.0, events[96]};
+    z := x;
+    z[37:39] := x[37:39] + dv;
+    z[40:42] := x[40:42] + rotate({q[1],-q[2],-q[3],-q[4]},dw);
+    shift := cat(1,dw,dv+cross(dw,x[478:480]-x[1:3]));
+    // The first spatial velocity belongs to the inertial world.
+    for i in 1:30 loop
+      z[289+6*i:294+6*i] := x[289+6*i:294+6*i] + shift;
+    end for;
+    angle := atan2(2*(q[1]*q[4]+q[2]*q[3]),1-2*(q[3]^2+q[4]^2));
+    c := cos(angle);
+    s := sin(angle);
+    delta := (x[1:2] - x[568:569]) / (max(1.0,events[97])*0.02);
+    z[568:569] := {c*delta[1]+s*delta[2],-s*delta[1]+c*delta[2]};
+    task := scores(z,p,gait,reference);
+    critic := criticFrame(z[1:36],z[37:71],z[599:627],p,gait[1:8],z[568:569]);
+    y := cat(1,task,critic,sampleBeforePush+events[1:93],z[1:71]);
+  end finish;
+
+  function accumulate "Pull the held motor target back into the initial state and action pair"
+    input Real state[71], position[29], previous[29], action[29], direct[60];
+    output Real result[131];
+  algorithm
+    result := cat(1,state[1:7],state[8:36]+position,state[37:71],
+      previous+direct[3:31],action+direct[32:60],direct[1:2]);
+  end accumulate;
+
   input Real features[627]=zeros(627), context[72]=zeros(72);
-  output Real targets[2], clockState[18], values[225];
+  input Real events[97]=zeros(97), plantSeed[71]=zeros(71), taskSeed[60]=zeros(60);
+  input Real positionSeed[29]=zeros(29), previousSeed[29]=zeros(29), actionSeed[29]=zeros(29);
+  output Real control[29], frame[360], adjoint[131];
+  output Real targets[6], clockState[18], values[225];
 protected
   Clock tick = Clock(1,50);
 equation
   when tick then
     clockState = clockFeatures(sample(context[64:72]));
-    targets = armReference(sample(features[1:36]),sample(features[37:71]));
+    targets = localFrame(sample(features));
+    control = command(sample(features[8:36]),sample(features[570:598]),sample(features[599:627]),
+      sample(context[34:62]),sample(context[63]));
+    frame = finish(sample(features),sample(context),clockState,targets,sample(events));
+    adjoint = accumulate(sample(plantSeed),sample(positionSeed),sample(previousSeed),
+      sample(actionSeed),sample(taskSeed));
     values = evaluate(sample(features),sample(context),clockState,targets);
   end when;
 end G1Joystick;

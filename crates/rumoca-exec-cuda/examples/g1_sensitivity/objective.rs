@@ -17,7 +17,7 @@ const OUTPUT: usize = 225;
 const TOTAL: usize = 24;
 const BLOCK: u32 = 32;
 
-fn compare(
+pub(super) fn compare(
     dir: &Path,
     name: &str,
     actual: &[f32],

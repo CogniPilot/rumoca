@@ -201,9 +201,72 @@ For each group of outputs require a maximum `abs(actual - ref)/(1 + abs(ref))`
 below `1e-4` and either a relative L2 error below `1e-4` or a maximum scaled
 error below `1e-6`. Reject nonfinite values. The one-world suite and both
 4,096-world suites passed 252 group comparisons with maximum scaled
-error `3.03e-6` or less. The synthetic stride velocities and action pairs
+error below `1.97e-7` on task seed 20261228. The synthetic stride velocities and action pairs
 isolate the local task derivative. This test does not measure the speed or
 learning quality of the full policy update.
+
+### One full action and its gradient
+
+Build both the physics and task modules above. Attach the physics module
+to the task check to run the interval in one CUDA graph.
+
+```bash
+for n in 1 4096
+do
+    cargo xtask "${task[@]}" --replay --reference "$out/states-$n" --worlds "$n" \
+        --walking-reference "$out/forest-$n" --interval-cubin "$out/step/adjoint.cubin"
+done
+```
+
+Each world starts with the same pose, velocity, acceleration warm start,
+two sampled actions and a pelvis history sample in both engines. Modelica
+applies actuation delay and gain randomization, clips the target, advances
+four constrained ticks and computes the sensor frame before the push.
+The next physical state includes the push. The objective supplies all
+23 weighted rewards, a termination penalty, total reward, termination
+flag and the critic observation. Its pullback seeds the kinematics and
+four saved physical steps, then propagates through the held motor target.
+The reverse sweep returns derivatives for the starting pose and velocity,
+both actions and the historical pelvis position. Intermediate arrays stay
+on device until verification.
+
+The external reference samples commands, history age, noise and push
+events. These are fixed inputs to the native graph. The first-order
+logistic expansion at the current sole and ankle heights uses
+`y * (1 - y)` for a sigmoid with value `y`. This tests first derivatives
+only. No policy update, controller network, history rollover or episode
+reset is timed here.
+
+Replay twice with the same buffers. Require identical output bits,
+then compare the commands, acceleration warm starts, sensor frames
+and next states bitwise against the external reference. Also run the
+physics pullback with the reference motion cotangent. Its floating-base
+position and all velocity gradients must match bit for bit. The
+end-to-end task gradients include the effect of FP32 reward arithmetic
+and use the group tolerances above.
+
+For this correctness check `joystick-gradient` requests deterministic XLA
+reductions by default. Record the reduction mode and `--task-seed` (default
+20261228) with the capture. `--default-reductions` retains the usual parallel
+reductions for comparison. Separate captures with identical inputs and
+seeds can then differ in the last bits, especially for gradients summed
+over several collision pairs on one body.
+
+The CUDA task build matches the arithmetic of the captured XLA kernels
+for FP32 division and square root (`--prec-div=false --prec-sqrt=false`).
+Automatic fusion of multiply and add remains disabled. The Modelica
+geometry functions request it explicitly for the contractions in the
+rotation of fixed offsets. These flags are local to the objective comparison.
+
+On an RTX 3090 the complete check passed 27 batches across task seeds
+20261228, 398765 and 48107511. Each seed uses the original one-world set
+and two sets of 4,096 worlds with distinct contact cases and a common
+free-motion case. With deterministic reference reductions the largest
+scaled errors were `8.79e-5` or less for the initial position gradient and
+`3.39e-6` or less for the proposed action gradient. Those bounds are
+empirical. The pose broadcast in the arm clearance term groups the
+reverse sums by limb. Order matters because a small difference in the
+sensor seed can grow across four contact solves.
 
 ## What changes
 

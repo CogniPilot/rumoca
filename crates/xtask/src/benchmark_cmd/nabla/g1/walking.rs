@@ -43,6 +43,15 @@ const RETURNS: &[(&str, u64)] = &[
     ("task", 225),
     ("grad_reward", 627),
     ("grad_task", 627),
+    ("cycle_input", 131),
+    ("cycle_context", 72),
+    ("events", 97),
+    ("motor", 29),
+    ("warm", 35),
+    ("cot_cycle", 360),
+    ("cycle", 360),
+    ("grad_cycle", 131),
+    ("sensor_seed", 567),
 ];
 const CONSTANTS: &str = "2621b0e51e7c3ea3e1c7dcb05bcc9ffbbf816f7c76fe68c7f2ea676d95e6f7b0";
 
@@ -53,15 +62,21 @@ pub(in crate::benchmark_cmd::nabla) struct Request {
     inputs: PathBuf,
     #[arg(long, default_value_t = 4096, value_parser = super::super::g1_width)]
     worlds: u32,
+    /// Seed for the independent task probes, actions, output cotangents and perturbations.
+    #[arg(long, default_value_t = 20261228)]
+    task_seed: u32,
+    /// Retain production XLA reduction order instead of the reproducible comparison setting.
+    #[arg(long)]
+    default_reductions: bool,
 }
 
 fn adapter() -> PathBuf {
     crate::repo_root().join("examples/benchmarks/unitree_g1/first_order/joystick_interval.py")
 }
 
-fn identity(inputs: &Path) -> Result<String> {
+fn identity(inputs: &Path, task_seed: u32, ordered: bool) -> Result<String> {
     Ok(format!(
-        "nablapo\t{NABLAPO}\ninputs\t{}\nadapter\t{}\n",
+        "nablapo\t{NABLAPO}\ntask_seed\t{task_seed}\nordered\t{ordered}\ninputs\t{}\nadapter\t{}\n",
         hash(&inputs.join("sha256.tsv"))?,
         hash(&adapter())?
     ))
@@ -77,11 +92,15 @@ impl Request {
         let inputs = self.inputs.canonicalize()?;
         let capture = inspect(&inputs, self.worlds, false)?;
         capture.check_exact_adjoint()?;
-        let id = identity(&inputs)?;
+        let id = identity(&inputs, self.task_seed, !self.default_reductions)?;
         fs::create_dir(out)?;
         pin(&mut cmd, Some(&inputs))?;
         checked(
             cmd.env("PYTHONPATH", dir.join("src"))
+                .env(
+                    "XLA_FLAGS",
+                    format!("--xla_gpu_deterministic_ops={}", !self.default_reductions),
+                )
                 .env_remove("DK_ENGINE")
                 .env_remove("DK_FIXTURES")
                 .env("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
@@ -89,10 +108,11 @@ impl Request {
                 .arg(&inputs)
                 .arg(out)
                 .arg(self.worlds.to_string())
+                .arg(self.task_seed.to_string())
                 .args(capture.cases),
         )?;
         ensure!(
-            id == identity(&inputs)?,
+            id == identity(&inputs, self.task_seed, !self.default_reductions)?,
             "inputs or reference adapter changed during execution"
         );
         fs::write(out.join("identity.tsv"), id)?;
@@ -114,7 +134,13 @@ impl Request {
 
     pub(in crate::benchmark_cmd::nabla) fn report(&self, out: &Path) -> Result<()> {
         let capture = inspect(&self.inputs, self.worlds, false)?;
-        check(&capture, &self.inputs, out, self.worlds)
+        check(&capture, &self.inputs, out, self.worlds)?;
+        ensure!(
+            fs::read_to_string(out.join("identity.tsv"))?
+                == identity(&self.inputs, self.task_seed, !self.default_reductions)?,
+            "unexpected task seed or reduction setting"
+        );
+        Ok(())
     }
 }
 
@@ -124,11 +150,20 @@ pub(crate) fn check(capture: &Capture, inputs: &Path, out: &Path, worlds: u32) -
     for name in ["forest.tsv", "identity.tsv"] {
         checked_file(out, &sums, name)?;
     }
-    ensure!(
-        fs::read_to_string(out.join("identity.tsv"))? == identity(inputs)?,
-        "wrong NablaPO inputs, checkout or adapter version"
-    );
     let meta = fields(&fs::read_to_string(out.join("forest.tsv"))?, "key\tvalue")?;
+    let task_seed = meta
+        .get("task.seed")
+        .context("missing task seed")?
+        .parse::<u32>()?;
+    let ordered = meta
+        .get("task.ordered")
+        .context("missing task reduction setting")?
+        .parse::<bool>()?;
+    ensure!(
+        fs::read_to_string(out.join("identity.tsv"))? == identity(inputs, task_seed, ordered)?,
+        "wrong NablaPO inputs, task seed, checkout or adapter version"
+    );
+    println!("NablaPO task seed {task_seed}, XLA deterministic reductions {ordered}");
     for (key, expected) in [
         ("task.recipe", "demos/joystick_early"),
         ("task.matmul", "highest"),

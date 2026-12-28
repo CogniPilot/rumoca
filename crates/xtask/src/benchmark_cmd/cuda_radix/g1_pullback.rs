@@ -37,9 +37,12 @@ pub(crate) struct Args {
     /// Exercise the complete implicit step, including contacts.
     #[arg(long)]
     step: bool,
-    /// Exercise the walking reward, observation and drive operators.
+    /// Exercise the NablaPO walking task with the XLA comparison math settings.
     #[arg(long, conflicts_with = "step")]
     objective: bool,
+    /// Connect the objective to a checked four-tick physics module for the full task pullback.
+    #[arg(long, requires_all = ["objective", "walking_reference"])]
+    interval_cubin: Option<PathBuf>,
     /// Checked Nabla g1 capture from the reference command. Enables a four-step VJP comparison.
     #[arg(long, requires = "execution", conflicts_with = "compile_only")]
     reference: Option<PathBuf>,
@@ -192,7 +195,13 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
     } else if args.objective {
         objective(root, args)?;
         split_compile(&mut command);
-        command.arg("--Ofast-compile=mid");
+        // Match the pinned XLA task arithmetic. The physical solver has a
+        // separate numerical contract and retains its own division rules.
+        command.args([
+            "--prec-div=false",
+            "--prec-sqrt=false",
+            "--Ofast-compile=mid",
+        ]);
     } else {
         operators(root, args)?;
     }
@@ -252,7 +261,11 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
         if args.step {
             command.arg(root.join("modelica/packs/RumPakStd/Entities/UnitreeG1/Data.mo"));
         } else {
-            command.arg("--objective");
+            if let Some(path) = &args.interval_cubin {
+                command.arg("--cycle").arg(path.canonicalize()?);
+            } else {
+                command.arg("--objective");
+            }
             ensure!(
                 args.walking_reference.is_some(),
                 "objective replay requires --reference and --walking-reference"

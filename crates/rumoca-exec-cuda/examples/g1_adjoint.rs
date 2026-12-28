@@ -143,12 +143,18 @@ fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let cubin = args.next().ok_or("missing cubin")?;
     let mode = args.next().ok_or("missing Data.mo or --objective")?;
-    let objective = mode == "--objective";
+    let objective = mode == "--objective" || mode == "--cycle";
     let driver = CudaDriver::new()?;
     driver.in_context(|| {
         let module = driver.load_cubin(Path::new(&cubin))?;
         if objective {
-            let _source = args.next().ok_or("missing tree inputs")?;
+            let physics = if mode == "--cycle" {
+                let cubin = args.next().ok_or("missing interval module")?;
+                Some(driver.load_cubin(Path::new(&cubin))?)
+            } else {
+                None
+            };
+            let source = args.next().ok_or("missing tree inputs")?;
             let n = args
                 .next()
                 .ok_or("missing world count")?
@@ -158,6 +164,17 @@ fn main() -> Result<()> {
                 return Err("missing --walking".into());
             }
             let root = args.next().ok_or("missing task directory")?;
+            if let Some(physics) = physics {
+                return g1_sensitivity::cycle::check(
+                    &driver,
+                    physics,
+                    module,
+                    n,
+                    Path::new(&source),
+                    Path::new(&root),
+                    args,
+                );
+            }
             return g1_sensitivity::objective::check(&driver, module, n, Path::new(&root), args);
         }
         let q = home(Path::new(&mode))?;

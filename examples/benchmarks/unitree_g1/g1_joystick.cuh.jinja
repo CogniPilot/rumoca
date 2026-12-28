@@ -4,7 +4,10 @@
 {%- set prefix = "RMC_WALK" %}
 {%- set signatures = [
     ("CLOCK", ["real"], [[9]], "real", [18], false),
-    ("REFERENCE", ["real","real"], [[36],[35]], "real", [2], false),
-    ("EVALUATE", ["real","real","real","real"], [[627],[72],[18],[2]], "real", [225], false)
+    ("REFERENCE", ["real"], [[627]], "real", [6], false),
+    ("COMMAND", ["real","real","real","real","real"], [[29],[29],[29],[29],[]], "real", [29], false),
+    ("FINISH", ["real","real","real","real","real"], [[627],[72],[18],[6],[97]], "real", [360], false),
+    ("ACCUMULATE", ["real","real","real","real","real"], [[71],[29],[29],[29],[60]], "real", [131], false),
+    ("EVALUATE", ["real","real","real","real"], [[627],[72],[18],[6]], "real", [225], false)
 ] %}
-{%- set reverse_operators = ["EVALUATE"] %}
+{%- set reverse_operators = ["COMMAND","FINISH","EVALUATE"] %}

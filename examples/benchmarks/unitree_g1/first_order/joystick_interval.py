@@ -4,6 +4,7 @@
 
 from importlib.metadata import version
 from pathlib import Path
+import os
 import sys
 
 import jax
@@ -15,7 +16,9 @@ from nablapo.physics import engine
 from nablapo.config.loader import load_config
 from nablapo.core.trainer import jax_setup
 from nablapo.core.windows import termination_penalty
-from nablapo.tasks.joystick.env import JoystickEnv, State, Xi
+from nablapo.tasks.g1 import dr as g1dr
+from nablapo.tasks.joystick import gait
+from nablapo.tasks.joystick.env import HIST, NH, PROPRIO_DIM, JoystickEnv, State, Xi
 from nablapo.tasks.tracking.task import scene_path
 
 
@@ -94,9 +97,9 @@ def check_pairing(name, direction, pullback, pushed):
         raise ValueError(f"inconsistent {name} derivatives in world {ratio.argmax()}: {ratio.max()}")
 
 
-def task_inputs(worlds, result, friction, com, store, oracle):
+def task_inputs(worlds, result, friction, com, store, oracle, seed):
     """Reproducible probes include change/steady commands, delay, arm ramp and saturation."""
-    rng = np.random.default_rng(20261228)
+    rng = np.random.default_rng(seed)
     def uniform(width, low, high):
         return rng.uniform(low, high, (worlds, width)).astype(np.float32)
 
@@ -113,9 +116,92 @@ def task_inputs(worlds, result, friction, com, store, oracle):
     for name, data in (("features", x), ("context", p), ("cot_task", cot),
                        ("task", y), ("grad_reward", reward), ("grad_task", mixed)):
         store(name, data)
+    return p
 
 
-def capture(model, physics, source, output, worlds, oracle):
+def cycle_oracle(env, window, physics, worlds):
+    """One full batch_step with a differentiable command and a history read."""
+    task = env.bind({"physics": {worlds: physics}})
+
+    def start(x, warm, p, i, key):
+        q, v, previous, _, past = jnp.split(x, (36, 71, 100, 129))
+        dx = task.d0.replace(qpos=q, qvel=v, qacc_warmstart=warm)
+        timers = jnp.where(i % jnp.array([7, 11]) == 0, 1., 12.)
+        xi = Xi(p[0], p[1:30], p[30:33], p[33:62], p[62], p[63:66], p[66:69],
+                p[69], p[70], timers, jnp.broadcast_to(past, (NH, 2)),
+                jnp.float32(i % NH), jnp.zeros(2))
+        return State(dx, jnp.int32(0), jnp.int32(0), jnp.zeros((HIST, PROPRIO_DIM)),
+                     previous, xi, key)
+
+    def readout(before, now, p):
+        xi = now.xi
+        bound = task.bind({"arm_ramp": p[71]})
+        reward, terms = bound.reward(before, now, now.prev_a)
+        pen = termination_penalty(bound.hazard_features(now)[None], bound.hazard_thresholds,
+                                  window.term_penalty, window.term_penalty_offsets, bound.dt)[0]
+        outputs = jnp.concatenate([
+            jnp.stack([*(terms[t] for t in TERMS), pen, reward + pen,
+                       bound.terminated(now).astype(jnp.float32)]),
+            bound.critic_obs(now), now.hist[-1], now.dx.qpos, now.dx.qvel,
+        ])
+        # Capture exogenous samples rather than prescribing a random number
+        # generator to the tested deployment. The task itself ran _finish.
+        _, kn, kp, *_ = jax.random.split(before.key, 6)
+        dr = bound.cfg.dr
+        fire = (before.xi.timers[1] <= 1.).astype(jnp.float32)
+        push = g1dr.sample_push(jax.random.split(kp)[0], dr.push_vel, dr.push_yaw) * fire
+        period, _ = gait.schedule(xi.cmd, xi.mult)
+        lag = jnp.minimum(jnp.clip(jnp.round(period / bound.dt), 1., NH - 1.), xi.pcnt)
+        events = jnp.concatenate([bound._noise(kn), push[:3], lag[None]])
+        context = jnp.concatenate([p[:63], xi.cmd, xi.mult, xi.phase[None], xi.since[None], p[71:]])
+        return outputs, (context, events, bound.ctrl_state(before, now.prev_a), now.dx.qacc_warmstart)
+
+    class Boundary:
+        """Expose the cotangent entering the external physics without changing the task."""
+        def __init__(self, shift):
+            self.shift = shift
+
+        def step(self, *args):
+            q, v, warm, *motion = physics.step(*args)
+            h = self.shift
+            direct = v + h[:, :35]
+            obs = jnp.split(h[:, 35:], (36, 129, 253, 439), axis=1)
+            return (q, direct, warm, *(t + d.reshape(t.shape) for t, d in zip(motion, obs, strict=True)))
+
+    def transition(x, warm, p, keys, shift):
+        state = jax.vmap(start)(x, warm, p, jnp.arange(worlds), keys)
+        instrumented = task.bind({"physics": {worlds: Boundary(shift)}})
+        now = instrumented.batch_step(state, x[:, 100:129])
+        return jax.vmap(readout)(state, now, p)
+
+    @jax.jit
+    def evaluate(x, warm, p, cot, keys):
+        f = lambda value, shift: transition(value, warm, p, keys, shift)
+        y, pullback, extra = jax.vjp(f, x, jnp.zeros((worlds, 567), jnp.float32), has_aux=True)
+        dx, seed = pullback(cot)
+        return y, dx, seed, extra
+
+    return evaluate
+
+
+def cycle_inputs(args, context, cycle, store, task_seed):
+    q, v, w = args[:3]
+    n = len(q)
+    rng = np.random.default_rng(task_seed + 2)
+    actions = rng.uniform(-0.4, 0.4, (n, 58)).astype(np.float32)
+    past = np.asarray(q[:, :2]) - rng.uniform(-0.12, 0.12, (n, 2)).astype(np.float32)
+    x = np.column_stack([q, v, actions, past])
+    cot = rng.uniform(-0.125, 0.125, (n, 360)).astype(np.float32)
+    cot[:, 24] = 1.0
+    keys = jax.random.split(jax.random.key((task_seed + 3) % 2**32), n)
+    result, dx, seed, (p, events, control, warm) = cycle(x, w, context, cot, keys)
+    for name, value in (("cycle_input", x), ("cycle_context", p), ("events", events),
+                        ("motor", control), ("warm", warm), ("cot_cycle", cot),
+                        ("cycle", result), ("grad_cycle", dx), ("sensor_seed", seed)):
+        store(name, value)
+
+
+def capture(model, physics, source, output, worlds, oracle, cycle, task_seed):
     def load(name):
         data = np.fromfile(source / f"{name}.bin", dtype="<f4")
         return jnp.asarray(data.reshape(worlds, -1))
@@ -153,11 +239,12 @@ def capture(model, physics, source, output, worlds, oracle):
     store("kin_q", kq + cot[0])
     store("kin_v", kv + cot[1])
     store("ticks", tick_outputs(model, physics, args, result, worlds))
-    task_inputs(worlds, result, args[4], args[5], store, oracle)
+    context = task_inputs(worlds, result, args[4], args[5], store, oracle, task_seed)
+    cycle_inputs(args, context, cycle, store, task_seed)
     return counts
 
 
-def main(inputs, output, worlds, cases):
+def main(inputs, output, worlds, task_seed, cases):
     jax_setup()
     config = load_config(Path("configs/demos/joystick_early.toml"))
     cfg = config.task
@@ -169,13 +256,16 @@ def main(inputs, output, worlds, cases):
     for package in ("jax", "mujoco", "nablaengine"):
         meta[f"packages.{package}"] = version(package)
     oracle = task_oracle(env, config.learner.window)
+    cycle = cycle_oracle(env, config.learner.window, physics, worlds)
+    meta["task.seed"] = str(task_seed)
+    meta["task.ordered"] = os.environ["XLA_FLAGS"].removeprefix("--xla_gpu_deterministic_ops=")
     meta["task.matmul"] = str(jax.config.jax_default_matmul_precision)
     meta["task.recipe"] = "demos/joystick_early"
     meta["task.terms"] = ",".join(TERMS)
     meta["task.height"] = str(env.z_stand)
     meta["task.ankle_height"] = str(env.foot_z0)
     for case in cases:
-        counts = capture(env.m, physics, inputs / case, output / case, worlds, oracle)
+        counts = capture(env.m, physics, inputs / case, output / case, worlds, oracle, cycle, task_seed)
         meta.update({f"{case}.{k}": str(v) for k, v in counts.items()})
     with (output / "forest.tsv").open("x", encoding="utf-8") as f:
         print("key", "value", sep="\t", file=f)
@@ -184,4 +274,4 @@ def main(inputs, output, worlds, cases):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4:])
+    main(Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5:])

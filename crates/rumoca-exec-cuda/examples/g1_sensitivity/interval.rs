@@ -4,6 +4,7 @@
 //! Kernel schedule for a held command. Keep the accepted active set for
 //! each tick until the interval is pulled back. Reuse a single dual scratch
 //! because the backward sweep is serial in time.
+use super::cycle::Ports;
 use super::{DIFF, INPUT, OBSERVATION, OUTPUT, Result, Rule, STATE};
 use rumoca_exec_cuda::{
     CUdeviceptr as Ptr, CUmodule, CudaDriver, CudaGraph, CudaKernelArgument as Arg, CudaKernelStage,
@@ -63,6 +64,12 @@ impl<'d> Pool<'d> {
         }
     }
 
+    pub(super) fn driver(&self) -> &CudaDriver {
+        self.driver
+    }
+    pub(super) fn worlds(&self) -> usize {
+        self.n
+    }
     pub(super) fn rows(&mut self, width: usize) -> Result<Ptr> {
         let len = width
             .checked_mul(self.n)
@@ -102,18 +109,28 @@ pub(super) struct Interval<'d> {
     pub(super) seed: Ptr,
     tail: Ptr,
     pub(super) observation: Option<Observation>,
+    task: Option<Ports>,
     pub(super) status: Ptr,
     dual: Ptr,
 }
 
-struct Launch {
+pub(super) struct Launch {
+    task: Option<CUmodule>,
     name: &'static str,
     args: Vec<Arg>,
 }
 
 impl Launch {
+    pub(super) fn task(module: CUmodule, name: &'static str, addresses: &[Ptr], n: u32) -> Self {
+        let mut op = Self::new(name, addresses);
+        op.task = Some(module);
+        op.args.push(Arg::Unsigned(n));
+        op
+    }
+
     fn new(name: &'static str, addresses: &[Ptr]) -> Self {
         Self {
+            task: None,
             name,
             args: addresses.iter().copied().map(Arg::Address).collect(),
         }
@@ -150,6 +167,7 @@ impl<'d> Interval<'d> {
             frames,
             seed,
             observation: None,
+            task: None,
             tail: 0,
             status,
             dual,
@@ -210,8 +228,30 @@ impl<'d> Interval<'d> {
         }
     }
 
+    pub(super) fn bind_task(&mut self, module: CUmodule) -> Result<()> {
+        self.with_motion()?;
+        self.task = Some(Ports::new(&mut self.pool, module)?);
+        Ok(())
+    }
+
+    pub(super) fn task(&self) -> Result<&Ports> {
+        self.task
+            .as_ref()
+            .ok_or_else(|| "missing policy boundary".into())
+    }
+
     pub(super) fn graph(&self, rule: Rule) -> Result<CudaGraph<'_>> {
+        let task = self.task.as_ref();
         let mut launches = Vec::with_capacity(self.frames.len() * 4);
+        if let Some(ports) = task {
+            if self.observation.is_none()
+                || ports.worlds() != self.pool.n
+                || !matches!(rule, Rule::Walking)
+            {
+                return Err("invalid policy and motion pairing".into());
+            }
+            launches.push(ports.motor(self.frames[0].x));
+        }
         self.forward(&mut launches, rule);
         if let Some(o) = &self.observation {
             let frame = self.frames.last().ok_or("empty interval")?;
@@ -219,6 +259,9 @@ impl<'d> Interval<'d> {
                 "observe",
                 &[frame.x, frame.z, o.value, self.status],
             ));
+            if let Some(ports) = task {
+                launches.push(ports.finish(frame.z, o, self.seed, self.status));
+            }
             launches.push(Launch::new(
                 "observe_reverse",
                 &[
@@ -232,21 +275,33 @@ impl<'d> Interval<'d> {
             ));
         }
         self.reverse(&mut launches, rule);
+        if let Some(ports) = task {
+            launches.push(ports.motor_reverse(self.frames[0].gradient, self.status));
+        }
         let driver = self.pool.driver;
         let order: Vec<_> = (0..launches.len()).collect();
         let mut stages = Vec::with_capacity(launches.len());
         for (i, op) in launches.iter().enumerate() {
+            let rows = u32::try_from(self.pool.n)?;
+            let (function, blocks) = match op.task {
+                Some(module) => (driver.get_function(module, op.name)?, rows.div_ceil(32)),
+                None => (
+                    driver.get_function(self.module, &format!("G1Split_{}", op.name))?,
+                    rows,
+                ),
+            };
             stages.push(CudaKernelStage {
-                function: driver.get_function(self.module, &format!("G1Split_{}", op.name))?,
-                grid: [u32::try_from(self.pool.n)?, 1, 1],
+                function,
+                grid: [blocks, 1, 1],
                 block: [32, 1, 1],
                 shared_bytes: 0,
                 arguments: &op.args,
                 predecessors: &order[i.saturating_sub(1)..i],
             });
         }
-        // SAFETY: the layout was checked before allocation. Each world has one warp,
-        // all dependent stages are ordered, and the graph borrows this interval.
+        // SAFETY: the layout was checked before allocation. Physics uses one warp per world
+        // and task arithmetic uses one thread per world.
+        // All dependent stages are ordered, and the graph borrows this interval.
         Ok(unsafe { driver.build_kernel_graph(&stages)? })
     }
 }
