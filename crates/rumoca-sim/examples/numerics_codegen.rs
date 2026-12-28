@@ -157,11 +157,16 @@ fn backward_differences() -> &'static [Entry<'static>] {
         ),
         (
             "correction_uncertainty",
-            6,
-            1,
-            "{B.correctionUncertainty(x[1],x[2],x[3],x[4],x[5],x[6])}",
+            7,
+            3,
+            "B.correctionUncertainty(x[1],x[2],x[3],x[4],x[5],x[6],x[7])",
         ),
-        ("coupled_rate", 3, 1, "{B.coupledRate(x[1],x[2],x[3])}"),
+        (
+            "coupled_rate",
+            7,
+            1,
+            "{B.coupledRate(x[1],x[2],x[3],x[4],x[5],x[6],x[7])}",
+        ),
         (
             "coupled_square",
             8,

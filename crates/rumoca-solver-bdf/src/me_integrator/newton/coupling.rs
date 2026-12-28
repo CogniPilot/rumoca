@@ -4,8 +4,8 @@
 use super::{Failure, History, Newton, Settings, Step, Trial, kernels};
 
 impl Newton {
-    /// Reuse the coloring work vectors after the solve. No derivative call,
-    /// refactorization or extra history is needed.
+    /// Reuse the coloring vectors and the discarded iterate after the
+    /// solve. The next line search writes both trial vectors in full.
     pub(in crate::me_integrator) fn coupled_error(
         &mut self,
         step: Step,
@@ -18,22 +18,32 @@ impl Newton {
         }
         let coefficient = step.order.coefficient();
         let uncertainty = &mut self.linear.seed;
+        let movement = &mut self.trial.state;
+        let fraction = &mut self.trial.delta;
         for (i, value) in uncertainty.iter_mut().enumerate() {
-            *value = kernels::correction_uncertainty([
+            [*value, movement[i], fraction[i]] = kernels::correction_uncertainty([
                 self.current.delta[i],
                 self.current.state[i],
                 settings.atol[i],
                 settings.rtol,
                 settings.newton_tolerance,
                 coefficient,
-            ])[0];
+                history.value(i),
+            ]);
         }
         let rates = &mut self.linear.product;
         rates.fill(0.0);
         for (row, column, derivative) in self.linear.matrix.jacobian_entries() {
             if row != column {
-                rates[row] =
-                    kernels::coupled_rate([rates[row], derivative, uncertainty[column]])[0];
+                rates[row] = kernels::coupled_rate([
+                    rates[row],
+                    derivative,
+                    uncertainty[column],
+                    self.current.delta[column],
+                    coefficient,
+                    movement[column],
+                    fraction[row],
+                ])[0];
             }
         }
         let squares = rates.iter().enumerate().map(|(i, &rate)| {
@@ -63,15 +73,12 @@ mod tests {
 
     /// The third equation reads two signals through a high-gain difference.
     /// Their signed linearized contributions cancel exactly.
-    fn estimate(correction: f64, start: f64, midpoint: f64) -> f64 {
+    fn sensitivity(delta: [f64; 3], start: [f64; 3], midpoint: f64) -> f64 {
         let mut newton = Newton::new(3, &[vec![2], vec![2], vec![]]).unwrap();
         newton.linear.matrix.scatter_column(0, &[0.0, 0.0, 3.2e6]);
         newton.linear.matrix.scatter_column(1, &[0.0, 0.0, -3.2e6]);
         newton.linear.valid = true;
-        newton
-            .current
-            .delta
-            .copy_from_slice(&[correction, correction, 0.0]);
+        newton.current.delta.copy_from_slice(&delta);
         let step = Step {
             end: 0.001,
             h: 0.001,
@@ -84,10 +91,24 @@ mod tests {
             newton_tolerance: 0.001,
         };
         let mut history = History::new(3);
-        history.restart(0.0, &[0.0, 0.0, start], &[0.0; 3], step.h);
+        history.restart(0.0, &start, &[0.0; 3], step.h);
         newton
             .coupled_error(step, &settings, &history, &[0.0, 0.0, midpoint])
             .unwrap()
+    }
+
+    fn estimate(correction: f64, start: f64, midpoint: f64) -> f64 {
+        sensitivity([correction, correction, 0.0], [0.0, 0.0, start], midpoint)
+    }
+
+    #[test]
+    fn a_common_time_shift_does_not_excite_the_stiff_difference() {
+        // The first two states move in opposite directions and at different
+        // speeds. All three corrections represent the same time shift.
+        let start = [0.5, -0.25, 1.0];
+        let delta = [1e-6, -5e-7, 2e-6];
+        assert_eq!(sensitivity(delta, start, 0.0), 0.0);
+        assert!(sensitivity([1e-6, -5e-7, 0.0], start, 0.0) > 0.0);
     }
 
     #[test]

@@ -232,29 +232,39 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
                scaledSquare(residual,magnitude,atol,rtol)};
   end weightedDefect;
 
-  function correctionUncertainty "Portion of the local error within the Newton correction budget"
+  function correctionUncertainty "Bounded local error, step displacement and signed error fraction"
     input Real correction "Source state correction from its predictor";
     input Real value "Solved source state";
     input Real atol;
     input Real rtol;
     input Real correctionBudget;
     input Real coefficient "Local error coefficient for the current order";
-    output Real uncertainty;
+    input Real previous;
+    output Real measures[3];
   protected
     Real budget = correctionBudget*(atol+rtol*abs(value));
+    Real error = coefficient*correction;
+    Real movement = value-previous;
   algorithm
-    uncertainty := min(coefficient*abs(correction),budget);
+    measures := {min(abs(error),budget), movement, if movement == 0 then 0 else error/movement};
   end correctionUncertainty;
 
   function coupledRate "Accumulate one off-diagonal contribution to the rate uncertainty"
     input Real accumulated;
     input Real derivative "Partial derivative of the target rate with respect to the source state";
     input Real uncertainty;
+    input Real correction "Source state correction from its predictor";
+    input Real coefficient;
+    input Real movement "Source state displacement";
+    input Real fraction "Target state error as a fraction of its displacement";
     output Real rate;
+  protected
+    Real relativeError = coefficient*correction - fraction*movement;
   algorithm
-    // Even a converged correction can move a sensitive neighbouring
-    // state. Independent errors can add when the signed rates cancel.
-    rate := accumulated+abs(derivative)*uncertainty;
+    // A shared shift along the step moves both states together and is
+    // already tested by the endpoint estimate. Only the part that
+    // changes their relative motion can excite a stiff difference.
+    rate := accumulated+abs(derivative)*min(uncertainty,abs(relativeError));
   end coupledRate;
 
   function coupledSquare "Estimate the effect of neighbouring corrections on one state"
