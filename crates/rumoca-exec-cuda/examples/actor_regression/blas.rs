@@ -39,6 +39,31 @@ type Gemm = unsafe extern "C" fn(
     i32,
     i32,
 ) -> i32;
+type BatchGemm = unsafe extern "C" fn(
+    Handle,
+    i32,
+    i32,
+    i32,
+    i32,
+    i32,
+    *const f32,
+    Handle,
+    i32,
+    i32,
+    i64,
+    Handle,
+    i32,
+    i32,
+    i64,
+    *const f32,
+    Handle,
+    i32,
+    i32,
+    i64,
+    i32,
+    i32,
+    i32,
+) -> i32;
 pub(super) const BF16: i32 = 14;
 pub(super) const COMPUTE_32F: i32 = 68;
 // cublasMath_t. An FP32 compute type alone permits split-K reductions
@@ -61,6 +86,7 @@ pub(crate) struct Blas {
     stream: Stream,
     workspace: Workspace,
     gemm: Gemm,
+    batched: BatchGemm,
     pub(super) scratch: Ptr,
 }
 
@@ -150,6 +176,7 @@ impl Blas {
             let stream = *library.get::<Stream>(b"cublasSetStream_v2")?;
             let workspace = *library.get::<Workspace>(b"cublasSetWorkspace_v2")?;
             let gemm = *library.get::<Gemm>(b"cublasGemmEx")?;
+            let batched = *library.get::<BatchGemm>(b"cublasGemmStridedBatchedEx")?;
             let math = *library.get::<Math>(b"cublasSetMathMode")?;
             let mut handle = ptr::null_mut();
             check(init(&mut handle), "create")?;
@@ -160,6 +187,7 @@ impl Blas {
                 stream,
                 workspace,
                 gemm,
+                batched,
                 scratch,
             };
             if require_fp32_partials {
@@ -215,6 +243,48 @@ impl Blas {
                     DEFAULT,
                 ),
                 "dense matrix product",
+            )
+        }
+    }
+
+    /// All batches occupy disjoint consecutive spans of the same shape.
+    pub(super) unsafe fn grouped(&self, [a, b, out]: [Matrix; 3], count: u32) -> Result<()> {
+        if count == 1 {
+            // SAFETY: the caller established lifetimes for all three matrices.
+            return unsafe { self.product(a, b, out) };
+        }
+        let Geometry { m, n, k, .. } = Geometry::check_batch([a, b, out], count)?;
+        let stride = |x: Matrix| i64::from(x.rows) * i64::from(x.cols);
+        // SAFETY: Geometry checks the complete packed spans, including every
+        // partial result. As in product, all strides are in elements.
+        unsafe {
+            check(
+                (self.batched)(
+                    self.handle,
+                    b.transposed.into(),
+                    a.transposed.into(),
+                    n.try_into()?,
+                    m.try_into()?,
+                    k.try_into()?,
+                    &1.0,
+                    b.data as Handle,
+                    b.storage.cuda(),
+                    b.cols.try_into()?,
+                    stride(b),
+                    a.data as Handle,
+                    a.storage.cuda(),
+                    a.cols.try_into()?,
+                    stride(a),
+                    &0.0,
+                    out.data as Handle,
+                    out.storage.cuda(),
+                    out.cols.try_into()?,
+                    stride(out),
+                    count.try_into()?,
+                    COMPUTE_32F,
+                    DEFAULT,
+                ),
+                "batched dense matrix product",
             )
         }
     }

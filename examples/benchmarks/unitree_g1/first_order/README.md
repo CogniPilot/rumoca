@@ -325,7 +325,7 @@ do
     cargo xtask verify cuda-action-targets "$out/$stage" --stage "$stage" \
         --compiler "$RUMOCA" --nvcc "$(command -v nvcc)" --arch sm_86
 done
-for n in 1 2048 4096
+for n in 1 32 2048 4096
 do
     cargo xtask verify nabla "$NABLAPO" "$out/policy-$n" --python "$NABLAPO_PY" \
         joystick-window --policy --worlds "$n" --horizon 64 --seed 20261228
@@ -368,6 +368,7 @@ The counts include recomputation on the reverse sweep.
 | ---: | ---: | ---: | ---: | ---: |
 | 1 | 20261228 | 1.55e-6 | 3.84e-6 | 0 of 512 |
 | 1 | 42 | 1.77e-6 | 1.26e-6 | 0 of 512 |
+| 32 | 20261228 | 3.66e-5 | 1.17e-6 | 12 of 16,384 |
 | 2,048 | 20261228 | 4.20e-5 | 4.73e-7 | 1,222 of 1,048,576 |
 | 2,048 | 42 | 4.13e-5 | 4.77e-7 | 1,352 of 1,048,576 |
 | 4,096 | 20261228 | 3.76e-5 | 2.37e-7 | 2,454 of 2,097,152 |
@@ -375,11 +376,24 @@ The counts include recomputation on the reverse sweep.
 Errors are rounded up. Policy outputs, exploration actions, final physical
 states, both histories and reset decisions matched bitwise in these runs.
 The loss, rewards, value predictions and action derivatives are compared
-numerically. Report each batch size separately. The 32-world
-deployment uses a different split contraction schedule and has yet
-to pass the bitwise final-state check. The window uses frozen
-parameters and excludes replay sampling and optimizer updates. It
-cannot establish training throughput.
+numerically. The window uses frozen parameters and excludes replay
+sampling and optimizer updates. It cannot establish training throughput.
+
+At small batch sizes XLA sometimes splits the contraction dimension.
+Different rounding at the activation boundary can change contacts after
+several steps. The replay reads the recorded two- and four-way splits
+from [the RTX 3090 profile](../deployments/rtx3090-policy.toml).
+It pads the inner tiles to eight elements, issues one strided batched
+product with FP32 partials, then sums in partition order. Separate GEMM
+calls gave different answers on this device. Unlisted shapes use an
+ordinary product. Use `--policy-deployment PATH` to test another profile.
+The profile records choices seen with `joystick-window --dump-hlo`.
+It does not predict the choices of other XLA builds or devices.
+
+With the same seed 20261228, shorter four-interval runs at 4, 16, 64,
+128, 256, 512 and 1,024 worlds also matched actions and final physical
+states bitwise. The largest relative L2 error of the action gradients
+across those short runs was 7.56e-6.
 
 ## What changes
 

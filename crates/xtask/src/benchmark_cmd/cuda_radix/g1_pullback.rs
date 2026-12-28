@@ -56,6 +56,9 @@ pub(crate) struct Args {
     /// Closed-loop policy. Supply fit.cubin, targets.cubin and a trusted cuBLAS library.
     #[arg(long,requires="window_reference",num_args=3,value_names=["FIT","TARGETS","CUBLAS"])]
     policy_modules: Vec<PathBuf>,
+    /// Matrix reduction settings for closed-loop replay on a different target.
+    #[arg(long, requires = "policy_modules")]
+    policy_deployment: Option<PathBuf>,
     #[arg(long, default_value_t = 1)]
     worlds: u32,
     /// Launch policy for a different GPU.
@@ -283,6 +286,16 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
             .arg(h.to_string());
         for path in &args.policy_modules {
             command.arg(path.canonicalize()?);
+        }
+        if policy {
+            let default =
+                root.join("examples/benchmarks/unitree_g1/deployments/rtx3090-policy.toml");
+            command.arg(
+                args.policy_deployment
+                    .as_deref()
+                    .unwrap_or(&default)
+                    .canonicalize()?,
+            );
         }
     } else if args.step || args.objective {
         if args.step {

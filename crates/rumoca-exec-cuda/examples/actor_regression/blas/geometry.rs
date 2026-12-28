@@ -45,7 +45,21 @@ fn alignment(matrix: Matrix) -> u32 {
 }
 
 impl Geometry {
-    pub(crate) fn check([a, b, c]: [Matrix; 3]) -> Result<Self> {
+    pub(crate) fn check(matrices: [Matrix; 3]) -> Result<Self> {
+        Self::check_batch(matrices, 1)
+    }
+    pub(super) fn check_batch([a, b, c]: [Matrix; 3], count: u32) -> Result<Self> {
+        if count == 0 || count > i32::MAX as u32 {
+            return Err("invalid batch count".into());
+        }
+        let span = |x: Matrix| -> Result<Range<u64>> {
+            let one = interval(x)?;
+            let end = (one.end - one.start)
+                .checked_mul(u64::from(count))
+                .and_then(|bytes| one.start.checked_add(bytes))
+                .ok_or("matrix batch overflow")?;
+            Ok(one.start..end)
+        };
         let (m, k) = a.shape();
         let (inner, n) = b.shape();
         if a.storage != b.storage
@@ -56,8 +70,8 @@ impl Geometry {
         {
             return Err("incompatible dense product".into());
         }
-        let out = interval(c)?;
-        for span in [interval(a)?, interval(b)?] {
+        let out = span(c)?;
+        for span in [span(a)?, span(b)?] {
             if span.start < out.end && out.start < span.end {
                 return Err("dense product overwrites an input".into());
             }
@@ -120,6 +134,25 @@ mod tests {
         // Only the widened destination overlaps the first input.
         assert!(Geometry::check([a, b, square(224)]).is_ok());
         assert!(Geometry::check([a, b, square(224).stored(Storage::Float)]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn grouped_spans_include_last_input_and_last_output() -> Result<()> {
+        let square = |p| Matrix::new(p, 4, 4);
+        let a = square(256);
+        let b = square(640);
+        let product = |p| [a, b, square(p).stored(Storage::Float)];
+        Geometry::check_batch(product(384), 4)?;
+        for count in [0, 1 << 31, u32::MAX] {
+            assert!(Geometry::check_batch(product(384), count).is_err());
+        }
+        for p in [380, 388, u64::MAX - 127] {
+            Geometry::check(product(p))?;
+            assert!(Geometry::check_batch(product(p), 4).is_err());
+        }
+        let wide = Matrix::new(256, 1 << 30, 1 << 30);
+        assert!(Geometry::check_batch([wide; 3], 8).is_err());
         Ok(())
     }
 

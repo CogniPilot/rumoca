@@ -28,7 +28,7 @@ pub(crate) struct Plan<'d> {
     driver: &'d CudaDriver,
     module: CUmodule,
     kernels: Vec<Kernel>,
-    products: Vec<[Matrix; 3]>,
+    products: Vec<([Matrix; 3], u32)>,
     order: Vec<Option<usize>>,
 }
 
@@ -75,11 +75,14 @@ impl<'d> Plan<'d> {
     }
 
     pub(super) fn product(&mut self, a: Matrix, b: Matrix, out: Matrix) {
-        self.products.push([a, b, out]);
+        self.grouped([a, b, out], 1);
+    }
+    pub(super) fn grouped(&mut self, matrices: [Matrix; 3], count: u32) {
+        self.products.push((matrices, count));
         self.order.push(None);
     }
 
-    pub(super) fn products(&self) -> &[[Matrix; 3]] {
+    pub(super) fn products(&self) -> &[([Matrix; 3], u32)] {
         &self.products
     }
 
@@ -112,9 +115,9 @@ impl<'d> Plan<'d> {
         unsafe {
             self.driver
                 .build_graph_with_capture(&sections, |ordinal, stream| {
-                    let [a, b, out] = self.products()[ordinal];
                     blas.bind(stream)?;
-                    blas.product(a, b, out)
+                    let (matrices, count) = self.products()[ordinal];
+                    blas.grouped(matrices, count)
                 })
         }
     }
@@ -178,6 +181,17 @@ impl Forward {
         } else {
             plan.product(x, weights, result);
         }
+        self.activate(plan, l, rows, [input, output, next], round)
+    }
+
+    pub(super) fn activate(
+        self,
+        plan: &mut Plan<'_>,
+        l: Layer,
+        rows: u32,
+        [input, output, next]: [Storage; 3],
+        round: bool,
+    ) -> Result<()> {
         let prediction = if self.next.is_none() {
             self.prediction
         } else {

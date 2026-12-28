@@ -12,7 +12,7 @@ use super::{
     objective::compare,
     replay::read,
 };
-use crate::actor_regression::graph::Plan;
+use crate::actor_regression::{graph::Plan, rollout::schedule::Schedule};
 use policy::Policy;
 use rumoca_exec_cuda::{CUdeviceptr as Ptr, CUmodule, CUstream, CudaDriver, CudaGraph};
 use std::{ffi::OsString, path::Path};
@@ -443,6 +443,7 @@ pub(crate) fn run(
     if let Some(fit) = args.next() {
         let target = args.next().ok_or("missing target module")?;
         let library = args.next().ok_or("missing BLAS library")?;
+        let table = args.next().ok_or("missing policy deployment")?;
         w.policy = Some(Policy::new(
             &mut w.pool,
             h,
@@ -450,6 +451,7 @@ pub(crate) fn run(
             driver.load_cubin(Path::new(&fit))?,
             driver.load_cubin(Path::new(&target))?,
             Path::new(&library),
+            &Schedule::read(Path::new(&table))?,
         )?);
     }
     if args.next().is_some() {

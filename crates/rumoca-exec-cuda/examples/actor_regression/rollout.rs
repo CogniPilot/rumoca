@@ -4,6 +4,9 @@
 //! Forward inference and the input adjoint of a frozen actor or value network.
 //! Only the observation-dependent part of the actor has a state derivative.
 
+mod partition;
+pub(crate) mod schedule;
+
 use super::{
     Ptr, Result,
     blas::{
@@ -13,6 +16,7 @@ use super::{
     graph::{Forward, Plan},
     network::{Activation, Network},
 };
+use partition::Partition;
 use rumoca_exec_cuda::CudaKernelArgument::{Address as A, Unsigned as U};
 
 impl Network {
@@ -42,6 +46,8 @@ struct LayerBuffers {
     slope: Ptr,
     input_type: Storage,
     result_type: Storage,
+    split: Option<Partition>,
+    backward: Option<Partition>,
 }
 
 pub(crate) struct Dense {
@@ -63,6 +69,7 @@ impl Dense {
         network: Network,
         rows: u32,
         state: Ptr,
+        schedule: &schedule::Schedule,
         mut alloc: impl FnMut(usize) -> Result<Ptr>,
     ) -> Result<Self> {
         network.check(rows, rows)?;
@@ -76,7 +83,13 @@ impl Dense {
             } else {
                 Bfloat
             };
-            let result_type = if rows == 1 || l.outputs == 1 {
+            let split = Partition::new(schedule, rows, l.outputs, l.inputs, false, &mut alloc)?;
+            let backward = if i >= network.decoder {
+                Partition::new(schedule, rows, l.inputs, l.outputs, true, &mut alloc)?
+            } else {
+                None
+            };
+            let result_type = if rows == 1 || l.outputs == 1 || split.is_some() {
                 Float
             } else {
                 Bfloat
@@ -92,6 +105,8 @@ impl Dense {
                 slope,
                 input_type,
                 result_type,
+                split,
+                backward,
             });
         }
         let bytes = 4 * (rows * network.widest()) as usize;
@@ -158,6 +173,14 @@ impl Dense {
             count,
             vec![A(self.params), A(self.packed), U(count)],
         )?;
+        for (data, l) in self.layers.iter().zip(&self.network.layers) {
+            for p in [data.split.as_ref(), data.backward.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                p.pack(plan, self.packed + 2 * u64::from(l.start))?;
+            }
+        }
         if self.lifted != 0 {
             plan.map(
                 "fit_lift",
@@ -180,7 +203,7 @@ impl Dense {
             }
             let result = self.layers[i].result_type;
             let next = self.layers.get(i + 1).map_or(Bfloat, |x| x.input_type);
-            Forward {
+            let op = Forward {
                 input: x,
                 params: self.params,
                 packed: if fused {
@@ -193,14 +216,20 @@ impl Dense {
                 slope: self.layers[i].slope,
                 prediction,
                 state: self.state,
+            };
+            let storage = [input, result, next];
+            if let Some(split) = &self.layers[i].split {
+                split.launch(plan, x, self.product, self.state)?;
+                op.activate(plan, l, self.rows, storage, false)?;
+            } else {
+                op.forward(
+                    plan,
+                    l,
+                    self.rows,
+                    storage,
+                    self.rows == 1 && l.outputs == 1,
+                )?;
             }
-            .forward(
-                plan,
-                l,
-                self.rows,
-                [input, result, next],
-                self.rows == 1 && l.outputs == 1,
-            )?;
         }
         Ok(())
     }
@@ -209,6 +238,8 @@ impl Dense {
         let layer = self.network.layers[i];
         if self.rows == 1 || layer.outputs == 1 {
             (Float, Float)
+        } else if self.layers[i].backward.is_some() {
+            (Bfloat, Float)
         } else {
             (Bfloat, Bfloat)
         }
@@ -250,6 +281,10 @@ impl Dense {
                     ),
                 ],
             )?;
+            if let Some(split) = &self.layers[i].backward {
+                split.launch(plan, self.delta, self.input_bar, self.state)?;
+                continue;
+            }
             let columns = if i == 0 {
                 l.inputs
             } else {

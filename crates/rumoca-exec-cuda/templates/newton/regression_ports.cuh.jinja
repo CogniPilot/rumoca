@@ -362,3 +362,25 @@ extern "C" __global__ void fit_vector(
     }
     if (lane==0) result[j]=partial;
 }
+
+{# Rearrange a matrix by contraction partitions. The last tile may extend
+   beyond k, where the multiply-accumulate must receive exact zeros. #}
+extern "C" __global__ void fit_partition(
+    const Packed* src, Packed* dst, unsigned outer, unsigned k,
+    unsigned tile, unsigned size, unsigned innerColumns) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=size) return;
+    const unsigned dk=innerColumns ? (i/(outer*tile))*tile+i%tile : i/outer;
+    const unsigned j=innerColumns ? ((i/tile)%outer)*k+dk : i;
+    dst[i]=dk<k ? src[j] : __float2bfloat16(0);
+}
+
+extern "C" __global__ void fit_join(
+    const float* partials, float* result, unsigned size, unsigned pieces, FitState* state) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=size) return;
+    float x=partials[i];
+    for (unsigned p=1; p<pieces; ++p)
+        x=fit_add(partials[p*size+i],1,x,state);
+    result[i]=x;
+}

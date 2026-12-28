@@ -11,7 +11,7 @@ use crate::actor_regression::{
     blas::Blas,
     graph::{BLOCK, Plan},
     network::Network,
-    rollout::Dense,
+    rollout::{Dense, schedule::Schedule},
 };
 use rumoca_exec_cuda::{
     CUdeviceptr as Ptr, CUmodule, CudaDriver,
@@ -56,6 +56,7 @@ impl Policy {
         fit: CUmodule,
         target: CUmodule,
         library: &Path,
+        schedule: &Schedule,
     ) -> Result<Self> {
         let n = u32::try_from(pool.worlds())?;
         verify_layout(pool.driver(), fit, "rmc_policy_layout", &[5, 2, FIT_STATE])?;
@@ -73,11 +74,16 @@ impl Policy {
             )?,
             n,
             state,
+            schedule,
             |bytes| pool.bytes(bytes),
         )?;
-        let critic = Dense::new(Network::value(&[170, 256, 128, 1])?, n, state, |bytes| {
-            pool.bytes(bytes)
-        })?;
+        let critic = Dense::new(
+            Network::value(&[170, 256, 128, 1])?,
+            n,
+            state,
+            schedule,
+            |bytes| pool.bytes(bytes),
+        )?;
         let [goals, _, history, actions] = actor.dimensions();
         if (goals, history as usize, actions as usize) != (GOAL, FRAMES * SENSOR, NU)
             || critic.dimensions() != [0, 0, CRITIC as u32, 1]

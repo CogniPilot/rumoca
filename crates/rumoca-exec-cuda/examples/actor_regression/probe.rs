@@ -219,7 +219,7 @@ pub(super) fn run(
     path: &Path,
     blas: &Blas,
     driver: &CudaDriver,
-    products: &[[Matrix; 3]],
+    products: &[([Matrix; 3], u32)],
     output: &Path,
     parallel: bool,
 ) -> Result<()> {
@@ -229,7 +229,10 @@ pub(super) fn run(
     let sms = driver.multiprocessor_count()?;
     let l2 = driver.l2_cache_bytes()?;
     let mut groups = BTreeMap::new();
-    for &product in products {
+    for &(product, count) in products {
+        if count != 1 {
+            return Err("isolated cuBLASLt probes require an unpartitioned product".into());
+        }
         groups
             .entry(Geometry::check(product)?)
             .or_insert((product, 0u32))

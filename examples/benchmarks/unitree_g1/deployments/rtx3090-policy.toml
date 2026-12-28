@@ -1,0 +1,19 @@
+# Contraction grouping observed on SM86 with JAX 0.12.0.1, CUDA 12.
+# Each [K,N] describes the logical result X[rows,K] * W[K,N].
+# transpose selects the adjoint, where W is stored as [N,K].
+# Unlisted products are ordinary matrix multiplications.
+split_k = [
+  { rows = [4, 16, 32, 64, 128, 256], products = [[2048, 1024], [1024, 512]], parts = 4 },
+  { rows = [4, 16, 32, 64, 128, 256], products = [[2048, 962]], transpose = true, parts = 4 },
+  { rows = [16, 32, 64, 128, 256], products = [[512, 256], [256, 128]], parts = 4 },
+  { rows = [32, 64, 128, 256], products = [[256, 170]], transpose = true, parts = 4 },
+  { rows = [32, 64, 128], products = [[962, 2048]], parts = 2 },
+  { rows = [32, 64, 128], products = [[1024, 2048]], transpose = true, parts = 2 },
+  { rows = [64, 128], products = [[170, 256], [256, 32]], parts = 4 },
+  { rows = [64, 128], products = [[512, 1024]], transpose = true, parts = 2 },
+  { rows = [256], products = [[256, 32]], parts = 4 },
+  { rows = [128, 256], products = [[256, 29]], parts = 4 },
+  { rows = [128], products = [[256, 512]], transpose = true, parts = 2 },
+  { rows = [512], products = [[2048, 1024], [1024, 512], [512, 256], [256, 128]], parts = 2 },
+  { rows = [512], products = [[2048, 962]], transpose = true, parts = 2 },
+]
