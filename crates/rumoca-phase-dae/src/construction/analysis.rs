@@ -132,6 +132,7 @@ pub(super) use function_definitions::FunctionValueSeed;
 use function_definitions::{FunctionDefinitions, PathPartialAdmission};
 use function_externals::validate_external_function;
 pub(super) use function_externals::{ExternalArgumentPlan, ExternalFunctionPlan};
+pub(super) use function_impurity::expression_is_repeatable;
 use function_impurity::validate_impure_call_contexts;
 pub(super) use function_loops::flattened_function_loop_source;
 use function_loops::{subscript_is_binder, validate_function_loop};
@@ -152,6 +153,7 @@ use function_returns::{
 pub(super) use function_value_types::record_field_projections;
 use function_value_types::record_field_roots;
 use function_value_types::validate_function_value_type;
+pub(super) use guard_facts::Relation as GuardRelation;
 pub(super) use history_operators::HistoryOperatorPlans;
 use history_operators::analyze_history_operators;
 pub(super) use initial_algorithms::InitialDefinitions;

@@ -7,6 +7,7 @@
 //! algorithm, or a function body declared `pure` may not reach an impure function.
 use super::*;
 use rumoca_core::ExpressionVisitor;
+use rumoca_eval_flat::constant::EvalEnvironment;
 
 /// Reject every impure call that reaches a context MLS §12.3 forbids.
 ///
@@ -209,11 +210,7 @@ pub(super) fn call_is_repeatable(
     function: &rumoca_core::Function,
     arguments: &[Expression],
 ) -> bool {
-    let mut calls = RepeatableCalls {
-        flat,
-        visited: HashSet::new(),
-        repeatable: true,
-    };
+    let mut calls = RepeatableCalls::new(CallSource::Model(flat));
     calls.visit_function(function);
     for argument in arguments {
         calls.visit_expression(argument);
@@ -221,13 +218,38 @@ pub(super) fn call_is_repeatable(
     calls.repeatable
 }
 
+/// A comparison bounds a repeated operand only if both occurrences observe
+/// the same value. Use the same transitive proof as result projection.
+pub(in crate::construction) fn expression_is_repeatable(
+    environment: &dyn EvalEnvironment,
+    expression: &Expression,
+) -> bool {
+    let mut calls = RepeatableCalls::new(CallSource::Scope(environment));
+    calls.visit_expression(expression);
+    calls.repeatable
+}
+
+#[derive(Clone, Copy)]
+enum CallSource<'model> {
+    Model(&'model flat::Model),
+    Scope(&'model dyn EvalEnvironment),
+}
+
 struct RepeatableCalls<'model> {
-    flat: &'model flat::Model,
+    source: CallSource<'model>,
     visited: HashSet<rumoca_core::FunctionInstanceId>,
     repeatable: bool,
 }
 
-impl RepeatableCalls<'_> {
+impl<'model> RepeatableCalls<'model> {
+    fn new(source: CallSource<'model>) -> Self {
+        Self {
+            source,
+            visited: HashSet::new(),
+            repeatable: true,
+        }
+    }
+
     fn visit_function(&mut self, function: &rumoca_core::Function) {
         use flat::StatementVisitor;
         if !function.body_is_pure() {
@@ -265,8 +287,14 @@ impl RepeatableCalls<'_> {
 impl rumoca_core::ExpressionVisitor for RepeatableCalls<'_> {
     /// An argument may read a shared call; its call is checked like any other.
     fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
-        if let Some(call) = rumoca_core::CallResultTable::call_result(self.flat, id) {
+        let call = match self.source {
+            CallSource::Model(flat) => rumoca_core::CallResultTable::call_result(flat, id),
+            CallSource::Scope(scope) => scope.call_result(id),
+        };
+        if let Some(call) = call {
             self.visit_expression(call);
+        } else {
+            self.repeatable = false;
         }
     }
     fn visit_function_call(
@@ -276,10 +304,13 @@ impl rumoca_core::ExpressionVisitor for RepeatableCalls<'_> {
         is_constructor: bool,
     ) {
         if !is_constructor {
-            if let Some(function) = name
-                .resolved_function()
-                .and_then(|resolved| self.flat.get_function_instance(resolved.instance_id))
-            {
+            let callee = match self.source {
+                CallSource::Model(flat) => name
+                    .resolved_function()
+                    .and_then(|resolved| flat.get_function_instance(resolved.instance_id)),
+                CallSource::Scope(scope) => scope.resolved_function(name),
+            };
+            if let Some(function) = callee {
                 self.visit_function(function);
             } else {
                 self.repeatable = false;

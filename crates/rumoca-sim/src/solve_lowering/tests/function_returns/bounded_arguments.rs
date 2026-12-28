@@ -20,6 +20,12 @@ algorithm
     total := total + 10*i;
   end for;
 end count;
+function offset
+  input Integer n;
+  output Integer y;
+algorithm
+  y := n+1;
+end offset;
 function bounded
   input Integer n;
   output Real total;
@@ -40,7 +46,21 @@ end BoundedArgument;
 
 #[test]
 fn bounded_arguments_preserve_the_open_endpoint_and_empty_ranges() {
-    let compiled = compile("min(n, 5)", "max(n, -3)").expect("both ranges have finite envelopes");
+    check_bounded_call("min(n, 5)", "max(n, -3)");
+}
+
+#[test]
+fn bounded_arguments_keep_the_guard_of_the_selected_operand() {
+    check_bounded_call("if n < 5 then n else 5", "if -3 >= n then -3 else n");
+    check_bounded_call(
+        "(if offset(n) <= 5 then offset(n) else 6) - 1",
+        "if n > -3 then n else -3",
+    );
+}
+
+fn check_bounded_call(up: &str, down: &str) {
+    let compiled = compile(up, down)
+        .unwrap_or_else(|error| panic!("expected finite ranges for {up}, {down}: {error}"));
     let wire = serde_json::to_string(&compiled.dae).unwrap();
     let dae = serde_json::from_str(&wire).unwrap();
     for (n, expected) in [(-50., -60.), (-2., -30.), (0., 0.), (3., 6.), (50., 15.)] {
@@ -59,7 +79,12 @@ fn bounded_arguments_preserve_the_open_endpoint_and_empty_ranges() {
 
 #[test]
 fn bounded_arguments_require_the_correct_endpoint_for_each_direction() {
-    for (up, down) in [("max(n, 5)", "-3"), ("5", "min(n, -3)")] {
+    for (up, down) in [
+        ("max(n, 5)", "-3"),
+        ("5", "min(n, -3)"),
+        ("if n >= 5 then n else 5", "-3"),
+        ("if n <= 5 then -n else 5", "-3"),
+    ] {
         let Err(error) = compile(up, down) else {
             panic!("accepted unbounded range in count({up}, {down})");
         };
