@@ -145,6 +145,61 @@ fn simulate_section(source: &str) -> rumoca_sim::SimResult {
 }
 
 #[test]
+fn a_nested_if_uses_the_reaching_value_for_its_guard_and_index() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer address(start = 1, fixed = true);
+  Integer memory[2](each start = 0, each fixed = true);
+algorithm
+  if sample(0.125, 0.25) then
+    address := 2;
+    if address > 1 then
+      memory[address] := address + 10;
+    end if;
+    address := 1;
+  end if;
+end Probe;
+"#,
+    );
+    assert!(column(&result, "address").iter().all(|&v| v == 1.0));
+    assert!(column(&result, "memory[1]").iter().all(|&v| v == 0.0));
+    assert_eq!(column(&result, "memory[2]").last(), Some(&12.0));
+}
+
+#[test]
+fn an_event_only_if_cannot_observe_an_intermediate_write() {
+    let source = r#"
+model Probe
+  Integer address(start = 1, fixed = true);
+  Integer value(start = 0, fixed = true);
+algorithm
+  if sample(0.125, 0.25) then
+    address := 2;
+    if change(address) then
+      value := address;
+    end if;
+    address := 1;
+  end if;
+end Probe;
+"#;
+    assert_refusal(source, "sequential read of `address`");
+    let through_call = source
+        .replace(
+            "model Probe",
+            "function enabled
+  input Integer index;
+  output Boolean active;
+algorithm
+  active := index > 1;
+end enabled;
+model Probe",
+        )
+        .replace("change(address)", "enabled(address)");
+    assert_refusal(&through_call, "sequential read of `address`");
+}
+
+#[test]
 fn a_sampled_array_write_uses_the_tick_just_assigned() {
     let result = simulate_section(
         r#"
