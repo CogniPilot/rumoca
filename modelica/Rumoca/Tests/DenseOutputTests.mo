@@ -8,6 +8,9 @@ model DenseOutputTests "Interpolation on one step and two consecutive steps"
 equation
   // x(t) = t^3 over [0,1].
   slope = D.dormandPrinceSlope(0,0.27,1.92,64/27,3);
+  assert(D.dormandPrinceStartDefect(1,0,0.12,0.27,1.92,3) == 0 and
+      abs(D.dormandPrinceStartDefect(0.5,-1,1,1,1,1)-35/384) < 1e-14,
+      "A fresh step distinguishes smooth curvature from an isolated starting rate");
   q = D.shampine(slope,0,0.27,1.92,64/27,3,3);
   assert(abs(slope-1) < 1e-14 and
       abs(D.evaluate(0,1,0.25,q[1],q[2],q[3],q[4])-0.25^3) < 1e-14,

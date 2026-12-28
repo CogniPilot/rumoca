@@ -2,6 +2,7 @@ UsersGuide
 RightHandSide
 AcceptedStep
 EmbeddedTrial
+embeddedStepFactor
 adaptiveEmbeddedStep
 RK4
 DenseOutput

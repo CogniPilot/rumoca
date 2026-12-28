@@ -13,6 +13,28 @@ package DenseOutput "Continuous extension of accepted integration steps"
       - (2187 / 6784) * k5 + (11 / 84) * k6;
   end dormandPrinceSlope;
 
+  function dormandPrinceStartDefect "Estimate an isolated first-stage contribution at a restart"
+    input Real h;
+    input Real k1;
+    input Real k2;
+    input Real k3;
+    input Real k4;
+    input Real k7;
+    output Real defect;
+  protected
+    Real variation;
+    Real excess;
+  algorithm
+    // The embedded pair sees only 71/57600 of a rate jump at the left
+    // endpoint. Charge the full fifth-order weight for the part of the
+    // first change (0 to 1/5) exceeding the variation on the rest of
+    // the step (1/5, 3/10, 4/5, 1). For a smooth linear rate this is
+    // zero. For a jump followed by a constant rate this is exact.
+    variation := abs(k3-k2) + abs(k4-k3) + abs(k7-k4);
+    excess := max(0,abs(k1-k2)-variation);
+    defect := h*dormandPrinceSlope(excess,0,0,0,0);
+  end dormandPrinceStartDefect;
+
   function shampine "Dormand-Prince quartic from the stages of a single step"
     input Real slope;
     input Real k1;

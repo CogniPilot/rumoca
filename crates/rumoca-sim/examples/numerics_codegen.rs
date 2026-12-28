@@ -35,6 +35,7 @@ impl Kernel<'_> {
             "model Kernel
                import B = Rumoca.DifferentialEquations.BackwardDifferences;
                import D = Rumoca.DifferentialEquations.DenseOutput;
+               import DE = Rumoca.DifferentialEquations;
                import E = Rumoca.DifferentialEquations.ExponentialStart;
                import MS = Rumoca.DifferentialEquations.MethodSelection;
                import PT = Rumoca.DifferentialEquations.PseudoTransient;
@@ -77,6 +78,7 @@ fn session(root: &Path) -> Session {
         "DifferentialEquations/package.mo",
         "DifferentialEquations/BackwardDifferences.mo",
         "DifferentialEquations/DenseOutput.mo",
+        "DifferentialEquations/embeddedStepFactor.mo",
         "DifferentialEquations/ExponentialStart.mo",
         "DifferentialEquations/MethodSelection.mo",
         "DifferentialEquations/PseudoTransient.mo",
@@ -231,6 +233,17 @@ const BACKWARD_DIFFERENCES: &[Entry<'static>] = &[
     ("order_5", 0, 3, "B.coefficients(5,true)"),
 ];
 
+const RK45_CONTROL: &[Entry<'static>] = &[
+    (
+        "start_defect",
+        6,
+        1,
+        "{D.dormandPrinceStartDefect(x[1],x[2],x[3],x[4],x[5],x[6])}",
+    ),
+    ("embedded_factor", 1, 1, "{DE.embeddedStepFactor(x[1],5)}"),
+    ("start_factor", 1, 1, "{DE.embeddedStepFactor(x[1],1)}"),
+];
+
 const DENSE_OUTPUT: &[Entry<'static>] = &[
     ("endpoint", 3, 1, "{D.endpoint(x[1],x[2],x[3])}"),
     (
@@ -342,6 +355,11 @@ fn regenerate(write: bool) {
             "crates/rumoca-solver-bdf/src/me_integrator/decay/kernels.rs",
             "Rumoca.DifferentialEquations.ExponentialStart",
             EXPONENTIAL_START,
+        ),
+        (
+            "crates/rumoca-solver-rk45/src/me_integrator/control.rs",
+            "Rumoca.DifferentialEquations",
+            RK45_CONTROL,
         ),
         (
             "crates/rumoca-solver-rk45/src/dense_output/kernels.rs",
