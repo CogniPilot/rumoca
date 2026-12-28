@@ -215,18 +215,7 @@ impl Rk45Integrator {
         evaluate(time + step, &y[4], &mut k[5])?;
         derivatives.departed_start_domains(time + step, &mut departures[4])?;
 
-        combine_stage_into(
-            state,
-            step,
-            &[
-                (&k[0], 35.0 / 384.0),
-                (&k[2], 500.0 / 1113.0),
-                (&k[3], 125.0 / 192.0),
-                (&k[4], -2187.0 / 6784.0),
-                (&k[5], 11.0 / 84.0),
-            ],
-            &mut y[5],
-        )?;
+        crate::dense_output::endpoint(state, step, k.each_ref().map(Vec::as_slice), &mut y[5]);
         evaluate(time + step, &y[5], &mut k[6])?;
         derivatives.departed_start_domains(time + step, &mut departures[5])?;
         let departure = hidden_departure(departures);
@@ -290,6 +279,7 @@ impl Rk45Integrator {
             step,
             start.states(),
             self.work.derivatives.each_ref().map(Vec::as_slice),
+            self.accepted_interval.as_ref(),
         )
         .map_err(|error| {
             MeIntegrationError::numerical(
@@ -384,6 +374,10 @@ impl Rk45Integrator {
         counts: &mut MeWorkCounts,
     ) -> Result<(MeStepCandidate, f64), MeIntegrationError> {
         let mut step = self.proposed_step(request)?;
+        if self.accepted_interval.is_some() && !self.ends_at(request.current()) {
+            self.accepted_interval = None;
+            self.fsal_time = None;
+        }
         let mut retakes = 0;
         loop {
             let (error_norm, departure) =
@@ -439,6 +433,14 @@ impl Rk45Integrator {
             step = adapt_step(step, error_norm)
                 .min(request.latest_accepted_time() - request.current().time());
         }
+    }
+
+    fn ends_at(&self, point: &MeContinuousPoint) -> bool {
+        self.fsal_time == Some(point.time())
+            && self.work.states[5]
+                .iter()
+                .map(|x| x.to_bits())
+                .eq(point.states().iter().map(|x| x.to_bits()))
     }
 
     fn sample(&self, time: f64, states: &mut [f64]) -> Result<(), MeIntegrationError> {

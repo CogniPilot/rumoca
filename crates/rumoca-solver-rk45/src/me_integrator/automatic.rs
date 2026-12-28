@@ -101,9 +101,7 @@ impl ExplicitPhase {
     /// Only offer a handoff for the exact endpoint the host accepted.
     #[must_use]
     pub fn handoff_rate(&self, point: &MeContinuousPoint) -> Option<&[f64]> {
-        (self.monitor.consecutive >= PERSISTENCE
-            && self.method.fsal_time == Some(point.time())
-            && point.states() == self.method.work.states[5])
+        (self.monitor.consecutive >= PERSISTENCE && self.method.ends_at(point))
             .then_some(&self.method.work.derivatives[6])
     }
 

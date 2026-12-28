@@ -4,6 +4,7 @@ AcceptedStep
 EmbeddedTrial
 adaptiveEmbeddedStep
 RK4
+DenseOutput
 DormandPrince
 BogackiShampine
 interpolateStep

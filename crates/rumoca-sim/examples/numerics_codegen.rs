@@ -34,6 +34,7 @@ impl Kernel<'_> {
         let source = format!(
             "model Kernel
                import B = Rumoca.DifferentialEquations.BackwardDifferences;
+               import D = Rumoca.DifferentialEquations.DenseOutput;
                import E = Rumoca.DifferentialEquations.ExponentialStart;
                import MS = Rumoca.DifferentialEquations.MethodSelection;
                import PT = Rumoca.DifferentialEquations.PseudoTransient;
@@ -75,6 +76,7 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/LU2.mo",
         "DifferentialEquations/package.mo",
         "DifferentialEquations/BackwardDifferences.mo",
+        "DifferentialEquations/DenseOutput.mo",
         "DifferentialEquations/ExponentialStart.mo",
         "DifferentialEquations/MethodSelection.mo",
         "DifferentialEquations/PseudoTransient.mo",
@@ -228,6 +230,35 @@ const BACKWARD_DIFFERENCES: &[Entry<'static>] = &[
     ("order_5", 0, 3, "B.coefficients(5,true)"),
 ];
 
+const DENSE_OUTPUT: &[Entry<'static>] = &[
+    ("endpoint", 3, 1, "{D.endpoint(x[1],x[2],x[3])}"),
+    (
+        "mean_rate",
+        5,
+        1,
+        "{D.dormandPrinceSlope(x[1],x[2],x[3],x[4],x[5])}",
+    ),
+    (
+        "shampine",
+        7,
+        4,
+        "D.shampine(x[1],x[2],x[3],x[4],x[5],x[6],x[7])",
+    ),
+    ("history_ratio", 2, 1, "{D.historyRatio(x[1],x[2])}"),
+    (
+        "hermite_tail",
+        6,
+        2,
+        "D.hermiteTail(x[1],x[2],x[3],x[4],x[5],x[6])",
+    ),
+    (
+        "evaluate",
+        8,
+        1,
+        "{D.evaluate(x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8])}",
+    ),
+];
+
 const EXPONENTIAL_START: &[Entry<'static>] = &[
     (
         "decay_margin",
@@ -310,6 +341,11 @@ fn regenerate(write: bool) {
             "crates/rumoca-solver-bdf/src/me_integrator/decay/kernels.rs",
             "Rumoca.DifferentialEquations.ExponentialStart",
             EXPONENTIAL_START,
+        ),
+        (
+            "crates/rumoca-solver-rk45/src/dense_output/kernels.rs",
+            "Rumoca.DifferentialEquations.DenseOutput",
+            DENSE_OUTPUT,
         ),
         (
             "crates/rumoca-solver-rk45/src/me_integrator/switching.rs",

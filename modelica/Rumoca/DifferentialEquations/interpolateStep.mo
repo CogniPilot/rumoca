@@ -8,8 +8,7 @@ function interpolateStep "Evaluate the accepted step at a fraction theta of its 
 algorithm
   assert(theta >= 0 and theta <= 1, "Interpolation requires a point within the step");
   for i in 1:size(x, 1) loop
-    value[i] := x[i] + (h * theta) * (dense[i, 1] + (1 - theta) * (dense[i, 2]
-        + theta * (dense[i, 3] + (1 - theta) * dense[i, 4])));
+    value[i] := DenseOutput.evaluate(x[i],h,theta,dense[i,1],dense[i,2],dense[i,3],dense[i,4]);
   end for;
   annotation (Documentation(info="<html>
 <p>Pass the start state and duration of an accepted step together with the

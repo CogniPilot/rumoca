@@ -20,19 +20,15 @@ package DormandPrince "Adaptive Dormand–Prince 5(4) integration"
         + (64448 / 6561) * k3 - (212 / 729) * k4));
     k6 := f(t + h, x + h * ((9017 / 3168) * k1 - (355 / 33) * k2 + (46732 / 5247) * k3
         + (49 / 176) * k4 - (5103 / 18656) * k5));
-    slope := (35 / 384) * k1 + (500 / 1113) * k3 + (125 / 192) * k4 - (2187 / 6784) * k5 + (11 / 84) * k6;
-    xNext := x + h * slope;
+    for i in 1:size(x, 1) loop
+      slope[i] := DenseOutput.dormandPrinceSlope(k1[i],k3[i],k4[i],k5[i],k6[i]);
+      xNext[i] := DenseOutput.endpoint(x[i],h,slope[i]);
+    end for;
     endDerivative := f(t + h, xNext);
     error := h * ((71 / 57600) * k1 - (71 / 16695) * k3 + (71 / 1920) * k4 - (17253 / 339200) * k5
         + (22 / 525) * k6 - endDerivative / 40);
     for i in 1:size(x, 1) loop
-      dense[i, 1] := slope[i];
-      dense[i, 2] := k1[i] - slope[i];
-      dense[i, 3] := slope[i] - endDerivative[i] - dense[i, 2];
-      dense[i, 4] := -(12715105075.0 / 11282082432.0) * k1[i]
-          + (87487479700.0 / 32700410799.0) * k3[i] - (10690763975.0 / 1880347072.0) * k4[i]
-          + (701980252875.0 / 199316789632.0) * k5[i] - (1453857185.0 / 822651844.0) * k6[i]
-          + (69997945.0 / 29380423.0) * endDerivative[i];
+      dense[i, :] := DenseOutput.shampine(slope[i],k1[i],k3[i],k4[i],k5[i],k6[i],endDerivative[i]);
     end for;
     annotation(Inline=true, Documentation(info="<html><p>Dormand and Prince (1980),
     <a href=\"https://doi.org/10.1016/0771-050X(80)90013-3\">A family of embedded Runge-Kutta formulae</a>.
