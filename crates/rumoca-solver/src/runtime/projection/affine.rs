@@ -58,7 +58,7 @@ pub(super) fn project_affine_block<M: ImplicitProjectionModel>(
 /// iterate merely because its correction is below tol can retain the wrong
 /// side of a relation after a discrete branch change. An unknown the block
 /// does not determine keeps its incoming value
-/// ([`AffineLinearization::keep_undetermined`]).
+/// ([`AffineLinearization::free_columns`]).
 fn settle_affine_block<M: ImplicitProjectionModel>(
     model: &M,
     candidate: &mut [f64],
@@ -84,11 +84,8 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
     let attempt = replay
         .as_mut()
         .and_then(|saved| saved.begin(candidate, p, t, tol));
-    if let Some(Attempt::Reuse(values)) = attempt
-        && let Some(held) = linearization
-    {
-        super::restore_block_values(candidate, &block.y_indices, values);
-        held.keep_undetermined(candidate, block, structure, incoming);
+    if let Some(Attempt::Reuse(solution)) = attempt {
+        solution.restore(candidate, block, incoming);
         return Ok(true);
     }
     let point = OriginPoint {
@@ -122,6 +119,7 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
         settled = system.project(candidate, residual, delta)?;
     }
     if settled {
+        let free = linearization.free_columns(candidate, block, structure);
         if let Some(Attempt::Solve(saved)) = attempt
             && system
                 .linearization
@@ -130,11 +128,9 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
                 .iter()
                 .all(|&derived| derived)
         {
-            saved.commit(candidate, block);
+            saved.commit(candidate, block, &free);
         }
-        system
-            .linearization
-            .keep_undetermined(candidate, block, structure, incoming);
+        keep_undetermined(&free, candidate, block, incoming);
     }
     Ok(settled)
 }
@@ -303,31 +299,35 @@ struct OriginPoint<'a> {
     structure: Option<&'a solve::ColoredJacobianStructure>,
 }
 
+fn keep_undetermined(
+    free: &[usize],
+    candidate: &mut [f64],
+    block: &solve::AlgebraicProjectionBlock,
+    incoming: &[f64],
+) {
+    for &offset in free {
+        let value = incoming[offset];
+        if value != 0.0 && value.is_finite() {
+            candidate[block.y_indices[offset]] = value;
+        }
+    }
+}
+
 impl AffineLinearization {
-    /// Give its incoming value back to every unknown the block does not
-    /// determine. An unknown whose Jacobian column holds no nonzero entry
+    /// An unknown whose Jacobian column holds no nonzero entry
     /// takes no part in the residual (an enthalpy `h` in `H_flow = m_flow * h`
     /// at `m_flow = 0`): the solve from the origin leaves it at zero, one
     /// point of its line of solutions, and its incoming value is another one
     /// with the same residual. Only an unknown the solution leaves at exactly
     /// zero can be one, so no other block looks at its column.
-    fn keep_undetermined(
+    fn free_columns(
         &self,
-        candidate: &mut [f64],
+        candidate: &[f64],
         block: &solve::AlgebraicProjectionBlock,
         structure: Option<&solve::ColoredJacobianStructure>,
-        incoming: &[f64],
-    ) {
-        let kept = |value: f64, offset: usize| {
-            value == 0.0 && incoming[offset] != 0.0 && incoming[offset].is_finite()
-        };
-        if !block
-            .y_indices
-            .iter()
-            .enumerate()
-            .any(|(offset, &index)| kept(candidate[index], offset))
-        {
-            return;
+    ) -> Vec<usize> {
+        if !block.y_indices.iter().any(|&index| candidate[index] == 0.0) {
+            return Vec::new();
         }
         let pattern = structure.map(solve::ColoredJacobianStructure::pattern);
         let mut determined = vec![false; block.y_indices.len()];
@@ -336,11 +336,14 @@ impl AffineLinearization {
                 determined[column] |= value != 0.0;
             });
         }
-        for (offset, &index) in block.y_indices.iter().enumerate() {
-            if !determined[offset] && kept(candidate[index], offset) {
-                candidate[index] = incoming[offset];
-            }
-        }
+        block
+            .y_indices
+            .iter()
+            .enumerate()
+            .filter_map(|(offset, &index)| {
+                (!determined[offset] && candidate[index] == 0.0).then_some(offset)
+            })
+            .collect()
     }
 
     /// A failed reverse refill may have updated only part of its Jacobian.

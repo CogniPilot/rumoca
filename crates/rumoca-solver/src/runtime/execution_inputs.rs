@@ -52,6 +52,14 @@ impl ReadRange {
     }
 
     #[inline]
+    fn matches(&self, data: &[f64], saved: &[f64]) -> bool {
+        if self.source.len() == 1 {
+            return saved[self.saved.start].to_bits() == data[self.source.start].to_bits();
+        }
+        same_range(&saved[self.saved.clone()], &data[self.source.clone()])
+    }
+
+    #[inline]
     fn update(&self, data: &[f64], saved: &mut [f64]) -> bool {
         if self.source.len() == 1 {
             let slot = &mut saved[self.saved.start];
@@ -139,6 +147,19 @@ impl ExecutionInputs {
         })
     }
 
+    /// Probe without replacing a successful snapshot. The first difference
+    /// is enough to try another one.
+    pub(super) fn matches(
+        &self,
+        (y, p, t): (&[f64], &[f64], f64),
+        previous_time: u64,
+        inputs: &[f64],
+    ) -> bool {
+        (!self.time || previous_time == t.to_bits())
+            && self.y.iter().all(|read| read.matches(y, inputs))
+            && self.p.iter().all(|read| read.matches(p, inputs))
+    }
+
     /// Check every range even when the first changed, so the new snapshot
     /// describes precisely this point.
     pub(super) fn update(
@@ -158,15 +179,19 @@ impl ExecutionInputs {
     }
 }
 
-/// Copy equal-width slices when any lane's bits differ. The reduction
-/// compares a whole stored range, including signed zeros and NaN payloads.
-pub(super) fn publish_changed_range(target: &mut [f64], source: &[f64]) -> bool {
+/// Compare every bit of a stored range, including signed zeros and NaN payloads.
+fn same_range(target: &[f64], source: &[f64]) -> bool {
     debug_assert_eq!(target.len(), source.len());
-    let different = target
+    target
         .iter()
         .zip(source)
-        .fold(0u64, |bits, (a, b)| bits | (a.to_bits() ^ b.to_bits()));
-    if different == 0 {
+        .fold(0u64, |bits, (a, b)| bits | (a.to_bits() ^ b.to_bits()))
+        == 0
+}
+
+/// Copy equal-width slices when any lane's bits differ.
+pub(super) fn publish_changed_range(target: &mut [f64], source: &[f64]) -> bool {
+    if same_range(target, source) {
         return false;
     }
     target.copy_from_slice(source);
