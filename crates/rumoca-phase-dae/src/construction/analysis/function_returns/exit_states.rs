@@ -1,6 +1,5 @@
-//! Early loop exits: MLS §11.2.4 `break` ends its innermost enclosing loop,
-//! and MLS §11.2.5 `return` inside a loop ends the enclosing function
-//! algorithm.
+//! Early exits: MLS §11.2.4 `break` ends its innermost enclosing loop.
+//! A `return` ends the function algorithm, including inside nested branches.
 //!
 //! Each exit is one mutable generated Boolean, its *exit state*: the function
 //! owns one return state, defined false on entry, and every loop whose body
@@ -18,32 +17,6 @@
 //! after the exit.
 use super::*;
 use rumoca_core::{ExpressionRewriter, Statement, StatementRewriter};
-
-/// Whether `statements` leave a loop early: a `break`, or a `return` inside a
-/// `for` or `while` loop.
-pub(in crate::construction::analysis) fn contains_loop_exit(
-    statements: &[rumoca_core::Statement],
-) -> bool {
-    contains_break(statements) || contains_loop_return(statements)
-}
-
-fn contains_loop_return(statements: &[rumoca_core::Statement]) -> bool {
-    statements.iter().any(|statement| match statement {
-        rumoca_core::Statement::For { equations, .. } => contains_return(equations),
-        rumoca_core::Statement::While { block, .. } => contains_return(&block.stmts),
-        rumoca_core::Statement::If {
-            cond_blocks,
-            else_block,
-            ..
-        } => {
-            cond_blocks
-                .iter()
-                .any(|block| contains_loop_return(&block.stmts))
-                || else_block.as_deref().is_some_and(contains_loop_return)
-        }
-        _ => false,
-    })
-}
 
 /// Whether `statements` contain a `break` at any depth.
 pub(in crate::construction::analysis) fn contains_break(
@@ -145,8 +118,8 @@ pub(super) fn normalize(
     statements: &[rumoca_core::Statement],
     span: Span,
 ) -> Result<NormalizedFunctionReturns, ToDaeError> {
-    require_span(span, "function loop exit state")?;
-    let mut exits = LoopExits { guards: Vec::new() };
+    require_span(span, "function exit state")?;
+    let mut exits = ExitStates { guards: Vec::new() };
     let returned = contains_return(statements).then(|| ExitState {
         target: rumoca_core::function_return_state_name(span.start.0),
         span,
@@ -221,11 +194,11 @@ impl Active {
     }
 }
 
-struct LoopExits {
+struct ExitStates {
     guards: Vec<GeneratedBooleanDefinition>,
 }
 
-impl LoopExits {
+impl ExitStates {
     /// The definition marker of one store of `value` into `state`.
     fn store(&mut self, state: &ExitState, value: bool, span: Span) -> rumoca_core::Statement {
         let id = rumoca_core::GeneratedBooleanId(self.guards.len());
@@ -258,7 +231,7 @@ impl LoopExits {
         let mut selection: Option<Expression> = None;
         let mut suffix = Vec::new();
         for statement in statements {
-            let span = required_statement_span(statement, "function loop exit continuation")?;
+            let span = required_statement_span(statement, "function exit continuation")?;
             let next = self.statement(statement, active, span, resets)?;
             let exits = active.exits(statement);
             let Some(condition) = &selection else {

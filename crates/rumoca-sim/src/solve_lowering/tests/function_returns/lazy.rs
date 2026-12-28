@@ -41,7 +41,68 @@ algorithm
   end if;
   result := 3;
 end inactiveLaterReturn;
+
+function nestedReturn
+  input Boolean first;
+  input Real samples[1];
+  input Integer k;
+  output Real result = 1;
+algorithm
+  if first then
+    if k > 0 then
+      return;
+    end if;
+    result := samples[k];
+  end if;
+  if samples[k] > 0 then
+    result := 2;
+    return;
+  end if;
+  result := 3;
+end nestedReturn;
+
+function partialThenGuard
+  input Boolean first;
+  input Real samples[1];
+  input Integer k;
+  output Real result = 0;
+algorithm
+  if first then
+    result := 1;
+    return;
+  else
+    result := 2;
+  end if;
+  if samples[k] > 0 then
+    return;
+  end if;
+  result := 3;
+end partialThenGuard;
+
+function emptyEarlierReturn
+  input Boolean first;
+  input Real samples[1];
+  input Integer k;
+  output Real result;
+algorithm
+  result := 1;
+  if first then
+    return;
+  elseif samples[k] > 0 then
+    result := 2;
+    return;
+  end if;
+  result := 3;
+end emptyEarlierReturn;
 "#;
+
+const CASES: [&str; 5] = [
+    "orderedReturningElseif",
+    "inactiveLaterReturn",
+    "nestedReturn",
+    "partialThenGuard",
+    "emptyEarlierReturn",
+];
 
 fn evaluate(function: &str, sample: f64, k: i64, time: f64) -> crate::EvalAtReport {
     let source = format!(
@@ -65,7 +126,7 @@ fn evaluate(function: &str, sample: f64, k: i64, time: f64) -> crate::EvalAtRepo
 
 #[test]
 fn inactive_return_predicates_do_not_read_invalid_array_elements() {
-    for function in ["orderedReturningElseif", "inactiveLaterReturn"] {
+    for function in CASES {
         let report = evaluate(function, 5.0, 2, 0.0);
         assert!(report.error.is_none(), "{function}: {:?}", report.error);
         let derivative = report
@@ -82,7 +143,7 @@ fn inactive_return_predicates_do_not_read_invalid_array_elements() {
 
 #[test]
 fn active_return_predicates_keep_invalid_array_access_faults() {
-    for function in ["orderedReturningElseif", "inactiveLaterReturn"] {
+    for function in CASES {
         let report = evaluate(function, 5.0, 2, -1.0);
         assert!(
             report.error.is_some(),
@@ -93,7 +154,7 @@ fn active_return_predicates_keep_invalid_array_access_faults() {
 
 #[test]
 fn return_predicates_keep_the_second_branch_and_fallthrough() {
-    for function in ["orderedReturningElseif", "inactiveLaterReturn"] {
+    for function in CASES {
         for (sample, expected) in [(5.0, 2.0), (-5.0, 3.0)] {
             let report = evaluate(function, sample, 1, -1.0);
             assert!(report.error.is_none(), "{function}: {:?}", report.error);

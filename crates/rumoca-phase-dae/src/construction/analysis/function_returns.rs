@@ -4,45 +4,30 @@ use rumoca_core::Reference;
 #[cfg(test)]
 mod tests;
 
-mod loop_exits;
-pub(super) use loop_exits::{
-    contains_break, contains_loop_exit, nest_breaking_iterators, statements_break,
-};
+mod exit_states;
+pub(super) use exit_states::{contains_break, nest_breaking_iterators, statements_break};
 
 pub(super) fn validate_guarded_function_return(
     function: &rumoca_core::Function,
     context: FunctionValidationContext<'_>,
 ) -> Result<Option<FunctionPlan>, ToDaeError> {
-    if !contains_return(&function.body) || loop_exits::contains_loop_exit(&function.body) {
-        return Ok(None);
-    }
     let Some((first, tail)) = function.body.split_first() else {
-        unreachable!("a function containing return has a statement")
+        return Ok(None);
     };
-    let rumoca_core::Statement::If {
-        cond_blocks,
-        else_block: None,
-        span,
-    } = first
-    else {
+    let Some((cond_blocks, span)) = guarded_return(first) else {
         return Ok(None);
     };
     // This owner lowers its tail as written. A tail holding a conditional that
     // owns a loop needs the normalized source of `validate_statement_function`,
     // which owns leading returns as well.
-    if cond_blocks.is_empty()
-        || tail.is_empty()
+    if tail.is_empty()
+        || contains_return(tail)
+        || contains_break(&function.body)
         || super::branch_snapshots::contains_loop_conditional(tail)
-        || !cond_blocks.iter().all(|block| {
-            matches!(
-                block.stmts.last(),
-                Some(rumoca_core::Statement::Return { .. })
-            )
-        })
     {
         return Ok(None);
     }
-    require_span(*span, "function return conditional")?;
+    require_span(span, "function return conditional")?;
 
     let targets = function
         .outputs
@@ -81,7 +66,7 @@ pub(super) fn validate_guarded_function_return(
                 "`{}` must define every output on its non-returning path",
                 function.name
             ),
-            *span,
+            span,
         ));
     }
     Ok(Some(FunctionPlan::GuardedReturn {
@@ -94,10 +79,8 @@ pub(super) fn validate_guarded_function_return(
 /// Convert non-leading early returns into lexical conditional continuations.
 ///
 /// Each returning branch owns the statements before its `return`; the
-/// non-returning path owns the remaining sequence exactly once. A body that
-/// leaves a loop early (`break`, or `return` inside a loop) is normalized onto
-/// mutable exit states instead (`loop_exits`), which no conditional value join
-/// can express.
+/// non-returning path owns the remaining sequence exactly once. More complex
+/// control flow uses a mutable state shared by every exit from the same scope.
 pub(super) struct NormalizedFunctionReturns {
     pub(super) statements: Vec<rumoca_core::Statement>,
     pub(super) guards: Vec<GeneratedBooleanDefinition>,
@@ -183,12 +166,25 @@ fn reachable_prefix(statements: &[rumoca_core::Statement]) -> &[rumoca_core::Sta
         .map_or(statements, |end| &statements[..end])
 }
 
+/// Lexical continuations can represent a sequence of simple guards followed
+/// by at most one partially returning conditional. A deeper exit must suppress
+/// both the rest of its branch and the continuation of every enclosing block.
+pub(super) fn needs_exit_state(statements: &[rumoca_core::Statement]) -> bool {
+    let reachable = reachable_prefix(statements);
+    contains_break(statements)
+        || reachable.iter().enumerate().any(|(index, statement)| {
+            contains_return(std::slice::from_ref(statement))
+                && guarded_return(statement).is_none()
+                && (branch_return(statement).is_none() || contains_return(&reachable[index + 1..]))
+        })
+}
+
 pub(super) fn normalize_function_returns(
     statements: &[rumoca_core::Statement],
     function_span: Span,
 ) -> Result<NormalizedFunctionReturns, ToDaeError> {
-    if loop_exits::contains_loop_exit(statements) {
-        return loop_exits::normalize(statements, function_span);
+    if needs_exit_state(statements) {
+        return exit_states::normalize(statements, function_span);
     }
     let statements = reachable_prefix(statements);
     let has_returns = contains_return(statements);
@@ -225,20 +221,19 @@ pub(super) fn normalize_function_returns(
                 value,
                 span: guard_span,
             });
+            // Even a branch with only a return shields every later predicate.
+            // Strip the exits without changing first-match selection.
             let guarded_blocks = cond_blocks
                 .iter()
-                .filter_map(|block| {
-                    let statements = &block.stmts[..block.stmts.len() - 1];
-                    (!statements.is_empty()).then(|| rumoca_core::StatementBlock {
-                        cond: active.as_ref().map_or_else(
-                            || block.cond.clone(),
-                            |active| and_condition(active.clone(), block.cond.clone(), span),
-                        ),
-                        stmts: statements.to_vec(),
-                    })
+                .map(|block| rumoca_core::StatementBlock {
+                    cond: active.as_ref().map_or_else(
+                        || block.cond.clone(),
+                        |active| and_condition(active.clone(), block.cond.clone(), span),
+                    ),
+                    stmts: block.stmts[..block.stmts.len() - 1].to_vec(),
                 })
                 .collect::<Vec<_>>();
-            if !guarded_blocks.is_empty() {
+            if guarded_blocks.iter().any(|block| !block.stmts.is_empty()) {
                 normalized.push(rumoca_core::Statement::If {
                     cond_blocks: guarded_blocks,
                     else_block: None,
@@ -345,14 +340,8 @@ fn guarded_return(
     else {
         return None;
     };
-    (!cond_blocks.is_empty()
-        && cond_blocks.iter().all(|block| {
-            matches!(
-                block.stmts.last(),
-                Some(rumoca_core::Statement::Return { .. })
-            )
-        }))
-    .then_some((cond_blocks, *span))
+    (!cond_blocks.is_empty() && cond_blocks.iter().all(|block| ends_in_return(&block.stmts)))
+        .then_some((cond_blocks, *span))
 }
 
 fn disjoin_conditions(blocks: &[rumoca_core::StatementBlock], span: Span) -> Expression {
