@@ -1,5 +1,49 @@
 use super::*;
 
+#[test]
+fn output_dimensions_inherit_only_the_callers_translation_permissions() {
+    let mut length = rumoca_core::Function::new("Pkg.length", test_span());
+    length.add_input(function_param("s", TestScalar::String, vec![]));
+    length.add_output(function_param("n", TestScalar::Integer, vec![]));
+    length.external = Some(rumoca_core::ExternalFunction {
+        language: "C".into(),
+        function_name: Some("ModelicaStrings_length".into()),
+        output_name: Some("n".into()),
+        args: vec![var("s")],
+        annotations: vec![],
+    });
+    let mut bytes = rumoca_core::Function::new("Pkg.bytes", test_span());
+    bytes.add_input(function_param("text", TestScalar::String, vec![]));
+    let extent = function_call("Pkg.length", vec![var("text")]);
+    bytes.add_output(
+        function_param("data", TestScalar::Integer, vec![0]).with_shape_expr(vec![
+            rumoca_core::Subscript::expr(Box::new(extent), test_span()),
+        ]),
+    );
+    let functions =
+        FxHashMap::from_iter([("Pkg.bytes".into(), bytes), ("Pkg.length".into(), length)]);
+    let call = function_call(
+        "Pkg.bytes",
+        vec![rumoca_core::Expression::Literal {
+            value: rumoca_core::Literal::String("πa".into()),
+            span: test_span(),
+        }],
+    );
+    let infer = |translate| {
+        let resources = ResourceRoots::new();
+        let enums = DeclaredEnumerationLiterals::default();
+        let (ints, reals, bools, literals, dims) = Default::default();
+        let mut ctx =
+            ParamEvalContext::new(&ints, &reals, &bools, &literals, &dims, &functions, None);
+        if translate {
+            ctx = ctx.with_translation(no_known_values(), &resources, &enums);
+        }
+        infer_array_dimensions_full_with_functions(&call, &ctx)
+    };
+    assert_eq!(infer(false), None);
+    assert_eq!(infer(true), Some(vec![3]));
+}
+
 fn copy_function(default_extra: rumoca_core::Expression) -> rumoca_core::Function {
     let mut function = rumoca_core::Function::new("Pkg.copy", test_span());
     function.add_input(function_param("v", TestScalar::Real, vec![0]));
