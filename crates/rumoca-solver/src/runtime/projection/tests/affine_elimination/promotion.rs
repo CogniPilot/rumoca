@@ -218,9 +218,18 @@ fn guard_promotions_at_the_capacity_decline() {
         .unwrap();
     assert_eq!(layout.zero_guards().len(), guarded.len());
     let capacity = torn_promotion_capacity(1).unwrap();
-    for hits in [0, capacity - 1, capacity] {
+    // Swap a promoted coordinate without changing the reduced size, then
+    // shrink back to single-column rows after exceeding capacity.
+    for active in [
+        &guarded[..0],
+        &guarded[..capacity - 1],
+        &guarded[1..capacity],
+        &guarded[..capacity],
+        &guarded[..0],
+    ] {
+        let hits = active.len();
         let mut matrix = original.matrix.clone();
-        for &(row, column) in &guarded[..hits] {
+        for &(row, column) in active {
             matrix[(row, column)] = 0.25;
         }
         let (torn, size) = torn_delta(&model, &matrix);

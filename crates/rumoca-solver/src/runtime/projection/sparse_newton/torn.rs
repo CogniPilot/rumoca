@@ -114,20 +114,25 @@ impl TornNewtonCache {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RecoveryTerm {
+    column: usize,
+    coefficient: f64,
+}
+
 /// The torn affine elimination of one layout with in-place tear promotion.
 ///
 /// The recovery relation expresses every block coordinate as a particular
-/// solution plus a linear combination of the tears. Its storage has one
-/// column per tear the policy capacity allows, so a step promoted during
-/// elimination appends a column without moving earlier ones. Promotion is
-/// exact: an earlier step never depends on a promoted coordinate except
+/// solution plus a linear combination of the tears. Each row stores just its
+/// structural support. Promoting a step appends a tear without extending
+/// earlier rows. An earlier step never depends on a promoted coordinate except
 /// through an exactly zero guard, so its recovery row holds zero in every
 /// later column. Promotions are re-derived from the current coefficients on
 /// every factorization; none carries over from another call.
 #[derive(Clone)]
 struct TornSystem {
     layout: solve::AffineEliminationLayout,
-    /// Tear capacity and recovery row stride.
+    /// Maximum number of tears, including promotions.
     capacity: usize,
     offsets: Box<[usize]>,
     values: Box<[f64]>,
@@ -158,12 +163,11 @@ struct TornSystem {
     /// The revision of the inputs `values` and the factor were last formed
     /// from: an update under the same revision holds bitwise those inputs.
     revision: Option<u64>,
-    recovery: Box<[f64]>,
     /// For every block coordinate, the recovery columns its row can hold
     /// nonzero, ascending: a tear's own column, and for a causal target the
     /// union of its dependencies' columns. Every other entry of the row is an
     /// exact zero that is neither stored nor read.
-    support: Vec<Vec<usize>>,
+    recovery: Vec<Vec<RecoveryTerm>>,
     /// Per recovery column, the recovery that last added it to a support
     /// union, numbered by `unions` (zero is never).
     union_marks: Box<[u64]>,
@@ -175,7 +179,7 @@ struct TornSystem {
     next_guarded: Box<[bool]>,
     /// Causal positions skipped by elimination because they are tears.
     promoted: Box<[bool]>,
-    /// Whether `support`, `promoted`, `residual_rows` and `tear_columns` are
+    /// Whether `recovery`, `promoted`, `residual_rows` and `tear_columns` are
     /// those of a complete elimination, under the guards `eliminated_guards`.
     /// They depend only on which positions are promoted, so an elimination
     /// that promotes the same positions keeps them.
@@ -265,8 +269,7 @@ impl TornSystem {
             conditioned: false,
             revision: None,
             offsets: offsets.into_boxed_slice(),
-            recovery: vec![0.0; n.checked_mul(capacity)?].into_boxed_slice(),
-            support: vec![Vec::new(); n],
+            recovery: vec![Vec::new(); n],
             union_marks: vec![0; capacity].into_boxed_slice(),
             unions: 0,
             guarded: vec![false; steps].into_boxed_slice(),
@@ -459,8 +462,8 @@ impl TornSystem {
 
     fn initialize_tears(&mut self) -> Option<()> {
         self.promoted.fill(false);
-        for support in &mut self.support {
-            support.clear();
+        for row in &mut self.recovery {
+            row.clear();
         }
         self.residual_rows.clear();
         self.residual_rows
@@ -559,8 +562,8 @@ impl TornSystem {
         let Pivot::Usable(pivot) = pivot else {
             return false;
         };
-        for &column in &self.support[target] {
-            self.accumulator[column] = 0.0;
+        for term in &self.recovery[target] {
+            self.accumulator[term.column] = 0.0;
         }
         let Some(changed) = self.accumulate((row, target), pivot) else {
             return false;
@@ -582,7 +585,7 @@ impl TornSystem {
     fn recover(&mut self, (row, target): (usize, usize), pivot: f64) -> Option<()> {
         self.unions += 1;
         let mark = self.unions;
-        let mut union = std::mem::take(&mut self.support[target]);
+        let mut union = std::mem::take(&mut self.recovery[target]);
         union.clear();
         for index in 0..self.layout.row_columns(row).len() {
             let dependency = self.layout.row_columns(row)[index];
@@ -590,8 +593,8 @@ impl TornSystem {
                 self.open_columns(dependency, mark, &mut union);
             }
         }
-        union.sort_unstable();
-        self.support[target] = union;
+        union.sort_unstable_by_key(|term| term.column);
+        self.recovery[target] = union;
         self.accumulate((row, target), pivot)?;
         Some(())
     }
@@ -600,7 +603,6 @@ impl TornSystem {
     /// hold zero. Only a complete finite recovery can be retained. The
     /// result says whether its bits changed on that support.
     fn accumulate(&mut self, (row, target): (usize, usize), pivot: f64) -> Option<bool> {
-        let stride = self.capacity;
         let entries = self.offsets[row]..self.offsets[row + 1];
         for (&dependency, &value) in self
             .layout
@@ -611,30 +613,32 @@ impl TornSystem {
             if dependency == target {
                 continue;
             }
-            for &column in &self.support[dependency] {
-                self.accumulator[column] -= value * self.recovery[dependency * stride + column];
+            for term in &self.recovery[dependency] {
+                self.accumulator[term.column] -= value * term.coefficient;
             }
         }
         let mut changed = false;
-        for &column in &self.support[target] {
-            let value = self.accumulator[column] / pivot;
+        for term in &mut self.recovery[target] {
+            let value = self.accumulator[term.column] / pivot;
             if !value.is_finite() {
                 return None;
             }
-            let held = &mut self.recovery[target * stride + column];
-            changed |= held.to_bits() != value.to_bits();
-            *held = value;
+            changed |= term.coefficient.to_bits() != value.to_bits();
+            term.coefficient = value;
         }
         Some(changed)
     }
 
     /// Add `dependency`'s recovery columns not yet in the union marked `mark`,
     /// starting their accumulators at zero.
-    fn open_columns(&mut self, dependency: usize, mark: u64, union: &mut Vec<usize>) {
-        for &column in &self.support[dependency] {
+    fn open_columns(&mut self, dependency: usize, mark: u64, union: &mut Vec<RecoveryTerm>) {
+        for &RecoveryTerm { column, .. } in &self.recovery[dependency] {
             if self.union_marks[column] != mark {
                 self.union_marks[column] = mark;
-                union.push(column);
+                union.push(RecoveryTerm {
+                    column,
+                    coefficient: 0.0,
+                });
                 self.accumulator[column] = 0.0;
             }
         }
@@ -647,18 +651,19 @@ impl TornSystem {
         row: usize,
         (dependency, value): (usize, f64),
     ) {
-        let stride = self.capacity;
-        for &column in &self.support[dependency] {
-            reduced[(row, column)] += value * self.recovery[dependency * stride + column];
+        for term in &self.recovery[dependency] {
+            reduced[(row, term.column)] += value * term.coefficient;
         }
     }
 
     /// Make `target`'s recovery row the unit row of `column`.
     fn set_unit(&mut self, target: usize, column: usize) {
-        self.recovery[target * self.capacity + column] = 1.0;
-        let support = &mut self.support[target];
-        support.clear();
-        support.push(column);
+        let row = &mut self.recovery[target];
+        row.clear();
+        row.push(RecoveryTerm {
+            column,
+            coefficient: 1.0,
+        });
     }
 
     fn causal_rhs(&self, row: usize, target: usize, mut value: f64) -> f64 {
@@ -712,11 +717,11 @@ impl TornSystem {
             if self.promoted[position] {
                 continue;
             }
-            let start = target * self.capacity;
-            let correction: f64 = self.support[target]
-                .iter()
-                .map(|&column| self.recovery[start + column] * self.reduced_rhs[column])
-                .sum();
+            let term = |entry: &RecoveryTerm| entry.coefficient * self.reduced_rhs[entry.column];
+            let correction: f64 = match self.recovery[target].as_slice() {
+                [only] => term(only),
+                terms => terms.iter().map(term).sum(),
+            };
             self.work[target] += correction;
         }
         for (&target, &value) in self.tear_columns.iter().zip(self.reduced_rhs.iter()) {
