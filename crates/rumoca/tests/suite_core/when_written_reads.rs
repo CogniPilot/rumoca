@@ -407,6 +407,76 @@ end Probe;
 }
 
 #[test]
+fn a_discrete_read_after_write_uses_the_word_at_the_assignment() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer word(start=0, fixed=true);
+  Integer mem(start=0, fixed=true);
+  Integer outputWord(start=0, fixed=true);
+algorithm
+  if initial() then
+    mem := 2;
+  end if;
+  if time >= 0.25 then
+    word := 11;
+    mem := word;
+  end if;
+  word := mem;
+  outputWord := word;
+end Probe;
+"#,
+    );
+    for name in ["mem", "word", "outputWord"] {
+        let data = column(&result, name);
+        assert_eq!((data[0], data.last()), (2., Some(&11.)), "{name}");
+    }
+}
+
+#[test]
+fn reassigning_a_temporary_does_not_change_an_earlier_use() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer x;
+  Integer y;
+algorithm
+  x := if time >= 0.25 then 1 else 2;
+  y := x + 5;
+  x := 10*y;
+end Probe;
+"#,
+    );
+    let x = column(&result, "x");
+    let y = column(&result, "y");
+    assert_eq!((x[0], y[0]), (70., 7.));
+    assert_eq!((x.last(), y.last()), (Some(&60.), Some(&6.)));
+}
+
+#[test]
+fn a_cycle_through_an_external_equation_remains_a_current_read() {
+    let source = r#"
+model Probe
+  Integer word(start=0, fixed=true);
+  Integer mem(start=0, fixed=true);
+  Integer outputWord(start=0, fixed=true);
+  Integer other = mem;
+algorithm
+  if initial() then
+    mem := 2;
+  end if;
+  if time >= 0.25 then
+    word := other + 1;
+    mem := word;
+  end if;
+  word := mem;
+  outputWord := word;
+end Probe;
+"#;
+    assert_refusal(source, "current-value dependency cycle");
+}
+
+#[test]
 fn a_discrete_assignment_sequence_publishes_both_final_values() {
     let result = simulate_section(
         r#"

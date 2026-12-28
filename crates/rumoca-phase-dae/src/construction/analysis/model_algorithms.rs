@@ -63,9 +63,7 @@ pub(super) fn analyze_model_algorithm(
         return analyze_algorithm_sections(flat, sections, roles, shapes);
     }
     let targets = model_algorithm_targets(flat, algorithm);
-    if needs_event_owner(algorithm, &targets, roles)
-        || is_total_discrete_sequence(flat, algorithm, &targets, roles)
-    {
+    if discrete_execution(flat, algorithm, &targets, roles).is_some() {
         if targets.iter().any(|target| {
             !matches!(
                 roles[target],
@@ -1174,20 +1172,33 @@ fn collect_statement_targets(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DiscreteExecution {
+    /// All reads in a statement see the definitions reaching that statement.
+    Sequential,
+    /// Activations can release a target to its current event coordinate.
+    EventControl,
+}
+
 /// A discrete algorithm can explicitly initialize its memory in an
 /// `if initial()` arm (MLS §11.1.2). The initial predicate has a Boolean
 /// value, so the ordinary if-join still supplies subsequent statements.
 /// Checking a constant at initialization alone does not create storage.
-pub(super) fn needs_event_owner(
+pub(super) fn discrete_execution(
+    flat: &flat::Model,
     algorithm: &flat::Algorithm,
     targets: &[VarName],
     roles: &HashMap<VarName, PlannedRole>,
-) -> bool {
-    contains_event_control(&algorithm.statements)
-        || (targets
-            .iter()
-            .all(|target| matches!(roles.get(target), Some(PlannedRole::DiscreteValue)))
-            && algorithm.statements.iter().any(initializes_discrete_value))
+) -> Option<DiscreteExecution> {
+    if contains_event_control(&algorithm.statements) {
+        return Some(DiscreteExecution::EventControl);
+    }
+    let initializes = targets
+        .iter()
+        .all(|target| matches!(roles.get(target), Some(PlannedRole::DiscreteValue)))
+        && algorithm.statements.iter().any(initializes_discrete_value);
+    (initializes || is_total_discrete_sequence(flat, algorithm, targets, roles))
+        .then_some(DiscreteExecution::Sequential)
 }
 
 fn initializes_discrete_value(statement: &rumoca_core::Statement) -> bool {

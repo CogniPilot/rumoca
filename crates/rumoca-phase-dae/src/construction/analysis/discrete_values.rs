@@ -1,4 +1,7 @@
+mod sequential;
+
 use super::discrete_time_definitions::{DefinitionTime, discrete_definition_time};
+use super::model_algorithms::{DiscreteExecution, discrete_execution};
 use super::observed_reads::LazyModelReads;
 use super::*;
 use std::borrow::Cow;
@@ -391,8 +394,7 @@ fn collect_algorithm_owners(
             continue;
         }
         let targets = model_algorithm_targets(flat, algorithm);
-        let event_algorithm =
-            super::model_algorithms::needs_event_owner(algorithm, &targets, roles);
+        let execution = discrete_execution(flat, algorithm, &targets, roles);
         let target_names = stable_discrete_targets(flat, roles, targets);
         let target_instances = target_names
             .iter()
@@ -401,7 +403,7 @@ fn collect_algorithm_owners(
         if target_names.is_empty() {
             continue;
         }
-        let targets = target_names
+        let mut targets = target_names
             .into_iter()
             .map(|name| {
                 let mut dependencies = HashSet::new();
@@ -428,7 +430,7 @@ fn collect_algorithm_owners(
                 // current-value self-dependency (`last := f(last)` in a `when`).
                 let ordered_scalar_self_dependencies = dependencies
                     .contains(&DiscreteTargetKey::Whole(flat.variables[&name].instance_id))
-                    && (event_algorithm
+                    && (execution.is_some()
                         || !algorithm_reads_target_before_definition(
                             flat,
                             &algorithm.statements,
@@ -446,7 +448,10 @@ fn collect_algorithm_owners(
                 })
             })
             .collect::<Result<Vec<_>, ToDaeError>>()?;
-        if event_algorithm && owns_targets_separately(flat, &algorithm.statements, &targets) {
+        if execution == Some(DiscreteExecution::Sequential) {
+            sequential::resolve(flat, roles, &algorithm.statements, &mut targets);
+        }
+        if execution.is_some() && owns_targets_separately(flat, &algorithm.statements, &targets) {
             owners.extend(targets.into_iter().map(|target| SourceOwner {
                 targets: vec![target],
                 span: algorithm.span,
