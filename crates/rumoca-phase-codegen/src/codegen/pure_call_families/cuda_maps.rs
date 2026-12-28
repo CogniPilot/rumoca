@@ -71,6 +71,7 @@ impl PureCallFamilies {
         launch: &CudaMapLaunch,
     ) -> Result<(), CodegenError> {
         launch.validate()?;
+        self.cuda_inline_copy_bytes = launch.inline_copy_bytes;
         // A target without a pair setting keeps the launch the constructor
         // gave: the default has one owner.
         if let Some(pair) = launch.pair {

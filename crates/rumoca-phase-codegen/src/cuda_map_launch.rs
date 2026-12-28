@@ -26,6 +26,9 @@ pub struct CudaMapLaunch {
     /// Private bytes per worker, including bounded linked calls. An omitted
     /// value uses the target's usual local storage budget.
     pub warp_local_bytes: Option<u32>,
+    /// Permit fixed-size copies up to this many bytes to expand at the
+    /// call site. Zero preserves the usual counted walk for wide arrays.
+    pub inline_copy_bytes: u32,
     /// Costs for the same model, target, device and deployment batch.
     pub timings: Vec<CudaMapTiming>,
     /// Two independent batch regions ordered by an intermediate count.
@@ -59,6 +62,7 @@ impl Default for CudaMapLaunch {
             occupancy_waves: 8,
             warp_scratch_bytes: 0,
             warp_local_bytes: None,
+            inline_copy_bytes: 0,
             timings: Vec::new(),
             pair: None,
         }

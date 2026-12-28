@@ -7,6 +7,24 @@ use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path};
 use toml::{Table, Value};
 
+/// The task uses individual device calls without a split physics launch.
+pub(super) fn task_policy(target: &Path, deployment: &Path) -> Result<()> {
+    let overrides: Table = fs::read_to_string(deployment)?.parse()?;
+    ensure!(
+        overrides.len() == 1
+            && overrides
+                .get("cuda_maps")
+                .and_then(Value::as_table)
+                .is_some_and(|v| !v.contains_key("pair")),
+        "task deployment requires a [cuda_maps] policy without a split pair"
+    );
+    let path = target.join("target.toml");
+    let mut manifest: Table = fs::read_to_string(&path)?.parse()?;
+    manifest.extend(overrides);
+    fs::write(path, toml::to_string(&manifest)?)?;
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Program {
     Single,

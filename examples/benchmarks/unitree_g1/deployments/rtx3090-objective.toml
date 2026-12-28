@@ -1,0 +1,4 @@
+# Scalar task owners run in one thread per trajectory.
+[cuda_maps]
+min_points = 0
+inline_copy_bytes = 800

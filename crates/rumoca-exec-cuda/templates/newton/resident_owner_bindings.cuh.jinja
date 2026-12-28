@@ -119,6 +119,7 @@ extern "C" __global__ void {{ model_name }}{% if cells %}_warp{% endif %}_batch(
     {{ fail("Batch entries require owners before their entry point") }}
   {% endif %}
   {{ resident_definitions({
+        "cuda_inline_copy_bytes": typed_pure_calls.cuda_inline_copy_bytes|default(0),
         "owners": primal_closure(typed_pure_calls.owners, resident.ids),
         "forwards_assertions": typed_pure_calls.forwards_assertions,
         "observes_assertions": typed_pure_calls.observes_assertions,

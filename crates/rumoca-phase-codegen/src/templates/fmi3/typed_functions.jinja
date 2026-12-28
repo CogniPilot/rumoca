@@ -1089,7 +1089,7 @@ static {% if owner.placed_at_calls|default(false) %}RMC_ALWAYS_INLINE {% endif %
 {% endif -%}
 {% if table.owners|length > 0 -%}
 {% if device and device != "host_unit" -%}
-{{ cuda_typed_copy() }}
+{{ cuda_typed_copy(table.cuda_inline_copy_bytes|default(0)) }}
 {% endif -%}
 typedef struct { size_t index; union { double real; int64_t integer; bool boolean; } value; } RmcFoldEdit;
 typedef struct { size_t offset; void* values; } RmcFoldSpan;

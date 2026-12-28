@@ -67,8 +67,8 @@ pub(crate) struct Args {
     timing_repeats: Option<u32>,
     #[arg(long, default_value_t = 1)]
     worlds: u32,
-    /// Launch policy for a different GPU.
-    #[arg(long, requires = "step")]
+    /// Target deployment for the selected physics or task module.
+    #[arg(long, requires = "execution")]
     deployment: Option<PathBuf>,
     /// Recheck the existing step cubin on another trace without compiling.
     #[arg(long,requires="execution",conflicts_with_all=["compile_only","deployment"])]
@@ -153,6 +153,14 @@ fn objective(root: &Path, args: &Args) -> Result<()> {
         binding,
         &[],
     )?;
+    let policy = fixture.join("deployments/rtx3090-objective.toml");
+    if let Some(deployment) = args
+        .deployment
+        .as_deref()
+        .or_else(|| (args.arch == "sm_86").then_some(policy.as_path()))
+    {
+        g1_deployment::task_policy(&target, deployment)?;
+    }
     let entry = target.join(format!("{binding}.jinja"));
     let source = fs::read_to_string(&entry)?;
     let ports = fs::read_to_string(fixture.join("first_order/task_ports.cuh.jinja"))?;
