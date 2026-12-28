@@ -7,11 +7,12 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
     output Integer bytes[:];
   protected
     Integer rows=size(matrix,1),cols=size(matrix,2);
-    Integer name[:]=ascii(matrixName);
+    Integer name[:]=Bytes.asciiOctets(matrixName);
     Integer n=size(name,1);
     Integer values[:],element[:],compressed[:];
     Integer padding=mod(8-mod(n,8),8);
   algorithm
+    assert(n>0,"Expected a nonempty MAT variable name");
     assert(format=="4" or format=="6" or format=="7","Unsupported MAT format");
     if format=="4" then
       // MOPT=0 selects little-endian doubles. The name includes a trailing NUL.
@@ -105,21 +106,6 @@ protected
     next:=next+8*(rows*cols);
   end level4Entry;
 
-  function ascii "Octets for a nonempty printable ASCII string"
-    import S = Modelica.Utilities.Strings;
-    input String text;
-    output Integer bytes[S.length(text)];
-  protected
-    Integer code;
-  algorithm
-    assert(size(bytes,1)>0,"Expected a nonempty MAT variable name");
-    for i in 1:size(bytes,1) loop
-      code:=S.find(Bytes.printable,S.substring(text,i,i));
-      assert(code>0,"Expected printable ASCII");
-      bytes[i]:=code+31;
-    end for;
-  end ascii;
-
   function words "Little-endian 32-bit MAT fields"
     input Integer fields[:];
     output Integer bytes[4*size(fields,1)];
@@ -139,7 +125,7 @@ protected
   function level5Header "Descriptive text, unused subsystem offset, version and byte order"
     output Integer bytes[128];
   protected
-    Integer labelBytes[:]=ascii("MATLAB 5.0 MAT-file, Created by Rumoca");
+    Integer labelBytes[:]=Bytes.asciiOctets("MATLAB 5.0 MAT-file, Created by Rumoca");
   algorithm
     bytes:=cat(1,labelBytes,fill(32,116-size(labelBytes,1)),fill(0,8),{0,1,73,77});
   end level5Header;

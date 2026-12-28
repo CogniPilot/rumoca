@@ -90,14 +90,10 @@ package JSON "Index JSON object fields and array elements by their UTF-8 byte ra
     input Integer token,fallback=0;
     output Integer value=fallback;
   protected
-    Integer c;
+    Boolean valid;
   algorithm
     if token==0 then return; end if;
-    value:=0;
-    for i in doc.first[token]:doc.last[token] loop
-      c:=doc.data[i]-48;
-      assert(c>=0 and c<=9 and value<=div(Modelica.Constants.Integer_inf-c,10),"Invalid JSON unsigned integer");
-      value:=value*10+c;
-    end for;
+    (value,valid):=Text.natural(doc.data,doc.first[token],doc.last[token]);
+    assert(valid,"Invalid JSON unsigned integer");
   end natural;
 end JSON;

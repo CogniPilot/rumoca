@@ -52,6 +52,20 @@ package Bytes "Binary file I/O and one-based byte-buffer operations"
       end if;
     end for;
   end ascii;
+  function asciiOctets "Encode printable ASCII in an octet buffer"
+    import S=Modelica.Utilities.Strings;
+    input String text;
+    output Integer bytes[S.length(text)];
+  protected
+    Integer code;
+  algorithm
+    for i in 1:size(bytes,1) loop
+      code:=S.find(printable,S.substring(text,i,i));
+      assert(code>0,"Expected printable ASCII");
+      bytes[i]:=code+31;
+    end for;
+  end asciiOctets;
+
   function float32 "Decode a finite IEEE 754 binary32 bit pattern"
     input Real bits;
     output Real value;

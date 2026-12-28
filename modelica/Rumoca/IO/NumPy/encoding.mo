@@ -10,8 +10,8 @@ protected
   Integer n,next;
 algorithm
   kind:=Modelica.Utilities.Strings.substring(h.dtype,2,2);
-  (n,next):=Modelica.Utilities.Strings.scanInteger(h.dtype,3,unsigned=true);
-  assert(next==Modelica.Utilities.Strings.length(h.dtype)+1 and n>=0,"Invalid NPY item size");
+  (next,n):=Rumoca.IO.Text.scanInteger(Rumoca.IO.Bytes.asciiOctets(h.dtype),3,unsigned=true);
+  assert(next>3 and next==Modelica.Utilities.Strings.length(h.dtype)+1,"Invalid NPY item size");
   assert(kind<>"U" or n<=div(Modelica.Constants.Integer_inf,4),"Unicode width overflow");
   width:=if kind=="U" then 4*n else n;
   assert((order=="<" or order==">" or order=="|" and width<=1) and

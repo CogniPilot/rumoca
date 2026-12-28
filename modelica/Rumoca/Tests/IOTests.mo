@@ -1,8 +1,34 @@
 within Rumoca.Tests;
-model IOTests "Stored zlib output and DEFLATE input with overlapping back references"
+model IOTests "Byte-buffer readers, stored zlib output and DEFLATE input"
+  import B=Rumoca.IO.Bytes;
+  import N=Rumoca.IO.NumPy;
+  import J=Rumoca.IO.JSON;
   import Rumoca.IO.Deflate.inflate;
   import Rumoca.IO.Deflate.zlibStored;
 protected
+  function checkHeader "Read a little-endian Fortran-order array from its bytes"
+    input Integer data[:];
+    output Boolean ok;
+  protected
+    Integer fields[:]=B.asciiOctets("{'descr': '<i2', 'fortran_order': True, 'shape': ( 2, 2 ), }");
+    Integer bytes[:]=cat(1,{147,78,85,77,80,89,1,0,118,0},fields,fill(32,117-size(fields,1)),{10},data);
+    N.Header h=N.info(bytes);
+    Integer values[:]=N.readInteger(bytes);
+  algorithm
+    assert(h.first==129 and h.fortranOrder and h.count==4 and h.dtype=="<i2","Incorrect NumPy metadata");
+    assert(size(h.shape,1)==2 and max(abs(h.shape-{2,2}))==0,"Incorrect NumPy shape");
+    ok:=max(abs(values-{-2,300,0,1}))==0;
+  end checkHeader;
+
+  function checkJSON
+    input Integer bytes[:];
+    output Boolean ok;
+  protected
+    J.Document doc=J.parse(bytes);
+  algorithm
+    ok:=J.natural(doc,J.field(doc,1,"count"))==1024 and J.natural(doc,J.field(doc,1,"missing"),7)==7;
+  end checkJSON;
+
   function checkBlockBoundary "A full non-final block, one final octet and a checksum over both"
     input Integer octet;
     output Boolean ok;
@@ -13,6 +39,8 @@ protected
     assert(max(abs(bytes[65543:65548]-{1,1,0,254,255,octet}))==0,"Incorrect final block");
     ok:=max(abs(bytes[65549:65552]-{17,103,2,44}))==0;
   end checkBlockBoundary;
+  constant Boolean validJSON=checkJSON(B.asciiOctets("{\"count\": 1024}"));
+  constant Boolean validHeader=checkHeader({254,255,44,1,0,0,1,0});
   constant Integer expected[96]={if mod(i,5)==0 then mod(i,37) else mod(i,7) for i in 0:95};
   constant Integer fixed[64]={99,96,100,98,102,97,101,99,96,100,226,2,81,252,32,158,8,144,
     199,44,9,18,148,3,201,41,131,148,48,131,148,112,128,148,240,130,
@@ -23,6 +51,8 @@ protected
     166,139,241,240,189,16,133,68,72,129,52,200,132,108,200,133,8,36,
     64,50,164,66,198,7};
 initial algorithm
+  assert(validJSON,"JSON integer or fallback");
+  assert(validHeader,"Incorrect NumPy integer payload");
   assert(max(abs(inflate({1,4,0,251,255,0,13,10,255},4)-{0,13,10,255}))==0,"Stored binary octets changed");
   assert(max(abs(inflate(fixed,96)-expected))==0,"Invalid fixed Huffman output");
   assert(max(abs(inflate(dynamic,96)-expected))==0,"Invalid dynamic Huffman output");
