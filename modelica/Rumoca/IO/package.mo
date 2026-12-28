@@ -1,5 +1,5 @@
 within Rumoca;
-package IO "Binary file access, structured data readers and MAT v4 output"
+package IO "Binary file access, structured data readers and MAT v4, v6 and v7 output"
   extends Modelica.Icons.Package;
   replaceable package FileIO = CFileIO constrainedby PartialFileIO
     "Byte transport used by readers and writers";
