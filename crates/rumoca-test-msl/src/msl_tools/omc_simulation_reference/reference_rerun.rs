@@ -64,6 +64,7 @@ pub(super) enum Integration {
     DasslHybridMaxStepSeconds(MaxStep),
     Gbode,
     GbodeMaxStepSeconds(MaxStep),
+    GbodeRadau3Defect,
 }
 
 /// A compiler change is eligible only for its recorded failure mode.
@@ -159,6 +160,7 @@ impl Control {
             Self::Integration(Integration::GbodeMaxStepSeconds(MaxStep(step))) => {
                 format!("gbodeMaxStep{step:e}")
             }
+            Self::Integration(Integration::GbodeRadau3Defect) => "gbodeRadau3Defect".into(),
             Self::Compiler(CompilerWorkaround::DisableSimplifyIfEquations) => {
                 "withoutSimplifyIfEquations".into()
             }
@@ -196,8 +198,11 @@ impl Control {
             }
             Self::Integration(Integration::Gbode) => Some(SolverOption::Gbode(None)),
             Self::Integration(Integration::GbodeMaxStepSeconds(step)) => {
-                Some(SolverOption::Gbode(Some(step)))
+                Some(SolverOption::Gbode(Some(step.flag())))
             }
+            Self::Integration(Integration::GbodeRadau3Defect) => Some(SolverOption::Gbode(Some(
+                "-gbm=radauIIA3 -gbint=hermite_errctrl -gberr=contractive_defect".into(),
+            ))),
             Self::NegativeAxis(integration) | Self::InvalidOutput(integration) => {
                 integration.and_then(|setting| Self::Integration(setting).solver_option())
             }
@@ -209,7 +214,7 @@ impl Control {
         self.solver_option().map(|setting| match setting {
             SolverOption::Dassl(flag) => format!("DASSL with `{flag}`"),
             SolverOption::Gbode(None) => "OMC's `gbode` integrator".into(),
-            SolverOption::Gbode(Some(step)) => format!("GBODE with `{}`", step.flag()),
+            SolverOption::Gbode(Some(flags)) => format!("GBODE with `{flags}`"),
         })
     }
 
@@ -228,7 +233,7 @@ impl Control {
         }
         let (method, flags) = match solver {
             SolverOption::Dassl(flag) => ("dassl", Some(flag)),
-            SolverOption::Gbode(step) => ("gbode", step.map(MaxStep::flag)),
+            SolverOption::Gbode(flags) => ("gbode", flags),
         };
         if Some(method) != original {
             options.push_str(&format!(", method=\"{method}\""));
@@ -250,7 +255,7 @@ impl MaxStep {
 
 enum SolverOption {
     Dassl(String),
-    Gbode(Option<MaxStep>),
+    Gbode(Option<String>),
 }
 
 impl SolverOption {

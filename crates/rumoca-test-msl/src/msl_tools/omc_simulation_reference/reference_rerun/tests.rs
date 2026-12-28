@@ -136,6 +136,11 @@ fn integration_controls_preserve_the_grid_and_require_the_reported_settings() {
         ),
         (Integration::Gbode, "gbode", ""),
         (
+            Integration::GbodeRadau3Defect,
+            "gbode",
+            "-gbm=radauIIA3 -gbint=hermite_errctrl -gberr=contractive_defect",
+        ),
+        (
             Integration::GbodeMaxStepSeconds(MaxStep::try_from(1e-4).unwrap()),
             "gbode",
             "-maxStepSize=1e-4",

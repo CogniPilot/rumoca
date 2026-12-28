@@ -142,6 +142,14 @@
       "reason": "OMC a96aa1a-cmake. At 1910 s the timed flow differs from the hybrid solve by 0.00983 kg/s. Refining the hybrid solve from 1e-10 to 1e-12 changes flow by at most 1.05e-6 kg/s on the original grid. The upstream density still switches near zero flow. Both hybrid runs agree on all 233 signals under the trace metric."
     },
     {
+      "model_name": "Modelica.Fluid.Examples.TraceSubstances.RoomCO2WithControls",
+      "tolerance": 1e-12,
+      "integration": "gbode_radau3_defect",
+      "channel": "ductIn.Hb_flows[1]",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. At 54777.6 s DASSL reports -30.01 W. GBODE Radau IIA with defect control gives -0.000108 W at 1e-12 and -0.000111 W at 1e-14. Both retain all 501 output times and the peak magnitude stays near 0.012 W."
+    },
+    {
       "model_name": "Modelica.Magnetic.FluxTubes.Examples.Hysteresis.InductorWithHysteresis",
       "tolerance": 1e-8,
       "channel": "winding.L_stat",
