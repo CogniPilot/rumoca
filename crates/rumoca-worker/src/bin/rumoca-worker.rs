@@ -1431,8 +1431,9 @@ fn run_and_classify_simulation(
 ) {
     rumoca_sim::reset_projection_fallbacks();
     rumoca_sim::reset_step_counts();
-    // Declines of an earlier model on this thread are not this row's.
+    // What an earlier model on this thread recorded is not this row's.
     drop(rumoca_sim::take_native_declines());
+    drop(rumoca_sim::take_repeated_start_solves());
     let proof_failures_before = rumoca_sim::shared_value_proof_failures();
     let sim_start = Instant::now();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1448,6 +1449,7 @@ fn run_and_classify_simulation(
     let proof_failures = rumoca_sim::shared_value_proof_failures() - proof_failures_before;
     row.shared_value_proof_failures = (proof_failures > 0).then_some(proof_failures);
     row.native_declines = rumoca_sim::take_native_declines();
+    row.repeated_start_solves = rumoca_sim::take_repeated_start_solves();
     let elapsed = sim_start.elapsed().as_secs_f64();
     match outcome {
         Ok(Ok(run)) => {
