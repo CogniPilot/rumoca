@@ -80,10 +80,7 @@ impl Context {
             current_class_instance_id: None,
             simulated_root_name: None,
             materialize_structured_families: true,
-            param_variability_families:
-                crate::param_variability::ParameterVariabilityFamilies::default(),
-            continuous_algebraic_targets:
-                crate::continuous_algebraic::ContinuousAlgebraicTargets::default(),
+            family_proofs: crate::family_proofs::FamilyProofs::default(),
         }
     }
 

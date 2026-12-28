@@ -51,23 +51,8 @@ pub(super) fn placeholder_interiors(
     let Some(owner) = ctx.current_class_instance_id else {
         return flat::FamilyInteriors::Materialized;
     };
-    if regular
-        && crate::param_variability::is_proven_parameter_variability_assignment_body(
-            owner,
-            indices,
-            equations,
-            &ctx.param_variability_families,
-        )
-    {
-        flat::FamilyInteriors::ParameterAssignment
-    } else if ctx
-        .continuous_algebraic_targets
-        .admits(owner, indices, equations, template)
-    {
-        flat::FamilyInteriors::ContinuousAlgebraic
-    } else {
-        flat::FamilyInteriors::Materialized
-    }
+    ctx.family_proofs
+        .interiors(owner, indices, equations, regular, template)
 }
 
 fn is_state_derivative_body(equations: &[ast::Equation]) -> bool {
