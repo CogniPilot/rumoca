@@ -1592,22 +1592,37 @@ fn clock_element_reference(
         return None;
     };
     let variable = clocks.resolve(name.var_name())?;
-    if variable.dims.is_empty() || variable.dims.len() != subscripts.len() {
+    if variable.dims.is_empty() {
         return None;
     }
-    let mut offset = 0_u32;
-    for (subscript, extent) in subscripts.iter().zip(&variable.dims) {
-        let rumoca_core::Subscript::Index { value, .. } = subscript else {
-            return None;
-        };
-        let extent = u32::try_from(*extent).ok()?;
-        let index = u32::try_from(*value).ok()?.checked_sub(1)?;
-        if index >= extent {
-            return None;
-        }
-        offset = offset.checked_mul(extent)?.checked_add(index)?;
-    }
-    Some((variable.instance_id.index(), offset))
+    let indices = subscripts.iter().map(|subscript| match subscript {
+        Subscript::Index { value, .. } => Some(*value),
+        _ => None,
+    });
+    Some((
+        variable.instance_id.index(),
+        scalar_offset(variable, indices)?,
+    ))
+}
+
+/// A scalar declaration selects offset zero. An array must select one
+/// in-bounds, one-based index on every axis, in declaration order.
+fn scalar_offset(
+    variable: &flat::Variable,
+    indices: impl Iterator<Item = Option<i64>>,
+) -> Option<u32> {
+    let shape = variable
+        .dims
+        .iter()
+        .copied()
+        .map(u32::try_from)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    let position = indices
+        .map(|index| u32::try_from(index?).ok()?.checked_sub(1))
+        .collect::<Option<Vec<_>>>()?;
+    let ordinal = rumoca_core::flatten_coordinates(&shape, &position)?;
+    u32::try_from(ordinal).ok()
 }
 
 fn periodic_constructor(

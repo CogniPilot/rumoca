@@ -6,7 +6,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Conditions {
-    values: HashMap<InstanceId, (Expression, usize)>,
+    values: HashMap<(InstanceId, u32), (Expression, usize)>,
     rows: HashSet<usize>,
 }
 
@@ -36,10 +36,12 @@ impl Conditions {
                     equation.span,
                 ));
             };
-            let initial = if roles.states.contains(&target.name) {
+            let initial = if roles.states.contains(&target.variable.name) {
                 Some((target, value.clone()))
+            } else if target.variable.dims.is_empty() {
+                output_state(flat, domains, roles, constants, target.variable, value)
             } else {
-                output_state(flat, domains, roles, constants, target, value)
+                None
             };
             let Some((state, value)) = initial else {
                 return Err(unsupported(
@@ -47,12 +49,7 @@ impl Conditions {
                     equation.span,
                 ));
             };
-            if state.fixed_uniform() == Some(true)
-                || result
-                    .values
-                    .insert(state.instance_id, (value, row))
-                    .is_some()
-            {
+            if state.fixed() || result.values.insert(state.key(), (value, row)).is_some() {
                 return Err(unsupported(
                     "clocked state has conflicting initial conditions",
                     equation.span,
@@ -65,12 +62,12 @@ impl Conditions {
 
     pub(super) fn take(
         &mut self,
-        state: &flat::Variable,
+        state: Coordinate<'_>,
         span: Span,
     ) -> Result<Option<Expression>, ToDaeError> {
-        match self.values.remove(&state.instance_id) {
+        match self.values.remove(&state.key()) {
             Some((value, _)) => Ok(Some(value)),
-            None if state.fixed_uniform() == Some(true) => Ok(None),
+            None if state.fixed() => Ok(None),
             None => Err(unsupported(
                 "clocked state needs a fixed start or an initial equation",
                 span,
@@ -100,10 +97,10 @@ fn initial_assignment<'flat>(
     flat: &'flat flat::Model,
     equation: &'flat flat::Equation,
     constants: &EvalContext,
-) -> Option<(&'flat flat::Variable, &'flat Expression)> {
+) -> Option<(Coordinate<'flat>, &'flat Expression)> {
     let (left, right) = subtraction_operands(&equation.residual)?;
     for (target, value) in [(left, right), (right, left)] {
-        if let Some(variable) = scalar_variable(flat, target)
+        if let Some(variable) = Coordinate::select(flat, target)
             && eval_expr(value, constants).is_ok_and(|value| value.is_numeric())
         {
             return Some((variable, value));
@@ -119,7 +116,7 @@ fn output_state<'flat>(
     constants: &EvalContext,
     target: &flat::Variable,
     value: &Expression,
-) -> Option<(&'flat flat::Variable, Expression)> {
+) -> Option<(Coordinate<'flat>, Expression)> {
     let clock = domains.coordinate_owners.get(&target.instance_id)?;
     let mut solution = None;
     for (row, equation) in flat.equations.iter().enumerate() {
@@ -136,7 +133,9 @@ fn output_state<'flat>(
         if states.next().is_some() || solution.is_some() {
             return None;
         }
-        let state = flat.variables.get(name)?;
+        let variable = flat.variables.get(name)?;
+        let offset = scalar_offset(variable, std::iter::empty())?;
+        let state = Coordinate { variable, offset };
         let initial = isolate(flat, constants, name, output, value.clone())?;
         solution = Some((state, initial));
     }

@@ -113,9 +113,9 @@ pub(in crate::construction::analysis) fn discretize(
             .ok_or_else(|| unsupported("der() needs a supported periodic solverMethod", span))?;
         let ode = Ode::from_equation(flat, equation, span)?;
         if !matches!(
-            roles.variables.get(&ode.state.name),
+            roles.variables.get(&ode.state.variable.name),
             Some(PlannedRole::State)
-        ) || !states.insert(ode.state.instance_id)
+        ) || !states.insert(ode.state.key())
         {
             return Err(unsupported(
                 "expected one derivative definition per clocked state",
@@ -137,7 +137,7 @@ pub(in crate::construction::analysis) fn discretize(
 }
 
 struct Ode<'flat> {
-    state: &'flat flat::Variable,
+    state: Coordinate<'flat>,
     coordinate: &'flat Expression,
     rate: &'flat Expression,
     span: Span,
@@ -158,7 +158,7 @@ impl<'flat> Ode<'flat> {
                 ..
             } = derivative
                 && let [coordinate] = args.as_slice()
-                && let Some(state) = scalar_variable(flat, coordinate)
+                && let Some(state) = Coordinate::select(flat, coordinate)
                 && derivative_span(flat, rate).is_none()
             {
                 return Ok(Self {
@@ -218,7 +218,7 @@ fn previous_rate(
     match rate {
         Expression::Literal { .. } => Some(rate.clone()),
         Expression::VarRef { span, .. } => {
-            let variable = scalar_variable(flat, rate)?;
+            let variable = Coordinate::select(flat, rate)?.variable;
             if domains
                 .coordinate_owners
                 .contains_key(&variable.instance_id)
@@ -245,18 +245,38 @@ fn previous_rate(
     }
 }
 
-fn scalar_variable<'flat>(
-    flat: &'flat flat::Model,
-    expr: &Expression,
-) -> Option<&'flat flat::Variable> {
-    let Expression::VarRef {
-        name, subscripts, ..
-    } = expr
-    else {
-        return None;
-    };
-    let variable = flat.variables.get(name.var_name())?;
-    (subscripts.is_empty() && variable.dims.is_empty()).then_some(variable)
+#[derive(Clone, Copy)]
+struct Coordinate<'flat> {
+    variable: &'flat flat::Variable,
+    offset: u32,
+}
+
+impl<'flat> Coordinate<'flat> {
+    fn select(flat: &'flat flat::Model, expr: &Expression) -> Option<Self> {
+        let Expression::VarRef {
+            name, subscripts, ..
+        } = expr
+        else {
+            return None;
+        };
+        let variable = flat.variables.get(name.var_name())?;
+        if name.instance_id()? != variable.instance_id {
+            return None;
+        }
+        let indices = subscripts
+            .iter()
+            .map(|s| when_elements::parameter_index(flat, s));
+        let offset = scalar_offset(variable, indices)?;
+        Some(Self { variable, offset })
+    }
+
+    fn key(self) -> (InstanceId, u32) {
+        (self.variable.instance_id, self.offset)
+    }
+
+    fn fixed(self) -> bool {
+        self.variable.fixed_scalar(self.offset as usize) == Some(true)
+    }
 }
 
 fn call(function: BuiltinFunction, args: Vec<Expression>, span: Span) -> Expression {

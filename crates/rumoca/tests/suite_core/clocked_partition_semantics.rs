@@ -443,6 +443,68 @@ end ExplicitPartition;
     }
 }
 
+#[test]
+fn explicit_euler_treats_each_selected_array_element_as_a_state() {
+    let source = r#"
+model ElementPartition
+  parameter Integer n = 2;
+  Clock base = Clock(1, 4);
+  Clock c = Clock(base, solverMethod="ExplicitEuler");
+  Real u;
+  Real x[n](start={1,3}, each fixed=true);
+  Real y1;
+  Real y2;
+equation
+  u = sample(2 + 2*time, c);
+  der(x[1]) = u - x[1];
+  der(x[n]) = x[1] - x[n];
+  y1 = hold(x[1]);
+  y2 = hold(x[n]);
+end ElementPartition;
+"#;
+    let mixed = source
+        .replace(
+            "start={1,3}, each fixed=true",
+            "start={1,-17}, fixed={true,false}",
+        )
+        .replace("equation\n", "initial equation\n  x[2] = 3;\nequation\n");
+    for model in [source, &mixed] {
+        let result = simulate(model, "ElementPartition", 0.75, 0.025);
+        for (time, first, second) in [(0.1, 1.0, 3.0), (0.3, 1.25, 2.5), (0.6, 1.5625, 2.1875)] {
+            assert_eq!(value_at(&result, "y1", time), first);
+            assert_eq!(value_at(&result, "y2", time), second);
+        }
+    }
+}
+
+#[test]
+fn solver_clock_rejects_duplicate_state_elements_after_parameter_evaluation() {
+    let source = r#"
+model DuplicateElement
+  parameter Integer n = 2;
+  Clock c = Clock(Clock(0.25), solverMethod="ExplicitEuler");
+  Real u;
+  Real x[n](start={1,3}, each fixed=true);
+  Real y;
+equation
+  u = sample(time, c);
+  der(x[2]) = u;
+  der(x[n]) = u - x[n];
+  y = hold(x[1]);
+end DuplicateElement;
+"#;
+    let Err(error) = Compiler::new()
+        .model("DuplicateElement")
+        .compile_str(source, "DuplicateElement.mo")
+    else {
+        panic!("both derivatives select x[2]");
+    };
+    assert!(
+        format!("{error:?}").contains("one derivative definition"),
+        "{error:?}"
+    );
+}
+
 /// Solve the initial output constraint against the first sample, then use
 /// the *current* input for each subsequent step. The free start is a guess.
 #[test]

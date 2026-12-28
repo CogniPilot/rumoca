@@ -934,10 +934,12 @@ areas.
 - Periodic `Clock(c, solverMethod)` partitions (§16.8) support scalar
   `der(x) = f` with `ExplicitEuler` over arithmetic on clocked coordinates
   and parameters, or `ImplicitEuler` when the tick equations are causal.
-  A fixed start or a scalar initial equation, including an invertible
-  single-state output constraint, determines the first tick. Later ticks
-  use the previous or current slope respectively. Unresolved derivatives
-  in a clocked partition are refused before continuous integration.
+  A scalar declaration or a statically selected element of an array can
+  supply the coordinate. Each coordinate has one rate and its own fixed
+  start or scalar initial equation. An invertible single-state output
+  constraint can also initialize a scalar declaration. Later ticks use
+  the previous or current slope respectively. Unresolved derivatives in
+  a clocked partition are refused before continuous integration.
 - Not yet supported: external C noise generators with Integer state arrays
   (`Xorshift64star`).
 - State-machine support currently covers library-style `Modelica.StateGraph`
