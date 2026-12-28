@@ -982,6 +982,10 @@ pub struct WorkerModelResult {
     /// another path for every one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub native_declines: Vec<rumoca_sim::SimNativeDecline>,
+    /// The start solves repeated because a discrete value had moved, and which
+    /// values had; absent when the start was solved once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeated_start_solves: Option<rumoca_sim::RepeatedStartSolves>,
     pub ir_dae_file: Option<String>,
     pub ir_solve_file: Option<String>,
     pub ir_solve_error: Option<String>,
@@ -1164,6 +1168,7 @@ impl WorkerModelResult {
             shared_value_proof_failures: None,
             relation_surface_settles: None,
             native_declines: Vec::new(),
+            repeated_start_solves: None,
             ir_dae_file: None,
             ir_solve_file: None,
             ir_solve_error: None,

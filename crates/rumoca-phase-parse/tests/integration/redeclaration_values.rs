@@ -57,3 +57,48 @@ fn a_redeclaration_with_a_modifier_has_no_value() {
         "{modifications:?}"
     );
 }
+
+#[test]
+fn an_extends_argument_written_replaceable_is_a_redeclaration() {
+    // MLS 3.7 §7.3: `replaceable` in a modifier writes a new declaration of the
+    // element, as `redeclare replaceable` does; in an extends clause too. The
+    // parser reads an extends clause's first argument and the rest apart, so
+    // a `replaceable` argument stands first (p, M) and later (N).
+    let components = "model T\n  extends H(replaceable parameter Gain p = 5, redeclare replaceable parameter Gain q = 5, r = 1);\nend T;\n";
+    assert_eq!(
+        extends_flags(components),
+        [
+            ("p".to_string(), true),
+            ("q".to_string(), true),
+            ("r".to_string(), false)
+        ]
+    );
+    let classes =
+        "model T\n  extends H(replaceable model M = X, s = 1, replaceable model N = X);\nend T;\n";
+    assert_eq!(
+        extends_flags(classes),
+        [
+            ("M".to_string(), true),
+            ("s".to_string(), false),
+            ("N".to_string(), true)
+        ]
+    );
+}
+
+/// Each argument of `T`'s extends clause, by the element it names, with
+/// whether it is a redeclaration.
+fn extends_flags(source: &str) -> Vec<(String, bool)> {
+    let ast = rumoca_phase_parse::parse_to_ast(source, "T.mo").expect("the model parses");
+    ast.classes["T"].extends[0]
+        .modifications
+        .iter()
+        .map(|modification| {
+            let target = modification
+                .expr
+                .modification_target()
+                .expect("every argument names its element")
+                .to_string();
+            (target, modification.redeclare)
+        })
+        .collect()
+}

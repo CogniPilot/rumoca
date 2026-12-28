@@ -123,6 +123,8 @@ mod complete_derivative;
 mod relation_memory;
 mod visible_values;
 pub use reference_reverse::ReferenceReverseExecution;
+mod repeated_start;
+pub use repeated_start::{RepeatedStartSolves, take_repeated_start_solves};
 mod seed_linearization;
 mod sensitivity;
 mod singular_mode;

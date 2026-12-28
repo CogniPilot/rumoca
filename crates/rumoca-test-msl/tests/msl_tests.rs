@@ -491,6 +491,10 @@ struct MslModelResult {
     /// Compile requests the execution backend declined.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     native_declines: Vec<rumoca_sim::SimNativeDecline>,
+    /// The start solves repeated because a discrete value had moved, and which
+    /// values had; absent when the start was solved once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repeated_start_solves: Option<rumoca_sim::RepeatedStartSolves>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sim_trace_file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

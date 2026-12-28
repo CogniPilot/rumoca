@@ -109,6 +109,61 @@ package Mods
     model F2 "the same one level down" FinUser u(h(p = 9)); Real out = u.h.p; end F2;
     model F3 "the same on a component" FinP m(p = 9); Real out = m.p; end F3;
   end Precedence;
+  package Replaceable "`redeclare replaceable` is the same redeclaration, kept replaceable"
+    model Lo parameter Real y = 1; end Lo;
+    model Hi extends Lo(y = 5); end Hi;
+    model ClsHolder replaceable model M = Lo; M m; end ClsHolder;
+    model G10 "`replaceable` without `redeclare`, a class, extends clause"
+      extends ClsHolder(replaceable model M = Hi); Real out = m.y;
+    end G10;
+    model G11 "the same, a modifier of a component"
+      ClsHolder h(replaceable model M = Hi); Real out = h.m.y;
+    end G11;
+    model G1 "derived type with a value" ParHolder h(redeclare replaceable parameter Gain p = 5); Real out = h.p; end G1;
+    model G2 "the same, extends clause"
+      extends ParHolder(redeclare replaceable parameter Gain p = 5); Real out = p;
+    end G2;
+    model G3 "record value, a member only the new type has"
+      RecHolder h(redeclare replaceable R2 r = R2(a = 7)); Real out = h.r.a + 10 * h.r.c;
+    end G3;
+    model G4 "the same, extends clause"
+      extends RecHolder(redeclare replaceable R2 r = R2(a = 7)); Real out = r.a + 10 * r.c;
+    end G4;
+    model G5 "control: a modifier instead of a value"
+      RecHolder h(redeclare replaceable R2 r(a = 7)); Real out = h.r.a + 10 * h.r.c;
+    end G5;
+    model G7 "`replaceable` without `redeclare`, derived type with a value"
+      ParHolder h(replaceable parameter Gain p = 5); Real out = h.p;
+    end G7;
+    model G8 "the same, extends clause" extends ParHolder(replaceable parameter Gain p = 5); Real out = p; end G8;
+    model G9 "a modifier and a value together"
+      RecHolder h(redeclare replaceable R2 r(a = 7) = R2(b = 5)); Real out = h.r.b + 10 * h.r.c;
+    end G9;
+  end Replaceable;
+  package Bare "a class redeclaration without modifiers, over an earlier one to the same class"
+    model Res parameter Real R = 1; end Res;
+    model Thermo extends Res; parameter Real T0 = 20; end Thermo;
+    model ThermoB extends Res; parameter Real T0 = 20; end ThermoB;
+    model Circ replaceable model NR = Res; NR r; end Circ;
+    model Circ2 extends Circ(redeclare replaceable model NR = Thermo(T0 = 300)); end Circ2;
+    model L0 "control: the earlier redeclaration itself" extends Circ2; Real out = r.T0; end L0;
+    model L1 "the same class again, without modifiers"
+      extends Circ2(redeclare replaceable model NR = Thermo); Real out = r.T0;
+    end L1;
+    model L2 "the same class with a modifier of its own"
+      extends Circ2(redeclare replaceable model NR = Thermo(R = 5)); Real out = r.T0 + 10 * r.R;
+    end L2;
+    model L3 "another class" extends Circ2(redeclare replaceable model NR = ThermoB); Real out = r.T0; end L3;
+    model L4 "the same class, on an instance" Circ2 c(redeclare model NR = Thermo); Real out = c.r.T0; end L4;
+    model Mid "another class over Circ2" extends Circ2(redeclare replaceable model NR = ThermoB(T0 = 7)); end Mid;
+    model L5 "the same class as two levels down, without modifiers"
+      extends Mid(redeclare replaceable model NR = Thermo); Real out = r.T0;
+    end L5;
+    model L6 "empty parentheses" extends Circ2(redeclare replaceable model NR = Thermo()); Real out = r.T0; end L6;
+    model L7 "a value on an instance over L1's bare redeclaration"
+      L1 c(redeclare model NR = Thermo(T0 = 50)); Real out = c.r.T0;
+    end L7;
+  end Bare;
 end Mods;
 "#;
 
@@ -300,4 +355,74 @@ fn a_value_written_over_a_final_redeclaration_is_refused() {
         let debug = format!("{error:?}");
         assert!(debug.contains("EI028"), "{model}: {debug}");
     }
+}
+
+#[test]
+fn a_replaceable_redeclaration_keeps_its_new_type_and_value() {
+    // MLS 3.7 §7.3: `redeclare replaceable` is a redeclaration whose new
+    // declaration stays replaceable, so its type and value are the new
+    // declaration's exactly as without `replaceable`.
+    let wrong = wrong_values(&[
+        ("Mods.Replaceable.G1", 5.0),
+        ("Mods.Replaceable.G2", 5.0),
+        ("Mods.Replaceable.G3", 37.0),
+        ("Mods.Replaceable.G4", 37.0),
+        ("Mods.Replaceable.G5", 37.0),
+        ("Mods.Replaceable.G7", 5.0),
+        ("Mods.Replaceable.G8", 5.0),
+        ("Mods.Replaceable.G9", 35.0),
+        ("Mods.Replaceable.G10", 5.0),
+        ("Mods.Replaceable.G11", 5.0),
+    ]);
+    assert!(wrong.is_empty(), "the replaceable redeclaration: {wrong:?}");
+    for (model, name) in [
+        ("Mods.Replaceable.G1", "h.p"),
+        ("Mods.Replaceable.G2", "p"),
+        ("Mods.Replaceable.G7", "h.p"),
+        ("Mods.Replaceable.G8", "p"),
+    ] {
+        let compiled = Compiler::new()
+            .model(model)
+            .compile_str(SOURCE, "Mods.mo")
+            .unwrap_or_else(|error| panic!("{model} compiles: {error:?}"));
+        let variable = &compiled.flat.variables[&VarName::new(name)];
+        assert_eq!(
+            (number(variable.min.as_ref()), number(variable.max.as_ref())),
+            (Some(0.0), Some(100.0)),
+            "{model}: {name} has the type Gain"
+        );
+    }
+}
+
+#[test]
+fn an_attribute_cannot_be_redeclared_replaceable() {
+    // The parser refuses it, so it gets a source of its own.
+    let source = "model P replaceable parameter Real p = 1; end P;\n\
+                  model G6 P h(p(redeclare replaceable Real start = 1)); end G6;\n";
+    let Err(error) = Compiler::new().model("G6").compile_str(source, "G6.mo") else {
+        panic!("G6: `redeclare replaceable Real start` is refused");
+    };
+    let debug = format!("{error:?}");
+    assert!(
+        debug.contains("attributes of basic types may not be redeclared"),
+        "G6: {debug}"
+    );
+}
+
+#[test]
+fn a_redeclaration_without_modifiers_drops_an_earlier_redeclarations() {
+    // MLS 3.7 §7.3: a redeclaration replaces the declaration it redeclares,
+    // so Circ2's `Thermo(T0 = 300)` does not reach a later redeclaration
+    // of the same class, whether it writes modifiers of its own or none.
+    let wrong = wrong_values(&[
+        ("Mods.Bare.L0", 300.0),
+        ("Mods.Bare.L1", 20.0),
+        ("Mods.Bare.L2", 70.0),
+        ("Mods.Bare.L3", 20.0),
+        ("Mods.Bare.L4", 20.0),
+        ("Mods.Bare.L5", 20.0),
+        ("Mods.Bare.L6", 20.0),
+        ("Mods.Bare.L7", 50.0),
+    ]);
+    assert!(wrong.is_empty(), "the later redeclaration: {wrong:?}");
 }

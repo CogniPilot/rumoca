@@ -198,6 +198,7 @@ impl ScalarExecutionView<'_> {
         if !self.initial_event_flag(p) || !crate::runtime_values_changed(from, p, tol) {
             return Ok(false);
         }
+        super::repeated_start::record(&self.model.problem.layout, from, p, tol);
         let before_y = copy_runtime_values(y, "initialization projection y")?;
         from.copy_from_slice(p);
         self.project_initial_variables(y, p, t, tol, max_iters)?;
