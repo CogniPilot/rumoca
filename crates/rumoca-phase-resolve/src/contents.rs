@@ -357,8 +357,18 @@ impl Resolver {
                     self.resolve_modifier_subscripts(target, class_scope);
                     pending.push((std::sync::Arc::make_mut(value), true));
                 }
-                Expression::ClassModification { modifications, .. } => {
+                Expression::ClassModification {
+                    modifications,
+                    binding,
+                    ..
+                } => {
                     pending.extend(modifications.iter_mut().map(|item| (item, false)));
+                    // The new declaration's value, read where it is written.
+                    pending.extend(
+                        binding
+                            .as_mut()
+                            .map(|value| (std::sync::Arc::make_mut(value), false)),
+                    );
                 }
                 Expression::Binary {
                     op: rumoca_core::OpBinary::Assign,

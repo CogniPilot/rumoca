@@ -121,14 +121,12 @@ pub(crate) fn expression_from_ast_with_context(
         ast::Expression::ClassModification {
             target,
             modifications,
+            binding,
             ..
-        } => convert_class_modification_with_context(target, modifications, context),
+        } => convert_class_modification_with_context(target, modifications, binding, context),
 
-        ast::Expression::NamedArgument { value, .. } => {
-            expression_from_ast_with_context(value, context)
-        }
-
-        ast::Expression::Modification { value, .. } => {
+        ast::Expression::NamedArgument { value, .. }
+        | ast::Expression::Modification { value, .. } => {
             expression_from_ast_with_context(value, context)
         }
 
@@ -1272,8 +1270,13 @@ fn convert_call_arg_with_context(
 fn convert_class_modification_with_context(
     target: &ast::ComponentReference,
     modifications: &[ast::Expression],
+    binding: &Option<std::sync::Arc<ast::Expression>>,
     context: LoweringContext<'_>,
 ) -> LowerResult<rumoca_core::Expression> {
+    // A redeclaration's value is the value it gives (MLS §7.3).
+    if let Some(value) = binding {
+        return expression_from_ast_with_context(value, context);
+    }
     let target_span = required_ast_span(target.span, "class modification target")?;
     let constructor_ref = reference_from_ast_component_ref(target, context)?;
     Ok(rumoca_core::Expression::FunctionCall {

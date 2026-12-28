@@ -122,6 +122,7 @@ tuple_source!(A: 0, B: 1, C: 2);
 tuple_source!(A: 0, B: 1, C: 2, D: 3);
 tuple_source!(A: 0, B: 1, C: 2, D: 3, E: 4);
 tuple_source!(A: 0, B: 1, C: 2, D: 3, E: 4, F: 5);
+tuple_source!(A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6);
 
 // The destructuring is exhaustive so a new AST field must be classified here.
 macro_rules! struct_source {
@@ -244,7 +245,7 @@ enum_source!(Expression, unit [], tuple [ComponentReference], fields [
     Empty { span }, Range { start, step, end, span }, Unary { op, rhs, span },
     Binary { op, lhs, rhs, span }, Terminal { terminal_type, token, span },
     FunctionCall { comp, args, is_partial_application, span },
-    ClassModification { target, modifications, each_flags, final_flags, redeclare_flags, span },
+    ClassModification { target, modifications, each_flags, final_flags, redeclare_flags, binding, span },
     NamedArgument { name, value, span }, Modification { target, value, span },
     Array { elements, kind, span }, Tuple { elements, span }, If { branches, else_branch, span },
     Parenthesized { inner, span }, ArrayComprehension { expr, indices, filter, span },

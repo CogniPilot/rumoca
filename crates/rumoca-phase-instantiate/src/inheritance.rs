@@ -1078,9 +1078,7 @@ fn apply_extends_modifications(
     let mut final_override: Option<String> = None;
     let mut unknown_element: Option<String> = None;
     walk_extend_modifications(extend, |modification| {
-        let Some((name, value, is_final)) =
-            try_extract_value_modification_any(modification, extend)
-        else {
+        let Some((name, value, is_final)) = extends_modification_value(modification, extend) else {
             return;
         };
         if base_class.components.contains_key(&name) {
@@ -1509,8 +1507,8 @@ fn collect_value_modifications(
 ) -> IndexMap<String, (ast::Expression, bool)> {
     let mut value_modifications = IndexMap::default();
     walk_extend_modifications(extend, |modification| {
-        if let Some((name, value, is_final)) =
-            try_extract_value_modification(modification, extend, class)
+        if let Some((name, value, is_final)) = extends_modification_value(modification, extend)
+            .filter(|(name, ..)| class.components.contains_key(name))
         {
             value_modifications.insert(name, (value, is_final));
         }

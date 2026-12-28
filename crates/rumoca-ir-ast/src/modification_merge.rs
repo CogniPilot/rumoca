@@ -215,19 +215,21 @@ impl Expression {
         }
     }
 
-    /// The value a modification binds, if it binds one.
+    /// The value a modification binds, if it binds one. A redeclaration
+    /// binds the value it writes for the new declaration (MLS §7.3).
     fn modification_binding(&self) -> Option<&Self> {
         match self {
-            Self::ClassModification { .. } => None,
+            Self::ClassModification { binding, .. } => binding.as_deref(),
             Self::Binary {
                 op: OpBinary::Assign,
                 lhs,
                 rhs,
                 ..
             } if matches!(lhs.as_ref(), Self::ClassModification { .. }) => Some(rhs),
-            Self::Modification { value, .. } => {
-                (!matches!(value.as_ref(), Self::ClassModification { .. })).then_some(value)
-            }
+            Self::Modification { value, .. } => match value.as_ref() {
+                Self::ClassModification { binding, .. } => binding.as_deref(),
+                value => Some(value),
+            },
             value => Some(value),
         }
     }

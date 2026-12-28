@@ -395,6 +395,7 @@ fn test_index_binding_for_element_substitutes_comprehension_index_in_class_modif
             each_flags: vec![false],
             final_flags: vec![false],
             redeclare_flags: vec![false],
+            binding: None,
             span: rumoca_core::Span::DUMMY,
         }),
         indices: vec![ast::ForIndex {
@@ -445,6 +446,7 @@ fn test_resolve_mod_to_array_substitutes_comprehension_index_in_class_modificati
             each_flags: vec![false],
             final_flags: vec![false],
             redeclare_flags: vec![false],
+            binding: None,
             span: rumoca_core::Span::DUMMY,
         }),
         indices: vec![ast::ForIndex {

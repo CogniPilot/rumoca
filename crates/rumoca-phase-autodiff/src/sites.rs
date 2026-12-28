@@ -294,11 +294,12 @@ pub(crate) fn children(expression: &ast::Expression) -> Vec<&ast::Expression> {
         ast::Expression::Binary { lhs, rhs, .. } => vec![lhs.as_ref(), rhs.as_ref()],
         ast::Expression::FunctionCall { args, .. }
         | ast::Expression::Array { elements: args, .. }
-        | ast::Expression::Tuple { elements: args, .. }
-        | ast::Expression::ClassModification {
-            modifications: args,
+        | ast::Expression::Tuple { elements: args, .. } => args.iter().collect(),
+        ast::Expression::ClassModification {
+            modifications,
+            binding,
             ..
-        } => args.iter().collect(),
+        } => modifications.iter().chain(binding.as_deref()).collect(),
         ast::Expression::NamedArgument { value, .. } => vec![value.as_ref()],
         ast::Expression::Modification { value, .. } => vec![value.as_ref()],
         ast::Expression::If {

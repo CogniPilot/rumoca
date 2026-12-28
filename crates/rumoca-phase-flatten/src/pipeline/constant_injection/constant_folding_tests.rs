@@ -251,6 +251,7 @@ fn named_record_constructor_extraction_preserves_target_identity() {
         each_flags: vec![false],
         final_flags: vec![false],
         redeclare_flags: vec![false],
+        binding: None,
         span: rumoca_core::Span::DUMMY,
     };
 

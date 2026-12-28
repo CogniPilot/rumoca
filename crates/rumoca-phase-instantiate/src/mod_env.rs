@@ -464,11 +464,14 @@ fn apply_component_modifier(
     }
 
     match mod_expr {
-        // Nested class modification: l2(x(start = 100))
+        // Nested class modification: l2(x(start = 100)); a redeclaration may
+        // also write the new declaration's value, `redeclare R2 r = R2(a = 7)`
+        // (MLS §7.3), read in the scope that wrote it like any other value.
         ast::Expression::ClassModification {
             modifications,
             each_flags,
             final_flags,
+            binding,
             ..
         } => {
             apply_nested_class_modifier(
@@ -480,6 +483,20 @@ fn apply_component_modifier(
                 each_flags,
                 final_flags,
             )?;
+            if let Some(value) = binding {
+                insert_modifier_value_with_structural_overrides(
+                    ctx,
+                    target_name,
+                    value,
+                    ModifierInsertOptions {
+                        allow_string_eval,
+                        prefixes,
+                    },
+                    eval_ctx.effective_components,
+                    eval_ctx.tree,
+                    &eval_ctx.insert_ctx,
+                )?;
+            }
         }
         // Nested class modification WITH binding: field(start=X) = expr.
         // MLS §7.2: process both nested attribute modifications and binding.
@@ -1218,23 +1235,8 @@ fn process_nested_modifications_recursive(
     mut selected: Option<&mut ClassModifierValues>,
 ) -> InstantiateResult<()> {
     for (idx, nested_mod) in modifications.iter().enumerate() {
-        let (target, nested, value) = match nested_mod {
-            ast::Expression::Modification { target, value, .. } => {
-                (target, None, Some(value.as_ref()))
-            }
-            ast::Expression::ClassModification { target, .. } => (target, Some(nested_mod), None),
-            ast::Expression::Binary {
-                op: rumoca_core::OpBinary::Assign,
-                lhs,
-                rhs,
-                ..
-            } => {
-                let ast::Expression::ClassModification { target, .. } = lhs.as_ref() else {
-                    continue;
-                };
-                (target, Some(lhs.as_ref()), Some(rhs.as_ref()))
-            }
-            _ => continue,
+        let Some((target, nested, value)) = nested_modification_parts(nested_mod) else {
+            continue;
         };
         let nested_prefixes = ModifierPrefixes {
             each_tail: if flags.each_flags.get(idx).copied().unwrap_or(false) {
@@ -1289,6 +1291,41 @@ fn process_nested_modifications_recursive(
     }
 
     Ok(())
+}
+
+/// The element a nested modifier names, its own arguments and its value:
+/// `x = e`, `x(...)`, `x(...) = e`, and a redeclaration with a value,
+/// `redeclare R2 r(...) = R2(a = 7)` (MLS §7.3), whose arguments modify the new
+/// declaration and whose value binds it.
+fn nested_modification_parts(
+    nested_mod: &ast::Expression,
+) -> Option<(
+    &ast::ComponentReference,
+    Option<&ast::Expression>,
+    Option<&ast::Expression>,
+)> {
+    match nested_mod {
+        ast::Expression::Modification { target, value, .. } => match value.as_ref() {
+            class_modification @ ast::Expression::ClassModification {
+                binding: Some(binding),
+                ..
+            } => Some((target, Some(class_modification), Some(binding.as_ref()))),
+            value => Some((target, None, Some(value))),
+        },
+        ast::Expression::ClassModification { target, .. } => Some((target, Some(nested_mod), None)),
+        ast::Expression::Binary {
+            op: rumoca_core::OpBinary::Assign,
+            lhs,
+            rhs,
+            ..
+        } => {
+            let ast::Expression::ClassModification { target, .. } = lhs.as_ref() else {
+                return None;
+            };
+            Some((target, Some(lhs.as_ref()), Some(rhs.as_ref())))
+        }
+        _ => None,
+    }
 }
 
 fn nested_modifier_binding(

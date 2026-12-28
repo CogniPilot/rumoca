@@ -824,12 +824,16 @@ fn qualify_expr_inner_tail(
             each_flags,
             final_flags,
             redeclare_flags,
+            binding,
         } => Expression::ClassModification {
             target: target.clone(),
             modifications: qualify_vec_inner(modifications, prefix, opts, locals, imports),
             each_flags: each_flags.clone(),
             final_flags: final_flags.clone(),
             redeclare_flags: redeclare_flags.clone(),
+            binding: binding
+                .as_deref()
+                .map(|value| Arc::new(qualify_expr_inner(value, prefix, opts, locals, imports))),
             span: *span,
         },
         Expression::NamedArgument { name, value, span } => Expression::NamedArgument {

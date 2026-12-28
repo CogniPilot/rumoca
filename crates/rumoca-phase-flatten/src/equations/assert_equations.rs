@@ -334,8 +334,13 @@ fn contains_structural_assert_intrinsic(expr: &ast::Expression) -> bool {
                     .any(subscript_contains_structural_assert_intrinsic)
         }
         ast::Expression::FieldAccess { base, .. } => contains_structural_assert_intrinsic(base),
-        ast::Expression::ClassModification { modifications, .. } => modifications
+        ast::Expression::ClassModification {
+            modifications,
+            binding,
+            ..
+        } => modifications
             .iter()
+            .chain(binding.as_deref())
             .any(contains_structural_assert_intrinsic),
         ast::Expression::Modification { value, .. } => contains_structural_assert_intrinsic(value),
         ast::Expression::ComponentReference(_)
@@ -556,6 +561,7 @@ fn rewrite_assert_class_modification(
             each_flags,
             final_flags,
             redeclare_flags,
+            binding,
             span,
         } => ast::Expression::ClassModification {
             target: rewrite_assert_component_ref(ctx, target, prefix),
@@ -563,6 +569,9 @@ fn rewrite_assert_class_modification(
             each_flags: each_flags.clone(),
             final_flags: final_flags.clone(),
             redeclare_flags: redeclare_flags.clone(),
+            binding: binding
+                .as_deref()
+                .map(|value| Arc::new(rewrite_structural_assert_condition(ctx, value, prefix))),
             span: *span,
         },
         _ => expr.clone(),

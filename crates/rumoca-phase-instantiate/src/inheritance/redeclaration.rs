@@ -93,48 +93,42 @@ pub(super) fn extract_modification_value(expr: &ast::Expression) -> Option<ast::
     }
 }
 
-/// Try to extract a value modification for a component from an extends modification.
+/// The value an extends modification gives the component it names, with the
+/// component's name and whether the value makes it `final`: `x = e`,
+/// `x(...) = e` (MLS §7.2), and a redeclaration's value, `redeclare R2 r =
+/// R2(a = 7)` (§7.3). Nested class modifications are merged separately.
 ///
-/// MLS §7.2: Value modifications in extends clauses override inherited bindings.
-/// Returns Some((name, value)) if this modification applies to a component in the class.
-pub(super) fn try_extract_value_modification(
-    modification: &ast::ExtendModification,
-    extend: &ast::Extend,
-    class: &ast::ClassDef,
-) -> Option<(String, ast::Expression, bool)> {
-    // Only non-redeclare modifications can be value modifications
-    if modification.redeclare {
-        return None;
-    }
-    let target_name = extract_extend_modification_target(extend, &modification.expr)?;
-    // Only apply if the base class has this component
-    if !class.components.contains_key(&target_name) {
-        return None;
-    }
-    let value = extract_modification_value(&modification.expr)?;
-    Some((target_name, value, modification.final_))
-}
-
-/// Extract a value modification target/value from an extends modification without
-/// constraining the target to immediate base-class local components.
-///
-/// This is used after inherited components are merged so modifications can apply
-/// to transitively inherited members (MLS §7.2), e.g. `extends Mid(a(x=2))`
-/// when `a` is declared in a grandparent class.
-pub(super) fn try_extract_value_modification_any(
+/// Both extends passes ask this: the merge of a base's own components and the
+/// later pass over components inherited from further up.
+pub(super) fn extends_modification_value(
     modification: &ast::ExtendModification,
     extend: &ast::Extend,
 ) -> Option<(String, ast::Expression, bool)> {
-    if modification.redeclare {
-        return None;
-    }
     let target_name = extract_extend_modification_target(extend, &modification.expr)?;
-    let value = extract_modification_value(&modification.expr)?;
-    // Nested class modifications are merged separately.
+    let value = if modification.redeclare {
+        redeclared_value(&modification.expr)?
+    } else {
+        extract_modification_value(&modification.expr)?
+    };
     if matches!(value, ast::Expression::ClassModification { .. }) {
         return None;
     }
-    Some((target_name, value, modification.final_))
+    // A redeclaration's `final` is the new declaration's, which the
+    // redeclaration step gives it (§7.2.6); marking the value final here
+    // would make the redeclaration meet a final element.
+    let final_ = modification.final_ && !modification.redeclare;
+    Some((target_name, value, final_))
+}
+
+/// The value a component redeclaration writes for its new declaration.
+fn redeclared_value(expr: &ast::Expression) -> Option<ast::Expression> {
+    let ast::Expression::Modification { value, .. } = expr else {
+        return None;
+    };
+    let ast::Expression::ClassModification { binding, .. } = value.as_ref() else {
+        return None;
+    };
+    binding.as_deref().cloned()
 }
 
 /// Extract the new type from a redeclaration modification.

@@ -651,6 +651,8 @@ fn parse_error_key(error: &ParseError) -> String {
 }
 
 #[cfg(test)]
+mod argument_target_tests;
+#[cfg(test)]
 mod expression_source_span_tests;
 
 #[cfg(test)]

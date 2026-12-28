@@ -1179,11 +1179,11 @@ pub(crate) fn substitute_index_in_expression(
         ast::Expression::ClassModification {
             target,
             modifications,
+            binding,
             span,
             ..
         } => substitute_index_in_class_modification_expression(
-            target,
-            modifications,
+            (target, modifications, binding.as_deref()),
             *span,
             var_name,
             value,
@@ -1245,8 +1245,11 @@ fn substitute_index_in_function_call_expression(
 }
 
 fn substitute_index_in_class_modification_expression(
-    target: &ComponentReference,
-    modifications: &[ast::Expression],
+    (target, modifications, binding): (
+        &ComponentReference,
+        &[ast::Expression],
+        Option<&ast::Expression>,
+    ),
     span: rumoca_core::Span,
     var_name: IndexSubstitution<'_>,
     value: i64,
@@ -1257,6 +1260,8 @@ fn substitute_index_in_class_modification_expression(
         each_flags: Vec::new(),
         final_flags: Vec::new(),
         redeclare_flags: Vec::new(),
+        binding: binding
+            .map(|binding| Arc::new(substitute_index_in_expression(binding, var_name, value))),
         span,
     }
 }
