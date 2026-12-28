@@ -430,20 +430,41 @@ fn certify_with_refinement<M: ImplicitProjectionModel>(
                 args.tolerance,
             ));
         }
-        row_scales.clear();
+        let mut refined_scales = Vec::with_capacity(row_scales.len());
         for (index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
+            let rows = refined_scales.len()..refined_scales.len() + block.rows.len();
+            let source = if iteration == 0
+                || scaled_residual_converged(
+                    &residual[rows.clone()],
+                    &row_scales[rows],
+                    args.tolerance,
+                ) {
+                Refinement::Assembled
+            } else {
+                Refinement::SeededColumns
+            };
             let linearization = model.algebraic_seed_linearization(index, block, y, args)?;
-            refine_direction(model, (index, block), &linearization, y, args, seed)?;
+            refine_direction(model, (index, block), &linearization, y, args, seed, source)?;
             linearization.extend_row_scales(
                 model,
                 index,
                 (block, Some(&plan.blocks)),
                 seed,
-                &mut row_scales,
+                &mut refined_scales,
             );
         }
+        row_scales = refined_scales;
     }
     unreachable!("bounded refinement returns its final residual check")
+}
+
+/// A unit column multiplied by its seed can lose a different number of
+/// significant digits than the same program run at the requested magnitude.
+/// Re-evaluate the columns of a block that still fails after ordinary
+/// refinement. Both forms keep the combined JVP as an independent certificate.
+enum Refinement {
+    Assembled,
+    SeededColumns,
 }
 
 fn refine_direction<M: ImplicitProjectionModel>(
@@ -453,13 +474,13 @@ fn refine_direction<M: ImplicitProjectionModel>(
     y: &[f64],
     args: AlgebraicProjectionArgs<'_>,
     seed: &mut [f64],
+    source: Refinement,
 ) -> Result<(), RuntimeSolveError> {
     let mut inputs = seed.to_vec();
     for &index in &block.y_indices {
         inputs[index] = 0.0;
     }
-    // Refine the same assembled linear system, not an inconsistent combined
-    // JVP. Later blocks see corrected predecessor directions in their RHS.
+    // Later blocks see corrected predecessor directions in their RHS.
     let mut base = DVector::zeros(block.rows.len());
     write_block_direction(
         model,
@@ -473,7 +494,30 @@ fn refine_direction<M: ImplicitProjectionModel>(
         block.y_indices.len(),
         block.y_indices.iter().map(|&index| seed[index]),
     );
-    let residual = linearization.jacobian.mul_vector(&values) + base;
+    let residual = match source {
+        Refinement::Assembled => linearization.jacobian.mul_vector(&values) + base,
+        Refinement::SeededColumns => {
+            inputs.fill(0.0);
+            let mut column = DVector::zeros(block.rows.len());
+            for &index in &block.y_indices {
+                if seed[index] == 0.0 {
+                    continue;
+                }
+                inputs[index] = seed[index];
+                write_block_direction(
+                    model,
+                    (y, args.parameters, args.time),
+                    &inputs,
+                    (block_index, block),
+                    "algebraic sensitivity refinement column",
+                    column.as_mut_slice(),
+                )?;
+                inputs[index] = 0.0;
+                base += &column;
+            }
+            base
+        }
+    };
     if residual.iter().all(|&value| value == 0.0) {
         return Ok(());
     }
