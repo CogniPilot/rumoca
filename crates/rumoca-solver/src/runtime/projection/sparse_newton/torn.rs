@@ -2,7 +2,7 @@ use nalgebra::{DMatrix, DVector, Dyn, LU};
 use rumoca_eval_solve::projection_policy::torn_promotion_capacity;
 use rumoca_ir_solve as solve;
 
-use super::valid_variable_scale;
+use super::{Revision, valid_variable_scale};
 
 #[derive(Clone, Default)]
 pub(super) struct TornNewtonCache {
@@ -40,7 +40,7 @@ impl TornNewtonCache {
         source: &super::super::BlockJacobian,
         residual: &[f64],
         (row_scales, variable_scales): (&[f64], &[f64]),
-        revision: Option<u64>,
+        revision: Option<&Revision>,
         delta: &mut DVector<f64>,
     ) -> Option<()> {
         let Self {
@@ -82,7 +82,7 @@ impl TornNewtonCache {
         rhs: &DVector<f64>,
         (row_scales, variable_scales): (&[f64], &[f64]),
         layout: &solve::AffineEliminationLayout,
-        revision: Option<u64>,
+        revision: Option<&Revision>,
     ) -> Option<DVector<f64>> {
         let n = layout.pattern().rows() as usize;
         if source.shape() != (n, n)
@@ -300,16 +300,61 @@ impl TornSystem {
         &mut self,
         source: &super::super::BlockJacobian,
         (rows, columns): (&[f64], &[f64]),
-        revision: Option<u64>,
+        revision: Option<&Revision>,
     ) {
-        if revision.is_some() && revision == self.revision {
+        let current = revision.map(Revision::current);
+        if current.is_some() && current == self.revision {
             return;
         }
-        self.revision = revision;
+        let changes = revision.and_then(|v| v.changes_since(self.revision));
+        self.revision = current;
         let mut changed = matches!(self.factor, Factor::Unfactored);
         changed |= self.preflight_guards(source);
-        let fresh = !self.conditioned;
+        let compact = source
+            .compact_storage()
+            .filter(|(layout, _)| self.matches(layout))
+            .map(|(_, values)| values);
+        let read = SourceRow { source, compact };
+        if let Some(indices) = changes {
+            debug_assert!(self.conditioned);
+            self.revisit.fill(false);
+            self.rescaled.fill(false);
+            changed |= self.condition_rows(read, (rows, columns), indices.iter().copied());
+            #[cfg(debug_assertions)]
+            self.assert_conditioning_inputs(read, rows, columns);
+        } else {
+            self.update_scales(columns);
+            changed |= self.condition_rows(read, (rows, columns), 0..rows.len());
+        }
         self.conditioned = true;
+        if changed {
+            // Revoke the previous factor before changing its recovery relation.
+            self.factor = Factor::Rejected;
+            if let Some(factor) = self.refactor() {
+                self.factor = Factor::Ready(factor);
+            }
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn assert_conditioning_inputs(&self, read: SourceRow<'_>, rows: &[f64], columns: &[f64]) {
+        for (column, scale) in columns.iter().enumerate() {
+            assert_eq!(self.variable_scales[column].to_bits(), scale.to_bits());
+        }
+        for (row, scale) in rows.iter().enumerate() {
+            assert_eq!(self.row_scales[row].to_bits(), scale.to_bits());
+            for (index, &column) in self.layout.row_columns(row).iter().enumerate() {
+                let slot = self.offsets[row] + index;
+                assert_eq!(
+                    self.sources[slot].to_bits(),
+                    read.value(row, column, slot).to_bits()
+                );
+            }
+        }
+    }
+
+    fn update_scales(&mut self, columns: &[f64]) {
+        let fresh = !self.conditioned;
         for ((&scale, held), rescaled) in columns
             .iter()
             .zip(self.variable_scales.iter_mut())
@@ -318,24 +363,24 @@ impl TornSystem {
             *rescaled = fresh || scale.to_bits() != held.to_bits();
             *held = scale;
         }
-        let compact = source
-            .compact_storage()
-            .filter(|(layout, _)| self.matches(layout))
-            .map(|(_, values)| values);
-        for (row, &row_scale) in rows.iter().enumerate() {
-            let row_scaled = fresh || row_scale.to_bits() != self.row_scales[row].to_bits();
+    }
+
+    fn condition_rows(
+        &mut self,
+        read: SourceRow<'_>,
+        (rows, columns): (&[f64], &[f64]),
+        indices: impl Iterator<Item = usize>,
+    ) -> bool {
+        let mut changed = false;
+        for row in indices {
+            let row_scale = rows[row];
+            let row_scaled =
+                !self.conditioned || row_scale.to_bits() != self.row_scales[row].to_bits();
             self.row_scales[row] = row_scale;
-            let read = SourceRow { source, compact };
             self.revisit[row] = self.condition_row(read, (row, row_scale, row_scaled), columns);
             changed |= self.revisit[row];
         }
-        if changed {
-            // Revoke the previous factor before changing its recovery relation.
-            self.factor = Factor::Rejected;
-            if let Some(factor) = self.refactor() {
-                self.factor = Factor::Ready(factor);
-            }
-        }
+        changed
     }
 
     /// Recondition the entries of `row` whose source value or scales changed;

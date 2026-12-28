@@ -6,6 +6,7 @@ mod torn;
 use nalgebra::DVector;
 use rumoca_ir_solve::StructuralPattern;
 
+use super::affine::Revision;
 use super::scaling::valid_variable_scale;
 use crate::sparse_lu::SparseLuSystem;
 
@@ -61,7 +62,7 @@ impl SparseNewtonCache {
         source: &super::BlockJacobian,
         residual: &[f64],
         scales: (&[f64], &[f64]),
-        revision: Option<u64>,
+        revision: Option<&Revision>,
         delta: &mut DVector<f64>,
     ) -> Option<()> {
         self.torn
@@ -104,7 +105,7 @@ impl SparseNewtonCache {
         rhs: &DVector<f64>,
         scales: (&[f64], &[f64]),
         layout: &rumoca_ir_solve::AffineEliminationLayout,
-        revision: Option<u64>,
+        revision: Option<&Revision>,
     ) -> Option<DVector<f64>> {
         self.torn
             .solve_scaled(source, rhs, scales, layout, revision)

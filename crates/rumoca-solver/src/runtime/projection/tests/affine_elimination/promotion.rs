@@ -6,6 +6,7 @@
 //! full system stays regular while the causal pivot is unusable.
 
 use super::*;
+use crate::runtime::projection::affine::Revision;
 use rumoca_eval_solve::projection_policy::torn_promotion_capacity;
 
 fn expected() -> DVector<f64> {
@@ -415,7 +416,7 @@ fn compact_and_dense_sources_condition_the_same_bits() {
 fn delta_under(
     model: &CyclicAffine,
     (jacobian_matrix, residual_matrix): (&DMatrix<f64>, &DMatrix<f64>),
-    revision: Option<u64>,
+    revision: Option<&Revision>,
 ) -> u64 {
     let layout = model.structures.algebraic_projection()[0]
         .affine_elimination()
@@ -444,10 +445,11 @@ fn delta_under(
 fn a_held_revision_reuses_its_factor_and_a_new_one_reconditions() {
     let (model, original) = cycle_with_diagonal(&[]);
     let (fresh_model, changed) = cycle_with_diagonal(&[(4, 3.5)]);
-    let held = Some(u64::MAX - 1);
+    let revision = Revision::new();
+    let held = Some(&revision);
     let factored = delta_under(&model, (&original, &changed), held);
     assert_eq!(delta_under(&model, (&changed, &changed), held), factored);
-    let renamed = delta_under(&model, (&changed, &changed), Some(u64::MAX));
+    let renamed = delta_under(&model, (&changed, &changed), Some(&Revision::new()));
     assert_eq!(
         renamed,
         delta_under(&fresh_model, (&changed, &changed), None)

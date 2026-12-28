@@ -2,6 +2,7 @@
 //! parameter snapshot.
 
 use super::*;
+use crate::runtime::projection::affine::Revision;
 use std::cell::RefCell;
 
 /// The cycle scaled by parameter `p[0]`: every row's gradient is `p[0]` times
@@ -11,6 +12,7 @@ struct ParameterScaledCycle {
     cycle: CyclicAffine,
     retains: bool,
     gradient_rows: RefCell<Vec<usize>>,
+    revisions: RefCell<Vec<Revision>>,
 }
 
 const CERTIFIED_SLOTS: &[usize] = &[0];
@@ -22,6 +24,7 @@ impl ParameterScaledCycle {
             cycle: CyclicAffine::new(&[], &expected),
             retains,
             gradient_rows: RefCell::new(Vec::new()),
+            revisions: RefCell::default(),
         }
     }
 
@@ -88,6 +91,23 @@ impl ImplicitProjectionModel for ParameterScaledCycle {
     fn affine_jacobian_cache(&self, _: usize) -> Option<&RefCell<SparseNewtonCache>> {
         self.retains.then_some(&self.cycle.cache)
     }
+    fn solve_affine_torn_delta(
+        &self,
+        block: usize,
+        system: ScaledNewtonSystem<'_>,
+        out: &mut DVector<f64>,
+    ) -> Option<()> {
+        if let Some(revision) = system.revision {
+            let mut seen = self.revisions.borrow_mut();
+            if seen
+                .last()
+                .is_none_or(|v| v.current() != revision.current())
+            {
+                seen.push(revision.clone());
+            }
+        }
+        self.cycle.solve_affine_torn_delta(block, system, out)
+    }
     fn implicit_target(&self, row: usize) -> Option<solve::ScalarSlot> {
         self.cycle.implicit_target(row)
     }
@@ -106,6 +126,28 @@ impl ImplicitProjectionModel for ParameterScaledCycle {
     ) -> Option<&solve::ColoredJacobianStructure> {
         self.cycle.algebraic_projection_block_structure(0)
     }
+}
+
+#[test]
+fn partial_reconditioning_tracks_its_exact_predecessor_across_promotion() {
+    let mut held = ParameterScaledCycle::new(true);
+    let bits = |x: Vec<f64>| x.into_iter().map(f64::to_bits).collect::<Vec<_>>();
+    for pivot in [1.0, 3.5, 0.0, 0.75, -0.5] {
+        let mut fresh = ParameterScaledCycle::new(false);
+        fresh.cycle.matrix[(0, 0)] = pivot;
+        held.cycle.matrix[(0, 0)] = pivot;
+        assert_eq!(bits(held.project(2.0)), bits(fresh.project(2.0)));
+        let size = if pivot == 0.0 { 2 } else { 1 };
+        assert_eq!(held.cycle.cache.borrow().torn_reduced_size(), Some(size));
+    }
+    let seen = held.revisions.borrow();
+    assert_eq!(seen.len(), 5);
+    for pair in seen.windows(2) {
+        let changes = pair[1].changes_since(Some(pair[0].current()));
+        assert_eq!(changes, Some([0].as_slice()));
+        assert_eq!(pair[1].changes_since(None), None);
+    }
+    assert_eq!(seen[2].changes_since(Some(seen[0].current())), None);
 }
 
 #[test]

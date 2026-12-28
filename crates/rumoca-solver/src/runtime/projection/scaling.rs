@@ -404,7 +404,7 @@ pub(crate) struct ScaledNewtonSystem<'a> {
     /// A name for the Jacobian and both scale vectors together: two systems
     /// with the same revision hold bitwise the same three, so a factorization
     /// of one serves the other. `None` names nothing.
-    pub(crate) revision: Option<u64>,
+    pub(crate) revision: Option<&'a super::affine::Revision>,
 }
 
 pub(crate) fn scaled_newton_delta(system: ScaledNewtonSystem<'_>) -> Option<DVector<f64>> {

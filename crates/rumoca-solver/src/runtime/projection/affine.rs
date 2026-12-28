@@ -2,10 +2,12 @@
 //! except for an unknown the block does not determine.
 
 mod replay;
+mod revision;
 
 use super::*;
 use crate::runtime::hotpath_stats;
 use replay::{AffineReplay, Attempt};
+pub(crate) use revision::Revision;
 
 pub(super) fn project_affine_block<M: ImplicitProjectionModel>(
     model: &M,
@@ -164,7 +166,7 @@ struct AffineLinearization {
     reuse: Option<ReuseKey>,
     /// Names `jacobian`, `row_scales`, and `variable_scales` together (see
     /// [`ScaledNewtonSystem::revision`]): issued fresh whenever one changes.
-    revision: u64,
+    revision: Revision,
 }
 
 /// A single affine block owns the scratch space and its latest linearization.
@@ -353,7 +355,8 @@ impl AffineLinearization {
             && let Some(layout) = point.layout
             && layout.matches(&key, point.p, point.candidate)
         {
-            if retained.refresh(model, point, &layout.uncertified)? {
+            let refreshed = retained.refresh(model, point, &layout.uncertified);
+            if matches!(refreshed, Ok(true)) {
                 retained.reuse = Some(key);
                 hotpath_stats::note_affine_reused();
                 #[cfg(debug_assertions)]
@@ -361,6 +364,7 @@ impl AffineLinearization {
                 return Ok(saved.as_ref().expect("refreshed origin"));
             }
             *saved = None;
+            refreshed?;
         }
         hotpath_stats::note_affine_formed();
         let formed = Self::form(model, point, saved.take())?;
@@ -414,7 +418,7 @@ impl AffineLinearization {
             measures,
             fallback_targets,
             reuse,
-            revision: next_revision(),
+            revision: Revision::new(),
         })
     }
 
@@ -430,18 +434,14 @@ impl AffineLinearization {
         let Some(rows) = jacobian.changed_rows(&self.jacobian) else {
             return false;
         };
-        if self.measures.remeasure(
-            model,
-            point.candidate,
+        self.revision.remeasure(
+            &mut self.measures,
             &self.fallback_targets,
+            model,
+            point,
             jacobian,
-            point
-                .structure
-                .map(solve::ColoredJacobianStructure::pattern),
             rows,
-        ) {
-            self.revision = next_revision();
-        }
+        );
         true
     }
 
@@ -485,16 +485,14 @@ impl AffineLinearization {
         )? {
             return Ok(false);
         }
-        if self.measures.remeasure(
-            model,
-            point.candidate,
+        self.revision.remeasure(
+            &mut self.measures,
             &self.fallback_targets,
+            model,
+            point,
             &self.jacobian,
-            Some(pattern),
             uncertified.iter().copied(),
-        ) {
-            self.revision = next_revision();
-        }
+        );
         Ok(true)
     }
 
@@ -650,7 +648,7 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
             variable_scales: &self.linearization.measures.variable_scales,
             structure: self.structure.map(solve::ColoredJacobianStructure::pattern),
             tolerance: self.tolerance,
-            revision: Some(self.linearization.revision),
+            revision: Some(&self.linearization.revision),
         };
         let finite = |v: &DVector<f64>| {
             v.len() == self.block.y_indices.len() && v.iter().all(|x| x.is_finite())
@@ -737,10 +735,4 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
         }
         Some(changed)
     }
-}
-
-/// A revision no linearization has held before.
-fn next_revision() -> u64 {
-    static REVISIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    REVISIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }
