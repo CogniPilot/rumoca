@@ -2,6 +2,13 @@
   "schema": "msl_omc_reference_tolerances_v1",
   "overrides": [
     {
+      "model_name": "Modelica.Blocks.Examples.Noise.ActuatorWithNoise",
+      "tolerance": 1e-9,
+      "channel": "elastoGap.lossPower",
+      "investigation": "unresolved",
+      "reason": "OMC a96aa1a-cmake. At 0.005 s DASSL reports 8.067031 W using the experiment tolerance. Refinements to 1e-9, 1e-11 and 1e-12 give 8.223207 W, 8.223208 W and 8.223207 W. Gear acceleration remains sensitive at event instants. The tighter confirmation and independent hybrid runs agree under the paired comparison."
+    },
+    {
       "model_name": "Modelica.Clocked.Examples.Elementary.BooleanSignals.TickBasedPulse",
       "compiler_workaround": "disable_simplify_if_equations",
       "channel": "pulse.y",
