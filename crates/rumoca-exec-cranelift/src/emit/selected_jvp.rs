@@ -108,6 +108,25 @@ impl CompiledJacobianRows {
         })
     }
 
+    pub(crate) fn call_program_output(
+        &self,
+        coordinate: (usize, usize),
+        y: &[f64],
+        p: &[f64],
+        t: f64,
+        seed: &[f64],
+        external_tables: &[ExternalTableData],
+    ) -> Result<f64, CompileError> {
+        let mut output = [0.0];
+        self.call_program_outputs_at(
+            &[coordinate],
+            rumoca_eval_solve::JacobianEvalInputs { y, p, t, seed },
+            external_tables,
+            &mut output,
+        )?;
+        Ok(output[0])
+    }
+
     /// Output `offset` of each program at `coordinates`, in order, into
     /// `out`: the values [`Self::call_program_output`] returns one call at a
     /// time, with the inputs checked and the external tables installed once
@@ -148,13 +167,19 @@ impl CompiledJacobianRows {
             external_tables,
         };
         self.with_tables(external_tables, || {
-            let mut output = self.output_scratch.borrow_mut();
-            let mut registers = self.regs_scratch.borrow_mut();
-            let mut staged = self.transaction_scratch.borrow_mut();
+            let mut output = self.output_scratch.try_borrow_mut().map_err(|_| {
+                CompileError::Input("Jacobian output workspace is already in use".into())
+            })?;
+            let mut registers = self.regs_scratch.try_borrow_mut().map_err(|_| {
+                CompileError::Input("Jacobian register workspace is already in use".into())
+            })?;
+            let mut staged = self.transaction_scratch.try_borrow_mut().map_err(|_| {
+                CompileError::Input("Jacobian transaction workspace is already in use".into())
+            })?;
             resize_native_outputs(&mut staged, coordinates.len())?;
             for (&(program, offset), value) in coordinates.iter().zip(staged.iter_mut()) {
                 let row = &self.rows[program];
-                output.resize(row.plan.output_count(), 0.0);
+                resize_native_outputs(&mut output, row.plan.output_count())?;
                 self.call_jacobian_row(row, &mut registers, &context, &mut output)?;
                 *value = output[offset];
             }

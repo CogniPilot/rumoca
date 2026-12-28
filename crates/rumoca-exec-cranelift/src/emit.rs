@@ -8,11 +8,9 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Linkage, Module};
 use rumoca_core::ExternalTableData;
+use rumoca_core::table_runtime::TableQuantity;
 #[cfg(test)]
-use rumoca_core::table_runtime::{
-    eval_table_bound_value_in, eval_table_lookup_slope_value_in, eval_table_lookup_value_in,
-    eval_time_table_next_event_value_in,
-};
+use rumoca_core::table_runtime::{eval_table_bound_value_in, eval_time_table_next_event_value_in};
 use rumoca_ir_solve::{
     BinaryOp, CompareOp, FoldTensorUpdateStore, IntegerPower, IntegerPowerStep, LinearOp,
     MatrixProductShape, ScalarProgramBlock, UnaryOp,
@@ -506,47 +504,6 @@ impl CompiledJacobianRows {
     #[cfg(test)]
     pub(crate) fn program_call_count(&self) -> usize {
         self.jit_call_count.get()
-    }
-
-    pub(crate) fn call_program_output(
-        &self,
-        (program, offset): (usize, usize),
-        y: &[f64],
-        p: &[f64],
-        t: f64,
-        v: &[f64],
-        external_tables: &[ExternalTableData],
-    ) -> Result<f64, CompileError> {
-        let row = self.rows.get(program).ok_or_else(|| {
-            CompileError::Input(format!(
-                "Jacobian program {program} is outside compiled rows"
-            ))
-        })?;
-        let count = row.plan.output_count();
-        if offset >= count {
-            return Err(CompileError::Input(format!(
-                "Jacobian program {program} output {offset} is outside {count} outputs"
-            )));
-        }
-        validate_input_requirements(self.input_requirements, y, p, Some(v))?;
-        self.with_tables(external_tables, || {
-            let mut output = self.output_scratch.borrow_mut();
-            output.resize(count, 0.0);
-            self.call_jacobian_row(
-                row,
-                &mut self.regs_scratch.borrow_mut(),
-                &JacobianCallContext {
-                    y,
-                    p,
-                    t,
-                    v,
-                    #[cfg(test)]
-                    external_tables,
-                },
-                &mut output,
-            )?;
-            Ok(output[offset])
-        })
     }
 
     #[cfg(test)]
@@ -2913,17 +2870,14 @@ impl<'a, 'b> RowLowerCtx<'a, 'b> {
                 self.lower_table_bounds(dst, table_id, max)
             }
             LinearOp::TableLookup {
+                quantity,
                 dst,
                 table_id,
                 column,
                 input,
-            } => self.lower_table_lookup(dst, table_id, column, input, TableHostFn::Lookup),
-            LinearOp::TableLookupSlope {
-                dst,
-                table_id,
-                column,
-                input,
-            } => self.lower_table_lookup(dst, table_id, column, input, TableHostFn::LookupSlope),
+            } => {
+                self.lower_table_lookup(dst, table_id, column, input, TableHostFn::Lookup(quantity))
+            }
             LinearOp::TableNextEvent {
                 dst,
                 table_id,
@@ -7129,8 +7083,7 @@ impl BinaryMathFn {
 enum TableHostFn {
     BoundsMin,
     BoundsMax,
-    Lookup,
-    LookupSlope,
+    Lookup(TableQuantity),
     NextEvent,
 }
 
@@ -7139,8 +7092,9 @@ impl TableHostFn {
         match self {
             Self::BoundsMin => "rumoca_host_table_bounds_min",
             Self::BoundsMax => "rumoca_host_table_bounds_max",
-            Self::Lookup => "rumoca_host_table_lookup",
-            Self::LookupSlope => "rumoca_host_table_lookup_slope",
+            Self::Lookup(TableQuantity::Value) => "rumoca_host_table_lookup",
+            Self::Lookup(TableQuantity::Slope) => "rumoca_host_table_lookup_slope",
+            Self::Lookup(TableQuantity::Curvature) => "rumoca_host_table_lookup_curvature",
             Self::NextEvent => "rumoca_host_table_next_event",
         }
     }
@@ -7148,7 +7102,7 @@ impl TableHostFn {
     fn arity(self) -> usize {
         match self {
             Self::BoundsMin | Self::BoundsMax => 1,
-            Self::Lookup | Self::LookupSlope => 3,
+            Self::Lookup(_) => 3,
             Self::NextEvent => 2,
         }
     }
@@ -7930,7 +7884,6 @@ fn is_simple_linear_op(op: LinearOp) -> bool {
             | LinearOp::TensorLoad { .. }
             | LinearOp::TableBounds { .. }
             | LinearOp::TableLookup { .. }
-            | LinearOp::TableLookupSlope { .. }
             | LinearOp::TableNextEvent { .. }
             | LinearOp::RandomInitialState { .. }
             | LinearOp::RandomResult { .. }
@@ -8006,7 +7959,6 @@ fn lower_simple_op(op: LinearOp) -> Result<SimpleOp, CompileError> {
         | LinearOp::TensorLoad { .. }
         | LinearOp::TableBounds { .. }
         | LinearOp::TableLookup { .. }
-        | LinearOp::TableLookupSlope { .. }
         | LinearOp::TableNextEvent { .. }
         | LinearOp::RandomInitialState { .. }
         | LinearOp::RandomResult { .. }
@@ -8063,7 +8015,6 @@ fn max_reg_index(op: LinearOp) -> Result<Option<usize>, CompileError> {
         | LinearOp::LoadFunctionConditionalCapture { dst, .. }
         | LinearOp::TableBounds { dst, .. }
         | LinearOp::TableLookup { dst, .. }
-        | LinearOp::TableLookupSlope { dst, .. }
         | LinearOp::TableNextEvent { dst, .. } => Ok(Some(dst as usize)),
         LinearOp::LoadFunctionConditionalCaptureRange {
             dst_start, count, ..
@@ -8674,7 +8625,6 @@ fn dst_reg(op: LinearOp) -> Option<usize> {
         | LinearOp::LoadFunctionConditionalCapture { dst, .. }
         | LinearOp::TableBounds { dst, .. }
         | LinearOp::TableLookup { dst, .. }
-        | LinearOp::TableLookupSlope { dst, .. }
         | LinearOp::TableNextEvent { dst, .. }
         | LinearOp::RandomInitialState { dst, .. }
         | LinearOp::RandomResult { dst, .. }
@@ -8865,16 +8815,6 @@ fn validate_row_sources(defined: &[bool], op: LinearOp) -> Result<(), CompileErr
         }
         LinearOp::TableBounds { table_id, .. } => validate_reg_defined(defined, table_id),
         LinearOp::TableLookup {
-            table_id,
-            column,
-            input,
-            ..
-        } => {
-            validate_reg_defined(defined, table_id)?;
-            validate_reg_defined(defined, column)?;
-            validate_reg_defined(defined, input)
-        }
-        LinearOp::TableLookupSlope {
             table_id,
             column,
             input,

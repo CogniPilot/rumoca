@@ -23,22 +23,55 @@ use super::initial_algorithms::{
     CheckingCall, checking_call, expand_checking_call, reject_unsupported_checking_call,
 };
 use super::*;
+use crate::construction::function_shapes::for_each_statement;
 
-/// Replay every checking call in every function body of `flat`.
+/// Replay callees before their callers, even for forward references. A
+/// recursive component retains its calls: static substitution cannot prove
+/// how many checks that cycle would execute. Body replacement never changes
+/// the index of a collected function.
 pub(super) fn replay(mut flat: Cow<'_, flat::Model>) -> Result<Cow<'_, flat::Model>, ToDaeError> {
-    let constants = EvalContext::new();
-    let mut updates = Vec::new();
-    for (name, function) in &flat.functions {
-        if let Some(body) = replay_statements(&flat, &function.body, &constants)? {
-            updates.push((name.clone(), body));
-        }
+    let dependencies: Vec<_> = flat
+        .functions
+        .values()
+        .map(|function| checking_dependencies(&flat, function))
+        .collect();
+    if dependencies.iter().all(Vec::is_empty) {
+        return Ok(flat);
     }
-    for (name, body) in updates {
-        if let Some(function) = flat.to_mut().functions.get_mut(&name) {
-            function.body = body;
+    let components = rumoca_core::dependency_first_sccs(&dependencies).map_err(|edge| {
+        ToDaeError::unsupported_flat(
+            "function checking call",
+            edge.to_string(),
+            flat.functions[edge.source].span,
+        )
+    })?;
+    let constants = EvalContext::new();
+    for component in components {
+        if component.recursive {
+            continue;
+        }
+        for &index in &component.members {
+            if !dependencies[index].is_empty()
+                && let Some(body) =
+                    replay_statements(&flat, &flat.functions[index].body, &constants)?
+            {
+                flat.to_mut().functions[index].body = body;
+            }
         }
     }
     Ok(flat)
+}
+
+fn checking_dependencies(flat: &flat::Model, function: &rumoca_core::Function) -> Vec<usize> {
+    let mut dependencies = Vec::new();
+    for_each_statement(&function.body, &mut |statement| {
+        if let Some(call) = checking_call(flat, statement).filter(is_candidate)
+            && let Some(index) = flat.functions.get_index_of(&call.function().name)
+        {
+            dependencies.push(index);
+        }
+    });
+    dependencies
 }
 
 /// `statements` with each checking call replayed, or `None` when none is.
@@ -147,17 +180,9 @@ fn is_candidate(call: &CheckingCall<'_>) -> bool {
 }
 
 fn contains_for(statements: &[rumoca_core::Statement]) -> bool {
-    statements.iter().any(|statement| match statement {
-        rumoca_core::Statement::For { .. } => true,
-        rumoca_core::Statement::If {
-            cond_blocks,
-            else_block,
-            ..
-        } => {
-            cond_blocks.iter().any(|block| contains_for(&block.stmts))
-                || else_block.as_deref().is_some_and(contains_for)
-        }
-        rumoca_core::Statement::While { block, .. } => contains_for(&block.stmts),
-        _ => false,
-    })
+    let mut found = false;
+    for_each_statement(statements, &mut |statement| {
+        found |= matches!(statement, rumoca_core::Statement::For { .. });
+    });
+    found
 }

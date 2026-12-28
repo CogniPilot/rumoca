@@ -1,13 +1,17 @@
 //! One accepted step per request. All retries are local to that request.
 
+mod startup;
+
 use super::{
     MeIntegrationError, MeNumericalFailure, MeStepCandidate, Settings, accepted_step_roundoff,
+    decay::Series,
     equations::{Equations, Failure, Source, Trial},
     history::{Differences, History, Order, Step},
     kernels,
     newton::{Newton, Problem},
     numerical, try_copy,
 };
+use startup::{Start, Startup};
 
 const MAX_TRIALS: usize = 24;
 const MAX_SOLVE_FAILURES: usize = 10;
@@ -18,13 +22,42 @@ pub(super) struct Method {
     pub(super) history: History,
     table: Differences,
     newton: Newton,
-    initial_rate: Vec<f64>,
-    midpoint: Vec<f64>,
-    midpoint_rate: Vec<f64>,
+    series: Series,
+    origin: Vec<f64>,
+    startup_rate: Vec<f64>,
+    sample_state: Vec<f64>,
+    sample_rate: Vec<f64>,
     rhs: Vec<f64>,
     pub(super) next: Proposal,
-    pub(super) startup: bool,
-    growth_safety: f64,
+    startup: Startup,
+    /// Left edge of the available history after resolving a rapid transient.
+    rapid_origin: Option<f64>,
+    growth: Growth,
+    previous_error: f64,
+}
+
+/// Where to apply the starter's safety margin when proposing the next grid.
+/// Neither policy changes the error used for step acceptance.
+#[derive(Clone, Copy)]
+enum Growth {
+    Spacing(f64),
+    Error(f64),
+}
+
+impl Growth {
+    fn safety(self) -> f64 {
+        match self {
+            Self::Spacing(safety) | Self::Error(safety) => safety,
+        }
+    }
+
+    fn factor(self, order: Order, error: f64) -> f64 {
+        let input = [error, order.index() as f64, 5.0, self.safety()];
+        match self {
+            Self::Spacing(_) => kernels::step_factor(input)[0],
+            Self::Error(_) => kernels::error_margin_factor(input)[0],
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -74,50 +107,20 @@ impl Method {
         Ok(Self {
             settings,
             next,
-            startup: true,
-            growth_safety: 1.0,
+            startup: Startup::Probe(None),
+            rapid_origin: None,
+            growth: Growth::Spacing(1.0),
+            previous_error: 0.0,
             history: History::new(width),
             table: Differences::new(width),
             newton: Newton::new(width, pattern)?,
-            initial_rate: vec![0.0; width],
-            midpoint: vec![0.0; width],
-            midpoint_rate: vec![0.0; width],
+            series: Series::default(),
+            origin: vec![0.0; width],
+            startup_rate: vec![0.0; width],
+            sample_state: vec![0.0; width],
+            sample_rate: vec![0.0; width],
             rhs: vec![0.0; width],
         })
-    }
-
-    pub(super) fn restart<M: Source>(
-        &mut self,
-        calls: &mut Equations<M>,
-        time: f64,
-        state: &[f64],
-        stage: MeNumericalFailure,
-    ) -> Result<(), MeIntegrationError> {
-        if state.len() != self.settings.atol.len() {
-            return Err(numerical(stage, "BDF restart width changed"));
-        }
-        calls
-            .rhs(time, state, &mut self.initial_rate)
-            .map_err(|error| error.error(stage))?;
-        // The host chooses an implicit integrator only after a successful
-        // linearization at the initialized state. Keep that same Jacobian
-        // for the first chord solve. An event invalidates it.
-        self.newton.invalidate();
-        if matches!(stage, MeNumericalFailure::Construction) {
-            self.newton
-                .initialize(calls, time, state)
-                .map_err(|error| error.error(stage))?;
-        }
-        let initial = self.settings.initial;
-        let h = initial.max(step_floor(time, initial));
-        self.history.restart(time, state, &self.initial_rate, h);
-        self.startup = true;
-        self.growth_safety = 1.0;
-        self.next = Proposal {
-            h,
-            order: Order::FIRST,
-        };
-        Ok(())
     }
 
     pub(super) fn advance<M: Source>(
@@ -126,17 +129,17 @@ impl Method {
         stop: f64,
     ) -> Result<MeStepCandidate, MeIntegrationError> {
         let mut failures = 0;
-        let mut next = self.next;
         let time = self.history.time;
         let floor = step_floor(time, self.settings.initial);
-        if self.startup {
-            let probe = next.bounded(time, stop)?;
-            next.h = self.first_step(calls, probe)?;
-            self.startup = false;
-        }
+        let mut prepared = match self.start(calls, stop, floor)? {
+            Start::Accepted(step) => return Ok(step),
+            Start::Implicit(trial) => trial,
+        };
+        let mut next = self.next;
         let mut last = None;
         for attempt in 0..MAX_TRIALS {
-            let step = next.bounded(time, stop)?;
+            let quadratic = prepared.is_some();
+            let step = self.prepare_trial(prepared.take(), next, stop)?;
             if attempt != 0 && step.h < floor {
                 break;
             }
@@ -150,7 +153,7 @@ impl Method {
                 && step.h > h + accepted_step_roundoff(time, h)
             {
                 calls.counts.rejected_steps += 1;
-                next.h = h;
+                next.h = next.h.min(h);
                 self.newton.invalidate();
                 continue;
             }
@@ -167,13 +170,27 @@ impl Method {
             }
             calls.counts.rejected_steps += 1;
             match result {
-                Ok(error) => next.h = step.h * step.order.factor(error, 0.9, 1.0),
+                Ok(error) => {
+                    let ratio = kernels::rejection_factor([
+                        error,
+                        step.order.index() as f64,
+                        f64::from(attempt != 0),
+                    ])[0];
+                    next.h = step.h * ratio;
+                }
                 Err(Failure::Refused) => return Err(MeIntegrationError::DerivativeRefused),
                 Err(error) => {
                     failures += 1;
                     last = Some(error);
                     next = retry_after_failure(step, error, can_refresh, failures);
                 }
+            }
+            if quadratic {
+                next.order = Order::FIRST;
+                next.h = next.h.min(self.next.h);
+            } else {
+                // A failure on an ordinary grid ends the fixed error margin.
+                self.growth = Growth::Spacing(self.growth.safety());
             }
             if failures >= MAX_SOLVE_FAILURES {
                 break;
@@ -193,40 +210,21 @@ impl Method {
         ))
     }
 
-    fn first_step<M: Source>(
+    fn prepare_trial(
         &mut self,
-        calls: &mut Equations<M>,
-        probe: Step,
-    ) -> Result<f64, MeIntegrationError> {
-        self.history.prepare(probe, &mut self.table);
-        let prediction = &self.table.prediction;
-        match calls.rhs(probe.end, prediction, &mut self.rhs) {
-            Ok(()) => {}
-            Err(Failure::Refused) => return Err(MeIntegrationError::DerivativeRefused),
-            Err(_) => return Ok(probe.h * 0.25),
+        prepared: Option<Step>,
+        next: Proposal,
+        stop: f64,
+    ) -> Result<Step, MeIntegrationError> {
+        if let Some(step) = prepared {
+            return Ok(step);
         }
-        let change = self.settings.norm(
-            self.initial_rate
-                .iter()
-                .enumerate()
-                .map(|(i, &rate)| {
-                    self.settings
-                        .square(i, prediction[i], probe.h * (self.rhs[i] - rate))
-                })
-                .sum(),
-        );
-        if !change.is_finite() {
-            return Ok(probe.h * 0.25);
-        }
-        let [suggested, safety] = kernels::first_step([probe.h, change, self.settings.rtol]);
-        self.growth_safety = safety;
-        Ok(suggested
-            .max(step_floor(self.history.time, self.settings.initial))
-            .min(probe.h))
+        let step = next.bounded(self.history.time, stop)?;
+        self.history.prepare(step, &mut self.table);
+        Ok(step)
     }
 
     fn attempt<M: Source>(&mut self, calls: &mut Equations<M>, step: Step) -> Trial<f64> {
-        self.history.prepare(step, &mut self.table);
         let problem = Problem {
             step,
             settings: &self.settings,
@@ -251,39 +249,46 @@ impl Method {
         if error > 1.0 {
             return Ok(error);
         }
-        self.table.extend(
-            step.order,
-            solved,
-            delta,
-            &mut self.midpoint,
-            &mut self.midpoint_rate,
-        )?;
+        self.table
+            .extend(solved, delta, &mut self.sample_state, &mut self.sample_rate)?;
         let mid = self.history.time + 0.5 * step.h;
-        calls.rhs(mid, &self.midpoint, &mut self.rhs)?;
-        let defect = self.settings.norm(
-            self.rhs
-                .iter()
-                .enumerate()
-                .map(|(i, &rate)| {
-                    let difference = kernels::defect([step.h, self.midpoint_rate[i], rate])[0];
-                    self.settings.square(i, self.midpoint[i], difference)
-                })
-                .sum(),
-        );
-        if !defect.is_finite() {
-            return Err(Failure::NonFinite);
-        }
+        calls.rhs(mid, &self.sample_state, &mut self.rhs)?;
+        let defect = self.midpoint_defect(step.h).ok_or(Failure::NonFinite)?;
         // A midpoint rejection together with an unresolved endpoint is
         // evidence that the chord no longer tracks the equation. Retrying
         // with only a smaller h can keep amplifying the same stale error.
-        if defect > 1.0 && self.newton.unresolved_residual(&self.settings) {
-            self.newton.invalidate();
+        if defect > 1.0 {
+            if self.newton.unresolved_residual(&self.settings) {
+                self.newton.invalidate();
+            }
+            return Ok(defect);
         }
-        Ok(error.max(defect))
+        let coupling = self
+            .newton
+            .coupled_error(step, &self.settings, &self.history, &self.rhs)?;
+        Ok(error.max(defect).max(coupling))
+    }
+
+    fn midpoint_defect(&self, h: f64) -> Option<f64> {
+        let defects = self.rhs.iter().enumerate().map(|(i, &rate)| {
+            kernels::midpoint_defect([
+                h,
+                self.sample_rate[i],
+                rate,
+                self.sample_state[i],
+                self.origin[i],
+                self.settings.atol[i],
+                self.settings.rtol,
+                self.settings.newton_tolerance,
+            ])
+        });
+        let [state, excursion] = self.settings.defect_norms(defects)?;
+        Some(state.max(excursion))
     }
 
     fn set_next_step(&mut self, step: Step, error: f64, limit: Option<f64>) {
         self.next = self.propose(step, error);
+        self.previous_error = error;
         if let Some(h) = limit
             && self.next.h > h
         {
@@ -298,9 +303,11 @@ impl Method {
         if self.history.regular_steps <= order.index() {
             return Proposal { order, h: step.h };
         }
-        let growth = |degree: Order, norm: f64| degree.factor(norm, 5.0, self.growth_safety);
+        let growth = |degree, norm| self.growth.factor(degree, norm);
         let mut chosen = order;
-        let mut factor = growth(order, error);
+        // regular_steps guarantees both estimates belong to this grid.
+        let [sustained] = kernels::growth_error([self.previous_error, error]);
+        let mut factor = growth(order, sustained);
         for candidate in [order.lower(), order.higher()].into_iter().flatten() {
             let estimate = self.history.estimate(&self.settings, candidate);
             if !estimate.is_finite() {
@@ -315,7 +322,7 @@ impl Method {
             } else {
                 factor
             };
-            let threshold = kernels::order_threshold([reference, self.growth_safety])[0];
+            let threshold = kernels::order_threshold([reference, self.growth.safety()])[0];
             // If both widths reach the same ceiling, prefer the higher
             // polynomial for a nonzero error. A constant slope needs no
             // extra history.
@@ -324,6 +331,15 @@ impl Method {
                 chosen = candidate;
                 factor = alternate;
             }
+        }
+        if let Some(origin) = self.rapid_origin {
+            [factor] = kernels::supported_growth([
+                self.history.time,
+                origin,
+                step.h,
+                factor,
+                chosen.index() as f64,
+            ]);
         }
         Proposal {
             order: chosen,

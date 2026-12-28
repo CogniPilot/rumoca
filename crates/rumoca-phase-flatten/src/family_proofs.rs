@@ -1,11 +1,6 @@
-//! Prove which structured equation families are safe to lower as calculated
-//! parameters.
-//!
-//! The proof is occurrence-scoped and declaration-identified. Display names never
-//! participate in identity: two instances may contain declarations with the same
-//! spelling without sharing parameter-variability or derivative-reachability facts.
-//! Any unresolved reference makes a family ineligible, so failure to prove the
-//! property preserves the fully materialized equation family.
+//! Prove which structured equation families can use their captured template
+//! for parameter assignments or continuous algebraic residuals (SPEC_0043 §6c).
+//! Class instances may share declarations without sharing derivative uses.
 
 use std::ops::ControlFlow;
 
@@ -14,7 +9,10 @@ use rumoca_ir_ast::{
     self as ast, ComponentReference, ComponentReferenceContext, Visitor, contains_function_call,
     walk_component_reference_default, walk_expression_default,
 };
+use rumoca_ir_flat::FamilyInteriors;
 use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::continuous_algebraic;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 struct VariableOccurrence {
@@ -28,25 +26,139 @@ impl VariableOccurrence {
     }
 }
 
-/// Checked evidence that an exact variable occurrence belongs to a
-/// parameter-variability, derivative-reachable family.
-///
-/// The evidence set is private so consumers cannot manufacture membership from a
-/// rendered name. Construction below is the sole authority.
+/// Parameter assignments and continuous algebraic targets share occurrence
+/// identity and read the same dependency graph. Neither set can be populated
+/// by equation lowering.
 #[derive(Default)]
-pub(crate) struct ParameterVariabilityFamilies {
-    proven: FxHashSet<VariableOccurrence>,
+pub(crate) struct FamilyProofs {
+    parameters: FxHashSet<VariableOccurrence>,
+    algebraic: FxHashSet<VariableOccurrence>,
 }
 
-impl ParameterVariabilityFamilies {
-    fn insert(&mut self, owner: InstanceId, declaration: DefId) -> bool {
-        self.proven
-            .insert(VariableOccurrence::new(owner, declaration))
+#[derive(Default)]
+struct ClassDeclarations {
+    constants: FxHashSet<DefId>,
+    continuous: Vec<DefId>,
+}
+
+impl ClassDeclarations {
+    fn index(
+        overlay: &ast::InstanceOverlay,
+        types: &ast::TypeTable,
+    ) -> FxHashMap<InstanceId, Self> {
+        let mut classes = FxHashMap::<InstanceId, Self>::default();
+        for component in overlay.components.values() {
+            let (Some(owner), Some(reference)) =
+                (component.owner_class_id, &component.component_ref)
+            else {
+                continue;
+            };
+            let declaration = reference.target_def_id();
+            if matches!(
+                component.variability,
+                Variability::Parameter(_) | Variability::Constant(_)
+            ) {
+                classes
+                    .entry(owner)
+                    .or_default()
+                    .constants
+                    .insert(declaration);
+            } else if continuous_algebraic::continuous_real(overlay, types, component) {
+                classes
+                    .entry(owner)
+                    .or_default()
+                    .continuous
+                    .push(declaration);
+            }
+        }
+        classes
+    }
+}
+
+impl FamilyProofs {
+    pub(crate) fn collect(overlay: &ast::InstanceOverlay, types: &ast::TypeTable) -> Self {
+        let declarations = ClassDeclarations::index(overlay, types);
+        let empty = ClassDeclarations::default();
+        let mut proofs = Self::default();
+        for class in overlay.classes.values() {
+            let owner = class.instance_id;
+            let local = declarations.get(&owner).unwrap_or(&empty);
+            proofs.collect_class(owner, local, &class.equations);
+        }
+        proofs
     }
 
-    fn contains(&self, owner: InstanceId, declaration: DefId) -> bool {
-        self.proven
-            .contains(&VariableOccurrence::new(owner, declaration))
+    fn collect_class(
+        &mut self,
+        owner: InstanceId,
+        local: &ClassDeclarations,
+        equations: &[ast::InstanceEquation],
+    ) {
+        let mut families = Vec::new();
+        let mut dependence = DependenceGraph::default();
+        for inst_eq in equations {
+            if let Some(family) = candidate_family(&inst_eq.equation) {
+                families.push(family);
+            }
+            collect_dependence(&inst_eq.equation, &[], &mut dependence);
+        }
+        self.algebraic.extend(
+            local
+                .continuous
+                .iter()
+                .filter(|id| !dependence.der_roots.contains(id))
+                .map(|&id| VariableOccurrence::new(owner, id)),
+        );
+        if families.is_empty() || dependence.der_roots.is_empty() {
+            return;
+        }
+        let mut parameters = FxHashSet::default();
+        loop {
+            let mut changed = false;
+            for family in &families {
+                changed |= classify_family(family, &local.constants, &mut parameters);
+            }
+            if !changed {
+                break;
+            }
+        }
+        let reachable = derivative_reachable(&dependence);
+        self.parameters.extend(
+            parameters
+                .intersection(&reachable)
+                .map(|&id| VariableOccurrence::new(owner, id)),
+        );
+    }
+
+    pub(crate) fn interiors(
+        &self,
+        owner: InstanceId,
+        indices: &[ast::ForIndex],
+        equations: &[ast::Equation],
+        regular: bool,
+        template: &rumoca_core::ComprehensionTemplate,
+    ) -> FamilyInteriors {
+        let Some(family) = candidate_family_parts(indices, equations) else {
+            return FamilyInteriors::Materialized;
+        };
+        if family.lhs.is_empty() {
+            return FamilyInteriors::Materialized;
+        }
+        let covers = |proof: &FxHashSet<_>| {
+            family
+                .lhs
+                .iter()
+                .all(|&id| proof.contains(&VariableOccurrence::new(owner, id)))
+        };
+        if regular && family.all_references_resolved && covers(&self.parameters) {
+            FamilyInteriors::ParameterAssignment
+        } else if covers(&self.algebraic)
+            && continuous_algebraic::admissible_body(indices, equations, template)
+        {
+            FamilyInteriors::ContinuousAlgebraic
+        } else {
+            FamilyInteriors::Materialized
+        }
     }
 }
 
@@ -60,72 +172,6 @@ struct FamilyRefs {
 struct DependenceGraph {
     der_roots: FxHashSet<DefId>,
     assignment_refs: FxHashMap<DefId, FxHashSet<DefId>>,
-}
-
-/// Construct the only proof accepted by structured-family cheapening.
-pub(crate) fn prove_parameter_variability_families(
-    overlay: &ast::InstanceOverlay,
-) -> ParameterVariabilityFamilies {
-    let mut result = ParameterVariabilityFamilies::default();
-
-    for class_data in overlay.classes.values() {
-        let owner = class_data.instance_id;
-        let parameter_constants = parameter_constant_declarations(overlay, owner);
-        let mut families = Vec::new();
-        let mut dependence = DependenceGraph::default();
-
-        for inst_eq in &class_data.equations {
-            if let Some(family) = candidate_family(&inst_eq.equation) {
-                families.push(family);
-            }
-            collect_dependence(&inst_eq.equation, &[], &mut dependence);
-        }
-
-        let mut parameter_variability = FxHashSet::default();
-        loop {
-            let mut changed = false;
-            for family in &families {
-                changed |=
-                    classify_family(family, &parameter_constants, &mut parameter_variability);
-            }
-            if !changed {
-                break;
-            }
-        }
-
-        let reachable = derivative_reachable(&dependence);
-        for declaration in parameter_variability
-            .into_iter()
-            .filter(|declaration| reachable.contains(declaration))
-        {
-            result.insert(owner, declaration);
-        }
-    }
-
-    result
-}
-
-fn parameter_constant_declarations(
-    overlay: &ast::InstanceOverlay,
-    owner: InstanceId,
-) -> FxHashSet<DefId> {
-    overlay
-        .components
-        .values()
-        .filter(|component| component.owner_class_id == Some(owner))
-        .filter(|component| {
-            matches!(
-                component.variability,
-                Variability::Parameter(_) | Variability::Constant(_)
-            )
-        })
-        .filter_map(|component| {
-            component
-                .component_ref
-                .as_ref()
-                .map(rumoca_core::ComponentReference::target_def_id)
-        })
-        .collect()
 }
 
 fn classify_family(
@@ -226,22 +272,6 @@ fn derivative_reachable(graph: &DependenceGraph) -> FxHashSet<DefId> {
         }
     }
     reachable
-}
-
-pub(crate) fn is_proven_parameter_variability_assignment_body(
-    owner: InstanceId,
-    indices: &[ast::ForIndex],
-    equations: &[ast::Equation],
-    proof: &ParameterVariabilityFamilies,
-) -> bool {
-    candidate_family_parts(indices, equations).is_some_and(|family| {
-        family.all_references_resolved
-            && !family.lhs.is_empty()
-            && family
-                .lhs
-                .iter()
-                .all(|declaration| proof.contains(owner, *declaration))
-    })
 }
 
 fn candidate_family(equation: &ast::Equation) -> Option<FamilyRefs> {
@@ -406,26 +436,6 @@ impl Visitor for ReferenceCollector<'_> {
     }
 }
 
-/// Declarations a `der` equation of `equations` reads or defines: the
-/// derivative roots the parameter-variability proof also excludes from
-/// algebraic cheapening.
-pub(crate) fn derivative_declarations(equations: &[ast::InstanceEquation]) -> FxHashSet<DefId> {
-    let mut dependence = DependenceGraph::default();
-    for inst_eq in equations {
-        collect_dependence(&inst_eq.equation, &[], &mut dependence);
-    }
-    dependence.der_roots
-}
-
-/// The declarations a `for` family defines through indexed left-hand sides,
-/// or `None` when a body is not an indexed assignment or nested `for`.
-pub(crate) fn family_targets(
-    indices: &[ast::ForIndex],
-    equations: &[ast::Equation],
-) -> Option<FxHashSet<DefId>> {
-    candidate_family_parts(indices, equations).map(|family| family.lhs)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,10 +460,24 @@ mod tests {
     #[test]
     fn proof_membership_includes_class_occurrence() {
         let declaration = DefId::new(2);
-        let mut proof = ParameterVariabilityFamilies::default();
-        proof.insert(InstanceId::new(10), declaration);
-
-        assert!(proof.contains(InstanceId::new(10), declaration));
-        assert!(!proof.contains(InstanceId::new(11), declaration));
+        let class = InstanceId::new(10);
+        let other = InstanceId::new(11);
+        let local = ClassDeclarations {
+            continuous: vec![declaration],
+            ..Default::default()
+        };
+        let mut proofs = FamilyProofs::default();
+        proofs.collect_class(class, &local, &[]);
+        proofs.collect_class(other, &ClassDeclarations::default(), &[]);
+        assert!(
+            proofs
+                .algebraic
+                .contains(&VariableOccurrence::new(class, declaration))
+        );
+        assert!(
+            !proofs
+                .algebraic
+                .contains(&VariableOccurrence::new(other, declaration))
+        );
     }
 }

@@ -106,6 +106,7 @@ fn with_fallible(stream: &mut Stream, mut program: Vec<LinearOp>) -> Vec<LinearO
     let at = stream.next(program.len() + 1);
     let register = |stream: &mut Stream| stream.next(24) as Reg;
     let lookup = LinearOp::TableLookup {
+        quantity: rumoca_core::table_runtime::TableQuantity::Value,
         dst: register(stream),
         table_id: register(stream),
         column: register(stream),

@@ -692,12 +692,25 @@ fn render_methodology(
     let omc_workers = json_u64(timing, "workers_used");
     let ran = json_u64(timing, "batches_ran").unwrap_or(0);
     let total = json_u64(timing, "batches_total").unwrap_or(0);
+    let adjusted = records
+        .iter()
+        .filter(|r| {
+            inputs
+                .omc
+                .get(&r.model_name)
+                .and_then(|entry| entry.pointer("/comparison_reference/outcome/state"))
+                .and_then(Value::as_str)
+                == Some("trace")
+        })
+        .count();
     format!(
         "\n<details>\n<summary><strong>Methodology</strong></summary>\n\n\
          - Runner: image {}, environment {}, {} logical CPUs, {} physical cores; {} shard(s).\n\
          - Parallelism per shard: rumoca compile stage {}, rumoca simulations {}, OMC reference \
          compile and simulation {} (OMC threads {}); compile contention {}; simulation contention {}.\n\
          - Solver and tolerance: rumoca {}; OMC {}.\n\
+         - {adjusted} timed models use a separate OMC trace for accuracy. OMC timings and \
+         solver settings above come from the original run. Reference reruns are untimed.\n\
          - Output density: {}\n\
          - Initialization: {:.0}% of rumoca's simulation seconds; OMC's `timeSimulation` \
          includes its initialization.\n\

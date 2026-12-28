@@ -319,12 +319,9 @@ impl Frame<'_> {
         }
     }
 
-    /// Replay an `if` chain, keeping each branch's writes inside that branch.
-    ///
-    /// A local a branch assigns is observable only while that branch runs, so
-    /// it is unbound again on the way out: a later read of it would have a
-    /// value that depends on the branch taken, and the frame keeps only values
-    /// it can state exactly.
+    /// Replay each branch from the entry bindings. After the chain a local
+    /// has a value only if every exit supplies one, including the implicit
+    /// fallthrough when there is no `else`.
     fn conditional(
         &mut self,
         blocks: &[rumoca_core::StatementBlock],
@@ -332,50 +329,43 @@ impl Frame<'_> {
         span: Span,
         replayed: &mut Vec<rumoca_core::Statement>,
     ) -> Result<(), ToDaeError> {
-        let entry = self.values.clone();
-        let mut written = HashSet::new();
-        let mut cond_blocks = Vec::with_capacity(blocks.len());
+        let entry = std::mem::take(&mut self.values);
+        let mut branches = Vec::with_capacity(blocks.len());
         for block in blocks {
-            // Every branch condition of the chain is read in the state the
-            // chain was entered in, not in the state the previous branch left.
             self.values = entry.clone();
             let cond = self.substitute(&block.cond)?;
             let stmts = self.statements(&block.stmts)?;
-            written.extend(self.branch_writes(&entry));
-            cond_blocks.push(rumoca_core::StatementBlock { cond, stmts });
+            branches.push((
+                rumoca_core::StatementBlock { cond, stmts },
+                std::mem::take(&mut self.values),
+            ));
         }
-        let else_block = match fallback {
-            Some(statements) => {
-                self.values = entry.clone();
-                let replayed = self.statements(statements)?;
-                written.extend(self.branch_writes(&entry));
-                Some(replayed)
-            }
-            None => None,
-        };
         self.values = entry;
-        for name in written {
-            self.values.remove(&name);
-        }
-        if cond_blocks.iter().all(|block| block.stmts.is_empty())
+        let else_block = fallback.map(|body| self.statements(body)).transpose()?;
+        self.values.retain(|name, otherwise| {
+            let Some(choices) = branches
+                .iter()
+                .map(|(block, values)| Some((&block.cond, values.get(name)?)))
+                .collect::<Option<Vec<_>>>()
+            else {
+                return false;
+            };
+            if let Some(value) = conditional_selection(&choices, otherwise, span) {
+                *otherwise = value;
+            }
+            true
+        });
+        if branches.iter().all(|(block, _)| block.stmts.is_empty())
             && else_block.as_ref().is_none_or(|stmts| stmts.is_empty())
         {
             return Ok(());
         }
         replayed.push(rumoca_core::Statement::If {
-            cond_blocks,
+            cond_blocks: branches.into_iter().map(|(block, _)| block).collect(),
             else_block,
             span,
         });
         Ok(())
-    }
-
-    fn branch_writes(&self, entry: &HashMap<VarName, Expression>) -> Vec<VarName> {
-        self.values
-            .iter()
-            .filter(|(name, value)| entry.get(*name) != Some(*value))
-            .map(|(name, _)| name.clone())
-            .collect()
     }
 
     /// Unroll a `for` over its evaluated range (MLS §11.2.2).

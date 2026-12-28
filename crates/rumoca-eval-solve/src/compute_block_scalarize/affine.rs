@@ -115,7 +115,7 @@ pub(crate) fn validate_affine_stride_metadata(
                     stride.op_position,
                     base_ops.len(),
                     "LoadY, LoadP, or LoadSeed",
-                    Some(linear_op_name(op)),
+                    Some(op.kind_name()),
                     span,
                 ));
             }
@@ -147,7 +147,7 @@ pub(crate) fn validate_affine_stride_metadata(
                     stride.op_position,
                     base_ops.len(),
                     "Const",
-                    Some(linear_op_name(op)),
+                    Some(op.kind_name()),
                     span,
                 ));
             }
@@ -219,70 +219,6 @@ fn affine_stride_error(
         expected,
         actual,
         span,
-    }
-}
-
-fn linear_op_name(op: &LinearOp) -> &'static str {
-    match op {
-        LinearOp::Const { .. } => "Const",
-        LinearOp::LoadTime { .. } => "LoadTime",
-        LinearOp::LoadY { .. } | LinearOp::LoadP { .. } => {
-            if matches!(op, LinearOp::LoadY { .. }) {
-                "LoadY"
-            } else {
-                "LoadP"
-            }
-        }
-        LinearOp::LoadSeed { .. } => "LoadSeed",
-        LinearOp::LoadIndexedP { .. } => "LoadIndexedP",
-        LinearOp::LoadIndexedRegister { .. } => "LoadIndexedRegister",
-        LinearOp::LoadIndexedFoldCarried { .. } => "LoadIndexedFoldCarried",
-        LinearOp::LoadIndexedFoldCapture { .. } => "LoadIndexedFoldCapture",
-        LinearOp::LoadIndexedSeed { .. } => "LoadIndexedSeed",
-        LinearOp::LoadFoldCarried { .. } => "LoadFoldCarried",
-        LinearOp::LoadFoldIndex { .. } => "LoadFoldIndex",
-        LinearOp::LoadFoldCapture { .. } => "LoadFoldCapture",
-        LinearOp::LoadFunctionConditionalCapture { .. } => "LoadFunctionConditionalCapture",
-        LinearOp::LoadFunctionConditionalCaptureRange { .. } => {
-            "LoadFunctionConditionalCaptureRange"
-        }
-        LinearOp::Move { .. } => "Move",
-        LinearOp::Unary { .. } => "Unary",
-        LinearOp::Binary { .. } => "Binary",
-        LinearOp::Compare { .. } => "Compare",
-        LinearOp::Select { .. } => "Select",
-        LinearOp::StoreOutputFoldTensorUpdate { .. } => "StoreOutputFoldTensorUpdate",
-        LinearOp::StoreOutputFunctionFold { .. } => "StoreOutputFunctionFold",
-        LinearOp::StoreOutputRange { .. } => "StoreOutputRange",
-        LinearOp::StoreOutput { .. } => "StoreOutput",
-        LinearOp::LinearSolveComponent { .. } => "LinearSolveComponent",
-        LinearOp::DotProduct { .. } => "DotProduct",
-        LinearOp::MatrixMultiply { .. } => "MatrixMultiply",
-        LinearOp::TensorBinary { .. } => "TensorBinary",
-        LinearOp::TensorIntegerPower { .. } => "TensorIntegerPower",
-        LinearOp::TensorCross { .. } => "TensorCross",
-        LinearOp::TensorTranspose { .. } => "TensorTranspose",
-        LinearOp::TensorConcatenate { .. } => "TensorConcatenate",
-        LinearOp::TensorUpdate { .. } => "TensorUpdate",
-        LinearOp::TensorFill { .. } => "TensorFill",
-        LinearOp::TensorIdentity { .. } => "TensorIdentity",
-        LinearOp::TensorLoad { .. } => "TensorLoad",
-        LinearOp::TableBounds { .. } => "TableBounds",
-        LinearOp::TableLookup { .. } => "TableLookup",
-        LinearOp::TableLookupSlope { .. } => "TableLookupSlope",
-        LinearOp::TableNextEvent { .. } => "TableNextEvent",
-        LinearOp::RandomInitialState { .. } => "RandomInitialState",
-        LinearOp::RandomResult { .. } => "RandomResult",
-        LinearOp::RandomState { .. } => "RandomState",
-        LinearOp::ImpureRandomInit { .. } => "ImpureRandomInit",
-        LinearOp::ImpureRandom { .. } => "ImpureRandom",
-        LinearOp::ImpureRandomInteger { .. } => "ImpureRandomInteger",
-        LinearOp::FunctionFold { .. } => "FunctionFold",
-        LinearOp::GuardedFunctionFold { .. } => "GuardedFunctionFold",
-        LinearOp::FunctionConditional { .. } => "FunctionConditional",
-        LinearOp::PureCall { .. } => "PureCall",
-        LinearOp::PureCallObservation { .. } => "PureCallObservation",
-        LinearOp::PureCallDirectional { .. } => "PureCallDirectional",
     }
 }
 

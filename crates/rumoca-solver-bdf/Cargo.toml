@@ -7,10 +7,14 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[features]
+automatic = ["dep:rumoca-solver-rk45"]
+
 [dependencies]
 # The backend implements only rumoca-solver's FMI ME numerical-plugin
 # interface; simulation orchestration and model construction live upstream.
 rumoca-solver = { workspace = true, features = ["sparse-linalg"] }
+rumoca-solver-rk45 = { workspace = true, optional = true }
 
 [[example]]
 name = "rumoca-bdf-benchmark"

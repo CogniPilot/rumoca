@@ -40,6 +40,145 @@ fn simulate_source(model: &str, source: &str) -> Result<(), String> {
 }
 
 #[test]
+fn a_when_assertion_observes_the_final_call_results() {
+    let source = r#"
+function Evaluate
+  input Real x;
+  output Integer status;
+  output Real y;
+algorithm
+  status := if x > 0.5 then 4 else 3;
+  y := 2*x;
+end Evaluate;
+model CallCheck
+  Integer status(start = -1, fixed = true);
+  discrete Real y(start = -1, fixed = true);
+algorithm
+  when terminal() then
+    if time > 0.5 then
+      (status, y) := Evaluate(time);
+      assert(status == 4 and y > 1, "unexpected status " + String(status));
+    end if;
+  end when;
+end CallCheck;
+"#;
+    simulate_source("CallCheck", source).expect("the assertion sees both final values");
+    let wrong = source.replace("status == 4", "status == 3");
+    let error =
+        simulate_source("CallCheck", &wrong).expect_err("the assertion runs at termination");
+    assert!(error.contains("unexpected status 4"), "{error}");
+}
+
+#[test]
+fn an_assertion_cannot_observe_a_value_changed_later_in_the_event() {
+    for operand in [
+        r#"x == 1, "first""#,
+        r#"time >= 0, "x=" + String(x)"#,
+        r#"change(x), "change""#,
+    ] {
+        let source = format!(
+            r#"
+model Probe
+  Integer x(start=0, fixed=true);
+algorithm
+  when initial() then
+    x := 1;
+    if time >= 0 then
+      assert({operand});
+    end if;
+    x := 2;
+  end when;
+end Probe;
+"#
+        );
+        let error = Compiler::new()
+            .model("Probe")
+            .compile_str(&source, "Probe.mo")
+            .expect_err("the event action has no intermediate coordinate");
+        assert!(
+            format!("{error:?}").contains("sequential read"),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_sampled_assertion_reads_the_previous_count_before_its_update() {
+    let source = r#"
+model SampledHistory
+  Integer count(start=0, fixed=true);
+algorithm
+  when sample(0.25, 0.25) then
+    if time > 0.25 then
+      assert(pre(count) + 1 == integer(4*time), "previous count " + String(pre(count)));
+    end if;
+    count := pre(count) + 1;
+  end when;
+end SampledHistory;
+"#;
+    simulate_source("SampledHistory", source).unwrap();
+    let wrong = source.replace("pre(count) + 1 ==", "pre(count) ==");
+    let error = simulate_source("SampledHistory", &wrong).unwrap_err();
+    assert!(error.contains("previous count 1"), "{error}");
+}
+
+#[test]
+fn only_a_sampled_targets_own_pre_can_read_through_a_later_write() {
+    for (trigger, operand) in [
+        ("sample(0.25, 0.25)", "count == 0"),
+        ("sample(0.25, 0.25)", "change(count)"),
+        ("sample(0.25, 0.25)", "a[pre(count) + count] == 0"),
+        ("time >= 0.25", "pre(count) == 0"),
+    ] {
+        let source = format!(
+            r#"
+model Probe
+  Integer count(start=0, fixed=true);
+  parameter Integer a[2] = {{0, 1}};
+algorithm
+  when {trigger} then
+    assert({operand}, "wrong pass");
+    count := 1;
+  end when;
+end Probe;
+"#
+        );
+        let error = Compiler::new()
+            .model("Probe")
+            .compile_str(&source, "Probe.mo")
+            .expect_err("a current read or ordinary event history has no entry slot");
+        assert!(
+            format!("{error:?}").contains("sequential read"),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_when_assertion_cannot_reconstruct_the_activating_pass_from_settled_history() {
+    let source = r#"
+model Previous
+  Integer x(start=0, fixed=true);
+algorithm
+  when time >= 0.5 then
+    x := 1;
+    assert(pre(x) == 0, "expected the entry value");
+  end when;
+end Previous;
+"#;
+    for history in ["pre(x) == 0", "change(x)"] {
+        let error = Compiler::new()
+            .model("Previous")
+            .compile_str(&source.replace("pre(x) == 0", history), "Previous.mo")
+            .expect_err("the later event pass has already advanced pre(x)");
+        assert!(
+            format!("{error:?}").contains("activating pass"),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
 fn an_assert_in_a_taken_branch_stops_the_run() {
     for section in SECTIONS {
         let error = simulate(

@@ -137,7 +137,7 @@ pub(super) fn lower_separated_array_sum_model_algorithm<'dae>(
     let contribution = lower_expression_scoped(
         lowering.construction,
         LoweringSymbols {
-            values: Some(&values),
+            values: Some(ScopedValues::Current(&values)),
             ..symbols
         },
         &binders,

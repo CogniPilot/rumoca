@@ -15,7 +15,7 @@ mod function_scopes;
 pub(crate) mod initial_parameters;
 mod model_conditionals;
 mod runtime_quotients;
-pub use model_conditionals::{ModelArm, ModelConditional};
+pub use model_conditionals::{ModelArm, ModelConditional, ModelConditionalKind};
 pub(crate) mod scoped_conditionals;
 mod storage;
 mod value_types;
@@ -208,7 +208,9 @@ pub(crate) use construction_checks::{
 /// 60 adds the positional `runtime_axes` column to value types. Fixed shapes
 /// encode `None`. Runtime descriptors carry their declared axis constraints.
 /// 61 carries the binary scale of each exact periodic sample interval.
-pub const DAE_SCHEMA_VERSION: u16 = 61;
+/// 62 preserves the target of a directed discrete Real when-assignment.
+/// 63 distinguishes logical operands from explicit conditional arms.
+pub const DAE_SCHEMA_VERSION: u16 = 63;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;

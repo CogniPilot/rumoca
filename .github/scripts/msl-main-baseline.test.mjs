@@ -196,6 +196,17 @@ test('job conditions: closed PRs skip everything, pushes skip only the lookup, m
   }
 });
 
+test('the parity run and its refresh cover the same complete set of stripes', () => {
+  const ci = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  const shards = job(ci, 'msl-shards');
+  const indices = JSON.parse(shards.match(/^ +shard: (\[.*\])$/m)[1]);
+  assert.ok(indices.length > 0);
+  assert.deepEqual(indices, indices.map((_, i) => i + 1));
+  const stripe = '${{ matrix.shard }}/${{ strategy.job-total }}';
+  const runs = [...shards.matchAll(/^ +--shard (.*?) \\$/gm)];
+  assert.deepEqual(runs.map(match => match[1]), [stripe, stripe]);
+});
+
 test('each shard re-measures on its own runner from the one lookup', () => {
   const ci = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
   const shards = job(ci, 'msl-shards');

@@ -1,5 +1,7 @@
 //! Native interpolation and table events shared by DAE and Solve evaluation.
 
+pub mod akima;
+
 use crate::ExternalTableData;
 
 const NO_NEXT_TIME_EVENT: f64 = f64::MAX;
@@ -107,15 +109,50 @@ pub fn eval_table_bound_value_in(
         .map(|(min, upper)| if max { upper } else { min })
 }
 
+/// Quantity read from the active interval of an external table.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum TableQuantity {
+    Value,
+    Slope,
+    Curvature,
+}
+
+impl TableQuantity {
+    /// The table and column are discrete. Only the abscissa has a tangent.
+    #[must_use]
+    pub const fn derivative(self) -> Option<Self> {
+        match self {
+            Self::Value => Some(Self::Slope),
+            Self::Slope => Some(Self::Curvature),
+            Self::Curvature => None,
+        }
+    }
+
+    pub fn evaluate(
+        self,
+        table_id: f64,
+        column: f64,
+        x: f64,
+        tables: &[ExternalTableData],
+    ) -> Result<f64, TableRuntimeError> {
+        let table = lookup_external_table(table_id, tables)?;
+        let column = table_col_index(table, column)?;
+        let result = eval_table_1d_lookup(table, column, x)?;
+        Ok(match self {
+            Self::Value => result.value,
+            Self::Slope => result.slope,
+            Self::Curvature => result.curvature,
+        })
+    }
+}
+
 pub fn eval_table_lookup_value_in(
     table_id: f64,
     col_arg: f64,
     x: f64,
     tables: &[ExternalTableData],
 ) -> Result<f64, TableRuntimeError> {
-    let table = lookup_external_table(table_id, tables)?;
-    let col_idx = table_col_index(table, col_arg)?;
-    Ok(eval_table_1d_lookup(table, col_idx, x)?.value)
+    TableQuantity::Value.evaluate(table_id, col_arg, x, tables)
 }
 
 pub fn eval_table_lookup_slope_value_in(
@@ -124,9 +161,7 @@ pub fn eval_table_lookup_slope_value_in(
     x: f64,
     tables: &[ExternalTableData],
 ) -> Result<f64, TableRuntimeError> {
-    let table = lookup_external_table(table_id, tables)?;
-    let col_idx = table_col_index(table, col_arg)?;
-    Ok(eval_table_1d_lookup(table, col_idx, x)?.slope)
+    TableQuantity::Slope.evaluate(table_id, col_arg, x, tables)
 }
 
 pub fn eval_table_curvature(
@@ -135,9 +170,7 @@ pub fn eval_table_curvature(
     x: f64,
     tables: &[ExternalTableData],
 ) -> Result<f64, TableRuntimeError> {
-    let table = lookup_external_table(table_id, tables)?;
-    let col_idx = table_col_index(table, col_arg)?;
-    Ok(eval_table_1d_lookup(table, col_idx, x)?.curvature)
+    TableQuantity::Curvature.evaluate(table_id, col_arg, x, tables)
 }
 
 pub fn eval_time_table_next_event_value_in(
@@ -370,7 +403,7 @@ fn eval_table_1d_lookup(
     // secants; ModelicaStandardTables.c falls back to linear segments for a
     // two-row table, so a shorter table keeps the linear path below.
     if table.smoothness == 2 && table.data.len() >= 3 {
-        return eval_akima_1d(table, output_col, x_real, k, out_of_range, preserve_slope);
+        return akima::evaluate(table, output_col, x_real, k, out_of_range, preserve_slope);
     }
 
     let slope = (y1 - y0) / (x1 - x0);
@@ -379,142 +412,6 @@ fn eval_table_1d_lookup(
         curvature: 0.0,
         slope: if preserve_slope { slope } else { 0.0 },
     })
-}
-
-/// Evaluate a 1D table with `ContinuousDerivative` smoothness (the Akima cubic
-/// Hermite spline), bit-matching ModelicaStandardTables.c `akimaSpline1DInit`
-/// together with `CombiTable1D_getValue`/`getDerValue`.
-///
-/// The knot derivatives are Akima slopes computed from the surrounding secant
-/// slopes. Two synthetic secants are fabricated beyond each end (extrapolating
-/// the boundary secants with `3*d[2]-2*d[3]`, `2*d[2]-d[3]` on the left and the
-/// mirror pair on the right) so the first and last knot derivatives are
-/// defined. When the two secant differences around a knot both vanish, the
-/// slope is their unweighted average, matching the exact divide-by-zero guard
-/// in the C runtime. Inside an interval the value is the cubic Hermite
-/// polynomial of the two knot values and the two Akima knot slopes, and the
-/// returned slope is that cubic's analytic derivative so the solver Jacobian
-/// stays consistent with the value.
-///
-/// Out-of-range abscissae follow the same rules as the C runtime: under
-/// `LastTwoPoints` the boundary tangent is continued (a line through the
-/// boundary knot with the Akima boundary slope), and under a holding mode the
-/// boundary knot value is held with a zero slope.
-fn eval_akima_1d(
-    table: &ExternalTableData,
-    output_col: usize,
-    x: f64,
-    segment: usize,
-    out_of_range: bool,
-    preserve_slope: bool,
-) -> Result<TableLookupResult, TableRuntimeError> {
-    let n = table.data.len();
-    let mut xs = Vec::with_capacity(n);
-    let mut ys = Vec::with_capacity(n);
-    for row in 0..n {
-        xs.push(table_row_x(table, row)?);
-        ys.push(table_row_value(table, row, output_col)?);
-    }
-    let slopes = akima_knot_slopes(&xs, &ys);
-    let x_min = xs[0];
-    let x_max = xs[n - 1];
-
-    // LastTwoPoints extrapolation continues the boundary tangent: a line through
-    // the boundary knot whose gradient is the Akima boundary slope, exactly as
-    // `CombiTable1D_getValue` does for AKIMA_C1 under LAST_TWO_POINTS. `x` here
-    // is the untransformed abscissa, so a strictly outside value is either below
-    // the first knot (LEFT) or above the last knot (RIGHT).
-    if out_of_range && preserve_slope {
-        if x < x_min {
-            let (_, _, c2) = akima_interval_coeffs(&xs, &ys, &slopes, 0);
-            return Ok(TableLookupResult {
-                value: ys[0] + c2 * (x - x_min),
-                curvature: 0.0,
-                slope: c2,
-            });
-        }
-        let last = n - 2;
-        let (c0, c1, c2) = akima_interval_coeffs(&xs, &ys, &slopes, last);
-        let v = x_max - xs[last];
-        let slope = (3.0 * c0 * v + 2.0 * c1) * v + c2;
-        return Ok(TableLookupResult {
-            value: ys[n - 1] + slope * (x - x_max),
-            curvature: 0.0,
-            slope,
-        });
-    }
-
-    // In-table, or an abscissa a holding mode has already clamped to a boundary
-    // knot: evaluate the interval cubic in local coordinates. A held abscissa
-    // reports a zero slope (`preserve_slope` is false) while its clamped value
-    // still resolves to the boundary knot through the cubic.
-    let (c0, c1, c2) = akima_interval_coeffs(&xs, &ys, &slopes, segment);
-    let v = x - xs[segment];
-    let value = ys[segment] + ((c0 * v + c1) * v + c2) * v;
-    let slope = if preserve_slope {
-        (3.0 * c0 * v + 2.0 * c1) * v + c2
-    } else {
-        0.0
-    };
-    let curvature = if preserve_slope {
-        6.0 * c0 * v + 2.0 * c1
-    } else {
-        0.0
-    };
-    Ok(TableLookupResult {
-        value,
-        slope,
-        curvature,
-    })
-}
-
-/// The Akima first-order derivative at every knot of one table column.
-///
-/// Mirrors the divided-difference array of `akimaSpline1DInit`: the interior
-/// entries hold the interval secant slopes and four fabricated entries
-/// extrapolate them past each boundary, so the weighted Akima average is
-/// defined at the first and last knots.
-fn akima_knot_slopes(xs: &[f64], ys: &[f64]) -> Vec<f64> {
-    let n = xs.len();
-    // The caller guarantees at least three knots, so every fabricated boundary
-    // secant references a genuine interior secant.
-    let mut d = vec![0.0_f64; n + 3];
-    for i in 0..n - 1 {
-        d[i + 2] = (ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]);
-    }
-    d[0] = 3.0 * d[2] - 2.0 * d[3];
-    d[1] = 2.0 * d[2] - d[3];
-    d[n + 1] = 2.0 * d[n] - d[n - 1];
-    d[n + 2] = 3.0 * d[n] - 2.0 * d[n - 1];
-
-    let mut slopes = Vec::with_capacity(n);
-    for j in 0..n {
-        let right = (d[j + 3] - d[j + 2]).abs();
-        let left = (d[j + 1] - d[j]).abs();
-        let denom = right + left;
-        let slope = if denom > 0.0 {
-            let a = left / denom;
-            (1.0 - a) * d[j + 1] + a * d[j + 2]
-        } else {
-            0.5 * d[j + 1] + 0.5 * d[j + 2]
-        };
-        slopes.push(slope);
-    }
-    slopes
-}
-
-/// The cubic Hermite coefficients `(c0, c1, c2)` of the interval starting at
-/// knot `i`, expressed in the local coordinate `v = x - xs[i]` so that
-/// `value = ys[i] + ((c0*v + c1)*v + c2)*v`. This reproduces the coefficient
-/// arithmetic of `akimaSpline1DInit` exactly.
-fn akima_interval_coeffs(xs: &[f64], ys: &[f64], slopes: &[f64], i: usize) -> (f64, f64, f64) {
-    let dx = xs[i + 1] - xs[i];
-    let secant = (ys[i + 1] - ys[i]) / dx;
-    let c2 = slopes[i];
-    let c2_next = slopes[i + 1];
-    let c1 = (3.0 * secant - 2.0 * c2 - c2_next) / dx;
-    let c0 = (c2 + c2_next - 2.0 * secant) / (dx * dx);
-    (c0, c1, c2)
 }
 
 fn lookup_segment_index(

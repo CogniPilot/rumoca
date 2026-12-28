@@ -160,6 +160,8 @@ impl<'a> FunctionOverrideExpressionRewriter<'a> {
         if reference_targets_function_local_def(name, self.ctx) {
             return (name.clone(), args);
         }
+        let exposed = self.exposed_callee(name);
+        let name = exposed.as_ref().unwrap_or(name);
         let rewrite = match resolve_exact_function_rewrite(name, is_constructor, self.ctx, span) {
             Ok(Some(rewrite)) => rewrite,
             Ok(None) => return (name.clone(), args),
@@ -195,6 +197,8 @@ impl<'a> FunctionOverrideExpressionRewriter<'a> {
         if !names_function {
             return arg;
         }
+        let exposed = self.exposed_callee(name);
+        let name = exposed.as_ref().unwrap_or(name);
         match resolve_exact_function_rewrite(name, false, self.ctx, *span) {
             Ok(Some(rewrite)) => Expression::VarRef {
                 name: rewritten_selected_function_reference(name, &rewrite, self.ctx.class_index),
@@ -207,6 +211,12 @@ impl<'a> FunctionOverrideExpressionRewriter<'a> {
                 arg
             }
         }
+    }
+
+    fn exposed_callee(&self, name: &rumoca_core::Reference) -> Option<rumoca_core::Reference> {
+        self.ctx
+            .selected_packages?
+            .expose_callee(self.ctx.tree, self.ctx.class_index, name)
     }
 
     fn rewrite_selected_call(

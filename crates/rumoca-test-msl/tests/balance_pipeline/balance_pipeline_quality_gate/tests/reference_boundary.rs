@@ -320,16 +320,35 @@ fn the_v26_boundary_adds_only_the_actuator_with_noise_comparator_limitation() {
 }
 
 #[test]
-fn the_v27_to_v29_boundaries_return_only_verified_models_to_strict_comparison() {
+fn verified_reference_recoveries_return_only_strict_high_models_to_comparison() {
     let baseline =
         load_msl_quality_baseline(&msl_quality_baseline_path()).expect("load checked baseline");
     let mut link = boundary_to(
         baseline
             .reference_boundary_migration
             .expect("checked boundary chain"),
-        29,
+        MSL_QUALITY_GATE_VERSION,
     );
-    for (version, before, after) in [(29, 40, 39), (28, 42, 40), (27, 70, 42)] {
+    for (version, before, after) in [
+        (44, 6, 5),
+        (43, 7, 6),
+        (42, 8, 7),
+        (41, 9, 8),
+        (40, 12, 9),
+        (39, 13, 12),
+        (38, 14, 13),
+        (37, 15, 14),
+        (36, 16, 15),
+        (35, 18, 16),
+        (34, 20, 18),
+        (33, 22, 20),
+        (32, 24, 22),
+        (31, 33, 24),
+        (30, 39, 33),
+        (29, 40, 39),
+        (28, 42, 40),
+        (27, 70, 42),
+    ] {
         assert_exclusions_balance(&link);
         assert_eq!(link.metric.to_quality_gate_version, version);
         assert_eq!(link.metric.from_quality_gate_version, version - 1);

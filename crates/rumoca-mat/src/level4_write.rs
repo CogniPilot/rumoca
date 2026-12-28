@@ -1,6 +1,6 @@
 //! Encode one real numeric matrix as a complete MAT v4 file.
 
-use super::LEVEL4_HEADER_LEN;
+use super::level4::LEVEL4_HEADER_LEN;
 
 /// A matrix cannot be represented by the MAT v4 writer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

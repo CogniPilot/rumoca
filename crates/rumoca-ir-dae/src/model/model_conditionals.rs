@@ -6,6 +6,17 @@
 use super::*;
 use crate::UnaryOperator;
 
+/// Scalar logical operators select values like `if`, but have independent
+/// primitive event relations (MLS §§3.3, 8.5). The checked close verifies
+/// the short-circuit value and the type of the other operand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelConditionalKind {
+    If,
+    And,
+    Or,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ModelConditionalEntry {
     pub(crate) condition: u32,
@@ -18,11 +29,32 @@ pub(crate) struct ModelConditionalEntry {
 /// Private proof issued by the checked close, consumed by the frozen view.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ClosedModelConditional {
+    logical: Option<LogicalOperand>,
     pub(super) condition: u32,
     pub(super) arms: [u32; 2],
     pub(super) expression: u32,
     pub(super) provenance: DaeProvenance,
     pub(super) guard_operations: [Option<u32>; 3],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LogicalOperand {
+    short_circuit: bool,
+    rhs: u32,
+}
+
+impl ClosedModelConditional {
+    pub(super) fn kind(&self) -> ModelConditionalKind {
+        match self.logical {
+            None => ModelConditionalKind::If,
+            Some(operand) if operand.short_circuit => ModelConditionalKind::Or,
+            Some(_) => ModelConditionalKind::And,
+        }
+    }
+
+    pub(super) fn logical_rhs(&self) -> Option<u32> {
+        self.logical.map(|operand| operand.rhs)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -260,7 +292,17 @@ impl<'dae> DaeConstruction<'dae> {
         owner: ModelConditional<'dae>,
         values: [ExprId<'dae>; 2],
     ) -> Result<ExprId<'dae>, DaeConstructionError> {
-        self.expressions(|expressions| expressions.finish_model_conditional(owner, values))
+        self.finish_model_selection(owner, values, ModelConditionalKind::If)
+    }
+
+    /// Close and check the two arms of a source selection.
+    pub fn finish_model_selection(
+        &mut self,
+        owner: ModelConditional<'dae>,
+        values: [ExprId<'dae>; 2],
+        kind: ModelConditionalKind,
+    ) -> Result<ExprId<'dae>, DaeConstructionError> {
+        self.expressions(|expressions| expressions.finish_model_selection(owner, values, kind))
     }
 }
 
@@ -366,6 +408,15 @@ impl<'storage, 'dae> Expressions<'storage, 'dae> {
         owner: ModelConditional<'dae>,
         values: [ExprId<'dae>; 2],
     ) -> Result<ExprId<'dae>, DaeConstructionError> {
+        self.finish_model_selection(owner, values, ModelConditionalKind::If)
+    }
+
+    fn finish_model_selection(
+        &mut self,
+        owner: ModelConditional<'dae>,
+        values: [ExprId<'dae>; 2],
+        kind: ModelConditionalKind,
+    ) -> Result<ExprId<'dae>, DaeConstructionError> {
         let entry = self.storage.model_conditionals[owner.owner as usize].clone();
         if self.storage.active_function_boundary {
             return Err(DaeConstructionError::InvalidModelActivationScope {
@@ -395,6 +446,9 @@ impl<'storage, 'dae> Expressions<'storage, 'dae> {
                 });
             }
         }
+        let logical = self
+            .storage
+            .logical_operand(kind, values, entry.provenance)?;
         self.storage.closing_model_conditional = Some(owner.owner);
         let result = self
             .at(entry.provenance)
@@ -403,6 +457,7 @@ impl<'storage, 'dae> Expressions<'storage, 'dae> {
         let result = result?;
         self.storage.model_conditionals[owner.owner as usize].closed =
             Some(ClosedModelConditional {
+                logical,
                 condition: entry.condition,
                 arms: entry.arms,
                 expression: result.index(),
@@ -502,6 +557,33 @@ impl<'storage, 'dae> Expressions<'storage, 'dae> {
 }
 
 impl Storage {
+    fn logical_operand(
+        &self,
+        kind: ModelConditionalKind,
+        [yes, no]: [ExprId<'_>; 2],
+        at: DaeProvenance,
+    ) -> Result<Option<LogicalOperand>, DaeConstructionError> {
+        let (short_circuit, literal, rhs) = match kind {
+            ModelConditionalKind::If => return Ok(None),
+            ModelConditionalKind::And => (false, no, yes),
+            ModelConditionalKind::Or => (true, yes, no),
+        };
+        let ty = self.expr_type(rhs, at)?;
+        if !ty.is_scalar()
+            || ty.scalar_type() != ScalarType::Boolean
+            || !matches!(
+                self.expressions.nodes.get(literal.index() as usize),
+                Some(ExprNode::Literal(DaeLiteral::Boolean(value))) if *value == short_circuit
+            )
+        {
+            return Err(DaeConstructionError::InvalidExpressionForm { span: at.span() });
+        }
+        Ok(Some(LogicalOperand {
+            short_circuit,
+            rhs: rhs.index(),
+        }))
+    }
+
     fn validate_model_guards<'dae>(
         &self,
         condition: ExprId<'dae>,

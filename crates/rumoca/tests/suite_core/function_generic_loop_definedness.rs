@@ -157,6 +157,29 @@ model Blocks
 equation
   y = blocks(u, 2, 2);
 end Blocks;
+
+function fillWords
+  input Real u;
+  input Integer bits;
+  output Real y[integer(2^bits), 2];
+algorithm
+  for i in 1:2^bits loop
+    for j in 1:2 loop
+      if u > 0 then
+        y[integer(i), j] := u + 10*i + j;
+      else
+        y[integer(i), j] := u - 10*i - j;
+      end if;
+    end for;
+  end for;
+end fillWords;
+
+model Words
+  input Real u = 1.0;
+  output Real y[4,2];
+equation
+  y = fillWords(u, 2);
+end Words;
 "#;
 
 fn values(model: &str, names: &[&str]) -> Vec<f64> {
@@ -190,6 +213,26 @@ fn vector(name: &str, count: usize) -> Vec<String> {
 fn read(model: &str, count: usize) -> Vec<f64> {
     let names = vector("y", count);
     values(model, &names.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+#[test]
+fn integer_of_a_binder_preserves_its_exact_writes() {
+    let names = ["y[1,1]", "y[1,2]", "y[2,2]", "y[3,1]", "y[4,2]"];
+    assert_eq!(values("Words", &names), [12.0, 13.0, 23.0, 32.0, 43.0]);
+}
+
+#[test]
+fn integer_of_a_fractional_subscript_cannot_certify_full_coverage() {
+    let source = MODELS.replace("integer(i), j", "integer(0.5 * i + 1), j");
+    let error = Compiler::new()
+        .model("Words")
+        .compile_str(&source, "FractionalWords.mo")
+        .map(|_| ())
+        .expect_err("the fourth row has no writer");
+    assert!(
+        error.to_string().contains("function element assignment"),
+        "{error}"
+    );
 }
 
 #[test]

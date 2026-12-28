@@ -122,11 +122,14 @@ fn simulation_parity_cache_requires_runtime_and_trace_metrics() {
     let mut first_shard_says_none = assertion_failure("ModelicaTest.AssertDemo");
     first_shard_says_none["pipeline_progress"] = json!({ "omc_assertion_failure_models": 0 });
     assert_cache_metric_check(&path, first_shard_says_none, false);
-    // The tracked list records this one's failure as a reference failure.
-    assert_cache_metric_check(&path, assertion_failure(HEATING_SYSTEM), true);
+    assert_cache_metric_check(&path, assertion_failure(HEATING_SYSTEM), false);
+    assert_cache_metric_check(&path, assertion_failure(DC_BRAKING), false);
+    assert_cache_metric_check(&path, assertion_failure(COUNTER), true);
 }
 
 const HEATING_SYSTEM: &str = "Modelica.Fluid.Examples.HeatingSystem";
+const DC_BRAKING: &str = "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_DCBraking";
+const COUNTER: &str = "Modelica.Electrical.Digital.Examples.Counter";
 
 fn assertion_parity(count: usize, models: &[&str]) -> MslParityGateInput {
     MslParityGateInput {
@@ -216,40 +219,24 @@ fn only_a_tracked_reference_failure_excuses_an_omc_assertion() {
     );
 }
 
-/// The tracked list excuses HeatingSystem and nothing else in its kind's place.
 #[test]
-fn the_tracked_list_excuses_heating_system_as_a_reference_failure() {
+fn a_model_assertion_is_not_excused_by_a_solver_retry() {
     let tracked = tracked_trace_exceptions().expect("tracked exceptions");
-    assert_eq!(
-        omc_assertion_failure_refusal(&assertion_parity(1, &[HEATING_SYSTEM]), &tracked),
-        None
-    );
-    assert!(
-        omc_assertion_failure_refusal(
-            &assertion_parity(1, &["Modelica.Fluid.Examples.HeatingSystemUntracked"]),
-            &tracked
-        )
-        .is_some()
-    );
+    for model in [HEATING_SYSTEM, DC_BRAKING] {
+        assert!(omc_assertion_failure_refusal(&assertion_parity(1, &[model]), &tracked).is_some());
+    }
 }
 
-/// The tracked list excuses the DC braking machine, whose OMC run stops on an
-/// assertion right after initialization, and no other machine example with it.
 #[test]
-fn the_tracked_list_excuses_dc_braking_as_a_reference_failure() {
-    const DC_BRAKING: &str =
-        "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_DCBraking";
+fn a_tracked_reference_failure_is_specific_to_the_exact_model() {
     let tracked = tracked_trace_exceptions().expect("tracked exceptions");
     assert_eq!(
-        omc_assertion_failure_refusal(&assertion_parity(1, &[DC_BRAKING]), &tracked),
+        omc_assertion_failure_refusal(&assertion_parity(1, &[COUNTER]), &tracked),
         None
     );
     assert!(
         omc_assertion_failure_refusal(
-            &assertion_parity(
-                1,
-                &["Modelica.Electrical.Machines.Examples.InductionMachines.IMC_Initialize"]
-            ),
+            &assertion_parity(1, &["Modelica.Electrical.Digital.Examples.Counter3"]),
             &tracked
         )
         .is_some()
@@ -475,9 +462,11 @@ fn simulation_parity_cache_carries_and_validates_the_declared_tight_reference() 
     let active_path = first_results.join("omc_simulation_reference.json");
     let cache_path = temp.path().join("cache/simulation/key.json");
     let relative_trace = Path::new("sim_traces/omc/A.json");
+    let comparison = Path::new("sim_traces/omc/A.reference.json");
     let relative_tight = Path::new("sim_traces/omc/A.tight.json");
     fs::create_dir_all(first_results.join("sim_traces/omc")).expect("mkdir trace dir");
     fs::write(first_results.join(relative_trace), b"omc trace bytes").expect("write OMC trace");
+    fs::write(first_results.join(comparison), b"comparison").expect("write comparison");
     fs::write(first_results.join(relative_tight), b"tight trace bytes").expect("write tight trace");
     write_omc_init_xml(&first_results, "A", OMC_INIT_XML);
     fs::write(
@@ -491,6 +480,9 @@ fn simulation_parity_cache_carries_and_validates_the_declared_tight_reference() 
                 "A": {
                     "status": "success",
                     "trace_file": "sim_traces/omc/A.json",
+                    "comparison_reference": {
+                        "outcome": { "state": "trace", "file": "sim_traces/omc/A.reference.json", "tolerance": 1e-8 }
+                    },
                     "tight_reference": {
                         "state": "trace",
                         "file": "sim_traces/omc/A.tight.json",
@@ -508,6 +500,10 @@ fn simulation_parity_cache_carries_and_validates_the_declared_tight_reference() 
     let second_active_path = second_results.join("omc_simulation_reference.json");
     materialize_simulation_parity_cache_entry(&cache_path, &second_active_path)
         .expect("materialize parity cache with its tight reference");
+    assert_eq!(
+        fs::read(second_results.join(comparison)).unwrap(),
+        b"comparison"
+    );
     assert_eq!(
         fs::read(second_results.join(relative_tight)).expect("read restored tight trace"),
         b"tight trace bytes"

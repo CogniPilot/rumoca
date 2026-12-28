@@ -15,6 +15,7 @@
 //! Simulation", Springer 2006, chapter 7. Choosing a minimum tear set is
 //! NP-hard, which is why every implementation including this one is greedy.
 
+mod causal_paths;
 #[cfg(test)]
 mod cost_tests;
 
@@ -219,7 +220,11 @@ pub fn tear_algebraic_loop(n: usize, eq_unknowns: &[HashSet<usize>]) -> Option<T
 /// exactly. Genuinely implicit equations therefore remain tear residuals.
 /// Compare the complete plans from immediate causal progress and variable
 /// degree priorities; local connector progress can increase the final tear set.
-/// Equal-sized candidates retain the immediate-progress plan.
+/// A variable with no proven isolator must be a tear in every valid plan.
+/// Seeding those tears can avoid unnecessary guesses earlier in the search.
+/// Preserve a direct residual if seeding would leave every reduced
+/// coefficient dependent on multiple indirect paths. Otherwise prefer
+/// the smaller complete plan, retaining the earlier one on ties.
 pub fn tear_algebraic_loop_with_causal_candidates(
     n: usize,
     eq_unknowns: &[HashSet<usize>],
@@ -232,33 +237,61 @@ pub fn tear_algebraic_loop_with_causal_candidates(
         return None;
     }
 
-    let primary = tear_with_priority(
-        n,
-        eq_unknowns,
-        causal_candidates,
-        TearPriority::CausalUnlocks,
-    );
-    if primary
-        .as_ref()
-        .is_some_and(|plan| plan.tear_var_local_indices.len() == 1)
-    {
-        return primary;
-    }
-    let alternative = tear_with_priority(
-        n,
-        eq_unknowns,
-        causal_candidates,
-        TearPriority::VariableDegree,
-    );
-    match (primary, alternative) {
-        (Some(primary), Some(alternative))
-            if alternative.tear_var_local_indices.len() < primary.tear_var_local_indices.len() =>
-        {
-            Some(alternative)
+    let search = |seed: &[usize]| {
+        let mut best = None;
+        for priority in [TearPriority::CausalUnlocks, TearPriority::VariableDegree] {
+            let candidate = tear_with_priority(n, eq_unknowns, causal_candidates, priority, seed);
+            best = smaller_plan(best, candidate);
+            if best
+                .as_ref()
+                .is_some_and(|p| p.tear_var_local_indices.len() == seed.len().max(1))
+            {
+                break;
+            }
         }
-        (Some(primary), _) => Some(primary),
-        (None, alternative) => alternative,
+        best
+    };
+    let ordinary = search(&[]);
+    if ordinary
+        .as_ref()
+        .is_some_and(|p| p.tear_var_local_indices.len() == 1)
+        || std::ptr::eq(eq_unknowns, causal_candidates)
+    {
+        return ordinary;
     }
+    let mut must_tear = vec![false; n];
+    for &variable in eq_unknowns.iter().flatten() {
+        *must_tear.get_mut(variable)? = true;
+    }
+    for &variable in causal_candidates.iter().flatten() {
+        *must_tear.get_mut(variable)? = false;
+    }
+    let required: Vec<_> = (0..n).filter(|&i| must_tear[i]).collect();
+    if required.is_empty()
+        || ordinary
+            .as_ref()
+            .is_some_and(|p| required.len() >= p.tear_var_local_indices.len())
+    {
+        return ordinary;
+    }
+    let seeded = search(&required);
+    if let (Some(first), Some(next)) = (&ordinary, &seeded)
+        && next.tear_var_local_indices.len() < first.tear_var_local_indices.len()
+        && causal_paths::loses_direct_balance(first, next, eq_unknowns)
+    {
+        return ordinary;
+    }
+    smaller_plan(ordinary, seeded)
+}
+
+fn smaller_plan(
+    first: Option<TearingResult>,
+    second: Option<TearingResult>,
+) -> Option<TearingResult> {
+    first
+        .into_iter()
+        .chain(second)
+        .min_by_key(|p| p.tear_var_local_indices.len())
 }
 
 #[derive(Clone, Copy)]
@@ -287,11 +320,15 @@ fn tear_with_priority(
     eq_unknowns: &[HashSet<usize>],
     causal_candidates: &[HashSet<usize>],
     priority: TearPriority,
+    seed: &[usize],
 ) -> Option<TearingResult> {
     let mut remaining_eqs: BTreeSet<usize> = (0..n).collect();
     let mut remaining_unknowns: BTreeSet<usize> = (0..n).collect();
     let mut causal_sequence: Vec<(usize, usize)> = Vec::new();
-    let mut tear_vars: Vec<usize> = Vec::new();
+    let mut tear_vars = seed.to_vec();
+    for variable in seed {
+        remaining_unknowns.remove(variable);
+    }
 
     loop {
         resolve_causal_equations(

@@ -53,6 +53,31 @@ pub(super) struct OmcSimSettings {
     pub(super) stop_time: Option<f64>,
 }
 
+impl OmcSimSettings {
+    /// Nominal coordinates of the reported experiment. Event samples do
+    /// not contribute to the interval count.
+    pub(super) fn output_grid(&self, available: usize) -> Result<impl Iterator<Item = f64>> {
+        let (start, stop) = self
+            .start_time
+            .zip(self.stop_time)
+            .context("missing horizon")?;
+        let n = self.number_of_intervals.context("missing interval count")?;
+        if !start.is_finite() || !stop.is_finite() || start >= stop || !(stop - start).is_finite() {
+            bail!("invalid OMC output horizon");
+        }
+        if n == 0 || n >= available as u64 {
+            bail!("insufficient samples for the requested OMC grid");
+        }
+        Ok((0..=n).map(move |i| {
+            if i == n {
+                stop
+            } else {
+                start + (stop - start) * (i as f64 / n as f64)
+            }
+        }))
+    }
+}
+
 /// Outcome of a single `simulate(...)` request inside a session.
 #[derive(Debug, Clone)]
 pub(super) struct OmcSimOutcome {
@@ -92,6 +117,34 @@ pub(super) struct OmcSession {
     _ctx: zmq::Context,
     port_file: PathBuf,
     work_dir: PathBuf,
+}
+
+pub(super) fn simulation_options(stop_time: f64, use_experiment_stop_time: bool) -> String {
+    if use_experiment_stop_time {
+        String::new()
+    } else {
+        format!(", stopTime={stop_time}")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OutputFormat {
+    Csv,
+    Mat,
+}
+
+impl OutputFormat {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Csv => "csv",
+            Self::Mat => "mat",
+        }
+    }
+
+    pub(super) fn expression(self, model: &str, options: &str, prefix: &str) -> String {
+        let format = self.extension();
+        format!(r#"simulate({model}{options}, outputFormat="{format}", fileNamePrefix="{prefix}")"#)
+    }
 }
 
 impl OmcSession {
@@ -207,27 +260,24 @@ impl OmcSession {
         use_experiment_stop_time: bool,
         sim_timeout: Duration,
     ) -> Result<OmcSimOutcome, OmcEvalError> {
-        let options = if use_experiment_stop_time {
-            String::new()
-        } else {
-            format!(", stopTime={stop_time}")
-        };
-        self.simulate_with_options(model, &options, model, sim_timeout)
+        let options = simulation_options(stop_time, use_experiment_stop_time);
+        self.simulate_with_options(model, &options, model, OutputFormat::Csv, sim_timeout)
     }
 
     /// Simulate one model with extra `simulate(...)` arguments (`options`,
-    /// each with a leading comma), writing `{file_prefix}_res.csv`.
+    /// each with a leading comma). Bind freshness to the requested output.
     pub(super) fn simulate_with_options(
         &mut self,
         model: &str,
         options: &str,
         file_prefix: &str,
+        format: OutputFormat,
         sim_timeout: Duration,
     ) -> Result<OmcSimOutcome, OmcEvalError> {
-        let expr = format!(
-            "simulate({model}{options}, outputFormat=\"csv\", fileNamePrefix=\"{file_prefix}\")"
-        );
-        let expected_result = self.work_dir.join(format!("{file_prefix}_res.csv"));
+        let expr = format.expression(model, options, file_prefix);
+        let expected_result = self
+            .work_dir
+            .join(format!("{file_prefix}_res.{}", format.extension()));
         let prior_result = FreshResultFile::snapshot(&expected_result);
         let record = self.eval(&expr, sim_timeout)?;
         let error = match self.eval("getErrorString()", Duration::from_secs(10)) {
@@ -564,12 +614,16 @@ pub(super) fn finishing_omc(work_dir: &Path) -> impl Fn(&str) -> Option<String> 
         else {
             return Some("true".to_string());
         };
+        let tolerance = request
+            .split_once(", tolerance=")
+            .and_then(|(_, s)| s.split(',').next())
+            .unwrap_or("1e-06");
         let result = work_dir.join(format!("{prefix}_res.csv"));
         std::fs::write(&result, "\"time\",\"u\"\n0,0\n0.5,1\n1,0\n").expect("fake result file");
         Some(format!(
             "record SimulationResult\n    resultFile = \"{}\",\n    \
              simulationOptions = \"startTime = 0.0, stopTime = 1.0, numberOfIntervals = 2, \
-             tolerance = 1e-06, method = 'dassl', fileNamePrefix = '{prefix}', options = '', \
+             tolerance = {tolerance}, method = 'dassl', fileNamePrefix = '{prefix}', options = '', \
              outputFormat = 'csv', variableFilter = '.*', cflags = '', simflags = ''\",\n    \
              messages = \"LOG_SUCCESS | info | The initialization finished successfully without homotopy method.\n\
              LOG_SUCCESS | info | The simulation finished successfully.\n\",\n    \
@@ -592,7 +646,13 @@ mod tests {
         let work = tempfile::tempdir().expect("work dir");
         let (mut session, server) = fake_session(work.path(), finishing_omc(work.path()));
         let outcome = session
-            .simulate_with_options("M", ", tolerance=1e-8", "M_tight", Duration::from_secs(5))
+            .simulate_with_options(
+                "M",
+                ", tolerance=1e-8",
+                "M_tight",
+                OutputFormat::Csv,
+                Duration::from_secs(5),
+            )
             .expect("the fake omc replies");
         assert!(outcome.fresh_result.is_some(), "{outcome:?}");
         assert!(
@@ -602,7 +662,7 @@ mod tests {
                 .is_some_and(|file| file.ends_with("M_tight_res.csv")),
             "{outcome:?}"
         );
-        assert_eq!(outcome.settings.tolerance, Some(1e-6));
+        assert_eq!(outcome.settings.tolerance, Some(1e-8));
         drop(session);
         let requests = server.join().expect("fake omc thread");
         assert_eq!(
@@ -664,7 +724,13 @@ mod tests {
     fn an_unanswered_request_times_out() {
         let work = tempfile::tempdir().expect("work dir");
         let (mut session, server) = fake_session(work.path(), |_| None);
-        let outcome = session.simulate_with_options("M", "", "M", Duration::from_millis(200));
+        let outcome = session.simulate_with_options(
+            "M",
+            "",
+            "M",
+            OutputFormat::Csv,
+            Duration::from_millis(200),
+        );
         assert!(matches!(outcome, Err(OmcEvalError::Timeout)), "{outcome:?}");
         drop(session);
         assert_eq!(server.join().expect("fake omc thread").len(), 1);

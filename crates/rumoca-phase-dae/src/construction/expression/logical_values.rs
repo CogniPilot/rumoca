@@ -100,11 +100,16 @@ pub(super) fn lower_logical_value<'dae>(
     provenance: dae::DaeProvenance,
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
     let rhs_on_true = matches!(operator, OpBinary::And);
+    let kind = if rhs_on_true {
+        dae::ModelConditionalKind::And
+    } else {
+        dae::ModelConditionalKind::Or
+    };
     model_conditionals::lower_value_conditional(
         construction,
         lhs,
         provenance,
-        symbols.function_body.is_some(),
+        symbols.function_body.is_none().then_some(kind),
         |construction| {
             lower_logical_arm(
                 construction,

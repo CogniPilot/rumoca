@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimSolverMode {
+    /// Use the host's capability check. With both adaptive methods available,
+    /// one implicit-capable plugin can take explicit steps while the system
+    /// is nonstiff. A failed trajectory is never retried with a different solver.
     Auto,
     Bdf,
     RkLike,
@@ -18,10 +21,7 @@ pub enum SimSolverMode {
 impl SimSolverMode {
     pub fn from_external_name(name: &str) -> Self {
         let lower = name.trim().to_ascii_lowercase();
-        if lower.is_empty() {
-            return Self::Bdf;
-        }
-        if lower == "auto" {
+        if lower.is_empty() || lower == "auto" {
             return Self::Auto;
         }
 
@@ -467,13 +467,10 @@ mod tests {
     /// to `rumoca_core::canonical_solver_name`, which owns the whole valid set.
     #[test]
     fn the_implicit_family_offers_exactly_one_integrator() {
-        for name in ["bdf", ""] {
-            assert_eq!(SimSolverMode::from_external_name(name), SimSolverMode::Bdf);
+        assert_eq!(SimSolverMode::from_external_name("bdf"), SimSolverMode::Bdf);
+        for name in ["auto", "", " \t"] {
+            assert_eq!(SimSolverMode::from_external_name(name), SimSolverMode::Auto);
         }
-        assert_eq!(
-            SimSolverMode::from_external_name("auto"),
-            SimSolverMode::Auto
-        );
         assert_eq!(
             SimSolverMode::from_external_name("dopri5"),
             SimSolverMode::RkLike

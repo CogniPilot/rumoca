@@ -18,6 +18,7 @@ mod reverse_preparation;
 mod root_remainders;
 mod seed_linearization;
 mod selected_preparation;
+mod state_jacobian_memo;
 mod state_jacobian_pattern;
 mod target_queries;
 mod torn_preparation;

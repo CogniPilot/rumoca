@@ -206,18 +206,24 @@ fn terminal_view(entry: &TerminalEntry) -> TerminalView {
 }
 
 fn discrete_real_equation_view(entry: &DiscreteRealEquationEntry) -> DiscreteRealEquationView<'_> {
-    let activation = match entry.activation {
-        crate::equations::DiscreteRealActivationEntry::Always => DiscreteRealActivation::Always,
-        crate::equations::DiscreteRealActivationEntry::When { trigger, guard } => {
-            DiscreteRealActivation::When {
-                trigger: ConditionId::from_raw(trigger),
-                guard: ConditionId::from_raw(guard),
-            }
-        }
+    use crate::equations::DiscreteRealActivationEntry as Entry;
+    let when = |trigger, guard| DiscreteRealActivation::When {
+        trigger: ConditionId::from_raw(trigger),
+        guard: ConditionId::from_raw(guard),
+    };
+    let (activation, assignment_target) = match entry.activation {
+        Entry::Always => (DiscreteRealActivation::Always, None),
+        Entry::When { trigger, guard } => (when(trigger, guard), None),
+        Entry::WhenAssignment {
+            trigger,
+            guard,
+            target,
+        } => (when(trigger, guard), Some(ExprId::from_raw(target))),
     };
     DiscreteRealEquationView {
         residual: ExprId::from_raw(entry.residual),
         activation,
+        assignment_target,
         provenance: entry.provenance,
     }
 }

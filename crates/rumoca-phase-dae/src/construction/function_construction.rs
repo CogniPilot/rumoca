@@ -129,6 +129,7 @@ pub(super) fn construct_functions<'dae>(
         }
     }
     construct_derivatives(construction, shapes, &ids)?;
+    super::native_tables::link_lookup_derivatives(flat, shapes, plans, &ids, construction)?;
     Ok(ids)
 }
 

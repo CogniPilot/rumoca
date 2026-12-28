@@ -1,3 +1,8 @@
+#[cfg(all(test, feature = "solver-bdf", feature = "solver-rk45"))]
+mod auto_selection_tests;
+/// Verify native execution policy at the point of composition (SPEC_0041 §4).
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod native_policy_tests;
 mod numerical_observation;
 mod prepared;
 
@@ -15,15 +20,25 @@ scheduled_executor_items! {
 }
 use crate::me_backend::{BackendSimulationSession, instance_config};
 use crate::simulation_session::SessionState;
+use crate::solve_lowering::SimulationDiagnosticError;
+use crate::{SimError, SimFailureStage};
 
 const BDF_INTEGRATOR: crate::me_backend::IntegratorFactory = crate::me_backend::IntegratorFactory {
     method: "bdf",
     backend: rumoca_solver::NumericalBackend::Bdf,
     model_jacobian_request: rumoca_solver::ModelStateJacobianRequest::FiniteAssembly,
-    build: configured_integrator,
+    build: configured_integrator::<false>,
 };
-use crate::solve_lowering::SimulationDiagnosticError;
-use crate::{SimError, SimFailureStage};
+
+fn selected_factory(mode: rumoca_solver::SimSolverMode) -> crate::me_backend::IntegratorFactory {
+    if cfg!(feature = "solver-rk45") && mode == rumoca_solver::SimSolverMode::Auto {
+        return crate::me_backend::IntegratorFactory {
+            build: configured_integrator::<true>,
+            ..BDF_INTEGRATOR
+        };
+    }
+    BDF_INTEGRATOR
+}
 
 pub(crate) use numerical_observation::simulate_prepared_with_observation;
 use numerical_observation::{
@@ -38,13 +53,21 @@ use numerical_observation::{
 // interpreter-policy / zero-state withholding rules cannot drift between the
 // two concrete paths.
 
-fn configured_integrator(
+fn configured_integrator<const AUTO: bool>(
     setup: rumoca_solver::fmi_me::MeNumericalSetup,
     options: crate::backend_options::ValidatedOptions,
     observation: Option<rumoca_solver::fmi_me::numerical_observation::AdapterWriter>,
     work: Option<rumoca_solver::fmi_me::MeWorkCountsSink>,
 ) -> Result<Box<dyn rumoca_solver::fmi_me::MeIntegratorBackend>, SimError> {
     let config = match options {
+        #[cfg(feature = "solver-rk45")]
+        crate::backend_options::ValidatedOptions::Defaults if AUTO => {
+            return Ok(rumoca_solver_bdf::automatic_integrator(
+                setup,
+                observation,
+                work,
+            ));
+        }
         crate::backend_options::ValidatedOptions::Defaults => {
             rumoca_solver_bdf::BdfOptions::default()
         }
@@ -188,9 +211,6 @@ pub(crate) fn select_auto_integrator_with_observation(
         }
     }
 }
-
-#[cfg(all(test, feature = "solver-bdf", feature = "solver-rk45"))]
-mod auto_selection_tests;
 
 pub fn build_simulation(
     dae_model: &dae::Dae,
@@ -350,7 +370,7 @@ impl SimulationSession {
             &opts,
             execution_backend,
             "bdf",
-            BDF_INTEGRATOR,
+            selected_factory(opts.solver_mode),
         )
         .map_err(SimulationDiagnosticError::from)?;
         Ok(Self { inner })
@@ -462,8 +482,3 @@ scheduled_executor_items! {
         }
     }
 }
-
-/// Verify native execution policy where the simulation host composes the
-/// numerical plugin with its execution backend (SPEC_0041 §4).
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod native_policy_tests;

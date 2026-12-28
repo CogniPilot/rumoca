@@ -356,6 +356,7 @@ fn compiled_table_row_invokes_jit_with_active_external_tables() {
         LinearOp::Const { dst: 1, value: 1.0 },
         LinearOp::Const { dst: 2, value: 1.0 },
         LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
             column: 1,
@@ -384,6 +385,7 @@ fn general_runtime_table_lookup_failure_is_error_not_silent_zero() {
         LinearOp::Const { dst: 1, value: 1.0 },
         LinearOp::Const { dst: 2, value: 1.0 },
         LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
             column: 1,
@@ -425,6 +427,7 @@ fn general_runtime_table_lookup_invalid_column_is_error_not_clamped() {
         LinearOp::Const { dst: 1, value: 2.0 },
         LinearOp::Const { dst: 2, value: 1.0 },
         LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
             column: 1,
@@ -711,6 +714,7 @@ fn assignment_table_fault_is_decoded_inside_its_invocation_scope() {
         LinearOp::LoadP { dst: 1, index: 1 },
         LinearOp::Const { dst: 2, value: 1.0 },
         LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
             column: 1,
@@ -762,12 +766,14 @@ fn tensor_table_dual_row(input: rumoca_ir_solve::TensorInputKind) -> Vec<LinearO
         },
         LinearOp::Const { dst: 5, value: 1.0 },
         LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 6,
             table_id: 4,
             column: 5,
             input: 0,
         },
-        LinearOp::TableLookupSlope {
+        LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Slope,
             dst: 7,
             table_id: 4,
             column: 5,
@@ -784,6 +790,39 @@ fn tensor_table_dual_row(input: rumoca_ir_solve::TensorInputKind) -> Vec<LinearO
         LinearOp::StoreOutput { src: 2 },
         LinearOp::StoreOutput { src: 3 },
     ]
+}
+
+#[test]
+fn native_curvature_is_read_from_the_active_table() {
+    let rows = [vec![
+        LinearOp::Const { dst: 0, value: 1.0 },
+        LinearOp::LoadY { dst: 1, index: 0 },
+        LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Curvature,
+            dst: 2,
+            table_id: 0,
+            column: 0,
+            input: 1,
+        },
+        LinearOp::StoreOutput { src: 2 },
+    ]];
+    let compiled = compile_jacobian_rows(&rows).unwrap();
+    for scale in [1., -0.25] {
+        let tables = [ExternalTableData {
+            id: 1,
+            data: (0..5)
+                .map(|i| vec![f64::from(i), scale * f64::from(i * i)])
+                .collect(),
+            columns: vec![2],
+            smoothness: 2,
+            extrapolation: 2,
+        }];
+        let mut output = [f64::NAN];
+        compiled
+            .call_with_external_tables(&[1.25], &[], 0., &[], &tables, &mut output)
+            .unwrap();
+        assert_eq!(output, [2. * scale]);
+    }
 }
 
 #[test]
@@ -885,6 +924,7 @@ fn native_table_fault_after_sine_row() -> Vec<LinearOp> {
             arg: 2,
         },
         LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 4,
             table_id: 0,
             column: 1,

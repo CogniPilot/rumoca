@@ -1,8 +1,13 @@
 //! Evaluate a certified affine block independently of its incoming guess,
 //! except for an unknown the block does not determine.
 
+mod replay;
+mod revision;
+
 use super::*;
 use crate::runtime::hotpath_stats;
+use replay::{AffineReplay, Attempt};
+pub(crate) use revision::Revision;
 
 pub(super) fn project_affine_block<M: ImplicitProjectionModel>(
     model: &M,
@@ -67,12 +72,25 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
     work: &mut AffineWorkspace,
 ) -> Result<bool, RuntimeSolveError> {
     let AffineWorkspace {
+        layout,
         linearization,
+        replay,
         incoming,
         residual,
-        certificate,
         delta,
     } = work;
+    // The unknowns are zeroed at entry. A previous solve can only supply
+    // values from before the per-call restoration of undetermined columns.
+    let attempt = replay
+        .as_mut()
+        .and_then(|saved| saved.begin(candidate, p, t, tol));
+    if let Some(Attempt::Reuse(values)) = attempt
+        && let Some(held) = linearization
+    {
+        super::restore_block_values(candidate, &block.y_indices, values);
+        held.keep_undetermined(candidate, block, structure, incoming);
+        return Ok(true);
+    }
     let point = OriginPoint {
         candidate,
         p,
@@ -80,16 +98,15 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
         block,
         owner,
         structure,
+        layout: structure.map(|_| &*layout.get_or_insert_with(|| KeyLayout::of(model, block))),
     };
     let linearization = AffineLinearization::at_origin(model, point, linearization)?;
-    linearization.certificate_scales(model, candidate, block, certificate);
     let mut system = AffineBlockSystem {
         model,
         parameters: p,
         time: t,
         block,
         block_index,
-        certificate_scales: certificate,
         linearization,
         structure,
         tolerance: tol,
@@ -105,6 +122,16 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
         settled = system.project(candidate, residual, delta)?;
     }
     if settled {
+        if let Some(Attempt::Solve(saved)) = attempt
+            && system
+                .linearization
+                .measures
+                .row_derived
+                .iter()
+                .all(|&derived| derived)
+        {
+            saved.commit(candidate, block);
+        }
         system
             .linearization
             .keep_undetermined(candidate, block, structure, incoming);
@@ -128,41 +155,36 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
 #[derive(Clone)]
 struct AffineLinearization {
     jacobian: BlockJacobian,
-    row_scales: Vec<f64>,
-    variable_scales: Vec<f64>,
-    /// The row magnitudes of `jacobian`.
-    row_magnitudes: Vec<f64>,
-    /// Whether each row scale at the origin variable scales is derived.
-    row_derived: Vec<bool>,
+    /// Alternate compact storage lets formation compare actual coefficients
+    /// without overwriting the matrix that owns the retained measures.
+    spare: Option<BlockJacobian>,
+    measures: super::scaling::BlockMeasures,
     /// Each row's fallback coordinate: its implicit target in solver Y.
     fallback_targets: Vec<Option<usize>>,
     /// What a reuse checks and refreshes, when the Jacobian was formed row by
     /// row from reverse gradients.
     reuse: Option<ReuseKey>,
-    /// The block's key layout, derived at its first formation with a
-    /// Jacobian structure and kept for every later one: it depends on the
-    /// block alone, not on the point.
-    layout: Option<Rc<KeyLayout>>,
     /// Names `jacobian`, `row_scales`, and `variable_scales` together (see
     /// [`ScaledNewtonSystem::revision`]): issued fresh whenever one changes.
-    revision: u64,
+    revision: Revision,
 }
 
 /// A single affine block owns the scratch space and its latest linearization.
 /// A coefficient change invalidates the factor while preserving the block shape.
 #[derive(Clone, Default)]
 pub(crate) struct AffineWorkspace {
+    /// Derived once from the block, independent of point or matrix revision.
+    layout: Option<KeyLayout>,
     linearization: Option<AffineLinearization>,
+    replay: Option<AffineReplay>,
     incoming: Vec<f64>,
     delta: DVector<f64>,
     residual: Vec<f64>,
-    certificate: CertificateScales,
 }
 
-/// The certified rows' input snapshot and the rows a reuse refills.
+/// The certified rows' input snapshot in the owning block's key layout.
 #[derive(Clone)]
 struct ReuseKey {
-    layout: Rc<KeyLayout>,
     /// The bit patterns of the keyed parameters, then of the keyed outside
     /// coordinates, when the linearization was formed.
     bits: Box<[u64]>,
@@ -187,9 +209,9 @@ struct KeyLayout {
     uncertified: Box<[usize]>,
 }
 
-impl ReuseKey {
+impl KeyLayout {
     /// The block's keyed inputs and uncertified rows.
-    fn layout<M: ImplicitProjectionModel>(
+    fn of<M: ImplicitProjectionModel>(
         model: &M,
         block: &solve::AlgebraicProjectionBlock,
     ) -> KeyLayout {
@@ -217,26 +239,26 @@ impl ReuseKey {
         }
     }
 
-    fn at(layout: Rc<KeyLayout>, p: &[f64], candidate: &[f64]) -> Option<Self> {
-        let bits = Self::bits(&layout, p, candidate).collect::<Option<Box<[u64]>>>()?;
-        Some(Self { layout, bits })
+    fn at(&self, p: &[f64], candidate: &[f64]) -> Option<ReuseKey> {
+        let bits = self.bits(p, candidate).collect::<Option<Box<[u64]>>>()?;
+        Some(ReuseKey { bits })
     }
 
     fn bits<'a>(
-        layout: &'a KeyLayout,
+        &'a self,
         p: &'a [f64],
         candidate: &'a [f64],
     ) -> impl Iterator<Item = Option<u64>> + 'a {
-        let parameters = layout.slots.iter().map(|&slot| p.get(slot));
-        let coordinates = layout.outside.iter().map(|&index| candidate.get(index));
+        let parameters = self.slots.iter().map(|&slot| p.get(slot));
+        let coordinates = self.outside.iter().map(|&index| candidate.get(index));
         parameters
             .chain(coordinates)
             .map(|value| value.map(|value| value.to_bits()))
     }
 
-    fn matches(&self, p: &[f64], candidate: &[f64]) -> bool {
-        Self::bits(&self.layout, p, candidate)
-            .zip(self.bits.iter())
+    fn matches(&self, key: &ReuseKey, p: &[f64], candidate: &[f64]) -> bool {
+        self.bits(p, candidate)
+            .zip(key.bits.iter())
             .all(|(now, &formed)| now == Some(formed))
     }
 }
@@ -271,6 +293,7 @@ fn outside_inputs<'a, M: ImplicitProjectionModel>(
 /// The block, its structure, and the point a linearization is formed at.
 #[derive(Clone, Copy)]
 struct OriginPoint<'a> {
+    layout: Option<&'a KeyLayout>,
     candidate: &'a [f64],
     p: &'a [f64],
     t: f64,
@@ -320,8 +343,8 @@ impl AffineLinearization {
         }
     }
 
-    /// Refresh the origin in place when the key permits it. Otherwise
-    /// retain only the layout and the storage of the structural entries.
+    /// A failed reverse refill may have updated only part of its Jacobian.
+    /// Only a complete matrix is evidence for the next row comparison.
     fn at_origin<'a, M: ImplicitProjectionModel>(
         model: &M,
         point: OriginPoint<'_>,
@@ -329,31 +352,32 @@ impl AffineLinearization {
     ) -> Result<&'a Self, RuntimeSolveError> {
         if let Some(retained) = saved.as_mut()
             && let Some(key) = retained.reuse.take()
-            && key.matches(point.p, point.candidate)
-            && retained.refresh(model, point, &key.layout.uncertified)?
+            && let Some(layout) = point.layout
+            && layout.matches(&key, point.p, point.candidate)
         {
-            retained.reuse = Some(key);
-            hotpath_stats::note_affine_reused();
-            #[cfg(debug_assertions)]
-            retained.assert_formed_again(model, point)?;
-        } else {
-            hotpath_stats::note_affine_formed();
-            let (storage, layout) = match saved.take() {
-                Some(held) => (Some(held.jacobian), held.layout),
-                None => (None, None),
-            };
-            *saved = Some(Self::form(model, point, storage, layout)?);
+            let refreshed = retained.refresh(model, point, &layout.uncertified);
+            if matches!(refreshed, Ok(true)) {
+                retained.reuse = Some(key);
+                hotpath_stats::note_affine_reused();
+                #[cfg(debug_assertions)]
+                retained.assert_formed_again(model, point)?;
+                return Ok(saved.as_ref().expect("refreshed origin"));
+            }
+            *saved = None;
+            refreshed?;
         }
-        Ok(saved.as_ref().expect("origin was refreshed or formed"))
+        hotpath_stats::note_affine_formed();
+        let formed = Self::form(model, point, saved.take())?;
+        Ok(saved.insert(formed))
     }
 
     fn form<M: ImplicitProjectionModel>(
         model: &M,
         point: OriginPoint<'_>,
-        storage: Option<BlockJacobian>,
-        layout: Option<Rc<KeyLayout>>,
+        mut held: Option<Self>,
     ) -> Result<Self, RuntimeSolveError> {
         let OriginPoint {
+            layout,
             candidate,
             p,
             t,
@@ -361,9 +385,25 @@ impl AffineLinearization {
             owner,
             structure,
         } = point;
+        let storage = held.as_mut().and_then(|held| held.spare.take());
         let (jacobian, by_rows) =
             affine_block_jacobian(model, candidate, (p, t), block, structure, storage)?;
         let pattern = structure.map(solve::ColoredJacobianStructure::pattern);
+        // A reuse refills its uncertified rows from reverse gradients, which
+        // stands for the formation only when the formation also filled them
+        // that way. With every row certified nothing is refilled, so a
+        // Jacobian from the prepared evaluation is reused just the same.
+        let reuse = layout
+            .filter(|layout| by_rows || layout.uncertified.is_empty())
+            .and_then(|layout| layout.at(p, candidate));
+        if let Some(mut held) = held
+            && held.same_variable_scales(model, point)
+            && held.remeasure_compact(model, point, &jacobian)
+        {
+            held.spare = Some(std::mem::replace(&mut held.jacobian, jacobian));
+            held.reuse = reuse;
+            return Ok(held);
+        }
         let fallback_targets = fallback_targets(model, owner, block);
         let measures = algebraic_block_measures(
             model,
@@ -372,28 +412,53 @@ impl AffineLinearization {
             &jacobian,
             pattern,
         );
-        // A reuse refills its uncertified rows from reverse gradients, which
-        // stands for the formation only when the formation also filled them
-        // that way. With every row certified nothing is refilled, so a
-        // Jacobian from the prepared evaluation is reused just the same.
-        let layout = structure
-            .is_some()
-            .then(|| layout.unwrap_or_else(|| Rc::new(ReuseKey::layout(model, block))));
-        let reuse = layout
-            .clone()
-            .filter(|layout| by_rows || layout.uncertified.is_empty())
-            .and_then(|layout| ReuseKey::at(layout, p, candidate));
         Ok(Self {
             jacobian,
-            row_scales: measures.row_scales,
-            variable_scales: measures.variable_scales,
-            row_magnitudes: measures.row_magnitudes,
-            row_derived: measures.row_derived,
+            spare: None,
+            measures,
             fallback_targets,
             reuse,
-            layout,
-            revision: next_revision(),
+            revision: Revision::new(),
         })
+    }
+
+    /// A previous row measure stands for the same coefficient bits under
+    /// the same scales and compact placement. Fallback values can still
+    /// change outside the block.
+    fn remeasure_compact<M: ImplicitProjectionModel>(
+        &mut self,
+        model: &M,
+        point: OriginPoint<'_>,
+        jacobian: &BlockJacobian,
+    ) -> bool {
+        let Some(rows) = jacobian.changed_rows(&self.jacobian) else {
+            return false;
+        };
+        self.revision.remeasure(
+            &mut self.measures,
+            &self.fallback_targets,
+            model,
+            point,
+            jacobian,
+            rows,
+        );
+        true
+    }
+
+    fn same_variable_scales<M: ImplicitProjectionModel>(
+        &self,
+        model: &M,
+        point: OriginPoint<'_>,
+    ) -> bool {
+        point
+            .block
+            .y_indices
+            .iter()
+            .zip(&self.measures.variable_scales)
+            .all(|(&index, &held)| {
+                model_variable_scale(model, index, point.candidate[index]).to_bits()
+                    == held.to_bits()
+            })
     }
 
     /// Refill the `uncertified` rows from their reverse gradients at `point`
@@ -420,45 +485,15 @@ impl AffineLinearization {
         )? {
             return Ok(false);
         }
-        // The torn factorization reads the Jacobian and both scale vectors;
-        // refilled rows may change the Jacobian, the fallbacks only row scales.
-        let mut changed = !uncertified.is_empty();
-        for &row in uncertified {
-            let fallback = self.fallback_scale(model, point.candidate, row);
-            let (jacobian, scales) = (&self.jacobian, &self.variable_scales);
-            let measure = super::scaling::RowMeasure::of(jacobian, row, scales, Some(pattern));
-            self.row_scales[row] = measure.scale(fallback);
-            self.row_derived[row] = measure.derived();
-            self.row_magnitudes[row] = measure.magnitude();
-        }
-        for row in 0..self.row_scales.len() {
-            if let Some(index) = self.fallback_targets[row]
-                && !self.row_derived[row]
-                && !point.block.y_indices.contains(&index)
-            {
-                let scale = model_variable_scale(model, index, point.candidate[index]);
-                changed |= scale.to_bits() != self.row_scales[row].to_bits();
-                self.row_scales[row] = scale;
-            }
-        }
-        if changed {
-            self.revision = next_revision();
-        }
+        self.revision.remeasure(
+            &mut self.measures,
+            &self.fallback_targets,
+            model,
+            point,
+            &self.jacobian,
+            uncertified.iter().copied(),
+        );
         Ok(true)
-    }
-
-    /// Row `row`'s fallback scale at `candidate`, as [`algebraic_block_scales`]
-    /// forms it: its target's scale, or the unknown at the same offset.
-    fn fallback_scale<M: ImplicitProjectionModel>(
-        &self,
-        model: &M,
-        candidate: &[f64],
-        row: usize,
-    ) -> f64 {
-        self.fallback_targets[row].map_or_else(
-            || self.variable_scales.get(row).copied().unwrap_or(1.0),
-            |index| model_variable_scale(model, index, candidate[index]),
-        )
     }
 
     /// Debug builds form a reused linearization afresh and require the reuse
@@ -469,52 +504,29 @@ impl AffineLinearization {
         model: &M,
         point: OriginPoint<'_>,
     ) -> Result<(), RuntimeSolveError> {
-        let fresh = Self::form(model, point, None, self.layout.clone())?;
+        let fresh = Self::form(model, point, None)?;
         super::assert_same_bits(
             fresh.jacobian.as_dense().as_slice(),
             self.jacobian.as_dense().as_slice(),
             "reused affine Jacobian",
         );
-        super::assert_same_bits(&fresh.row_scales, &self.row_scales, "affine row scales");
         super::assert_same_bits(
-            &fresh.variable_scales,
-            &self.variable_scales,
+            &fresh.measures.row_scales,
+            &self.measures.row_scales,
+            "affine row scales",
+        );
+        super::assert_same_bits(
+            &fresh.measures.variable_scales,
+            &self.measures.variable_scales,
             "affine variable scales",
         );
         super::assert_same_bits(
-            &fresh.row_magnitudes,
-            &self.row_magnitudes,
+            &fresh.measures.row_magnitudes,
+            &self.measures.row_magnitudes,
             "affine row magnitudes",
         );
-        assert_eq!(fresh.row_derived, self.row_derived);
+        assert_eq!(fresh.measures.row_derived, self.measures.row_derived);
         Ok(())
-    }
-
-    /// The model scales the refinement's certificate reads at `candidate`.
-    /// Every block unknown is zero there, so its origin scale is its declared
-    /// scale, and a fallback coordinate outside the block keeps its value for
-    /// the whole call, so its origin scale serves every pass.
-    fn certificate_scales<M: ImplicitProjectionModel>(
-        &self,
-        model: &M,
-        candidate: &[f64],
-        block: &solve::AlgebraicProjectionBlock,
-        scales: &mut CertificateScales,
-    ) {
-        scales.unknowns.clear();
-        scales.unknowns.extend(
-            block
-                .y_indices
-                .iter()
-                .copied()
-                .zip(self.variable_scales.iter().copied()),
-        );
-        scales.fallbacks.clear();
-        scales
-            .fallbacks
-            .extend(self.fallback_targets.iter().map(|target| {
-                target.map(|index| (index, model_variable_scale(model, index, candidate[index])))
-            }));
     }
 }
 
@@ -530,16 +542,12 @@ fn affine_block_jacobian<M: ImplicitProjectionModel>(
     structure: Option<&solve::ColoredJacobianStructure>,
     storage: Option<BlockJacobian>,
 ) -> Result<(BlockJacobian, bool), RuntimeSolveError> {
-    let storage = match (storage, structure) {
-        (Some(mut retained), Some(structure))
-            if retained.is_stored_in(structure.compact_layout()) =>
-        {
-            retained.clear();
-            retained
-        }
-        (_, Some(structure)) => BlockJacobian::compact(structure.compact_layout()),
-        (_, None) => BlockJacobian::zeros(block.rows.len(), block.y_indices.len()),
-    };
+    let storage = super::initial::projection_storage(
+        block.rows.len(),
+        block.y_indices.len(),
+        structure,
+        storage,
+    );
     super::initial::algebraic_block_jacobian_by_rows_in(
         model,
         (candidate, p, t),
@@ -556,8 +564,6 @@ struct AffineBlockSystem<'a, M> {
     block: &'a solve::AlgebraicProjectionBlock,
     block_index: usize,
     linearization: &'a AffineLinearization,
-    /// The model scales the refinement's certificate reads.
-    certificate_scales: &'a CertificateScales,
     structure: Option<&'a solve::ColoredJacobianStructure>,
     tolerance: f64,
     prefer_torn: bool,
@@ -634,11 +640,11 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
         let system = ScaledNewtonSystem {
             jacobian: &self.linearization.jacobian,
             residual,
-            row_scales: &self.linearization.row_scales,
-            variable_scales: &self.linearization.variable_scales,
+            row_scales: &self.linearization.measures.row_scales,
+            variable_scales: &self.linearization.measures.variable_scales,
             structure: self.structure.map(solve::ColoredJacobianStructure::pattern),
             tolerance: self.tolerance,
-            revision: Some(self.linearization.revision),
+            revision: Some(&self.linearization.revision),
         };
         let finite = |v: &DVector<f64>| {
             v.len() == self.block.y_indices.len() && v.iter().all(|x| x.is_finite())
@@ -672,17 +678,11 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
         let origin = OriginRowScales {
             jacobian: &self.linearization.jacobian,
             structure: self.structure.map(solve::ColoredJacobianStructure::pattern),
-            scales: &self.linearization.row_scales,
-            magnitudes: &self.linearization.row_magnitudes,
-            derived: &self.linearization.row_derived,
+            measures: &self.linearization.measures,
+            unknowns: &self.block.y_indices,
+            fallbacks: &self.linearization.fallback_targets,
         };
-        origin_bounded_residual_converged(
-            y,
-            self.certificate_scales,
-            &origin,
-            residual,
-            self.tolerance,
-        )
+        origin_bounded_residual_converged(self.model, y, &origin, residual, self.tolerance)
     }
 
     fn refine(
@@ -695,9 +695,12 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
             self.residual(y, residual)?;
             // A nonzero first residual always needs one correction. Only
             // a point we might return needs a certificate at its own scales.
-            if (iteration > 0 || residual.iter().all(|&value| value == 0.0))
-                && self.certified(y, residual)
-            {
+            let converged = if iteration == 0 {
+                residual.iter().all(|&value| value == 0.0)
+            } else {
+                self.certified(y, residual)
+            };
+            if converged {
                 return Ok(true);
             }
             // Factorization roundoff can leave small coordinates inaccurate
@@ -728,10 +731,4 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
         }
         Some(changed)
     }
-}
-
-/// A revision no linearization has held before.
-fn next_revision() -> u64 {
-    static REVISIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    REVISIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }

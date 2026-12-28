@@ -388,7 +388,6 @@ impl ScalarExecutionView<'_> {
     where
         P: FnMut(&mut [f64], &mut [f64]) -> Result<bool, RuntimeSolveError>,
     {
-        self.validate_discrete_event_rows()?;
         if input.row_filter == EventUpdateRowFilter::Hold {
             return self.project_held_continuation(input, project_algebraics);
         }
@@ -1080,10 +1079,6 @@ impl ScalarExecutionView<'_> {
         Ok(Some(changed))
     }
 
-    pub(super) fn validate_discrete_event_rows(&self) -> Result<(), RuntimeSolveError> {
-        validate_discrete_event_rows(&self.model)
-    }
-
     pub(super) fn override_relation_memory_row_values(
         &self,
         root_relation_overrides: &[(usize, f64)],
@@ -1462,8 +1457,8 @@ impl ScalarExecutionView<'_> {
             event_observations: Some(&observations),
             ..self.row_eval_context()
         };
-        let mut active_rows = self.scalar.event_action_active_row_indices.borrow_mut();
-        active_rows.clear();
+        let mut actions = self.scalar.active_actions.borrow_mut();
+        actions.pending.clear();
         for (row, action) in events.actions.iter().enumerate() {
             if self.scalar.event_transaction_coverage.event_actions[row] || !selected(row) {
                 continue;
@@ -1475,16 +1470,11 @@ impl ScalarExecutionView<'_> {
                 None => true,
             };
             if active {
-                active_rows.push(row);
+                actions.pending.push(row);
             }
         }
-        self.eval_selected_outputs_with_context(
-            SpecializedRows {
-                block: &self.scalar.event_action_conditions,
-                cache: &self.scalar.compiled_event_action_rows,
-                failed: &self.scalar.failed_event_action_rows,
-            },
-            &active_rows,
+        self.eval_action_selection(
+            actions.select(&self.scalar.event_action_conditions)?,
             RowEvalPoint { y, p: &action_p, t },
             &mut values,
             context,
@@ -1711,12 +1701,7 @@ impl ScalarExecutionView<'_> {
         )?;
         for &row in rows {
             if !out.get(row).is_some_and(|value| value.is_finite()) {
-                let state_name = self
-                    .model
-                    .visible_projection()
-                    .name(row)
-                    .unwrap_or_else(|| format!("state[{row}]"));
-                return Err(RuntimeSolveError::NonFiniteDerivative { state_name });
+                return Err(self.non_finite_derivative(row));
             }
         }
         Ok(())
@@ -1728,15 +1713,19 @@ impl ScalarExecutionView<'_> {
     ) -> Result<(), RuntimeSolveError> {
         for (idx, value) in derivative.iter().enumerate() {
             if !value.is_finite() {
-                let state_name = self
-                    .model
-                    .visible_projection()
-                    .name(idx)
-                    .unwrap_or_else(|| format!("state[{idx}]"));
-                return Err(RuntimeSolveError::NonFiniteDerivative { state_name });
+                return Err(self.non_finite_derivative(idx));
             }
         }
         Ok(())
+    }
+
+    fn non_finite_derivative(&self, row: usize) -> RuntimeSolveError {
+        let state_name = self
+            .model
+            .problem
+            .solver_name(row)
+            .unwrap_or_else(|| format!("state[{row}]"));
+        RuntimeSolveError::NonFiniteDerivative { state_name }
     }
 }
 

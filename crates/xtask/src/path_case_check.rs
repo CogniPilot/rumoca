@@ -6,22 +6,12 @@
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Command;
-
-/// Git variables that point a command at another repository or index than
-/// the one in its working directory; a hook sets `GIT_INDEX_FILE`.
-const REPOSITORY_OVERRIDES: [&str; 3] = ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"];
 
 /// Fails when two paths tracked by the repository at `root` differ only in
 /// case. It reads that repository's own index, whatever the environment says.
 pub(crate) fn run(root: &Path) -> Result<()> {
-    let mut command = Command::new("git");
-    for variable in REPOSITORY_OVERRIDES {
-        command.env_remove(variable);
-    }
-    let output = command
+    let output = crate::git_at(root)
         .args(["ls-files", "-z"])
-        .current_dir(root)
         .output()
         .context("failed to list tracked files")?;
     ensure!(
@@ -103,13 +93,7 @@ mod tests {
     fn repository(paths: &[&str]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
-            let mut command = std::process::Command::new("git");
-            for variable in super::REPOSITORY_OVERRIDES {
-                command.env_remove(variable);
-            }
-            let output = command
-                .arg("-C")
-                .arg(dir.path())
+            let output = crate::git_at(dir.path())
                 .args(args)
                 .stdin(std::process::Stdio::null())
                 .output()

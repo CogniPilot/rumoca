@@ -517,6 +517,46 @@ fn exact_package_function_rewrite(
     Ok(Some(rewrite))
 }
 
+fn selected_package_call(
+    reference: &rumoca_core::Reference,
+    path: &rumoca_core::ComponentReference,
+    class: &rumoca_ir_ast::ClassDef,
+    ctx: &FunctionOverrideRewriteContext<'_>,
+    span: rumoca_core::Span,
+) -> Result<Option<ResolvedFunctionRewrite>, FlattenError> {
+    let selected = ctx
+        .selected_packages
+        .and_then(|packages| packages.body_member(ctx.tree, ctx.class_index, path));
+    let target = selected.or_else(|| {
+        if !function_alias_requires_exact_selection(class) {
+            return None;
+        }
+        SelectedPackages::of_call(ctx.tree, ctx.class_index, path)?.alias_member(
+            ctx.tree,
+            ctx.class_index,
+            class,
+        )
+    });
+    if let Some(implementation) = target {
+        let mut rewrite = resolved_function_rewrite(
+            reference,
+            FunctionSelection {
+                exposure: path.target_def_id(),
+                implementation,
+            },
+            ctx.class_index
+                .qualified_name(implementation)
+                .map(str::to_owned),
+            ctx,
+            span,
+            "selected package member has no canonical display entry",
+        )?;
+        rewrite.spell_exact_target = true;
+        return Ok(Some(rewrite));
+    }
+    Ok(None)
+}
+
 pub(super) fn resolve_exact_function_rewrite(
     reference: &rumoca_core::Reference,
     is_constructor: bool,
@@ -571,6 +611,10 @@ pub(super) fn resolve_exact_function_rewrite(
             "ExternalObject constructor has no canonical display entry",
         )?;
         rewrite.occurrence_identity = CallOccurrenceIdentity::ExposedDeclaration;
+        return Ok(Some(rewrite));
+    }
+    if let Some(rewrite) = selected_package_call(reference, component_ref, target_class, ctx, span)?
+    {
         return Ok(Some(rewrite));
     }
     if let Some(redeclared) = extends_redeclared_member(component_ref, ctx) {

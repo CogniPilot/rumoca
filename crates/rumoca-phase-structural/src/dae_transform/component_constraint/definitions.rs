@@ -1,4 +1,4 @@
-//! Exact inverse scalar definitions derived from authoritative array equalities.
+//! Exact definitions between scalar and aggregate coordinates.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -6,12 +6,98 @@ use std::sync::Arc;
 use rumoca_core::StateSelect;
 
 use super::super::constraints::exact_state_anchor;
+use super::super::differentiation::Derivative;
 use super::super::equalities::EqualitySign;
+use super::super::expressions::ExpressionRebuilder;
 use super::{
     ComponentConstraint, ComponentExpression, ComponentProjection, DifferentiationFacts,
     component_indices, dae,
 };
 use crate::residual_normalization::equation_sides;
+
+/// Both directions retain the original equations. The leaves used by the
+/// differentiability walk are precisely the sources used in reconstruction.
+pub(in super::super) struct ComponentDefinition(Definition);
+
+enum Definition {
+    Projection(ComponentConstraint),
+    Indexed(IndexedDefinition),
+}
+
+struct IndexedDefinition {
+    inner_dimensions: Box<[u32]>,
+    elements: Box<[u32]>,
+}
+
+impl IndexedDefinition {
+    fn sources<'dae>(&self, view: dae::DaeView<'dae>) -> impl Iterator<Item = dae::ExprId<'dae>> {
+        self.elements
+            .iter()
+            .map(move |&id| view.expression_id(id as usize).unwrap())
+    }
+}
+
+impl ComponentDefinition {
+    pub(in super::super) fn indexed<'dae>(
+        view: dae::DaeView<'dae>,
+        causal: &crate::CausalDefinitions<'dae>,
+        id: dae::VariableId<'dae>,
+    ) -> Option<Arc<Self>> {
+        let elements = causal.indexed_definition(id)?;
+        let (_, inner_dimensions) = view.variable(id)?.value_type().dimensions().split_first()?;
+        let definition = IndexedDefinition {
+            inner_dimensions: inner_dimensions.into(),
+            elements: elements.iter().map(|id| id.index()).collect(),
+        };
+        Some(Arc::new(Self(Definition::Indexed(definition))))
+    }
+
+    pub(in super::super) fn indexed_element(&self, scalar: u32) -> Option<u32> {
+        match &self.0 {
+            Definition::Projection(_) => None,
+            Definition::Indexed(array) => array.elements.get(scalar as usize).copied(),
+        }
+    }
+
+    pub(in super::super) fn leaves(&self) -> Vec<u32> {
+        match &self.0 {
+            Definition::Projection(component) => component.leaves(),
+            Definition::Indexed(array) => array.elements.to_vec(),
+        }
+    }
+}
+
+impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 'storage, 'target> {
+    pub(in super::super) fn materialize_definition(
+        &mut self,
+        definition: &ComponentDefinition,
+        at: dae::DaeProvenance,
+    ) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
+        match &definition.0 {
+            Definition::Projection(component) => self.materialize_component_value(component, at),
+            Definition::Indexed(array) => {
+                self.materialize_array(array.sources(self.source), &array.inner_dimensions, at)
+            }
+        }
+    }
+
+    pub(in super::super) fn differentiate_definition(
+        &mut self,
+        definition: &ComponentDefinition,
+        order: u8,
+        at: dae::DaeProvenance,
+    ) -> Result<Derivative<'target>, dae::DaeConstructionError> {
+        match &definition.0 {
+            Definition::Projection(component) => self.differentiate_component(component, order, at),
+            Definition::Indexed(array) => self.differentiate_array(
+                array.sources(self.source),
+                &array.inner_dimensions,
+                order,
+                at,
+            ),
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct StateArrayDefinition {
@@ -22,7 +108,7 @@ pub(super) struct StateArrayDefinition {
 pub(in super::super) fn derive_definitions(
     view: dae::DaeView<'_>,
     facts: &DifferentiationFacts,
-) -> Vec<Option<Arc<ComponentConstraint>>> {
+) -> Vec<Option<Arc<ComponentDefinition>>> {
     let state_arrays = explicit_state_arrays(view, facts);
     let mut definitions = vec![None; view.variable_count()];
     let targets = inverse_state_coordinates(view, &state_arrays);
@@ -45,7 +131,7 @@ fn residual_definitions<'dae>(
     state_arrays: &[Option<StateArrayDefinition>],
     targets: &BTreeSet<u32>,
     residual: dae::ExprId<'dae>,
-) -> Vec<(u32, Arc<ComponentConstraint>)> {
+) -> Vec<(u32, Arc<ComponentDefinition>)> {
     let mut definitions = Vec::new();
     let node = view.expression(residual).unwrap();
     if node.binder_domain().is_some()
@@ -74,11 +160,13 @@ fn residual_definitions<'dae>(
             if independent_rhs(view, facts, state_arrays, &rhs) {
                 definitions.push((
                     target,
-                    Arc::new(ComponentConstraint {
-                        scalar,
-                        indices: component_indices(node.value_type(), scalar).unwrap(),
-                        expression: rhs,
-                    }),
+                    Arc::new(ComponentDefinition(Definition::Projection(
+                        ComponentConstraint {
+                            scalar,
+                            indices: component_indices(node.value_type(), scalar).unwrap(),
+                            expression: rhs,
+                        },
+                    ))),
                 ));
             }
         }

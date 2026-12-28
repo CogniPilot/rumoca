@@ -4,6 +4,7 @@ RuleChecks
 HorizonChecks
 LinearAlgebraTests
 MathUtilitiesTests
+DenseOutputTests
 DifferentialEquationTests
 PackedLinearAlgebraTests
 SparseLinearAlgebraTests

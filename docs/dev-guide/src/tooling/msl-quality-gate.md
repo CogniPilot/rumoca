@@ -209,6 +209,27 @@ the channel's normalization scale, and marks it `exact_zero` in
 that bound and stays a full disagreement. A channel that is exactly zero in
 neither tool is scored as before.
 
+### Two-sided event pulses
+
+An ideal switch can produce a short power pulse many orders of magnitude
+above its ordinary load. On a continuous channel, the comparator recognizes
+an isolated peak using the same height test as for a reference spike.
+A pulse requires both the incoming and settled observations at the jump
+in both tools. OMC must supply both rows at one timestamp. Rumoca’s rows
+must describe one event instant under the host timing rule. The next
+observation must be at the same time in both tools. An extra observation
+between the openings, a missing pulse or a different return time keeps
+the ordinary scoring rule.
+
+For a complete pairing, the comparator splits the original integral into
+the background and each opening through its return. It divides the pulse
+integral by the reference jump height and duration. It also measures the
+relative peak and timing errors separately. The incoming and return
+values and the background retain the original channel scale. The largest
+of these errors decides the band. The model’s `event_pulse_channels`
+records the raw integral, percentiles and scale alongside the times, peak
+values, and errors for every pulse. No row is shifted or dropped.
+
 ### Reviewed stage drops
 
 A model that the watchdog still kills after its stage is re-measured with a
@@ -305,8 +326,9 @@ under schema `msl_trace_exceptions_v2`. Every row is typed and evidenced:
 | `nonidentifiable` | a reviewed proof that pointwise comparison cannot identify the model |
 | `comparator_limitation` | the comparator cannot identify the channels; `retired_by` names the improvement that retires the row |
 
-A `comparator_limitation` row names one of `event_instant_alignment` or
-`aggregate_tolerance_at_annotation_scale`. An improvement that has landed is
+The remaining `comparator_limitation` rows name `event_instant_alignment`.
+A converged reference resolved the period aggregate discrepancy without
+changing the scoring scale. An improvement that has landed is
 removed from the list with the last row it retired: a channel whose flat
 reference carries an event is now scaled by that event (the excursion rule), so
 `near_zero_channel_scaling` no longer exists. Angle
@@ -445,10 +467,189 @@ reaped) on a per-model timeout.
 | Concern | Behavior |
 |---|---|
 | Pool size | One worker per physical core, minus headroom on large hosts (`--workers 0` = auto); each worker pinned to a core. |
-| Per-model timeout | `--batch-timeout-seconds` (wall, compile+simulate). Kept equal to the rumoca per-model budget so timing is fair. |
+| Per-model timeout | `--model-timeout-seconds` (wall, compile+simulate). Kept equal to the rumoca per-model budget so timing is fair. |
 | Caching | Results are reused while the OMC version and MSL source are unchanged (`cache_key` in the JSON). `--force` re-runs everything. |
 | Scope | All targets by default (so models that later pass rumoca already have a baseline); `--rumoca-sim-ok-only` is the CI fast subset. |
 | Subsetting | `--model-regex '<re>'` scopes a run to matching models — the fast path for local iteration. |
+
+### Checking OMC reference accuracy
+
+The tracked [reference settings](../../../../crates/rumoca-test-msl/tests/msl_tests/msl_omc_reference_tolerances.json)
+use qualified class names across OMC versions. Each row names one observable,
+a reason and an investigation destination. A `tolerance` selects a tighter
+comparison. The destination is a hypothesis. It does not decide the score.
+
+Run a focused study after changing OMC, MSL or a proposed tolerance.
+
+```sh
+cargo xtask repo msl omc-simulation-reference \
+  --audit-reference-tolerances --use-experiment-stop-time \
+  --workers 2 --omc-threads 1 --model-timeout-seconds 180
+```
+
+This command defaults to the tracked classes and writes under
+`target/msl/reference-audit/`. Pass `--reference-tolerances-file study.json`
+to try a different policy. Pass `--target-models-file models.json` with a JSON
+array of qualified names to study specific models, including failed OMC
+compilations without overrides. Use a separate `--results-dir` per OMC
+build to retain side-by-side evidence.
+
+The original OMC attempt supplies the speed measurements and the grid.
+After timing, OMC runs again with a tighter tolerance when the original is
+looser. A newer tool that already meets the requested tolerance keeps its
+original trace. A missing or mismatched rerun leaves a missing reference.
+`omc_simulation_reference.json` keeps the original settings, diagnostics,
+trace and timing beside the selected `comparison_reference`.
+`sim_trace_comparison.json` records the override on each affected score.
+
+An `openmodelica` investigation can select one solver profile on untimed
+reruns when the original experiment uses DASSL with no simulation flags.
+
+| Policy field | Effect on the independent OMC run |
+| --- | --- |
+| `"jacobian": "internal_numerical"` | Request `-jacobian=internalNumerical`. |
+| `"integration": "dassl_hybrid"` | Keep DASSL and request OMC's hybrid nonlinear equation solver with `-nls=hybrid`. |
+| `"integration": {"dassl_hybrid_max_step_seconds": 1e-4}` | Use the hybrid nonlinear solver with DASSL and bound its internal step in seconds. Verify both settings and keep the output grid unchanged. |
+| `"integration": {"max_step_seconds": 2.5e-6}` | Set `-maxStepSize` to a finite positive value in seconds. The requested output grid stays fixed. |
+| `"integration": "gbode"` | Request OMC's GBODE solver with `method="gbode"`. |
+| `"integration": {"gbode_max_step_seconds": 1e-4}` | Use GBODE with a maximum internal step in seconds. Keep the same output interval and verify both the method and step limit. |
+
+The harness verifies the reported method, flags, tolerance and output
+grid. Omitting `tolerance` preserves the timed trajectory for scoring
+and applies the setting only to the independent confirmation. The OMC
+report includes same-tolerance control commands with the original solver
+settings. Keep those controls separate from MSL proposals.
+
+If the timed simulation reaches its deadline, OMC returns no
+`simulationOptions`. A reviewed `openmodelica` entry can use
+`integration_after_timeout` with a value from the `integration` rows above.
+The harness leaves the timeout in the timing record and requests
+`getSimulationOptions(model)` in a fresh session with the same libraries.
+This requires `--use-experiment-stop-time`. The saved `timeout_experiment`
+contains the original reply. An inconsistent grid or a reply for a different
+model cannot supply a reference.
+
+The rerun explicitly sets the integration method. It uses the experiment's
+tolerance or the tighter `tolerance` in the entry. A separate run at one
+hundredth of that tolerance must retain the same signals. Both traces must
+cover the full finite grid and include the affected channel. Neither run
+provides a speed measurement. A successful timed run on a newer OMC version
+automatically bypasses this setting.
+
+For a failed OMC attempt, a reviewed `openmodelica` row can request one
+`compiler_workaround`. The original diagnostic must match that setting.
+
+| Value | Required OMC failure | Independent compilation |
+| --- | --- | --- |
+| `disable_simplify_if_equations` | Internal error in `makeEquationToResidualExp` | Disable `simplifyIfEquations`. |
+| `legacy_instantiation` | Simulation terminated on the event iteration limit | Use `-d=-newInst`. |
+| `omc_tearing` | A nonfinite iterate at time zero followed by failure of the same nonlinear system and equidistant global homotopy, or successful initialization without homotopy followed by a single nonlinear system failure during the experiment | Use `--tearingMethod=omcTearing`. |
+
+OMC emits a generic assertion footer when an exception escapes initialization.
+The report identifies a solver failure only when the complete sequence matches,
+including the residual and system numbers. A separate assertion, an unknown
+diagnostic or an incomplete sequence prevents this classification and the retry.
+The timed attempt remains an error and keeps its full log in `omc_diagnostics`.
+
+OMC can also report success with an unusable trajectory. For these cases,
+`legacy_instantiation_for` requests an untimed `-d=-newInst` compilation
+only when the recorded channel and the original OMC log agree.
+
+| Value | Required evidence from the original run | Independent run |
+| --- | --- | --- |
+| `nonfinite_channel` | A missing or nonfinite sample and a NaN lower-bound warning for the same channel | Retain the solver and tolerance. |
+| `no_time_advance` | Only initial samples over a positive interval and a zero-over-zero diagnostic naming the channel at the start | Retain the original settings or request `"integration": "gbode"` with an optional tighter tolerance. |
+
+Both the selected trace and its 100-fold tighter confirmation must contain
+every nominal output time and finite values on every channel, including
+event samples. The two compilations must preserve the signals shared with
+Rumoca. A complete, finite original trace on a newer OMC build retires the
+retry automatically. A different failure requires a new investigation.
+
+An initialization investigation can instead request
+`"initialization": "actual_first"`. This requires two rejected nonlinear
+solver trials, failure of a numbered system at time zero and the complete
+equidistant homotopy failure sequence. An extra assertion or unrecognized
+diagnostic blocks the retry. OMC runs the same experiment with
+`-noHomotopyOnFirstTry`. The independent run must explicitly confirm
+initialization without homotopy and successful simulation without assertion
+failures. Until that trace is available and validated, the gate retains the
+original assertion evidence. The audit uses the same initialization method
+for the tighter confirmation.
+
+The new compilation uses exactly the reported solver, tolerance, time
+range and interval count. It cannot override solver settings. The worker discards
+the modified OMC session after the run. The primary error stays in the
+manifest and supplies no speed sample. Only a successful independent run
+can supply the comparison trace. A newer OMC that succeeds on the first
+attempt bypasses the workaround.
+
+### Checking an OMC angle on the negative real axis
+
+An `openmodelica` investigation can specify `negative_axis` with the
+`real` and `imaginary` signal names for an angle recorded in `channel`.
+Use this only for a known `atan2(imaginary, real)` with no phase offset.
+The timed OMC trace must contain a strictly negative real component with
+zero imaginary component and report a zero angle at every such sample.
+If the compiler already gives the correct angle, the timed result stands.
+
+For this defect, the independent compilation preserves evaluated parameters
+with `--replaceEvaluatedParameters=false`. The pinned CSV writer omits
+continuous variables that become aliases of parameters. The independent
+run uses MAT output to retain those signals. The reader streams the stored
+columns and keeps signed aliases and both sides of events. The comparison
+rejects a change to the set of channels shared with Rumoca. It also
+requires at least one negative-axis sample and an angle of +π or −π on
+every such sample. Reruns never replace the original timing or raw trace.
+
+The audit records the counts from all three OMC runs and lists any
+compiler-generated signals unique to either compilation. If the same
+example also has a grid or tolerance issue, the solver controls use the
+same compiler option and MAT format. This keeps the effect of changing
+the integrator separate from the compiler defect.
+
+### Confirming a reference
+
+The audit requests an independent OMC confirmation at one hundredth of
+the selected tolerance, including for models with a trace exception. It
+compares successive maximum absolute changes at the same regular grid
+points, reports how many ambiguous event instants it omitted and leaves
+all samples in the scoring traces. A smaller second change is evidence of
+convergence on that observable. It does not prove the equations correct.
+
+When several samples match a requested time, the audit also bounds the
+largest change over the full grid. At each time it takes the range of
+each run's values. The gap between the first two ranges (zero for overlap)
+is a lower bound on the original change. The farthest endpoints of the
+second and third ranges give an upper bound on the confirmation change.
+Comparing the maxima of those bounds can show a reduction for every
+possible choice of event sides. The pointwise table still omits those
+ambiguous times.
+
+If an OMC run misses a requested output time, the audit records the gaps
+per tolerance in the OpenModelica report. It declines the three-way
+convergence claim even when extra event samples fill the expected row
+count. When both refined grids are complete it also reports their largest
+difference at unambiguous output times. The audit never fills a gap by
+interpolation or uses a missing output as evidence for an MSL edit.
+The ordinary excursion check also uses the selected tolerance as its base.
+
+Review the files under `omc_reference_audit/` before reporting upstream.
+
+- `audit.json` records the OMC and MSL versions, commands, measured changes,
+  source of the tolerance and investigation destination.
+- `msl.md` proposes an experiment edit only when the source declares the
+  observed tolerance, the policy requests MSL review and refinement reduces
+  the change. Check the cost and accuracy with another tool before submitting.
+- `openmodelica.md` contains internal compiler errors and explicitly requested
+  solver investigations. A missing MSL annotation alone establishes neither.
+- `unresolved.md` collects other cases, including incomplete evidence.
+
+Drafts stay local. Run the reproduction commands from the MSL cache directory
+containing the library folders named by the script. Retiring a trace
+exception still requires an independent comparator run and a reviewed
+reference boundary. The study leaves Rumoca's solver, channel thresholds,
+and the target cohort unchanged.
 
 ### Compile-speed artifacts
 

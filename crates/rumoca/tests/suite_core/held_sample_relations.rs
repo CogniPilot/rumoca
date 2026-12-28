@@ -197,6 +197,59 @@ fn a_held_boolean_controls_which_relation_crossings_are_observable() {
 }
 
 #[test]
+fn primitive_logical_comparisons_keep_their_own_crossings() {
+    for (expression, crosses) in [
+        ("pre(mode) == 1 and x > 0", true),
+        ("pre(mode) == 0 or x > 0", true),
+        ("pre(mode) == 1 and x / unit > 0", true),
+        ("pre(mode) == 1 and x / scale > 0", false),
+        ("pre(mode) == 1 and x / (x - 0.5) > 0", false),
+        ("pre(mode) == 1 and x > sqrt(x)", false),
+        ("if pre(mode) == 1 then x > 0 else false", false),
+        ("if pre(mode) == 0 then true else x > 0", false),
+        (
+            "if pre(mode) == 1 then pre(mode) == 2 or x > 0 else false",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "model Switch
+               constant Real unit = 1;
+               parameter Real scale = 1;
+               Real x(start=-0.5, fixed=true);
+               Integer mode(start=0, fixed=true);
+               Boolean b;
+             equation
+               der(x) = 1;
+               mode = if b then 1 else 0;
+               b = {expression};
+             end Switch;"
+        );
+        let compiled = Compiler::new()
+            .model("Switch")
+            .compile_str(&source, "Switch.mo")
+            .unwrap();
+        let model =
+            rumoca_sim::lower_dae_for_simulation(&compiled.dae, &SimOptions::default()).unwrap();
+        let runtime = rumoca_solver::SolveRuntime::new(&model).unwrap();
+        let [before, after] = [-0.5, 0.5].map(|x| {
+            runtime
+                .eval_root_conditions(0.0, &[x], &model.parameters, 1e-10, 64)
+                .unwrap()
+        });
+        assert_eq!(
+            before
+                .iter()
+                .zip(&after)
+                .filter(|(a, b)| a.is_sign_positive() != b.is_sign_positive())
+                .count(),
+            usize::from(crosses),
+            "{expression} gave {before:?} then {after:?}"
+        );
+    }
+}
+
+#[test]
 fn a_latch_rearms_after_reset_without_losing_the_next_crossing() {
     let source = r#"
         model Rearmed

@@ -41,7 +41,15 @@ pub(crate) enum ResidualShape {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum DiscreteRealActivationEntry {
     Always,
-    When { trigger: u32, guard: u32 },
+    When {
+        trigger: u32,
+        guard: u32,
+    },
+    WhenAssignment {
+        trigger: u32,
+        guard: u32,
+        target: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -65,12 +73,19 @@ pub enum DiscreteRealActivation<'dae> {
 pub struct DiscreteRealEquationView<'dae> {
     pub(crate) residual: ExprId<'dae>,
     pub(crate) activation: DiscreteRealActivation<'dae>,
+    pub(crate) assignment_target: Option<ExprId<'dae>>,
     pub(crate) provenance: DaeProvenance,
 }
 
 impl<'dae> DiscreteRealEquationView<'dae> {
     pub const fn residual(self) -> ExprId<'dae> {
         self.residual
+    }
+
+    /// The checked left-hand side of a source assignment. General B.1b
+    /// residuals have no preferred orientation, even with a trigger.
+    pub const fn assignment_target(self) -> Option<ExprId<'dae>> {
+        self.assignment_target
     }
 
     pub const fn activation(self) -> DiscreteRealActivation<'dae> {
@@ -519,6 +534,31 @@ impl<'dae> DiscreteEquations<'_, 'dae> {
         )
     }
 
+    /// MLS §8.3.5.2. Preserve the declared target of a when-equation through
+    /// residualization. An equality between two discrete coordinates alone
+    /// would otherwise admit either direction.
+    pub fn when_real_assignment(
+        &mut self,
+        trigger: ConditionId<'dae>,
+        guard: ConditionId<'dae>,
+        owner: DaeProvenance,
+        target: ExprId<'dae>,
+        residual: ExprId<'dae>,
+    ) -> Result<DiscreteRealEquationId<'dae>, DaeConstructionError> {
+        check_provenance(self.source_map, owner)?;
+        expect_defined_condition(self.storage, trigger, owner)?;
+        expect_defined_condition(self.storage, guard, owner)?;
+        self.insert_real_equation(
+            DiscreteRealActivationEntry::WhenAssignment {
+                trigger: trigger.index(),
+                guard: guard.index(),
+                target: target.index(),
+            },
+            owner,
+            |equation| equation.residual(residual),
+        )
+    }
+
     fn insert_real_equation(
         &mut self,
         activation: DiscreteRealActivationEntry,
@@ -532,7 +572,12 @@ impl<'dae> DiscreteEquations<'_, 'dae> {
             ResidualShape::TargetShaped,
             build,
         )?;
-        if let DiscreteRealActivationEntry::When { guard, .. } = activation {
+        if let DiscreteRealActivationEntry::WhenAssignment { target, .. } = activation {
+            expect_real_assignment(self.storage, residual.residual, target, owner)?;
+        }
+        if let DiscreteRealActivationEntry::When { guard, .. }
+        | DiscreteRealActivationEntry::WhenAssignment { guard, .. } = activation
+        {
             expect_clock_owned_discrete_reals(self.storage, guard, residual.residual, owner)?;
         }
         let entry = DiscreteRealEquationEntry {
@@ -548,6 +593,29 @@ impl<'dae> DiscreteEquations<'_, 'dae> {
         )
         .map(DiscreteRealEquationId::from_raw)
     }
+}
+
+fn expect_real_assignment(
+    storage: &Storage,
+    residual: u32,
+    target: u32,
+    owner: DaeProvenance,
+) -> Result<(), DaeConstructionError> {
+    let nodes = &storage.expressions.nodes;
+    let base = match nodes.get(target as usize) {
+        Some(ExprNode::Index { base, .. }) => *base,
+        _ => target,
+    };
+    if matches!(nodes.get(residual as usize),
+        Some(ExprNode::Binary { operator: BinaryOperator::Subtract, lhs, .. }) if *lhs == target)
+        && matches!(
+            nodes.get(base as usize),
+            Some(ExprNode::Coordinate(Coordinate::DiscreteReal(_)))
+        )
+    {
+        return Ok(());
+    }
+    Err(DaeConstructionError::InvalidDiscreteRealAssignment { span: owner.span() })
 }
 
 pub struct ResidualEquation<'storage, 'dae> {

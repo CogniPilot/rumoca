@@ -311,6 +311,7 @@ fn foreign_external_table_context_is_fresh_even_for_equal_scalar_ops() {
                 solve::LinearOp::Const { dst: 1, value: 1.0 },
                 solve::LinearOp::Const { dst: 2, value: 0.5 },
                 solve::LinearOp::TableLookup {
+                    quantity: rumoca_core::table_runtime::TableQuantity::Value,
                     dst: 3,
                     table_id: 0,
                     column: 1,

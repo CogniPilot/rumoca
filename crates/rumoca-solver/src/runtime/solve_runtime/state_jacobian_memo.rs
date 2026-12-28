@@ -1,11 +1,8 @@
 //! Parameter-static state Jacobian (SPEC_0043 parameter-static gradient).
 //!
-//! When every implicit row of the derivative refresh plan's projection blocks
-//! and every derivative program carries the parameter-static solver-Y gradient
-//! certificate, each row's gradient is a function of its certified parameter
-//! slots alone. The state Jacobian-vector product, which composes the block
-//! sensitivities with the derivative gradient, is then a function of those
-//! slots and the seed only: neither the coordinate nor time enters it. The
+//! If the projected gradients and the derivative programs are parameter-static,
+//! the state Jacobian-vector product is a function of the certified parameter
+//! slots and the seed alone. Neither the coordinate nor time enters it. The
 //! certificate is derived once when the runtime is built, and a product is
 //! formed once per distinct parameter snapshot and seed, then reused. Between
 //! events the discrete coordinates held in parameter slots do not change, so a
@@ -41,21 +38,12 @@ impl StateJacobianMemo {
     /// `None` when a row of `plan`'s blocks or a derivative program is not
     /// certified.
     pub(super) fn certify(
-        plan: &solve::AlgebraicProjectionPlan,
+        plan: &solve::RefreshPlan,
         implicit: ProgramAnalysis<'_>,
         derivative: &solve::ComputeBlock,
         scalar_view: Option<&solve::ScalarProgramBlock>,
     ) -> Option<Self> {
-        let mut slots = BTreeSet::new();
-        for row in plan
-            .blocks
-            .scalar_blocks()
-            .iter()
-            .flat_map(|block| &block.rows)
-        {
-            let (program, _) = implicit.row_output_position(*row)?;
-            slots.extend(implicit.parameter_static_y_gradient_params(program)?);
-        }
+        let mut slots = implicit.projected_gradient_parameters(plan)?;
         if let Some(scalar_view) = scalar_view {
             for program in scalar_view.programs() {
                 slots.extend(parameter_static_y_gradient_params(program)?);

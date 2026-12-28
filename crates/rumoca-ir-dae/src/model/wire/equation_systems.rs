@@ -171,6 +171,16 @@ pub(super) fn reconstruct_equation_systems<'dae>(
             DiscreteRealActivationWire::Always => {
                 discrete.real_equation(equation.provenance, |owner| owner.residual(residual))
             }
+            DiscreteRealActivationWire::WhenAssignment {
+                trigger,
+                guard,
+                target,
+            } => {
+                let trigger = mapped(&ids.conditions, trigger, "condition", equation.provenance)?;
+                let guard = mapped(&ids.conditions, guard, "condition", equation.provenance)?;
+                let target = mapped(&ids.expressions, target, "expression", equation.provenance)?;
+                discrete.when_real_assignment(trigger, guard, equation.provenance, target, residual)
+            }
             DiscreteRealActivationWire::When { trigger, guard } => {
                 let trigger = mapped(&ids.conditions, trigger, "condition", equation.provenance)?;
                 let guard = mapped(&ids.conditions, guard, "condition", equation.provenance)?;

@@ -128,6 +128,42 @@ fn level4_matrices_read_in_either_byte_order() {
 }
 
 #[test]
+fn level4_streaming_checks_columns_and_stops_at_each_variable() {
+    use std::io::Cursor;
+    let bytes = [
+        level4("Other", 0, false, true),
+        level4(NAME, 1000, true, false),
+        level4("Next", 0, false, false),
+    ]
+    .concat();
+    let mut matrix = level4::Matrix::open(Cursor::new(bytes), NAME).unwrap();
+    assert_eq!((matrix.rows(), matrix.cols()), (3, 2));
+    assert!(matrix.read_text_column().is_err());
+    assert!(matrix.read_numeric_column(&mut [0.0; 2]).is_err());
+    let mut values = [0.0; 3];
+    for &expected in COLUMN_MAJOR.as_chunks::<3>().0 {
+        matrix.read_numeric_column(&mut values).unwrap();
+        assert_eq!(values, expected);
+    }
+    assert!(matrix.read_numeric_column(&mut values).is_err());
+}
+
+#[test]
+fn level4_byte_text_preserves_padding_and_truncation_fails_before_reading() {
+    use std::io::Cursor;
+    let mut bytes = level4(NAME, 51, false, false);
+    bytes.truncate(level4::LEVEL4_HEADER_LEN + NAME.len() + 1);
+    bytes.extend_from_slice(b"a\0\0bc ");
+    let mut matrix = level4::Matrix::open(Cursor::new(&bytes), NAME).unwrap();
+    assert!(matrix.read_numeric_column(&mut [0.0; 3]).is_err());
+    assert_eq!(matrix.read_text_column().unwrap(), b"a\0\0");
+    assert_eq!(matrix.read_text_column().unwrap(), b"bc ");
+    assert!(matrix.read_text_column().is_err());
+    bytes.pop();
+    assert!(level4::Matrix::open(Cursor::new(&bytes), NAME).is_err());
+}
+
+#[test]
 fn level4_text_and_complex_matrices_are_refused() {
     assert_eq!(
         read_matrix(&level4(NAME, 1, false, false), NAME),

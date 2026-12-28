@@ -67,7 +67,7 @@ fn project_initial_y_plan<M: AlgebraicProjectionModel>(
             .collect(),
     };
     let mut params = p.to_vec();
-    project_initial_variables_with_plan(model, y, &mut params, t, &plan, tol)
+    project_initial_variables_with_plan(model, y, &mut params, t, &plan, tol, None)
 }
 
 struct BlockProjectionModel {
@@ -1679,7 +1679,7 @@ fn project_initial_block_rejects_rectangular_inventory() {
     };
     let mut y = vec![0.0, 0.0];
 
-    let err = project_initial_block(&model, &mut y, &[], 0.0, &block, 0, 1.0e-12)
+    let err = project_initial_block(&model, &mut y, &[], 0.0, (0, &block), None, 1.0e-12)
         .expect_err("rectangular initial projection inventory must be rejected");
 
     assert!(err.to_string().contains("2 residual rows but 1 unknowns"));
@@ -1697,7 +1697,7 @@ fn project_initial_block_rejects_rectangular_targeted_inventory() {
     };
     let mut y = vec![0.0, 0.0];
 
-    let err = project_initial_block(&model, &mut y, &[], 0.0, &block, 0, 1.0e-12)
+    let err = project_initial_block(&model, &mut y, &[], 0.0, (0, &block), None, 1.0e-12)
         .expect_err("row targets must not bypass the square-block contract");
 
     assert!(err.to_string().contains("1 residual rows but 2 unknowns"));
@@ -1848,7 +1848,7 @@ fn project_initial_variables_solves_fixed_false_parameter_unknown() {
     let mut y = Vec::new();
     let mut p = vec![3.0];
 
-    project_initial_variables_with_plan(&model, &mut y, &mut p, 0.0, &plan, 1.0e-12)
+    project_initial_variables_with_plan(&model, &mut y, &mut p, 0.0, &plan, 1.0e-12, None)
         .expect("nonlinear fixed=false parameter should project");
 
     assert!((p[0] - 2.0).abs() <= 1.0e-10);

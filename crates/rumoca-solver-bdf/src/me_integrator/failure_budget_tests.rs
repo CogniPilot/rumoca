@@ -31,7 +31,7 @@ fn experiment(persistent: bool) -> Experiment<ForcedRejection> {
         persistent,
     };
     let mut test = Experiment::new(source, 0.001, 1e-6, &[0.0], &[vec![0]]);
-    test.method.startup = false;
+    test.method.skip_startup();
     test
 }
 

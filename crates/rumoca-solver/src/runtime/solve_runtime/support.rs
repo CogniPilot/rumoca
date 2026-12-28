@@ -92,21 +92,6 @@ pub(super) fn zero_runtime_values(
     Ok(values)
 }
 
-/// Copy equal-width slices when any lane's bits differ. The reduction
-/// compares a whole stored range, including signed zeros and NaN payloads.
-pub(super) fn publish_changed_range(target: &mut [f64], source: &[f64]) -> bool {
-    debug_assert_eq!(target.len(), source.len());
-    let different = target
-        .iter()
-        .zip(source)
-        .fold(0u64, |bits, (a, b)| bits | (a.to_bits() ^ b.to_bits()));
-    if different == 0 {
-        return false;
-    }
-    target.copy_from_slice(source);
-    true
-}
-
 pub(super) fn copy_runtime_values(
     values: &[f64],
     context: &'static str,

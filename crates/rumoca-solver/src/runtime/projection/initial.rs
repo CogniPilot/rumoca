@@ -7,6 +7,7 @@ pub(crate) fn project_initial_variables_with_plan<M: AlgebraicProjectionModel>(
     t: f64,
     plan: &solve::InitializationProjectionPlan,
     tol: f64,
+    steady: Option<&SteadyStateProjection>,
 ) -> Result<(), RuntimeSolveError> {
     let combined_len = y.len().checked_add(p.len()).ok_or_else(|| {
         RuntimeSolveError::solve_ir(
@@ -26,7 +27,15 @@ pub(crate) fn project_initial_variables_with_plan<M: AlgebraicProjectionModel>(
         y_len: y.len(),
         parameter_scales: initialization_parameter_scales(plan, p),
     };
-    project_initial_variables_by_plan(&combined_model, &mut values, &[], t, &combined_plan, tol)?;
+    project_initial_variables_by_plan(
+        &combined_model,
+        &mut values,
+        &[],
+        t,
+        &combined_plan,
+        tol,
+        steady,
+    )?;
     let (projected_y, projected_p) = values.split_at(y.len());
     y.copy_from_slice(projected_y);
     p.copy_from_slice(projected_p);
@@ -142,33 +151,6 @@ pub(super) fn projection_rows(plan: &solve::AlgebraicProjectionPlan) -> Vec<usiz
         .collect()
 }
 
-pub(super) fn projection_unknown_values(
-    plan: &solve::AlgebraicProjectionPlan,
-    y: &[f64],
-) -> Vec<f64> {
-    plan.blocks
-        .scalar_blocks()
-        .iter()
-        .flat_map(|block| block.y_indices.iter().map(|&index| y[index]))
-        .collect()
-}
-
-pub(super) fn restore_projection_unknown_values(
-    plan: &solve::AlgebraicProjectionPlan,
-    y: &mut [f64],
-    values: &[f64],
-) {
-    for (index, value) in plan
-        .blocks
-        .scalar_blocks()
-        .iter()
-        .flat_map(|block| block.y_indices.iter().copied())
-        .zip(values.iter().copied())
-    {
-        y[index] = value;
-    }
-}
-
 pub(super) fn seed_nonfinite_projection_unknowns(
     y: &mut [f64],
     plan: &solve::AlgebraicProjectionPlan,
@@ -274,6 +256,7 @@ pub(super) fn project_initial_variables_by_plan<M: AlgebraicProjectionModel>(
     t: f64,
     plan: &solve::AlgebraicProjectionPlan,
     tol: f64,
+    steady: Option<&SteadyStateProjection>,
 ) -> Result<(), RuntimeSolveError> {
     let mut residual = vec![0.0; model.initial_residual_len()];
     let projection_indices = initial_plan_projection_indices(plan);
@@ -282,6 +265,7 @@ pub(super) fn project_initial_variables_by_plan<M: AlgebraicProjectionModel>(
         return finish_initial_projection(model, y, p, t, plan, tol, &[]);
     }
     let mut measured = Vec::new();
+    let mut pseudo_time = steady.map(SteadyStateProjection::start);
     for iteration in 0..ALGEBRAIC_PROJECTION_MAX_ITERS {
         measured.clear();
         seed_nonfinite_projection_values(y, &projection_indices);
@@ -300,7 +284,15 @@ pub(super) fn project_initial_variables_by_plan<M: AlgebraicProjectionModel>(
         for (block_index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
             #[cfg(rumoca_qualification)]
             let _qualification = crate::qualification::enter("initial", t, block_index, iteration);
-            match project_initial_block(model, y, p, t, block, block_index, tol)? {
+            match project_initial_block(
+                model,
+                y,
+                p,
+                t,
+                (block_index, block),
+                pseudo_time.as_mut(),
+                tol,
+            )? {
                 InitialBlockStep::Measured(scales) => measured.push(scales),
                 InitialBlockStep::Attempt(update) => {
                     // Even a sub-tolerance singleton can write new bits.
@@ -455,8 +447,8 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
     y: &mut [f64],
     p: &[f64],
     t: f64,
-    block: &solve::AlgebraicProjectionBlock,
-    block_index: usize,
+    (block_index, block): (usize, &solve::AlgebraicProjectionBlock),
+    pseudo_time: Option<&mut steady_state::PseudoTime<'_>>,
     tol: f64,
 ) -> Result<InitialBlockStep, RuntimeSolveError> {
     let changed = false;
@@ -492,7 +484,7 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
         }));
     }
     let structure = model.initial_projection_block_structure(block_index);
-    let jacobian = initial_block_jacobian(model, y, p, t, block, structure)?;
+    let mut jacobian = initial_block_jacobian(model, y, p, t, block, structure)?;
     let structure = structure.map(solve::ColoredJacobianStructure::pattern);
     let row_scales = initial_block_row_scales(
         model,
@@ -501,7 +493,7 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
         &jacobian,
         (&variable_scales, &fallback_scales),
         structure,
-        tol,
+        scaling::InitialScaleUse::Iteration,
     );
     let context = InitialBlockDeltaCtx {
         row_scales: row_scales.convergence(),
@@ -529,7 +521,9 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
             settled: false,
         }));
     }
-    let update = solve_coupled_initial_block(context, y, &selected, jacobian, &row_scales.newton)?;
+    let shifted = pseudo_time.is_some_and(|step| step.shift(block_index, &mut jacobian));
+    let update =
+        solve_coupled_initial_block(context, y, &selected, jacobian, &row_scales.newton, shifted)?;
     Ok(InitialBlockStep::Attempt(update))
 }
 
@@ -539,6 +533,7 @@ fn solve_coupled_initial_block<M: AlgebraicProjectionModel>(
     residual: &[f64],
     jacobian: BlockJacobian,
     newton_scales: &[f64],
+    shifted: bool,
 ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
     let delta = scaled_newton_delta(ScaledNewtonSystem {
         revision: None,
@@ -572,7 +567,8 @@ fn solve_coupled_initial_block<M: AlgebraicProjectionModel>(
     } else {
         newton_scales
     };
-    let update = accept_initial_block_delta(context, y, residual, delta.as_slice(), descent)?;
+    let update =
+        accept_initial_block_delta(context, y, residual, delta.as_slice(), descent, shifted)?;
     tracing::debug!(
         target: "rumoca_solver::projection",
         rows = ?context.rows,
@@ -800,6 +796,7 @@ fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
     residual: &[f64],
     delta: &[f64],
     descent: &[f64],
+    shifted: bool,
 ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
     let snapshot = y.to_vec();
     let before = scaled_residual_norm(residual, descent);
@@ -837,7 +834,10 @@ fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
         let trial = at_trial(initial_block_residual(ctx.model, y, ctx.p, ctx.t, ctx.rows))?;
         if let Some(after) = trial {
             let settled = scaled_residual_converged(&after, ctx.row_scales, ctx.tol);
-            if settled || scaled_residual_norm(&after, descent) < before {
+            // The transient may initially increase a derivative as another
+            // state starts moving. Only a finite trial can advance it.
+            let advance = shifted && after.iter().all(|value| value.is_finite());
+            if settled || advance || scaled_residual_norm(&after, descent) < before {
                 return Ok(ProjectionBlockUpdate {
                     changed: true,
                     settled,
@@ -997,14 +997,19 @@ pub(super) fn y_index_for_slot(slot: solve::ScalarSlot) -> Option<usize> {
     }
 }
 
-fn projection_storage(
+pub(super) fn projection_storage(
     rows: usize,
     columns: usize,
     structure: Option<&solve::ColoredJacobianStructure>,
+    retained: Option<BlockJacobian>,
 ) -> BlockJacobian {
-    match structure {
-        Some(structure) => BlockJacobian::compact(structure.compact_layout()),
-        None => BlockJacobian::zeros(rows, columns),
+    match (retained, structure) {
+        (Some(mut stored), Some(structure)) if stored.is_stored_in(structure.compact_layout()) => {
+            stored.clear();
+            stored
+        }
+        (_, Some(structure)) => BlockJacobian::compact(structure.compact_layout()),
+        (_, None) => BlockJacobian::zeros(rows, columns),
     }
 }
 
@@ -1017,7 +1022,7 @@ pub(super) fn algebraic_block_jacobian(
     y_indices: &[usize],
     structure: Option<&solve::ColoredJacobianStructure>,
 ) -> Result<BlockJacobian, RuntimeSolveError> {
-    let jacobian = projection_storage(rows.len(), y_indices.len(), structure);
+    let jacobian = projection_storage(rows.len(), y_indices.len(), structure, None);
     algebraic_block_jacobian_in(model, y, p, t, (rows, y_indices), structure, jacobian)
 }
 
@@ -1522,7 +1527,7 @@ pub(super) fn initial_block_jacobian(
         validate_projection_structure(structure.pattern(), rows.len(), columns.len(), "initial")?;
     }
     let directions = InitialDirections::for_block(block, structure);
-    let mut jacobian = projection_storage(rows.len(), columns.len(), structure);
+    let mut jacobian = projection_storage(rows.len(), columns.len(), structure, None);
     model.eval_initial_products((y, p, t), y.len(), directions, &mut |product, jvp| {
         directions.for_each_entry(product, |row, column| {
             jacobian[(row, column)] =

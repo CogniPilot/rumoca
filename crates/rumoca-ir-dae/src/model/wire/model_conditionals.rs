@@ -5,6 +5,7 @@ use super::*;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ModelConditionalInput {
+    kind: ModelConditionalKind,
     condition: u32,
     guards: [u32; 2],
     #[serde(deserialize_with = "deserialize_parent")]
@@ -20,6 +21,7 @@ impl Serialize for ModelConditionalsOutput<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Operation {
+            kind: ModelConditionalKind,
             condition: u32,
             guards: [u32; 2],
             parent: Option<u32>,
@@ -31,6 +33,7 @@ impl Serialize for ModelConditionalsOutput<'_> {
         for entry in &self.0.model_conditionals {
             let arms = entry.arms.map(|arm| &self.0.model_arms[arm as usize]);
             sequence.serialize_element(&Operation {
+                kind: entry.kind(),
                 condition: entry.condition,
                 guards: arms.map(|arm| arm.guard),
                 parent: arms[0].parent,
@@ -143,7 +146,7 @@ pub(super) fn close<'dae>(
     let token = ids.model_conditionals[owner]
         .take()
         .ok_or_else(|| malformed("closed model conditional"))?;
-    dae.finish_model_conditional(token, values)
+    dae.finish_model_selection(token, values, entry.kind)
 }
 
 pub(super) fn closing_owners(

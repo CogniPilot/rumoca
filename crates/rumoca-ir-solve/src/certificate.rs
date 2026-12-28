@@ -299,7 +299,6 @@ fn program_dependencies(program: &[LinearOp]) -> Option<DependencyReads> {
             | LinearOp::TensorIdentity { .. }
             | LinearOp::TableBounds { .. }
             | LinearOp::TableLookup { .. }
-            | LinearOp::TableLookupSlope { .. }
             | LinearOp::TableNextEvent { .. }
             | LinearOp::RandomInitialState { .. }
             | LinearOp::RandomResult { .. }

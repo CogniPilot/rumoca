@@ -5,7 +5,7 @@ mod projection;
 
 use rumoca_ir_dae as dae;
 
-pub(super) use definitions::derive_definitions;
+pub(super) use definitions::{ComponentDefinition, derive_definitions};
 use projection::ComponentProjection;
 
 use super::constraints::DifferentiationFacts;

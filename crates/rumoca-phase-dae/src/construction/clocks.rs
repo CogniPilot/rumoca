@@ -220,7 +220,7 @@ impl<'dae> LoweredClocks<'dae> {
         }
         let provenance = dae::DaeProvenance::source(plan.constructor_span)?;
         let clock = match plan.schedule {
-            ClockSchedule::Periodic(lattice) => {
+            ClockSchedule::Periodic { lattice, .. } => {
                 let periodic =
                     construction.clocks(|clocks| clocks.periodic(lattice, provenance))?;
                 self.lattices.insert(periodic.index(), (periodic, lattice));

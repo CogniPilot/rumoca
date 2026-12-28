@@ -78,6 +78,50 @@ fn vector_balances_do_not_pay_for_locally_attractive_connector_tears() {
 }
 
 #[test]
+fn an_unknown_without_any_isolator_is_a_better_first_tear_than_the_hub() {
+    // Every equation reads x. Only x and y have proven isolators.
+    // Guessing z lets us recover x, then y, with one residual left.
+    let graph = [
+        HashSet::from([0, 1]),
+        HashSet::from([0, 1, 2]),
+        HashSet::from([0, 2]),
+    ];
+    let candidates = [
+        HashSet::from([0, 1]),
+        HashSet::from([0, 1]),
+        HashSet::from([0]),
+    ];
+    let plan = tear_algebraic_loop_with_causal_candidates(3, &graph, &candidates).unwrap();
+    check_partition(&graph, &plan);
+    assert_eq!(plan.tear_var_local_indices, [2]);
+    assert_eq!(plan.causal_sequence, [(2, 0), (0, 1)]);
+    assert_eq!(plan.residual_eq_local_indices, [1]);
+}
+
+#[test]
+fn keep_a_direct_balance_when_every_reduced_coefficient_would_combine_indirect_paths() {
+    // The last two equations give a = f(x,y), b = g(x,y). Eliminating
+    // both leaves two balances over a and b. Each Jacobian entry then
+    // combines paths via both f and g, which can cancel at a switch.
+    let graph = [
+        HashSet::from([0, 1]),
+        HashSet::from([0, 1]),
+        HashSet::from([0, 2, 3]),
+        HashSet::from([1, 2, 3]),
+    ];
+    let candidates = [
+        HashSet::from([0, 1]),
+        HashSet::from([0, 1]),
+        HashSet::from([0]),
+        HashSet::from([1]),
+    ];
+    let plan = tear_algebraic_loop_with_causal_candidates(4, &graph, &candidates).unwrap();
+    check_partition(&graph, &plan);
+    assert_eq!(plan.tear_var_local_indices, [0, 2, 3]);
+    assert!(plan.residual_eq_local_indices.contains(&2));
+}
+
+#[test]
 fn alternate_tearing_respects_restricted_candidates_and_input_order() {
     let graph = vector_balance_graph();
     let candidates = (0..graph.len())

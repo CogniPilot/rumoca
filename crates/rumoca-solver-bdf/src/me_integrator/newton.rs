@@ -1,6 +1,7 @@
 //! Simplified Newton iteration with a colored, analytic state Jacobian.
 //! A successful step has a correction measured at its returned point.
 
+mod coupling;
 mod growth;
 mod secants;
 
@@ -239,6 +240,12 @@ impl Newton {
 
     pub(super) fn can_refresh(&self) -> bool {
         self.linear.valid
+    }
+
+    pub(super) fn startup_jacobian(&self) -> Option<&SparseIterationLu> {
+        let chord = &self.linear;
+        (chord.valid && !chord.weak_contraction && chord.expansion.is_none())
+            .then_some(&chord.matrix)
     }
 
     pub(super) fn solve<M: Source>(

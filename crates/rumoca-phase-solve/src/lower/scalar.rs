@@ -23,6 +23,7 @@ mod family_calls;
 mod functions;
 mod integer_quotient;
 mod literal_values;
+mod logical_relations;
 mod operators;
 mod ordered_conditional;
 mod quotient_activation;

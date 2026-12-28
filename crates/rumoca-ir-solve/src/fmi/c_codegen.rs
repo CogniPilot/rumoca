@@ -563,9 +563,7 @@ impl FmiCCodegenView {
             Profile::ScalarEvents(v, _) => &v.model.pure_calls,
         }
     }
-    /// The retained kernel's instantiation point: its initial solver vector
-    /// and parameter values, the point at which the linked kernel resolves
-    /// each reduced chart's state-binding rows.
+    /// The retained kernel's initial solver vector and parameter values.
     pub fn instantiation_point(&self) -> (&[f64], &[f64]) {
         let model = self.model();
         (&model.initial_y, &model.parameters)

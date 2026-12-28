@@ -28,15 +28,21 @@ pub fn omc_init_xml_file_name(model_name: &str) -> String {
     format!("{model_name}_init.xml")
 }
 
-/// The tight reference trace an OMC reference entry declares (relative to the
-/// results directory), when it declares one: part of the model's OMC artifacts
-/// wherever they are stored or restored.
-pub fn declared_tight_trace_file(entry: &serde_json::Value) -> Option<&str> {
-    let tight = entry.get("tight_reference")?;
-    if tight.get("state")?.as_str()? != "trace" {
-        return None;
-    }
-    tight.get("file")?.as_str()
+/// Trace artifacts declared by untimed OMC reruns. A failed rerun owns
+/// no file, even if a previous attempt left one at the expected path.
+pub fn declared_rerun_files(entry: &Value) -> impl Iterator<Item = &str> {
+    [
+        entry.pointer("/comparison_reference/outcome"),
+        entry.get("tight_reference"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|trace| {
+        if trace.get("state")?.as_str()? != "trace" {
+            return None;
+        }
+        trace.get("file")?.as_str()
+    })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -199,7 +205,7 @@ pub fn summarize_batch_timings(batch_timings: &[BatchTimingDetail]) -> Option<Ba
     })
 }
 
-fn resolve_msl_packages(paths: &MslPaths) -> Vec<(&'static str, PathBuf)> {
+pub(super) fn resolve_msl_packages(paths: &MslPaths) -> Vec<(&'static str, PathBuf)> {
     MSL_PACKAGE_SPECS
         .iter()
         .filter_map(|spec| {
@@ -471,22 +477,14 @@ pub enum ComparatorImprovement {
     /// Align samples at an event instant by event side, so pre- and
     /// post-event values recorded at shifted coordinates compare.
     EventInstantAlignment,
-    /// Compare period aggregates (Mean, RMS) at the model's annotation
-    /// tolerance rather than at the reference's integration residue.
-    AggregateToleranceAtAnnotationScale,
 }
 
 impl ComparatorImprovement {
     /// Every improvement, by its `retired_by` name: the one list both parsing
     /// and the error message read. An improvement that has landed is deleted
     /// here with the last row it retired, so no row can cite a finished fix.
-    const ALL: [(Self, &'static str); 2] = [
-        (Self::EventInstantAlignment, "event_instant_alignment"),
-        (
-            Self::AggregateToleranceAtAnnotationScale,
-            "aggregate_tolerance_at_annotation_scale",
-        ),
-    ];
+    const ALL: [(Self, &'static str); 1] =
+        [(Self::EventInstantAlignment, "event_instant_alignment")];
 
     fn parse(value: &str) -> Option<Self> {
         Self::ALL
@@ -1121,7 +1119,7 @@ mod tests {
                 // A landed improvement retires nothing: a row cannot cite it.
                 "landedretire",
                 r#"{"model_name":"A","kind":"comparator_limitation","reason":"r","evidence":{"facts":["f"]},"retired_by":"near_zero_channel_scaling"}"#,
-                "(event_instant_alignment, aggregate_tolerance_at_annotation_scale)",
+                "(event_instant_alignment)",
             ),
             (
                 "strayretire",
@@ -1143,16 +1141,16 @@ mod tests {
         let root = workspace_root_from_manifest_dir(env!("CARGO_MANIFEST_DIR"));
         let exceptions = load_trace_exclusions_file(&root.join(TRACE_EXCLUSIONS_FILE_REL))
             .expect("tracked exceptions must parse");
-        assert_eq!(exceptions.len(), 39);
+        assert_eq!(exceptions.len(), 5);
         let count = |kind| {
             exceptions
                 .values()
                 .filter(|exception| exception.kind == kind)
                 .count()
         };
-        assert_eq!(count(TraceExceptionKind::ReferenceFailure), 30);
-        assert_eq!(count(TraceExceptionKind::ModelIssue), 4);
-        assert_eq!(count(TraceExceptionKind::ComparatorLimitation), 5);
+        assert_eq!(count(TraceExceptionKind::ReferenceFailure), 3);
+        assert_eq!(count(TraceExceptionKind::ModelIssue), 2);
+        assert_eq!(count(TraceExceptionKind::ComparatorLimitation), 0);
         for (model, exception) in &exceptions {
             if let Some(artifact) = &exception.evidence.artifact {
                 assert!(

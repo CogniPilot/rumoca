@@ -69,6 +69,7 @@ pub(in crate::dae_transform) fn rebuild_state_candidate(
             .iter()
             .map(|coordinate| PreparedStateCoordinate {
                 variable: coordinates[coordinate.origin as usize],
+                value: coordinates[coordinate.value as usize],
                 order: coordinate.order,
                 scalar: coordinate.scalar,
             })

@@ -218,17 +218,21 @@ impl SolveMeKernel {
             ));
         };
         let target = change.target;
-        let (target_runtime, binding_rows) = {
+        let (target_runtime, solver_y) = {
             let Some(charts) = self.reduced_charts.as_ref() else {
                 return Err(contract(
                     "basis change requested without a reduced chart set",
                 ));
             };
             let built = charts.built(target).map_err(event_iteration_error)?;
-            (Rc::clone(&built.runtime), built.binding_rows.clone())
+            let solver_y = self.basis_transfer(
+                &built.runtime,
+                &built.state_sources,
+                &change,
+                self.continuous_eval_time(),
+            )?;
+            (Rc::clone(&built.runtime), solver_y)
         };
-        let t = self.continuous_eval_time();
-        let solver_y = self.basis_transfer(&target_runtime, &binding_rows, &change, t)?;
 
         let nominals_before = self.active_state_nominals();
         self.active_chart = target;
@@ -255,31 +259,27 @@ impl SolveMeKernel {
     fn basis_transfer(
         &self,
         target_runtime: &SolveRuntime,
-        binding_rows: &[usize],
+        state_sources: &[usize],
         change: &dynamic_chart::PendingBasisChange,
         t: f64,
     ) -> Result<Vec<f64>, MeError> {
         let physical = &change.physical_solver_y;
-        // Recover the target chart's integrated source value for each generated
-        // state coordinate from the identity residual `state - source`.
-        let residuals = target_runtime
-            .evaluate_implicit_residual_rows(t, physical, &self.params, binding_rows)
-            .map_err(event_iteration_error)?;
-        let mut new_states = self.states.clone();
-        for (state, residual) in new_states.iter_mut().zip(&residuals) {
-            *state -= residual;
-        }
-
-        // Seed the transferred solve from the pre-margin physical coordinate so
-        // the branch-limited certified projection stays on the physical branch
-        // rather than the mirror root the fold shares.
         let mut solver_y = physical.clone();
         let Some(prefix) = solver_y.get_mut(..self.state_count) else {
             return Err(contract(
                 "physical coordinate is shorter than the state prefix",
             ));
         };
-        prefix.copy_from_slice(&new_states);
+        if state_sources.len() != prefix.len() {
+            return Err(contract("chart transfer has the wrong state extent"));
+        }
+        // Read all bindings from the accepted physical point. The remaining
+        // coordinates seed certified reconstruction on the same branch.
+        for (state, &source) in prefix.iter_mut().zip(state_sources) {
+            *state = *physical
+                .get(source)
+                .ok_or_else(|| contract("chart source is out of range"))?;
+        }
         let settle = self.numerics_settle();
         target_runtime
             .refresh_algebraic_and_output_slots_certified(

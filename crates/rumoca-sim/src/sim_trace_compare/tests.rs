@@ -1,5 +1,6 @@
 //! Unit tests for trace comparison and reference-scale normalization.
 
+mod event_pulses;
 mod exact_zero;
 mod excursion_scale;
 mod json_loading;

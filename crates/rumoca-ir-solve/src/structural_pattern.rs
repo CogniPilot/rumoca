@@ -2071,8 +2071,7 @@ fn apply_dependency_op(
             walk.tensor_identity(*dst_start, *size, *lanes),
         LinearOp::TensorLoad { dst_start, input, input_start, count, seed_start, lanes } =>
             walk.tensor_load(*dst_start, *input, *input_start, *count, *seed_start, *lanes),
-        op @ (LinearOp::TableBounds { .. } | LinearOp::TableLookup { .. }
-        | LinearOp::TableLookupSlope { .. } | LinearOp::TableNextEvent { .. }
+        op @ (LinearOp::TableBounds { .. } | LinearOp::TableLookup { .. } | LinearOp::TableNextEvent { .. }
         | LinearOp::RandomInitialState { .. } | LinearOp::RandomResult { .. }
         | LinearOp::RandomState { .. } | LinearOp::ImpureRandomInit { .. }
         | LinearOp::ImpureRandom { .. } | LinearOp::ImpureRandomInteger { .. }) =>
@@ -3656,12 +3655,7 @@ fn apply_runtime_dependency(
             table_id,
             column,
             input,
-        }
-        | LinearOp::TableLookupSlope {
-            dst,
-            table_id,
-            column,
-            input,
+            ..
         } => set_union_dependency(registers, *dst, [*table_id, *column, *input], span),
         LinearOp::TableNextEvent {
             dst,

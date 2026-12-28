@@ -79,7 +79,7 @@ pub(super) fn table_lookup<'dae>(
     let [handle, column, input] = arguments else {
         return Err(unsupported());
     };
-    if !direct_lookup_interface(view, function, external) {
+    if !dae::NativeTableOperator::is_direct_lookup(view, function) {
         return Err(unsupported());
     }
     let scalar = |values: &SourceValues| values.value(0).map(Scalar::real).ok_or_else(unsupported);
@@ -97,48 +97,4 @@ pub(super) fn table_lookup<'dae>(
         )
     })?;
     Ok(SourceValues::repeat(Scalar::Real(value), 1))
-}
-
-/// MLS §12.9.7. The table constructor has already replaced the external
-/// object with an Integer handle. Check each operand's formal identity since
-/// swapping the two Integer arguments would silently select a different cell.
-fn direct_lookup_interface<'dae>(
-    view: dae::DaeView<'dae>,
-    function: dae::FunctionView<'dae>,
-    external: dae::ExternalFunctionView<'dae>,
-) -> bool {
-    use dae::ScalarType::{Integer, Real};
-    let result = function
-        .result_types()
-        .get(0)
-        .and_then(|id| view.value_type(id));
-    if external.language() != dae::ExternalLanguage::C
-        || !external.purity().is_pure()
-        || external.symbol().as_str() != "ModelicaStandardTables_CombiTable1D_getValue"
-        || external.result().is_none()
-        || function.result_types().len() != 1
-        || !result.is_some_and(|ty| ty.is_scalar() && ty.scalar_type() == Real)
-        || external.argument_count() != 3
-    {
-        return false;
-    }
-    external
-        .arguments()
-        .zip(function.parameters())
-        .zip([Integer, Integer, Real])
-        .all(|((argument, parameter), expected)| {
-            let dae::ExternalArgumentView::Input(id) = argument else {
-                return false;
-            };
-            let Some(node) = view.expression(id) else {
-                return false;
-            };
-            node.value_type().is_scalar()
-                && node.value_type().scalar_type() == expected
-                && matches!(
-                    node.operation(),
-                    dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(id))
-                        if id == parameter.id()
-                )
-        })
 }

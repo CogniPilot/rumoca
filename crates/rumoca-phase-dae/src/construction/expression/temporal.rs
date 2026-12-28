@@ -1,5 +1,23 @@
 use super::*;
 
+/// A sequential body substitutes its current assignments. A settled sampled
+/// assertion reads current values from the model and retains only the history
+/// of the enclosing update. Both contexts scope shared call-result reads.
+#[derive(Clone, Copy)]
+pub(in crate::construction) enum ScopedValues<'scope, 'dae> {
+    Current(&'scope HashMap<VarName, dae::ExprId<'dae>>),
+    Assertion(&'scope analysis::WhenWrites),
+}
+
+impl<'scope, 'dae> ScopedValues<'scope, 'dae> {
+    pub(super) fn get(self, name: &VarName) -> Option<&'scope dae::ExprId<'dae>> {
+        match self {
+            Self::Current(values) => values.get(name),
+            Self::Assertion(_) => None,
+        }
+    }
+}
+
 pub(super) fn lower_derivative<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
     symbols: LoweringSymbols<'_, 'dae>,
@@ -33,6 +51,14 @@ pub(super) fn lower_pre<'dae>(
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
     let (name, subscripts) =
         derivative_reference(&arguments[0]).expect("analysis proves the pre-value target shape");
+    if let Some(ScopedValues::Assertion(writes)) = symbols.values
+        && writes.retains(name.var_name())
+    {
+        // MLS §8.6 advances ordinary pre between event passes. For a value
+        // held between ticks, its value at activation equals the previous
+        // tick's value. The temporal constructor checks the exact owner.
+        return lower_previous(construction, symbols, binders, arguments, provenance);
+    }
     let coordinate = symbols.coordinates[name.var_name()]
         .previous(span)
         .expect("analysis proves the pre-value role");

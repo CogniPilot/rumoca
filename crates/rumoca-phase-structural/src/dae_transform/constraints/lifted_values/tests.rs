@@ -608,3 +608,74 @@ fn a_provable_ladder_gives_todays_proof() {
         );
     }
 }
+
+/// Independently saturate signed balances from the available states. A row
+/// can determine only its last unknown occurrence, never the withheld value.
+fn closure(facts: &AdditiveValueFacts, toy: &Toy, owner: u32, lifted: u32) -> Vec<bool> {
+    let mut known = toy.states.clone();
+    loop {
+        let mut changed = false;
+        for row in facts.rows.iter().filter(|row| row.residual != owner) {
+            let mut missing = row
+                .operands
+                .variables
+                .iter()
+                .map(|&(v, _)| v)
+                .filter(|&v| !known[v as usize]);
+            if let Some(target) = missing.next()
+                && target != lifted
+                && missing.next().is_none()
+            {
+                known[target as usize] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            return known;
+        }
+    }
+}
+
+fn check_exclusions(facts: &AdditiveValueFacts, toy: &Toy, mask: u32) {
+    for owner in facts.rows.iter().map(|r| r.residual).chain([u32::MAX]) {
+        for lifted in 1..=3 {
+            let expected = closure(facts, toy, owner, lifted);
+            for target in 1..=3 {
+                let terms = operands(&row(&[(target, false)]));
+                let proof = facts.prove_in(toy, owner, lifted, 500, &terms);
+                assert_eq!(
+                    proof.is_some(),
+                    expected[target as usize],
+                    "mask {mask:08b}, owner {owner}, lifted {lifted}, target {target}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn independent_proofs_match_closure_for_small_balance_graphs() {
+    let toy = Toy {
+        states: vec![true, false, false, false],
+        odd_shapes: BTreeSet::new(),
+    };
+    let balances = [
+        row(&[(1, false), (0, true)]),
+        row(&[(2, false), (0, true)]),
+        row(&[(3, false), (0, true)]),
+        row(&[(1, false), (2, true)]),
+        row(&[(2, false), (3, true)]),
+        row(&[(3, false), (1, true)]),
+        row(&[(1, false), (2, true), (3, true)]),
+        row(&[(1, false), (2, true), (2, true)]),
+    ];
+    for mask in 0..(1 << balances.len()) {
+        let rows: Vec<_> = balances
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| mask & (1 << index) != 0)
+            .map(|(_, balance)| balance.clone())
+            .collect();
+        check_exclusions(&facts(4, &rows), &toy, mask);
+    }
+}

@@ -205,3 +205,139 @@ fn a_parameter_lookup_rejects_a_bad_column_and_a_different_abi() {
         rumoca_eval_dae::NumericEvaluationErrorKind::ExternalFunction
     );
 }
+
+fn lookup_alias_derivatives(arguments: &str, slope_arguments: &str) -> usize {
+    let model = table_model(ORDINALS, "2", "2")
+        .replace("function value", "pure function value")
+        .replace(
+            "  end value;",
+            &format!(
+                r#"
+    annotation(derivative=slope);
+  end value;
+  pure function slope
+    input Table handle;
+    input Integer column;
+    input Real u;
+    input Real du;
+    output Real dy;
+    external "C" dy = ModelicaStandardTables_CombiTable1D_getDerValue({slope_arguments});
+  end slope;
+  pure function aliasLookup
+    input Table handle;
+    input Integer column;
+    input Real u;
+    output Real y;
+    external "C" y = ModelicaStandardTables_CombiTable1D_getValue({arguments});
+  end aliasLookup;"#
+            ),
+        )
+        .replace(
+            "Real y = value(t, 1, time);",
+            "parameter Boolean choose = true;
+             Real y = if choose then value(t, 1, time) else aliasLookup(t, 1, time);",
+        );
+    let compiled = Compiler::new()
+        .model("P.M")
+        .compile_str(&model, "table_alias.mo")
+        .expect("native interpolation interfaces");
+    compiled.dae.inspect(|view| {
+        (0..view.function_count())
+            .filter_map(|index| view.function_id(index).and_then(|id| view.function(id)))
+            .find(|function| function.name().as_str().ends_with("aliasLookup"))
+            .expect("the mode is tunable")
+            .derivatives()
+            .len()
+    })
+}
+
+#[test]
+fn only_matching_native_interpolation_interfaces_share_a_first_derivative() {
+    let slope = "handle, column, u, du";
+    assert_eq!(lookup_alias_derivatives("handle, column, u", slope), 1);
+    assert_eq!(lookup_alias_derivatives("column, handle, u", slope), 0);
+    assert_eq!(
+        lookup_alias_derivatives("handle, column, u", "handle, column, du, u"),
+        0
+    );
+}
+
+/// The native lookup reads the time, and the event scheduler reads the
+/// cursors. Force both roles through an initial equation and a later knot.
+fn timed_mode(abscissa: &str) -> Result<rumoca_sim::SimResult, String> {
+    let source = table_model(ORDINALS, "3", "1")
+        .replace("CombiTable1D", "CombiTimeTable")
+        .replace("function value", "pure function value")
+        .replace(
+            "input Real u;",
+            "input Real u; input Real next; input Real previous;",
+        )
+        .replace(
+            "getValue(handle, column, u)",
+            "getValue(handle, column, u, next, previous)",
+        )
+        .replace(
+            "  model M",
+            r#"
+  pure function knot
+    input Table handle;
+    input Real u;
+    output Real next;
+    external "C" next = ModelicaStandardTables_CombiTimeTable_nextTimeEvent(handle, u);
+  end knot;
+  model M"#,
+        )
+        .replace(
+            "Real y = value(t, 1, time);",
+            &format!(
+                r#"
+    type Mode = enumeration(Low, High);
+    Mode mode(fixed = false);
+    discrete Real cursor(start=0, fixed=true);
+    Real y = value(t, 1, {abscissa}, cursor, pre(cursor));
+    Real x(start=0, fixed=true);
+  initial equation
+    mode = if y < 0.5 then Mode.Low else Mode.High;
+  equation
+    der(x) = if mode == Mode.Low then 1 else -1;
+    when {{initial(), time >= pre(cursor)}} then
+      cursor = knot(t, time);
+    end when;
+    when time >= 1.5 then
+      mode = Mode.High;
+    end when;"#
+            ),
+        );
+    let model = Compiler::new()
+        .model("P.M")
+        .compile_str(&source, "timed_mode.mo")
+        .expect("a well-typed time table");
+    rumoca_sim::simulate_dae_with_diagnostics(
+        &model.dae,
+        &rumoca_sim::SimOptions {
+            t_end: 1.25,
+            dt: Some(0.125),
+            ..Default::default()
+        },
+    )
+    .map_err(|error| format!("{error:?}"))
+}
+
+#[test]
+fn a_table_initializes_a_mode_independently_of_its_event_cursor() {
+    let result = timed_mode("time").expect("the initial abscissa is known");
+    let column = |name: &str| &result.data[result.names.iter().position(|n| n == name).unwrap()];
+    assert_eq!(column("y")[0], 0.0);
+    assert_eq!(column("y").last(), Some(&1.0));
+    assert_eq!(column("mode")[0], 1.0);
+    assert!((column("x").last().unwrap() - 1.25).abs() < 1e-8);
+}
+
+#[test]
+fn a_cursor_used_as_the_abscissa_remains_an_initialization_dependency() {
+    let error = timed_mode("cursor").expect_err("a held discrete input is not settled");
+    assert!(
+        error.contains("not proven independent of discrete values"),
+        "{error}"
+    );
+}

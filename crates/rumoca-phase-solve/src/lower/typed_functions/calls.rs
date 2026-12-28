@@ -19,11 +19,9 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         arguments: dae::ExpressionOperands<'dae>,
         at: rumoca_core::Span,
     ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
-        let call = self
-            .callees
-            .get(&owner)
-            .cloned()
-            .ok_or(solve::SolveProgramConstructionError::UnknownCallOwner { provenance: at })?;
+        let Some(call) = self.callees.get(&owner).cloned() else {
+            return self.nominal_lookup(owner, expression, output, arguments, at);
+        };
         let Some(range) = call.result_layout.ranges.get(output as usize).cloned() else {
             return Err(solve::SolveProgramConstructionError::InvalidCallOutput { provenance: at });
         };

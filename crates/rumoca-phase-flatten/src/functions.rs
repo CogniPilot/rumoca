@@ -78,7 +78,9 @@ use crate::ast_lower;
 use crate::errors::FlattenError;
 use crate::function_lowering::rewrite_record_field_access_in_body;
 use crate::path_utils;
-use crate::pipeline::{collect_package_chain, rewrite_function_extends_aliases_in_function};
+use crate::pipeline::{
+    SelectedPackages, collect_package_chain, rewrite_function_in_selected_packages,
+};
 use crate::qualify;
 use crate::source_spans::required_location_span;
 
@@ -542,6 +544,33 @@ fn lookup_function_request_with_scope_uncertified<'tree>(
     caller_scope: Option<&str>,
     type_catalog: FunctionTypeCatalog<'_>,
 ) -> Result<Option<(String, rumoca_core::Function)>, FlattenError> {
+    if let Some(reference) = request.component_ref.as_ref()
+        && let Some(packages) = SelectedPackages::of_call(tree, class_index, reference)
+        && let Some(class) = class_index.get(reference.target_def_id())
+        && !class.partial
+    {
+        let member = packages.alias_member(tree, class_index, class);
+        let (definition, name, context) = match member {
+            Some(id) => (
+                class_index.get(id).expect("selected function is indexed"),
+                class_index
+                    .qualified_name(id)
+                    .expect("selected function has a path"),
+                None,
+            ),
+            None => (class, request.name.as_str(), Some(&packages)),
+        };
+        let function = convert_function(
+            tree,
+            class_index,
+            definition,
+            name,
+            &tree.source_map,
+            type_catalog,
+            context,
+        )?;
+        return Ok(Some((name.to_owned(), function)));
+    }
     if let Some(resolved) = lookup_exposed_function_request_by_name(
         tree,
         class_index,
@@ -1092,6 +1121,7 @@ fn convert_callable<'tree>(
             qualified_name,
             source_map,
             type_catalog,
+            None,
         )
         .map(Some),
         rumoca_core::ClassType::Record => {
@@ -1191,6 +1221,7 @@ fn convert_external_object_constructor<'tree>(
         exposed_name,
         source_map,
         type_catalog,
+        None,
     )
 }
 
@@ -1216,6 +1247,7 @@ fn convert_function<'tree>(
     qualified_name: &str,
     source_map: &rumoca_core::SourceMap,
     type_catalog: FunctionTypeCatalog<'_>,
+    packages: Option<&SelectedPackages>,
 ) -> Result<rumoca_core::Function, FlattenError> {
     let span = required_location_span(source_map, &class_def.location, "function definition")?;
     let mut func = rumoca_core::Function::new(qualified_name, span);
@@ -1331,7 +1363,7 @@ fn convert_function<'tree>(
     // the annotation expressions still exist.
     func.inline = extract_inline_annotation(&class_def.annotation);
 
-    rewrite_function_extends_aliases_in_function(&mut func, tree, class_index)?;
+    rewrite_function_in_selected_packages(&mut func, tree, class_index, packages)?;
     contextualize_record_param_type_names(tree, class_index, qualified_name, &mut func)?;
     crate::function_lowering::coalesce_proven_record_output_assignments(&mut func);
     if !class_def.partial && is_executable_flat_function(&func) {

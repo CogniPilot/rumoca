@@ -35,11 +35,21 @@ pub(super) fn initial_projection_error<M: AlgebraicProjectionModel>(
     match worst {
         Some((row, value)) => {
             let original_row = selected_rows.get(row).copied().unwrap_or(row);
-            RuntimeSolveError::solve_ir(format!(
+            let message = format!(
                 "{message}: max selected residual row={row} original_row={original_row}{} value={value:.6e} norm={:.6e}",
                 initial_row_owner(model, original_row),
                 residual_norm(residual)
-            ))
+            );
+            match model.initial_row_role(original_row) {
+                Some(
+                    solve::InitializationRowRole::Solved
+                    | solve::InitializationRowRole::SolvedThroughAlgebraicRefresh,
+                ) => RuntimeSolveError::ProjectionNotConverged {
+                    message,
+                    non_finite: !value.is_finite(),
+                },
+                _ => RuntimeSolveError::solve_ir(message),
+            }
         }
         None => RuntimeSolveError::solve_ir(message),
     }

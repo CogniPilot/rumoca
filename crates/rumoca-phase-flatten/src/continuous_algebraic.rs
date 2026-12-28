@@ -10,65 +10,17 @@
 //! call semantics. Failing to prove the property keeps the family
 //! materialized, which costs only compile time.
 
-use rumoca_core::{BuiltinFunction, Expression, InstanceId, OpBinary, Subscript, Variability};
+use rumoca_core::{BuiltinFunction, Expression, OpBinary, Subscript, Variability};
 use rumoca_ir_ast as ast;
 use rustc_hash::FxHashSet;
 
-use crate::param_variability::{derivative_declarations, family_targets};
-
-/// Checked evidence that an exact declaration occurrence is a continuous-time
-/// `Real` an algebraic family may define.
-#[derive(Default)]
-pub(crate) struct ContinuousAlgebraicTargets {
-    proven: FxHashSet<(InstanceId, rumoca_core::DefId)>,
-}
-
-impl ContinuousAlgebraicTargets {
-    /// Construct the only evidence accepted by algebraic family cheapening.
-    pub(crate) fn prove(overlay: &ast::InstanceOverlay, types: &ast::TypeTable) -> Self {
-        let mut proven = FxHashSet::default();
-        for class_data in overlay.classes.values() {
-            let owner = class_data.instance_id;
-            let derivatives = derivative_declarations(&class_data.equations);
-            proven.extend(
-                overlay
-                    .components
-                    .values()
-                    .filter(|component| {
-                        component.owner_class_id == Some(owner)
-                            && continuous_real(overlay, types, component)
-                    })
-                    .filter_map(|component| {
-                        component
-                            .component_ref
-                            .as_ref()
-                            .map(rumoca_core::ComponentReference::target_def_id)
-                    })
-                    .filter(|declaration| !derivatives.contains(declaration))
-                    .map(|declaration| (owner, declaration)),
-            );
-        }
-        Self { proven }
-    }
-
-    /// Whether the `for` family over `indices` with `equations`, whose
-    /// captured template is `template`, is a continuous algebraic family of
-    /// class occurrence `owner`.
-    pub(crate) fn admits(
-        &self,
-        owner: InstanceId,
-        indices: &[ast::ForIndex],
-        equations: &[ast::Equation],
-        template: &rumoca_core::ComprehensionTemplate,
-    ) -> bool {
-        family_targets(indices, equations).is_some_and(|targets| {
-            !targets.is_empty()
-                && targets
-                    .iter()
-                    .all(|declaration| self.proven.contains(&(owner, *declaration)))
-        }) && fixed_nested_domains(&binder_names(indices), equations)
-            && template.body.iter().all(pure_continuous)
-    }
+pub(super) fn admissible_body(
+    indices: &[ast::ForIndex],
+    equations: &[ast::Equation],
+    template: &rumoca_core::ComprehensionTemplate,
+) -> bool {
+    fixed_nested_domains(&binder_names(indices), equations)
+        && template.body.iter().all(pure_continuous)
 }
 
 fn binder_names(indices: &[ast::ForIndex]) -> FxHashSet<String> {
@@ -122,7 +74,7 @@ fn mentions_binder(expression: &ast::Expression, binders: &FxHashSet<String>) ->
 
 /// A continuous-time `Real` declaration that is neither a flow nor a stream
 /// variable (MLS 3.7 §4.5, §9.2).
-fn continuous_real(
+pub(super) fn continuous_real(
     overlay: &ast::InstanceOverlay,
     types: &ast::TypeTable,
     component: &ast::InstanceData,

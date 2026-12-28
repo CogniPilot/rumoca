@@ -27,6 +27,7 @@
 
 mod arrays;
 mod catalog;
+mod equations;
 mod vectorized;
 
 use rumoca_core::{
@@ -371,76 +372,6 @@ struct Resolver<'catalog, 'tree, 'scope> {
 }
 
 impl Resolver<'_, '_, '_> {
-    /// Rewrite one equation; a record-valued equation no record owner reads
-    /// directly is stated field by field.
-    /// Returns whether the equation was restated field by field.
-    fn rewrite_equation(&mut self, model: &ModelScope, equation: &mut flat::Equation) -> bool {
-        let Expression::Binary {
-            op: OpBinary::Sub,
-            lhs,
-            rhs,
-            span,
-        } = &equation.residual
-        else {
-            equation.residual = self.rewrite_expression(&equation.residual);
-            return false;
-        };
-        let lhs = self.rewrite_expression(lhs);
-        let rhs = self.rewrite_expression(rhs);
-        let span = *span;
-        let (left, right) = (self.operand_type(&lhs), self.operand_type(&rhs));
-        let pairs = match (left, right) {
-            (OperandType::Record(owner), _) | (_, OperandType::Record(owner))
-                if !self.owned_record_equation(model, &lhs, &rhs) =>
-            {
-                Some((owner, vec![(lhs.clone(), rhs.clone())]))
-            }
-            (OperandType::RecordVector(owner), _) | (_, OperandType::RecordVector(owner)) => self
-                .vector_equation_pairs(&lhs, &rhs, span)
-                .map(|pairs| (owner, pairs)),
-            _ => None,
-        };
-        let Some((fields, pairs)) =
-            pairs.and_then(|(owner, pairs)| Some((self.owner_fields(model, owner)?, pairs)))
-        else {
-            equation.residual = subtract(lhs, rhs, span);
-            return false;
-        };
-        let elements = pairs
-            .iter()
-            .flat_map(|(lhs, rhs)| {
-                fields.iter().map(move |(field, def_id)| {
-                    subtract(
-                        field_access(lhs, field, *def_id, span),
-                        field_access(rhs, field, *def_id, span),
-                        span,
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
-        equation.scalar_count = elements.len();
-        equation.residual = Expression::Array {
-            elements,
-            kind: rumoca_core::ArrayConstructor::Array,
-            span,
-        };
-        true
-    }
-
-    fn owner_fields(&self, model: &ModelScope, owner: DefId) -> Option<Vec<(String, DefId)>> {
-        if let Some(fields) = model.record_fields(owner) {
-            return Some(fields);
-        }
-        let class = self.catalog.classes.get(owner)?;
-        Some(
-            class
-                .components
-                .values()
-                .filter_map(|component| Some((component.name.clone(), component.def_id?)))
-                .collect(),
-        )
-    }
-
     /// The type of `name` read with `subscripts`: a declared element
     /// (`v[1]` of a record vector Flat declares element by element), else an
     /// element selected by scalar subscripts (`c1[i]` of a record vector,
@@ -924,58 +855,6 @@ fn takes_arguments(
 
 impl StatementRewriter for Resolver<'_, '_, '_> {}
 
-/// A record equation the DAE record owner reads directly: a record
-/// coordinate equal to a record call or another record coordinate.
-impl Resolver<'_, '_, '_> {
-    /// A record coordinate equal to a record call or another record
-    /// coordinate of the same declared record class, which the DAE record
-    /// owner reads directly.
-    fn owned_record_equation(
-        &mut self,
-        model: &ModelScope,
-        lhs: &Expression,
-        rhs: &Expression,
-    ) -> bool {
-        let owned_shape = matches!(
-            (lhs, rhs),
-            (
-                Expression::VarRef { subscripts, .. },
-                Expression::FunctionCall { .. } | Expression::VarRef { .. }
-            ) if subscripts.is_empty()
-        );
-        owned_shape
-            && match (self.record_def(model, lhs), self.record_def(model, rhs)) {
-                (Some(left), Some(right)) => left == right,
-                _ => false,
-            }
-    }
-
-    /// The declared record class of a record-valued expression.
-    fn record_def(&mut self, model: &ModelScope, expression: &Expression) -> Option<DefId> {
-        match expression {
-            Expression::VarRef { name, .. } => model.record_def(name.as_str()).or_else(|| {
-                let def = name.component_ref()?.target_def_id();
-                self.catalog.declared_record(def)
-            }),
-            Expression::FunctionCall { name, .. } => {
-                let def = name.component_ref()?.target_def_id();
-                let class = self.catalog.classes.get(def)?;
-                if class.class_type == rumoca_core::ClassType::Record {
-                    return Some(def);
-                }
-                class
-                    .components
-                    .values()
-                    .find(|component| {
-                        matches!(component.causality, rumoca_core::Causality::Output(_))
-                    })?
-                    .type_def_id
-            }
-            _ => None,
-        }
-    }
-}
-
 /// A structured family over an equation restated field by field no longer
 /// describes that equation's scalar views; the restated equation is lowered
 /// from its scalar rows alone.
@@ -1116,19 +995,6 @@ fn unary(op: &OpUnary, rhs: Expression, span: Span) -> Expression {
     Expression::Unary {
         op: op.clone(),
         rhs: Box::new(rhs),
-        span,
-    }
-}
-
-fn subtract(lhs: Expression, rhs: Expression, span: Span) -> Expression {
-    binary(&OpBinary::Sub, lhs, rhs, span)
-}
-
-fn field_access(base: &Expression, field: &str, def_id: DefId, span: Span) -> Expression {
-    Expression::FieldAccess {
-        base: Box::new(base.clone()),
-        field: field.to_string(),
-        field_def_id: def_id,
         span,
     }
 }

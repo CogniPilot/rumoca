@@ -16,6 +16,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use xtask::git_at as git;
 
 /// The repository whose `main` branch decides which crates changed.
 const UPSTREAM: &str = "https://github.com/CogniPilot/rumoca";
@@ -303,12 +304,6 @@ pub(crate) fn run(root: &Path, args: &VerifyGateArgs) -> Result<()> {
     Ok(())
 }
 
-fn git(repo: &Path) -> Command {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(repo);
-    command
-}
-
 pub(crate) fn resolve_rev(repo: &Path, rev: &str) -> Result<String> {
     let output = git(repo)
         .args(["rev-parse", "--verify", &format!("{rev}^{{commit}}")])
@@ -341,6 +336,25 @@ pub(crate) fn extract_snapshot(repo: &Path, rev: &str, snapshot: &Path) -> Resul
     zip.extract(snapshot)
         .context(format!("extract {}", archive.display()))?;
     fs::remove_file(&archive).ok();
+    snapshot_index(repo, rev, snapshot)
+}
+
+/// The case check in `verify lint` reads the index. Load exactly the archived
+/// tree, preserving even paths that collide on the host filesystem. Keep the
+/// snapshot history-free and isolate the source worktree's staged changes.
+fn snapshot_index(repo: &Path, rev: &str, snapshot: &Path) -> Result<()> {
+    let index = std::path::absolute(snapshot)?.join(".git/index");
+    if !git(snapshot).args(["init", "--quiet"]).status()?.success() {
+        bail!("git init failed in {}", snapshot.display());
+    }
+    let status = git(repo)
+        .env("GIT_INDEX_FILE", index)
+        .args(["read-tree", rev])
+        .status()
+        .context("load the gate snapshot index")?;
+    if !status.success() {
+        bail!("git read-tree {rev} failed");
+    }
     Ok(())
 }
 

@@ -20,11 +20,20 @@ impl<'dae> ScalarSelector<'dae> {
         &self,
         condition: dae::ExprId<'dae>,
     ) -> Result<Option<bool>, LowerError> {
-        if !self.translation_guard_scalar(condition, &mut Vec::new())? {
+        Ok(self
+            .translation_scalar(condition)?
+            .map(|value| value != 0.0))
+    }
+
+    pub(super) fn translation_scalar(
+        &self,
+        expression: dae::ExprId<'dae>,
+    ) -> Result<Option<f64>, LowerError> {
+        if !self.translation_guard_scalar(expression, &mut Vec::new())? {
             return Ok(None);
         }
-        match self.constant_real_inner(condition, 0, ConstantReach::Translation, &mut Vec::new()) {
-            Ok(value) => Ok(Some(value != 0.0)),
+        match self.constant_real_inner(expression, 0, ConstantReach::Translation, &mut Vec::new()) {
+            Ok(value) => Ok(Some(value)),
             Err(LowerError::NonComputable { .. }) => Ok(None),
             Err(error) => Err(error),
         }

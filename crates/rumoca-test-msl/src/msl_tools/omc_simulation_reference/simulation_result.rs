@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use rumoca_sim::sim_trace_compare::{TraceExperiment, TraceTermination};
 
 use super::super::common::has_fatal_omc_error;
+use super::diagnostics::HomotopyFailure;
 use super::{
     OmcSimOutcome, SimModelResult, TraceExitKind, TraceExitRecord, TraceStore, empty_omc_result,
     omc_assertion_failure_lines,
@@ -128,6 +129,28 @@ fn termination_success(line: &str, message: &str) -> bool {
         })
 }
 
+pub(super) fn verify_actual_initialization(text: Option<&str>) -> Result<(), String> {
+    let Some(text) = text else {
+        return Err("OMC did not report initialization".into());
+    };
+    let mut inits = text
+        .lines()
+        .filter(|line| termination_success(line, INIT_SUCCESS));
+    let actual = "The initialization finished successfully without homotopy method";
+    if !inits
+        .next()
+        .is_some_and(|line| termination_success(line, actual))
+        || inits.next().is_some()
+        || !text
+            .lines()
+            .any(|line| termination_success(line, SIM_SUCCESS))
+        || !omc_assertion_failure_lines(text).is_empty()
+    {
+        return Err("OMC did not confirm clean initialization without homotopy".into());
+    }
+    Ok(())
+}
+
 fn simulation_finished(messages: &str) -> bool {
     [INIT_SUCCESS, SIM_SUCCESS]
         .iter()
@@ -177,8 +200,12 @@ pub(super) fn build_session_model_result(outcome: &OmcSimOutcome, elapsed: f64) 
     }
     SimModelResult {
         status: if fatal { "error" } else { "success" }.into(),
-        error: fatal
-            .then(|| summarize_omc_error_with_assertions(&diagnostics, &assertion_failures)),
+        error: fatal.then(|| {
+            HomotopyFailure::parse(&diagnostics).map_or_else(
+                || summarize_omc_error_with_assertions(&diagnostics, &assertion_failures),
+                |failure| failure.summary(),
+            )
+        }),
         omc_diagnostics: (!diagnostics.is_empty()).then_some(diagnostics),
         sim_system_seconds: outcome.timing.simulation,
         total_system_seconds: outcome.timing.total,
@@ -210,8 +237,7 @@ pub(super) fn bind_experiment(
     // from a saved result file, even when the request metadata is missing.
     let supplied_termination = reference.termination.take().is_some();
     let Some((start_time, stop_time)) = result
-        .omc_settings
-        .as_ref()
+        .reference_settings()
         .and_then(|settings| settings.start_time.zip(settings.stop_time))
     else {
         return Ok(None);
@@ -245,7 +271,7 @@ fn bind_termination(
     reference: &mut TraceStore,
 ) -> Option<MatchedTermination> {
     let event = candidate.termination.as_ref()?;
-    let omc = model_termination(result.omc_diagnostics.as_deref()?)?;
+    let omc = model_termination(result.comparison_diagnostics()?)?;
     let requested = candidate.experiment?;
     let omc_requested = reference.experiment?;
     let omc_time = *reference.times.last()?;

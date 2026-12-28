@@ -440,6 +440,7 @@ pub(super) fn rewrite_function_overrides_in_flat_functions(
             class_index,
             &override_packages,
             active_override_functions,
+            None,
         )?;
     }
     Ok(())
@@ -449,6 +450,15 @@ pub(crate) fn rewrite_function_extends_aliases_in_function(
     function: &mut rumoca_core::Function,
     tree: &ClassTree,
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
+) -> Result<(), FlattenError> {
+    rewrite_function_in_selected_packages(function, tree, class_index, None)
+}
+
+pub(crate) fn rewrite_function_in_selected_packages(
+    function: &mut rumoca_core::Function,
+    tree: &ClassTree,
+    class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
+    selected: Option<&SelectedPackages>,
 ) -> Result<(), FlattenError> {
     let mut override_functions = OverrideFunctionMap::default();
     // Function algorithms are lowered directly from their declaration.
@@ -471,6 +481,7 @@ pub(crate) fn rewrite_function_extends_aliases_in_function(
         class_index,
         &override_packages,
         &override_functions,
+        selected,
     )
 }
 
@@ -480,10 +491,11 @@ pub(super) fn rewrite_function_overrides_in_function(
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
     override_packages: &[OverrideTarget],
     override_functions: &OverrideFunctionMap,
+    selected: Option<&SelectedPackages>,
 ) -> Result<(), FlattenError> {
     let lexical_package_def_id =
         function_lexical_package_def_id(function.name.as_str(), tree, class_index)?;
-    let ctx = FunctionOverrideRewriteContext::new(
+    let mut ctx = FunctionOverrideRewriteContext::new(
         tree,
         class_index,
         override_packages,
@@ -491,6 +503,7 @@ pub(super) fn rewrite_function_overrides_in_function(
     )
     .with_lexical_package_def_id(lexical_package_def_id)
     .with_local_def_ids(function_local_def_ids(function));
+    ctx.selected_packages = selected;
     for param in function
         .inputs
         .iter_mut()

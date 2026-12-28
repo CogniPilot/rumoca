@@ -1,0 +1,32 @@
+LOG_STDOUT        | warning | The default linear solver fails, the fallback solver with total pivoting is started at time 0.000000. That might raise performance issues, for more information use -lv LOG_LS.
+LOG_SUCCESS       | info    | The initialization finished successfully without homotopy method.
+LOG_STDOUT        | warning | Error solving linear system of equations (no. 185) at time 0.000000.
+LOG_STDOUT        | warning | Solving linear system 185 fails at time 1.48397e-09. For more information use -lv LOG_LS.
+LOG_ASSERT        | debug   | Solving linear system 185 failed at time=1.48396850163984e-09.
+|                 | |       | For more information please use -lv LOG_LS.
+DASKR--  AT T (=R1) AND STEPSIZE H (=R2) THE
+      In above,  R1 =   6.4923621946743E-10   R2 =   7.0761132318489E-16
+DASKR--  NONLINEAR SYSTEM SOLVER COULD NOT CONVERGE
+DASKR--  BECAUSE IRES WAS EQUAL TO MINUS ONE
+LOG_STDOUT        | warning | A Modelica assert prevents the integrator to continue. For more information use -lv LOG_SOLVER
+LOG_STDOUT        | warning | can't continue. time = 0.000000
+LOG_STDOUT        | warning | Error solving linear system of equations (no. 185) at time 0.000000.
+LOG_STDOUT        | warning | Solving linear system 185 fails at time 6.49236e-10. For more information use -lv LOG_LS.
+LOG_ASSERT        | debug   | Solving linear system 185 failed at time=6.49236219467432e-10.
+|                 | |       | For more information please use -lv LOG_LS.
+LOG_STDOUT        | warning | Integrator attempt to handle a problem with a called assert.
+LOG_STDOUT        | warning | Error solving linear system of equations (no. 185) at time 0.000000.
+LOG_STDOUT        | warning | Solving linear system 185 fails at time 1.48397e-09. For more information use -lv LOG_LS.
+LOG_ASSERT        | debug   | Solving linear system 185 failed at time=1.48396850163984e-09.
+|                 | |       | For more information please use -lv LOG_LS.
+DASKR--  AT T (=R1) AND STEPSIZE H (=R2) THE
+      In above,  R1 =   6.4923621946743E-10   R2 =   7.0761132318489E-16
+DASKR--  NONLINEAR SYSTEM SOLVER COULD NOT CONVERGE
+DASKR--  BECAUSE IRES WAS EQUAL TO MINUS ONE
+LOG_STDOUT        | warning | A Modelica assert prevents the integrator to continue. For more information use -lv LOG_SOLVER
+LOG_STDOUT        | warning | can't continue. time = 0.000000
+LOG_STDOUT        | warning | Error solving linear system of equations (no. 185) at time 0.000000.
+LOG_STDOUT        | warning | Solving linear system 185 fails at time 6.49236e-10. For more information use -lv LOG_LS.
+LOG_ASSERT        | debug   | Solving linear system 185 failed at time=6.49236219467432e-10.
+|                 | |       | For more information please use -lv LOG_LS.
+LOG_STDOUT        | info    | model terminate | Simulation terminated by an assert at time: 6.49236e-10

@@ -6,8 +6,20 @@ mod torn;
 use nalgebra::DVector;
 use rumoca_ir_solve::StructuralPattern;
 
+use super::affine::Revision;
 use super::scaling::valid_variable_scale;
 use crate::sparse_lu::SparseLuSystem;
+pub(super) use torn::TornDirections;
+
+/// Primal and directional solves must admit exactly the same layouts.
+pub(super) fn admitted_elimination(
+    structure: &rumoca_ir_solve::ColoredJacobianStructure,
+) -> Option<&rumoca_ir_solve::AffineEliminationLayout> {
+    structure.affine_elimination().filter(|layout| {
+        layout.pattern() == structure.pattern()
+            && rumoca_eval_solve::projection_policy::affine_elimination_capacity(layout).is_some()
+    })
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct SparseNewtonCache {
@@ -25,17 +37,10 @@ impl SparseNewtonCache {
     /// and stated in the block's own pattern has its torn system issued here,
     /// once, rather than admitted and compared on every solve.
     pub(crate) fn for_block(structure: &rumoca_ir_solve::ColoredJacobianStructure) -> Self {
-        let torn = structure
-            .affine_elimination()
-            .filter(|layout| {
-                layout.pattern() == structure.pattern()
-                    && rumoca_eval_solve::projection_policy::affine_elimination_capacity(layout)
-                        .is_some()
-            })
-            .map_or_else(
-                torn::TornNewtonCache::default,
-                torn::TornNewtonCache::issued,
-            );
+        let torn = admitted_elimination(structure).map_or_else(
+            torn::TornNewtonCache::default,
+            torn::TornNewtonCache::issued,
+        );
         Self {
             torn,
             ..Self::default()
@@ -46,12 +51,22 @@ impl SparseNewtonCache {
         self.torn.is_issued()
     }
 
+    /// Issue the block's private snapshot from the same checked residual
+    /// selection as its native entry.
+    pub(crate) fn prepare_affine_replay(
+        &mut self,
+        programs: &rumoca_ir_solve::ScalarProgramBlock,
+        block: &rumoca_ir_solve::AlgebraicProjectionBlock,
+    ) {
+        self.affine_workspace = super::affine::AffineWorkspace::with_replay(programs, block);
+    }
+
     pub(super) fn solve_torn_issued(
         &mut self,
         source: &super::BlockJacobian,
         residual: &[f64],
         scales: (&[f64], &[f64]),
-        revision: Option<u64>,
+        revision: Option<&Revision>,
         delta: &mut DVector<f64>,
     ) -> Option<()> {
         self.torn
@@ -94,7 +109,7 @@ impl SparseNewtonCache {
         rhs: &DVector<f64>,
         scales: (&[f64], &[f64]),
         layout: &rumoca_ir_solve::AffineEliminationLayout,
-        revision: Option<u64>,
+        revision: Option<&Revision>,
     ) -> Option<DVector<f64>> {
         self.torn
             .solve_scaled(source, rhs, scales, layout, revision)

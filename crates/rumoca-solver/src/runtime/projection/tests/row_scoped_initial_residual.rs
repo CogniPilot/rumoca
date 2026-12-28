@@ -167,7 +167,7 @@ fn the_first_pass_evaluates_each_block_on_its_own_rows_only() {
     let model = OpenTankRowsModel::new();
     let plan = model.plan.clone();
     let mut y = [0.0, 0.0];
-    project_initial_variables_by_plan(&model, &mut y, &[], 0.0, &plan, 1e-10)
+    project_initial_variables_by_plan(&model, &mut y, &[], 0.0, &plan, 1e-10, None)
         .expect("the level block projects the mass before the enthalpy is read");
     assert!((y[0] - 2.0).abs() <= 1e-12, "mass {}", y[0]);
     assert!((y[1] - 6.0).abs() <= 1e-9, "enthalpy {}", y[1]);
@@ -184,7 +184,7 @@ fn a_plan_without_blocks_reads_the_complete_residual_at_the_seed() {
     let model = OpenTankRowsModel::new();
     let mut y = [0.0, 0.0];
     let empty = solve::AlgebraicProjectionPlan::default();
-    let error = project_initial_variables_by_plan(&model, &mut y, &[], 0.0, &empty, 1e-10)
+    let error = project_initial_variables_by_plan(&model, &mut y, &[], 0.0, &empty, 1e-10, None)
         .expect_err("an empty plan reads the complete residual at the seed");
     assert!(matches!(error, RuntimeSolveError::NonFiniteValue { .. }));
 }
@@ -217,7 +217,8 @@ fn a_stable_pass_uses_its_measured_scales_with_a_fresh_complete_residual() {
         model.repeatable = repeatable;
         let mass = 2.0 + 1.5e-10;
         let mut y = [mass, 3.0 * mass];
-        project_initial_variables_by_plan(&model, &mut y, &[], 0.0, &model.plan, 1e-10).unwrap();
+        project_initial_variables_by_plan(&model, &mut y, &[], 0.0, &model.plan, 1e-10, None)
+            .unwrap();
         assert_eq!(model.complete_reads.get(), 1);
         assert_eq!(model.products.get(), expected);
     }
@@ -229,7 +230,7 @@ fn a_subtolerance_assignment_discards_earlier_block_measures() {
     model.direct_enthalpy = true;
     let mass = 2.0 + 1.5e-10;
     let mut y = [mass, 3.0 * mass + 1e-11];
-    project_initial_variables_by_plan(&model, &mut y, &[], 0.0, &model.plan, 1e-10).unwrap();
+    project_initial_variables_by_plan(&model, &mut y, &[], 0.0, &model.plan, 1e-10, None).unwrap();
     assert_eq!(y[1], 3.0 * mass);
     assert_eq!(model.complete_reads.get(), 1);
     // One mass Jacobian before assignment and both blocks at the final point.

@@ -690,6 +690,24 @@ fn clock_buffer_model() -> solve::SolveModel {
     model
 }
 
+#[test]
+fn reject_invalid_clock_ownership_before_the_first_event() {
+    let mut model = clock_buffer_model();
+    let discrete = &mut model.problem.discrete;
+    discrete.clock_partition_order = vec![solve::ClockPartitionStep::ScalarRows {
+        start_row: 0,
+        count: 1,
+    }];
+    let violation = discrete.validate_clock_partition_order().unwrap_err();
+    let Err(error) = SolveRuntime::new_fixture(&model) else {
+        panic!("admitted an unclocked producer into the clock partition");
+    };
+    assert!(
+        error.to_string().contains(&violation.to_string()),
+        "{error}"
+    );
+}
+
 fn run_clock_buffer_path(
     runtime: &SolveRuntime,
     path: usize,

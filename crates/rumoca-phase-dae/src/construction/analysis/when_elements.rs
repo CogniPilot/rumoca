@@ -64,14 +64,18 @@ pub(super) fn parameter_indices(
 ) -> Option<Box<[i64]>> {
     subscripts
         .iter()
-        .map(|subscript| match subscript {
-            Subscript::Index { value, .. } => Some(*value),
-            Subscript::Expr { expr, .. } => {
-                rumoca_eval_flat::flat_int::try_eval_flat_expr_i64(expr, flat, 0)
-            }
-            _ => None,
-        })
+        .map(|subscript| parameter_index(flat, subscript))
         .collect()
+}
+
+pub(super) fn parameter_index(flat: &flat::Model, subscript: &Subscript) -> Option<i64> {
+    match subscript {
+        Subscript::Index { value, .. } => Some(*value),
+        Subscript::Expr { expr, .. } => {
+            rumoca_eval_flat::flat_int::try_eval_flat_expr_i64(expr, flat, 0)
+        }
+        _ => None,
+    }
 }
 
 fn literal_indices(subscripts: &[Subscript]) -> Option<Box<[i64]>> {

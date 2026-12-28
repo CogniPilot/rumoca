@@ -360,7 +360,6 @@ fn closed_in_conditional(op: &LinearOp) -> bool {
         | TensorIdentity { .. }
         | TableBounds { .. }
         | TableLookup { .. }
-        | TableLookupSlope { .. }
         | TableNextEvent { .. }
         | RandomInitialState { .. }
         | RandomResult { .. }

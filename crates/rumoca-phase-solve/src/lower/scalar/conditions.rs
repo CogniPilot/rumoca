@@ -251,13 +251,14 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
     /// dependencies and are evaluated with the source call's cardinality.
     pub(in crate::lower) fn root_program_outputs(
         mut self,
-        relations: impl IntoIterator<Item = (dae::RelationId<'dae>, Option<dae::ExprId<'dae>>)>,
+        relations: impl IntoIterator<Item = dae::RelationId<'dae>>,
     ) -> Result<Vec<solve::LinearOp>, LowerError> {
-        for (relation, guard) in relations {
+        for relation in relations {
             let relation = self
                 .view
                 .relation(relation)
                 .expect("checked relation identity resolves");
+            let guard = self.relation_observation_guard(relation.expression());
             let output = self.activated_root_expression(
                 relation.expression(),
                 guard,

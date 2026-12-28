@@ -29,6 +29,7 @@ pub(super) use queries::{
     planned_input_variability, require_span, variable_attribute_expressions,
 };
 use shared_record_calls::SharedRecordCalls;
+pub(super) use temporal::ScopedValues;
 use temporal::*;
 
 pub(super) fn lower_expression<'dae>(
@@ -68,7 +69,7 @@ pub(super) struct LoweringSymbols<'symbols, 'dae> {
     pub(super) functions: &'symbols FunctionRegistry<'symbols, 'dae>,
     pub(super) shapes: &'symbols ShapeEnvironment,
     pub(super) function_body: Option<&'symbols dae::FunctionBody<'dae>>,
-    pub(super) values: Option<&'symbols HashMap<VarName, dae::ExprId<'dae>>>,
+    pub(super) values: Option<ScopedValues<'symbols, 'dae>>,
     pub(super) owner_clock: Option<dae::ClockId<'dae>>,
     pub(super) source_comprehension_binders: Option<&'symbols ComprehensionBindings<'dae>>,
 }
@@ -109,7 +110,7 @@ pub(super) fn lower_model_algorithm_expression<'dae>(
         construction,
         coordinates,
         functions,
-        values,
+        ScopedValues::Current(values),
         None,
         &HashMap::new(),
         expression,
@@ -128,7 +129,7 @@ pub(super) fn lower_clocked_model_algorithm_expression<'dae>(
         construction,
         coordinates,
         functions,
-        values,
+        ScopedValues::Current(values),
         Some(owner_clock),
         &HashMap::new(),
         expression,
@@ -139,7 +140,7 @@ pub(super) fn lower_scoped_model_algorithm_expression<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
     coordinates: &HashMap<VarName, Coordinate<'dae>>,
     functions: &FunctionRegistry<'_, 'dae>,
-    values: &HashMap<VarName, dae::ExprId<'dae>>,
+    values: ScopedValues<'_, 'dae>,
     owner_clock: Option<dae::ClockId<'dae>>,
     binders: &HashMap<VarName, dae::DomainBinderId<'dae>>,
     expression: &Expression,

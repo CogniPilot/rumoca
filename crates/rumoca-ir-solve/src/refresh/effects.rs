@@ -543,7 +543,6 @@ fn parameter_reads_only(program: &[LinearOp], y: &mut BTreeSet<usize>) -> bool {
         | LinearOp::LoadIndexedSeed { .. }
         | LinearOp::TableBounds { .. }
         | LinearOp::TableLookup { .. }
-        | LinearOp::TableLookupSlope { .. }
         | LinearOp::TableNextEvent { .. }
         | LinearOp::RandomInitialState { .. }
         | LinearOp::RandomResult { .. }

@@ -32,6 +32,9 @@ impl SolveRuntime {
             }
         });
         let model = &*model_owner;
+        // All scalar event passes use this immutable model, including
+        // passes on a separately prepared alternate chart.
+        validate_discrete_event_rows(model)?;
         if let Some(backend) = &execution_backend {
             backend.validate_model_context(model).map_err(|message| {
                 EvalSolveError::CompiledExecution {
@@ -66,17 +69,7 @@ impl SolveRuntime {
                 span: None,
             });
         }
-        let continuous_structural = model.artifacts.continuous.structural.clone();
         let initialization_structural = model.artifacts.initialization.structural.clone();
-        let algebraic_newton_caches = continuous_structural
-            .algebraic_projection()
-            .iter()
-            .map(|structure| {
-                RefCell::new(crate::runtime::projection::SparseNewtonCache::for_block(
-                    structure,
-                ))
-            })
-            .collect();
         let implicit_scalar_projection =
             solve_eval::to_scalar_program_projection(&model.problem.continuous.implicit_rhs)?;
         let mut refresh_program_rows = FxHashMap::default();
@@ -97,14 +90,17 @@ impl SolveRuntime {
             }
         }
         let implicit_scalar_programs = implicit_scalar_projection.into_block();
-        refresh_projection::validate_projection_primal_source(
-            &implicit_scalar_programs,
-            &continuous_structural,
-        )?;
-        let implicit_projection_scalar_jacobian = refresh_projection::projection_jacobian_source(
-            &model.artifacts.continuous.implicit_jacobian_v,
-            &continuous_structural,
-        )?;
+        let (continuous_structural, implicit_projection_scalar_jacobian) =
+            refresh_projection::projection_programs(model, &implicit_scalar_programs)?;
+        let mut algebraic_newton_caches: Vec<_> = continuous_structural
+            .algebraic_projection()
+            .iter()
+            .map(|structure| {
+                RefCell::new(crate::runtime::projection::SparseNewtonCache::for_block(
+                    structure,
+                ))
+            })
+            .collect();
         let implicit_full_jacobian_v = model
             .artifacts
             .continuous
@@ -362,6 +358,13 @@ impl SolveRuntime {
                 &initialization_structural,
                 &initial_scalar_residual,
             );
+        let steady_state_projection = initial_continuation.as_ref().and_then(|coverage| {
+            SteadyStateProjection::certify(
+                model,
+                &initial_scalar_residual,
+                coverage.steered_initialization_equations(),
+            )
+        });
         // A settled initial Jacobian can execute the binding and algebraic
         // programs as well as the initial rows themselves.
         let initial_scales_repeatable = [
@@ -406,6 +409,7 @@ impl SolveRuntime {
                 execution_backend
                     .as_deref()
                     .filter(|_| implicit_scalar_rhs.is_compiled()),
+                &mut algebraic_newton_caches,
             )
             .into();
         // A block with a fused residual kernel evaluates its whole residual
@@ -455,7 +459,7 @@ impl SolveRuntime {
             )
             .into();
         let state_jacobian_memo = state_jacobian_memo::StateJacobianMemo::certify(
-            &derivative_refresh.simultaneous_plan,
+            &derivative_refresh,
             implicit_scalar_rhs.source(),
             &model.problem.continuous.derivative_rhs,
             derivative_primal.scalar_source(),
@@ -611,10 +615,12 @@ impl SolveRuntime {
             initialization_structural,
             initial_scales_repeatable,
             initial_coordinate_constraints,
+            steady_state_projection,
             algebraic_newton_caches,
             solver_variable_scales: model.solver_variable_scales().into(),
             state_jacobian_memo,
             seed_projection_cache: RefCell::new(SeedProjectionCache::default()),
+            projection_rollback: RefCell::default(),
             algebraic_refresh,
             settled_read_cones,
             settled_execution_read_cones,
@@ -635,7 +641,7 @@ impl SolveRuntime {
                 |primary| &primary.event_action_conditions,
                 model.problem.events.action_conditions.clone(),
             )?,
-            event_action_active_row_indices: RefCell::new(Vec::new()),
+            active_actions: RefCell::default(),
             parameter_assertion_receipts: Rc::new(RefCell::new(
                 solve::ParameterAssertionReceipts::new(model),
             )),

@@ -161,9 +161,8 @@ impl RetainedAssertionRoot {
         .ok_or(RetainedAssertionInputError::UncheckedInvocation)?;
         let owner = checked.owner.id();
         let bindings = checked
-            .projections
-            .into_vec()
-            .into_iter()
+            .projections()
+            .iter()
             .map(RetainedActionBinding::from_checked)
             .collect();
         Ok(RetainedAssertionInvocation {
@@ -200,16 +199,15 @@ enum RetainedMessageBinding {
 }
 
 impl RetainedActionBinding {
-    fn from_checked(action: CheckedAssertionAction<'_>) -> Self {
+    fn from_checked(action: &CheckedAssertionAction<'_>) -> Self {
         let message = action
-            .message
-            .into_vec()
-            .into_iter()
+            .message()
+            .iter()
             .enumerate()
             .map(|(part_index, part)| match part {
                 CheckedAssertionMessagePart::Text(_) => RetainedMessageBinding::Text { part_index },
                 CheckedAssertionMessagePart::Conversion(conversion) => {
-                    RetainedMessageBinding::Conversion(conversion)
+                    RetainedMessageBinding::Conversion(*conversion)
                 }
             })
             .collect();

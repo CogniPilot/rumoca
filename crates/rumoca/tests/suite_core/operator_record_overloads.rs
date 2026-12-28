@@ -110,6 +110,16 @@ package Ops
   equation
     a + b = C(0, 0);
   end Balance;
+  model ConditionalBalance
+    C a = C(1, time);
+    C b;
+  equation
+    if time > 0.25 then
+      a + b = C(4, 5);
+    else
+      b = C(2, -1);
+    end if;
+  end ConditionalBalance;
   operator record Voltage = C(re(unit="V"), im(unit="V"));
   model SwitchedVoltage
     Boolean gate = time >= 0.25;
@@ -298,6 +308,20 @@ fn each_operator_calls_its_operator_function() {
 fn a_record_equation_over_an_operator_is_one_equation_per_field() {
     let result = simulate("Ops.Balance");
     assert_complex(&result, "b", -1.0, -1.0);
+}
+
+#[test]
+fn record_if_equations_balance_each_field_on_both_sides_of_a_switch() {
+    let result = simulate("Ops.ConditionalBalance");
+    for (name, initial) in [("b.re", 2.0), ("b.im", -1.0)] {
+        let column = result
+            .names
+            .iter()
+            .position(|n| n == name)
+            .expect("record field");
+        assert!((result.data[column][0] - initial).abs() < 1e-9);
+    }
+    assert_complex(&result, "b", 3.0, 4.0);
 }
 
 #[test]

@@ -1,4 +1,5 @@
 mod batched;
+mod event_pulses;
 mod exact_zero;
 mod excursion;
 mod grid;
@@ -23,6 +24,7 @@ pub use batched::{
     PartialComparison, array_group_floors, compare_trace_batch, comparison_batches,
     finish_model_comparison,
 };
+pub use event_pulses::EventPulseEvidence;
 pub use excursion::{
     ExcursionChannel, ExcursionClass, ExcursionEvidence, reference_excursion_channels,
 };
@@ -327,6 +329,10 @@ pub struct ChannelDeviationMetric {
     /// module).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference_excursion: Option<ExcursionEvidence>,
+    /// The local scores of resolved two-sided pulses. The full integral
+    /// and the unmodified reference percentiles remain on the channel.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_pulses: Vec<EventPulseEvidence>,
     /// The times of the reference's isolated spikes on this channel, which
     /// were not scored (see the `reference_spikes` module).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -436,6 +442,10 @@ pub struct ModelDeviationMetric {
     /// compares with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excursion_channels: Vec<ExcursionChannel>,
+    /// Keep the full channel, including its original integral and reference
+    /// scale, even when the localized error puts it outside the worst ten.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_pulse_channels: Vec<ChannelDeviationMetric>,
     /// Defects found in the reference itself, each named: they are not
     /// scored as Rumoca error (see the `reference_spikes` module).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1201,6 +1211,10 @@ struct ChannelErrorAccumulator {
     max_abs_error: f64,
 }
 
+fn continuous_interval_error(e0: f64, e1: f64, dt: f64) -> f64 {
+    0.5 * (e0 + e1) * dt
+}
+
 fn accumulate_channel_error(
     samples: &[Option<ChannelSample>],
     use_step_hold: bool,
@@ -1232,7 +1246,7 @@ fn accumulate_channel_error(
             // the preceding hold and manufacture output-grid-sized error.
             e0 * dt
         } else {
-            0.5 * (e0 + e1) * dt
+            continuous_interval_error(e0, e1, dt)
         };
         acc.integral_duration += dt;
         acc.max_abs_error = acc.max_abs_error.max(e0).max(e1);
@@ -1356,6 +1370,12 @@ fn compare_channel(
     let whole_run = saturate(mean_abs_error / normalization_scale);
     let normalized_l1_error = excursion_normalized_error(&ordered, &events, &scale)
         .map_or(whole_run, |windowed| measured(windowed).max(whole_run));
+    let (normalized_l1_error, event_pulses) = if exact_zero || !spikes.is_empty() {
+        (normalized_l1_error, Vec::new())
+    } else {
+        event_pulses::compare(rumoca, omc, &acc, scale, rule)
+            .unwrap_or_else(|| (normalized_l1_error, Vec::new()))
+    };
     let bounded_normalized_l1_error = bounded_error(normalized_l1_error);
     let initial_abs_error = initial_abs_error(rumoca, omc, rule.phasor).map(measured);
     let initial_bounded_normalized_error =
@@ -1388,6 +1408,7 @@ fn compare_channel(
         initial_bounded_normalized_error,
         exact_zero,
         phasor: rule.phasor.map(|phasor| phasor.evidence(undefined_samples)),
+        event_pulses,
         reference_excursion: scale.excursion.map(|excursion| ExcursionEvidence {
             class: excursion.class,
             amplitude: excursion.run.amplitude,
@@ -1494,6 +1515,7 @@ fn compare_single_instant(
         exact_zero: false,
         phasor: None,
         reference_excursion: None,
+        event_pulses: Vec::new(),
         reference_spike_times: Vec::new(),
     })
 }
