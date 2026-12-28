@@ -12,6 +12,7 @@
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -50,7 +51,7 @@ pub(crate) struct VerifyGateArgs {
     /// Also run the coverage run, report, and gate as CI does (about an hour)
     #[arg(long)]
     pub(crate) coverage: bool,
-    /// Crates whose rustdoc runs (default: crates changed relative to upstream
+    /// Crates whose rustdoc runs (default: workspace packages changed relative to upstream
     /// `main`); every crate's tests always run
     #[arg(long, num_args = 1..)]
     pub(crate) crates: Vec<String>,
@@ -231,18 +232,6 @@ pub(crate) fn lock_host(path: &Path) -> Result<fs::File> {
     Ok(file)
 }
 
-/// The crates a change touches: the first path component under `crates/`.
-pub(crate) fn changed_crates(changed_paths: &str) -> Vec<String> {
-    let mut crates = changed_paths
-        .lines()
-        .filter_map(|path| path.strip_prefix("crates/"))
-        .filter_map(|rest| rest.split_once('/').map(|(name, _)| name.to_string()))
-        .collect::<Vec<_>>();
-    crates.sort();
-    crates.dedup();
-    crates
-}
-
 /// Failing template tests other than the optional Python targets.
 pub(crate) fn blocking_template_failures(output: &str) -> Vec<&str> {
     output
@@ -275,7 +264,7 @@ pub(crate) fn run(root: &Path, args: &VerifyGateArgs) -> Result<()> {
         write_changed_code_diff(&repo, &main, &rev, &snapshot)?;
     }
     let packages = if args.crates.is_empty() {
-        changed_packages(&repo, &main, &rev, &snapshot)
+        changed_packages(&repo, &main, &rev, &snapshot)?
     } else {
         args.crates.clone()
     };
@@ -424,22 +413,25 @@ pub(crate) fn upstream_main(repo: &Path, remote: &str) -> String {
     }
 }
 
-/// Packages under `crates/` changed between `base` and `rev` that the
-/// snapshot contains.
-pub(crate) fn changed_packages(repo: &Path, base: &str, rev: &str, snapshot: &Path) -> Vec<String> {
-    let diff = match git(repo).args(["diff", "--name-only", base, rev]).output() {
-        Ok(output) => String::from_utf8_lossy(&output.stdout).into_owned(),
-        Err(_) => String::new(),
-    };
-    let mut packages = changed_crates(&diff);
-    packages.retain(|name| {
-        snapshot
-            .join("crates")
-            .join(name)
-            .join("Cargo.toml")
-            .is_file()
-    });
-    packages
+/// Select the packages that `cargo doc -p` can address from the snapshot
+/// root. Some crates have independent workspaces under the same directory.
+pub(crate) fn changed_packages(
+    repo: &Path,
+    base: &str,
+    rev: &str,
+    snapshot: &Path,
+) -> Result<Vec<String>> {
+    let mut diff = git(repo);
+    diff.args(["diff", "--name-only", "-z", base, rev, "--"]);
+    let paths = crate::run_capture(diff)
+        .with_context(|| format!("diff {rev} against upstream main {base}; fetch main first"))?;
+    let members = crate::workspace_package_infos(snapshot)?;
+    let packages = paths
+        .split_terminator('\0')
+        .filter_map(|path| crate::package_for_filename(snapshot, &members, path))
+        .map(|package| package.name.clone())
+        .collect::<BTreeSet<_>>();
+    Ok(packages.into_iter().collect())
 }
 
 /// Run each step in order; the name of the first failing step, if any.
