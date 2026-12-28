@@ -81,7 +81,7 @@ mod inlined;
 mod linear;
 mod tensor;
 
-use inlined::{CallFrame, MAX_INLINED_CALL_DEPTH};
+use inlined::{CallFrame, MAX_INLINED_CALL_DEPTH, ReplaySlots};
 
 /// One owner's checked reverse form.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -326,8 +326,8 @@ struct ReverseBuilder<'primal, 'program> {
     /// sweeps, by its first destination.
     frames: HashMap<usize, CallFrame<'program>>,
     builder: &'primal mut TypedProgramBuilder<'program>,
-    /// Each primal slot's slot in the reverse body.
-    slots: Vec<ProgramSlot<'program>>,
+    /// The owner or region's external slots, or an inlined call's bindings.
+    slots: ReplaySlots<'program>,
     /// Each primal register's replayed value.
     values: Vec<Option<ProgramRegister<'program>>>,
     /// Registers with no value in this sweep: they depend on a value the
@@ -420,7 +420,7 @@ fn derive_owner_body<'program>(
     for index in input_count + output_count..primal_slots.len() {
         slots.push(declare(builder, index)?);
     }
-    let mut sweep = ReverseBuilder::new(primal, builder, slots, scope);
+    let mut sweep = ReverseBuilder::new(primal, builder, ReplaySlots::Region(slots), scope);
     sweep.forward()?;
     for (output, cotangent) in output_cotangents.into_iter().enumerate() {
         if let Some(cotangent) = cotangent {
@@ -450,11 +450,11 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
     fn new(
         primal: &'primal TypedProgram,
         builder: &'primal mut TypedProgramBuilder<'program>,
-        slots: Vec<ProgramSlot<'program>>,
+        slots: ReplaySlots<'program>,
         scope: Scope<'primal>,
     ) -> Self {
         let registers = primal.register_types().len();
-        let slot_count = slots.len();
+        let slot_count = primal.slots().len();
         Self {
             primal,
             scope,
@@ -580,7 +580,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
         scope: Scope<'primal>,
     ) -> Result<Self, SolveProgramConstructionError> {
         let slots = region_slots(builder, region, inputs, outputs)?;
-        let mut sweep = Self::new(region.body(), builder, slots, scope);
+        let mut sweep = Self::new(region.body(), builder, ReplaySlots::Region(slots), scope);
         for (index, input) in inputs.iter().enumerate() {
             sweep.slot_unavailable[index] = input.is_none();
         }
@@ -679,14 +679,18 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                 (*destination, b.constant(value.clone(), provenance)?)
             }
             SolveOperation::Load { destination, slot } => {
-                (*destination, b.load(self.slots[slot.index()], provenance)?)
+                (*destination, self.slots.read(b, slot.index(), provenance)?)
             }
             SolveOperation::Store { slot, source } => {
                 let source = self.value(*source, provenance)?;
                 self.slot_unavailable[slot.index()] = false;
-                return self
-                    .builder
-                    .store(self.slots[slot.index()], source, provenance);
+                return self.slots.write(
+                    self.builder,
+                    self.primal,
+                    slot.index(),
+                    source,
+                    provenance,
+                );
             }
             SolveOperation::Unary {
                 destination,

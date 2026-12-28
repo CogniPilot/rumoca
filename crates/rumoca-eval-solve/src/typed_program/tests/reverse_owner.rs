@@ -2,6 +2,7 @@
 //! identity `λᵀ(J v) = (Jᵀλ)ᵀ v` against the directional owner, its primal
 //! outputs, its kink rules, and its admission.
 
+mod inlined;
 mod ranked;
 mod slices;
 
