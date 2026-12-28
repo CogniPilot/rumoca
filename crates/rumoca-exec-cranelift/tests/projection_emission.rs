@@ -2,7 +2,9 @@
 //! row entry is not emitted in addition to the actual colored batch.
 
 use rumoca_core::{SourceId, Span};
-use rumoca_exec_cranelift::{compile_jacobian_scalar_program_block, record_expansion_report};
+use rumoca_exec_cranelift::{
+    ExpansionSource, compile_jacobian_scalar_program_block, record_expansion_report,
+};
 use rumoca_ir_solve::{
     AlgebraicProjectionBlock, AlgebraicProjectionPlan, BinaryOp, ContinuousStructuralArtifacts,
     LinearOp as L, PatternDerivation, PatternProvenance, ProjectionJacobianSeedDomain,
@@ -78,12 +80,31 @@ fn specialized_projection_emits_only_its_executed_colored_batch() {
         let compiled = compile_jacobian_scalar_program_block(&source).unwrap();
         let (batch, report) = record_expansion_report(|| compiled.prepare_projection(application));
         assert!(report.complete);
-        (batch.unwrap(), report.entries.len())
+        let emitted = report
+            .entries
+            .into_iter()
+            .map(|entry| entry.source)
+            .collect::<Vec<_>>();
+        (batch.unwrap(), emitted)
     };
-    let (general, general_entries) = compile(general);
-    let (specialized, specialized_entries) = compile(&specialized);
+    let (general, general_emitted) = compile(general);
+    let (specialized, specialized_emitted) = compile(&specialized);
+    // One seed and one output of the source's own program: the general
+    // application calls that compiled JVP program and emits nothing new.
+    assert!(
+        general_emitted.is_empty(),
+        "the general application emits no entry: {general_emitted:?}"
+    );
+    // The specialized application has its own lowered derivative. Its colored
+    // batch emits each of that derivative's operations once; a standalone
+    // derivative row would emit them all a second time.
+    let derivative_operations = derivative().programs()[0]
+        .iter()
+        .cloned()
+        .map(ExpansionSource::Row)
+        .collect::<Vec<_>>();
     assert_eq!(
-        specialized_entries, general_entries,
+        specialized_emitted, derivative_operations,
         "no second standalone derivative row is emitted"
     );
     for y in [0.25, -2.0, 11.0] {
