@@ -520,6 +520,39 @@ fn colon_local_sized_from_agreeing_body_assignments() {
     assert_eq!(local_shape(certificate, "v"), &vec![3]);
 }
 
+#[test]
+fn a_conditional_size_excludes_only_a_proven_untaken_arm() {
+    let mut sources = SourceMap::new();
+    let source = sources.add(
+        "conditional.mo",
+        "if first then v := a; else v := b; end if;",
+    );
+    let span = Span::from_offsets(source, 0, 8);
+    let local = param("v", "Real", real_type(), vec![0], span)
+        .with_shape_expr(vec![Subscript::colon(span)]);
+    let body = [rumoca_core::Statement::If {
+        cond_blocks: vec![rumoca_core::StatementBlock {
+            cond: var_ref("first", span),
+            stmts: vec![assign("v", array(3, span), span)],
+        }],
+        else_block: Some(vec![assign("v", array(2, span), span)]),
+        span,
+    }];
+    let mut scope = ShapeEnvironment::default();
+    let error = assigned_target_shape(&body, &local, &scope)
+        .expect_err("a runtime choice cannot prove either fixed extent");
+    assert!(matches!(
+        error,
+        ToDaeError::UnsupportedFlatSemantics { detail, .. }
+            if detail.contains("differing shapes [3] and [2]")
+    ));
+    for (first, length) in [(true, 3), (false, 2)] {
+        scope.bind_scalar_value(VarName::new("first"), EvalValue::Bool(first));
+        let shape = assigned_target_shape(&body, &local, &scope).expect("a settled arm");
+        assert_eq!(shape, Some(vec![length]));
+    }
+}
+
 /// REJECTED: two whole-array assignments of provably different shapes are a
 /// runtime resize of a variable-size local, which the canonical single-extent
 /// DAE form does not represent. It is rejected by name with both shapes rather

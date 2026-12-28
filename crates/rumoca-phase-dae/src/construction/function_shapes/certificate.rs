@@ -310,6 +310,7 @@ fn whole_value_shape(
         .chain(expression_rules::whole_array_assignments(
             statements,
             &value.name,
+            values,
         ));
     let mut proven = None;
     for source in sources {

@@ -73,6 +73,26 @@ end ConditionalRepeated;
 model Conditional
   Real result[3] = ConditionalScratch({-1, 2, 3}, time < 0.5);
 end Conditional;
+
+function PickScratch
+  input Real x;
+  output Real y[3];
+protected
+  Real v[:];
+algorithm
+  if x < 1 then
+    v := {1, 2, 3};
+  elseif x < 2 then
+    v := {2, 3, 4};
+  else
+    v := {3, 4, 5};
+  end if;
+  y := 2 * v;
+end PickScratch;
+
+model SelectedSize
+  Real result[3] = PickScratch(time);
+end SelectedSize;
 "#;
 
 fn result_at(model: &str, time: f64) -> Vec<f64> {
@@ -95,6 +115,13 @@ fn result_at(model: &str, time: f64) -> Vec<f64> {
                 .value
         })
         .collect()
+}
+
+#[test]
+fn every_arm_sizes_the_same_colon_declared_local() {
+    assert_eq!(result_at("SelectedSize", 0.0), [2.0, 4.0, 6.0]);
+    assert_eq!(result_at("SelectedSize", 1.0), [4.0, 6.0, 8.0]);
+    assert_eq!(result_at("SelectedSize", 2.0), [6.0, 8.0, 10.0]);
 }
 
 #[test]

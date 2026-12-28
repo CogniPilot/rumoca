@@ -1852,7 +1852,7 @@ fn binding_expression_shape(
     array_value_shape(&scope.fold_value(expression)?)
 }
 
-/// The shape every top-level whole-array assignment to the local proves.
+/// The shape every reachable whole-array assignment to the local proves.
 ///
 /// MLS §12.4.5 sizes a colon-declared local from the array assigned to it, and
 /// permits more than one such assignment. This phase constructs one fixed DAE
@@ -1868,7 +1868,7 @@ fn assigned_target_shape(
     scope: &ShapeEnvironment,
 ) -> Result<Option<ValueShape>, ToDaeError> {
     let mut proven: Option<ValueShape> = None;
-    for rhs in expression_rules::whole_array_assignments(statements, &value.name) {
+    for rhs in expression_rules::whole_array_assignments(statements, &value.name, scope) {
         let Some(shape) = binding_expression_shape(rhs, scope) else {
             continue;
         };

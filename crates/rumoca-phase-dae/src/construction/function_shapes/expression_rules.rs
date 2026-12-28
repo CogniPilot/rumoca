@@ -57,19 +57,54 @@ pub(in crate::construction) fn call_free_expression_shape(
     expression_shape(expression, values, &mut reject_shape_call).ok()
 }
 
+pub(super) fn whole_array_assignment<'body>(
+    statement: &'body rumoca_core::Statement,
+    name: &str,
+) -> Option<&'body Expression> {
+    let rumoca_core::Statement::Assignment { comp, value, .. } = statement else {
+        return None;
+    };
+    let [part] = comp.parts() else {
+        return None;
+    };
+    (part.ident == name && part.subs.is_empty()).then_some(value)
+}
+
+/// MLS §11.5 and §12.4.5. A conditional introduces no new binders. Check
+/// every possible source of the array in the same specialization that
+/// discovers its calls. The separate definedness proof owns missing writes.
 pub(super) fn whole_array_assignments<'body>(
     statements: &'body [rumoca_core::Statement],
-    name: &'body str,
-) -> impl Iterator<Item = &'body Expression> {
-    statements.iter().filter_map(move |statement| {
-        let rumoca_core::Statement::Assignment { comp, value, .. } = statement else {
-            return None;
+    name: &str,
+    scope: &ShapeEnvironment,
+) -> Vec<&'body Expression> {
+    let mut sources = Vec::new();
+    let mut pending = vec![statements.iter()];
+    while let Some(items) = pending.last_mut() {
+        let Some(statement) = items.next() else {
+            pending.pop();
+            continue;
         };
-        let [part] = comp.parts() else {
-            return None;
-        };
-        (part.ident == name && part.subs.is_empty()).then_some(value)
-    })
+        if let Some(value) = whole_array_assignment(statement, name) {
+            sources.push(value);
+        } else if let rumoca_core::Statement::If {
+            cond_blocks,
+            else_block,
+            ..
+        } = statement
+        {
+            let fallback = else_block.as_deref().unwrap_or_default();
+            match proven_conditional_branch(cond_blocks, scope) {
+                Some(Some(index)) => pending.push(cond_blocks[index].stmts.iter()),
+                Some(None) => pending.push(fallback.iter()),
+                None => {
+                    pending.push(fallback.iter());
+                    pending.extend(cond_blocks.iter().rev().map(|block| block.stmts.iter()));
+                }
+            }
+        }
+    }
+    sources
 }
 
 /// The shape this scope proves for one assignment target, after its subscripts.
