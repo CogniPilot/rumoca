@@ -177,16 +177,33 @@ impl ScalarExecutionView<'_> {
         self.eval_program_selection(rows, selection, point, out, context)
     }
 
-    pub(super) fn eval_selected_outputs_with_context(
+    /// Both event passes and warning observations select a subsequence
+    /// of action rows in order. A complete call is valid only if no row
+    /// has been omitted and the invocation needs no individual receipts.
+    pub(super) fn eval_action_selection(
         &self,
-        rows: SpecializedRows<'_>,
-        output_indices: &[usize],
+        selected: &ActionSelection,
         point: RowEvalPoint<'_>,
         out: &mut [f64],
         context: RowEvalContext<'_>,
     ) -> Result<(), RuntimeSolveError> {
-        let selection = ProgramSelection::of(rows.block, output_indices)?;
-        self.eval_program_selection(rows, &selection, point, out, context)
+        if selected.complete
+            && selected.rows.len() == out.len()
+            && let Some(result) = self.eval_complete_action_conditions(point, out)
+        {
+            return result;
+        }
+        self.eval_program_selection(
+            SpecializedRows {
+                block: &self.scalar.event_action_conditions,
+                cache: &self.scalar.compiled_event_action_rows,
+                failed: &self.scalar.failed_event_action_rows,
+            },
+            &selected.programs,
+            point,
+            out,
+            context,
+        )
     }
 
     /// The outputs `selection` names, program by program, into `out`.
@@ -539,6 +556,53 @@ pub(super) type ProgramGroup = (usize, Box<[(usize, usize)]>);
 #[derive(Clone, Debug, Default)]
 pub(super) struct ProgramSelection {
     pub(super) groups: Box<[ProgramGroup]>,
+}
+
+/// Keep only the order and offsets. Every observation runs the conditions
+/// again with its own point, clock activations and assertion receipts.
+#[derive(Clone, Default)]
+pub(super) struct ActionSelection {
+    rows: Vec<usize>,
+    programs: ProgramSelection,
+    complete: bool,
+}
+
+impl ActionSelection {
+    pub(super) fn new(
+        block: &PreparedScalarProgramBlock,
+        rows: Vec<usize>,
+    ) -> Result<Self, RuntimeSolveError> {
+        let programs = ProgramSelection::of(block, &rows)?;
+        let complete = rows.iter().copied().eq(0..block.len());
+        Ok(Self {
+            rows,
+            programs,
+            complete,
+        })
+    }
+
+    pub(super) fn rows(&self) -> &[usize] {
+        &self.rows
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct ActiveActions {
+    pub(super) pending: Vec<usize>,
+    last: ActionSelection,
+}
+
+impl ActiveActions {
+    pub(super) fn select(
+        &mut self,
+        block: &PreparedScalarProgramBlock,
+    ) -> Result<&ActionSelection, RuntimeSolveError> {
+        if self.pending != self.last.rows {
+            let next = ActionSelection::new(block, std::mem::take(&mut self.pending))?;
+            self.pending = std::mem::replace(&mut self.last, next).rows;
+        }
+        Ok(&self.last)
+    }
 }
 
 impl ProgramSelection {

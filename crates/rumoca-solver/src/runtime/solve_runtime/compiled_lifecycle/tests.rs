@@ -371,6 +371,22 @@ fn unplanned_visible_rows_all_request_code() {
 }
 
 #[test]
+fn active_actions_follow_the_exact_output_sequence_across_clock_ticks() {
+    let (source, _) = fixture(FamilyMode::ActionBlock);
+    let block = PreparedScalarProgramBlock::new(source).unwrap();
+    let mut actions = ActiveActions::default();
+    for rows in [&[0, 2][..], &[0, 2], &[1, 2], &[], &[0, 1, 2]] {
+        actions.pending.clear();
+        actions.pending.extend_from_slice(rows);
+        assert_eq!(actions.select(&block).unwrap().rows(), rows);
+    }
+    actions.pending = vec![3];
+    assert!(actions.select(&block).is_err());
+    actions.pending = vec![0, 1, 2];
+    assert_eq!(actions.select(&block).unwrap().rows(), &[0, 1, 2]);
+}
+
+#[test]
 fn a_reported_warning_switches_the_block_to_selected_action_calls() {
     let (spans, backend) = fixture(FamilyMode::ActionBlock);
     let mut model = super::super::tests::scalar_dispatch::warning_model();

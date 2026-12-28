@@ -32,6 +32,9 @@ impl SolveRuntime {
             }
         });
         let model = &*model_owner;
+        // All scalar event passes use this immutable model, including
+        // passes on a separately prepared alternate chart.
+        validate_discrete_event_rows(model)?;
         if let Some(backend) = &execution_backend {
             backend.validate_model_context(model).map_err(|message| {
                 EvalSolveError::CompiledExecution {
@@ -637,7 +640,7 @@ impl SolveRuntime {
                 |primary| &primary.event_action_conditions,
                 model.problem.events.action_conditions.clone(),
             )?,
-            event_action_active_row_indices: RefCell::new(Vec::new()),
+            active_actions: RefCell::default(),
             parameter_assertion_receipts: Rc::new(RefCell::new(
                 solve::ParameterAssertionReceipts::new(model),
             )),

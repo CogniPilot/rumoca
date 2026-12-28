@@ -108,7 +108,7 @@ mod scalar_dispatch;
 pub use model_owner::SolveRuntimeModel;
 mod native_projection_assignments;
 mod native_specialization;
-use native_specialization::SpecializedRows;
+use native_specialization::{ActionSelection, ActiveActions, SpecializedRows};
 mod evaluation_point;
 use evaluation_point::{PointBits, RowEvalPoint};
 mod plans;
@@ -220,7 +220,7 @@ fn set_initial_event_flag(model: &solve::SolveModel, p: &mut [f64], value: bool)
     }
 }
 
-fn validate_discrete_event_rows(model: &solve::SolveModel) -> Result<(), RuntimeSolveError> {
+fn validate_discrete_event_rows(model: &solve::SolveModel) -> Result<(), EvalSolveError> {
     let rows = model.problem.discrete.rhs.len();
     let targets = model.problem.discrete.update_targets.len();
     let roles = model.problem.discrete.row_roles.len();
@@ -242,13 +242,19 @@ fn validate_discrete_event_rows(model: &solve::SolveModel) -> Result<(), Runtime
             .problem
             .discrete
             .validate_clock_partition_order()
-            .map_err(|error| RuntimeSolveError::solve_ir(error.to_string()));
+            .map_err(|error| EvalSolveError::InvalidRow {
+                message: error.to_string(),
+                span: None,
+            });
     }
-    Err(RuntimeSolveError::solve_ir(format!(
-        "discrete row columns differ: rhs={rows}, targets={targets}, roles={roles}, \
-         pre_modes={pre_modes}, observation_refresh={observation}, \
-         integrator_history_effects={history_effects}, clock_owners={clock_owners}"
-    )))
+    Err(EvalSolveError::InvalidRow {
+        message: format!(
+            "discrete row columns differ: rhs={rows}, targets={targets}, roles={roles}, \
+             pre_modes={pre_modes}, observation_refresh={observation}, \
+             integrator_history_effects={history_effects}, clock_owners={clock_owners}"
+        ),
+        span: None,
+    })
 }
 
 /// Execution prepared for one immutable model and its derived layout counts.
@@ -391,7 +397,7 @@ struct ScalarExecutionInventory {
     observation_authority: solve_eval::EventObservationAuthority,
     root_condition_rows: PreparedScalarProgramBlock,
     event_action_conditions: PreparedScalarProgramBlock,
-    event_action_active_row_indices: RefCell<Vec<usize>>,
+    active_actions: RefCell<ActiveActions>,
     parameter_assertion_receipts: Rc<RefCell<solve::ParameterAssertionReceipts>>,
     root_condition_plan: Option<RootConditionPlan>,
     discrete_rhs: PreparedScalarProgramBlock,

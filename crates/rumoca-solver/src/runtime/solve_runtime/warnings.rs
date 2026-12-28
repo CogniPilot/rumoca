@@ -16,7 +16,6 @@
 
 use std::borrow::Cow;
 
-use super::native_specialization::ProgramSelection;
 use super::*;
 use crate::{
     MODEL_MESSAGE_CODE, SimDiagnostic, WARNING_ASSERTION_CODE,
@@ -41,16 +40,7 @@ pub(super) struct WarningLog {
     diagnostics: Vec<SimDiagnostic>,
     /// The actions each kind of observation evaluates, formed for the
     /// current `reported` set.
-    observed: Vec<((bool, AssertionScope), Rc<ObservedActions>)>,
-}
-
-/// The action rows one kind of observation evaluates, ascending, and their
-/// selection of the action-condition programs. Which rows an observation
-/// evaluates depends only on its kind and on the warning sites already
-/// reported, so they are formed once per kind and again after a report.
-struct ObservedActions {
-    rows: Box<[usize]>,
-    selection: ProgramSelection,
+    observed: Vec<((bool, AssertionScope), Rc<ActionSelection>)>,
 }
 
 impl WarningLog {
@@ -249,7 +239,7 @@ impl ScalarExecutionView<'_> {
     ) -> Result<EventActionOutcome, RuntimeSolveError> {
         let events = &self.model.problem.events;
         let observed = self.observed_actions(warnings, errors)?;
-        if observed.rows.is_empty() {
+        if observed.rows().is_empty() {
             return Ok(EventActionOutcome::Continue);
         }
         let action_p = event_clock_parameters(&self.model, Cow::Borrowed(p), Some(t))?;
@@ -260,27 +250,8 @@ impl ScalarExecutionView<'_> {
             ..self.row_eval_context()
         };
         let point = RowEvalPoint { y, p: &action_p, t };
-        // Rows are a subsequence of the action indices, with no duplicates.
-        // A clocked, transaction-owned or already reported action leaves
-        // the selection partial and must not run in a whole-block call.
-        if observed.rows.len() == events.actions.len()
-            && let Some(result) = self.eval_complete_action_conditions(point, &mut values)
-        {
-            result?;
-        } else {
-            self.eval_program_selection(
-                SpecializedRows {
-                    block: &self.scalar.event_action_conditions,
-                    cache: &self.scalar.compiled_event_action_rows,
-                    failed: &self.scalar.failed_event_action_rows,
-                },
-                &observed.selection,
-                point,
-                &mut values,
-                context,
-            )?;
-        }
-        for &row in &observed.rows {
+        self.eval_action_selection(&observed, point, &mut values, context)?;
+        for &row in observed.rows() {
             let action = &events.actions[row];
             if action.kind == solve::SolveEventActionKind::Assert && values[row] > 0.5 {
                 let message = self.event_action_message(action, point, context)?;
@@ -298,7 +269,7 @@ impl ScalarExecutionView<'_> {
         &self,
         warnings: bool,
         errors: AssertionScope,
-    ) -> Result<Rc<ObservedActions>, RuntimeSolveError> {
+    ) -> Result<Rc<ActionSelection>, RuntimeSolveError> {
         let key = (warnings, errors);
         if let Some((_, observed)) = self
             .warning_log
@@ -309,7 +280,7 @@ impl ScalarExecutionView<'_> {
         {
             return Ok(Rc::clone(observed));
         }
-        let rows: Box<[usize]> = {
+        let rows = {
             let log = self.warning_log.borrow();
             self.model
                 .problem
@@ -330,8 +301,10 @@ impl ScalarExecutionView<'_> {
                 .map(|(row, _)| row)
                 .collect()
         };
-        let selection = ProgramSelection::of(&self.scalar.event_action_conditions, &rows)?;
-        let observed = Rc::new(ObservedActions { rows, selection });
+        let observed = Rc::new(ActionSelection::new(
+            &self.scalar.event_action_conditions,
+            rows,
+        )?);
         self.warning_log
             .borrow_mut()
             .observed
@@ -355,11 +328,11 @@ mod tests {
         let rows = |scope| {
             view.observed_actions(true, scope)
                 .expect("observed")
-                .rows
-                .clone()
+                .rows()
+                .to_vec()
         };
-        assert_eq!(&*rows(AssertionScope::None), &[0]);
-        assert_eq!(&*rows(AssertionScope::OutputPoint), &[0]);
+        assert_eq!(rows(AssertionScope::None), [0]);
+        assert_eq!(rows(AssertionScope::OutputPoint), [0]);
 
         runtime
             .observe_warnings(&[], &[], 0.5)
