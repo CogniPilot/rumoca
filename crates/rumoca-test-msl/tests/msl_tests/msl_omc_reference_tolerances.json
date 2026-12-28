@@ -39,6 +39,14 @@
       "reason": "OMC a96aa1a-cmake. DASSL misses five grid times and switches early. Limiting the step to R*C/V0 returns the complete grid at 1e-8 and 1e-10. All 20 switches in both runs are within 0.00067 V of the 9.998333 V threshold."
     },
     {
+      "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_DCBraking",
+      "compiler_workaround": "real_assc_before_alias_elimination",
+      "tolerance": 1e-8,
+      "channel": "imc.airGap.psi_mr[1]",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake initializes but linear system 185 fails before the first output interval. Preserving the constraint rows and evaluating the protected transformation coefficients lets OMC detect the dependent currents. At 25 s rotor flux is -0.07151 Wb at 1e-6, -0.13077 Wb at 1e-8 and -0.13034 Wb at 1e-10. All three recovered runs cover all 25001 output times."
+    },
+    {
       "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_InverterDrive",
       "compiler_workaround": "omc_tearing",
       "channel": "aimc.wMechanical",

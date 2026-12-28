@@ -128,8 +128,10 @@ impl Target {
             "{model}: change only one OMC solver setting per investigation"
         );
         ensure!(
-            !self.replaces_failure() || self.tolerance.is_none(),
-            "{model}: a failure workaround must preserve all other experiment and solver settings"
+            !self.replaces_failure()
+                || self.tolerance.is_none()
+                || self.control().is_some_and(Control::requires_confirmation),
+            "{model}: refining a failed experiment requires an independent confirmation"
         );
         ensure!(
             !self.channel.trim().is_empty() && !self.reason.trim().is_empty(),
@@ -178,8 +180,12 @@ impl Target {
         self.compiler_workaround.is_some() || self.initialization.is_some()
     }
 
+    fn verifies_trajectory(&self) -> bool {
+        self.recompilation().is_some() || self.control().is_some_and(Control::requires_confirmation)
+    }
+
     fn requested_tolerance(&self, result: &SimModelResult) -> Option<f64> {
-        if self.recompilation().is_some() || self.integration_after_timeout.is_some() {
+        if self.verifies_trajectory() {
             let original = result.reference_settings()?.tolerance?;
             Some(self.tolerance.map_or(original, |t| t.min(original)))
         } else if self.replaces_failure() {
@@ -265,7 +271,9 @@ impl SimModelResult {
 
     pub(super) fn check_comparison_source(&self, model: &str) -> Result<(), String> {
         let eligible = if let Some(reference) = &self.comparison_reference {
-            if reference.target.initialization.is_some()
+            if self
+                .rerun_control()
+                .is_some_and(Control::requires_clean_start)
                 && let ReferenceTrace::Trace { diagnostics, .. } = &reference.outcome
             {
                 super::simulation_result::verify_actual_initialization(diagnostics.as_deref())?;
@@ -288,16 +296,19 @@ impl SimModelResult {
         Ok(())
     }
 
-    /// Only the solver's generic trial warnings can be resolved by a clean
-    /// direct initialization. Any extra assertion in either log, or a missing
-    /// independent result, keeps the timed attempt's assertion evidence.
+    /// A generic solver footer can be resolved only by recognizing the
+    /// full failure log and verifying a clean independent run. Any other
+    /// assertion or missing evidence keeps the original failure visible.
     pub(super) fn reference_assertions(&self, paths: &MslPaths, model: &str) -> Vec<String> {
         let Some(error) = self.error.as_deref() else {
             return Vec::new();
         };
-        if let Some(reference) = &self.comparison_reference
-            && reference.target.initialization.is_some()
+        if self
+            .rerun_control()
+            .is_some_and(Control::requires_clean_start)
             && self.comparison_path(paths, model).is_ok()
+            && (!self.requires_confirmation()
+                || super::tight_reference::declared_tight_trace(paths, self).is_ok())
         {
             return Vec::new();
         }
@@ -321,18 +332,16 @@ impl SimModelResult {
         if let Some(reference) = &self.comparison_reference
             && let Some(tolerance) = reference.target.requested_tolerance(self)
         {
-            let path = reference
+            return reference
                 .outcome
-                .path(paths, tolerance)
-                .map_err(|why| format!("OMC comparison reference unavailable: {why}"))?;
-            let expected =
-                Purpose::Comparison.relative(model, tolerance, reference.target.control());
-            if path != paths.results_dir.join(expected) {
-                return Err(
-                    "declared comparison trace belongs to another reference profile".into(),
-                );
-            }
-            return Ok(path);
+                .profile_path(
+                    paths,
+                    Purpose::Comparison,
+                    model,
+                    tolerance,
+                    reference.target.control(),
+                )
+                .map_err(|why| format!("OMC comparison reference unavailable: {why}"));
         }
         if self
             .comparison_reference
@@ -408,8 +417,7 @@ impl SimModelResult {
             }
             return None;
         };
-        if target.recompilation().is_none()
-            && target.integration_after_timeout.is_none()
+        if !target.verifies_trajectory()
             && let Some(tolerance) = target.tolerance
             && self
                 .omc_settings

@@ -1,5 +1,9 @@
 //! Classify OMC solver failures from the complete log before shortening it.
 
+mod linear;
+
+pub(super) use linear::initial_linear_failure;
+
 pub(super) fn diagnostic(line: &str) -> Option<(&str, &str, &str)> {
     let mut fields = line.splitn(3, '|').map(str::trim);
     Some((fields.next()?, fields.next()?, fields.next()?))
@@ -25,19 +29,19 @@ fn rejected_system(text: &str) -> Option<&str> {
     else {
         return None;
     };
-    let (id, "0") = failed_system(lines.next()?)? else {
+    let (id, "0") = failed_system(lines.next()?, "Solving non-linear system ")? else {
         return None;
     };
     termination(lines)?;
     Some(id)
 }
 
-fn failed_system(line: &str) -> Option<(&str, &str)> {
+fn failed_system<'a>(line: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
     let ("LOG_ASSERT", "debug", message) = diagnostic(line)? else {
         return None;
     };
     let (id, time) = message
-        .strip_prefix("Solving non-linear system ")?
+        .strip_prefix(prefix)?
         .strip_suffix('.')?
         .split_once(" failed at time=")?;
     (!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())).then_some((id, time))
@@ -47,18 +51,19 @@ fn failed_system(line: &str) -> Option<(&str, &str)> {
 /// order too. Match the whole log so a separate assertion remains visible.
 pub(super) fn integration_failure_time(text: &str) -> Option<f64> {
     let mut lines = text.lines().map(str::trim).filter(|line| !advisory(line));
-    let (
-        "LOG_SUCCESS",
-        "info",
-        "The initialization finished successfully without homotopy method.",
-    ) = diagnostic(lines.next()?)?
-    else {
+    if diagnostic(lines.next()?)? != INITIALIZED {
         return None;
-    };
-    let (_, time) = failed_system(lines.next()?)?;
+    }
+    let (_, time) = failed_system(lines.next()?, "Solving non-linear system ")?;
     let time: f64 = time.parse().ok()?;
     (time.is_finite() && lines.next().is_none()).then_some(time)
 }
+
+const INITIALIZED: (&str, &str, &str) = (
+    "LOG_SUCCESS",
+    "info",
+    "The initialization finished successfully without homotopy method.",
+);
 
 /// OMC's solver_main.c emits a generic assertion footer on *any* exception
 /// escaping initialization. Attribute it to the solver only when the entire

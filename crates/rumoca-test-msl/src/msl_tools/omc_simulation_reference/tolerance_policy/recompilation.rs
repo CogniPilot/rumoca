@@ -2,7 +2,7 @@
 //! The comparison checks both sets of signals again on every cache hit.
 
 use super::super::trace_store::{self, TraceStore};
-use super::{Components, Defect, MslPaths, SimModelResult, Target};
+use super::{Components, Control, Defect, MslPaths, SimModelResult, Target};
 use anyhow::{Context, Result, anyhow, ensure};
 use std::collections::BTreeSet;
 
@@ -68,10 +68,8 @@ impl Recompilation<'_> {
 
 impl SimModelResult {
     pub(in super::super) fn requires_confirmation(&self) -> bool {
-        self.comparison_reference.as_ref().is_some_and(|r| {
-            r.target.legacy_instantiation_for.is_some()
-                || r.target.integration_after_timeout.is_some()
-        })
+        self.rerun_control()
+            .is_some_and(Control::requires_confirmation)
     }
 
     fn verify_trajectory(&self, trace: &TraceStore, target: &Target) -> Result<()> {
@@ -100,7 +98,7 @@ impl SimModelResult {
         let target = &reference.target;
         if let Some(check) = target.recompilation() {
             check.verify_coverage(paths, self, target, candidate, selected)?;
-        } else if target.integration_after_timeout.is_none() {
+        } else if !self.requires_confirmation() {
             return Ok(());
         }
         self.verify_trajectory(selected, target)?;

@@ -215,6 +215,7 @@ fn a_session_with_a_compiler_override_is_always_retired() {
         CompilerWorkaround::DisableSimplifyIfEquations,
         CompilerWorkaround::LegacyInstantiation,
         CompilerWorkaround::OmcTearing,
+        CompilerWorkaround::RealAsscBeforeAliasElimination,
     ] {
         check_session_retirement(workaround);
     }

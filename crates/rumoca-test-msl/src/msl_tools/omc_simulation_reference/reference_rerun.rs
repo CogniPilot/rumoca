@@ -1,7 +1,9 @@
 //! Untimed OMC runs. One request owns the settings checked on the reply,
 //! the output prefix and the trace declaration, independently of speed data.
 
-use super::diagnostics::{HomotopyFailure, diagnostic, integration_failure_time};
+use super::diagnostics::{
+    HomotopyFailure, diagnostic, initial_linear_failure, integration_failure_time,
+};
 use super::omc_session::{OmcSession, OmcSimSettings, OutputFormat};
 use super::session_pool::{SessionJob, run_session_pool};
 use super::simulation_result::build_session_model_result;
@@ -75,6 +77,7 @@ pub(super) enum CompilerWorkaround {
     DisableSimplifyIfEquations,
     LegacyInstantiation,
     OmcTearing,
+    RealAsscBeforeAliasElimination,
 }
 
 impl CompilerWorkaround {
@@ -88,6 +91,8 @@ impl CompilerWorkaround {
                 "Error: Internal error - BackendDAEOptimize.makeEquationToResidualExp failed to transform equation:",
             )),
             Self::LegacyInstantiation => text.lines().any(event_iteration_limit),
+            Self::RealAsscBeforeAliasElimination => result.omc_settings.as_ref()
+                .is_some_and(|settings| initial_linear_failure(text, settings)),
             Self::OmcTearing => {
                 HomotopyFailure::parse(text).is_some()
                     || integration_failure_time(text)
@@ -107,6 +112,11 @@ impl CompilerWorkaround {
             }
             Self::LegacyInstantiation => r#"setCommandLineOptions("-d=-newInst")"#,
             Self::OmcTearing => r#"setCommandLineOptions("--tearingMethod=omcTearing")"#,
+            // Preserve the constraint rows and expose the constant coefficients
+            // to OMC's analytical-to-structural singularity conversion.
+            Self::RealAsscBeforeAliasElimination => {
+                r#"setCommandLineOptions("--preOptModules-=removeSimpleEquations --evaluateProtectedParameters=true --realASSC")"#
+            }
         }
     }
 }
@@ -133,6 +143,23 @@ pub(super) enum Control {
 }
 
 impl Control {
+    pub(super) fn requires_confirmation(self) -> bool {
+        matches!(
+            self,
+            Self::InvalidOutput(_)
+                | Self::AfterTimeout(_)
+                | Self::Compiler(CompilerWorkaround::RealAsscBeforeAliasElimination)
+        )
+    }
+
+    pub(super) fn requires_clean_start(self) -> bool {
+        matches!(
+            self,
+            Self::Initialization(Initialization::ActualFirst)
+                | Self::Compiler(CompilerWorkaround::RealAsscBeforeAliasElimination)
+        )
+    }
+
     pub(super) fn compiler_command(self) -> Option<&'static str> {
         match self {
             Self::Compiler(setting) => Some(setting.command()),
@@ -166,6 +193,9 @@ impl Control {
             }
             Self::Compiler(CompilerWorkaround::LegacyInstantiation) => "legacyInstantiation".into(),
             Self::Compiler(CompilerWorkaround::OmcTearing) => "omcTearing".into(),
+            Self::Compiler(CompilerWorkaround::RealAsscBeforeAliasElimination) => {
+                "realAsscBeforeAliasElimination".into()
+            }
             Self::NegativeAxis(setting) => Self::profile("preserveParameters", setting),
             Self::InvalidOutput(setting) => Self::profile("legacyTrace", setting),
         }
@@ -319,6 +349,22 @@ pub(super) enum ReferenceTrace {
 }
 
 impl ReferenceTrace {
+    pub(super) fn profile_path(
+        &self,
+        paths: &MslPaths,
+        purpose: Purpose,
+        model: &str,
+        tolerance: f64,
+        control: Option<Control>,
+    ) -> Result<PathBuf, String> {
+        let path = self.path(paths, tolerance)?;
+        let expected = purpose.relative(model, tolerance, control);
+        if path != paths.results_dir.join(expected) {
+            return Err("declared trace belongs to another reference profile".into());
+        }
+        Ok(path)
+    }
+
     pub(super) fn attempted(&self, current: &Value) -> bool {
         matches!(self, Self::Unavailable { attempted_in, .. } if !current.is_null() && attempted_in == current)
     }
@@ -537,7 +583,7 @@ impl Simulation<'_> {
                 .unwrap_or_else(|| "the rerun did not succeed".to_string()));
         }
         let tolerance = request.validate(result.omc_settings.as_ref())?;
-        if let Some(Control::Initialization(Initialization::ActualFirst)) = request.control {
+        if request.control.is_some_and(Control::requires_clean_start) {
             super::simulation_result::verify_actual_initialization(
                 result.omc_diagnostics.as_deref(),
             )?;

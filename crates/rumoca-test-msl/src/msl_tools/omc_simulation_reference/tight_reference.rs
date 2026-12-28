@@ -67,6 +67,17 @@ pub(super) fn declared_tight_trace(
         .tight_reference
         .as_ref()
         .ok_or("no tight reference is declared")?;
+    if let Some(selected) = &result.comparison_reference
+        && result.requires_confirmation()
+    {
+        return declared.profile_path(
+            paths,
+            Purpose::Tight,
+            &selected.target.model_name,
+            expected,
+            result.rerun_control(),
+        );
+    }
     declared.path(paths, expected)
 }
 
