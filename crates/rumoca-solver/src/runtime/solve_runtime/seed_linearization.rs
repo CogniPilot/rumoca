@@ -58,7 +58,63 @@ impl SeedProjectionCache {
     }
 }
 
+/// Per issued block, the seeds its rows read.
+pub(super) type BlockSeedInputs = Rc<[Option<Box<[usize]>>]>;
+
+/// The seeds each issued block's rows read in `jacobian_v`; `None` for a
+/// block whose evaluation one success cannot stand for.
+fn block_seed_inputs(
+    plan: &solve::AlgebraicProjectionPlan,
+    structures: &[solve::ColoredJacobianStructure],
+    jacobian_v: &DirectionalProgram,
+) -> BlockSeedInputs {
+    let blocks = plan.blocks.scalar_blocks();
+    blocks
+        .iter()
+        .enumerate()
+        .map(|(index, block)| {
+            structures
+                .get(index)
+                .filter(|structure| structure.linearization_is_repeatable())?;
+            let mut reads = Vec::new();
+            for &row in &block.rows {
+                reads.extend(jacobian_v.source().reusable_seed_reads(row)?);
+            }
+            reads.sort_unstable();
+            reads.dedup();
+            Some(reads.into_boxed_slice())
+        })
+        .collect()
+}
+
 impl RefreshProjectionModel<'_> {
+    pub(super) fn issued_seed_inputs(&self, block_index: usize) -> Option<&[usize]> {
+        let ProjectionJacobian::SolverYAndParameters(owner) = self.jacobian_v else {
+            return None;
+        };
+        let scalar = self.runtime.scalar;
+        if !std::ptr::eq(owner, &scalar.implicit_jacobian_v) {
+            return None;
+        }
+        let issued = self.block_indices.get(block_index).copied()?;
+        scalar
+            .algebraic_seed_inputs
+            .get_or_init(|| {
+                block_seed_inputs(
+                    &self
+                        .runtime
+                        .model
+                        .problem
+                        .continuous
+                        .algebraic_projection_plan,
+                    scalar.continuous_structural.algebraic_projection(),
+                    owner,
+                )
+            })
+            .get(issued)?
+            .as_deref()
+    }
+
     pub(super) fn seed_block_linearization(
         &self,
         block_index: usize,

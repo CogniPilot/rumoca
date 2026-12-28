@@ -21,10 +21,29 @@ mod singular_isolation;
 mod torn_roundoff;
 mod unlocalizable_fold;
 mod unsettled_trials;
+mod untouched_blocks;
 
 use std::cell::Cell;
 
 use super::*;
+
+/// One direction that shares nothing.
+fn project_algebraic_seed_with_plan<M: ImplicitProjectionModel>(
+    model: &M,
+    plan: &solve::AlgebraicProjectionPlan,
+    y: &[f64],
+    (args, singular_mode): (AlgebraicProjectionArgs<'_>, SingularModeNames<'_>),
+    seed: &mut [f64],
+) -> Result<(), RuntimeSolveError> {
+    let point = DirectionPoint {
+        model,
+        plan,
+        y,
+        args,
+        singular_mode,
+    };
+    point.project(seed, DirectionAid::Alone)
+}
 
 #[cfg(debug_assertions)]
 #[test]
@@ -662,7 +681,6 @@ fn coupled_projection_sensitivity_uses_selected_jacobian_rows() {
             &unnamed_singular_mode,
         ),
         &mut seed,
-        None,
     )
     .expect("coupled sensitivity projection should evaluate selected scalar rows");
 

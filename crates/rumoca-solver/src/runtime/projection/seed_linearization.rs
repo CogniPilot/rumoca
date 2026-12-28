@@ -17,6 +17,8 @@ use rumoca_eval_solve::tensor_policy::{LinearSolveKernel, select_linear_solve_ke
 
 mod kernel;
 pub(crate) use kernel::CoordinateKernel;
+mod untouched;
+pub(crate) use untouched::UntouchedBlocks;
 
 pub(crate) struct SeedBlockLinearization {
     solver: SeedSolver,
@@ -287,49 +289,143 @@ fn write_block_direction(
     write_selected_jacobian_rows(model, (y, p, t), v, &block.rows, context, out)
 }
 
-pub(crate) fn project_algebraic_seed_with_plan<M: ImplicitProjectionModel>(
-    model: &M,
-    plan: &solve::AlgebraicProjectionPlan,
-    y: &[f64],
-    (args, singular_mode): (AlgebraicProjectionArgs<'_>, SingularModeNames<'_>),
-    seed: &mut [f64],
-    kernel: Option<&mut CoordinateKernel>,
-) -> Result<(), RuntimeSolveError> {
-    validate_projection_plan_if_needed(model, plan, args.state_count, y.len())?;
-    if seed.len() < y.len() {
-        return Err(RuntimeSolveError::solve_ir(format!(
-            "algebraic projection seed buffer has length {}, but requires at least {}",
-            seed.len(),
-            y.len()
-        )));
+/// The point, plan and policy every direction of one projection shares.
+pub(crate) struct DirectionPoint<'a, M> {
+    pub(crate) model: &'a M,
+    pub(crate) plan: &'a solve::AlgebraicProjectionPlan,
+    pub(crate) y: &'a [f64],
+    pub(crate) args: AlgebraicProjectionArgs<'a>,
+    pub(crate) singular_mode: SingularModeNames<'a>,
+}
+
+/// What a direction uses besides its own evaluation. A coordinate kernel
+/// resolves a rank-deficient block from the directions before it, so a
+/// direction with one shares nothing.
+pub(crate) enum DirectionAid<'a> {
+    Alone,
+    Kernel(&'a mut CoordinateKernel),
+    Untouched(&'a UntouchedBlocks),
+}
+
+/// Keep one pair of buffers for successive blocks of the same size.
+#[derive(Default)]
+struct DirectionSweep {
+    row_scales: Vec<f64>,
+    rhs: Vec<f64>,
+    solution: Vec<f64>,
+}
+
+impl<M: ImplicitProjectionModel> DirectionPoint<'_, M> {
+    /// Carry the direction in `seed` through the plan's blocks. A failure
+    /// leaves `seed` as it was.
+    pub(crate) fn project(
+        &self,
+        seed: &mut [f64],
+        aid: DirectionAid<'_>,
+    ) -> Result<(), RuntimeSolveError> {
+        self.validate(seed)?;
+        rollback::project(self.model.projection_rollback(), self.plan, seed, |seed| {
+            self.clear_unknowns(seed);
+            self.solve(seed, aid)
+        })
     }
-    rollback::project(model.projection_rollback(), plan, seed, |seed| {
-        for block in plan.blocks.scalar_blocks() {
+
+    fn validate(&self, seed: &[f64]) -> Result<(), RuntimeSolveError> {
+        let y_len = self.y.len();
+        validate_projection_plan_if_needed(self.model, self.plan, self.args.state_count, y_len)?;
+        if seed.len() < y_len {
+            return Err(RuntimeSolveError::solve_ir(format!(
+                "algebraic projection seed buffer has length {}, but requires at least {y_len}",
+                seed.len(),
+            )));
+        }
+        Ok(())
+    }
+
+    fn clear_unknowns(&self, seed: &mut [f64]) {
+        for block in self.plan.blocks.scalar_blocks() {
             for &y_index in &block.y_indices {
                 seed[y_index] = 0.0;
             }
         }
-        solve_direction(model, plan, y, (args, singular_mode), seed, kernel)
-    })
-}
+    }
 
-/// Keep one pair of buffers for successive blocks of the same size. A
-/// direction always evaluates its own right-hand sides, row scales and
-/// complete residual, even when the block factors are shared.
-fn solve_direction<M: ImplicitProjectionModel>(
-    model: &M,
-    plan: &solve::AlgebraicProjectionPlan,
-    y: &[f64],
-    (args, singular_mode): (AlgebraicProjectionArgs<'_>, SingularModeNames<'_>),
-    seed: &mut [f64],
-    mut kernel: Option<&mut CoordinateKernel>,
-) -> Result<(), RuntimeSolveError> {
-    let mut row_scales = Vec::new();
-    let mut rhs = Vec::<f64>::new();
-    let mut solution = Vec::<f64>::new();
-    for (block_index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
+    /// [`write_block_direction`] of one block at this point.
+    fn direction(
+        &self,
+        block: (usize, &solve::AlgebraicProjectionBlock),
+        seed: &[f64],
+        out: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        write_block_direction(
+            self.model,
+            (self.y, self.args.parameters, self.args.time),
+            seed,
+            block,
+            "algebraic projection sensitivity",
+            out,
+        )
+    }
+
+    /// The seed entries a block's directional rows and row scales read, with
+    /// their bits. `None` when evaluating the block twice at one point need
+    /// not give the same bits.
+    fn block_reads(
+        &self,
+        block_index: usize,
+        block: &solve::AlgebraicProjectionBlock,
+        seed: &[f64],
+    ) -> Option<Box<[(usize, u64)]>> {
+        let inputs = self.model.algebraic_seed_inputs(block_index)?;
+        let targets = scaling::fallback_targets(self.model, Some(&self.plan.blocks), block);
+        let mut reads = inputs.to_vec();
+        reads.extend_from_slice(&block.y_indices);
+        reads.extend(targets.into_iter().flatten());
+        reads.sort_unstable();
+        reads.dedup();
+        reads
+            .into_iter()
+            .map(|index| Some((index, seed.get(index)?.to_bits())))
+            .collect()
+    }
+
+    /// A direction evaluates its own right-hand sides, row scales and
+    /// complete residual, even when the block factors are shared; it takes a
+    /// block's from the zero direction only when it gives the block the same
+    /// inputs.
+    fn solve(&self, seed: &mut [f64], aid: DirectionAid<'_>) -> Result<(), RuntimeSolveError> {
+        let (mut kernel, untouched) = match aid {
+            DirectionAid::Alone => (None, None),
+            DirectionAid::Kernel(kernel) => (Some(kernel), None),
+            DirectionAid::Untouched(blocks) => (None, Some(blocks)),
+        };
+        let mut sweep = DirectionSweep::default();
+        for (index, block) in self.plan.blocks.scalar_blocks().iter().enumerate() {
+            if let Some(known) = untouched.and_then(|blocks| blocks.solved(index, seed)) {
+                known.write_solution(block, seed);
+                sweep.row_scales.extend_from_slice(&known.row_scales);
+                continue;
+            }
+            self.solve_block((index, block), seed, &mut sweep, kernel.as_deref_mut())?;
+        }
+        self.certify_with_refinement(seed, sweep.row_scales, untouched)
+    }
+
+    fn solve_block(
+        &self,
+        (block_index, block): (usize, &solve::AlgebraicProjectionBlock),
+        seed: &mut [f64],
+        sweep: &mut DirectionSweep,
+        kernel: Option<&mut CoordinateKernel>,
+    ) -> Result<(), RuntimeSolveError> {
+        let Self { model, y, args, .. } = *self;
+        let DirectionSweep {
+            row_scales,
+            rhs,
+            solution,
+        } = sweep;
         if block.rows.len() != rhs.len() {
-            rhs = vec![0.0; block.rows.len()];
+            *rhs = vec![0.0; block.rows.len()];
         }
         write_block_direction(
             model,
@@ -341,25 +437,24 @@ fn solve_direction<M: ImplicitProjectionModel>(
         )?;
         let linearization = model.algebraic_seed_linearization(block_index, block, y, args)?;
         rhs.iter_mut().for_each(|v| *v = -*v);
-        if !linearization.solve_into(&rhs, &mut solution) {
-            let failure = match singular_mode(block, args.parameters) {
+        if !linearization.solve_into(rhs, solution) {
+            let failure = match (self.singular_mode)(block, args.parameters) {
                 Some((unknowns, mode)) => RuntimeSolveError::SingularActiveMode { unknowns, mode },
                 None => RuntimeSolveError::DirectionalDerivativeUnavailable {
                     reason: singular_block_reason(model, block),
                 },
             };
-            let Some(kernel) = kernel
-                .as_deref_mut()
-                .filter(|_| model.algebraic_projection_block_is_affine(block_index))
+            let Some(kernel) =
+                kernel.filter(|_| model.algebraic_projection_block_is_affine(block_index))
             else {
-                linearization.trace_singular(model, block_index, block, y, args, &rhs);
+                linearization.trace_singular(model, block_index, block, y, args, rhs);
                 return Err(failure);
             };
             kernel.admit(
                 &linearization.jacobian,
                 &block.y_indices,
-                &rhs,
-                &mut solution,
+                rhs,
+                solution,
                 failure,
             )?;
         }
@@ -381,76 +476,69 @@ fn solve_direction<M: ImplicitProjectionModel>(
         linearization.extend_row_scales(
             model,
             block_index,
-            (block, Some(&plan.blocks)),
+            (block, Some(&self.plan.blocks)),
             seed,
-            &mut row_scales,
+            row_scales,
         );
+        Ok(())
     }
-    certify_with_refinement(model, plan, y, args, seed, row_scales)
-}
 
-fn certify_with_refinement<M: ImplicitProjectionModel>(
-    model: &M,
-    plan: &solve::AlgebraicProjectionPlan,
-    y: &[f64],
-    args: AlgebraicProjectionArgs<'_>,
-    seed: &mut [f64],
-    mut row_scales: Vec<f64>,
-) -> Result<(), RuntimeSolveError> {
-    let mut residual = vec![0.0; row_scales.len()];
-    for iteration in 0..=2 {
-        let mut remaining = residual.as_mut_slice();
-        for (index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
-            let (output, tail) = remaining.split_at_mut(block.rows.len());
-            write_block_direction(
-                model,
-                (y, args.parameters, args.time),
-                seed,
-                (index, block),
-                "algebraic projection sensitivity",
-                output,
-            )?;
-            remaining = tail;
-        }
-        if scaled_residual_converged(&residual, &row_scales, args.tolerance) {
-            return Ok(());
-        }
-        if iteration == 2 {
-            return Err(projection_error_for_rows(
-                model,
-                "algebraic projection sensitivity did not satisfy the selected residual system",
-                &projection_rows(plan),
-                &residual,
-                &row_scales,
-                args.tolerance,
-            ));
-        }
-        let mut refined_scales = Vec::with_capacity(row_scales.len());
-        for (index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
-            let rows = refined_scales.len()..refined_scales.len() + block.rows.len();
-            let source = if iteration == 0
-                || scaled_residual_converged(
-                    &residual[rows.clone()],
-                    &row_scales[rows],
+    fn certify_with_refinement(
+        &self,
+        seed: &mut [f64],
+        mut row_scales: Vec<f64>,
+        untouched: Option<&UntouchedBlocks>,
+    ) -> Result<(), RuntimeSolveError> {
+        let Self {
+            model,
+            plan,
+            y,
+            args,
+            ..
+        } = *self;
+        let mut residual = vec![0.0; row_scales.len()];
+        for iteration in 0..=2 {
+            let mut remaining = residual.as_mut_slice();
+            for (index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
+                let (output, tail) = remaining.split_at_mut(block.rows.len());
+                match untouched.and_then(|blocks| blocks.settled(index, seed)) {
+                    Some(known) => output.copy_from_slice(&known.residual),
+                    None => self.direction((index, block), seed, output)?,
+                }
+                remaining = tail;
+            }
+            if scaled_residual_converged(&residual, &row_scales, args.tolerance) {
+                return Ok(());
+            }
+            if iteration == 2 {
+                return Err(projection_error_for_rows(
+                    model,
+                    "algebraic projection sensitivity did not satisfy the selected residual system",
+                    &projection_rows(plan),
+                    &residual,
+                    &row_scales,
                     args.tolerance,
-                ) {
-                Refinement::Assembled
-            } else {
-                Refinement::SeededColumns
-            };
-            let linearization = model.algebraic_seed_linearization(index, block, y, args)?;
-            refine_direction(model, (index, block), &linearization, y, args, seed, source)?;
-            linearization.extend_row_scales(
-                model,
-                index,
-                (block, Some(&plan.blocks)),
-                seed,
-                &mut refined_scales,
-            );
+                ));
+            }
+            let mut refined_scales = Vec::with_capacity(row_scales.len());
+            for (index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
+                let rows = refined_scales.len()..refined_scales.len() + block.rows.len();
+                let (left, scales) = (&residual[rows.clone()], &row_scales[rows]);
+                let source = Refinement::of(iteration, left, scales, args.tolerance);
+                let linearization = model.algebraic_seed_linearization(index, block, y, args)?;
+                refine_direction(model, (index, block), &linearization, y, args, seed, source)?;
+                linearization.extend_row_scales(
+                    model,
+                    index,
+                    (block, Some(&plan.blocks)),
+                    seed,
+                    &mut refined_scales,
+                );
+            }
+            row_scales = refined_scales;
         }
-        row_scales = refined_scales;
+        unreachable!("bounded refinement returns its final residual check")
     }
-    unreachable!("bounded refinement returns its final residual check")
 }
 
 /// A unit column multiplied by its seed can lose a different number of
@@ -460,6 +548,17 @@ fn certify_with_refinement<M: ImplicitProjectionModel>(
 enum Refinement {
     Assembled,
     SeededColumns,
+}
+
+impl Refinement {
+    /// The assembled matrix first, and for a block it already settles.
+    fn of(iteration: usize, residual: &[f64], row_scales: &[f64], tolerance: f64) -> Self {
+        if iteration == 0 || scaled_residual_converged(residual, row_scales, tolerance) {
+            Self::Assembled
+        } else {
+            Self::SeededColumns
+        }
+    }
 }
 
 fn refine_direction<M: ImplicitProjectionModel>(

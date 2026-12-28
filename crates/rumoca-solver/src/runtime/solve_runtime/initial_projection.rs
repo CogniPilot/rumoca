@@ -5,6 +5,8 @@ mod execution_read_tests;
 mod settled_view;
 #[cfg(test)]
 mod settled_view_tests;
+#[cfg(test)]
+mod untouched_tests;
 use settled_view::{Coordinates, SelectedBlocks, SettledView};
 
 use crate::RuntimeSolveError;
@@ -28,6 +30,22 @@ struct InitialTangentPoint {
     coordinates: Rc<Coordinates>,
     t: f64,
     subset: Option<Rc<SelectedBlocks>>,
+    /// What the zero direction gives each block of the plan at this point.
+    untouched: Option<UntouchedBlocks>,
+}
+
+/// Fewest directions that share the zero direction, which is itself one more
+/// to evaluate.
+const MIN_SHARING_DIRECTIONS: usize = 8;
+
+impl InitialTangentPoint {
+    fn linearization(&self, settle: AlgebraicSettle) -> AlgebraicLinearization<'_> {
+        AlgebraicLinearization {
+            t: self.t,
+            params: &self.coordinates.p,
+            settle,
+        }
+    }
 }
 
 struct InitialProjectionModel<'a> {
@@ -46,6 +64,13 @@ impl<'a> InitialProjectionModel<'a> {
             max_iters: settle.max_iters,
             refreshes_algebraic_reads: runtime.initial_rows_read_settled_view(),
             view: SettledView::default(),
+        }
+    }
+
+    fn settle(&self) -> AlgebraicSettle {
+        AlgebraicSettle {
+            tol: self.tol,
+            max_iters: self.max_iters,
         }
     }
 }
@@ -317,7 +342,13 @@ impl AlgebraicProjectionModel for InitialProjectionModel<'_> {
                 sink,
             );
         }
-        let point = self.initial_tangent_point((y, p, t), seed_len, directions.rows())?;
+        let mut point = self.initial_tangent_point((y, p, t), seed_len, directions.rows())?;
+        if directions.count() >= MIN_SHARING_DIRECTIONS {
+            let untouched = self
+                .runtime
+                .untouched_initial_blocks(&point, self.settle())?;
+            point.untouched = Some(untouched);
+        }
         directions.evaluate(
             lens,
             |seed, out| self.eval_settled_tangent_jacobian_v(&point, seed, out),
@@ -505,6 +536,7 @@ impl InitialProjectionModel<'_> {
             coordinates,
             t,
             subset,
+            untouched: None,
         })
     }
 
@@ -515,11 +547,9 @@ impl InitialProjectionModel<'_> {
         v: &[f64],
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
-        let settle = AlgebraicSettle {
-            tol: self.tol,
-            max_iters: self.max_iters,
-        };
-        let seed = self.runtime.settled_initial_tangent(point, v, settle)?;
+        let seed = self
+            .runtime
+            .settled_initial_tangent(point, v, self.settle())?;
         self.eval_partial_initial_jacobian_v(
             &point.coordinates.y,
             &point.coordinates.p,
@@ -769,6 +799,70 @@ impl ScalarExecutionView<'_> {
         )
     }
 
+    /// The zero direction of [`Self::settled_initial_tangent`] at `point`,
+    /// for the directions that share it. The update rows are left out: they
+    /// may draw at random or warn, which only a direction itself may do.
+    fn untouched_initial_blocks(
+        &self,
+        point: &InitialTangentPoint,
+        settle: AlgebraicSettle,
+    ) -> Result<UntouchedBlocks, RuntimeSolveError> {
+        self.untouched_blocks(
+            self.initial_tangent_plan(point),
+            point.linearization(settle),
+            &point.coordinates.y,
+            self.zero_initial_tangent(point),
+        )
+    }
+
+    fn zero_initial_tangent(&self, point: &InitialTangentPoint) -> Vec<f64> {
+        let coordinates = point.coordinates.y.len() + point.coordinates.p.len();
+        let jacobian_v = self.scalar.implicit_jacobian_v.source();
+        vec![0.0; coordinates.max(jacobian_v.requirements().seed_len)]
+    }
+
+    fn initial_tangent_plan<'p>(
+        &'p self,
+        point: &'p InitialTangentPoint,
+    ) -> (&'p solve::AlgebraicProjectionPlan, &'p [usize]) {
+        let refresh = &self.scalar.algebraic_refresh;
+        match &point.subset {
+            Some(selected) => selected.plan(),
+            None => (
+                &refresh.simultaneous_plan,
+                refresh.simultaneous_block_indices.as_slice(),
+            ),
+        }
+    }
+
+    /// Write the update rows' tangents along `seed` into it; whether any
+    /// entry changed.
+    fn apply_update_tangents(
+        &self,
+        point: &InitialTangentPoint,
+        seed: &mut [f64],
+    ) -> Result<bool, RuntimeSolveError> {
+        let targets = self.model.problem.initialization.update_targets();
+        if targets.is_empty() {
+            return Ok(false);
+        }
+        let Some(block) = &self.model.artifacts.initialization.update_jacobian_v else {
+            return Err(RuntimeSolveError::DirectionalDerivativeUnavailable {
+                reason: "an initialization update row has no directional derivative".to_string(),
+            });
+        };
+        let Coordinates { y, p } = &*point.coordinates;
+        let mut values = vec![0.0; targets.len()];
+        let inputs = JacobianEvalInputs {
+            y,
+            p,
+            t: point.t,
+            seed,
+        };
+        self.eval_initial_update_jacobian(block, inputs, &mut values)?;
+        Ok(write_update_tangents(targets, &values, y.len(), seed))
+    }
+
     /// The tangent along `v` (over `[solver-y | parameter]`) of the settled
     /// initialization view at its settled point `(y, p)`.
     ///
@@ -785,74 +879,27 @@ impl ScalarExecutionView<'_> {
         v: &[f64],
         settle: AlgebraicSettle,
     ) -> Result<Vec<f64>, RuntimeSolveError> {
-        let (y, p, t) = (
-            point.coordinates.y.as_slice(),
-            point.coordinates.p.as_slice(),
-            point.t,
-        );
-        let initialization = &self.model.problem.initialization;
-        let targets = initialization.update_targets();
-        let updates = match (
-            targets.is_empty(),
-            &self.model.artifacts.initialization.update_jacobian_v,
-        ) {
-            (true, _) => None,
-            (false, Some(block)) => Some(block),
-            (false, None) => {
-                return Err(RuntimeSolveError::DirectionalDerivativeUnavailable {
-                    reason: "an initialization update row has no directional derivative"
-                        .to_string(),
-                });
-            }
-        };
-        let seed_len = (y.len() + p.len()).max(
-            self.scalar
-                .implicit_jacobian_v
-                .source()
-                .requirements()
-                .seed_len,
-        );
-        let mut seed = vec![0.0; seed_len];
+        let mut seed = self.zero_initial_tangent(point);
         seed[..v.len()].copy_from_slice(v);
-        let lin = AlgebraicLinearization {
-            t,
-            params: p,
-            settle,
-        };
-        let refresh = &self.scalar.algebraic_refresh;
-        let plan = match &point.subset {
-            Some(selected) => selected.plan(),
-            None => (
-                &refresh.simultaneous_plan,
-                refresh.simultaneous_block_indices.as_slice(),
-            ),
-        };
-        let mut values = vec![0.0; targets.len()];
         for pass in 0..settle.max_iters {
-            let mut changed = false;
-            if let Some(block) = updates {
-                self.eval_initial_update_jacobian(
-                    block,
-                    JacobianEvalInputs {
-                        y,
-                        p,
-                        t,
-                        seed: &seed,
-                    },
-                    &mut values,
-                )?;
-                changed = write_update_tangents(targets, &values, y.len(), &mut seed);
-            }
+            let changed = self.apply_update_tangents(point, &mut seed)?;
             // The updates left the seed exactly as the last refresh wrote it.
             // A refresh clears its blocks' entries and solves them again from
             // the rest of the seed, so it would write the same bits.
             if pass > 0 && !changed {
                 return Ok(seed);
             }
-            self.seed_refresh_blocks(plan, lin, y, &mut seed)?;
+            self.seed_refresh_blocks(
+                self.initial_tangent_plan(point),
+                point.linearization(settle),
+                &point.coordinates.y,
+                &mut seed,
+                point.untouched.as_ref(),
+            )?;
         }
         Err(RuntimeSolveError::solve_ir(format!(
-            "initial residual tangent did not converge at t={t}"
+            "initial residual tangent did not converge at t={}",
+            point.t
         )))
     }
 }

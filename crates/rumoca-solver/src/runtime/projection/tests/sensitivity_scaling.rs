@@ -77,7 +77,6 @@ fn project_seed(
             &unnamed_singular_mode,
         ),
         seed,
-        None,
     )
 }
 

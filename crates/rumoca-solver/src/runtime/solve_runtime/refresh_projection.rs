@@ -433,6 +433,10 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         self.seed_block_linearization(block_index, block, y, args)
     }
 
+    fn algebraic_seed_inputs(&self, block_index: usize) -> Option<&[usize]> {
+        self.issued_seed_inputs(block_index)
+    }
+
     fn eval_implicit_jacobian_v_outputs(
         &self,
         selection: &solve::ProjectionJacobianOutputs,

@@ -108,6 +108,16 @@ impl<'source> ProgramAnalysis<'source> {
         Some(reads)
     }
 
+    /// The seeds the program of `row` reads; `None` when its success cannot
+    /// stand for a repetition at the same inputs.
+    pub(in crate::runtime::solve_runtime) fn reusable_seed_reads(
+        &self,
+        row: usize,
+    ) -> Option<Vec<usize>> {
+        let (program, _) = self.source.row_output_position(row)?;
+        self.source.block().reusable_seed_reads(program)
+    }
+
     pub(in crate::runtime::solve_runtime) fn row_output_count(&self, row: usize) -> Option<usize> {
         self.source.row_output_count(row)
     }

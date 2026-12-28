@@ -25,8 +25,8 @@ use crate::runtime::pre_params::{
     advance_event_iteration_pre_params_in_place, event_iteration_plan_settled,
 };
 use crate::runtime::projection::{
-    ImplicitProjectionModel, ManifoldProjectionModel, SteadyStateProjection,
-    project_algebraic_seed_with_plan, project_algebraics_with_plan,
+    DirectionAid, DirectionPoint, ImplicitProjectionModel, ManifoldProjectionModel,
+    SteadyStateProjection, UntouchedBlocks, project_algebraics_with_plan,
     project_algebraics_with_plan_certified,
 };
 use crate::runtime::solve_events::{event_action_params, visible_values_with_context};
@@ -374,6 +374,9 @@ struct ScalarExecutionInventory {
     state_jacobian_memo: Option<Rc<state_jacobian_memo::StateJacobianMemo>>,
     seed_projection_cache: RefCell<SeedProjectionCache>,
     projection_rollback: RefCell<Vec<f64>>,
+    /// The seeds each algebraic block's directional rows read, aligned with
+    /// the issued block list and derived on first use.
+    algebraic_seed_inputs: std::cell::OnceCell<seed_linearization::BlockSeedInputs>,
     algebraic_refresh: solve::RefreshPlan,
     /// Per initialization residual row, the positions of the algebraic
     /// refresh blocks it reads directly or through other blocks; `None` when

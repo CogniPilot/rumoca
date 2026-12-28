@@ -464,9 +464,10 @@ impl ScalarExecutionView<'_> {
         })? {
             return Ok(());
         }
-        projection.apply(
+        projection.project(
             (&plan.simultaneous_plan, &plan.simultaneous_block_indices),
             seed,
+            DirectionAid::Alone,
         )
     }
 
@@ -488,19 +489,35 @@ impl ScalarExecutionView<'_> {
             lin,
             solver_y,
             seed,
+            None,
         )
     }
 
     /// [`Self::seed_refresh_with_plan`] over a projection plan whose blocks
     /// carry their issued indices, such as a subset of the refresh plan's.
+    /// `untouched` is the zero direction of the same plan at the same point.
     pub(super) fn seed_refresh_blocks(
         &self,
         (plan, block_indices): (&solve::AlgebraicProjectionPlan, &[usize]),
         lin: AlgebraicLinearization<'_>,
         solver_y: &[f64],
         seed: &mut [f64],
+        untouched: Option<&UntouchedBlocks>,
     ) -> Result<(), RuntimeSolveError> {
-        SeedProjection::at_point(*self, lin, solver_y).apply((plan, block_indices), seed)
+        let aid = untouched.map_or(DirectionAid::Alone, DirectionAid::Untouched);
+        SeedProjection::at_point(*self, lin, solver_y).project((plan, block_indices), seed, aid)
+    }
+
+    /// Record what the zero direction `seed` gives each block of the plan.
+    pub(super) fn untouched_blocks(
+        &self,
+        selection: (&solve::AlgebraicProjectionPlan, &[usize]),
+        lin: AlgebraicLinearization<'_>,
+        solver_y: &[f64],
+        seed: Vec<f64>,
+    ) -> Result<UntouchedBlocks, RuntimeSolveError> {
+        SeedProjection::at_point(*self, lin, solver_y)
+            .with_point(selection, |point| UntouchedBlocks::record(point, seed))
     }
 }
 
@@ -546,26 +563,35 @@ impl<'a> SeedProjection<'a> {
             self.solver_y,
             seed,
             runtime.row_eval_context(),
-            |block, index, seed| self.project((block, &[index]), seed, kernel.as_deref_mut()),
+            |block, index, seed| {
+                let aid = kernel
+                    .as_deref_mut()
+                    .map_or(DirectionAid::Alone, DirectionAid::Kernel);
+                self.project((block, &[index]), seed, aid)
+            },
         )
-    }
-
-    fn apply(
-        &mut self,
-        selection: (&solve::AlgebraicProjectionPlan, &[usize]),
-        seed: &mut [f64],
-    ) -> Result<(), RuntimeSolveError> {
-        self.project(selection, seed, None)
     }
 
     fn project(
         &mut self,
-        (plan, block_indices): (&solve::AlgebraicProjectionPlan, &[usize]),
+        selection: (&solve::AlgebraicProjectionPlan, &[usize]),
         seed: &mut [f64],
-        kernel: Option<&mut CoordinateKernel>,
+        aid: DirectionAid<'_>,
     ) -> Result<(), RuntimeSolveError> {
+        let result = self.with_point(selection, |point| point.project(seed, aid));
+        if result.is_err() {
+            self.cache.clear();
+        }
+        result
+    }
+
+    fn with_point<R>(
+        &mut self,
+        (plan, block_indices): (&solve::AlgebraicProjectionPlan, &[usize]),
+        body: impl FnOnce(&DirectionPoint<'_, RefreshProjectionModel<'_>>) -> R,
+    ) -> R {
         let runtime = self.runtime;
-        let projection_model = RefreshProjectionModel {
+        let model = RefreshProjectionModel {
             runtime,
             seed_linearizations: Some(RefCell::new(&mut self.cache)),
             #[cfg(test)]
@@ -576,25 +602,17 @@ impl<'a> SeedProjection<'a> {
                 &runtime.scalar.implicit_jacobian_v,
             ),
         };
-        let result = project_algebraic_seed_with_plan(
-            &projection_model,
+        body(&DirectionPoint {
+            model: &model,
             plan,
-            self.solver_y,
-            (
-                crate::runtime::projection::AlgebraicProjectionArgs {
-                    parameters: self.lin.params,
-                    time: self.lin.t,
-                    state_count: runtime.state_count,
-                    tolerance: self.lin.settle.tol,
-                },
-                &|block, p| runtime.singular_active_mode(block, p),
-            ),
-            seed,
-            kernel,
-        );
-        if result.is_err() {
-            self.cache.clear();
-        }
-        result
+            y: self.solver_y,
+            args: crate::runtime::projection::AlgebraicProjectionArgs {
+                parameters: self.lin.params,
+                time: self.lin.t,
+                state_count: runtime.state_count,
+                tolerance: self.lin.settle.tol,
+            },
+            singular_mode: &|block, p| runtime.singular_active_mode(block, p),
+        })
     }
 }
