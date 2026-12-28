@@ -345,24 +345,28 @@ pub(in crate::construction) fn function_expressions(
         .chain(&function.outputs)
         .chain(&function.locals)
     {
-        expressions.extend(
-            [
-                parameter.default.as_ref(),
-                parameter.min.as_ref(),
-                parameter.max.as_ref(),
-            ]
-            .into_iter()
-            .flatten(),
-        );
-        expressions.extend(parameter.shape_expr.iter().filter_map(|subscript| {
-            let rumoca_core::Subscript::Expr { expr, .. } = subscript else {
-                return None;
-            };
-            Some(expr.as_ref())
-        }));
+        expressions.extend(parameter_expressions(parameter));
     }
     collect_statement_expression_roots(&function.body, &mut expressions);
     expressions
+}
+
+pub(super) fn parameter_expressions(
+    parameter: &rumoca_core::FunctionParam,
+) -> impl Iterator<Item = &Expression> {
+    let axes = parameter
+        .shape_expr
+        .iter()
+        .filter_map(|subscript| match subscript {
+            rumoca_core::Subscript::Expr { expr, .. } => Some(expr.as_ref()),
+            _ => None,
+        });
+    parameter
+        .default
+        .iter()
+        .chain(&parameter.min)
+        .chain(&parameter.max)
+        .chain(axes)
 }
 
 /// Root expressions owned by `statements` and all nested flow statements.

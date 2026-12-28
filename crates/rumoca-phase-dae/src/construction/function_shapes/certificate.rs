@@ -47,27 +47,12 @@ pub(super) fn resolve_certificate(
         &mut runtime_formal_extents,
     )?;
     let assigned = assigned_function_targets(&function.body);
-    // MLS §12.4.5 sizes a colon output from its assigned expression. Bind
-    // fixed locals in declaration order first so a length such as a protected
-    // Integer bound to size(x, 1) has the same value here and in the body.
-    if function.outputs.iter().any(has_colon) {
-        for local in &function.locals {
-            if local.dimensions().iter().all(|&axis| axis > 0) {
-                let shape = concrete_dimensions(local.dimensions(), local.span, "function local")?;
-                bind_local_declaration(flat, local, &assigned, shape, &mut values);
-            }
-        }
-    }
     let record_sources = RecordFieldSources {
         assigned: &assigned,
         body: &function.body,
         pending_locals: None,
     };
-    let pending_locals = function
-        .locals
-        .iter()
-        .filter_map(|local| local.def_id)
-        .collect();
+    let pending_locals = bind_entry_locals(flat, analysis, function, record_sources, &mut values)?;
     let output_sources = RecordFieldSources {
         pending_locals: Some(&pending_locals),
         ..record_sources
@@ -94,6 +79,9 @@ pub(super) fn resolve_certificate(
         results.push(FunctionValueShape::Fixed(shape));
     }
     for local in &function.locals {
+        if local.def_id.is_some_and(|id| !pending_locals.contains(&id)) {
+            continue;
+        }
         bind_local(flat, analysis, function, local, record_sources, &mut values)?;
     }
     for result in deferred_records {
@@ -106,6 +94,53 @@ pub(super) fn resolve_certificate(
         runtime_formal_extents,
         results,
         values: Arc::new(values),
+    })
+}
+
+/// MLS §12.4.4–5: the expression sizing a colon result may read a protected
+/// declaration binding. Settle immutable bindings in declaration order, leaving
+/// declarations that need a result or another pending local for the body pass.
+fn bind_entry_locals(
+    flat: &flat::Model,
+    analysis: &FunctionShapeAnalysis,
+    function: &rumoca_core::Function,
+    sources: RecordFieldSources<'_>,
+    values: &mut ShapeEnvironment,
+) -> Result<HashSet<DefId>, CertificateError> {
+    let mut pending: HashSet<_> = function
+        .locals
+        .iter()
+        .filter_map(|local| local.def_id)
+        .collect();
+    if !function.outputs.iter().any(has_colon) {
+        return Ok(pending);
+    }
+    pending.extend(function.outputs.iter().filter_map(|result| result.def_id));
+    for local in &function.locals {
+        if let Some(id) = local.def_id
+            && local.default.is_some()
+            && !sources.assigned.contains(&local.name)
+            && !reads_pending_declaration(local, &pending)
+        {
+            bind_local(flat, analysis, function, local, sources, values)?;
+            pending.remove(&id);
+        } else if local.dimensions().iter().all(|&axis| axis > 0) {
+            let shape = concrete_dimensions(local.dimensions(), local.span, "function local")?;
+            bind_local_declaration(flat, local, sources.assigned, shape, values);
+        }
+    }
+    for id in function.outputs.iter().filter_map(|result| result.def_id) {
+        pending.remove(&id);
+    }
+    Ok(pending)
+}
+
+fn reads_pending_declaration(local: &rumoca_core::FunctionParam, pending: &HashSet<DefId>) -> bool {
+    value_relevance::parameter_expressions(local).any(|expr| {
+        expr.contains_subexpression(crate::construction::FUNCTION_BODY_CALLS, |part| {
+            matches!(part, Expression::VarRef { name, .. }
+                if name.root_def_id().is_some_and(|id| pending.contains(&id)))
+        })
     })
 }
 
