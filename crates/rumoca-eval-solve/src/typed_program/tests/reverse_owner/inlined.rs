@@ -1,7 +1,7 @@
 //! Inlined reverse sweeps preserve the versions on each side of a slot write.
 use super::*;
 
-fn snapshots() -> SolvePureCallTable {
+pub(super) fn snapshots() -> SolvePureCallTable {
     let ty = real_type(&[64]);
     let outputs = || {
         vec![

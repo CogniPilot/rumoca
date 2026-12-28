@@ -75,6 +75,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod branched;
+mod columns;
 mod folded;
 mod forwarded;
 mod inlined;
@@ -107,6 +108,33 @@ impl SolvePureCallReverseOwner {
     }
 }
 
+fn pullback_interface(
+    inputs: &[SolveValueType],
+    outputs: &[SolvePureCallOutput],
+) -> (Vec<SolveValueType>, Vec<SolvePureCallOutput>) {
+    let reverse_inputs: Vec<_> = inputs
+        .iter()
+        .cloned()
+        .chain(
+            outputs
+                .iter()
+                .filter(|output| output.carries_tangent())
+                .map(|output| output.value_type().clone()),
+        )
+        .collect();
+    let reverse_outputs: Vec<_> = outputs
+        .iter()
+        .cloned()
+        .chain(
+            inputs
+                .iter()
+                .filter(|value_type| is_real(value_type))
+                .map(|value_type| SolvePureCallOutput::result(value_type.clone())),
+        )
+        .collect();
+    (reverse_inputs, reverse_outputs)
+}
+
 impl TypedProgram {
     pub(in crate::typed_program) fn derive_reverse_owner(
         &self,
@@ -121,26 +149,7 @@ impl TypedProgram {
         {
             return Ok(None);
         }
-        let reverse_inputs: Vec<_> = inputs
-            .iter()
-            .cloned()
-            .chain(
-                outputs
-                    .iter()
-                    .filter(|output| output.carries_tangent())
-                    .map(|output| output.value_type().clone()),
-            )
-            .collect();
-        let reverse_outputs: Vec<_> = outputs
-            .iter()
-            .cloned()
-            .chain(
-                inputs
-                    .iter()
-                    .filter(|value_type| is_real(value_type))
-                    .map(|value_type| SolvePureCallOutput::result(value_type.clone())),
-            )
-            .collect();
+        let (reverse_inputs, reverse_outputs) = pullback_interface(inputs, outputs);
         let refusal = Cell::new(None);
         let scope = Scope {
             callees,
