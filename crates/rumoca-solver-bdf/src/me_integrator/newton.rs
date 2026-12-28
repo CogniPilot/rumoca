@@ -1,6 +1,7 @@
 //! Simplified Newton iteration with a colored, analytic state Jacobian.
 //! A successful step has a correction measured at its returned point.
 
+mod coupling;
 mod growth;
 mod secants;
 

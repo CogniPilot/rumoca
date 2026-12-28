@@ -257,10 +257,16 @@ impl Method {
         // A midpoint rejection together with an unresolved endpoint is
         // evidence that the chord no longer tracks the equation. Retrying
         // with only a smaller h can keep amplifying the same stale error.
-        if defect > 1.0 && self.newton.unresolved_residual(&self.settings) {
-            self.newton.invalidate();
+        if defect > 1.0 {
+            if self.newton.unresolved_residual(&self.settings) {
+                self.newton.invalidate();
+            }
+            return Ok(defect);
         }
-        Ok(error.max(defect))
+        let coupling = self
+            .newton
+            .coupled_error(step, &self.settings, &self.history, &self.rhs)?;
+        Ok(error.max(defect).max(coupling))
     }
 
     fn midpoint_defect(&self, h: f64) -> Option<f64> {

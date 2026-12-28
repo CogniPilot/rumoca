@@ -232,6 +232,53 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
                scaledSquare(residual,magnitude,atol,rtol)};
   end weightedDefect;
 
+  function correctionUncertainty "Portion of the local error within the Newton correction budget"
+    input Real correction "Source state correction from its predictor";
+    input Real value "Solved source state";
+    input Real atol;
+    input Real rtol;
+    input Real correctionBudget;
+    input Real coefficient "Local error coefficient for the current order";
+    output Real uncertainty;
+  protected
+    Real budget = correctionBudget*(atol+rtol*abs(value));
+  algorithm
+    uncertainty := min(coefficient*abs(correction),budget);
+  end correctionUncertainty;
+
+  function coupledRate "Accumulate one off-diagonal contribution to the rate uncertainty"
+    input Real accumulated;
+    input Real derivative "Partial derivative of the target rate with respect to the source state";
+    input Real uncertainty;
+    output Real rate;
+  algorithm
+    // Even a converged correction can move a sensitive neighbouring
+    // state. Independent errors can add when the signed rates cancel.
+    rate := accumulated+abs(derivative)*uncertainty;
+  end coupledRate;
+
+  function coupledSquare "Estimate the effect of neighbouring corrections on one state"
+    input Real rate;
+    input Real h;
+    input Real previous;
+    input Real value;
+    input Real midpointRate;
+    input Real atol;
+    input Real rtol;
+    input Real coefficient "Local error coefficient for the current order";
+    output Real square;
+  protected
+    Real movement = abs(value-previous);
+    // Compare the transfer with the error represented by a correction
+    // as large as the step itself, including at a turning point.
+    Real scale = max(atol+rtol*abs(value),coefficient*max(movement,abs(h*midpointRate)));
+    Real scaled = min(h*rate,movement)/scale;
+  algorithm
+    // This extra check measures the resolved change. It vanishes at
+    // equilibrium and leaves the state and midpoint tests intact.
+    square := scaled*scaled;
+  end coupledSquare;
+
   function newtonTolerance "Residual correction budget in units of local error"
     input Real rtol;
     input Real epsilon;
