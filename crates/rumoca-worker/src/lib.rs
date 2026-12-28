@@ -1033,8 +1033,8 @@ pub struct WorkerSimSettings {
     pub execution: Option<rumoca_sim::SimExecutionReceipt>,
     /// The requested solver family (`auto`, `bdf`, or `rk`).
     pub requested_solver: String,
-    /// The integration method that actually ran (`bdf`, `rk45`, or none for
-    /// a model without continuous states).
+    /// The integration method that actually ran, including `rk45+bdf`
+    /// when Auto used both methods during the run.
     pub integrator: String,
     pub rtol: f64,
     pub atol: f64,

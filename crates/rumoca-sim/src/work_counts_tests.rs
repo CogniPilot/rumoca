@@ -83,6 +83,28 @@ fn default_and_prepared_runs_restart_the_explicit_phase_at_reinit() {
     };
     let fixed = simulate_with_diagnostics(&model, &fixed).unwrap();
     assert_eq!(fixed.work_counts.unwrap().explicit_steps, 0);
+    assert_eq!(rumoca_solver::step_counts().integrator, Some("bdf"));
+}
+
+#[test]
+fn a_switch_preserves_both_methods_in_the_report() {
+    let mut compiler = Session::new(SessionConfig::default());
+    compiler
+        .add_document(
+            "GrowingRate.mo",
+            "model GrowingRate Real x(start=1, fixed=true); equation \
+             der(x) = -(1 + 1e4*time*time)*x; end GrowingRate;",
+        )
+        .unwrap();
+    let model = compiler.compile_model("GrowingRate").unwrap().dae;
+    let opts = options(SimSolverMode::Auto, 1.0);
+    let result = simulate_with_diagnostics(&model, &opts).unwrap();
+    let work = result.work_counts.unwrap();
+    assert!(
+        0 < work.explicit_steps && work.explicit_steps < work.steps,
+        "{work:?}"
+    );
+    assert_eq!(rumoca_solver::step_counts().integrator, Some("rk45+bdf"));
 }
 
 #[test]
@@ -112,6 +134,7 @@ fn recurring_resets_reuse_only_the_explicit_step_suggestion() {
     }
     let work = result.work_counts.unwrap();
     assert_eq!(work.explicit_steps, work.steps);
+    assert_eq!(rumoca_solver::step_counts().integrator, Some("rk45"));
     // Two steps establish the first interval. The new slope is evaluated
     // after each reversal, but a single checked trial now spans the gap.
     assert_eq!(work.steps, 11, "{work:?}");
