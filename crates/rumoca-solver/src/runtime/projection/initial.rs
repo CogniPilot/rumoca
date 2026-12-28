@@ -7,6 +7,7 @@ pub(crate) fn project_initial_variables_with_plan<M: AlgebraicProjectionModel>(
     t: f64,
     plan: &solve::InitializationProjectionPlan,
     tol: f64,
+    steady: Option<&SteadyStateProjection>,
 ) -> Result<(), RuntimeSolveError> {
     let combined_len = y.len().checked_add(p.len()).ok_or_else(|| {
         RuntimeSolveError::solve_ir(
@@ -26,7 +27,15 @@ pub(crate) fn project_initial_variables_with_plan<M: AlgebraicProjectionModel>(
         y_len: y.len(),
         parameter_scales: initialization_parameter_scales(plan, p),
     };
-    project_initial_variables_by_plan(&combined_model, &mut values, &[], t, &combined_plan, tol)?;
+    project_initial_variables_by_plan(
+        &combined_model,
+        &mut values,
+        &[],
+        t,
+        &combined_plan,
+        tol,
+        steady,
+    )?;
     let (projected_y, projected_p) = values.split_at(y.len());
     y.copy_from_slice(projected_y);
     p.copy_from_slice(projected_p);
@@ -274,6 +283,7 @@ pub(super) fn project_initial_variables_by_plan<M: AlgebraicProjectionModel>(
     t: f64,
     plan: &solve::AlgebraicProjectionPlan,
     tol: f64,
+    steady: Option<&SteadyStateProjection>,
 ) -> Result<(), RuntimeSolveError> {
     let mut residual = vec![0.0; model.initial_residual_len()];
     let projection_indices = initial_plan_projection_indices(plan);
@@ -282,9 +292,7 @@ pub(super) fn project_initial_variables_by_plan<M: AlgebraicProjectionModel>(
         return finish_initial_projection(model, y, p, t, plan, tol, &[]);
     }
     let mut measured = Vec::new();
-    let mut pseudo_time = model
-        .steady_state_projection()
-        .map(SteadyStateProjection::start);
+    let mut pseudo_time = steady.map(SteadyStateProjection::start);
     for iteration in 0..ALGEBRAIC_PROJECTION_MAX_ITERS {
         measured.clear();
         seed_nonfinite_projection_values(y, &projection_indices);

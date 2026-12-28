@@ -67,7 +67,7 @@ fn project_initial_y_plan<M: AlgebraicProjectionModel>(
             .collect(),
     };
     let mut params = p.to_vec();
-    project_initial_variables_with_plan(model, y, &mut params, t, &plan, tol)
+    project_initial_variables_with_plan(model, y, &mut params, t, &plan, tol, None)
 }
 
 struct BlockProjectionModel {
@@ -1848,7 +1848,7 @@ fn project_initial_variables_solves_fixed_false_parameter_unknown() {
     let mut y = Vec::new();
     let mut p = vec![3.0];
 
-    project_initial_variables_with_plan(&model, &mut y, &mut p, 0.0, &plan, 1.0e-12)
+    project_initial_variables_with_plan(&model, &mut y, &mut p, 0.0, &plan, 1.0e-12, None)
         .expect("nonlinear fixed=false parameter should project");
 
     assert!((p[0] - 2.0).abs() <= 1.0e-10);

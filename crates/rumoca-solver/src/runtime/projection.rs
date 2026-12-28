@@ -1767,10 +1767,6 @@ impl<M: AlgebraicProjectionModel> AlgebraicProjectionModel
         self.model.initial_coordinate_constraint(row)
     }
 
-    fn steady_state_projection(&self) -> Option<&SteadyStateProjection> {
-        self.model.steady_state_projection()
-    }
-
     fn initial_residual_len(&self) -> usize {
         self.model.initial_residual_len()
     }

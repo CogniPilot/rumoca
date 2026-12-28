@@ -33,9 +33,9 @@ const MAX_CONTINUATION_ATTEMPTS: usize = 256;
 /// them from the same `InitialContinuationCoverage` that its acceptance check
 /// validates the model against.
 ///
-/// Construction selects the continuation. A certified steady-state projection
-/// follows the actual dynamics in pseudo-time, using the trivial form of
-/// `homotopy`. Otherwise a steered system starts at the simplified endpoint.
+/// Start with the simplified equations so a feasible homotopy still selects
+/// its intended root. If that endpoint cannot be projected, a certified
+/// equilibrium also admits continuation in the actual dynamics' pseudo-time.
 /// The seed value of `p[λ]` has no bearing on this choice.
 pub(super) fn project_initial_variables_with_homotopy<M, F>(
     system: super::InitialHomotopySystem<'_, M>,
@@ -62,7 +62,7 @@ where
             // but its dependents must set those definitions before projection
             // or a later algebraic read can observe declaration seeds (#468).
             continuation_dependents(y, p)?;
-            project_initial_variables_with_plan(model, y, p, t, plan, tol)?;
+            project_initial_variables_with_plan(model, y, p, t, plan, tol, None)?;
             // A definition can read a state that projection just determined
             // without the initial rows depending on that definition in turn.
             return continuation_dependents(y, p);
@@ -71,7 +71,7 @@ where
         // projection and the discrete assignments alternate to their fixed
         // point, exactly as each continuation step below does.
         return project_with_discrete_iteration(
-            |y, p| project_initial_variables_with_plan(model, y, p, t, plan, tol),
+            |y, p| project_initial_variables_with_plan(model, y, p, t, plan, tol, None),
             &mut continuation_dependents,
             (y, p),
             max_iters,
@@ -84,9 +84,9 @@ where
         )));
     }
 
-    let mut solve_at_lambda = |y: &mut [f64], p: &mut [f64]| {
+    let mut solve_at_lambda = |y: &mut [f64], p: &mut [f64], steady| {
         project_with_discrete_iteration(
-            |y, p| project_initial_variables_with_plan(model, y, p, t, plan, tol),
+            |y, p| project_initial_variables_with_plan(model, y, p, t, plan, tol, steady),
             &mut continuation_dependents,
             (y, p),
             max_iters,
@@ -95,22 +95,28 @@ where
 
     let original_y = y.to_vec();
     let original_p = p.to_vec();
-    let start = if model.steady_state_projection().is_some() {
-        1.0
-    } else {
-        0.0
-    };
-    p[lambda_index] = start;
-    if let Err(source) = solve_at_lambda(y, p) {
+    p[lambda_index] = 0.0;
+    if let Err(source) = solve_at_lambda(y, p, None) {
         y.copy_from_slice(&original_y);
         p.copy_from_slice(&original_p);
-        if start == 1.0 || matches!(&source, RuntimeSolveError::CompiledExecution { .. }) {
+        if matches!(&source, RuntimeSolveError::CompiledExecution { .. }) {
             return Err(source);
         }
-        return Err(continuation_error(start, INITIAL_CONTINUATION_STEP, source));
+        if let RuntimeSolveError::ProjectionNotConverged { .. } = &source
+            && let Some(steady) = model.steady_state_projection()
+        {
+            tracing::debug!(target: "rumoca_solver::projection", %source,
+                "simplified endpoint rejected, continuing in actual pseudo-time");
+            p[lambda_index] = 1.0;
+            return solve_at_lambda(y, p, Some(steady)).inspect_err(|_| {
+                y.copy_from_slice(&original_y);
+                p.copy_from_slice(&original_p);
+            });
+        }
+        return Err(continuation_error(0.0, INITIAL_CONTINUATION_STEP, source));
     }
 
-    let mut accepted_lambda = start;
+    let mut accepted_lambda = 0.0;
     let mut step = INITIAL_CONTINUATION_STEP;
     let mut endpoint_rejected = false;
     for _ in 0..MAX_CONTINUATION_ATTEMPTS {
@@ -122,7 +128,7 @@ where
         let checkpoint = y.to_vec();
         let checkpoint_p = p.to_vec();
         p[lambda_index] = candidate_lambda;
-        match solve_at_lambda(y, p) {
+        match solve_at_lambda(y, p, None) {
             Ok(()) => {
                 accepted_lambda = candidate_lambda;
                 step = next_step(accepted_lambda, step, endpoint_rejected);
