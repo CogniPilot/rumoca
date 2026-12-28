@@ -284,6 +284,52 @@ fn block_measures_give_each_row_its_scale_magnitude_and_derived_flag() {
     assert_eq!(variable_scales, measures.variable_scales);
 }
 
+#[test]
+fn compact_rows_track_signed_zero_and_outside_fallbacks() {
+    let block = solve::AlgebraicProjectionBlock {
+        rows: vec![0, 1],
+        y_indices: vec![0, 1],
+        tearing: None,
+        alternate_charts: Vec::new(),
+    };
+    let model = ScaledBlock {
+        plan: solve::AlgebraicProjectionPlan {
+            blocks: vec![block.clone()].into(),
+        },
+        targets: vec![Some(2), None],
+        nominals: vec![0.5, 2.0, 1.0],
+    };
+    let layout = std::sync::Arc::new(
+        solve::CompactPatternLayout::packed_square(Box::new([0, 1, 2]), Box::new([0, 1])).unwrap(),
+    );
+    let targets = fallback_targets(&model, None, &block);
+    let mut held = BlockJacobian::compact(&layout);
+    let mut measures = origin_measures(&model, &[0.0; 3], &block, &held);
+    for (values, outside, changed) in [
+        ([0.0, 0.0], 1.0, false),
+        ([0.0, 0.0], -5.0, true),
+        ([-0.0, 0.0], 5.0, true),
+        ([-0.0, 3.0], 5.0, true),
+        ([2.0, 3.0], 5.0, true),
+        ([2.0, 3.0], 9.0, false),
+        ([0.0, 3.0], 9.0, true),
+    ] {
+        let y = [0.0, 0.0, outside];
+        let mut next = BlockJacobian::compact(&layout);
+        next.storage_mut().copy_from_slice(&values);
+        let rows = next.changed_rows(&held).unwrap();
+        assert_eq!(
+            measures.remeasure(&model, &y, &targets, &next, None, rows),
+            changed
+        );
+        let fresh = origin_measures(&model, &y, &block, &next);
+        assert_eq!(measures.row_scales, fresh.row_scales);
+        assert_eq!(measures.row_magnitudes, fresh.row_magnitudes);
+        assert_eq!(measures.row_derived, fresh.row_derived);
+        held = next;
+    }
+}
+
 /// The measures of `block` at its origin `origin_y`, with the fallback
 /// targets the model names for it alone.
 fn origin_measures(

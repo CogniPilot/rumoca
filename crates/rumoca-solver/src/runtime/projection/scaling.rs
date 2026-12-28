@@ -128,6 +128,7 @@ pub(super) fn algebraic_block_scales<M: ImplicitProjectionModel + ?Sized>(
 
 /// A block's scales at one point with what its origin-bounded certificate
 /// reads of the same Jacobian, each row measured once.
+#[derive(Clone)]
 pub(super) struct BlockMeasures {
     /// Each row's scale: its largest contribution, or its fallback's scale.
     pub(super) row_scales: Vec<f64>,
@@ -138,6 +139,44 @@ pub(super) struct BlockMeasures {
     /// Whether each row's scale comes from a nonzero finite contribution
     /// rather than its fallback.
     pub(super) row_derived: Vec<bool>,
+}
+
+impl BlockMeasures {
+    /// Measure the indicated Jacobian rows under the held variable scales.
+    /// A fallback can read a coordinate outside the block, so it must be
+    /// refreshed even if the entire Jacobian is unchanged. The return value
+    /// records whether the scaled system needs a new revision.
+    pub(super) fn remeasure<M: ImplicitProjectionModel + ?Sized>(
+        &mut self,
+        model: &M,
+        y: &[f64],
+        targets: &[Option<usize>],
+        jacobian: &BlockJacobian,
+        structure: Option<&solve::StructuralPattern>,
+        rows: impl Iterator<Item = usize>,
+    ) -> bool {
+        let mut changed = false;
+        for row in rows {
+            let measure = RowMeasure::of(jacobian, row, &self.variable_scales, structure);
+            self.row_scales[row] = measure.contribution;
+            self.row_magnitudes[row] = measure.magnitude;
+            self.row_derived[row] = measure.derived();
+            changed = true;
+        }
+        for (row, &derived) in self.row_derived.iter().enumerate() {
+            if derived {
+                continue;
+            }
+            let fallback = match targets.get(row) {
+                Some(Some(index)) => model_variable_scale(model, *index, y[*index]),
+                Some(None) => self.variable_scales.get(row).copied().unwrap_or(1.0),
+                None => 1.0,
+            };
+            changed |= self.row_scales[row].to_bits() != fallback.to_bits();
+            self.row_scales[row] = fallback;
+        }
+        changed
+    }
 }
 
 /// [`BlockMeasures`] of `block` at `y`, where `targets` are its rows'
@@ -156,26 +195,12 @@ pub(super) fn algebraic_block_measures<M: ImplicitProjectionModel + ?Sized>(
         .collect::<Vec<_>>();
     let rows = jacobian.nrows();
     let mut measures = BlockMeasures {
-        row_scales: Vec::with_capacity(rows),
+        row_scales: vec![0.0; rows],
         variable_scales,
-        row_magnitudes: Vec::with_capacity(rows),
-        row_derived: Vec::with_capacity(rows),
+        row_magnitudes: vec![0.0; rows],
+        row_derived: vec![false; rows],
     };
-    for row in 0..rows {
-        let measure = RowMeasure::of(jacobian, row, &measures.variable_scales, structure);
-        let scale = if measure.derived() {
-            measure.contribution
-        } else {
-            match targets.get(row) {
-                Some(Some(index)) => model_variable_scale(model, *index, y[*index]),
-                Some(None) => measures.variable_scales.get(row).copied().unwrap_or(1.0),
-                None => 1.0,
-            }
-        };
-        measures.row_scales.push(scale);
-        measures.row_magnitudes.push(measure.magnitude);
-        measures.row_derived.push(measure.derived());
-    }
+    measures.remeasure(model, y, targets, jacobian, structure, 0..rows);
     measures
 }
 
