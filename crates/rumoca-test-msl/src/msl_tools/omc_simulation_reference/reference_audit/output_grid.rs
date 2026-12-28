@@ -4,6 +4,15 @@
 use anyhow::{Result, ensure};
 use serde::Serialize;
 
+pub(super) fn checked_change(time: f64, left: f64, right: f64) -> Result<f64> {
+    let change = (left - right).abs();
+    ensure!(
+        change.is_finite(),
+        "absolute change between reference samples is not finite at {time}"
+    );
+    Ok(change)
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Observation {
     Missing,
@@ -101,11 +110,7 @@ impl GridFailure {
         let [_, Observation::Value(selected), Observation::Value(tight)] = samples else {
             return Ok(());
         };
-        let absolute_change = (selected - tight).abs();
-        ensure!(
-            absolute_change.is_finite(),
-            "non-finite difference at {time}"
-        );
+        let absolute_change = checked_change(time, selected, tight)?;
         let pair = self.complete_pair.get_or_insert(Pair {
             samples: 0,
             time,

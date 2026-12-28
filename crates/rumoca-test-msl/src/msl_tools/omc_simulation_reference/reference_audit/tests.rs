@@ -28,6 +28,20 @@ fn trace(value: f64) -> SimTrace {
 }
 
 #[test]
+fn finite_reference_samples_can_overflow_their_absolute_change() {
+    let measure = |last| {
+        convergence::measure(
+            &settings(),
+            [1e-6, 1e-8, 1e-10],
+            [trace(0.), trace(f64::MAX), trace(last)],
+        )
+    };
+    assert_eq!(measure(0.).unwrap().confirmation.absolute_change, f64::MAX);
+    let error = measure(-f64::MAX).unwrap_err();
+    assert!(error.to_string().contains("not finite at 0.5"));
+}
+
+#[test]
 fn identical_event_values_do_not_hide_an_entire_sampled_grid() {
     let repeated = |value| SimTrace {
         times: vec![0., 0., 0.5, 0.5, 1., 1.],

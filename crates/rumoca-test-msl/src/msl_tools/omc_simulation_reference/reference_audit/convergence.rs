@@ -4,7 +4,7 @@
 use super::super::omc_session::OmcSimSettings;
 use super::super::tight_reference::tight_tolerance;
 use super::super::trace_store::{self, TraceStore};
-use super::output_grid::{ChangeBounds, GridFailure, Observation};
+use super::output_grid::{ChangeBounds, GridFailure, Observation, checked_change};
 use super::{MslPaths, SimModelResult, Target};
 use anyhow::{Context, Result, anyhow, ensure};
 use rumoca_sim::sim_trace_compare::SimTrace;
@@ -84,11 +84,7 @@ fn sample(trace: &SimTrace, time: f64) -> Result<Observation> {
 }
 
 fn peak(current: &mut Option<Peak>, time: f64, values: [f64; 3], i: usize) -> Result<()> {
-    let absolute_change = (values[i] - values[i + 1]).abs();
-    ensure!(
-        absolute_change.is_finite(),
-        "non-finite difference at {time}"
-    );
+    let absolute_change = checked_change(time, values[i], values[i + 1])?;
     if current
         .as_ref()
         .is_none_or(|found| absolute_change > found.absolute_change)
