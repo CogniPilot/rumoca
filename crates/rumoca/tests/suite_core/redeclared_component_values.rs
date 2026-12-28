@@ -140,6 +140,30 @@ package Mods
       RecHolder h(redeclare replaceable R2 r(a = 7) = R2(b = 5)); Real out = h.r.b + 10 * h.r.c;
     end G9;
   end Replaceable;
+  package Bare "a class redeclaration without modifiers, over an earlier one to the same class"
+    model Res parameter Real R = 1; end Res;
+    model Thermo extends Res; parameter Real T0 = 20; end Thermo;
+    model ThermoB extends Res; parameter Real T0 = 20; end ThermoB;
+    model Circ replaceable model NR = Res; NR r; end Circ;
+    model Circ2 extends Circ(redeclare replaceable model NR = Thermo(T0 = 300)); end Circ2;
+    model L0 "control: the earlier redeclaration itself" extends Circ2; Real out = r.T0; end L0;
+    model L1 "the same class again, without modifiers"
+      extends Circ2(redeclare replaceable model NR = Thermo); Real out = r.T0;
+    end L1;
+    model L2 "the same class with a modifier of its own"
+      extends Circ2(redeclare replaceable model NR = Thermo(R = 5)); Real out = r.T0 + 10 * r.R;
+    end L2;
+    model L3 "another class" extends Circ2(redeclare replaceable model NR = ThermoB); Real out = r.T0; end L3;
+    model L4 "the same class, on an instance" Circ2 c(redeclare model NR = Thermo); Real out = c.r.T0; end L4;
+    model Mid "another class over Circ2" extends Circ2(redeclare replaceable model NR = ThermoB(T0 = 7)); end Mid;
+    model L5 "the same class as two levels down, without modifiers"
+      extends Mid(redeclare replaceable model NR = Thermo); Real out = r.T0;
+    end L5;
+    model L6 "empty parentheses" extends Circ2(redeclare replaceable model NR = Thermo()); Real out = r.T0; end L6;
+    model L7 "a value on an instance over L1's bare redeclaration"
+      L1 c(redeclare model NR = Thermo(T0 = 50)); Real out = c.r.T0;
+    end L7;
+  end Bare;
 end Mods;
 "#;
 
@@ -383,4 +407,22 @@ fn an_attribute_cannot_be_redeclared_replaceable() {
         debug.contains("attributes of basic types may not be redeclared"),
         "G6: {debug}"
     );
+}
+
+#[test]
+fn a_redeclaration_without_modifiers_drops_an_earlier_redeclarations() {
+    // MLS 3.7 §7.3: a redeclaration replaces the declaration it redeclares,
+    // so Circ2's `Thermo(T0 = 300)` does not reach a later redeclaration
+    // of the same class, whether it writes modifiers of its own or none.
+    let wrong = wrong_values(&[
+        ("Mods.Bare.L0", 300.0),
+        ("Mods.Bare.L1", 20.0),
+        ("Mods.Bare.L2", 70.0),
+        ("Mods.Bare.L3", 20.0),
+        ("Mods.Bare.L4", 20.0),
+        ("Mods.Bare.L5", 20.0),
+        ("Mods.Bare.L6", 20.0),
+        ("Mods.Bare.L7", 50.0),
+    ]);
+    assert!(wrong.is_empty(), "the later redeclaration: {wrong:?}");
 }
