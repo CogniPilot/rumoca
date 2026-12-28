@@ -493,7 +493,7 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
         &jacobian,
         (&variable_scales, &fallback_scales),
         structure,
-        tol,
+        scaling::InitialScaleUse::Iteration,
     );
     let context = InitialBlockDeltaCtx {
         row_scales: row_scales.convergence(),

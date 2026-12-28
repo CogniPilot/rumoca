@@ -226,9 +226,16 @@ pub(super) fn initial_block_coordinate_scales<M: AlgebraicProjectionModel + ?Siz
     (variable_scales, fallback)
 }
 
-/// Equilibrate the linear system by its Jacobian. A reconstructed
-/// coordinate can impose a stricter scale for certifying convergence, down to
-/// the rounding error of the row itself.
+/// A direct initial equation can have an exactly representable solution
+/// even when a one-ulp change in a state would exceed the tolerance. Try
+/// to reach it before accounting for storage precision at the final point.
+pub(super) enum InitialScaleUse {
+    Iteration,
+    Certification { tolerance: f64 },
+}
+
+/// Equilibrate the linear system by its Jacobian. A reconstructed coordinate
+/// can impose a stricter scale for certifying convergence.
 pub(super) struct InitialRowScales {
     pub(super) newton: Vec<f64>,
     bounded: Option<Vec<f64>>,
@@ -251,14 +258,18 @@ pub(super) fn initial_block_row_scales<M: AlgebraicProjectionModel + ?Sized>(
     jacobian: &BlockJacobian,
     (variables, fallback): (&[f64], &[f64]),
     structure: Option<&solve::StructuralPattern>,
-    tol: f64,
+    purpose: InitialScaleUse,
 ) -> InitialRowScales {
     let newton = jacobian_row_scales(jacobian, variables, fallback, structure);
     let mut bounded = None;
     for (offset, &row) in block.rows.iter().enumerate() {
         if let Some(index) = model.initial_coordinate_constraint(row) {
-            let rounding = row_rounding_error(jacobian, offset, (y, &block.y_indices), structure);
-            let cap = model_variable_scale(model, index, y[index]).max(rounding / tol.abs());
+            let mut cap = model_variable_scale(model, index, y[index]);
+            if let InitialScaleUse::Certification { tolerance } = purpose {
+                let rounding =
+                    row_rounding_error(jacobian, offset, (y, &block.y_indices), structure);
+                cap = cap.max(rounding / tolerance.abs());
+            }
             if cap < newton[offset] {
                 bounded.get_or_insert_with(|| newton.clone())[offset] = cap;
             }
@@ -366,7 +377,7 @@ pub(super) fn initial_residual_scales<M: AlgebraicProjectionModel>(
                 &jacobian,
                 (&variables, &fallback),
                 structure,
-                tol,
+                InitialScaleUse::Certification { tolerance: tol },
             );
             fresh.convergence()
         } else {

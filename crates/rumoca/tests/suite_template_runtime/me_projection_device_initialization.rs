@@ -445,22 +445,54 @@ fn a_direct_initial_equation_bounds_the_reconstructed_coordinate() {
          end DeviceInitGain;",
         model,
     );
-    let check = |state: &[f64]| {
+    check_projected_states(&compiled, model, 1, |state| {
         let residual = 2.0 - 1.0e12 * state[0];
         assert!(residual.abs() <= TOLERANCE, "initial residual {residual}");
-    };
-    assert_eq!(
-        lowered(&compiled).problem.solve_layout.state_scalar_count,
-        1
-    );
-    for (values, _) in runtime_lanes(&compiled) {
-        check(&values);
+    });
+}
+
+/// A single representable step reaches x = 1. The initial residual there
+/// vanishes for the first target. The second target lies between adjacent
+/// binary64 states, so only the final check needs a rounding allowance.
+#[test]
+fn a_direct_initial_equation_tries_a_representable_correction_before_roundoff() {
+    let model = "DeviceInitSpacing";
+    for target in ["0.0", "0.001"] {
+        let source = format!(
+            "model DeviceInitSpacing
+               Real x(start=1.0000000000000002);
+               Real y;
+             initial equation
+               y = {target};
+             equation
+               y = 1e14*(x - 1.0);
+               der(x) = -x;
+             end DeviceInitSpacing;"
+        );
+        check_projected_states(&compile(&source, model), model, 1, |state| {
+            assert_eq!(state[0], 1.0, "target {target}");
+        });
     }
-    let lanes = device_lanes(&compiled, model);
-    assert_eq!(lanes.len(), GUESSES);
-    for (settled, values, _) in lanes {
-        assert!(settled);
-        check(&values);
+}
+
+fn check_projected_states(
+    compiled: &rumoca::CompilationResult,
+    model: &str,
+    states: usize,
+    check: impl Fn(&[f64]),
+) {
+    assert_eq!(
+        lowered(compiled).problem.solve_layout.state_scalar_count,
+        states
+    );
+    let runtime = runtime_lanes(compiled);
+    let device = device_lanes(compiled, model);
+    assert_eq!(device.len(), GUESSES);
+    for ((ok, y, _), (ry, _)) in device.iter().zip(&runtime) {
+        assert!(*ok);
+        check(ry);
+        check(y);
+        assert!(close(y, ry));
     }
 }
 
@@ -483,23 +515,10 @@ fn a_direct_initial_equation_asks_no_more_than_the_unknowns_can_resolve() {
         model,
     );
     let root = 2.0e10_f64.sqrt();
-    let check = |state: &[f64]| {
+    check_projected_states(&compiled, model, 1, |state| {
         let units = (state[0] - root).abs() / (root.next_up() - root);
         assert!(units <= 2.0, "{} is {units} units from the root", state[0]);
-    };
-    assert_eq!(
-        lowered(&compiled).problem.solve_layout.state_scalar_count,
-        1
-    );
-    for (values, _) in runtime_lanes(&compiled) {
-        check(&values);
-    }
-    let lanes = device_lanes(&compiled, model);
-    assert_eq!(lanes.len(), GUESSES);
-    for (settled, values, _) in lanes {
-        assert!(settled);
-        check(&values);
-    }
+    });
 }
 
 #[test]
@@ -526,22 +545,9 @@ fn a_curved_initial_constraint_uses_the_newton_metric_for_descent() {
          end CurvedInitialConstraint;",
         model,
     );
-    assert_eq!(
-        lowered(&compiled).problem.solve_layout.state_scalar_count,
-        2
-    );
-    let check = |state: &[f64]| {
+    check_projected_states(&compiled, model, 2, |state| {
         let (x, z) = (state[0], state[1]);
         assert!((1.0e8 * (z - x * x)).abs() <= TOLERANCE, "x={x}, z={z}");
         assert!((x + z).abs() <= TOLERANCE);
-    };
-    let runtime = runtime_lanes(&compiled);
-    let device = device_lanes(&compiled, model);
-    assert_eq!(device.len(), GUESSES);
-    for ((ok, y, _), (ry, _)) in device.iter().zip(&runtime) {
-        assert!(*ok);
-        check(ry);
-        check(y);
-        assert!(close(y, ry));
-    }
+    });
 }

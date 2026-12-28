@@ -3748,9 +3748,12 @@ RMC_COLD {{ q }} void rmc_init_scales(ModelInstance* m, const RmcInitBlock* b, c
             size_t col = b->pattern ? rmc_init_pool[b->col_idx + e] : e;
             double contribution = fabs(jac[row * n + col]) * rmc_valid_scale(vscale[col]);
             if (isfinite(contribution)) scale = fmax(scale, contribution);
-            /* scaling.rs: row_rounding_error */
-            double term = fabs(jac[row * n + col] * *rmc_init_slot(m, rmc_init_pool[b->unknowns + col])) * DBL_EPSILON;
-            if (isfinite(term)) rounding += term;
+            /* Only the complete check (no Newton scales requested) uses
+               row_rounding_error. First try a representable correction. */
+            if (!newton) {
+                double term = fabs(jac[row * n + col] * *rmc_init_slot(m, rmc_init_pool[b->unknowns + col])) * DBL_EPSILON;
+                if (isfinite(term)) rounding += term;
+            }
         }
         size_t target = rmc_init_pool[b->fallback + row];
         rscale[row] = scale > 0.0 ? scale : (target != 0 ? rmc_init_scale(pscale, target - 1, m->y[target - 1]) : vscale[row]);
