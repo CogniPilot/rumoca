@@ -107,11 +107,11 @@ pub(super) use expression_events::{
 pub(super) use expression_semi_linear::SemiLinearRules;
 use expression_semi_linear::analyze_semi_linear_rules;
 use expression_validation::{
-    PreContext, validate_expression, validate_expression_in_context_with_literals,
-    validate_expression_scoped_with_record_array_fields, validate_model_algorithm_expression,
-    validate_model_algorithm_range, validate_model_expression_with_record_array_fields,
-    validate_specialized_expression, validate_specialized_subscripts, validate_subscripts_scoped,
-    validate_when_expression, when_body_context,
+    ExpressionValidator, PreContext, validate_expression,
+    validate_expression_in_context_with_literals,
+    validate_expression_scoped_with_record_array_fields,
+    validate_model_expression_with_record_array_fields, validate_specialized_expression,
+    validate_specialized_subscripts, validate_when_expression, when_body_context,
 };
 use fixed_loops::{IndexBinding, fixed_range, range_values};
 pub use folded_guards::StructuralSelection;

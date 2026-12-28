@@ -644,15 +644,19 @@ struct AlgorithmScope<'a> {
 }
 
 impl AlgorithmScope<'_> {
-    fn expression(self, value: &Expression) -> Result<(), ToDaeError> {
-        validate_model_algorithm_expression(
+    fn validator<'a>(&'a self, binders: &'a HashSet<VarName>) -> ExpressionValidator<'a> {
+        ExpressionValidator::model_algorithm(
             self.flat,
-            value,
             self.roles,
             self.states,
             self.model_values,
+            binders,
             self.when_clause,
         )
+    }
+
+    fn expression(self, value: &Expression) -> Result<(), ToDaeError> {
+        self.validator(&HashSet::new()).validate(value)
     }
 
     fn condition(
@@ -688,12 +692,7 @@ impl AlgorithmScope<'_> {
         value: &Expression,
         span: Span,
     ) -> Result<(), ToDaeError> {
-        let Self {
-            flat,
-            roles,
-            states,
-            ..
-        } = self;
+        let roles = self.roles;
         require_span(span, "algorithm assignment")?;
         if comp.parts().is_empty() {
             return Err(ToDaeError::unsupported_algorithm(
@@ -706,8 +705,10 @@ impl AlgorithmScope<'_> {
             .var_name()
             .clone();
         let target_role = roles.get(&target);
+        let binders = HashSet::new();
+        let validator = self.validator(&binders);
         for part in comp.parts() {
-            validate_subscripts_scoped(flat, &part.subs, roles, states, &HashSet::new())?;
+            validator.validate_subscripts(&part.subs)?;
         }
         if matches!(
             target_role,
@@ -741,13 +742,6 @@ impl AlgorithmScope<'_> {
         span: Span,
         sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
     ) -> Result<(), ToDaeError> {
-        let Self {
-            flat,
-            roles,
-            states,
-            model_values,
-            ..
-        } = self;
         require_span(span, "algorithm for statement")?;
         if indices.is_empty() {
             return Err(ToDaeError::unsupported_algorithm(
@@ -756,15 +750,24 @@ impl AlgorithmScope<'_> {
                 span,
             ));
         }
-        let mut loop_roles = roles.clone();
+        let mut loop_roles = self.roles.clone();
+        let mut loop_values = self.model_values.clone();
         for index in indices {
-            validate_model_algorithm_range(flat, &index.range, &loop_roles, states, model_values)?;
-            loop_roles.insert(VarName::new(&index.ident), PlannedRole::Parameter);
+            AlgorithmScope {
+                roles: &loop_roles,
+                model_values: &loop_values,
+                ..self
+            }
+            .expression(&index.range)?;
+            let name = VarName::new(&index.ident);
+            loop_roles.insert(name.clone(), PlannedRole::Parameter);
+            loop_values.bind_range_binder(name, &index.range);
         }
         validate_algorithm_statements(
             equations,
             AlgorithmScope {
                 roles: &loop_roles,
+                model_values: &loop_values,
                 ..self
             },
             sample_lattices,
