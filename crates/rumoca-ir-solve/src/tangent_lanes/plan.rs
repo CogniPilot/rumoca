@@ -3,6 +3,7 @@
 //! of a block solved whole.
 
 use super::{TangentLaneError, TangentLaneProgram};
+use crate::linear_op::{program_effects::success_can_be_reused, seed_invariance::SeedReads};
 use crate::{
     BlockTearing, LinearOp, MAX_TENSOR_LANES, ProjectionJacobianApplication, ScalarProgramBlock,
     StructuralPattern,
@@ -136,7 +137,22 @@ fn group_residuals(residuals: &mut [TornTangentResidual]) {
     }
 }
 
-/// Solver-Y indices whose seed a JVP program reads.
+impl ScalarProgramBlock {
+    /// The seeds program `program` reads, ascending; `None` for one whose
+    /// success cannot stand for a repetition at the same inputs.
+    #[must_use]
+    pub fn reusable_seed_reads(&self, program: usize) -> Option<Vec<usize>> {
+        reusable_seed_reads(self.program(program)?)
+    }
+}
+
+/// [`seed_reads`] of a program whose success stands for a repetition at the
+/// same inputs; `None` for one that draws at random or may warn again.
+pub(crate) fn reusable_seed_reads(program: &[LinearOp]) -> Option<Vec<usize>> {
+    success_can_be_reused(program).then(|| seed_reads(program))
+}
+
+/// Seed indices a JVP program reads, ascending.
 fn seed_reads(program: &[LinearOp]) -> Vec<usize> {
     let mut reads = Vec::new();
     collect_seed_reads(program, &mut reads);
@@ -149,28 +165,21 @@ fn seed_reads(program: &[LinearOp]) -> Vec<usize> {
 /// update and each region of a function conditional read the same seeds.
 fn collect_seed_reads(program: &[LinearOp], reads: &mut Vec<usize>) {
     for op in program {
-        match op {
-            LinearOp::LoadSeed { index, .. } => reads.push(*index),
-            LinearOp::TensorLoad {
-                seed_start: Some(start),
-                count,
-                ..
-            } => reads.extend(*start..*start + *count),
-            LinearOp::FunctionFold { program, .. }
-            | LinearOp::GuardedFunctionFold { program, .. }
-            | LinearOp::StoreOutputFunctionFold { program, .. } => {
+        match op.seed_reads() {
+            SeedReads::None => {}
+            SeedReads::Range { start, count } => reads.extend(start..start + count),
+            SeedReads::Fold(program) => {
                 for region in program.regions() {
                     collect_seed_reads(region, reads);
                 }
             }
-            LinearOp::FunctionConditional { program, .. } => {
+            SeedReads::Conditional(program) => {
                 for arm in &program.arms {
                     collect_seed_reads(&arm.condition, reads);
                     collect_seed_reads(&arm.result, reads);
                 }
                 collect_seed_reads(&program.fallback, reads);
             }
-            _ => {}
         }
     }
 }
