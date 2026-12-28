@@ -33,6 +33,10 @@ struct CollectedRedeclarations {
     /// Redeclared component name -> new type name, for the redeclarations whose
     /// type this phase could extract.
     types: IndexMap<String, String>,
+    /// Redeclared component name -> the package the new type is named through
+    /// (`WithB` in `redeclare Lie.WithB.Element e`), for the redeclarations
+    /// whose type reference names one.
+    packages: IndexMap<String, DefId>,
     /// Redeclared component name -> the array dimensions the redeclaration
     /// states, for the redeclarations that state any.
     ///
@@ -115,6 +119,7 @@ fn collect_redeclarations(
             .flatten()
     };
     let mut redeclare_types = IndexMap::default();
+    let mut redeclare_packages = IndexMap::default();
     let mut redeclare_dims: IndexMap<String, Vec<ast::Subscript>> = IndexMap::default();
     let mut redeclared_components: IndexSet<String> = IndexSet::new();
     let mut replaced = IndexSet::new();
@@ -198,6 +203,11 @@ fn collect_redeclarations(
         if let Some(dims) = redeclared_dimensions(modification) {
             redeclare_dims.insert(target_name_owned.clone(), dims);
         }
+        if let Some(package) = redeclare_type_reference(&modification.expr)
+            .and_then(crate::nested_scope::written_type_package)
+        {
+            redeclare_packages.insert(target_name_owned.clone(), package);
+        }
         if let Some(new_type_name) = new_type {
             redeclare_types.insert(target_name_owned, new_type_name);
         }
@@ -209,6 +219,7 @@ fn collect_redeclarations(
 
     Ok(CollectedRedeclarations {
         types: redeclare_types,
+        packages: redeclare_packages,
         dims: redeclare_dims,
         components: redeclared_components,
         replaced,
@@ -314,12 +325,17 @@ pub(super) fn apply_extends_redeclarations(
                 let short_name = path_utils::class_name_leaf(new_type_name);
                 tree.name_map.get(short_name).copied()
             });
-            comp.type_package_def_id = comp
+            let declaring_package = comp
                 .type_def_id
                 .filter(|_| comp.type_name.name.len() > 1)
                 .and_then(|type_def_id| {
                     crate::nested_scope::declaring_class_def_id(tree, type_def_id)
                 });
+            comp.type_package_def_id = redeclarations
+                .packages
+                .get(comp_name)
+                .copied()
+                .or(declaring_package);
 
             // MLS §7.3.2: the replacement keeps the constraining-clause modifiers,
             // not the replaced declaration's own (#1001).

@@ -160,19 +160,7 @@ fn extract_redeclare_type_qualified(
     tree: &ast::ClassTree,
 ) -> Option<String> {
     // Try to get the def_id directly from the expression's ast::ComponentReference
-    let def_id_opt = match expr {
-        ast::Expression::Modification { value, .. } => {
-            if let ast::Expression::ComponentReference(comp_ref) = value.as_ref() {
-                redeclare_reference_target(comp_ref)
-            } else if let ast::Expression::ClassModification { target, .. } = value.as_ref() {
-                redeclare_reference_target(target)
-            } else {
-                None
-            }
-        }
-        ast::Expression::ClassModification { target, .. } => redeclare_reference_target(target),
-        _ => None,
-    };
+    let def_id_opt = redeclare_type_reference(expr).and_then(redeclare_reference_target);
 
     // If we have a def_id, use it to get the fully qualified name
     if let Some(def_id) = def_id_opt
@@ -657,6 +645,20 @@ pub fn find_class_in_tree<'a>(tree: &'a ast::ClassTree, name: &str) -> Option<&'
     }
 
     None
+}
+
+/// The reference a redeclaration writes its new type with: `Lie.WithB.Element`
+/// in `redeclare Lie.WithB.Element e` or `redeclare Lie.WithB.Element e(y = 1)`.
+fn redeclare_type_reference(expr: &ast::Expression) -> Option<&ast::ComponentReference> {
+    match expr {
+        ast::Expression::Modification { value, .. } => match value.as_ref() {
+            ast::Expression::ComponentReference(reference) => Some(reference),
+            ast::Expression::ClassModification { target, .. } => Some(target),
+            _ => None,
+        },
+        ast::Expression::ClassModification { target, .. } => Some(target),
+        _ => None,
+    }
 }
 
 fn redeclare_reference_target(reference: &ast::ComponentReference) -> Option<DefId> {

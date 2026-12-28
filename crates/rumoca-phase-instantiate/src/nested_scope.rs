@@ -377,6 +377,15 @@ fn exposed_type_package<'a>(
     tree.get_class_by_def_id(comp.type_package_def_id?)
 }
 
+/// The package a redeclaration names its new type through: the class the part
+/// before the type's own name denotes (`WithB` in `Lie.WithB.Element`), as
+/// Resolve found it. A type that package inherits sees the package's
+/// redeclarations through it (MLS §5.3, §7.3). None for a one-part name.
+pub(crate) fn written_type_package(reference: &ast::ComponentReference) -> Option<DefId> {
+    let package = reference.parts.len().checked_sub(2)?;
+    reference.parts[package].def_id
+}
+
 /// The class that declares `type_def_id`: the package part of the fully
 /// qualified name a component is written with once its type is replaced by
 /// that class, so `Component::type_package_def_id` follows the new type.

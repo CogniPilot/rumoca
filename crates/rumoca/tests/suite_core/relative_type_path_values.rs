@@ -301,3 +301,24 @@ fn a_type_its_package_declares_sees_the_package_redeclarations_however_it_is_spe
     }
     assert!(wrong.is_empty(), "gain 10 from RotB times y = 2: {wrong:?}");
 }
+
+/// A redeclaration that names its new type through the package inheriting
+/// it, in a component modification (R7, R8) or an extends clause (R9, RA),
+/// relative or fully qualified, gives the component that package's
+/// redeclarations (MLS §5.3, §7.3).
+#[test]
+fn a_redeclared_type_reaches_the_package_it_is_named_through() {
+    let mut wrong = Vec::new();
+    for model in [
+        "Rel.Tests.R7",
+        "Rel.Tests.R8",
+        "Rel.Tests.R9",
+        "Rel.Tests.RA",
+    ] {
+        let value = out_at_end(SPELLINGS, "Rel.mo", model);
+        if (value - 20.0).abs() > 1e-9 {
+            wrong.push(format!("{model}: out = {value}"));
+        }
+    }
+    assert!(wrong.is_empty(), "gain 10 from RotB times y = 2: {wrong:?}");
+}
