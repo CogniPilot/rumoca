@@ -49,6 +49,66 @@ control step without a second timestep scaling. The reference command
 uses upstream physics and learning throughout. Computing these task
 terms alone does not measure native simulator performance.
 
+## Compare a trained actor
+
+Set `RUMOCA` to a built Rumoca CLI executable. Use the same reference
+directory, seed, update count and collector count as above.
+
+```sh
+cargo xtask verify nabla "$NABLAPO" "$out/reference" --python "$NABLAPO_PY" \
+  hoi --clips "$OMNIRETARGET_DIR" --collectors 2048 --updates 600 --seed 0 \
+  --replay-with "$RUMOCA"
+```
+
+The command validates the completed run, compiles the Modelica objective
+to Rust, then evaluates the final EMA checkpoint in the original simulator.
+The reference adapter streams one batch at a time. The Rust checker computes
+the eleven reward components and two errors in double precision from the
+same single-precision inputs as the reference. It rejects nonfinite values,
+absolute differences above `2e-5` in any output or disagreement on any
+full-clip verdict. The shared fall mask comes from the original evaluator.
+A passing replay checks scoring on that trajectory. It cannot establish
+gradient parity, independently validate box dynamics or measure Rumoca
+training throughput. Keep this instrumented replay outside training timings.
+
+## RTX 3090 pilot, 28 December 2026
+
+The reference command above used one RTX 3090, NablaPO 0.1.1, the forest
+backend in NablaEngine 1.0.5, seed 0 and a shared host with CPU affinity
+12–17. Each row covers 256 evaluations of the same clip. Box error is the
+mean position error over upright steps, averaged over trials. The angle is
+the mean of each trial's peak orientation error over upright steps.
+
+| Update | Training s | Successes | Upright | Box error (cm) | Mean peak angle (°) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 133.7 | 0 | 0 | 18.51 | 48.29 |
+| 200 | 256.3 | 0 | 169 | 17.39 | 59.22 |
+| 300 | 385.9 | 0 | 251 | 11.77 | 22.47 |
+| 400 | 527.1 | 246 | 256 | 4.55 | 18.70 |
+| 500 | 669.5 | 255 | 256 | 2.96 | 17.40 |
+| 600 | 809.4 | 255 | 256 | 2.47 | 17.21 |
+
+The final evaluation timestamp gives 78,643,200 learner transitions in
+809.369 s, or 97,166/s. The entire command took 1,099.2 s, including
+71.9 s in evaluation and 76 s compiling the upstream update. The
+[published contact-start runs](https://github.com/sailab-ai/NablaPO/blob/7519cca7154688844a46f1864e962f509298730f/docs/results/demos/hoi.md#contact-starts-3000-updates-per-run)
+first reached 90% at updates 300 and 400 on an RTX PRO 6000. This single
+shorter run reached that threshold at 400. Collector width, hardware and
+software versions differ, so the times cannot isolate engine performance
+and the short run cannot test stability through update 3,000.
+
+Replaying checkpoint 600 yielded the same verdict in all 256 lanes across
+167,936 transitions. The largest absolute differences were `3.80e-9` or
+less for any reward component, `1.97e-8` m or less for the position error
+and `1.02e-7` rad or less for the angle. The trial data comes from
+`eval_hoi_box_nominal.json`, the upstream timer and the replay command.
+
+| Local artifact | SHA-256 |
+| --- | --- |
+| Resolved training configuration | `8e140dc049c72a213f2cb3c1668d9edeef4956583be1bd60564073167827c3a5` |
+| Evaluation protocol | `66822979b8dee91664497fe9f86826240ba8fbabf197ac90d8d7198b427dfa42` |
+| Final EMA checkpoint | `1559aa9b7bb88c90f2e5873f60c1110e17c3dbd4f8e302b5af5d141365eee164` |
+
 ## Attribution
 
 The Modelica task adapts the [NablaPO task equations](https://github.com/sailab-ai/NablaPO/tree/7519cca7154688844a46f1864e962f509298730f/src/nablapo/tasks/hoi)

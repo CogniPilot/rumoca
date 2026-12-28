@@ -30,6 +30,9 @@ pub(super) struct Run {
     updates: u32,
     #[arg(long, default_value_t = 0)]
     seed: u32,
+    /// Replay the final actor from a completed run. Supply the Rumoca CLI executable.
+    #[arg(long, value_name = "RUMOCA")]
+    pub(super) replay_with: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -77,7 +80,7 @@ impl Evaluation {
 }
 
 impl Run {
-    pub(super) fn invoke(&self, mut cmd: Command, dir: &Path, out: &Path) -> Result<()> {
+    fn prepare(&self, cmd: &mut Command, dir: &Path) -> Result<()> {
         let clips = self.clips.canonicalize()?;
         let clip = fs::read(clips.join(format!("{CLIP}.npz")))?;
         ensure!(
@@ -86,18 +89,60 @@ impl Run {
         );
         cmd.env("PYTHONPATH", dir.join("src"))
             .env("OMNIRETARGET_DIR", clips)
-            .env("DK_ENGINE", "forest")
-            .args([
-                "-m",
-                "nablapo.cli.train",
-                "configs/demos/hoi_box.toml",
-                "--out",
-            ])
-            .arg(out)
-            .arg("--set")
-            .arg(format!("run.seed={}", self.seed))
-            .arg(format!("run.updates={}", self.updates))
-            .arg(format!("learner.collector.envs={}", self.collectors));
+            .env("DK_ENGINE", "forest");
+        Ok(())
+    }
+
+    pub(super) fn replay(
+        &self,
+        mut cmd: Command,
+        dir: &Path,
+        out: &Path,
+        compiler: &Path,
+    ) -> Result<()> {
+        self.report(out)?;
+        self.prepare(&mut cmd, dir)?;
+        let fixture = crate::repo_root().join("examples/benchmarks/unitree_g1/first_order/hoi");
+        let temp = tempfile::tempdir()?;
+        let build = temp.path();
+        checked(
+            Command::new(compiler.canonicalize()?)
+                .arg("compile")
+                .arg(fixture.join("BoxCarry.mo"))
+                .args(["--model", "BoxCarry", "--target", "rust-ode", "--output"])
+                .arg(build),
+        )?;
+        fs::rename(build.join("BoxCarry_ode.rs"), build.join("model.rs"))?;
+        fs::copy(fixture.join("compare.rs"), build.join("compare.rs"))?;
+        let binary = build.join("compare");
+        checked(
+            Command::new("rustc")
+                .args(["--edition=2024", "-O"])
+                .arg(build.join("compare.rs"))
+                .arg("-o")
+                .arg(&binary),
+        )?;
+        checked(
+            cmd.arg(fixture.join("capture.py"))
+                .arg(out)
+                .arg(self.updates.to_string())
+                .arg(binary),
+        )
+    }
+
+    pub(super) fn invoke(&self, mut cmd: Command, dir: &Path, out: &Path) -> Result<()> {
+        self.prepare(&mut cmd, dir)?;
+        cmd.args([
+            "-m",
+            "nablapo.cli.train",
+            "configs/demos/hoi_box.toml",
+            "--out",
+        ])
+        .arg(out)
+        .arg("--set")
+        .arg(format!("run.seed={}", self.seed))
+        .arg(format!("run.updates={}", self.updates))
+        .arg(format!("learner.collector.envs={}", self.collectors));
         checked(&mut cmd)
     }
 
