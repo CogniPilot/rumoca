@@ -2,6 +2,7 @@ use super::*;
 
 mod affine_elimination;
 mod assignment_decomposition;
+mod chart_transfer;
 mod clock_partition;
 mod continuous_source;
 mod event_schedule;
@@ -21,6 +22,7 @@ mod storage_tests;
 
 pub use affine_elimination::AffineEliminationLayout;
 pub use assignment_decomposition::{CheckedAssignmentDecomposition, ScalarArtifactRefusal};
+pub use chart_transfer::ChartStateTransfer;
 pub use continuous_source::{ContinuousNumericalSource, ContinuousNumericalSourceError};
 pub use event_schedule::{
     CoupledNewtonPolicy, EventIterationSchedule, EventPassStep, EventScheduleError,
@@ -239,6 +241,9 @@ pub enum ChartExchangeStatus {
 /// fixed layout still round-trips.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct ReducedChart {
+    /// Solver-Y sources of the generated state suffix, in projection order.
+    /// The retained prefix consists of physical states in every basis.
+    pub generated_state_sources: Vec<usize>,
     pub independent_y_indices: Vec<usize>,
     pub dependent_y_indices: Vec<usize>,
     pub trial_rcond: f64,
@@ -258,8 +263,9 @@ impl Serialize for ReducedChart {
         // byte-identical, while non-self-describing formats (bincode) retain
         // every field so a positional round-trip reads back the same layout.
         let omit_plan = serializer.is_human_readable() && self.plan.is_none();
-        let field_count = if omit_plan { 4 } else { 5 };
+        let field_count = if omit_plan { 5 } else { 6 };
         let mut state = serializer.serialize_struct("ReducedChart", field_count)?;
+        state.serialize_field("generated_state_sources", &self.generated_state_sources)?;
         state.serialize_field("independent_y_indices", &self.independent_y_indices)?;
         state.serialize_field("dependent_y_indices", &self.dependent_y_indices)?;
         state.serialize_field("trial_rcond", &self.trial_rcond)?;
@@ -1204,7 +1210,7 @@ pub struct StructuredDiscreteTargetMap {
 }
 
 impl DiscreteSolveSystem {
-    /// The periodic clocks that own one event-iteration run, sorted and
+    /// Borrow the periodic clocks of one event-iteration run, sorted and
     /// distinct; empty for a run that iterates with the event (SPEC_0044
     /// ME-EVENT-006). A guarded `when`/`elsewhen` over different periodic
     /// clocks is owned by each. Clock-owned runs advance their `previous()`
@@ -1213,7 +1219,7 @@ impl DiscreteSolveSystem {
     pub fn event_iteration_run_clocks(
         &self,
         run: &EventIterationRun,
-    ) -> Result<Vec<PeriodicClockId>, &'static str> {
+    ) -> Result<&[PeriodicClockId], &'static str> {
         match run.owner {
             EventIterationOwner::Partitioned {
                 first_partition,
@@ -1227,7 +1233,7 @@ impl DiscreteSolveSystem {
         &self,
         first_partition: usize,
         partition_count: usize,
-    ) -> Result<Vec<PeriodicClockId>, &'static str> {
+    ) -> Result<&[PeriodicClockId], &'static str> {
         if partition_count == 0 {
             return Err("event-iteration partition owner is empty");
         }
@@ -1251,23 +1257,23 @@ impl DiscreteSolveSystem {
     fn event_iteration_leaf_clock(
         &self,
         owner: EventIterationOwner,
-    ) -> Result<Vec<PeriodicClockId>, &'static str> {
+    ) -> Result<&[PeriodicClockId], &'static str> {
         match owner {
-            EventIterationOwner::Hold => Ok(Vec::new()),
+            EventIterationOwner::Hold => Ok(&[]),
             EventIterationOwner::ScalarRows { start_row } => self
                 .clock_owners
                 .get(start_row)
-                .map(|clock| clock.iter().copied().collect())
+                .map(Option::as_slice)
                 .ok_or("event-iteration scalar owner clock is out of bounds"),
             EventIterationOwner::StructuredUpdate { update_index } => self
                 .structured_updates
                 .get(update_index)
-                .map(|update| update.clock_owner.into_iter().collect())
+                .map(|update| update.clock_owner.as_slice())
                 .ok_or("event-iteration structured owner clock is out of bounds"),
             EventIterationOwner::GuardedAssignment { program_index, .. } => self
                 .guarded_assignments
                 .get(program_index)
-                .map(|program| program.clock_owners().to_vec())
+                .map(|program| program.clock_owners())
                 .ok_or("event-iteration guarded owner clock is out of bounds"),
             EventIterationOwner::EventTransaction {
                 program_index,
@@ -1276,7 +1282,7 @@ impl DiscreteSolveSystem {
                 .event_transactions
                 .get(program_index)
                 .and_then(|transaction| transaction.targets().get(target_index))
-                .map(|target| target.clock_owner().into_iter().collect())
+                .map(|target| target.clock_owners())
                 .ok_or("event-iteration transaction owner clock is out of bounds"),
             EventIterationOwner::Partitioned { .. } => {
                 Err("event-iteration partitions cannot contain partitioned owners")

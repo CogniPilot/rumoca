@@ -173,6 +173,28 @@ equation
   i = a.mark;
 end RetainedSwitch;
 
+function splitScale
+  input Real gate;
+  input Real fraction;
+  output Scale result;
+algorithm
+  if gate > 0.05 then
+    result.factor := (1.0 - fraction) * (1.0 + gate);
+  else
+    result.factor := 1.0 - fraction;
+  end if;
+  result.length := gate;
+  assert(fraction <= 1.0, "fraction exceeds one");
+end splitScale;
+
+model SplitCoefficient
+  parameter Real n = 0.5;
+  Scale a = splitScale(time, n);
+  Real y;
+equation
+  der(y) * a.factor = time - y;
+end SplitCoefficient;
+
 "#;
 
 fn returned_coefficient(model: &str, length: f64) -> Result<Vec<(String, f64)>, String> {
@@ -235,6 +257,30 @@ fn continuous_returned_field_requires_agreement_of_all_reachable_assignments() {
 }
 
 #[test]
+fn closed_instance_proves_exact_cancellation_in_a_continuous_record_owner() {
+    let model = "SplitCoefficient";
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(RETURNED_COEFFICIENT, "SplitCoefficient.mo")
+        .unwrap();
+    let bind = |fraction| {
+        rumoca_phase_structural::bind_instance_parameters(&compiled.dae, |name| {
+            (name == "n").then_some(fraction)
+        })
+        .unwrap()
+    };
+    assert!(bind(1.0_f64.next_down()).is_none());
+    assert_eq!(bind(1.0).unwrap().1, ["n"]);
+    assert!(bind(1.0_f64.next_up()).is_none());
+
+    let values = returned_coefficient(model, 1.0).unwrap();
+    for (name, expected) in [("y", 0.1), ("a.length", 0.1), ("a.factor", 0.0)] {
+        let (_, actual) = values.iter().find(|(key, _)| key == name).unwrap();
+        assert!((actual - expected).abs() < 1e-9, "{name}={actual}");
+    }
+}
+
+#[test]
 fn closed_coefficient_instances_use_their_own_parameters_in_both_directions() {
     for product in ["a.factor * j", "j * a.factor"] {
         let source = RETURNED_COEFFICIENT
@@ -279,4 +325,53 @@ fn a_zero_instance_keeps_the_record_call_and_its_assertions() {
         .unwrap();
     let error = simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default()).unwrap_err();
     assert!(error.to_string().contains("negative length"), "{error}");
+}
+
+#[test]
+fn a_retained_scalar_call_can_remove_a_derivative_only_for_the_zero_instance() {
+    let source = r#"model Capacitor
+  function capacitance
+    input Real nominal;
+    input Real voltage;
+    output Real c;
+  algorithm
+    c := if voltage < 0 then nominal/(1-voltage) else nominal*(1+voltage);
+  end capacitance;
+  parameter Real fraction = 1;
+  Real v(start=0), i, c;
+equation
+  c = capacitance(1-fraction, v);
+  i = c*der(v);
+  i = time-v;
+end Capacitor;"#;
+    let compiled = Compiler::new()
+        .model("Capacitor")
+        .compile_str(source, "Capacitor.mo")
+        .unwrap();
+    let bind = |fraction| {
+        rumoca_phase_structural::bind_instance_parameters(&compiled.dae, |name| {
+            (name == "fraction").then_some(fraction)
+        })
+        .unwrap()
+    };
+    assert!(bind(1.0_f64.next_down()).is_none());
+    assert!(bind(1.0_f64.next_up()).is_none());
+    assert_eq!(bind(1.0).unwrap().1, ["fraction"]);
+    let result = simulate_dae_with_diagnostics(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            dt: Some(0.1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(result.times.last(), Some(&1.0));
+    for name in ["c", "i", "v"] {
+        let column = result.names.iter().position(|n| n == name).unwrap();
+        for (&time, &actual) in result.times.iter().zip(&result.data[column]) {
+            let expected = if name == "v" { time } else { 0.0 };
+            assert!((actual - expected).abs() < 1e-12, "{name} at {time}");
+        }
+    }
 }

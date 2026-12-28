@@ -6,19 +6,16 @@ use super::gate::{
 };
 use clap::Parser;
 use std::path::Path;
-use std::process::Command;
 
 /// Run `git` in `repo` with a fixed identity, asserting success.
 fn git(repo: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
+    let output = xtask::git_at(repo)
         .args([
             "-c",
             "user.name=Gate Fixture",
             "-c",
             "user.email=gate@fixture.invalid",
         ])
-        .arg("-C")
-        .arg(repo)
         .args(args)
         .output()
         .expect("git runs");
@@ -52,6 +49,7 @@ fn a_snapshot_holds_the_committed_tree_and_links_the_shared_caches() {
         &repo.path().join("crates/alpha/uncommitted.rs"),
         "// not in HEAD\n",
     );
+    git(repo.path(), &["add", "-A"]);
     assert_eq!(resolve_rev(repo.path(), "HEAD").unwrap(), head);
     assert!(resolve_rev(repo.path(), "no-such-revision").is_err());
 
@@ -63,6 +61,9 @@ fn a_snapshot_holds_the_committed_tree_and_links_the_shared_caches() {
     }
     assert!(snapshot.join("crates/alpha/Cargo.toml").is_file());
     assert!(!snapshot.join("crates/alpha/uncommitted.rs").exists());
+    xtask::run_path_case_check(&snapshot).expect("lint can enumerate the archived revision");
+    assert_eq!(git(&snapshot, &["ls-files"]), "crates/alpha/Cargo.toml");
+    assert!(git(repo.path(), &["ls-files"]).contains("uncommitted.rs"));
 
     let root = work.path().join("root");
     std::fs::create_dir_all(root.join("target/msl")).unwrap();

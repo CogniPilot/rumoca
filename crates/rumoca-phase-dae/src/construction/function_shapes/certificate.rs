@@ -310,6 +310,7 @@ fn whole_value_shape(
         .chain(expression_rules::whole_array_assignments(
             statements,
             &value.name,
+            values,
         ));
     let mut proven = None;
     for source in sources {
@@ -357,16 +358,60 @@ fn ordinary_call_result_shape(
     let Some(callee) = flat.functions.get(name.var_name()) else {
         return Ok(None);
     };
-    let (call, certificate) = certify_result_call(analysis, callee, name, args, values, *span)?;
-    Ok(Some(call_result_shape(
+    projected_result(flat, analysis, callee, name, args, values, *span).map(Some)
+}
+
+fn projected_result(
+    flat: &flat::Model,
+    analysis: &FunctionShapeAnalysis,
+    callee: &rumoca_core::Function,
+    name: &rumoca_core::Reference,
+    args: &[Expression],
+    values: &ShapeEnvironment,
+    span: Span,
+) -> Result<FunctionValueShape, CertificateError> {
+    let (call, certificate) =
+        certify_result_call(flat, analysis, callee, name, args, values, span)?;
+    Ok(call_result_shape(
         certificate.results.first(),
         &call.prefix,
         name,
-        *span,
-    )?))
+        span,
+    )?)
+}
+
+/// The caller's shape is needed before its body can issue call occurrences.
+/// Project each nested call using the ordinary expression rules, suspending
+/// the caller on the first result that still needs a certificate.
+fn argument_shape(
+    flat: &flat::Model,
+    analysis: &FunctionShapeAnalysis,
+    expression: &Expression,
+    values: &ShapeEnvironment,
+) -> Result<FunctionValueShape, CertificateError> {
+    expression_value_shape(
+        expression,
+        values,
+        &mut |name, args, constructor, scope, span| {
+            if constructor {
+                return Ok(FunctionValueShape::Fixed(
+                    analysis.constructor_expression_shape(name, span)?,
+                ));
+            }
+            if enumeration_conversion(flat, name, args, span)?.is_some() {
+                return Ok(FunctionValueShape::Fixed(Vec::new()));
+            }
+            let callee = flat
+                .functions
+                .get(name.var_name())
+                .ok_or_else(|| ToDaeError::unresolved_reference(name.as_str(), span))?;
+            projected_result(flat, analysis, callee, name, args, scope, span)
+        },
+    )
 }
 
 fn certify_result_call<'analysis>(
+    flat: &flat::Model,
     analysis: &'analysis FunctionShapeAnalysis,
     callee: &rumoca_core::Function,
     name: &rumoca_core::Reference,
@@ -383,7 +428,7 @@ fn certify_result_call<'analysis>(
     reject_function_partial_application(Some(callee.inputs.len()), name, args, span)?;
     let inputs = args
         .iter()
-        .map(|argument| analysis.value_shape(argument, values))
+        .map(|argument| argument_shape(flat, analysis, argument, values))
         .collect::<Result<Vec<_>, _>>()?;
     let input_values = analysis.proven_input_values(name.var_name(), args, values);
     let call = project_regular_call(name, callee, &inputs, &input_values, span)?;
@@ -429,7 +474,7 @@ fn record_binding_result(
     if output.type_def_id != value.type_def_id {
         return Err(shape_error(value, "the call returns a different record type").into());
     }
-    let (_, certificate) = certify_result_call(analysis, callee, name, args, values, *span)?;
+    let (_, certificate) = certify_result_call(flat, analysis, callee, name, args, values, *span)?;
     let mut returned = HashMap::new();
     for (path, parent, field) in fields {
         if !has_colon(field) {

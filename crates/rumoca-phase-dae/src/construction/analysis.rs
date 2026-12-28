@@ -85,7 +85,7 @@ pub(super) use delays::DelayPlan;
 use delays::analyze_delays;
 pub(super) use derived_parameters::DerivedParameterPlan;
 use derived_parameters::analyze_derived_parameters;
-use discrete_values::analyze_discrete_value_topology;
+use discrete_values::{CurrentEquations, analyze_discrete_value_topology};
 pub(super) use discrete_values::{DiscreteValueTopologyPlan, TargetOrder};
 pub(super) use equation_partitions::DiscreteConnectionRanks;
 pub(super) use equation_partitions::{
@@ -167,7 +167,7 @@ pub(super) use model_algorithm_calls::{
 };
 use model_algorithm_calls::{analyze_event_function_calls, analyze_when_function_calls};
 use model_algorithm_statements::validate_model_algorithm;
-pub(super) use model_algorithm_statements::{collect_algorithm_writes, names_overlap};
+pub(super) use model_algorithm_statements::{WhenWrites, collect_algorithm_writes, names_overlap};
 use model_algorithms::analyze_model_algorithm;
 pub(super) use model_algorithms::{ModelAlgorithmPlan, ModelEventTensorLoopPlan};
 pub(super) use model_algorithms::{
@@ -750,8 +750,8 @@ pub(super) fn analyze_prepared_model(
             (prepared, bindings)
         }
     };
-    let (prepared, unevaluated_calls) = unevaluated_calls::split_unevaluated_calls(prepared);
-    let mut analysis = analyze_with_bindings(prepared.as_ref(), Some(bindings), options)?;
+    let (mut prepared, unevaluated_calls) = unevaluated_calls::split_unevaluated_calls(prepared);
+    let mut analysis = analyze_with_bindings(&mut prepared, Some(bindings), options)?;
     analysis.unevaluated_calls = unevaluated_calls;
     Ok((prepared, analysis))
 }
@@ -810,7 +810,11 @@ fn fold_structural_call_bindings<'flat>(
 
 #[cfg(test)]
 pub(super) fn analyze(flat: &flat::Model) -> Result<Analysis, ToDaeError> {
-    analyze_with_bindings(flat, None, crate::ToDaeOptions::default())
+    analyze_with_bindings(
+        &mut Cow::Borrowed(flat),
+        None,
+        crate::ToDaeOptions::default(),
+    )
 }
 
 // SPEC_0021: Exception - ToDAE analysis entry point assembling every Analysis field
@@ -819,10 +823,11 @@ pub(super) fn analyze(flat: &flat::Model) -> Result<Analysis, ToDaeError> {
     reason = "the ToDAE analysis entry point runs each ordered pass once and assembles its result"
 )]
 fn analyze_with_bindings(
-    flat: &flat::Model,
+    prepared: &mut Cow<'_, flat::Model>,
     prepared_bindings: Option<ParameterBindings>,
     options: crate::ToDaeOptions,
 ) -> Result<Analysis, ToDaeError> {
+    let flat = prepared.as_ref();
     validate_source_model(flat)?;
     // Fold the parameter fixed point before shape analysis: MLS §12.2 array
     // dimensions can depend on the settled parameter values from MLS §4.5.
@@ -837,12 +842,14 @@ fn analyze_with_bindings(
     // Structural selection can change the initial equation that determines
     // a deferred parameter. Refresh that evidence for the selected equations.
     register_deferred_parameters(flat, &mut constants);
+    let clocks = analyze_clocks(flat, &constants)?;
+    clocks::discretize(prepared, &clocks, &constants)?;
+    let flat = prepared.as_ref();
     let (mut function_shapes, templates, record_array_fields) =
         analyze_selected_shape_owners(flat, &constants, &evaluable, options)?;
     let function_plans = validate_functions(flat, &function_shapes)?;
     let record_equations = analyze_record_equation_sets(flat, function_shapes.model_values())?;
     let expression_support = analyze_expression_support(flat, &constants, &templates)?;
-    let clocks = analyze_clocks(flat, &constants)?;
     let ModelRoles {
         states,
         variables: mut roles,
@@ -853,6 +860,7 @@ fn analyze_with_bindings(
     apply_derived_parameter_roles(&derived_parameters.plans, &mut roles, &mut expression_roles);
     let clock_domains =
         analyze_clocked_partitions(flat, &clocks, &constants, &mut roles, &mut expression_roles)?;
+    clock_domains.require_discrete_equations(flat)?;
     let history_operators = analyze_history_operators(flat, &roles, &templates)?;
     let multi_output_equations =
         analyze_multi_output_equation_sets(flat, &expression_roles, &states, &function_shapes)?;
@@ -882,14 +890,18 @@ fn analyze_with_bindings(
         when_elements::validate_chain(flat, chain, &when_function_calls)?;
     }
     discrete_real_ownership::validate_declared_discrete_real(flat)?;
-    let (discrete_connection_ranks, aggregate_discrete_connections, discrete_value_topology) =
-        analyze_discrete_connections(
-            flat,
-            &templates,
-            &roles,
-            &record_equations.continuous,
-            &when_function_calls,
-        )?;
+    let discrete_connection_ranks = discrete_connection_ranks(flat, &roles);
+    let aggregate_discrete_connections =
+        aggregate_discrete_connections(flat, &roles, &discrete_connection_ranks)?;
+    let (discrete_value_topology, current_equations) = analyze_discrete_value_topology(
+        flat,
+        &templates,
+        &roles,
+        &discrete_connection_ranks,
+        &aggregate_discrete_connections,
+        &record_equations.continuous,
+        &when_function_calls,
+    )?;
     let initial = analyze_initial_owners(
         flat,
         &roles,
@@ -899,7 +911,7 @@ fn analyze_with_bindings(
         },
         &states,
         &constants,
-        function_shapes.model_values(),
+        &current_equations,
         &mut sample_lattices,
     )?;
     let balance = analyze_source_balance(SourceBalanceAnalysisInput {
@@ -1237,21 +1249,19 @@ fn analyze_initial_owners(
     assertions: AssertionScope<'_>,
     states: &HashSet<VarName>,
     constants: &EvalContext,
-    shapes: &ShapeEnvironment,
+    current_equations: &CurrentEquations<'_>,
     sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<InitialOwners, ToDaeError> {
-    let mut algorithms = analyze_initial_algorithm_owners(
-        flat,
-        assertions,
-        states,
-        constants,
-        shapes,
-        sample_lattices,
-    )?;
+    let mut algorithms =
+        analyze_initial_algorithm_owners(flat, assertions, states, constants, sample_lattices)?;
     // A definition can read an enumeration literal, just as an initial
     // algorithm can. Only the expression scope contains those declarations.
-    let discrete_equation_rows =
-        claim_initial_discrete_equations(flat, assertions.roles, &mut algorithms.discrete_values)?;
+    let discrete_equation_rows = claim_initial_discrete_equations(
+        flat,
+        assertions.roles,
+        current_equations,
+        &mut algorithms.discrete_values,
+    )?;
     let parameter_equations = initial_parameter_equations::analyze(flat, roles)?;
     Ok(InitialOwners {
         algorithms,
@@ -1300,34 +1310,6 @@ fn validate_source_model(flat: &flat::Model) -> Result<(), ToDaeError> {
     validate_impure_call_contexts(flat)
 }
 
-fn analyze_discrete_connections(
-    flat: &flat::Model,
-    templates: &TemplateSelection,
-    roles: &HashMap<VarName, PlannedRole>,
-    record_equations: &HashMap<usize, RecordEquationPlan>,
-    when_function_calls: &HashMap<WhenFunctionCallKey, ModelEventFunctionCallPlan>,
-) -> Result<
-    (
-        DiscreteConnectionRanks,
-        AggregateDiscreteConnections,
-        DiscreteValueTopologyPlan,
-    ),
-    ToDaeError,
-> {
-    let ranks = discrete_connection_ranks(flat, roles);
-    let aggregates = aggregate_discrete_connections(flat, roles, &ranks)?;
-    let topology = analyze_discrete_value_topology(
-        flat,
-        templates,
-        roles,
-        &ranks,
-        &aggregates,
-        record_equations,
-        when_function_calls,
-    )?;
-    Ok((ranks, aggregates, topology))
-}
-
 impl Analysis {
     /// Prove the MLS §3.7.4.5 Rule 1 / Rule 2 replacements over the model
     /// equation rows, completing the plan [`analyze`] leaves empty.
@@ -1358,25 +1340,11 @@ fn analyze_clocked_partitions(
     roles: &mut HashMap<VarName, PlannedRole>,
     expression_roles: &mut HashMap<VarName, PlannedRole>,
 ) -> Result<ClockDomainAnalysis, ToDaeError> {
-    let domains = clocks::analyze_clock_domains(
-        flat,
-        roles,
-        &clocks.plans,
-        &clocks.equation_rows,
-        &clocks.sampled_targets,
-        constants,
-    )?;
+    let domains = clocks::analyze_clock_domains(flat, roles, clocks, constants)?;
     if !apply_clocked_partition_roles(flat, &domains.coordinate_owners, roles, expression_roles)? {
         return Ok(domains);
     }
-    clocks::analyze_clock_domains(
-        flat,
-        roles,
-        &clocks.plans,
-        &clocks.equation_rows,
-        &clocks.sampled_targets,
-        constants,
-    )
+    clocks::analyze_clock_domains(flat, roles, clocks, constants)
 }
 
 fn analyze_model_algorithms(
@@ -1612,13 +1580,17 @@ fn analyze_initial_algorithm_owners(
     assertion_scope: AssertionScope<'_>,
     states: &HashSet<VarName>,
     constants: &EvalContext,
-    shapes: &ShapeEnvironment,
     sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<InitialAlgorithmAnalysis, ToDaeError> {
     // The replay reads initialization values, where MLS §4.9.5 makes an
     // enumeration literal an ordinary value, so it takes the expression roles.
-    let initial_algorithms =
-        analyze_initial_algorithms(flat, assertion_scope.roles, states, constants, shapes)?;
+    let initial_algorithms = analyze_initial_algorithms(
+        flat,
+        assertion_scope.roles,
+        states,
+        constants,
+        assertion_scope.enumeration_literals,
+    )?;
     validate_assertions(
         flat.assert_equations
             .iter()

@@ -209,19 +209,19 @@ pub use model::{
     FunctionParameterView, FunctionPurity, FunctionReservation, FunctionScopeRelation,
     FunctionScopeView, FunctionSignature, FunctionStatementView, FunctionStatements,
     FunctionValueRole, FunctionValueView, FunctionView, Functions, InitializationOwnerView,
-    InputVariability, ModelArm, ModelConditional, ModelConditionalView, NativeBodyView,
-    PartialRoot, PhysicalAttributes, QuotientReplayToken, RangeBoundView, RangeView,
-    RecordFieldLayout, ResidualEquationView, RuntimeQuotientOwnerKind, RuntimeQuotientOwnerView,
-    StringConversionFormatView, StructuredFamilyView, SubscriptView, SubscriptsView, UnitInterval,
-    ValueTypeOperands, ValueTypes, VariableAttributes, VariableCausality, VariableIdentity,
-    VariableOrigin, VariableReservation, VariableRole, VariableView, Variables,
-    broadcast_scalar_values,
+    InputVariability, ModelArm, ModelConditional, ModelConditionalKind, ModelConditionalView,
+    NativeBodyView, PartialRoot, PhysicalAttributes, QuotientReplayToken, RangeBoundView,
+    RangeView, RecordFieldLayout, ResidualEquationView, RuntimeQuotientOwnerKind,
+    RuntimeQuotientOwnerView, StringConversionFormatView, StructuredFamilyView, SubscriptView,
+    SubscriptsView, UnitInterval, ValueTypeOperands, ValueTypes, VariableAttributes,
+    VariableCausality, VariableIdentity, VariableOrigin, VariableReservation, VariableRole,
+    VariableView, Variables, broadcast_scalar_values,
 };
 pub use model_event_transactions::{
     ModelEventDefinition, ModelEventDefinitionView, ModelEventStep, ModelEventStepView,
     ModelEventTarget, ModelEventTransactionView, ModelEventTransactions,
 };
-pub use native_table::NativeTableOperator;
+pub use native_table::{NativeTableCall, NativeTableOperator};
 pub use provenance::{DaeGeneration, DaeProvenance, DaeProvenanceOrigin};
 pub use temporal::{
     DelayCoordinate, DelayOperation, DelayView, PositiveParameter, PositiveParameterView,

@@ -112,7 +112,8 @@ impl<'target> ModelConditionalReplay<'target> {
                 span: owner.provenance().span(),
             },
         )?;
-        rebuilt[source_id.index() as usize] = Some(target.finish_model_conditional(token, values)?);
+        rebuilt[source_id.index() as usize] =
+            Some(target.finish_model_selection(token, values, owner.kind())?);
         Ok(Some(owner.provenance()))
     }
 

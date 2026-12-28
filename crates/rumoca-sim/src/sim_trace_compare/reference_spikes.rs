@@ -62,18 +62,24 @@ pub(super) fn isolated_spikes(times: &[f64], values: &[Option<f64>]) -> Vec<usiz
             if !(times[k - 1] < times[k] && times[k] < times[k + 1]) {
                 return false;
             }
-            let (from_prev, from_next) = (here - prev, here - next);
-            if from_prev.signum() != from_next.signum() {
-                return false;
-            }
-            let scale = prev
-                .abs()
-                .max(next.abs())
-                .max((next - prev).abs())
-                .max(magnitude);
-            scale > 0.0 && from_prev.abs().min(from_next.abs()) > SPIKE_RATIO * scale
+            isolated_peak(prev, here, next, magnitude)
         })
         .collect()
+}
+
+/// A value separated from both neighbours and the bulk of the reference.
+/// Its time coordinates distinguish a lone sample from a two-sided event.
+pub(super) fn isolated_peak(prev: f64, here: f64, next: f64, magnitude: f64) -> bool {
+    let (from_prev, from_next) = (here - prev, here - next);
+    if from_prev.signum() != from_next.signum() {
+        return false;
+    }
+    let scale = prev
+        .abs()
+        .max(next.abs())
+        .max((next - prev).abs())
+        .max(magnitude);
+    scale > 0.0 && from_prev.abs().min(from_next.abs()) > SPIKE_RATIO * scale
 }
 
 /// Whether time `t` lies within one sample of any of `spikes` (open on the

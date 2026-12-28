@@ -9,7 +9,7 @@
 //! `p0 = 1.5` here where the consistent start is `p0 = v = 3`.
 
 use rumoca::Compiler;
-use rumoca_sim::{SimOptions, simulate_dae_with_diagnostics};
+use rumoca_sim::{SimOptions, simulate_dae_with_diagnostics, take_repeated_start_solves};
 
 fn first(source: &str, model: &str, names: &[&str]) -> Vec<f64> {
     let compiled = Compiler::new()
@@ -80,4 +80,37 @@ equation
 end HeldState;";
     let values = first(source, "HeldState", &["u0", "v", "x"]);
     assert_eq!(values, vec![3.0, 3.0, 3.0], "u0, v, x at the start");
+}
+
+/// The run reports that it solved the start again, and which declared value
+/// had moved. A model whose start settles in one solve reports nothing.
+#[test]
+fn a_start_solved_again_is_reported_with_the_value_that_moved() {
+    let source = "
+model Reported
+  parameter Real p0(fixed = false);
+  discrete Real u0(start = 0);
+  Real x(start = 0, fixed = true);
+initial equation
+  p0 = u0 + 1;
+equation
+  der(x) = p0;
+  when initial() then
+    u0 = 3;
+  end when;
+end Reported;";
+    drop(take_repeated_start_solves());
+    assert_eq!(first(source, "Reported", &["u0"]), vec![3.0]);
+    let repeated = take_repeated_start_solves().expect("the start was solved again");
+    assert!(repeated.count > 0);
+    assert_eq!(repeated.moved, ["u0"]);
+
+    let settled = "
+model Settled
+  Real x(start = 1, fixed = true);
+equation
+  der(x) = -x;
+end Settled;";
+    assert_eq!(first(settled, "Settled", &["x"]), vec![1.0]);
+    assert_eq!(take_repeated_start_solves(), None);
 }

@@ -6,6 +6,8 @@ use std::rc::Rc;
 
 use rumoca_ir_solve as solve;
 
+use crate::runtime::projection::SparseNewtonCache;
+
 use super::{
     CompiledSolveExpression, CompiledSolveJacobianExpression, ProgramAnalysis,
     SolveExecutionBackend,
@@ -117,6 +119,7 @@ impl BlockKernels {
 pub(super) fn block_kernels(
     sources: &BlockKernelSources<'_>,
     backend: Option<&dyn SolveExecutionBackend>,
+    caches: &mut [RefCell<SparseNewtonCache>],
 ) -> Box<[Option<Rc<BlockKernels>>]> {
     let residual_source = LazyCell::new(|| kernel_source(sources.residual));
     let jacobian_source = LazyCell::new(|| sources.jacobian_v.and_then(kernel_source));
@@ -132,7 +135,11 @@ pub(super) fn block_kernels(
                 return None;
             }
             let residual = residual_source.as_ref().and_then(|source| {
-                Entry::prepare(source.for_rows(&block.rows)?, |programs| {
+                let programs = source.for_rows(&block.rows)?;
+                if let Some(cache) = caches.get_mut(index) {
+                    cache.get_mut().prepare_affine_replay(&programs, block);
+                }
+                Entry::prepare(programs, |programs| {
                     backend.compile_expression_batch(programs).ok().flatten()
                 })
             });

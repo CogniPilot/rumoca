@@ -48,7 +48,13 @@ fn reinitialization_reuses_only_the_structure_when_the_equation_changes() {
     let next = Scalar(|_t, x| -10.0 * x, -10.0);
     let mut calls = Equations::new(&next, &mut test.work);
     test.method
-        .restart(&mut calls, 0.1, &[2.0], MeNumericalFailure::Construction)
+        .restart(
+            &mut calls,
+            0.1,
+            &[2.0],
+            &[1.0],
+            MeNumericalFailure::Construction,
+        )
         .unwrap();
     assert_eq!(calls.counts.jacobian_products, before.jacobian_products + 1);
     assert_eq!(test.method.history.regular_steps, 0);

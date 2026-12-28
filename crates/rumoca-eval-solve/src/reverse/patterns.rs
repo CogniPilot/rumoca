@@ -13,7 +13,6 @@ macro_rules! scalar_ops {
             | LinearOp::LoadIndexedSeed { .. }
             | LinearOp::TableBounds { .. }
             | LinearOp::TableLookup { .. }
-            | LinearOp::TableLookupSlope { .. }
             | LinearOp::TableNextEvent { .. }
             | LinearOp::RandomInitialState { .. }
             | LinearOp::RandomResult { .. }

@@ -7,7 +7,7 @@ use rumoca_solver::fmi_me::numerical_observation::{ConstructionPurpose, Settings
 
 use super::{
     BDF_INTEGRATOR, BuildSimulationTimings, PreparedSimulation, SimError, SimFailureStage,
-    SimulationDiagnosticError, build_simulation_artifact,
+    SimulationDiagnosticError, build_simulation_artifact, selected_factory,
 };
 use crate::me_backend::{batch_options, plugin_for_host_with_observation};
 use crate::solve_lowering::{SimulationInstance, finish_runtime_fmi_artifact};
@@ -76,7 +76,7 @@ pub(crate) fn simulate_prepared_with_schedule(
     let (plugin, host_writer) = crate::me_backend::plugin_for_host_with_work_counts(
         &host,
         &prepared.opts,
-        BDF_INTEGRATOR,
+        selected_factory(prepared.opts.solver_mode),
         observation,
         ConstructionPurpose::SelectedRun,
         Some(work.clone()),

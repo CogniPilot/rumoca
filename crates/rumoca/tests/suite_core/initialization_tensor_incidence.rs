@@ -513,6 +513,67 @@ end DiscreteInitialAlgebraic;
     }
 }
 
+// The two fixed measurements carry only the sum. Both authored rows
+// are necessary to recover the difference and the third state (MLS §8.6).
+const SHARED_MEASUREMENT: &str = r#"
+model InitialBasis
+ Real x;
+ Real y;
+ Real z;
+ Real s;
+ Real a(fixed=true,start=2);
+ Real b(fixed=true,start=4);
+initial equation
+ x+y+z=4;
+ x-y+z=3;
+equation
+ der(x)=-x;
+ der(y)=-y;
+ der(z)=-z;
+ s=x+y;
+ a=s;
+ b=2*s;
+end InitialBasis;
+"#;
+
+#[test]
+fn a_shared_algebraic_observation_can_determine_only_one_initial_unknown() {
+    for source in [
+        SHARED_MEASUREMENT.to_owned(),
+        SHARED_MEASUREMENT.replace("x+y+z=4;\n x-y+z=3;", "x-y+z=3;\n x+y+z=4;"),
+    ] {
+        check_trace(
+            &source,
+            "InitialBasis",
+            &[("x", 1.5), ("y", 0.5), ("z", 2.0), ("a", 2.0), ("b", 4.0)],
+        );
+    }
+}
+
+#[test]
+fn both_fixed_observations_must_hold_after_initial_projection() {
+    let source = SHARED_MEASUREMENT.replace("start=4", "start=5");
+    let compiled = Compiler::new()
+        .model("InitialBasis")
+        .compile_str(&source, "InitialBasis.mo")
+        .unwrap();
+    for solver_mode in [SimSolverMode::Bdf, SimSolverMode::RkLike] {
+        let error = simulate_dae_with_diagnostics(
+            &compiled.dae,
+            &SimOptions {
+                solver_mode,
+                t_end: 0.05,
+                ..Default::default()
+            },
+        )
+        .expect_err("the same sum cannot be both 2 and 2.5");
+        assert!(
+            error.to_string().contains("initial variable projection"),
+            "{error}"
+        );
+    }
+}
+
 fn check_matrix_initialization(initial_equations: &str) {
     // MLS §8.6 solves every initial equation, including derivatives, over
     // the scalar coordinates of the compact matrix declaration.

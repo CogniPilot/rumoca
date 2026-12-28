@@ -219,13 +219,8 @@ pub(crate) struct Context {
     /// body and the family records which owner reads its template instead
     /// (`flat::FamilyInteriors`).
     pub materialize_structured_families: bool,
-    /// Checked occurrence-scoped evidence for parameter-variability families. Its
-    /// private representation prevents equation lowering from manufacturing a proof
-    /// from display names.
-    pub param_variability_families: crate::param_variability::ParameterVariabilityFamilies,
-    /// Checked occurrence-scoped evidence for continuous algebraic family
-    /// targets (SPEC_0043 §6c).
-    pub continuous_algebraic_targets: crate::continuous_algebraic::ContinuousAlgebraicTargets,
+    /// Checked declaration occurrences for structured family interiors (SPEC_0043 §6c).
+    pub family_proofs: crate::family_proofs::FamilyProofs,
 }
 
 /// One input of a record constructor (MLS 3.7 §12.6).

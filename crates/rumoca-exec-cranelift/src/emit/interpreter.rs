@@ -598,9 +598,9 @@ fn execute_general_op(
                 .map_err(|error| table_compile_error(operation, table_id, None, error))?;
             set_reg_value(regs, dst as usize, value);
         }
-        LinearOp::TableLookup { .. }
-        | LinearOp::TableLookupSlope { .. }
-        | LinearOp::TableNextEvent { .. } => execute_general_table_op(regs, op, external_tables)?,
+        LinearOp::TableLookup { .. } | LinearOp::TableNextEvent { .. } => {
+            execute_general_table_op(regs, op, external_tables)?
+        }
         LinearOp::RandomInitialState { .. }
         | LinearOp::RandomResult { .. }
         | LinearOp::RandomState { .. }
@@ -1089,6 +1089,7 @@ fn execute_general_table_op(
 ) -> Result<(), CompileError> {
     match op {
         LinearOp::TableLookup {
+            quantity,
             dst,
             table_id,
             column,
@@ -1097,23 +1098,9 @@ fn execute_general_table_op(
             let table_id = read_reg_value(regs, table_id as usize);
             let column = read_reg_value(regs, column as usize);
             let input = read_reg_value(regs, input as usize);
-            let value = eval_table_lookup_value_in(table_id, column, input, external_tables)
+            let value = quantity
+                .evaluate(table_id, column, input, external_tables)
                 .map_err(|error| table_compile_error("lookup", table_id, Some(column), error))?;
-            set_reg_value(regs, dst as usize, value);
-        }
-        LinearOp::TableLookupSlope {
-            dst,
-            table_id,
-            column,
-            input,
-        } => {
-            let table_id = read_reg_value(regs, table_id as usize);
-            let column = read_reg_value(regs, column as usize);
-            let input = read_reg_value(regs, input as usize);
-            let value = eval_table_lookup_slope_value_in(table_id, column, input, external_tables)
-                .map_err(|error| {
-                    table_compile_error("lookup slope", table_id, Some(column), error)
-                })?;
             set_reg_value(regs, dst as usize, value);
         }
         LinearOp::TableNextEvent {

@@ -169,12 +169,14 @@ fn akima_value_and_slope_pullbacks_follow_the_actual_interpolant() {
         LoadY { dst: 0, index: 0 },
         Const { dst: 1, value: 1. },
         TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 2,
             table_id: 1,
             column: 1,
             input: 0,
         },
-        TableLookupSlope {
+        TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Slope,
             dst: 3,
             table_id: 1,
             column: 1,
@@ -236,6 +238,7 @@ fn a_missing_runtime_table_is_atomic_across_rows() {
             Const { dst: 0, value: 1. },
             LoadY { dst: 1, index: 0 },
             TableLookup {
+                quantity: rumoca_core::table_runtime::TableQuantity::Value,
                 dst: 2,
                 table_id: 0,
                 column: 0,

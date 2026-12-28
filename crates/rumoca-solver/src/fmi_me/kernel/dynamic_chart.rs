@@ -24,7 +24,7 @@ use rumoca_eval_solve::projection_policy::{
 use rumoca_ir_solve::{AlgebraicProjectionPlan, ComputeBlock, ContinuousSolveSystem, SolveModel};
 
 use crate::runtime::solve_ops::RuntimeSolveError;
-use crate::runtime::solve_runtime::{SolveRuntime, SolveRuntimeSnapshot};
+use crate::runtime::solve_runtime::SolveRuntimeSnapshot;
 
 use super::ActiveRuntime;
 
@@ -48,19 +48,16 @@ pub(super) struct KernelChart {
     pub(super) trial_rcond: f64,
     /// Index of this chart in the model's reduced chart set.
     set_index: usize,
-    /// The chart's runtime and state-binding rows, built on first use: an
+    /// The chart's runtime and physical state sources, built on first use: an
     /// alternate is needed only near a fold. Its runtime shares the primary's
     /// prepared and compiled programs and prepares only the replaced ones.
     built: OnceCell<BuiltChart>,
 }
 
-/// A chart's executable runtime and, per generated state coordinate, the
-/// implicit residual row whose value is the identity `state - source`:
-/// `state[k] - residual[binding_rows[k]]` recovers this chart's integrated
-/// source value for state coordinate `k`.
+/// Executable chart with the physical source of each integrated state.
 pub(super) struct BuiltChart {
     pub(super) runtime: Rc<ActiveRuntime>,
-    pub(super) binding_rows: Vec<usize>,
+    pub(super) state_sources: Vec<usize>,
     /// The nominal of each generated state coordinate under this chart: the
     /// scale of the source coordinate it integrates. A state whose source the
     /// chart shares with the primary basis keeps the primary's nominal.
@@ -72,7 +69,6 @@ pub(super) struct BuiltChart {
 pub(super) struct ReducedChartRuntimes {
     /// The primary runtime, whose model carries every chart's plan.
     primary: Rc<ActiveRuntime>,
-    state_count: usize,
     pub(super) charts: Vec<KernelChart>,
 }
 
@@ -98,7 +94,7 @@ impl ReducedChartRuntimes {
         Some(union)
     }
 
-    /// Chart `index`'s runtime and binding rows, built on first request.
+    /// Chart `index`'s runtime and state sources, built on first request.
     pub(super) fn built(&self, index: usize) -> Result<&BuiltChart, RuntimeSolveError> {
         let Some(chart) = self.charts.get(index) else {
             return Err(RuntimeSolveError::solve_ir(
@@ -124,22 +120,20 @@ impl ReducedChartRuntimes {
                 }
             }
         };
-        let binding_rows = runtime.implicit_state_binding_rows(
-            0.0,
-            &runtime.model().initial_y,
-            &runtime.model().parameters,
-            self.state_count,
-        )?;
-        let state_nominals = if index == 0 {
-            (0..self.state_count)
-                .map(|state| runtime.model().solver_variable_scale(state))
-                .collect()
-        } else {
-            alternate_state_nominals(self.built(0)?, &runtime, &binding_rows)?
-        };
+        let problem = &self.primary.model().problem;
+        let transfer = problem
+            .continuous
+            .reduced_chart_set
+            .state_transfer(chart.set_index, &problem.solve_layout)
+            .map_err(|error| RuntimeSolveError::solve_ir(error.to_string()))?;
+        let state_sources = transfer.sources().collect();
+        let state_nominals = transfer
+            .nominal_sources()
+            .map(|source| self.primary.model().solver_variable_scale(source))
+            .collect();
         Ok(chart.built.get_or_init(|| BuiltChart {
             runtime,
-            binding_rows,
+            state_sources,
             state_nominals,
         }))
     }
@@ -363,36 +357,6 @@ fn alternate_chart_model(model: &SolveModel, chart_index: usize) -> Option<Solve
     Some(alternate)
 }
 
-/// The state nominals of an alternate chart: a state whose binding row
-/// integrates another source than the primary's takes that source's scale;
-/// one that integrates the same source, or whose source is not a single
-/// coordinate, keeps the primary's nominal.
-fn alternate_state_nominals(
-    primary: &BuiltChart,
-    runtime: &SolveRuntime,
-    binding_rows: &[usize],
-) -> Result<Vec<f64>, RuntimeSolveError> {
-    binding_rows
-        .iter()
-        .enumerate()
-        .map(|(state, &row)| {
-            let source = runtime.binding_row_source(row, state)?;
-            let primary_source = primary
-                .binding_rows
-                .get(state)
-                .map(|&row| primary.runtime.binding_row_source(row, state))
-                .transpose()?
-                .flatten();
-            Ok(match source {
-                Some(source) if Some(source) != primary_source => {
-                    runtime.model().solver_variable_scale(source)
-                }
-                _ => primary.state_nominals[state],
-            })
-        })
-        .collect()
-}
-
 /// The slope geometry of one chart: the rows and unknowns of every projection
 /// block of its plan that reconstructs one of its folding coordinates, and the
 /// conditioning columns those unknowns span together with the group columns.
@@ -439,7 +403,6 @@ fn slope_geometry(
 /// primary basis alone.
 pub(super) fn build_reduced_charts(
     runtime: &Rc<ActiveRuntime>,
-    state_count: usize,
 ) -> Result<Option<ReducedChartRuntimes>, RuntimeSolveError> {
     let model = runtime.model();
     let chart_set = &model.problem.continuous.reduced_chart_set;
@@ -489,10 +452,9 @@ pub(super) fn build_reduced_charts(
     }
     let charts = ReducedChartRuntimes {
         primary: Rc::clone(runtime),
-        state_count,
         charts,
     };
-    // The primary is built now: its binding rows are checked at instantiation.
+    // The primary is built now: its state sources are checked at instantiation.
     charts.built(0)?;
     Ok(Some(charts))
 }

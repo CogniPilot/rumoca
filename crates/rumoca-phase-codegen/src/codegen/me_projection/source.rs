@@ -14,13 +14,9 @@ use crate::errors::CodegenError;
 pub(crate) trait RefreshSource {
     fn problem(&self) -> &solve::SolveProblem;
     fn artifacts(&self) -> &solve::SolveArtifacts;
-    fn pure_calls(&self) -> &solve::SolvePureCallTable;
     /// The finite positive characteristic scale of one solver variable, the
     /// scale the linked algebraic projection uses.
     fn solver_variable_scale(&self, index: usize) -> f64;
-    /// The initial solver vector and parameter values, the point at which the
-    /// linked kernel resolves each reduced chart's state-binding rows.
-    fn instantiation_point(&self) -> (&[f64], &[f64]);
     /// The dependency levels of the parameter bindings the kernel settles.
     fn parameter_binding_levels(&self) -> usize;
     /// Who orders the continuous-time evaluations of the rendered kernel.
@@ -57,14 +53,8 @@ impl RefreshSource for solve::fmi::FmiCCodegenView {
     fn artifacts(&self) -> &solve::SolveArtifacts {
         Self::artifacts(self)
     }
-    fn pure_calls(&self) -> &solve::SolvePureCallTable {
-        Self::pure_calls(self)
-    }
     fn solver_variable_scale(&self, index: usize) -> f64 {
         Self::solver_variable_scale(self, index)
-    }
-    fn instantiation_point(&self) -> (&[f64], &[f64]) {
-        Self::instantiation_point(self)
     }
     fn parameter_binding_levels(&self) -> usize {
         Self::parameter_binding_levels(self)
@@ -119,14 +109,8 @@ impl RefreshSource for AdmittedSolveModel<'_> {
     fn artifacts(&self) -> &solve::SolveArtifacts {
         &self.model.artifacts
     }
-    fn pure_calls(&self) -> &solve::SolvePureCallTable {
-        &self.model.pure_calls
-    }
     fn solver_variable_scale(&self, index: usize) -> f64 {
         self.model.solver_variable_scale(index)
-    }
-    fn instantiation_point(&self) -> (&[f64], &[f64]) {
-        (&self.model.initial_y, &self.model.parameters)
     }
     fn parameter_binding_levels(&self) -> usize {
         self.bindings.levels()

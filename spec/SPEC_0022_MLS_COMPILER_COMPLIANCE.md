@@ -36,12 +36,12 @@ This document catalogs the implicit and explicit contracts from the Modelica Lan
 | §4.13 SIM contracts | 796–810 | Simulation rules (10 contracts) |
 | §4.14 CLK contracts | 811–835 | Clock/synchronous rules (20 contracts) |
 | §4.15 STRM contracts | 836–853 | Stream connector rules (13 contracts) |
-| §4.16 SM contracts | 854–960 | State machine rules (8 contracts) + §4.16.1 Rumoca Phase 5 scope note |
-| §4.17 ANN contracts | 961–982 | Annotation rules (17 contracts) |
-| §4.18 UNIT contracts | 983–998 | Unit expression rules (9 contracts) |
-| §5. Contract Summary | 999–1024 | Category counts and totals |
-| §6. Compiler Phases | 1025–1074 | Phase input/output mapping |
-| §7. MLS Chapter Index | 1075–1102 | MLS chapter → contract category mapping |
+| §4.16 SM contracts | 854–975 | State machine rules (8 contracts) + §4.16.1 Rumoca Phase 5 scope note |
+| §4.17 ANN contracts | 976–997 | Annotation rules (17 contracts) |
+| §4.18 UNIT contracts | 998–1013 | Unit expression rules (9 contracts) |
+| §5. Contract Summary | 1014–1039 | Category counts and totals |
+| §6. Compiler Phases | 1040–1089 | Phase input/output mapping |
+| §7. MLS Chapter Index | 1090–1117 | MLS chapter → contract category mapping |
 
 ## Specification
 
@@ -931,10 +931,25 @@ areas.
   connection hub that carries the scalar clock connected to it; an element
   with no connected clock, or a clock array used other than through element
   connections, has no resolved schedule and is refused.
-- Not yet supported: `Clock(c, solverMethod)` discretized
-  partitions (§16.8.1), refused at construction when a clock-owned equation
-  contains `der()` so a partition is never integrated continuously; external C noise generators with Integer state
-  arrays (`Xorshift64star`).
+- Periodic `Clock(c, solverMethod)` partitions (§16.8) support scalar
+  `der(x) = f` with `ExplicitEuler` over arithmetic on clocked coordinates
+  and parameters, or `ImplicitEuler` when the tick equations are causal.
+  A scalar declaration or a statically selected element of an array can
+  supply the coordinate. Each coordinate has one rate and its own fixed
+  start or scalar initial equation. An invertible single-state output
+  constraint can also initialize a scalar declaration. Later ticks use
+  the previous or current slope respectively.
+- For `ExplicitEuler` a value equality to an independent state can
+  constrain another derivative coordinate. Equal slopes must determine
+  one input or one more dependent coordinate. In the latter case the
+  time derivative of the slope equality must determine one input by
+  scalar arithmetic. The supported smooth definitions use arithmetic
+  and `exp`. Only independent states advance. Original value constraints
+  and recovered algebraic equations apply at every tick, including the
+  first. Unresolved derivatives in a clocked partition are refused
+  before continuous integration.
+- Not yet supported: external C noise generators with Integer state arrays
+  (`Xorshift64star`).
 - State-machine support currently covers library-style `Modelica.StateGraph`
   models that lower as ordinary discrete/event equations, with
   `Modelica.StateGraph.Examples.ExecutionPaths` as the OMC-backed

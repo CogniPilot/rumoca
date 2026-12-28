@@ -8,9 +8,10 @@ mod torn_preparation;
 
 pub(super) use torn_preparation::TornSweepCache;
 
+#[cfg(test)]
+pub(super) use prepared_jacobian::projection_jacobian_source;
 pub(super) use prepared_jacobian::{
-    prepare_projection_jacobians, projection_jacobian_demand, projection_jacobian_source,
-    validate_projection_primal_source,
+    prepare_projection_jacobians, projection_jacobian_demand, projection_programs,
 };
 
 use crate::runtime::projection::{
@@ -1054,6 +1055,10 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         self.plan_validated
     }
 
+    fn projection_rollback(&self) -> Option<&RefCell<Vec<f64>>> {
+        Some(&self.runtime.scalar.projection_rollback)
+    }
+
     fn unlocalizable_guards(&self) -> &[solve::UnlocalizableGuard] {
         &self.runtime.model.problem.continuous.unlocalizable_guards
     }
@@ -1577,78 +1582,6 @@ impl ScalarExecutionView<'_> {
             })
             .collect()
     }
-
-    /// Evaluate selected implicit residual rows at `solver_y`.
-    pub fn evaluate_implicit_residual_rows(
-        &self,
-        t: f64,
-        solver_y: &[f64],
-        params: &[f64],
-        rows: &[usize],
-    ) -> Result<Vec<f64>, RuntimeSolveError> {
-        let model = self.reduced_chart_projection_model();
-        rows.iter()
-            .map(|&row| {
-                model
-                    .eval_implicit_residual_row(row, solver_y, params, t)?
-                    .ok_or_else(|| {
-                        RuntimeSolveError::solve_ir("implicit residual row has no scalar view")
-                    })
-            })
-            .collect()
-    }
-
-    /// The number of scalar implicit residual rows, i.e. the number of reduced
-    /// reconstruction targets the continuous projection drives to zero.
-    pub fn implicit_residual_row_count(&self) -> usize {
-        self.model.problem.continuous.implicit_row_targets.len()
-    }
-
-    /// The one solver-Y coordinate other than `state` that implicit residual
-    /// `row` reads, when it reads exactly one: the source coordinate a
-    /// state-binding row `state - source` integrates.
-    pub(crate) fn binding_row_source(&self, row: usize, state: usize) -> Option<usize> {
-        let source = self.scalar.implicit_scalar_rhs.source();
-        let (program, _) = source.row_output_position(row)?;
-        let mut sources = source
-            .direct_y_reads(program)?
-            .filter(|&index| index != state)
-            .collect::<Vec<_>>();
-        sources.sort_unstable();
-        sources.dedup();
-        match sources.as_slice() {
-            [source] => Some(*source),
-            _ => None,
-        }
-    }
-
-    /// For each generated state coordinate (solver-Y `0..state_count`), the
-    /// unique implicit residual row whose value is its identity `state - source`,
-    /// i.e. the row whose Jacobian with respect to that state column is a unit
-    /// pivot. The row's residual reconstructs the integrated source coordinate,
-    /// so `state[k] - residual[binding_row[k]]` recovers that source's value.
-    pub fn implicit_state_binding_rows(
-        &self,
-        t: f64,
-        solver_y: &[f64],
-        params: &[f64],
-        state_count: usize,
-    ) -> Result<Vec<usize>, RuntimeSolveError> {
-        let model = self.reduced_chart_projection_model();
-        let row_count = self.implicit_residual_row_count();
-        let mut seed = vec![0.0; self.solver_count];
-        (0..state_count)
-            .map(|state| {
-                let slot = seed.get_mut(state).ok_or_else(|| {
-                    RuntimeSolveError::solve_ir("state coordinate is out of solver range")
-                })?;
-                *slot = 1.0;
-                let binding = unit_binding_row(&model, row_count, solver_y, params, t, &seed);
-                seed[state] = 0.0;
-                binding
-            })
-            .collect()
-    }
 }
 
 /// One entry of the folding stage Jacobian: the derivative of implicit residual
@@ -1679,34 +1612,4 @@ fn folding_jacobian_entry(
         })?;
     seed[col] = 0.0;
     Ok(entry)
-}
-
-/// The unique implicit residual row whose Jacobian with respect to the state
-/// column seeded in `seed` is a unit pivot: that state coordinate's identity
-/// row. Fails when no row or more than one row carries that pivot.
-fn unit_binding_row(
-    model: &RefreshProjectionModel<'_>,
-    row_count: usize,
-    solver_y: &[f64],
-    params: &[f64],
-    t: f64,
-    seed: &[f64],
-) -> Result<usize, RuntimeSolveError> {
-    let mut binding = None;
-    for row in 0..row_count {
-        let Some(value) = model.eval_implicit_jacobian_v_row(row, solver_y, params, t, seed)?
-        else {
-            continue;
-        };
-        if value.abs() > 0.5 {
-            if binding.is_some() {
-                return Err(RuntimeSolveError::solve_ir(
-                    "state coordinate binds more than one implicit residual row",
-                ));
-            }
-            binding = Some(row);
-        }
-    }
-    binding
-        .ok_or_else(|| RuntimeSolveError::solve_ir("state coordinate has no identity residual row"))
 }

@@ -16,6 +16,7 @@ impl<'a> AdBuilder<'a> {
     pub(super) fn lower_table_lookup(
         &mut self,
         dst: Reg,
+        quantity: rumoca_core::table_runtime::TableQuantity,
         table_id: Reg,
         column: Reg,
         input: Reg,
@@ -23,8 +24,11 @@ impl<'a> AdBuilder<'a> {
         let table = self.lookup(table_id)?;
         let column = self.lookup(column)?;
         let input = self.lookup(input)?;
-        let re = self.emit_table_lookup(table.re, column.re, input.re)?;
-        let slope = self.emit_table_lookup_slope(table.re, column.re, input.re)?;
+        let next = quantity
+            .derivative()
+            .ok_or_else(|| unsupported("table lookup requires a third derivative"))?;
+        let re = self.emit_table_lookup(quantity, table.re, column.re, input.re)?;
+        let slope = self.emit_table_lookup(next, table.re, column.re, input.re)?;
         let du = self.emit_binary(BinaryOp::Mul, slope, input.du)?;
         self.bind(dst, DualReg { re, du })
     }

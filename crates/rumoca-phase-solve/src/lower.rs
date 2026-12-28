@@ -99,7 +99,8 @@ pub(crate) fn lower_solve_problem(
         &lowered,
     )?;
     let mut continuous = lower_continuous(view, &lowered, &structural, &derivatives, manifold)?;
-    continuous.reduced_chart_set = lower_reduced_chart_set(charts, &lowered.solve_layout)?;
+    continuous.reduced_chart_set =
+        crate::chart_transfer::lower_charts(charts, &lowered.solve_layout)?;
     let cartesian_pairs = cartesian::issue(&continuous, lowered.solve_layout.state_scalar_count());
     let mechanical_step = cartesian_pairs
         .as_ref()
@@ -696,47 +697,6 @@ fn lower_unlocalizable_guards(
             })
         })
         .collect()
-}
-
-/// Rebind the reduced state-selection charts from finalized-DAE variable
-/// ordinals onto solver-Y indices. Each chart coordinate is a reconstructed or
-/// integrated source scalar of a reduced first-integral group, so it resolves to
-/// solver state storage; a coordinate that does not is a construction fault.
-fn lower_reduced_chart_set(
-    charts: &[structural::PreparedReducedChart],
-    solve_layout: &solve::SolveLayout,
-) -> Result<solve::ReducedChartSet, LowerError> {
-    let to_y = |coordinates: &[(u32, u32)]| {
-        coordinates
-            .iter()
-            .map(|&(variable, scalar)| {
-                match solve_layout.variable_scalar_slot(variable as usize, scalar as usize) {
-                    Some(solve::ScalarSlot::Y { index, .. }) => Ok(index),
-                    _ => Err(LowerError::unspanned_non_computable(
-                        "reduced chart coordinate has no solver state slot",
-                    )),
-                }
-            })
-            .collect::<Result<Vec<_>, _>>()
-    };
-    let charts = charts
-        .iter()
-        .map(|chart| {
-            Ok(solve::ReducedChart {
-                independent_y_indices: to_y(&chart.independent)?,
-                dependent_y_indices: to_y(&chart.dependent)?,
-                trial_rcond: chart.trial_rcond,
-                trial_singular_threshold: chart.trial_singular_threshold,
-                // The primary basis and every partition-only chart carry no
-                // separate plan; alternate plans are attached after lowering.
-                plan: None,
-            })
-        })
-        .collect::<Result<Vec<_>, LowerError>>()?;
-    Ok(solve::ReducedChartSet {
-        charts,
-        exchanges: Vec::new(),
-    })
 }
 
 fn aggregate_call_reads_derivative<'dae>(

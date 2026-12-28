@@ -335,6 +335,7 @@ mod tests {
             "A".to_string(),
             super::super::TraceModelMetric {
                 matched_termination: None,
+                reference_override: None,
                 metric: minimal_metric("A"),
                 state_selection: Some(exact),
                 rumoca_sim_wall_seconds: None,
@@ -350,6 +351,7 @@ mod tests {
             "B".to_string(),
             super::super::TraceModelMetric {
                 matched_termination: None,
+                reference_override: None,
                 metric: minimal_metric("B"),
                 state_selection: Some(mismatch),
                 rumoca_sim_wall_seconds: None,
@@ -393,6 +395,7 @@ mod tests {
             undefined_phasor_channels: Vec::new(),
             unbounded_channels: Vec::new(),
             excursion_channels: Vec::new(),
+            event_pulse_channels: Vec::new(),
             reference_defects: Vec::new(),
             candidate_coverage_gaps: Vec::new(),
         }

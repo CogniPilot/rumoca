@@ -512,12 +512,14 @@ fn table_fixtures() -> Vec<Value> {
                         max: true,
                     },
                     Op::TableLookup {
+                        quantity: rumoca_core::table_runtime::TableQuantity::Value,
                         dst: 5,
                         table_id: 0,
                         column: 1,
                         input: 2,
                     },
-                    Op::TableLookupSlope {
+                    Op::TableLookup {
+                        quantity: rumoca_core::table_runtime::TableQuantity::Slope,
                         dst: 6,
                         table_id: 0,
                         column: 1,

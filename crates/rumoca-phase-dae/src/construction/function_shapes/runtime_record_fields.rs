@@ -184,11 +184,7 @@ fn direct_result_sources<'function>(
         if !assigned_function_targets(std::slice::from_ref(statement)).contains(&result.name) {
             continue;
         }
-        let source = expression_rules::whole_array_assignments(
-            std::slice::from_ref(statement),
-            &result.name,
-        )
-        .next()?;
+        let source = expression_rules::whole_array_assignment(statement, &result.name)?;
         sources.push(source);
     }
     (!sources.is_empty()).then_some(sources)

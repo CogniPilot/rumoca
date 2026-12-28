@@ -418,11 +418,270 @@ end ConnectedFeedback;
     }
 }
 
+/// The fixed start is the first tick. The next tick uses the slope that
+/// was computed with the previous input *and* the previous state.
+#[test]
+fn explicit_euler_uses_the_previous_tick_for_the_whole_rate() {
+    let source = r#"
+model ExplicitPartition
+  Clock base = Clock(1, 4);
+  Clock c = Clock(base, solverMethod="ExplicitEuler");
+  Real signal;
+  Real u;
+  Real x(start=1, fixed=true);
+  Real y;
+equation
+  signal = 2 + 2*time;
+  u = sample(signal, c);
+  der(x) = -x + u;
+  y = hold(x);
+end ExplicitPartition;
+"#;
+    let result = simulate(source, "ExplicitPartition", 1.0, 0.025);
+    for (time, expected) in [(0.1, 1.0), (0.3, 1.25), (0.6, 1.5625), (0.8, 1.921875)] {
+        assert_eq!(value_at(&result, "y", time), expected);
+    }
+}
+
+#[test]
+fn explicit_euler_treats_each_selected_array_element_as_a_state() {
+    let source = r#"
+model ElementPartition
+  parameter Integer n = 2;
+  Clock base = Clock(1, 4);
+  Clock c = Clock(base, solverMethod="ExplicitEuler");
+  Real u;
+  Real x[n](start={1,3}, each fixed=true);
+  Real y1;
+  Real y2;
+equation
+  u = sample(2 + 2*time, c);
+  der(x[1]) = u - x[1];
+  der(x[n]) = x[1] - x[n];
+  y1 = hold(x[1]);
+  y2 = hold(x[n]);
+end ElementPartition;
+"#;
+    let mixed = source
+        .replace(
+            "start={1,3}, each fixed=true",
+            "start={1,-17}, fixed={true,false}",
+        )
+        .replace("equation\n", "initial equation\n  x[2] = 3;\nequation\n");
+    for model in [source, &mixed] {
+        let result = simulate(model, "ElementPartition", 0.75, 0.025);
+        for (time, first, second) in [(0.1, 1.0, 3.0), (0.3, 1.25, 2.5), (0.6, 1.5625, 2.1875)] {
+            assert_eq!(value_at(&result, "y1", time), first);
+            assert_eq!(value_at(&result, "y2", time), second);
+        }
+    }
+}
+
+#[test]
+fn solver_clock_rejects_duplicate_state_elements_after_parameter_evaluation() {
+    let source = r#"
+model DuplicateElement
+  parameter Integer n = 2;
+  Clock c = Clock(Clock(0.25), solverMethod="ExplicitEuler");
+  Real u;
+  Real x[n](start={1,3}, each fixed=true);
+  Real y;
+equation
+  u = sample(time, c);
+  der(x[2]) = u;
+  der(x[n]) = u - x[n];
+  y = hold(x[1]);
+end DuplicateElement;
+"#;
+    let Err(error) = Compiler::new()
+        .model("DuplicateElement")
+        .compile_str(source, "DuplicateElement.mo")
+    else {
+        panic!("both derivatives select x[2]");
+    };
+    assert!(
+        format!("{error:?}").contains("one derivative definition"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_clocked_value_equality_determines_one_input_with_a_nonzero_gain() {
+    let source = r#"
+model SlopeConstraint
+  Clock c = Clock(Clock(0.25), solverMethod="ExplicitEuler");
+  parameter Real gain = 2;
+  Real x(start=1, fixed=true);
+  Real z;
+  Real u;
+  Real drive;
+  Real y;
+  Real position;
+equation
+  u = sample(1+time, c);
+  der(x) = u;
+  der(z) = gain*drive - x;
+  x = z;
+  y = hold(drive);
+  position = hold(z);
+end SlopeConstraint;
+"#;
+    let result = simulate(source, "SlopeConstraint", 0.6, 0.01);
+    for (t, position, drive) in [(0.1, 1.0, 1.0), (0.3, 1.25, 1.25), (0.55, 1.5625, 1.53125)] {
+        assert_eq!(value_at(&result, "position", t), position);
+        assert_eq!(value_at(&result, "y", t), drive);
+    }
+    for invalid in [
+        source.replace("gain = 2", "gain = 0"),
+        source.replace("Real z;", "Real z(stateSelect=StateSelect.always);"),
+        source.replace("gain*drive", "drive*drive"),
+        source
+            .replace("Real drive;", "Real drive, d;")
+            .replace("gain*drive", "gain*drive + d"),
+    ] {
+        let Err(error) = Compiler::new()
+            .model("SlopeConstraint")
+            .compile_str(&invalid, "SlopeConstraint.mo")
+        else {
+            panic!("unproved clocked state reconstruction: {invalid}");
+        };
+        assert!(
+            format!("{error:?}").contains("clocked state needs"),
+            "{error:?}"
+        );
+    }
+}
+
+/// q[3] = x constrains q[2] through the first derivative and the input
+/// g through the second. Only x, v and q[1] are independent states.
+#[test]
+fn explicit_euler_reconstructs_constrained_coordinates_at_each_tick() {
+    let source = r#"
+model InversePartition
+  Clock c = Clock(Clock(0.25), solverMethod="ExplicitEuler");
+  Real u;
+  Real x(start=1, fixed=true);
+  Real v(start=1, fixed=true, stateSelect=StateSelect.always);
+  Real q[3](start={0.75,8,9}, fixed={true,false,false});
+  Real gamma;
+  Real link;
+  Real g;
+  Real y;
+  Real z;
+equation
+  u = sample(1+time, c);
+  gamma = x*exp(1-1/v);
+  der(x) = -x-gamma+2;
+  der(v) = -v+g;
+  der(q[1]) = (u-q[1])*2;
+  for i in 2:3 loop
+    der(q[i]) = (q[i-1]-q[i])*2;
+  end for;
+  link = q[3];
+  link = x;
+  y = hold(g);
+  z = hold(q[2]);
+end InversePartition;
+"#;
+    let result = simulate(source, "InversePartition", 0.51, 0.01);
+    // The first tick has x'=0 and v'=1. The next tick therefore starts
+    // at x=1, v=1.25 and q[1]=0.875. Enforce x'=q[3]' and x''=q[3]''.
+    for (time, v, q1) in [(0.1, 1.0_f64, 0.75), (0.3, 1.25, 0.875)] {
+        let dx = 1.0 - (1.0 - 1.0 / v).exp();
+        let q2 = 1.0 + dx / 2.0;
+        let dv = (dx * dx - 4.0 * (q1 - q2)) * v * v / (1.0 - dx);
+        assert!((value_at(&result, "y", time) - (v + dv)).abs() < 1.0e-12);
+        assert!((value_at(&result, "z", time) - q2).abs() < 1.0e-12);
+    }
+    // At x = 0 the slope of gamma loses its dependence on v'. The
+    // reconstructed input has no finite value at the first tick.
+    let singular = source.replace("x(start=1", "x(start=0");
+    let model = Compiler::new()
+        .model("InversePartition")
+        .compile_str(&singular, "InversePartition.mo")
+        .expect("the state-dependent gain is checked on the tick");
+    let error = simulate_dae(&model.dae, &SimOptions::default()).unwrap_err();
+    assert!(format!("{error:?}").contains("NonFiniteValue"), "{error:?}");
+}
+
+/// Solve the initial output constraint against the first sample, then use
+/// the *current* input for each subsequent step. The free start is a guess.
+#[test]
+fn implicit_euler_initializes_from_the_output_at_the_first_tick() {
+    let source = r#"
+model ImplicitPartition
+  parameter String method = "ImplicitEuler";
+  Clock c;
+  Clock aliasClock;
+  Real signal;
+  Real u;
+  Real x(start=-7);
+  Real outputSignal;
+  Real y;
+initial equation
+  outputSignal = 9;
+equation
+  c = Clock(Clock(0.25), solverMethod=method);
+  aliasClock = c;
+  signal = 2 + time;
+  u = sample(signal, aliasClock);
+  der(x) = u;
+  outputSignal = 3*(x + u);
+  y = hold(x);
+end ImplicitPartition;
+"#;
+    let result = simulate(source, "ImplicitPartition", 1.0, 0.025);
+    for (time, expected) in [(0.1, 1.0), (0.3, 1.5625), (0.6, 2.1875)] {
+        assert_eq!(value_at(&result, "y", time), expected);
+    }
+}
+
+#[test]
+fn solver_clock_rejects_unsupported_methods_and_unproven_initial_conditions() {
+    for (method, fixed, initial, expected) in [
+        ("ExplicitRungeKutta4", true, "", "expected ExplicitEuler"),
+        ("ImplicitEuler", false, "", "fixed start"),
+        (
+            "ImplicitEuler",
+            true,
+            "x = 2;",
+            "conflicting initial conditions",
+        ),
+        ("ImplicitEuler", false, "o = 2;", "uniquely determine"),
+    ] {
+        let source = format!(
+            r#"
+model UnsupportedPartition
+  Clock c = Clock(Clock(0.1), solverMethod="{method}");
+  Real u;
+  Real x(start=8, fixed={fixed});
+  Real o;
+  Real y;
+initial equation
+  {initial}
+equation
+  u = sample(time, c);
+  der(x) = u;
+  o = x*x;
+  y = hold(o);
+end UnsupportedPartition;
+"#
+        );
+        let Err(error) = Compiler::new()
+            .model("UnsupportedPartition")
+            .compile_str(&source, "UnsupportedPartition.mo")
+        else {
+            panic!("expected {expected} for {source}");
+        };
+        assert!(format!("{error:?}").contains(expected), "{error:?}");
+    }
+}
+
 /// MLS §16.8.1: an equation that reads a clocked value and contains `der()`
 /// belongs to a discretized partition. Integrating it continuously would
 /// silently replace the clock's discretization, so it is refused.
 #[test]
-fn discretized_partition_is_refused_before_simulation() {
+fn partition_without_a_proven_solver_method_is_refused_before_simulation() {
     let source = r#"
 model Discretized
   Clock c = Clock(0.1);

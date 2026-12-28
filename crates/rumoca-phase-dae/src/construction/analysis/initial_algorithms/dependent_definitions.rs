@@ -36,12 +36,13 @@ impl<'flat> DependentDefinitions<'flat> {
         &mut self,
         flat: &flat::Model,
         roles: &HashMap<VarName, PlannedRole>,
+        current: &CurrentEquations<'_>,
         definitions: &mut InitialDefinitions,
         claimed: &mut HashSet<usize>,
     ) -> Result<(), ToDaeError> {
         while !self.pending.is_empty() {
             let before = definitions.len();
-            self.claim_pass(flat, roles, definitions, claimed)?;
+            self.claim_pass(flat, roles, current, definitions, claimed)?;
             if definitions.len() == before {
                 break;
             }
@@ -52,6 +53,7 @@ impl<'flat> DependentDefinitions<'flat> {
         &mut self,
         flat: &flat::Model,
         roles: &HashMap<VarName, PlannedRole>,
+        current: &CurrentEquations<'_>,
         definitions: &mut InitialDefinitions,
         claimed: &mut HashSet<usize>,
     ) -> Result<(), ToDaeError> {
@@ -60,6 +62,7 @@ impl<'flat> DependentDefinitions<'flat> {
                 flat,
                 roles,
                 definitions,
+                current,
             }
             .rewrite_expression(candidate.value);
             if !has_only_initial_definition_reads(flat, &value, roles, definitions) {
@@ -81,6 +84,44 @@ struct InitialReads<'a> {
     flat: &'a flat::Model,
     roles: &'a HashMap<VarName, PlannedRole>,
     definitions: &'a InitialDefinitions,
+    current: &'a CurrentEquations<'a>,
+}
+
+impl InitialReads<'_> {
+    /// Follow plain, whole-coordinate equalities as long as the source has
+    /// no initial definition of its own. The checked owner order proves the
+    /// chain acyclic. Only a value satisfying the ordinary initialization
+    /// read contract can replace the reference.
+    fn current_value(&self, name: &VarName) -> Option<&Expression> {
+        let mut source = name;
+        loop {
+            let value = self
+                .flat
+                .variables
+                .get(source)?
+                .binding
+                .as_ref()
+                .or_else(|| self.current.get(source).map(|value| value.as_ref()))?;
+            if has_only_initial_definition_reads(self.flat, value, self.roles, self.definitions) {
+                return Some(value);
+            }
+            let Expression::VarRef {
+                name, subscripts, ..
+            } = value
+            else {
+                return None;
+            };
+            if !subscripts.is_empty()
+                || !matches!(
+                    self.roles.get(name.var_name()),
+                    Some(PlannedRole::DiscreteValue)
+                )
+            {
+                return None;
+            }
+            source = name.var_name();
+        }
+    }
 }
 
 impl ExpressionRewriter for InitialReads<'_> {
@@ -115,18 +156,7 @@ impl ExpressionRewriter for InitialReads<'_> {
                     Some(PlannedRole::DiscreteReal | PlannedRole::DiscreteValue)
                 ) =>
             {
-                self.flat
-                    .variables
-                    .get(name.var_name())
-                    .and_then(|variable| variable.binding.as_ref())
-                    .filter(|binding| {
-                        has_only_initial_definition_reads(
-                            self.flat,
-                            binding,
-                            self.roles,
-                            self.definitions,
-                        )
-                    })
+                self.current_value(name.var_name())
                     .unwrap_or(expression)
                     .clone()
             }

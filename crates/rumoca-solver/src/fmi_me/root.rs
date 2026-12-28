@@ -54,6 +54,33 @@ impl IndicatorDomain {
     }
 }
 
+/// An importing host may ask to group crossings within an explicit time
+/// window. The built-in drivers instead derive a roundoff ceiling from the
+/// scan resolution and refine it over the actual sampled interval.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum RootLocationTolerance {
+    Explicit(f64),
+    IntervalRoundoff { ceiling: f64 },
+}
+
+impl RootLocationTolerance {
+    pub(super) fn maximum(self) -> f64 {
+        match self {
+            Self::Explicit(value) => value,
+            Self::IntervalRoundoff { ceiling } => ceiling,
+        }
+    }
+
+    pub(super) fn for_interval(self, plan: &RootLocationPlan, low: f64, high: f64) -> f64 {
+        match self {
+            Self::Explicit(value) => value,
+            Self::IntervalRoundoff { ceiling } => {
+                plan.location_tolerance(plan.interval_roundoff(low, high - low), ceiling)
+            }
+        }
+    }
+}
+
 /// The private, host-constructed scan and location policy.
 ///
 /// One policy applies to every plugin. Its resolution never caps the integrator
@@ -64,7 +91,7 @@ impl IndicatorDomain {
 #[derive(Debug, Clone)]
 pub(super) struct MeRootSearchPolicy {
     scan_resolution: f64,
-    location_tolerance: f64,
+    location_tolerance: RootLocationTolerance,
     /// The component's refinement method and budget (SPEC_0044
     /// ME-EVENT-004).
     root_location: RootLocationPlan,
@@ -81,7 +108,7 @@ impl MeRootSearchPolicy {
     /// is a typed construction failure, never a substituted `1.0`
     pub(super) fn new(
         scan_resolution: f64,
-        location_tolerance: f64,
+        location_tolerance: RootLocationTolerance,
         state_abs_tolerance: f64,
         state_rel_tolerance: f64,
         nominals: Vec<f64>,
@@ -109,7 +136,7 @@ impl MeRootSearchPolicy {
         }
         for (label, value) in [
             ("scan resolution", scan_resolution),
-            ("location tolerance", location_tolerance),
+            ("location tolerance", location_tolerance.maximum()),
             ("state absolute tolerance", state_abs_tolerance),
             ("state relative tolerance", state_rel_tolerance),
         ] {
@@ -132,11 +159,6 @@ impl MeRootSearchPolicy {
     #[must_use]
     pub(super) fn scan_resolution(&self) -> f64 {
         self.scan_resolution
-    }
-
-    #[must_use]
-    pub(super) fn location_tolerance(&self) -> f64 {
-        self.location_tolerance
     }
 
     /// The component's root-location plan (SPEC_0044 ME-EVENT-004).
@@ -827,10 +849,13 @@ fn refine_earliest<T: RootScanTarget>(
     changed: &[usize],
 ) -> Result<RootBracket, MeSessionError> {
     let width = policy.state_count();
-    let mut bracket =
+    let tolerance =
         policy
-            .root_location
-            .open_bracket(lower.time, upper.time, policy.location_tolerance());
+            .location_tolerance
+            .for_interval(&policy.root_location, lower.time, upper.time);
+    let mut bracket = policy
+        .root_location
+        .open_bracket(lower.time, upper.time, tolerance);
     let mut states = try_filled(width, 0.0, "root refinement sample")?;
     let mut indicators = Vec::new();
     let mut at_low = try_copied(&lower.indicators, "refinement low indicators")?;
@@ -886,7 +911,7 @@ fn refine_earliest<T: RootScanTarget>(
         reason: format!(
             "indicators {changed:?} were not localized to {} within {} \
              refinements; the bracket is still [{}, {}]",
-            policy.location_tolerance(),
+            tolerance,
             policy.root_location.refinement_iteration_cap(),
             bracket.low(),
             bracket.high()
@@ -907,7 +932,7 @@ mod tests {
     fn policy() -> MeRootSearchPolicy {
         MeRootSearchPolicy::new(
             0.1,
-            1.0e-9,
+            RootLocationTolerance::Explicit(1.0e-9),
             1.0e-8,
             1.0e-6,
             vec![1.0],
@@ -1001,7 +1026,7 @@ mod tests {
         assert!(
             MeRootSearchPolicy::new(
                 0.1,
-                1.0e-9,
+                RootLocationTolerance::Explicit(1.0e-9),
                 1.0e-8,
                 1.0e-6,
                 vec![0.0],
@@ -1013,7 +1038,7 @@ mod tests {
         assert!(
             MeRootSearchPolicy::new(
                 0.1,
-                1.0e-9,
+                RootLocationTolerance::Explicit(1.0e-9),
                 1.0e-8,
                 1.0e-6,
                 vec![f64::INFINITY],
@@ -1025,7 +1050,7 @@ mod tests {
         assert!(
             MeRootSearchPolicy::new(
                 0.1,
-                1.0e-9,
+                RootLocationTolerance::Explicit(1.0e-9),
                 1.0e-8,
                 1.0e-6,
                 Vec::new(),
@@ -1037,7 +1062,7 @@ mod tests {
         assert!(
             MeRootSearchPolicy::new(
                 0.1,
-                1.0e-9,
+                RootLocationTolerance::Explicit(1.0e-9),
                 1.0e-8,
                 1.0e-6,
                 vec![1.0, 1.0],
@@ -1100,7 +1125,7 @@ mod tests {
         let applied = application.application().time();
         // The application is the window end: one tolerance after the left
         // limit, rounded to the nearest coordinate.
-        assert!(applied - left <= policy().location_tolerance() + f64::EPSILON * applied);
+        assert!(applied - left <= policy().location_tolerance.maximum() + f64::EPSILON * applied);
         assert!(
             left > 0.2,
             "the coarse bracket lower point 0.2 must not become the event-left evidence, got \
@@ -1185,7 +1210,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let bracket =
-            RootLocationPlan::STANDARD.open_bracket(low, high, policy.location_tolerance());
+            RootLocationPlan::STANDARD.open_bracket(low, high, policy.location_tolerance.maximum());
         assert!(bracket.is_located());
         let (time, _, indicators) =
             window_application(target, &policy, &lower, &upper, &changed, &bracket)
@@ -1199,7 +1224,7 @@ mod tests {
     /// bisection-shaped one).
     #[test]
     fn changes_within_the_tolerance_window_apply_together() {
-        let tolerance = policy().location_tolerance();
+        let tolerance = policy().location_tolerance.maximum();
         for (low, high) in [
             (0.25 - 0.01 * tolerance, 0.25 + 0.001 * tolerance),
             (0.25 - 0.1 * tolerance, 0.25 + 0.4 * tolerance),
@@ -1219,7 +1244,7 @@ mod tests {
     /// applies at the window end without it.
     #[test]
     fn a_change_beyond_the_tolerance_window_stays_separate() {
-        let tolerance = policy().location_tolerance();
+        let tolerance = policy().location_tolerance.maximum();
         let low = 0.25 - 0.5 * tolerance;
         let mut target = LinearCrossing::with_offsets(vec![0.0, 1.5 * tolerance]);
         let (time, indicators) = apply(&mut target, low, 0.25 + 0.2 * tolerance);
@@ -1234,7 +1259,7 @@ mod tests {
     /// located high end, where it had entered.
     #[test]
     fn a_change_that_returns_inside_the_window_applies_at_the_high_end() {
-        let tolerance = policy().location_tolerance();
+        let tolerance = policy().location_tolerance.maximum();
         // Positive only in (0.25, 0.25 + tolerance / 2).
         let mut target = LinearCrossing::new();
         target.slope = 0.5 * tolerance;
@@ -1250,7 +1275,7 @@ mod tests {
     /// applied as one event.
     #[test]
     fn nearly_simultaneous_crossings_are_one_event() {
-        let tolerance = policy().location_tolerance();
+        let tolerance = policy().location_tolerance.maximum();
         let mut target = LinearCrossing::with_offsets(vec![0.0, 0.7 * tolerance]);
         let retained = [-0.25, -0.25 - 0.7 * tolerance];
         let application = scan(

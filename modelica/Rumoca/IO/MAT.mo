@@ -1,56 +1,167 @@
 within Rumoca.IO;
-package MAT "Encode a dense Real matrix in MATLAB level 4 format"
-  function encodeRealMatrix "One named MAT v4 matrix in little-endian column order"
-    import S = Modelica.Utilities.Strings;
+package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
+  function encodeRealMatrix "Build a single-matrix MAT file without file access"
     input String matrixName "Nonempty printable ASCII name";
     input Real matrix[:,:] "Finite entries";
+    input String format="4" "MATLAB version 4, 6 or 7";
     output Integer bytes[:];
   protected
-    Integer n=S.length(matrixName);
-    Integer rows=size(matrix,1), cols=size(matrix,2);
-    constant Integer maxSize=2147483647 "Largest signed 32-bit byte count";
-    Integer header[5];
-    Integer p,code;
+    Integer rows=size(matrix,1),cols=size(matrix,2);
+    Integer name[:]=ascii(matrixName);
+    Integer n=size(name,1);
+    Integer values[:],element[:],compressed[:];
+    Integer padding=mod(8-mod(n,8),8);
   algorithm
-    assert(n>0 and n<=maxSize-21,"Invalid MAT variable name length");
-    assert(cols<=maxSize and rows<=div(div(maxSize-21-n,8),max(cols,1)),"MAT matrix is too large");
-    // MOPT=0 specifies little-endian doubles in a full matrix. The name includes a trailing NUL.
-    header:={0,rows,cols,0,n+1};
-    bytes:=fill(0,21+n+8*rows*cols);
-    for i in 1:5 loop
-      code:=header[i];
+    assert(format=="4" or format=="6" or format=="7","Unsupported MAT format");
+    if format=="4" then
+      // MOPT=0 selects little-endian doubles. The name includes a trailing NUL.
+      values:=columnBytes(matrix,maxSize-21-n);
+      bytes:=cat(1,words({0,rows,cols,0,n+1}),name,{0},values);
+    else
+      // A level 5 miMATRIX contains flags, dimensions, name and real data.
+      values:=columnBytes(matrix,maxSize-128-56-padding-n);
+      element:=cat(1,words({14,48+n+padding+size(values,1),6,8,6,0,5,8,rows,cols,1,n}),
+        name,fill(0,padding),words({9,size(values,1)}),values);
+      if format=="6" then
+        bytes:=cat(1,level5Header(),element);
+      else
+        compressed:=Deflate.zlibStored(element);
+        assert(size(compressed,1)<=maxSize-136,"MAT v7 file is too large");
+        // miCOMPRESSED elements have no trailing alignment padding.
+        bytes:=cat(1,level5Header(),words({15,size(compressed,1)}),compressed);
+      end if;
+    end if;
+  end encodeRealMatrix;
+
+  function appendRealMatrix "Add or replace a matrix in a little-endian dense real MAT v4 buffer"
+    input Integer original[:];
+    input String matrixName;
+    input Real matrix[:,:];
+    output Integer bytes[:];
+  protected
+    Integer total=size(original,1);
+    Integer addition[:]=encodeRealMatrix(matrixName,matrix);
+    Integer offset=0,next,first=total,last=total;
+    Boolean matches;
+  algorithm
+    assert(total>0,"Expected an existing MAT v4 file");
+    while offset<total loop
+      (next,matches):=level4Entry(original,offset,matrixName);
+      if matches then
+        assert(first==total,"Duplicate MAT variable name");
+        first:=offset;
+        last:=next;
+      end if;
+      offset:=next;
+    end while;
+    assert(total-(last-first)<=maxSize-size(addition,1),"MAT file is too large");
+    bytes:=cat(1,original[1:first],original[last+1:total],addition);
+  end appendRealMatrix;
+
+  impure function writeRealMatrix "Create a MAT file or append to an existing dense real MAT v4 file"
+    input String fileName;
+    input String matrixName;
+    input Real matrix[:,:];
+    input Boolean append=false;
+    input String format="4" "Version for a new file";
+    output Boolean success;
+  protected
+    Integer bytes[:];
+  algorithm
+    if append then
+      bytes:=appendRealMatrix(Bytes.readFile(fileName),matrixName,matrix);
+    else
+      bytes:=encodeRealMatrix(matrixName,matrix,format);
+    end if;
+    success:=FileIO.writeFile(fileName,bytes);
+  end writeRealMatrix;
+
+protected
+  constant Integer maxSize=2147483647 "Largest signed 32-bit byte count";
+
+  function level4Entry "Validate a record at a zero-based offset before advancing past its payload"
+    input Integer bytes[:],offset;
+    input String matrixName;
+    output Integer next;
+    output Boolean matches;
+  protected
+    Integer remaining=size(bytes,1)-offset;
+    Integer rows,cols,n;
+  algorithm
+    assert(remaining>=21,"Truncated MAT v4 header");
+    assert(Bytes.number(bytes,offset+1,4)==0 and Bytes.number(bytes,offset+13,4)==0,
+      "Append requires a little-endian MAT v4 file with dense real double matrices");
+    rows:=Bytes.number(bytes,offset+5,4);
+    cols:=Bytes.number(bytes,offset+9,4);
+    n:=Bytes.number(bytes,offset+17,4);
+    assert(n>1 and n<=remaining-20,"Invalid MAT v4 name length");
+    next:=offset+20+n;
+    assert(bytes[next]==0,"Missing MAT v4 name terminator");
+    for i in offset+21:next-1 loop
+      assert(bytes[i]>=32 and bytes[i]<=126,"Expected a printable ASCII MAT variable name");
+    end for;
+    matches:=Bytes.ascii(bytes,offset+21,n-1)==matrixName;
+    assert(rows<=div(div(remaining-20-n,8),max(cols,1)) or cols==0,"Truncated MAT v4 payload");
+    next:=next+8*(rows*cols);
+  end level4Entry;
+
+  function ascii "Octets for a nonempty printable ASCII string"
+    import S = Modelica.Utilities.Strings;
+    input String text;
+    output Integer bytes[S.length(text)];
+  protected
+    Integer code;
+  algorithm
+    assert(size(bytes,1)>0,"Expected a nonempty MAT variable name");
+    for i in 1:size(bytes,1) loop
+      code:=S.find(Bytes.printable,S.substring(text,i,i));
+      assert(code>0,"Expected printable ASCII");
+      bytes[i]:=code+31;
+    end for;
+  end ascii;
+
+  function words "Little-endian 32-bit MAT fields"
+    input Integer fields[:];
+    output Integer bytes[4*size(fields,1)];
+  protected
+    Integer code;
+  algorithm
+    for i in 1:size(fields,1) loop
+      code:=fields[i];
+      assert(code>=0 and code<=maxSize,"Invalid MAT field");
       for j in 1:4 loop
         bytes[4*(i-1)+j]:=mod(code,256);
         code:=div(code,256);
       end for;
     end for;
-    for i in 1:n loop
-      code:=S.find(Bytes.printable,S.substring(matrixName,i,i));
-      assert(code>0,"Expected a printable ASCII MAT variable name");
-      bytes[20+i]:=code+31;
-    end for;
-    p:=21+n;
+  end words;
+
+  function level5Header "Descriptive text, unused subsystem offset, version and byte order"
+    output Integer bytes[128];
+  protected
+    Integer labelBytes[:]=ascii("MATLAB 5.0 MAT-file, Created by Rumoca");
+  algorithm
+    bytes:=cat(1,labelBytes,fill(32,116-size(labelBytes,1)),fill(0,8),{0,1,73,77});
+  end level5Header;
+
+  function columnBytes "Place each binary64 element in MATLAB column order"
+    input Real matrix[:,:];
+    input Integer capacity;
+    output Integer bytes[:];
+  protected
+    Integer rows=size(matrix,1),cols=size(matrix,2),p=0;
+  algorithm
+    assert(capacity>=0 and rows<=maxSize and cols<=maxSize and
+      (cols==0 or rows<=div(div(capacity,8),max(cols,1))),"MAT matrix is too large");
+    bytes:=fill(0,8*(rows*cols));
     for j in 1:cols loop
       for i in 1:rows loop
         bytes[p+1:p+8]:=binary64(matrix[i,j]);
         p:=p+8;
       end for;
     end for;
-  end encodeRealMatrix;
+  end columnBytes;
 
-  impure function writeRealMatrix "Overwrite a file with one MAT v4 matrix"
-    input String fileName;
-    input String matrixName;
-    input Real matrix[:,:];
-    input Boolean append=false;
-    input String format="4";
-    output Boolean success;
-  algorithm
-    assert(not append and format=="4","Only MAT v4 overwrite is supported");
-    success:=FileIO.writeFile(fileName,encodeRealMatrix(matrixName,matrix));
-  end writeRealMatrix;
-
-protected
   function binary64 "Little-endian IEEE 754 encoding using exact powers of two"
     input Real value;
     output Integer bytes[8];
@@ -84,4 +195,6 @@ protected
       bytes[i]:=integer(x);
     end for;
   end binary64;
+  annotation(Documentation(info="<html><p>All versions use little-endian binary64 values in column order. Version 6 writes a level 5 matrix element. Version 7 wraps it in a zlib stream with stored blocks, preserving the data without reducing its size.</p>
+<p>Append reads an existing dense real v4 file through the selected byte transport. It validates the layout, replaces an existing matrix of the same name and preserves all other records before writing the complete buffer. The format argument selects the version for new files only.</p></html>"));
 end MAT;

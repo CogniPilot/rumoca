@@ -1752,13 +1752,7 @@ fn test_solve_ir_owns_backend_neutral_row_ops() {
         solve_text.contains("pub enum LinearOp"),
         "rumoca-ir-solve must own the backend-neutral row operation IR"
     );
-    // SPEC_0045's identity ladder freezes the superseded scalar op vocabulary
-    // at 52 variants, including the typed C25 invocation-observation bridge
-    // and the elementwise literal power of SOLVE-C86 (SEV-006).
-    // New Solve semantics land as typed operations only. The enum
-    // is scheduled for rename to `ScalarOp` (wire-neutral; serde tags by
-    // variant) and eventual deletion at the end of the migration ladder.
-    // Adding a variant here requires amending the ratified structure decision.
+    // Table values and their derivatives share one lookup operation (SOLVE-C01).
     let variant_count = {
         let start = solve_text
             .find("pub enum LinearOp {")
@@ -1785,10 +1779,8 @@ fn test_solve_ir_owns_backend_neutral_row_ops() {
             .count()
     };
     assert_eq!(
-        variant_count, 52,
-        "superseded scalar op vocabulary is frozen at 52 variants including \
-         its checked C25 observation bridge and the elementwise literal power; \
-         new semantics land as typed operations (core-structure decision §1)"
+        variant_count, 51,
+        "the scalar adapter has 51 variants after table lookup unification (SEV-006)"
     );
     assert!(
         root.join("crates/rumoca-phase-solve/src/lower.rs").exists(),

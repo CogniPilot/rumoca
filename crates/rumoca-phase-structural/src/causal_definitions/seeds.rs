@@ -9,33 +9,66 @@ use std::collections::BTreeMap;
 use super::families::family_element_definition;
 use super::order::elimination_order;
 use super::{
-    CausalDefinitions, HashMap, HashSet, dae, expression_dependencies, expression_references,
+    CausalDefinitions, DefinedValue, HashMap, HashSet, dae, expression_dependencies,
+    expression_references,
 };
 
 pub struct CausalSeed<'dae> {
-    pub target: dae::AlgebraicId<'dae>,
-    pub value: dae::ExprId<'dae>,
-    /// The family domain whose every point `value` is evaluated at, in the
-    /// row-major element order of `target`; absent for a whole definition.
-    pub domain: Option<dae::DomainId<'dae>>,
+    target: dae::AlgebraicId<'dae>,
+    source: SeedSource<'dae>,
+}
+
+enum SeedSource<'dae> {
+    Defined(DefinedValue<'dae>),
+    Family(dae::ExprId<'dae>, dae::DomainId<'dae>),
+}
+
+impl<'dae> CausalSeed<'dae> {
+    pub fn target(&self) -> dae::AlgebraicId<'dae> {
+        self.target
+    }
+
+    /// The whole expression, a complete row-major set of scalar expressions,
+    /// or the single expression mapped over the retained family domain.
+    pub fn values(&self) -> &[dae::ExprId<'dae>] {
+        match &self.source {
+            SeedSource::Family(value, _) => std::slice::from_ref(value),
+            SeedSource::Defined(value) => value.expressions(),
+        }
+    }
+
+    pub fn is_whole(&self) -> bool {
+        matches!(self.source, SeedSource::Defined(DefinedValue::Whole(_)))
+    }
+
+    pub fn domain(&self) -> Option<dae::DomainId<'dae>> {
+        match self.source {
+            SeedSource::Family(_, domain) => Some(domain),
+            _ => None,
+        }
+    }
 }
 
 /// Every seed after the seeds its value reads. A family in a dependency cycle
 /// is omitted; whole definitions keep the order of [`CausalDefinitions`].
 pub fn causal_seeds<'dae>(view: dae::DaeView<'dae>) -> Vec<CausalSeed<'dae>> {
-    let definitions = CausalDefinitions::derive(view);
+    let mut definitions = CausalDefinitions::derive(view);
+    let families = family_seeds(view, &definitions);
     let mut seeds = definitions
-        .order()
-        .iter()
-        .map(|&target| CausalSeed {
-            target,
-            value: definitions
-                .definition(target)
-                .expect("ordered causal target has a definition"),
-            domain: None,
+        .order
+        .into_iter()
+        .map(|target| {
+            let value = definitions
+                .definitions
+                .remove(&target.index())
+                .expect("ordered definition");
+            CausalSeed {
+                target,
+                source: SeedSource::Defined(value),
+            }
         })
+        .chain(families)
         .collect::<Vec<_>>();
-    seeds.extend(family_seeds(view, &definitions));
     loop {
         let order = seed_order(view, &seeds);
         if order.len() == seeds.len() {
@@ -48,7 +81,7 @@ pub fn causal_seeds<'dae>(view: dae::DaeView<'dae>) -> Vec<CausalSeed<'dae>> {
         let emitted = order.into_iter().collect::<HashSet<_>>();
         let mut position = 0;
         seeds.retain(|seed| {
-            let keep = seed.domain.is_none() || emitted.contains(&position);
+            let keep = seed.domain().is_none() || emitted.contains(&position);
             position += 1;
             keep
         });
@@ -64,10 +97,10 @@ fn seed_order<'dae>(view: dae::DaeView<'dae>, seeds: &[CausalSeed<'dae>]) -> Vec
     let prerequisites = seeds
         .iter()
         .map(|seed| {
-            expression_dependencies(view, seed.value)
-                .algebraic
+            seed.values()
                 .iter()
-                .filter_map(|dependency| positions.get(dependency).copied())
+                .flat_map(|&value| expression_dependencies(view, value).algebraic)
+                .filter_map(|dependency| positions.get(&dependency).copied())
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
@@ -93,8 +126,7 @@ fn family_seeds<'dae>(
             && element_compatible(view, variable, value))
         .then_some(CausalSeed {
             target,
-            value,
-            domain: Some(family.domain()),
+            source: SeedSource::Family(value, family.domain()),
         });
         seeds
             .entry(target.index())

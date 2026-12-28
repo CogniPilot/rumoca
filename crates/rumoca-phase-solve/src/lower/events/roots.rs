@@ -36,10 +36,7 @@ pub(super) fn lower_roots<'dae>(
             flush_root_owner(view, layout, &mut rows, &mut owner_relations, owner_span)?;
         }
         owner_span = Some(span);
-        owner_relations.push((
-            root.relation(),
-            view.model_activation_guard(relation.expression()),
-        ));
+        owner_relations.push(root.relation());
         zero_domains.push(root_zero_domain(view, relation.expression()));
         relation_memory_targets.push(layout.buffered_relations.target(root.relation()));
     }
@@ -63,7 +60,7 @@ fn flush_root_owner<'dae>(
     view: dae::DaeView<'dae>,
     layout: &EventCompilationContext<'_, 'dae>,
     rows: &mut ScalarRows,
-    relations: &mut Vec<(dae::RelationId<'dae>, Option<dae::ExprId<'dae>>)>,
+    relations: &mut Vec<dae::RelationId<'dae>>,
     span: Option<Span>,
 ) -> Result<(), LowerError> {
     if relations.is_empty() {

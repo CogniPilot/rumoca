@@ -73,6 +73,55 @@ end ConditionalRepeated;
 model Conditional
   Real result[3] = ConditionalScratch({-1, 2, 3}, time < 0.5);
 end Conditional;
+
+function PickScratch
+  input Real x;
+  output Real y[3];
+protected
+  Real v[:];
+algorithm
+  if x < 1 then
+    v := {1, 2, 3};
+  elseif x < 2 then
+    v := {2, 3, 4};
+  else
+    v := {3, 4, 5};
+  end if;
+  y := 2 * v;
+end PickScratch;
+
+model SelectedSize
+  Real result[3] = PickScratch(time);
+end SelectedSize;
+
+function Samples
+  input Real x;
+  output Real y[3];
+algorithm
+  y := {x, x+1, x+2};
+end Samples;
+
+function Shift
+  input Real x[:];
+  output Real y[size(x,1)];
+algorithm
+  y := x .+ 1;
+end Shift;
+
+function Nested
+  input Real x;
+  output Real y[3];
+protected
+  Real a[:], b[:];
+algorithm
+  a := Shift(Samples(x));
+  b := Shift(Samples(x) + Samples(2*x));
+  y := a + b;
+end Nested;
+
+model NestedCalls
+  Real result[3] = Nested(time);
+end NestedCalls;
 "#;
 
 fn result_at(model: &str, time: f64) -> Vec<f64> {
@@ -95,6 +144,19 @@ fn result_at(model: &str, time: f64) -> Vec<f64> {
                 .value
         })
         .collect()
+}
+
+#[test]
+fn every_arm_sizes_the_same_colon_declared_local() {
+    assert_eq!(result_at("SelectedSize", 0.0), [2.0, 4.0, 6.0]);
+    assert_eq!(result_at("SelectedSize", 1.0), [4.0, 6.0, 8.0]);
+    assert_eq!(result_at("SelectedSize", 2.0), [6.0, 8.0, 10.0]);
+}
+
+#[test]
+fn nested_calls_size_locals_before_the_function_body_is_lowered() {
+    assert_eq!(result_at("NestedCalls", 0.0), [2.0, 5.0, 8.0]);
+    assert_eq!(result_at("NestedCalls", 1.0), [6.0, 9.0, 12.0]);
 }
 
 #[test]

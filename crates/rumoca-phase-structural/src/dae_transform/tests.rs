@@ -12,6 +12,7 @@ mod forwarding_equalities;
 mod function_zeros;
 mod functions;
 mod identity_auxiliary;
+mod indexed_definitions;
 mod initial_pins;
 mod initial_values;
 mod invariant_balances;

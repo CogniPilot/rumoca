@@ -1849,10 +1849,9 @@ jobs:
             }
 
   # ============================================================================
-  # MSL parity gate, sharded. The ~54min root-example parity run (575 models +
-  # OMC diff) is split into N round-robin shards over the slowest-first order
-  # (so the timeout tail spreads evenly); the msl-merge job then runs the
-  # baseline ratchet ONCE on the merged results. ModelicaTest is its own job.
+  # Distribute the complete root-example cohort in slowest-first stripes.
+  # Each runner must fit the saved traces and the comparator's temporary
+  # columns. The merge applies the baseline ratchet once to their union.
   #
   # Each consumer imports the producer's GitHub workflow artifacts (needs:
   # nix-build-msl) and runs them via `--prebuilt-test-binary` /
@@ -1863,14 +1862,14 @@ jobs:
     # The tested-main lookup runs only for a pull request; on a push it is
     # skipped and the shards run without it.
     if: github.event.action != 'closed' && (!cancelled() && needs.nix-build-msl.result == 'success' && (needs.msl-tested-main.result == 'success' || needs.msl-tested-main.result == 'skipped'))
-    name: MSL Quality Gate (shard ${{ matrix.shard }}/4)
+    name: MSL Quality Gate (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: [nix-build-msl, msl-tested-main]
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       # The re-measure reads this to stop starting re-measurements in time for
       # the rest of the job (see `verify msl-remeasure --stop-starting-after`).
@@ -1988,7 +1987,7 @@ jobs:
           echo "$PWD/result-openmodelica/bin" >> "$GITHUB_PATH"
           result-openmodelica/bin/omc --version
 
-      - name: Run MSL parity shard ${{ matrix.shard }}/4
+      - name: Run MSL parity shard ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
           # One bounded attempt; 20 s covers the certified strict-high tail on
           # hosted runners without retries, exclusions, or looser trace checks.
@@ -1997,7 +1996,7 @@ jobs:
           # and simulates in each worker) uses the same count, so the speed
           # report compares the two tools under equal contention.
           cargo xtask verify msl-parity \
-            --shard ${{ matrix.shard }}/4 \
+            --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
             --promoted-asset target/msl/promoted/msl_quality_baseline.json \
             --prebuilt-test-binary "$PWD/result-msl-artifacts/bin/msl_tests" \
             --prebuilt-model-worker "$PWD/result-msl-artifacts/bin/rumoca-worker" \
@@ -2068,7 +2067,7 @@ jobs:
             --budget-profile ci
           if jq -e '.models | length > 0' target/msl/results/msl_remeasured.json > /dev/null; then
             cargo xtask verify msl-parity \
-              --shard ${{ matrix.shard }}/4 \
+              --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
               --refresh-parity \
               --omc-stop-starting-after "$(( MSL_JOB_STARTED + 55 * 60 ))" \
               --promoted-asset target/msl/promoted/msl_quality_baseline.json \

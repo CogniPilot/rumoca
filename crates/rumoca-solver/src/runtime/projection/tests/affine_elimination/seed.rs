@@ -67,3 +67,39 @@ fn a_declined_torn_sensitivity_solve_is_a_counted_dense_fallback() {
     assert_close(&solution, &reference);
     assert_eq!((fallbacks, calls), (1, 1));
 }
+
+#[test]
+fn rebinding_a_sensitivity_matrix_rechecks_promotions_and_discards_dense_fallbacks() {
+    let mut previous = None;
+    let mut solution = DVector::zeros(0);
+    reset_projection_fallbacks();
+    // The same cycle has an ordinary pivot, a promoted pivot, too many
+    // promotions, then a regular torn factor again.
+    for count in [0, 1, DIMENSION - 1, 2, 0] {
+        let model = CyclicAffine::new(&(0..count).collect::<Vec<_>>(), &DVector::zeros(DIMENSION));
+        let point = SeedBlockLinearization::rebuild(
+            &model,
+            (0, Some(SITE)),
+            &model.plan.blocks.scalar_blocks()[0],
+            &[0.0; DIMENSION],
+            AlgebraicProjectionArgs {
+                parameters: &[],
+                time: 0.0,
+                state_count: 0,
+                tolerance: 1e-10,
+            },
+            previous,
+        )
+        .unwrap();
+        for offset in [1.25, -0.5] {
+            let rhs = DVector::from_fn(DIMENSION, |row, _| offset + row as f64 / 16.0);
+            let reference = model.matrix.clone().lu().solve(&rhs).unwrap();
+            assert!(point.solve_into(&rhs, &mut solution));
+            assert_close(&solution, &reference);
+        }
+        previous = Some(point);
+    }
+    let counts = projection_fallbacks().sites[&ProjectionSite::Block(SITE)];
+    assert_eq!(counts.calls, 10);
+    assert_eq!(counts.count(ProjectionFallback::SeedDense), 2);
+}

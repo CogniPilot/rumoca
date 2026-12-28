@@ -15,6 +15,10 @@
 //! the results directory is checked, so a trace too large for the runner's
 //! disk fails with that reason rather than filling the disk.
 
+mod mat;
+#[cfg(test)]
+mod tests;
+
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
@@ -260,15 +264,7 @@ impl TraceStore {
         if !read_any {
             bail!("no numeric rows in CSV trace");
         }
-        builder.finish(Header {
-            model_name: Some(model_name.to_string()),
-            names,
-            variable_meta: None,
-            certification_profile: None,
-            experiment: None,
-            termination: None,
-            required_channels: Vec::new(),
-        })
+        builder.finish(Header::omc(model_name, names))
     }
 
     /// Read a trace JSON (a serialized [`SimTrace`]) without holding it: each
@@ -330,6 +326,30 @@ impl TraceStore {
                 (bits != MISSING_BITS).then(|| f64::from_bits(bits))
             }));
             done += take;
+        }
+        Ok(())
+    }
+
+    /// Every requested time has a separate observation. Extra event
+    /// samples are retained and must also be finite in every channel.
+    pub(super) fn check_finite_grid(
+        &self,
+        settings: &super::omc_session::OmcSimSettings,
+    ) -> Result<()> {
+        let mut times = self.times.iter().copied();
+        for time in settings.output_grid(self.times.len())? {
+            ensure!(
+                times.any(|observed| sample_time_match_with_tol(observed, time)),
+                "missing nominal OMC sample at {time}"
+            );
+        }
+        for (index, name) in self.names.iter().enumerate() {
+            let samples = self.column(index)?;
+            ensure!(
+                samples.len() == self.times.len()
+                    && samples.into_iter().all(|x| x.is_some_and(f64::is_finite)),
+                "incomplete OMC channel `{name}`"
+            );
         }
         Ok(())
     }
@@ -617,6 +637,20 @@ struct Header {
     experiment: Option<TraceExperiment>,
     termination: Option<TraceTermination>,
     required_channels: Vec<String>,
+}
+
+impl Header {
+    fn omc(model: &str, names: Vec<String>) -> Self {
+        Self {
+            model_name: Some(model.to_owned()),
+            names,
+            variable_meta: None,
+            certification_profile: None,
+            experiment: None,
+            termination: None,
+            required_channels: Vec::new(),
+        }
+    }
 }
 
 /// A store built row by row: rows are transposed a block at a time and each
@@ -912,9 +946,6 @@ impl Serialize for StoredColumns<'_> {
         seq.end()
     }
 }
-
-#[cfg(test)]
-mod tests;
 
 /// Where a run's trace spills go: under its results directory.
 pub(super) fn spill_dir(paths: &super::MslPaths) -> std::path::PathBuf {

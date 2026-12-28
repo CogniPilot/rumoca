@@ -1136,16 +1136,10 @@ pub enum LinearOp {
         table_id: Reg,
         max: bool,
     },
-    /// Host-backed table lookup (`getTimeTableValue*`, `getTable1DValue*`).
+    /// Value or abscissa derivative of the active interpolation interval.
     TableLookup {
         dst: Reg,
-        table_id: Reg,
-        column: Reg,
-        input: Reg,
-    },
-    /// Host-backed table lookup slope d(lookup)/d(input) for AD rows.
-    TableLookupSlope {
-        dst: Reg,
+        quantity: rumoca_core::table_runtime::TableQuantity,
         table_id: Reg,
         column: Reg,
         input: Reg,
@@ -1374,8 +1368,11 @@ impl LinearOp {
             Self::TensorIdentity { .. } => "TensorIdentity",
             Self::TensorLoad { .. } => "TensorLoad",
             Self::TableBounds { .. } => "TableBounds",
-            Self::TableLookup { .. } => "TableLookup",
-            Self::TableLookupSlope { .. } => "TableLookupSlope",
+            Self::TableLookup { quantity, .. } => match quantity {
+                rumoca_core::table_runtime::TableQuantity::Value => "TableLookup",
+                rumoca_core::table_runtime::TableQuantity::Slope => "TableLookupSlope",
+                rumoca_core::table_runtime::TableQuantity::Curvature => "TableLookupCurvature",
+            },
             Self::TableNextEvent { .. } => "TableNextEvent",
             Self::RandomInitialState { .. } => "RandomInitialState",
             Self::RandomResult { .. } => "RandomResult",
@@ -1421,7 +1418,6 @@ impl LinearOp {
             | Self::DotProduct { dst, .. }
             | Self::TableBounds { dst, .. }
             | Self::TableLookup { dst, .. }
-            | Self::TableLookupSlope { dst, .. }
             | Self::TableNextEvent { dst, .. }
             | Self::RandomInitialState { dst, .. }
             | Self::RandomResult { dst, .. }
@@ -2056,8 +2052,7 @@ fn validate_op_sources<'a>(
         LinearOp::TensorLoad { count, seed_start, lanes, .. } =>
             tensor_load(cx, count, seed_start, lanes),
         LinearOp::TableBounds { table_id, .. } => single_source(cx, table_id),
-        LinearOp::TableLookup { table_id, column, input, .. }
-        | LinearOp::TableLookupSlope { table_id, column, input, .. } =>
+        LinearOp::TableLookup { table_id, column, input, .. } =>
             three_sources(cx, table_id, column, input),
         LinearOp::TableNextEvent { table_id, time, .. } => two_sources(cx, table_id, time),
         LinearOp::RandomInitialState { .. } | LinearOp::RandomResult { .. }

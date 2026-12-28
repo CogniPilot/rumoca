@@ -25,6 +25,7 @@ mod model_calls;
 mod model_coordinates;
 pub(in crate::lower) mod model_events;
 mod native;
+mod nominal_table;
 mod record_fills;
 mod recursive_groups;
 mod regions;

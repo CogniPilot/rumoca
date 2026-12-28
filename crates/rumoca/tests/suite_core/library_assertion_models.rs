@@ -33,6 +33,7 @@ fn simulate(model: &str) -> std::process::Output {
 #[test]
 fn library_numerical_assertions_hold() {
     for model in [
+        "Rumoca.Tests.DenseOutputTests",
         "Rumoca.Tests.SparseLinearAlgebraTests",
         "Rumoca.Tests.StiffIntegratorTests",
     ] {

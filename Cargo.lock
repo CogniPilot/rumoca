@@ -4971,6 +4971,7 @@ name = "rumoca-solver-bdf"
 version = "0.11.1"
 dependencies = [
  "rumoca-solver",
+ "rumoca-solver-rk45",
 ]
 
 [[package]]
@@ -5014,6 +5015,7 @@ dependencies = [
  "rumoca-ir-dae",
  "rumoca-ir-flat",
  "rumoca-ir-solve",
+ "rumoca-mat",
  "rumoca-msl-quality",
  "rumoca-phase-dae",
  "rumoca-phase-flatten",

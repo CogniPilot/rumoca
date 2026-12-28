@@ -6,6 +6,7 @@
 //! full system stays regular while the causal pivot is unusable.
 
 use super::*;
+use crate::runtime::projection::affine::Revision;
 use rumoca_eval_solve::projection_policy::torn_promotion_capacity;
 
 fn expected() -> DVector<f64> {
@@ -217,9 +218,18 @@ fn guard_promotions_at_the_capacity_decline() {
         .unwrap();
     assert_eq!(layout.zero_guards().len(), guarded.len());
     let capacity = torn_promotion_capacity(1).unwrap();
-    for hits in [0, capacity - 1, capacity] {
+    // Swap a promoted coordinate without changing the reduced size, then
+    // shrink back to single-column rows after exceeding capacity.
+    for active in [
+        &guarded[..0],
+        &guarded[..capacity - 1],
+        &guarded[1..capacity],
+        &guarded[..capacity],
+        &guarded[..0],
+    ] {
+        let hits = active.len();
         let mut matrix = original.matrix.clone();
-        for &(row, column) in &guarded[..hits] {
+        for &(row, column) in active {
             matrix[(row, column)] = 0.25;
         }
         let (torn, size) = torn_delta(&model, &matrix);
@@ -352,6 +362,38 @@ fn incremental_conditioning_matches_a_fresh_cache() {
     }
 }
 
+/// A change next to the tear reaches every earlier row until a zero
+/// coefficient cuts the cycle. A later change can reconnect the chain
+/// without changing the tear set. Use independent right-hand sides so
+/// errors in the recovery cannot cancel against the manufactured solution.
+#[test]
+fn recovery_propagates_through_live_dependencies_after_a_cut_reopens() {
+    let (held, mut matrix) = cycle_with_diagonal(&[]);
+    let (_, mut forcing) = cycle_with_diagonal(&[(3, 2.0)]);
+    for (step, (coupling, pivot)) in [
+        (-1.0, 1.0),
+        (-1.0, 1.5),
+        (0.0, 1.5),
+        (-0.0, 0.75),
+        (0.0, 0.5),
+        (-1.0, 0.5),
+        (-1.0, 1.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        matrix[(9, 10)] = coupling;
+        matrix[(DIMENSION - 2, DIMENSION - 2)] = pivot;
+        forcing[(6, 6)] = step as f64 + 0.25;
+        let (fresh, _) = cycle_with_diagonal(&[]);
+        assert_eq!(
+            delta_under(&held, (&matrix, &forcing), None),
+            delta_under(&fresh, (&matrix, &forcing), None),
+            "recovery at step {step}"
+        );
+    }
+}
+
 /// A source stored in the block pattern's compact layout is read by slot and
 /// gives the bits a dense source gives.
 #[test]
@@ -383,7 +425,7 @@ fn compact_and_dense_sources_condition_the_same_bits() {
 fn delta_under(
     model: &CyclicAffine,
     (jacobian_matrix, residual_matrix): (&DMatrix<f64>, &DMatrix<f64>),
-    revision: Option<u64>,
+    revision: Option<&Revision>,
 ) -> u64 {
     let layout = model.structures.algebraic_projection()[0]
         .affine_elimination()
@@ -412,15 +454,53 @@ fn delta_under(
 fn a_held_revision_reuses_its_factor_and_a_new_one_reconditions() {
     let (model, original) = cycle_with_diagonal(&[]);
     let (fresh_model, changed) = cycle_with_diagonal(&[(4, 3.5)]);
-    let held = Some(u64::MAX - 1);
+    let revision = Revision::new();
+    let held = Some(&revision);
     let factored = delta_under(&model, (&original, &changed), held);
     assert_eq!(delta_under(&model, (&changed, &changed), held), factored);
-    let renamed = delta_under(&model, (&changed, &changed), Some(u64::MAX));
+    let renamed = delta_under(&model, (&changed, &changed), Some(&Revision::new()));
     assert_eq!(
         renamed,
         delta_under(&fresh_model, (&changed, &changed), None)
     );
     assert_ne!(renamed, factored);
+}
+
+#[test]
+fn issued_rhs_and_recovery_use_the_scales_of_the_current_factor() {
+    let (model, matrix) = cycle_with_diagonal(&[(7, 0.0)]);
+    let structure = &model.structures.algebraic_projection()[0];
+    let layout = structure.affine_elimination().unwrap();
+    let jacobian = BlockJacobian::dense(matrix.clone());
+    let mut cache = SparseNewtonCache::for_block(structure);
+    let mut out = DVector::zeros(0);
+    for value in [3.5, 0.0, -1.0, f64::NAN, f64::INFINITY, 0.5] {
+        let revision = Revision::new();
+        let mut rows = row_scales();
+        let mut columns = variable_scales();
+        rows[11] = value;
+        columns[9] = value;
+        for gain in [1.0, -0.75] {
+            let residual = &matrix * expected() * gain;
+            let system = || ScaledNewtonSystem {
+                revision: Some(&revision),
+                jacobian: &jacobian,
+                residual: residual.as_slice(),
+                row_scales: &rows,
+                variable_scales: &columns,
+                structure: Some(layout.pattern()),
+                tolerance: 1e-10,
+            };
+            let reference = scaled_newton_delta_with_tearing(
+                system(),
+                &mut SparseNewtonCache::default(),
+                layout,
+            )
+            .unwrap();
+            scaled_newton_delta_issued_torn(system(), &mut cache, &mut out).unwrap();
+            assert_eq!(fingerprint(&out), fingerprint(&reference));
+        }
+    }
 }
 
 /// An issued solve can reuse the output of a previous solve even after a

@@ -574,7 +574,6 @@ fn may_read_y(operation: &LinearOp, cells: &Range<usize>) -> bool {
         | LinearOp::TensorIdentity { .. }
         | LinearOp::TableBounds { .. }
         | LinearOp::TableLookup { .. }
-        | LinearOp::TableLookupSlope { .. }
         | LinearOp::TableNextEvent { .. }
         | LinearOp::RandomInitialState { .. }
         | LinearOp::RandomResult { .. }

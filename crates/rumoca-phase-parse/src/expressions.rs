@@ -288,6 +288,14 @@ pub struct ModificationArg {
     pub replaceable: bool,
 }
 
+impl ModificationArg {
+    /// A `redeclare` or `replaceable` argument writes a new declaration of
+    /// the element (MLS 3.7 §7.3), in a modifier and in an extends clause alike.
+    pub(crate) fn is_redeclaration(&self) -> bool {
+        self.redeclare || self.replaceable
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 
 pub struct ExpressionList {
@@ -827,70 +835,6 @@ fn convert_short_class_specifier(
     }
 }
 
-/// Convert a replaceable component clause (inner type) to a Modification expression.
-fn convert_replaceable_component_clause_inner(
-    cc1: &modelica_grammar_trait::ComponentClause1,
-) -> Result<rumoca_ir_ast::Expression, anyhow::Error> {
-    let decl = &cc1.component_declaration1.declaration;
-    let name_ref = redeclared_name_ref(decl)?;
-    let new_type_ref =
-        ast_name_to_comp_ref(&cc1.type_specifier.name, "replaceable component clause")?;
-
-    if let Some(modif) = &decl.declaration_opt0 {
-        match &*modif.modification {
-            modelica_grammar_trait::Modification::EquModificationExpression(eq_mod) => {
-                match &*eq_mod.modification_expression {
-                    modelica_grammar_trait::ModificationExpression::Expression(expr) => {
-                        return Ok(rumoca_ir_ast::Expression::Modification {
-                            span: merge_spans(name_ref.span, expr.expression.span()),
-                            target: name_ref,
-                            value: Arc::new((*expr.expression).clone()),
-                        });
-                    }
-                    modelica_grammar_trait::ModificationExpression::Break(_) => {}
-                }
-            }
-            modelica_grammar_trait::Modification::ClassModificationModificationOpt(class_mod) => {
-                let arg_list = extract_class_mod_arg_list(&class_mod.class_modification);
-                let span = class_modification_span(
-                    new_type_ref.span,
-                    &class_mod.class_modification,
-                    &arg_list.args,
-                )?;
-                let class_mod = rumoca_ir_ast::Expression::ClassModification {
-                    span,
-                    target: new_type_ref,
-                    modifications: arg_list.args,
-                    each_flags: arg_list.each_flags,
-                    final_flags: arg_list.final_flags,
-                    redeclare_flags: arg_list.redeclare_flags,
-                    binding: None,
-                };
-                return Ok(rumoca_ir_ast::Expression::Modification {
-                    span: merge_spans(name_ref.span, class_mod.span()),
-                    target: name_ref,
-                    value: Arc::new(class_mod),
-                });
-            }
-        }
-    }
-
-    let class_mod = rumoca_ir_ast::Expression::ClassModification {
-        span: new_type_ref.span,
-        target: new_type_ref,
-        modifications: vec![],
-        each_flags: vec![],
-        final_flags: vec![],
-        redeclare_flags: vec![],
-        binding: None,
-    };
-    Ok(rumoca_ir_ast::Expression::Modification {
-        span: merge_spans(name_ref.span, class_mod.span()),
-        target: name_ref,
-        value: Arc::new(class_mod),
-    })
-}
-
 /// Convert an ElementReplaceable redeclaration to an expression.
 /// The input is the inner ElementReplaceable type directly.
 fn convert_element_replaceable_redecl(
@@ -901,7 +845,9 @@ fn convert_element_replaceable_redecl(
             convert_short_class_specifier(&short_def.short_class_definition.short_class_specifier)
         }
         modelica_grammar_trait::ElementReplaceableGroup::ComponentClause1(comp_clause) => {
-            convert_replaceable_component_clause_inner(&comp_clause.component_clause1)
+            // `replaceable` only keeps the new declaration replaceable (MLS 3.7
+            // section 7.3); its type, value and refusals are a redeclaration's.
+            convert_component_clause_redecl_inner(&comp_clause.component_clause1)
         }
     }
 }

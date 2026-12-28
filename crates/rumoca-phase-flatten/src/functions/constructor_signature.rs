@@ -30,6 +30,7 @@ pub(super) fn inherit_operator_constructor_defaults<'tree>(
         candidate_name,
         source_map,
         type_catalog,
+        None,
     )?;
     if !constructor_inputs_match(&constructor.inputs, &converted.inputs) {
         return Ok(());

@@ -179,11 +179,8 @@ fn indexed_aliases_preserve_independent_output_definitions() {
                 .find(|(_, v)| v.name().as_str() == "a")
                 .unwrap()
                 .0;
-            assert_eq!(
-                proof.order().len(),
-                2,
-                "array aliases cannot redefine the constant producers"
-            );
+            assert_eq!(proof.order().len(), 3);
+            assert_eq!(dae::VariableId::from(proof.order()[2]), a);
             assert!(proof.fully_defines_variable(a));
             assert!(proof.event_holds_variable(a));
             assert!(proof.scalar_definition_for_variable(a, 0).is_some());

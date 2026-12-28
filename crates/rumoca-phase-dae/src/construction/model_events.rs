@@ -705,11 +705,12 @@ impl<'shape, 'dae> WhenLowering<'_, '_, 'shape, 'dae> {
                         .binary(dae::BinaryOperator::Subtract, lhs, value)
                 })?;
                 self.construction.discrete(|equations| {
-                    equations.when_real_equation(
+                    equations.when_real_assignment(
                         guard.trigger,
                         guard.condition,
                         provenance,
-                        |equation| equation.residual(residual),
+                        lhs,
+                        residual,
                     )
                 })?;
                 Ok(())
@@ -940,11 +941,12 @@ pub(super) fn lower_when_assignment<'dae>(
                 if guard.always {
                     discrete.real_equation(provenance, |equation| equation.residual(residual))
                 } else {
-                    discrete.when_real_equation(
+                    discrete.when_real_assignment(
                         guard.trigger,
                         guard.condition,
                         provenance,
-                        |equation| equation.residual(residual),
+                        lhs,
+                        residual,
                     )
                 }
             })?;

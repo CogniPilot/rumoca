@@ -3,13 +3,14 @@
 //! A small or dense block factors its matrix densely once. A sparse candidate
 //! block solves through its issued torn affine elimination when the shared
 //! admission (`projection_policy::affine_elimination_capacity`) accepts it,
-//! and otherwise through faer's sparse LU of its pattern. Either factorization
-//! is built on the first solve and reused while the matrix bits are unchanged;
+//! and otherwise through faer's sparse LU of its pattern. The torn system
+//! binds the complete matrix once for all directions at this point;
 //! a solve it declines is answered by the dense factorization and counted as
 //! a [`ProjectionFallback::SeedDense`] fallback at the block's site.
 
 use std::cell::{OnceCell, RefCell};
 
+use super::sparse_newton::{TornDirections, admitted_elimination};
 use super::*;
 use nalgebra::{Dyn, LU};
 use rumoca_eval_solve::tensor_policy::{LinearSolveKernel, select_linear_solve_kernel};
@@ -32,26 +33,32 @@ enum SeedSolver {
 }
 
 struct StructuredSeed {
-    kind: StructuredSolve,
-    cache: RefCell<SparseNewtonCache>,
-    /// Unit row and variable scales: the sensitivity system is unscaled.
-    unit: Box<[f64]>,
+    kind: RefCell<StructuredSolve>,
     /// The dense factorization, formed only once a structured solve declines.
     dense: OnceCell<LU<f64, Dyn, Dyn>>,
     site: Option<usize>,
 }
 
 enum StructuredSolve {
-    Torn(solve::AffineEliminationLayout),
-    Sparse(solve::StructuralPattern),
+    Torn(TornDirections),
+    Sparse {
+        pattern: solve::StructuralPattern,
+        cache: Box<SparseNewtonCache>,
+        unit: Box<[f64]>,
+    },
 }
 
 impl StructuredSolve {
-    /// The structured solve of a sparse-candidate block of `n` rows.
-    fn select(structure: Option<&solve::ColoredJacobianStructure>, n: usize) -> Option<Self> {
+    fn select(
+        structure: Option<&solve::ColoredJacobianStructure>,
+        jacobian: &BlockJacobian,
+        previous: Option<TornDirections>,
+    ) -> Option<Self> {
         let structure = structure?;
         let pattern = structure.pattern();
-        if pattern.rows() as usize != n
+        let n = jacobian.nrows();
+        if !jacobian.is_square()
+            || pattern.rows() as usize != n
             || !matches!(
                 select_linear_solve_kernel(n, pattern),
                 Ok(LinearSolveKernel::SparseCandidate)
@@ -59,15 +66,36 @@ impl StructuredSolve {
         {
             return None;
         }
-        let torn = structure.affine_elimination().filter(|layout| {
-            layout.pattern() == pattern
-                && rumoca_eval_solve::projection_policy::affine_elimination_capacity(layout)
-                    .is_some()
-        });
-        Some(match torn {
-            Some(layout) => Self::Torn(layout.clone()),
-            None => Self::Sparse(pattern.clone()),
+        if let Some(layout) = admitted_elimination(structure) {
+            return TornDirections::bind(layout, jacobian, previous).map(Self::Torn);
+        }
+        Some(Self::Sparse {
+            pattern: pattern.clone(),
+            cache: Box::default(),
+            unit: vec![1.0; n].into_boxed_slice(),
         })
+    }
+
+    fn solve_into(
+        &mut self,
+        matrix: &BlockJacobian,
+        rhs: &DVector<f64>,
+        solution: &mut DVector<f64>,
+    ) -> bool {
+        match self {
+            Self::Torn(torn) => torn.solve_into(rhs, solution),
+            Self::Sparse {
+                pattern,
+                cache,
+                unit,
+            } => {
+                let Some(result) = cache.solve_scaled(matrix, rhs, unit, unit, pattern) else {
+                    return false;
+                };
+                *solution = result;
+                true
+            }
+        }
     }
 }
 
@@ -79,27 +107,43 @@ impl SeedBlockLinearization {
         y: &[f64],
         args: AlgebraicProjectionArgs<'_>,
     ) -> Result<Self, RuntimeSolveError> {
+        Self::rebuild(model, (block_index, site), block, y, args, None)
+    }
+
+    /// A retired point can donate storage. Always evaluate the Jacobian
+    /// at the new point before binding any directional solve.
+    pub(crate) fn rebuild(
+        model: &dyn ImplicitProjectionModel,
+        (block_index, site): (usize, Option<usize>),
+        block: &solve::AlgebraicProjectionBlock,
+        y: &[f64],
+        args: AlgebraicProjectionArgs<'_>,
+        previous: Option<Self>,
+    ) -> Result<Self, RuntimeSolveError> {
         let structure = model.algebraic_projection_block_structure(block_index);
-        let jacobian = algebraic_block_jacobian(
+        let (storage, torn) = previous.map_or((None, None), Self::retire);
+        let storage = initial::projection_storage(
+            block.rows.len(),
+            block.y_indices.len(),
+            structure,
+            storage,
+        );
+        let jacobian = initial::algebraic_block_jacobian_in(
             model,
             y,
             args.parameters,
             args.time,
-            &block.rows,
-            &block.y_indices,
+            (&block.rows, &block.y_indices),
             structure,
+            storage,
         )?;
-        let solver = match StructuredSolve::select(structure, jacobian.nrows()) {
-            Some(kind) if jacobian.is_square() => {
-                SeedSolver::Structured(Box::new(StructuredSeed {
-                    kind,
-                    cache: RefCell::default(),
-                    unit: vec![1.0; jacobian.nrows()].into_boxed_slice(),
-                    dense: OnceCell::new(),
-                    site,
-                }))
-            }
-            _ => SeedSolver::Dense(jacobian.as_dense().into_owned().lu()),
+        let solver = match StructuredSolve::select(structure, &jacobian, torn) {
+            Some(kind) => SeedSolver::Structured(Box::new(StructuredSeed {
+                kind: RefCell::new(kind),
+                dense: OnceCell::new(),
+                site,
+            })),
+            None => SeedSolver::Dense(jacobian.as_dense().into_owned().lu()),
         };
         let singleton_magnitude = (jacobian.shape() == (1, 1)).then(|| {
             let pattern = structure.map(solve::ColoredJacobianStructure::pattern);
@@ -112,6 +156,17 @@ impl SeedBlockLinearization {
             #[cfg(rumoca_qualification)]
             qualification: (block_index, args.time),
         })
+    }
+
+    fn retire(self) -> (Option<BlockJacobian>, Option<TornDirections>) {
+        let torn = match self.solver {
+            SeedSolver::Structured(seed) => match seed.kind.into_inner() {
+                StructuredSolve::Torn(torn) => Some(torn),
+                StructuredSolve::Sparse { .. } => None,
+            },
+            SeedSolver::Dense(_) => None,
+        };
+        (Some(self.jacobian), torn)
     }
 
     fn extend_row_scales(
@@ -156,29 +211,15 @@ impl SeedBlockLinearization {
             }
             SeedSolver::Structured(seed) => seed,
         };
-        let StructuredSeed {
-            kind,
-            cache,
-            unit,
-            dense,
-            site,
-        } = &**seed;
+        let StructuredSeed { kind, dense, site } = &**seed;
         let _call = begin_block_call(*site, self.jacobian.nrows());
-        let mut cache = cache.borrow_mut();
-        let structured = match kind {
-            StructuredSolve::Torn(layout) => {
-                cache.solve_torn_scaled(&self.jacobian, rhs, (unit, unit), layout, None)
-            }
-            StructuredSolve::Sparse(pattern) => {
-                cache.solve_scaled(&self.jacobian, rhs, unit, unit, pattern)
-            }
-        };
-        let result = structured.or_else(|| {
-            note_block_fallback(*site, ProjectionFallback::SeedDense);
-            dense
-                .get_or_init(|| self.jacobian.as_dense().into_owned().lu())
-                .solve(rhs)
-        });
+        if kind.borrow_mut().solve_into(&self.jacobian, rhs, solution) {
+            return true;
+        }
+        note_block_fallback(*site, ProjectionFallback::SeedDense);
+        let result = dense
+            .get_or_init(|| self.jacobian.as_dense().into_owned().lu())
+            .solve(rhs);
         if let Some(result) = result {
             *solution = result;
             true
@@ -267,17 +308,14 @@ pub(crate) fn project_algebraic_seed_with_plan<M: ImplicitProjectionModel>(
             y.len()
         )));
     }
-    let snapshot = projection_unknown_values(plan, seed);
-    for block in plan.blocks.scalar_blocks() {
-        for &y_index in &block.y_indices {
-            seed[y_index] = 0.0;
+    rollback::project(model.projection_rollback(), plan, seed, |seed| {
+        for block in plan.blocks.scalar_blocks() {
+            for &y_index in &block.y_indices {
+                seed[y_index] = 0.0;
+            }
         }
-    }
-    let result = solve_direction(model, plan, y, (args, singular_mode), seed, kernel);
-    if result.is_err() {
-        restore_projection_unknown_values(plan, seed, &snapshot);
-    }
-    result
+        solve_direction(model, plan, y, (args, singular_mode), seed, kernel)
+    })
 }
 
 /// Keep one pair of buffers for successive blocks of the same size. A

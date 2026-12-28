@@ -15,6 +15,10 @@
 //! Modelica display name: a user type spelled the same but bound to different C
 //! code is not recognized and keeps failing at the value-type boundary.
 
+mod derivatives;
+
+pub(super) use derivatives::link_lookup_derivatives;
+
 use rumoca_core::{DefId, Expression, ExternalTableData, Reference, Span, VarName};
 use rumoca_eval_flat::constant::{EvalContext, Value, eval_expr};
 use rumoca_ir_dae::NativeTableOperator;

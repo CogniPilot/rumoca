@@ -531,6 +531,48 @@ fn random_streams_are_constant_in_the_derivative_and_scale_the_neighbouring_tang
 }
 
 #[test]
+fn slope_tangent_uses_the_active_interval_and_rejects_a_third_derivative() {
+    use rumoca_core::table_runtime::TableQuantity;
+    let tables = [rumoca_core::ExternalTableData {
+        id: 1,
+        data: (0..5)
+            .map(|i| vec![f64::from(i), f64::from(i * i)])
+            .collect(),
+        columns: vec![2],
+        smoothness: 2,
+        extrapolation: 2,
+    }];
+    let rows = |quantity| {
+        vec![vec![
+            LinearOp::Const { dst: 0, value: 1.0 },
+            LinearOp::LoadY { dst: 1, index: 0 },
+            LinearOp::TableLookup {
+                quantity,
+                dst: 2,
+                table_id: 0,
+                column: 0,
+                input: 1,
+            },
+            LinearOp::StoreOutput { src: 2 },
+        ]]
+    };
+    let derived =
+        block(crate::ad::lower_scalar_program_block_ad(&rows(TableQuantity::Slope)).unwrap());
+    let context = crate::RowEvalContext {
+        seed: Some(&[-3.0]),
+        external_tables: Some(&tables),
+        ..Default::default()
+    };
+    // The quadratic has curvature two, with linear extensions at both ends.
+    for (x, tangent) in [(-0.25, 0.), (1.25, -6.), (2., -6.), (4.25, 0.)] {
+        assert_eq!(evaluate(&derived, &[x], &[], context), [tangent]);
+    }
+    let error =
+        crate::ad::lower_scalar_program_block_ad(&rows(TableQuantity::Curvature)).unwrap_err();
+    assert!(error.to_string().contains("third derivative"), "{error}");
+}
+
+#[test]
 fn table_lookup_tangent_is_the_slope_times_the_input_tangent() {
     let tables = [rumoca_core::ExternalTableData {
         id: 1,
@@ -549,6 +591,7 @@ fn table_lookup_tangent_is_the_slope_times_the_input_tangent() {
         LinearOp::Const { dst: 1, value: 1.0 },
         LinearOp::LoadY { dst: 2, index: 0 },
         LinearOp::TableLookup {
+            quantity: rumoca_core::table_runtime::TableQuantity::Value,
             dst: 3,
             table_id: 0,
             column: 1,

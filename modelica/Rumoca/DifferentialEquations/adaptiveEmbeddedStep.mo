@@ -41,8 +41,7 @@ algorithm
       // An undefined error uses the smallest permitted contraction.
       errorNorm := max(errorNorm,if scaledError >= 0 then scaledError else (0.9 / 0.2) ^ errorOrder);
     end for;
-    suggestedStep := trialStep * (if errorNorm == 0 then 5
-      else min(5,max(0.2,0.9 * errorNorm ^ (-1.0 / errorOrder))));
+    suggestedStep := trialStep * embeddedStepFactor(errorNorm,errorOrder);
     if errorNorm <= 1 then
       acceptedStep := trialStep;
       endDerivativeAvailable := true;

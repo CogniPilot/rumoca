@@ -7,6 +7,7 @@
 //! from human-readable formats, keeping IR without charts byte-identical,
 //! while positional binary formats keep every field.
 
+use crate::chart_delta::VecDelta;
 use serde::de::Error as _;
 use serde::ser::{Error as _, SerializeStruct};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -20,6 +21,7 @@ use crate::{
 /// One chart on the wire: its partition, trial conditioning, and plan delta.
 struct ChartWire<'a> {
     chart: &'a ReducedChart,
+    sources: VecDelta<usize>,
     plan: Option<ChartPlanDelta>,
 }
 
@@ -27,7 +29,8 @@ impl Serialize for ChartWire<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let omit_plan = serializer.is_human_readable() && self.plan.is_none();
         let mut state =
-            serializer.serialize_struct("ReducedChart", if omit_plan { 4 } else { 5 })?;
+            serializer.serialize_struct("ReducedChart", if omit_plan { 5 } else { 6 })?;
+        state.serialize_field("generated_state_sources", &self.sources)?;
         state.serialize_field("independent_y_indices", &self.chart.independent_y_indices)?;
         state.serialize_field("dependent_y_indices", &self.chart.dependent_y_indices)?;
         state.serialize_field("trial_rcond", &self.chart.trial_rcond)?;
@@ -44,6 +47,7 @@ impl Serialize for ChartWire<'_> {
 
 #[derive(Deserialize)]
 struct ChartWireOwned {
+    generated_state_sources: VecDelta<usize>,
     independent_y_indices: Vec<usize>,
     dependent_y_indices: Vec<usize>,
     trial_rcond: f64,
@@ -83,7 +87,14 @@ impl Serialize for ContinuousSolveSystem {
             .reduced_chart_set
             .charts
             .iter()
-            .map(|chart| {
+            .enumerate()
+            .map(|(index, chart)| {
+                let sources = if index == 0 {
+                    VecDelta::Whole(chart.generated_state_sources.clone())
+                } else {
+                    let base = &self.reduced_chart_set.charts[0].generated_state_sources;
+                    VecDelta::diff(base, &chart.generated_state_sources)
+                };
                 let plan = chart
                     .plan
                     .as_ref()
@@ -93,7 +104,11 @@ impl Serialize for ContinuousSolveSystem {
                     })
                     .transpose()
                     .map_err(S::Error::custom)?;
-                Ok(ChartWire { chart, plan })
+                Ok(ChartWire {
+                    chart,
+                    sources,
+                    plan,
+                })
             })
             .collect::<Result<Vec<_>, S::Error>>()?;
         let omit_charts = serializer.is_human_readable() && charts.is_empty();
@@ -158,6 +173,7 @@ impl<'de> Deserialize<'de> for ContinuousSolveSystem {
             reduced_chart_set: ReducedChartSet::default(),
             unlocalizable_guards: wire.unlocalizable_guards,
         };
+        let mut primary_sources = None;
         let charts = wire
             .reduced_chart_set
             .charts
@@ -168,7 +184,13 @@ impl<'de> Deserialize<'de> for ContinuousSolveSystem {
                     .map(|delta| delta.apply(&system))
                     .transpose()
                     .map_err(D::Error::custom)?;
+                let generated_state_sources = chart
+                    .generated_state_sources
+                    .apply(primary_sources.as_deref().unwrap_or_default())
+                    .map_err(D::Error::custom)?;
+                primary_sources.get_or_insert_with(|| generated_state_sources.clone());
                 Ok(ReducedChart {
+                    generated_state_sources,
                     independent_y_indices: chart.independent_y_indices,
                     dependent_y_indices: chart.dependent_y_indices,
                     trial_rcond: chart.trial_rcond,

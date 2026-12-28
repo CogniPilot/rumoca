@@ -163,14 +163,12 @@ impl<'a> AdBuilder<'a> {
                 self.lower_table_bounds(dst, table_id, max)
             }
             LinearOp::TableLookup {
+                quantity,
                 dst,
                 table_id,
                 column,
                 input,
-            } => self.lower_table_lookup(dst, table_id, column, input),
-            LinearOp::TableLookupSlope { .. } => {
-                Err(unsupported("unexpected TableLookupSlope in primal row"))
-            }
+            } => self.lower_table_lookup(dst, quantity, table_id, column, input),
             LinearOp::TableNextEvent {
                 dst,
                 table_id,

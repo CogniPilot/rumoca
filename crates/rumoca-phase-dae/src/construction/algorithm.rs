@@ -189,7 +189,7 @@ pub(super) fn lower_algorithm_assignment<'dae>(
                 functions: context.functions,
                 shapes: context.functions.shapes.model_values(),
                 function_body: None,
-                values: Some(context.values),
+                values: Some(ScopedValues::Current(context.values)),
                 owner_clock: guard.owner_clock,
                 source_comprehension_binders: None,
             };
@@ -411,7 +411,7 @@ pub(super) fn lower_algorithm_tensor_loop<'dae>(
             construction,
             context.coordinates,
             context.functions,
-            &loop_values,
+            ScopedValues::Current(&loop_values),
             guard.owner_clock,
             &binders,
             value,

@@ -7,8 +7,7 @@ use super::step_limit::{
 };
 use super::{
     AlgebraicProjectionArgs, ImplicitProjectionModel, RuntimeSolveError,
-    project_algebraics_with_plan_inner, projection_unknown_values,
-    restore_projection_unknown_values,
+    project_algebraics_with_plan_inner, rollback,
 };
 
 /// Project `y` onto the algebraic manifold while limiting each Newton correction
@@ -27,19 +26,16 @@ pub(super) fn project_with_branch_continuity<M: ImplicitProjectionModel>(
     max_iters: usize,
     certify_coordinates: bool,
 ) -> Result<(), RuntimeSolveError> {
-    let snapshot = projection_unknown_values(plan, y);
     let limited_iters = max_iters.saturating_mul(ALGEBRAIC_PROJECTION_ITER_FACTOR);
-    let result = project_algebraics_with_plan_inner(
-        model,
-        plan,
-        y,
-        args,
-        limited_iters,
-        StepLimit::Fraction(ALGEBRAIC_PROJECTION_TRUST_FRACTION),
-        certify_coordinates,
-    );
-    if result.is_err() {
-        restore_projection_unknown_values(plan, y, &snapshot);
-    }
-    result
+    rollback::project(model.projection_rollback(), plan, y, |y| {
+        project_algebraics_with_plan_inner(
+            model,
+            plan,
+            y,
+            args,
+            limited_iters,
+            StepLimit::Fraction(ALGEBRAIC_PROJECTION_TRUST_FRACTION),
+            certify_coordinates,
+        )
+    })
 }

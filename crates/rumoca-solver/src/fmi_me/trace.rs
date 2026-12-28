@@ -140,6 +140,7 @@ pub(super) struct MeTraceRecorder {
     meta: Vec<SimVariableMeta>,
     times: Vec<f64>,
     roles: Vec<TraceObservationRole>,
+    estimated_nominals: usize,
     columns: Vec<Vec<f64>>,
     /// The newest rows, row by row, not yet copied into `columns`. One row
     /// touches every column; copying a block of rows touches each column once.
@@ -191,6 +192,7 @@ impl MeTraceRecorder {
             meta,
             times,
             roles,
+            estimated_nominals: capacity,
             columns,
             staged,
             staged_rows: 0,
@@ -392,8 +394,15 @@ impl MeTraceRecorder {
     /// so that copying the block out cannot fail.
     fn open_block(&mut self, next: usize) -> Result<(), MeTraceViolation> {
         let mut room = STAGED_ROWS;
+        let mut growth = None;
         for column in &mut self.columns {
-            reserve_one(column, next, "trace column samples")?;
+            if column.len() == column.capacity() {
+                let extra = *growth
+                    .get_or_insert_with(|| column_growth(&self.roles, self.estimated_nominals));
+                column
+                    .try_reserve_exact(extra)
+                    .or_else(|_| reserve_one(column, next, "trace column samples"))?;
+            }
             room = room.min(column.capacity() - column.len());
         }
         self.staged_room = room;
@@ -465,9 +474,31 @@ fn try_reserve<T>(
         .map_err(|_| MeTraceViolation::Allocation { context, entries })
 }
 
-/// Make room for one more sample. Past the reserved estimate a column grows by
-/// an eighth of its length rather than doubling: a trace that overruns its
-/// estimate by a single event point would otherwise hold twice its samples.
+/// Estimate how many more rows the remaining grid will need at the observed
+/// event density. Count the retained roles only when columns fill, so a
+/// replacement or a reset needs no separate accounting. Limit speculative
+/// growth to half the existing rows in case the events subside.
+fn column_growth(roles: &[TraceObservationRole], estimate: usize) -> usize {
+    let nominal = roles
+        .iter()
+        .filter(|role| {
+            matches!(
+                role,
+                TraceObservationRole::Initialization | TraceObservationRole::Nominal
+            )
+        })
+        .count();
+    let rows = roles.len();
+    let remaining = estimate.saturating_sub(nominal);
+    let projected = rows.saturating_mul(remaining).div_ceil(nominal.max(1));
+    projected.min(rows / 2).max(minimum_growth(rows))
+}
+
+fn minimum_growth(rows: usize) -> usize {
+    (rows / 8).max(16)
+}
+
+/// Keep spare capacity small when a single event overruns the grid estimate.
 fn reserve_one<T>(
     values: &mut Vec<T>,
     entries: usize,
@@ -476,7 +507,7 @@ fn reserve_one<T>(
     if values.len() < values.capacity() {
         return Ok(());
     }
-    let growth = (values.len() / 8).max(16);
+    let growth = minimum_growth(values.len());
     values
         .try_reserve_exact(growth)
         .map_err(|_| MeTraceViolation::Allocation { context, entries })
@@ -551,6 +582,46 @@ mod tests {
                 column.len()
             );
         }
+    }
+
+    #[test]
+    fn a_grid_with_frequent_events_grows_the_columns_in_bounded_batches() {
+        let estimate = 1000;
+        let mut trace = MeTraceRecorder::new(
+            vec!["a".to_string(), "b".to_string()],
+            Vec::new(),
+            0,
+            estimate,
+            None,
+            2,
+        )
+        .unwrap();
+        let mut capacity = trace.columns[0].capacity();
+        let mut copies = 0;
+        for step in 0..3000 {
+            let time = f64::from(step);
+            let role = if step % 3 == 0 {
+                TraceObservationRole::Nominal
+            } else {
+                TraceObservationRole::Settled
+            };
+            assert!(record(&mut trace, role, time, [time, -time]).unwrap());
+            let current = trace.columns[0].capacity();
+            if current != capacity {
+                assert!(current <= capacity + capacity / 2);
+                copies += 1;
+                capacity = current;
+            }
+        }
+        assert!(copies <= 4, "{copies} rounds of column growth");
+        let result = trace.finish(None, Vec::new());
+        assert_eq!(result.data[0], result.times);
+        assert!(
+            result.data[1]
+                .iter()
+                .enumerate()
+                .all(|(i, &v)| v.to_bits() == (-result.times[i]).to_bits())
+        );
     }
 
     /// Rows reach the published columns in order whether a block fills, is

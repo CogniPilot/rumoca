@@ -284,6 +284,15 @@ pub(crate) fn with_work_counts(
     work: &rumoca_solver::fmi_me::MeWorkCountsSink,
 ) -> rumoca_solver::SimResult {
     result.work_counts = work.get();
+    // Construction identifies the plugin. Auto can finish entirely on
+    // its explicit phase or advance on both methods across the run.
+    if let Some(counts) = result.work_counts.filter(|work| work.explicit_steps > 0) {
+        rumoca_solver::note_integrator(if counts.explicit_steps == counts.steps {
+            "rk45"
+        } else {
+            "rk45+bdf"
+        });
+    }
     result
 }
 

@@ -941,13 +941,8 @@ impl<'dae> Projection<'_, 'dae> {
                 span: self.node(call).provenance().span(),
             });
         }
-        if self.is_native_table_call(function) {
-            // A native table interpolation (MLS §12.9) is a solver primitive:
-            // its result depends on its argument incidence, and the opaque
-            // external body is never entered.
-            for argument in arguments.iter() {
-                self.expression(argument, 0)?;
-            }
+        if let Some(table) = dae::NativeTableCall::bind(self.view, function, arguments) {
+            table.try_map(|operand| self.expression(operand, 0))?;
             return Ok(());
         }
         if self.has_native_body(function) || self.is_active_function(function) {
@@ -1003,15 +998,6 @@ impl<'dae> Projection<'_, 'dae> {
             .function(function)
             .and_then(|definition| definition.external())
             .is_some_and(|external| external.native_body().is_some())
-    }
-
-    fn is_native_table_call(&self, function: dae::FunctionId<'dae>) -> bool {
-        self.view
-            .function(function)
-            .and_then(|definition| definition.external())
-            .is_some_and(|external| {
-                dae::NativeTableOperator::from_symbol(external.symbol().as_str()).is_some()
-            })
     }
 
     fn function_call_record_field(

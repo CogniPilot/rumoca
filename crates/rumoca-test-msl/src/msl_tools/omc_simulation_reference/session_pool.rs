@@ -41,8 +41,8 @@ pub(super) struct SessionPoolConfig {
 pub(super) trait SessionJob: Sync {
     type Outcome: Send;
 
-    /// Run the step for `model`. The flag is true when the step poisoned the
-    /// session (a timeout or a transport failure), which is then killed.
+    /// A true flag retires the process after this job. Timeouts, transport
+    /// failures and session-wide option changes all require a fresh session.
     fn run(&self, session: &mut OmcSession, model: &str) -> (Self::Outcome, bool);
 
     /// The outcome of a model whose session could not be spawned.
@@ -119,9 +119,8 @@ fn run_worker<J: SessionJob>(
             }
         }
         let live = session.as_mut().expect("session present after spawn");
-        let (outcome, poisoned) = job.run(live, model);
-        if poisoned && let Some(mut dead) = session.take() {
-            // A poisoned REQ socket after a hung model: kill and respawn.
+        let (outcome, retire) = job.run(live, model);
+        if retire && let Some(mut dead) = session.take() {
             dead.kill();
         }
         let _ = tx.send((idx, outcome));

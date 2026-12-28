@@ -77,6 +77,26 @@ impl BlockJacobian {
             if std::ptr::eq(&**own, layout) || **own == *layout)
     }
 
+    /// A compact row is unchanged only under the same placement and with
+    /// identical coefficient bits, including signed zeros.
+    pub(super) fn changed_rows<'a>(
+        &'a self,
+        previous: &'a Self,
+    ) -> Option<impl Iterator<Item = usize> + 'a> {
+        let (layout, values) = self.compact_storage()?;
+        if !previous.is_stored_in(layout) {
+            return None;
+        }
+        let (_, held) = previous.compact_storage()?;
+        Some((0..self.nrows()).filter(move |&row| {
+            let (slots, _) = layout.row(row);
+            values[slots.clone()]
+                .iter()
+                .zip(&held[slots])
+                .any(|(a, b)| a.to_bits() != b.to_bits())
+        }))
+    }
+
     /// Zero every stored entry, keeping the storage.
     pub(crate) fn clear(&mut self) {
         match &mut self.storage {

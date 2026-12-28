@@ -68,6 +68,10 @@ impl EventTransactionTarget {
     pub const fn clock_owner(&self) -> Option<PeriodicClockId> {
         self.clock_owner
     }
+
+    pub(super) const fn clock_owners(&self) -> &[PeriodicClockId] {
+        self.clock_owner.as_slice()
+    }
 }
 
 /// One checked tensor-native executable model-event transaction.

@@ -2,8 +2,10 @@ UsersGuide
 RightHandSide
 AcceptedStep
 EmbeddedTrial
+embeddedStepFactor
 adaptiveEmbeddedStep
 RK4
+DenseOutput
 DormandPrince
 BogackiShampine
 interpolateStep
@@ -20,6 +22,9 @@ hermiteStep
 hermiteSample
 NumericalDifferentiation
 BackwardDifferences
+ExponentialStart
+MethodSelection
+PseudoTransient
 Rosenbrock2
 implicitFactoredStage
 AdditiveRungeKutta

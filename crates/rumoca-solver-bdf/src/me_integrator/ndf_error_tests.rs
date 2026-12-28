@@ -1,9 +1,57 @@
 use super::{
     equations::{Source, Trial},
     history::Order,
-    tests::{Experiment, scalar},
+    tests::{Experiment, Scalar, scalar},
 };
 use std::cell::Cell;
+
+#[test]
+fn quadratic_start_resolves_short_decaying_and_growing_transients() {
+    let mut decay = Experiment::new(Scalar(|_, x| -x, -1.0), 0.01, 1e-6, &[1.0], &[vec![0]]);
+    let error = decay.finish(0.1)[0] - (-0.1_f64).exp();
+    assert!(
+        5.0 * error.abs() < 1e-6,
+        "scaled decay error = {}",
+        5.0 * error
+    );
+
+    let mut growth = Experiment::new(
+        Scalar(|_, x| 3.0 * (x + 0.5), 3.0),
+        0.001,
+        1e-6,
+        &[1.0],
+        &[vec![0]],
+    );
+    // x = 1.5 exp(3t) - 0.5 reaches 1.5 at this time.
+    let crossing = (4.0_f64 / 3.0).ln() / 3.0;
+    let error = growth.finish(crossing)[0] - 1.5;
+    assert!(error.abs() < 1.5e-6, "growth error = {error}");
+}
+
+#[test]
+fn quadratic_start_keeps_a_stationary_left_endpoint_after_correction() {
+    // At x(0) = 0, x' = t - 100 x starts at rest and then increases.
+    // The Euler probe sees only t. A quadratic matching the initial
+    // tangent and the corrected endpoint has x(h/4) = x(h)/16.
+    let mut test = Experiment::new(
+        Scalar(|t, x| t - 100.0 * x, -100.0),
+        0.001,
+        1e-7,
+        &[0.0],
+        &[vec![0]],
+    );
+    let point = test.advance(0.001).unwrap();
+    let h = point.accepted_time();
+    let end = point.accepted_states()[0];
+    assert_eq!(test.method.next.order, Order::SECOND);
+    assert!(end > 0.0);
+    assert!(test.sample(h / 100.0)[0] > 0.0);
+    let quarter = test.sample(h / 4.0)[0];
+    assert!(
+        (16.0 * quarter - end).abs() < 1e-12 * end,
+        "{quarter} {end}"
+    );
+}
 
 #[test]
 fn native_bdf_first_order_accepts_correction_inside_ndf_budget() {
@@ -29,6 +77,26 @@ fn native_bdf_relative_error_scale_uses_the_new_zero_crossing_state() {
     assert!((y - exact).abs() <= 1e-10 + 1e-6 * exact.abs());
     assert!(test.work.rejected_steps >= 1);
     assert!(t < h);
+}
+
+#[test]
+fn a_large_offset_cannot_hide_the_transient_in_a_cooling_body() {
+    // A single first-order step meets the tolerance on the absolute
+    // temperature while losing over 5% of the change over this interval.
+    let h: f64 = 0.05;
+    let initial = 300.01;
+    let change = 0.01 * (-4.0 * h).exp_m1();
+    for start in [initial, 0.0] {
+        let mut test = scalar(|_, y| -4.0 * (y - 300.0), -4.0, h, start);
+        if start != initial {
+            // Reinitialization must discard the previous temperature scale.
+            test.reset(0.0, &[initial]);
+            test.method.skip_startup();
+        }
+        let error = (test.finish(h)[0] - initial - change).abs();
+        assert!(error <= 1e-10 + 1e-3 * change.abs(), "error={error}");
+        assert!(test.work.rejected_steps > 0);
+    }
 }
 
 #[test]
@@ -58,6 +126,42 @@ fn stiff_tracking_dense_output_preserves_derivative_accuracy() {
             assert_eq!(step, h);
             assert_eq!(test.work.rejected_steps, 0);
         }
+    }
+}
+
+#[test]
+fn nominal_offset_does_not_reverse_the_rate_of_a_rising_signal() {
+    // The solution is x = origin + t². For the full trial the endpoint
+    // satisfies its tolerance, but the dense midpoint gives x' < 0.
+    let h = 5e-4;
+    for origin in [-1.0, 1.0] {
+        let rhs = |t, x| -1e4 * (x - (origin + t * t)) + 2.0 * t;
+        let mut test = Experiment::new(Scalar(rhs, -1e4), h, 1e-6, &[origin], &[vec![0]]);
+        test.method.skip_startup();
+        let mid = test.advance(h).unwrap().accepted_time() * 0.5;
+        let rate = rhs(mid, test.sample(mid)[0]);
+        assert!((rate - 2.0 * mid).abs() < 2.0 * mid, "t={mid}, rate={rate}");
+    }
+}
+
+#[test]
+fn stationary_states_cannot_dilute_a_stiff_midpoint_defect() {
+    // Only the first coordinate moves. The exact solution there is 1 + t²,
+    // and a dense-output error in that coordinate is amplified by 10,000.
+    let h = 0.001;
+    let rhs = |t, x| -1e4 * (x - (1.0 + t * t)) + 2.0 * t;
+    for n in [1, 16] {
+        let pattern = (0..n).map(|i| vec![i]).collect::<Vec<_>>();
+        let mut test = Experiment::new(Scalar(rhs, -1e4), h, 1e-6, &vec![1.0; n], &pattern);
+        test.method.skip_startup();
+        let step = test.advance(h).unwrap().accepted_time();
+        let mid = step * 0.5;
+        let exact = 1.0 + mid * mid;
+        let scaled_error = step * 1e4 * (test.sample(mid)[0] - exact).abs();
+        assert!(
+            scaled_error <= 1e-6 + 1e-6 * exact,
+            "n={n}, error={scaled_error}"
+        );
     }
 }
 
@@ -200,4 +304,28 @@ fn an_unresolved_endpoint_and_rejected_defect_retire_the_chord() {
     assert!(test.work.jacobian_products > 1);
     assert!(step.accepted_time() < h);
     assert!((step.accepted_states()[0] - exact(step.accepted_time())).abs() < 1e-12);
+}
+
+#[test]
+fn a_rate_jump_after_a_smooth_interval_recovers_with_the_same_error_tests() {
+    // A discontinuous forcing gives an O(h) defect even with a high-order
+    // accepted history. No event or restart is supplied to the method.
+    let mut test = scalar(
+        |t, x| if t > 0.5 { 1000.0 - x } else { -x },
+        -1.0,
+        0.001,
+        1.0,
+    );
+    let before = loop {
+        let point = test.advance(0.5).unwrap();
+        if point.accepted_time() == 0.5 {
+            break point.accepted_states()[0];
+        }
+    };
+    let rejected = test.work.rejected_steps;
+    let first = test.advance(0.51).expect("resolve the jump");
+    assert!(test.work.rejected_steps > rejected);
+    let h = first.accepted_time() - 0.5;
+    let exact = before - (1000.0 - before) * (-h).exp_m1();
+    assert!((first.accepted_states()[0] - exact).abs() <= 1e-10 + 1e-6 * exact.abs());
 }

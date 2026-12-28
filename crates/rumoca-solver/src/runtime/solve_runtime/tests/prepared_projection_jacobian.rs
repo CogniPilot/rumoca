@@ -2,6 +2,62 @@ use super::*;
 use std::cell::Cell;
 
 #[test]
+fn the_current_materialized_jvp_owns_its_prepared_projection() {
+    let mut model = grouped_projection_jvp::coupled_model();
+    let directional = &model.artifacts.continuous.implicit_jacobian_v_scalar;
+    // The coupled program stores y[1] and y[0] in that order. Give each
+    // output its own compute node, now in contiguous destination order.
+    let nodes = [10, 9].map(|src| {
+        let mut ops = directional.programs()[0].clone();
+        assert!(matches!(
+            ops.pop(),
+            Some(solve::LinearOp::StoreOutputRange { .. })
+        ));
+        ops.push(solve::LinearOp::StoreOutput { src });
+        solve::ComputeNode::ScalarPrograms(
+            solve::ScalarProgramBlock::with_output_indices(
+                vec![ops],
+                directional.program_spans().to_vec(),
+                vec![0],
+            )
+            .unwrap(),
+        )
+    });
+    model.artifacts.continuous.implicit_jacobian_v = solve::ComputeBlock {
+        nodes: nodes.into(),
+    };
+    derive_test_structural_artifacts(&mut model);
+    let issued = model
+        .artifacts
+        .continuous
+        .structural
+        .algebraic_jacobian_source()
+        .unwrap();
+    let runtime = SolveRuntime::new_fixture(&model).unwrap();
+    let view = runtime.scalar_execution().unwrap();
+    let owner = view.scalar.implicit_projection_scalar_jacobian_v.source();
+    let structure = &view.scalar.continuous_structural;
+    let application = structure.algebraic_projection()[0]
+        .jacobian_application()
+        .unwrap();
+    assert!(!owner.shares_program_owner(issued));
+    assert!(owner.shares_program_owner(application.canonical_source()));
+    let native = Rc::new(PreparedNative::default());
+    let program = prepare_mock_jacobian(
+        application.canonical_source().clone(),
+        Rc::new(Compiler(native.clone())),
+    );
+    let prepared = refresh_projection::prepare_projection_jacobians(
+        structure,
+        &program,
+        &std::collections::BTreeSet::from([0]),
+    )
+    .unwrap();
+    assert!(prepared[0].is_some());
+    assert_eq!(native.prepares.get(), 1);
+}
+
+#[test]
 fn prepared_projection_rejects_a_replaced_canonical_jvp_source() {
     let mut model = grouped_projection_jvp::coupled_model();
     assert!(SolveRuntime::new_fixture(&model.clone()).is_ok());

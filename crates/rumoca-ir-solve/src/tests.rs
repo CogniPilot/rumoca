@@ -1709,22 +1709,18 @@ fn reduced_chart_set_is_omitted_when_empty_and_round_trips_when_present() {
     // round-tripped by both formats without loss. The primary chart (index zero)
     // carries no executable plan; the alternate carries one.
     let mut present = representative_continuous_system();
+    let chart = |independent, dependent, trial_rcond, plan| ReducedChart {
+        generated_state_sources: vec![independent],
+        independent_y_indices: vec![independent],
+        dependent_y_indices: vec![dependent],
+        trial_rcond,
+        trial_singular_threshold: 4.440892098500626e-16,
+        plan,
+    };
     present.reduced_chart_set = ReducedChartSet {
         charts: vec![
-            ReducedChart {
-                independent_y_indices: vec![3],
-                dependent_y_indices: vec![2],
-                trial_rcond: 1.0,
-                trial_singular_threshold: 4.440892098500626e-16,
-                plan: None,
-            },
-            ReducedChart {
-                independent_y_indices: vec![2],
-                dependent_y_indices: vec![3],
-                trial_rcond: 0.0,
-                trial_singular_threshold: 4.440892098500626e-16,
-                plan: Some(ReducedChartPlan::default()),
-            },
+            chart(3, 2, 1.0, None),
+            chart(2, 3, 0.0, Some(ReducedChartPlan::default())),
         ],
         exchanges: Vec::new(),
     };
@@ -2594,11 +2590,11 @@ fn an_event_iteration_run_reports_the_clock_of_its_owner() {
     };
     assert_eq!(
         discrete.event_iteration_run_clocks(&run(EventIterationOwner::Hold)),
-        Ok(Vec::new())
+        Ok([].as_slice())
     );
     assert_eq!(
         discrete.event_iteration_run_clocks(&run(EventIterationOwner::ScalarRows { start_row: 0 })),
-        Ok(Vec::new())
+        Ok([].as_slice())
     );
     assert!(
         discrete

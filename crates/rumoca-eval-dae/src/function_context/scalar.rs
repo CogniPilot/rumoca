@@ -3,9 +3,14 @@
 //! Unknown inputs stay symbolic. Array projections select existing source
 //! elements; they never instantiate tensor coordinates or a function body.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::BTreeMap;
 
-use rumoca_core::{IntegerBinaryOperator, eval_integer_binary};
+use rumoca_core::{
+    IntegerBinaryOperator, eval_integer_binary, integer_within_binary64_exact_range,
+};
 use rumoca_ir_dae as dae;
 
 use super::FunctionCallContext;
@@ -48,11 +53,31 @@ fn is_zero(value: Option<dae::DaeLiteral>) -> bool {
     )
 }
 
+fn equal_numeric_literals(left: &dae::DaeLiteral, right: &dae::DaeLiteral) -> bool {
+    use dae::DaeLiteral::{Integer, Real};
+    match (left, right) {
+        (Integer(lhs), Integer(rhs)) => lhs == rhs,
+        (Real(lhs), Real(rhs)) => lhs.is_finite() && lhs == rhs,
+        (Integer(i), Real(r)) | (Real(r), Integer(i)) => {
+            integer_within_binary64_exact_range(*i) && *i as f64 == *r
+        }
+        _ => false,
+    }
+}
+
 impl<'dae> FunctionCallContext<'dae> {
-    /// A scalar field of a retained declaration has value zero
+    pub(crate) fn is_retained_scalar_result(node: dae::ExpressionView<'_>) -> bool {
+        node.value_type().is_scalar()
+            && matches!(
+                node.operation(),
+                dae::ExpressionOperation::Field { .. } | dae::ExpressionOperation::Call { .. }
+            )
+    }
+
+    /// A retained scalar call result or field has value zero
     /// wherever its Modelica call succeeds. This never licenses eliminating
     /// the declaration or replacing any call in an executed expression.
-    pub(crate) fn retained_field_is_zero(
+    pub(crate) fn retained_result_is_zero(
         view: dae::DaeView<'dae>,
         binding: dae::ExprId<'dae>,
     ) -> bool {
@@ -84,11 +109,9 @@ impl<'dae> FunctionCallContext<'dae> {
         binding: dae::ExprId<'dae>,
         purpose: Purpose<'_, 'dae>,
     ) -> bool {
-        let Some(node) = view.expression(binding) else {
-            return false;
-        };
-        if !node.value_type().is_scalar()
-            || !matches!(node.operation(), dae::ExpressionOperation::Field { .. })
+        if !view
+            .expression(binding)
+            .is_some_and(Self::is_retained_scalar_result)
         {
             return false;
         }
@@ -384,9 +407,14 @@ impl<'dae> ScalarSelection<'_, 'dae> {
                 is_zero(self.resolve(lhs, context, &[])).then_some(dae::DaeLiteral::Real(0.0))
             }
             Op::Add | Op::ElementwiseAdd | Op::Subtract | Op::ElementwiseSubtract => {
-                (is_zero(self.resolve(lhs, context, &[]))
-                    && is_zero(self.resolve(rhs, context, &[])))
-                .then_some(dae::DaeLiteral::Real(0.0))
+                let left = self.resolve(lhs, context, &[])?;
+                let right = self.resolve(rhs, context, &[])?;
+                // A subtraction can cancel only with an exact comparison,
+                // including any Integer-to-Real conversion.
+                let cancels = matches!(operator, Op::Subtract | Op::ElementwiseSubtract)
+                    && equal_numeric_literals(&left, &right);
+                (cancels || (is_zero(Some(left)) && is_zero(Some(right))))
+                    .then_some(dae::DaeLiteral::Real(0.0))
             }
             Op::And
             | Op::Or

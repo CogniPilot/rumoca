@@ -10,12 +10,12 @@
 //! this module records what the linked kernel reads at an accepted step and at
 //! a basis change: the conditioning matrix over the chart's slope blocks (its
 //! rows, columns, dependent positions, and every structurally nonzero entry
-//! with the forward-Jacobian program that evaluates it) and the state-binding
-//! residual rows the transfer evaluates.
+//! with the forward-Jacobian program that evaluates it) and the compiler-issued
+//! state sources the transfer reads.
 
 use std::borrow::Cow;
 
-use rumoca_eval_solve::{PreparedScalarProgramBlock, RowEvalContext};
+use rumoca_eval_solve::PreparedScalarProgramBlock;
 use rumoca_ir_solve as solve;
 use serde::Serialize;
 
@@ -128,17 +128,6 @@ fn chart_columns(chart: &solve::ReducedChart) -> Vec<usize> {
     columns
 }
 
-/// The point at which the linked kernel resolves each chart's state-binding
-/// rows: the retained kernel's initial solver vector and parameters at time
-/// zero.
-pub(super) struct BindingPoint<'a> {
-    pub(super) y: &'a [f64],
-    pub(super) p: &'a [f64],
-    pub(super) pure_calls: &'a solve::SolvePureCallTable,
-    pub(super) state_count: usize,
-    pub(super) seed_len: usize,
-}
-
 /// One chart's switching descriptor, in the field order of the C `RmcChart`.
 #[derive(Serialize, Default)]
 pub(super) struct ChartRecord {
@@ -152,39 +141,25 @@ pub(super) struct ChartRecord {
     /// forward-Jacobian function, output offset) per entry.
     nentries: usize,
     entries: usize,
-    /// Per state coordinate, the (residual function, output offset) of its
-    /// identity row `state - source`.
+    /// Offset of this chart's state sources in the common index pool.
     binding: usize,
     /// The chart's conditioning at construction: the primary's keep reference.
     trial_rcond: String,
     /// The nominal of each state while this chart is active.
     nominals: Vec<String>,
-    /// Per state, the single source coordinate its binding row integrates.
-    #[serde(skip)]
-    sources: Vec<Option<usize>>,
-    /// Largest outputs of one entry's or one binding row's program.
     jvp_max_outputs: usize,
-    row_max_outputs: usize,
 }
 
 impl ChartRecord {
-    /// Doubles one conditioning evaluation (its slope and dependent blocks,
-    /// pivots and one program's outputs) or one transfer's row outputs
-    /// allocate above the coordinate copy of their caller's frame.
+    /// Workspace in doubles for one conditioning evaluation.
     pub(super) fn workspace(&self) -> usize {
-        let conditioning = self.nrows * (self.ncols + self.ndep)
-            + self.nrows.min(self.ndep)
-            + 1
-            + self.jvp_max_outputs;
-        conditioning.max(self.row_max_outputs)
+        self.nrows * (self.ncols + self.ndep) + self.nrows.min(self.ndep) + 1 + self.jvp_max_outputs
     }
 }
 
 /// The owners one chart's record reads.
 pub(super) struct ChartSources<'a> {
-    pub(super) chart: usize,
     pub(super) system: &'a ChartSystem<'a>,
-    pub(super) implicit: &'a PreparedScalarProgramBlock,
     /// The primary's reduced chart set; an alternate's own problem carries none.
     pub(super) set: &'a solve::ReducedChartSet,
 }
@@ -192,7 +167,8 @@ pub(super) struct ChartSources<'a> {
 /// The switching descriptor of one chart.
 pub(super) fn chart_record(
     sources: &ChartSources<'_>,
-    point: &BindingPoint<'_>,
+    scale: impl Fn(usize) -> f64,
+    seed_len: usize,
     table: &mut ProgramTable,
 ) -> Result<ChartRecord, CodegenError> {
     let root = &sources.system.problem.continuous;
@@ -220,7 +196,16 @@ pub(super) fn chart_record(
         PreparedScalarProgramBlock::new(jvp_block.clone()),
         "the implicit Jacobian does not prepare",
     )?;
+    let transfer = refusing(
+        set.state_transfer(sources.system.index, &sources.system.problem.solve_layout),
+        "invalid reduced state transfer",
+    )?;
     let mut record = ChartRecord {
+        binding: table.push(transfer.sources()),
+        nominals: transfer
+            .nominal_sources()
+            .map(|index| format!("{:?}", scale(index)))
+            .collect(),
         nrows: rows.len(),
         ncols: cols.len(),
         ndep: dependent.len(),
@@ -232,11 +217,10 @@ pub(super) fn chart_record(
         sources,
         (&jvp_block, &jvp),
         (&rows, &cols),
-        point,
+        seed_len,
         table,
         &mut record,
     )?;
-    record_binding(sources, &jvp, point, table, &mut record)?;
     Ok(record)
 }
 
@@ -291,7 +275,7 @@ fn record_entries(
     sources: &ChartSources<'_>,
     (jvp_block, jvp): (&solve::ScalarProgramBlock, &PreparedScalarProgramBlock),
     (rows, cols): (&[usize], &[usize]),
-    point: &BindingPoint<'_>,
+    seed_len: usize,
     table: &mut ProgramTable,
     record: &mut ChartRecord,
 ) -> Result<(), CodegenError> {
@@ -315,7 +299,7 @@ fn record_entries(
             }
             let function = table.jvp.intern((source, program), || {
                 let operations = jvp_block.programs()[program].clone();
-                check_seed_loads(row, &operations, point.seed_len, 1)?;
+                check_seed_loads(row, &operations, seed_len, 1)?;
                 let span = jvp_block
                     .program_span(program)
                     .ok_or(refuse("a folding Jacobian program has no provenance"))?;
@@ -328,133 +312,4 @@ fn record_entries(
     record.nentries = entries.len() / 5;
     record.entries = table.push(entries);
     Ok(())
-}
-
-/// Per state coordinate, the unique implicit residual row whose Jacobian with
-/// respect to that state column is a unit pivot at the instantiation point
-/// (`refresh_projection.rs: implicit_state_binding_rows`), as the residual
-/// program the transfer evaluates.
-fn record_binding(
-    sources: &ChartSources<'_>,
-    jvp: &PreparedScalarProgramBlock,
-    point: &BindingPoint<'_>,
-    table: &mut ProgramTable,
-    record: &mut ChartRecord,
-) -> Result<(), CodegenError> {
-    let row_count = sources.system.problem.continuous.implicit_row_targets.len();
-    let solver_count = sources.system.problem.solve_layout.solver_scalar_count();
-    let mut seed = vec![0.0; solver_count];
-    let mut functions = Vec::with_capacity(2 * point.state_count);
-    record.row_max_outputs = 1;
-    for state in 0..point.state_count {
-        let slot = seed
-            .get_mut(state)
-            .ok_or(refuse("a state coordinate is out of solver range"))?;
-        *slot = 1.0;
-        let row = unit_binding_row(jvp, row_count, point, &seed)?;
-        seed[state] = 0.0;
-        let (program, offset) = sources
-            .implicit
-            .row_output_position(row)
-            .ok_or(refuse("a state-binding row has no scalar view"))?;
-        let block = sources.implicit.block();
-        let function =
-            table
-                .rows
-                .intern((sources.chart, program, super::table::FULL_PROGRAM), || {
-                    let span = block
-                        .program_span(program)
-                        .ok_or(refuse("a state-binding program has no provenance"))?;
-                    Ok((block.programs()[program].clone(), span))
-                })?;
-        record.row_max_outputs = record
-            .row_max_outputs
-            .max(table.rows.output_count(function));
-        functions.extend([function, offset]);
-        record
-            .sources
-            .push(binding_source(&block.programs()[program], state));
-    }
-    record.binding = table.push(functions);
-    Ok(())
-}
-
-/// The one solver coordinate other than `state` a binding program reads, if
-/// it reads exactly one (`refresh_projection.rs: binding_row_source`).
-fn binding_source(program: &[solve::LinearOp], state: usize) -> Option<usize> {
-    let mut sources = program
-        .iter()
-        .filter_map(|op| match op {
-            solve::LinearOp::LoadY { index, .. } if *index != state => Some(*index),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    sources.sort_unstable();
-    sources.dedup();
-    match sources.as_slice() {
-        [source] => Some(*source),
-        _ => None,
-    }
-}
-
-/// Every chart's state nominals (`dynamic_chart.rs: alternate_state_nominals`):
-/// the primary's are the solver scales of its states; an alternate state whose
-/// binding row integrates another source than the primary's takes that
-/// source's scale and otherwise keeps the primary's nominal.
-pub(super) fn assign_nominals(records: &mut [ChartRecord], scale: impl Fn(usize) -> f64) {
-    let Some((primary, alternates)) = records.split_first_mut() else {
-        return;
-    };
-    let primary_nominals = (0..primary.sources.len()).map(&scale).collect::<Vec<_>>();
-    for record in alternates {
-        record.nominals = record
-            .sources
-            .iter()
-            .enumerate()
-            .map(|(state, &source)| match source {
-                Some(source) if Some(source) != primary.sources[state] => scale(source),
-                _ => primary_nominals[state],
-            })
-            .map(|value| format!("{value:?}"))
-            .collect();
-    }
-    primary.nominals = primary_nominals
-        .iter()
-        .map(|value| format!("{value:?}"))
-        .collect();
-}
-
-/// The one row whose seeded Jacobian exceeds one half in magnitude.
-fn unit_binding_row(
-    jvp: &PreparedScalarProgramBlock,
-    row_count: usize,
-    point: &BindingPoint<'_>,
-    seed: &[f64],
-) -> Result<usize, CodegenError> {
-    let mut binding = None;
-    for row in 0..row_count {
-        let Some((program, offset)) = jvp.row_output_position(row) else {
-            continue;
-        };
-        let context = RowEvalContext {
-            seed: Some(seed),
-            pure_calls: Some(point.pure_calls),
-            ..RowEvalContext::default()
-        };
-        let value = refusing(
-            jvp.eval_row_output_unchecked_with_context(
-                program, offset, point.y, point.p, 0.0, context,
-            ),
-            "a state-binding row does not evaluate",
-        )?;
-        if value.abs() > 0.5 {
-            if binding.is_some() {
-                return Err(refuse(
-                    "a state coordinate binds more than one implicit residual row",
-                ));
-            }
-            binding = Some(row);
-        }
-    }
-    binding.ok_or(refuse("a state coordinate has no identity residual row"))
 }

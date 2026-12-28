@@ -528,16 +528,60 @@ fn read_actions(invocation: &super::super::CheckedAssertionInvocation<'_>) -> Ve
 }
 
 #[test]
+fn repeated_observations_share_only_their_checked_actions() {
+    let model = many_assertion_model(3, 4);
+    let actions = &model.problem.events.actions;
+    let index = super::super::AssertionActionIndex::new(&model.pure_calls, actions);
+    let operations = &model.problem.events.action_conditions.programs()[0];
+    let repeated = operations.to_vec();
+    let observe = |program| {
+        super::super::CheckedAssertionProgram::new(program)
+            .unwrap()
+            .indexed_invocation(0, &index)
+            .unwrap()
+    };
+    let first = observe(operations.as_slice());
+    let second = observe(repeated.as_slice());
+    assert!(!first.projections().is_empty());
+    assert!(std::ptr::eq(first.program(), operations.as_slice()));
+    assert!(std::ptr::eq(second.program(), repeated.as_slice()));
+    assert!(std::ptr::eq(first.projections(), second.projections()));
+}
+
+#[test]
+fn checked_actions_neither_cover_foreign_programs_nor_supply_missing_outputs() {
+    let model = many_assertion_model(2, 1);
+    let table = &model.pure_calls;
+    let events = &model.problem.events;
+    let program = &events.action_conditions.programs()[0];
+    let mut checker = crate::AssertionObservationChecker::new(table, &events.actions);
+    let proof = checker.check_program(program).unwrap().unwrap();
+    let mut malformed = program.to_vec();
+    *malformed.last_mut().unwrap() = LinearOp::StoreOutput { src: 500 };
+    assert!(!proof.covers(&malformed));
+    assert!(checker.check_program(&malformed).is_err());
+
+    let mut missing = events.actions.clone();
+    let absent = missing.remove(1).assertion_projection.unwrap();
+    let mut incomplete = crate::AssertionObservationChecker::new(table, &missing);
+    assert_eq!(
+        incomplete.check_program(program),
+        Err(absent.site().owner())
+    );
+    assert_eq!(checker.check_program(program), Ok(Some(proof)));
+}
+
+#[test]
 fn an_indexed_invocation_reads_exactly_the_actions_a_scan_reads() {
     let model = many_assertion_model(7, 40);
     let program = &model.problem.events.action_conditions.programs()[0];
     let actions = &model.problem.events.actions;
-    let index = super::super::AssertionActionIndex::new(actions);
+    let index = super::super::AssertionActionIndex::new(&model.pure_calls, actions);
     let checked = super::super::CheckedAssertionProgram::new(program).unwrap();
     let mut read = 0;
     for operation in 0..=program.len() {
         let scanned = checked.invocation(&model.pure_calls, operation, actions);
-        let indexed = checked.indexed_invocation(&model.pure_calls, operation, &index);
+        let indexed = checked.indexed_invocation(operation, &index);
         assert_eq!(
             scanned.is_some(),
             indexed.is_some(),
@@ -571,10 +615,10 @@ fn an_indexed_invocation_reads_exactly_the_actions_a_scan_reads() {
         .unwrap();
     let mut wrong = actions.clone();
     wrong[second_of_first_owner].kind = SolveEventActionKind::Warning;
-    let wrong_index = super::super::AssertionActionIndex::new(&wrong);
+    let wrong_index = super::super::AssertionActionIndex::new(&model.pure_calls, &wrong);
     for operation in 0..7 {
         let scanned = checked.invocation(&model.pure_calls, operation, &wrong);
-        let indexed = checked.indexed_invocation(&model.pure_calls, operation, &wrong_index);
+        let indexed = checked.indexed_invocation(operation, &wrong_index);
         assert_eq!(
             scanned.is_some(),
             indexed.is_some(),

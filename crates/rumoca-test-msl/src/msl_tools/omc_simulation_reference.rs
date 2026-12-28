@@ -23,8 +23,11 @@ use std::time::{Duration, Instant};
 use trace_store::TraceStore;
 
 mod calibration;
+mod diagnostics;
 mod omc_session;
 mod output;
+mod reference_audit;
+mod reference_rerun;
 mod retry_policy;
 mod runtime;
 mod session_pool;
@@ -36,6 +39,7 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 mod tight_reference;
+mod tolerance_policy;
 mod trace_store;
 use omc_session::{OmcEvalError, OmcSession, OmcSimOutcome};
 use output::{
@@ -109,6 +113,8 @@ pub struct Args {
     /// Optional trace-exclusion model list JSON (array or object.model_names)
     #[arg(long)]
     trace_exclusions_file: Option<PathBuf>,
+    #[command(flatten)]
+    reference_policy: tolerance_policy::Options,
     /// Only build OMC references for models rumoca already simulates (`sim_ok`).
     /// This is the fast CI subset; by default OMC runs on every target so that
     /// newly-passing rumoca models already have an OMC baseline to compare to.
@@ -144,16 +150,22 @@ struct SimModelResult {
     /// OMC's integration settings from `simulationOptions`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     omc_settings: Option<omc_session::OmcSimSettings>,
+    /// The separate getSimulationOptions reply when the timed process never returned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timeout_experiment: Option<tolerance_policy::TimeoutExperiment>,
     /// The worker count, OMC threads, and host this model's timing was taken
     /// under; a cached timing keeps the context of its own run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     omc_timing_context: Option<serde_json::Value>,
     trace_file: Option<String>,
     trace_error: Option<String>,
+    /// Untimed reference selected independently of the timed OMC attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    comparison_reference: Option<tolerance_policy::ComparisonReference>,
     /// The tight reference a flagged model's OMC reference carries (see
     /// `tight_reference`); absent for a model that needs none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    tight_reference: Option<tight_reference::TightReference>,
+    tight_reference: Option<reference_rerun::ReferenceTrace>,
     rumoca_status: Option<String>,
     rumoca_ic_status: Option<String>,
     rumoca_ic_error: Option<String>,
@@ -209,6 +221,9 @@ struct TraceModelMetric {
     state_selection: Option<StateSelectionMetric>,
     #[serde(skip_serializing_if = "Option::is_none")]
     matched_termination: Option<simulation_result::MatchedTermination>,
+    /// Exact reference choice for a row scored against an untimed rerun.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reference_override: Option<tolerance_policy::Target>,
     rumoca_sim_wall_seconds: Option<f64>,
     rumoca_sim_seconds: Option<f64>,
     rumoca_sim_build_seconds: Option<f64>,
@@ -357,14 +372,22 @@ struct InitialConditionSummary {
     max_channel_bounded_normalized_error: f64,
 }
 
+fn reference_paths(args: &Args) -> MslPaths {
+    let paths = MslPaths::current();
+    match &args.results_dir {
+        Some(dir) => paths.with_results_dir(dir),
+        None if args.reference_policy.audit_reference_tolerances => {
+            let dir = paths.results_dir.with_file_name("reference-audit");
+            paths.with_results_dir(&dir)
+        }
+        None => paths,
+    }
+}
+
 pub fn run(args: Args) -> Result<()> {
-    let paths = args
-        .results_dir
-        .as_deref()
-        .map_or_else(MslPaths::current, |dir| {
-            MslPaths::current().with_results_dir(dir)
-        });
+    let paths = reference_paths(&args);
     ensure_msl_available(&paths)?;
+    let policy = tolerance_policy::load(&args.reference_policy, &paths.repo_root)?;
     // Warm OMC sessions are heavyweight (one omc process each), so size the pool
     // like the rumoca warm-worker stage: physical cores, with headroom reserved
     // on large hosts. (`resolve_worker_count` is the older logical-core policy.)
@@ -378,7 +401,7 @@ pub fn run(args: Args) -> Result<()> {
         .with_context(|| format!("failed to create '{}'", paths.sim_work_dir.display()))?;
     prepare_omc_trace_dir(&args, &paths)?;
 
-    let selection = select_models(&args, &paths)?;
+    let selection = policy.select(&args, &paths)?;
     let model_names = filter_models_by_regex(
         truncate_models(selection.names.clone(), args.max_models),
         &args,
@@ -434,14 +457,12 @@ pub fn run(args: Args) -> Result<()> {
             || calibration::time_calibration_set(&args, workers, &paths),
         )?);
     }
-    // The typed exceptions first: a model whose comparison one decides needs
-    // no tight reference.
     let trace_exclusions = load_trace_exclusions(&args, &paths)?;
-    // After every timed run, so no rerun overlaps one (see `tight_reference`).
-    tight_reference::simulate_tight_references(
+    policy.prepare(
         &args,
         workers,
         &paths,
+        &omc_version,
         &mut state.all_results,
         &trace_exclusions,
     )?;
@@ -982,9 +1003,11 @@ fn empty_omc_result() -> SimModelResult {
         result_file: None,
         omc_phases: None,
         omc_settings: None,
+        timeout_experiment: None,
         omc_timing_context: None,
         trace_file: None,
         trace_error: None,
+        comparison_reference: None,
         tight_reference: None,
         rumoca_status: None,
         rumoca_ic_status: None,
@@ -1394,15 +1417,9 @@ fn compare_one_candidate(
             reason.clone(),
         ));
     }
-    if omc_model.status != "success" {
-        return Err(TraceExitRecord::new(
-            TraceExitKind::OmcTraceMissing,
-            format!(
-                "OMC attempt status `{}` is not successful; stale trace artifacts are ineligible",
-                omc_model.status
-            ),
-        ));
-    }
+    omc_model
+        .check_comparison_source(model_name)
+        .map_err(|reason| TraceExitRecord::new(TraceExitKind::OmcTraceMissing, reason))?;
     let rumoca_trace_path =
         resolve_rumoca_trace_path(paths, model_name, omc_model).ok_or_else(|| {
             TraceExitRecord::new(
@@ -1423,16 +1440,9 @@ fn compare_one_candidate(
     {
         return Err(exit);
     }
-    let omc_trace_path = resolve_omc_trace_path(paths, model_name, omc_model).ok_or_else(|| {
-        TraceExitRecord::new(
-            TraceExitKind::OmcTraceMissing,
-            if omc_model.trace_file.is_some() {
-                "declared OMC trace file does not exist"
-            } else {
-                "successful OMC attempt did not declare a trace file"
-            },
-        )
-    })?;
+    let omc_trace_path = omc_model
+        .comparison_path(paths, model_name)
+        .map_err(|why| TraceExitRecord::new(TraceExitKind::OmcTraceMissing, why))?;
     let mut omc_trace =
         TraceStore::from_trace_json(&omc_trace_path, &spill_dir).map_err(|error| {
             TraceExitRecord::new(
@@ -1442,6 +1452,9 @@ fn compare_one_candidate(
         })?;
     let omc_tight = tight_reference::required_tight_reference(paths, omc_model, &omc_trace)
         .map_err(|why| TraceExitRecord::new(TraceExitKind::TightReferenceMissing, why))?;
+    omc_model
+        .verify_recompilation(paths, &rumoca_trace.names, &omc_trace, omc_tight.as_ref())
+        .map_err(|why| TraceExitRecord::new(TraceExitKind::OmcTraceMissing, format!("{why:#}")))?;
     let matched_termination =
         simulation_result::bind_experiment(model_name, omc_model, &rumoca_trace, &mut omc_trace)?;
     let metric = trace_store::compare_stored_traces(
@@ -1461,6 +1474,10 @@ fn compare_one_candidate(
     Ok(TraceModelMetric {
         metric,
         matched_termination,
+        reference_override: omc_model
+            .comparison_reference
+            .as_ref()
+            .map(|r| r.target.clone()),
         state_selection: state_selection::compare_model_state_selection(
             paths,
             model_name,
@@ -1514,14 +1531,6 @@ fn resolve_rumoca_trace_path(
     Some(paths.results_dir.join(path))
 }
 
-fn resolve_omc_trace_path(
-    paths: &MslPaths,
-    model_name: &str,
-    model: &SimModelResult,
-) -> Option<PathBuf> {
-    resolve_declared_omc_trace_path(paths, model_name, model).filter(|path| path.is_file())
-}
-
 fn metric_distribution(values: impl Iterator<Item = f64>) -> Option<(f64, f64, f64, f64)> {
     let mut collected = values.filter(|value| value.is_finite()).collect::<Vec<_>>();
     if collected.is_empty() {
@@ -1553,7 +1562,7 @@ fn finalize_and_write_output(
     let metrics = compute_run_metrics(context.total, &state);
     ensure_runtime_ratio_stats_present(&metrics, both_success_model_count(&state))?;
     let trace_summary = compute_trace_output_summary(&trace_report);
-    let output = build_sim_output_payload(
+    let (output, assertions) = build_sim_output_payload(
         args,
         paths,
         selection,
@@ -1564,7 +1573,13 @@ fn finalize_and_write_output(
     );
     let output_file = paths.results_dir.join("omc_simulation_reference.json");
     write_pretty_json(&output_file, &output)?;
-    print_summary(&output_file, &context, &metrics, &trace_summary, &state);
+    print_summary(
+        &output_file,
+        &context,
+        &metrics,
+        &trace_summary,
+        &assertions,
+    );
     let agreeing_models = agreeing_model_names(&trace_report);
     speed_report::write_and_print_speed_comparison(
         paths,

@@ -139,7 +139,7 @@ fn orient_discrete_real<'dae>(
         if causal.consumes_discrete_real_equation(index) {
             candidates.push(Vec::new());
         } else {
-            candidates.push(definition_candidates(view, equation.residual()));
+            candidates.push(definition_candidates(view, equation));
             pending += 1;
         }
     }
@@ -300,9 +300,9 @@ fn collect_current_discrete_reads<'dae>(
 
 fn definition_candidates<'dae>(
     view: dae::DaeView<'dae>,
-    residual: dae::ExprId<'dae>,
+    equation: dae::DiscreteRealEquationView<'dae>,
 ) -> Vec<Candidate<'dae>> {
-    let Some(residual) = view.expression(residual) else {
+    let Some(residual) = view.expression(equation.residual()) else {
         return Vec::new();
     };
     let dae::ExpressionOperation::Binary {
@@ -315,6 +315,11 @@ fn definition_candidates<'dae>(
     };
     [(lhs, rhs), (rhs, lhs)]
         .into_iter()
+        .filter(|(side, _)| {
+            equation
+                .assignment_target()
+                .is_none_or(|target| *side == target)
+        })
         .filter_map(|(side, value)| {
             let (target, element) = discrete_real_side(view, side)?;
             compatible_definition(view, target, element, value)

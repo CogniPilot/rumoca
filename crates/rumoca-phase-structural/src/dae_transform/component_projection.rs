@@ -1,13 +1,14 @@
-//! Source-bound selection through literal array constructors, MLS §10.5.
+//! Source-bound selection of literal array elements, MLS §10.5.
 
 use std::collections::{BTreeSet, VecDeque};
 
 use rumoca_ir_dae as dae;
 
 use super::constraints::FactSlots;
+use crate::causal_definitions::scalar_algebraic;
 
 /// Resolve a checked index to an existing element expression. This only
-/// follows array construction and proved whole-coordinate definitions; it
+/// follows array construction and proved causal definitions; it
 /// neither evaluates tunable indices nor enters function calls. The original
 /// array equations remain owners in the reconstructed system.
 pub(super) fn projected_element<'dae, F: FactSlots + ?Sized>(
@@ -29,6 +30,13 @@ pub(super) fn projected_element<'dae, F: FactSlots + ?Sized>(
             | dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(_))
     ) {
         return None;
+    }
+    if let Some((algebraic, scalar)) = scalar_algebraic(view, expression)
+        && let Some(value) = facts
+            .algebraic(algebraic.index())
+            .indexed_definition(view, scalar)
+    {
+        return Some(value);
     }
     let mut remaining = literal_indices(view, subscripts)?;
     let mut visited = BTreeSet::new();

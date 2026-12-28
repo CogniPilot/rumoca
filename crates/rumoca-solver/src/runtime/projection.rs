@@ -9,11 +9,13 @@ mod initial_diagnostics;
 mod initial_directions;
 mod manifold;
 mod plan;
+mod rollback;
 mod scaling;
 mod seed_linearization;
 mod singleton;
 mod singular_block;
 mod sparse_newton;
+mod steady_state;
 mod step_limit;
 mod tearing;
 #[cfg(test)]
@@ -22,6 +24,7 @@ mod tests;
 use singular_block::singular_block_reason;
 use std::collections::HashSet;
 use std::rc::Rc;
+pub(crate) use steady_state::SteadyStateProjection;
 
 use nalgebra::{DMatrix, DVector};
 use rumoca_ir_solve as solve;
@@ -37,9 +40,9 @@ use converged_correction::Correction;
 use initial_diagnostics::initial_projection_error;
 pub(crate) use initial_directions::{InitialDirections, InitialProductSink};
 use scaling::{
-    CertificateScales, OriginRowScales, algebraic_block_measures, algebraic_block_scales,
-    algebraic_plan_row_scales, fallback_targets, initial_block_coordinate_scales,
-    initial_block_row_scales, initial_residual_scales, jacobian_row_scales, model_variable_scale,
+    OriginRowScales, algebraic_block_measures, algebraic_block_scales, algebraic_plan_row_scales,
+    fallback_targets, initial_block_coordinate_scales, initial_block_row_scales,
+    initial_residual_scales, jacobian_row_scales, model_variable_scale,
     origin_bounded_residual_converged, scaled_residual_converged, scaled_residual_norm,
     scaled_tolerance,
 };
@@ -78,6 +81,11 @@ pub(crate) struct AlgebraicProjectionArgs<'a> {
 pub(crate) type JacobianEntries = Vec<(usize, usize, f64)>;
 
 pub(crate) trait ImplicitProjectionModel {
+    /// Retain storage only. A projection always snapshots its own inputs.
+    fn projection_rollback(&self) -> Option<&std::cell::RefCell<Vec<f64>>> {
+        None
+    }
+
     fn eval_prepared_implicit_jacobian(
         &self,
         _structure: &solve::ColoredJacobianStructure,
@@ -538,6 +546,10 @@ pub(crate) trait AlgebraicProjectionModel: ImplicitProjectionModel {
 
     /// Solver coordinate directly constrained in its own units by this row.
     fn initial_coordinate_constraint(&self, _row: usize) -> Option<usize> {
+        None
+    }
+
+    fn steady_state_projection(&self) -> Option<&SteadyStateProjection> {
         None
     }
 

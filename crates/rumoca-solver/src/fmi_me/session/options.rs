@@ -6,6 +6,7 @@
 //! constructor, so an unproven host option can never enter the session
 
 use super::MeSessionError;
+use crate::fmi_me::root::RootLocationTolerance;
 
 /// The plain host request a checked [`MeSessionOptions`] is built from.
 ///
@@ -42,7 +43,7 @@ pub struct MeSessionOptions {
     absolute_tolerance: f64,
     output_interval: f64,
     root_scan_resolution: f64,
-    root_location_tolerance: f64,
+    pub(super) root_location: RootLocationTolerance,
     max_wall_seconds: Option<f64>,
     records_trace: bool,
     output_variables: Option<Vec<String>>,
@@ -122,7 +123,7 @@ impl MeSessionOptions {
             absolute_tolerance: input.absolute_tolerance,
             output_interval: input.output_interval,
             root_scan_resolution: input.root_scan_resolution,
-            root_location_tolerance: input.root_location_tolerance,
+            root_location: RootLocationTolerance::Explicit(input.root_location_tolerance),
             max_wall_seconds: input.max_wall_seconds,
             records_trace: input.records_trace,
             output_variables: None,
@@ -161,9 +162,17 @@ impl MeSessionOptions {
         self.root_scan_resolution
     }
 
+    /// The requested window or the driver's upper bound on interval roundoff.
     #[must_use]
     pub fn root_location_tolerance(&self) -> f64 {
-        self.root_location_tolerance
+        self.root_location.maximum()
+    }
+
+    pub(in crate::fmi_me) fn with_interval_roundoff(mut self) -> Self {
+        self.root_location = RootLocationTolerance::IntervalRoundoff {
+            ceiling: self.root_location_tolerance(),
+        };
+        self
     }
 
     #[must_use]
@@ -197,11 +206,14 @@ impl MeSessionOptions {
             absolute_tolerance: self.absolute_tolerance,
             output_interval: self.output_interval,
             root_scan_resolution: self.root_scan_resolution,
-            root_location_tolerance: self.root_location_tolerance,
+            root_location_tolerance: self.root_location_tolerance(),
             max_wall_seconds: self.max_wall_seconds,
             records_trace: self.records_trace,
         })
-        .map(|options| options.with_output_variables(self.output_variables.clone()))
+        .map(|mut options| {
+            options.root_location = self.root_location;
+            options.with_output_variables(self.output_variables.clone())
+        })
     }
 }
 
@@ -296,6 +308,8 @@ pub(super) fn trace_capacity(options: &MeSessionOptions) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fmi_me::driver::batch_session_options;
+    use rumoca_ir_solve::fmi::RootLocationPlan;
 
     fn input(stop_time: Option<f64>, records_trace: bool) -> MeSessionOptionsInput {
         MeSessionOptionsInput {
@@ -382,6 +396,45 @@ mod tests {
         let checked = MeSessionOptions::new(fine_scan).expect("independent options are legal");
         assert!((checked.output_interval() - 0.5).abs() <= f64::EPSILON);
         assert!((checked.root_scan_resolution - 1.0e-3).abs() <= f64::EPSILON);
+    }
+
+    #[test]
+    fn automatic_location_uses_the_sampled_step_and_preserves_the_scan_ceiling() {
+        let plan = RootLocationPlan::STANDARD;
+        let batch = batch_session_options(&plan, 0.0, 14.0, 1e-6, 1e-6, 0.003, None)
+            .expect("valid batch experiment");
+        let step = 1.0e-8;
+        let local = batch.root_location.for_interval(&plan, 0.0, step);
+        assert!(local < batch.root_location_tolerance());
+        assert_eq!(local.to_bits(), plan.interval_roundoff(0.0, step).to_bits());
+        let resumed = batch.restarted_at(0.5).expect("valid restart");
+        assert_eq!(resumed.root_location, batch.root_location);
+        assert_eq!(
+            resumed
+                .root_location
+                .for_interval(&plan, 0.5, 0.5 + step)
+                .to_bits(),
+            batch.root_location_tolerance().to_bits()
+        );
+    }
+
+    #[test]
+    fn an_explicit_window_is_preserved_for_short_steps_and_restarts() {
+        let plan = RootLocationPlan::STANDARD;
+        let requested = input(Some(1.0), true);
+        let window = requested.root_location_tolerance;
+        let checked = MeSessionOptions::new(requested).expect("valid explicit window");
+        let resumed = checked.restarted_at(0.5).expect("valid restart");
+        for session in [checked, resumed] {
+            let start = session.start_time();
+            assert_eq!(
+                session
+                    .root_location
+                    .for_interval(&plan, start, start + 1e-12)
+                    .to_bits(),
+                window.to_bits()
+            );
+        }
     }
 
     #[test]

@@ -347,6 +347,14 @@ impl MeNumericalSetup {
         &self.state_nominals
     }
 
+    /// Absolute error weights in state coordinates. Saturation preserves a
+    /// finite, positive scale even at the limits of the nominal range.
+    pub fn scaled_absolute_tolerances(&self) -> impl ExactSizeIterator<Item = f64> + '_ {
+        self.state_nominals
+            .iter()
+            .map(|nominal| (self.absolute_tolerance * nominal).clamp(f64::MIN_POSITIVE, f64::MAX))
+    }
+
     /// A solver-neutral first-step magnitude. It is not the trace schedule and
     /// carries no experiment coordinate.
     #[must_use]

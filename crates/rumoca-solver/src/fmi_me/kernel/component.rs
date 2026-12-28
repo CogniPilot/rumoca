@@ -820,7 +820,7 @@ impl SolveMeKernel {
             config.stop_time,
         );
         let scratch = reserve_indicator_scratch(indicator_plan, runtime.root_condition_count())?;
-        let reduced_charts = dynamic_chart::build_reduced_charts(&runtime, state_count)
+        let reduced_charts = dynamic_chart::build_reduced_charts(&runtime)
             .map_err(|error| contract(error.to_string()))?;
         #[cfg(feature = "native-wasm")]
         let native_transport =

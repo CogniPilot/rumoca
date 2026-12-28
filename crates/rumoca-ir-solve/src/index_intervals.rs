@@ -46,7 +46,8 @@ impl IndexIntervals {
     }
 
     /// Compact construction without enumerating the scalar members of ranges.
-    pub(crate) fn of_intervals(intervals: impl IntoIterator<Item = RangeInclusive<usize>>) -> Self {
+    #[must_use]
+    pub fn of_intervals(intervals: impl IntoIterator<Item = RangeInclusive<usize>>) -> Self {
         let mut sorted = intervals
             .into_iter()
             .filter(|range| !range.is_empty())

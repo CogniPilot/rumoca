@@ -1,5 +1,37 @@
 use super::*;
 
+/// Bind the structural selections and the executable directional program
+/// together. Scalarizing several compute nodes produces a new owner, so its
+/// applications must be derived from that view before backend preparation.
+pub(in crate::runtime::solve_runtime) fn projection_programs(
+    model: &solve::SolveModel,
+    primal: &solve::ScalarProgramBlock,
+) -> Result<
+    (
+        solve::ContinuousStructuralArtifacts,
+        solve::ScalarProgramBlock,
+    ),
+    EvalSolveError,
+> {
+    let artifacts = &model.artifacts.continuous;
+    validate_projection_primal_source(primal, &artifacts.structural)?;
+    let directional =
+        projection_jacobian_source(&artifacts.implicit_jacobian_v, &artifacts.structural)?;
+    let mut structures = artifacts.structural.clone();
+    if structures
+        .algebraic_jacobian_source()
+        .is_some_and(|bound| !directional.shares_program_owner(bound))
+    {
+        structures = structures.with_algebraic_output_evaluations(
+            &model.problem.continuous.algebraic_projection_plan,
+            primal,
+            &directional,
+            &artifacts.implicit_jacobian_v_scalar,
+        );
+    }
+    Ok((structures, directional))
+}
+
 pub(crate) fn projection_jacobian_source(
     canonical: &solve::ComputeBlock,
     structures: &solve::ContinuousStructuralArtifacts,
@@ -231,7 +263,7 @@ impl RefreshProjectionModel<'_> {
     }
 }
 
-pub(crate) fn validate_projection_primal_source(
+fn validate_projection_primal_source(
     primal: &solve::ScalarProgramBlock,
     structures: &solve::ContinuousStructuralArtifacts,
 ) -> Result<(), EvalSolveError> {

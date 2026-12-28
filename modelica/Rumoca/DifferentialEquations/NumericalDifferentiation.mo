@@ -156,7 +156,8 @@ package NumericalDifferentiation "Quasi-constant-step BDF and NDF of orders one 
       (xNext,endDerivative,converged) := implicitStage(f,t+trial,base,predictor,scale,
         identity(size(x,1))-scale*J,tolerance);
       norm := if converged then errorNorm(coefficient*(xNext-predictor),x,xNext,atol,rtol) else 1e300;
-      suggestedStep := trial*(if not converged then 0.5 else BackwardDifferences.stepFactor(norm,max(1,degree)));
+      suggestedStep := trial*(if not converged then 0.5 else
+        BackwardDifferences.rejectionFactor(norm,max(1,degree),attempt > 1));
       if norm <= 1 then
         acceptedStep := trial;
         (suggestedStep,suggestedOrder) := nextStep(nodes,past,xNext,trial,atol,rtol,degree,available,

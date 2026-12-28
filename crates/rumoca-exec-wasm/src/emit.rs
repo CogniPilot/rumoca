@@ -514,7 +514,6 @@ impl<'a> BodyEmitter<'a> {
             | LinearOp::TensorIdentity { .. } => return Err(UNSUPPORTED_TENSOR_OP.to_string()),
             LinearOp::TableBounds { .. }
             | LinearOp::TableLookup { .. }
-            | LinearOp::TableLookupSlope { .. }
             | LinearOp::TableNextEvent { .. } => {
                 return Err("WASM backend does not yet support host-backed table ops".to_string());
             }

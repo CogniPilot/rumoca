@@ -1,0 +1,333 @@
+{
+  "schema": "msl_omc_reference_tolerances_v1",
+  "overrides": [
+    {
+      "model_name": "Modelica.Blocks.Examples.Noise.ActuatorWithNoise",
+      "tolerance": 1e-9,
+      "channel": "elastoGap.lossPower",
+      "investigation": "unresolved",
+      "reason": "OMC a96aa1a-cmake. At 0.005 s DASSL reports 8.067031 W using the experiment tolerance. Refinements to 1e-9, 1e-11 and 1e-12 give 8.223207 W, 8.223208 W and 8.223207 W. Gear acceleration remains sensitive at event instants. The tighter confirmation and independent hybrid runs agree under the paired comparison."
+    },
+    {
+      "model_name": "Modelica.Clocked.Examples.Elementary.BooleanSignals.TickBasedPulse",
+      "compiler_workaround": "disable_simplify_if_equations",
+      "channel": "pulse.y",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake reports an internal error converting a clocked Boolean equation to residual form. Disabling simplifyIfEquations clears the error and produces a byte-identical CSV at the original tolerance."
+    },
+    {
+      "model_name": "Modelica.Clocked.Examples.Elementary.RealSignals.TickBasedSine",
+      "compiler_workaround": "disable_simplify_if_equations",
+      "channel": "sine.y",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake reports an internal error converting a clocked Boolean equation to residual form. Disabling simplifyIfEquations clears the error and produces a byte-identical CSV at the original tolerance."
+    },
+    {
+      "model_name": "Modelica.Electrical.Analog.Examples.AmplifierWithOpAmpDetailed",
+      "tolerance": 1e-8,
+      "integration": "gbode",
+      "channel": "opAmp.q_fp1",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. At 0.0027312 s the original DASSL result differs from GBODE by 30.8 V. DASSL fails at 1e-10. Refining GBODE from 1e-8 to 1e-10 changes the grid by at most 0.000041 V."
+    },
+    {
+      "model_name": "Modelica.Electrical.Analog.Examples.OpAmps.SignalGenerator",
+      "tolerance": 1e-8,
+      "integration": { "max_step_seconds": 2.5e-6 },
+      "channel": "vOutTriangle.v",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. DASSL misses five grid times and switches early. Limiting the step to R*C/V0 returns the complete grid at 1e-8 and 1e-10. All 20 switches in both runs are within 0.00067 V of the 9.998333 V threshold."
+    },
+    {
+      "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_DCBraking",
+      "compiler_workaround": "real_assc_before_alias_elimination",
+      "tolerance": 1e-8,
+      "channel": "imc.airGap.psi_mr[1]",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake initializes but linear system 185 fails before the first output interval. Preserving the constraint rows and evaluating the protected transformation coefficients lets OMC detect the dependent currents. At 25 s rotor flux is -0.07151 Wb at 1e-6, -0.13077 Wb at 1e-8 and -0.13034 Wb at 1e-10. All three recovered runs cover all 25001 output times."
+    },
+    {
+      "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_InverterDrive",
+      "compiler_workaround": "omc_tearing",
+      "channel": "aimc.wMechanical",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake initializes successfully but fails to solve nonlinear system 809 at 0.098376 s. Using the omcTearing algorithm completes all 30000 intervals to 1.5 s with the original DASSL settings."
+    },
+    {
+      "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_YDarc",
+      "tolerance": 1e-8,
+      "integration_after_timeout": {"gbode_max_step_seconds": 1e-4},
+      "channel": "switchYDwithArc.star.pin_n.v",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake exceeds 540 s on 25000 intervals. With GBODE bounded by the output interval, the arc ends near 2.005460 s at 1e-6 and 2.004256 s at 1e-8. Confirm the star-point voltage excursion at 1e-10."
+    },
+    {
+      "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMS_Start",
+      "tolerance": 1e-8,
+      "channel": "idealCloser.v[2]",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. Open-switch voltage at 0.0841 s changes from -58.794 V to -58.9314 V. A 100-fold refinement gives -58.9315 V."
+    },
+    {
+      "model_name": "Modelica.Electrical.Machines.Examples.SynchronousMachines.SMEE_Generator",
+      "tolerance": 1e-8,
+      "channel": "smee.powerBalance.lossPowerRotorWinding",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. Rotor winding loss changes by 1.09e-5 W at the first refinement. The maximum change falls to 2.78e-6 W at the next refinement."
+    },
+    {
+      "model_name": "Modelica.Electrical.Machines.Examples.SynchronousMachines.SMEE_LoadDump",
+      "jacobian": "internal_numerical",
+      "channel": "voltageController.addI.u3",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. Keep the original comparison. The 1e-8 confirmation stalls near 0.02 s with the default Jacobian. The internal numerical Jacobian completes the same 100000 intervals."
+    },
+    {
+      "model_name": "Modelica.Electrical.Machines.Examples.SynchronousMachines.SMPM_Braking",
+      "tolerance": 1e-12,
+      "integration": {"gbode_max_step_seconds": 1e-4},
+      "channel": "voltageQuasiRMSSensor.ToSpacePhasor1.zero",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. Default DASSL misses five requested output times starting at 0.0001 s. GBODE with steps bounded by the output interval returns the complete grid at 1e-12 and 1e-14. The voltage changes by less than 0.00139 V between refinements."
+    },
+    {
+      "model_name": "Modelica.Electrical.Machines.Examples.Transformers.TransformerTestbench",
+      "tolerance": 1e-10,
+      "channel": "electricalPowerSensorS.Q",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. Three-phase reactive power changes by 0.00730 var at 0.0009 s. A 100-fold refinement changes the regular grid by at most 0.000004 var."
+    },
+    {
+      "model_name": "Modelica.Electrical.Spice3.Examples.Spice3BenchmarkDifferentialPair",
+      "legacy_instantiation_for": "no_time_advance",
+      "integration": "gbode",
+      "tolerance": 1e-9,
+      "channel": "Q1.cc.capbx",
+      "investigation": "openmodelica",
+      "reason": "OMC reports success after division by zero at Q1.cc.capbx and writes only t=0. With legacy instantiation DASSL rejects the initial transient. Both GBODE and DASSL with a 1e-12 s initial step put the 2 ns ramp transition at 3 ns at tolerance 1e-5. Tightening to 1e-9 places it within 1 ps of 2 ns in both solvers."
+    },
+    {
+      "model_name": "Modelica.Electrical.Spice3.Examples.Spice3BenchmarkRtlInverter",
+      "legacy_instantiation_for": "nonfinite_channel",
+      "channel": "Q1.cc.capbx",
+      "investigation": "openmodelica",
+      "reason": "OMC reports success but writes nonfinite values on 46 signals after initialization, including Q1.cc.capbx. Legacy instantiation restores a finite trajectory on the original grid with DASSL unchanged."
+    },
+    {
+      "model_name": "Modelica.Fluid.Examples.AST_BatchPlant.Test.TwoTanks",
+      "tolerance": 1e-11,
+      "channel": "tank1.medium.h",
+      "investigation": "unresolved",
+      "reason": "OMC a96aa1a-cmake. The draining tank should stay at 209200 J/kg. Default DASSL drifts by 0.0267 J/kg. The 1e-11 and 1e-13 runs both stay within 7e-7 J/kg of the invariant. MSL declares only StopTime. Track the separate Rumoca drift at default tolerance."
+    },
+    {
+      "model_name": "Modelica.Fluid.Examples.HeatExchanger.HeatExchangerSimulation",
+      "initialization": "actual_first",
+      "channel": "HEX.pipe_2.port_b.p",
+      "investigation": "openmodelica",
+      "reason": "Equidistant global homotopy fails in a nonlinear system at time zero. OMC initializes the actual equations directly with an outlet pressure of 97244.84 Pa and completes 200 s on the original grid. Disabling homotopy with -ils=0 gives a byte-identical CSV."
+    },
+    {
+      "model_name": "Modelica.Fluid.Examples.HeatingSystem",
+      "compiler_workaround": "omc_tearing",
+      "channel": "tank.level",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake fails global homotopy with a nonfinite mass flow at initialization. The omcTearing method completes 6000 s at the default tolerance and a 100-fold refinement with the same columns and grid. Four OMC-only pressure derivatives remain sensitive to refinement."
+    },
+    {
+      "model_name": "Modelica.Fluid.Examples.IncompressibleFluidNetwork",
+      "tolerance": 1e-9,
+      "channel": "pipe1.mediums[1].T",
+      "investigation": "unresolved",
+      "reason": "OMC a96aa1a-cmake. The temperature of the first pipe volume changes by 0.000386 K at 3.2 s. Refining from 1e-9 to 1e-11 changes the grid by at most 5.11e-7 K. Investigate the remaining thermal transient separately."
+    },
+    {
+      "model_name": "Modelica.Fluid.Examples.PumpingSystem",
+      "tolerance": 1e-10,
+      "integration": "dassl_hybrid",
+      "channel": "pumps.mb_flow",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. At 1910 s the timed flow differs from the hybrid solve by 0.00983 kg/s. Refining the hybrid solve from 1e-10 to 1e-12 changes flow by at most 1.05e-6 kg/s on the original grid. The upstream density still switches near zero flow. Both hybrid runs agree on all 233 signals under the trace metric."
+    },
+    {
+      "model_name": "Modelica.Fluid.Examples.TraceSubstances.RoomCO2WithControls",
+      "tolerance": 1e-12,
+      "integration": "gbode_radau3_defect",
+      "channel": "ductIn.Hb_flows[1]",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. At 54777.6 s DASSL reports -30.01 W. GBODE Radau IIA with defect control gives -0.000108 W at 1e-12 and -0.000111 W at 1e-14. Both retain all 501 output times and the peak magnitude stays near 0.012 W."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FluxTubes.Examples.Hysteresis.InductorWithHysteresis",
+      "tolerance": 1e-8,
+      "channel": "winding.L_stat",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. Near zero current at 0.012916 s the static inductance changes from 47.9172 H to 11.5350 H. A 100-fold refinement gives 11.5357 H."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FluxTubes.Examples.Hysteresis.SinglePhaseTransformerWithHysteresis1",
+      "tolerance": 1e-9,
+      "channel": "winding1.L_stat",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake omits the first requested output at 4 us. Both reruns emit all 5001 grid points. A 100-fold refinement changes the inductance by at most 0.000648 H at unambiguous grid times."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FluxTubes.Examples.Hysteresis.ThreePhaseTransformerWithRectifier",
+      "tolerance": 5e-10,
+      "channel": "transformer.winding11.L_stat",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. DASSL skips the first two requested outputs at 0.1 and 0.2 ms. The comparison run emits all 2001 grid points. At 53 ms the static inductance changes from 8994.413 H to 8936.468 H and a 100-fold refinement gives 8936.552 H. The confirmation omits 0.1 ms. Keep this grid defect separate from the experiment tolerance."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FluxTubes.Examples.SolenoidActuator.ComparisonPullInStroke",
+      "tolerance": 1e-11,
+      "channel": "simpleSolenoid.armature.stopper_xMin.lossPower",
+      "investigation": "unresolved",
+      "reason": "OMC a96aa1a-cmake. At 0.0123 s the impact loss changes by at least 0.585 W from 1e-7 to 1e-11. A further 100-fold refinement changes it by at most 0.000144 W across the grid, including both sides of events. Check event timing in another tool before proposing an MSL edit."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMC_DOL_CommonLeakage",
+      "tolerance": 1e-10,
+      "channel": "idealCloserM.v[3]",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. At 0.0228 s the open-switch voltage changes from -73.633 V to -141.136 V. Refining to 1e-12 gives -141.142 V."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMC_DOL_Polyphase",
+      "tolerance": 1e-10,
+      "channel": "idealCloserM.v[4]",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. At 0.0068 s the open-switch voltage changes from -106.736 V to -141.141 V. Refining to 1e-12 gives -141.142 V."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.ComparisonPolyphase.IMS_Start_Polyphase",
+      "tolerance": 1e-10,
+      "channel": "idealCloserM.v[2]",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. At 0.0993 s the open-switch voltage changes from -130.481 V to -140.791 V. Refining to 1e-12 gives -140.793 V."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_Steinmetz",
+      "tolerance": 1e-10,
+      "channel": "idealCloser.v",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. At 0.0995 s the open-switch voltage changes by 1.097 V. The maximum change across the grid falls to 0.00804 V at 1e-12."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_YD",
+      "tolerance": 1e-10,
+      "jacobian": "internal_numerical",
+      "channel": "idealCloser.v[2]",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. DASSL stalls near switch closure during the 1e-8 confirmation. Its internal numerical Jacobian completes the same grid through 1e-12."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_withLosses",
+      "negative_axis": {
+        "real": "aimc.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].V_m.re",
+        "imaginary": "aimc.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].V_m.im"
+      },
+      "channel": "aimc.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
+      "investigation": "openmodelica",
+      "reason": "The negative real component at time zero is -4.394 A. OMC reports zero for the imaginary component and angle. Preserve evaluated parameters to prevent the invalid atan2 simplification."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_Generator",
+      "tolerance": 1e-10,
+      "channel": "smeeM.rotorCage.heatPortWinding.Q_flow",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. At 0.075 s the rotor winding heat flow changes by 0.02294 W. The maximum change across the grid falls to 0.00002757 W at 1e-12."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_LoadDump",
+      "tolerance": 1e-8,
+      "integration": {
+        "gbode_max_step_seconds": 0.0001
+      },
+      "negative_axis": {
+        "real": "smee.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].V_m.re",
+        "imaginary": "smee.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].V_m.im"
+      },
+      "channel": "smee.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
+      "investigation": "openmodelica",
+      "reason": "Preserve evaluated parameters to retain atan2 on the negative real axis. DASSL chatters during startup after the compiler change. GBODE bounded by the output interval completes both grids at 1e-8 and 1e-10. Check the short neutral voltage pulses after load disconnection."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_Braking",
+      "tolerance": 1e-12,
+      "integration": {
+        "gbode_max_step_seconds": 0.0001
+      },
+      "negative_axis": {
+        "real": "smpm.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].V_m.re",
+        "imaginary": "smpm.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].V_m.im"
+      },
+      "channel": "smpm.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
+      "investigation": "openmodelica",
+      "reason": "Preserve evaluated parameters to retain atan2 on the negative real axis. DASSL omits two requested instants at 1e-12 and fails to finish at 1e-14. GBODE bounded by the output interval completes both grids. Check the independent voltage error on smpm.stator.zeroInductor.v0."
+    },
+    {
+      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_DOL",
+      "tolerance": 1e-9,
+      "channel": "idealCloser.v[2]",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. Open-switch voltage at 0.0466 s changes from 108.453 V to 141.393 V. A 100-fold refinement gives 141.390 V."
+    },
+    {
+      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_YD",
+      "tolerance": 1e-10,
+      "jacobian": "internal_numerical",
+      "channel": "switchYD.idealOpener.idealOpeningSwitch[1].n.v",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. DASSL stalls at 0.1104 s with tolerance 1e-8. Its internal numerical Jacobian completes 2.5 s at 1e-8, 1e-10 and 1e-12."
+    },
+    {
+      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMS_Start",
+      "tolerance": 1e-9,
+      "channel": "idealCloser.v[1]",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. Open-switch voltage at 0.0151 s changes from -132.025 V to -141.358 V. A 100-fold refinement gives -141.351 V."
+    },
+    {
+      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_FieldWeakening",
+      "tolerance": 1e-8,
+      "integration": {
+        "dassl_hybrid_max_step_seconds": 0.0001
+      },
+      "channel": "smpm.abs_vs[1]",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake loses the field-weakening solution as its nonlinear solve fails near 0.98 s. Voltage exceeds 21 MV. DASSL with the hybrid nonlinear solver holds about 100 V at the original 1e-6 tolerance, and at both tighter tolerances. A 0.1 ms internal step limit preserves all 25001 output times at 1e-8 and 1e-10."
+    },
+    {
+      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_OpenCircuit",
+      "negative_axis": {
+        "real": "smpm.permanentMagnet.Phi.re",
+        "imaginary": "smpm.permanentMagnet.Phi.im"
+      },
+      "channel": "smpm.permanentMagnet.arg_Phi",
+      "investigation": "openmodelica",
+      "reason": "OMC reports an angle of zero for a negative real flux with zero imaginary part at every sample. Preserving evaluated parameters keeps the negative-axis branch of atan2."
+    },
+    {
+      "model_name": "Modelica.Mechanics.MultiBody.Examples.Elementary.PointGravityWithPointMasses2",
+      "tolerance": 1e-8,
+      "channel": "referenceSystem.pointMass2.v_0[2]",
+      "investigation": "msl_experiment",
+      "reason": "OMC a96aa1a-cmake. One velocity component at 1.878 s changes from 1.53e-6 to 1.53e-8 m/s. Another 100-fold refinement gives 1.53e-10 m/s."
+    },
+    {
+      "model_name": "Modelica.Mechanics.Translational.Examples.PreLoad",
+      "tolerance": 1e-8,
+      "channel": "friction.s_rel",
+      "investigation": "unresolved",
+      "reason": "OMC a96aa1a-cmake. Near friction events, refining the displacement grid reduces the maximum change from 4.68e-7 m to 3.22e-9 m. The class specifies an output interval and leaves the tolerance open."
+    },
+    {
+      "model_name": "Modelica.StateGraph.Examples.ControlledTanks",
+      "compiler_workaround": "legacy_instantiation",
+      "channel": "tank2.level",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake cycles between StateGraph steps at 13 s. Legacy instantiation finishes the original 100 s experiment and its 100-fold refinement on the same grid."
+    }
+  ]
+}

@@ -4,16 +4,19 @@ use super::{
     equations::{Equations, Source, Trial},
 };
 
+/// A scalar equation optionally padded with stationary coordinates.
 pub(super) struct Scalar<F>(pub(super) F, pub(super) f64);
 
 impl<F: Fn(f64, f64) -> f64> Source for Scalar<F> {
     fn rhs(&self, time: f64, state: &[f64], out: &mut [f64]) -> Trial<()> {
         out[0] = (self.0)(time, state[0]);
+        out[1..].fill(0.0);
         Ok(())
     }
 
     fn product(&self, _: f64, _: &[f64], seed: &[f64], out: &mut [f64]) -> Trial<()> {
         out[0] = self.1 * seed[0];
+        out[1..].fill(0.0);
         Ok(())
     }
 }
@@ -32,6 +35,7 @@ impl Source for Oscillator {
 }
 
 pub(super) struct Experiment<M> {
+    setup: MeNumericalSetup,
     pub(super) source: M,
     pub(super) method: Method,
     pub(super) work: MeWorkCounts,
@@ -45,6 +49,7 @@ impl<M: Source> Experiment<M> {
         let mut result = Self {
             source,
             method,
+            setup,
             work: MeWorkCounts::default(),
         };
         result.reset(0.0, state);
@@ -54,7 +59,13 @@ impl<M: Source> Experiment<M> {
     pub(super) fn reset(&mut self, time: f64, state: &[f64]) {
         let mut calls = Equations::new(&self.source, &mut self.work);
         self.method
-            .restart(&mut calls, time, state, MeNumericalFailure::Reset)
+            .restart(
+                &mut calls,
+                time,
+                state,
+                self.setup.state_nominals(),
+                MeNumericalFailure::Reset,
+            )
             .unwrap();
     }
 
@@ -69,7 +80,7 @@ impl<M: Source> Experiment<M> {
         values
     }
 
-    fn finish(&mut self, end: f64) -> Vec<f64> {
+    pub(super) fn finish(&mut self, end: f64) -> Vec<f64> {
         while self.method.history.time < end {
             self.advance(end).unwrap();
             assert!(self.work.steps < 100_000);
@@ -86,7 +97,8 @@ pub(super) fn scalar<F: Fn(f64, f64) -> f64>(
 ) -> Experiment<Scalar<F>> {
     let mut test = Experiment::new(Scalar(rhs, jacobian), h, 1e-10, &[initial], &[vec![0]]);
     // Force the stated trial size, bypassing only the startup heuristic.
-    test.method.startup = false;
+    test.method.skip_startup();
+    test.method.next.h = h;
     test
 }
 
@@ -107,6 +119,117 @@ fn startup_after_reset_respects_the_hosts_roundoff_window() {
     let duration = step.accepted_time() - time;
     assert!(duration > super::accepted_step_roundoff(time, duration));
     assert_eq!(step.accepted_states(), &[1.0]);
+}
+
+#[test]
+fn startup_probe_keeps_the_tighter_bound_and_ignores_stationary_coordinates() {
+    let bound = super::kernels::probe_limit([0.1, -2.0, 100.0, 1.0])[0];
+    assert!((bound - 0.0002).abs() < 1e-18);
+    for rate in [0.0, 0.5, -0.5] {
+        assert_eq!(
+            super::kernels::probe_limit([bound, 0.0, rate, 1.0]),
+            [bound]
+        );
+    }
+}
+
+#[test]
+fn startup_limits_the_first_trial_before_evaluating_a_fast_coordinate() {
+    let rate = 5.0e19;
+    let source = Scalar(
+        |_: f64, x: f64| {
+            assert!(x.abs() <= 0.02, "trial outside the initial domain at {x}");
+            rate
+        },
+        0.0,
+    );
+    let mut test = Experiment::new(source, 1e-10, 1e-6, &[0.0], &[vec![0]]);
+    for start in [0.0, 2e-9] {
+        test.reset(start, &[0.0]);
+        let step = test.advance(start + 1e-10).unwrap();
+        let dt = step.accepted_time() - start;
+        assert!(dt > 0.0);
+        let rounding = rate * start * f64::EPSILON;
+        assert!((step.accepted_states()[0] - rate * dt).abs() < 1e-6 + rounding);
+    }
+}
+
+#[test]
+fn quadratic_start_preserves_slope_and_respects_a_shortened_host_interval() {
+    let mut test = Experiment::new(
+        Scalar(|t, _| 4.0 + 0.04 * t, 0.0),
+        0.025,
+        1e-10,
+        &[1.0],
+        &[vec![]],
+    );
+    for start in [0.0, 3.0] {
+        test.reset(start, &[1.0]);
+        let stop = start + 0.015;
+        let step = test.advance(stop).unwrap();
+        assert_eq!(step.accepted_time(), stop);
+        assert_eq!(test.method.next.order.index(), 2);
+        assert_eq!(test.method.history.regular_steps, 1);
+        for t in [start, start + 0.003, start + 0.0075, stop] {
+            let exact = 1.0 + (t - start) * (4.0 + 0.02 * (t + start));
+            assert!((test.sample(t)[0] - exact).abs() < 2e-14);
+        }
+    }
+    assert_eq!(test.work.rejected_steps, 0);
+}
+
+#[test]
+fn stiff_tracking_limits_the_startup_curvature_without_rejecting_the_grid() {
+    let exact = |t: f64| 1.0 + t + t * t;
+    // The intermediate rate can take a shorter quadratic step. At the
+    // faster rate it would cover less than two first-order steps.
+    for (rate, order) in [(5000.0, 2), (100_000.0, 1)] {
+        let mut run = Experiment::new(
+            Scalar(|t, x| -rate * (x - exact(t)) + 1.0 + 2.0 * t, -rate),
+            8e-4,
+            1e-10,
+            &[1.0],
+            &[vec![0]],
+        );
+        let mut calls = Equations::new(&run.source, &mut run.work);
+        run.method
+            .restart(
+                &mut calls,
+                0.0,
+                &[1.0],
+                run.setup.state_nominals(),
+                MeNumericalFailure::Construction,
+            )
+            .unwrap();
+        let step = run.advance(0.01).unwrap();
+        let h = step.accepted_time();
+        assert_eq!(run.work.rejected_steps, 0, "first accepted spacing {h}");
+        assert_eq!(run.method.next.order.index(), order);
+        assert_eq!(run.work.jacobian_products, 1);
+        for t in [h / 2.0, h] {
+            assert!((run.sample(t)[0] - exact(t)).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn a_failed_quadratic_trial_retries_from_the_linear_history() {
+    let mut test = Experiment::new(
+        Scalar(|t, _| if t > 0.005 { -10.0 } else { 4.0 + 0.04 * t }, 0.0),
+        0.025,
+        1e-10,
+        &[1.0],
+        &[vec![]],
+    );
+    let step = test.advance(0.015).unwrap();
+    let t = step.accepted_time();
+    assert!(t > 0.0 && t < 0.005);
+    assert_eq!(test.work.rejected_steps, 1);
+    assert_eq!(test.work.steps, 1);
+    assert_eq!(test.method.next.order.index(), 1);
+    assert_eq!(test.method.history.regular_steps, 1);
+    assert_eq!(test.sample(0.0), [1.0]);
+    assert!((step.accepted_states()[0] - (1.0 + 4.0 * t + 0.02 * t * t)).abs() < 1e-7);
 }
 
 #[test]

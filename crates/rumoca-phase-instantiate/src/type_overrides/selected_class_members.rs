@@ -14,9 +14,11 @@ use rumoca_ir_ast as ast;
 ///
 /// `occurrence_selection` returns the class the materialized occurrences of a
 /// member path (the declarations proved so far) selected, when an occurrence
-/// source exists. It decides the declaring class of the next segment whenever
-/// the class tree records none for the member: a component declared through a
-/// replaceable alias is typed per occurrence (MLS §7.3).
+/// source exists. Where it names one, it decides the declaring class of the
+/// next segment: a redeclared component (`h(redeclare R2 r)`) is typed by
+/// its new declaration, and one declared through a replaceable alias is
+/// typed per occurrence (MLS §7.3). Otherwise the class the class tree
+/// records for the member decides.
 pub(super) fn resolve_member_reference_in_class(
     tree: &ast::ClassTree,
     selected_class_def_id: DefId,
@@ -56,15 +58,13 @@ pub(super) fn resolve_member_reference_in_class(
         )? {
             identities.push(component_def_id);
             if index + 1 < reference.parts.len() {
-                let next_owner_def_id = match declared_owner_def_id {
-                    Some(declared) => declared,
-                    None => occurrence_owner(
-                        occurrence_selection,
-                        &identities,
-                        part.ident.text.as_ref(),
-                        reference.span,
-                    )?,
-                };
+                let next_owner_def_id = occurrence_owner(
+                    occurrence_selection,
+                    &identities,
+                    declared_owner_def_id,
+                    part.ident.text.as_ref(),
+                    reference.span,
+                )?;
                 owner_class_def_id = package_overrides
                     .as_ref()
                     .and_then(|overrides| overrides.target_for_alias_def_id(next_owner_def_id))
@@ -93,14 +93,16 @@ pub(super) fn resolve_member_reference_in_class(
     Ok(identities)
 }
 
-/// The class the materialized occurrences of a member path selected.
+/// The class the materialized occurrences of a member path selected, else
+/// the one the class tree records for its last member.
 fn occurrence_owner(
     occurrence_selection: &mut dyn FnMut(&[DefId]) -> InstantiateResult<Option<DefId>>,
     path: &[DefId],
+    declared: Option<DefId>,
     member_name: &str,
     span: rumoca_core::Span,
 ) -> InstantiateResult<DefId> {
-    occurrence_selection(path)?.ok_or_else(|| {
+    occurrence_selection(path)?.or(declared).ok_or_else(|| {
         Box::new(InstantiateError::redeclare_error(
             member_name,
             "intermediate redeclare member has no resolved class identity",

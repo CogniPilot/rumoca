@@ -4,7 +4,8 @@ use rumoca_eval_solve::{
     EvalSolveError, PreparedScalarProgramBlock, PreparedTargetValuePlan, PreparedTornSweep,
     RowInputRequirements, TornSweepComposite,
 };
-use rumoca_ir_solve::LinearOp;
+use rumoca_ir_solve::{LinearOp, RefreshPlan};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
 pub(in crate::runtime::solve_runtime) struct ProgramAnalysis<'source> {
@@ -61,17 +62,6 @@ impl<'source> ProgramAnalysis<'source> {
 
     pub(in crate::runtime::solve_runtime) fn has_lazy_row_plan(&self, program: usize) -> bool {
         self.source.has_lazy_row_plan(program)
-    }
-
-    pub(in crate::runtime::solve_runtime) fn direct_y_reads(
-        &self,
-        program: usize,
-    ) -> Option<impl Iterator<Item = usize> + 'source> {
-        let ops = self.source.block().program(program)?;
-        Some(ops.iter().filter_map(|op| match op {
-            LinearOp::LoadY { index, .. } => Some(*index),
-            _ => None,
-        }))
     }
 
     pub(in crate::runtime::solve_runtime) fn nonfinite_y_reads(
@@ -149,6 +139,13 @@ impl<'source> ProgramAnalysis<'source> {
         row: usize,
     ) -> Option<&'source [usize]> {
         self.source.parameter_static_y_gradient_params(row)
+    }
+
+    pub(in crate::runtime::solve_runtime) fn projected_gradient_parameters(
+        &self,
+        plan: &RefreshPlan,
+    ) -> Option<BTreeSet<usize>> {
+        self.source.projected_gradient_parameters(plan)
     }
 
     /// The program's parameter slots and what each column of its solver-Y

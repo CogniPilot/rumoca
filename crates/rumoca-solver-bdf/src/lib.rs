@@ -7,6 +7,8 @@ mod kernels;
 mod me_integrator;
 mod options;
 
+#[cfg(feature = "automatic")]
+pub use me_integrator::automatic_integrator;
 pub use me_integrator::{
     model_exchange_integrator, model_exchange_integrator_with_observation,
     model_exchange_integrator_with_work_counts,

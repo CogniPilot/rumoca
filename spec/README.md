@@ -50,6 +50,7 @@ For setup and day-to-day usage, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 | [SPEC_0056](SPEC_0056_ORDERED_INITIALIZATION_EFFECTS.md) | Ordered Initialization File Effects | IR/runtime | ~49 | PROPOSED |
 | [SPEC_0057](SPEC_0057_TARGET_BOUND_ARITHMETIC.md) | Target-Bound Floating-Point Arithmetic | IR/target | ~46 | PROPOSED |
 | [SPEC_0058](SPEC_0058_SIMULATION_SYSTEM_COMPOSITION.md) | Simulation System Composition | runtime/content | ~92 | PROPOSED |
+| [SPEC_0059](SPEC_0059_ORDERED_MODEL_EVENT_EFFECTS.md) | Ordered Model Event Effects | IR/runtime | ~61 | PROPOSED |
 
 ### Reference annexes
 

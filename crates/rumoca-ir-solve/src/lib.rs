@@ -96,14 +96,14 @@ use scalar_output_placements::{ScalarOutputPlacements, ScalarOutputPlacementsWir
 use storage_run_index::ProducerStorage;
 
 pub use assertion_observation::{
-    AssertionCaptureSelector, AssertionProgramProof, CheckedAssertionAction,
-    CheckedAssertionConversion, CheckedAssertionInvocation, CheckedAssertionMessagePart,
-    ParameterAssertionReceipts, ParameterAssertionReuse, RetainedAssertionAction,
-    RetainedAssertionInputError, RetainedAssertionInvocation, RetainedAssertionMessagePart,
-    RetainedAssertionResolutionError, RetainedAssertionRoot, RetainedAssertionSource,
-    RetainedEventInvocation, RetainedEventProgram, RetainedNativePreparation,
-    RetainedNativeSchedule, RetainedNativeScheduleError, SolveAssertionObservationSite,
-    SolveExecutionSource,
+    AssertionCaptureSelector, AssertionObservationChecker, AssertionProgramProof,
+    CheckedAssertionAction, CheckedAssertionConversion, CheckedAssertionInvocation,
+    CheckedAssertionMessagePart, ParameterAssertionReceipts, ParameterAssertionReuse,
+    RetainedAssertionAction, RetainedAssertionInputError, RetainedAssertionInvocation,
+    RetainedAssertionMessagePart, RetainedAssertionResolutionError, RetainedAssertionRoot,
+    RetainedAssertionSource, RetainedEventInvocation, RetainedEventProgram,
+    RetainedNativePreparation, RetainedNativeSchedule, RetainedNativeScheduleError,
+    SolveAssertionObservationSite, SolveExecutionSource,
 };
 pub use certificate::{
     derive_root_reachable_runtime_rows, derive_root_relation_refresh_roles,
@@ -1204,7 +1204,7 @@ struct ModelPureCallSiteValidator<'model> {
     table: &'model SolvePureCallTable,
     events: &'model SolveEventPartition,
     observation_allowed: bool,
-    action_index: Option<assertion_observation::AssertionActionIndex<'model>>,
+    observations: AssertionObservationChecker<'model>,
 }
 
 impl SolveVisitor for ModelPureCallSiteValidator<'_> {
@@ -1227,24 +1227,20 @@ impl SolveVisitor for ModelPureCallSiteValidator<'_> {
         kind: LinearOpSliceKind,
         ops: &[LinearOp],
     ) -> Result<(), Self::Error> {
-        let mut checked_program = None;
-        for (index, operation) in ops.iter().enumerate() {
-            if let LinearOp::PureCallObservation { site, .. } = operation
-                && (!self.observation_allowed
-                    || !assertion_observation::admitted_observation(
-                        self.table,
-                        (&self.events.actions, &mut self.action_index),
-                        ops,
-                        index,
-                        &mut checked_program,
-                    ))
-            {
-                return Err(SolveProblemShapeContractError::PureCallSiteMismatch {
-                    context: "checked event-action assertion observation",
-                    owner: site.value_site().owner().index(),
-                    span: linear_op_slice_span(kind),
-                });
-            }
+        let invalid_owner = if self.observation_allowed {
+            self.observations.check_program(ops).err()
+        } else {
+            ops.iter().find_map(|op| match op {
+                LinearOp::PureCallObservation { site, .. } => Some(site.value_site().owner()),
+                _ => None,
+            })
+        };
+        if let Some(owner) = invalid_owner {
+            return Err(SolveProblemShapeContractError::PureCallSiteMismatch {
+                context: "checked event-action assertion observation",
+                owner: owner.index(),
+                span: linear_op_slice_span(kind),
+            });
         }
         visitor::walk_linear_op_slice(self, kind, ops)
     }
@@ -1284,7 +1280,7 @@ impl<'model> ModelPureCallSiteValidator<'model> {
             table,
             events: &problem.events,
             observation_allowed: false,
-            action_index: None,
+            observations: AssertionObservationChecker::new(table, &problem.events.actions),
         }
     }
 
@@ -2201,6 +2197,9 @@ fn validate_continuous_system_shape(
 ) -> Result<(), SolveProblemShapeContractError> {
     let system = &problem.continuous;
     system
+        .reduced_chart_set
+        .validate_transfers(&problem.solve_layout)?;
+    system
         .refresh_owners
         .validate_compact_root(problem)
         .map_err(
@@ -2208,18 +2207,15 @@ fn validate_continuous_system_shape(
                 detail: error.to_string(),
             },
         )?;
-    system
-        .implicit_rhs
-        .validate_shape_contract("continuous.implicit_rhs")?;
-    system
-        .residual
-        .validate_shape_contract("continuous.residual")?;
-    system
-        .manifold_residual
-        .validate_shape_contract("continuous.manifold_residual")?;
-    system
-        .derivative_rhs
-        .validate_shape_contract("continuous.derivative_rhs")?;
+    let blocks = [
+        ("continuous.implicit_rhs", &system.implicit_rhs),
+        ("continuous.residual", &system.residual),
+        ("continuous.manifold_residual", &system.manifold_residual),
+        ("continuous.derivative_rhs", &system.derivative_rhs),
+    ];
+    for (context, block) in blocks {
+        block.validate_shape_contract(context)?;
+    }
     system
         .refresh_owners
         .validate_against(&system.implicit_rhs)
@@ -2233,12 +2229,7 @@ fn validate_continuous_system_shape(
                 detail: error.to_string(),
             },
         )?;
-    for (context, block) in [
-        ("continuous.implicit_rhs", &system.implicit_rhs),
-        ("continuous.residual", &system.residual),
-        ("continuous.manifold_residual", &system.manifold_residual),
-        ("continuous.derivative_rhs", &system.derivative_rhs),
-    ] {
+    for (context, block) in blocks {
         variable_bounds::validate_compute_block_variable_bounds(block, context, &problem.layout)?;
     }
     let implicit_count = system

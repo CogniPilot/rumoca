@@ -21,7 +21,10 @@ mod order;
 
 use super::function_definitions::{generated_boolean_value, reads_only_immutable};
 use super::*;
-use rumoca_core::{AffineForm, IndexAxis, IndexBox, IndexUnion, Progression, SetAnswer, image};
+use rumoca_core::{
+    AffineForm, BuiltinFunction, IndexAxis, IndexBox, IndexUnion, Progression, SetAnswer, image,
+    integer_within_binary64_exact_range,
+};
 use std::rc::Rc;
 
 /// The compact loops the current resolution is inside, outermost first.
@@ -494,9 +497,13 @@ impl FoldScopes {
 
     /// The region coordinate of the innermost binder named `name`.
     fn coordinate_of(&self, name: &VarName) -> Option<usize> {
+        self.binder(name).map(|(coordinate, _)| coordinate)
+    }
+
+    fn binder(&self, name: &VarName) -> Option<(usize, &FoldBinder)> {
         self.binders()
             .filter(|(_, _, binder)| &binder.name == name)
-            .map(|(coordinate, _, _)| coordinate)
+            .map(|(coordinate, _, binder)| (coordinate, binder))
             .last()
     }
 
@@ -616,7 +623,7 @@ impl FoldScopes {
                 };
                 let range = settled_range(&index.range, context)?;
                 let iterator = VarName::new(&index.name);
-                let mut body = self.affine(expr, context, Some(&iterator))?;
+                let mut body = self.affine(expr, context, Some((&iterator, range)))?;
                 // The iterator occupies the coordinate after every binder.
                 let scale = body.coeffs.pop()?;
                 with_offsets(body, range.affine_image(scale, 0)?)
@@ -653,7 +660,7 @@ impl FoldScopes {
         &self,
         expression: &Expression,
         context: FunctionValidationContext<'_>,
-        local: Option<&VarName>,
+        local: Option<(&VarName, Progression)>,
     ) -> Option<AffineForm> {
         let width = self.coordinate_count() + 1;
         if let Some(value) = settled(expression, context) {
@@ -663,7 +670,7 @@ impl FoldScopes {
             Expression::VarRef {
                 name, subscripts, ..
             } if subscripts.is_empty() => {
-                if local == Some(name.var_name()) {
+                if local.is_some_and(|(iterator, _)| iterator == name.var_name()) {
                     return Some(AffineForm::unit_binder(width - 1, width));
                 }
                 let coordinate = self.coordinate_of(name.var_name())?;
@@ -675,6 +682,17 @@ impl FoldScopes {
                     }
                     None => Some(unit),
                 }
+            }
+            Expression::BuiltinCall {
+                function: BuiltinFunction::Integer,
+                args,
+                ..
+            } => {
+                let [argument] = args.as_slice() else {
+                    return None;
+                };
+                self.exact_integer_binder(argument, local)?;
+                self.affine(argument, context, local)
             }
             Expression::Unary { op, rhs, .. } => match op {
                 OpUnary::Plus => self.affine(rhs, context, local),
@@ -698,6 +716,33 @@ impl FoldScopes {
             }
             _ => None,
         }
+    }
+
+    /// MLS §3.7. The Real promotion and floor in `integer(i)` preserve a
+    /// compact binder's integral progression only when every value is exact.
+    /// A comprehension iterator shadows any enclosing binder of the same name.
+    fn exact_integer_binder(
+        &self,
+        argument: &Expression,
+        local: Option<(&VarName, Progression)>,
+    ) -> Option<()> {
+        let Expression::VarRef {
+            name, subscripts, ..
+        } = argument
+        else {
+            return None;
+        };
+        if !subscripts.is_empty() {
+            return None;
+        }
+        let name = name.var_name();
+        let domain = match local {
+            Some((iterator, range)) if iterator == name => range,
+            _ => self.binder(name)?.1.domain,
+        };
+        (integer_within_binary64_exact_range(domain.first()?)
+            && integer_within_binary64_exact_range(domain.last()?))
+        .then_some(())
     }
 
     /// The elements `axes` may name at a binder value reaching the current

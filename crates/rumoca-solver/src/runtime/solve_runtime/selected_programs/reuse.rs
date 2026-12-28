@@ -48,7 +48,6 @@ fn needs_exact_context(source: &solve::ScalarProgramBlock) -> bool {
                 | solve::LinearOp::PureCallObservation { .. }
                 | solve::LinearOp::TableBounds { .. }
                 | solve::LinearOp::TableLookup { .. }
-                | solve::LinearOp::TableLookupSlope { .. }
                 | solve::LinearOp::TableNextEvent { .. }
                 | solve::LinearOp::ImpureRandomInit { .. }
                 | solve::LinearOp::ImpureRandom { .. }

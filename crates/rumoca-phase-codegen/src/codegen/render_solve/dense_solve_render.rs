@@ -220,7 +220,6 @@ fn mlir_native_linear_op_supported(op: &solve::LinearOp) -> bool {
         | solve::LinearOp::TensorLoad { .. }
         | solve::LinearOp::TableBounds { .. }
         | solve::LinearOp::TableLookup { .. }
-        | solve::LinearOp::TableLookupSlope { .. }
         | solve::LinearOp::TableNextEvent { .. }
         | solve::LinearOp::RandomInitialState { .. }
         | solve::LinearOp::RandomResult { .. }

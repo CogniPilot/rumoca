@@ -23,6 +23,39 @@ fn fresh_outcome_with_messages(error: &str, extra: &str) -> (tempfile::TempDir, 
 }
 
 #[test]
+fn an_identified_solver_failure_keeps_the_raw_footer_and_any_other_assertion() {
+    let log = include_str!("nonfinite-homotopy.txt");
+    let classify = |messages: &str| {
+        let record = format!(
+            r#"record SimulationResult
+    resultFile = "",
+    messages = "{messages}",
+    timeSimulation = 0.014,
+    timeTotal = 0.831
+end SimulationResult;"#
+        );
+        let outcome = super::super::omc_session::parse_sim_record(&record, String::new());
+        let result = build_session_model_result(&outcome, 1.0);
+        assert_eq!(result.status, "error");
+        assert!(result.omc_diagnostics.unwrap().contains(messages.trim()));
+        result.error.unwrap()
+    };
+    let error = classify(log);
+    assert!(error.contains("residualFunc23"));
+    assert!(error.contains("global homotopy"));
+    assert!(omc_assertion_failure_lines(&error).is_empty());
+    for changed in [
+        log.replace("system 23", "system 24"),
+        format!("{log}LOG_ASSERT | error | model assertion failed"),
+        format!("LOG_ASSERT | error | safety check failed\n{log}"),
+        format!("{log}| | | extra model message"),
+    ] {
+        let error = classify(&changed);
+        assert!(!omc_assertion_failure_lines(&error).is_empty(), "{changed}");
+    }
+}
+
+#[test]
 fn explicit_recovered_optimizer_retains_complete_diagnostics() {
     let (_directory, outcome) = fresh_outcome(RECOVERED);
     let result = build_session_model_result(&outcome, 1.0);

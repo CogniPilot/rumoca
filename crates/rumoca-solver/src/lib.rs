@@ -101,9 +101,9 @@ pub use runtime::solve_runtime::{
     ModelStateJacobianRequest, PrecompiledSolveBackend, PrecompiledSolveBackendBuilder,
     ProgramOutputCommit, ProjectedEventUpdateInput, ProjectedInitialEventInput,
     ProjectedInitialEventOutcome, ProjectedPostInitialEventInput, ReferenceReverseExecution,
-    ScalarExecutionView, SolveDerivativeCacheView, SolveDerivativeOperationFailure,
-    SolveExecutionBackend, SolveRuntime, SolveRuntimeModel, block_residual_split_counts,
-    reset_block_residual_split_counts,
+    RepeatedStartSolves, ScalarExecutionView, SolveDerivativeCacheView,
+    SolveDerivativeOperationFailure, SolveExecutionBackend, SolveRuntime, SolveRuntimeModel,
+    block_residual_split_counts, reset_block_residual_split_counts, take_repeated_start_solves,
 };
 #[cfg(not(kani))]
 pub use runtime::time::{

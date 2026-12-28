@@ -294,7 +294,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
                 self.differentiate_binary(operator, lhs, rhs, order, provenance)
             }
             dae::ExpressionOperation::Array(elements) => {
-                self.differentiate_array(elements, order, provenance)
+                self.differentiate_array(elements.iter(), &[], order, provenance)
             }
             // A comprehension's checked domain is fixed. Differentiate its
             // body at the same binders and close it over that domain again.
@@ -493,7 +493,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         if let Some(definition) =
             self.facts.component_definitions[algebraic.index() as usize].clone()
         {
-            return self.differentiate_component(&definition, order, provenance);
+            return self.differentiate_definition(&definition, order, provenance);
         }
         let anchor = self.facts.equalities.reconstruction_anchor(
             algebraic.index(),
@@ -647,11 +647,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
                 self.target.at(provenance).binary(operator, lhs, rhs)
             }
             dae::ExpressionOperation::Array(elements) => {
-                let elements = elements
-                    .iter()
-                    .map(|element| self.materialize_exact_value(element, provenance))
-                    .collect::<Result<Vec<_>, _>>()?;
-                self.target.at(provenance).array(elements)
+                self.materialize_array(elements.iter(), &[], provenance)
             }
             dae::ExpressionOperation::Call { arguments, .. } => {
                 let arguments = arguments
@@ -754,7 +750,7 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         if let Some(definition) =
             self.facts.component_definitions[algebraic.index() as usize].clone()
         {
-            return self.materialize_component_value(&definition, provenance);
+            return self.materialize_definition(&definition, provenance);
         }
         if self.facts.is_zero_pinned(algebraic.index()) {
             let variable = self
@@ -800,15 +796,28 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
         }
     }
 
-    fn differentiate_array(
+    pub(super) fn materialize_array(
         &mut self,
-        elements: dae::ExpressionOperands<'source>,
+        elements: impl Iterator<Item = dae::ExprId<'source>>,
+        inner_dimensions: &[u32],
+        provenance: dae::DaeProvenance,
+    ) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
+        let elements = elements
+            .map(|element| self.materialize_exact_value(element, provenance))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.assemble_array(elements, inner_dimensions, provenance)
+    }
+
+    pub(super) fn differentiate_array(
+        &mut self,
+        elements: impl Iterator<Item = dae::ExprId<'source>>,
+        inner_dimensions: &[u32],
         order: u8,
         provenance: dae::DaeProvenance,
     ) -> Result<Derivative<'target>, dae::DaeConstructionError> {
-        let mut derivatives = Vec::with_capacity(elements.len());
+        let mut derivatives = Vec::with_capacity(elements.size_hint().0);
         let mut any_nonzero = false;
-        for element in elements.iter() {
+        for element in elements {
             let derivative = self.differentiate_order(element, order, provenance)?;
             any_nonzero |= matches!(derivative, Derivative::Expression(_));
             derivatives.push((element, derivative));
@@ -820,10 +829,25 @@ impl<'source, 'borrow, 'storage, 'target> ExpressionRebuilder<'source, 'borrow, 
             .into_iter()
             .map(|(source, derivative)| self.materialize_derivative(derivative, source, provenance))
             .collect::<Result<Vec<_>, _>>()?;
-        self.target
-            .at(provenance)
-            .array(elements)
+        self.assemble_array(elements, inner_dimensions, provenance)
             .map(Derivative::Expression)
+    }
+
+    /// Literal arrays already carry nested element shapes. A complete set
+    /// of indexed scalar definitions supplies the inner extents in row-major order.
+    fn assemble_array(
+        &mut self,
+        mut elements: Vec<dae::ExprId<'target>>,
+        inner_dimensions: &[u32],
+        provenance: dae::DaeProvenance,
+    ) -> Result<dae::ExprId<'target>, dae::DaeConstructionError> {
+        for &extent in inner_dimensions.iter().rev() {
+            elements = elements
+                .chunks(extent as usize)
+                .map(|row| self.target.at(provenance).array(row.to_vec()))
+                .collect::<Result<_, _>>()?;
+        }
+        self.target.at(provenance).array(elements)
     }
 
     fn differentiate_linear_tensor_map(

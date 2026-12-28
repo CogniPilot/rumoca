@@ -9,7 +9,7 @@ pub struct CompiledProjectionJacobian {
     #[cfg(test)]
     jit: Rc<CompiledJacobianRows>,
     inputs: InputRequirements,
-    batch: super::projection_batch::ProjectionBatch,
+    kernel: ProjectionKernel,
     application: ProjectionJacobianApplication,
     required_y_len: usize,
     #[cfg(test)]
@@ -18,6 +18,83 @@ pub struct CompiledProjectionJacobian {
     /// all zero between calls, so one serves each of them in turn.
     seed: Rc<RefCell<Vec<f64>>>,
     scratch: RefCell<ProjectionScratch>,
+}
+
+enum ProjectionKernel {
+    Selected {
+        source: Rc<CompiledJacobianRows>,
+        output: (usize, usize),
+        seed_index: usize,
+    },
+    Batch(super::projection_batch::ProjectionBatch),
+}
+
+impl ProjectionKernel {
+    /// A scalar projection with one seed and one destination is precisely
+    /// a call to an existing JVP program. A lowered derivative may have the
+    /// same canonical owner but a different program, so require the actual
+    /// source to match before sharing its executable.
+    fn selected(
+        application: &ProjectionJacobianApplication,
+        source: &Rc<CompiledJacobianRows>,
+    ) -> Option<Self> {
+        if !application
+            .source()
+            .shares_program_owner(application.canonical_source())
+        {
+            return None;
+        }
+        let [color] = application.colors() else {
+            return None;
+        };
+        let [seed_index] = color.seed_indices() else {
+            return None;
+        };
+        let [program] = color.outputs().programs() else {
+            return None;
+        };
+        let [(offset, target)] = program.placements() else {
+            return None;
+        };
+        let compact = application.compact_layout();
+        (compact.len() == 1 && compact.dense_slot(*target) == Some(0)).then(|| Self::Selected {
+            source: Rc::clone(source),
+            output: (program.program(), *offset),
+            seed_index: *seed_index,
+        })
+    }
+
+    fn prepare(
+        applications: &[ProjectionJacobianApplication],
+        jit: &Rc<CompiledJacobianRows>,
+        shared: &super::SharedProjectionModule,
+    ) -> Result<Vec<Self>, CompileError> {
+        let mut batches = Vec::new();
+        let kernels = applications
+            .iter()
+            .map(|application| {
+                let kernel = Self::selected(application, jit);
+                if kernel.is_none() {
+                    batches.push(application);
+                }
+                kernel
+            })
+            .collect::<Vec<_>>();
+        let mut compiled = super::projection_batch::ProjectionBatch::compile_all(
+            &batches,
+            jit._pure_calls.as_ref(),
+            shared,
+        )?
+        .into_iter();
+        kernels
+            .into_iter()
+            .map(|kernel| {
+                kernel
+                    .or_else(|| compiled.next().map(Self::Batch))
+                    .ok_or_else(|| CompileError::Input("missing projection batch".into()))
+            })
+            .collect()
+    }
 }
 
 struct ProjectionScratch {
@@ -47,8 +124,7 @@ fn seed_extent(
 }
 
 impl CompiledProjectionJacobian {
-    /// Prepare every application into the shared projection module, which is
-    /// finalized once for all of them.
+    /// Share single-output entries and finalize remaining batches together.
     pub(crate) fn new_all(
         applications: Vec<ProjectionJacobianApplication>,
         source: &ScalarProgramBlock,
@@ -71,17 +147,12 @@ impl CompiledProjectionJacobian {
             prepared.push((inputs, program_output_capacity(application)?));
         }
         let seed = Rc::new(RefCell::new(vec![0.0; seed_len]));
-        let refs = applications.iter().collect::<Vec<_>>();
-        let batches = super::projection_batch::ProjectionBatch::compile_all(
-            &refs,
-            jit._pure_calls.as_ref(),
-            shared,
-        )?;
+        let kernels = ProjectionKernel::prepare(&applications, jit, shared)?;
         applications
             .into_iter()
-            .zip(batches)
+            .zip(kernels)
             .zip(prepared)
-            .map(|((application, batch), (inputs, capacity))| {
+            .map(|((application, kernel), (inputs, capacity))| {
                 #[cfg(test)]
                 let reference = if source.shares_program_owner(application.source()) {
                     jit.clone()
@@ -92,9 +163,9 @@ impl CompiledProjectionJacobian {
                         Some(application.block_index()),
                     )?)
                 };
-                Self::with_batch(
+                Self::with_kernel(
                     application,
-                    batch,
+                    kernel,
                     inputs,
                     (capacity, Rc::clone(&seed)),
                     #[cfg(test)]
@@ -107,12 +178,17 @@ impl CompiledProjectionJacobian {
     /// The issued size of this application's first frame-stack chunk.
     #[cfg(test)]
     pub(crate) fn first_chunk_cells(&self) -> usize {
-        self.batch.first_chunk_cells()
+        match &self.kernel {
+            ProjectionKernel::Selected { source, output, .. } => {
+                source.rows[output.0].scratch.first_chunk_cells()
+            }
+            ProjectionKernel::Batch(batch) => batch.first_chunk_cells(),
+        }
     }
 
-    fn with_batch(
+    fn with_kernel(
         application: ProjectionJacobianApplication,
-        batch: super::projection_batch::ProjectionBatch,
+        kernel: ProjectionKernel,
         inputs: InputRequirements,
         (_output_count, seed): (usize, Rc<RefCell<Vec<f64>>>),
         #[cfg(test)] jit: Rc<CompiledJacobianRows>,
@@ -134,7 +210,7 @@ impl CompiledProjectionJacobian {
             inputs,
             #[cfg(test)]
             jit,
-            batch,
+            kernel,
             application,
             required_y_len,
             #[cfg(test)]
@@ -159,11 +235,25 @@ impl CompiledProjectionJacobian {
                 "projection Jacobian extent mismatch".into(),
             ));
         }
-        let mut scratch = self.scratch.try_borrow_mut().map_err(|_| {
-            CompileError::Input("projection Jacobian workspace is already in use".into())
-        })?;
         let mut seed = self.seed.try_borrow_mut().map_err(|_| {
             CompileError::Input("projection Jacobian seed is already in use".into())
+        })?;
+        let batch = match &self.kernel {
+            ProjectionKernel::Selected {
+                source,
+                output,
+                seed_index,
+            } => {
+                seed[*seed_index] = 1.0;
+                let result = source.call_program_output(*output, y, p, t, &seed, external_tables);
+                seed[*seed_index] = 0.0;
+                out[0] = result?;
+                return Ok(());
+            }
+            ProjectionKernel::Batch(batch) => batch,
+        };
+        let mut scratch = self.scratch.try_borrow_mut().map_err(|_| {
+            CompileError::Input("projection Jacobian workspace is already in use".into())
         })?;
         validate_input_requirements(self.inputs, y, p, Some(&seed))?;
         #[cfg(test)]
@@ -173,7 +263,7 @@ impl CompiledProjectionJacobian {
         // The seed is all zero between calls: every color sets and clears its
         // own seed entries, and a failed call clears the whole seed below.
         let called = with_active_external_tables(external_tables, || {
-            self.batch.call(y, p, t, &mut seed, &mut scratch.matrix)?;
+            batch.call(y, p, t, &mut seed, &mut scratch.matrix)?;
             #[cfg(test)]
             self.jit.record_jit_call();
             #[cfg(test)]

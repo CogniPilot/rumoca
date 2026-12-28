@@ -52,6 +52,46 @@ equation
   assert(max(abs(DE.BackwardDifferences.firstStep(1,0.2,1e-6)-{0.5,0.5})) < 1e-14
     and max(abs(DE.BackwardDifferences.firstStep(1,5000,1e-6)-{0.01,1.0})) < 1e-14,
     "The first step and grid safety use the same weighted rate probe");
+  assert(max(abs(DE.BackwardDifferences.startGrid(1,0.2,1e-6,3)-{0.5,0.5,3})) < 1e-14
+    and max(abs(DE.BackwardDifferences.startGrid(1,0,1e-6,3)-{1,0.5,0})) < 1e-14
+    and max(abs(DE.BackwardDifferences.startGrid(1,5000,1e-6,3)-{0.01,1,0})) < 1e-14,
+    "Only a resolved nonzero rate increment can propose a bounded quadratic trial");
+  assert(abs(DE.BackwardDifferences.growthError(0.4,0.2)-sqrt(0.1)) < 1e-14
+    and DE.BackwardDifferences.growthError(0.2,0.4) == 0.4,
+    "Growth must retain evidence of a recent larger error on the same grid");
+  assert(max(abs(DE.BackwardDifferences.startGrid(1,100,1e-6,1)
+    -{sqrt(0.05/100),0.5,0.05^(1/3)})) < 1e-14,
+    "A quadratic grid uses the starting error budget for a cubic local error");
+  assert(abs(DE.BackwardDifferences.tangentProbe(0.01,5000,1e-6,2e5,0.001)-1e-5) < 1e-14
+    and abs(DE.BackwardDifferences.tangentProbe(0.01,5000,1e-6,5e4,0.001)) < 1e-14
+    and abs(DE.BackwardDifferences.tangentProbe(0.01,100,1e-6,2e5,0.001)) < 1e-14,
+    "Reprobe only when the increment is unresolved and sensitive to correction error");
+  assert(abs(DE.BackwardDifferences.supportedGrowth(10,7,0.5,5,3)-2) < 1e-14
+    and abs(DE.BackwardDifferences.supportedGrowth(10,7,0.5,1.5,3)-1.5) < 1e-14,
+    "The oldest backward node after regridding must follow the restart");
+  assert(abs(DE.BackwardDifferences.curvatureGrid(1,8,3,1)-0.5) < 1e-14
+    and abs(DE.BackwardDifferences.curvatureGrid(1,8,3,0.25)-3) < 1e-14
+    and abs(DE.BackwardDifferences.curvatureGrid(1,0,0,2)) < 1e-14,
+    "Only a quadratic trial spanning a fast time scale needs the curvature bound");
+  assert(abs(DE.BackwardDifferences.forecastGrid(1,8,1,0.1)-0.5) < 1e-14
+    and abs(DE.BackwardDifferences.forecastGrid(1,1,16,0.1)-0.25) < 1e-14
+    and abs(DE.BackwardDifferences.forecastGrid(1,1,16,0.2)) < 1e-14,
+    "State and excursion defects scale with different powers of the trial spacing");
+  assert(max(abs(DE.BackwardDifferences.midpointDefect(
+    1,1e-7,0,1,1,1e-6,1e-6,0.001)-{0.05,10})) < 1e-12
+    and max(abs(DE.BackwardDifferences.forecastDefect(
+      1,1,8e-7,-1,0,1e-6,1e-6,0.001)-{0.05,10})) < 1e-12,
+    "The forecast and midpoint resolve a small excursion at either signed nominal");
+  assert(max(abs(DE.BackwardDifferences.midpointDefect(
+    1,1e-7,0,1,0,1e-6,1e-6,0.001)-{0.05,0.0025})) < 1e-12,
+    "Motion from zero retains the ordinary error weight");
+  assert(abs(DE.BackwardDifferences.errorMarginFactor(0.25,4,5,0.5)-0.9) < 1e-14
+    and abs(DE.BackwardDifferences.stepFactor(0.25,1,5,0.5)-0.9) < 1e-14,
+    "A fixed error margin carries first-order damping to higher orders");
+  assert(max(abs(DE.BackwardDifferences.starterDifferences(0.5,0.25,3,4)-{1,1})) < 1e-14,
+    "The startup polynomial preserves the initial slope when changing grid spacing");
+  assert(abs(2.25 - 0.5*DE.BackwardDifferences.anchoredCurvature(1.25,0.25) - 1.5) < 1e-14,
+    "Correcting a quadratic start must preserve the left derivative");
   assert(DE.BackwardDifferences.growthLimit(8,1,2,1) == 0.0625
     and DE.BackwardDifferences.growthLimit(8,3,4,1) == 0
     and DE.BackwardDifferences.growthLimit(8,0,0,5) == 0,
