@@ -73,47 +73,6 @@
       }
     },
     {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_withLosses",
-      "kind": "reference_failure",
-      "reason": "OMC folds atan2(0, x) to 0 whatever the sign of x, so its ComplexMath.arg channels of the orientation-0 stator and rotor-cage converters (V_m.im structurally zero, V_m.re alternating with the phase current) are the constant 0, while atan2 is pi for a negative real part. The only deviating channels are these two angles.",
-      "evidence": {
-        "facts": [
-          "798/5/2 channels (high/minor/deviating)",
-          "deviating: aimc.stator and aimc.rotorCage electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
-          "OMC generated code assigns both channels the literal 0.0; the OMC traces of their V_m.re are negative at 25005 and 50003 of 50004 samples",
-          "Rumoca arg_V_m equals atan2(V_m.im, V_m.re) at every sample, of magnitude pi where V_m.re < 0"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_withLosses"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_Braking",
-      "kind": "reference_failure",
-      "reason": "One deviating channel is the ComplexMath.arg channel of the orientation-0 stator converter, which OMC folds to 0 (atan2(0, x) is pi for a negative real part). The other five are the stator zero-sequence voltage and its aliases. The star point is grounded through R = 1e6 Ohm, so the zero-sequence voltage amplifies the integration error of a near-zero zero-sequence current by about 3e6, as in the Electrical.Machines SMPM_Braking row. Established, with the same comparator: the default OMC trace deviates from OMC at 1e-10 on these five channels (and der(smpm.stator.zeroInductor.i0)); OMC at 1e-12 is minor against OMC at 1e-10 on them (0.12); Rumoca at 1e-10 is minor against OMC at 1e-10 on them, with only arg_V_m deviating. Not established: Rumoca at 1e-10 against OMC at 1e-12 still scores 0.45 on the zero-sequence channels, so no trace is shown converged on them and no Rumoca accuracy is claimed for them at any tolerance. This is a conditioned-observable reference limitation, not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "745/0/6 channels (high/minor/deviating): smpm.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m, smpm.stator.zeroInductor.v0 and v[1..3], voltageQuasiRMSSensor.ToSpacePhasor1.zero",
-          "OMC generated code assigns the arg_V_m channel the literal 0.0; the OMC trace of its V_m.re is negative at 4744 of 8300 samples",
-          "same comparator, default OMC trace against OMC at tolerance 1e-10: the five zero-sequence channels and der(smpm.stator.zeroInductor.i0) deviate (bounded L1 0.94)",
-          "OMC at 1e-12 against OMC at 1e-10: those channels minor (0.12); Rumoca at 1e-10 against OMC at 1e-10: 745/5/1, only arg_V_m deviates; Rumoca at 1e-10 against OMC at 1e-12: zero-sequence channels 0.45"
-        ],
-        "artifact": "msl:Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_Braking"
-      }
-    },
-    {
-      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_OpenCircuit",
-      "kind": "reference_failure",
-      "reason": "Only smpm.permanentMagnet.arg_Phi is non-high (1859 of 1860 channels high). In OMC's own result the permanent magnet's flux is the real negative constant (-0.5055276115222151, 0.0), so its angle is pi; OMC reports 0.0, contradicting its own components, as it does for the ComplexMath.arg channels of the FundamentalWave machine examples above. Rumoca's angle is atan2 of its components; this is not strict-high credit.",
-      "evidence": {
-        "facts": [
-          "CI run 47603150734 at ef78d8f94: 1859 high and 1 deviating channel, smpm.permanentMagnet.arg_Phi, shape constant_offset, mean error 3.14159 rad",
-          "OMC 2026-07-21 result, stopTime 0.1: smpm.permanentMagnet.Phi = (-0.5055276115222151, 0.0) and arg_Phi = 0.0 in every sample",
-          "the run's comparison reports Rumoca's arg_Phi a constant pi from OMC's 0.0 (mean and initial error 3.141592653589793), with OMC's reference range and magnitude 0"
-        ],
-        "artifact": "msl:Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_OpenCircuit"
-      }
-    },
-    {
       "model_name": "Modelica.Mechanics.MultiBody.Examples.Rotational3DEffects.BevelGear1D",
       "kind": "reference_failure",
       "reason": "The default OMC trajectory is not converged under integration refinement: at t=1 s, revolute1.phi is 72.3016881 rad at 1e-6, 48.8580302 at 1e-9, and 48.1459607 at 1e-12. At 1e-12, changing only its fixed initial angle by 1e-8 rad changes the endpoint by 7.1132384 rad. Rumoca and OMC agree on all 5020 state derivatives evaluated at 502 identical OMC points (maximum abs(error)/max(1,abs(reference)) is 1.45e-11), separating equation evaluation from trajectory sensitivity. One default-tolerance OMC trajectory cannot identify pointwise refinement for this sensitive drive train; invariant and sensitivity analysis remain outstanding, and this exclusion is not strict-high certification. Reproduction, source/trace digests, and limitations are recorded in the MultiBody coverage ledger.",
