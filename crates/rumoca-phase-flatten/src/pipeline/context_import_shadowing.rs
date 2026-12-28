@@ -91,10 +91,11 @@ fn collect_shadowed_import_aliases(
         ast::Expression::ClassModification {
             target,
             modifications,
+            binding,
             ..
         } => {
             collect_component_shadowed_import_alias(target, imports, def_map, shadowed);
-            for modification in modifications {
+            for modification in modifications.iter().chain(binding.as_deref()) {
                 collect_shadowed_import_aliases(modification, imports, def_map, shadowed);
             }
         }

@@ -168,6 +168,7 @@ fn synthesize_scalar_component_modification_binding(
         each_flags: vec![false; modification_count],
         final_flags: vec![false; modification_count],
         redeclare_flags: vec![false; modification_count],
+        binding: None,
         span,
     })
 }

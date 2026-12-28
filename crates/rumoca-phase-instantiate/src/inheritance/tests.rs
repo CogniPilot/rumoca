@@ -1145,6 +1145,7 @@ fn test_extract_modification_target_class_modification() {
         each_flags: vec![],
         final_flags: vec![],
         redeclare_flags: vec![],
+        binding: None,
         span: rumoca_core::Span::DUMMY,
     };
     assert_eq!(

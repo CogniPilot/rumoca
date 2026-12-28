@@ -4,7 +4,7 @@ use super::helpers::{
     collect_array_elements, convert_for_indices, expression_list_span, loc_info, merge_spans,
     required_expression_list_span, token_span,
 };
-use crate::errors::semantic_error_from_token;
+use crate::errors::{semantic_error_from_expression, semantic_error_from_token};
 use crate::generated::modelica_grammar_trait;
 use crate::take_cell::TakeCell;
 use rumoca_core::Span;
@@ -628,6 +628,7 @@ fn convert_type_class_specifier_inner(
         each_flags: arg_list.each_flags,
         final_flags: arg_list.final_flags,
         redeclare_flags: arg_list.redeclare_flags,
+        binding: None,
     };
     Ok(rumoca_ir_ast::Expression::Modification {
         span: merge_spans(name_ref.span, class_mod.span()),
@@ -763,10 +764,11 @@ fn convert_component_clause_redecl_inner(
         let class_mod = rumoca_ir_ast::Expression::ClassModification {
             span: merge_spans(new_type_ref.span, value.span()),
             target: new_type_ref,
-            modifications: vec![value],
-            each_flags: vec![false],
-            final_flags: vec![false],
-            redeclare_flags: vec![false],
+            modifications: Vec::new(),
+            each_flags: Vec::new(),
+            final_flags: Vec::new(),
+            redeclare_flags: Vec::new(),
+            binding: Some(Arc::new(value)),
         };
         return Ok(rumoca_ir_ast::Expression::Modification {
             span: merge_spans(name_ref.span, class_mod.span()),
@@ -786,6 +788,7 @@ fn convert_component_clause_redecl_inner(
         each_flags: args.each_flags,
         final_flags: args.final_flags,
         redeclare_flags: args.redeclare_flags,
+        binding: None,
     };
     Ok(rumoca_ir_ast::Expression::Modification {
         span: merge_spans(name_ref.span, class_mod.span()),
@@ -853,6 +856,7 @@ fn convert_replaceable_component_clause_inner(
                     each_flags: arg_list.each_flags,
                     final_flags: arg_list.final_flags,
                     redeclare_flags: arg_list.redeclare_flags,
+                    binding: None,
                 };
                 return Ok(rumoca_ir_ast::Expression::Modification {
                     span: merge_spans(name_ref.span, class_mod.span()),
@@ -870,6 +874,7 @@ fn convert_replaceable_component_clause_inner(
         each_flags: vec![],
         final_flags: vec![],
         redeclare_flags: vec![],
+        binding: None,
     };
     Ok(rumoca_ir_ast::Expression::Modification {
         span: merge_spans(name_ref.span, class_mod.span()),
@@ -936,6 +941,7 @@ fn convert_element_modification(
                     each_flags: arg_list.each_flags,
                     final_flags: arg_list.final_flags,
                     redeclare_flags: arg_list.redeclare_flags,
+                    binding: None,
                 };
 
                 // If there's also a value assignment (name(mods) = value), wrap in binary
@@ -979,6 +985,7 @@ fn convert_element_modification(
             each_flags: Vec::new(),
             final_flags: Vec::new(),
             redeclare_flags: Vec::new(),
+            binding: None,
         }),
         // An element modification without a modification (a bare name,
         // MLS §18.2) is dropped here: representing it as a ComponentReference
@@ -1030,6 +1037,7 @@ impl TryFrom<&modelica_grammar_trait::ArgumentList> for ExpressionList {
             redeclare_flags.push(arg.argument.redeclare);
             replaceable_flags.push(arg.argument.replaceable);
         }
+        refuse_untargeted_arguments(&args)?;
         Ok(ExpressionList {
             args,
             each_flags,
@@ -1037,6 +1045,29 @@ impl TryFrom<&modelica_grammar_trait::ArgumentList> for ExpressionList {
             redeclare_flags,
             replaceable_flags,
         })
+    }
+}
+
+/// Refuse a modification argument that names no element. Every reader of a
+/// modification finds its element through `modification_target`, so such an
+/// argument would be skipped without a word. The one form that has no target
+/// by design is the empty expression `convert_element_modification` leaves for
+/// a bare name and for `break`, which readers know to skip. No source reaches
+/// the refusal today; it keeps a later parser change from bringing back an
+/// argument without a target unnoticed.
+pub(crate) fn refuse_untargeted_arguments(
+    args: &[rumoca_ir_ast::Expression],
+) -> anyhow::Result<()> {
+    let untargeted = args.iter().find(|arg| {
+        arg.modification_target().is_none()
+            && !matches!(arg, rumoca_ir_ast::Expression::Empty { .. })
+    });
+    match untargeted {
+        Some(arg) => Err(semantic_error_from_expression(
+            "modification argument names no element it modifies",
+            arg,
+        )),
+        None => Ok(()),
     }
 }
 

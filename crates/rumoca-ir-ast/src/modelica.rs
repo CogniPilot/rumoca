@@ -138,11 +138,17 @@ fn redeclare_assignment_to_string(expr: &Expression) -> Option<String> {
         Expression::ClassModification {
             target,
             modifications,
+            binding,
             ..
         } => {
             let type_name = target.to_string();
+            let value = binding
+                .as_deref()
+                .map(|value| format!(" = {value}"))
+                .unwrap_or_default();
             if was_modification_expr
                 && modifications.is_empty()
+                && binding.is_none()
                 && starts_with_uppercase_ident(&instance_name)
             {
                 // Preserve short class/package redeclare assignment form in round-trippable output:
@@ -154,7 +160,7 @@ fn redeclare_assignment_to_string(expr: &Expression) -> Option<String> {
             } else {
                 format!("({})", expression_list_to_string(modifications))
             };
-            Some(format!("{type_name} {instance_name}{rhs_mods}"))
+            Some(format!("{type_name} {instance_name}{rhs_mods}{value}"))
         }
         _ => None,
     }

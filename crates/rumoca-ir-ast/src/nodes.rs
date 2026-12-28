@@ -1003,6 +1003,13 @@ pub enum Expression {
         final_flags: Vec<bool>,
         #[serde(default)]
         redeclare_flags: Vec<bool>,
+        /// The value a redeclaration writes for the new declaration, as in
+        /// `redeclare R2 r = R2(a = 7)` (MLS §7.3: the redeclaration is a
+        /// whole declaration, its value included). Every argument in
+        /// `modifications` names its target; the value has none, so it lives
+        /// here rather than among them.
+        #[serde(default)]
+        binding: Option<Arc<Expression>>,
         span: Span,
     },
     /// Named argument in function calls: `func(param = value)`
@@ -1111,11 +1118,13 @@ impl Debug for Expression {
             Expression::ClassModification {
                 target,
                 modifications,
+                binding,
                 ..
             } => f
                 .debug_struct("ClassModification")
                 .field("target", target)
                 .field("modifications", modifications)
+                .field("binding", binding)
                 .finish(),
             Expression::NamedArgument { name, value, .. } => f
                 .debug_struct("NamedArgument")
@@ -1331,9 +1340,13 @@ impl std::fmt::Display for Expression {
             Expression::ClassModification {
                 target,
                 modifications,
+                binding,
                 ..
             } => {
-                write!(f, "{}({})", target, format_display_list(modifications))
+                write!(f, "{}({})", target, format_display_list(modifications))?;
+                binding
+                    .as_deref()
+                    .map_or(Ok(()), |value| write!(f, " = {value}"))
             }
             Expression::NamedArgument { name, value, .. } => write!(f, "{} = {}", name.text, value),
             Expression::Modification { target, value, .. } => write!(f, "{} = {}", target, value),

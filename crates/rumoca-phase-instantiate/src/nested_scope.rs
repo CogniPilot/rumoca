@@ -461,6 +461,7 @@ mod tests {
                 each_flags: vec![false, false],
                 final_flags: vec![false, false],
                 redeclare_flags: vec![false, false],
+                binding: None,
                 span: rumoca_core::Span::DUMMY,
             },
         );
@@ -577,6 +578,7 @@ mod tests {
                 each_flags: Vec::new(),
                 final_flags: Vec::new(),
                 redeclare_flags: Vec::new(),
+                binding: None,
                 span: rumoca_core::Span::DUMMY,
             },
         );

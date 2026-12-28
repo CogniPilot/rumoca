@@ -79,6 +79,7 @@ pub trait ExpressionTransformer {
                 each_flags,
                 final_flags,
                 redeclare_flags,
+                binding,
                 span,
             } => Expression::ClassModification {
                 target: self.transform_component_ref_inner(target),
@@ -89,6 +90,7 @@ pub trait ExpressionTransformer {
                 each_flags,
                 final_flags,
                 redeclare_flags,
+                binding: binding.map(|value| self.transform_arc(value)),
                 span,
             },
             Expression::NamedArgument { name, value, span } => Expression::NamedArgument {

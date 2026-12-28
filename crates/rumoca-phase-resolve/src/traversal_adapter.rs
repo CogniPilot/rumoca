@@ -234,10 +234,14 @@ pub(crate) fn walk_expression<C: ResolveTraversalCallbacks>(
         Expression::ClassModification {
             target,
             modifications,
+            binding,
             ..
         } => {
             callbacks.on_function_reference(target, scope);
             walk_expressions(callbacks, modifications, scope);
+            if let Some(value) = binding {
+                walk_expression(callbacks, Arc::make_mut(value), scope);
+            }
         }
         Expression::Modification { target, value, .. } => {
             callbacks.on_component_reference(target, scope);

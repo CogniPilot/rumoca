@@ -997,6 +997,7 @@ fn evaluate_array_dimensions_reads_record_field_from_class_modification() {
         each_flags: vec![false, false],
         final_flags: vec![false, false],
         redeclare_flags: vec![false, false],
+        binding: None,
         span: rumoca_core::Span::DUMMY,
     };
     mod_env.add(

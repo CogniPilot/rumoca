@@ -168,6 +168,7 @@ fn class_alias_redeclaration(
     let rumoca_ir_ast::Expression::ClassModification {
         target: replacement,
         modifications,
+        binding,
         ..
     } = value.as_ref()
     else {
@@ -176,7 +177,7 @@ fn class_alias_redeclaration(
     let [part] = target.parts.as_slice() else {
         return None;
     };
-    if part.subs.is_some() || !modifications.is_empty() {
+    if part.subs.is_some() || !modifications.is_empty() || binding.is_some() {
         return None;
     }
     Some((ComponentPath::from_flat_path(&part.ident.text), replacement))

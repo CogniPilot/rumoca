@@ -1711,6 +1711,8 @@ impl ast::Visitor for AstTriviaReplacementCollector<'_, '_> {
 }
 
 #[cfg(test)]
+mod redeclaration_value_tests;
+#[cfg(test)]
 mod stability_tests;
 #[cfg(test)]
 mod tests;

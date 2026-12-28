@@ -179,6 +179,7 @@ fn test_resolve_sibling_modification_keeps_class_modification_reference() {
             each_flags: vec![false, false],
             final_flags: vec![false, false],
             redeclare_flags: vec![false, false],
+            binding: None,
             span: rumoca_core::Span::DUMMY,
         },
     );

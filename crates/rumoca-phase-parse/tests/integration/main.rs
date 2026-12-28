@@ -6,5 +6,6 @@ mod conversion_move_out;
 mod keyword_class_name;
 mod parser_property;
 mod recovery_corpus;
+mod redeclaration_values;
 mod short_class_descriptions;
 mod source_identity;

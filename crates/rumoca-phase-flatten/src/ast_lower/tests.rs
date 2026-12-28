@@ -177,6 +177,7 @@ fn constructor_lowering_requires_identity_and_preserves_named_argument_span() {
         each_flags: vec![false],
         final_flags: vec![false],
         redeclare_flags: vec![false],
+        binding: None,
         span: constructor_span,
     };
 
@@ -227,6 +228,7 @@ fn constructor_lowering_requires_identity_and_preserves_named_argument_span() {
         each_flags: Vec::new(),
         final_flags: Vec::new(),
         redeclare_flags: Vec::new(),
+        binding: None,
         span: constructor_span,
     })
     .unwrap_err();

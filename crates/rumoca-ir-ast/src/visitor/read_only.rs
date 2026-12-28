@@ -172,13 +172,19 @@ pub fn walk_expression_default<V: Visitor + ?Sized>(
         Expression::ClassModification {
             target,
             modifications,
+            binding,
             ..
         } => {
             visitor.visit_component_reference_ctx(
                 target,
                 ComponentReferenceContext::ClassModificationTarget,
             )?;
-            visitor.visit_each(modifications, V::visit_expression)
+            visitor.visit_each(modifications, V::visit_expression)?;
+            binding
+                .as_deref()
+                .map_or(ControlFlow::Continue(()), |value| {
+                    visitor.visit_expression(value)
+                })
         }
         Expression::NamedArgument { value, .. } => visitor.visit_expression(value),
         Expression::Modification { target, value, .. } => {

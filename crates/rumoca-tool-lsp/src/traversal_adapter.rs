@@ -111,13 +111,19 @@ pub(crate) fn walk_expression_default<V: ast::visitor::Visitor>(
         ast::Expression::ClassModification {
             target,
             modifications,
+            binding,
             ..
         } => {
             visitor.visit_component_reference_ctx(
                 target,
                 ComponentReferenceContext::ClassModificationTarget,
             )?;
-            visitor.visit_each(modifications, V::visit_expression)
+            visitor.visit_each(modifications, V::visit_expression)?;
+            binding
+                .as_deref()
+                .map_or(ControlFlow::Continue(()), |value| {
+                    visitor.visit_expression(value)
+                })
         }
         ast::Expression::NamedArgument { value, .. } => visitor.visit_expression(value),
         ast::Expression::Modification { target, value, .. } => {
