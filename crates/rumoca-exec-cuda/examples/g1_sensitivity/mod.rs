@@ -8,6 +8,7 @@ pub(crate) mod cycle;
 mod interval;
 pub(crate) mod objective;
 pub(crate) mod replay;
+pub(crate) mod window;
 
 use interval::Interval;
 use rumoca_exec_cuda::{CUmodule, CUstream, CudaDriver};

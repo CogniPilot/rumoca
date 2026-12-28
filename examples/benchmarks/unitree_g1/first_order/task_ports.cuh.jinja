@@ -76,6 +76,14 @@ extern "C" __global__ void rmc_finish(
     void* to[]={target};
     int rc=RMC_WALK_CLOCK(ci,co,nullptr);
     if(!rc) rc=RMC_WALK_REFERENCE(ti,to,nullptr);
+    if(!motion_bar){
+        const void* in[]={row,p,clock,target,events+97u*i};
+        void* out[]={values+360u*i};
+        if(!rc) rc=RMC_WALK_FINISH(in,out,nullptr);
+        status[3*i+1]=rc;
+        if(rc) physics_status[i]=8;
+        return;
+    }
     float dx[627],dp[72],dc[18],dt[6],de[97];
     const void* in[]={row,p,clock,target,events+97u*i,cotangent+360u*i};
     void* out[]={values+360u*i,dx,dp,dc,dt,de};

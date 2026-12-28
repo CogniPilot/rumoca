@@ -69,6 +69,8 @@ enum Benchmark {
     Joystick(joystick::Run),
     /// Capture the unmodified joystick physics and its four-tick VJP on checked inputs.
     JoystickGradient(g1::walking::Request),
+    /// Differentiate a full window of fixed actions through the upstream trainer.
+    JoystickWindow(g1::window::Request),
     /// Replay the pinned G1 policy fit on an existing joystick capture.
     ActorRegression {
         /// Directory recorded by joystick --capture-targets --capture-fit.
@@ -111,6 +113,7 @@ fn verify_checkout(args: &Args) -> Result<PathBuf> {
         ),
         Benchmark::Joystick(_)
         | Benchmark::JoystickGradient(_)
+        | Benchmark::JoystickWindow(_)
         | Benchmark::ActorRegression { .. } => {
             (NABLAPO, &["configs", "src", "requirements-lock.txt"][..])
         }
@@ -213,6 +216,7 @@ fn invoke(args: &Args) -> Result<()> {
         }
         Benchmark::Joystick(ref run) => return run.invoke(cmd, &dir, &output),
         Benchmark::JoystickGradient(ref request) => return request.invoke(cmd, &dir, &output),
+        Benchmark::JoystickWindow(ref request) => return request.invoke(cmd, &dir, &output),
         Benchmark::ActorRegression {
             ref capture,
             ref native,
@@ -266,6 +270,7 @@ pub(crate) fn run(args: &Args) -> Result<()> {
         }
         Benchmark::Warp => report_warp(&args.output),
         Benchmark::JoystickGradient(ref request) => request.report(&args.output),
+        Benchmark::JoystickWindow(ref request) => request.report(&args.output),
         Benchmark::ActorRegression { ref native, .. } => {
             native.verify(&args.output, 3)?;
             if native.enabled() {

@@ -534,15 +534,105 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
       previous+direct[3:31],action+direct[32:60],direct[1:2]);
   end accumulate;
 
+  function timeline "Update the command, both timers and the stride history address"
+    input Real c[9] "Clock at the start of the action";
+    input Real counters[4] "Command and push timers, available stride samples and episode age";
+    input Real draws[11] "Candidate push, command, cadence multipliers and two timer samples";
+    output Real info[18] "Next clock and counters, actual push, selected lag and initial mirror weight";
+  protected
+    Real commandData[9], before[18], nextGait[18], rawPhase, age, lag, samples, low;
+    Boolean updateCommand, changed, push;
+  algorithm
+    before := clockFeatures(c);
+    updateCommand := counters[1] <= 1;
+    push := counters[2] <= 1;
+    commandData := c;
+    if updateCommand then
+      commandData[1:6] := draws[4:9];
+    end if;
+    changed := abs(commandData[1]-c[1]) > 1e-6 or abs(commandData[2]-c[2]) > 1e-6 or abs(commandData[3]-c[3]) > 1e-6;
+    nextGait := clockFeatures(commandData);
+    rawPhase := c[7]+0.02/nextGait[17];
+    commandData[7] := if nextGait[9] < 0.5 then 0.0 else if rawPhase >= 1 then rawPhase-1 else rawPhase;
+    commandData[8] := if changed then 0.0 else c[8]+1;
+    age := min(counters[3]+1,95.0);
+    samples := nextGait[17]*(1/0.02);
+    low := floor(samples);
+    // Round to the nearest integer, with exact half strides going to the even sample.
+    lag := if samples-low < 0.5 then low else if samples-low > 0.5 then low+1
+      else low+(low-2*floor(low*0.5));
+    info[1:9] := commandData;
+    info[10:13] := {if updateCommand then draws[10] else counters[1]-1,
+      if push then draws[11] else counters[2]-1,age,counters[4]+1};
+    info[14:16] := if push then draws[1:3] else zeros(3);
+    info[17:18] := {min(age,max(1.0,lag)),before[10]};
+  end timeline;
+
+  function credit "Discounted episodic loss and seeds for a mean over independent worlds"
+    input Real previous[3] "Accrued reward, running discount and return of closed episodes";
+    input Real endPoint[5] "Reward, termination indicator, value, reset height and episode age";
+    input Real batch[2] "Number of worlds and end of window indicator";
+    output Real state[7] "Next accumulator, reward and value seeds, reset indicator and loss";
+  protected
+    Boolean term,timeout;
+    Real next[3],rewardWeight,valueWeight;
+  algorithm
+    term := endPoint[2] > 0.5;
+    timeout := endPoint[5] >= 1000;
+    (next,rewardWeight,valueWeight) := Rumoca.ReinforcementLearning.DiscountedWindow.advance(
+      previous,endPoint[1],endPoint[3],endPoint[4]-height,0.99,term,timeout,batch[2]>0.5,true);
+    state[1:3] := next;
+    state[4:7] := {-rewardWeight/batch[1],-valueWeight/batch[1],
+      if term or timeout then 1.0 else 0.0,-next[3]/batch[1]};
+  end credit;
+
+  function feedback "Cut the future-state gradient at the independent reset"
+    input Real weights[3] "Reward and value seeds and reset indicator";
+    input Real carry[100] "Pose, velocity and previous action cotangents";
+    output Real bar[360] "Task and sensor seeds in finish order";
+  algorithm
+    bar := zeros(360);
+    bar[25] := weights[1];
+    // The value probe reads the height channel of the noiseless critic frame.
+    bar[128] := weights[2];
+    if weights[3] < 0.5 then
+      // The last 29 actor channels hold a noiseless copy of the applied policy action.
+      bar[261:289] := carry[72:100];
+      bar[290:360] := carry[1:71];
+    end if;
+  end feedback;
+
+  function strideAdjoint "Return the position seed and route the delayed stride cotangent"
+    input Real gradient[131];
+    input Real pending[2], delayed[2], lag;
+    output Real result[4] "Current and earlier pelvis cotangents";
+  algorithm
+    result[1:2] := gradient[1:2]+pending;
+    result[3:4] := delayed;
+    if lag <= 1 then
+      result[1:2] := result[1:2]+gradient[130:131];
+    else
+      result[3:4] := delayed+gradient[130:131];
+    end if;
+  end strideAdjoint;
+
   input Real features[627]=zeros(627), context[72]=zeros(72);
   input Real events[97]=zeros(97), plantSeed[71]=zeros(71), taskSeed[60]=zeros(60);
   input Real positionSeed[29]=zeros(29), previousSeed[29]=zeros(29), actionSeed[29]=zeros(29);
+  input Real timers[4]=zeros(4), randomEvents[11]=zeros(11), accrued[3]={0,1,0};
+  input Real outcome[5]=zeros(5), batch[2]={1,0}, carry[100]=zeros(100);
+  input Real pending[2]=zeros(2), delayed[2]=zeros(2), lag=1;
+  output Real timeInfo[18], checkpoint[7], feedbackSeed[360], strideSeed[4];
   output Real control[29], frame[360], adjoint[131];
   output Real targets[6], clockState[18], values[225];
 protected
   Clock tick = Clock(1,50);
 equation
   when tick then
+    timeInfo = timeline(sample(context[64:72]),sample(timers),sample(randomEvents));
+    checkpoint = credit(sample(accrued),sample(outcome),sample(batch));
+    feedbackSeed = feedback(checkpoint[4:6],sample(carry));
+    strideSeed = strideAdjoint(adjoint,sample(pending),sample(delayed),sample(lag));
     clockState = clockFeatures(sample(context[64:72]));
     targets = localFrame(sample(features));
     control = command(sample(features[8:36]),sample(features[570:598]),sample(features[599:627]),

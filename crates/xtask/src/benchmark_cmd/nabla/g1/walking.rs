@@ -164,30 +164,7 @@ pub(crate) fn check(capture: &Capture, inputs: &Path, out: &Path, worlds: u32) -
         "wrong NablaPO inputs, task seed, checkout or adapter version"
     );
     println!("NablaPO task seed {task_seed}, XLA deterministic reductions {ordered}");
-    for (key, expected) in [
-        ("task.recipe", "demos/joystick_early"),
-        ("task.matmul", "highest"),
-        ("engine", "forest"),
-        ("consts_sha256", CONSTANTS),
-        ("iterations", "10"),
-        ("substeps", "4"),
-        ("normal", "3"),
-        ("clamp_kv", "0"),
-        ("clamp_soft", "None"),
-        ("grad_decay", "1.0"),
-        ("kinematics", "True"),
-        ("cone_mu", "0.0"),
-        ("impulse_clip", "None"),
-        ("packages.nablaengine", "1.0.5"),
-        ("packages.mujoco", "3.17.0"),
-        ("packages.jax", "0.12.0.1"),
-    ] {
-        ensure!(
-            meta.get(key).map(String::as_str) == Some(expected),
-            "unexpected forest setting {key} = {:?}",
-            meta.get(key)
-        );
-    }
+    check_engine(&meta)?;
     for case in capture.cases {
         let count = |key: &str| -> Result<u32> {
             let name = format!("{case}.{key}");
@@ -226,6 +203,34 @@ pub(crate) fn check(capture: &Capture, inputs: &Path, out: &Path, worlds: u32) -
             count("refact_records")?,
             count("nonconv_records")?,
             count("singular_records")?
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn check_engine(meta: &super::Fields) -> Result<()> {
+    for (key, expected) in [
+        ("task.recipe", "demos/joystick_early"),
+        ("task.matmul", "highest"),
+        ("engine", "forest"),
+        ("consts_sha256", CONSTANTS),
+        ("iterations", "10"),
+        ("substeps", "4"),
+        ("normal", "3"),
+        ("clamp_kv", "0"),
+        ("clamp_soft", "None"),
+        ("grad_decay", "1.0"),
+        ("kinematics", "True"),
+        ("cone_mu", "0.0"),
+        ("impulse_clip", "None"),
+        ("packages.nablaengine", "1.0.5"),
+        ("packages.mujoco", "3.17.0"),
+        ("packages.jax", "0.12.0.1"),
+    ] {
+        ensure!(
+            meta.get(key).map(String::as_str) == Some(expected),
+            "unexpected forest setting {key} = {:?}",
+            meta.get(key)
         );
     }
     Ok(())

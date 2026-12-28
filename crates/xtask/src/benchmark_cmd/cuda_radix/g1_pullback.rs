@@ -18,6 +18,7 @@ use std::{
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
 #[command(group(clap::ArgGroup::new("execution").args(["step", "objective"])))]
+#[command(group(clap::ArgGroup::new("trajectory").args(["walking_reference", "window_reference"])))]
 pub(crate) struct Args {
     /// Fresh build directory.
     output: PathBuf,
@@ -41,7 +42,7 @@ pub(crate) struct Args {
     #[arg(long, conflicts_with = "step")]
     objective: bool,
     /// Connect the objective to a checked four-tick physics module for the full task pullback.
-    #[arg(long, requires_all = ["objective", "walking_reference"])]
+    #[arg(long, requires_all = ["objective","trajectory"])]
     interval_cubin: Option<PathBuf>,
     /// Checked Nabla g1 capture from the reference command. Enables a four-step VJP comparison.
     #[arg(long, requires = "execution", conflicts_with = "compile_only")]
@@ -49,7 +50,10 @@ pub(crate) struct Args {
     /// Also compare the walking recipe on the same inputs (joystick-gradient capture).
     #[arg(long, requires = "reference")]
     walking_reference: Option<PathBuf>,
-    #[arg(long, requires = "reference", default_value_t = 1)]
+    /// Checked joystick-window capture for a complete open-loop return and its derivative.
+    #[arg(long, requires="interval_cubin", conflicts_with_all=["compile_only","reference"])]
+    window_reference: Option<PathBuf>,
+    #[arg(long, default_value_t = 1)]
     worlds: u32,
     /// Launch policy for a different GPU.
     #[arg(long, requires = "step")]
@@ -140,9 +144,10 @@ fn objective(root: &Path, args: &Args) -> Result<()> {
     let entry = target.join(format!("{binding}.jinja"));
     let source = fs::read_to_string(&entry)?;
     let ports = fs::read_to_string(fixture.join("first_order/task_ports.cuh.jinja"))?;
+    let window = fs::read_to_string(fixture.join("first_order/window_ports.cuh.jinja"))?;
     fs::write(
         entry,
-        format!("{{% set project_primal_calls = true %}}\n{source}\n{ports}"),
+        format!("{{% set project_primal_calls = true %}}\n{source}\n{ports}\n{window}"),
     )?;
     let sources = g1::sources(root, &args.output, &args.msl, args.full_source_roots)?;
     compile_with_roots(
@@ -257,7 +262,19 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
             "--",
         ])
         .arg(cubin.canonicalize()?);
-    if args.step || args.objective {
+    if let Some(window) = &args.window_reference {
+        let Some(physics) = &args.interval_cubin else {
+            anyhow::bail!("a window needs the interval cubin");
+        };
+        let (h, _) = reference::window::check(window, args.worlds)?;
+        reference::pin(&mut command, Some(window))?;
+        command
+            .arg("--window")
+            .arg(physics.canonicalize()?)
+            .arg(window.canonicalize()?)
+            .arg(args.worlds.to_string())
+            .arg(h.to_string());
+    } else if args.step || args.objective {
         if args.step {
             command.arg(root.join("modelica/packs/RumPakStd/Entities/UnitreeG1/Data.mo"));
         } else {

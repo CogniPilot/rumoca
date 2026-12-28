@@ -19,18 +19,19 @@ const VALUES: usize = 360;
 const DIRECT: usize = NU * 2 + 2;
 const PHASES: usize = 3;
 
+#[derive(Clone, Copy)]
 pub(super) struct Ports {
-    module: CUmodule,
-    n: u32,
-    record: Ptr,
-    warm: Ptr,
-    context: Ptr,
-    events: Ptr,
-    cotangent: Ptr,
-    values: Ptr,
-    direct: Ptr,
-    gradient: Ptr,
-    status: Ptr,
+    pub(super) module: CUmodule,
+    pub(super) n: u32,
+    pub(super) record: Ptr,
+    pub(super) warm: Ptr,
+    pub(super) context: Ptr,
+    pub(super) events: Ptr,
+    pub(super) cotangent: Ptr,
+    pub(super) values: Ptr,
+    pub(super) direct: Ptr,
+    pub(super) gradient: Ptr,
+    pub(super) status: Ptr,
 }
 
 fn check_layout(driver: &CudaDriver, module: CUmodule) -> Result<()> {
@@ -48,8 +49,17 @@ fn check_layout(driver: &CudaDriver, module: CUmodule) -> Result<()> {
         DIRECT,
         PHASES,
     ];
-    let (address, len) = driver.module_global(module, "rmc_cycle_layout")?;
-    let mut header = [0; 4 * WORDS.len()];
+    verify_layout(driver, module, "rmc_cycle_layout", &WORDS)
+}
+
+pub(super) fn verify_layout(
+    driver: &CudaDriver,
+    module: CUmodule,
+    name: &str,
+    expected: &[usize],
+) -> Result<()> {
+    let (address, len) = driver.module_global(module, name)?;
+    let mut header = vec![0; 4 * expected.len()];
     if len != header.len() {
         return Err("wrong length of policy layout".into());
     }
@@ -58,8 +68,8 @@ fn check_layout(driver: &CudaDriver, module: CUmodule) -> Result<()> {
         .as_chunks::<4>()
         .0
         .iter()
-        .zip(WORDS)
-        .any(|(&word, w)| u32::from_le_bytes(word) as usize != w)
+        .zip(expected)
+        .any(|(&word, &w)| u32::from_le_bytes(word) as usize != w)
     {
         return Err("incompatible policy and physics layout".into());
     }
@@ -84,6 +94,18 @@ impl Ports {
         })
     }
 
+    /// Each interval retains only primal inputs. The two passes reuse all scratch
+    /// buffers and intermediate values in strict time order on a single stream.
+    pub(super) fn checkpoint(self, pool: &mut Pool<'_>) -> Result<Self> {
+        Ok(Self {
+            record: pool.rows(4 * RECORD)?,
+            warm: pool.rows(4 * NV)?,
+            context: pool.rows(4 * CONTEXT)?,
+            events: pool.rows(4 * EVENTS)?,
+            ..self
+        })
+    }
+
     pub(super) fn worlds(&self) -> usize {
         self.n as usize
     }
@@ -97,7 +119,14 @@ impl Ports {
         )
     }
 
-    pub(super) fn finish(&self, step: Ptr, o: &Observation, seed: Ptr, status: Ptr) -> Launch {
+    pub(super) fn finish(
+        &self,
+        step: Ptr,
+        o: &Observation,
+        seed: Ptr,
+        status: Ptr,
+        reverse: bool,
+    ) -> Launch {
         Launch::task(
             self.module,
             "rmc_finish",
@@ -109,7 +138,7 @@ impl Ports {
                 o.value,
                 self.cotangent,
                 self.values,
-                o.cotangent,
+                if reverse { o.cotangent } else { 0 },
                 seed,
                 self.direct,
                 status,

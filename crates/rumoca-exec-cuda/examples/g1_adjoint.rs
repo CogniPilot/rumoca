@@ -147,6 +147,9 @@ fn main() -> Result<()> {
     let driver = CudaDriver::new()?;
     driver.in_context(|| {
         let module = driver.load_cubin(Path::new(&cubin))?;
+        if mode == "--window" {
+            return g1_sensitivity::window::run(&driver, module, args);
+        }
         if objective {
             let physics = if mode == "--cycle" {
                 let cubin = args.next().ok_or("missing interval module")?;

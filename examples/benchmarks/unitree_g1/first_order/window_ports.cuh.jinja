@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+// All transition, discount and sensitivity arithmetic comes from Modelica.
+// These kernels address time-major buffers. A lane only accesses its own history.
+extern "C" {
+__device__ __constant__ unsigned rmc_window_layout[] = {
+    1, 304, 104, 29, 18, 7, 170, 5, 100, 93, 10, 96
+};
+}
+namespace rmc_window {
+using rmc_cycle::copy;
+
+extern "C" __global__ void rmc_prepare_window(
+    const float* states, const float* action, const float* draws,
+    float* record, float* warm, float* context, float* events,
+    float* timeline, float* pending, float* carry, unsigned* error,
+    unsigned t, unsigned count) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=count) return;
+    const unsigned slot=t*count+i;
+    const float* start=states+304u*slot;
+    const float* random=draws+104u*slot;
+    float* x=record+131u*i;
+    float* p=context+72u*i;
+    float* e=events+97u*i;
+    float* clock=timeline+18u*i;
+    const void* in[]={start+198,start+207,random+93};
+    void* out[]={clock};
+    const int rc=RMC_WALK_TIMELINE(in,out,nullptr);
+    if(!t) {
+        error[i]=0;
+        for(unsigned j=0;j<100;++j) carry[i*100+j]=0;
+    }
+    const float delay=rc ? 0 : clock[16];
+    const bool valid=delay>=1 && delay<=t+1 && (unsigned)delay==delay;
+    if(!valid) error[i]=1;
+    const unsigned past=valid ? t+1-(unsigned)delay : t;
+    copy<71>(x,start);
+    copy<35>(warm+35u*i,start+71);
+    copy<29>(x+71,start+106);
+    copy<29>(x+100,action+29u*slot);
+    copy<2>(x+129,states+304u*(past*count+i));
+    copy<63>(p,start+135);
+    copy<9>(p+63,clock);
+    copy<93>(e,random);
+    copy<3>(e+93,clock+13);
+    e[96]=valid ? delay : 1;
+    pending[slot*2]=pending[slot*2+1]=0;
+}
+
+extern "C" __global__ void rmc_commit_window(
+    const float* reset, const float* step, const float* values, const float* record,
+    const float* context, const float* timeline, const unsigned* physics_status,
+    float* states, float* credit, float* critic, float* metrics, unsigned* error,
+    unsigned t, unsigned horizon, unsigned count) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=count) return;
+    const unsigned slot=t*count+i;
+    const float* restart=reset+i*304u;
+    float* dest=states+(slot+count)*304u;
+    float* change=credit+7u*slot;
+    const float* y=values+360u*i;
+    const float* clock=timeline+18u*i;
+    if(physics_status[i]) error[i]=2;
+    if(error[i]) { copy<304>(dest,restart); return; }
+    const float init[]={0,1,0};
+    const float endPoint[]={y[24],y[25],y[127],restart[2],clock[12]};
+    const float batch[]={float(count),float(t+1==horizon)};
+    const void* in[]={t ? change-7u*count : init,endPoint,batch};
+    void* out[]={change};
+    if(RMC_WALK_CREDIT(in,out,nullptr)){ error[i]=3; copy<304>(dest,restart); return; }
+    copy<170>(critic+170u*slot,y+26);
+    float* m=metrics+5u*slot;
+    m[0]=y[24]; m[1]=y[25]; m[2]=change[5]; m[3]=y[127]; m[4]=clock[17];
+    if(change[5]){
+        copy<304>(dest,restart);
+    } else {
+        copy<71>(dest,y+289);
+        copy<35>(dest+71,step+144u*i+71);
+        copy<29>(dest+106,record+131u*i+100);
+        copy<72>(dest+135,context+72u*i);
+        copy<4>(dest+207,clock+9);
+        copy<93>(dest+211,y+196);
+    }
+}
+
+extern "C" __global__ void rmc_credit_window(
+    const float* credit, const float* carry, float* cotangent, unsigned* error,
+    unsigned t, unsigned count) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=count || error[i]) return;
+    const void* in[]={credit+7u*(t*count+i)+3,carry+i*100u};
+    void* out[]={cotangent+i*360u};
+    if(RMC_WALK_FEEDBACK(in,out,nullptr)) error[i]=4;
+}
+
+extern "C" __global__ void rmc_back_window(
+    const float* gradient, const float* events, const unsigned* physics_status,
+    const unsigned* status, float* pending, float* carry, float* actions, unsigned* error,
+    unsigned t, unsigned count) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=count || error[i]) return;
+    if(physics_status[i] || status[3*i] || status[3*i+1] || status[3*i+2]) { error[i]=5; return; }
+    const float* g=gradient+131u*i;
+    const float lag=events[i*97u+96];
+    if(!(lag>=1 && lag<=t+1 && (unsigned)lag==lag)) { error[i]=6; return; }
+    const unsigned slot=t*count+i;
+    float* earlier=pending+2u*((t+1-(unsigned)lag)*count+i);
+    float* seed=carry+i*100u;
+    float routed[4];
+    const void* in[]={g,pending+2u*slot,earlier,&lag};
+    void* out[]={routed};
+    if(RMC_WALK_STRIDE(in,out,nullptr)) { error[i]=7; return; }
+    copy<2>(seed,routed);
+    copy<98>(seed+2,g+2);
+    copy<2>(earlier,routed+2);
+    copy<29>(actions+slot*29u,g+100);
+}
+
+extern "C" __global__ void rmc_window_history(
+    const float* states, float* sensors, float* pelvis, unsigned* error,
+    unsigned t, unsigned count) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=count || error[i]) return;
+    const float* last=states+(t*count+i)*304u;
+    const float age=last[209];
+    if(!(age>=0 && age<=t && (unsigned)age==age)) { error[i]=8; return; }
+    // Initial samples fill every lag preceding the reset in both histories.
+    #pragma unroll 1
+    for(unsigned j=0;j<96;++j){
+        const unsigned lag=min(j,(unsigned)age);
+        const float* row=states+((t-lag)*count+i)*304u;
+        copy<2>(pelvis+(96u*i+j)*2,row);
+        if(j<10) copy<93>(sensors+(10u*i+9-j)*93u,row+211);
+    }
+}
+}

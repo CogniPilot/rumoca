@@ -268,6 +268,50 @@ empirical. The pose broadcast in the arm clearance term groups the
 reverse sums by limb. Order matters because a small difference in the
 sensor seed can grow across four contact solves.
 
+### Differentiate a window of actions
+
+Run the original NablaPO `make_window` objective with a fixed sequence of
+actions. The policy returns zero and the objective receives every action
+through its perturbation input. Turn off extra action noise for this
+test and use the height above the standing root as a linear value probe.
+The reference generates initial and reset states, disturbances and actions.
+Only the first timer expiries and a subset of episode counters are shortened
+to exercise command changes, pushes and resets in a short window.
+
+```bash
+for n in 1 32 4096
+do
+    cargo xtask verify nabla "$NABLAPO" "$out/window-$n" --python "$NABLAPO_PY" \
+        joystick-window --worlds "$n" --horizon 64 --seed 20261228
+    cargo xtask "${task[@]}" --replay --interval-cubin "$out/step/adjoint.cubin" \
+        --window-reference "$out/window-$n" --worlds "$n"
+done
+```
+
+The native graph advances the gait clock, selects a historical pelvis
+position, steps the plant, records the next sensor frame and evaluates
+the pre-reset reward. `Rumoca.ReinforcementLearning.DiscountedWindow`
+carries the running return and discount between decisions. A timeout
+bootstraps from the last pre-reset observation. A physical termination
+earns its final reward. Neither event carries a future state gradient
+into the previous episode. The reverse sweep reconstructs the four-tick
+tape at each interval. It routes delayed gradients to the original pelvis
+sample and carries state and previous-action gradients into the preceding
+decision. All transitions and their reverse sweeps run on the GPU.
+Verification reads the results and sums per-lane loss contributions on
+the host.
+
+For this seed, the RTX 3090 passed the 64-step test at all three widths.
+At 4,096 worlds the relative L2 error across 7,602,176 action derivatives
+was `1.46e-6` or less. The final poses, velocities, warm starts, two
+histories and all reset decisions matched bitwise. The largest scaled
+error in goal features was `1.10e-5` or less. The external solver reported
+3,986 nonconverged records out of 2,097,152 recorded ticks including
+rematerialization. All were retained. No rows were singular or nonfinite.
+The test covers state propagation and action derivatives. It excludes
+network fitting, policy feedback, sampling the replay buffer and training
+throughput.
+
 ## What changes
 
 Each collector retains 1,000 states. Each state observes a sliding window

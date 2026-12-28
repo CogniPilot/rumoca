@@ -128,6 +128,18 @@ impl Launch {
         op
     }
 
+    pub(super) fn indexed(
+        module: CUmodule,
+        name: &'static str,
+        addresses: &[Ptr],
+        shape: &[u32],
+    ) -> Self {
+        let mut op = Self::new(name, addresses);
+        op.task = Some(module);
+        op.args.extend(shape.iter().copied().map(Arg::Unsigned));
+        op
+    }
+
     fn new(name: &'static str, addresses: &[Ptr]) -> Self {
         Self {
             task: None,
@@ -241,8 +253,18 @@ impl<'d> Interval<'d> {
     }
 
     pub(super) fn graph(&self, rule: Rule) -> Result<CudaGraph<'_>> {
-        let task = self.task.as_ref();
         let mut launches = Vec::with_capacity(self.frames.len() * 4);
+        self.append(&mut launches, rule, self.task.as_ref(), true)?;
+        self.capture(&launches)
+    }
+
+    pub(super) fn append(
+        &self,
+        launches: &mut Vec<Launch>,
+        rule: Rule,
+        task: Option<&Ports>,
+        reverse: bool,
+    ) -> Result<()> {
         if let Some(ports) = task {
             if self.observation.is_none()
                 || ports.worlds() != self.pool.n
@@ -252,7 +274,7 @@ impl<'d> Interval<'d> {
             }
             launches.push(ports.motor(self.frames[0].x));
         }
-        self.forward(&mut launches, rule);
+        self.forward(launches, rule);
         if let Some(o) = &self.observation {
             let frame = self.frames.last().ok_or("empty interval")?;
             launches.push(Launch::new(
@@ -260,7 +282,10 @@ impl<'d> Interval<'d> {
                 &[frame.x, frame.z, o.value, self.status],
             ));
             if let Some(ports) = task {
-                launches.push(ports.finish(frame.z, o, self.seed, self.status));
+                launches.push(ports.finish(frame.z, o, self.seed, self.status, reverse));
+            }
+            if !reverse {
+                return Ok(());
             }
             launches.push(Launch::new(
                 "observe_reverse",
@@ -274,10 +299,14 @@ impl<'d> Interval<'d> {
                 ],
             ));
         }
-        self.reverse(&mut launches, rule);
+        self.reverse(launches, rule);
         if let Some(ports) = task {
             launches.push(ports.motor_reverse(self.frames[0].gradient, self.status));
         }
+        Ok(())
+    }
+
+    pub(super) fn capture(&self, launches: &[Launch]) -> Result<CudaGraph<'_>> {
         let driver = self.pool.driver;
         let order: Vec<_> = (0..launches.len()).collect();
         let mut stages = Vec::with_capacity(launches.len());

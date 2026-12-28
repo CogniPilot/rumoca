@@ -5,6 +5,7 @@
 mod contacts;
 pub(crate) mod samples;
 pub(crate) mod walking;
+pub(crate) mod window;
 
 use crate::benchmark_cmd::microduck_cuda::hash;
 use anyhow::{Context, Result, ensure};
@@ -56,7 +57,7 @@ type Fields = BTreeMap<String, String>;
 
 /// The G1 experiment targets the same physical device across three processes.
 /// Bind by UUID, since the CUDA and nvidia-smi ordinal orders can differ.
-pub(crate) fn pin(command: &mut Command, reference: Option<&Path>) -> Result<()> {
+fn device_stamp(command: &mut Command) -> Result<String> {
     let device = Command::new("nvidia-smi")
         .args([
             "--id=0",
@@ -74,24 +75,28 @@ pub(crate) fn pin(command: &mut Command, reference: Option<&Path>) -> Result<()>
     let name = columns.next().context("missing GPU name")?;
     let driver = columns.next().context("missing driver")?;
     let identity = format!("{:x}", Sha256::digest(uuid.as_bytes()));
+    command.env("CUDA_VISIBLE_DEVICES", uuid);
+    println!("G1 GPU 0: {name}, driver {driver}, device SHA-256 {identity}");
+    Ok(format!(
+        "key\tvalue\ngpu.name\t{name}\ngpu.driver\t{driver}\ndevice_sha256\t{identity}\n"
+    ))
+}
+
+/// Bind the reference and replay to the same physical device and driver.
+pub(crate) fn pin(command: &mut Command, reference: Option<&Path>) -> Result<()> {
+    let stamp = device_stamp(command)?;
     if let Some(root) = reference {
         let data = fields(
             &fs::read_to_string(root.join("provenance.tsv"))?,
             "key\tvalue",
         )?;
-        for (key, value) in [
-            ("gpu.name", name),
-            ("gpu.driver", driver),
-            ("device_sha256", identity.as_str()),
-        ] {
+        for (key, value) in fields(&stamp, "key\tvalue")? {
             ensure!(
-                data.get(key).map(String::as_str) == Some(value),
+                data.get(&key) == Some(&value),
                 "G1 reference differs from local {key}"
             );
         }
     }
-    command.env("CUDA_VISIBLE_DEVICES", uuid);
-    println!("G1 GPU 0: {name}, driver {driver}, device SHA-256 {identity}");
     Ok(())
 }
 
