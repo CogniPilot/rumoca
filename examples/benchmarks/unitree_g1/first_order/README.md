@@ -312,6 +312,67 @@ The test covers state propagation and action derivatives. It excludes
 network fitting, policy feedback, sampling the replay buffer and training
 throughput.
 
+### Differentiate a policy window
+
+Use the same task and step modules for a closed-loop check against the
+`demos/joystick_early` actor and critic. Set `CUBLAS` to the path to the
+trusted cuBLAS library used by the reference. Record its version and
+the CUDA compiler versions with the results.
+
+```bash
+for stage in regression projection
+do
+    cargo xtask verify cuda-action-targets "$out/$stage" --stage "$stage" \
+        --compiler "$RUMOCA" --nvcc "$(command -v nvcc)" --arch sm_86
+done
+for n in 2048 4096
+do
+    cargo xtask verify nabla "$NABLAPO" "$out/policy-$n" --python "$NABLAPO_PY" \
+        joystick-window --policy --worlds "$n" --horizon 64 --seed 20261228
+    cargo xtask "${task[@]}" --replay --interval-cubin "$out/step/adjoint.cubin" \
+        --window-reference "$out/policy-$n" --worlds "$n" \
+        --policy-modules "$out/regression/fit.cubin" "$out/projection/targets.cubin" "$CUBLAS"
+done
+```
+
+The reference supplies two independent initial states per lane, the
+initialized parameters and the random draws, including the command and
+gait multipliers selected in the reference. The native graph decides
+when to consume them. This isolates control and physics from differences
+in random number generation. The test advances the first timer expiries
+and sets some lanes close to timeout to exercise resets.
+
+The CUDA graph computes actions from the goals and ten sensor frames.
+The reverse sweep propagates the value gradient, clips the policy
+cotangent by the per-step median rule and accumulates all affected
+frames up to the last reset. The comparison reads the raw action
+gradients before clipping. Matrix products use the reference library's
+default reduction policy during rollout. The separate policy fitting
+benchmark still requires FP32 partial sums. Add `--layers` to the
+reference command to compare the first ten BF16 layer inputs bitwise
+on a dense BF16 deployment. The trace is accepted only if instrumenting
+the network preserved the first action. Use `--dump-hlo` to inspect
+the optimized loss and pullback.
+
+RTX 3090, NablaEngine 1.0.5, JAX 0.12.0.1, 64 control intervals, 4
+physics ticks per interval. All solver iteration limits are retained.
+The counts include recomputation on the reverse sweep.
+
+| Worlds | Seed | Action gradient relative L2 error | Maximum absolute error | Nonconverged solver records |
+| ---: | ---: | ---: | ---: | ---: |
+| 2,048 | 20261228 | 4.29e-5 | 4.73e-7 | 1,222 of 1,048,576 |
+| 2,048 | 42 | 4.06e-5 | 4.77e-7 | 1,352 of 1,048,576 |
+| 4,096 | 20261228 | 3.89e-5 | 2.37e-7 | 2,454 of 2,097,152 |
+
+Errors are rounded up. Policy outputs, exploration actions, final physical
+states, both histories and reset decisions matched bitwise in these runs.
+The loss, rewards, value predictions and action derivatives are compared
+numerically. Report each batch size separately. In particular the
+single-world deployment uses different matrix-vector reductions and
+has yet to pass the bitwise final-state check. The window uses frozen
+parameters and excludes replay sampling and optimizer updates. It
+cannot establish training throughput.
+
 ## What changes
 
 Each collector retains 1,000 states. Each state observes a sliding window

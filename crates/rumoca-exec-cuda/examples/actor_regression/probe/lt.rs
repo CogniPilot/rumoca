@@ -111,10 +111,10 @@ impl<'a> Options<'a> {
             if candidate.status != 0 {
                 continue;
             }
-            if let Some(option) = self.admit(candidate.algo, parallel)? {
-                if seen.insert(option.config) {
-                    valid.push(option);
-                }
+            if let Some(option) = self.admit(candidate.algo, parallel)?
+                && seen.insert(option.config)
+            {
+                valid.push(option);
             }
         }
         Ok(valid)

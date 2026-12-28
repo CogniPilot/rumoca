@@ -32,7 +32,7 @@ fn matrix_bytes(matrix: Matrix, entry: impl Fn(u32, u32) -> u16) -> Vec<u8> {
         .chunks_exact_mut(2 * matrix.cols as usize)
         .enumerate()
     {
-        for (j, elem) in row.chunks_exact_mut(2).enumerate() {
+        for (j, elem) in row.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             let (r, j) = (r as u32, j as u32);
             let value = if matrix.transposed {
                 entry(j, r)

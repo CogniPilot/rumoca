@@ -10,6 +10,9 @@ model FitOperators "Activation, regression and optimization around batched matri
   input Real gradient=0, sumSquares=0, normLimit=0, elementLimit=0;
   input Real value=0, first=0, second=0, rate=0, beta1=0, beta2=0, epsilon=1e-8;
   output Real pair[2], factors[2], lossAndGradient[3], clipped, correction[2], updated[3];
+  input Real signal=0, mean=0, variance=1, limit=10, draw=0, deviation=0;
+  input Real linearization[2]={0,1}, previous=0;
+  output Real feature[2], bounded[2], action, pulled;
 equation
   pair = ActorFit.activate(product,bias,activation);
   factors = ActorFit.weights(weight,paired,totals,actions,mirrorPenalty);
@@ -17,4 +20,8 @@ equation
   clipped = ActorFit.clip(gradient,sumSquares,normLimit,elementLimit);
   correction = Adam.corrections(step,beta1,beta2);
   updated = Adam.advance(value,clipped,first,second,rate,beta1,beta2,epsilon,correction);
+  feature = PolicyWindow.normalize(signal,mean,variance,epsilon,limit);
+  bounded = PolicyWindow.bounded(signal,limit);
+  action = PolicyWindow.explore(prediction,deviation,draw);
+  pulled = PolicyWindow.pull(linearization,previous);
 end FitOperators;

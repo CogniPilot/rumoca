@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! A complete window of held actions. The forward sweep saves physical inputs,
+//! A complete window of held actions or a state-feedback policy. The forward sweep saves physical inputs,
 //! exogenous draws and credit assignments. Recompute the four-tick tape for each
 //! reverse interval, bounding device memory independently of solver iteration count.
+mod policy;
 use super::{
     Batch, NU, Result, Rule,
     cycle::{Ports, verify_layout},
@@ -11,6 +12,8 @@ use super::{
     objective::compare,
     replay::read,
 };
+use crate::actor_regression::graph::Plan;
+use policy::Policy;
 use rumoca_exec_cuda::{CUdeviceptr as Ptr, CUmodule, CUstream, CudaDriver, CudaGraph};
 use std::{ffi::OsString, path::Path};
 
@@ -29,6 +32,9 @@ struct Window<'d> {
     pool: Pool<'d>,
     interval: Interval<'d>,
     stages: Vec<Ports>,
+    policy: Option<Policy>,
+    pre: Ptr,
+    restart_obs: Ptr,
     states: Ptr,
     reset: Ptr,
     actions: Ptr,
@@ -63,7 +69,7 @@ impl<'d> Window<'d> {
             task,
             "rmc_window_layout",
             &[
-                1, SNAP, DRAWS, NU, PLAN, CREDIT, CRITIC, METRICS, CARRY, SENSOR, FRAMES, PELVIS,
+                3, SNAP, DRAWS, NU, PLAN, CREDIT, CRITIC, METRICS, CARRY, SENSOR, FRAMES, PELVIS,
             ],
         )?;
         let mut interval = Interval::new(driver, physics, n, 4)?;
@@ -76,6 +82,9 @@ impl<'d> Window<'d> {
             stages.push(first.checkpoint(&mut pool)?);
         }
         Ok(Self {
+            policy: None,
+            pre: pool.rows(4 * (h + 1) * CRITIC)?,
+            restart_obs: pool.rows(4 * CRITIC)?,
             states: pool.rows(4 * (h + 1) * SNAP)?,
             reset: pool.rows(4 * SNAP)?,
             actions: pool.rows(4 * h * NU)?,
@@ -102,8 +111,57 @@ impl<'d> Window<'d> {
         let n = u32::try_from(self.pool.worlds())?;
         let step = self.interval.frames.last().ok_or("missing physics step")?.z;
         let module = self.stages[0].module;
+        let mut plan = Plan::new(
+            self.pool.driver(),
+            self.policy.as_ref().map_or(module, |p| p.fit),
+        );
+        ops.push(Launch::task(
+            module,
+            "rmc_init_window",
+            &[
+                self.states,
+                self.reset,
+                self.pre,
+                self.restart_obs,
+                self.error,
+            ],
+            n,
+        ));
+        if let Some(policy) = &self.policy {
+            self.interval.drain(&mut ops, &mut plan)?;
+            policy.begin(&mut plan, self)?;
+        }
+        self.forward(&mut ops, &mut plan, n, h, step)?;
+        ops.push(Launch::indexed(
+            module,
+            "rmc_window_history",
+            &[self.states, self.hist, self.pelvis, self.error],
+            &[h, n],
+        ));
+        self.backward(&mut ops, &mut plan, n)?;
+        if let Some(policy) = &self.policy {
+            self.interval.drain(&mut ops, &mut plan)?;
+            plan.capture(&policy.blas)
+        } else {
+            self.interval.capture(&ops)
+        }
+    }
+
+    fn forward(
+        &self,
+        ops: &mut Vec<Launch>,
+        plan: &mut Plan<'_>,
+        n: u32,
+        h: u32,
+        step: Ptr,
+    ) -> Result<()> {
+        let module = self.stages[0].module;
         for (index, p) in self.stages.iter().enumerate() {
             let t = u32::try_from(index)?;
+            if let Some(policy) = &self.policy {
+                self.interval.drain(ops, plan)?;
+                policy.act(plan, self, index, n, false)?;
+            }
             ops.push(Launch::indexed(
                 module,
                 "rmc_prepare_window",
@@ -122,8 +180,13 @@ impl<'d> Window<'d> {
                 ],
                 &[t, n],
             ));
-            self.interval
-                .append(&mut ops, Rule::Walking, Some(p), false)?;
+            self.interval.append(ops, Rule::Walking, Some(p), false)?;
+            let boundary = if let Some(policy) = &self.policy {
+                self.interval.drain(ops, plan)?;
+                policy.value(plan, p.values, n, t + 1 == h)?
+            } else {
+                0
+            };
             ops.push(Launch::indexed(
                 module,
                 "rmc_commit_window",
@@ -140,26 +203,40 @@ impl<'d> Window<'d> {
                     self.critic,
                     self.metrics,
                     self.error,
+                    self.restart_obs,
+                    self.pre,
+                    self.policy.as_ref().map_or(0, |p| p.value),
+                    self.policy.as_ref().map_or(0, |p| p.restart_value),
+                    boundary,
                 ],
                 &[t, h, n],
             ));
         }
-        ops.push(Launch::indexed(
-            module,
-            "rmc_window_history",
-            &[self.states, self.hist, self.pelvis, self.error],
-            &[h, n],
-        ));
+        Ok(())
+    }
+
+    fn backward(&self, ops: &mut Vec<Launch>, plan: &mut Plan<'_>, n: u32) -> Result<()> {
+        let module = self.stages[0].module;
         for (index, p) in self.stages.iter().enumerate().rev() {
             let t = u32::try_from(index)?;
+            if let Some(policy) = &self.policy {
+                self.interval.drain(ops, plan)?;
+                policy.bootstrap(plan, self, index, n)?;
+            }
             ops.push(Launch::indexed(
                 module,
                 "rmc_credit_window",
-                &[self.credit, self.carry, p.cotangent, self.error],
+                &[
+                    self.credit,
+                    self.carry,
+                    p.cotangent,
+                    self.error,
+                    self.policy.as_ref().map_or(0, |p| p.critic_bar),
+                    self.policy.as_ref().map_or(0, |p| p.sensor_bar),
+                ],
                 &[t, n],
             ));
-            self.interval
-                .append(&mut ops, Rule::Walking, Some(p), true)?;
+            self.interval.append(ops, Rule::Walking, Some(p), true)?;
             ops.push(Launch::indexed(
                 module,
                 "rmc_back_window",
@@ -175,16 +252,25 @@ impl<'d> Window<'d> {
                 ],
                 &[t, n],
             ));
+            if let Some(policy) = &self.policy {
+                self.interval.drain(ops, plan)?;
+                policy.back(plan, self, index, n)?;
+            }
         }
-        self.interval.capture(&ops)
+        Ok(())
     }
 
     fn load(&self, path: &Path) -> Result<()> {
         let h = self.stages.len();
+        if self.policy.is_none() {
+            self.pool.driver().copy_h2d(
+                self.actions,
+                &read(path, "action", h * NU * self.pool.worlds())?,
+            )?;
+        }
         for (address, key, width) in [
             (self.states, "initial", SNAP),
             (self.reset, "restart", SNAP),
-            (self.actions, "action", NU * h),
             (self.draws, "draws", DRAWS * h),
         ] {
             self.pool
@@ -282,6 +368,9 @@ impl<'d> Window<'d> {
             .map(|row| f64::from(row[6]))
             .sum::<f64>();
         let mut ok = compare(dir, "loss", &[loss as f32], 1, &[("negative_return", 1)])?;
+        if let Some(policy) = &self.policy {
+            ok &= policy.check(self, dir)?;
+        }
         let metrics = self.fetch(self.metrics, h * METRICS)?;
         ok &= compare(
             dir,
@@ -310,9 +399,9 @@ impl<'d> Window<'d> {
             ],
         )?;
         let final_state = self.fetch(self.last(self.states, SNAP, h)?, SNAP)?;
-        ok &= self.end_state(dir, &final_state, &metrics)?;
         let gradient = self.fetch(self.gradient, h * NU)?;
         ok &= compare(dir, "gradient", &gradient, NU, &[("actions", NU)])?;
+        ok &= self.end_state(dir, &final_state, &metrics)?;
         self.launch(&graph)?;
         Batch::same_bits(&gradient, &self.fetch(self.gradient, h * NU)?)?;
         Batch::same_bits(&metrics, &self.fetch(self.metrics, h * METRICS)?)?;
@@ -348,9 +437,23 @@ pub(crate) fn run(
         .ok_or("missing horizon")?
         .to_string_lossy()
         .parse()?;
+    let module = driver.load_cubin(Path::new(&physics))?;
+    let mut w = Window::new(driver, module, task, n, h)?;
+    let dir = Path::new(&dir);
+    if let Some(fit) = args.next() {
+        let target = args.next().ok_or("missing target module")?;
+        let library = args.next().ok_or("missing BLAS library")?;
+        w.policy = Some(Policy::new(
+            &mut w.pool,
+            h,
+            dir,
+            driver.load_cubin(Path::new(&fit))?,
+            driver.load_cubin(Path::new(&target))?,
+            Path::new(&library),
+        )?);
+    }
     if args.next().is_some() {
         return Err("unexpected window argument".into());
     }
-    let module = driver.load_cubin(Path::new(&physics))?;
-    Window::new(driver, module, task, n, h)?.check(Path::new(&dir))
+    w.check(dir)
 }

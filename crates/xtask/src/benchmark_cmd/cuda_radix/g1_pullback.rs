@@ -50,9 +50,12 @@ pub(crate) struct Args {
     /// Also compare the walking recipe on the same inputs (joystick-gradient capture).
     #[arg(long, requires = "reference")]
     walking_reference: Option<PathBuf>,
-    /// Checked joystick-window capture for a complete open-loop return and its derivative.
+    /// Checked joystick-window capture for a complete return and its derivative.
     #[arg(long, requires="interval_cubin", conflicts_with_all=["compile_only","reference"])]
     window_reference: Option<PathBuf>,
+    /// Closed-loop policy. Supply fit.cubin, targets.cubin and a trusted cuBLAS library.
+    #[arg(long,requires="window_reference",num_args=3,value_names=["FIT","TARGETS","CUBLAS"])]
+    policy_modules: Vec<PathBuf>,
     #[arg(long, default_value_t = 1)]
     worlds: u32,
     /// Launch policy for a different GPU.
@@ -266,7 +269,11 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
         let Some(physics) = &args.interval_cubin else {
             anyhow::bail!("a window needs the interval cubin");
         };
-        let (h, _) = reference::window::check(window, args.worlds)?;
+        let (h, _, policy) = reference::window::check(window, args.worlds)?;
+        anyhow::ensure!(
+            policy == (args.policy_modules.len() == 3),
+            "only closed-loop windows require --policy-modules FIT TARGETS CUBLAS"
+        );
         reference::pin(&mut command, Some(window))?;
         command
             .arg("--window")
@@ -274,6 +281,9 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
             .arg(window.canonicalize()?)
             .arg(args.worlds.to_string())
             .arg(h.to_string());
+        for path in &args.policy_modules {
+            command.arg(path.canonicalize()?);
+        }
     } else if args.step || args.objective {
         if args.step {
             command.arg(root.join("modelica/packs/RumPakStd/Entities/UnitreeG1/Data.mo"));

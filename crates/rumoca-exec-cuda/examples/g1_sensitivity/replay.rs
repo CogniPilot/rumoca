@@ -49,6 +49,7 @@ pub(super) struct Delta {
     norm: f64,
     max: f64,
     scaled: f64,
+    first: Option<(usize, f32, f32)>,
     worst: (usize, f32, f32),
     changed: usize,
 }
@@ -59,7 +60,10 @@ impl Delta {
         self.error += diff * diff;
         self.norm += f64::from(b).powi(2);
         self.max = self.max.max(diff);
-        self.changed += usize::from(a.to_bits() != b.to_bits());
+        if a.to_bits() != b.to_bits() {
+            self.first.get_or_insert((k, a, b));
+            self.changed += 1;
+        }
         if self.scaled < scaled {
             self.scaled = scaled;
             self.worst = (k, a, b);
@@ -79,12 +83,13 @@ impl Delta {
     }
     pub(super) fn report(&self, key: &str) {
         println!(
-            "{key} relL2={:.5e} max={:.5e} scaled={:.5e} changed={} worst={:?}",
+            "{key} relL2={:.5e} max={:.5e} scaled={:.5e} changed={} worst={:?} first={:?}",
             self.relative(),
             self.max,
             self.scaled,
             self.changed,
-            self.worst
+            self.worst,
+            self.first,
         );
     }
 }

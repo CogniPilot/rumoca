@@ -5,6 +5,7 @@
 //! with independent perturbations. Keep the Newton warm start fixed.
 #![allow(unsafe_code)]
 
+mod actor_regression;
 mod g1_sensitivity;
 
 use g1_sensitivity::{Batch, DIFF, INPUT, NQ, NU, NV, OUTPUT, Result, Rule, STATE, evaluate};

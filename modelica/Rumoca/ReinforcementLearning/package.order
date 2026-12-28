@@ -8,6 +8,7 @@ HostedPPO
 ActionTargets
 ReplayHistory
 DiscountedWindow
+PolicyWindow
 FirstOrderPolicyOptimization
 SonicNetwork
 CrossEntropy

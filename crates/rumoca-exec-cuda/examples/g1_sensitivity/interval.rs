@@ -6,8 +6,10 @@
 //! because the backward sweep is serial in time.
 use super::cycle::Ports;
 use super::{DIFF, INPUT, OBSERVATION, OUTPUT, Result, Rule, STATE};
+use crate::actor_regression::graph::Plan;
 use rumoca_exec_cuda::{
-    CUdeviceptr as Ptr, CUmodule, CudaDriver, CudaGraph, CudaKernelArgument as Arg, CudaKernelStage,
+    CUdeviceptr as Ptr, CUfunction, CUmodule, CudaDriver, CudaGraph, CudaKernelArgument as Arg,
+    CudaKernelStage,
 };
 
 struct Layout {
@@ -74,6 +76,9 @@ impl<'d> Pool<'d> {
         let len = width
             .checked_mul(self.n)
             .ok_or("interval buffer overflow")?;
+        self.bytes(len)
+    }
+    pub(super) fn bytes(&mut self, len: usize) -> Result<Ptr> {
         let ptr = self.driver.alloc_bytes(len)?;
         self.allocations.push(ptr);
         Ok(ptr)
@@ -306,19 +311,33 @@ impl<'d> Interval<'d> {
         Ok(())
     }
 
+    fn resolve(&self, op: &Launch) -> Result<(CUfunction, u32)> {
+        let driver = self.pool.driver;
+        let rows = u32::try_from(self.pool.n)?;
+        let (function, blocks) = match op.task {
+            Some(module) => (driver.get_function(module, op.name)?, rows.div_ceil(32)),
+            None => (
+                driver.get_function(self.module, &format!("G1Split_{}", op.name))?,
+                rows,
+            ),
+        };
+        Ok((function, blocks))
+    }
+
+    pub(super) fn drain(&self, launches: &mut Vec<Launch>, plan: &mut Plan<'_>) -> Result<()> {
+        for op in launches.drain(..) {
+            let (function, blocks) = self.resolve(&op)?;
+            plan.kernel(function, [blocks, 1, 1], [32, 1, 1], op.args);
+        }
+        Ok(())
+    }
+
     pub(super) fn capture(&self, launches: &[Launch]) -> Result<CudaGraph<'_>> {
         let driver = self.pool.driver;
         let order: Vec<_> = (0..launches.len()).collect();
         let mut stages = Vec::with_capacity(launches.len());
         for (i, op) in launches.iter().enumerate() {
-            let rows = u32::try_from(self.pool.n)?;
-            let (function, blocks) = match op.task {
-                Some(module) => (driver.get_function(module, op.name)?, rows.div_ceil(32)),
-                None => (
-                    driver.get_function(self.module, &format!("G1Split_{}", op.name))?,
-                    rows,
-                ),
-            };
+            let (function, blocks) = self.resolve(op)?;
             stages.push(CudaKernelStage {
                 function,
                 grid: [blocks, 1, 1],

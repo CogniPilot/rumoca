@@ -9,6 +9,9 @@ struct Projection {
     float limit, gain;
 };
 static_assert(sizeof(Projection) <= 8 * sizeof(unsigned));
+extern "C" {
+__device__ __constant__ unsigned rmc_projection_layout[] = {1,coordinates,sizeof(Projection)};
+}
 
 extern "C" __global__ void target_lengths(
     const float* loss, float* norms, unsigned rows, Projection* state) {
@@ -129,4 +132,17 @@ extern "C" __global__ void target_apply(
     if (RMC_TARGET_COORD(inputs, outputs, nullptr)) atomicOr(&state->error, 16u);
     target[i] = pair[1];
     if (!(i%coordinates)) weight[i/coordinates] = norms[i/coordinates] > 0.0f;
+}
+
+extern "C" __global__ void target_clip(
+    const float* gradient, const float* norms, const Projection* state,
+    float* clipped, unsigned* error, unsigned rows) {
+    unsigned i = blockIdx.x*blockDim.x + threadIdx.x;
+    if (i >= rows) return;
+    const void* inputs[] = {gradient+i*coordinates,norms+i,&state->limit};
+    void* outputs[] = {clipped+i*coordinates};
+    if (state->error || RMC_TARGET_CLIP(inputs,outputs,nullptr)) {
+        atomicOr(error,2u);
+        for (unsigned j=0; j<coordinates; ++j) clipped[i*coordinates+j]=0;
+    }
 }

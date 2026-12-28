@@ -74,22 +74,37 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     end if;
   end tableValue;
 
-  function clockFeatures "Command, gait multipliers, phase, command age and arm ramp"
+  function gaitMotion "Planar and angular speeds, gait speed, cadence and walking mask"
     input Real c[9];
-    output Real t[18] "Goal, walk and steady masks, two stance and two swing targets, lift, clearance, stride and arm ramp";
+    output Real motion[5];
   protected
-    Real speed, lateral, yawRate, freq, lift, support, beta, stride, walking, angle;
-    Real phase, distance, middle, progress;
+    Real lateral, yawRate, speed, freq, walking;
   algorithm
     lateral := sqrt(c[1]^2 + c[2]^2);
     yawRate := abs(c[3]);
     speed := lateral + 0.25*yawRate;
     freq := min(2.6,max(1.3,c[4]*tableValue(speed,{0.05,0.25,0.35,0.72,1.1},{1.95,1.95,1.8,1.75,2.05})));
+    walking := if abs(c[1])+abs(c[2])+yawRate > 1e-6 then 1.0 else 0.0;
+    motion := {lateral,yawRate,speed,freq,walking};
+  end gaitMotion;
+
+  function clockFeatures "Command, gait multipliers, phase, command age and arm ramp"
+    input Real c[9];
+    output Real t[18] "Goal, walk and steady masks, two stance and two swing targets, lift, clearance, stride and arm ramp";
+  protected
+    Real motion[5], speed, lateral, yawRate, freq, lift, support, beta, stride, walking, angle;
+    Real phase, distance, middle, progress;
+  algorithm
+    motion := gaitMotion(c);
+    lateral := motion[1];
+    yawRate := motion[2];
+    speed := motion[3];
+    freq := motion[4];
     lift := min(0.15,max(0.025,c[5]*tableValue(speed,{0.05,0.15,0.25,0.35,0.5},{0.025,0.03,0.06,0.085,0.10})));
     support := min(0.4,max(0.02,c[6]*tableValue(speed,{0.1,0.3,0.5,0.8},{0.22,0.18,0.12,0.05})));
     beta := 0.5*(1 + support);
     stride := 2/freq;
-    walking := if abs(c[1])+abs(c[2])+yawRate > 1e-6 then 1.0 else 0.0;
+    walking := motion[5];
     angle := 6.283185307179586*c[7];
     t[1:8] := {c[1],2*c[2],c[3],walking*sin(angle),walking*cos(angle),
       walking*(freq-1.9)*(1/0.3),walking*(lift-0.07)*(1/0.03),walking*(support-0.15)*(1/0.1)};
@@ -540,7 +555,7 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     input Real draws[11] "Candidate push, command, cadence multipliers and two timer samples";
     output Real info[18] "Next clock and counters, actual push, selected lag and initial mirror weight";
   protected
-    Real commandData[9], before[18], nextGait[18], rawPhase, age, lag, samples, low;
+    Real commandData[9], before[18], motion[5], rawPhase, age, lag, samples, low;
     Boolean updateCommand, changed, push;
   algorithm
     before := clockFeatures(c);
@@ -551,12 +566,14 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
       commandData[1:6] := draws[4:9];
     end if;
     changed := abs(commandData[1]-c[1]) > 1e-6 or abs(commandData[2]-c[2]) > 1e-6 or abs(commandData[3]-c[3]) > 1e-6;
-    nextGait := clockFeatures(commandData);
-    rawPhase := c[7]+0.02/nextGait[17];
-    commandData[7] := if nextGait[9] < 0.5 then 0.0 else if rawPhase >= 1 then rawPhase-1 else rawPhase;
+    motion := gaitMotion(commandData);
+    // Two steps per stride. Advance with cadence directly to avoid rounding
+    // the reciprocal twice and accumulating a bias in the policy phase.
+    rawPhase := c[7]+(0.02*motion[4])*0.5;
+    commandData[7] := if motion[5] < 0.5 then 0.0 else if rawPhase >= 1 then rawPhase-1 else rawPhase;
     commandData[8] := if changed then 0.0 else c[8]+1;
     age := min(counters[3]+1,95.0);
-    samples := nextGait[17]*(1/0.02);
+    samples := (2/motion[4])*(1/0.02);
     low := floor(samples);
     // Round to the nearest integer, with exact half strides going to the even sample.
     lag := if samples-low < 0.5 then low else if samples-low > 0.5 then low+1
@@ -568,9 +585,19 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     info[17:18] := {min(age,max(1.0,lag)),before[10]};
   end timeline;
 
+  function resetObservation "Both initialization and independent reset have zero stride history"
+    input Real state[304];
+    output Real sensors[170];
+  protected
+    Real features[18];
+  algorithm
+    features := clockFeatures(state[199:207]);
+    sensors := criticFrame(state[1:36],state[37:71],state[107:135],state[136:207],features[1:8],zeros(2));
+  end resetObservation;
+
   function credit "Discounted episodic loss and seeds for a mean over independent worlds"
     input Real previous[3] "Accrued reward, running discount and return of closed episodes";
-    input Real endPoint[5] "Reward, termination indicator, value, reset height and episode age";
+    input Real endPoint[6] "Reward, termination, step value, restart value, episode age and boundary value";
     input Real batch[2] "Number of worlds and end of window indicator";
     output Real state[7] "Next accumulator, reward and value seeds, reset indicator and loss";
   protected
@@ -580,7 +607,8 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     term := endPoint[2] > 0.5;
     timeout := endPoint[5] >= 1000;
     (next,rewardWeight,valueWeight) := Rumoca.ReinforcementLearning.DiscountedWindow.advance(
-      previous,endPoint[1],endPoint[3],endPoint[4]-height,0.99,term,timeout,batch[2]>0.5,true);
+      previous,endPoint[1],if batch[2]>0.5 and not (term or timeout) then endPoint[6] else endPoint[3],
+      endPoint[4],0.99,term,timeout,batch[2]>0.5,true);
     state[1:3] := next;
     state[4:7] := {-rewardWeight/batch[1],-valueWeight/batch[1],
       if term or timeout then 1.0 else 0.0,-next[3]/batch[1]};
@@ -589,15 +617,17 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
   function feedback "Cut the future-state gradient at the independent reset"
     input Real weights[3] "Reward and value seeds and reset indicator";
     input Real carry[100] "Pose, velocity and previous action cotangents";
+    input Real valueBar[170] "Cotangent of the privileged observation from the critic";
+    input Real sensorBar[93] "Future policies' cotangent of the newest sensor frame";
     output Real bar[360] "Task and sensor seeds in finish order";
   algorithm
     bar := zeros(360);
     bar[25] := weights[1];
-    // The value probe reads the height channel of the noiseless critic frame.
-    bar[128] := weights[2];
+    bar[27:196] := valueBar;
     if weights[3] < 0.5 then
       // The last 29 actor channels hold a noiseless copy of the applied policy action.
-      bar[261:289] := carry[72:100];
+      bar[197:260] := sensorBar[1:64];
+      bar[261:289] := sensorBar[65:93]+carry[72:100];
       bar[290:360] := carry[1:71];
     end if;
   end feedback;
@@ -620,7 +650,9 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
   input Real events[97]=zeros(97), plantSeed[71]=zeros(71), taskSeed[60]=zeros(60);
   input Real positionSeed[29]=zeros(29), previousSeed[29]=zeros(29), actionSeed[29]=zeros(29);
   input Real timers[4]=zeros(4), randomEvents[11]=zeros(11), accrued[3]={0,1,0};
-  input Real outcome[5]=zeros(5), batch[2]={1,0}, carry[100]=zeros(100);
+  input Real outcome[6]=zeros(6), batch[2]={1,0}, carry[100]=zeros(100);
+  input Real restartState[304]=zeros(304), valueSeed[170]=zeros(170), sensorSeed[93]=zeros(93);
+  output Real resetFrame[170];
   input Real pending[2]=zeros(2), delayed[2]=zeros(2), lag=1;
   output Real timeInfo[18], checkpoint[7], feedbackSeed[360], strideSeed[4];
   output Real control[29], frame[360], adjoint[131];
@@ -630,8 +662,9 @@ protected
 equation
   when tick then
     timeInfo = timeline(sample(context[64:72]),sample(timers),sample(randomEvents));
+    resetFrame = resetObservation(sample(restartState));
     checkpoint = credit(sample(accrued),sample(outcome),sample(batch));
-    feedbackSeed = feedback(checkpoint[4:6],sample(carry));
+    feedbackSeed = feedback(checkpoint[4:6],sample(carry),sample(valueSeed),sample(sensorSeed));
     strideSeed = strideAdjoint(adjoint,sample(pending),sample(delayed),sample(lag));
     clockState = clockFeatures(sample(context[64:72]));
     targets = localFrame(sample(features));

@@ -5,8 +5,8 @@
 
 use super::{
     Ptr, Result,
-    blas::{Blas, Matrix},
-    graph::{BLOCK, Plan},
+    blas::{Blas, Matrix, Storage as Precision},
+    graph::{BLOCK, Forward, Plan},
     network::{Layer, Network},
     storage::{BIAS_TILES, Storage, TILES},
 };
@@ -77,29 +77,17 @@ impl Pass<'_> {
         let n = self.net;
         let rows = 2 * self.batch;
         for (i, l) in n.layers.iter().enumerate() {
-            plan.product(
-                Matrix::new(b.tape[i].input, rows, l.inputs),
-                Matrix::new(bf16(b.packed, l.start), l.inputs, l.outputs),
-                Matrix::new(b.tape[i].product, rows, l.outputs),
-            );
-            let next = b.tape.get(i + 1).map(|t| t.input);
-            let prediction = if next.is_none() { b.prediction } else { 0 };
-            plan.map(
-                "fit_activate",
-                rows * l.outputs,
-                vec![
-                    A(b.tape[i].product),
-                    A(fp32(b.params, l.start + l.weights())),
-                    A(next.unwrap_or(0)),
-                    A(b.tape[i].slope),
-                    A(prediction),
-                    U(rows),
-                    U(l.outputs),
-                    U(l.stride),
-                    U(l.activation as u32),
-                    A(b.state),
-                ],
-            )?;
+            Forward {
+                input: b.tape[i].input,
+                params: b.params,
+                packed: b.packed,
+                product: b.tape[i].product,
+                next: b.tape.get(i + 1).map(|t| t.input),
+                slope: b.tape[i].slope,
+                prediction: b.prediction,
+                state: b.state,
+            }
+            .forward(plan, *l, rows, [Precision::Bfloat; 3], false)?;
         }
         let d = &b.data;
         plan.map(

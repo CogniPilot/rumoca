@@ -4,23 +4,27 @@
 //! Build a single resident replay of all regression updates.
 
 use super::{
-    Result,
-    blas::{Blas, Matrix},
+    Ptr, Result,
+    blas::{Blas, Matrix, Storage},
+    network::Layer,
 };
 use rumoca_exec_cuda::{
     CUfunction, CUmodule, CudaDriver, CudaGraph, CudaGraphSection, CudaGraphStage,
-    CudaKernelArgument, CudaKernelStage,
+    CudaKernelArgument,
+    CudaKernelArgument::{Address as A, Unsigned as U},
+    CudaKernelStage,
 };
 
-pub(super) const BLOCK: u32 = 256;
+pub(crate) const BLOCK: u32 = 256;
 
 struct Kernel {
     function: CUfunction,
     grid: [u32; 3],
+    block: [u32; 3],
     arguments: Vec<CudaKernelArgument>,
 }
 
-pub(super) struct Plan<'d> {
+pub(crate) struct Plan<'d> {
     driver: &'d CudaDriver,
     module: CUmodule,
     kernels: Vec<Kernel>,
@@ -29,7 +33,7 @@ pub(super) struct Plan<'d> {
 }
 
 impl<'d> Plan<'d> {
-    pub(super) fn new(driver: &'d CudaDriver, module: CUmodule) -> Self {
+    pub(crate) fn new(driver: &'d CudaDriver, module: CUmodule) -> Self {
         Self {
             driver,
             module,
@@ -39,24 +43,35 @@ impl<'d> Plan<'d> {
         }
     }
 
-    pub(super) fn map(&mut self, name: &str, n: u32, args: Vec<CudaKernelArgument>) -> Result<()> {
+    pub(crate) fn map(&mut self, name: &str, n: u32, args: Vec<CudaKernelArgument>) -> Result<()> {
         self.grid(name, [n.div_ceil(BLOCK), 1, 1], args)
     }
 
-    pub(super) fn grid(
+    pub(crate) fn grid(
         &mut self,
         name: &str,
         grid: [u32; 3],
         arguments: Vec<CudaKernelArgument>,
     ) -> Result<()> {
         let function = self.driver.get_function(self.module, name)?;
+        self.kernel(function, grid, [BLOCK, 1, 1], arguments);
+        Ok(())
+    }
+
+    pub(crate) fn kernel(
+        &mut self,
+        function: CUfunction,
+        grid: [u32; 3],
+        block: [u32; 3],
+        arguments: Vec<CudaKernelArgument>,
+    ) {
         self.order.push(Some(self.kernels.len()));
         self.kernels.push(Kernel {
             function,
             grid,
+            block,
             arguments,
         });
-        Ok(())
     }
 
     pub(super) fn product(&mut self, a: Matrix, b: Matrix, out: Matrix) {
@@ -68,7 +83,7 @@ impl<'d> Plan<'d> {
         &self.products
     }
 
-    pub(super) fn capture(&self, blas: &Blas) -> Result<CudaGraph<'d>> {
+    pub(crate) fn capture(&self, blas: &Blas) -> Result<CudaGraph<'d>> {
         let stages: Vec<_> = self
             .kernels
             .iter()
@@ -76,7 +91,7 @@ impl<'d> Plan<'d> {
                 [CudaGraphStage::Kernel(CudaKernelStage {
                     function: k.function,
                     grid: k.grid,
-                    block: [BLOCK, 1, 1],
+                    block: k.block,
                     shared_bytes: 0,
                     arguments: &k.arguments,
                     predecessors: &[],
@@ -92,7 +107,7 @@ impl<'d> Plan<'d> {
             })
             .collect();
         // SAFETY: each section consumes checked device allocations from
-        // Storage. All sections execute in order, including workspace reuse.
+        // the rollout or regression session. All sections execute in order, including workspace reuse.
         // The caller retains the loaded module and library for graph replay.
         unsafe {
             self.driver
@@ -102,5 +117,67 @@ impl<'d> Plan<'d> {
                     blas.product(a, b, out)
                 })
         }
+    }
+}
+
+/// Bind one layer identically for an observation sweep and for parameter fitting.
+pub(super) struct Forward {
+    pub input: Ptr,
+    pub params: Ptr,
+    pub packed: Ptr,
+    pub product: Ptr,
+    pub next: Option<Ptr>,
+    pub slope: Ptr,
+    pub prediction: Ptr,
+    pub state: Ptr,
+}
+
+impl Forward {
+    pub(super) fn forward(
+        self,
+        plan: &mut Plan<'_>,
+        l: Layer,
+        rows: u32,
+        [input, output, next]: [Storage; 3],
+        round: bool,
+    ) -> Result<()> {
+        plan.product(
+            Matrix::new(self.input, rows, l.inputs).stored(input),
+            Matrix::new(
+                self.packed + input.bytes() * u64::from(l.start),
+                l.inputs,
+                l.outputs,
+            )
+            .stored(input),
+            Matrix::new(self.product, rows, l.outputs).stored(output),
+        );
+        let prediction = if self.next.is_none() {
+            self.prediction
+        } else {
+            0
+        };
+        let mut args = vec![
+            A(self.product),
+            A(self.params + 4 * u64::from(l.start + l.weights())),
+            A(self.next.unwrap_or(0)),
+            A(self.slope),
+            A(prediction),
+            U(rows),
+            U(l.outputs),
+            U(l.stride),
+            U(l.activation as u32),
+            A(self.state),
+        ];
+        let name = if [input, output, next] == [Storage::Bfloat; 3] && !round {
+            "fit_activate"
+        } else {
+            args.extend([
+                U(output.bytes() as u32),
+                U(next.bytes() as u32),
+                U(round.into()),
+            ]);
+            "fit_apply"
+        };
+        plan.map(name, rows * l.outputs, args)
     }
 }

@@ -17,8 +17,9 @@ package ActorFit "Mirrored action regression for a deterministic policy"
       v := tanh(pre);
       pair := {v,(1-v)*(1+v)};
     elseif kind == 1 and pre < 0 then
-      v := exp(pre);
-      pair := {v-1,v};
+      // Form exp(x) - 1 without cancellation near zero.
+      v := if pre < -0.5 then exp(pre)-1 else 2*tanh(0.5*pre)/(1-tanh(0.5*pre));
+      pair := {v,v+1};
     else
       pair := {pre,1};
     end if;

@@ -4,7 +4,7 @@
 //! Packed matrices only. A transpose changes the logical contraction,
 //! never the physical row stride or the starting address.
 
-use super::{Matrix, Result};
+use super::{Matrix, Result, Storage};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -15,6 +15,7 @@ pub(crate) struct Geometry {
     pub transpose_a: bool,
     pub transpose_b: bool,
     pub alignments: [u32; 3],
+    pub(super) bytes: [u64; 3],
 }
 
 fn interval(matrix: Matrix) -> Result<Range<u64>> {
@@ -22,15 +23,17 @@ fn interval(matrix: Matrix) -> Result<Range<u64>> {
         data, rows, cols, ..
     } = matrix;
     if data == 0
-        || !data.is_multiple_of(2)
+        || !data.is_multiple_of(matrix.storage.bytes())
         || rows == 0
         || cols == 0
         || rows > i32::MAX as u32
         || cols > i32::MAX as u32
     {
-        return Err("expected a nonempty, BF16-aligned matrix in the cuBLAS index range".into());
+        return Err(
+            "expected a nonempty, naturally aligned matrix in the cuBLAS index range".into(),
+        );
     }
-    let bytes = 2 * u64::from(rows) * u64::from(cols);
+    let bytes = matrix.storage.bytes() * u64::from(rows) * u64::from(cols);
     let end = data.checked_add(bytes).ok_or("matrix address overflow")?;
     Ok(data..end)
 }
@@ -45,7 +48,12 @@ impl Geometry {
     pub(crate) fn check([a, b, c]: [Matrix; 3]) -> Result<Self> {
         let (m, k) = a.shape();
         let (inner, n) = b.shape();
-        if k != inner || c.transposed || c.shape() != (m, n) {
+        if a.storage != b.storage
+            || (a.storage == Storage::Float && c.storage != Storage::Float)
+            || k != inner
+            || c.transposed
+            || c.shape() != (m, n)
+        {
             return Err("incompatible dense product".into());
         }
         let out = interval(c)?;
@@ -61,6 +69,7 @@ impl Geometry {
             transpose_a: a.transposed,
             transpose_b: b.transposed,
             alignments: [a, b, c].map(alignment),
+            bytes: [a, b, c].map(|m| m.storage.bytes()),
         })
     }
 }
@@ -92,6 +101,25 @@ mod tests {
         assert_eq!(key.to_string(), "tn-3-11-7-256-4-256");
         assert!(Geometry::check([a.transpose(), b, c]).is_err());
         assert!(Geometry::check([a, b, c.transpose()]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn matrix_storage_controls_bounds_and_kernel_identity() -> Result<()> {
+        let square = |p| Matrix::new(p, 4, 4);
+        let [a, b, c] = [square(256), square(512), square(768)];
+        let input = a.stored(Storage::Float);
+        let output = c.stored(Storage::Float);
+        let narrow = Geometry::check([a, b, c])?;
+        let wide = Geometry::check([a, b, output])?;
+        assert_ne!(narrow, wide);
+        assert_eq!(interval(input)?, 256..320);
+        assert!(Geometry::check([input, b, c]).is_err());
+        assert!(Geometry::check([input, b.stored(Storage::Float), c]).is_err());
+        assert!(interval(square(34).stored(Storage::Float)).is_err());
+        // Only the widened destination overlaps the first input.
+        assert!(Geometry::check([a, b, square(224)]).is_ok());
+        assert!(Geometry::check([a, b, square(224).stored(Storage::Float)]).is_err());
         Ok(())
     }
 

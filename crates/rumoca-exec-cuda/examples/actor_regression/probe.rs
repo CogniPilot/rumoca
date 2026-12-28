@@ -84,6 +84,9 @@ impl<'d> Bench<'d> {
         original: [Matrix; 3],
     ) -> Result<Self> {
         let shape = Geometry::check(original)?;
+        if original.iter().any(|m| m.storage.bytes() != 2) {
+            return Err("the cancellation probe requires three BF16 matrices".into());
+        }
         let make = |i: usize| Operand::new(driver, original[i], shape.alignments[i]);
         let storage = [make(0)?, make(1)?, make(2)?];
         storage[0].fill(true)?;

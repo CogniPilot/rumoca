@@ -50,7 +50,7 @@ struct Args {
 
 fn execute(driver: &CudaDriver, args: &Args, fit: &Path, sample: &Sample) -> Result<()> {
     let module = driver.load_cubin(&args.cubin)?;
-    let blas = blas::Blas::open(driver, &args.library)?;
+    let blas = blas::Blas::open(driver, &args.library, true)?;
     let store = sample.prepare(driver, args.full_adjoint, args.recompute)?;
     if let (Some(lt), Some(path)) = (&args.cublas_lt, &args.probe_products) {
         let plan = train::plan(driver, module, &sample.network, &store, 1)?;

@@ -4,8 +4,9 @@
 {%- set prefix = "RMC_WALK" %}
 {%- set signatures = [
     ("TIMELINE", ["real","real","real"], [[9],[4],[11]], "real", [18], false),
-    ("CREDIT", ["real","real","real"], [[3],[5],[2]], "real", [7], false),
-    ("FEEDBACK", ["real","real"], [[3],[100]], "real", [360], false),
+    ("RESET_OBS", ["real"], [[304]], "real", [170], false),
+    ("CREDIT", ["real","real","real"], [[3],[6],[2]], "real", [7], false),
+    ("FEEDBACK", ["real","real","real","real"], [[3],[100],[170],[93]], "real", [360], false),
     ("STRIDE", ["real","real","real","real"], [[131],[2],[2],[]], "real", [4], false),
     ("CLOCK", ["real"], [[9]], "real", [18], false),
     ("REFERENCE", ["real"], [[627]], "real", [6], false),

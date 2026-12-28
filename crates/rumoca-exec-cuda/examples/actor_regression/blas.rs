@@ -2,7 +2,7 @@
 // Copyright 2026 CogniPilot Foundation.
 
 //! Device GEMM for dense maps and both transposes, with FP32 accumulation
-//! and BF16 operands and products at every layer boundary.
+//! and an explicit storage type for every matrix.
 
 pub(super) mod geometry;
 
@@ -54,7 +54,7 @@ pub(super) fn check(status: i32, op: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) struct Blas {
+pub(crate) struct Blas {
     _library: Library,
     handle: Handle,
     destroy: Destroy,
@@ -71,12 +71,34 @@ impl Drop for Blas {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Storage {
+    Bfloat,
+    Float,
+}
+
+impl Storage {
+    fn cuda(self) -> i32 {
+        match self {
+            Self::Bfloat => BF16,
+            Self::Float => 0, // CUDA_R_32F
+        }
+    }
+    pub(super) fn bytes(self) -> u64 {
+        match self {
+            Self::Bfloat => 2,
+            Self::Float => 4,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Matrix {
     pub(super) data: Ptr,
     pub(super) rows: u32,
     pub(super) cols: u32,
     pub(super) transposed: bool,
+    pub(super) storage: Storage,
 }
 
 impl Matrix {
@@ -86,7 +108,13 @@ impl Matrix {
             rows,
             cols,
             transposed: false,
+            storage: Storage::Bfloat,
         }
+    }
+
+    pub(super) fn stored(mut self, storage: Storage) -> Self {
+        self.storage = storage;
+        self
     }
 
     pub(super) fn transpose(self) -> Self {
@@ -107,7 +135,11 @@ impl Matrix {
 
 impl Blas {
     /// The caller supplies a trusted NVIDIA cuBLAS 12 or 13 shared object.
-    pub(super) fn open(driver: &CudaDriver, path: &Path) -> Result<Self> {
+    pub(crate) fn open(
+        driver: &CudaDriver,
+        path: &Path,
+        require_fp32_partials: bool,
+    ) -> Result<Self> {
         let scratch = driver.alloc_bytes(BYTES)?;
         // SAFETY: the named CUDA Toolkit symbols have the signatures above.
         // Resolve everything before creating the owned library handle.
@@ -130,10 +162,12 @@ impl Blas {
                 gemm,
                 scratch,
             };
-            check(
-                math(handle, DISALLOW_REDUCED_PRECISION_REDUCTION),
-                "FP32 partial sums",
-            )?;
+            if require_fp32_partials {
+                check(
+                    math(handle, DISALLOW_REDUCED_PRECISION_REDUCTION),
+                    "FP32 partial sums",
+                )?;
+            }
             Ok(blas)
         }
     }
@@ -168,19 +202,19 @@ impl Blas {
                     k.try_into()?,
                     &1.0,
                     b.data as Handle,
-                    BF16,
+                    b.storage.cuda(),
                     b.cols.try_into()?,
                     a.data as Handle,
-                    BF16,
+                    a.storage.cuda(),
                     a.cols.try_into()?,
                     &0.0,
                     out.data as Handle,
-                    BF16,
+                    out.storage.cuda(),
                     out.cols.try_into()?,
                     COMPUTE_32F,
                     DEFAULT,
                 ),
-                "BF16 matrix product",
+                "dense matrix product",
             )
         }
     }

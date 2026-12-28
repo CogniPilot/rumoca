@@ -54,8 +54,7 @@ extern "C" __global__ void fit_cast(const float* value, Packed* result, unsigned
 }
 
 __device__ __forceinline__ void fit_pair(
-    Packed product, const float* bias, int64_t kind, float* pair, FitState* state) {
-    float x = __bfloat162float(product);
+    float x, const float* bias, int64_t kind, float* pair, FitState* state) {
     const void* inputs[] = {&x,bias,&kind};
     void* outputs[] = {pair};
     if (RMC_FIT_ACT(inputs,outputs,nullptr)) atomicOr(&state->error,1u);
@@ -67,7 +66,7 @@ extern "C" __global__ void fit_activate(
     unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= rows*columns) return;
     float pair[2];
-    fit_pair(product[i],bias+i%columns,activation,pair,state);
+    fit_pair(__bfloat162float(product[i]),bias+i%columns,activation,pair,state);
     if (prediction) {
         prediction[i] = pair[0];
     } else {
@@ -115,7 +114,7 @@ extern "C" __global__ void fit_pull_saved(
         for (unsigned r = blockIdx.y*8+warp; r < rows; r += gridDim.y*8) {
             unsigned i = r*columns+j;
             float pair[2];
-            if (!seed && !slope) fit_pair(product[i],bias+j,activation,pair,state);
+            if (!seed && !slope) fit_pair(__bfloat162float(product[i]),bias+j,activation,pair,state);
             float g = seed ? seed[i] :
                 __bfloat162float(incoming[r*stride+j]) * (slope ? slope[i] : pair[1]);
             sum += g;
@@ -200,3 +199,138 @@ extern "C" __global__ void fit_advance_at(
     v[i] = result[2];
 }
 static_assert(sizeof(FitState) == 6*sizeof(unsigned));
+
+// Rollout ports share the activation, packed weights and matrix products
+// with regression. The adjoint here is with respect to observations only.
+extern "C" {
+__device__ __constant__ unsigned rmc_policy_layout[] = {4,sizeof(Packed),sizeof(FitState)};
+}
+
+__device__ __forceinline__ float fit_add(
+    float grad, float slope, float before, FitState* state) {
+    float pair[2]={grad,slope}, total=0;
+    const void* in[]={pair,&before};
+    void* out[]={&total};
+    if (RMC_FIT_PULL(in,out,nullptr) || !isfinite(total)) atomicOr(&state->error,4u);
+    return total;
+}
+
+extern "C" __global__ void fit_init_window(
+    FitState* state, float* adjoints, unsigned elements) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (!i) *state={};
+    if (i<elements) adjoints[i]=0;
+}
+
+extern "C" __global__ void fit_policy_inputs(
+    const float* goals, const float* frames, const float* age, Packed* encoder, Packed* decoder,
+    unsigned t, unsigned rows, unsigned features, unsigned stride, unsigned history,
+    unsigned channels, unsigned latent, unsigned goalsStride, unsigned goalsWidth, FitState* state) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=rows*features) return;
+    const unsigned r=i/features, col=i%features;
+    if (col<goalsWidth) encoder[r*goalsWidth+col]=__float2bfloat16(goals[r*goalsStride+col]);
+    const float count=age[r*stride];
+    if (!(count>=0 && count<=t && unsigned(count)==count)) {
+        atomicOr(&state->error,8u);
+        return;
+    }
+    const unsigned lag=min(unsigned(count),history-1-col/channels);
+    const float x=frames[((t-lag)*rows+r)*stride+col%channels];
+    decoder[r*(latent+features)+latent+col]=__float2bfloat16(x);
+}
+
+extern "C" __global__ void fit_history_bar(
+    const void* inputs, const float* age, float* bar,
+    unsigned t, unsigned rows, unsigned features, unsigned stride, unsigned history,
+    unsigned channels, unsigned latent, FitState* state, unsigned bytes) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=rows*features) return;
+    const unsigned r=i/features, col=i%features;
+    const unsigned lag=history-1-col/channels;
+    // Frame t-lag was produced by interval t-lag-1. Earlier samples come
+    // from the independent initial or restart state. No two lanes alias.
+    if (lag>=t || !(age[r*stride]>lag)) return;
+    const unsigned dst=((t-lag-1)*rows+r)*channels+col%channels;
+    const unsigned src=r*(latent+features)+latent+col;
+    const Packed q=bytes==4 ? __float2bfloat16(static_cast<const float*>(inputs)[src]) :
+        static_cast<const Packed*>(inputs)[src];
+    const float g=__bfloat162float(q);
+    bar[dst]=fit_add(g,1,bar[dst],state);
+}
+
+// Matrix-vector reductions can retain the accumulator precision through
+// the activation. Lift the rounded parameters once per window in that case.
+extern "C" __global__ void fit_lift(const Packed* src, float* dst, unsigned size) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i<size) dst[i]=__bfloat162float(src[i]);
+}
+
+extern "C" __global__ void fit_apply(
+    const void* product, const float* bias, void* next, float* slope, float* prediction,
+    unsigned rows, unsigned columns, unsigned stride, unsigned activation, FitState* state,
+    unsigned sourceBytes, unsigned nextBytes, unsigned round) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=rows*columns) return;
+    float x=sourceBytes==4 ? static_cast<const float*>(product)[i] :
+        __bfloat162float(static_cast<const Packed*>(product)[i]);
+    if (round) x=__bfloat162float(__float2bfloat16(x));
+    float pair[2];
+    fit_pair(x,bias+i%columns,activation,pair,state);
+    if (prediction) prediction[i]=pair[0];
+    else {
+        unsigned dst=(i/columns)*stride+i%columns;
+        if (nextBytes==4) static_cast<float*>(next)[dst]=pair[0];
+        else static_cast<Packed*>(next)[dst]=__float2bfloat16(pair[0]);
+        if (slope) slope[i]=pair[1];
+    }
+}
+
+extern "C" __global__ void fit_explore(
+    const float* policy, const float* noise, float scale, float* actions, unsigned size, FitState* state) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=size) return;
+    const void* in[]={policy+i,&scale,noise+i};
+    void* out[]={actions+i};
+    if (RMC_FIT_ACTION(in,out,nullptr) || !isfinite(actions[i])) atomicOr(&state->error,16u);
+}
+
+extern "C" __global__ void fit_normalize(
+    const float* obs, const float* stats, void* inputs, float* slope, float epsilon, float limit,
+    unsigned rows, unsigned width, unsigned stride, FitState* state, unsigned bytes) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=rows*width) return;
+    const unsigned col=i%width;
+    const void* in[]={obs+i/width*stride+col,stats+col,stats+width+col,&epsilon,&limit};
+    float pair[2]={};
+    void* out[]={pair};
+    if (RMC_FIT_NORM(in,out,nullptr) || !isfinite(pair[0])) atomicOr(&state->error,32u);
+    if (bytes==4) static_cast<float*>(inputs)[i]=pair[0];
+    else static_cast<Packed*>(inputs)[i]=__float2bfloat16(pair[0]);
+    slope[i]=pair[1];
+}
+
+extern "C" __global__ void fit_bound(
+    const float* raw, float limit, float* value, float* slope, unsigned rows, FitState* state) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=rows) return;
+    float pair[2]={};
+    const void* in[]={raw+i,&limit};
+    void* out[]={pair};
+    if (RMC_FIT_BOUND(in,out,nullptr) || !isfinite(raw[i])) atomicOr(&state->error,64u);
+    value[i]=pair[0];
+    slope[i]=pair[1];
+}
+
+extern "C" __global__ void fit_sensitivity(
+    const float* seed, const void* incoming, const float* slope, Packed* delta, float* lifted,
+    unsigned size, unsigned stride, FitState* state, unsigned bytes, unsigned round) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=size) return;
+    float g=seed ? seed[i*stride] : (bytes==4 ? static_cast<const float*>(incoming)[i] :
+        __bfloat162float(static_cast<const Packed*>(incoming)[i]));
+    if (round) g=__bfloat162float(__float2bfloat16(g));
+    const float d=fit_add(g,slope ? slope[i] : 1,0,state);
+    if (lifted) lifted[i]=d;
+    else delta[i]=__float2bfloat16(d);
+}

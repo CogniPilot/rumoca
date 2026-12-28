@@ -5,11 +5,23 @@
 // These kernels address time-major buffers. A lane only accesses its own history.
 extern "C" {
 __device__ __constant__ unsigned rmc_window_layout[] = {
-    1, 304, 104, 29, 18, 7, 170, 5, 100, 93, 10, 96
+    3, 304, 104, 29, 18, 7, 170, 5, 100, 93, 10, 96
 };
 }
 namespace rmc_window {
 using rmc_cycle::copy;
+
+extern "C" __global__ void rmc_init_window(
+    const float* initial, const float* reset, float* pre, float* restart,
+    unsigned* error, unsigned count) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=count) return;
+    const void* x[]={initial+304u*i};
+    const void* y[]={reset+304u*i};
+    void* a[]={pre+170u*i};
+    void* b[]={restart+170u*i};
+    error[i]=(RMC_WALK_RESET_OBS(x,a,nullptr) || RMC_WALK_RESET_OBS(y,b,nullptr)) ? 9 : 0;
+}
 
 extern "C" __global__ void rmc_prepare_window(
     const float* states, const float* action, const float* draws,
@@ -29,7 +41,6 @@ extern "C" __global__ void rmc_prepare_window(
     void* out[]={clock};
     const int rc=RMC_WALK_TIMELINE(in,out,nullptr);
     if(!t) {
-        error[i]=0;
         for(unsigned j=0;j<100;++j) carry[i*100+j]=0;
     }
     const float delay=rc ? 0 : clock[16];
@@ -53,6 +64,7 @@ extern "C" __global__ void rmc_commit_window(
     const float* reset, const float* step, const float* values, const float* record,
     const float* context, const float* timeline, const unsigned* physics_status,
     float* states, float* credit, float* critic, float* metrics, unsigned* error,
+    const float* restartObs, float* pre, const float* value, const float* restartValue, const float* boundaryValue,
     unsigned t, unsigned horizon, unsigned count) {
     const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
     if(i>=count) return;
@@ -65,14 +77,19 @@ extern "C" __global__ void rmc_commit_window(
     if(physics_status[i]) error[i]=2;
     if(error[i]) { copy<304>(dest,restart); return; }
     const float init[]={0,1,0};
-    const float endPoint[]={y[24],y[25],y[127],restart[2],clock[12]};
+    // A null policy uses a unit linear projection on height at both endpoints.
+    const float* resetObs=restartObs+170u*i;
+    const float v=value ? value[i] : y[127];
+    const float v0=restartValue ? restartValue[i] : resetObs[101];
+    const float endPoint[]={y[24],y[25],v,v0,clock[12],boundaryValue ? boundaryValue[i] : v};
     const float batch[]={float(count),float(t+1==horizon)};
     const void* in[]={t ? change-7u*count : init,endPoint,batch};
     void* out[]={change};
     if(RMC_WALK_CREDIT(in,out,nullptr)){ error[i]=3; copy<304>(dest,restart); return; }
     copy<170>(critic+170u*slot,y+26);
+    copy<170>(pre+170u*(slot+count),change[5] ? resetObs : y+26);
     float* m=metrics+5u*slot;
-    m[0]=y[24]; m[1]=y[25]; m[2]=change[5]; m[3]=y[127]; m[4]=clock[17];
+    m[0]=y[24]; m[1]=y[25]; m[2]=change[5]; m[3]=v; m[4]=clock[17];
     if(change[5]){
         copy<304>(dest,restart);
     } else {
@@ -87,10 +104,15 @@ extern "C" __global__ void rmc_commit_window(
 
 extern "C" __global__ void rmc_credit_window(
     const float* credit, const float* carry, float* cotangent, unsigned* error,
+    const float* criticBar, const float* sensorBar,
     unsigned t, unsigned count) {
     const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
     if(i>=count || error[i]) return;
-    const void* in[]={credit+7u*(t*count+i)+3,carry+i*100u};
+    const float* weights=credit+7u*(t*count+i)+3;
+    float probe[170]={}, zeros[93]={};
+    probe[101]=weights[1];
+    const void* in[]={weights,carry+i*100u,criticBar ? criticBar+170u*i : probe,
+                      sensorBar ? sensorBar+93u*(t*count+i) : zeros};
     void* out[]={cotangent+i*360u};
     if(RMC_WALK_FEEDBACK(in,out,nullptr)) error[i]=4;
 }
