@@ -330,6 +330,27 @@ mod tests {
         default_registers: 0,
     };
 
+    fn check_budgets(hw: LaunchLimits, threads: u32) {
+        for minimum in 1..=hw.blocks_per_sm + 1 {
+            let expected = (1..=hw.registers_per_thread).rev().find(|&registers| {
+                let shape = LaunchShape {
+                    threads,
+                    default_registers: registers,
+                    ..GRID
+                };
+                resident_blocks(hw, shape) >= minimum
+            });
+            assert_eq!(register_budget(hw, threads, minimum), expected);
+        }
+    }
+
+    fn check_boundaries(hw: LaunchLimits, threads: u32) {
+        let all = (1..=hw.blocks_per_sm)
+            .filter(|&n| register_budget(hw, threads, n) != register_budget(hw, threads, n + 1))
+            .collect::<Vec<_>>();
+        assert_eq!(register_bound_candidates(hw, threads), all);
+    }
+
     #[test]
     fn allocation_budget_is_the_last_feasible_register_across_targets() {
         for (partitions, granularity) in [(1, 1), (1, 16), (2, 4), (4, 8), (6, 12)] {
@@ -339,17 +360,7 @@ mod tests {
                 ..LIMITS
             };
             for threads in [1, 32, 33, 64, 128, 256, 1024] {
-                for minimum in 1..=hw.blocks_per_sm + 1 {
-                    let expected = (1..=hw.registers_per_thread).rev().find(|&registers| {
-                        let shape = LaunchShape {
-                            threads,
-                            default_registers: registers,
-                            ..GRID
-                        };
-                        resident_blocks(hw, shape) >= minimum
-                    });
-                    assert_eq!(register_budget(hw, threads, minimum), expected);
-                }
+                check_budgets(hw, threads);
             }
         }
     }
@@ -364,12 +375,7 @@ mod tests {
                 ..LIMITS
             };
             for threads in [1, 32, 33, 64, 128, 192, 256, 512, 1024] {
-                let all = (1..=hw.blocks_per_sm)
-                    .filter(|&n| {
-                        register_budget(hw, threads, n) != register_budget(hw, threads, n + 1)
-                    })
-                    .collect::<Vec<_>>();
-                assert_eq!(register_bound_candidates(hw, threads), all);
+                check_boundaries(hw, threads);
             }
         }
     }
