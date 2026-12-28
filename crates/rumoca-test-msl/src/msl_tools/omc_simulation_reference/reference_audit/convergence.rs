@@ -45,8 +45,8 @@ fn read(paths: &MslPaths, file: &Path, target: &Target) -> Result<SimTrace> {
     trace.project(std::slice::from_ref(&target.channel))
 }
 
-/// Keep the entire range at duplicate coordinates. An event contributes
-/// bounds but cannot supply a single value for the pointwise comparison.
+/// Keep the entire range at duplicate coordinates. A channel continuous
+/// across an event can have one exact value even with several output rows.
 fn sample(trace: &SimTrace, time: f64) -> Result<Observation> {
     let first = trace
         .times
@@ -76,7 +76,7 @@ fn sample(trace: &SimTrace, time: f64) -> Result<Observation> {
         high = high.max(v);
         next += 1;
     }
-    Ok(if next == first + 1 {
+    Ok(if low == high {
         Observation::Value(value)
     } else {
         Observation::Event { low, high }

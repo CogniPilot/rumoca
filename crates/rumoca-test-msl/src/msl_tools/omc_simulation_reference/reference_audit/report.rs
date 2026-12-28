@@ -24,7 +24,7 @@ fn numbers(out: &mut String, evidence: &Evidence) -> std::fmt::Result {
     let [a, b, c] = evidence.tolerances;
     writeln!(
         out,
-        "The pointwise comparison uses {} grid times with a single OMC sample in each run. It omits {} times with multiple samples and does not interpolate.\n",
+        "The pointwise comparison uses {} grid times with one distinct channel value in each run. Repeated values must agree exactly. It omits {} times with differing event values and does not interpolate.\n",
         evidence.samples, evidence.ambiguous
     )?;
     if evidence.ambiguous != 0 {

@@ -28,6 +28,44 @@ fn trace(value: f64) -> SimTrace {
 }
 
 #[test]
+fn identical_event_values_do_not_hide_an_entire_sampled_grid() {
+    let repeated = |value| SimTrace {
+        times: vec![0., 0., 0.5, 0.5, 1., 1.],
+        data: vec![vec![
+            Some(0.),
+            Some(0.),
+            Some(value),
+            Some(value),
+            Some(0.),
+            Some(0.),
+        ]],
+        ..trace(value)
+    };
+    let check = |middle| {
+        convergence::measure(
+            &settings(),
+            [1e-6, 1e-8, 1e-10],
+            [repeated(9.), middle, repeated(1.)],
+        )
+    };
+    let evidence = check(repeated(2.)).unwrap();
+    assert_eq!((evidence.samples, evidence.ambiguous), (3, 0));
+    assert_eq!(evidence.initial.values, [9., 2., 1.]);
+    assert_eq!(evidence.all_samples.initial_lower, 7.);
+    assert_eq!(evidence.all_samples.confirmation_upper, 1.);
+
+    let mut changed = repeated(2.);
+    changed.data[0][3] = Some(2.0_f64.next_up());
+    let evidence = check(changed).unwrap();
+    assert_eq!((evidence.samples, evidence.ambiguous), (2, 1));
+    assert!(evidence.all_samples.confirmation_upper > 1.);
+
+    let mut incomplete = repeated(2.);
+    incomplete.data[0][3] = None;
+    assert!(check(incomplete).is_err());
+}
+
+#[test]
 fn convergence_never_picks_an_event_side_or_interpolates_a_missing_grid_point() {
     let tolerances = [1e-6, 1e-8, 1e-10];
     let check =
