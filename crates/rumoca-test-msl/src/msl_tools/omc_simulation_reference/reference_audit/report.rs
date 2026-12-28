@@ -85,6 +85,14 @@ fn solver_control(out: &mut String, case: &Case<'_>, method: &str) -> std::fmt::
     use super::ReferenceTrace;
     if case
         .target
+        .is_some_and(|target| target.integration_after_timeout.is_some())
+    {
+        writeln!(
+            out,
+            "The original simulation timed out. Reproduce it with a time limit, then use a fresh session with the same libraries to query the experiment and run {method}. The comparison and confirmation retain the reported grid. Their timings are excluded from speed comparisons.\n"
+        )?;
+    } else if case
+        .target
         .is_some_and(|target| target.legacy_instantiation_for.is_some())
     {
         writeln!(

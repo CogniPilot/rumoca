@@ -1,10 +1,24 @@
 mod invalid_output;
+mod timeout;
 
 use super::super::{
     empty_omc_result, omc_session::OmcSimSettings, tight_reference::tight_tolerance,
+    trace_store::TraceStore,
 };
 use super::*;
 use serde_json::{Value, json};
+
+fn write(paths: &MslPaths, name: &str, times: &[f64], samples: &[Option<f64>]) -> TraceStore {
+    let path = paths.results_dir.join(name);
+    let data = json!({
+        "model_name": target().model_name,
+        "names": ["x", "y"],
+        "times": times,
+        "data": [samples, times]
+    });
+    std::fs::write(&path, data.to_string()).unwrap();
+    TraceStore::from_trace_json(&path, &paths.results_dir).unwrap()
+}
 
 fn target() -> Target {
     Target {
@@ -12,6 +26,7 @@ fn target() -> Target {
         tolerance: Some(1e-8),
         jacobian: None,
         integration: None,
+        integration_after_timeout: None,
         initialization: None,
         negative_axis: None,
         legacy_instantiation_for: None,

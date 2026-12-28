@@ -1,4 +1,3 @@
-use super::super::super::trace_store::TraceStore;
 use super::*;
 
 fn invalid(defect: Defect) -> Target {
@@ -8,18 +7,6 @@ fn invalid(defect: Defect) -> Target {
         tolerance: None,
         ..target()
     }
-}
-
-fn write(paths: &MslPaths, name: &str, times: &[f64], samples: &[Option<f64>]) -> TraceStore {
-    let path = paths.results_dir.join(name);
-    let data = json!({
-        "model_name": target().model_name,
-        "names": ["x", "y"],
-        "times": times,
-        "data": [samples, times]
-    });
-    std::fs::write(&path, data.to_string()).unwrap();
-    TraceStore::from_trace_json(&path, &paths.results_dir).unwrap()
 }
 
 #[test]

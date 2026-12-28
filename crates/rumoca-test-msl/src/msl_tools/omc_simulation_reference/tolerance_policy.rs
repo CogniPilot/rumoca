@@ -16,9 +16,11 @@ use std::path::{Path, PathBuf};
 mod invalid_output;
 mod negative_axis;
 mod recompilation;
+mod timeout;
 use invalid_output::Defect;
 pub(super) use negative_axis::AxisEvidence;
 use negative_axis::Components;
+pub(super) use timeout::TimeoutExperiment;
 #[cfg(test)]
 mod tests;
 
@@ -55,6 +57,8 @@ pub(super) struct Target {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) integration: Option<Integration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) integration_after_timeout: Option<Integration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) initialization: Option<Initialization>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) compiler_workaround: Option<CompilerWorkaround>,
@@ -89,9 +93,16 @@ impl Target {
         let controls = [
             self.jacobian.is_some(),
             self.integration.is_some(),
+            self.integration_after_timeout.is_some(),
             self.initialization.is_some(),
             self.compiler_workaround.is_some(),
         ];
+        if self.integration_after_timeout.is_some() {
+            ensure!(
+                self.negative_axis.is_none() && self.legacy_instantiation_for.is_none(),
+                "{model}: a timeout has no completed trajectory to diagnose"
+            );
+        }
         if let Some(defect) = self.legacy_instantiation_for {
             ensure!(
                 self.negative_axis.is_none()
@@ -139,6 +150,7 @@ impl Target {
             .or_else(|| self.initialization.map(Control::Initialization))
             .or_else(|| self.jacobian.map(Control::Jacobian))
             .or_else(|| self.integration.map(Control::Integration))
+            .or_else(|| self.integration_after_timeout.map(Control::AfterTimeout))
     }
 
     pub(super) fn solver_description(&self) -> Option<String> {
@@ -146,6 +158,9 @@ impl Target {
     }
 
     fn applies_to(&self, result: &SimModelResult) -> bool {
+        if self.integration_after_timeout.is_some() {
+            return result.has_timeout_experiment(&self.model_name);
+        }
         if let Some(Initialization::ActualFirst) = self.initialization {
             return result.status == "error"
                 && result
@@ -164,8 +179,8 @@ impl Target {
     }
 
     fn requested_tolerance(&self, result: &SimModelResult) -> Option<f64> {
-        if self.recompilation().is_some() {
-            let original = result.omc_settings.as_ref()?.tolerance?;
+        if self.recompilation().is_some() || self.integration_after_timeout.is_some() {
+            let original = result.reference_settings()?.tolerance?;
             Some(self.tolerance.map_or(original, |t| t.min(original)))
         } else if self.replaces_failure() {
             result.omc_settings.as_ref()?.tolerance
@@ -175,7 +190,7 @@ impl Target {
     }
 
     pub(super) fn comparison_request(&self, result: &SimModelResult) -> Option<Request> {
-        let settings = result.omc_settings.as_ref()?;
+        let settings = result.reference_settings()?;
         let tolerance = self.requested_tolerance(result)?;
         if tolerance == settings.tolerance? {
             Request::original_tolerance(settings, self.control()?)
@@ -394,6 +409,7 @@ impl SimModelResult {
             return None;
         };
         if target.recompilation().is_none()
+            && target.integration_after_timeout.is_none()
             && let Some(tolerance) = target.tolerance
             && self
                 .omc_settings
@@ -480,6 +496,7 @@ impl Policy {
         results: &mut BTreeMap<String, SimModelResult>,
     ) -> Result<()> {
         let run = super::output::run_provenance();
+        timeout::resolve(args, workers, paths, &self.targets, results)?;
         let requests = results
             .iter_mut()
             .filter_map(|(model, result)| {

@@ -520,6 +520,22 @@ and applies the setting only to the independent confirmation. The OMC
 report includes same-tolerance control commands with the original solver
 settings. Keep those controls separate from MSL proposals.
 
+If the timed simulation reaches its deadline, OMC returns no
+`simulationOptions`. A reviewed `openmodelica` entry can use
+`integration_after_timeout` with a value from the `integration` rows above.
+The harness leaves the timeout in the timing record and requests
+`getSimulationOptions(model)` in a fresh session with the same libraries.
+This requires `--use-experiment-stop-time`. The saved `timeout_experiment`
+contains the original reply. An inconsistent grid or a reply for a different
+model cannot supply a reference.
+
+The rerun explicitly sets the integration method. It uses the experiment's
+tolerance or the tighter `tolerance` in the entry. A separate run at one
+hundredth of that tolerance must retain the same signals. Both traces must
+cover the full finite grid and include the affected channel. Neither run
+provides a speed measurement. A successful timed run on a newer OMC version
+automatically bypasses this setting.
+
 For a failed OMC attempt, a reviewed `openmodelica` row can request one
 `compiler_workaround`. The original diagnostic must match that setting.
 

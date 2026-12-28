@@ -121,6 +121,7 @@ pub(super) enum Control {
     Initialization(Initialization),
     Jacobian(Jacobian),
     Integration(Integration),
+    AfterTimeout(Integration),
     Compiler(CompilerWorkaround),
     NegativeAxis(Option<Integration>),
     InvalidOutput(Option<Integration>),
@@ -140,6 +141,7 @@ impl Control {
 
     fn suffix(self) -> String {
         match self {
+            Self::AfterTimeout(integration) => Self::profile("afterTimeout", Some(integration)),
             Self::Initialization(Initialization::ActualFirst) => "actualFirst".into(),
             Self::Jacobian(method) => method.method().into(),
             Self::Integration(Integration::MaxStepSeconds(MaxStep(step))) => {
@@ -173,6 +175,7 @@ impl Control {
 
     fn solver_option(self) -> Option<SolverOption> {
         match self {
+            Self::AfterTimeout(integration) => Self::Integration(integration).solver_option(),
             Self::Initialization(Initialization::ActualFirst) => {
                 Some(SolverOption::Dassl("-noHomotopyOnFirstTry".into()))
             }
@@ -205,6 +208,34 @@ impl Control {
             SolverOption::Gbode(Some(step)) => format!("GBODE with `{}`", step.flag()),
         })
     }
+
+    fn apply_solver(self, settings: &mut OmcSimSettings, options: &mut String) -> Option<()> {
+        let Some(solver) = self.solver_option() else {
+            return Some(());
+        };
+        // Only a timeout experiment has no solver reply. The replacement
+        // must name a method even when that method is DASSL.
+        let original = match self {
+            Self::AfterTimeout(_) => None,
+            _ => Some("dassl"),
+        };
+        if settings.method.as_deref() != original || settings.simflags.as_deref() != Some("") {
+            return None;
+        }
+        let (method, flags) = match solver {
+            SolverOption::Dassl(flag) => ("dassl", Some(flag)),
+            SolverOption::Gbode(step) => ("gbode", step.map(MaxStep::flag)),
+        };
+        if Some(method) != original {
+            options.push_str(&format!(", method=\"{method}\""));
+            settings.method = Some(method.into());
+        }
+        if let Some(flags) = flags {
+            options.push_str(&format!(", simflags=\"{flags}\""));
+            settings.simflags = Some(flags);
+        }
+        Some(())
+    }
 }
 
 impl MaxStep {
@@ -226,25 +257,6 @@ impl SolverOption {
             flags.push_str(&step.flag());
         }
         Self::Dassl(flags)
-    }
-
-    fn apply(self, settings: &mut OmcSimSettings, options: &mut String) -> Option<()> {
-        if settings.method.as_deref() != Some("dassl") || settings.simflags.as_deref() != Some("") {
-            return None;
-        }
-        let flags = match self {
-            Self::Dassl(flag) => Some(flag),
-            Self::Gbode(step) => {
-                options.push_str(", method=\"gbode\"");
-                settings.method = Some("gbode".into());
-                step.map(MaxStep::flag)
-            }
-        };
-        if let Some(flags) = flags {
-            options.push_str(&format!(", simflags=\"{flags}\""));
-            settings.simflags = Some(flags);
-        }
-        Some(())
     }
 }
 
@@ -370,8 +382,8 @@ impl Request {
         let mut options = format!(
             ", tolerance={tolerance:e}, startTime={start}, stopTime={stop}, numberOfIntervals={intervals}"
         );
-        if let Some(setting) = control.and_then(Control::solver_option) {
-            setting.apply(&mut settings, &mut options)?;
+        if let Some(control) = control {
+            control.apply_solver(&mut settings, &mut options)?;
         }
         Some(Self {
             settings,
@@ -385,6 +397,7 @@ impl Request {
         let control = self.control?;
         control.solver_option()?;
         let compiler = match control {
+            Control::AfterTimeout(_) => return None,
             Control::NegativeAxis(_) => Some(Control::NegativeAxis(None)),
             Control::InvalidOutput(_) => Some(Control::InvalidOutput(None)),
             _ => None,

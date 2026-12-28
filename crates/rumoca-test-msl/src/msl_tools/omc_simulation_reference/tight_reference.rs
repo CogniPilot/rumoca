@@ -42,7 +42,7 @@ pub(super) fn tight_tolerance(result: &SimModelResult) -> Option<f64> {
 
 pub(super) fn tight_request(result: &SimModelResult) -> Option<Request> {
     Request::tighter(
-        result.omc_settings.as_ref()?,
+        result.reference_settings()?,
         tight_tolerance(result)?,
         result.rerun_control(),
     )

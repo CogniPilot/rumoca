@@ -237,8 +237,7 @@ pub(super) fn bind_experiment(
     // from a saved result file, even when the request metadata is missing.
     let supplied_termination = reference.termination.take().is_some();
     let Some((start_time, stop_time)) = result
-        .omc_settings
-        .as_ref()
+        .reference_settings()
         .and_then(|settings| settings.start_time.zip(settings.stop_time))
     else {
         return Ok(None);

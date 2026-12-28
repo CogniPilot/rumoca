@@ -32,6 +32,14 @@
       "reason": "OMC a96aa1a-cmake. DASSL misses five grid times and switches early. Limiting the step to R*C/V0 returns the complete grid at 1e-8 and 1e-10. All 20 switches in both runs are within 0.00067 V of the 9.998333 V threshold."
     },
     {
+      "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_YDarc",
+      "tolerance": 1e-8,
+      "integration_after_timeout": {"gbode_max_step_seconds": 1e-4},
+      "channel": "switchYDwithArc.star.pin_n.v",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake exceeds 540 s on 25000 intervals. With GBODE bounded by the output interval, the arc ends near 2.005460 s at 1e-6 and 2.004256 s at 1e-8. Confirm the star-point voltage excursion at 1e-10."
+    },
+    {
       "model_name": "Modelica.Electrical.Machines.Examples.InductionMachines.IMS_Start",
       "tolerance": 1e-8,
       "channel": "idealCloser.v[2]",

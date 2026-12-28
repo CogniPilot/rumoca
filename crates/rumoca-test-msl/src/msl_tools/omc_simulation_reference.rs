@@ -150,6 +150,9 @@ struct SimModelResult {
     /// OMC's integration settings from `simulationOptions`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     omc_settings: Option<omc_session::OmcSimSettings>,
+    /// The separate getSimulationOptions reply when the timed process never returned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timeout_experiment: Option<tolerance_policy::TimeoutExperiment>,
     /// The worker count, OMC threads, and host this model's timing was taken
     /// under; a cached timing keeps the context of its own run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1000,6 +1003,7 @@ fn empty_omc_result() -> SimModelResult {
         result_file: None,
         omc_phases: None,
         omc_settings: None,
+        timeout_experiment: None,
         omc_timing_context: None,
         trace_file: None,
         trace_error: None,

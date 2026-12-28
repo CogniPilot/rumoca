@@ -85,10 +85,14 @@ struct Case<'a> {
 fn commands(args: &Args, model: &str, result: &SimModelResult) -> Vec<String> {
     let options = simulation_options(args.stop_time, args.use_experiment_stop_time);
     let mut lines = vec![OutputFormat::Csv.expression(model, &options, model)];
-    let (Some(selected), Some(settings)) = (&result.comparison_reference, &result.omc_settings)
+    let (Some(selected), Some(settings)) =
+        (&result.comparison_reference, result.reference_settings())
     else {
         return lines;
     };
+    if selected.target.integration_after_timeout.is_some() {
+        lines.push(format!("getSimulationOptions({model})"));
+    }
     if let Some(command) = result
         .rerun_control()
         .and_then(|setting| setting.compiler_command())
