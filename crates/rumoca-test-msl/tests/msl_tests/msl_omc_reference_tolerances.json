@@ -156,6 +156,13 @@
       "reason": "OMC a96aa1a-cmake omits the first requested output at 4 us. Both reruns emit all 5001 grid points. A 100-fold refinement changes the inductance by at most 0.000648 H at unambiguous grid times."
     },
     {
+      "model_name": "Modelica.Magnetic.FluxTubes.Examples.Hysteresis.ThreePhaseTransformerWithRectifier",
+      "tolerance": 5e-10,
+      "channel": "transformer.winding11.L_stat",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake. DASSL skips the first two requested outputs at 0.1 and 0.2 ms. The comparison run emits all 2001 grid points. At 53 ms the static inductance changes from 8994.413 H to 8936.468 H and a 100-fold refinement gives 8936.552 H. The confirmation omits 0.1 ms. Keep this grid defect separate from the experiment tolerance."
+    },
+    {
       "model_name": "Modelica.Magnetic.FluxTubes.Examples.SolenoidActuator.ComparisonPullInStroke",
       "tolerance": 1e-11,
       "channel": "simpleSolenoid.armature.stopper_xMin.lossPower",
