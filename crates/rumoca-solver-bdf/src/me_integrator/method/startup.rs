@@ -42,6 +42,32 @@ impl Method {
                 .initialize(calls, time, state)
                 .map_err(|error| error.error(stage))?;
         }
+        self.begin(time, state, nominals);
+        Ok(())
+    }
+
+    #[cfg(feature = "automatic")]
+    pub(in super::super) fn explicit_seed(&mut self) -> Option<&[f64]> {
+        let matrix = self.newton.startup_jacobian()?;
+        let norm = decay::jacobian_norm(matrix, &self.settings, &mut self.rhs)?;
+        rumoca_solver_rk45::ExplicitPhase::can_start(self.settings.initial, norm)
+            .then_some(&self.startup_rate)
+    }
+
+    #[cfg(feature = "automatic")]
+    pub(in super::super) fn resume_implicit(
+        &mut self,
+        time: f64,
+        state: &[f64],
+        nominals: &[f64],
+        rate: &[f64],
+    ) {
+        self.newton.invalidate();
+        self.startup_rate.copy_from_slice(rate);
+        self.begin(time, state, nominals);
+    }
+
+    fn begin(&mut self, time: f64, state: &[f64], nominals: &[f64]) {
         // Bound the Euler probe before building the first difference.
         // A failed projection at that point can be a terminal refusal.
         let h = self
@@ -56,7 +82,6 @@ impl Method {
             h,
             order: Order::FIRST,
         };
-        Ok(())
     }
 
     #[cfg(test)]

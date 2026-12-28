@@ -1,5 +1,7 @@
 //! Rumoca numerical differentiation behind the opaque Model Exchange interface.
 
+#[cfg(feature = "automatic")]
+mod automatic;
 mod decay;
 mod equations;
 mod history;
@@ -62,13 +64,38 @@ pub fn model_exchange_integrator_with_work_counts(
     observation: Option<AdapterWriter>,
     work: Option<MeWorkCountsSink>,
 ) -> Box<dyn MeIntegratorBackend + 'static> {
+    Box::new(plugin(setup, observation, work))
+}
+
+/// One implicit-capable integrator that may advance with the explicit pair
+/// when the linearization at initialization leaves room for step growth.
+#[cfg(feature = "automatic")]
+#[must_use]
+pub fn automatic_integrator(
+    setup: MeNumericalSetup,
+    observation: Option<AdapterWriter>,
+    work: Option<MeWorkCountsSink>,
+) -> Box<dyn MeIntegratorBackend + 'static> {
     Box::new(BdfIntegrator {
+        choice: automatic::Choice::Assess,
+        ..plugin(setup, observation, work)
+    })
+}
+
+fn plugin(
+    setup: MeNumericalSetup,
+    observation: Option<AdapterWriter>,
+    work: Option<MeWorkCountsSink>,
+) -> BdfIntegrator {
+    BdfIntegrator {
         setup,
         observation,
         work,
         counts: MeWorkCounts::default(),
         active: None,
-    })
+        #[cfg(feature = "automatic")]
+        choice: automatic::Choice::Fixed,
+    }
 }
 
 struct BdfIntegrator {
@@ -77,6 +104,8 @@ struct BdfIntegrator {
     work: Option<MeWorkCountsSink>,
     counts: MeWorkCounts,
     active: Option<Active>,
+    #[cfg(feature = "automatic")]
+    choice: automatic::Choice,
 }
 
 /// A derivative handle and the method initialized from its certified pattern.
@@ -180,6 +209,9 @@ impl BdfIntegrator {
             self.setup.state_nominals(),
             failure,
         )?;
+        #[cfg(feature = "automatic")]
+        self.choice
+            .initialize(&self.setup, point, &source, &mut method)?;
         if let Some(writer) = writer {
             writer.initialized();
         }
@@ -197,20 +229,29 @@ impl BdfIntegrator {
         request: &MeAdvanceRequest,
     ) -> Result<MeStepCandidate, MeIntegrationError> {
         let active = self.active.as_mut().ok_or_else(uninitialized)?;
+        #[cfg(feature = "automatic")]
+        if let Some(phase) = self.choice.explicit_mut() {
+            return phase.advance(active, &mut self.counts, request, &self.setup);
+        }
+        active.advance_implicit(&mut self.counts, request)
+    }
+}
+
+impl Active {
+    fn advance_implicit(
+        &mut self,
+        counts: &mut MeWorkCounts,
+        request: &MeAdvanceRequest,
+    ) -> Result<MeStepCandidate, MeIntegrationError> {
         let point = request.current();
-        if !active
-            .method
-            .history
-            .starts_at(point.time(), point.states())
-        {
+        if !self.method.history.starts_at(point.time(), point.states()) {
             return Err(numerical(
                 MeNumericalFailure::AdvanceExhausted,
                 "the retained BDF history does not start at the host-issued current point",
             ));
         }
-        let mut calls = Equations::new(&active.source, &mut self.counts);
-        active
-            .method
+        let mut calls = Equations::new(&self.source, counts);
+        self.method
             .advance(&mut calls, request.latest_accepted_time())
     }
 }
@@ -244,12 +285,12 @@ impl MeIntegratorBackend for BdfIntegrator {
     }
 
     fn sample(&self, time: f64, states: &mut [f64]) -> Result<(), MeIntegrationError> {
-        self.active
-            .as_ref()
-            .ok_or_else(uninitialized)?
-            .method
-            .history
-            .sample(time, states)
+        let active = self.active.as_ref().ok_or_else(uninitialized)?;
+        #[cfg(feature = "automatic")]
+        if let Some(explicit) = self.choice.explicit() {
+            return explicit.sample(time, states);
+        }
+        active.method.history.sample(time, states)
     }
 
     fn truncate_reset(&mut self, point: &MeContinuousPoint) -> Result<(), MeIntegrationError> {
@@ -258,6 +299,10 @@ impl MeIntegratorBackend for BdfIntegrator {
             .method
             .settings
             .observe(self.observation.as_ref(), SettingsStage::RetainedAfterReset);
+        #[cfg(feature = "automatic")]
+        if let Some(phase) = self.choice.explicit_mut() {
+            return phase.explicit.truncate_reset(point);
+        }
         let mut calls = Equations::new(&active.source, &mut self.counts);
         let result = active.method.restart(
             &mut calls,
@@ -292,12 +337,7 @@ fn scaled_absolute_tolerances(setup: &MeNumericalSetup) -> Result<Vec<f64>, MeIn
             context: "BDF absolute tolerances",
             entries: nominals.len(),
         })?;
-    let absolute_tolerance = setup.absolute_tolerance();
-    tolerances.extend(
-        nominals
-            .iter()
-            .map(|nominal| (absolute_tolerance * nominal).clamp(f64::MIN_POSITIVE, f64::MAX)),
-    );
+    tolerances.extend(setup.scaled_absolute_tolerances());
     Ok(tolerances)
 }
 

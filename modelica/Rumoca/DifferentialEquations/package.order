@@ -21,6 +21,7 @@ hermiteSample
 NumericalDifferentiation
 BackwardDifferences
 ExponentialStart
+MethodSelection
 PseudoTransient
 Rosenbrock2
 implicitFactoredStage

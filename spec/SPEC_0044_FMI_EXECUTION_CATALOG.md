@@ -319,6 +319,13 @@ applies the kink rules of `rumoca_eval_solve::reverse` and contributes a finite
 value there. A directional derivative that becomes unavailable after
 integration starts remains a visible numerical failure under ME-AUTO-001.
 
+The adaptive BDF plugin illustrates ME-AUTO-001. With both methods enabled
+the importer can select this one plugin after the initial capability check.
+It uses the initial Jacobian and accepted explicit stages to choose a
+formula within one trajectory. The preceding interval keeps its sampler
+until the next accepted step or a reset. Tests exercise the handoff, count
+component calls and propagate a component refusal through the same plugin.
+
 ### 6. Common ME Host And Integrator Contract
 
 The common host owns the FMI master algorithm; a numerical plugin owns one

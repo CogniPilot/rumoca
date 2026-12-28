@@ -35,6 +35,7 @@ impl Kernel<'_> {
             "model Kernel
                import B = Rumoca.DifferentialEquations.BackwardDifferences;
                import E = Rumoca.DifferentialEquations.ExponentialStart;
+               import MS = Rumoca.DifferentialEquations.MethodSelection;
                import PT = Rumoca.DifferentialEquations.PseudoTransient;
                import L = Rumoca.LinearAlgebra.LU2;
                Real x[{width}];
@@ -75,6 +76,7 @@ fn session(root: &Path) -> Session {
         "DifferentialEquations/package.mo",
         "DifferentialEquations/BackwardDifferences.mo",
         "DifferentialEquations/ExponentialStart.mo",
+        "DifferentialEquations/MethodSelection.mo",
         "DifferentialEquations/PseudoTransient.mo",
     ] {
         compiler
@@ -254,6 +256,20 @@ fn regenerate(write: bool) {
             "crates/rumoca-solver-bdf/src/me_integrator/decay/kernels.rs",
             "Rumoca.DifferentialEquations.ExponentialStart",
             exponential_start(),
+        ),
+        (
+            "crates/rumoca-solver-rk45/src/me_integrator/switching.rs",
+            "Rumoca.DifferentialEquations.MethodSelection",
+            &[
+                ("initial_margin", 2, 1, "{MS.initialMargin(x[1],x[2])}"),
+                (
+                    "endpoint_distance",
+                    3,
+                    1,
+                    "{MS.endpointDistance(x[1],x[2],x[3])}",
+                ),
+                ("rate_margin", 3, 1, "{MS.rateMargin(x[1],x[2],x[3])}"),
+            ],
         ),
         (
             "crates/rumoca-solver/src/runtime/projection/steady_state/kernels.rs",

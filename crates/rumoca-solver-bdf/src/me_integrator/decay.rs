@@ -20,6 +20,19 @@ type Polynomial = [f64; DEGREE + 1];
 #[derive(Default)]
 pub(super) struct Series(Vec<Polynomial>);
 
+pub(super) fn jacobian_norm(
+    matrix: &SparseIterationLu,
+    settings: &Settings,
+    work: &mut [f64],
+) -> Option<f64> {
+    work.fill(0.0);
+    for (i, j, a) in matrix.jacobian_entries() {
+        work[i] = kernels::row_norm([work[i], a, settings.atol[j], settings.atol[i]])[0];
+    }
+    finite(work).ok()?;
+    Some(work.iter().copied().fold(0.0, f64::max))
+}
+
 impl Series {
     pub(super) fn form(
         &mut self,
@@ -137,12 +150,7 @@ impl Probe<'_> {
         if !self.agrees(settings, work) {
             return None;
         }
-        work.fill(0.0);
-        for (i, j, a) in matrix.jacobian_entries() {
-            work[i] = kernels::row_norm([work[i], a, settings.atol[j], settings.atol[i]])[0];
-        }
-        finite(work).ok()?;
-        let norm = work.iter().copied().fold(0.0, f64::max);
+        let norm = jacobian_norm(matrix, settings, work)?;
         let [spacing] = kernels::spacing([norm, settings.initial]);
         (spacing > 0.0).then_some(Grid { norm, spacing })
     }

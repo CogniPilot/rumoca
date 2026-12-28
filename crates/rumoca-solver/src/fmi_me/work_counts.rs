@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 pub struct MeWorkCounts {
     /// Accepted steps.
     pub steps: u64,
+    /// Accepted explicit Runge–Kutta steps within a composite method.
+    #[serde(default)]
+    pub explicit_steps: u64,
     /// Attempts rejected by the error test or by a failed nonlinear solve.
     pub rejected_steps: u64,
     /// Right-hand-side evaluations f(t, x) the method asked the host for.
@@ -37,6 +40,7 @@ impl MeWorkCounts {
     pub fn plus(self, other: Self) -> Self {
         Self {
             steps: self.steps.saturating_add(other.steps),
+            explicit_steps: self.explicit_steps.saturating_add(other.explicit_steps),
             rejected_steps: self.rejected_steps.saturating_add(other.rejected_steps),
             rhs_evaluations: self.rhs_evaluations.saturating_add(other.rhs_evaluations),
             jacobian_products: self

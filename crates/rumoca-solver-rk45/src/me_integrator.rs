@@ -16,12 +16,17 @@
 //! Springer 1993, section II.4. The continuous extension lives in
 //! [`crate::dense_output`] and carries its own citation.
 
+mod automatic;
 mod numerical_observation;
+#[rustfmt::skip]
+mod switching;
+
+pub use automatic::ExplicitPhase;
 
 use rumoca_solver::fmi_me::numerical_observation::{AdapterWriter, SettingsStage};
 use rumoca_solver::fmi_me::{
     MeAdvanceRequest, MeContinuousPoint, MeDerivativeHandle, MeIntegrationError,
-    MeIntegratorBackend, MeNumericalFailure, MeNumericalSetup, MeStepCandidate,
+    MeIntegratorBackend, MeNumericalFailure, MeNumericalSetup, MeStepCandidate, MeWorkCounts,
     accepted_interval_contains,
 };
 
@@ -55,10 +60,18 @@ pub fn model_exchange_integrator_with_observation(
     if let Some(writer) = &observation {
         numerical_observation::record_requested(writer, &setup);
     }
-    let mut plugin = Rk45Integrator::new(setup);
+    let mut plugin = Rk45Integrator::new(&setup);
     plugin.observation = observation;
     plugin.record_settings(SettingsStage::Constructed);
-    Box::new(plugin)
+    Box::new(Plugin {
+        method: plugin,
+        derivatives: None,
+    })
+}
+
+struct Plugin {
+    method: Rk45Integrator,
+    derivatives: Option<MeDerivativeHandle>,
 }
 
 struct Rk45Integrator {
@@ -67,7 +80,6 @@ struct Rk45Integrator {
     state_absolute_tolerances: Vec<f64>,
     initial_step: f64,
     next_step: f64,
-    derivatives: Option<MeDerivativeHandle>,
     accepted_interval: Option<Dopri5DenseOutput>,
     work: Rk45Work,
     fsal_time: Option<f64>,
@@ -102,13 +114,8 @@ impl Rk45Work {
 }
 
 impl Rk45Integrator {
-    fn new(setup: MeNumericalSetup) -> Self {
-        let absolute_tolerance = setup.absolute_tolerance();
-        let state_absolute_tolerances = setup
-            .state_nominals()
-            .iter()
-            .map(|nominal| (absolute_tolerance * nominal).clamp(f64::MIN_POSITIVE, f64::MAX))
-            .collect();
+    fn new(setup: &MeNumericalSetup) -> Self {
+        let state_absolute_tolerances = setup.scaled_absolute_tolerances().collect();
         let initial_step = setup.initial_step_hint().unwrap_or(1.0e-3);
         Self {
             observation: None,
@@ -116,7 +123,6 @@ impl Rk45Integrator {
             state_absolute_tolerances,
             initial_step,
             next_step: initial_step,
-            derivatives: None,
             accepted_interval: None,
             work: Rk45Work::default(),
             fsal_time: None,
@@ -128,17 +134,17 @@ impl Rk45Integrator {
     /// ([`MeDerivativeHandle::departed_start_domains`]).
     fn trial_step(
         &mut self,
-        time: f64,
-        state: &[f64],
+        start: &MeContinuousPoint,
         step: f64,
+        derivatives: &MeDerivativeHandle,
+        counts: &mut MeWorkCounts,
     ) -> Result<(f64, Option<f64>), MeIntegrationError> {
-        let derivatives = self.derivatives.as_ref().ok_or_else(|| {
-            MeIntegrationError::numerical(
-                METHOD,
-                MeNumericalFailure::Construction,
-                "the host has not initialized the derivative capability",
-            )
-        })?;
+        let time = start.time();
+        let state = start.states();
+        let mut evaluate = |time, state: &[f64], out: &mut Vec<f64>| {
+            counts.rhs_evaluations += 1;
+            evaluate_derivative(derivatives, time, state, out)
+        };
         let Rk45Work {
             derivatives: k,
             states: y,
@@ -152,10 +158,10 @@ impl Rk45Integrator {
         {
             k.swap(0, 6);
         } else {
-            evaluate_derivative(derivatives, time, state, &mut k[0])?;
+            evaluate(time, state, &mut k[0])?;
         }
         combine_stage_into(state, step, &[(&k[0], 1.0 / 5.0)], &mut y[0])?;
-        evaluate_derivative(derivatives, time + step * (1.0 / 5.0), &y[0], &mut k[1])?;
+        evaluate(time + step * (1.0 / 5.0), &y[0], &mut k[1])?;
         derivatives.departed_start_domains(time + step * (1.0 / 5.0), &mut departures[0])?;
 
         combine_stage_into(
@@ -164,7 +170,7 @@ impl Rk45Integrator {
             &[(&k[0], 3.0 / 40.0), (&k[1], 9.0 / 40.0)],
             &mut y[1],
         )?;
-        evaluate_derivative(derivatives, time + step * (3.0 / 10.0), &y[1], &mut k[2])?;
+        evaluate(time + step * (3.0 / 10.0), &y[1], &mut k[2])?;
         derivatives.departed_start_domains(time + step * (3.0 / 10.0), &mut departures[1])?;
 
         combine_stage_into(
@@ -177,7 +183,7 @@ impl Rk45Integrator {
             ],
             &mut y[2],
         )?;
-        evaluate_derivative(derivatives, time + step * (4.0 / 5.0), &y[2], &mut k[3])?;
+        evaluate(time + step * (4.0 / 5.0), &y[2], &mut k[3])?;
         derivatives.departed_start_domains(time + step * (4.0 / 5.0), &mut departures[2])?;
 
         combine_stage_into(
@@ -191,7 +197,7 @@ impl Rk45Integrator {
             ],
             &mut y[3],
         )?;
-        evaluate_derivative(derivatives, time + step * (8.0 / 9.0), &y[3], &mut k[4])?;
+        evaluate(time + step * (8.0 / 9.0), &y[3], &mut k[4])?;
         derivatives.departed_start_domains(time + step * (8.0 / 9.0), &mut departures[3])?;
 
         combine_stage_into(
@@ -206,7 +212,7 @@ impl Rk45Integrator {
             ],
             &mut y[4],
         )?;
-        evaluate_derivative(derivatives, time + step, &y[4], &mut k[5])?;
+        evaluate(time + step, &y[4], &mut k[5])?;
         derivatives.departed_start_domains(time + step, &mut departures[4])?;
 
         combine_stage_into(
@@ -221,7 +227,7 @@ impl Rk45Integrator {
             ],
             &mut y[5],
         )?;
-        evaluate_derivative(derivatives, time + step, &y[5], &mut k[6])?;
+        evaluate(time + step, &y[5], &mut k[6])?;
         derivatives.departed_start_domains(time + step, &mut departures[5])?;
         let departure = hidden_departure(departures);
         let norm = embedded_error_norm(
@@ -305,7 +311,7 @@ impl Rk45Integrator {
     }
 }
 
-impl MeIntegratorBackend for Rk45Integrator {
+impl MeIntegratorBackend for Plugin {
     fn continuous_extension_order(&self) -> Option<u32> {
         Some(CONTINUOUS_EXTENSION_ORDER)
     }
@@ -314,6 +320,43 @@ impl MeIntegratorBackend for Rk45Integrator {
         &mut self,
         point: &MeContinuousPoint,
         derivatives: MeDerivativeHandle,
+    ) -> Result<(), MeIntegrationError> {
+        self.method.initialize(point, &derivatives)?;
+        self.derivatives = Some(derivatives);
+        Ok(())
+    }
+
+    fn advance(
+        &mut self,
+        request: &MeAdvanceRequest,
+    ) -> Result<MeStepCandidate, MeIntegrationError> {
+        let derivatives = self.derivatives.as_ref().ok_or_else(|| {
+            MeIntegrationError::numerical(
+                METHOD,
+                MeNumericalFailure::Construction,
+                "the host has not initialized the derivative capability",
+            )
+        })?;
+        let (candidate, _) =
+            self.method
+                .advance(request, derivatives, &mut MeWorkCounts::default())?;
+        Ok(candidate)
+    }
+
+    fn sample(&self, time: f64, states: &mut [f64]) -> Result<(), MeIntegrationError> {
+        self.method.sample(time, states)
+    }
+
+    fn truncate_reset(&mut self, point: &MeContinuousPoint) -> Result<(), MeIntegrationError> {
+        self.method.truncate_reset(point)
+    }
+}
+
+impl Rk45Integrator {
+    fn initialize(
+        &mut self,
+        point: &MeContinuousPoint,
+        derivatives: &MeDerivativeHandle,
     ) -> Result<(), MeIntegrationError> {
         if derivatives.state_count() != point.width()
             || self.state_absolute_tolerances.len() != point.width()
@@ -325,7 +368,6 @@ impl MeIntegratorBackend for Rk45Integrator {
             ));
         }
         self.work.resize(point.width())?;
-        self.derivatives = Some(derivatives);
         self.next_step = self.initial_step;
         self.accepted_interval = None;
         self.fsal_time = None;
@@ -338,15 +380,18 @@ impl MeIntegratorBackend for Rk45Integrator {
     fn advance(
         &mut self,
         request: &MeAdvanceRequest,
-    ) -> Result<MeStepCandidate, MeIntegrationError> {
+        derivatives: &MeDerivativeHandle,
+        counts: &mut MeWorkCounts,
+    ) -> Result<(MeStepCandidate, f64), MeIntegrationError> {
         let mut step = self.proposed_step(request)?;
         let mut retakes = 0;
         loop {
             let (error_norm, departure) =
-                match self.trial_step(request.current().time(), request.current().states(), step) {
+                match self.trial_step(request.current(), step, derivatives, counts) {
                     // The component refused a trial point of this step: reject
                     // it and retry a smaller one, exactly as for a large error.
                     Err(MeIntegrationError::ComponentDiscard { .. }) => {
+                        counts.rejected_steps += 1;
                         self.fsal_time = None;
                         step = self.shrink_after_discard(request, step)?;
                         continue;
@@ -370,14 +415,19 @@ impl MeIntegratorBackend for Rk45Integrator {
                 && let Some(retry) =
                     bounded_departure_retake(request.current().time(), step, abscissa)
             {
+                counts.rejected_steps += 1;
                 retakes += 1;
                 self.fsal_time = None;
                 step = retry;
                 continue;
             }
             if error_norm <= 1.0 {
-                return self.retain_interval(request.current(), step, error_norm);
+                let candidate = self.retain_interval(request.current(), step, error_norm)?;
+                counts.steps += 1;
+                counts.explicit_steps += 1;
+                return Ok((candidate, step));
             }
+            counts.rejected_steps += 1;
             self.fsal_time = None;
             if step <= MIN_STEP {
                 return Err(MeIntegrationError::StepSizeUnderflow {
@@ -691,7 +741,7 @@ mod tests {
 
     #[test]
     fn setup_derives_one_positive_absolute_tolerance_per_state() {
-        let backend = Rk45Integrator::new(setup());
+        let backend = Rk45Integrator::new(&setup());
         assert_eq!(backend.state_absolute_tolerances.len(), 1);
         assert!(backend.state_absolute_tolerances[0] > 0.0);
         assert_eq!(backend.initial_step.to_bits(), backend.next_step.to_bits());
