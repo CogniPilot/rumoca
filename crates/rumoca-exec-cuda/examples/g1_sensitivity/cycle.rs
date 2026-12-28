@@ -219,7 +219,19 @@ fn replay(
     // SAFETY: Both loaded modules and all allocations outlive the graph.
     // Synchronous reads wait for all of the forward and reverse work.
     unsafe { graph.enqueue(CUstream::null())? };
-    ports.verify_status(driver, interval.status)?;
+    if let Err(status) = ports.verify_status(driver, interval.status) {
+        let seeds = sensor_read(driver, interval, n)?;
+        let width = NV + OBSERVATION;
+        if let Some(k) = seeds.iter().position(|v| !v.is_finite()) {
+            return Err(format!(
+                "{status}, nonfinite sensor cotangent in world {} at coordinate {}",
+                k / width,
+                k % width
+            )
+            .into());
+        }
+        return Err(status);
+    }
     let mut x = vec![0.; n * INPUT];
     let mut z = vec![0.; n * OUTPUT];
     let mut values = vec![0.; n * VALUES];

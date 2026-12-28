@@ -4,6 +4,13 @@
 // https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine/adjoint.py
 // A controller only carries the state and acceleration, never the solver
 // scratch. Reissue the producer on the backward pass for the same state.
+{% if pair_launch.threads != [32,32] or pair_launch.workers_per_world != [32,32] %}
+{{ fail("A sensitivity interval uses one cooperative warp per system and step") }}
+{% endif %}
+{% macro interval_bounds(stage) -%}
+{% set minimum = pair_launch.min_blocks_per_sm[stage] -%}
+__launch_bounds__(32{% if minimum %},{{ minimum }}{% endif %})
+{%- endmacro %}
 namespace rumoca_pyramid {
 using System = Layout<RmcExchange>;
 static_assert(System::compact && bodies <= 32);
@@ -42,7 +49,7 @@ __device__ __forceinline__ void finishStage(bool valid,int* status,int stage) {
     const bool failed=__any_sync(mask,!valid);
     if(failed && !threadIdx.x) status[blockIdx.x]=stage;
 }
-extern "C" __global__ void __launch_bounds__(32)
+extern "C" __global__ void {{ interval_bounds(0) }}
 {{ model_name }}_system(const Sample* inputs,RmcExchange* systems,int* status,unsigned tick,unsigned mode) {
     if(tick && status[blockIdx.x]) return;
     const auto& x=inputs[blockIdx.x];
@@ -50,7 +57,7 @@ extern "C" __global__ void __launch_bounds__(32)
     const bool failed=__any_sync(mask,error);
     if(!threadIdx.x) status[blockIdx.x]=failed;
 }
-extern "C" __global__ void __launch_bounds__(32)
+extern "C" __global__ void {{ interval_bounds(1) }}
 {{ model_name }}_step(const Sample* inputs,RmcExchange* systems,Step* steps,int* status,Sample* continuation) {
     if(status[blockIdx.x]) return;
     const auto& x=inputs[blockIdx.x];
