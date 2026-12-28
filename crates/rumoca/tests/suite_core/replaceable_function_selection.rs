@@ -57,6 +57,119 @@ fn assert_values(source: &str, model: &str, expected: &[(&str, f64)]) {
     }
 }
 
+/// The nested package inherits its provider through the package used
+/// to name it. Both the short class and the body call the same member.
+const PROVIDERS: &str = r#"
+partial package Provider
+  replaceable partial function read
+    input Real x;
+    output Real y;
+  end read;
+end Provider;
+package First
+  extends Provider;
+  redeclare function extends read
+  algorithm
+    y := x + 1;
+  end read;
+end First;
+package Second
+  extends Provider;
+  redeclare function extends read
+  algorithm
+    y := x + 2;
+  end read;
+end Second;
+package Library
+  replaceable package Backend = First constrainedby Provider;
+  package Reader
+    function read = Backend.read;
+    function wrapped
+      input Real x;
+      output Real y;
+    algorithm
+      y := Backend.read(x);
+    end wrapped;
+    function again
+      input Real x;
+      output Real y;
+    algorithm
+      y := read(x) + wrapped(x);
+    end again;
+  end Reader;
+  package Writer
+    function cross
+      input Real x;
+      output Real y;
+    algorithm
+      y := Reader.read(x) + Reader.wrapped(x);
+    end cross;
+  end Writer;
+end Library;
+package Selected = Library(redeclare package Backend = Second);
+model Members
+  package Local = Library(redeclare package Backend = Second);
+  Real a, b, c, d, e, f;
+equation
+  a = Library.Reader.read(time);
+  b = Local.Reader.read(time);
+  c = Selected.Reader.read(time);
+  d = Library.Reader.wrapped(time);
+  e = Local.Reader.wrapped(time);
+  f = Selected.Reader.wrapped(time);
+end Members;
+model Transit
+  package Local = Library(redeclare package Backend = Second);
+  Real a, b, c, d;
+equation
+  a = Local.Reader.again(time);
+  b = Local.Writer.cross(time);
+  c = Library.Reader.again(time);
+  d = Library.Writer.cross(time);
+end Transit;
+model InAlgorithm
+  package Local = Library(redeclare package Backend = Second);
+  Real a;
+algorithm
+  a := time;
+  when initial() then
+    assert(Local.Reader.read(time) > 1.5, "Wrong redeclared package");
+    assert(Library.Reader.read(time) < 1.5, "Changed default package");
+    assert(Local.Reader.wrapped(time) > 1.5, "Wrong provider in wrapper");
+  end when;
+end InAlgorithm;
+"#;
+
+#[test]
+fn nested_functions_select_the_provider_of_each_exposing_package() {
+    assert_values(
+        PROVIDERS,
+        "Members",
+        &[
+            ("a", 1.0),
+            ("b", 2.0),
+            ("c", 2.0),
+            ("d", 1.0),
+            ("e", 2.0),
+            ("f", 2.0),
+        ],
+    );
+}
+
+#[test]
+fn a_call_in_the_same_or_a_sibling_package_keeps_the_selected_provider() {
+    assert_values(
+        PROVIDERS,
+        "Transit",
+        &[("a", 4.0), ("b", 4.0), ("c", 2.0), ("d", 2.0)],
+    );
+}
+
+#[test]
+fn an_algorithm_calls_the_same_redeclared_package_as_an_equation() {
+    assert_values(PROVIDERS, "InAlgorithm", &[("a", 0.0)]);
+}
+
 /// A Heun step whose right-hand side the extending package redeclares.
 const HEUN: &str = "package P
   package Method
