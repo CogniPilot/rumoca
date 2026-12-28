@@ -72,6 +72,32 @@ unit output seeds. The 312 comparisons use a scaled tolerance of 0.00002.
 These derivatives hold the discrete feature fixed. At a tie they describe
 the chosen branch only.
 
+### Compare forward and reverse implementations of the same VJP
+
+```bash
+cargo xtask verify cuda-g1-pullback "$out/modes" --compiler "$RUMOCA" \
+    --msl "$MSL" --nvcc "$(command -v nvcc)" --worlds 2048 --tune-ad
+```
+
+The command builds both implementations, verifies them, measures the
+32 operators and compiles the scheduler's choices from `selected.toml`.
+It repeats the numerical checks on a fresh seed and times all three
+modules on the same held-out inputs. Each timing covers a complete
+seeded product. The graph includes 64 ordered launches. The test discards
+warm-ups and balances launch order across 18 measured rounds. Raw event
+times are in `fit-runs.tsv` and `validation-runs.tsv`. Variants 0, 1 and
+2 are forward, reverse and selected, respectively.
+
+To avoid changing arithmetic on a noisy tie, the deployment costs use the
+upper quartile for forward and the lower quartile for reverse. The summary
+files report medians. In `validation.tsv`, `slowdown` is the median of the
+chosen direction in its forced build divided by the faster forced median.
+`elapsed_ns` measures the separately compiled selection. Inspect both
+numbers to distinguish selection errors from changes in generated code.
+The inputs exercise smooth domains and the timings isolate individual
+operators. A fused control interval has a different call table, memory
+footprint and execution profile. Measure it separately.
+
 ### Constrained step and control interval
 
 For the next check the compiler builds [G1Sensitivity](../G1Sensitivity.mo)

@@ -7,16 +7,22 @@ use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path};
 use toml::{Table, Value};
 
+fn deployment_tables(overrides: &Table) -> bool {
+    !overrides.is_empty()
+        && overrides
+            .keys()
+            .all(|key| matches!(key.as_str(), "cuda_maps" | "differentiation"))
+}
+
 /// The task uses individual device calls without a split physics launch.
 pub(super) fn task_policy(target: &Path, deployment: &Path) -> Result<()> {
     let overrides: Table = fs::read_to_string(deployment)?.parse()?;
     ensure!(
-        overrides.len() == 1
+        deployment_tables(&overrides)
             && overrides
                 .get("cuda_maps")
-                .and_then(Value::as_table)
-                .is_some_and(|v| !v.contains_key("pair")),
-        "task deployment requires a [cuda_maps] policy without a split pair"
+                .is_none_or(|value| value.as_table().is_some_and(|v| !v.contains_key("pair"))),
+        "task deployment accepts [differentiation] and [cuda_maps] without a split pair"
     );
     let path = target.join("target.toml");
     let mut manifest: Table = fs::read_to_string(&path)?.parse()?;
@@ -115,12 +121,12 @@ pub(super) fn stage(
     if let Some(path) = args.deployment {
         let overrides: Table = fs::read_to_string(path)?.parse()?;
         ensure!(
-            overrides.len() == 1
+            deployment_tables(&overrides)
                 && overrides
                     .get("cuda_maps")
                     .and_then(Value::as_table)
                     .is_some_and(|v| v.contains_key("pair")),
-            "ordered split deployment requires only a [cuda_maps.pair] policy"
+            "ordered split deployment requires [cuda_maps.pair] and accepts [differentiation]"
         );
         manifest.extend(overrides);
     }

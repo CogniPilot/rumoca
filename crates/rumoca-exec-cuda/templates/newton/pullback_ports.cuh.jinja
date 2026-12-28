@@ -16,6 +16,22 @@
   {%- endfor %}
   {%- set width.y = owner.inputs[-1].scalar_count %}
 extern "C" {
+    {%- if time_products|default(false) %}
+__device__ __constant__ unsigned rmc_product_{{ name }}_layout[2] = { {{ owner.id }}, {{ 1 if owner.ad_mode == "forward" else 2 }} };
+// Time just the requested product. Keep the independent primal replay,
+// finite differences and any task-specific checks outside this kernel.
+__global__ void rmc_product_{{ name }}(const float* input, float* output, unsigned* status, unsigned worlds) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=worlds) return;
+    const float* x=input+i*{{ width.x + width.y }}u;
+    float* y=output+i*{{ width.x + width.y }}u;
+    {% set off = namespace(k=0) %}
+    const void* in[]={ {% for arg in owner.inputs %}x+{{ off.k }}, {% set off.k=off.k+arg.scalar_count %}{% endfor %} };
+    {% set off.k=0 %}
+    void* out[]={ {% for arg in owner.outputs %}y+{{ off.k }}, {% set off.k=off.k+arg.value_type.scalar_count %}{% endfor %} };
+    status[i]=rumoca_pure_reverse_{{ owner.id }}(in,out,nullptr);
+}
+    {%- endif %}
 __device__ __constant__ unsigned rmc_vjp_{{ name }}_layout[2] = { {{ width.x }}, {{ width.y }} };
 __global__ void rmc_vjp_{{ name }}(const float* input, float* output, unsigned* status, unsigned worlds) {
     const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;

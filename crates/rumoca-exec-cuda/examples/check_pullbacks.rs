@@ -13,13 +13,15 @@ use rumoca_exec_cuda::{
 use std::{env, error::Error, path::Path};
 
 mod contact_check;
+mod pullback_probe;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const CALIBRATION_SEED: u32 = 7919;
 const POINTS: usize = 13;
 const H: f32 = 1. / 256.;
 const BLOCK: u32 = 64;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Layout {
     x: usize,
     y: usize,
@@ -46,19 +48,24 @@ impl Layout {
         })
     }
 
-    fn samples(self, name: &str) -> Vec<f32> {
-        // Dyadic steps, same data for either replay. The differential test
-        // uses smooth operands away from reciprocal poles and activation kinks.
-        let mut state = 7919_u32;
-        let mut next = || {
+    fn points(self, name: &str, mut state: u32, count: usize) -> impl Iterator<Item = Vec<f32>> {
+        // Dyadic steps and smooth operands away from reciprocal poles.
+
+        let mut next = move || {
             state = state.wrapping_mul(1664525).wrapping_add(1013904223);
             (state >> 21) as f32 / 2048.
         };
-        let mut rows = vec![];
-        for row in 0..POINTS {
+        (0..count).map(move |row| {
             let mut point: Vec<_> = (0..self.x).map(|_| 0.25 + 0.5 * next()).collect();
             prepare_point(name, row, &mut point);
             point.extend((0..self.y).map(|_| next() * 2. - 1.));
+            point
+        })
+    }
+
+    fn samples(self, name: &str, seed: u32) -> Vec<f32> {
+        let mut rows = vec![];
+        for mut point in self.points(name, seed, POINTS) {
             rows.extend_from_slice(&point);
             for j in 0..self.x {
                 point[j] += H;
@@ -205,10 +212,10 @@ fn run_twice(
     Ok(previous)
 }
 
-fn check(driver: &CudaDriver, module: CUmodule, name: &str) -> Result<()> {
+fn check(driver: &CudaDriver, module: CUmodule, name: &str, seed: u32) -> Result<()> {
     let entry = format!("rmc_vjp_{name}");
     let dims = Layout::of(driver, module, &entry)?;
-    let data = dims.samples(name);
+    let data = dims.samples(name, seed);
     let rows = data.len() / (dims.x + dims.y);
     let results = run_twice(
         driver,
@@ -229,6 +236,9 @@ fn check(driver: &CudaDriver, module: CUmodule, name: &str) -> Result<()> {
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let path = args.next().ok_or("missing cubin")?;
+    if path == "--identify" || path == "--validate" {
+        return pullback_probe::run(args, path == "--validate");
+    }
     let names: Vec<_> = args.collect();
     if names.is_empty() {
         return Err("expected operator names".into());
@@ -237,7 +247,8 @@ fn main() -> Result<()> {
     driver.in_context(|| {
         let module = driver.load_cubin(Path::new(&path))?;
         for name in names {
-            check(&driver, module, &name).map_err(|e| format!("{name} failed: {e}"))?;
+            check(&driver, module, &name, CALIBRATION_SEED)
+                .map_err(|e| format!("{name} failed: {e}"))?;
         }
         contact_check::check(&driver, module)
     })
@@ -250,7 +261,7 @@ mod tests {
     #[test]
     fn seeded_linear_check_rejects_wrong_direction_or_nonfinite_and_truncated_replay() {
         let layout = Layout { x: 2, y: 2 };
-        let inputs = layout.samples("LINEAR");
+        let inputs = layout.samples("LINEAR", CALIBRATION_SEED);
         let mut rows = Vec::new();
         for p in inputs.as_chunks::<4>().0 {
             let (a, b) = (p[0] + 2. * p[1], -p[1]);
