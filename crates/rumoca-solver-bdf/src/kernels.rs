@@ -35,6 +35,42 @@ pub(super) fn grid_step(y: [f64; 2]) -> [f64; 1] {
 }
 
 #[inline]
+pub(super) fn supported_growth(y: [f64; 5]) -> [f64; 1] {
+    #[allow(dead_code, unused_parens)]
+    #[inline]
+    fn rumoca_real_min(a: f64, b: f64) -> f64 {
+        (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a < b)) { a } else { b }) })
+    }
+    #[allow(dead_code, unused_parens)]
+    #[inline]
+    fn rumoca_real_max(a: f64, b: f64) -> f64 {
+        (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a > b)) { a } else { b }) })
+    }
+    let mut __out = [0.0; 5];
+    let __r0: f64 = y[0];
+    let __r1: f64 = y[1];
+    let __r2: f64 = y[2];
+    let __r3: f64 = y[3];
+    let __r4: f64 = y[4];
+    let __r5: f64 = 1.0;
+    let __r6: f64 = __r0 - __r1;
+    let __r7: f64 = __r4 * __r2;
+    let __r8: f64 = __r6 / __r7;
+    let __r9: f64 = rumoca_real_max(__r5, __r8);
+    let __r10: f64 = rumoca_real_min(__r3, __r9);
+    let __r11: f64 = 0.0;
+    let __r12: f64 = 0.0;
+    let __r13: f64 = 0.0;
+    let __r14: f64 = 0.0;
+    __out[0] = __r10;
+    __out[1] = __r11;
+    __out[2] = __r12;
+    __out[3] = __r13;
+    __out[4] = __r14;
+    [__out[0]]
+}
+
+#[inline]
 pub(super) fn step_factor(y: [f64; 4]) -> [f64; 1] {
     #[allow(dead_code, unused_parens)]
     #[inline]
@@ -825,6 +861,43 @@ pub(super) fn start_grid(y: [f64; 4]) -> [f64; 3] {
 }
 
 #[inline]
+pub(super) fn tangent_probe(y: [f64; 5]) -> [f64; 1] {
+    let mut __out = [0.0; 5];
+    let __r0: f64 = y[0];
+    let __r1: f64 = y[1];
+    let __r2: f64 = y[2];
+    let __r3: f64 = y[3];
+    let __r4: f64 = y[4];
+    let __r5: f64 = __r2.sqrt();
+    let __r6: f64 = __r1 * __r5;
+    let __r7: f64 = 1.0;
+    let __r8: f64 = if __r6 < __r7 { 1.0 } else { 0.0 };
+    let __r9: f64 = if __r8 == 0.0 { 1.0 } else { 0.0 };
+    let __r10: f64 = 0.0;
+    let __r11: f64 = y[0];
+    let __r12: f64 = y[4];
+    let __r13: f64 = __r11 * __r12;
+    let __r14: f64 = y[3];
+    let __r15: f64 = __r13 * __r14;
+    let __r16: f64 = 1.0;
+    let __r17: f64 = if __r15 > __r16 { 1.0 } else { 0.0 };
+    let __r18: f64 = if __r9 != 0.0 { __r17 } else { __r10 };
+    let __r19: f64 = 0.0;
+    let __r20: f64 = __r11 * __r12;
+    let __r21: f64 = if __r18 != 0.0 { __r20 } else { __r19 };
+    let __r22: f64 = 0.0;
+    let __r23: f64 = 0.0;
+    let __r24: f64 = 0.0;
+    let __r25: f64 = 0.0;
+    __out[0] = __r21;
+    __out[1] = __r22;
+    __out[2] = __r23;
+    __out[3] = __r24;
+    __out[4] = __r25;
+    [__out[0]]
+}
+
+#[inline]
 pub(super) fn curvature_grid(y: [f64; 4]) -> [f64; 1] {
     #[allow(dead_code, unused_parens)]
     #[inline]
@@ -1027,6 +1100,18 @@ pub(super) fn starter_differences(y: [f64; 4]) -> [f64; 2] {
     __out[2] = __r6;
     __out[3] = __r7;
     [__out[0], __out[1]]
+}
+
+#[inline]
+pub(super) fn anchored_curvature(y: [f64; 2]) -> [f64; 1] {
+    let mut __out = [0.0; 2];
+    let __r0: f64 = y[0];
+    let __r1: f64 = y[1];
+    let __r2: f64 = __r0 + __r1;
+    let __r3: f64 = 0.0;
+    __out[0] = __r2;
+    __out[1] = __r3;
+    [__out[0]]
 }
 
 #[inline]

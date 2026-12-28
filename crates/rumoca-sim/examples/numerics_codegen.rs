@@ -99,6 +99,12 @@ fn backward_differences() -> &'static [Entry<'static>] {
     &[
         ("order_threshold", 2, 1, "{B.orderThreshold(x[1],x[2])}"),
         ("grid_step", 2, 1, "{B.gridStep(x[1],x[2])}"),
+        (
+            "supported_growth",
+            5,
+            1,
+            "{B.supportedGrowth(x[1],x[2],x[3],x[4],x[5])}",
+        ),
         ("step_factor", 4, 1, "{B.stepFactor(x[1],x[2],x[3],x[4])}"),
         (
             "error_margin_factor",
@@ -177,6 +183,12 @@ fn backward_differences() -> &'static [Entry<'static>] {
         ("probe_limit", 4, 1, "{B.probeLimit(x[1],x[2],x[3],x[4])}"),
         ("start_grid", 4, 3, "B.startGrid(x[1],x[2],x[3],x[4])"),
         (
+            "tangent_probe",
+            5,
+            1,
+            "{B.tangentProbe(x[1],x[2],x[3],x[4],x[5])}",
+        ),
+        (
             "curvature_grid",
             4,
             1,
@@ -199,6 +211,12 @@ fn backward_differences() -> &'static [Entry<'static>] {
             4,
             2,
             "B.starterDifferences(x[1],x[2],x[3],x[4])",
+        ),
+        (
+            "anchored_curvature",
+            2,
+            1,
+            "{B.anchoredCurvature(x[1],x[2])}",
         ),
         ("growth_limit", 4, 1, "{B.growthLimit(x[1],x[2],x[3],x[4])}"),
         ("chord_tail_limit", 1, 1, "{B.chordTailLimit(x[1])}"),

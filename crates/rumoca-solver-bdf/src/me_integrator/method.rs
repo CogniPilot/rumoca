@@ -6,7 +6,7 @@ use super::{
     MeIntegrationError, MeNumericalFailure, MeStepCandidate, Settings, accepted_step_roundoff,
     decay::Series,
     equations::{Equations, Failure, Source, Trial},
-    history::{Differences, History, Order, Step},
+    history::{Differences, History, Order, Step, Update},
     kernels,
     newton::{Newton, Problem},
     numerical, try_copy,
@@ -30,6 +30,8 @@ pub(super) struct Method {
     rhs: Vec<f64>,
     pub(super) next: Proposal,
     startup: Startup,
+    /// Left edge of the available history after resolving a rapid transient.
+    rapid_origin: Option<f64>,
     growth: Growth,
 }
 
@@ -105,6 +107,7 @@ impl Method {
             settings,
             next,
             startup: Startup::Probe(None),
+            rapid_origin: None,
             growth: Growth::Spacing(1.0),
             history: History::new(width),
             table: Differences::new(width),
@@ -244,8 +247,14 @@ impl Method {
         if error > 1.0 {
             return Ok(error);
         }
+        let update = if step.order == Order::SECOND && self.rapid_origin == Some(self.history.time)
+        {
+            Update::AnchoredQuadratic
+        } else {
+            Update::Differences(step.order)
+        };
         self.table.extend(
-            step.order,
+            update,
             solved,
             delta,
             &mut self.sample_state,
@@ -328,6 +337,15 @@ impl Method {
                 chosen = candidate;
                 factor = alternate;
             }
+        }
+        if let Some(origin) = self.rapid_origin {
+            [factor] = kernels::supported_growth([
+                self.history.time,
+                origin,
+                step.h,
+                factor,
+                chosen.index() as f64,
+            ]);
         }
         Proposal {
             order: chosen,

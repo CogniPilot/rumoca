@@ -56,6 +56,13 @@ equation
     and max(abs(DE.BackwardDifferences.startGrid(1,0,1e-6,3)-{1,0.5,0})) < 1e-14
     and max(abs(DE.BackwardDifferences.startGrid(1,5000,1e-6,3)-{0.01,1,0})) < 1e-14,
     "Only a resolved nonzero rate increment can propose a bounded quadratic trial");
+  assert(abs(DE.BackwardDifferences.tangentProbe(0.01,5000,1e-6,2e5,0.001)-1e-5) < 1e-14
+    and abs(DE.BackwardDifferences.tangentProbe(0.01,5000,1e-6,5e4,0.001)) < 1e-14
+    and abs(DE.BackwardDifferences.tangentProbe(0.01,100,1e-6,2e5,0.001)) < 1e-14,
+    "Reprobe only when the increment is unresolved and sensitive to correction error");
+  assert(abs(DE.BackwardDifferences.supportedGrowth(10,7,0.5,5,3)-2) < 1e-14
+    and abs(DE.BackwardDifferences.supportedGrowth(10,7,0.5,1.5,3)-1.5) < 1e-14,
+    "The oldest backward node after regridding must follow the restart");
   assert(abs(DE.BackwardDifferences.curvatureGrid(1,8,3,1)-0.5) < 1e-14
     and abs(DE.BackwardDifferences.curvatureGrid(1,8,3,0.25)-3) < 1e-14
     and abs(DE.BackwardDifferences.curvatureGrid(1,0,0,2)) < 1e-14,
@@ -69,6 +76,8 @@ equation
     "A fixed error margin carries first-order damping to higher orders");
   assert(max(abs(DE.BackwardDifferences.starterDifferences(0.5,0.25,3,4)-{1,1})) < 1e-14,
     "The startup polynomial preserves the initial slope when changing grid spacing");
+  assert(abs(2.25 - 0.5*DE.BackwardDifferences.anchoredCurvature(1.25,0.25) - 1.5) < 1e-14,
+    "Correcting a quadratic start must preserve the left derivative");
   assert(DE.BackwardDifferences.growthLimit(8,1,2,1) == 0.0625
     and DE.BackwardDifferences.growthLimit(8,3,4,1) == 0
     and DE.BackwardDifferences.growthLimit(8,0,0,5) == 0,

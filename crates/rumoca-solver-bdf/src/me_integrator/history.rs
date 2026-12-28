@@ -51,6 +51,13 @@ pub(super) struct Step {
     pub(super) order: Order,
 }
 
+/// The initial quadratic has a known left derivative. Later polynomials
+/// are determined by the history of accepted states.
+pub(super) enum Update {
+    Differences(Order),
+    AnchoredQuadratic,
+}
+
 /// D[0] is the state. The two differences above the current order are
 /// retained for adjacent-order error estimates.
 type Row = [f64; WEIGHTS.len() + 3];
@@ -252,12 +259,16 @@ impl Differences {
     /// polynomial and its derivative for the independent ODE defect check.
     pub(super) fn extend(
         &mut self,
-        order: Order,
+        update: Update,
         states: &[f64],
         delta: &[f64],
         midpoint: &mut [f64],
         midpoint_rate: &mut [f64],
     ) -> Trial<()> {
+        let order = match update {
+            Update::Differences(order) => order,
+            Update::AnchoredQuadratic => Order::SECOND,
+        };
         let k = order.index();
         let weights = basis(k, -0.5);
         for (i, row) in self.rows.iter_mut().enumerate() {
@@ -266,6 +277,9 @@ impl Differences {
             row[k + 1] = delta[i];
             for j in (1..=k).rev() {
                 row[j] += row[j + 1];
+            }
+            if let Update::AnchoredQuadratic = update {
+                [row[2]] = kernels::anchored_curvature([row[2], delta[i]]);
             }
             row[0] = states[i];
             midpoint[i] = interpolate(left, row, &weights, order, 0.5);

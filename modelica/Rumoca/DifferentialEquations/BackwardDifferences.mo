@@ -70,6 +70,19 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     width := h*(if ratio >= 1.25 then ratio else 1);
   end gridStep;
 
+  function supportedGrowth "Keep the backward grid inside the current smooth interval"
+    input Real t;
+    input Real restart;
+    input Real h;
+    input Real ratio;
+    input Real order;
+    output Real growth;
+  algorithm
+    // Regridding a degree k polynomial needs nodes back to t-k*growth*h.
+    // During a rapid start the extrapolation beyond the restart is unreliable.
+    growth := min(ratio,max(1,(t-restart)/(order*h)));
+  end supportedGrowth;
+
   function basis "Next Newton basis polynomial and its derivative in units of h"
     input Real theta "Coordinate measured from the most recent sample in steps";
     input Real j "One-based degree";
@@ -322,6 +335,33 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     proposal := {grid[1],grid[2]};
   end firstStep;
 
+  function probeResolved "Can the Euler increment estimate local curvature?"
+    input Real change;
+    input Real rtol;
+    output Boolean resolved;
+  algorithm
+    // The relative increment is change*rtol. Compare it to the geometric
+    // mean of rtol and one.
+    resolved := change*sqrt(rtol) < 1;
+  end probeResolved;
+
+  function tangentProbe "Reprobe inside a rapid transient before seeding the differences"
+    input Real linear "Proposed first-order spacing";
+    input Real change;
+    input Real rtol;
+    input Real jacobianNorm;
+    input Real correction "Newton correction budget in local error units";
+    output Real width;
+  algorithm
+    // An uncertainty of one correction budget can change the Euler
+    // displacement by at most linear*jacobianNorm*correction error units.
+    // Reprobe only if this could exhaust the step budget. The measured
+    // change is O(h^2), so scaling the linear step by the correction
+    // budget targets half its square in weighted error units.
+    width := if not probeResolved(change,rtol) and linear*correction*jacobianNorm > 1
+      then linear*correction else 0;
+  end tangentProbe;
+
   function startGrid "Choose a first-order grid and an optional quadratic trial"
     input Real probe "Spacing of the forward Euler probe";
     input Real change "Weighted norm of probe times the rate increment";
@@ -334,12 +374,10 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     Real linear;
     Real h;
   algorithm
-    // The increment is measured in error weights. Its relative size is
-    // change*rtol. Compare it to the geometric mean of rtol and one.
     // On a resolved probe, limit the accumulated error of the first-order
     // steps and damp growth while the higher differences become reliable.
     // A probe spanning a rapid transient retains the full local controller.
-    resolved := change*sqrt(rtol) < 1;
+    resolved := probeResolved(change,rtol);
     budget := if resolved then 0.05 else 0.5;
     linear := probe*sqrt(budget/max(budget,change));
     // For a smooth solution the second difference is O(h^2). At the
@@ -420,6 +458,17 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     // acceleration (probeRate-rate)/probe, even on a shortened grid.
     differences := {h*rate-0.5*d2,d2};
   end starterDifferences;
+
+  function anchoredCurvature "Keep the left derivative when correcting a quadratic start"
+    input Real second "Updated second difference";
+    input Real correction "Implicit endpoint correction";
+    output Real anchored;
+  algorithm
+    // At the left endpoint h*P' = D1 - D2/2. The standard update
+    // added the correction to both differences. Add it once more to
+    // D2 so the correction to P is proportional to (t-t0)^2.
+    anchored := second+correction;
+  end anchoredCurvature;
 
   function growthLimit "Step bound for an isolated positive Jacobian mode"
     input Real diagonal(min=0) "Largest positive diagonal entry d";

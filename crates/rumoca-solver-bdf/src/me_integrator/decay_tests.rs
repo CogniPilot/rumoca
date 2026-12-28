@@ -1,5 +1,5 @@
 use super::{
-    MeIntegrationError,
+    MeIntegrationError, accepted_step_roundoff,
     equations::{Failure, Source, Trial},
     tests::{Experiment, Scalar},
 };
@@ -205,6 +205,72 @@ fn a_probe_inconsistent_with_the_jacobian_does_not_attempt_a_long_extrapolation(
     );
     run.advance(0.01).unwrap();
     assert!(!run.method.history.has_series());
+}
+
+struct DampedOscillator;
+
+impl Source for DampedOscillator {
+    fn rhs(&self, t: f64, x: &[f64], out: &mut [f64]) -> Trial<()> {
+        self.product(t, x, x, out)?;
+        out[0] += 1.0;
+        Ok(())
+    }
+
+    fn product(&self, _: f64, _: &[f64], v: &[f64], out: &mut [f64]) -> Trial<()> {
+        out[0] = -1e4 * v[0] - 1e9 * v[1];
+        out[1] = v[0];
+        Ok(())
+    }
+}
+
+#[test]
+fn a_fast_oscillator_starting_from_rest_preserves_the_initial_tangent() {
+    let mut run = oscillator();
+    for start in [0.0, 0.1] {
+        run.reset(start, &[0.0; 2]);
+        let end = start + 0.01;
+        run.advance(end).unwrap();
+        // Initial velocity is zero and acceleration is one. A straight
+        // chord gives the displacement a spurious nonzero initial slope,
+        // even when the endpoint is within the absolute tolerance.
+        let dt = 1e-10;
+        let displacement = run.sample(start + dt)[1];
+        assert!(
+            (displacement / (dt * dt) - 0.5).abs() < 0.01,
+            "{displacement:e}"
+        );
+    }
+}
+
+fn oscillator() -> Experiment<DampedOscillator> {
+    Experiment::new(
+        DampedOscillator,
+        0.01,
+        1e-8,
+        &[0.0; 2],
+        &[vec![0, 1], vec![0]],
+    )
+}
+
+#[test]
+fn growing_the_grid_after_a_rapid_restart_does_not_cross_the_restart() {
+    let mut run = oscillator();
+    let restart = 0.1;
+    run.reset(restart, &[0.0; 2]);
+    let end = restart + 0.01;
+    let mut grew = false;
+    for _ in 0..24 {
+        let t = run.method.history.time;
+        let accepted = run.advance(end).unwrap().accepted_time();
+        let next = run.method.next;
+        let roundoff = accepted_step_roundoff(t, accepted - t);
+        if next.h > accepted - t + roundoff {
+            grew = true;
+            let oldest = accepted - next.order.index() as f64 * next.h;
+            assert!(oldest >= restart - roundoff);
+        }
+    }
+    assert!(grew);
 }
 
 #[test]
