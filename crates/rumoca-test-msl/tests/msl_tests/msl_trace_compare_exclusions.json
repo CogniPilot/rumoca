@@ -106,27 +106,6 @@
         ],
         "artifact": "msl:Modelica.Electrical.Batteries.Examples.CCCV_StackRC"
       }
-    },
-    {
-      "model_name": "Modelica.Blocks.Examples.Noise.ActuatorWithNoise",
-      "kind": "comparator_limitation",
-      "reason": "The non-high channels are quantities that jump at events, and both traces carry the same values at the same instants. gearbox.a_rel is the relative acceleration across the gear's elastic backlash: it jumps whenever the contact switches, and each program stores the jump only in the row at its event instant. OMC a96aa1a-cmake at the reference's own settings stores the same large values as Rumoca at the same instants to four or five digits, and stores further spikes of its own (1085 at 2.745 s, 862 at 7.14 s) at instants where it catches a contact impact part-way that Rumoca's row shows completed. The channel's scale is the reference's 5 to 95 percent range, 0.00106, so one such row decides the score. The loss power of the stop (elastoGap.lossPower) is made from the same jumping quantities. The minor channels are the rotor displacement angle, an angle wrapped to plus or minus pi that jumps between 0 and plus or minus pi about 1500 times in the 8 s run; the two traces agree on it modulo 2 pi at every instant both store, and differ only in which jump rows each stores, which linear interpolation between rows turns into an integral error. The drive's random input is identical in both runs and the positions and torques agree, so pointwise comparison is non-identifying for these event-local observables.",
-      "evidence": {
-        "facts": [
-          "702/8/3 channels (high/minor/deviating) of 713, 3 severe, all 713 initial conditions high; 11 states on both sides, 8 of them the same variables (hosted run 52075576780, commit bc5151632a0935dfc59717e59d483333bfb48f5b)",
-          "the ten worst channels: gearbox.a_rel and gearbox.elastoBacklash.a_rel score 0.999 (mean error 0.718 against a reference range of 0.00106), elastoGap.lossPower 0.973, six names of the rotor displacement angle 0.089 (mean error 0.617 rad on a range of 6.28 rad), elastoGap.v_rel 0.080; the eighth minor channel is not among the ten the report keeps",
-          "OMC ran dassl at tolerance 1e-05 with 800 intervals to stop time 8 s; the comparisons below use a local rerun of the same OMC with the same settings and a local Rumoca run of the same commit at tolerance 1e-05, because the hosted run keeps no traces",
-          "gearbox.a_rel, OMC / Rumoca: 29826.5 / 29827 at t = 0.00026953 s; -0.25081 / -0.250809 at 0.0316291 s; -0.25072 / -0.250711 at 7.07031 s; -0.25066 / -0.250667 at 7.40545 s; the row before each of these is about -0.0004 in both",
-          "OMC alone stores gearbox.a_rel = 1085.3 at 2.745 s, 862.3 at 7.14 s and 103.2 at 6.7585 s, each in one row at an event instant; at 2.745 s OMC has gearbox.w_rel = -3.5e-6 and 113 microseconds later 8.2e-8, which is Rumoca's value at 2.745 s; phi_rel agrees to 8 digits and the torque is 33.33 in both",
-          "OMC on a 1 microsecond output grid, tolerance 1e-06 and 1e-08 alike to 4 digits: the first contact at 0.0002696 s is followed by an impact in which a_rel falls to -1.578e6 within 7 microseconds while w_rel goes from 7.17 to 0; the 0.01 s grid of the reference stores none of it",
-          "rows paired at the 1603 times present in both traces: motor.uniformNoise.y is identical at all of them; every channel except a_rel differs by more than 0.1 of its scale at no more than 12 of the 1601 noise sample instants (median difference 3e-6 to 3e-4 of scale), the largest of them at 2.745 s, 7.14 s, 3.015 s or in the first 15 ms; a_rel differs by more than 1e-4 at 284 of them, and its median difference over all 1601 is 1.6e-5",
-          "motor.rotorDisplacementAngle.rotorDisplacementAngle at the 3216 Rumoca rows that have an OMC row at the same time: mean difference modulo 2 pi 5.8e-5 rad, 4 rows above 0.01 rad (all where the voltage phasor it is the angle of is below 0.03), none above 0.5 rad",
-          "the same angle jumps by more than 3 rad 1560 times in OMC's trace (6981 rows) and 1429 times in Rumoca's (3972 rows); integrating the difference of the two linearly interpolated traces over the run gives a mean of 0.596 rad, the size the gate reports",
-          "one model, one tolerance and one local Rumoca run; which of the two programs stores the complete set of jump rows was not determined"
-        ],
-        "artifact": "msl:Modelica.Blocks.Examples.Noise.ActuatorWithNoise"
-      },
-      "retired_by": "event_instant_alignment"
     }
   ]
 }

@@ -330,6 +330,7 @@ fn verified_reference_recoveries_return_only_strict_high_models_to_comparison() 
         MSL_QUALITY_GATE_VERSION,
     );
     for (version, before, after) in [
+        (42, 8, 7),
         (41, 9, 8),
         (40, 12, 9),
         (39, 13, 12),
