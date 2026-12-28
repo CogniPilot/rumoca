@@ -30,12 +30,11 @@ impl Selection {
                 let (index, geom) = self.primitive(tree, name, kind)?;
                 ensure!(!geom.has_attribute("fromto"), "expand fromto on {name}");
                 let size = numbers(attr(geom, "size")?)?;
-                let [x, y, z] = DMat3::from_quat(rotation(geom)?).to_cols_array_2d();
+                let columns = DMat3::from_quat(rotation(geom)?).to_cols_array_2d();
                 let is_box = kind == "box";
                 sizes.push(dimensions(is_box, &size).with_context(|| name.clone())?);
                 positions.push(xyz(geom)?);
-                // Rows map owner to shape. MJCF uses local Z, ECS capsules use local X.
-                frames.push(if is_box { [x, y, z] } else { [z, x, y] });
+                frames.push(shell_frame(is_box, columns));
                 boxes.push(is_box);
                 links.push(index);
             }
@@ -76,6 +75,11 @@ impl Selection {
         );
         Ok((index + 1, geom))
     }
+}
+
+/// Rows map owner to shape. MJCF uses local Z, ECS capsules use local X.
+fn shell_frame(is_box: bool, [x, y, z]: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    if is_box { [x, y, z] } else { [z, x, y] }
 }
 
 fn dimensions(is_box: bool, size: &[f64]) -> Result<[f64; 3]> {
