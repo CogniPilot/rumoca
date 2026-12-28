@@ -9,7 +9,10 @@
 
 use std::io::Read;
 
+pub mod level4;
 pub mod level4_write;
+#[cfg(test)]
+mod tests;
 
 /// One rank-2 real numeric MAT variable.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,7 +63,7 @@ pub fn read_matrix(bytes: &[u8], name: &str) -> Result<MatMatrix, MatError> {
     match level5_endian(bytes) {
         Some(Level5::V5(endian)) => read_level5(&bytes[HEADER_LEN..], endian, name),
         Some(Level5::Hdf5) => Err(MatError::Hdf5),
-        None => read_level4(bytes, name),
+        None => level4::read_matrix(bytes, name),
     }
 }
 
@@ -272,110 +275,3 @@ fn level5_values(element: &Element<'_>, endian: Endian) -> Result<Vec<f64>, MatE
         })
         .collect())
 }
-
-/// One level 4 matrix header: `MOPT` type, extents, imaginary flag, and the
-/// name length including its terminating NUL.
-struct Level4Header {
-    endian: Endian,
-    precision: u32,
-    text_or_sparse: bool,
-    rows: usize,
-    cols: usize,
-    complex: bool,
-    name_len: usize,
-}
-
-const LEVEL4_HEADER_LEN: usize = 20;
-
-fn level4_header(bytes: &[u8]) -> Result<Level4Header, MatError> {
-    let words = bytes.get(..LEVEL4_HEADER_LEN).ok_or(MatError::Malformed)?;
-    // The `M` digit of `MOPT` names the byte order; a type read in the wrong
-    // order is not a valid `MOPT` value.
-    let endian = [Endian::Little, Endian::Big]
-        .into_iter()
-        .find(|endian| {
-            endian
-                .u32(words)
-                .is_some_and(|mopt| mopt < 2000 && (mopt / 100) % 10 == 0)
-        })
-        .ok_or(MatError::Malformed)?;
-    let word = |index: usize| {
-        endian
-            .u32(&words[index * 4..])
-            .map(|value| value as usize)
-            .ok_or(MatError::Malformed)
-    };
-    let mopt = word(0)?;
-    let precision = (mopt / 10 % 10) as u32;
-    if precision > 5 {
-        return Err(MatError::Malformed);
-    }
-    Ok(Level4Header {
-        endian,
-        precision,
-        text_or_sparse: mopt % 10 != 0,
-        rows: word(1)?,
-        cols: word(2)?,
-        complex: word(3)? != 0,
-        name_len: word(4)?,
-    })
-}
-
-fn read_level4(mut bytes: &[u8], name: &str) -> Result<MatMatrix, MatError> {
-    while !bytes.is_empty() {
-        let header = level4_header(bytes)?;
-        let name_start = LEVEL4_HEADER_LEN;
-        // Every extent is read from the file, so each offset is checked
-        // arithmetic: a header whose sizes overflow is malformed.
-        let data_start = name_start
-            .checked_add(header.name_len)
-            .ok_or(MatError::Malformed)?;
-        let stored_name = bytes
-            .get(name_start..data_start)
-            .ok_or(MatError::Malformed)?;
-        let stored_name = stored_name.split(|byte| *byte == 0).next().unwrap_or(&[]);
-        let width = [8, 4, 4, 2, 2, 1][header.precision as usize];
-        let count = header
-            .rows
-            .checked_mul(header.cols)
-            .ok_or(MatError::Malformed)?;
-        let real_len = count.checked_mul(width).ok_or(MatError::Malformed)?;
-        let data_len = real_len
-            .checked_mul(if header.complex { 2 } else { 1 })
-            .ok_or(MatError::Malformed)?;
-        let data_end = data_start
-            .checked_add(data_len)
-            .ok_or(MatError::Malformed)?;
-        let data = bytes.get(data_start..data_end).ok_or(MatError::Malformed)?;
-        if stored_name == name.as_bytes() {
-            if header.text_or_sparse {
-                return Err(MatError::NotNumeric);
-            }
-            if header.complex {
-                return Err(MatError::Complex);
-            }
-            let endian = header.endian;
-            let column_major = data[..real_len]
-                .chunks_exact(width)
-                .map(|chunk| match header.precision {
-                    0 => f64::from_le_bytes(endian.array(chunk)),
-                    1 => f64::from(f32::from_le_bytes(endian.array(chunk))),
-                    2 => f64::from(i32::from_le_bytes(endian.array(chunk))),
-                    3 => f64::from(i16::from_le_bytes(endian.array(chunk))),
-                    4 => f64::from(u16::from_le_bytes(endian.array(chunk))),
-                    _ => f64::from(chunk[0]),
-                })
-                .collect();
-            return Ok(MatMatrix {
-                rows: header.rows,
-                cols: header.cols,
-                column_major,
-            });
-        }
-        bytes = &bytes[data_end..];
-    }
-    Err(MatError::NotFound)
-}
-
-#[cfg(test)]
-mod tests;
