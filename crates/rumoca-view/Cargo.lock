@@ -3654,6 +3654,7 @@ dependencies = [
  "rumoca-phase-solve",
  "rumoca-phase-structural",
  "rumoca-solver",
+ "rumoca-solver-bdf",
  "rumoca-solver-rk45",
  "self_cell",
  "serde",
@@ -3681,6 +3682,14 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "rumoca-solver-bdf"
+version = "0.11.1"
+dependencies = [
+ "rumoca-solver",
+ "rumoca-solver-rk45",
 ]
 
 [[package]]
