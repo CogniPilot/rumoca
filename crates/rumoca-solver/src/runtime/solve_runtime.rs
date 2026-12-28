@@ -25,8 +25,9 @@ use crate::runtime::pre_params::{
     advance_event_iteration_pre_params_in_place, event_iteration_plan_settled,
 };
 use crate::runtime::projection::{
-    ImplicitProjectionModel, ManifoldProjectionModel, project_algebraic_seed_with_plan,
-    project_algebraics_with_plan, project_algebraics_with_plan_certified,
+    ImplicitProjectionModel, ManifoldProjectionModel, SteadyStateProjection,
+    project_algebraic_seed_with_plan, project_algebraics_with_plan,
+    project_algebraics_with_plan_certified,
 };
 use crate::runtime::solve_events::{event_action_params, visible_values_with_context};
 use crate::runtime::solve_ops::write_clock_activation_params;
@@ -357,6 +358,7 @@ struct ScalarExecutionInventory {
     initialization_structural: solve::InitializationStructuralArtifacts,
     initial_scales_repeatable: bool,
     initial_coordinate_constraints: Vec<Option<usize>>,
+    steady_state_projection: Option<SteadyStateProjection>,
     algebraic_newton_caches: Vec<RefCell<crate::runtime::projection::SparseNewtonCache>>,
     /// `SolveModel::solver_variable_scales` of the runtime model, formed once.
     solver_variable_scales: Rc<[f64]>,

@@ -282,6 +282,9 @@ pub(super) fn project_initial_variables_by_plan<M: AlgebraicProjectionModel>(
         return finish_initial_projection(model, y, p, t, plan, tol, &[]);
     }
     let mut measured = Vec::new();
+    let mut pseudo_time = model
+        .steady_state_projection()
+        .map(SteadyStateProjection::start);
     for iteration in 0..ALGEBRAIC_PROJECTION_MAX_ITERS {
         measured.clear();
         seed_nonfinite_projection_values(y, &projection_indices);
@@ -300,7 +303,15 @@ pub(super) fn project_initial_variables_by_plan<M: AlgebraicProjectionModel>(
         for (block_index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
             #[cfg(rumoca_qualification)]
             let _qualification = crate::qualification::enter("initial", t, block_index, iteration);
-            match project_initial_block(model, y, p, t, block, block_index, tol)? {
+            match project_initial_block(
+                model,
+                y,
+                p,
+                t,
+                (block_index, block),
+                pseudo_time.as_mut(),
+                tol,
+            )? {
                 InitialBlockStep::Measured(scales) => measured.push(scales),
                 InitialBlockStep::Attempt(update) => {
                     // Even a sub-tolerance singleton can write new bits.
@@ -455,8 +466,8 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
     y: &mut [f64],
     p: &[f64],
     t: f64,
-    block: &solve::AlgebraicProjectionBlock,
-    block_index: usize,
+    (block_index, block): (usize, &solve::AlgebraicProjectionBlock),
+    pseudo_time: Option<&mut steady_state::PseudoTime<'_>>,
     tol: f64,
 ) -> Result<InitialBlockStep, RuntimeSolveError> {
     let changed = false;
@@ -492,7 +503,7 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
         }));
     }
     let structure = model.initial_projection_block_structure(block_index);
-    let jacobian = initial_block_jacobian(model, y, p, t, block, structure)?;
+    let mut jacobian = initial_block_jacobian(model, y, p, t, block, structure)?;
     let structure = structure.map(solve::ColoredJacobianStructure::pattern);
     let row_scales = initial_block_row_scales(
         model,
@@ -529,7 +540,9 @@ pub(super) fn project_initial_block<M: AlgebraicProjectionModel>(
             settled: false,
         }));
     }
-    let update = solve_coupled_initial_block(context, y, &selected, jacobian, &row_scales.newton)?;
+    let shifted = pseudo_time.is_some_and(|step| step.shift(block_index, &mut jacobian));
+    let update =
+        solve_coupled_initial_block(context, y, &selected, jacobian, &row_scales.newton, shifted)?;
     Ok(InitialBlockStep::Attempt(update))
 }
 
@@ -539,6 +552,7 @@ fn solve_coupled_initial_block<M: AlgebraicProjectionModel>(
     residual: &[f64],
     jacobian: BlockJacobian,
     newton_scales: &[f64],
+    shifted: bool,
 ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
     let delta = scaled_newton_delta(ScaledNewtonSystem {
         revision: None,
@@ -572,7 +586,8 @@ fn solve_coupled_initial_block<M: AlgebraicProjectionModel>(
     } else {
         newton_scales
     };
-    let update = accept_initial_block_delta(context, y, residual, delta.as_slice(), descent)?;
+    let update =
+        accept_initial_block_delta(context, y, residual, delta.as_slice(), descent, shifted)?;
     tracing::debug!(
         target: "rumoca_solver::projection",
         rows = ?context.rows,
@@ -800,6 +815,7 @@ fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
     residual: &[f64],
     delta: &[f64],
     descent: &[f64],
+    shifted: bool,
 ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
     let snapshot = y.to_vec();
     let before = scaled_residual_norm(residual, descent);
@@ -837,7 +853,10 @@ fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
         let trial = at_trial(initial_block_residual(ctx.model, y, ctx.p, ctx.t, ctx.rows))?;
         if let Some(after) = trial {
             let settled = scaled_residual_converged(&after, ctx.row_scales, ctx.tol);
-            if settled || scaled_residual_norm(&after, descent) < before {
+            // The transient may initially increase a derivative as another
+            // state starts moving. Only a finite trial can advance it.
+            let advance = shifted && after.iter().all(|value| value.is_finite());
+            if settled || advance || scaled_residual_norm(&after, descent) < before {
                 return Ok(ProjectionBlockUpdate {
                     changed: true,
                     settled,

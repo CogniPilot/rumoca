@@ -33,14 +33,10 @@ const MAX_CONTINUATION_ATTEMPTS: usize = 256;
 /// them from the same `InitialContinuationCoverage` that its acceptance check
 /// validates the model against.
 ///
-/// `homotopy_parameter_index` is `Some` exactly when the caller has a solve for
-/// the sweep to steer, so the sweep always runs from λ = 0 when it is `Some`.
-/// The incoming value of `p[λ]` is *not* consulted: λ is seeded to `1.0` so that
-/// every evaluation outside this function reads `actual` (MLS 3.6 §3.7.4.3's
-/// trivial implementation), and a value-based skip would silently turn the
-/// continuation off for exactly the models that need it. Every exit path leaves
-/// λ at `1.0` — success by walking there, failure by restoring the caller's
-/// vector.
+/// Construction selects the continuation. A certified steady-state projection
+/// follows the actual dynamics in pseudo-time, using the trivial form of
+/// `homotopy`. Otherwise a steered system starts at the simplified endpoint.
+/// The seed value of `p[λ]` has no bearing on this choice.
 pub(super) fn project_initial_variables_with_homotopy<M, F>(
     system: super::InitialHomotopySystem<'_, M>,
     y: &mut [f64],
@@ -99,17 +95,22 @@ where
 
     let original_y = y.to_vec();
     let original_p = p.to_vec();
-    p[lambda_index] = 0.0;
+    let start = if model.steady_state_projection().is_some() {
+        1.0
+    } else {
+        0.0
+    };
+    p[lambda_index] = start;
     if let Err(source) = solve_at_lambda(y, p) {
         y.copy_from_slice(&original_y);
         p.copy_from_slice(&original_p);
-        if matches!(&source, RuntimeSolveError::CompiledExecution { .. }) {
+        if start == 1.0 || matches!(&source, RuntimeSolveError::CompiledExecution { .. }) {
             return Err(source);
         }
-        return Err(continuation_error(0.0, INITIAL_CONTINUATION_STEP, source));
+        return Err(continuation_error(start, INITIAL_CONTINUATION_STEP, source));
     }
 
-    let mut accepted_lambda = 0.0;
+    let mut accepted_lambda = start;
     let mut step = INITIAL_CONTINUATION_STEP;
     let mut endpoint_rejected = false;
     for _ in 0..MAX_CONTINUATION_ATTEMPTS {

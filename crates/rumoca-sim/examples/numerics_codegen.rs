@@ -34,6 +34,7 @@ impl Kernel<'_> {
         let source = format!(
             "model Kernel
                import B = Rumoca.DifferentialEquations.BackwardDifferences;
+               import PT = Rumoca.DifferentialEquations.PseudoTransient;
                import L = Rumoca.LinearAlgebra.LU2;
                Real x[{width}];
              equation
@@ -72,6 +73,7 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/LU2.mo",
         "DifferentialEquations/package.mo",
         "DifferentialEquations/BackwardDifferences.mo",
+        "DifferentialEquations/PseudoTransient.mo",
     ] {
         compiler
             .add_document(
@@ -202,6 +204,20 @@ fn regenerate(write: bool) {
             "crates/rumoca-solver-bdf/src/kernels.rs",
             "Rumoca.DifferentialEquations",
             backward_differences(),
+        ),
+        (
+            "crates/rumoca-solver/src/runtime/projection/steady_state/kernels.rs",
+            "Rumoca.DifferentialEquations.PseudoTransient",
+            &[
+                ("rates", 3, 2, "PT.rates({x[1],x[2]},x[3])"),
+                (
+                    "inverse_step",
+                    4,
+                    1,
+                    "{PT.inverseStep({x[1],x[2]},x[3],x[4])}",
+                ),
+                ("shifted_diagonal", 2, 1, "{PT.shiftedDiagonal(x[1],x[2])}"),
+            ],
         ),
         (
             "crates/rumoca-solver/src/sparse_lu/lu2.rs",

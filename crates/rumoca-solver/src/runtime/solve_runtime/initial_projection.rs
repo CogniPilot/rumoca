@@ -242,6 +242,10 @@ impl AlgebraicProjectionModel for InitialProjectionModel<'_> {
             .flatten()
     }
 
+    fn steady_state_projection(&self) -> Option<&SteadyStateProjection> {
+        self.runtime.scalar.steady_state_projection.as_ref()
+    }
+
     fn initial_scales_repeatable(&self) -> bool {
         self.runtime.scalar.initial_scales_repeatable
     }

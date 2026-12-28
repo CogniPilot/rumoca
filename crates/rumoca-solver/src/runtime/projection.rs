@@ -14,6 +14,7 @@ mod seed_linearization;
 mod singleton;
 mod singular_block;
 mod sparse_newton;
+mod steady_state;
 mod step_limit;
 mod tearing;
 #[cfg(test)]
@@ -22,6 +23,7 @@ mod tests;
 use singular_block::singular_block_reason;
 use std::collections::HashSet;
 use std::rc::Rc;
+pub(crate) use steady_state::SteadyStateProjection;
 
 use nalgebra::{DMatrix, DVector};
 use rumoca_ir_solve as solve;
@@ -538,6 +540,10 @@ pub(crate) trait AlgebraicProjectionModel: ImplicitProjectionModel {
 
     /// Solver coordinate directly constrained in its own units by this row.
     fn initial_coordinate_constraint(&self, _row: usize) -> Option<usize> {
+        None
+    }
+
+    fn steady_state_projection(&self) -> Option<&SteadyStateProjection> {
         None
     }
 
@@ -1759,6 +1765,10 @@ impl<M: AlgebraicProjectionModel> AlgebraicProjectionModel
 
     fn initial_coordinate_constraint(&self, row: usize) -> Option<usize> {
         self.model.initial_coordinate_constraint(row)
+    }
+
+    fn steady_state_projection(&self) -> Option<&SteadyStateProjection> {
+        self.model.steady_state_projection()
     }
 
     fn initial_residual_len(&self) -> usize {

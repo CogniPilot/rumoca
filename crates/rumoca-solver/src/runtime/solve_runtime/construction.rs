@@ -362,6 +362,13 @@ impl SolveRuntime {
                 &initialization_structural,
                 &initial_scalar_residual,
             );
+        let steady_state_projection = initial_continuation.as_ref().and_then(|coverage| {
+            SteadyStateProjection::certify(
+                model,
+                &initial_scalar_residual,
+                coverage.steered_initialization_equations(),
+            )
+        });
         // A settled initial Jacobian can execute the binding and algebraic
         // programs as well as the initial rows themselves.
         let initial_scales_repeatable = [
@@ -611,6 +618,7 @@ impl SolveRuntime {
             initialization_structural,
             initial_scales_repeatable,
             initial_coordinate_constraints,
+            steady_state_projection,
             algebraic_newton_caches,
             solver_variable_scales: model.solver_variable_scales().into(),
             state_jacobian_memo,

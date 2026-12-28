@@ -222,6 +222,10 @@ impl InitialContinuationCoverage {
     pub(crate) fn drives_algebraic_refresh(&self) -> bool {
         !self.steered_implicit_equations.is_empty() || self.initialization_reads_refresh
     }
+
+    pub(super) fn steered_initialization_equations(&self) -> &BTreeSet<usize> {
+        &self.steered_initialization_equations
+    }
 }
 
 /// Select continuation rows directly from the checked initialization owner:

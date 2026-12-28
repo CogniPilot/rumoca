@@ -1,6 +1,7 @@
 within Rumoca.Tests;
 model DifferentialEquationTests "Explicit integrators on nonautonomous and decaying systems"
   import DE = Rumoca.DifferentialEquations;
+  import PT = Rumoca.DifferentialEquations.PseudoTransient;
   import CS = Rumoca.Simulation.FMI3.CoSimulation;
   function polynomial
     extends DE.RightHandSide;
@@ -78,6 +79,10 @@ equation
   (fixedState,fixedTime,,,fixedAccepted,,fixedEndAvailable) = CS.proposeStep(
       function polynomial(),function DE.RK4.step(),1,{1,0.25},0.6,1.5,{1e-10,1e-10},1e-10);
   boundedMiddle = DE.interpolateStep({2},boundedTime,boundedDense,0.5);
+  assert(max(abs(PT.rates(PT.rates({2,4},0),-8)-{2,8})) == 0,
+      "Diagonal rates ignore zero entries and retain magnitudes");
+  assert(PT.shiftedDiagonal(-1,PT.inverseStep({1,16},1,8)) == -3
+      and PT.inverseStep({1,16},4,8) == 0, "The pseudo-transient shift vanishes for Newton");
   assert(abs(rk[1] - 1.5 ^ 3) < 1e-12 and abs(rk[2] - 1.5 ^ 4 / 4) < 1e-12, "RK4 endpoint");
   assert(max(abs(position-{1.2^3,-1.2^3})) < 1e-12 and max(abs(velocity-{4.32,-4.32})) < 1e-12,
     "Cubic Hermite position and signed velocity at interior time");

@@ -1679,7 +1679,7 @@ fn project_initial_block_rejects_rectangular_inventory() {
     };
     let mut y = vec![0.0, 0.0];
 
-    let err = project_initial_block(&model, &mut y, &[], 0.0, &block, 0, 1.0e-12)
+    let err = project_initial_block(&model, &mut y, &[], 0.0, (0, &block), None, 1.0e-12)
         .expect_err("rectangular initial projection inventory must be rejected");
 
     assert!(err.to_string().contains("2 residual rows but 1 unknowns"));
@@ -1697,7 +1697,7 @@ fn project_initial_block_rejects_rectangular_targeted_inventory() {
     };
     let mut y = vec![0.0, 0.0];
 
-    let err = project_initial_block(&model, &mut y, &[], 0.0, &block, 0, 1.0e-12)
+    let err = project_initial_block(&model, &mut y, &[], 0.0, (0, &block), None, 1.0e-12)
         .expect_err("row targets must not bypass the square-block contract");
 
     assert!(err.to_string().contains("1 residual rows but 2 unknowns"));
