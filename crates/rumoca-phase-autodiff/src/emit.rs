@@ -6,6 +6,8 @@
 //! renderings that could drift. Every generated class carries a description
 //! string naming the call site it was minted for.
 
+pub(crate) mod product;
+
 use crate::engine::{TANGENT_FUNCTION_SUFFIX, TangentBuilder};
 use crate::model::{Dimension, FunctionModel, Port, PortRole, ValueKind};
 use crate::refusal::{Refusable, Refusal, Rule, Site};
@@ -123,20 +125,14 @@ pub(crate) fn jacobian_wrapper(
     check_wrapper_names(model, site)?;
 
     let name = wrapper_name(&model.name, &formal.name);
-    let mut lines = vec![format!(
-        "function {name} \"{}\"",
-        escape_modelica_string(provenance)
-    )];
-    for port in model.ports_with(PortRole::Input) {
-        lines.push(format!("  input {};", port.primal_declaration()));
-    }
+    let mut lines = wrapper_head(model, &name, provenance);
     lines.push(format!(
         "  output Real {JACOBIAN_OUTPUT}[{rows}, {columns}];"
     ));
     lines.push("algorithm".to_string());
     let row_selector = if output.rank() == 0 { "1" } else { ":" };
     for column in 1..=columns {
-        let arguments = wrapper_arguments(model, formal, column, columns);
+        let arguments = wrapper_arguments(model, formal, &seed_text(formal, column, columns));
         lines.push(format!(
             "  {JACOBIAN_OUTPUT}[{row_selector}, {column}] := {}({});",
             tangent_name(&model.name),
@@ -151,20 +147,26 @@ pub(crate) fn jacobian_wrapper(
     })
 }
 
+fn wrapper_head(model: &FunctionModel, name: &str, provenance: &str) -> Vec<String> {
+    let mut lines = vec![format!(
+        "function {name} \"{}\"",
+        escape_modelica_string(provenance)
+    )];
+    for port in model.ports_with(PortRole::Input) {
+        lines.push(format!("  input {};", port.primal_declaration()));
+    }
+    lines
+}
+
 /// The primal arguments followed by the seeded tangent arguments.
-fn wrapper_arguments(
-    model: &FunctionModel,
-    formal: &Port,
-    column: usize,
-    columns: usize,
-) -> Vec<String> {
+fn wrapper_arguments(model: &FunctionModel, formal: &Port, direction: &str) -> Vec<String> {
     let mut arguments: Vec<String> = model
         .ports_with(PortRole::Input)
         .map(|port| port.name.clone())
         .collect();
     for port in differentiable(model, PortRole::Input) {
         if port.name == formal.name {
-            arguments.push(seed_text(port, column, columns));
+            arguments.push(direction.to_owned());
         } else {
             arguments.push(format!("0.0*({})", port.name));
         }
@@ -226,7 +228,7 @@ fn row_count(output: &Port, site: &Site) -> Refusable<String> {
     }
 }
 
-fn single_output<'a>(model: &'a FunctionModel, site: &Site) -> Refusable<&'a Port> {
+pub(crate) fn single_output<'a>(model: &'a FunctionModel, site: &Site) -> Refusable<&'a Port> {
     let outputs: Vec<&Port> = model.ports_with(PortRole::Output).collect();
     let [output] = outputs.as_slice() else {
         return Err(Refusal::new(

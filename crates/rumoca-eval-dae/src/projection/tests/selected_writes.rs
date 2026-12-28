@@ -257,6 +257,25 @@ fn an_address_that_reads_a_different_scalar_at_each_point_walks_every_point() {
     assert_eq!(selected, 0);
 }
 
+#[test]
+fn wide_literal_addresses_share_one_profile_without_an_unresolved_walk() {
+    model(192, Address::Permuted).inspect(|view| {
+        let mut cache = ScalarCoordinateProjectionCache::default();
+        for scalar in [190, 0, 53, 191] {
+            let pair = scalar / 2 * 2;
+            assert_eq!(
+                project(view, scalar, &mut cache),
+                [(0, pair), (0, pair + 1)]
+            );
+        }
+        assert_eq!(cache.function_results.len(), 4);
+        let mut keys = cache.function_results.keys();
+        let first = &keys.next().unwrap().integers;
+        assert_eq!(first.len(), 97);
+        assert!(keys.all(|key| Arc::ptr_eq(first, &key.integers)));
+    });
+}
+
 /// Each cell is written at one point, so doubling the width doubles the
 /// passes. The original walk visits every point for every cell (4×).
 #[test]

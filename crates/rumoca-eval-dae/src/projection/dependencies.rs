@@ -1,18 +1,78 @@
 //! Ordered semantic occurrences with a membership-only index.
-use crate::projection::HashSet;
+mod blocks;
 
-use super::FunctionParameterDependency;
+use crate::projection::{HashMap, HashSet};
+pub(super) use blocks::ReplayPlans;
+use std::sync::Arc;
+
+use super::{FunctionParameterDependency, visited};
+
+type Dependency = FunctionParameterDependency;
+
+const MAX_PARAMETERS: usize = 64;
+const MAX_WORDS: usize = 16_384;
 
 #[derive(Debug, Default)]
 pub(super) struct OrderedDependencies {
     values: Vec<FunctionParameterDependency>,
-    membership: HashSet<FunctionParameterDependency>,
+    scalars: Vec<[visited::Scalars; 2]>,
+    words: usize,
+    sparse: HashSet<Dependency>,
+    chunks: HashMap<*const Dependency, Arc<[Dependency]>>,
 }
 
 impl OrderedDependencies {
     pub(super) fn insert(&mut self, dependency: &FunctionParameterDependency) {
-        if self.membership.insert(dependency.clone()) {
+        if self
+            .first_scalar(dependency)
+            .unwrap_or_else(|| self.sparse.insert(dependency.clone()))
+        {
             self.values.push(dependency.clone());
+        }
+    }
+
+    // Parameter and activation select separate sets. Fields and sparse
+    // addresses keep their complete keys, including after dense growth.
+    fn first_scalar(&mut self, dependency: &Dependency) -> Option<bool> {
+        let Dependency::Scalar {
+            activation,
+            parameter,
+            scalar,
+        } = *dependency
+        else {
+            return None;
+        };
+        let index = parameter as usize;
+        if index >= MAX_PARAMETERS {
+            return None;
+        }
+        if index >= self.scalars.len() {
+            self.scalars.resize_with(index + 1, Default::default);
+        }
+        visited::insert_bits(
+            &mut self.scalars[index][activation.index()],
+            scalar,
+            &mut self.words,
+            MAX_WORDS,
+            0,
+        )
+    }
+
+    /// Keep the immutable slice alive for this capture. Its first replay
+    /// inserted every key in order, so a repeat cannot add a dependency.
+    pub(super) fn insert_completed(&mut self, values: &Arc<[Dependency]>, plans: &ReplayPlans) {
+        if values.len() >= 64 {
+            let key = values.as_ptr();
+            if self.chunks.contains_key(&key) {
+                return;
+            }
+            self.chunks.insert(key, Arc::clone(values));
+            if plans.replay(values, self) {
+                return;
+            }
+        }
+        for value in values.iter() {
+            self.insert(value);
         }
     }
 
@@ -80,6 +140,34 @@ mod tests {
             actual.insert(&key);
         }
         assert_eq!(actual.values(), expected);
+        assert_eq!(actual.into_values(), expected);
+    }
+
+    #[test]
+    fn chunk_replay_preserves_activation_parameter_and_sparse_cutover() {
+        use crate::projection::Activation::{Conditional, Guaranteed};
+        let scalar = |activation, parameter, scalar| Dependency::Scalar {
+            activation,
+            parameter,
+            scalar,
+        };
+        let chunk: Arc<[_]> = (0..=1024).map(|i| scalar(Guaranteed, 0, i)).collect();
+        let mut expected = vec![
+            scalar(Guaranteed, 0, 1024),
+            scalar(Conditional, 0, 0),
+            scalar(Guaranteed, 1, 0),
+            scalar(Guaranteed, u32::MAX, usize::MAX),
+        ];
+        let mut actual = OrderedDependencies::default();
+        for key in &expected {
+            actual.insert(key);
+        }
+        let plans = ReplayPlans::default();
+        actual.insert_completed(&chunk, &plans);
+        actual.insert_completed(&chunk, &plans);
+        actual.insert_completed(&Arc::from(chunk.to_vec()), &plans);
+        expected.extend_from_slice(&chunk[..1024]);
+        assert_eq!(actual.chunks.len(), 2);
         assert_eq!(actual.into_values(), expected);
     }
 

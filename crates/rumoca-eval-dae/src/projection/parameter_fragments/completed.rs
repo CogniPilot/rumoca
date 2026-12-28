@@ -1,10 +1,10 @@
 //! Exact cache keys with lazy dense storage for common plain scalar coordinates.
 use crate::projection::HashMap;
-use std::sync::Arc;
+use std::rc::Rc;
 
 use crate::projection::ScalarExpressionDependency;
 
-type Values = Arc<super::Fragment>;
+type Values = Rc<super::Fragment>;
 const DENSE_LIMIT: usize = 65_536;
 
 #[derive(Debug, Default)]

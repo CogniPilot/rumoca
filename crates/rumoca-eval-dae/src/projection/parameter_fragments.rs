@@ -24,8 +24,8 @@ pub(in crate::projection) struct Fragment {
 
 pub(super) enum Start {
     None,
-    Cached(Arc<Fragment>),
-    Imported(Arc<Fragment>),
+    Cached(Rc<Fragment>),
+    Imported(Rc<Fragment>),
     Checking,
 }
 
@@ -45,7 +45,7 @@ pub(super) struct ParameterFragments<'dae> {
     eligibility: SharedEligibility,
     traversal: dae::ExpressionTraversal<'dae>,
     recording: Vec<Recording>,
-    reusable: Vec<(reuse::Key, Arc<Fragment>)>,
+    reusable: Vec<(reuse::Key, Rc<Fragment>)>,
     #[cfg(test)]
     pub(super) hits: u64,
 }
@@ -79,7 +79,7 @@ impl<'dae> ParameterFragments<'dae> {
             {
                 self.hits += 1;
             }
-            return Start::Cached(Arc::clone(dependencies));
+            return Start::Cached(Rc::clone(dependencies));
         }
         self.recording.push(Recording {
             key,
@@ -107,11 +107,11 @@ impl<'dae> ParameterFragments<'dae> {
             .pop()
             .expect("a fragment was opened before completion");
         if success && recording.complete {
-            let values = Arc::new(Fragment {
+            let values = Rc::new(Fragment {
                 dependencies: recording.dependencies.into_values().into(),
                 reads: reads.into(),
             });
-            self.completed.insert(recording.key, Arc::clone(&values));
+            self.completed.insert(recording.key, Rc::clone(&values));
             if let Some(key) = recording.reusable
                 && self.reusable.len() < 65_536
             {
@@ -120,7 +120,7 @@ impl<'dae> ParameterFragments<'dae> {
         }
     }
 
-    pub(super) fn into_reusable(self) -> Vec<(reuse::Key, Arc<Fragment>)> {
+    pub(super) fn into_reusable(self) -> Vec<(reuse::Key, Rc<Fragment>)> {
         self.reusable
     }
 
@@ -131,7 +131,7 @@ impl<'dae> ParameterFragments<'dae> {
             .reusable = Some(key);
     }
 
-    pub(super) fn import(&mut self, values: Arc<Fragment>) {
+    pub(super) fn import(&mut self, values: Rc<Fragment>) {
         let recording = self.recording.pop().expect("this fragment was opened");
         self.completed.insert(recording.key, values);
     }

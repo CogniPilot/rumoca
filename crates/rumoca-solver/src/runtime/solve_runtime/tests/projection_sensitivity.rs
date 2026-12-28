@@ -760,9 +760,7 @@ fn compact_and_scalar_derivative_dispatch_preserve_settled_seeds() {
     }
 }
 
-#[test]
-fn derivative_owner_applies_a_nonunit_parameter_seed_after_projection() {
-    use super::compact_owner_preparation::WholeDerivativeBackend;
+fn parameter_derivative_model() -> solve::SolveModel {
     use solve::LinearOp::{LoadSeed, LoadY, StoreOutput};
 
     let mut model = parameter_projection_model();
@@ -779,7 +777,103 @@ fn derivative_owner_applies_a_nonunit_parameter_seed_after_projection() {
         solve::ComputeBlock::from_scalar_program_block(jvp),
     ));
     derive_test_structural_artifacts(&mut model);
+    model
+}
 
+#[test]
+fn projected_rhs_vjp_returns_both_paths_through_a_parameterized_constraint() {
+    let runtime = SolveRuntime::new_fixture(&parameter_derivative_model()).unwrap();
+    let lin = AlgebraicLinearization {
+        t: 0.0,
+        params: &[4.0],
+        settle: AlgebraicSettle {
+            tol: 1.0e-12,
+            max_iters: 8,
+        },
+    };
+    // der(x) = z, z = p*x. A bare reverse sweep would miss both terms.
+    let (dx, dp) = runtime.projected_rhs_vjp(lin, &[3.0], &[-2.0]).unwrap();
+    assert!((dx[0] + 8.0).abs() < 1e-12);
+    assert!((dp[0] + 6.0).abs() < 1e-12);
+    assert_eq!((dx.len(), dp.len()), (1, 1));
+    for invalid in [&[][..], &[0.0, 0.0], &[f64::NAN]] {
+        assert!(runtime.projected_rhs_vjp(lin, &[3.0], invalid).is_err());
+    }
+}
+
+#[test]
+fn transpose_start_maps_variable_order_to_projection_order() {
+    use solve::LinearOp::{LoadSeed, LoadY, StoreOutput};
+    let mut model = linear_algebraic_loop_state_model();
+    // Project b = 2x before a = 3b, in the opposite order to storage.
+    let rows = |load: fn(u32, usize) -> solve::LinearOp| {
+        vec![
+            vec![load(0, 0), StoreOutput { src: 0 }],
+            affine3(load, 1., 1, -3., 2, 0., 0),
+            affine3(load, 2., 2, 0., 0, 4., 0),
+        ]
+    };
+    model.problem.continuous.implicit_rhs = solve::ComputeBlock::from_scalar_program_block(
+        spanned_block(rows(|dst, index| LoadY { dst, index }), "ordered.mo"),
+    );
+    model.artifacts.continuous.implicit_jacobian_v_scalar =
+        spanned_block(rows(|dst, index| LoadSeed { dst, index }), "ordered_jvp.mo");
+    mirror_scalar_implicit_jvp(&mut model);
+    model.problem.continuous.algebraic_projection_plan.blocks = [2, 1]
+        .map(|i| solve::AlgebraicProjectionBlock {
+            rows: vec![i],
+            y_indices: vec![i],
+            ..Default::default()
+        })
+        .to_vec()
+        .into();
+    derive_test_structural_artifacts(&mut model);
+    let runtime = SolveRuntime::new_fixture(&model).unwrap();
+    let reverse = runtime.prepare_reverse_sensitivity().unwrap();
+    let mut guess = [0.; 2];
+    reverse
+        .seed_algebraic_transpose(0., &[1., 6., 2.], &[], &[-1., -1.], &mut guess)
+        .unwrap();
+    assert_eq!(guess, [-2., -1.]);
+    let mut total = [0.; 3];
+    runtime
+        .apply_steady_residual_transpose(
+            0.,
+            &[1., 6., 2.],
+            &[],
+            &[1., guess[0], guess[1]],
+            &mut total,
+        )
+        .unwrap();
+    assert_eq!(total, [8., 0., 0.]);
+}
+
+#[test]
+fn projected_rhs_vjp_transposes_the_coupled_loop() {
+    let runtime = SolveRuntime::new_fixture(&linear_algebraic_loop_state_model()).unwrap();
+    let lin = AlgebraicLinearization {
+        t: 0.0,
+        params: &[],
+        settle: AlgebraicSettle {
+            tol: 1.0e-12,
+            max_iters: 16,
+        },
+    };
+    let (dx, dp) = runtime.projected_rhs_vjp(lin, &[2.0], &[5.0]).unwrap();
+    let mut jvp = [0.0];
+    runtime
+        .eval_state_jacobian_v_ad_into(lin, &[2.0], &[-3.0], &mut jvp)
+        .unwrap();
+    assert!((dx[0] - 3.0).abs() < 1e-12);
+    assert!((dx[0] * -3.0 - jvp[0] * 5.0).abs() < 1e-12);
+    assert!(dp.is_empty());
+}
+
+#[test]
+fn derivative_owner_applies_a_nonunit_parameter_seed_after_projection() {
+    use super::compact_owner_preparation::WholeDerivativeBackend;
+
+    let model = parameter_derivative_model();
     for admit in [true, false] {
         let backend = Rc::new(WholeDerivativeBackend {
             admit: Ok(admit),

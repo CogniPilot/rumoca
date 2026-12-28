@@ -115,6 +115,18 @@ impl ReferenceProgram<'_> {
             .map_err(RuntimeSolveError::from)
     }
 
+    pub(in crate::runtime::solve_runtime) fn reverse_outputs_y_gradient(
+        &self,
+        outputs: &[(usize, f64)],
+        inputs: &ReverseInputs<'_>,
+        gradient: &mut [f64],
+        scratch: &mut ReverseScratch,
+    ) -> Result<bool, RuntimeSolveError> {
+        self.source
+            .reverse_outputs_y_gradient(outputs, inputs, gradient, scratch)
+            .map_err(RuntimeSolveError::from)
+    }
+
     pub(in crate::runtime::solve_runtime) fn reverse_vjp(
         &self,
         inputs: &ReverseInputs<'_>,

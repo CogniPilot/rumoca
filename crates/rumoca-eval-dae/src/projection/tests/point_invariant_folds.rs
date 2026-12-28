@@ -9,7 +9,7 @@ use super::*;
 
 const POINTS: i64 = 1000;
 
-fn points(name: &str, upper: i64) -> StructuredIndexDomain {
+pub(super) fn points(name: &str, upper: i64) -> StructuredIndexDomain {
     StructuredIndexDomain {
         binders: vec![StructuredIndexBinder {
             provenance: rumoca_core::IndexBinderProvenance::Generated,

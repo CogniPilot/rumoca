@@ -684,15 +684,9 @@ fn lower_builtin_expression<'dae>(
     }
 }
 
-/// Lower MLS §10.4.4 `cat(dim, A, B, …)` as a checked array of element reads.
-///
-/// Concatenation along a settled dimension has an exact checked owner: every
-/// result element is a bounds-checked index into one operand, and the array node
-/// assembles them. The first argument is the concatenation dimension; the rest
-/// are the operands. Rank-one dimension-1 concatenation is expanded into
-/// checked element reads. Rank-two-or-greater concatenation along dimensions 1
-/// and 2 reuses the checked concatenation owners; no promotion changes the
-/// value because explicit `cat` has already proved equal operand ranks.
+/// MLS §10.4.4 requires equal ranks before any implicit promotion. For
+/// vectors, concatenate as a column and drop its singleton axis. This keeps
+/// both the primal and its pullback proportional to the number of operands.
 fn lower_cat<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
     symbols: LoweringSymbols<'_, 'dae>,
@@ -729,45 +723,53 @@ fn lower_cat<'dae>(
         .iter()
         .map(|operand| lower_expression_scoped(construction, symbols, binders, operand, None))
         .collect::<Result<Vec<_>, _>>()?;
-    let dimensions = bases
+    let types = bases
         .iter()
         .map(|base| {
-            construction
-                .expressions(|expressions| expressions.value_type(*base, provenance))
-                .map(|value_type| value_type.dimensions().to_vec())
+            construction.expressions(|expressions| expressions.value_type(*base, provenance))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let Some(first_dimensions) = dimensions.first() else {
-        unreachable!("cat arity check proves at least one operand")
-    };
-    if first_dimensions.len() >= 2 {
-        let builtin = match concatenation_dimension {
-            1 => dae::PureBuiltin::PromotedCat1,
-            2 => dae::PureBuiltin::PromotedCat2,
-            _ => unreachable!("literal match accepts dimensions 1 and 2"),
-        };
-        return construction
-            .expressions(|expressions| expressions.at(provenance).builtin(builtin, bases));
-    }
-    if concatenation_dimension != 1 {
+    let rank = types[0].dimensions().len();
+    if concatenation_dimension > rank || types.iter().any(|ty| ty.dimensions().len() != rank) {
         return Err(dae::DaeConstructionError::ShapeMismatch {
             span: provenance.span(),
         });
     }
-    if dimensions.iter().all(|dims| dims.as_slice() == [0]) {
+    if types.iter().all(|ty| ty.dimensions() == [0]) {
         return construction.expressions(|expressions| {
             expressions.at(provenance).concatenate_empty_vectors(&bases)
         });
     }
+    if rank == 1 && types[0].is_record() {
+        return concatenate_record_vectors(construction, bases, &types, provenance);
+    }
+    let builtin = match concatenation_dimension {
+        1 => dae::PureBuiltin::PromotedCat1,
+        2 => dae::PureBuiltin::PromotedCat2,
+        _ => unreachable!("literal match accepts dimensions 1 and 2"),
+    };
+    construction.expressions(|expressions| {
+        let joined = expressions.at(provenance).builtin(builtin, bases)?;
+        if rank == 1 {
+            expressions
+                .at(provenance)
+                .builtin(dae::PureBuiltin::Vector, vec![joined])
+        } else {
+            Ok(joined)
+        }
+    })
+}
+
+// Record arrays have field owners and cannot use numeric tensor promotion.
+fn concatenate_record_vectors<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    bases: Vec<dae::ExprId<'dae>>,
+    types: &[dae::ValueType],
+    provenance: dae::DaeProvenance,
+) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
     let mut elements = Vec::new();
-    for (base, dimensions) in bases.into_iter().zip(dimensions) {
-        let [length] = dimensions.as_slice() else {
-            // Only rank-one operands assemble as a flat element index here.
-            return Err(dae::DaeConstructionError::ShapeMismatch {
-                span: provenance.span(),
-            });
-        };
-        for index in 1..=*length {
+    for (base, ty) in bases.into_iter().zip(types) {
+        for index in 1..=ty.dimensions()[0] {
             let subscript = construction.expressions(|expressions| {
                 expressions
                     .at(provenance)

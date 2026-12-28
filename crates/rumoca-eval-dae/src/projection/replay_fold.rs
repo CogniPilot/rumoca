@@ -20,11 +20,13 @@ impl<'dae> Projection<'_, 'dae> {
             self.cache.fold_reuses += 1;
         }
         let capture = self
-            .fold_summary_capture(function)
+            .function_summary_captures
+            .last_mut()
+            .filter(|capture| capture.function == function.index())
             .expect("the active summary owns this fold");
-        for dependency in recipe.direct() {
-            capture.dependencies.insert(dependency);
-        }
+        capture
+            .dependencies
+            .insert_completed(recipe.direct(), &self.cache.replay_plans);
         capture.folds.replay_edges(&recipe);
         capture.folds.finish_node();
         true

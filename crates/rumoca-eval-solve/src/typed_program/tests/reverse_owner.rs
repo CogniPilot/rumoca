@@ -3,6 +3,7 @@
 //! outputs, its kink rules, and its admission.
 
 mod columns;
+mod concatenate;
 mod inlined;
 mod ranked;
 mod slices;

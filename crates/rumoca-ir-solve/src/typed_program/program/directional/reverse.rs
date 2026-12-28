@@ -254,6 +254,7 @@ fn body_admitted(program: &TypedProgram, callees: &[SolvePureCallOwner], depth: 
                 | SolveOperation::Select { .. }
                 | SolveOperation::BroadcastBinary { .. }
                 | SolveOperation::Cross { .. }
+                | SolveOperation::Concatenate { .. }
                 | SolveOperation::ConstructAggregate { .. }
                 | SolveOperation::ProjectView { .. }
                 | SolveOperation::UpdateElement { .. }
@@ -838,6 +839,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
             | SolveOperation::UpdateSlice { destination, .. }
             | SolveOperation::BroadcastBinary { destination, .. }
             | SolveOperation::Cross { destination, .. }
+            | SolveOperation::Concatenate { destination, .. }
             | SolveOperation::ConstructAggregate { destination, .. }
             | SolveOperation::ProjectView { destination, .. }
             | SolveOperation::UpdateElement { destination, .. }
@@ -1113,6 +1115,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
             | SolveOperation::UpdateSlice { .. }
             | SolveOperation::BroadcastBinary { .. }
             | SolveOperation::Cross { .. }
+            | SolveOperation::Concatenate { .. }
             | SolveOperation::ConstructAggregate { .. }
             | SolveOperation::ProjectView { .. }
             | SolveOperation::UpdateElement { .. }
@@ -1433,6 +1436,7 @@ fn operation_destination(operation: &SolveOperation) -> Option<SolveRegisterId> 
         | SolveOperation::Select { destination, .. }
         | SolveOperation::BroadcastBinary { destination, .. }
         | SolveOperation::Cross { destination, .. }
+        | SolveOperation::Concatenate { destination, .. }
         | SolveOperation::ConstructAggregate { destination, .. }
         | SolveOperation::ProjectView { destination, .. }
         | SolveOperation::UpdateElement { destination, .. }

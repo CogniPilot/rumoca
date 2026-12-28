@@ -79,9 +79,22 @@ impl Default for GmresConfig {
 /// `out = A·v`. `A` is `n × n` with `n = b.len()`. Returns the solution, or an
 /// error carrying the final residual if it does not converge.
 pub(crate) fn gmres<F, E>(
+    apply: F,
+    b: &[f64],
+    config: GmresConfig,
+) -> Result<Vec<f64>, GmresError<E>>
+where
+    F: FnMut(&[f64], &mut [f64]) -> Result<(), E>,
+{
+    gmres_with_start(apply, b, config, |_| Ok(()))
+}
+
+/// The starting iterate must pass the same true residual check as a Krylov step.
+pub(crate) fn gmres_with_start<F, E>(
     mut apply: F,
     b: &[f64],
     config: GmresConfig,
+    start: impl FnOnce(&mut [f64]) -> Result<(), E>,
 ) -> Result<Vec<f64>, GmresError<E>>
 where
     F: FnMut(&[f64], &mut [f64]) -> Result<(), E>,
@@ -96,6 +109,7 @@ where
     if b_norm == 0.0 {
         return Ok(x); // x = 0 solves A x = 0.
     }
+    start(&mut x).map_err(GmresError::Operator)?;
     let restart = config.restart.clamp(1, n);
     let mut residual = vec![0.0_f64; n];
     let mut work = vec![0.0_f64; n];
@@ -299,6 +313,29 @@ mod tests {
         let x = gmres(dense_apply(&a), &b, GmresConfig::default()).expect("converge");
         for (got, want) in x.iter().zip(&x_true) {
             assert!((got - want).abs() < 1.0e-9, "got {got}, want {want}");
+        }
+    }
+
+    #[test]
+    fn gmres_checks_the_start_and_corrects_an_inaccurate_guess() {
+        let a = vec![vec![2.0, 1.0], vec![0.0, 3.0]];
+        for initial in [[1.0, 2.0], [9.0, -1.0]] {
+            let mut calls = 0;
+            let x = gmres_with_start(
+                |v, out| {
+                    calls += 1;
+                    dense_apply(&a)(v, out)
+                },
+                &[4.0, 6.0],
+                GmresConfig::default(),
+                |guess| {
+                    guess.copy_from_slice(&initial);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert!((x[0] - 1.0).abs() < 1e-12 && (x[1] - 2.0).abs() < 1e-12);
+            assert_eq!(calls == 1, initial == [1.0, 2.0]);
         }
     }
 

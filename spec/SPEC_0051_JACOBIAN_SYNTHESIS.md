@@ -38,6 +38,33 @@ both artifacts. There is no third state.
 a class restriction, a modifier vocabulary and a resolution rule for `of`. The
 call form needs none of that.
 
+### 1a. Extension register and portable calls
+
+The call spellings below are local proposals. Neither is a Modelica keyword
+or an approved MLS function. Record changes to the call contract, portable
+artifact and verification evidence together. A local proposal has no
+Modelica Association issue number until submitted.
+
+| ID | Source spelling | Status | Standard source and migration |
+|---|---|---|---|
+| AD-001 | `jacobian(f(a, b), a)` | Local proposal, implemented | JAC-S3 matrix from a tangent per column. Export under JAC-E3. |
+| AD-002 | `vjp(f(a, b), a, seed)` | Local proposal | One Real scalar or array shaped like `a`. Export under JAC-E3 using the same tangent, contracting each direction with `seed`. |
+| AD-003 | `jvp(f(a, b), a, direction)` | Local proposal | Apply the same tangent once, with the shape of `a` for the direction and the shape of the primal result for the output. |
+| AD-004 | `grad(f(a, b), a)` | Local proposal | AD-002 with seed `1.0`. Only a scalar Real result is admitted. |
+
+| Rule | Contract | Evidence |
+|---|---|---|
+| JAC-V1 | JAC-S1–S7 apply per spelling, except for JAC-S3. A declared name disables only that spelling. The seed is an independent argument with exactly the primal result's shape. | `tests/products.rs` |
+| JAC-V2 | For each input component `i`, return the sum over result components `j` of `seed[j] * partial f[j] / partial a[i]`. Keep axes in declaration order and hold all other arguments fixed. Scalars have one component. | `emit/product.rs` |
+| JAC-V3 | Contract directions in a loop over the input shape, sharing the checked tangent of JAC-G1. Preserve the shape of the selected argument without constructing a Jacobian matrix. The exported code must run without any vendor facility. | `jacobian_standard_modelica.rs` |
+| JAC-V4 | A declared shape, actual rank, or required name that cannot be represented refuses at the requesting site. Nested expansion requests within a request are refused. | JAC-R1, R3, R7, R10 |
+
+Standardization evidence includes use cases, examples, exact shape and
+nonsmooth semantics, collision and refusal cases, and executable probes on
+both compilers. Preserve source expansion for compilers predating any
+ratified spelling. Keep optional tool metadata separate from callable
+semantics. An annotation alone cannot introduce a callable symbol.
+
 ### 2. Expansion and provenance
 
 | Rule | Owner/Where |

@@ -4,9 +4,16 @@ use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::sync::Arc;
 
+#[derive(Debug)]
+struct Issued<'dae> {
+    owner: Arc<()>,
+    ordinal: usize,
+    value: FoldNode<'dae>,
+}
+
 #[derive(Debug, Clone)]
 enum Identity<'dae> {
-    Retained(Arc<FoldNode<'dae>>),
+    Retained(Arc<Issued<'dae>>),
     Local(Arc<FoldNode<'dae>>),
 }
 
@@ -20,7 +27,8 @@ impl<'dae> Deref for Node<'dae> {
 
     fn deref(&self) -> &Self::Target {
         match &self.0 {
-            Identity::Retained(value) | Identity::Local(value) => value,
+            Identity::Retained(issued) => &issued.value,
+            Identity::Local(value) => value,
         }
     }
 }
@@ -49,7 +57,8 @@ impl Hash for Node<'_> {
 
 #[derive(Debug, Default)]
 pub(super) struct Nodes<'dae> {
-    exact: HashMap<FoldNode<'dae>, Arc<FoldNode<'dae>>>,
+    owner: Arc<()>,
+    exact: HashMap<FoldNode<'dae>, Arc<Issued<'dae>>>,
 }
 
 impl<'dae> Nodes<'dae> {
@@ -62,7 +71,11 @@ impl<'dae> Nodes<'dae> {
             return Node(Identity::Retained(Arc::clone(issued)));
         }
         if self.exact.len() < limit {
-            let issued = Arc::new(value.clone());
+            let issued = Arc::new(Issued {
+                owner: Arc::clone(&self.owner),
+                ordinal: self.exact.len(),
+                value: value.clone(),
+            });
             self.exact.insert(value, Arc::clone(&issued));
             Node(Identity::Retained(issued))
         } else {
@@ -79,6 +92,15 @@ impl<'dae> Nodes<'dae> {
 }
 
 impl Node<'_> {
+    /// The dense number belongs only to the interner that issued this
+    /// immutable handle. A local fallback never has a number.
+    pub(super) fn ordinal(&self) -> Option<(&Arc<()>, usize)> {
+        match &self.0 {
+            Identity::Retained(issued) => Some((&issued.owner, issued.ordinal)),
+            Identity::Local(_) => None,
+        }
+    }
+
     pub(super) fn retained(&self) -> bool {
         matches!(self.0, Identity::Retained(_))
     }
