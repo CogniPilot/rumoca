@@ -42,22 +42,6 @@
       }
     },
     {
-      "model_name": "Modelica.Fluid.Examples.TraceSubstances.RoomCO2WithControls",
-      "kind": "reference_failure",
-      "reason": "The OMC a96aa1a-cmake reference carries isolated single-sample spikes in the duct and volume energy-balance terms (Hb_flows, Hb_flow) while every flow, enthalpy flow and temperature they are computed from agrees with the Rumoca trace, so the near band reflects reference noise, not a model difference. Retire this exception once an OMC reference shows smooth balance terms for this model.",
-      "evidence": {
-        "facts": [
-          "ductIn.m_flows[1] = 0.0389 kg/s and ductIn.H_flows[1] = 1762 W in both traces at t = 54777.6 s; peak ductIn.H_flows[1] 5583 W (Rumoca) vs 5586 W (OMC) at t = 32486 s",
-          "OMC ductIn.Hb_flows[1] at t = 54432, 54605, 54778, 54950 s: -0.0046, -0.0097, -30.0, +9.04 W; Rumoca at the same instants: -0.0001, -0.0051, -0.0007, -0.0001 W",
-          "OMC volume.Hb_flow jumps to +8.28 and -7.70 W at t = 54778 and 54950 s where Rumoca gives 0.35 and 0.27 W; its run peak agrees (12.65 W Rumoca vs 12.69 W OMC at t = 46829 s)",
-          "largest |Hb_flows| over the run: 0.023 W in Rumoca against 30.0 W in OMC (ductIn.Hb_flows[1]) and 11.9 W (ductIn.Hb_flows[2], t = 55642 s)",
-          "duct and volume temperatures 293.14-293.15 K in both traces; the other deviating channels (mb_flows near 1e-11, PID.I.u near 1e-11) are near-zero noise in both",
-          "band without the exception: near (590 of 602 channels high, 11 deviation, 4 severe); m_flow_turbulent[1..4] are unbounded in both traces and kept out of the bands"
-        ],
-        "artifact": "msl:Modelica.Fluid.Examples.TraceSubstances.RoomCO2WithControls"
-      }
-    },
-    {
       "model_name": "Modelica.Mechanics.MultiBody.Examples.Rotational3DEffects.BevelGear1D",
       "kind": "reference_failure",
       "reason": "The default OMC trajectory is not converged under integration refinement: at t=1 s, revolute1.phi is 72.3016881 rad at 1e-6, 48.8580302 at 1e-9, and 48.1459607 at 1e-12. At 1e-12, changing only its fixed initial angle by 1e-8 rad changes the endpoint by 7.1132384 rad. Rumoca and OMC agree on all 5020 state derivatives evaluated at 502 identical OMC points (maximum abs(error)/max(1,abs(reference)) is 1.45e-11), separating equation evaluation from trajectory sensitivity. One default-tolerance OMC trajectory cannot identify pointwise refinement for this sensitive drive train; invariant and sensitivity analysis remain outstanding, and this exclusion is not strict-high certification. Reproduction, source/trace digests, and limitations are recorded in the MultiBody coverage ledger.",
