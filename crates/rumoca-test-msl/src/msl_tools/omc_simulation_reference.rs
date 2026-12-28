@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use trace_store::TraceStore;
 
 mod calibration;
+mod diagnostics;
 mod omc_session;
 mod output;
 mod reference_audit;

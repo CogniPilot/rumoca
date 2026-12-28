@@ -1,0 +1,95 @@
+//! Classify OMC solver failures from the complete log before shortening it.
+
+pub(super) fn diagnostic(line: &str) -> Option<(&str, &str, &str)> {
+    let mut fields = line.splitn(3, '|').map(str::trim);
+    Some((fields.next()?, fields.next()?, fields.next()?))
+}
+
+/// OMC's solver_main.c emits a generic assertion footer on *any* exception
+/// escaping initialization. Attribute it to the solver only when the entire
+/// failure is accounted for by a single nonfinite residual at time zero.
+pub(super) struct HomotopyFailure<'a> {
+    iterate: &'a str,
+    termination: &'a str,
+}
+
+impl<'a> HomotopyFailure<'a> {
+    pub(super) fn parse(text: &'a str) -> Option<Self> {
+        let mut lines = text.lines().map(str::trim).filter(|line| !advisory(line));
+        let iterate = lines.next()?;
+        let ("LOG_NLS", "error", message) = diagnostic(iterate)? else {
+            return None;
+        };
+        let id = nonfinite_iteration_variable(message)?;
+        let residual = format!("residualFunc{id} failed at time=0.");
+        let system = format!("Solving non-linear system {id} failed at time=0.");
+        let before = [
+            ("LOG_ASSERT", "debug", residual.as_str()),
+            (
+                "LOG_STDOUT",
+                "warning",
+                "While solving non-linear system an assertion failed during initialization.",
+            ),
+            ("LOG_ASSERT", "debug", system.as_str()),
+        ];
+        for expected in before {
+            if diagnostic(lines.next()?)? != expected {
+                return None;
+            }
+        }
+        let termination = lines.next()?;
+        let (
+            "LOG_ASSERT",
+            "error",
+            "Failed to solve the initialization problem with global homotopy with equidistant step size.",
+        ) = diagnostic(termination)?
+        else {
+            return None;
+        };
+        let ("LOG_ASSERT", "debug", "Unable to solve initialization problem.") =
+            diagnostic(lines.next()?)?
+        else {
+            return None;
+        };
+        let ("LOG_ASSERT", "info", "simulation terminated by an assertion at initialization") =
+            diagnostic(lines.next()?)?
+        else {
+            return None;
+        };
+        lines.next().is_none().then_some(Self {
+            iterate,
+            termination,
+        })
+    }
+
+    pub(super) fn summary(&self) -> String {
+        format!("{}\n{}", self.iterate, self.termination)
+    }
+}
+
+fn nonfinite_iteration_variable(message: &str) -> Option<&str> {
+    let (id, tail) = message
+        .strip_prefix("residualFunc")?
+        .split_once(": Iteration variable `")?;
+    let name = tail.strip_suffix("` is inf or nan.")?;
+    (!id.is_empty()
+        && id.bytes().all(|b| b.is_ascii_digit())
+        && !name.is_empty()
+        && !name.contains('`'))
+    .then_some(id)
+}
+
+fn advisory(line: &str) -> bool {
+    if line.starts_with("Warning: ") || line.starts_with("Simulation execution failed for model: ")
+    {
+        return !line.to_ascii_lowercase().contains("assert");
+    }
+    matches!(
+        line.trim_start_matches(['|', ' ', '\t']),
+        "" | "OMC simulation returned no result file"
+            | "For more information please use -lv LOG_NLS."
+            | "The non-linear solver tries to solve the problem that could take some time."
+            | "It could help to provide better start-values for the iteration variables."
+            | "For more information simulate with -lv LOG_NLS_V"
+    )
+}

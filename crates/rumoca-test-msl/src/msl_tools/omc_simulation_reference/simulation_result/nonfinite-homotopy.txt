@@ -1,0 +1,13 @@
+Simulation execution failed for model: M
+LOG_NLS           | error   | residualFunc23: Iteration variable `a[2]` is inf or nan.
+LOG_ASSERT        | debug   | residualFunc23 failed at time=0.
+|                 | |       | For more information please use -lv LOG_NLS.
+LOG_STDOUT        | warning | While solving non-linear system an assertion failed during initialization.
+|                 | |       | | The non-linear solver tries to solve the problem that could take some time.
+|                 | |       | | It could help to provide better start-values for the iteration variables.
+|                 | |       | | For more information simulate with -lv LOG_NLS_V
+LOG_ASSERT        | debug   | Solving non-linear system 23 failed at time=0.
+|                 | |       | For more information please use -lv LOG_NLS.
+LOG_ASSERT        | error   | Failed to solve the initialization problem with global homotopy with equidistant step size.
+LOG_ASSERT        | debug   | Unable to solve initialization problem.
+LOG_ASSERT        | info    | simulation terminated by an assertion at initialization

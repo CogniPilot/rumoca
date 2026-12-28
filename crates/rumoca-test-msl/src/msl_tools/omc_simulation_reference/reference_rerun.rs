@@ -1,6 +1,7 @@
 //! Untimed OMC runs. One request owns the settings checked on the reply,
 //! the output prefix and the trace declaration, independently of speed data.
 
+use super::diagnostics::{HomotopyFailure, diagnostic};
 use super::omc_session::{OmcSession, OmcSimSettings};
 use super::session_pool::{SessionJob, run_session_pool};
 use super::simulation_result::build_session_model_result;
@@ -84,7 +85,7 @@ impl CompilerWorkaround {
                 "Error: Internal error - BackendDAEOptimize.makeEquationToResidualExp failed to transform equation:",
             )),
             Self::LegacyInstantiation => text.lines().any(event_iteration_limit),
-            Self::OmcTearing => nonfinite_initialization(text),
+            Self::OmcTearing => HomotopyFailure::parse(text).is_some(),
         }
     }
 
@@ -99,11 +100,6 @@ impl CompilerWorkaround {
     }
 }
 
-fn diagnostic(line: &str) -> Option<(&str, &str, &str)> {
-    let mut fields = line.splitn(3, '|').map(str::trim);
-    Some((fields.next()?, fields.next()?, fields.next()?))
-}
-
 fn event_iteration_limit(line: &str) -> bool {
     let Some(("LOG_ASSERT", "debug" | "error", message)) = diagnostic(line) else {
         return false;
@@ -112,33 +108,6 @@ fn event_iteration_limit(line: &str) -> bool {
         .strip_prefix("Simulation terminated due to too many, i.e. ")
         .and_then(|text| text.strip_suffix(", event iterations."))
         .is_some_and(|limit| limit.parse::<std::num::NonZeroUsize>().is_ok())
-}
-
-// A trial iterate can be nonfinite even when initialization eventually
-// succeeds. Require the terminal initialization failure in the same run.
-fn nonfinite_initialization(text: &str) -> bool {
-    let mut entries = text.lines().filter_map(diagnostic);
-    entries.any(|(stream, level, message)| {
-        stream == "LOG_NLS" && level == "error" && nonfinite_iteration_variable(message)
-    }) && entries.any(|(stream, level, message)| {
-        stream == "LOG_ASSERT"
-            && level == "error"
-            && message == "Failed to solve the initialization problem with global homotopy with equidistant step size."
-    })
-}
-
-fn nonfinite_iteration_variable(message: &str) -> bool {
-    let Some((id, tail)) = message
-        .strip_prefix("residualFunc")
-        .and_then(|s| s.split_once(": Iteration variable `"))
-    else {
-        return false;
-    };
-    !id.is_empty()
-        && id.bytes().all(|b| b.is_ascii_digit())
-        && tail
-            .strip_suffix("` is inf or nan.")
-            .is_some_and(|name| !name.is_empty() && !name.contains('`'))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

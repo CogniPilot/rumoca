@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use rumoca_sim::sim_trace_compare::{TraceExperiment, TraceTermination};
 
 use super::super::common::has_fatal_omc_error;
+use super::diagnostics::HomotopyFailure;
 use super::{
     OmcSimOutcome, SimModelResult, TraceExitKind, TraceExitRecord, TraceStore, empty_omc_result,
     omc_assertion_failure_lines,
@@ -177,8 +178,12 @@ pub(super) fn build_session_model_result(outcome: &OmcSimOutcome, elapsed: f64) 
     }
     SimModelResult {
         status: if fatal { "error" } else { "success" }.into(),
-        error: fatal
-            .then(|| summarize_omc_error_with_assertions(&diagnostics, &assertion_failures)),
+        error: fatal.then(|| {
+            HomotopyFailure::parse(&diagnostics).map_or_else(
+                || summarize_omc_error_with_assertions(&diagnostics, &assertion_failures),
+                |failure| failure.summary(),
+            )
+        }),
         omc_diagnostics: (!diagnostics.is_empty()).then_some(diagnostics),
         sim_system_seconds: outcome.timing.simulation,
         total_system_seconds: outcome.timing.total,

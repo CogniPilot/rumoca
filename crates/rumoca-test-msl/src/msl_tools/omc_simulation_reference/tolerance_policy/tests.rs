@@ -394,8 +394,7 @@ fn tearing_retry_requires_a_nonfinite_iterate_then_failed_initialization() {
     let mut result = internal_error(&paths);
     let iterate = "  LOG_NLS   | error | residualFunc23: Iteration variable `a[2]` is inf or nan.";
     let failure = "LOG_ASSERT | error | Failed to solve the initialization problem with global homotopy with equidistant step size.";
-    let log =
-        format!("{iterate}\nLOG_ASSERT | debug | residualFunc23 failed at time=0.\n{failure}");
+    let log = include_str!("../simulation_result/nonfinite-homotopy.txt");
     for unrelated in [
         iterate.into(),
         failure.into(),
@@ -403,12 +402,16 @@ fn tearing_retry_requires_a_nonfinite_iterate_then_failed_initialization() {
         log.replacen("error", "warning", 1),
         log.replace("LOG_ASSERT", "LOG_STDOUT"),
         log.replace("residualFunc23", "residualFuncX"),
+        log.replace("system 23", "system 99"),
+        log.replace("time=0.", "time=1."),
         log.replace("`a[2]`", "``"),
+        format!("{log}LOG_ASSERT | error | a model assertion failed"),
+        format!("{log}|   |   | unexpected diagnostic"),
     ] {
         result.omc_diagnostics = Some(unrelated);
         assert!(!target.applies_to(&result));
     }
-    result.omc_diagnostics = Some(log);
+    result.omc_diagnostics = Some(log.into());
     assert!(target.applies_to(&result));
     assert_eq!(
         target.comparison_request(&result).unwrap().options(),
