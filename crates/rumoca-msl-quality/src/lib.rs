@@ -24,7 +24,7 @@ use std::fmt;
 
 /// Snapshot schema shared by the MSL harness, verification and promotion.
 /// Each change of comparison policy has one reviewed migration to this version.
-pub const MSL_QUALITY_GATE_VERSION: u32 = 38;
+pub const MSL_QUALITY_GATE_VERSION: u32 = 39;
 
 /// Which agreement band the comparator placed a model in, or `Absent` when the
 /// model is not in the compared set at all.

@@ -122,11 +122,12 @@ fn simulation_parity_cache_requires_runtime_and_trace_metrics() {
     let mut first_shard_says_none = assertion_failure("ModelicaTest.AssertDemo");
     first_shard_says_none["pipeline_progress"] = json!({ "omc_assertion_failure_models": 0 });
     assert_cache_metric_check(&path, first_shard_says_none, false);
-    // The tracked list records this one's failure as a reference failure.
-    assert_cache_metric_check(&path, assertion_failure(HEATING_SYSTEM), true);
+    assert_cache_metric_check(&path, assertion_failure(HEATING_SYSTEM), false);
+    assert_cache_metric_check(&path, assertion_failure(DC_BRAKING), true);
 }
 
 const HEATING_SYSTEM: &str = "Modelica.Fluid.Examples.HeatingSystem";
+const DC_BRAKING: &str = "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_DCBraking";
 
 fn assertion_parity(count: usize, models: &[&str]) -> MslParityGateInput {
     MslParityGateInput {
@@ -216,20 +217,11 @@ fn only_a_tracked_reference_failure_excuses_an_omc_assertion() {
     );
 }
 
-/// The tracked list excuses HeatingSystem and nothing else in its kind's place.
 #[test]
-fn the_tracked_list_excuses_heating_system_as_a_reference_failure() {
+fn a_model_assertion_is_not_excused_by_a_solver_retry() {
     let tracked = tracked_trace_exceptions().expect("tracked exceptions");
-    assert_eq!(
-        omc_assertion_failure_refusal(&assertion_parity(1, &[HEATING_SYSTEM]), &tracked),
-        None
-    );
     assert!(
-        omc_assertion_failure_refusal(
-            &assertion_parity(1, &["Modelica.Fluid.Examples.HeatingSystemUntracked"]),
-            &tracked
-        )
-        .is_some()
+        omc_assertion_failure_refusal(&assertion_parity(1, &[HEATING_SYSTEM]), &tracked).is_some()
     );
 }
 
@@ -237,8 +229,6 @@ fn the_tracked_list_excuses_heating_system_as_a_reference_failure() {
 /// assertion right after initialization, and no other machine example with it.
 #[test]
 fn the_tracked_list_excuses_dc_braking_as_a_reference_failure() {
-    const DC_BRAKING: &str =
-        "Modelica.Electrical.Machines.Examples.InductionMachines.IMC_DCBraking";
     let tracked = tracked_trace_exceptions().expect("tracked exceptions");
     assert_eq!(
         omc_assertion_failure_refusal(&assertion_parity(1, &[DC_BRAKING]), &tracked),
