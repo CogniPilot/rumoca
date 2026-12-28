@@ -220,14 +220,16 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     input Real correctionBudget "Newton correction tolerance in local error units";
     output Real defect[2] "Absolute state defect and squared excursion defect";
   algorithm
-    defect := weightedDefect(polynomialRate-h*rate,h*rate,value,value-origin,atol,rtol,correctionBudget);
+    defect := weightedDefect(polynomialRate-h*rate,h*rate,value,origin,
+      abs(value-origin),atol,rtol,correctionBudget);
   end midpointDefect;
 
   function weightedDefect "Scale a residual in state units against the state and its excursion"
     input Real residual;
     input Real increment;
     input Real value;
-    input Real displacement;
+    input Real origin "State at the last history restart";
+    input Real displacement "Distance traveled from the restart, zero for a forecast";
     input Real atol;
     input Real rtol;
     input Real correctionBudget;
@@ -236,13 +238,24 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     // A first-order step resolving a smooth mode advances by about
     // sqrt(rtol) of its amplitude. Use that rate scale during startup
     // and the observed excursion when approaching a turning point.
-    Real excursion = max(abs(displacement),abs(increment)/sqrt(rtol));
+    Real rateScale = abs(increment)/sqrt(rtol);
+    Real excursion = max(displacement,rateScale);
     // Do not ask the dense extension to resolve below the accuracy
     // of its endpoint solve. The ordinary state check still applies.
     Real magnitude = min(abs(value),max(excursion,correctionBudget*abs(value)));
+    // Near a nominal operating point the absolute allowance can hide
+    // the entire motion. Also test in coordinates relative to the start,
+    // translating the nearer signed nominal by the same offset.
+    Real nominalDistance = abs(atol-rtol*abs(origin));
+    // Split the gap to Newton accuracy equally on a log scale. Bound
+    // the refinement by this fraction and restore the full allowance
+    // once the displacement reaches this fraction of the nominal.
+    Real fraction = sqrt(correctionBudget);
+    Real localWeight = max(fraction*atol,
+      nominalDistance+rtol*max(displacement/fraction,rateScale));
+    Real scaled = residual/min(atol+rtol*magnitude,localWeight);
   algorithm
-    defect := {abs(scaledError(residual,value,atol,rtol)),
-               scaledSquare(residual,magnitude,atol,rtol)};
+    defect := {abs(scaledError(residual,value,atol,rtol)),scaled*scaled};
   end weightedDefect;
 
   function correctionUncertainty "Bounded local error, step displacement and signed error fraction"
@@ -428,7 +441,7 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     // Linearize its effect on the rate and multiply by h for state units.
     Real residual = (h/probe)*(h*h/8)*product;
   algorithm
-    defect := weightedDefect(residual,h*initialRate,origin,0,atol,rtol,correctionBudget);
+    defect := weightedDefect(residual,h*initialRate,origin,origin,0,atol,rtol,correctionBudget);
   end forecastDefect;
 
   function forecastGrid "Shorten a curvature-limited trial using the estimated midpoint defect"

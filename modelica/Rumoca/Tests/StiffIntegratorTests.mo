@@ -71,6 +71,14 @@ equation
     and abs(DE.BackwardDifferences.forecastGrid(1,1,16,0.1)-0.25) < 1e-14
     and abs(DE.BackwardDifferences.forecastGrid(1,1,16,0.2)) < 1e-14,
     "State and excursion defects scale with different powers of the trial spacing");
+  assert(max(abs(DE.BackwardDifferences.midpointDefect(
+    1,1e-7,0,1,1,1e-6,1e-6,0.001)-{0.05,10})) < 1e-12
+    and max(abs(DE.BackwardDifferences.forecastDefect(
+      1,1,8e-7,-1,0,1e-6,1e-6,0.001)-{0.05,10})) < 1e-12,
+    "The forecast and midpoint resolve a small excursion at either signed nominal");
+  assert(max(abs(DE.BackwardDifferences.midpointDefect(
+    1,1e-7,0,1,0,1e-6,1e-6,0.001)-{0.05,0.0025})) < 1e-12,
+    "Motion from zero retains the ordinary error weight");
   assert(abs(DE.BackwardDifferences.errorMarginFactor(0.25,4,5,0.5)-0.9) < 1e-14
     and abs(DE.BackwardDifferences.stepFactor(0.25,1,5,0.5)-0.9) < 1e-14,
     "A fixed error margin carries first-order damping to higher orders");

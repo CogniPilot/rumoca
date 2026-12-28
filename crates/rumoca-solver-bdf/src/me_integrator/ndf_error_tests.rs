@@ -82,6 +82,21 @@ fn stiff_tracking_dense_output_preserves_derivative_accuracy() {
 }
 
 #[test]
+fn nominal_offset_does_not_reverse_the_rate_of_a_rising_signal() {
+    // The solution is x = origin + t². For the full trial the endpoint
+    // satisfies its tolerance, but the dense midpoint gives x' < 0.
+    let h = 5e-4;
+    for origin in [-1.0, 1.0] {
+        let rhs = |t, x| -1e4 * (x - (origin + t * t)) + 2.0 * t;
+        let mut test = Experiment::new(Scalar(rhs, -1e4), h, 1e-6, &[origin], &[vec![0]]);
+        test.method.skip_startup();
+        let mid = test.advance(h).unwrap().accepted_time() * 0.5;
+        let rate = rhs(mid, test.sample(mid)[0]);
+        assert!((rate - 2.0 * mid).abs() < 2.0 * mid, "t={mid}, rate={rate}");
+    }
+}
+
+#[test]
 fn stationary_states_cannot_dilute_a_stiff_midpoint_defect() {
     // Only the first coordinate moves. The exact solution there is 1 + t²,
     // and a dense-output error in that coordinate is amplified by 10,000.
