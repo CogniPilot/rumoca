@@ -190,8 +190,8 @@ fn bind_parameters(
             }
         };
         match key.input_values.get(ordinal).copied().flatten() {
-            Some(ProvenValue::IntegerRange { lower, upper }) if shape.is_empty() => {
-                values.bind_integer_bounds(name, lower, upper);
+            Some(ProvenValue::IntegerRange(interval)) if shape.is_empty() => {
+                values.bind_integer_interval(name, interval);
             }
             Some(value) if shape.is_empty() => {
                 values.bind_scalar_value(name, value.into_settled());

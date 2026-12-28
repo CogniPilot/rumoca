@@ -5,6 +5,7 @@
 use rumoca_compile::compile::{CompilationResult, Session, SessionConfig};
 
 mod arguments;
+mod bounded_arguments;
 mod checked;
 mod dynamic;
 mod lazy;
