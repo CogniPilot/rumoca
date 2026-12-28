@@ -46,18 +46,18 @@ pub(super) fn resolve_certificate(
         &mut values,
         &mut runtime_formal_extents,
     )?;
-    // MLS §12.4.5 sizes a colon output from its assigned expression. Its
-    // operands can include locals whose shapes are already fixed by their
-    // declarations. This establishes no value or assignment for a local.
+    let assigned = assigned_function_targets(&function.body);
+    // MLS §12.4.5 sizes a colon output from its assigned expression. Bind
+    // fixed locals in declaration order first so a length such as a protected
+    // Integer bound to size(x, 1) has the same value here and in the body.
     if function.outputs.iter().any(has_colon) {
         for local in &function.locals {
             if local.dimensions().iter().all(|&axis| axis > 0) {
                 let shape = concrete_dimensions(local.dimensions(), local.span, "function local")?;
-                values.insert(VarName::new(&local.name), shape);
+                bind_local_declaration(flat, local, &assigned, shape, &mut values);
             }
         }
     }
-    let assigned = assigned_function_targets(&function.body);
     let record_sources = RecordFieldSources {
         assigned: &assigned,
         body: &function.body,
@@ -229,6 +229,19 @@ fn bind_local(
         Some(FunctionValueShape::Fixed(shape)) => shape,
         _ => resolve_declared_shape(local, None, Some(sources.body), values)?,
     };
+    bind_local_declaration(flat, local, sources.assigned, shape, values);
+    bind_record_value(flat, analysis, local, sources, values)?;
+    Ok(())
+}
+
+fn bind_local_declaration(
+    flat: &flat::Model,
+    local: &rumoca_core::FunctionParam,
+    assigned: &HashSet<String>,
+    shape: ValueShape,
+    values: &mut ShapeEnvironment,
+) {
+    let name = VarName::new(&local.name);
     // MLS §12.2 admits a declared dimension "given by the input formal
     // parameters ... or by constant or parameter expressions", and MLS §12.4.4
     // makes a protected declaration equation the value that holds on function
@@ -237,7 +250,7 @@ fn bind_local(
     // later locals whose extents read it — but only when the body never assigns
     // it, because a reassigned local has no single entry value to read.
     match local.default.as_ref() {
-        Some(default) if shape.is_empty() && !sources.assigned.contains(&local.name) => {
+        Some(default) if shape.is_empty() && !assigned.contains(&local.name) => {
             // A declaration equation this scope cannot settle simply leaves
             // the local without a value. That is not an error here: the
             // local is still a well-shaped scalar, and any *extent* written
@@ -265,8 +278,6 @@ fn bind_local(
         }
         _ => values.insert(name, shape),
     }
-    bind_record_value(flat, analysis, local, sources, values)?;
-    Ok(())
 }
 
 fn bind_record_value(
