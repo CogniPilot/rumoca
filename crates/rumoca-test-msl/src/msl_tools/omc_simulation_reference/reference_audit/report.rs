@@ -1,4 +1,4 @@
-use super::{Audit, Case, Destination, Evidence, Origin};
+use super::{Audit, AxisEvidence, Case, Destination, Evidence, Origin};
 use anyhow::Result;
 use std::fmt::Write;
 use std::path::Path;
@@ -101,10 +101,45 @@ fn solver_control(out: &mut String, case: &Case<'_>, method: &str) -> std::fmt::
     }
 }
 
+fn axis_samples(out: &mut String, evidence: &AxisEvidence) -> std::fmt::Result {
+    writeln!(
+        out,
+        "For a strictly negative real part and zero imaginary part, `atan2` must give +π or −π. The second compilation disables replacement of evaluated parameters and writes MAT so that aliases of parameters remain visible.\n"
+    )?;
+    writeln!(
+        out,
+        "| OMC run | Negative real axis | Zero angle | Angle ±π |\n| --- | ---: | ---: | ---: |"
+    )?;
+    for (name, count) in [
+        ("Timed", &evidence.timed),
+        ("Comparison", &evidence.selected),
+        ("Confirmation", &evidence.confirmation),
+    ] {
+        writeln!(
+            out,
+            "| {name} | {} | {} | {} |",
+            count.negative, count.zero_angle, count.branch_angle
+        )?;
+    }
+    writeln!(out)?;
+    for (label, names) in [
+        ("Timed compilation only", &evidence.timed_only),
+        ("Independent compilation only", &evidence.selected_only),
+    ] {
+        if !names.is_empty() {
+            writeln!(out, "{label}  \n`{}`\n", names.join("`, `"))?;
+        }
+    }
+    Ok(())
+}
+
 fn body(out: &mut String, audit: &Audit<'_>, case: &Case<'_>) -> std::fmt::Result {
     let subject = match case.destination {
         Destination::MslExperiment => "Review the experiment tolerance",
         Destination::OmcInternalError => "Investigate an internal compiler error",
+        Destination::OmcInvestigation if case.negative_axis.is_some() => {
+            "Check the negative real axis"
+        }
         Destination::OmcInvestigation => "Investigate solver sensitivity",
         Destination::OmcOutputGrid => "Reproduce missing OMC output times",
         Destination::Unresolved => "Collect more evidence",
@@ -146,6 +181,9 @@ fn body(out: &mut String, audit: &Audit<'_>, case: &Case<'_>) -> std::fmt::Resul
             )?;
         }
     }
+    if let Some(evidence) = &case.negative_axis {
+        axis_samples(out, evidence)?;
+    }
     if let Some(evidence) = &case.evidence {
         numbers(out, evidence)?;
     }
@@ -170,7 +208,7 @@ fn body(out: &mut String, audit: &Audit<'_>, case: &Case<'_>) -> std::fmt::Resul
     }
     writeln!(
         out,
-        "### Reproduction\n\nRun this script with `omc` from the directory containing the pinned library folders. Check each call's diagnostics before using its CSV.\n\n```modelica\ngetVersion();"
+        "### Reproduction\n\nRun this script with `omc` from the directory containing the pinned library folders. Check each call's diagnostics before using its output.\n\n```modelica\ngetVersion();"
     )?;
     for load in &audit.library_loads {
         writeln!(out, "{load}")?;

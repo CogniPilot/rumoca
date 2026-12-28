@@ -553,6 +553,32 @@ manifest and supplies no speed sample. Only a successful independent run
 can supply the comparison trace. A newer OMC that succeeds on the first
 attempt bypasses the workaround.
 
+### Checking an OMC angle on the negative real axis
+
+An `openmodelica` investigation can specify `negative_axis` with the
+`real` and `imaginary` signal names for an angle recorded in `channel`.
+Use this only for a known `atan2(imaginary, real)` with no phase offset.
+The timed OMC trace must contain a strictly negative real component with
+zero imaginary component and report a zero angle at every such sample.
+If the compiler already gives the correct angle, the timed result stands.
+
+For this defect, the independent compilation preserves evaluated parameters
+with `--replaceEvaluatedParameters=false`. The pinned CSV writer omits
+continuous variables that become aliases of parameters. The independent
+run uses MAT output to retain those signals. The reader streams the stored
+columns and keeps signed aliases and both sides of events. The comparison
+rejects a change to the set of channels shared with Rumoca. It also
+requires at least one negative-axis sample and an angle of +π or −π on
+every such sample. Reruns never replace the original timing or raw trace.
+
+The audit records the counts from all three OMC runs and lists any
+compiler-generated signals unique to either compilation. If the same
+example also has a grid or tolerance issue, the solver controls use the
+same compiler option and MAT format. This keeps the effect of changing
+the integrator separate from the compiler defect.
+
+### Confirming a reference
+
 The audit requests an independent OMC confirmation at one hundredth of
 the selected tolerance, including for models with a trace exception. It
 compares successive maximum absolute changes at the same regular grid

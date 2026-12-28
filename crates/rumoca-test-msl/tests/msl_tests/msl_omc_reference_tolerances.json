@@ -153,11 +153,35 @@
       "reason": "OMC a96aa1a-cmake. DASSL stalls near switch closure during the 1e-8 confirmation. Its internal numerical Jacobian completes the same grid through 1e-12."
     },
     {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_withLosses",
+      "negative_axis": {
+        "real": "aimc.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].V_m.re",
+        "imaginary": "aimc.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].V_m.im"
+      },
+      "channel": "aimc.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
+      "investigation": "openmodelica",
+      "reason": "The negative real component at time zero is -4.394 A. OMC reports zero for the imaginary component and angle. Preserve evaluated parameters to prevent the invalid atan2 simplification."
+    },
+    {
       "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_Generator",
       "tolerance": 1e-10,
       "channel": "smeeM.rotorCage.heatPortWinding.Q_flow",
       "investigation": "msl_experiment",
       "reason": "OMC a96aa1a-cmake. At 0.075 s the rotor winding heat flow changes by 0.02294 W. The maximum change across the grid falls to 0.00002757 W at 1e-12."
+    },
+    {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_Braking",
+      "tolerance": 1e-12,
+      "integration": {
+        "gbode_max_step_seconds": 0.0001
+      },
+      "negative_axis": {
+        "real": "smpm.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].V_m.re",
+        "imaginary": "smpm.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].V_m.im"
+      },
+      "channel": "smpm.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
+      "investigation": "openmodelica",
+      "reason": "Preserve evaluated parameters to retain atan2 on the negative real axis. DASSL omits two requested instants at 1e-12 and fails to finish at 1e-14. GBODE bounded by the output interval completes both grids. Check the independent voltage error on smpm.stator.zeroInductor.v0."
     },
     {
       "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.InductionMachines.IMC_DOL",
@@ -190,6 +214,16 @@
       "channel": "smpm.abs_vs[1]",
       "investigation": "openmodelica",
       "reason": "OMC a96aa1a-cmake loses the field-weakening solution as its nonlinear solve fails near 0.98 s. Voltage exceeds 21 MV. DASSL with the hybrid nonlinear solver holds about 100 V at the original 1e-6 tolerance, and at both tighter tolerances. A 0.1 ms internal step limit preserves all 25001 output times at 1e-8 and 1e-10."
+    },
+    {
+      "model_name": "Modelica.Magnetic.QuasiStatic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_OpenCircuit",
+      "negative_axis": {
+        "real": "smpm.permanentMagnet.Phi.re",
+        "imaginary": "smpm.permanentMagnet.Phi.im"
+      },
+      "channel": "smpm.permanentMagnet.arg_Phi",
+      "investigation": "openmodelica",
+      "reason": "OMC reports an angle of zero for a negative real flux with zero imaginary part at every sample. Preserving evaluated parameters keeps the negative-axis branch of atan2."
     },
     {
       "model_name": "Modelica.Mechanics.MultiBody.Examples.Elementary.PointGravityWithPointMasses2",

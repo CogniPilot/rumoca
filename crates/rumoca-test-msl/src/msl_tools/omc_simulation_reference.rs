@@ -1448,6 +1448,9 @@ fn compare_one_candidate(
         })?;
     let omc_tight = tight_reference::required_tight_reference(paths, omc_model, &omc_trace)
         .map_err(|why| TraceExitRecord::new(TraceExitKind::TightReferenceMissing, why))?;
+    omc_model
+        .verify_angle_reference(paths, &rumoca_trace.names, &omc_trace, omc_tight.as_ref())
+        .map_err(|why| TraceExitRecord::new(TraceExitKind::OmcTraceMissing, format!("{why:#}")))?;
     let matched_termination =
         simulation_result::bind_experiment(model_name, omc_model, &rumoca_trace, &mut omc_trace)?;
     let metric = trace_store::compare_stored_traces(

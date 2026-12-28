@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod negative_axis;
+pub(super) use negative_axis::AxisEvidence;
+use negative_axis::Components;
 #[cfg(test)]
 mod tests;
 
@@ -52,6 +55,8 @@ pub(super) struct Target {
     pub(super) initialization: Option<Initialization>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) compiler_workaround: Option<CompilerWorkaround>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) negative_axis: Option<Components>,
     pub(super) channel: String,
     pub(super) investigation: Investigation,
     pub(super) reason: String,
@@ -82,6 +87,16 @@ impl Target {
             self.initialization.is_some(),
             self.compiler_workaround.is_some(),
         ];
+        if let Some(axis) = &self.negative_axis {
+            axis.validate(&self.channel)?;
+            ensure!(
+                self.initialization.is_none()
+                    && self.compiler_workaround.is_none()
+                    && self.jacobian.is_none()
+                    && (self.integration.is_none() || self.tolerance.is_some()),
+                "{model}: a negative-axis investigation only admits an integration control with a tolerance"
+            );
+        }
         ensure!(
             controls.into_iter().filter(|enabled| *enabled).count() <= 1,
             "{model}: change only one OMC solver setting per investigation"
@@ -98,6 +113,9 @@ impl Target {
     }
 
     fn control(&self) -> Option<Control> {
+        if self.negative_axis.is_some() {
+            return Some(Control::NegativeAxis(self.integration));
+        }
         self.compiler_workaround
             .map(Control::Compiler)
             .or_else(|| self.initialization.map(Control::Initialization))
@@ -128,7 +146,10 @@ impl Target {
     }
 
     fn requested_tolerance(&self, result: &SimModelResult) -> Option<f64> {
-        if self.replaces_failure() {
+        if self.negative_axis.is_some() {
+            let original = result.omc_settings.as_ref()?.tolerance?;
+            Some(self.tolerance.map_or(original, |t| t.min(original)))
+        } else if self.replaces_failure() {
             result.omc_settings.as_ref()?.tolerance
         } else {
             self.tolerance
@@ -137,10 +158,11 @@ impl Target {
 
     pub(super) fn comparison_request(&self, result: &SimModelResult) -> Option<Request> {
         let settings = result.omc_settings.as_ref()?;
-        if self.replaces_failure() {
+        let tolerance = self.requested_tolerance(result)?;
+        if tolerance == settings.tolerance? {
             Request::original_tolerance(settings, self.control()?)
         } else {
-            Request::tighter(settings, self.tolerance?, self.control())
+            Request::tighter(settings, tolerance, self.control())
         }
     }
 }
@@ -200,7 +222,7 @@ impl SimModelResult {
     pub(super) fn comparison_tolerance(&self) -> Option<f64> {
         self.comparison_reference
             .as_ref()
-            .and_then(|r| r.target.tolerance)
+            .and_then(|r| r.target.requested_tolerance(self))
             .or_else(|| self.omc_settings.as_ref()?.tolerance)
     }
 
@@ -318,7 +340,28 @@ impl SimModelResult {
             self.replace_reference(None);
             return None;
         };
-        if target.tolerance.is_none() && !target.replaces_failure() {
+        let channels = if let Some(axis) = &target.negative_axis {
+            match axis.timed_channels(paths, self, target) {
+                Ok(Some(channels)) => channels,
+                Ok(None) => {
+                    self.replace_reference(None);
+                    return None;
+                }
+                Err(error) => {
+                    self.replace_reference(Some(ComparisonReference {
+                        target: target.clone(),
+                        outcome: ReferenceTrace::Unavailable {
+                            reason: format!("cannot verify the original OMC angle: {error:#}"),
+                            attempted_in: current.clone(),
+                        },
+                    }));
+                    return None;
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        if target.requested_tolerance(self).is_none() && !target.replaces_failure() {
             if !self.comparison_reference.as_ref().is_some_and(|prior| {
                 prior.target == *target && matches!(prior.outcome, ReferenceTrace::Timed)
             }) {
@@ -329,7 +372,8 @@ impl SimModelResult {
             }
             return None;
         };
-        if let Some(tolerance) = target.tolerance
+        if target.negative_axis.is_none()
+            && let Some(tolerance) = target.tolerance
             && self
                 .omc_settings
                 .as_ref()
@@ -347,7 +391,9 @@ impl SimModelResult {
         {
             return None;
         }
-        let request = target.comparison_request(self);
+        let request = target
+            .comparison_request(self)
+            .map(|r| r.with_channels(channels));
         self.replace_reference(Some(ComparisonReference {
             target: target.clone(),
             outcome: ReferenceTrace::Unavailable {

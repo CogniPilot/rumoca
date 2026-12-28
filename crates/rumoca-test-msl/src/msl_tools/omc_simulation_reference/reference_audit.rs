@@ -8,9 +8,9 @@ mod source;
 #[cfg(test)]
 mod tests;
 
-use super::omc_session::{OmcSimSettings, simulation_expression, simulation_options};
+use super::omc_session::{OmcSimSettings, OutputFormat, simulation_options};
 use super::reference_rerun::{Purpose, ReferenceTrace};
-use super::tolerance_policy::{Investigation, Target};
+use super::tolerance_policy::{AxisEvidence, Investigation, Target};
 use super::{Args, MSL_VERSION, MslPaths, SimModelResult, msl_load_lines, write_pretty_json};
 use anyhow::{Context, Result};
 use convergence::Evidence;
@@ -76,19 +76,24 @@ struct Case<'a> {
     commands: Vec<String>,
     evidence: Option<Evidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    negative_axis: Option<AxisEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     output_grid: Option<output_grid::GridFailure>,
     incomplete: Option<String>,
 }
 
 fn commands(args: &Args, model: &str, result: &SimModelResult) -> Vec<String> {
     let options = simulation_options(args.stop_time, args.use_experiment_stop_time);
-    let mut lines = vec![simulation_expression(model, &options, model)];
+    let mut lines = vec![OutputFormat::Csv.expression(model, &options, model)];
     let (Some(selected), Some(settings)) = (&result.comparison_reference, &result.omc_settings)
     else {
         return lines;
     };
-    if let Some(workaround) = selected.target.compiler_workaround {
-        lines.push(workaround.command().to_owned());
+    if let Some(command) = result
+        .rerun_control()
+        .and_then(|setting| setting.compiler_command())
+    {
+        lines.push(command.to_owned());
     }
     let mut controls = Vec::new();
     for (purpose, request) in [
@@ -103,9 +108,13 @@ fn commands(args: &Args, model: &str, result: &SimModelResult) -> Vec<String> {
     ] {
         let Some(request) = request else { continue };
         let prefix = purpose.prefix(model);
-        lines.push(simulation_expression(model, request.options(), &prefix));
+        lines.push(
+            request
+                .output_format()
+                .expression(model, request.options(), &prefix),
+        );
         if let Some(control) = request.with_original_solver(settings) {
-            controls.push(simulation_expression(
+            controls.push(control.output_format().expression(
                 model,
                 control.options(),
                 &format!("{prefix}_default"),
@@ -130,13 +139,31 @@ fn investigate<'a>(
         .filter(|t| result.status == "success" && t.tolerance.is_some())
         .map(|target| convergence::check(paths, result, target))
         .transpose();
-    let (evidence, incomplete, output_grid) = match study {
+    let (evidence, mut incomplete, output_grid) = match study {
         Ok(data) => (data, None, None),
         Err(reason) => (
             None,
             Some(format!("{reason:#}")),
             reason.downcast::<output_grid::GridFailure>().ok(),
         ),
+    };
+    let angle = result.comparison_reference.as_ref().and_then(|reference| {
+        let target = &reference.target;
+        Some(
+            target
+                .negative_axis
+                .as_ref()?
+                .evidence(paths, result, target),
+        )
+    });
+    let negative_axis = match angle.transpose() {
+        Ok(evidence) => evidence,
+        Err(error) => {
+            incomplete = Some(format!(
+                "Could not verify the negative real axis. {error:#}"
+            ));
+            None
+        }
     };
     let destination = if output_grid.is_some() {
         Destination::OmcOutputGrid
@@ -145,6 +172,7 @@ fn investigate<'a>(
     };
     Case {
         model_name: model,
+        negative_axis,
         output_grid,
         destination,
         origin,

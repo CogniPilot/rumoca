@@ -2,7 +2,7 @@
 //! the output prefix and the trace declaration, independently of speed data.
 
 use super::diagnostics::{HomotopyFailure, diagnostic};
-use super::omc_session::{OmcSession, OmcSimSettings};
+use super::omc_session::{OmcSession, OmcSimSettings, OutputFormat};
 use super::session_pool::{SessionJob, run_session_pool};
 use super::simulation_result::build_session_model_result;
 use super::trace_store::{self, TraceStore};
@@ -122,9 +122,20 @@ pub(super) enum Control {
     Jacobian(Jacobian),
     Integration(Integration),
     Compiler(CompilerWorkaround),
+    NegativeAxis(Option<Integration>),
 }
 
 impl Control {
+    pub(super) fn compiler_command(self) -> Option<&'static str> {
+        match self {
+            Self::Compiler(setting) => Some(setting.command()),
+            Self::NegativeAxis(_) => {
+                Some(r#"setCommandLineOptions("--replaceEvaluatedParameters=false")"#)
+            }
+            _ => None,
+        }
+    }
+
     fn suffix(self) -> String {
         match self {
             Self::Initialization(Initialization::ActualFirst) => "actualFirst".into(),
@@ -145,6 +156,12 @@ impl Control {
             }
             Self::Compiler(CompilerWorkaround::LegacyInstantiation) => "legacyInstantiation".into(),
             Self::Compiler(CompilerWorkaround::OmcTearing) => "omcTearing".into(),
+            Self::NegativeAxis(integration) => format!(
+                "preserveParameters{}",
+                integration
+                    .map(|setting| Self::Integration(setting).suffix())
+                    .unwrap_or_default()
+            ),
         }
     }
 
@@ -167,6 +184,9 @@ impl Control {
             Self::Integration(Integration::Gbode) => Some(SolverOption::Gbode(None)),
             Self::Integration(Integration::GbodeMaxStepSeconds(step)) => {
                 Some(SolverOption::Gbode(Some(step)))
+            }
+            Self::NegativeAxis(integration) => {
+                integration.and_then(|setting| Self::Integration(setting).solver_option())
             }
             Self::Compiler(_) => None,
         }
@@ -298,6 +318,7 @@ pub(super) struct Request {
     settings: OmcSimSettings,
     options: String,
     control: Option<Control>,
+    channels: Vec<String>,
 }
 
 impl Request {
@@ -350,14 +371,28 @@ impl Request {
             settings,
             options,
             control,
+            channels: Vec::new(),
         })
     }
 
     pub(super) fn with_original_solver(&self, original: &OmcSimSettings) -> Option<Self> {
-        if matches!(self.control, None | Some(Control::Compiler(_))) {
-            return None;
+        let control = self.control?;
+        control.solver_option()?;
+        let compiler =
+            matches!(control, Control::NegativeAxis(_)).then_some(Control::NegativeAxis(None));
+        Self::tighter(original, self.settings.tolerance?, compiler)
+    }
+
+    pub(super) fn output_format(&self) -> OutputFormat {
+        match self.control {
+            Some(Control::NegativeAxis(_)) => OutputFormat::Mat,
+            _ => OutputFormat::Csv,
         }
-        Self::tighter(original, self.settings.tolerance?, None)
+    }
+
+    pub(super) fn with_channels(mut self, channels: Vec<String>) -> Self {
+        self.channels = channels;
+        self
     }
 
     pub(super) fn options(&self) -> &str {
@@ -409,8 +444,8 @@ impl SessionJob for Simulation<'_> {
         };
         // OMC options persist for the lifetime of a session. Never send a
         // subsequent job to a process whose compiler flags were changed.
-        let retire = if let Some(Control::Compiler(workaround)) = request.control {
-            match session.eval(workaround.command(), self.sim_timeout) {
+        let retire = if let Some(command) = request.control.and_then(Control::compiler_command) {
+            match session.eval(command, self.sim_timeout) {
                 Ok(response) if response.trim() == "true" => true,
                 other => {
                     return (
@@ -426,6 +461,7 @@ impl SessionJob for Simulation<'_> {
             model,
             request.options(),
             &self.purpose.prefix(model),
+            request.output_format(),
             self.sim_timeout,
         ) {
             Ok(outcome) => {
@@ -470,12 +506,16 @@ impl Simulation<'_> {
                 result.omc_diagnostics.as_deref(),
             )?;
         }
-        let csv = resolve_result_file_path(self.paths, model, result.result_file.as_deref())
+        let file = resolve_result_file_path(self.paths, model, result.result_file.as_deref())
             .ok_or("the rerun declared no result file")?;
         let relative = self.purpose.relative(model, tolerance, request.control);
-        TraceStore::from_omc_csv(model, &csv, &trace_store::spill_dir(self.paths))
-            .and_then(|trace| trace.write_trace_json(&self.paths.results_dir.join(&relative)))
-            .map_err(|error| format!("failed to write the rerun trace: {error:#}"))?;
+        let spill = trace_store::spill_dir(self.paths);
+        match request.output_format() {
+            OutputFormat::Csv => TraceStore::from_omc_csv(model, &file, &spill),
+            OutputFormat::Mat => TraceStore::from_omc_mat(model, &file, &request.channels, &spill),
+        }
+        .and_then(|trace| trace.write_trace_json(&self.paths.results_dir.join(&relative)))
+        .map_err(|error| format!("failed to write the rerun trace: {error:#}"))?;
         Ok(ReferenceTrace::Trace {
             file: relative.to_string_lossy().replace('\\', "/"),
             tolerance,

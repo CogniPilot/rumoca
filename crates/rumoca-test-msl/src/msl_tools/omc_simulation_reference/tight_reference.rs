@@ -19,6 +19,7 @@
 //! declaration is not scored: the comparator reports it as a missing reference
 //! rather than score its excursion without the evidence the rule requires.
 
+use super::omc_session::OutputFormat;
 use super::reference_rerun::{self, Purpose, Request};
 use super::trace_store::{self, TraceStore};
 use super::{Args, MslPaths, SimModelResult};
@@ -56,7 +57,10 @@ fn needs_tight_reference(reference: &TraceStore) -> Result<bool, String> {
 
 /// The declared tight trace of `result` when it is usable: a trace at the
 /// tolerance this rule requires for the model's normal run, whose file exists.
-fn declared_tight_trace(paths: &MslPaths, result: &SimModelResult) -> Result<PathBuf, String> {
+pub(super) fn declared_tight_trace(
+    paths: &MslPaths,
+    result: &SimModelResult,
+) -> Result<PathBuf, String> {
     let expected =
         tight_tolerance(result).ok_or("the reference reported no tolerance to tighten")?;
     let declared = result
@@ -93,23 +97,25 @@ fn tight_rerun_options(
     if declared_tight_trace(paths, result).is_ok() {
         return None;
     }
-    if audit {
+    if audit && options.output_format() == OutputFormat::Csv {
         return Some(options);
     }
-    let reference = match TraceStore::from_trace_json(&trace_path, &trace_store::spill_dir(paths))
+    let candidate = TraceStore::from_trace_json(&trace_path, &trace_store::spill_dir(paths))
         .map_err(|error| format!("{error:#}"))
-        .and_then(|reference| needs_tight_reference(&reference))
-    {
-        Ok(needs) => needs,
+        .and_then(|reference| {
+            Ok((audit || needs_tight_reference(&reference)?).then_some(reference.names))
+        });
+    match candidate {
+        Ok(Some(names)) if options.output_format() == OutputFormat::Mat => {
+            Some(options.with_channels(names))
+        }
+        Ok(Some(_)) => Some(options),
+        Ok(None) => None,
         Err(error) => {
             println!("OMC tight reference flagging skipped for {model}: {error}");
-            return None;
+            None
         }
-    };
-    if !reference {
-        return None;
     }
-    Some(options)
 }
 
 /// The flagged models and their tight rerun options. A model whose comparison

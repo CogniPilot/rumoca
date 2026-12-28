@@ -11,6 +11,7 @@ fn target() -> Target {
         jacobian: None,
         integration: None,
         initialization: None,
+        negative_axis: None,
         compiler_workaround: None,
         channel: "x".into(),
         reason: "Observe the displacement.".into(),
@@ -383,6 +384,77 @@ fn legacy_instantiation_is_only_for_a_reported_event_iteration_limit() {
     );
     result.status = "success".into();
     assert!(!legacy.applies_to(&result));
+}
+
+#[test]
+fn only_a_contradiction_in_omc_can_select_the_negative_axis_control() {
+    use super::super::omc_session::OutputFormat;
+    use super::super::trace_store::TraceStore;
+    let dir = tempfile::tempdir().unwrap();
+    let paths = MslPaths::current().with_results_dir(dir.path());
+    let mut result = timed(&paths);
+    let target = Target {
+        investigation: Investigation::Openmodelica,
+        tolerance: None,
+        negative_axis: Some(
+            serde_json::from_value(json!({
+                "real": "p.re", "imaginary": "p.im"
+            }))
+            .unwrap(),
+        ),
+        ..target()
+    };
+    target.validate().unwrap();
+    let trace = |name: &str, angle: f64, real: f64| {
+        let path = dir.path().join(name);
+        let data = json!({
+            "model_name": target.model_name,
+            "names": ["p.re", "p.im", "x", "alias"],
+            "times": [0.0, 1.0],
+            "data": [[real, 1.0], [-0.0, 0.0], [angle, 0.0], [42.0, 42.0]]
+        });
+        std::fs::write(&path, data.to_string()).unwrap();
+        TraceStore::from_trace_json(&path, dir.path()).unwrap()
+    };
+    let run = json!({"run":1});
+    let pi = std::f64::consts::PI;
+    for (angle, real) in [(pi, -1.0), (-pi, -1.0), (0.0, 0.0), (0.0, 1.0)] {
+        trace("original.json", angle, real);
+        assert!(result.plan_reference(&paths, Some(&target), &run).is_none());
+        assert!(result.comparison_reference.is_none());
+    }
+    let bad = trace("original.json", 0.0, -1.0);
+    let request = result.plan_reference(&paths, Some(&target), &run).unwrap();
+    assert_eq!(request.output_format(), OutputFormat::Mat);
+    assert!(request.options().contains("tolerance=1e-6"));
+    let mut selected = trace("selected.json", -pi, -1.0);
+    let tight = trace("tight.json", pi, -1.0);
+    result
+        .verify_angle_reference(&paths, &bad.names, &selected, Some(&tight))
+        .unwrap();
+    assert!(
+        result
+            .verify_angle_reference(&paths, &bad.names, &bad, None)
+            .is_err()
+    );
+    assert!(
+        result
+            .verify_angle_reference(&paths, &bad.names, &selected, Some(&bad))
+            .is_err()
+    );
+    selected.names.pop();
+    assert!(
+        result
+            .verify_angle_reference(&paths, &bad.names, &selected, None)
+            .is_err()
+    );
+    trace("original.json", pi, -1.0);
+    assert!(
+        result
+            .verify_angle_reference(&paths, &bad.names, &tight, None)
+            .is_err()
+    );
+    assert_eq!(result.sim_system_seconds, Some(0.123));
 }
 
 #[test]

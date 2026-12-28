@@ -5014,6 +5014,7 @@ dependencies = [
  "rumoca-ir-dae",
  "rumoca-ir-flat",
  "rumoca-ir-solve",
+ "rumoca-mat",
  "rumoca-msl-quality",
  "rumoca-phase-dae",
  "rumoca-phase-flatten",

@@ -102,8 +102,24 @@ pub(super) fn simulation_options(stop_time: f64, use_experiment_stop_time: bool)
     }
 }
 
-pub(super) fn simulation_expression(model: &str, options: &str, prefix: &str) -> String {
-    format!(r#"simulate({model}{options}, outputFormat="csv", fileNamePrefix="{prefix}")"#)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OutputFormat {
+    Csv,
+    Mat,
+}
+
+impl OutputFormat {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Csv => "csv",
+            Self::Mat => "mat",
+        }
+    }
+
+    pub(super) fn expression(self, model: &str, options: &str, prefix: &str) -> String {
+        let format = self.extension();
+        format!(r#"simulate({model}{options}, outputFormat="{format}", fileNamePrefix="{prefix}")"#)
+    }
 }
 
 impl OmcSession {
@@ -220,20 +236,23 @@ impl OmcSession {
         sim_timeout: Duration,
     ) -> Result<OmcSimOutcome, OmcEvalError> {
         let options = simulation_options(stop_time, use_experiment_stop_time);
-        self.simulate_with_options(model, &options, model, sim_timeout)
+        self.simulate_with_options(model, &options, model, OutputFormat::Csv, sim_timeout)
     }
 
     /// Simulate one model with extra `simulate(...)` arguments (`options`,
-    /// each with a leading comma), writing `{file_prefix}_res.csv`.
+    /// each with a leading comma). Bind freshness to the requested output.
     pub(super) fn simulate_with_options(
         &mut self,
         model: &str,
         options: &str,
         file_prefix: &str,
+        format: OutputFormat,
         sim_timeout: Duration,
     ) -> Result<OmcSimOutcome, OmcEvalError> {
-        let expr = simulation_expression(model, options, file_prefix);
-        let expected_result = self.work_dir.join(format!("{file_prefix}_res.csv"));
+        let expr = format.expression(model, options, file_prefix);
+        let expected_result = self
+            .work_dir
+            .join(format!("{file_prefix}_res.{}", format.extension()));
         let prior_result = FreshResultFile::snapshot(&expected_result);
         let record = self.eval(&expr, sim_timeout)?;
         let error = match self.eval("getErrorString()", Duration::from_secs(10)) {
@@ -602,7 +621,13 @@ mod tests {
         let work = tempfile::tempdir().expect("work dir");
         let (mut session, server) = fake_session(work.path(), finishing_omc(work.path()));
         let outcome = session
-            .simulate_with_options("M", ", tolerance=1e-8", "M_tight", Duration::from_secs(5))
+            .simulate_with_options(
+                "M",
+                ", tolerance=1e-8",
+                "M_tight",
+                OutputFormat::Csv,
+                Duration::from_secs(5),
+            )
             .expect("the fake omc replies");
         assert!(outcome.fresh_result.is_some(), "{outcome:?}");
         assert!(
@@ -674,7 +699,13 @@ mod tests {
     fn an_unanswered_request_times_out() {
         let work = tempfile::tempdir().expect("work dir");
         let (mut session, server) = fake_session(work.path(), |_| None);
-        let outcome = session.simulate_with_options("M", "", "M", Duration::from_millis(200));
+        let outcome = session.simulate_with_options(
+            "M",
+            "",
+            "M",
+            OutputFormat::Csv,
+            Duration::from_millis(200),
+        );
         assert!(matches!(outcome, Err(OmcEvalError::Timeout)), "{outcome:?}");
         drop(session);
         assert_eq!(server.join().expect("fake omc thread").len(), 1);

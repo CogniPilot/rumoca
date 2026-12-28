@@ -15,6 +15,10 @@
 //! the results directory is checked, so a trace too large for the runner's
 //! disk fails with that reason rather than filling the disk.
 
+mod mat;
+#[cfg(test)]
+mod tests;
+
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
@@ -260,15 +264,7 @@ impl TraceStore {
         if !read_any {
             bail!("no numeric rows in CSV trace");
         }
-        builder.finish(Header {
-            model_name: Some(model_name.to_string()),
-            names,
-            variable_meta: None,
-            certification_profile: None,
-            experiment: None,
-            termination: None,
-            required_channels: Vec::new(),
-        })
+        builder.finish(Header::omc(model_name, names))
     }
 
     /// Read a trace JSON (a serialized [`SimTrace`]) without holding it: each
@@ -619,6 +615,20 @@ struct Header {
     required_channels: Vec<String>,
 }
 
+impl Header {
+    fn omc(model: &str, names: Vec<String>) -> Self {
+        Self {
+            model_name: Some(model.to_owned()),
+            names,
+            variable_meta: None,
+            certification_profile: None,
+            experiment: None,
+            termination: None,
+            required_channels: Vec::new(),
+        }
+    }
+}
+
 /// A store built row by row: rows are transposed a block at a time and each
 /// block is written channel by channel.
 struct RowBuilder {
@@ -912,9 +922,6 @@ impl Serialize for StoredColumns<'_> {
         seq.end()
     }
 }
-
-#[cfg(test)]
-mod tests;
 
 /// Where a run's trace spills go: under its results directory.
 pub(super) fn spill_dir(paths: &super::MslPaths) -> std::path::PathBuf {
