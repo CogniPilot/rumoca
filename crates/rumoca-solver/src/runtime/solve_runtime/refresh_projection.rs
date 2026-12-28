@@ -8,9 +8,10 @@ mod torn_preparation;
 
 pub(super) use torn_preparation::TornSweepCache;
 
+#[cfg(test)]
+pub(super) use prepared_jacobian::projection_jacobian_source;
 pub(super) use prepared_jacobian::{
-    prepare_projection_jacobians, projection_jacobian_demand, projection_jacobian_source,
-    validate_projection_primal_source,
+    prepare_projection_jacobians, projection_jacobian_demand, projection_programs,
 };
 
 use crate::runtime::projection::{

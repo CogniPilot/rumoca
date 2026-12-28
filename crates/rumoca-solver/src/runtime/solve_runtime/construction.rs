@@ -66,17 +66,7 @@ impl SolveRuntime {
                 span: None,
             });
         }
-        let continuous_structural = model.artifacts.continuous.structural.clone();
         let initialization_structural = model.artifacts.initialization.structural.clone();
-        let algebraic_newton_caches = continuous_structural
-            .algebraic_projection()
-            .iter()
-            .map(|structure| {
-                RefCell::new(crate::runtime::projection::SparseNewtonCache::for_block(
-                    structure,
-                ))
-            })
-            .collect();
         let implicit_scalar_projection =
             solve_eval::to_scalar_program_projection(&model.problem.continuous.implicit_rhs)?;
         let mut refresh_program_rows = FxHashMap::default();
@@ -97,14 +87,17 @@ impl SolveRuntime {
             }
         }
         let implicit_scalar_programs = implicit_scalar_projection.into_block();
-        refresh_projection::validate_projection_primal_source(
-            &implicit_scalar_programs,
-            &continuous_structural,
-        )?;
-        let implicit_projection_scalar_jacobian = refresh_projection::projection_jacobian_source(
-            &model.artifacts.continuous.implicit_jacobian_v,
-            &continuous_structural,
-        )?;
+        let (continuous_structural, implicit_projection_scalar_jacobian) =
+            refresh_projection::projection_programs(model, &implicit_scalar_programs)?;
+        let algebraic_newton_caches = continuous_structural
+            .algebraic_projection()
+            .iter()
+            .map(|structure| {
+                RefCell::new(crate::runtime::projection::SparseNewtonCache::for_block(
+                    structure,
+                ))
+            })
+            .collect();
         let implicit_full_jacobian_v = model
             .artifacts
             .continuous
