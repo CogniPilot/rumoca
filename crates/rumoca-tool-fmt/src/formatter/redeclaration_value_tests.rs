@@ -19,3 +19,28 @@ fn formatting_keeps_a_redeclaration_s_value() {
         assert_eq!(format(&formatted, &options).expect("format"), formatted);
     }
 }
+
+#[test]
+fn formatting_keeps_a_replaceable_redeclaration() {
+    let source = "model C\n  Holder h(redeclare replaceable R2 r(a = 7), redeclare replaceable R2 s(a = 7) = R2(b = 5), replaceable parameter Gain p = 5);\nend C;";
+    for options in [
+        FormatOptions::default(),
+        FormatOptions::for_profile(FormatProfile::Canonical),
+    ] {
+        let formatted = format(source, &options).expect("format");
+        let compact: String = formatted.split_whitespace().collect();
+        assert!(
+            compact.contains("redeclarereplaceableR2r(a=7)"),
+            "{formatted}"
+        );
+        assert!(
+            compact.contains("redeclarereplaceableR2s(a=7)=R2(b=5)"),
+            "{formatted}"
+        );
+        assert!(
+            compact.contains("replaceableparameterGainp=5"),
+            "{formatted}"
+        );
+        assert_eq!(format(&formatted, &options).expect("format"), formatted);
+    }
+}

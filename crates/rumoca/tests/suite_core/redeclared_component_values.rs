@@ -109,6 +109,37 @@ package Mods
     model F2 "the same one level down" FinUser u(h(p = 9)); Real out = u.h.p; end F2;
     model F3 "the same on a component" FinP m(p = 9); Real out = m.p; end F3;
   end Precedence;
+  package Replaceable "`redeclare replaceable` is the same redeclaration, kept replaceable"
+    model Lo parameter Real y = 1; end Lo;
+    model Hi extends Lo(y = 5); end Hi;
+    model ClsHolder replaceable model M = Lo; M m; end ClsHolder;
+    model G10 "`replaceable` without `redeclare`, a class, extends clause"
+      extends ClsHolder(replaceable model M = Hi); Real out = m.y;
+    end G10;
+    model G11 "the same, a modifier of a component"
+      ClsHolder h(replaceable model M = Hi); Real out = h.m.y;
+    end G11;
+    model G1 "derived type with a value" ParHolder h(redeclare replaceable parameter Gain p = 5); Real out = h.p; end G1;
+    model G2 "the same, extends clause"
+      extends ParHolder(redeclare replaceable parameter Gain p = 5); Real out = p;
+    end G2;
+    model G3 "record value, a member only the new type has"
+      RecHolder h(redeclare replaceable R2 r = R2(a = 7)); Real out = h.r.a + 10 * h.r.c;
+    end G3;
+    model G4 "the same, extends clause"
+      extends RecHolder(redeclare replaceable R2 r = R2(a = 7)); Real out = r.a + 10 * r.c;
+    end G4;
+    model G5 "control: a modifier instead of a value"
+      RecHolder h(redeclare replaceable R2 r(a = 7)); Real out = h.r.a + 10 * h.r.c;
+    end G5;
+    model G7 "`replaceable` without `redeclare`, derived type with a value"
+      ParHolder h(replaceable parameter Gain p = 5); Real out = h.p;
+    end G7;
+    model G8 "the same, extends clause" extends ParHolder(replaceable parameter Gain p = 5); Real out = p; end G8;
+    model G9 "a modifier and a value together"
+      RecHolder h(redeclare replaceable R2 r(a = 7) = R2(b = 5)); Real out = h.r.b + 10 * h.r.c;
+    end G9;
+  end Replaceable;
 end Mods;
 "#;
 
@@ -300,4 +331,56 @@ fn a_value_written_over_a_final_redeclaration_is_refused() {
         let debug = format!("{error:?}");
         assert!(debug.contains("EI028"), "{model}: {debug}");
     }
+}
+
+#[test]
+fn a_replaceable_redeclaration_keeps_its_new_type_and_value() {
+    // MLS 3.7 §7.3: `redeclare replaceable` is a redeclaration whose new
+    // declaration stays replaceable, so its type and value are the new
+    // declaration's exactly as without `replaceable`.
+    let wrong = wrong_values(&[
+        ("Mods.Replaceable.G1", 5.0),
+        ("Mods.Replaceable.G2", 5.0),
+        ("Mods.Replaceable.G3", 37.0),
+        ("Mods.Replaceable.G4", 37.0),
+        ("Mods.Replaceable.G5", 37.0),
+        ("Mods.Replaceable.G7", 5.0),
+        ("Mods.Replaceable.G8", 5.0),
+        ("Mods.Replaceable.G9", 35.0),
+        ("Mods.Replaceable.G10", 5.0),
+        ("Mods.Replaceable.G11", 5.0),
+    ]);
+    assert!(wrong.is_empty(), "the replaceable redeclaration: {wrong:?}");
+    for (model, name) in [
+        ("Mods.Replaceable.G1", "h.p"),
+        ("Mods.Replaceable.G2", "p"),
+        ("Mods.Replaceable.G7", "h.p"),
+        ("Mods.Replaceable.G8", "p"),
+    ] {
+        let compiled = Compiler::new()
+            .model(model)
+            .compile_str(SOURCE, "Mods.mo")
+            .unwrap_or_else(|error| panic!("{model} compiles: {error:?}"));
+        let variable = &compiled.flat.variables[&VarName::new(name)];
+        assert_eq!(
+            (number(variable.min.as_ref()), number(variable.max.as_ref())),
+            (Some(0.0), Some(100.0)),
+            "{model}: {name} has the type Gain"
+        );
+    }
+}
+
+#[test]
+fn an_attribute_cannot_be_redeclared_replaceable() {
+    // The parser refuses it, so it gets a source of its own.
+    let source = "model P replaceable parameter Real p = 1; end P;\n\
+                  model G6 P h(p(redeclare replaceable Real start = 1)); end G6;\n";
+    let Err(error) = Compiler::new().model("G6").compile_str(source, "G6.mo") else {
+        panic!("G6: `redeclare replaceable Real start` is refused");
+    };
+    let debug = format!("{error:?}");
+    assert!(
+        debug.contains("attributes of basic types may not be redeclared"),
+        "G6: {debug}"
+    );
 }
