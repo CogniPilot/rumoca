@@ -517,15 +517,15 @@ fn build_trace_comparison_payload(paths: &MslPaths, trace_summary: &TraceOutputS
     payload
 }
 
-pub(super) fn build_sim_output_payload(
+pub(super) fn build_sim_output_payload<'a>(
     args: &Args,
     paths: &MslPaths,
     selection: &ModelSelection,
     context: &FinalizeContext,
     metrics: &RunMetrics,
     trace_summary: &TraceOutputSummary,
-    state: &SimRunState,
-) -> Value {
+    state: &'a SimRunState,
+) -> (Value, Vec<AssertionFailure<'a>>) {
     let target_selection = json!({
         "source_file": selection.source_file.display().to_string(),
         "rule": selection.rule,
@@ -534,9 +534,10 @@ pub(super) fn build_sim_output_payload(
     timing["selection_seconds"] = json!(round3(selection.selection_seconds));
     let runtime_comparison = build_runtime_comparison_payload(metrics);
     let trace_comparison = build_trace_comparison_payload(paths, trace_summary);
-    let pipeline_progress = build_pipeline_progress_payload(context, metrics, trace_summary, state);
-    let omc_assertion_failures = build_omc_assertion_failure_payload(state);
-    json!({
+    let assertions = reference_assertions(paths, state);
+    let pipeline_progress =
+        build_pipeline_progress_payload(context, metrics, trace_summary, state, assertions.len());
+    let payload = json!({
         "msl_version": MSL_VERSION,
         "omc_version": context.omc_version,
         "git_commit": context.git_commit,
@@ -563,10 +564,16 @@ pub(super) fn build_sim_output_payload(
         "timing": timing,
         "runtime_comparison": runtime_comparison,
         "trace_comparison": trace_comparison,
-        "omc_assertion_failures": omc_assertion_failures,
+        "omc_assertion_failures": {
+            "model_count": assertions.len(),
+            "assertion_count": assertions.iter().map(|entry| entry.assertions.len()).sum::<usize>(),
+            "examples": assertions.iter().take(10).collect::<Vec<_>>(),
+            "models": assertions,
+        },
         "calibration_timings": state.calibration_timings,
         "models": state.all_results,
-    })
+    });
+    (payload, assertions)
 }
 
 fn build_pipeline_progress_payload(
@@ -574,6 +581,7 @@ fn build_pipeline_progress_payload(
     metrics: &RunMetrics,
     trace_summary: &TraceOutputSummary,
     state: &SimRunState,
+    assertion_models: usize,
 ) -> Value {
     let ic_attempted = state
         .all_results
@@ -593,7 +601,7 @@ fn build_pipeline_progress_payload(
     json!({
         "selected_models": context.total,
         "omc_successful": metrics.sim_successful,
-        "omc_assertion_failure_models": omc_assertion_failure_model_count(state),
+        "omc_assertion_failure_models": assertion_models,
         "state_selection": &trace_summary.state_selection,
         "rumoca_ic_attempted": ic_attempted,
         "rumoca_ic_ok": ic_ok,
@@ -606,43 +614,26 @@ fn build_pipeline_progress_payload(
     })
 }
 
-fn build_omc_assertion_failure_payload(state: &SimRunState) -> Value {
-    let mut records = Vec::new();
-    let mut total_assertions = 0usize;
-    for (model_name, result) in &state.all_results {
-        let Some(error) = result.error.as_deref() else {
-            continue;
-        };
-        let assertions = omc_assertion_failure_lines(error);
-        if assertions.is_empty() {
-            continue;
-        }
-        total_assertions += assertions.len();
-        records.push(json!({
-            "model_name": model_name,
-            "status": result.status,
-            "assertions": assertions,
-        }));
-    }
-    json!({
-        "model_count": records.len(),
-        "assertion_count": total_assertions,
-        "examples": records.iter().take(10).collect::<Vec<_>>(),
-        "models": records,
-    })
+#[derive(serde::Serialize)]
+pub(super) struct AssertionFailure<'a> {
+    model_name: &'a str,
+    status: &'a str,
+    assertions: Vec<String>,
 }
 
-fn omc_assertion_failure_model_count(state: &SimRunState) -> usize {
+fn reference_assertions<'a>(paths: &MslPaths, state: &'a SimRunState) -> Vec<AssertionFailure<'a>> {
     state
         .all_results
-        .values()
-        .filter(|result| {
-            result
-                .error
-                .as_deref()
-                .is_some_and(|error| !omc_assertion_failure_lines(error).is_empty())
+        .iter()
+        .filter_map(|(model_name, result)| {
+            let assertions = result.reference_assertions(paths, model_name);
+            (!assertions.is_empty()).then_some(AssertionFailure {
+                model_name,
+                status: &result.status,
+                assertions,
+            })
         })
-        .count()
+        .collect()
 }
 
 fn print_speed_snapshot(metrics: &RunMetrics) {
@@ -708,7 +699,7 @@ pub(super) fn print_summary(
     context: &FinalizeContext,
     metrics: &RunMetrics,
     trace_summary: &TraceOutputSummary,
-    state: &SimRunState,
+    assertions: &[AssertionFailure<'_>],
 ) {
     println!();
     println!("Results saved to {}", output_file.display());
@@ -725,7 +716,7 @@ pub(super) fn print_summary(
     print_scaling_snapshot(context);
     print_speed_snapshot(metrics);
     print_trace_snapshot(trace_summary);
-    print_omc_assertion_snapshot(state);
+    print_omc_assertion_snapshot(assertions);
     println!(
         "  Elapsed: {:.1}s ({:.2}s/model)",
         context.elapsed_seconds,
@@ -733,21 +724,17 @@ pub(super) fn print_summary(
     );
 }
 
-fn print_omc_assertion_snapshot(state: &SimRunState) {
-    let assertion_model_count = omc_assertion_failure_model_count(state);
-    if assertion_model_count == 0 {
+fn print_omc_assertion_snapshot(failures: &[AssertionFailure<'_>]) {
+    if failures.is_empty() {
         return;
     }
-    println!("  OMC assertion failures: {assertion_model_count} model(s)");
-    for (model_name, result) in &state.all_results {
-        let Some(error) = result.error.as_deref() else {
-            continue;
-        };
-        let assertions = omc_assertion_failure_lines(error);
-        if assertions.is_empty() {
-            continue;
-        }
-        println!("    - {model_name}: {}", assertions.join(" | "));
+    println!("  OMC assertion failures: {} model(s)", failures.len());
+    for failure in failures {
+        println!(
+            "    - {}: {}",
+            failure.model_name,
+            failure.assertions.join(" | ")
+        );
     }
 }
 

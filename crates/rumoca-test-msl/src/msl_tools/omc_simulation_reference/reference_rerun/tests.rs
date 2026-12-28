@@ -222,7 +222,7 @@ fn check_session_retirement(workaround: CompilerWorkaround) {
     job.purpose = Purpose::Comparison;
     job.requests.insert(
         "M".into(),
-        Request::recompile(&settings(), workaround).unwrap(),
+        Request::original_tolerance(&settings(), Control::Compiler(workaround)).unwrap(),
     );
     for accept in [false, true] {
         let finish = omc_session::finishing_omc(&paths.sim_work_dir);

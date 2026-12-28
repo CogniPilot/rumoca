@@ -1555,7 +1555,7 @@ fn finalize_and_write_output(
     let metrics = compute_run_metrics(context.total, &state);
     ensure_runtime_ratio_stats_present(&metrics, both_success_model_count(&state))?;
     let trace_summary = compute_trace_output_summary(&trace_report);
-    let output = build_sim_output_payload(
+    let (output, assertions) = build_sim_output_payload(
         args,
         paths,
         selection,
@@ -1566,7 +1566,13 @@ fn finalize_and_write_output(
     );
     let output_file = paths.results_dir.join("omc_simulation_reference.json");
     write_pretty_json(&output_file, &output)?;
-    print_summary(&output_file, &context, &metrics, &trace_summary, &state);
+    print_summary(
+        &output_file,
+        &context,
+        &metrics,
+        &trace_summary,
+        &assertions,
+    );
     let agreeing_models = agreeing_model_names(&trace_report);
     speed_report::write_and_print_speed_comparison(
         paths,

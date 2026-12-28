@@ -33,6 +33,12 @@ impl Jacobian {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Initialization {
+    ActualFirst,
+}
+
 /// Only finite, positive seconds can reach OMC or an artifact name.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "f64")]
@@ -112,6 +118,7 @@ fn event_iteration_limit(line: &str) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Control {
+    Initialization(Initialization),
     Jacobian(Jacobian),
     Integration(Integration),
     Compiler(CompilerWorkaround),
@@ -120,6 +127,7 @@ pub(super) enum Control {
 impl Control {
     fn suffix(self) -> String {
         match self {
+            Self::Initialization(Initialization::ActualFirst) => "actualFirst".into(),
             Self::Jacobian(method) => method.method().into(),
             Self::Integration(Integration::MaxStepSeconds(MaxStep(step))) => {
                 format!("maxStep{step:e}")
@@ -142,6 +150,9 @@ impl Control {
 
     fn solver_option(self) -> Option<SolverOption> {
         match self {
+            Self::Initialization(Initialization::ActualFirst) => {
+                Some(SolverOption::Dassl("-noHomotopyOnFirstTry".into()))
+            }
             Self::Jacobian(method) => Some(SolverOption::Dassl(format!(
                 "-jacobian={}",
                 method.method()
@@ -303,15 +314,8 @@ impl Request {
         Self::on_grid(settings, tolerance, control)
     }
 
-    pub(super) fn recompile(
-        settings: &OmcSimSettings,
-        workaround: CompilerWorkaround,
-    ) -> Option<Self> {
-        Self::on_grid(
-            settings,
-            settings.tolerance?,
-            Some(Control::Compiler(workaround)),
-        )
+    pub(super) fn original_tolerance(settings: &OmcSimSettings, control: Control) -> Option<Self> {
+        Self::on_grid(settings, settings.tolerance?, Some(control))
     }
 
     fn on_grid(
@@ -461,6 +465,11 @@ impl Simulation<'_> {
                 .unwrap_or_else(|| "the rerun did not succeed".to_string()));
         }
         let tolerance = request.validate(result.omc_settings.as_ref())?;
+        if let Some(Control::Initialization(Initialization::ActualFirst)) = request.control {
+            super::simulation_result::verify_actual_initialization(
+                result.omc_diagnostics.as_deref(),
+            )?;
+        }
         let csv = resolve_result_file_path(self.paths, model, result.result_file.as_deref())
             .ok_or("the rerun declared no result file")?;
         let relative = self.purpose.relative(model, tolerance, request.control);

@@ -85,7 +85,7 @@ fn solver_control(out: &mut String, case: &Case<'_>, method: &str) -> std::fmt::
     use super::ReferenceTrace;
     writeln!(
         out,
-        "The timed run used OMC’s original settings. Untimed reruns request {method}. Reproduce the effect at each tolerance using the corresponding `_default` control. Run those controls separately with a timeout on affected versions. Changing the solver settings prevents drawing an MSL conclusion from this study.\n"
+        "The timed run used OMC’s original settings. Untimed reruns request {method}. Use the timed run as the control at the original tolerance. At tighter tolerances, run the `_default` controls separately with a timeout on affected versions. Changing solver settings prevents drawing an MSL conclusion from this study.\n"
     )?;
     match case.confirmation {
         Some(ReferenceTrace::Trace { tolerance, .. }) => {

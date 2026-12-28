@@ -129,6 +129,28 @@ fn termination_success(line: &str, message: &str) -> bool {
         })
 }
 
+pub(super) fn verify_actual_initialization(text: Option<&str>) -> Result<(), String> {
+    let Some(text) = text else {
+        return Err("OMC did not report initialization".into());
+    };
+    let mut inits = text
+        .lines()
+        .filter(|line| termination_success(line, INIT_SUCCESS));
+    let actual = "The initialization finished successfully without homotopy method";
+    if !inits
+        .next()
+        .is_some_and(|line| termination_success(line, actual))
+        || inits.next().is_some()
+        || !text
+            .lines()
+            .any(|line| termination_success(line, SIM_SUCCESS))
+        || !omc_assertion_failure_lines(text).is_empty()
+    {
+        return Err("OMC did not confirm clean initialization without homotopy".into());
+    }
+    Ok(())
+}
+
 fn simulation_finished(messages: &str) -> bool {
     [INIT_SUCCESS, SIM_SUCCESS]
         .iter()

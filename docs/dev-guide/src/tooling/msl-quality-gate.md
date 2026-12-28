@@ -535,6 +535,17 @@ including the residual and system numbers. A separate assertion, an unknown
 diagnostic or an incomplete sequence prevents this classification and the retry.
 The timed attempt remains an error and keeps its full log in `omc_diagnostics`.
 
+An initialization investigation can instead request
+`"initialization": "actual_first"`. This requires two rejected nonlinear
+solver trials, failure of a numbered system at time zero and the complete
+equidistant homotopy failure sequence. An extra assertion or unrecognized
+diagnostic blocks the retry. OMC runs the same experiment with
+`-noHomotopyOnFirstTry`. The independent run must explicitly confirm
+initialization without homotopy and successful simulation without assertion
+failures. Until that trace is available and validated, the gate retains the
+original assertion evidence. The audit uses the same initialization method
+for the tighter confirmation.
+
 The new compilation uses exactly the reported solver, tolerance, time
 range and interval count. It cannot override solver settings. The worker discards
 the modified OMC session after the run. The primary error stays in the

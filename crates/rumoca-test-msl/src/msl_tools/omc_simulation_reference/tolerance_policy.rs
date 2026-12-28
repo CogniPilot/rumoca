@@ -2,7 +2,8 @@
 //! run have distinct identities. Only the latter can be replaced here.
 
 use super::reference_rerun::{
-    self, CompilerWorkaround, Control, Integration, Jacobian, Purpose, ReferenceTrace, Request,
+    self, CompilerWorkaround, Control, Initialization, Integration, Jacobian, Purpose,
+    ReferenceTrace, Request,
 };
 use super::{
     Args, MslPaths, SimModelResult, resolve_declared_omc_trace_path, resolve_optional_path,
@@ -48,6 +49,8 @@ pub(super) struct Target {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) integration: Option<Integration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) initialization: Option<Initialization>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) compiler_workaround: Option<CompilerWorkaround>,
     pub(super) channel: String,
     pub(super) investigation: Investigation,
@@ -73,16 +76,19 @@ impl Target {
             self.control().is_none() || self.investigation == Investigation::Openmodelica,
             "{model}: solver and compiler settings require an OpenModelica investigation"
         );
+        let controls = [
+            self.jacobian.is_some(),
+            self.integration.is_some(),
+            self.initialization.is_some(),
+            self.compiler_workaround.is_some(),
+        ];
         ensure!(
-            self.jacobian.is_none() || self.integration.is_none(),
+            controls.into_iter().filter(|enabled| *enabled).count() <= 1,
             "{model}: change only one OMC solver setting per investigation"
         );
         ensure!(
-            self.compiler_workaround.is_none()
-                || (self.jacobian.is_none()
-                    && self.integration.is_none()
-                    && self.tolerance.is_none()),
-            "{model}: a compiler workaround must preserve all experiment and solver settings"
+            !self.replaces_failure() || self.tolerance.is_none(),
+            "{model}: a failure workaround must preserve all other experiment and solver settings"
         );
         ensure!(
             !self.channel.trim().is_empty() && !self.reason.trim().is_empty(),
@@ -94,6 +100,7 @@ impl Target {
     fn control(&self) -> Option<Control> {
         self.compiler_workaround
             .map(Control::Compiler)
+            .or_else(|| self.initialization.map(Control::Initialization))
             .or_else(|| self.jacobian.map(Control::Jacobian))
             .or_else(|| self.integration.map(Control::Integration))
     }
@@ -103,24 +110,37 @@ impl Target {
     }
 
     fn applies_to(&self, result: &SimModelResult) -> bool {
+        if let Some(Initialization::ActualFirst) = self.initialization {
+            return result.status == "error"
+                && result
+                    .omc_diagnostics
+                    .as_deref()
+                    .is_some_and(super::diagnostics::rejected_homotopy_trials);
+        }
         self.compiler_workaround.map_or_else(
             || result.status == "success",
             |workaround| workaround.implicated(result),
         )
     }
 
+    fn replaces_failure(&self) -> bool {
+        self.compiler_workaround.is_some() || self.initialization.is_some()
+    }
+
     fn requested_tolerance(&self, result: &SimModelResult) -> Option<f64> {
-        match self.compiler_workaround {
-            Some(_) => result.omc_settings.as_ref()?.tolerance,
-            None => self.tolerance,
+        if self.replaces_failure() {
+            result.omc_settings.as_ref()?.tolerance
+        } else {
+            self.tolerance
         }
     }
 
     pub(super) fn comparison_request(&self, result: &SimModelResult) -> Option<Request> {
         let settings = result.omc_settings.as_ref()?;
-        match self.compiler_workaround {
-            Some(workaround) => Request::recompile(settings, workaround),
-            None => Request::tighter(settings, self.tolerance?, self.control()),
+        if self.replaces_failure() {
+            Request::original_tolerance(settings, self.control()?)
+        } else {
+            Request::tighter(settings, self.tolerance?, self.control())
         }
     }
 }
@@ -190,6 +210,11 @@ impl SimModelResult {
 
     pub(super) fn check_comparison_source(&self, model: &str) -> Result<(), String> {
         let eligible = if let Some(reference) = &self.comparison_reference {
+            if reference.target.initialization.is_some()
+                && let ReferenceTrace::Trace { diagnostics, .. } = &reference.outcome
+            {
+                super::simulation_result::verify_actual_initialization(diagnostics.as_deref())?;
+            }
             // A stored comparison can be loaded independently of the policy file.
             reference
                 .target
@@ -206,6 +231,22 @@ impl SimModelResult {
             ));
         }
         Ok(())
+    }
+
+    /// Only the solver's generic trial warnings can be resolved by a clean
+    /// direct initialization. Any extra assertion in either log, or a missing
+    /// independent result, keeps the timed attempt's assertion evidence.
+    pub(super) fn reference_assertions(&self, paths: &MslPaths, model: &str) -> Vec<String> {
+        let Some(error) = self.error.as_deref() else {
+            return Vec::new();
+        };
+        if let Some(reference) = &self.comparison_reference
+            && reference.target.initialization.is_some()
+            && self.comparison_path(paths, model).is_ok()
+        {
+            return Vec::new();
+        }
+        super::omc_assertion_failure_lines(error)
     }
 
     fn timed_path(&self, paths: &MslPaths, model: &str) -> Result<PathBuf, String> {
@@ -277,7 +318,7 @@ impl SimModelResult {
             self.replace_reference(None);
             return None;
         };
-        if target.tolerance.is_none() && target.compiler_workaround.is_none() {
+        if target.tolerance.is_none() && !target.replaces_failure() {
             if !self.comparison_reference.as_ref().is_some_and(|prior| {
                 prior.target == *target && matches!(prior.outcome, ReferenceTrace::Timed)
             }) {

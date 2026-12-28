@@ -75,6 +75,13 @@
       "reason": "OMC a96aa1a-cmake. The draining tank should stay at 209200 J/kg. Default DASSL drifts by 0.0267 J/kg. The 1e-11 and 1e-13 runs both stay within 7e-7 J/kg of the invariant. MSL declares only StopTime. Track the separate Rumoca drift at default tolerance."
     },
     {
+      "model_name": "Modelica.Fluid.Examples.HeatExchanger.HeatExchangerSimulation",
+      "initialization": "actual_first",
+      "channel": "HEX.pipe_2.port_b.p",
+      "investigation": "openmodelica",
+      "reason": "Equidistant global homotopy fails in a nonlinear system at time zero. OMC initializes the actual equations directly with an outlet pressure of 97244.84 Pa and completes 200 s on the original grid. Disabling homotopy with -ils=0 gives a byte-identical CSV."
+    },
+    {
       "model_name": "Modelica.Fluid.Examples.HeatingSystem",
       "compiler_workaround": "omc_tearing",
       "channel": "tank.level",

@@ -10,6 +10,7 @@ fn target() -> Target {
         tolerance: Some(1e-8),
         jacobian: None,
         integration: None,
+        initialization: None,
         compiler_workaround: None,
         channel: "x".into(),
         reason: "Observe the displacement.".into(),
@@ -334,6 +335,7 @@ fn compiler_controls_are_closed_and_orthogonal_to_solver_controls() {
     assert!(read(row.clone()).is_ok());
     for (key, value) in [
         ("tolerance", json!(1e-8)),
+        ("initialization", json!("actual_first")),
         ("jacobian", json!("internal_numerical")),
         ("investigation", json!("msl_experiment")),
         ("compiler_workaround", json!("anything --more-flags")),
@@ -381,6 +383,73 @@ fn legacy_instantiation_is_only_for_a_reported_event_iteration_limit() {
     );
     result.status = "success".into();
     assert!(!legacy.applies_to(&result));
+}
+
+#[test]
+fn direct_initialization_requires_a_complete_solver_failure_and_clean_independent_trace() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = MslPaths::current().with_results_dir(dir.path());
+    let target = Target {
+        initialization: Some(Initialization::ActualFirst),
+        compiler_workaround: None,
+        ..compiler_target()
+    };
+    let name = &target.model_name;
+    let log = include_str!("../simulation_result/rejected-homotopy.txt");
+    let mut result = internal_error(&paths);
+    result.error = Some(log.into());
+    let settings = result.omc_settings.as_mut().unwrap();
+    settings.method = Some("dassl".into());
+    settings.simflags = Some(String::new());
+    for invalid in [
+        log.replace("system 17", "system unknown"),
+        log.replace("time=0.", "time=0.1."),
+        format!("{log}LOG_ASSERT | error | a model assertion failed"),
+        format!("{log}| | | unexpected diagnostic"),
+        include_str!("../simulation_result/nonfinite-homotopy.txt").into(),
+    ] {
+        result.omc_diagnostics = Some(invalid);
+        assert!(!target.applies_to(&result));
+    }
+    result.omc_diagnostics = Some(log.into());
+    let request = result
+        .plan_reference(&paths, Some(&target), &json!("run"))
+        .unwrap();
+    assert_eq!(
+        request.options(),
+        r#", tolerance=1e-6, startTime=0, stopTime=1, numberOfIntervals=500, simflags="-noHomotopyOnFirstTry""#
+    );
+    assert!(!result.reference_assertions(&paths, name).is_empty());
+    let file = Purpose::Comparison.relative(name, 1e-6, target.control());
+    std::fs::write(paths.results_dir.join(&file), "initialization").unwrap();
+    let confirmation = "LOG_SUCCESS | info | The initialization finished successfully without homotopy method.\nLOG_SUCCESS | info | The simulation finished successfully.";
+    for (message, eligible) in [
+        (
+            confirmation.replace("without homotopy method", "with 3 homotopy steps"),
+            false,
+        ),
+        (
+            format!("{confirmation}\nLOG_ASSERT | error | assertion failed"),
+            false,
+        ),
+        (confirmation.to_owned(), true),
+    ] {
+        result.comparison_reference.as_mut().unwrap().outcome = ReferenceTrace::Trace {
+            file: file.to_string_lossy().into_owned(),
+            tolerance: 1e-6,
+            diagnostics: Some(message),
+        };
+        assert_eq!(result.comparison_path(&paths, name).is_ok(), eligible);
+        assert_eq!(
+            result.reference_assertions(&paths, name).is_empty(),
+            eligible
+        );
+    }
+    assert_eq!(result.error.as_deref(), Some(log));
+    std::fs::remove_file(paths.results_dir.join(&file)).unwrap();
+    assert!(!result.reference_assertions(&paths, name).is_empty());
+    result.status = "success".into();
+    assert!(!target.applies_to(&result));
 }
 
 #[test]

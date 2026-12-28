@@ -5,6 +5,39 @@ pub(super) fn diagnostic(line: &str) -> Option<(&str, &str, &str)> {
     Some((fields.next()?, fields.next()?, fields.next()?))
 }
 
+const REJECTED_TRIAL: (&str, &str, &str) = (
+    "LOG_STDOUT",
+    "warning",
+    "While solving non-linear system an assertion failed during initialization.",
+);
+
+/// The hybrid solver reports a rejected residual evaluation from its catch
+/// handler. This alone cannot distinguish a model assertion from a trial
+/// outside the domain of the simplified equations. Retain the failure until
+/// an independent solve of the actual equations has finished cleanly.
+pub(super) fn rejected_homotopy_trials(text: &str) -> bool {
+    rejected_system(text).is_some()
+}
+
+fn rejected_system(text: &str) -> Option<&str> {
+    let mut lines = text.lines().map(str::trim).filter(|line| !advisory(line));
+    let (REJECTED_TRIAL, REJECTED_TRIAL) = (diagnostic(lines.next()?)?, diagnostic(lines.next()?)?)
+    else {
+        return None;
+    };
+    let ("LOG_ASSERT", "debug", message) = diagnostic(lines.next()?)? else {
+        return None;
+    };
+    let id = message
+        .strip_prefix("Solving non-linear system ")?
+        .strip_suffix(" failed at time=0.")?;
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    termination(lines)?;
+    Some(id)
+}
+
 /// OMC's solver_main.c emits a generic assertion footer on *any* exception
 /// escaping initialization. Attribute it to the solver only when the entire
 /// failure is accounted for by a single nonfinite residual at time zero.
@@ -25,11 +58,7 @@ impl<'a> HomotopyFailure<'a> {
         let system = format!("Solving non-linear system {id} failed at time=0.");
         let before = [
             ("LOG_ASSERT", "debug", residual.as_str()),
-            (
-                "LOG_STDOUT",
-                "warning",
-                "While solving non-linear system an assertion failed during initialization.",
-            ),
+            REJECTED_TRIAL,
             ("LOG_ASSERT", "debug", system.as_str()),
         ];
         for expected in before {
@@ -37,34 +66,38 @@ impl<'a> HomotopyFailure<'a> {
                 return None;
             }
         }
-        let termination = lines.next()?;
-        let (
-            "LOG_ASSERT",
-            "error",
-            "Failed to solve the initialization problem with global homotopy with equidistant step size.",
-        ) = diagnostic(termination)?
-        else {
-            return None;
-        };
-        let ("LOG_ASSERT", "debug", "Unable to solve initialization problem.") =
-            diagnostic(lines.next()?)?
-        else {
-            return None;
-        };
-        let ("LOG_ASSERT", "info", "simulation terminated by an assertion at initialization") =
-            diagnostic(lines.next()?)?
-        else {
-            return None;
-        };
-        lines.next().is_none().then_some(Self {
+        Some(Self {
             iterate,
-            termination,
+            termination: termination(lines)?,
         })
     }
 
     pub(super) fn summary(&self) -> String {
         format!("{}\n{}", self.iterate, self.termination)
     }
+}
+
+fn termination<'a>(mut lines: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let termination = lines.next()?;
+    let (
+        "LOG_ASSERT",
+        "error",
+        "Failed to solve the initialization problem with global homotopy with equidistant step size.",
+    ) = diagnostic(termination)?
+    else {
+        return None;
+    };
+    let ("LOG_ASSERT", "debug", "Unable to solve initialization problem.") =
+        diagnostic(lines.next()?)?
+    else {
+        return None;
+    };
+    let ("LOG_ASSERT", "info", "simulation terminated by an assertion at initialization") =
+        diagnostic(lines.next()?)?
+    else {
+        return None;
+    };
+    lines.next().is_none().then_some(termination)
 }
 
 fn nonfinite_iteration_variable(message: &str) -> Option<&str> {
