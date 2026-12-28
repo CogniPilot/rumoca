@@ -36,12 +36,12 @@ This document catalogs the implicit and explicit contracts from the Modelica Lan
 | §4.13 SIM contracts | 796–810 | Simulation rules (10 contracts) |
 | §4.14 CLK contracts | 811–835 | Clock/synchronous rules (20 contracts) |
 | §4.15 STRM contracts | 836–853 | Stream connector rules (13 contracts) |
-| §4.16 SM contracts | 854–960 | State machine rules (8 contracts) + §4.16.1 Rumoca Phase 5 scope note |
-| §4.17 ANN contracts | 961–982 | Annotation rules (17 contracts) |
-| §4.18 UNIT contracts | 983–998 | Unit expression rules (9 contracts) |
-| §5. Contract Summary | 999–1024 | Category counts and totals |
-| §6. Compiler Phases | 1025–1074 | Phase input/output mapping |
-| §7. MLS Chapter Index | 1075–1102 | MLS chapter → contract category mapping |
+| §4.16 SM contracts | 854–975 | State machine rules (8 contracts) + §4.16.1 Rumoca Phase 5 scope note |
+| §4.17 ANN contracts | 976–997 | Annotation rules (17 contracts) |
+| §4.18 UNIT contracts | 998–1013 | Unit expression rules (9 contracts) |
+| §5. Contract Summary | 1014–1039 | Category counts and totals |
+| §6. Compiler Phases | 1040–1089 | Phase input/output mapping |
+| §7. MLS Chapter Index | 1090–1117 | MLS chapter → contract category mapping |
 
 ## Specification
 
