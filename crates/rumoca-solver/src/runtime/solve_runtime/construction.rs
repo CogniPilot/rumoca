@@ -620,6 +620,7 @@ impl SolveRuntime {
             solver_variable_scales: model.solver_variable_scales().into(),
             state_jacobian_memo,
             seed_projection_cache: RefCell::new(SeedProjectionCache::default()),
+            projection_rollback: RefCell::default(),
             algebraic_refresh,
             settled_read_cones,
             settled_execution_read_cones,

@@ -308,17 +308,14 @@ pub(crate) fn project_algebraic_seed_with_plan<M: ImplicitProjectionModel>(
             y.len()
         )));
     }
-    let snapshot = projection_unknown_values(plan, seed);
-    for block in plan.blocks.scalar_blocks() {
-        for &y_index in &block.y_indices {
-            seed[y_index] = 0.0;
+    rollback::project(model.projection_rollback(), plan, seed, |seed| {
+        for block in plan.blocks.scalar_blocks() {
+            for &y_index in &block.y_indices {
+                seed[y_index] = 0.0;
+            }
         }
-    }
-    let result = solve_direction(model, plan, y, (args, singular_mode), seed, kernel);
-    if result.is_err() {
-        restore_projection_unknown_values(plan, seed, &snapshot);
-    }
-    result
+        solve_direction(model, plan, y, (args, singular_mode), seed, kernel)
+    })
 }
 
 /// Keep one pair of buffers for successive blocks of the same size. A

@@ -371,6 +371,7 @@ struct ScalarExecutionInventory {
     /// The parameter-static state Jacobian products, when certified.
     state_jacobian_memo: Option<Rc<state_jacobian_memo::StateJacobianMemo>>,
     seed_projection_cache: RefCell<SeedProjectionCache>,
+    projection_rollback: RefCell<Vec<f64>>,
     algebraic_refresh: solve::RefreshPlan,
     /// Per initialization residual row, the positions of the algebraic
     /// refresh blocks it reads directly or through other blocks; `None` when

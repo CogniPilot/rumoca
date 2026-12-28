@@ -151,35 +151,6 @@ pub(super) fn projection_rows(plan: &solve::AlgebraicProjectionPlan) -> Vec<usiz
         .collect()
 }
 
-pub(super) fn projection_unknown_values(
-    plan: &solve::AlgebraicProjectionPlan,
-    y: &[f64],
-) -> Vec<f64> {
-    let blocks = plan.blocks.scalar_blocks();
-    let count = blocks.iter().map(|block| block.y_indices.len()).sum();
-    let mut values = Vec::with_capacity(count);
-    for block in blocks {
-        values.extend(block.y_indices.iter().map(|&index| y[index]));
-    }
-    values
-}
-
-pub(super) fn restore_projection_unknown_values(
-    plan: &solve::AlgebraicProjectionPlan,
-    y: &mut [f64],
-    values: &[f64],
-) {
-    for (index, value) in plan
-        .blocks
-        .scalar_blocks()
-        .iter()
-        .flat_map(|block| block.y_indices.iter().copied())
-        .zip(values.iter().copied())
-    {
-        y[index] = value;
-    }
-}
-
 pub(super) fn seed_nonfinite_projection_unknowns(
     y: &mut [f64],
     plan: &solve::AlgebraicProjectionPlan,

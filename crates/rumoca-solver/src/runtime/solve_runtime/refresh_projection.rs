@@ -1055,6 +1055,10 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         self.plan_validated
     }
 
+    fn projection_rollback(&self) -> Option<&RefCell<Vec<f64>>> {
+        Some(&self.runtime.scalar.projection_rollback)
+    }
+
     fn unlocalizable_guards(&self) -> &[solve::UnlocalizableGuard] {
         &self.runtime.model.problem.continuous.unlocalizable_guards
     }

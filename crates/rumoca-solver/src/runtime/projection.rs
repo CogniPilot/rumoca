@@ -9,6 +9,7 @@ mod initial_diagnostics;
 mod initial_directions;
 mod manifold;
 mod plan;
+mod rollback;
 mod scaling;
 mod seed_linearization;
 mod singleton;
@@ -80,6 +81,11 @@ pub(crate) struct AlgebraicProjectionArgs<'a> {
 pub(crate) type JacobianEntries = Vec<(usize, usize, f64)>;
 
 pub(crate) trait ImplicitProjectionModel {
+    /// Retain storage only. A projection always snapshots its own inputs.
+    fn projection_rollback(&self) -> Option<&std::cell::RefCell<Vec<f64>>> {
+        None
+    }
+
     fn eval_prepared_implicit_jacobian(
         &self,
         _structure: &solve::ColoredJacobianStructure,
