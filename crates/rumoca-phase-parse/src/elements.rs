@@ -385,7 +385,7 @@ fn extract_extends_mods(
                 expr: arg.argument.expression.clone(),
                 each: arg.argument.each,
                 final_: arg.argument.r#final,
-                redeclare: arg.argument.redeclare,
+                redeclare: arg.argument.is_redeclaration(),
             });
         }
         modelica_grammar_trait::ArgumentOrInheritanceModificationListGroup::InheritanceModification(
@@ -406,7 +406,7 @@ fn extract_extends_mods(
                     expr: arg.argument.expression.clone(),
                     each: arg.argument.each,
                     final_: arg.argument.r#final,
-                    redeclare: arg.argument.redeclare,
+                    redeclare: arg.argument.is_redeclaration(),
                 });
             }
             modelica_grammar_trait::ArgumentOrInheritanceModificationListListGroup::InheritanceModification(im) => {
