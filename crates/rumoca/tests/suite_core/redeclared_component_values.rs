@@ -117,7 +117,7 @@ fn out_at_end(model: &str) -> Result<f64, String> {
     let compiled = Compiler::new()
         .model(model)
         .compile_str(SOURCE, "Mods.mo")
-        .map_err(|error| format!("does not compile: {}", first_line(&format!("{error:?}"))))?;
+        .map_err(|error| format!("does not compile: {error:?}"))?;
     let result = simulate_dae_with_diagnostics(
         &compiled.dae,
         &SimOptions {
@@ -126,7 +126,7 @@ fn out_at_end(model: &str) -> Result<f64, String> {
             ..SimOptions::default()
         },
     )
-    .map_err(|error| format!("does not simulate: {}", first_line(&format!("{error:?}"))))?;
+    .map_err(|error| format!("does not simulate: {error:?}"))?;
     let column = result
         .names
         .iter()
@@ -142,11 +142,6 @@ fn out_at_end(model: &str) -> Result<f64, String> {
         return Err(format!("ends at time {time}, not 1"));
     }
     Ok(*value)
-}
-
-/// The start of an error's debug text, enough to tell one error from another.
-fn first_line(text: &str) -> String {
-    text.chars().take(240).collect()
 }
 
 /// Every row whose model does not end with `out` at the expected value, each
@@ -303,6 +298,6 @@ fn a_value_written_over_a_final_redeclaration_is_refused() {
             panic!("{model}: a value over the final p is refused");
         };
         let debug = format!("{error:?}");
-        assert!(debug.contains("EI028"), "{model}: {}", first_line(&debug));
+        assert!(debug.contains("EI028"), "{model}: {debug}");
     }
 }
