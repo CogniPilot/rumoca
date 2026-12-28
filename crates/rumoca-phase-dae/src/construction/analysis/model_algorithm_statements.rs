@@ -136,13 +136,37 @@ fn reject_unrepresented_sequential_reads(
                 level,
                 ..
             } => {
-                reject_reads_of_written(flat, condition, written)?;
-                reject_reads_of_written(flat, message, written)?;
-                if let Some(level) = level {
-                    reject_reads_of_written(flat, level, written)?;
+                let later = scope.event_guarded.then(pending);
+                for operand in [condition, message].into_iter().chain(level.as_deref()) {
+                    reject_assertion_reads(flat, operand, written, later.as_ref())?;
                 }
             }
             _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// A `when` action can read the final assignment (MLS §11.1.2). A later
+/// write can hide it. History of a written coordinate would also require the
+/// activating pass's `pre` snapshot, which the settled action does not own.
+fn reject_assertion_reads(
+    flat: &flat::Model,
+    operand: &Expression,
+    written: &HashSet<VarName>,
+    event_suffix: Option<&HashSet<VarName>>,
+) -> Result<(), ToDaeError> {
+    let Some(later) = event_suffix else {
+        return reject_reads_of_written(flat, operand, written);
+    };
+    reject_reads_of_written(flat, operand, later)?;
+    for target in coordinate_reads(flat, operand, CoordinateView::History) {
+        if written.iter().any(|name| names_overlap(name, &target)) {
+            return Err(ToDaeError::unsupported_algorithm(
+                "model",
+                format!("assertion needs the activating pass's history of `{target}`"),
+                expression_span(operand)?,
+            ));
         }
     }
     Ok(())
@@ -158,7 +182,12 @@ fn reject_intermediate_history_reads(
     written: &HashSet<VarName>,
     pending: impl FnOnce() -> HashSet<VarName>,
 ) -> Result<(), ToDaeError> {
-    let reads = coordinate_reads(flat, expression, guard && is_event_condition(expression));
+    let view = if guard && is_event_condition(expression) {
+        CoordinateView::Current
+    } else {
+        CoordinateView::Transitions
+    };
+    let reads = coordinate_reads(flat, expression, view);
     if reads.is_empty() {
         return Ok(());
     }
@@ -169,9 +198,16 @@ fn reject_intermediate_history_reads(
     Ok(())
 }
 
+/// `edge` and `change` require both the current and the previous coordinate.
+enum CoordinateView {
+    Current,
+    History,
+    Transitions,
+}
+
 struct CoordinateReads<'a> {
     calls: rumoca_core::CallResultWalk<'a>,
-    outside_ssa: bool,
+    view: CoordinateView,
     names: Vec<VarName>,
 }
 
@@ -183,7 +219,7 @@ impl rumoca_core::ExpressionVisitor for CoordinateReads<'_> {
     }
 
     fn visit_var_ref(&mut self, name: &rumoca_core::Reference, subscripts: &[Subscript]) {
-        if self.outside_ssa {
+        if matches!(self.view, CoordinateView::Current) {
             self.names.push(name.var_name().clone());
         }
         self.walk_var_ref(name, subscripts);
@@ -195,7 +231,7 @@ impl rumoca_core::ExpressionVisitor for CoordinateReads<'_> {
             BuiltinFunction::Pre | BuiltinFunction::Edge | BuiltinFunction::Change
         ) && let Some((name, subscripts)) = args.first().and_then(derivative_reference)
         {
-            if *function != BuiltinFunction::Pre {
+            if *function != BuiltinFunction::Pre || matches!(self.view, CoordinateView::History) {
                 self.names.push(name.var_name().clone());
             }
             // In pre(a[i]) only a is a previous coordinate.
@@ -206,17 +242,16 @@ impl rumoca_core::ExpressionVisitor for CoordinateReads<'_> {
     }
 }
 
-/// Reads of the final coordinate, as distinct from reads of a reaching
-/// definition. The environment is fixed for the entire walk, including
-/// indices of history operands, so each shared call is visited once.
+/// The coordinate view is fixed for the entire walk, including indices
+/// of history operands, so each shared call is visited once.
 fn coordinate_reads(
     flat: &flat::Model,
     expression: &Expression,
-    outside_ssa: bool,
+    view: CoordinateView,
 ) -> Vec<VarName> {
     let mut reads = CoordinateReads {
         calls: rumoca_core::CallResultWalk::new(flat),
-        outside_ssa,
+        view,
         names: Vec::new(),
     };
     rumoca_core::ExpressionVisitor::visit_expression(&mut reads, expression);
@@ -263,7 +298,7 @@ fn reject_sequential_assignment(
         // A prior when releases its definitions to current coordinates,
         // but subscript reads do not order discrete target owners.
         if !scope.earlier_when_writes.is_empty() {
-            for read in coordinate_reads(flat, expression, true) {
+            for read in coordinate_reads(flat, expression, CoordinateView::Current) {
                 reject_sequential_read(&read, scope.earlier_when_writes, span)?;
             }
         }
