@@ -20,6 +20,7 @@ hermiteStep
 hermiteSample
 NumericalDifferentiation
 BackwardDifferences
+ExponentialStart
 PseudoTransient
 Rosenbrock2
 implicitFactoredStage

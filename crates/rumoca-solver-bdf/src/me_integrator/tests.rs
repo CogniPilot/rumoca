@@ -97,7 +97,7 @@ pub(super) fn scalar<F: Fn(f64, f64) -> f64>(
 ) -> Experiment<Scalar<F>> {
     let mut test = Experiment::new(Scalar(rhs, jacobian), h, 1e-10, &[initial], &[vec![0]]);
     // Force the stated trial size, bypassing only the startup heuristic.
-    test.method.startup = false;
+    test.method.skip_startup();
     test.method.next.h = h;
     test
 }

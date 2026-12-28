@@ -1,5 +1,6 @@
 //! Rumoca numerical differentiation behind the opaque Model Exchange interface.
 
+mod decay;
 mod equations;
 mod history;
 mod method;
@@ -7,6 +8,8 @@ mod newton;
 
 #[cfg(test)]
 mod convergence_tests;
+#[cfg(test)]
+mod decay_tests;
 #[cfg(test)]
 mod failure_budget_tests;
 #[cfg(test)]

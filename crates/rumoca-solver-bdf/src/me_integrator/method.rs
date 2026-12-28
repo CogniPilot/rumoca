@@ -1,13 +1,17 @@
 //! One accepted step per request. All retries are local to that request.
 
+mod startup;
+
 use super::{
     MeIntegrationError, MeNumericalFailure, MeStepCandidate, Settings, accepted_step_roundoff,
+    decay::Series,
     equations::{Equations, Failure, Source, Trial},
     history::{Differences, History, Order, Step},
     kernels,
     newton::{Newton, Problem},
     numerical, try_copy,
 };
+use startup::{Start, Startup};
 
 const MAX_TRIALS: usize = 24;
 const MAX_SOLVE_FAILURES: usize = 10;
@@ -18,13 +22,14 @@ pub(super) struct Method {
     pub(super) history: History,
     table: Differences,
     newton: Newton,
+    series: Series,
     origin: Vec<f64>,
-    initial_rate: Vec<f64>,
-    midpoint: Vec<f64>,
-    midpoint_rate: Vec<f64>,
+    startup_rate: Vec<f64>,
+    sample_state: Vec<f64>,
+    sample_rate: Vec<f64>,
     rhs: Vec<f64>,
     pub(super) next: Proposal,
-    pub(super) startup: bool,
+    startup: Startup,
     growth_safety: f64,
 }
 
@@ -75,57 +80,18 @@ impl Method {
         Ok(Self {
             settings,
             next,
-            startup: true,
+            startup: Startup::Probe,
             growth_safety: 1.0,
             history: History::new(width),
             table: Differences::new(width),
             newton: Newton::new(width, pattern)?,
+            series: Series::default(),
             origin: vec![0.0; width],
-            initial_rate: vec![0.0; width],
-            midpoint: vec![0.0; width],
-            midpoint_rate: vec![0.0; width],
+            startup_rate: vec![0.0; width],
+            sample_state: vec![0.0; width],
+            sample_rate: vec![0.0; width],
             rhs: vec![0.0; width],
         })
-    }
-
-    pub(super) fn restart<M: Source>(
-        &mut self,
-        calls: &mut Equations<M>,
-        time: f64,
-        state: &[f64],
-        nominals: &[f64],
-        stage: MeNumericalFailure,
-    ) -> Result<(), MeIntegrationError> {
-        if state.len() != self.settings.atol.len() || nominals.len() != state.len() {
-            return Err(numerical(stage, "BDF restart width changed"));
-        }
-        calls
-            .rhs(time, state, &mut self.initial_rate)
-            .map_err(|error| error.error(stage))?;
-        // The host chooses an implicit integrator only after a successful
-        // linearization at the initialized state. Keep that same Jacobian
-        // for the first chord solve. An event invalidates it.
-        self.newton.invalidate();
-        if matches!(stage, MeNumericalFailure::Construction) {
-            self.newton
-                .initialize(calls, time, state)
-                .map_err(|error| error.error(stage))?;
-        }
-        // Bound the Euler probe before building the first difference.
-        // A failed projection at that point can be a terminal refusal.
-        let h = self
-            .settings
-            .probe_limit(state, &self.initial_rate, nominals)
-            .max(step_floor(time, self.settings.initial));
-        self.history.restart(time, state, &self.initial_rate, h);
-        self.origin.copy_from_slice(state);
-        self.startup = true;
-        self.growth_safety = 1.0;
-        self.next = Proposal {
-            h,
-            order: Order::FIRST,
-        };
-        Ok(())
     }
 
     pub(super) fn advance<M: Source>(
@@ -136,12 +102,9 @@ impl Method {
         let mut failures = 0;
         let time = self.history.time;
         let floor = step_floor(time, self.settings.initial);
-        let mut prepared = if self.startup {
-            let trial = self.prepare_start(calls, stop)?;
-            self.startup = false;
-            trial
-        } else {
-            None
+        let mut prepared = match self.start(calls, stop, floor)? {
+            Start::Accepted(step) => return Ok(step),
+            Start::Implicit(trial) => trial,
         };
         let mut next = self.next;
         let mut last = None;
@@ -229,60 +192,6 @@ impl Method {
         Ok(step)
     }
 
-    /// The ordinary first-order proposal remains the fallback for every
-    /// kind of rejection. A probe is never counted as an accepted step.
-    fn prepare_start<M: Source>(
-        &mut self,
-        calls: &mut Equations<M>,
-        stop: f64,
-    ) -> Result<Option<Step>, MeIntegrationError> {
-        let time = self.history.time;
-        let probe = self.next.bounded(time, stop)?;
-        self.history.prepare(probe, &mut self.table);
-        let prediction = &self.table.prediction;
-        self.next.h = probe.h * 0.25;
-        match calls.rhs(probe.end, prediction, &mut self.rhs) {
-            Ok(()) => {}
-            Err(Failure::Refused) => return Err(MeIntegrationError::DerivativeRefused),
-            Err(_) => return Ok(None),
-        }
-        let change = self.settings.norm(
-            self.initial_rate
-                .iter()
-                .enumerate()
-                .map(|(i, &rate)| {
-                    self.settings
-                        .square(i, prediction[i], probe.h * (self.rhs[i] - rate))
-                })
-                .sum(),
-        );
-        if !change.is_finite() {
-            return Ok(None);
-        }
-        let limit = self.settings.initial.min(stop - time);
-        let [suggested, safety, h] =
-            kernels::start_grid([probe.h, change, self.settings.rtol, limit]);
-        self.growth_safety = safety;
-        let floor = step_floor(time, self.settings.initial);
-        self.next.h = suggested.max(floor).min(probe.h);
-        if h < floor || !h.is_finite() {
-            return Ok(None);
-        }
-        let step = Proposal {
-            h,
-            order: Order::SECOND,
-        }
-        .bounded(time, stop)?;
-        let ready = self.table.prepare_quadratic(
-            step.h,
-            probe.h,
-            &self.origin,
-            &self.initial_rate,
-            &self.rhs,
-        );
-        Ok(ready.then_some(step))
-    }
-
     fn attempt<M: Source>(&mut self, calls: &mut Equations<M>, step: Step) -> Trial<f64> {
         let problem = Problem {
             step,
@@ -312,11 +221,11 @@ impl Method {
             step.order,
             solved,
             delta,
-            &mut self.midpoint,
-            &mut self.midpoint_rate,
+            &mut self.sample_state,
+            &mut self.sample_rate,
         )?;
         let mid = self.history.time + 0.5 * step.h;
-        calls.rhs(mid, &self.midpoint, &mut self.rhs)?;
+        calls.rhs(mid, &self.sample_state, &mut self.rhs)?;
         let defect = self.midpoint_defect(step.h);
         if !defect.is_finite() {
             return Err(Failure::NonFinite);
@@ -338,9 +247,9 @@ impl Method {
         for (i, &rate) in self.rhs.iter().enumerate() {
             let [state, excursion_square] = kernels::midpoint_defect([
                 h,
-                self.midpoint_rate[i],
+                self.sample_rate[i],
                 rate,
-                self.midpoint[i],
+                self.sample_state[i],
                 self.origin[i],
                 self.settings.atol[i],
                 self.settings.rtol,

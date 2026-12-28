@@ -241,6 +241,12 @@ impl Newton {
         self.linear.valid
     }
 
+    pub(super) fn startup_jacobian(&self) -> Option<&SparseIterationLu> {
+        let chord = &self.linear;
+        (chord.valid && !chord.weak_contraction && chord.expansion.is_none())
+            .then_some(&chord.matrix)
+    }
+
     pub(super) fn solve<M: Source>(
         &mut self,
         calls: &mut Equations<M>,

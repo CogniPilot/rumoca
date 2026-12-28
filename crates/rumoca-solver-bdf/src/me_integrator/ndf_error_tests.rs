@@ -43,7 +43,7 @@ fn a_large_offset_cannot_hide_the_transient_in_a_cooling_body() {
         if start != initial {
             // Reinitialization must discard the previous temperature scale.
             test.reset(0.0, &[initial]);
-            test.method.startup = false;
+            test.method.skip_startup();
         }
         let error = (test.finish(h)[0] - initial - change).abs();
         assert!(error <= 1e-10 + 1e-3 * change.abs(), "error={error}");
@@ -90,7 +90,7 @@ fn stationary_states_cannot_dilute_a_stiff_midpoint_defect() {
     for n in [1, 16] {
         let pattern = (0..n).map(|i| vec![i]).collect::<Vec<_>>();
         let mut test = Experiment::new(Scalar(rhs, -1e4), h, 1e-6, &vec![1.0; n], &pattern);
-        test.method.startup = false;
+        test.method.skip_startup();
         let step = test.advance(h).unwrap().accepted_time();
         let mid = step * 0.5;
         let exact = 1.0 + mid * mid;

@@ -34,6 +34,7 @@ impl Kernel<'_> {
         let source = format!(
             "model Kernel
                import B = Rumoca.DifferentialEquations.BackwardDifferences;
+               import E = Rumoca.DifferentialEquations.ExponentialStart;
                import PT = Rumoca.DifferentialEquations.PseudoTransient;
                import L = Rumoca.LinearAlgebra.LU2;
                Real x[{width}];
@@ -73,6 +74,7 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/LU2.mo",
         "DifferentialEquations/package.mo",
         "DifferentialEquations/BackwardDifferences.mo",
+        "DifferentialEquations/ExponentialStart.mo",
         "DifferentialEquations/PseudoTransient.mo",
     ] {
         compiler
@@ -166,6 +168,43 @@ fn backward_differences() -> &'static [Entry<'static>] {
     ]
 }
 
+fn exponential_start() -> &'static [Entry<'static>] {
+    &[
+        (
+            "decay_margin",
+            5,
+            1,
+            "{E.decayMargin(x[1],x[2],x[3],x[4],x[5])}",
+        ),
+        ("row_norm", 4, 1, "{E.rowNorm(x[1],x[2],x[3],x[4])}"),
+        ("spacing", 2, 1, "{E.spacing(x[1],x[2])}"),
+        ("tangent", 4, 1, "{E.tangent(x[1],x[2],x[3],x[4])}"),
+        (
+            "probe_error",
+            6,
+            1,
+            "{E.probeError(x[1],x[2],x[3],x[4],x[5],x[6])}",
+        ),
+        ("accumulate", 3, 1, "{E.accumulate(x[1],x[2],x[3])}"),
+        ("coefficient", 3, 1, "{E.coefficient(x[1],x[2],x[3])}"),
+        ("horner", 5, 2, "E.horner({x[1],x[2]},x[3],x[4],x[5])"),
+        ("tail_weight", 3, 1, "{E.tailWeight(x[1],x[2],x[3])}"),
+        ("tail_bound", 3, 1, "{E.tailBound(x[1],x[2],x[3])}"),
+        (
+            "endpoint",
+            7,
+            4,
+            "E.endpoint(x[1],x[2],x[3],x[4],x[5],x[6],x[7])",
+        ),
+        (
+            "handoff",
+            6,
+            1,
+            "{E.handoff(x[1],x[2],x[3],x[4],x[5],x[6])}",
+        ),
+    ]
+}
+
 fn lu2() -> &'static [Entry<'static>] {
     &[
         ("factor", 4, 5, "L.factor([x[1], x[2]; x[3], x[4]])"),
@@ -210,6 +249,11 @@ fn regenerate(write: bool) {
             "crates/rumoca-solver-bdf/src/kernels.rs",
             "Rumoca.DifferentialEquations",
             backward_differences(),
+        ),
+        (
+            "crates/rumoca-solver-bdf/src/me_integrator/decay/kernels.rs",
+            "Rumoca.DifferentialEquations.ExponentialStart",
+            exponential_start(),
         ),
         (
             "crates/rumoca-solver/src/runtime/projection/steady_state/kernels.rs",
