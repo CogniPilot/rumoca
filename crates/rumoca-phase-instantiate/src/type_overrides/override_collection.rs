@@ -200,8 +200,9 @@ fn insert_extends_redeclare_overrides(
     });
 }
 
-/// A class redeclaration written in an extends-modification with modifiers of
-/// its own, such as `extends Host(redeclare model P = Part(k = 3))`.
+/// A class redeclaration written in an extends-modification, such as
+/// `extends Host(redeclare model P = Part(k = 3))`, with the modifiers it
+/// wrote; `redeclare model P = Part` wrote none.
 pub(crate) struct ExtendsClassRedeclaration<'a> {
     /// Every inherited declaration of the redeclared alias (MLS §7.1.2).
     pub(crate) alias_def_ids: Vec<DefId>,
@@ -212,11 +213,14 @@ pub(crate) struct ExtendsClassRedeclaration<'a> {
     pub(crate) final_flags: &'a [bool],
 }
 
-/// The modified class redeclarations in the extends-clauses of a class and of
-/// its bases, the class's own first.
+/// The class redeclarations in the extends-clauses of a class and of its
+/// bases, the class's own first.
 ///
 /// [`build_type_override_map`] selects the redeclared classes; this returns
-/// the modifiers each redeclaration wrote for its selection (MLS §7.3).
+/// the modifiers each redeclaration wrote for its selection (MLS §7.3). A
+/// redeclaration that wrote none is returned too: its selection carries no
+/// values, and not the values an earlier redeclaration of its base wrote for
+/// the same class.
 pub(crate) fn extends_class_redeclarations<'a>(
     tree: &'a ast::ClassTree,
     root: &'a ast::ClassDef,
@@ -263,9 +267,6 @@ fn extends_class_redeclaration<'a>(
     else {
         return None;
     };
-    if modifications.is_empty() {
-        return None;
-    }
     let target_def_id = resolve_redeclare_value_def_id(tree, value_expr, mod_env)?;
     let alias_def_ids = find_all_nested_classes_in_hierarchy(tree, root, target_name)
         .into_iter()
