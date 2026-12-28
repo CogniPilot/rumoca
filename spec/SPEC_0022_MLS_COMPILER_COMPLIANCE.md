@@ -938,8 +938,16 @@ areas.
   supply the coordinate. Each coordinate has one rate and its own fixed
   start or scalar initial equation. An invertible single-state output
   constraint can also initialize a scalar declaration. Later ticks use
-  the previous or current slope respectively. Unresolved derivatives in
-  a clocked partition are refused before continuous integration.
+  the previous or current slope respectively.
+- For `ExplicitEuler` a value equality to an independent state can
+  constrain another derivative coordinate. Equal slopes must determine
+  one input or one more dependent coordinate. In the latter case the
+  time derivative of the slope equality must determine one input by
+  scalar arithmetic. The supported smooth definitions use arithmetic
+  and `exp`. Only independent states advance. Original value constraints
+  and recovered algebraic equations apply at every tick, including the
+  first. Unresolved derivatives in a clocked partition are refused
+  before continuous integration.
 - Not yet supported: external C noise generators with Integer state arrays
   (`Xorshift64star`).
 - State-machine support currently covers library-style `Modelica.StateGraph`

@@ -2,9 +2,13 @@
 //! ordinary clocked equations before the model acquires any DAE state or
 //! history coordinates. The clock proof is repeated on those equations.
 
+mod constraints;
 mod initial;
+mod inverse;
 
 use super::*;
+
+type Key = (InstanceId, u32);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(in crate::construction) enum SolverMethod {
@@ -99,7 +103,91 @@ pub(in crate::construction::analysis) fn discretize(
     let roles = analyze_model_roles(flat, &clocks.sampled_targets)?;
     let domains = analyze_clock_domains(flat, &roles.variables, clocks, constants)?;
     let mut initial = initial::Conditions::collect(flat, &domains, &roles, constants)?;
-    let mut updates = Vec::new();
+    let rates = clocked_rates(flat, &domains, &roles)?;
+    if rates.is_empty() {
+        return Ok(());
+    }
+    let mut updates = constraints::recover(flat, &domains, &roles, &rates, &initial, constants);
+    for ode in &rates {
+        if updates.contains_key(&ode.row) {
+            continue;
+        }
+        let start = initial.take(ode.state, ode.span)?;
+        let residual = ode.tick_equation(start, flat, &domains)?;
+        updates.insert(ode.row, residual);
+    }
+    let flat = prepared.to_mut();
+    RowChange::Replaced.retire(&mut flat.structured_equations, updates.keys())?;
+    for (row, residual) in updates {
+        flat.equations[row].residual = residual;
+    }
+    initial.consume(flat)
+}
+
+enum RowChange {
+    Replaced,
+    Removed,
+}
+
+impl RowChange {
+    /// A derivative template ceases to describe a loop once every scalar
+    /// view has its own clocked equation. Never leave an interior placeholder
+    /// without its template. Rebase later initial families on row removal.
+    fn retire<'a>(
+        self,
+        families: &mut Vec<flat::StructuredEquationFamily>,
+        changed: impl Iterator<Item = &'a usize>,
+    ) -> Result<(), ToDaeError> {
+        if families.is_empty() {
+            return Ok(());
+        }
+        let mut indices: Vec<_> = changed.copied().collect();
+        indices.sort_unstable();
+        let mut retained = Vec::new();
+        for mut family in std::mem::take(families) {
+            let invalid = || {
+                unsupported(
+                    "solver clock requires a complete scalar equation family",
+                    family.span,
+                )
+            };
+            let range = family.materialized_rows().ok_or_else(invalid)?;
+            let before = indices.partition_point(|&row| row < range.start);
+            let count = indices[before..].partition_point(|&row| row < range.end);
+            if count != 0 && (count != range.len() || !complete(&family)) {
+                return Err(invalid());
+            }
+            if count != 0 {
+                continue;
+            }
+            if matches!(self, Self::Removed) {
+                family.first_equation_index =
+                    range.start.checked_sub(before).ok_or_else(invalid)?;
+            }
+            retained.push(family);
+        }
+        *families = retained;
+        Ok(())
+    }
+}
+
+fn complete(family: &flat::StructuredEquationFamily) -> bool {
+    family.interiors_materialized()
+        || (family.interiors == flat::FamilyInteriors::StateDerivative
+            && family.domain.corner_ordinals().is_ok_and(|corners| {
+                family
+                    .domain
+                    .scalar_count()
+                    .is_ok_and(|n| n == corners.len())
+            }))
+}
+
+fn clocked_rates<'flat>(
+    flat: &'flat flat::Model,
+    domains: &ClockDomainAnalysis,
+    roles: &ModelRoles,
+) -> Result<Vec<Ode<'flat>>, ToDaeError> {
+    let mut rates = Vec::new();
     let mut states = HashSet::new();
     for (row, equation) in flat.equations.iter().enumerate() {
         let Some(clock) = domains.equation_owners.get(&row) else {
@@ -111,7 +199,7 @@ pub(in crate::construction::analysis) fn discretize(
         let method = clock
             .method()
             .ok_or_else(|| unsupported("der() needs a supported periodic solverMethod", span))?;
-        let ode = Ode::from_equation(flat, equation, span)?;
+        let ode = Ode::from_equation(flat, row, method, span)?;
         if !matches!(
             roles.variables.get(&ode.state.variable.name),
             Some(PlannedRole::State)
@@ -122,21 +210,14 @@ pub(in crate::construction::analysis) fn discretize(
                 span,
             ));
         }
-        let start = initial.take(ode.state, span)?;
-        let residual = ode.tick_equation(method, start, flat, &domains)?;
-        updates.push((row, residual));
+        rates.push(ode);
     }
-    if updates.is_empty() {
-        return Ok(());
-    }
-    let flat = prepared.to_mut();
-    for (row, residual) in updates {
-        flat.equations[row].residual = residual;
-    }
-    initial.consume(flat)
+    Ok(rates)
 }
 
 struct Ode<'flat> {
+    row: usize,
+    method: SolverMethod,
     state: Coordinate<'flat>,
     coordinate: &'flat Expression,
     rate: &'flat Expression,
@@ -146,9 +227,11 @@ struct Ode<'flat> {
 impl<'flat> Ode<'flat> {
     fn from_equation(
         flat: &'flat flat::Model,
-        equation: &'flat flat::Equation,
+        row: usize,
+        method: SolverMethod,
         span: Span,
     ) -> Result<Self, ToDaeError> {
+        let equation = &flat.equations[row];
         let invalid = || unsupported("expected a scalar equation der(x) = f(x, u)", span);
         let (left, right) = subtraction_operands(&equation.residual).ok_or_else(invalid)?;
         for (derivative, rate) in [(left, right), (right, left)] {
@@ -162,6 +245,8 @@ impl<'flat> Ode<'flat> {
                 && derivative_span(flat, rate).is_none()
             {
                 return Ok(Self {
+                    row,
+                    method,
                     state,
                     coordinate,
                     rate,
@@ -174,7 +259,6 @@ impl<'flat> Ode<'flat> {
 
     fn tick_equation(
         &self,
-        method: SolverMethod,
         start: Option<Expression>,
         flat: &flat::Model,
         domains: &ClockDomainAnalysis,
@@ -182,7 +266,7 @@ impl<'flat> Ode<'flat> {
         let span = self.span;
         let state = self.coordinate.clone();
         let previous = call(BuiltinFunction::Previous, vec![state.clone()], span);
-        let rate = match method {
+        let rate = match self.method {
             SolverMethod::ImplicitEuler => self.rate.clone(),
             SolverMethod::ExplicitEuler => {
                 previous_rate(flat, domains, self.rate).ok_or_else(|| {
@@ -260,7 +344,12 @@ impl<'flat> Coordinate<'flat> {
             return None;
         };
         let variable = flat.variables.get(name.var_name())?;
-        if name.instance_id()? != variable.instance_id {
+        // Flat connection equations refer to a declared endpoint without
+        // necessarily carrying a separate occurrence on the reference.
+        if name
+            .instance_id()
+            .is_some_and(|id| id != variable.instance_id)
+        {
             return None;
         }
         let indices = subscripts
@@ -270,7 +359,7 @@ impl<'flat> Coordinate<'flat> {
         Some(Self { variable, offset })
     }
 
-    fn key(self) -> (InstanceId, u32) {
+    fn key(self) -> Key {
         (self.variable.instance_id, self.offset)
     }
 

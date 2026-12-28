@@ -6,7 +6,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Conditions {
-    values: HashMap<(InstanceId, u32), (Expression, usize)>,
+    values: HashMap<Key, (Expression, usize)>,
     rows: HashSet<usize>,
 }
 
@@ -60,6 +60,10 @@ impl Conditions {
         Ok(result)
     }
 
+    pub(super) fn determines(&self, state: Coordinate<'_>) -> bool {
+        state.fixed() || self.values.contains_key(&state.key())
+    }
+
     pub(super) fn take(
         &mut self,
         state: Coordinate<'_>,
@@ -83,6 +87,7 @@ impl Conditions {
             ));
         }
         if !self.rows.is_empty() {
+            RowChange::Removed.retire(&mut flat.initial_structured_equations, self.rows.iter())?;
             flat.initial_equations = std::mem::take(&mut flat.initial_equations)
                 .into_iter()
                 .enumerate()
@@ -136,52 +141,15 @@ fn output_state<'flat>(
         let variable = flat.variables.get(name)?;
         let offset = scalar_offset(variable, std::iter::empty())?;
         let state = Coordinate { variable, offset };
-        let initial = isolate(flat, constants, name, output, value.clone())?;
+        let initial = inverse::isolate(
+            flat,
+            constants,
+            state.key(),
+            output,
+            value.clone(),
+            inverse::Scale::Constant,
+        )?;
         solution = Some((state, initial));
     }
     solution
-}
-
-/// Invert only single-occurrence arithmetic with a provably nonzero scale.
-/// Leave the original parameters and current clocked inputs in the result.
-fn isolate(
-    flat: &flat::Model,
-    constants: &EvalContext,
-    state: &VarName,
-    output: &Expression,
-    value: Expression,
-) -> Option<Expression> {
-    if names_variable(output, state) {
-        return Some(value);
-    }
-    let Expression::Binary { op, lhs, rhs, span } = output else {
-        return None;
-    };
-    let reads =
-        |expr: &Expression| expr.contains_subexpression(flat, |part| names_variable(part, state));
-    let (inner, other, left) = match (reads(lhs), reads(rhs)) {
-        (true, false) => (lhs, rhs, true),
-        (false, true) => (rhs, lhs, false),
-        _ => return None,
-    };
-    let other = other.as_ref().clone();
-    let inverse = match op {
-        OpBinary::Add => binary(OpBinary::Sub, value, other, *span),
-        OpBinary::Sub if left => binary(OpBinary::Add, value, other, *span),
-        OpBinary::Sub => binary(OpBinary::Sub, other, value, *span),
-        OpBinary::Mul | OpBinary::Div if left || *op == OpBinary::Mul => {
-            let scale = eval_expr(&other, constants).ok()?.to_real()?;
-            if !scale.is_finite() || scale == 0.0 {
-                return None;
-            }
-            let inverse = if *op == OpBinary::Mul {
-                OpBinary::Div
-            } else {
-                OpBinary::Mul
-            };
-            binary(inverse, value, other, *span)
-        }
-        _ => return None,
-    };
-    isolate(flat, constants, state, inner, inverse)
 }

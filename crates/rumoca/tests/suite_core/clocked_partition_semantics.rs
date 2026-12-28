@@ -505,6 +505,105 @@ end DuplicateElement;
     );
 }
 
+#[test]
+fn a_clocked_value_equality_determines_one_input_with_a_nonzero_gain() {
+    let source = r#"
+model SlopeConstraint
+  Clock c = Clock(Clock(0.25), solverMethod="ExplicitEuler");
+  parameter Real gain = 2;
+  Real x(start=1, fixed=true);
+  Real z;
+  Real u;
+  Real drive;
+  Real y;
+  Real position;
+equation
+  u = sample(1+time, c);
+  der(x) = u;
+  der(z) = gain*drive - x;
+  x = z;
+  y = hold(drive);
+  position = hold(z);
+end SlopeConstraint;
+"#;
+    let result = simulate(source, "SlopeConstraint", 0.6, 0.01);
+    for (t, position, drive) in [(0.1, 1.0, 1.0), (0.3, 1.25, 1.25), (0.55, 1.5625, 1.53125)] {
+        assert_eq!(value_at(&result, "position", t), position);
+        assert_eq!(value_at(&result, "y", t), drive);
+    }
+    for invalid in [
+        source.replace("gain = 2", "gain = 0"),
+        source.replace("Real z;", "Real z(stateSelect=StateSelect.always);"),
+        source.replace("gain*drive", "drive*drive"),
+        source
+            .replace("Real drive;", "Real drive, d;")
+            .replace("gain*drive", "gain*drive + d"),
+    ] {
+        let Err(error) = Compiler::new()
+            .model("SlopeConstraint")
+            .compile_str(&invalid, "SlopeConstraint.mo")
+        else {
+            panic!("unproved clocked state reconstruction: {invalid}");
+        };
+        assert!(
+            format!("{error:?}").contains("clocked state needs"),
+            "{error:?}"
+        );
+    }
+}
+
+/// q[3] = x constrains q[2] through the first derivative and the input
+/// g through the second. Only x, v and q[1] are independent states.
+#[test]
+fn explicit_euler_reconstructs_constrained_coordinates_at_each_tick() {
+    let source = r#"
+model InversePartition
+  Clock c = Clock(Clock(0.25), solverMethod="ExplicitEuler");
+  Real u;
+  Real x(start=1, fixed=true);
+  Real v(start=1, fixed=true, stateSelect=StateSelect.always);
+  Real q[3](start={0.75,8,9}, fixed={true,false,false});
+  Real gamma;
+  Real link;
+  Real g;
+  Real y;
+  Real z;
+equation
+  u = sample(1+time, c);
+  gamma = x*exp(1-1/v);
+  der(x) = -x-gamma+2;
+  der(v) = -v+g;
+  der(q[1]) = (u-q[1])*2;
+  for i in 2:3 loop
+    der(q[i]) = (q[i-1]-q[i])*2;
+  end for;
+  link = q[3];
+  link = x;
+  y = hold(g);
+  z = hold(q[2]);
+end InversePartition;
+"#;
+    let result = simulate(source, "InversePartition", 0.51, 0.01);
+    // The first tick has x'=0 and v'=1. The next tick therefore starts
+    // at x=1, v=1.25 and q[1]=0.875. Enforce x'=q[3]' and x''=q[3]''.
+    for (time, v, q1) in [(0.1, 1.0_f64, 0.75), (0.3, 1.25, 0.875)] {
+        let dx = 1.0 - (1.0 - 1.0 / v).exp();
+        let q2 = 1.0 + dx / 2.0;
+        let dv = (dx * dx - 4.0 * (q1 - q2)) * v * v / (1.0 - dx);
+        assert!((value_at(&result, "y", time) - (v + dv)).abs() < 1.0e-12);
+        assert!((value_at(&result, "z", time) - q2).abs() < 1.0e-12);
+    }
+    // At x = 0 the slope of gamma loses its dependence on v'. The
+    // reconstructed input has no finite value at the first tick.
+    let singular = source.replace("x(start=1", "x(start=0");
+    let model = Compiler::new()
+        .model("InversePartition")
+        .compile_str(&singular, "InversePartition.mo")
+        .expect("the state-dependent gain is checked on the tick");
+    let error = simulate_dae(&model.dae, &SimOptions::default()).unwrap_err();
+    assert!(format!("{error:?}").contains("NonFiniteValue"), "{error:?}");
+}
+
 /// Solve the initial output constraint against the first sample, then use
 /// the *current* input for each subsequent step. The free start is a guess.
 #[test]
