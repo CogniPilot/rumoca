@@ -30,7 +30,31 @@ pub(super) struct Method {
     rhs: Vec<f64>,
     pub(super) next: Proposal,
     startup: Startup,
-    growth_safety: f64,
+    growth: Growth,
+}
+
+/// Where to apply the starter's safety margin when proposing the next grid.
+/// Neither policy changes the error used for step acceptance.
+#[derive(Clone, Copy)]
+enum Growth {
+    Spacing(f64),
+    Error(f64),
+}
+
+impl Growth {
+    fn safety(self) -> f64 {
+        match self {
+            Self::Spacing(safety) | Self::Error(safety) => safety,
+        }
+    }
+
+    fn factor(self, order: Order, error: f64) -> f64 {
+        let input = [error, order.index() as f64, 5.0, self.safety()];
+        match self {
+            Self::Spacing(_) => kernels::step_factor(input)[0],
+            Self::Error(_) => kernels::error_margin_factor(input)[0],
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -80,8 +104,8 @@ impl Method {
         Ok(Self {
             settings,
             next,
-            startup: Startup::Probe,
-            growth_safety: 1.0,
+            startup: Startup::Probe(None),
+            growth: Growth::Spacing(1.0),
             history: History::new(width),
             table: Differences::new(width),
             newton: Newton::new(width, pattern)?,
@@ -159,6 +183,9 @@ impl Method {
             if quadratic {
                 next.order = Order::FIRST;
                 next.h = next.h.min(self.next.h);
+            } else {
+                // A failure on an ordinary grid ends the fixed error margin.
+                self.growth = Growth::Spacing(self.growth.safety());
             }
             if failures >= MAX_SOLVE_FAILURES {
                 break;
@@ -226,10 +253,7 @@ impl Method {
         )?;
         let mid = self.history.time + 0.5 * step.h;
         calls.rhs(mid, &self.sample_state, &mut self.rhs)?;
-        let defect = self.midpoint_defect(step.h);
-        if !defect.is_finite() {
-            return Err(Failure::NonFinite);
-        }
+        let defect = self.midpoint_defect(step.h).ok_or(Failure::NonFinite)?;
         // A midpoint rejection together with an unresolved endpoint is
         // evidence that the chord no longer tracks the equation. Retrying
         // with only a smaller h can keep amplifying the same stale error.
@@ -239,13 +263,9 @@ impl Method {
         Ok(error.max(defect))
     }
 
-    fn midpoint_defect(&self, h: f64) -> f64 {
-        // Enforce each state's own tolerance even beside many stationary
-        // coordinates. The extra excursion check remains a vector RMS.
-        let mut largest = 0.0_f64;
-        let mut squares = 0.0;
-        for (i, &rate) in self.rhs.iter().enumerate() {
-            let [state, excursion_square] = kernels::midpoint_defect([
+    fn midpoint_defect(&self, h: f64) -> Option<f64> {
+        let defects = self.rhs.iter().enumerate().map(|(i, &rate)| {
+            kernels::midpoint_defect([
                 h,
                 self.sample_rate[i],
                 rate,
@@ -254,17 +274,10 @@ impl Method {
                 self.settings.atol[i],
                 self.settings.rtol,
                 self.settings.newton_tolerance,
-            ]);
-            if !state.is_finite() {
-                return state;
-            }
-            largest = largest.max(state);
-            squares += excursion_square;
-        }
-        if !squares.is_finite() {
-            return squares;
-        }
-        largest.max(self.settings.norm(squares))
+            ])
+        });
+        let [state, excursion] = self.settings.defect_norms(defects)?;
+        Some(state.max(excursion))
     }
 
     fn set_next_step(&mut self, step: Step, error: f64, limit: Option<f64>) {
@@ -283,7 +296,7 @@ impl Method {
         if self.history.regular_steps <= order.index() {
             return Proposal { order, h: step.h };
         }
-        let growth = |degree: Order, norm: f64| degree.factor(norm, 5.0, self.growth_safety);
+        let growth = |degree, norm| self.growth.factor(degree, norm);
         let mut chosen = order;
         let mut factor = growth(order, error);
         for candidate in [order.lower(), order.higher()].into_iter().flatten() {
@@ -300,7 +313,7 @@ impl Method {
             } else {
                 factor
             };
-            let threshold = kernels::order_threshold([reference, self.growth_safety])[0];
+            let threshold = kernels::order_threshold([reference, self.growth.safety()])[0];
             // If both widths reach the same ceiling, prefer the higher
             // polynomial for a nonzero error. A constant slope needs no
             // extra history.

@@ -179,6 +179,40 @@ fn quadratic_start_preserves_slope_and_respects_a_shortened_host_interval() {
 }
 
 #[test]
+fn stiff_tracking_limits_the_startup_curvature_without_rejecting_the_grid() {
+    let exact = |t: f64| 1.0 + t + t * t;
+    // The intermediate rate can take a shorter quadratic step. At the
+    // faster rate it would cover less than two first-order steps.
+    for (rate, order) in [(5000.0, 2), (100_000.0, 1)] {
+        let mut run = Experiment::new(
+            Scalar(|t, x| -rate * (x - exact(t)) + 1.0 + 2.0 * t, -rate),
+            8e-4,
+            1e-10,
+            &[1.0],
+            &[vec![0]],
+        );
+        let mut calls = Equations::new(&run.source, &mut run.work);
+        run.method
+            .restart(
+                &mut calls,
+                0.0,
+                &[1.0],
+                run.setup.state_nominals(),
+                MeNumericalFailure::Construction,
+            )
+            .unwrap();
+        let step = run.advance(0.01).unwrap();
+        let h = step.accepted_time();
+        assert_eq!(run.work.rejected_steps, 0, "first accepted spacing {h}");
+        assert_eq!(run.method.next.order.index(), order);
+        assert_eq!(run.work.jacobian_products, 1);
+        for t in [h / 2.0, h] {
+            assert!((run.sample(t)[0] - exact(t)).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
 fn a_failed_quadratic_trial_retries_from_the_linear_history() {
     let mut test = Experiment::new(
         Scalar(|t, _| if t > 0.005 { -10.0 } else { 4.0 + 0.04 * t }, 0.0),

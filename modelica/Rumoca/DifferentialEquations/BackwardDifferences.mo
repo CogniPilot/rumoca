@@ -24,6 +24,19 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     factor := if norm <= 0 then growth else min(growth,safety*max(0.2,0.9*norm^(-1.0/(degree+1))));
   end stepFactor;
 
+  function errorMarginFactor "Keep the linear grid's error margin at every order"
+    input Real norm;
+    input Real degree;
+    input Real growth;
+    input Real safety "Positive first-order spacing multiplier";
+    output Real factor;
+  algorithm
+    // A spacing multiplier s budgets s^(degree+1) of the local error.
+    // Keep the first-order budget s^2 when increasing the order on a
+    // curvature-limited grid. The acceptance test still sees the full norm.
+    factor := stepFactor(norm/(safety*safety),degree,growth);
+  end errorMarginFactor;
+
   function rejectionFactor "Reduce the trial spacing without discarding the accepted history"
     input Real norm;
     input Real degree;
@@ -193,20 +206,31 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     input Real rtol;
     input Real correctionBudget "Newton correction tolerance in local error units";
     output Real defect[2] "Absolute state defect and squared excursion defect";
+  algorithm
+    defect := weightedDefect(polynomialRate-h*rate,h*rate,value,value-origin,atol,rtol,correctionBudget);
+  end midpointDefect;
+
+  function weightedDefect "Scale a residual in state units against the state and its excursion"
+    input Real residual;
+    input Real increment;
+    input Real value;
+    input Real displacement;
+    input Real atol;
+    input Real rtol;
+    input Real correctionBudget;
+    output Real defect[2] "Absolute state defect and squared excursion defect";
   protected
-    Real increment = h*rate;
-    Real residual = polynomialRate-increment;
     // A first-order step resolving a smooth mode advances by about
     // sqrt(rtol) of its amplitude. Use that rate scale during startup
     // and the observed excursion when approaching a turning point.
-    Real excursion = max(abs(value-origin),abs(increment)/sqrt(rtol));
+    Real excursion = max(abs(displacement),abs(increment)/sqrt(rtol));
     // Do not ask the dense extension to resolve below the accuracy
     // of its endpoint solve. The ordinary state check still applies.
     Real magnitude = min(abs(value),max(excursion,correctionBudget*abs(value)));
   algorithm
     defect := {abs(scaledError(residual,value,atol,rtol)),
                scaledSquare(residual,magnitude,atol,rtol)};
-  end midpointDefect;
+  end weightedDefect;
 
   function newtonTolerance "Residual correction budget in units of local error"
     input Real rtol;
@@ -267,8 +291,64 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     // Limit extrapolation to two ordinary fivefold grid increases.
     h := if change > 0 then
       min(limit,probe*min(25,sqrt(1/(rtol^(1/3)*change)))) else 0;
-    grid := {linear,if resolved then 0.5 else 1.0,if resolved and h >= 2*linear then h else 0};
+    grid := {linear,if resolved then 0.5 else 1.0,quadraticSpacing(h,linear,resolved)};
   end startGrid;
+
+  function quadraticSpacing "Try the higher order only if it can cover two linear steps"
+    input Real h;
+    input Real linear;
+    input Boolean resolved=true;
+    output Real trial;
+  algorithm
+    trial := if resolved and h >= 2*linear then h else 0;
+  end quadraticSpacing;
+
+  function curvatureGrid "Bound the quadratic trial when a Jacobian time scale fits inside it"
+    input Real probe "Spacing of the Euler probe";
+    input Real change "Weighted norm of probe times the rate increment";
+    input Real spacing "Proposed quadratic spacing, or zero without a trial";
+    input Real jacobianNorm "Scaled row-sum norm at the start";
+    output Real trial;
+  algorithm
+    // The quadratic displacement beyond the tangent has estimated size
+    // (spacing/probe)^2*change/2. When the Euler probe can amplify a fast
+    // mode, allow one error unit of that displacement before checking the
+    // actual endpoint and the defect of the continuous extension.
+    trial := if spacing*jacobianNorm > 1 and change > 0 then
+      min(spacing,probe*sqrt(2/change)) else spacing;
+  end curvatureGrid;
+
+  function forecastDefect "Estimate the effect of the quadratic displacement on the midpoint rate"
+    input Real h;
+    input Real probe;
+    input Real product "Jacobian applied to the rate increment of the Euler probe";
+    input Real origin;
+    input Real initialRate;
+    input Real atol;
+    input Real rtol;
+    input Real correctionBudget;
+    output Real defect[2];
+  protected
+    // At h/2 the quadratic term is h^2/8 times the estimated acceleration.
+    // Linearize its effect on the rate and multiply by h for state units.
+    Real residual = (h/probe)*(h*h/8)*product;
+  algorithm
+    defect := weightedDefect(residual,h*initialRate,origin,0,atol,rtol,correctionBudget);
+  end forecastDefect;
+
+  function forecastGrid "Shorten a curvature-limited trial using the estimated midpoint defect"
+    input Real h;
+    input Real state "Maximum normalized state defect";
+    input Real excursion "RMS normalized excursion defect";
+    input Real linear;
+    output Real trial;
+  protected
+    // With the start fixed the estimate scales as h^3. The excursion
+    // weight can also decrease linearly, leaving at least two powers.
+    Real ratio = min((1/max(1,state))^(1/3),sqrt(1/max(1,excursion)));
+  algorithm
+    trial := quadraticSpacing(h*ratio,linear);
+  end forecastGrid;
 
   function starterDifferences "Backward differences at the origin of a quadratic trial"
     input Real h "Trial spacing";

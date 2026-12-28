@@ -101,6 +101,12 @@ fn backward_differences() -> &'static [Entry<'static>] {
         ("grid_step", 2, 1, "{B.gridStep(x[1],x[2])}"),
         ("step_factor", 4, 1, "{B.stepFactor(x[1],x[2],x[3],x[4])}"),
         (
+            "error_margin_factor",
+            4,
+            1,
+            "{B.errorMarginFactor(x[1],x[2],x[3],x[4])}",
+        ),
+        (
             "rejection_factor",
             3,
             1,
@@ -152,6 +158,24 @@ fn backward_differences() -> &'static [Entry<'static>] {
         ("newton_tolerance", 2, 1, "{B.newtonTolerance(x[1],x[2])}"),
         ("probe_limit", 4, 1, "{B.probeLimit(x[1],x[2],x[3],x[4])}"),
         ("start_grid", 4, 3, "B.startGrid(x[1],x[2],x[3],x[4])"),
+        (
+            "curvature_grid",
+            4,
+            1,
+            "{B.curvatureGrid(x[1],x[2],x[3],x[4])}",
+        ),
+        (
+            "forecast_defect",
+            8,
+            2,
+            "B.forecastDefect(x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8])",
+        ),
+        (
+            "forecast_grid",
+            4,
+            1,
+            "{B.forecastGrid(x[1],x[2],x[3],x[4])}",
+        ),
         (
             "starter_differences",
             4,

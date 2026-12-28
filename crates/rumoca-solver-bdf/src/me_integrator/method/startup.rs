@@ -3,12 +3,13 @@
 
 use super::super::decay::{self, Grid, Handoff, Probe};
 use super::{
-    Equations, Failure, MeIntegrationError, MeNumericalFailure, MeStepCandidate, Method, Order,
-    Proposal, Source, Step, Trial, kernels, numerical, step_floor, try_copy,
+    Equations, Failure, Growth, MeIntegrationError, MeNumericalFailure, MeStepCandidate, Method,
+    Order, Proposal, Source, Step, Trial, kernels, numerical, step_floor, try_copy,
 };
 
 pub(super) enum Startup {
-    Probe,
+    /// The scaled norm of the Jacobian at this point, if already available.
+    Probe(Option<f64>),
     Decay(Grid),
     Regular,
 }
@@ -47,11 +48,10 @@ impl Method {
     }
 
     #[cfg(feature = "automatic")]
-    pub(in super::super) fn explicit_seed(
-        &mut self,
-    ) -> Option<rumoca_solver_rk45::ExplicitSeed<'_>> {
-        let matrix = self.newton.startup_jacobian()?;
-        let norm = decay::jacobian_norm(matrix, &self.settings, &mut self.rhs)?;
+    pub(in super::super) fn explicit_seed(&self) -> Option<rumoca_solver_rk45::ExplicitSeed<'_>> {
+        let Startup::Probe(Some(norm)) = self.startup else {
+            return None;
+        };
         rumoca_solver_rk45::ExplicitSeed::new(&self.startup_rate, self.settings.initial, norm)
     }
 
@@ -77,8 +77,12 @@ impl Method {
             .max(step_floor(time, self.settings.initial));
         self.history.restart(time, state, &self.startup_rate, h);
         self.origin.copy_from_slice(state);
-        self.startup = Startup::Probe;
-        self.growth_safety = 1.0;
+        let norm = self
+            .newton
+            .startup_jacobian()
+            .and_then(|matrix| decay::jacobian_norm(matrix, &self.settings, &mut self.sample_rate));
+        self.startup = Startup::Probe(norm);
+        self.growth = Growth::Spacing(1.0);
         self.next = Proposal {
             h,
             order: Order::FIRST,
@@ -96,9 +100,9 @@ impl Method {
         stop: f64,
         floor: f64,
     ) -> Result<Start, MeIntegrationError> {
-        let prepared = if matches!(self.startup, Startup::Probe) {
+        let prepared = if let Startup::Probe(norm) = self.startup {
             self.startup = Startup::Regular;
-            self.prepare_start(calls, stop)?
+            self.prepare_start(calls, stop, norm)?
         } else {
             None
         };
@@ -117,6 +121,7 @@ impl Method {
         &mut self,
         calls: &mut Equations<M>,
         stop: f64,
+        norm: Option<f64>,
     ) -> Result<Option<Step>, MeIntegrationError> {
         let time = self.history.time;
         let probe = self.next.bounded(time, stop)?;
@@ -149,23 +154,43 @@ impl Method {
             state: prediction,
             rate: &self.rhs,
         };
-        if change > 1.0 && rates.rapid_decay(limit, &self.settings) {
-            // A reset retires the old chord. Build the new one at the
-            // accepted state, never at a speculative exponential endpoint.
-            if !self.newton.can_refresh()
-                && let Err(Failure::Refused) = self.newton.initialize(calls, time, &self.origin)
-            {
-                return Err(MeIntegrationError::DerivativeRefused);
-            }
-            if let Some(matrix) = self.newton.startup_jacobian()
-                && let Some(grid) = rates.grid(matrix, &self.settings, &mut self.sample_state)
-            {
-                self.startup = Startup::Decay(grid);
-            }
+        let rapid = change > 1.0 && rates.rapid_decay(limit, &self.settings);
+        // Only a possible exponential start can request a fresh chord.
+        // Linearize at the accepted origin, never at a trial endpoint.
+        if rapid
+            && !self.newton.can_refresh()
+            && let Err(Failure::Refused) = self.newton.initialize(calls, time, &self.origin)
+        {
+            return Err(MeIntegrationError::DerivativeRefused);
         }
-        let [suggested, safety, h] =
+        let tangent = self.newton.startup_jacobian().and_then(|matrix| {
+            let norm = norm
+                .or_else(|| decay::jacobian_norm(matrix, &self.settings, &mut self.sample_rate))?;
+            Some(decay::Linearization { matrix, norm })
+        });
+        if rapid
+            && let Some(tangent) = tangent
+            && let Some(grid) = rates.grid(tangent, &self.settings, &mut self.sample_state)
+        {
+            self.startup = Startup::Decay(grid);
+        }
+        let [suggested, safety, spacing] =
             kernels::start_grid([probe.h, change, self.settings.rtol, limit]);
-        self.growth_safety = safety;
+        let h = tangent.map_or(spacing, |tangent| {
+            rates.limit_quadratic(
+                tangent,
+                change,
+                suggested,
+                spacing,
+                &self.settings,
+                &mut self.sample_rate,
+            )
+        });
+        self.growth = if h < spacing {
+            Growth::Error(safety)
+        } else {
+            Growth::Spacing(safety)
+        };
         let floor = step_floor(time, self.settings.initial);
         self.next.h = suggested.max(floor).min(probe.h);
         if h < floor || !h.is_finite() {
@@ -259,8 +284,10 @@ impl Method {
             &self.sample_state,
             &mut self.rhs,
         )?;
-        let defect = self.midpoint_defect(h);
-        if !defect.is_finite() || defect > self.settings.newton_tolerance {
+        let Some(defect) = self.midpoint_defect(h) else {
+            return Ok(None);
+        };
+        if defect > self.settings.newton_tolerance {
             return Ok(None);
         }
         self.series

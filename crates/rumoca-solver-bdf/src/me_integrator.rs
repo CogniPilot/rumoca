@@ -167,6 +167,21 @@ impl Settings {
     fn norm(&self, sum: f64) -> f64 {
         kernels::root_mean_square([sum, self.atol.len() as f64])[0]
     }
+
+    /// Enforce each state's own tolerance even beside many stationary
+    /// coordinates. The extra excursion check remains a vector RMS.
+    fn defect_norms(&self, defects: impl Iterator<Item = [f64; 2]>) -> Option<[f64; 2]> {
+        let mut largest = 0.0_f64;
+        let mut squares = 0.0;
+        for [state, excursion_square] in defects {
+            if !state.is_finite() {
+                return None;
+            }
+            largest = largest.max(state);
+            squares += excursion_square;
+        }
+        squares.is_finite().then(|| [largest, self.norm(squares)])
+    }
 }
 
 impl BdfIntegrator {

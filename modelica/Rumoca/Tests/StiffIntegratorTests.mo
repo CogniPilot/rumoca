@@ -56,6 +56,17 @@ equation
     and max(abs(DE.BackwardDifferences.startGrid(1,0,1e-6,3)-{1,0.5,0})) < 1e-14
     and max(abs(DE.BackwardDifferences.startGrid(1,5000,1e-6,3)-{0.01,1,0})) < 1e-14,
     "Only a resolved nonzero rate increment can propose a bounded quadratic trial");
+  assert(abs(DE.BackwardDifferences.curvatureGrid(1,8,3,1)-0.5) < 1e-14
+    and abs(DE.BackwardDifferences.curvatureGrid(1,8,3,0.25)-3) < 1e-14
+    and abs(DE.BackwardDifferences.curvatureGrid(1,0,0,2)) < 1e-14,
+    "Only a quadratic trial spanning a fast time scale needs the curvature bound");
+  assert(abs(DE.BackwardDifferences.forecastGrid(1,8,1,0.1)-0.5) < 1e-14
+    and abs(DE.BackwardDifferences.forecastGrid(1,1,16,0.1)-0.25) < 1e-14
+    and abs(DE.BackwardDifferences.forecastGrid(1,1,16,0.2)) < 1e-14,
+    "State and excursion defects scale with different powers of the trial spacing");
+  assert(abs(DE.BackwardDifferences.errorMarginFactor(0.25,4,5,0.5)-0.9) < 1e-14
+    and abs(DE.BackwardDifferences.stepFactor(0.25,1,5,0.5)-0.9) < 1e-14,
+    "A fixed error margin carries first-order damping to higher orders");
   assert(max(abs(DE.BackwardDifferences.starterDifferences(0.5,0.25,3,4)-{1,1})) < 1e-14,
     "The startup polynomial preserves the initial slope when changing grid spacing");
   assert(DE.BackwardDifferences.growthLimit(8,1,2,1) == 0.0625

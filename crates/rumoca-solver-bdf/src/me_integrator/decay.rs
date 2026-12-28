@@ -111,6 +111,13 @@ pub(super) struct Grid {
     pub(super) spacing: f64,
 }
 
+/// The same origin Jacobian and its scaled row-sum norm serve both starters.
+#[derive(Clone, Copy)]
+pub(super) struct Linearization<'a> {
+    pub(super) matrix: &'a SparseIterationLu,
+    pub(super) norm: f64,
+}
+
 /// Evidence available before the first BDF solve, including the actual
 /// rate at the forward Euler prediction.
 pub(super) struct Probe<'a> {
@@ -122,6 +129,43 @@ pub(super) struct Probe<'a> {
 }
 
 impl Probe<'_> {
+    /// Use only the linearization already built at the origin. Project the
+    /// rate change onto it when the quadratic displacement limits the grid.
+    pub(super) fn limit_quadratic(
+        &self,
+        tangent: Linearization<'_>,
+        change: f64,
+        linear: f64,
+        spacing: f64,
+        settings: &Settings,
+        work: &mut [f64],
+    ) -> f64 {
+        let [h] = super::kernels::curvature_grid([self.h, change, spacing, tangent.norm]);
+        if h >= spacing {
+            return spacing;
+        }
+        work.fill(0.0);
+        for (i, j, a) in tangent.matrix.jacobian_entries() {
+            work[i] = kernels::tangent([work[i], a, self.rate[j], self.initial_rate[j]])[0];
+        }
+        let estimates = work.iter().enumerate().map(|(i, &product)| {
+            super::kernels::forecast_defect([
+                h,
+                self.h,
+                product,
+                self.origin[i],
+                self.initial_rate[i],
+                settings.atol[i],
+                settings.rtol,
+                settings.newton_tolerance,
+            ])
+        });
+        let Some([state, excursion]) = settings.defect_norms(estimates) else {
+            return 0.0;
+        };
+        super::kernels::forecast_grid([h, state, excursion, linear])[0]
+    }
+
     /// Estimate the decay time before asking for a fresh Jacobian. This
     /// affects trial selection only. The model still checks every trial.
     pub(super) fn rapid_decay(&self, horizon: f64, settings: &Settings) -> bool {
@@ -139,18 +183,18 @@ impl Probe<'_> {
 
     pub(super) fn grid(
         &self,
-        matrix: &SparseIterationLu,
+        tangent: Linearization<'_>,
         settings: &Settings,
         work: &mut [f64],
     ) -> Option<Grid> {
         work.copy_from_slice(self.initial_rate);
-        for (i, j, a) in matrix.jacobian_entries() {
+        for (i, j, a) in tangent.matrix.jacobian_entries() {
             work[i] = kernels::tangent([work[i], a, self.state[j], self.origin[j]])[0];
         }
         if !self.agrees(settings, work) {
             return None;
         }
-        let norm = jacobian_norm(matrix, settings, work)?;
+        let norm = tangent.norm;
         let [spacing] = kernels::spacing([norm, settings.initial]);
         (spacing > 0.0).then_some(Grid { norm, spacing })
     }
