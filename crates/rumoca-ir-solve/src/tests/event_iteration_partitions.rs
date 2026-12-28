@@ -96,7 +96,7 @@ fn one_declaration_admits_exact_mixed_scalar_and_guarded_partitions() {
             problem
                 .discrete
                 .event_iteration_run_clocks(&problem.discrete.event_iteration_plan.runs[0]),
-            Ok(Vec::new())
+            Ok([].as_slice())
         );
         let json = serde_json::to_string(&problem).unwrap();
         let decoded: SolveProblem = serde_json::from_str(&json).unwrap();

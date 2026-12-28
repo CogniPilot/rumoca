@@ -2596,11 +2596,11 @@ fn an_event_iteration_run_reports_the_clock_of_its_owner() {
     };
     assert_eq!(
         discrete.event_iteration_run_clocks(&run(EventIterationOwner::Hold)),
-        Ok(Vec::new())
+        Ok([].as_slice())
     );
     assert_eq!(
         discrete.event_iteration_run_clocks(&run(EventIterationOwner::ScalarRows { start_row: 0 })),
-        Ok(Vec::new())
+        Ok([].as_slice())
     );
     assert!(
         discrete
