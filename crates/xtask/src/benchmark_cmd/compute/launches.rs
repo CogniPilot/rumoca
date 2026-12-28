@@ -4,7 +4,7 @@
 //! Join a hosted runner's admitted partitions to the device measurements.
 //! The profiler sees several child processes. A name alone is not a key.
 
-use super::fit;
+use super::{device_events, fit};
 use crate::run_status;
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -112,19 +112,7 @@ fn timings(sqlite: &Path, path: &Path, maps: &BTreeMap<Key, String>) -> Result<S
          JOIN TARGET_INFO_GPU g ON g.id=k.deviceId
          WHERE s.value IN ({filter}) ORDER BY k.start"
     );
-    let result = Command::new(sqlite)
-        .args(["-batch", "-readonly", "-noheader", "-tabs"])
-        .arg(path)
-        .arg(query)
-        .output()
-        .context("starting sqlite3")?;
-    ensure!(
-        result.status.success(),
-        "cannot read GPU events from {}: {}",
-        path.display(),
-        String::from_utf8_lossy(&result.stderr)
-    );
-    Ok(String::from_utf8(result.stdout)?)
+    device_events(sqlite, path, &query)
 }
 
 fn join(maps: &BTreeMap<Key, String>, raw: &str, dest: &mut impl Write) -> Result<()> {

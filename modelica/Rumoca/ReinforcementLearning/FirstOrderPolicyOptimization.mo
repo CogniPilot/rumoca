@@ -79,6 +79,7 @@ A terminal step still earns its reward. Reset is independent of the policy.</p>
     output Real actionGradient[size(state,1),size(action,2)];
   protected
     Real stateSeed[size(state,2)];
+    Real actionSeed[size(action,2)];
     Real observationSeed[size(observation,2)];
     Real contribution[size(weights,1)];
   algorithm
@@ -90,9 +91,10 @@ A terminal step still earns its reward. Reset is independent of the policy.</p>
         stateSeed := zeros(size(state,2));
         observationSeed := zeros(size(observation,2));
       end if;
-      (stateSeed,actionGradient[t,:]) := reverseStep(
+      (stateSeed,actionSeed) := reverseStep(
         state[t,:],action[t,:],stateSeed,observationSeed,rewardSeed[t]);
-      (contribution,observationSeed) := reverseActor(weights,observation[t,:],actionGradient[t,:]);
+      actionGradient[t,:] := actionSeed;
+      (contribution,observationSeed) := reverseActor(weights,observation[t,:],actionSeed);
       gradient := gradient+contribution;
     end for;
   end reverseWindow;
@@ -157,6 +159,9 @@ A terminal step still earns its reward. Reset is independent of the policy.</p>
     Boolean terminal[count];
     Real draw;
     Real state[worlds,stateCount];
+    Real currentState[stateCount];
+    Real currentObservation[observationCount];
+    Real actionGradient[horizon,actions];
     Real observation[worlds,observationCount];
     Real states[horizon,stateCount];
     Real observations[count,observationCount];
@@ -188,20 +193,24 @@ A terminal step still earns its reward. Reset is independent of the policy.</p>
     objective := zeros(updates);
     for world in 1:worlds loop
       (resetSeed,draw) := Random.uniform(resetSeed);
-      (state[world,:],observation[world,:]) := reset(stateCount,observationCount,resetSeed);
+      (currentState,currentObservation) := reset(stateCount,observationCount,resetSeed);
+      state[world,:] := currentState;
+      observation[world,:] := currentObservation;
     end for;
     for update in 1:updates loop
       objective[update] := 0;
       gradient := zeros(parameters);
       for world in 1:worlds loop
         firstRow := (world-1)*horizon+1;
+        currentState := state[world,:];
+        currentObservation := observation[world,:];
         factor := 1;
         for t in 1:horizon loop
           row := firstRow+t-1;
-          states[t,:] := state[world,:];
-          observations[row,:] := observation[world,:];
-          action[row,:] := actor(weights,observation[world,:],actions);
-          (state[world,:],observation[world,:],reward,terminal[row],succeeded) :=
+          states[t,:] := currentState;
+          observations[row,:] := currentObservation;
+          action[row,:] := actor(weights,currentObservation,actions);
+          (currentState,currentObservation,reward,terminal[row],succeeded) :=
             step(states[t,:],action[row,:],observationCount);
           assert(succeeded,"Cannot differentiate a failed environment step");
           rewardSeed[t] := factor;
@@ -209,13 +218,16 @@ A terminal step still earns its reward. Reset is independent of the policy.</p>
           factor := factor*discount;
           if terminal[row] then
             (resetSeed,draw) := Random.uniform(resetSeed);
-            (state[world,:],observation[world,:]) := reset(stateCount,observationCount,resetSeed);
+            (currentState,currentObservation) := reset(stateCount,observationCount,resetSeed);
             factor := 1;
           end if;
         end for;
-        (contribution,ascent[firstRow:firstRow+horizon-1,:]) := reverseWindow(reverseStep,reverseActor,
+        state[world,:] := currentState;
+        observation[world,:] := currentObservation;
+        (contribution,actionGradient) := reverseWindow(reverseStep,reverseActor,
           weights,states,observations[firstRow:firstRow+horizon-1,:],action[firstRow:firstRow+horizon-1,:],
           terminal[firstRow:firstRow+horizon-1],rewardSeed,zeros(stateCount),zeros(observationCount));
+        ascent[firstRow:firstRow+horizon-1,:] := actionGradient;
         gradient := gradient+contribution;
       end for;
       gradient := gradient/count;

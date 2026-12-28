@@ -7,11 +7,12 @@
 
 mod graph;
 
-use graph::{BLOCK, Batch, N, PARTIAL};
+use graph::{BLOCK, Batch, PARTIAL, PROJECTION};
 use rumoca_exec_cuda::{CUdeviceptr as Ptr, CUstream, CudaDriver};
 use std::{env, error::Error, fs, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const N: usize = 29;
 const SAMPLES: usize = 25;
 
 fn main() -> Result<()> {
@@ -23,7 +24,7 @@ fn main() -> Result<()> {
     device.in_context(|| {
         let module = device.load_cubin(Path::new(&cubin))?;
         let buffers = Batch::upload(&device, &sample)?;
-        let graph = buffers.graph(&device, module)?;
+        let graph = buffers.graph(&device, module, N as u32, 0.03)?;
         let mut timer = device.graph_timer()?;
         // SAFETY: all buffers live until after the last synchronized graph launch.
         unsafe { timer.measure(&graph, CUstream::null())? };
@@ -111,12 +112,12 @@ impl Batch {
             target: data(&vec![f32::NAN; n * N])?,
             norms: driver.alloc::<f32>(n)?,
             partial: driver.alloc::<f32>(PARTIAL as usize)?,
-            state: driver.alloc_bytes(32)?,
+            state: driver.alloc_bytes(PROJECTION)?,
         })
     }
 
     fn verify(&self, driver: &CudaDriver, batch: &Sample) -> Result<f32> {
-        let mut state = [0_u8; 32];
+        let mut state = [0_u8; PROJECTION];
         driver.copy_bytes_d2h(&mut state, self.state)?;
         let active = u32::from_le_bytes(state[0..4].try_into()?);
         let status = u32::from_le_bytes(state[16..20].try_into()?);

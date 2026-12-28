@@ -240,7 +240,7 @@ if (!r{{ op.condition }}[0]) {
 {% elif op.operation == "native" -%}
 {{ native_operation(op, program) -}}
 {% elif op.operation in ["constant", "unary", "binary", "broadcast_binary", "compare", "convert"] -%}
-{{ arithmetic(op, program, checked_span) -}}
+{{ arithmetic(op, program, checked_span, device) -}}
 {% elif op.operation == "load" -%}
 {{ copy("r" ~ op.destination, "s" ~ op.slot, program.register_types[op.destination].scalar_count, device) -}}
 {% elif op.operation == "store" -%}
@@ -1090,7 +1090,7 @@ static {% if owner.placed_at_calls|default(false) %}RMC_ALWAYS_INLINE {% endif %
 {% endif -%}
 {% if table.owners|length > 0 -%}
 {% if device and device != "host_unit" -%}
-{{ cuda_typed_copy(table.cuda_inline_copy_bytes|default(0)) }}
+{{ cuda_typed_copy(table.cuda_inline_copy_bytes|default(0),table.cuda_copy_unroll|default(1)) }}
 {% endif -%}
 typedef struct { size_t index; union { double real; int64_t integer; bool boolean; } value; } RmcFoldEdit;
 typedef struct { size_t offset; void* values; } RmcFoldSpan;

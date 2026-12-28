@@ -83,7 +83,10 @@ pub use codegen::{
     render_template_for_input, render_template_with_name, render_template_with_name_for_input,
     render_wgsl_value_function,
 };
-pub use cuda_map_launch::{BucketOrder, CudaMapLaunch, CudaMapTiming, CudaPairLaunch, MassProduct};
+pub use cuda_map_launch::{
+    BucketOrder, CudaMapLaunch, CudaMapTiming, CudaPairLaunch, CudaPullback, CudaPullbackTiming,
+    MassProduct,
+};
 pub use errors::CodegenError;
 
 /// Built-in template sources.

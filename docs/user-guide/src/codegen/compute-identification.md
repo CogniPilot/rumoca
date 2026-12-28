@@ -62,6 +62,21 @@ clock and dispatch assumptions in
 Pass a numeric TOML file with `--profile` to change those assumptions.
 The device measurements and the assumed operating point both matter.
 
+Once you have selected a method on validation data, repeat the fit in a
+fresh directory with `--test`. For example, reuse the acquisition above.
+
+```bash
+cargo xtask compute fit --input "$out/gpu" --output "$out/held-out" \
+  --compiler "$RUMOCA" --test --diagnostics
+```
+
+Read the `Test` rows in `summary.tsv` to check prediction error and the
+cost of the chosen layouts on unseen workloads. In `paired.tsv`, a
+negative `time_delta_pct` favors the hybrid over the parametric model.
+The 95% bootstrap interval resamples groups of related workloads together.
+If it includes zero, these measurements leave the faster choice uncertain.
+Using test results to retune the model would require a fresh test set.
+
 For eligible maps the fit emits a `[cuda_maps]` table in `cuda_maps.toml`.
 Review the table and merge its settings into your CUDA target's
 `target.toml`. Keep the rest of the target, including its templates.
@@ -311,6 +326,250 @@ the proposed pair and the original on the same binary. Check
 Changing occupancy can change the order of floating-point atomics in
 other graphs. This experiment requires bitwise replay on the supplied
 fixtures and leaves the reduction algorithm unchanged.
+
+### Choose how many reverse steps share a launch
+
+A checkpointed recurrence can run several reverse steps in the same
+warp when it owns every intermediate gradient and already has all the
+inputs. Keeping gradients in shared memory can save transfers between
+steps. It can also reduce the number of resident warps. Measure both
+effects on the target GPU.
+
+The G1 tracking deployment uses the following options for a four-step
+interval. Each time is the cost of **one invocation** at the specified
+batch size. Span zero prices both separate stages of one step.
+
+```toml
+[cuda_maps.pullback]
+separate_contacts = true
+max_span = 4
+timings = [
+    { worlds = 2048, span = 0, duration_ns = 159429 },
+    { worlds = 2048, span = 1, duration_ns = 165505 },
+    { worlds = 2048, span = 2, duration_ns = 305242 },
+    { worlds = 2048, span = 4, duration_ns = 588868 },
+]
+```
+
+With this table, the scheduler compares a single four-step invocation
+(588,868 ns) with two two-step invocations (610,484 ns), four split
+steps (637,716 ns) and other legal covers. It minimizes their summed
+time once before graph capture. An unmeasured batch keeps the split
+path. The table contains measurements from the RTX 3090 tracking
+probe. The general map estimator has no calibration for this operation.
+
+Use the schedule's `duration_ns()` to check the predicted total against
+device traces from separate inputs. The tracking adapter prints
+`checkpoint dynamics estimate` during setup when a measured schedule
+is available. For a four-step plan, sum the reverse dynamics kernels
+over all four ticks for each decision before taking the median. Exclude
+the observation pullback, dispatch and learner from this comparison.
+Check the end-to-end training rate separately.
+
+For calibration, omit `timings` and set `max_span` to the width to test.
+A zero width uses separate stages. A positive width joins that many steps
+at a time and shortens the final span as needed. The optional
+`separate_contacts` setting keeps contact code in a device function
+within the gradient kernel. Hold it fixed while comparing spans.
+See `examples/benchmarks/unitree_g1/first_order/tracking.md` for the
+replay checks and measurement procedure.
+
+### Choose which forward results survive the backward sweep
+
+A reverse sweep can keep solver factors and contact decisions in device
+memory or reconstruct them by running the forward equations again. The
+producer must first show that each interval can restart from its own
+boundary and that both paths preserve the derivative and failure behavior.
+Reserve the workspace for replay before assigning the remaining memory
+to equal-sized records.
+
+Check the arithmetic as well as the shapes. A policy can use rounded
+weights in the rollout and the original weights when reconstructed for
+differentiation. In that case, recompute the action with the original
+random draw and rebuild the dependent physics before applying its
+pullback. Preserve the rollout for training targets. One scratch record
+can serve every decision in reverse order. The G1 runner labels those
+measurements `rebuild = true` and prices them separately from saved
+trajectories, even when the number of worlds and steps agrees.
+
+Use `rumoca_pass_schedule::sequence::retention::Profile` to compare
+implementations. Measure **complete, synchronized updates** for each
+batch size and horizon. Include the cost of recording the forward pass.
+One zero-record measurement supplies the common baseline. Add measured
+prefix lengths for each candidate, including any interior points where
+memory traffic or occupancy changes sharply.
+
+For a given capacity the scheduler compares the measured points that fit
+and the interpolated price at the capacity, if two measurements for the
+same implementation bracket it. This finds the minimum of the piecewise
+linear estimates in one pass over the samples. It never interpolates across
+implementations, batch sizes or horizons. Equal prices favor less memory.
+An unmeasured shape has no prediction.
+
+When two kinds of saved values share a memory budget, use
+`rumoca_pass_schedule::sequence::retention::Portfolio`. For example,
+saving policy activation derivatives leaves less space for physics
+checkpoints. Measure the whole update at several checkpoint counts
+for **each** policy reservation, including zero checkpoints. Each
+reservation gets its own timing curve because both kinds of writes
+compete for cache and memory bandwidth. The scheduler subtracts the
+reservation, fits a prefix into the remaining bytes, then compares
+the predicted update times. By default it only considers measured
+reservations.
+
+If the second tape also consists of interchangeable, fixed-size records,
+pass its record size and maximum legal count in `AuxiliaryPrefix` to
+`Portfolio::select_with_auxiliary`. Only do this when both prefixes can
+vary independently without changing the computation. For each pair of
+adjacent reservations, the scheduler requires the same batch, horizon,
+implementation and set of measured primary counts. Both reservations
+must be whole numbers of legal records. It interpolates each primary
+sample in the second dimension, then considers the resulting breakpoints
+and the affordable end of the primary prefix. This scans the second
+tape once per matching pair of curves, avoiding an exhaustive search
+over both prefix lengths. The measured choices remain available.
+
+For an example, see the G1 joystick update in
+`examples/benchmarks/unitree_g1/first_order/README.md`. The options
+`--checkpoint-mib` and `--checkpoint-profile` control the extra memory
+budget and the calibration table. Set `--slope-mib` to collect samples
+at a fixed policy reservation. Omit it when selecting from the table.
+Add `--interpolate-slopes` to search whole policy records between samples.
+The runner reads the record size from the actor. If the backward pass
+needs different weights, it recomputes the corresponding activations.
+
+For saved reverse sweeps, vary `--checkpoint-span` and, for positive
+spans, `--checkpoint-blocks-per-sm`. The second option uses the GPU
+driver to limit how many joined blocks share a streaming multiprocessor
+without changing the binary. Omit the limit with an explicit span for
+the unrestricted control. Check the reported reservation. Two limits
+that request zero extra bytes exercise the same launch. Keep one of
+those in calibration and use repeats to estimate timing noise. Record
+a zero-checkpoint baseline without a limit for each policy reservation.
+
+Calibrate each binary separately. Repeat each allocation in independent
+runs, rotating their order. Put each run in a new subdirectory of a common
+calibration directory using `--train-output`. With a fixed checkpoint
+budget, the live trainer writes `checkpoint.toml` after a successful run.
+It records the actual retained count and the mean synchronized time per
+update after warmup. Adjacent updates share policy state and replay history.
+
+Pass the calibration directory to `--checkpoint-profile`. Each immediate
+child must be a run directory with a single measurement for the same
+deployment. The scheduler uses the median of the run means for each
+combination of shape, reservation, implementation and retained count
+before interpolation. Keep the individual timings to check their spread.
+For a manually prepared TOML file, provide one timing per point.
+Rust callers can use `Portfolio::from_trials` with the same whole-run
+means. Use `select_with` to inspect the best feasible prefix for each
+reservation and implementation as the scheduler compares them.
+
+Check both the estimate and the decision on a second seed at a memory
+budget between the calibration points.
+
+1. Record the predicted time and the two retained counts. Check that the
+   training outputs still agree with replay. The G1 trainer reports
+   predicted and measured nanoseconds per update and absolute percentage
+   error on the `checkpoint validation` line.
+2. Repeat at the same budget with each alternative policy reservation.
+   Try both orders, holding the binary, inputs and warmup fixed.
+3. Report the absolute prediction error divided by measured time. Also
+   divide the chosen allocation's measured time by the best measured time
+   at that budget. A ratio of 1 means the prediction led to the fastest
+   tested choice even if the estimate missed its duration.
+
+If changing the order changes the winner, report the spread and collect
+more runs on a quiet device before claiming a speedup. A profile measured
+inside the full update can capture contention that a standalone kernel
+timing misses.
+
+## Choose a training schedule and world count
+
+For an update that advances `W` worlds by `H` control decisions in
+`T` nanoseconds, the execution cost per step is `T / (W × H)`.
+Aggregate throughput is `1e9 × W × H / T` steps per second. Fixed
+`W` and `H` let the scheduler minimize update time directly. When
+`W` varies, the scheduler minimizes time per step. In both modes, timing
+includes the learner and the rollout. It excludes compilation, initial
+validation, graph capture and warmup.
+
+Run an experiment on the target machine with the same software, numerical
+settings, optimizer, horizon and number of updates throughout. Keep the
+candidate schedules legal for the model. Collect independent repetitions
+at several world counts. Reserve intermediate counts and a second seed for
+validation. The G1 live training command above writes `execution.toml` next
+to `checkpoint.toml`. Put each completed run in a separate child directory
+under either `$out/fit` or `$out/check`.
+
+For a long deployment, include the final replay allocation in the budget.
+In G1, append `--full-replay` to the native training arguments during
+profiling, validation and execution. A short timing run then pays for the
+full allocation. The buffer still starts empty apart from the initial
+state. Recheck timing after it fills. Default short-run profiles bind the
+update count because they reserve only the storage needed by that run.
+
+The first query below keeps the requested world count. The second searches
+the given list of legal counts and schedules together.
+
+```bash
+cargo xtask compute schedule --input "$out/fit" --output "$out/fixed.toml" \
+  --worlds 2048 --memory-mib 22000 --reserve-mib 1024
+cargo xtask compute schedule --input "$out/fit" --output "$out/auto.toml" \
+  --worlds auto --candidates 1024,1536,2048,2560,3072,3584,4096 \
+  --memory-mib 22000 --reserve-mib 1024
+```
+
+Set `--memory-mib` to the memory available for the job. Leave room with
+`--reserve-mib` for driver setup, transient allocations and other users.
+The command defaults to recorded counts when `--candidates` is absent.
+It reports the best priced pair in the supplied search space. A fixed count
+outside calibration or without a fitting schedule produces an error.
+Use `--measured-only` to require a direct timing at the selected size.
+
+Each `execution.toml` contains a deployment fingerprint, horizon, world
+count, warmed mean update duration in nanoseconds, sampled resident bytes
+and a table of integer schedule settings. Keep settings in logical units
+such as retained records so they have the same meaning at every size.
+Separate precision and kernel dispatch regimes into distinct schedule
+keys. The loader rejects different deployments or horizons. For each
+schedule and size it takes the median of the independent run means and
+the largest memory observation.
+
+The model interpolates elapsed time and memory between adjacent sizes
+of the same schedule. For an interpolated size it also sets aside the
+largest absolute memory error observed when predicting each interior
+calibration size from its two neighbors. With only two points it budgets
+the larger endpoint allocation. This allowance is empirical.
+
+Check `memory_basis` in the report. The G1 runner samples the current
+process's GPU memory through `nvidia-smi` outside the timed loop. The
+`process` total includes the CUDA context. When process accounting is
+unavailable at startup, `device_delta` uses the change in free device memory
+after context creation. This fallback can miss memory when another process
+releases a buffer. Both methods can miss short peaks. Keep the same method
+throughout calibration and validation. The loader rejects mixed profiles.
+
+The report records the winning schedule, execution time per step, aggregate
+steps per second, measurement count or interpolation bounds, and the
+eligibility of every alternative. A row marked `within_memory_allowance`
+fits at the central estimate and exceeds the budget once the allowance is
+included. Consider measuring that candidate directly on a device with
+sufficient free memory. Test a prediction on separate runs with
+all the priced alternatives at each requested count.
+
+```bash
+cargo xtask compute schedule --input "$out/fit" --output "$out/test.toml" \
+  --worlds auto --candidates 1536,2560,3584 --validate "$out/check" \
+  --memory-mib 18000 --reserve-mib 1024
+```
+
+Read `validation.extra_time_pct` to see what the choice cost relative to
+the best fitting measurement. A false fit means measured memory exceeded
+the usable budget. A false exclusion means a rejected pair would have fit.
+The report leaves extra time undefined if the chosen pair exceeded the
+budget. Verify close contenders by timing them again in alternating order.
+Changing the batch size can change learning dynamics. Evaluate time to
+the target return separately.
 
 ## Tune the distribution of independent work
 

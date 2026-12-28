@@ -4,13 +4,18 @@
 //! A small numerical gate on the checked Modelica functions used by a
 //! differentiable control interval. No trace or external engine is needed.
 mod calibration;
+#[cfg(test)]
+mod tests;
 
 use super::g1_deployment::{self, Policy, Program};
 use super::{
     CallPrecision, NEWTON_TEMPLATES, checked, compile_with_roots, g1, prepare_resident_target,
 };
-use crate::benchmark_cmd::{cuda_builds::split_compile, nabla::g1 as reference};
+use crate::benchmark_cmd::{
+    cuda_builds::split_compile, microduck_cuda::hash, nabla::g1 as reference,
+};
 use anyhow::{Result, ensure};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -46,6 +51,9 @@ pub(crate) struct Args {
     /// Exercise the NablaPO walking task with the XLA comparison math settings.
     #[arg(long, conflicts_with = "step")]
     objective: bool,
+    /// Build the training module without the separate 225-output objective probe.
+    #[arg(long, requires_all = ["objective", "compile_only"], conflicts_with_all = ["step", "replay"])]
+    window_only: bool,
     /// Connect the objective to a checked four-tick physics module for the full task pullback.
     #[arg(long, requires_all = ["objective","trajectory"])]
     interval_cubin: Option<PathBuf>,
@@ -58,6 +66,35 @@ pub(crate) struct Args {
     /// Checked joystick-window capture for a complete return and its derivative.
     #[arg(long, requires="interval_cubin", conflicts_with_all=["compile_only","reference"])]
     window_reference: Option<PathBuf>,
+    /// Replay the selected schedule from cargo xtask compute schedule for this exact deployment.
+    #[arg(long, requires = "train_output", conflicts_with_all = [
+        "checkpoint_mib", "checkpoint_profile", "checkpoint_span", "checkpoint_blocks_per_sm",
+        "slope_mib", "interpolate_slopes"
+    ])]
+    execution_plan: Option<PathBuf>,
+    /// Shared budget in MiB for physics checkpoints and saved policy derivatives.
+    #[arg(long, requires = "window_reference")]
+    checkpoint_mib: Option<u32>,
+    /// Reserve part of the shared budget for policy slopes during calibration.
+    #[arg(long,requires_all=["checkpoint_mib","update"], conflicts_with="checkpoint_profile")]
+    slope_mib: Option<u32>,
+    /// A timing table or a directory containing independent calibration runs.
+    /// With --train-output and --checkpoint-mib, omit this flag to record a run.
+    #[arg(long, requires_all = ["checkpoint_mib", "update"])]
+    checkpoint_profile: Option<PathBuf>,
+    /// Price intermediate policy prefixes between matching measured curves.
+    #[arg(long, requires = "checkpoint_profile", conflicts_with_all = ["slope_mib", "checkpoint_span"])]
+    interpolate_slopes: bool,
+    /// Calibrate a compiled reverse grouping. Zero requests separate kernels.
+    #[arg(
+        long,
+        requires = "checkpoint_mib",
+        conflicts_with = "checkpoint_profile"
+    )]
+    checkpoint_span: Option<u32>,
+    /// Cap concurrent blocks per SM for joined reverse launches only.
+    #[arg(long, requires = "checkpoint_span", conflicts_with = "checkpoint_profile", value_parser = clap::value_parser!(u32).range(1..=32))]
+    checkpoint_blocks_per_sm: Option<u32>,
     /// Closed-loop policy. Supply fit.cubin, targets.cubin and a trusted cuBLAS library.
     #[arg(long,requires="window_reference",num_args=3,value_names=["FIT","TARGETS","CUBLAS"])]
     policy_modules: Vec<PathBuf>,
@@ -70,6 +107,18 @@ pub(crate) struct Args {
     /// Replay the first learner update this many times after warmup.
     #[arg(long, requires = "update", value_parser=clap::value_parser!(u32).range(1..=1000))]
     timing_repeats: Option<u32>,
+    /// After checking parity, train on consecutive live updates and save the policy here.
+    #[arg(long, requires_all = ["train_updates","sampler","update"])]
+    train_output: Option<PathBuf>,
+    /// Include fresh GPU draws, FIFO collection, forward and reverse physics, and both optimizers.
+    #[arg(long, requires = "train_output", conflicts_with = "timing_repeats", value_parser = clap::value_parser!(u32).range(3..=6000))]
+    train_updates: Option<u32>,
+    /// Allocate the full collector FIFO even in a short throughput run.
+    #[arg(long, requires = "train_updates")]
+    full_replay: bool,
+    /// Compiled cuda-policy-sampler module for live training.
+    #[arg(long, requires = "train_updates")]
+    sampler: Option<PathBuf>,
     #[arg(long, default_value_t = 1)]
     worlds: u32,
     /// Target deployment for the selected physics, task or operator module.
@@ -177,9 +226,13 @@ fn objective(root: &Path, args: &Args) -> Result<()> {
     let source = fs::read_to_string(&entry)?;
     let ports = fs::read_to_string(fixture.join("first_order/task_ports.cuh.jinja"))?;
     let window = fs::read_to_string(fixture.join("first_order/window_ports.cuh.jinja"))?;
+    let window_only = args.window_only;
     fs::write(
         entry,
-        format!("{{% set project_primal_calls = true %}}\n{source}\n{ports}\n{window}"),
+        format!(
+            "{{% set project_primal_calls = true %}}\n{{% set window_only = {window_only} %}}\n\
+             {source}\n{ports}\n{window}"
+        ),
     )?;
     let sources = g1::sources(root, &args.output, &args.msl, args.full_source_roots)?;
     compile_with_roots(
@@ -258,11 +311,94 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
     Ok(())
 }
 
+// Bundle the pinned device and driver, reference adapter, executable modules,
+// math library and matrix schedule. The profile matches shape separately,
+// leaving random samples and starting weights free for validation.
+fn checkpoint_id(args: &Args, window: &Path, physics: &Path, deployment: &Path) -> Result<String> {
+    let mut id = Sha256::new();
+    let inputs = [
+        window.join("provenance.tsv"),
+        window.join("identity.tsv"),
+        args.output.join("objective.cubin"),
+        physics.to_path_buf(),
+        deployment.to_path_buf(),
+    ];
+    for file in inputs.iter().chain(&args.policy_modules) {
+        id.update(hash(file)?);
+    }
+    if let (Some(count), Some(sampler)) = (args.train_updates, args.sampler.as_ref()) {
+        id.update(b"live-joystick-v1");
+        id.update(hash(sampler)?);
+        if args.full_replay {
+            id.update(b"full-replay");
+        } else {
+            id.update(count.to_le_bytes());
+        }
+    }
+    Ok(format!("{:x}", id.finalize()))
+}
+
+fn checkpoint_arguments(
+    args: &Args,
+    command: &mut Command,
+    window: &Path,
+    physics: &Path,
+    deployment: &Path,
+) -> Result<()> {
+    if let Some(plan) = &args.execution_plan {
+        let id = checkpoint_id(args, window, physics, deployment)?;
+        command
+            .arg("--execution-plan")
+            .arg(plan.canonicalize()?)
+            .arg(id);
+        return Ok(());
+    }
+    let Some(mib) = args.checkpoint_mib else {
+        return Ok(());
+    };
+    command.arg("--checkpoint-mib").arg(mib.to_string());
+    if let Some(slopes) = args.slope_mib {
+        ensure!(
+            slopes <= mib,
+            "policy reservation exceeds checkpoint budget"
+        );
+        command.arg("--slope-mib").arg(slopes.to_string());
+    }
+    if let Some(span) = args.checkpoint_span {
+        command.arg("--checkpoint-span").arg(span.to_string());
+    }
+    if let Some(limit) = args.checkpoint_blocks_per_sm {
+        ensure!(
+            args.checkpoint_span.is_some_and(|s| s > 0),
+            "a reverse occupancy limit requires a joined checkpoint span"
+        );
+        command
+            .arg("--checkpoint-blocks-per-sm")
+            .arg(limit.to_string());
+    }
+    if args.update {
+        let id = checkpoint_id(args, window, physics, deployment)?;
+        eprintln!("checkpoint deployment {id}");
+        if let Some(profile) = &args.checkpoint_profile {
+            command
+                .arg("--checkpoint-profile")
+                .arg(profile.canonicalize()?)
+                .arg(id);
+            if args.interpolate_slopes {
+                command.arg("--interpolate-slopes");
+            }
+        } else if args.train_updates.is_some() {
+            command.arg("--measure-checkpoints").arg(id);
+        }
+    }
+    Ok(())
+}
+
 fn window_arguments(root: &Path, args: &Args, command: &mut Command, window: &Path) -> Result<()> {
     let Some(physics) = &args.interval_cubin else {
         anyhow::bail!("a window needs the interval cubin");
     };
-    let (h, _, policy, update) = reference::window::check(window, args.worlds)?;
+    let (h, seed, policy, update) = reference::window::check(window, args.worlds)?;
     ensure!(
         !args.update || update,
         "an update requires a joystick-window --policy --update capture"
@@ -278,22 +414,42 @@ fn window_arguments(root: &Path, args: &Args, command: &mut Command, window: &Pa
         .arg(window.canonicalize()?)
         .arg(args.worlds.to_string())
         .arg(h.to_string());
+    let default = root.join("examples/benchmarks/unitree_g1/deployments/rtx3090-policy.toml");
+    let deployment = args.policy_deployment.as_deref().unwrap_or(&default);
+    checkpoint_arguments(args, command, window, physics, deployment)?;
     for path in &args.policy_modules {
         command.arg(path.canonicalize()?);
     }
     if policy {
-        let default = root.join("examples/benchmarks/unitree_g1/deployments/rtx3090-policy.toml");
-        command.arg(
-            args.policy_deployment
-                .as_deref()
-                .unwrap_or(&default)
-                .canonicalize()?,
-        );
+        command.arg(deployment.canonicalize()?);
     }
     if args.update {
         command
             .arg("--update")
             .arg(args.timing_repeats.unwrap_or(0).to_string());
+        if let (Some(count), Some(sampler), Some(output)) =
+            (args.train_updates, &args.sampler, &args.train_output)
+        {
+            ensure!(
+                h == 64 && args.worlds <= 4096,
+                "live joystick training needs 64 decisions and at most 4096 worlds"
+            );
+            ensure!(
+                !output.try_exists()?,
+                "training output must be a fresh directory"
+            );
+            let sampler = sampler.canonicalize()?;
+            eprintln!("sampler {} sha256 {}", sampler.display(), hash(&sampler)?);
+            command
+                .arg("--train")
+                .arg(count.to_string())
+                .arg(seed.to_string())
+                .arg(sampler)
+                .arg(std::path::absolute(output)?);
+            if args.full_replay {
+                command.arg("--full-replay");
+            }
+        }
     }
     Ok(())
 }

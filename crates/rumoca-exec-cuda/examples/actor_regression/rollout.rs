@@ -6,6 +6,7 @@
 
 mod partition;
 pub(crate) mod schedule;
+mod slopes;
 
 use super::{
     Ptr, Result,
@@ -58,6 +59,7 @@ pub(crate) struct Dense {
     packed: Ptr,
     lifted: Ptr,
     layers: Vec<LayerBuffers>,
+    saved: Option<slopes::Tape>,
     product: Ptr,
     delta: Ptr,
     state: Ptr,
@@ -158,6 +160,7 @@ impl Dense {
             network,
             rows,
             layers,
+            saved: None,
             state,
         })
     }
@@ -251,6 +254,20 @@ impl Dense {
     }
 
     pub(crate) fn forward(&self, plan: &mut Plan<'_>, prediction: Ptr, remat: bool) -> Result<()> {
+        self.evaluate(plan, prediction, remat, 0)
+    }
+
+    pub(crate) fn record(&self, plan: &mut Plan<'_>, prediction: Ptr, step: usize) -> Result<()> {
+        self.evaluate(plan, prediction, false, step)
+    }
+
+    fn evaluate(
+        &self,
+        plan: &mut Plan<'_>,
+        prediction: Ptr,
+        remat: bool,
+        step: usize,
+    ) -> Result<()> {
         for (i, &l) in self.network.layers.iter().enumerate() {
             let p = &self.layers[i].precision;
             let next = self
@@ -273,7 +290,7 @@ impl Dense {
                 },
                 product: self.product,
                 next: self.layers.get(i + 1).map(|t| t.input),
-                slope: self.layers[i].slope,
+                slope: self.slope(i, step),
                 prediction,
                 state: self.state,
             };
@@ -300,11 +317,22 @@ impl Dense {
         stride: u32,
         slope: Ptr,
     ) -> Result<()> {
+        self.backward_at(plan, seed, stride, slope, 0)
+    }
+
+    pub(crate) fn backward_at(
+        &self,
+        plan: &mut Plan<'_>,
+        seed: Ptr,
+        stride: u32,
+        slope: Ptr,
+        step: usize,
+    ) -> Result<()> {
         let n = &self.network;
         for i in (n.decoder..n.layers.len()).rev() {
             let l = n.layers[i];
             let end = i + 1 == self.layers.len();
-            let derivative = if end { slope } else { self.layers[i].slope };
+            let derivative = if end { slope } else { self.slope(i, step) };
             let size = self.rows * l.outputs;
             let (input, output) = self.adjoint(i);
             let incoming = if end { Bfloat } else { self.adjoint(i + 1).1 };

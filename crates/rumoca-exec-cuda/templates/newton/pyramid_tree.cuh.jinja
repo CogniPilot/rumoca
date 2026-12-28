@@ -85,6 +85,11 @@ __device__ __forceinline__ int prefix(unsigned set,int lane) {
     return __popc(set&((1u<<lane)-1u));
 }
 
+__device__ __forceinline__ unsigned long long contactSupport(unsigned left,unsigned right) {
+    const unsigned path=left^right;
+    return (static_cast<unsigned long long>(path>>1)<<6)|((path&1)?63:0);
+}
+
 __device__ __forceinline__ unsigned ancestorMask(int parent,int& depth,int& height,int lane) {
     // Doubling the covered ancestor range takes ceil(log2(bodies)) shuffles.
     unsigned ancestry=1u<<lane;

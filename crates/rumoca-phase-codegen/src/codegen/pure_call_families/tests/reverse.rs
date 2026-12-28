@@ -28,6 +28,36 @@ fn render_with_policy(
 }
 
 #[test]
+fn device_scalar_arithmetic_does_not_emit_single_trip_loops() {
+    let table = solve::SolvePureCallTable::construct(profile(), |table| {
+        let scalar = solve::SolveValueType::scalar(solve::SolveScalarType::real(profile()));
+        table.add_owner(
+            identity(1),
+            vec![scalar.clone()],
+            vec![solve::SolvePureCallOutput::result(scalar)],
+            span(1),
+            |builder, inputs, outputs| {
+                let value = builder.load(inputs[0], span(2))?;
+                let negative = builder.unary(solve::SolveUnaryOperator::Negate, value, span(3))?;
+                builder.store(outputs[0], negative, span(4))
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let emitted = render(
+        table,
+        r#"
+        {% from "fmi-typed-functions.jinja" import pullbacks %}
+        {{ pullbacks([typed_reverse_call(0)], device=true) }}
+    "#,
+    )
+    .unwrap();
+    assert!(emitted.contains("{ const size_t k=0;"));
+    assert!(!emitted.contains("for (size_t k=0; k<1; ++k)"));
+}
+
+#[test]
 fn device_pullback_is_the_checked_inlined_body() {
     let table = solve::SolvePureCallTable::construct(profile(), |table| {
         let negative = negation(table, 1, 0)?;

@@ -7,6 +7,9 @@ The original and shared modes both run the external JAX trainer. Modelica
 supplies history addresses in shared mode and an optional tracking score
 for the gradient experiment.
 
+For the independent G1 motion imitation comparison on all 40 LAFAN1 clips,
+see [Four minutes of G1 motion tracking](tracking.md).
+
 ## Reproduction
 
 Use a dedicated checkout at `7519cca7154688844a46f1864e962f509298730f`
@@ -204,6 +207,13 @@ do
         --walking-reference "$out/forest-$n"
 done
 ```
+
+For training or a full interval check alone, use
+`cargo xtask "${task[@]}" --compile-only --window-only` in a fresh output
+directory. The compiler omits the isolated 225-output probe and its
+pullback. Use the regular build above to run that probe. Both builds
+include the same training functions and replay checks. Generate timing
+profiles with the binary you will use for the run.
 
 The 225 outputs include the weighted terms, termination penalty, total
 reward, termination flag, 170 critic features and 29 motor targets. Check
@@ -465,13 +475,419 @@ warmup. Divide worlds times horizon by elapsed seconds for control
 transitions per second. Neither measurement includes code generation,
 fixture I/O, graph capture or validation. The reference still computes
 its random samples and permutations. Rumoca replays those inputs.
-Neither run collects
-a replay buffer or continues to a second learned policy. Measure those
-costs and validate learning curves before reporting training speed.
+Both runs return to their initial conditions after each measurement.
 
-## What changes
+### Time consecutive G1 updates
 
-Each collector retains 1,000 states. Each state observes a sliding window
+Build the physics, task, regression and projection modules from this
+checkout. For the SM86 experiment use the RTX 3090 tracking deployment
+for the physics step. The task and fitting operators use NVCC 12.9.86.
+The physics and sampler builds used NVCC 13.4.92. Set `NVCC_SAMPLER` to
+that compiler and `CURAND_INCLUDE` to the directory containing its
+`curand_kernel.h`. Use the checked `joystick-window --policy --update`
+capture from the previous section for the selected world count and seed.
+Use fresh output paths for every run.
+
+```bash
+cargo xtask verify cuda-policy-sampler "$out/sampler" \
+    --nvcc "$NVCC_SAMPLER" --curand-include "$CURAND_INCLUDE"
+n=2048
+seed=20261228
+updates=10
+policy=examples/benchmarks/unitree_g1/deployments/rtx3090-policy.toml
+{ echo 'reuse_actor_rows = true'; cat "$policy"; } > "$out/learner.toml"
+live=("${task[@]}" --replay --interval-cubin "$out/step/adjoint.cubin"
+      --window-reference "$out/update-$n" --worlds "$n"
+      --policy-modules "$out/regression/fit.cubin" "$out/projection/targets.cubin" "$CUBLAS"
+      --policy-deployment "$out/learner.toml" --update
+      --sampler "$out/sampler/mlp_sampling.cubin" --train-updates "$updates")
+cargo xtask "${live[@]}" --train-output "$out/live-$n" \
+    --checkpoint-mib 5800 --slope-mib 1890
+cargo xtask verify nabla "$NABLAPO" "$out/reference-$n" --python "$NABLAPO_PY" \
+    joystick --worlds "$n" --collectors "$n" --seed "$seed" --updates "$updates" \
+    --replay original --compiler "$RUMOCA" --check-window "$out/update-$n"
+```
+
+`--check-window` validates the captured files, world count, 64-decision
+horizon, seed and GPU model. It unpacks the upstream checkpoint at update
+zero and compares every actor weight and bias bitwise with the captured
+initial actor, in encoder then decoder order. These checks happen outside
+the timed loop. They establish the starting policy. The comparison does
+not check the initial critic or require identical random draws.
+
+Rumoca reads the seed from the validated capture. Supply the same seed
+to the external trainer. After the fixed update check, the runner
+restores the initial policy and empty Adam moments. It checks the live
+window's action gradients against the uninterrupted native computation.
+It also reconstructs all 64 decisions through the collector and compares
+the actions, all 65 boundary critic observations, final state, ten sensor
+frames and 96 pelvis positions bitwise. These checks use the captured inputs and finish before timing.
+
+The live loop starts with a fresh episode. Each update runs two or three
+collector steps, samples starting states, differentiates a 64-decision
+window and updates both networks, optimizer state, moving average and
+critic statistics. Each lane retains the last 1,000 collector states in
+sampling order. Rumoca stores each snapshot once. A sliding history can
+still use the 95 snapshots preceding the oldest sample, so the physical
+ring has 1,095 positions. The compiled Modelica function
+`ReplayHistory.address` limits each lag to the time since reset.
+The same Modelica observation function used at reset reconstructs 168
+critic channels. The two stride velocities are stored with the 304
+state values. At 4,096 collectors the full native replay uses 5.11 GiB
+(1,095 × 4,096 × 306 × 4 bytes). The earlier layout used 24.35 GiB.
+
+Add `--full-replay` to the native command when selecting a schedule
+for a long run. Otherwise the runner allocates the larger of the 65
+audit snapshots and the snapshots reachable during training, up to the
+full ring. Sampling always uses the original logical row numbers. The
+upstream run reserves its full FIFO by default.
+
+At 4,096 collectors the default reference FIFO alone occupies about
+20.4 GiB. If it cannot fit alongside the solver and learner, record the
+allocation failure separately. For a short throughput comparison, use
+`--reachable-replay` to limit the upstream allocation to reachable rows.
+For example, after setting `n=4096` and regenerating the window and
+`live` array above, run the following reference in a fresh directory.
+
+```bash
+cargo xtask verify nabla "$NABLAPO" "$out/reachable-$n" --python "$NABLAPO_PY" \
+    joystick --worlds "$n" --collectors "$n" --seed "$seed" --updates "$updates" \
+    --replay original --reachable-replay --compiler "$RUMOCA" \
+    --check-window "$out/update-$n"
+```
+
+The flag changes only the upstream `learner.collector.replay_steps`
+setting. With one initial row and alternating batches of two and three
+writes, ten updates populate 26 rows. The collector samples only filled
+rows. No row can be overwritten earlier than in the full ring. For runs
+of 400 updates or more both samplers have 1,000 logical rows. The verifier
+checks the resolved recipe, fresh start, actual fill and adjoint count
+at every update. Use the same flag when reading this run with
+`--report-only`. Label the result with the replay capacity. It cannot
+establish memory requirements for training to convergence.
+
+The native GPU sampler uses Philox, so trajectories after the check
+can differ from JAX even with the same integer seed. The external fixture supplies initial
+parameters, model constants and reflection maps. No Python or reference
+simulation runs in the native training loop.
+
+`train.tsv` contains raw mean reward, reset count, negative return,
+regression loss and value loss. The reference divides mean reward by
+the maximum per-step reward. `throughput.txt` measures learner control
+transitions from the end of update two to the end of the last update.
+This includes collection, sampling, optimization, synchronization and
+telemetry. Collector steps and physics substeps add no steps to the
+numerator. Compilation, initialization, validation, final parameter
+export and evaluation are outside both clocks. The four binary files
+contain little-endian FP32 actor, averaged actor, critic and normalizer
+values. They omit optimizer state. Short runs measure throughput only.
+
+With `reuse_actor_rows = true`, the mirrored actor fit evaluates
+row-independent operations once per pool entry when the pool is smaller
+than the minibatch. It restores the original draws for the loss, bias
+sums and parameter products. The count, order and normalization of the
+samples are preserved. Matrix shape changes can still affect floating
+point rounding. Omit the option to reproduce the dense baseline.
+
+### Trade physics replay for saved intervals
+
+The native window normally recomputes the four physics ticks during each
+backward step. To retain all the complete intervals that fit, add
+`--checkpoint-mib 4096` to the native command above. This budgets only
+extra checkpoint storage. The policy, critic, replay workspace and other
+allocations still need space. The runner prints the actual bytes and
+decision count before capture. At 2,048 worlds with checkpoint ABI 5,
+1,024 MiB holds 17 of 64 decisions and 4,096 MiB holds all 64. A budget
+of zero forces recomputation.
+
+The saved prefix keeps the per-tick factors and contact witnesses, the
+motor input, final step, observations and status words for each decision.
+The backward pass shares transient cotangents. Status values survive until
+their own backward step, including at the boundary between retained and
+recomputed decisions. The runner checks the checkpoint ABI before use.
+
+To compare reverse groupings without recompiling, build the physics module
+with [the measured deployment](../deployments/rtx3090-tracking.toml).
+It includes split and joined kernels. Set `--checkpoint-span 0` for split
+stages, or use 1, 2, 3 or 4 for the maximum number of consecutive ticks per
+joined launch. A short final group covers any remainder. The binding rejects
+widths outside the compiled limit or missing implementations. Without this
+override the physics module supplies its own plan.
+
+For joined spans, `--checkpoint-blocks-per-sm` limits the number of
+concurrent blocks per streaming multiprocessor (SM) during the saved
+reverse sweep. The driver queries the loaded kernel before graph capture.
+It finds the smallest dynamic shared memory reservation that enforces the
+limit. The log shows the reservation in bytes and the device-wide number
+of resident blocks. A zero-byte reservation means the kernel already fits
+the requested ceiling. An unattainable limit fails the run. Forward
+kernels, replayed ticks and the learner retain their usual launches.
+
+To test one grouping at several limits on the same binary, use a budget
+large enough for at least one physics record. Include the automatic
+occupancy of the kernel as a control. These commands use the live training
+arguments from the preceding section.
+
+```bash
+mkdir -p "$out/residency"
+cargo xtask "${live[@]}" --train-output "$out/residency/replay" --checkpoint-mib 0
+cargo xtask "${live[@]}" --train-output "$out/residency/uncapped" \
+    --checkpoint-mib 4096 --checkpoint-span 4
+for limit in 4 6 7
+do
+    cargo xtask "${live[@]}" --train-output "$out/residency/limit-$limit" \
+        --checkpoint-mib 4096 --checkpoint-span 4 --checkpoint-blocks-per-sm "$limit"
+done
+```
+
+Repeat in reverse order in new run directories. Change the reference seed
+for validation and add `--checkpoint-mib 4096 --checkpoint-profile "$out/residency"`
+to a fresh live run. Check `forecast.selected.max_blocks_per_sm` in
+`validation.toml`. The scheduler keeps separate curves for every combination
+of grouping and residency. It can reuse the zero-record baseline because
+that path has no joined kernel.
+
+The physics build also accepts `max_blocks_per_sm` in
+`[cuda_maps.pullback]` for an embedded plan, including tracking. Refit
+the module's joined timings at that setting. The default is zero.
+Forcing a span replaces both parts of the module plan, so a forced span
+without an explicit ceiling measures unrestricted occupancy.
+
+To let the scheduler choose both retention and grouping, measure the fixed
+update on one seed. Use `--checkpoint-mib 0` for the baseline, then repeat
+with a positive budget and each grouping. Copy the identifier printed after
+`checkpoint deployment` and the median of the synchronized `elapsed_ns`
+samples into a separate TOML file. The following numbers illustrate the
+format. Use one baseline per shape and the **actual** retained counts.
+
+```toml
+deployment = "<identifier printed by the runner>"
+timing = [
+    { worlds = 2048, horizon = 64, retained = 0, elapsed_ns = 792951309 },
+    { worlds = 2048, horizon = 64, retained = 64, span = 0, elapsed_ns = 688522638 },
+    { worlds = 2048, horizon = 64, retained = 64, span = 2, elapsed_ns = 693227352 },
+    { worlds = 2048, horizon = 64, retained = 64, elapsed_ns = 692369202 },
+]
+```
+
+Omitting `span` prices the physics module's own schedule. Use
+`--checkpoint-mib 1024 --checkpoint-profile measurements.toml` with
+`--update` and no forced span on a fresh seed. The profile binds the device
+and driver, reference adapter, modules, cuBLAS library and matrix schedule.
+Recalibrate after a code or workload change. Unmeasured shapes fall back to
+replay. The printed `checkpoint update estimate` covers the whole fixed
+update. The separate `checkpoint dynamics estimate` covers only a single
+decision's reverse physics kernels when using the embedded timing table.
+
+Use seeds 20261228 and 20261229 as regression cases at 2,048 worlds. The
+second exercises a cadence interpolation near a BF16 rounding boundary in
+the critic. Check both replay and retained runs against the same reference,
+including the actor and critic updates. Compare timings without a profiler.
+
+### Share a budget between the actor and physics
+
+`--slope-mib` reserves part of `--checkpoint-mib` for decoder activation
+derivatives. The runner charges the entire reservation before fitting
+physics intervals. At 2,048 worlds each saved decision costs 30 MiB.
+Step zero is reconstructed for the layer audit. The remaining 63 fit in
+1,890 MiB. The policy weights remain fixed within each window.
+
+At one world, the reference uses BF16-rounded weights for the rollout
+and the original FP32 weights for recomputation. The runner recomputes
+the policy with the same exploration draw, updates the motor input and
+rebuilds the four physics ticks for the pullback. The forward actions and
+observations still supply the learning targets. Use a zero slope
+reservation. With this precision change, `rebuild = true` in each
+measurement and `retained` counts scratch records, either zero or one.
+A single record enables grouped reverse launches at every decision.
+Recalibrate this path before reuse. Timings from before the replay fix
+describe a different computation.
+
+For a regression test use `--seed 20261231 --worlds 1 --horizon 64`
+on the joystick window with `--policy --update`. Compare the action
+gradient and fitted weights with the reference at zero budget and at
+`--checkpoint-mib 4 --checkpoint-span 4`. The final forward state
+alone cannot detect an incorrect choice of reverse motor input.
+
+Collect independent runs with the same `live` arguments and seed at
+2,048 worlds. Rotate the order of the memory budgets in MiB. Include
+a baseline with zero physics records for each slope reservation.
+
+```bash
+set -e
+mkdir "$out/calibration"
+pairs=("0 0" "4096 0" "5800 1890" "1890 1890")
+for round in 0 1 2; do
+    for i in 0 1 2 3; do
+        read -r budget slopes <<< "${pairs[$(((round + i) % 4))]}"
+        cargo xtask "${live[@]}" --train-output "$out/calibration/$round-$i" \
+            --checkpoint-mib "$budget" --slope-mib "$slopes"
+    done
+done
+```
+
+Each completed run writes `checkpoint.toml` with its actual physics count
+and mean time per measured update. Keep only run directories under
+`calibration`. The loader rejects incomplete runs and mismatched deployment
+identifiers. It takes the median of the trial means at each measured point.
+
+To vary grouping too, include runs with `--checkpoint-span` at a positive
+retained count for each grouping of interest. For example, compare 3 and
+4 at 5,800 MiB with 1,890 MiB reserved for derivatives. All groupings
+share the zero-record baseline at a given shape and reservation. The
+`checkpoint candidate` lines show each grouping's best affordable prefix
+and estimate. A span of `None` means the module decides the grouping.
+Check the printed retained count, since zero records force replay.
+
+For a close comparison, keep the exploratory sweep separate. Time the
+two finalists back to back, alternating which goes first. This example
+holds the policy reservation fixed and calibrates only physics grouping.
+
+```bash
+mkdir "$out/grouping"
+cargo xtask "${live[@]}" --train-output "$out/grouping/baseline" \
+    --checkpoint-mib 1890 --slope-mib 1890
+for round in 0 1 2 3; do
+    for index in 0 1; do
+        span=$((4 - (round + index) % 2))
+        cargo xtask "${live[@]}" --train-output "$out/grouping/$round-$span" \
+            --checkpoint-mib 5800 --slope-mib 1890 --checkpoint-span "$span"
+    done
+done
+```
+
+Compare each pair of `throughput.txt` files. If the faster plan changes
+with run order, repeat on an idle device before changing a default. To
+validate this grouping profile use `--checkpoint-mib 5800` and
+`--checkpoint-profile "$out/grouping"`.
+
+Regenerate the checked window on another seed and update the reference
+path in `live`. Keep the same world count and number of updates.
+
+```bash
+cargo xtask "${live[@]}" --train-output "$out/verify-3072" \
+    --checkpoint-mib 3072 --checkpoint-profile "$out/calibration"
+```
+
+You can also supply a single TOML file with one timing per point. These
+example timings came from ten updates, including two warmups, on one
+RTX 3090.
+
+```toml
+deployment = "<identifier printed by the live runner>"
+timing = [
+    { worlds = 2048, horizon = 64, retained = 0,  slope_mib = 0,    elapsed_ns = 799069197 },
+    { worlds = 2048, horizon = 64, retained = 64, slope_mib = 0,    elapsed_ns = 697785541 },
+    { worlds = 2048, horizon = 64, retained = 0,  slope_mib = 1890, elapsed_ns = 751558008 },
+    { worlds = 2048, horizon = 64, retained = 64, slope_mib = 1890, elapsed_ns = 648133738 },
+]
+```
+
+To use that file, pass `--checkpoint-profile measurements.toml` in place
+of the directory. The live profile also binds the sampler binary and
+replay reservation. With the default reservation, the update count
+is part of the profile identity. By default the scheduler interpolates along the physics
+prefix for each measured policy reservation. To also search intermediate
+numbers of saved policy derivatives, run the same command with
+`--interpolate-slopes`.
+
+```bash
+cargo xtask "${live[@]}" --train-output "$out/verify-intermediate" \
+    --checkpoint-mib 4096 --checkpoint-profile "$out/calibration" \
+    --interpolate-slopes
+```
+
+The runner obtains the bytes per decision from the deployed actor. The
+first decision uses scratch storage. At 2,048 worlds with this network,
+the other 63 decisions require 30 MiB each. Measuring zero and 1,890 MiB
+at both zero and 64 physics records lets the scheduler price all 62
+intermediate policy allocations. It uses only matching shapes, reverse
+groupings and physics sample counts. When the backward pass changes
+policy precision, the actor must recompute the affected derivatives.
+
+The `checkpoint validation` line reports predicted and measured
+nanoseconds per complete update after warmup, followed by the absolute
+error as a percentage of measured time. For a live run with a prediction,
+`validation.toml` records the seed, the observation and the forecast used
+to make the decision. Its `forecast.selected` table identifies the plan
+that ran. Each entry of `forecast.candidates` gives the cheapest physics
+prefix for a policy reservation and reverse grouping. An omitted span
+means the module supplies its own grouping. Only the selected plan has
+an observed time. This file is separate from calibration data.
+
+To check ranking accuracy, repeat a close alternative with the same seed
+and budget. Supply its `slope_bytes` converted to whole MiB with
+`--slope-mib` and its span with `--checkpoint-span`, omitting the profile. For a nonzero limit, also
+pass `--checkpoint-blocks-per-sm` with the recorded value.
+Check the actual physics count against `retained` before comparing times.
+If a prefix costs less than filling all available slots, lower the
+budget to cover only the selected records. Compare predictions against
+the median of independent runs and vary run order. Report errors for
+both the selected schedules and the alternatives.
+
+### Select the world count and reverse schedule together
+
+Use the `live` arguments from the consecutive-update experiment. For each
+count, change both `--worlds` and `--window-reference` to the corresponding
+checked capture. Keep the compiled modules, device, deployment and update
+count fixed. Put every independent `--train-output` in its own directory
+under `$out/fit`. For example, at each of 1,024, 2,048, 3,072 and 4,096
+worlds, measure these alternatives after confirming they fit.
+
+```bash
+mkdir -p "$out/fit"
+slopes=$(((945 * n + 1023) / 1024))
+variants=(plain limited small)
+for run in 0 1 2; do
+    for index in 0 1 2; do
+        variant=${variants[$(((run + index) % 3))]}
+        args=(--checkpoint-mib "$((11 * n / 4))" --slope-mib "$slopes")
+        if [[ $variant == small ]]; then
+            args=(--checkpoint-mib "$((2 * n))" --slope-mib 0)
+        fi
+        if [[ $variant != plain ]]; then
+            args+=(--checkpoint-blocks-per-sm 7)
+        fi
+        cargo xtask "${live[@]}" --train-output "$out/fit/$n-$run-$variant" \
+            --checkpoint-span 4 "${args[@]}"
+    done
+done
+```
+
+The loop rotates trial order. These budgets apply to this actor and its 64 decisions.
+Check the actual counts in `execution.toml`. The scheduler keys on those
+counts. With the same update workload, reserve separate runs for validation.
+
+```bash
+cargo xtask compute schedule --input "$out/fit" --worlds 2048 \
+    --memory-mib 18000 --reserve-mib 1024 --output "$out/fixed.toml"
+cargo xtask compute schedule --input "$out/fit" --worlds auto \
+    --candidates 1024,1536,2048,2560,3072,3584,4096 \
+    --memory-mib 18000 --reserve-mib 1024 --output "$out/auto.toml"
+```
+
+Set `live` to the selected count and its fixture, then replay the result.
+
+```bash
+cargo xtask "${live[@]}" --train-output "$out/selected" --execution-plan "$out/auto.toml"
+```
+
+The trainer checks deployment identity, count, horizon, action precision
+and compiled reverse grouping. It derives the two allocations from the
+module layouts and the selected record counts. The execution validation
+line compares actual duration and memory with the forecast. The budget
+covers the sampled training footprint, including the learner and replay.
+Look for `memory_basis = "process"` in the profile. With driver-only
+`device_delta` measurements, competing GPU processes can skew the result.
+For long runs, set `--full-replay` in `live` for both calibration and
+execution. This allows the same allocation across training lengths. Keep
+the lengths equal in comparisons. Repeat the timing with a filled buffer
+to quantify changes in cache behavior or episode state over training.
+
+## Shared replay in the external comparison
+
+In a full replay buffer each collector retains 1,000 states.
+Each state observes a sliding window
 of ten proprioceptive frames and a second window of 96 pelvis samples.
 `Rumoca.ReinforcementLearning.ReplayHistory.address` defines the ring
 indices, order and reset boundary. Rust evaluates the compiled function to

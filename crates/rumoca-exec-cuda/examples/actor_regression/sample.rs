@@ -137,6 +137,7 @@ impl Batch {
                 map: bytes(&sample.goals.mapping)?,
             },
             ids: bytes(&sample.inputs)?,
+            reuse_pool: None,
             rates: upload(driver, &sample.rates)?,
             completed: bytes(&0u32.to_ne_bytes())?,
             weight: upload(driver, &sample.weight)?,

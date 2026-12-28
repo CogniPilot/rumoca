@@ -4,11 +4,10 @@
 //! Assemble the 50 Hz policy boundary and the four implicit physics ticks
 //! in one CUDA graph. The model owns the arithmetic in both directions.
 use super::{
-    Batch, DIFF, INPUT, NU, NV, OBSERVATION, OUTPUT, Result, Rule, STATE,
-    interval::{Interval, Launch, Observation, Pool},
-    objective::compare,
+    Batch, DIFF, INPUT, NU, NV, OBSERVATION, OUTPUT, Result, Rule, STATE, objective::compare,
     replay::read,
 };
+use crate::g1_plant::{Interval, Launch, Observation, Pool, checkpoint::Checkpoint};
 use rumoca_exec_cuda::{CUdeviceptr as Ptr, CUmodule, CUstream, CudaDriver, CudaGraph};
 use std::{ffi::OsString, path::Path};
 
@@ -17,7 +16,7 @@ const CONTEXT: usize = 72;
 const EVENTS: usize = 97;
 const VALUES: usize = 360;
 const DIRECT: usize = NU * 2 + 2;
-const PHASES: usize = 3;
+pub(super) const PHASES: usize = 3;
 
 #[derive(Clone, Copy)]
 pub(super) struct Ports {
@@ -32,6 +31,7 @@ pub(super) struct Ports {
     pub(super) direct: Ptr,
     pub(super) gradient: Ptr,
     pub(super) status: Ptr,
+    pub(super) saved: Option<Checkpoint>,
 }
 
 fn check_layout(driver: &CudaDriver, module: CUmodule) -> Result<()> {
@@ -58,22 +58,38 @@ pub(super) fn verify_layout(
     name: &str,
     expected: &[usize],
 ) -> Result<()> {
+    let (&version, shape) = expected.split_first().ok_or("missing layout version")?;
+    if layout_version(driver, module, name, shape)? != version {
+        return Err("incompatible policy and physics layout version".into());
+    }
+    Ok(())
+}
+
+pub(super) fn layout_version(
+    driver: &CudaDriver,
+    module: CUmodule,
+    name: &str,
+    shape: &[usize],
+) -> Result<usize> {
     let (address, len) = driver.module_global(module, name)?;
-    let mut header = vec![0; 4 * expected.len()];
+    let mut header = vec![0; 4 * (1 + shape.len())];
     if len != header.len() {
         return Err("wrong length of policy layout".into());
     }
     driver.copy_bytes_d2h(&mut header, address)?;
-    if header
+    let (&version, sizes) = header
         .as_chunks::<4>()
         .0
+        .split_first()
+        .ok_or("empty layout")?;
+    if sizes
         .iter()
-        .zip(expected)
+        .zip(shape)
         .any(|(&word, &w)| u32::from_le_bytes(word) as usize != w)
     {
         return Err("incompatible policy and physics layout".into());
     }
-    Ok(())
+    Ok(u32::from_le_bytes(version) as usize)
 }
 
 impl Ports {
@@ -91,10 +107,11 @@ impl Ports {
             direct: pool.rows(4 * DIRECT)?,
             gradient: pool.rows(4 * RECORD)?,
             status: pool.rows(4 * PHASES)?,
+            saved: None,
         })
     }
 
-    /// Each interval retains only primal inputs. The two passes reuse all scratch
+    /// By default each interval retains only primal inputs. The two passes reuse scratch
     /// buffers and intermediate values in strict time order on a single stream.
     pub(super) fn checkpoint(self, pool: &mut Pool<'_>) -> Result<Self> {
         Ok(Self {
@@ -108,6 +125,15 @@ impl Ports {
 
     pub(super) fn worlds(&self) -> usize {
         self.n as usize
+    }
+
+    /// The supplied action is the second NU-vector after the state.
+    /// It is contiguous only for a single row of this interleaved record.
+    pub(super) fn action_slot(&self) -> Result<Ptr> {
+        if self.n != 1 {
+            return Err("replaying a batched action requires a strided write".into());
+        }
+        Ok(self.record + ((STATE + NU) * size_of::<f32>()) as Ptr)
     }
 
     pub(super) fn motor(&self, sample: Ptr) -> Launch {
@@ -364,9 +390,8 @@ pub(crate) fn check(
     cases: impl Iterator<Item = OsString>,
 ) -> Result<()> {
     let mut interval = Interval::new(driver, physics, n, 4)?;
-    interval.bind_task(task)?;
-    let ports = interval.task()?;
-    let graph = interval.graph(Rule::Walking)?;
+    let ports = &interval.bind_task(task)?;
+    let graph = interval.graph(Rule::Walking, Some(ports))?;
     let mut any = false;
     let mut ok = true;
     for case in cases {

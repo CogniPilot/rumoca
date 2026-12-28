@@ -61,16 +61,25 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     input Real x;
     input Real knots[:], values[size(knots,1)];
     output Real y;
+  protected
+    Integer upper;
+    Real fraction;
   algorithm
-    y := values[1];
-    for i in 2:size(knots,1) loop
-      if x > knots[i-1] then
-        y := values[i-1] + (values[i] - values[i-1])*
-          min(1.0, (x - knots[i-1])/(knots[i] - knots[i-1]));
+    // Resolve the interval before dividing. Folding each segment's reciprocal
+    // separately changes FP32 cadence at the critic's BF16 rounding boundary.
+    upper := 2;
+    for i in 2:(size(knots,1)-1) loop
+      if x >= knots[i] then
+        upper := i + 1;
       end if;
     end for;
-    if x >= knots[size(knots,1)] then
+    if x <= knots[1] then
+      y := values[1];
+    elseif x >= knots[size(knots,1)] then
       y := values[size(knots,1)];
+    else
+      fraction := (x - knots[upper-1])/(knots[upper] - knots[upper-1]);
+      y := values[upper-1] + fraction*(values[upper] - values[upper-1]);
     end if;
   end tableValue;
 
@@ -585,6 +594,83 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     info[17:18] := {min(age,max(1.0,lag)),before[10]};
   end timeline;
 
+  function stimuli "Disturbance, observation and command draws for a single transition"
+    input Real u[83] "Independent samples on [0,1)";
+    output Real events[104];
+  protected
+    Real angle, magnitude, command[3], tiny, direction;
+    constant Real lo[3] = {-0.8,-0.5,-1.2};
+    constant Real hi[3] = {1.2,0.5,1.2};
+    constant Real fine[3] = {0.3,0.2,0.4};
+    constant Real lowGain[3] = {0.75,0.6,0.3};
+    constant Real highGain[3] = {1.3,1.6,2};
+  algorithm
+    for i in 1:64 loop
+      events[i] := (2*u[i]-1)*(if i <= 29 then 0.01 else if i <= 61 then 0.1 else 0.05);
+    end for;
+    events[65:93] := zeros(29);
+    angle := (2*u[65]-1)*3.141592653589793;
+    magnitude := sqrt(u[66]);
+    events[94:96] := {magnitude*cos(angle),magnitude*sin(angle),0.6*(2*u[67]-1)};
+    // The three special cases use disjoint regions of the same mixture draw.
+    direction := floor(3*u[75]);
+    tiny := (if direction == 2 then 0.05+0.15*u[76] else 0.03+0.07*u[76])*
+      (if u[77] < 0.5 then -1 else 1);
+    for i in 1:3 loop
+      command[i] := if u[68] > 0.9 then (if direction == i-1 then tiny else 0)
+        else if u[68] < 0.2 or u[71+i] < 0.3 then 0
+        else if u[68] < 0.6 then fine[i]*(2*u[68+i]-1)
+        else lo[i]+(hi[i]-lo[i])*u[68+i];
+      events[96+i] := command[i];
+      events[99+i] := if u[78] < 0.3 then 1 else
+        exp(log(lowGain[i])+u[78+i]*(log(highGain[i])-log(lowGain[i])));
+    end for;
+    events[103:104] := {100+floor(200*u[82]),150+floor(250*u[83])};
+  end stimuli;
+
+  function standingStart "Randomized episode with a fresh command and noisy proprioception"
+    input Real u[187];
+    output Real state[304];
+  protected
+    Real draws[104], axis[3], angle, center, halfRange;
+  algorithm
+    draws := stimuli(u[105:187]);
+    state := zeros(304);
+    state[1:3] := {0.05*(2*u[1]-1),0.05*(2*u[2]-1),height+0.01*(2*u[3]-1)};
+    axis := {0.1*(2*u[4]-1),0.1*(2*u[5]-1),0.2*(2*u[6]-1)};
+    angle := sqrt(axis*axis);
+    state[4] := cos(0.5*angle);
+    state[5:7] := (sin(0.5*angle)/(angle+1e-9))*axis;
+    state[37:42] := {0.5,0.5,0.2,0.52,0.52,0.78} .* (2*u[7:12]-ones(6));
+    state[136] := 0.3+0.9*u[42];
+    for i in 1:29 loop
+      center := 0.5*(D.jointRange[i,1]+D.jointRange[i,2]);
+      halfRange := 0.45*(D.jointRange[i,2]-D.jointRange[i,1]);
+      state[7+i] := min(center+halfRange,max(center-halfRange,neutral[i]+0.1*(2*u[12+i]-1)));
+      state[136+i] := 0.01*(2*u[42+i]-1);
+      state[168+i] := 0.8+0.4*u[74+i];
+    end for;
+    state[166:168] := {0.025,0.05,0.05} .* (2*u[72:74]-ones(3));
+    state[198] := if u[104] < 0.5 then 1 else 0;
+    state[199:204] := draws[97:102];
+    state[208:209] := draws[103:104];
+    state[212:304] := proprioception(state[1:36],state[37:71],zeros(29),state[137:165])+draws[1:93];
+  end standingStart;
+
+  function learnerSchedule "Joystick demo warmup, moving average and curriculum at the next update"
+    input Real completed;
+    output Real schedule[30];
+  algorithm
+    for i in 1:8 loop
+      schedule[i] := 0.0006*min(1.0,(8*completed+i-1)/800);
+    end for;
+    for i in 1:20 loop
+      schedule[8+i] := 0.0002*min(1.0,(20*completed+i-1)/2000);
+    end for;
+    schedule[29] := min(0.999,(1+completed)/(10+completed));
+    schedule[30] := min(1.0,max(0.0,(completed-2000)/4000));
+  end learnerSchedule;
+
   function resetObservation "Both initialization and independent reset have zero stride history"
     input Real state[304];
     output Real sensors[170];
@@ -632,6 +718,17 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     end if;
   end feedback;
 
+  function historySource "Physical snapshot for a lag of a sampled collector state"
+    input Real query[5] "FIFO length, history length, physical slot, lag and episode age";
+    output Real source "Zero-based snapshot index or -1 on an invalid lookup";
+  protected
+    Integer nextSlot, readSlot, elapsed;
+  algorithm
+    (nextSlot,readSlot,elapsed) := Rumoca.ReinforcementLearning.ReplayHistory.address(
+      integer(query[1]),integer(query[2]),integer(query[3]),integer(query[4]),integer(query[5]),true);
+    source := readSlot;
+  end historySource;
+
   function strideAdjoint "Return the position seed and route the delayed stride cotangent"
     input Real gradient[131];
     input Real pending[2], delayed[2], lag;
@@ -646,6 +743,8 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
     end if;
   end strideAdjoint;
 
+  input Real episodeUniform[187]=fill(0.5,187), stepUniform[83]=fill(0.5,83), completed=0;
+  output Real freshEpisode[304], disturbance[104], rates[30];
   input Real features[627]=zeros(627), context[72]=zeros(72);
   input Real events[97]=zeros(97), plantSeed[71]=zeros(71), taskSeed[60]=zeros(60);
   input Real positionSeed[29]=zeros(29), previousSeed[29]=zeros(29), actionSeed[29]=zeros(29);
@@ -653,6 +752,8 @@ model G1Joystick "Walking objective at the boundary of the 50 Hz policy and the 
   input Real outcome[6]=zeros(6), batch[2]={1,0}, carry[100]=zeros(100);
   input Real restartState[304]=zeros(304), valueSeed[170]=zeros(170), sensorSeed[93]=zeros(93);
   output Real resetFrame[170];
+  input Real historyQuery[5]={1,1,0,0,0};
+  output Real historySlot;
   input Real pending[2]=zeros(2), delayed[2]=zeros(2), lag=1;
   output Real timeInfo[18], checkpoint[7], feedbackSeed[360], strideSeed[4];
   output Real control[29], frame[360], adjoint[131];
@@ -661,6 +762,10 @@ protected
   Clock tick = Clock(1,50);
 equation
   when tick then
+    freshEpisode = standingStart(sample(episodeUniform));
+    disturbance = stimuli(sample(stepUniform));
+    rates = learnerSchedule(sample(completed));
+    historySlot = historySource(sample(historyQuery));
     timeInfo = timeline(sample(context[64:72]),sample(timers),sample(randomEvents));
     resetFrame = resetObservation(sample(restartState));
     checkpoint = credit(sample(accrued),sample(outcome),sample(batch));

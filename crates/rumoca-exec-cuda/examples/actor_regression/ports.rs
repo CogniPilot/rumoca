@@ -67,6 +67,7 @@ impl Workspace {
             map: io.allocate(4 * g)?,
         };
         let data = Batch {
+            reuse_pool: None,
             history,
             goals,
             ids: io.allocate(4 * steps * plan.batch as usize)?,

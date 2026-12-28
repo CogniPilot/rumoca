@@ -670,25 +670,8 @@ pub(super) fn report(target: &Path, samples: u32, args: &NewtonInitArgs) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
-    use zip::{ZipWriter, write::SimpleFileOptions};
-
-    fn put(
-        writer: &mut ZipWriter<File>,
-        key: &str,
-        storage: &str,
-        shape: &str,
-        bytes: &[u8],
-    ) -> Result<()> {
-        writer.start_file(format!("{key}.npy"), SimpleFileOptions::default())?;
-        let header =
-            format!("{{'descr': '{storage}', 'fortran_order': False, 'shape': ({shape}), }}\n");
-        writer.write_all(b"\x93NUMPY\x01\x00")?;
-        writer.write_all(&u16::try_from(header.len())?.to_le_bytes())?;
-        writer.write_all(header.as_bytes())?;
-        writer.write_all(bytes)?;
-        Ok(())
-    }
+    use crate::benchmark_cmd::numpy::put;
+    use zip::ZipWriter;
 
     fn archive(updates: Option<i64>, fields: &[&str]) -> Result<ZipArchive<File>> {
         let mut writer = ZipWriter::new(tempfile::tempfile()?);

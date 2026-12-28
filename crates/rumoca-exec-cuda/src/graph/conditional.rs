@@ -1,8 +1,8 @@
 //! Native CUDA graph loop with a stream-captured segment in the body.
 
 use super::{
-    CudaGraph, CudaGraphStage, CudaKernelArgument, CudaKernelStage, GraphApi, GraphDefinition,
-    RawGraph, RawNode, add_empty, add_kernel, append_stages, cuda_check,
+    CudaGraph, CudaGraphStage, CudaKernelArgument, CudaKernelStage, GraphApi, RawGraph, RawNode,
+    add_empty, add_kernel, append_stages, cuda_check,
 };
 use crate::{CUcontext, CUresult, CUstream, CUstreamRaw, CudaDriver, CudaError};
 use std::{ffi::c_void, ptr, slice};
@@ -284,21 +284,10 @@ impl CudaDriver {
         let api = GraphApi::load(self)?;
         let capture_api = ConditionalApi::load(self)?;
         self.in_context(|| {
-            let mut graph = ptr::null_mut();
-            cuda_check(unsafe { (api.create)(&mut graph, 0) }, "cuGraphCreate")?;
-            let definition = GraphDefinition(graph, api.destroy);
+            let definition = api.definition(self)?;
+            let graph = definition.handle;
             append_sections(self, &api, &capture_api, graph, sections, capture)?;
-            let mut executable = ptr::null_mut();
-            cuda_check(
-                unsafe { (api.instantiate)(&mut executable, definition.0, 0) },
-                "cuGraphInstantiateWithFlags",
-            )?;
-            Ok(CudaGraph {
-                driver: self,
-                executable,
-                launch: api.launch,
-                destroy: api.destroy_executable,
-            })
+            api.executable(self, &definition).map_err(Into::into)
         })
     }
 
@@ -325,9 +314,8 @@ impl CudaDriver {
         let api = GraphApi::load(self)?;
         let conditional = ConditionalApi::load(self)?;
         self.in_context(|| {
-            let mut graph = ptr::null_mut();
-            cuda_check(unsafe { (api.create)(&mut graph, 0) }, "cuGraphCreate")?;
-            let definition = GraphDefinition(graph, api.destroy);
+            let definition = api.definition(self)?;
+            let graph = definition.handle;
             let handle = conditional.new_handle(graph, self.ctx, None)?;
             let roots = append_sections(self, &api, &conditional, graph, setup, capture_setup)?;
             let enter = condition(&api, graph, stages.enter, handle, &roots)?;
@@ -336,17 +324,7 @@ impl CudaDriver {
             condition(&api, body, stages.repeat, handle, &frontier)?;
             let exit = add_kernel(&api, graph, &stages.exit, &[node])?;
             append_stages(self, &api, graph, tail, &[exit])?;
-            let mut executable = ptr::null_mut();
-            cuda_check(
-                unsafe { (api.instantiate)(&mut executable, definition.0, 0) },
-                "cuGraphInstantiateWithFlags (while)",
-            )?;
-            Ok(CudaGraph {
-                driver: self,
-                executable,
-                launch: api.launch,
-                destroy: api.destroy_executable,
-            })
+            api.executable(self, &definition).map_err(Into::into)
         })
     }
 }

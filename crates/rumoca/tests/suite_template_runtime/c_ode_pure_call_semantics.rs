@@ -1,4 +1,5 @@
 use rumoca::Compiler;
+use rumoca_ir_solve::SolveOperation;
 use std::{fs, process::Command};
 
 fn native_rhs(source: &str, x: f64) -> Result<f64, String> {
@@ -251,6 +252,56 @@ end Probe;
         error.to_string().contains("unsupported-feature:"),
         "{error:#}"
     );
+}
+
+#[test]
+fn vector_concatenation_stays_compact_across_extents() {
+    let mut operation_counts = Vec::new();
+    for n in [3, 170] {
+        let source = format!(
+            r#"
+function stacked
+  input Real x;
+  output Real y;
+protected
+  Real a[{n}];
+  Real b[{n}];
+  Real v[2*{n}];
+algorithm
+  a := fill(x, {n});
+  b := fill(x + 1.0, {n});
+  v := cat(1, a, fill(0.0, 0), b);
+  y := v[{n}] + 2*v[{n}+1];
+end stacked;
+model Probe
+  Real x(start = 1, fixed = true);
+equation
+  der(x) = stacked(x);
+end Probe;
+"#
+        );
+        let compiled = Compiler::new()
+            .model("Probe")
+            .compile_str(&source, "Probe.mo")
+            .unwrap();
+        let lowered = rumoca_sim::lower_dae_for_simulation(&compiled.dae, &Default::default())
+            .expect("the empty operand contributes no register");
+        let owner =
+            lowered
+                .pure_calls
+                .owners()
+                .iter()
+                .find(|owner| {
+                    owner.body().operations().iter().any(|op| {
+                        matches!(op.operation(), SolveOperation::Concatenate { axis: 0, .. })
+                    })
+                })
+                .expect("one compact vector concatenation");
+        assert!(owner.reverse().is_some());
+        operation_counts.push(owner.body().operations().len());
+        assert_eq!(native_rhs(&source, 2.0).unwrap(), 8.0);
+    }
+    assert_eq!(operation_counts[0], operation_counts[1]);
 }
 
 #[test]

@@ -72,6 +72,9 @@ pub(crate) enum CudaCommand {
     /// Build the SONIC 089 task signals shared by MJLab and native PPO.
     #[command(name = "cuda-mjlab-signals")]
     MjlabSignals(Args),
+    /// Build the standalone GPU sampling kernels shared by PPO and first-order learning.
+    #[command(name = "cuda-policy-sampler")]
+    PolicySampler(mjlab_policy::SamplerArgs),
     /// Check a Modelica PPO update against the pinned MJLab actor, critic and optimizer.
     #[command(name = "cuda-mjlab-policy")]
     MjlabPolicy(mjlab_policy::PolicyArgs),
@@ -86,7 +89,7 @@ pub(crate) enum CudaCommand {
     G1(g1::Args),
     /// Check device pullbacks against central differences of the same compiled dynamics operators.
     #[command(name = "cuda-g1-pullback")]
-    G1Pullback(g1_pullback::Args),
+    G1Pullback(Box<g1_pullback::Args>),
     /// Compile the Modelica action-target operators and replay a captured gradient batch.
     #[command(name = "cuda-action-targets")]
     ActionTargets(action_targets::Args),
@@ -132,6 +135,7 @@ impl CudaCommand {
                     CallPrecision::Binary32Wide,
                 )
             }
+            Self::PolicySampler(args) => args.compile(root),
             Self::MjlabPolicy(args) => mjlab_policy::run(root, args),
             Self::MassLayout(args) => mass_layout::run(root, args),
             Self::SonicNewtonInit(args) => newton_init::run(root, args),

@@ -10,26 +10,10 @@ pub(crate) mod objective;
 pub(crate) mod replay;
 pub(crate) mod window;
 
-use interval::Interval;
+use crate::g1_plant::{
+    BODY_ROWS, DIFF, INPUT, Interval, NQ, NU, NV, OBSERVATION, OUTPUT, Result, Rule, STATE,
+};
 use rumoca_exec_cuda::{CUmodule, CUstream, CudaDriver};
-use std::error::Error;
-
-pub(crate) type Result<T> = std::result::Result<T, Box<dyn Error>>;
-pub(crate) const NQ: usize = 36;
-pub(crate) const NV: usize = 35;
-pub(crate) const NU: usize = 29;
-const BODY_ROWS: usize = NU + 2;
-const OBSERVATION: usize = NQ + 16 * BODY_ROWS;
-pub(crate) const STATE: usize = NQ + NV;
-pub(crate) const DIFF: usize = STATE + NU;
-pub(crate) const INPUT: usize = DIFF + NV + 4;
-pub(crate) const OUTPUT: usize = STATE + NV + 3 + NV;
-
-#[derive(Clone, Copy)]
-pub(crate) enum Rule {
-    Exact,
-    Walking,
-}
 
 pub(crate) struct Batch {
     pub(crate) next: Vec<f32>,
@@ -151,7 +135,7 @@ fn evaluate_seeded(
         }
         _ => return Err("invalid terminal seed shape".into()),
     }
-    let graph = interval.graph(rule)?;
+    let graph = interval.graph(rule, None)?;
     driver.copy_h2d(interval.frames[0].x, x)?;
     let launch = || -> Result<Batch> {
         driver.copy_bytes_h2d(interval.status, &vec![255; n * 4])?;

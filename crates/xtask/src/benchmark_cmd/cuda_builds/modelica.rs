@@ -9,7 +9,6 @@ use anyhow::{Context, Result, ensure};
 use blake3::{Hash, Hasher};
 use std::{
     collections::BTreeMap,
-    env,
     ffi::OsStr,
     fs,
     io::{ErrorKind, Write},
@@ -101,6 +100,20 @@ fn basename(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
+// Cache only invocations known to exclude ambient Modelica sources.
+// Treat inherited and overridden paths alike, even if our own path is empty.
+fn isolated_environment(command: &Command) -> bool {
+    let mut isolated = false;
+    for (name, value) in command.get_envs() {
+        if name == "MODELICAPATH" && value.is_none() {
+            isolated = true;
+        } else if name != "RAYON_NUM_THREADS" {
+            return false;
+        }
+    }
+    isolated
+}
+
 struct Entry {
     model: String,
     stage: PathBuf,
@@ -136,7 +149,7 @@ impl Entry {
         if !basename(model)
             || !roots.len().is_multiple_of(2)
             || command.get_current_dir().is_some()
-            || command.get_envs().any(|(k, _)| k != "RAYON_NUM_THREADS")
+            || !isolated_environment(command)
         {
             return Ok(None);
         }
@@ -275,9 +288,6 @@ pub(super) fn compile(command: &mut Command) -> Result<bool> {
     let Some(dir) = super::cache_dir() else {
         return Ok(false);
     };
-    if env::var_os("MODELICAPATH").is_some_and(|v| !v.is_empty()) {
-        return Ok(false);
-    }
     let Some(entry) = Entry::for_command(command)? else {
         return Ok(false);
     };
@@ -317,7 +327,7 @@ path = "{{ model_name }}_ode.cu"
 template = "model.jinja"
 "#,
         )?;
-        let mut command = Command::new(root.join("compiler"));
+        let mut command = super::super::stage_compiler(&root.join("compiler"));
         command
             .arg("--cache-dir")
             .arg(root.join("cache"))
@@ -330,6 +340,21 @@ template = "model.jinja"
             .arg("-o")
             .arg(root.join("generated"));
         Ok(command)
+    }
+
+    #[test]
+    fn cache_requires_declared_modelica_roots_only() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut isolated = stage(&tmp.path().canonicalize()?)?;
+        assert!(Entry::for_command(&isolated)?.is_some());
+        let mut inherit = Command::new(isolated.get_program());
+        inherit.args(isolated.get_args());
+        assert!(Entry::for_command(&inherit)?.is_none());
+        isolated.env("MODELICAPATH", "extra");
+        assert!(Entry::for_command(&isolated)?.is_none());
+        isolated.env_remove("MODELICAPATH").env("EXTRA", "1");
+        assert!(Entry::for_command(&isolated)?.is_none());
+        Ok(())
     }
 
     #[test]
@@ -384,7 +409,7 @@ template = "model.jinja"
         let tmp = tempfile::tempdir()?;
         let dir = tmp.path().canonicalize()?;
         let command = stage(&dir)?;
-        let mut external = Command::new(command.get_program());
+        let mut external = super::super::stage_compiler(Path::new(command.get_program()));
         for arg in command.get_args() {
             external.arg(if Path::new(arg) == dir.join("sources/Library") {
                 dir.as_os_str()

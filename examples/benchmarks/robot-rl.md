@@ -87,6 +87,12 @@ graph initialization and building the Rust tools are outside these timers.
   kernels, use a new `--walking-policy-build` directory and add
   `--build-walking-policy --cccl-include "$CUDA/include/cccl" --cudart-dir "$CUDA/lib"`.
 
+Each benchmark stage supplies its Modelica source roots explicitly. The
+runner removes `MODELICAPATH` from the child compiler environment so an
+installed library cannot silently change the inputs or be scanned again
+for every kernel. This applies to both staged and full source roots.
+Ordinary `rumoca` builds still honor your environment.
+
 The default worker count is half the logical CPUs rounded up, capped at 16.
 `--full-source-roots` defaults to one worker to limit peak memory. Pass
 `--build-jobs 1` to serialize stage builds for diagnosis.

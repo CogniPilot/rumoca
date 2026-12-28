@@ -39,31 +39,58 @@ pub(crate) struct PolicyArgs {
     curand_include: Option<PathBuf>,
 }
 
+#[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
+pub(crate) struct SamplerArgs {
+    output: PathBuf,
+    #[arg(long)]
+    curand_include: PathBuf,
+    #[arg(long, default_value = "nvcc")]
+    nvcc: PathBuf,
+    #[arg(long, default_value = "sm_86")]
+    arch: String,
+}
+
+impl SamplerArgs {
+    pub(super) fn compile(&self, root: &Path) -> Result<()> {
+        let fixture = root.join("examples/benchmarks/agibot_speed");
+        self.build(&fixture)?;
+        Ok(())
+    }
+
+    fn build(&self, fixture: &Path) -> Result<()> {
+        let source = fs::read_to_string(fixture.join("mlp_sampling.cu.jinja"))?;
+        anyhow::ensure!(
+            !["{{", "{%", "{#"]
+                .iter()
+                .any(|token| source.contains(*token)),
+            "sampler compilation requires a literal template"
+        );
+        fs::create_dir(&self.output)?;
+        fs::create_dir(self.output.join("generated"))?;
+        fs::write(self.output.join("generated/mlp_sampling.cu"), source)?;
+        let mut command = Command::new(&self.nvcc);
+        super::super::cuda_builds::split_compile(&mut command);
+        // Sampling needs the Toolkit's fused Box-Muller arithmetic.
+        command
+            .arg(format!("-arch={}", self.arch))
+            .arg("-DCCCL_DISABLE_FP16_SUPPORT")
+            .arg("-I")
+            .arg(&self.curand_include);
+        compile_module(command, &self.output, "mlp_sampling")?;
+        Ok(())
+    }
+}
+
 fn compile(policy: &PolicyArgs, output: &Path, stem: &str) -> Result<PathBuf> {
+    let mut command = Command::new(&policy.nvcc);
+    command.args(["-arch=sm_86", "--fmad=false"]);
+    compile_module(command, output, stem)
+}
+
+fn compile_module(mut command: Command, output: &Path, stem: &str) -> Result<PathBuf> {
     let generated = output.join("generated");
     let cubin = output.join(format!("{stem}.cubin"));
-    let mut command = Command::new(&policy.nvcc);
-    command.args([
-        "-arch=sm_86",
-        "--std=c++17",
-        "-O3",
-        "--ftz=false",
-        "--cubin",
-    ]);
-    if stem == "mlp_sampling" {
-        super::super::cuda_builds::split_compile(&mut command);
-        // The CUB radix sorts use only unsigned integer keys and values.
-        command.arg("-DCCCL_DISABLE_FP16_SUPPORT");
-        let include = policy
-            .curand_include
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("missing cuRAND headers"))?;
-        // Keep the toolkit's fused Box-Muller implementation separate from
-        // the Modelica policy, which specifies its own rounding boundaries.
-        command.arg("-I").arg(include);
-    } else {
-        command.arg("--fmad=false");
-    }
+    command.args(["--std=c++17", "-O3", "--ftz=false", "--cubin"]);
     checked(
         command
             .arg(generated.join(format!("{stem}.cu")))
@@ -166,19 +193,17 @@ fn generate_policy(root: &Path, policy: &PolicyArgs, fixture: &Path, output: &Pa
 // The sampler has no Modelica substitutions. Compile a private copy while
 // rendering the policy and publish it only if both source files agree.
 fn compile_sampler(policy: &PolicyArgs, fixture: &Path) -> Result<PathBuf> {
-    let build = policy.output.join("sampler");
-    let source = fs::read_to_string(fixture.join("mlp_sampling.cu.jinja"))?;
-    anyhow::ensure!(
-        !["{{", "{%", "{#"]
-            .iter()
-            .any(|token| source.contains(*token)),
-        "parallel sampler compilation requires a literal template"
-    );
-    fs::create_dir(&build)?;
-    fs::create_dir(build.join("generated"))?;
-    fs::write(build.join("generated/mlp_sampling.cu"), source)?;
-    compile(policy, &build, "mlp_sampling")?;
-    Ok(build)
+    let sampler = SamplerArgs {
+        output: policy.output.join("sampler"),
+        curand_include: policy
+            .curand_include
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("missing cuRAND headers"))?,
+        nvcc: policy.nvcc.clone(),
+        arch: "sm_86".into(),
+    };
+    sampler.build(fixture)?;
+    Ok(sampler.output)
 }
 
 fn publish_sampler(build: &Path, output: &Path) -> Result<()> {

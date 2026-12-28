@@ -5,8 +5,10 @@
 //! into action targets consumes the raw gradient, before per-time-step clipping.
 
 use super::{
-    CREDIT, CRITIC, FRAMES, NU, Pool, Result, SENSOR, SNAP, Window, compare, read, verify_layout,
+    CREDIT, CRITIC, FRAMES, NU, Pass, Pool, Result, SENSOR, SNAP, Window, compare, read,
+    verify_layout,
 };
+use crate::action_targets::graph::PROJECTION;
 use crate::actor_regression::{
     blas::Blas,
     graph::{BLOCK, Plan},
@@ -21,7 +23,6 @@ use std::{fs::File, io::Read, path::Path};
 
 const GOAL: u32 = 8;
 const FIT_STATE: usize = 24;
-const PROJECTION: usize = 28;
 
 pub(super) struct Policy {
     pub(super) fit: CUmodule,
@@ -31,7 +32,7 @@ pub(super) struct Policy {
     projection: Ptr,
     pub(super) actor: Dense,
     pub(super) critic: Dense,
-    noise: Ptr,
+    pub(super) noise: Ptr,
     pub(super) nominal: Ptr,
     pub(super) norm: Ptr,
     scale: Ptr,
@@ -59,7 +60,7 @@ impl Policy {
         schedule: &Schedule,
     ) -> Result<Self> {
         let n = u32::try_from(pool.worlds())?;
-        verify_layout(pool.driver(), fit, "rmc_policy_layout", &[6, 2, FIT_STATE])?;
+        verify_layout(pool.driver(), fit, "rmc_policy_layout", &[7, 2, FIT_STATE])?;
         verify_layout(
             pool.driver(),
             target,
@@ -219,51 +220,58 @@ impl Policy {
         w: &Window<'_>,
         t: usize,
         n: u32,
+        pass: Pass,
         remat: bool,
     ) -> Result<()> {
         let [goals, latent, history, actions] = self.actor.dimensions();
-        let (frames, commands) = if remat {
+        let (frames, commands) = if remat || pass == Pass::Collect {
             (0, 0)
         } else {
             w.learner.as_ref().map_or((0, 0), |l| l.observations())
         };
         let age = w.last(w.states, SNAP, t)? + 4 * 209;
-        plan.map(
-            "fit_policy_inputs",
-            n * history,
-            vec![
-                A(w.last(w.pre, CRITIC, t)? + 4 * SENSOR as u64),
-                A(w.states + 4 * 211),
-                A(age),
-                A(self.actor.input()),
-                A(self.actor.decoder_input()),
-                U(t as u32),
-                U(n),
-                U(history),
-                U(SNAP as u32),
-                U(FRAMES as u32),
-                U(SENSOR as u32),
-                U(latent),
-                U(CRITIC as u32),
-                U(goals),
-                A(self.state),
-                A(frames),
-                A(commands),
-            ],
-        )?;
-        if remat {
-            return self.actor.forward(plan, self.remat_output, true);
-        }
-        let nominal = w.last(self.nominal, NU, t)?;
-        self.actor.forward(plan, nominal, false)?;
+        let inputs = vec![
+            A(w.last(w.pre, CRITIC, t)? + 4 * SENSOR as u64),
+            A(w.states + 4 * 211),
+            A(age),
+            A(self.actor.input()),
+            A(self.actor.decoder_input()),
+            U(t as u32),
+            U(n),
+            U(history),
+            U(SNAP as u32),
+            U(FRAMES as u32),
+            U(SENSOR as u32),
+            U(latent),
+            U(CRITIC as u32),
+            U(goals),
+            A(self.state),
+            A(frames),
+            A(commands),
+            A(if pass == Pass::Frozen { 0 } else { w.hist }),
+        ];
+        plan.map("fit_policy_inputs", n * history, inputs)?;
+        let (nominal, destination) = if remat {
+            self.actor.forward(plan, self.remat_output, true)?;
+            if !self.actor.replay_changes_inputs() {
+                return Ok(());
+            }
+            // Keep recorded actions intact for fitting. Only the motor's
+            // input to the reverse sweep sees the recomputed policy.
+            (self.remat_output, w.stages[t].action_slot()?)
+        } else {
+            let nominal = w.last(self.nominal, NU, t)?;
+            self.actor.record(plan, nominal, t)?;
+            (nominal, w.last(w.actions, NU, t)?)
+        };
         plan.map(
             "fit_explore",
             n * actions,
             vec![
                 A(nominal),
                 A(w.last(self.noise, NU, t)?),
-                F(0.05),
-                A(w.last(w.actions, NU, t)?),
+                F(if pass == Pass::Collect { 0.1 } else { 0.05 }),
+                A(destination),
                 U(n * actions),
                 A(self.state),
             ],
@@ -276,7 +284,11 @@ impl Policy {
         w: &Window<'_>,
         t: usize,
         n: u32,
+        pass: Pass,
     ) -> Result<()> {
+        if self.actor.replay_changes_inputs() {
+            self.act(plan, w, t, n, pass, true)?;
+        }
         let obs = w.last(w.critic, CRITIC, t)?;
         self.estimate(plan, obs, CRITIC as u32, n, self.value, true)?;
         let seed = w.last(w.credit, CREDIT, t)? + 4 * 4;
@@ -332,18 +344,26 @@ impl Policy {
                 driver.get_function(self.target, name)?,
                 [blocks, 1, 1],
                 [threads, 1, 1],
+                0,
                 args,
             );
         }
         Ok(())
     }
 
-    pub(super) fn back(&self, plan: &mut Plan<'_>, w: &Window<'_>, t: usize, n: u32) -> Result<()> {
-        // Only rebuild the nominal network tape. The original action,
-        // exploration draw and all parameters remain unchanged.
-        self.act(plan, w, t, n, true)?;
+    pub(super) fn back(
+        &self,
+        plan: &mut Plan<'_>,
+        w: &Window<'_>,
+        t: usize,
+        n: u32,
+        pass: Pass,
+    ) -> Result<()> {
+        if !self.actor.replay_changes_inputs() && !self.actor.retained(t) {
+            self.act(plan, w, t, n, pass, true)?;
+        }
         self.clip(w.pool.driver(), plan, w.last(w.gradient, NU, t)?, n)?;
-        self.actor.backward(plan, self.clipped, 1, 0)?;
+        self.actor.backward_at(plan, self.clipped, 1, 0, t)?;
         let [_, latent, history, _] = self.actor.dimensions();
         plan.map(
             "fit_history_bar",

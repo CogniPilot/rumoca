@@ -11,8 +11,9 @@ use rumoca_exec_cuda::{
 use std::error::Error;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-pub(crate) const N: usize = 29;
 pub(crate) const BLOCK: u32 = 256;
+// Five 32-bit counters followed by the clipping limit and projection gain.
+pub(crate) const PROJECTION: usize = 7 * size_of::<u32>();
 pub(crate) const PARTIAL: u32 = 1024;
 
 pub(crate) struct Batch {
@@ -32,10 +33,25 @@ impl Batch {
         &self,
         driver: &'d CudaDriver,
         module: CUmodule,
+        coordinates: u32,
+        radius: f32,
     ) -> Result<CudaGraph<'d>> {
+        if !radius.is_finite() || radius <= 0. {
+            return Err("invalid action target radius".into());
+        }
+        let (addr, bytes) = driver.module_global(module, "rmc_projection_layout")?;
+        let mut layout = [0_u8; 12];
+        if bytes != layout.len() {
+            return Err("invalid projection metadata".into());
+        }
+        driver.copy_bytes_d2h(&mut layout, addr)?;
+        let expected = [1_u32, coordinates, PROJECTION as u32].map(u32::to_le_bytes);
+        if layout != expected.as_flattened() {
+            return Err("projection layout mismatch".into());
+        }
         let cells = self
             .rows
-            .checked_mul(N as u32)
+            .checked_mul(coordinates)
             .filter(|&n| n > 0)
             .ok_or("invalid projection shape")?;
         let s = self.state;
@@ -71,7 +87,7 @@ impl Batch {
                 "target_gain",
                 1,
                 BLOCK,
-                vec![A(self.partial), U(tiles), A(s), F(0.03)],
+                vec![A(self.partial), U(tiles), A(s), F(radius)],
             ),
             (
                 "target_apply",

@@ -6,13 +6,14 @@
 //! Expected actions, targets and learned parameters are read only by checks.
 mod check;
 mod data;
+pub(crate) mod live;
 mod quality;
 mod repeat;
 
 use super::{CRITIC, METRICS, NU, Plan, Policy, Pool, Ptr, Result, Window, read};
 use crate::actor_regression::rollout::{Dense, schedule::Schedule as Deployment};
 use crate::{
-    action_targets::graph::{Batch as Projection, N, PARTIAL},
+    action_targets::graph::{Batch as Projection, PARTIAL},
     actor_regression::{
         blas::Blas,
         storage::{Batch, Schedule, Storage},
@@ -54,11 +55,17 @@ impl Learner {
     ) -> Result<Self> {
         let p = w.policy.as_ref().ok_or("missing policy")?;
         let rows = u32::try_from(w.pool.worlds() * w.stages.len())?;
-        if NU != N || !rows.is_multiple_of(MINIBATCHES) {
+        if !rows.is_multiple_of(MINIBATCHES) {
             return Err("incompatible task or uneven critic minibatches".into());
         }
         let mut sample = Samples::new(dir, &mut w.pool, rows)?;
-        let a = sample.actor(&p.actor)?;
+        let reuse = deployment.actor_pool(rows, ACTOR_BATCH);
+        if let Some(pool) = reuse {
+            println!(
+                "Actor regression reuses {pool} rows across {ACTOR_BATCH} draws per minibatch"
+            );
+        }
+        let a = sample.actor(&p.actor, reuse)?;
         let c = sample.value()?;
         let actor = Storage::allocate(
             w.pool.driver(),
@@ -170,21 +177,20 @@ impl Learner {
         w: &Window<'_>,
         p: &Policy,
         driver: &'d CudaDriver,
+        decay: Ptr,
     ) -> Result<CudaGraph<'d>> {
         let mut plan = Plan::new(driver, p.fit);
         self.score(&mut plan, true)?;
         let count = u32::try_from(p.actor.count())?;
-        plan.map(
-            "fit_average",
-            count,
-            vec![
-                A(p.actor.params),
-                A(self.average),
-                F(0.1),
-                U(count),
-                A(self.actor.state),
-            ],
-        )?;
+        let inputs = vec![
+            A(p.actor.params),
+            A(self.average),
+            F(0.1),
+            U(count),
+            A(self.actor.state),
+            A(decay),
+        ];
+        plan.map("fit_average", count, inputs)?;
         let width = CRITIC as u32;
         plan.grid(
             "fit_statistics",
@@ -207,8 +213,9 @@ impl Learner {
         w: &Window<'_>,
         p: &Policy,
         driver: &'d CudaDriver,
+        decay: Ptr,
     ) -> Result<[CudaGraph<'d>; 5]> {
-        let projection = self.projection.graph(driver, p.target)?;
+        let projection = self.projection.graph(driver, p.target, NU as u32, 0.03)?;
         let prepare = self.prepare(w, p, driver)?;
         let actor = train::build(
             driver,
@@ -227,7 +234,7 @@ impl Learner {
             |plan| self.head.predict(plan, &self.critic),
         )?
         .capture(&self.blas)?;
-        let finish = self.finish(w, p, driver)?;
+        let finish = self.finish(w, p, driver, decay)?;
         Ok([projection, prepare, actor, critic, finish])
     }
 
@@ -239,7 +246,7 @@ impl Learner {
         repeats: u32,
     ) -> Result<()> {
         let p = w.policy.as_ref().ok_or("empty policy")?;
-        let graphs = self.graphs(w, p, w.pool.driver())?;
+        let graphs = self.graphs(w, p, w.pool.driver(), 0)?;
         let reset = self.initial.graph(w.pool.driver(), self, p)?;
         // SAFETY: the checked policy window has already completed. Reset only
         // the persistent learner state before consuming its observations.

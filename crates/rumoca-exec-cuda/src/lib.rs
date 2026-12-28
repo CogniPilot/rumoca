@@ -22,8 +22,8 @@ mod symbols;
 pub use error::CudaError;
 pub use frames::{CudaFramePool, CudaFrameUse};
 pub use graph::{
-    CudaGraph, CudaGraphSection, CudaGraphStage, CudaKernelArgument, CudaKernelStage,
-    CudaWhileGraph, CudaWhileSection,
+    CudaBufferGraph, CudaGraph, CudaGraphSection, CudaGraphStage, CudaKernelArgument,
+    CudaKernelStage, CudaWhileGraph, CudaWhileSection,
 };
 pub use graph_timer::{CudaGraphTimer, CudaSequence, CudaSubmissionCost};
 pub use packed_gather::{CudaPackedGather, PackedGatherBatch, PackedGatherEntry};
@@ -93,6 +93,7 @@ type FnCuCtxDestroy = unsafe extern "C" fn(CUcontext) -> CUresult;
 type FnCuModuleLoadData = unsafe extern "C" fn(*mut CUmoduleRaw, *const c_void) -> CUresult;
 type FnCuModuleGetFunction =
     unsafe extern "C" fn(*mut CUfunctionRaw, CUmoduleRaw, *const i8) -> CUresult;
+type FnCuMemGetInfo = unsafe extern "C" fn(*mut usize, *mut usize) -> CUresult;
 type FnCuMemAlloc = unsafe extern "C" fn(*mut CUdeviceptr, usize) -> CUresult;
 type FnCuMemcpyHtoD = unsafe extern "C" fn(CUdeviceptr, *const c_void, usize) -> CUresult;
 type FnCuMemcpyDtoH = unsafe extern "C" fn(*mut c_void, CUdeviceptr, usize) -> CUresult;
@@ -122,6 +123,7 @@ pub struct CudaDriver {
     stack_limit: Option<NonZeroU32>,
     cu_module_load_data: FnCuModuleLoadData,
     cu_module_get_function: FnCuModuleGetFunction,
+    cu_mem_info: FnCuMemGetInfo,
     cu_mem_alloc: FnCuMemAlloc,
     cu_memcpy_h2d: FnCuMemcpyHtoD,
     cu_memcpy_d2h: FnCuMemcpyDtoH,
@@ -186,6 +188,7 @@ impl CudaDriver {
         let destroy_context = sym!(b"cuCtxDestroy_v2\0", FnCuCtxDestroy);
         let cu_module_load_data = sym!(b"cuModuleLoadData\0", FnCuModuleLoadData);
         let cu_module_get_function = sym!(b"cuModuleGetFunction\0", FnCuModuleGetFunction);
+        let cu_mem_info = sym!(b"cuMemGetInfo_v2\0", FnCuMemGetInfo);
         let cu_mem_alloc = sym!(b"cuMemAlloc_v2\0", FnCuMemAlloc);
         let cu_memcpy_h2d = sym!(b"cuMemcpyHtoD_v2\0", FnCuMemcpyHtoD);
         let cu_memcpy_d2h = sym!(b"cuMemcpyDtoH_v2\0", FnCuMemcpyDtoH);
@@ -220,6 +223,7 @@ impl CudaDriver {
             stack_limit: None,
             cu_module_load_data,
             cu_module_get_function,
+            cu_mem_info,
             cu_mem_alloc,
             cu_memcpy_h2d,
             cu_memcpy_d2h,
@@ -239,6 +243,18 @@ impl CudaDriver {
             shared,
             destroy_context,
         })
+    }
+
+    /// Free bytes on the current device, including the effects of other processes.
+    /// Call outside timed regions since the driver may synchronize.
+    pub fn free_device_bytes(&self) -> Result<usize, CudaError> {
+        let (mut free, mut total) = (0, 0);
+        // SAFETY: v2 writes two size_t values through live, disjoint pointers.
+        cuda_check(
+            unsafe { (self.cu_mem_info)(&mut free, &mut total) },
+            "cuMemGetInfo",
+        )?;
+        Ok(free)
     }
 
     pub fn restore_previous_context(&self) -> Result<(), CudaError> {

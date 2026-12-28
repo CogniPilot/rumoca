@@ -8,6 +8,7 @@
 use super::{
     Result,
     blas::Storage::{self, Bfloat, Float},
+    graph::ActivationPlan,
     network::Network,
 };
 
@@ -25,31 +26,6 @@ impl Dot {
             Self::WideResult => (Bfloat, Float),
             Self::Wide => (Float, Float),
         }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct ActivationPlan {
-    product: Dot,
-    next: Storage,
-    round: bool,
-}
-
-impl ActivationPlan {
-    /// Mirrored policy regression always works on a packed batch.
-    pub(super) const REGRESSION: Self = Self {
-        product: Dot::Packed,
-        next: Bfloat,
-        round: false,
-    };
-
-    pub(super) fn storage(self) -> [Storage; 3] {
-        let (x, y) = self.product.storage();
-        [x, y, self.next]
-    }
-
-    pub(super) fn round(self) -> bool {
-        self.round
     }
 }
 
@@ -124,7 +100,8 @@ impl LayerPrecision {
                 Dot::Wide
             } else {
                 self.forward
-            },
+            }
+            .storage(),
             next,
             round: self.vector && self.scalar,
         }

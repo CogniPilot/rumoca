@@ -30,6 +30,10 @@ fn cache_dir() -> Option<PathBuf> {
 /// A training build already runs several Rumoca processes concurrently.
 pub(super) fn stage_compiler(program: &Path) -> Command {
     let mut command = Command::new(program);
+    // The stage declares its roots, including any required MSL sources.
+    // Inherited paths could change the model and force a full library walk
+    // for every kernel, even when this stage has no library dependencies.
+    command.env_remove("MODELICAPATH");
     if std::env::var_os("RAYON_NUM_THREADS").is_none() {
         command.env("RAYON_NUM_THREADS", "2");
     }

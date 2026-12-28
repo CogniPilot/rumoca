@@ -5,11 +5,107 @@
 // These kernels address time-major buffers. A lane only accesses its own history.
 extern "C" {
 __device__ __constant__ unsigned rmc_window_layout[] = {
-    3, 304, 104, 29, 18, 7, 170, 5, 100, 93, 10, 96
+    6, 304, 104, 29, 18, 7, 170, 5, 100, 93, 10, 96
 };
 }
 namespace rmc_window {
 using rmc_cycle::copy;
+
+// The snapshot already contains the newest sensor and pelvis frame.
+// Preserve the previous 95 snapshots for the oldest live sample. Only
+// the two stride velocities of the critic cannot be read from this state.
+constexpr unsigned replay_width=304+2;
+extern "C" __global__ void rmc_episode(
+    const float* uniform, float* states, unsigned* status, unsigned count) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=count) return;
+    const void* inputs[]={uniform+i*187u};
+    void* outputs[]={states+i*304u};
+    if(RMC_WALK_RESET(inputs,outputs,nullptr)) atomicOr(status,1u);
+}
+
+extern "C" __global__ void rmc_stimuli(
+    const float* uniform, float* draws, unsigned* status, unsigned count) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=count) return;
+    const void* inputs[]={uniform+i*83u};
+    void* outputs[]={draws+i*104u};
+    if(RMC_WALK_STIMULI(inputs,outputs,nullptr)) atomicOr(status,2u);
+}
+
+extern "C" __global__ void rmc_learner_clock(
+    const unsigned* completed, float* actor, float* critic, float* controls,
+    unsigned* actorStep, unsigned* criticStep, unsigned* status) {
+    const float update=float(*completed);
+    const void* in[]={&update};
+    float rates[30];
+    void* out[]={rates};
+    if(RMC_WALK_SCHEDULE(in,out,nullptr)) { *status=4; return; }
+    copy<8>(actor,rates);
+    copy<20>(critic,rates+8);
+    copy<2>(controls,rates+28);
+    *actorStep=8u*(*completed);
+    *criticStep=20u*(*completed);
+}
+
+// A block owns one destination world. History crossing the window boundary
+// is a constant in the reverse sweep, including the previous action.
+extern "C" __global__ void rmc_replay_read(
+    const float* pool, const unsigned* index, unsigned filled, const float* controls,
+    float* state, float* pre, float* history, float* pelvis, unsigned* status,
+    unsigned tick, unsigned rows, unsigned reserved) {
+    const unsigned i=blockIdx.x, n=gridDim.x;
+    const unsigned row=index ? index[i] : (tick%rows)*n+i;
+    if(row>=filled) { if(!threadIdx.x) atomicOr(status,8u); return; }
+
+    // Sampling addresses the original FIFO. Locate the most recent write
+    // of its logical row, then use the longer physical ring for all reads.
+    const unsigned time=tick-(tick+rows-row/n)%rows;
+    const unsigned slot=time%(rows+95), lane=row%n;
+    if(slot>=reserved) { if(!threadIdx.x) atomicOr(status,8u); return; }
+    const float* src=pool+size_t(slot*n+lane)*replay_width;
+    const float age=src[209];
+    if(!(age>=0 && age<=95 && age<=time && (unsigned)age==age)) {
+        if(!threadIdx.x) atomicOr(status,8u);
+        return;
+    }
+    for(unsigned k=threadIdx.x;k<304;k+=blockDim.x)
+        state[304*i+k]=k==206 ? controls[1] : src[k];
+    if(!threadIdx.x) {
+        const void* initial[]={src};
+        void* out[]={pre+170*i};
+        if(RMC_WALK_RESET_OBS(initial,out,nullptr)) atomicOr(status,8u);
+        copy<2>(pre+170*i+168,src+304);
+    }
+
+    __shared__ unsigned sensors[10];
+    const unsigned lag=threadIdx.x;
+    if(lag<96) {
+        const float query[]={float(rows),96,float(slot),float(lag),age};
+        float address;
+        const void* inputs[]={query};
+        void* outputs[]={&address};
+        if(RMC_WALK_HISTORY(inputs,outputs,nullptr) ||
+           !(address>=0 && address<reserved && (unsigned)address==address)) {
+            atomicOr(status,8u);
+            address=float(slot);
+        }
+        const unsigned offset=unsigned(address)*n+lane;
+        copy<2>(pelvis+192*i+2*lag,pool+size_t(offset)*replay_width);
+        if(lag<10) sensors[9-lag]=offset;
+    }
+    __syncthreads();
+    for(unsigned k=threadIdx.x;k<930;k+=blockDim.x)
+        history[930*i+k]=pool[size_t(sensors[k/93])*replay_width+211+k%93];
+}
+
+extern "C" __global__ void rmc_replay_write(
+    float* pool, const float* state, const float* pre) {
+    const unsigned i=blockIdx.x;
+    float* dst=pool+size_t(i)*replay_width;
+    for(unsigned k=threadIdx.x;k<304;k+=blockDim.x) dst[k]=state[304*i+k];
+    if(!threadIdx.x) copy<2>(dst+304,pre+170*i+168);
+}
 
 extern "C" __global__ void rmc_init_window(
     const float* initial, const float* reset, float* pre, float* restart,
@@ -27,7 +123,7 @@ extern "C" __global__ void rmc_prepare_window(
     const float* states, const float* action, const float* draws,
     float* record, float* warm, float* context, float* events,
     float* timeline, float* pending, float* carry, unsigned* error,
-    unsigned t, unsigned count) {
+    const float* pelvis, unsigned t, unsigned count) {
     const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
     if(i>=count) return;
     const unsigned slot=t*count+i;
@@ -44,14 +140,16 @@ extern "C" __global__ void rmc_prepare_window(
         for(unsigned j=0;j<100;++j) carry[i*100+j]=0;
     }
     const float delay=rc ? 0 : clock[16];
-    const bool valid=delay>=1 && delay<=t+1 && (unsigned)delay==delay;
+    const bool valid=delay>=1 && delay<=95 && (pelvis || delay<=t+1) && (unsigned)delay==delay;
     if(!valid) error[i]=1;
-    const unsigned past=valid ? t+1-(unsigned)delay : t;
+    const unsigned lag=valid ? (unsigned)delay : 1u;
     copy<71>(x,start);
     copy<35>(warm+35u*i,start+71);
     copy<29>(x+71,start+106);
     copy<29>(x+100,action+29u*slot);
-    copy<2>(x+129,states+304u*(past*count+i));
+    const float* source=lag>t+1 ? pelvis+192u*i+2u*(lag-t-1)
+                                : states+304u*((t+1-lag)*count+i);
+    copy<2>(x+129,source);
     copy<63>(p,start+135);
     copy<9>(p+63,clock);
     copy<93>(e,random);
@@ -92,6 +190,8 @@ extern "C" __global__ void rmc_commit_window(
     m[0]=y[24]; m[1]=y[25]; m[2]=change[5]; m[3]=v; m[4]=clock[17];
     if(change[5]){
         copy<304>(dest,restart);
+        // The curriculum belongs to the update, including after a fall.
+        dest[206]=context[72u*i+71];
     } else {
         copy<71>(dest,y+289);
         copy<35>(dest+71,step+144u*i+71);
@@ -126,9 +226,11 @@ extern "C" __global__ void rmc_back_window(
     if(physics_status[i] || status[3*i] || status[3*i+1] || status[3*i+2]) { error[i]=5; return; }
     const float* g=gradient+131u*i;
     const float lag=events[i*97u+96];
-    if(!(lag>=1 && lag<=t+1 && (unsigned)lag==lag)) { error[i]=6; return; }
+    if(!(lag>=1 && lag<=95 && (unsigned)lag==lag)) { error[i]=6; return; }
     const unsigned slot=t*count+i;
-    float* earlier=pending+2u*((t+1-(unsigned)lag)*count+i);
+    // A pelvis sample from before this rollout has no path to a learner action.
+    float detached[2]={};
+    float* earlier=lag>t+1 ? detached : pending+2u*((t+1-(unsigned)lag)*count+i);
     float* seed=carry+i*100u;
     float routed[4];
     const void* in[]={g,pending+2u*slot,earlier,&lag};

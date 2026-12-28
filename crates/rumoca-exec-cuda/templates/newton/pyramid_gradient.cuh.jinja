@@ -85,13 +85,13 @@ struct Direction: Branch {
         }
         if(!__all_sync(mask,ok)) return false;
         __syncwarp();
-        for(int level=1;level<=height;++level) {
+        for(int level=1;sharedDecision(level<=height);++level) {
             if(child && depth==level) {
                 const auto state=apply<34,RMC_PYRAMID_DESCENDDIRECTION>(
                     t.state[parent],hinge.v,components);
+                const auto placed=apply<10,RMC_PYRAMID_PLACE>(t.state[parent],hinge.v);
                 #pragma unroll
                 for(int k=0;k<34;++k) t.state[lane][k]=state[k];
-                const auto placed=apply<10,RMC_PYRAMID_PLACE>(t.state[parent],hinge.v);
                 for(int k=0;k<3;++k) t.axis[lane+5][k]=placed[7+k];
             }
             __syncwarp();
@@ -104,6 +104,7 @@ struct Direction: Branch {
         const auto body=apply<11,RMC_PYRAMID_BODYDATA>(&id,x.com);
         const auto y=apply<34,RMC_PYRAMID_BODYWORK>(t.state[lane],body.v);
         bool valid=true;
+        #pragma unroll
         for(int k=0;k<34;++k) {
             t.bar[lane][k]=y[k];
             valid &= isfinite(y[k]);
@@ -111,7 +112,8 @@ struct Direction: Branch {
         return valid;
     }
 
-    __device__ __forceinline__ bool driveBack(const Sample& x,const RmcExchange& e,
+    template<class Source>
+    __device__ __forceinline__ bool driveBack(const Sample& x,const Source& e,
                                       const Dual& d,Gradient& grad,const float* residual,float tail,bool regularize,int lane) const {
         const bool child=lane>0 && lane<bodies;
         const int i=5+lane;
@@ -126,7 +128,7 @@ struct Direction: Branch {
         }
         const bool limit=child && motor[2]<0;
         const unsigned members=__ballot_sync(mask,limit);
-        if(__popc(members)!=e.slot11[0]) return false;
+        if(__popc(members)!=limitCount(e)) return false;
         if(!child) return true;
         float seed[6]={1.0f},bars[3];
         float contact=residual[2];
@@ -136,7 +138,8 @@ struct Direction: Branch {
             #pragma unroll
             for(int k=0;k<3;++k) motion[3*k]=mul(motor[3],components[k]);
             float gap;
-            if(!rowBack(e.tape,prefix(members,lane),motion,motor.v+2,motor.v+4,0,false,true,delta,gap))
+            const auto active=limitSeed(e,prefix(members,lane));
+            if(!rowBack(active.v,motion,motor.v+2,motor.v+4,0,false,true,delta,gap))
                 return false;
             angle=inc(motor[3],gap,angle);
             contact=inc(motor[3],delta[6],contact);
@@ -155,40 +158,47 @@ struct Direction: Branch {
     }
 
     __device__ __forceinline__ void raise(ReverseTree& t,float* residual,bool regularize,int lane) const {
+        float load[34];
+        gather(t,lane,load);
         const auto y=apply<42,RMC_PYRAMID_JOINTWORK>(t.state[parent],t.state[lane],
-                                                       t.axis[5+lane],components,t.bar[lane],&regularize);
-        for(int k=0;k<34;++k) t.toParent[lane][k]=y[k];
+                                                       t.axis[5+lane],components,load,&regularize);
+        // This depth has consumed its cotangents. Reuse the row for
+        // its contribution to the parent, read after the warp fence.
+        #pragma unroll
+        for(int k=0;k<34;++k) t.bar[lane][k]=y[k];
         for(int k=0;k<6;++k) t.centrifugal[lane][k]=y[k+36];
         residual[0]=y[34];
         residual[1]=y[35];
         residual[2]=t.contactRate[lane+5];
     }
 
-    __device__ __forceinline__ void gather(ReverseTree& t,int lane) const {
-        collect(t.children[lane],t.bar[lane],t.toParent,t.centrifugal);
+    __device__ __forceinline__ void gather(ReverseTree& t,int lane,float* load) const {
+        #pragma unroll
+        for(int k=0;k<34;++k) load[k]=t.bar[lane][k];
+        collect(t.children[lane],load,t.bar,t.centrifugal);
     }
     __device__ __forceinline__ void rootBack(ReverseTree& t,const Sample& x,Seed& previous) const {
-        const auto y=apply<13,RMC_PYRAMID_ROOTWORK>(t.state[0],x.q+3,t.bar[0]);
+        float load[34];
+        gather(t,0,load);
+        const auto y=apply<13,RMC_PYRAMID_ROOTWORK>(t.state[0],x.q+3,load);
         for(int j=0;j<7;++j) previous.q[j]=add(previous.q[j],y[j]);
         for(int j=0;j<6;++j) previous.v[j]=add(previous.v[j],add(y[j+7],t.contactRate[j]));
     }
 
 };
 
-__device__ __forceinline__ bool differentiate(const Sample& x,const RmcExchange& e,const Step& z,
+template<class Source>
+__device__ __forceinline__ bool differentiate(ReverseTree& t,const Sample& x,const Source& e,const Step& z,
                                                const Dual& d,Gradient& grad,float tail,bool regularize,int lane) {
-    auto& t=blockStorage<ReverseTree>();
     Direction path;
     if(!path.sweep(t,x,z,d,lane)) return false;
     bool ok=lane>=bodies || path.bodyBack(t,x,lane);
     if(!__all_sync(mask,ok)) return false;
     if(!contactsBack(t,e,regularize,lane)) return false;
     float residual[3]={};
-    for(int level=path.height;level>0;--level) {
+    for(int level=path.height;sharedDecision(level>0);--level) {
         if(lane<bodies && path.depth==level)
             path.raise(t,residual,regularize,lane);
-        __syncwarp();
-        if(lane<bodies && path.depth==level-1) path.gather(t,lane);
         __syncwarp();
     }
     ok=path.driveBack(x,e,d,grad,residual,tail,regularize,lane);
@@ -206,9 +216,123 @@ extern "C" __global__ void __launch_bounds__(32)
                     const Gradient* tail) {
     const int w=blockIdx.x;
     if(status[w]) return;
-    const int lane=threadIdx.x;
+    const int lane=threadIdx.x&31;
     const float next=tail && lane>0 && lane<bodies ? tail[w].u[lane-1] : 0;
-    const bool valid=differentiate(inputs[w],systems[w],steps[w],duals[w],gradients[w],next,mode!=0,lane);
+    auto& t=blockStorage<ReverseTree>();
+    const bool valid=differentiate(t,inputs[w],systems[w],steps[w],duals[w],gradients[w],next,mode!=0,lane);
     finishStage(valid,status,4);
 }
+// Only positions and velocities change during the hold. Read them
+// from the preceding record, leaving the forward frame scratch untouched.
+__device__ __forceinline__ void loadSample(Sample& x,const Sample& initial,
+                                         SavedStep* const* slot,unsigned tick,int lane) {
+    const Step* previous=tick ? &checkpoint(slot,tick-1).z : nullptr;
+    const float* q=tick ? previous->next : initial.q;
+    const float* v=tick ? previous->velocity() : initial.v;
+    #pragma unroll
+    for(int i=lane;i<=n;i+=32) x.q[i]=__ldg(q+i);
+    #pragma unroll
+    for(int i=lane;i<n;i+=32) x.v[i]=__ldg(v+i);
+    if(lane<n-6) x.u[lane]=initial.u[lane];
+    if(lane<3) x.com[lane]=initial.com[lane];
+    __syncwarp();
+}
+{% if not reverse_plan.max_span or reverse_plan.timings %}
+extern "C" __global__ void __launch_bounds__(32)
+{{ model_name }}_saved_dual(const Sample* inputs,SavedStep* const* slot,
+                           const Seed* seeds,Dual* duals,Gradient* gradients,int* status,
+                           const Gradient* tail,unsigned tick) {
+    const int w=blockIdx.x,lane=threadIdx.x&31;
+    if(status[w]) return;
+    const auto& s=checkpoint(slot,tick);
+    if(warpError(!s.valid())) {
+        if(!lane) status[w]=7;
+        return;
+    }
+    __shared__ Sample x;
+    loadSample(x,inputs[w],slot,tick,lane);
+    const auto& seed=tail ? tail[w].previous : seeds[w];
+    finishStage(dualSystem(s,x,s.z,seed,gradients[w].previous,duals[w],lane),status,3);
+}
+
+extern "C" __global__ void __launch_bounds__(32)
+{{ model_name }}_saved_gradient(const Sample* inputs,SavedStep* const* slot,
+                   const Dual* duals,Gradient* gradients,int* status,unsigned mode,
+                   const Gradient* tail,unsigned tick) {
+    const int w=blockIdx.x,lane=threadIdx.x&31;
+    if(status[w]) return;
+    const auto& s=checkpoint(slot,tick);
+    __shared__ Sample x;
+    loadSample(x,inputs[w],slot,tick,lane);
+    auto& t=blockStorage<ReverseTree>();
+    const float next=tail && lane>0 && lane<bodies ? tail[w].u[lane-1] : 0;
+    const bool ok=differentiate(t,x,s,s.z,duals[w],gradients[w],next,mode!=0,lane);
+    finishStage(ok,status,4);
+}
+{% endif %}
+{% if reverse_plan.max_span %}
+// One cooperative group owns a contiguous reverse interval. The input seed
+// and accumulated control load are published only at interval boundaries.
+// Schedule adapted from NablaEngine g1_engine/adjoint.py (k_adjoint),
+// Copyright 2026 The NablaEngine Authors, Apache-2.0.
+// https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/adjoint.py
+struct LocalPullback {
+    union {
+        SolveScratch solve;
+        ReverseTree tree;
+    };
+    Sample x;
+    Dual dual;
+    Gradient grad;
+
+    __device__ __forceinline__ void begin(const Seed& seed,const Gradient* tail,int lane) {
+        for(int i=lane;i<=n;i+=32) grad.previous.q[i]=seed.q[i];
+        for(int i=lane;i<n;i+=32) grad.previous.v[i]=seed.v[i];
+        if(lane<n-6) grad.u[lane]=tail ? tail->u[lane] : 0;
+    }
+
+    __device__ __forceinline__ void store(Gradient& out,int lane) const {
+        for(int i=lane;i<=n;i+=32) out.previous.q[i]=grad.previous.q[i];
+        for(int i=lane;i<n;i+=32) out.previous.v[i]=grad.previous.v[i];
+        if(lane<n-6) out.u[lane]=grad.u[lane];
+    }
+};
+
+extern "C" __global__ void __launch_bounds__(32)
+{{ model_name }}_saved_pullback(const Sample* inputs,SavedStep* const* slot,
+                         const Seed* seeds,Gradient* output,int* status,unsigned mode,
+                         const Gradient* tail,unsigned begin,unsigned end) {
+    const int w=blockIdx.x,lane=threadIdx.x&31;
+    if(status[w]) return;
+    auto& b=blockStorage<LocalPullback>();
+    b.begin(tail ? tail[w].previous : seeds[w],tail ? tail+w : nullptr,lane);
+    #pragma unroll 1
+    for(unsigned tick=end;tick>begin;) {
+        const auto& s=checkpoint(slot,--tick);
+        if(warpError(!s.valid())) {
+            if(!lane) status[w]=7;
+            return;
+        }
+        loadSample(b.x,inputs[w],slot,tick,lane);
+        // Each position and velocity keeps its lane in integrateBack.
+        // Lane zero consumes the full rotation before overwriting it.
+        auto& seed=b.grad.previous;
+        const bool solved=dualSystem<LocalPullback>(s,b.x,s.z,seed,seed,b.dual,lane);
+        if(!__all_sync(mask,solved)) {
+            if(!lane) status[w]=3;
+            return;
+        }
+        // The triangular factors and reverse tree have disjoint lifetimes.
+        __syncwarp();
+        const float next=lane>0 && lane<bodies ? b.grad.u[lane-1] : 0;
+        const bool ok=differentiate(b.tree,b.x,s,s.z,b.dual,b.grad,next,mode!=0,lane);
+        if(!__all_sync(mask,ok)) {
+            if(!lane) status[w]=4;
+            return;
+        }
+        __syncwarp();
+    }
+    b.store(output[w],lane);
+}
+{% endif %}
 }

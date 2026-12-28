@@ -20,6 +20,7 @@ pub(crate) mod microduck_speed;
 pub(crate) mod mjlab_agibot;
 pub(crate) mod nabla;
 pub(crate) mod neural;
+mod numpy;
 pub(crate) mod python_reference;
 pub(crate) mod solvers;
 pub(crate) mod training_drift;

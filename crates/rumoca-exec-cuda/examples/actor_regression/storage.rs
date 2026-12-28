@@ -19,6 +19,7 @@ pub(crate) struct Batch {
     pub(crate) history: Inputs,
     pub(crate) goals: Inputs,
     pub(crate) ids: Ptr,
+    pub(crate) reuse_pool: Option<u32>,
     pub(crate) rates: Ptr,
     pub(crate) completed: Ptr,
     pub(crate) weight: Ptr,
@@ -49,12 +50,27 @@ pub(crate) trait Objective: Sized {
     const BETA2: f32;
     const ELEMENT_LIMIT: f32;
     fn schedule(&self) -> [Ptr; 3];
+    fn reuse_pool(&self) -> Option<u32> {
+        None
+    }
     fn gather(&self, plan: &mut Plan<'_>, net: &Network, b: &Storage<Self>, ids: Ptr)
     -> Result<()>;
     fn loss(&self, plan: &mut Plan<'_>, net: &Network, b: &Storage<Self>, ids: Ptr) -> Result<()>;
 }
 
+/// Shared across layers and minibatches. Only the independent maps use
+/// pool order. Every contraction over samples still sees draw order.
+pub(super) struct Expansion {
+    pub(super) identity: Ptr,
+    pub(super) gradient: Ptr,
+    pub(super) input: Ptr,
+    pub(super) delta: Ptr,
+    pub(super) loss: Ptr,
+}
+
 pub(crate) struct Storage<D = Batch> {
+    pub(super) pool: u32,
+    pub(super) expansion: Option<Expansion>,
     pub(crate) schedule: Schedule,
     pub(crate) data: D,
     pub(crate) params: Ptr,
@@ -84,7 +100,8 @@ impl<D: Objective> Storage<D> {
         params: Option<Ptr>,
     ) -> Result<Self> {
         net.check(schedule.batch, 1)?;
-        let n = schedule.batch as usize;
+        let pool = data.reuse_pool().unwrap_or(schedule.batch);
+        let n = pool as usize;
         let branches = 1 + usize::from(D::MIRROR);
         let rows = branches * n;
         let recompute = schedule.recompute;
@@ -99,6 +116,24 @@ impl<D: Objective> Storage<D> {
             .max()
             .unwrap();
         let mut tape = Vec::new();
+        let expansion = if data.reuse_pool().is_some() {
+            if pool == 0 || pool >= schedule.batch || schedule.recompute || !D::MIRROR {
+                return Err("invalid row reuse plan".into());
+            }
+            let indices = (0..pool).flat_map(u32::to_ne_bytes).collect::<Vec<_>>();
+            let identity = driver.alloc_bytes(indices.len())?;
+            driver.copy_bytes_h2d(identity, &indices)?;
+            let full = schedule.batch as usize;
+            Some(Expansion {
+                identity,
+                gradient: real(rows * max_width)?,
+                input: packed(2 * full * max_width)?,
+                delta: packed(2 * full * max_width)?,
+                loss: real(full * net.actions as usize)?,
+            })
+        } else {
+            None
+        };
         let scratch = packed(rows * max_width)?;
         for layer in &net.layers {
             tape.push(Tape {
@@ -117,6 +152,8 @@ impl<D: Objective> Storage<D> {
         }
         let cells = n * net.actions as usize;
         Ok(Self {
+            pool,
+            expansion,
             schedule,
             data,
             params: match params {

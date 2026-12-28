@@ -7,7 +7,6 @@ use super::{
     Ptr, Result,
     blas::{Blas, Matrix, Storage, geometry::Geometry},
     network::Layer,
-    precision::ActivationPlan,
 };
 use rumoca_exec_cuda::{
     CUfunction, CUmodule, CudaDriver, CudaGraph, CudaGraphSection, CudaGraphStage,
@@ -18,10 +17,36 @@ use rumoca_exec_cuda::{
 
 pub(crate) const BLOCK: u32 = 256;
 
+#[derive(Clone, Copy)]
+pub(super) struct ActivationPlan {
+    pub(super) product: (Storage, Storage),
+    pub(super) next: Storage,
+    pub(super) round: bool,
+}
+
+impl ActivationPlan {
+    /// Mirrored policy regression always works on a packed batch.
+    pub(super) const REGRESSION: Self = Self {
+        product: (Storage::Bfloat, Storage::Bfloat),
+        next: Storage::Bfloat,
+        round: false,
+    };
+
+    pub(super) fn storage(self) -> [Storage; 3] {
+        let (x, y) = self.product;
+        [x, y, self.next]
+    }
+
+    pub(super) fn round(self) -> bool {
+        self.round
+    }
+}
+
 struct Kernel {
     function: CUfunction,
     grid: [u32; 3],
     block: [u32; 3],
+    shared_bytes: u32,
     arguments: Vec<CudaKernelArgument>,
 }
 
@@ -55,7 +80,7 @@ impl<'d> Plan<'d> {
         arguments: Vec<CudaKernelArgument>,
     ) -> Result<()> {
         let function = self.driver.get_function(self.module, name)?;
-        self.kernel(function, grid, [BLOCK, 1, 1], arguments);
+        self.kernel(function, grid, [BLOCK, 1, 1], 0, arguments);
         Ok(())
     }
 
@@ -64,6 +89,7 @@ impl<'d> Plan<'d> {
         function: CUfunction,
         grid: [u32; 3],
         block: [u32; 3],
+        shared_bytes: u32,
         arguments: Vec<CudaKernelArgument>,
     ) {
         self.order.push(Some(self.kernels.len()));
@@ -71,6 +97,7 @@ impl<'d> Plan<'d> {
             function,
             grid,
             block,
+            shared_bytes,
             arguments,
         });
     }
@@ -96,7 +123,7 @@ impl<'d> Plan<'d> {
                     function: k.function,
                     grid: k.grid,
                     block: k.block,
-                    shared_bytes: 0,
+                    shared_bytes: k.shared_bytes,
                     arguments: &k.arguments,
                     predecessors: &[],
                 })]

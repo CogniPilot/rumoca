@@ -209,6 +209,12 @@ template<int rows,int groups>
 struct Factors {
     float q[packed],h[packed],residual[rows],step;
     unsigned short start[groups];
+
+    template<class Scratch,class E>
+    __device__ __forceinline__ void activeSet(const Scratch& s,const E&,int lane) {
+        for(int i=lane;i<s.groups;i+=32) start[i]=s.start[i];
+        for(int i=lane;i<s.rows;i+=32) residual[i]=s.residual[i];
+    }
 };
 {% endif %}
 template<class E>
@@ -282,8 +288,8 @@ __device__ __forceinline__ bool configure(Layout<E>& s,const E& e,int lane) {
     return __all_sync(mask,ok);
 }
 
-template<class E>
-__device__ __forceinline__ int advance(const E& e,const float* q,const float* v,const float* warm,float* result{% if tree_adjoint|default(false) %},float* advanced=nullptr,typename E::Tape* tape=nullptr{% endif %}) {
+template<class E{% if tree_adjoint|default(false) %},class Record=typename E::Tape{% endif %}>
+__device__ __forceinline__ int advance(const E& e,const float* q,const float* v,const float* warm,float* result{% if tree_adjoint|default(false) %},float* advanced=nullptr,Record* tape=nullptr{% endif %}) {
     auto& s=blockStorage<Layout<E>>();
     const int lane=threadIdx.x & 31;
     if(!configure(s,e,lane)) return 1;
@@ -310,8 +316,7 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
             solve<Layout<E>,false>(lane);
         }
         for(int j=lane;j<packed;j+=32) tape->h[j]=s.factor[j];
-        for(int i=lane;i<s.groups;i+=32) tape->start[i]=s.start[i];
-        for(int i=lane;i<s.rows;i+=32) tape->residual[i]=s.residual[i];
+        tape->activeSet(s,e,lane);
         if(!lane) tape->step=s.parameters[n-6];
         __syncwarp();
     }

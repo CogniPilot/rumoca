@@ -11,6 +11,8 @@ use std::{collections::BTreeMap, fs, path::Path};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Table {
+    #[serde(default)]
+    reuse_actor_rows: bool,
     split_k: Vec<Group>,
 }
 
@@ -32,7 +34,10 @@ struct Product {
     transpose: bool,
 }
 
-pub(crate) struct Schedule(BTreeMap<Product, u32>);
+pub(crate) struct Schedule {
+    counts: BTreeMap<Product, u32>,
+    reuse_actor_rows: bool,
+}
 
 impl Schedule {
     pub(crate) fn read(path: &Path) -> Result<Self> {
@@ -48,11 +53,18 @@ impl Schedule {
             }
             group.insert(&mut counts)?;
         }
-        Ok(Self(counts))
+        Ok(Self {
+            counts,
+            reuse_actor_rows: table.reuse_actor_rows,
+        })
+    }
+
+    pub(crate) fn actor_pool(&self, rows: u32, draws: u32) -> Option<u32> {
+        (self.reuse_actor_rows && rows > 0 && rows < draws).then_some(rows)
     }
 
     pub(super) fn parts(&self, rows: u32, cols: u32, k: u32, transpose: bool) -> Option<u32> {
-        self.0
+        self.counts
             .get(&Product {
                 rows,
                 cols,
@@ -111,6 +123,18 @@ mod tests {
             Schedule::parse("split_k=[]")?.parts(64, 21, 63, false),
             None
         );
+        Ok(())
+    }
+
+    #[test]
+    fn reuse_only_when_authorized_and_fewer_rows_are_evaluated() -> Result<()> {
+        let baseline = Schedule::parse(EXAMPLE)?;
+        assert_eq!(baseline.actor_pool(2, 8), None);
+        let pooled = Schedule::parse(&format!("reuse_actor_rows=true\n{EXAMPLE}"))?;
+        assert_eq!(pooled.actor_pool(2, 8), Some(2));
+        for rows in [0, 8, 9] {
+            assert_eq!(pooled.actor_pool(rows, 8), None);
+        }
         Ok(())
     }
 

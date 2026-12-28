@@ -193,14 +193,14 @@ end PointwiseStage;
     let (bundle, text) = cuda_manifest();
     let source = TargetSource::Compiled(&result);
     let identity = TargetModelIdentity::new(model);
-    for (minimum, threads, inline) in [
-        (0, None, 0),
-        (0, None, 512),
-        (8, Some(4), 512),
-        (9, None, 0),
+    for (minimum, threads, inline, unroll) in [
+        (0, None, 0, 1),
+        (0, None, 512, 8),
+        (8, Some(4), 512, 16),
+        (9, None, 0, 4),
     ] {
         let configured = format!(
-            "{text}\n[cuda_maps]\nmin_points = {minimum}\npoints_per_thread = 2\nblock_threads = 64\ninline_copy_bytes = {inline}"
+            "{text}\n[cuda_maps]\nmin_points = {minimum}\npoints_per_thread = 2\nblock_threads = 64\ninline_copy_bytes = {inline}\ncopy_unroll = {unroll}"
         );
         let manifest = parse_target_manifest(&configured).unwrap();
         let validated = validate_target_bundle_requirements(source, &manifest, &bundle).unwrap();
@@ -222,6 +222,9 @@ end PointwiseStage;
         assert!(!code.contains("PointwiseStage_refresh_stage_"));
         assert_eq!(code.contains("PointwiseStage_map_"), threads.is_some());
         assert_eq!(code.contains("if (bytes <= 512u)"), inline == 512);
+        assert!(code.contains(&format!(
+            "#pragma unroll {unroll}\n        while (bytes >= 4u)"
+        )));
         if let Some(threads) = threads {
             assert!(code.contains("__launch_bounds__(64)"));
             assert!(code.contains(&format!("world = worker / {threads}u")));
@@ -507,6 +510,10 @@ timings = [
 #[test]
 fn cuda_map_timings_require_safe_widths_and_a_comparable_baseline() {
     let (_, text) = cuda_manifest();
+    for n in [0, 33] {
+        let source = format!("{text}\n[cuda_maps]\ncopy_unroll = {n}");
+        assert!(parse_target_manifest(&source).is_err());
+    }
     let row = |threads, ns| {
         format!("{{family = 2, points = 64, block_threads = {threads}, duration_ns = {ns}}}")
     };

@@ -3,9 +3,8 @@
 // Implicit reverse schedule adapted from NablaEngine, Copyright 2026 The NablaEngine Authors.
 // https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine/adjoint.py
 namespace rumoca_pyramid {
-__device__ __forceinline__ bool integrateBack(float* rhs,float dt,const Sample& x,const Step& z,
+__device__ __forceinline__ void integrateBack(float* rhs,float dt,const Sample& x,const Step& z,
                                                const Seed& seed,Seed& previous,int lane) {
-    bool valid=true;
     if(!lane) {
         const auto rotation=apply<7,RMC_PYRAMID_TURNGRADIENT>(x.q+3,z.velocity()+3,&dt,seed.q+3);
         for(int k=0;k<4;++k) previous.q[3+k]=rotation[k];
@@ -20,42 +19,92 @@ __device__ __forceinline__ bool integrateBack(float* rhs,float dt,const Sample& 
         previous.v[i]=bar;
         rhs[i]=mul(dt,bar);
     }
-    return __all_sync(mask,valid);
 }
 
-// Two triangular solves in opposite order. Only the row holding the pivot
-// supplies the quotient. The other lanes update their remaining equations.
-// Keep division separate from the forward reciprocal-multiply schedule.
-template<bool transpose>
-static __device__ __noinline__ void triangular(const float* factor,float* rhs,int lane) {
+// All lanes solve the same pivot panel. Each applies those quotients
+// to its own rows, preserving Modelica's division and update order.
+struct SolveScratch {
+    float factor[packed],rhs[n];
+};
+struct SeparateSolve {
+    SolveScratch solve;
+};
+template<bool transpose,class Storage>
+static __device__ __noinline__ void triangular(int lane) {
+    auto& scratch=blockStorage<Storage>().solve;
+    const auto* factor=scratch.factor;
+    auto* rhs=scratch.rhs;
     static_assert(n<=64);
+    lane &= 31;
     __syncwarp();
     float x=lane<n ? rhs[lane] : 0;
     float y=lane+32<n ? rhs[lane+32] : 0;
-    #pragma unroll 4
-    for(int t=0;t<n;++t) {
-        const int k=transpose ? n-1-t : t;
-        const float pivot=__shfl_sync(mask,k<32 ? x : y,k&31);
-        const float value=apply<1,RMC_PYRAMID_QUOTIENT>(&pivot,factor+lower(k,k))[0];
-        if(lane==k) x=value;
-        if(lane+32==k) y=value;
-        if(lane<n && (transpose ? lane<k : lane>k))
-            x=dec(factor[transpose ? lower(k,lane) : lower(lane,k)],value,x);
-        if(lane+32<n && (transpose ? lane+32<k : lane+32>k))
-            y=dec(factor[transpose ? lower(k,lane+32) : lower(lane+32,k)],value,y);
+    // Broadcast a panel of independent RHS entries before solving any
+    // of them. The panel is small enough to keep in registers. Entries
+    // outside it consume the same updates in the same Modelica order.
+    constexpr int band={{ pair_launch.pivot_band }}<8 ? {{ pair_launch.pivot_band }} : 8;
+    static_assert(band>0);
+    #pragma unroll
+    for(int t=0;t<n;t+=band) {
+        const int count=min(band,n-t);
+        float tile[band];
+        #pragma unroll
+        for(int i=0;i<count;++i) {
+            const int k=transpose ? n-1-t-i : t+i;
+            tile[i]=__shfl_sync(mask,k<32 ? x : y,k&31);
+        }
+        #pragma unroll
+        for(int i=0;i<count;++i) {
+            const int k=transpose ? n-1-t-i : t+i;
+            float pivot=tile[i];
+            #pragma unroll
+            for(int j=0;j<i;++j) {
+                const int prev=transpose ? n-1-t-j : t+j;
+                pivot=dec(factor[transpose ? lower(prev,k) : lower(k,prev)],tile[j],pivot);
+            }
+            tile[i]=apply<1,RMC_PYRAMID_QUOTIENT>(&pivot,factor+lower(k,k))[0];
+        }
+        #pragma unroll
+        for(int i=0;i<count;++i) {
+            const int k=transpose ? n-1-t-i : t+i;
+            if(lane==k) x=tile[i];
+            if(lane+32==k) y=tile[i];
+            if(lane<n && (transpose ? lane<n-t-count : lane>=t+count))
+                x=dec(factor[transpose ? lower(k,lane) : lower(lane,k)],tile[i],x);
+            if(lane+32<n && (transpose ? lane+32<n-t-count : lane+32>=t+count))
+                y=dec(factor[transpose ? lower(k,lane+32) : lower(lane+32,k)],tile[i],y);
+        }
     }
     if(lane<n) rhs[lane]=x;
     if(lane+32<n) rhs[lane+32]=y;
     __syncwarp();
 }
 
-__device__ __forceinline__ bool dualSystem(const RmcExchange& e,const Sample& x,const Step& z,
+// Each triangular pass visits one orientation of the packed rows. Stage
+// both from a single coalesced read, with the same pivot and division order.
+template<class Storage>
+__device__ __forceinline__ void solveDual(const float* __restrict__ src,int lane) {
+    auto* factor=blockStorage<Storage>().solve.factor;
+    // A captured graph reads an indirectly bound, immutable checkpoint.
+    // Issue the full rows together before writing the shared tile.
+    constexpr int rows=packed/32;
+    float stripe[rows ? rows : 1];
+    #pragma unroll
+    for(int r=0;r<rows;++r) stripe[r]=__ldg(src+32*r+lane);
+    #pragma unroll
+    for(int r=0;r<rows;++r) factor[32*r+lane]=stripe[r];
+    if(rows*32+lane<packed) factor[rows*32+lane]=__ldg(src+rows*32+lane);
+    triangular<false,Storage>(lane);
+    triangular<true,Storage>(lane);
+}
+
+template<class Storage=SeparateSolve,class FactorSource>
+__device__ __forceinline__ bool dualSystem(const FactorSource& factors,const Sample& x,const Step& z,
                                           const Seed& seed,Seed& previous,Dual& dual,int lane) {
-    __shared__ float rhs[n];
-    const float dt=e.tape.step;
-    if(!integrateBack(rhs,dt,x,z,seed,previous,lane)) return false;
-    triangular<false>(e.tape.q,rhs,lane);
-    triangular<true>(e.tape.q,rhs,lane);
+    auto* rhs=blockStorage<Storage>().solve.rhs;
+    const float dt=factors.step;
+    integrateBack(rhs,dt,x,z,seed,previous,lane);
+    solveDual<Storage>(factors.q,lane);
     for(int i=lane;i<n;i+=32) {
         dual.y[i]=rhs[i];
         const float bar=mul(dt,previous.v[i]);
@@ -67,8 +116,7 @@ __device__ __forceinline__ bool dualSystem(const RmcExchange& e,const Sample& x,
             dual.saturated[i-6]=pair[1];
         } else rhs[i]=bar;
     }
-    triangular<false>(e.tape.h,rhs,lane);
-    triangular<true>(e.tape.h,rhs,lane);
+    solveDual<Storage>(factors.h,lane);
     bool valid=true;
     for(int i=lane;i<n;i+=32) {
         dual.lambda[i]=rhs[i];
@@ -83,7 +131,7 @@ extern "C" __global__ void __launch_bounds__(32)
     const int w=blockIdx.x;
     if(status[w]) return;
     const Seed& seed=tail?tail[w].previous:seeds[w];
-    finishStage(dualSystem(systems[w],inputs[w],steps[w],seed,gradients[w].previous,
-                           duals[w],threadIdx.x),status,3);
+    finishStage(dualSystem(systems[w].tape,inputs[w],steps[w],seed,gradients[w].previous,
+                           duals[w],threadIdx.x&31),status,3);
 }
 }

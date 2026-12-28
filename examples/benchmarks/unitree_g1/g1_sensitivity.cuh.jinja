@@ -1,6 +1,7 @@
 {# SPDX-License-Identifier: Apache-2.0
    Copyright 2026 CogniPilot Foundation. #}
 {%- set tree_adjoint = true %}
+{%- set emit_pair_kernels = false %}
 {%- set extra_tree_signatures = [
   ("TWISTLOAD", ["real","real","real"], [[13],[3],[6]], "real", [9], false),
   ("BODYLOAD", ["real","real","real","real","real","real"], [[4],[4],[3],[3],[3],[4]], "real", [6], false),

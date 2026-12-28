@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
+{% if not window_only|default(false) %}
 extern "C" __global__ void rmc_task(
     const float* features, const float* parameters, const float* cotangent,
     float* values, float* gradient, unsigned* status, unsigned count) {
@@ -19,6 +20,7 @@ extern "C" __global__ void rmc_task(
     if(!rc) rc=RMC_WALK_EVALUATE_VJP(in,out,nullptr);
     status[i]=rc;
 }
+{% endif %}
 
 // Row layouts are checked against both modules before recording the graph.
 // These ports only bind buffers and dispatch the Modelica functions.
@@ -31,7 +33,7 @@ __device__ __constant__ unsigned rmc_cycle_layout[] = {
 namespace rmc_cycle {
 template<unsigned size>
 __device__ __forceinline__ void copy(float* to, const float* from) {
-    #pragma unroll 1
+    #pragma unroll {{ typed_pure_calls.cuda_copy_unroll|default(1) }}
     for(unsigned j=0; j<size; ++j) to[j]=from[j];
 }
 

@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-use super::{Step, select};
+use super::{
+    Step,
+    profile::{
+        Invocation::{Joined, Split},
+        Profile,
+    },
+    select,
+};
 
 const LOCAL: Step<u8> = Step::Local {
     key: 0,
@@ -125,4 +132,42 @@ fn dynamic_program_matches_enumeration_with_external_dependencies() {
         let result = select(&steps, 4, |r| Some(price(r.start, r.end)));
         assert_eq!(result.map(|plan| plan.duration_ns()), reference);
     }
+}
+
+#[test]
+fn estimates_cannot_authorize_a_join_across_effects() {
+    let profile = Profile::new(4, [(2, 0, 100), (2, 1, 50), (2, 2, 70), (2, 4, 1)]).unwrap();
+    let steps = [LOCAL, Step::Separate, LOCAL, LOCAL];
+    let plan = profile.schedule(2, &steps).unwrap();
+    assert_eq!(plan.duration_ns(), 50 + 100 + 70);
+    assert_eq!(plan.invocations(), [Joined(0..1), Split(1), Joined(2..4)]);
+    assert!(profile.schedule(1, &steps).is_none());
+    let publish = Step::Local {
+        key: 0,
+        ready_after: 0,
+        publish: true,
+    };
+    assert_eq!(
+        profile
+            .schedule(2, &[LOCAL, publish, LOCAL, LOCAL])
+            .unwrap()
+            .invocations(),
+        [Joined(0..2), Joined(2..4)]
+    );
+}
+
+#[test]
+fn profiles_cannot_fill_missing_measurements_from_a_different_batch() {
+    let profile = Profile::new(2, [(2, 0, 9), (2, 2, 6), (4, 0, 7), (4, 1, 7)]).unwrap();
+    assert_eq!(
+        profile.schedule(4, &[LOCAL; 2]).unwrap().invocations(),
+        [Split(0), Split(1)]
+    );
+    assert_eq!(
+        profile.schedule(2, &[LOCAL; 2]).unwrap().invocations(),
+        [Joined(0..2)]
+    );
+    assert!(Profile::new(1, [(2, 0, 1), (4, 1, 1)]).is_err());
+    assert!(Profile::new(1, [(2, 0, 1), (2, 0, 1)]).is_err());
+    assert!(Profile::new(1, [(2, 0, 1), (2, 2, 1)]).is_err());
 }

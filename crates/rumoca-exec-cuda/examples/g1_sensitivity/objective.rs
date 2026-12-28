@@ -3,9 +3,9 @@
 //! Check one environment boundary with independent task and state seeds.
 use super::{
     Result,
-    interval::Pool,
     replay::{Delta, read},
 };
+use crate::g1_plant::Pool;
 use rumoca_exec_cuda::{
     CUmodule, CUstream, CudaDriver, CudaKernelArgument as Arg, CudaKernelStage,
 };

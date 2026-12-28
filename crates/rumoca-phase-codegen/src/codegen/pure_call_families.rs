@@ -149,7 +149,9 @@ pub(super) struct PureCallFamilies {
     local_budget: u64,
     cuda_maps: Vec<Json>,
     cuda_inline_copy_bytes: u32,
+    cuda_copy_unroll: u32,
     cuda_pair: crate::CudaPairLaunch,
+    cuda_pullback: crate::CudaPullback,
     cuda_map_compositions: Vec<cuda_maps::MapComposition>,
     cuda_map_bodies: BTreeMap<String, Json>,
 }
@@ -214,7 +216,9 @@ impl PureCallFamilies {
             local_budget,
             cuda_maps: Vec::new(),
             cuda_inline_copy_bytes: 0,
+            cuda_copy_unroll: 1,
             cuda_pair: crate::CudaPairLaunch::default(),
+            cuda_pullback: crate::CudaPullback::default(),
             cuda_map_compositions: Vec::new(),
             cuda_map_bodies: BTreeMap::new(),
         })
@@ -228,7 +232,9 @@ impl PureCallFamilies {
             observes_assertions => self.observes_assertions,
             cuda_maps => Value::from_serialize(&self.cuda_maps),
             cuda_inline_copy_bytes => self.cuda_inline_copy_bytes,
+            cuda_copy_unroll => self.cuda_copy_unroll,
             cuda_pair => Value::from_serialize(self.cuda_pair),
+            cuda_pullback => Value::from_serialize(&self.cuda_pullback),
             cuda_map_compositions => Value::from_serialize(&self.cuda_map_compositions),
             cuda_map_bodies => Value::from_serialize(&self.cuda_map_bodies),
             cooperative_scratch_cells => self.owners.iter()

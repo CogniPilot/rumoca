@@ -103,7 +103,7 @@ static __device__ bool {{ name }}_try_warp(RmcCudaFactorWorker* worker, const vo
 #endif
 {% endmacro %}
 
-{%- macro typed_copy(inline_bytes=0) -%}
+{%- macro typed_copy(inline_bytes=0, unroll=1) -%}
 /* Keep large typed copies as a counted walk. A sized memcpy here can
  * expand thousands of loads and stores into the caller's PTX. */
 RMC_UNUSED static __device__ RMC_NOINLINE void rmc_device_copy(void* destination, const void* source, size_t bytes) {
@@ -121,7 +121,7 @@ RMC_UNUSED static __device__ RMC_NOINLINE void rmc_device_copy(void* destination
     const size_t address_bits = (size_t)dst | (size_t)src;
 {% for width in [16, 8, 4] %}
     if ((address_bits & {{ width - 1 }}u) == 0) {
-#pragma unroll 1
+#pragma unroll {{ unroll }}
         while (bytes >= {{ width }}u) {
             memcpy(__builtin_assume_aligned(dst, {{ width }}),
                    __builtin_assume_aligned(src, {{ width }}), {{ width }}u);

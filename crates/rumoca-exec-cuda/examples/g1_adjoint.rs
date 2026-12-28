@@ -7,9 +7,13 @@
 
 mod action_targets;
 mod actor_regression;
+mod g1_plant;
 mod g1_sensitivity;
+mod training_cost;
+mod training_residency;
 
-use g1_sensitivity::{Batch, DIFF, INPUT, NQ, NU, NV, OUTPUT, Result, Rule, STATE, evaluate};
+use g1_plant::{DIFF, INPUT, NQ, NU, NV, OUTPUT, Result, Rule, STATE};
+use g1_sensitivity::{Batch, evaluate};
 use rumoca_exec_cuda::{CUmodule, CudaDriver};
 use std::{env, fs, path::Path};
 

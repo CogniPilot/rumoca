@@ -44,6 +44,12 @@ pub(super) struct Run {
     seed: u32,
     #[arg(long, value_enum, default_value_t = Replay::Original)]
     replay: Replay,
+    /// Reserve only FIFO rows reachable by this fresh run. Requires the original recipe.
+    #[arg(long)]
+    reachable_replay: bool,
+    /// Verify a native learner window against the reference's initial actor.
+    #[arg(long, value_name = "DIRECTORY")]
+    check_window: Option<PathBuf>,
     /// Local compiler used for shared histories and action-target diagnostics.
     #[arg(long, default_value = "rumoca")]
     compiler: PathBuf,
@@ -96,7 +102,31 @@ pub(super) fn compare_regression(
     native.seal(output)
 }
 
+// The pinned collector starts with a filled row and alternates two and
+// three writes before each update. Once filled, the 1,000-row ring wraps.
+fn filled_rows(completed: u64) -> u64 {
+    const CAPACITY: u64 = 1000;
+    (1 + 5 * completed.min(CAPACITY) / 2).min(CAPACITY)
+}
+
 impl Run {
+    fn replay_override(&self) -> Result<Option<u64>> {
+        if !self.reachable_replay && self.check_window.is_none() {
+            return Ok(None);
+        }
+        ensure!(
+            self.replay == Replay::Original
+                && !self.capture_targets
+                && !self.tracking_guidance
+                && !self.native.enabled()
+                && !self.trial.modified(),
+            "paired benchmarks require the unmodified joystick trainer and original snapshot layout"
+        );
+        Ok(self
+            .reachable_replay
+            .then(|| filled_rows(self.updates.into())))
+    }
+
     pub(super) fn invoke(&self, mut cmd: Command, dir: &Path, out: &Path) -> Result<()> {
         ensure!(
             !self.capture_targets || self.replay == Replay::Original,
@@ -149,6 +179,9 @@ impl Run {
             .arg(format!("run.updates={}", self.updates))
             .arg(format!("learner.num_envs={}", self.worlds))
             .arg(format!("learner.collector.envs={}", self.collectors));
+        if let Some(rows) = self.replay_override()? {
+            cmd.arg(format!("learner.collector.replay_steps={rows}"));
+        }
         self.trial.configure(&mut cmd);
         checked(&mut cmd)?;
         self.native.seal(out)?;
@@ -172,6 +205,7 @@ impl Run {
             Replay::Original if self.trial.modified() || self.tracking_guidance => {
                 "NablaPO policy experiment"
             }
+            Replay::Original if self.reachable_replay => "NablaPO with reachable replay allocation",
             Replay::Original => "NablaPO reference",
             Replay::Shared => "NablaPO with Rumoca replay",
             Replay::Check => "NablaPO with replay checks (diagnostic only)",
@@ -210,6 +244,12 @@ impl Run {
             "{title}, {} collectors, seed {}",
             self.collectors, self.seed
         );
+        if let Some(rows) = self.replay_override()? {
+            println!(
+                "Reserved {rows} of 1000 FIFO rows for {} updates",
+                self.updates
+            );
+        }
         self.trial.describe();
         let guide = out.join("tracking.py");
         if self.tracking_guidance {

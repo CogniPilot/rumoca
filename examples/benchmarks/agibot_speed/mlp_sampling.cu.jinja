@@ -42,6 +42,36 @@ extern "C" __global__ void mlp_noise_strided(
     }
 }
 
+// Each of these launches reserves one Philox vector per subsequence.
+// Discarding the low eight bits gives exactly representable draws in [0,1).
+extern "C" __global__ void mlp_uniform(
+    float *draws, unsigned seed, unsigned offset, unsigned count) {
+    const unsigned i=(blockIdx.x*blockDim.x+threadIdx.x)*4;
+    if(i>=count) return;
+    curandStatePhilox4_32_10_t rng;
+    curand_init(seed,i/4,offset,&rng);
+    const uint4 v=curand4(&rng);
+    draws[i]=float(v.x>>8)*0x1p-24f;
+    if(i+1<count) draws[i+1]=float(v.y>>8)*0x1p-24f;
+    if(i+2<count) draws[i+2]=float(v.z>>8)*0x1p-24f;
+    if(i+3<count) draws[i+3]=float(v.w>>8)*0x1p-24f;
+}
+
+// Replacement draws have their own subsequences so rejection does not
+// overlap another launch, including at non-power-of-two replay sizes.
+extern "C" __global__ void mlp_sample_rows(
+    unsigned *ids, unsigned seed, unsigned batch, unsigned count, unsigned rows) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=count || !rows) return;
+    curandStatePhilox4_32_10_t rng;
+    const auto lane=(1ull<<63) | (static_cast<unsigned long long>(batch)<<32) | i;
+    curand_init(seed,lane,0,&rng);
+    unsigned x=curand(&rng);
+    const unsigned threshold=(0u-rows)%rows;
+    while(x<threshold) x=curand(&rng);
+    ids[i]=x%rows;
+}
+
 // The pinned randperm uses the low bits of signed random integers followed
 // by an independent shuffle of each equal-key group. The full 24 x 32
 // transition buffer fits in one block, so no device-wide scratch is needed.

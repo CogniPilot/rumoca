@@ -147,6 +147,7 @@ pub(super) fn sources(root: &Path, output: &Path, msl: &Path, full: bool) -> Res
             "MathUtilities/fusedMultiplyAdd.mo",
             "ReinforcementLearning/package.mo",
             "ReinforcementLearning/DiscountedWindow.mo",
+            "ReinforcementLearning/ReplayHistory.mo",
             "LieGroups/package.mo",
             "LieGroups/SO3/package.mo",
             "LieGroups/SO3/Dcm/package.mo",

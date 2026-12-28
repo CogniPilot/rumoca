@@ -13,7 +13,6 @@ pub(super) struct Samples<'a, 'd> {
     pool: &'a mut Pool<'d>,
     dir: &'a Path,
     rows: u32,
-    completed: Ptr,
 }
 
 fn indices(values: &[f32], limit: u32, permutation: bool) -> Result<Vec<u8>> {
@@ -42,14 +41,11 @@ fn indices(values: &[f32], limit: u32, permutation: bool) -> Result<Vec<u8>> {
 
 impl<'a, 'd> Samples<'a, 'd> {
     pub(super) fn new(dir: &'a Path, pool: &'a mut Pool<'d>, rows: u32) -> Result<Self> {
-        let completed = pool.bytes(4)?;
-        pool.driver().copy_bytes_h2d(completed, &[0; 4])?;
-        Ok(Self {
-            pool,
-            dir,
-            rows,
-            completed,
-        })
+        Ok(Self { pool, dir, rows })
+    }
+
+    fn steps(&mut self) -> Result<Ptr> {
+        self.bytes(&0_u32.to_ne_bytes())
     }
 
     fn bytes(&mut self, bytes: &[u8]) -> Result<Ptr> {
@@ -89,15 +85,16 @@ impl<'a, 'd> Samples<'a, 'd> {
         })
     }
 
-    pub(super) fn actor(&mut self, actor: &Dense) -> Result<Batch> {
+    pub(super) fn actor(&mut self, actor: &Dense, reuse_pool: Option<u32>) -> Result<Batch> {
         let [goals, _, history, actions] = actor.dimensions();
         let rows = self.rows as usize;
         Ok(Batch {
+            reuse_pool,
             history: self.features("history_map", history)?,
             goals: self.features("goal_map", goals)?,
             ids: self.order("actor_ids", ACTOR_STEPS * ACTOR_BATCH, false)?,
             rates: self.positive("actor_rates", ACTOR_STEPS, true)?,
-            completed: self.completed,
+            completed: self.steps()?,
             weight: self.pool.bytes(4 * rows)?,
             paired: self.pool.bytes(4 * rows)?,
             target: self.pool.bytes(4 * rows * actions as usize)?,
@@ -111,7 +108,7 @@ impl<'a, 'd> Samples<'a, 'd> {
             features: self.pool.bytes(2 * self.rows as usize * CRITIC)?,
             ids: self.order("critic_ids", self.rows * EPOCHS, true)?,
             rates: self.positive("critic_rates", EPOCHS * MINIBATCHES, true)?,
-            completed: self.completed,
+            completed: self.steps()?,
             targets: self.pool.bytes(4 * self.rows as usize)?,
         })
     }

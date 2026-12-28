@@ -1,0 +1,88 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Tape and scheduling for FirstOrderPolicyOptimization.reverseWindow.
+   Only the Modelica operators evaluate the system, policy, and their VJPs. #}
+extern "C" __global__ void record_window(const float* lanes, const float* weights,
+    float* states, float* observations, float* actions, float* losses,
+    unsigned worlds, unsigned horizon) {
+    const unsigned w=blockIdx.x*blockDim.x+threadIdx.x;
+    if(w>=worlds) return;
+    const auto* lane=lanes+4*w;
+    float* state=states+9*(horizon+1)*w;
+    state[0]=0; state[1]=-lane[3]; state[2]=.8f;
+    for(int j=3;j<9;++j) state[j]=0;
+    unsigned count=0;
+    for(unsigned i=0;i<horizon;++i){
+        const unsigned r=w*horizon+i;
+        auto* obs=observations+r*8;
+        auto* action=actions+r*2;
+        losses[r*2]=losses[r*2+1]=0;
+        if(state[6]!=0) {
+            for(int j=0;j<9;++j) state[j+9]=state[j];
+            action[0]=action[1]=0;
+        } else {
+            const void* sense[]={lane,state};
+            void* dst[]={obs};
+            const void* infer[]={weights,obs};
+            void* choice[]={action};
+            const void* step[]={lane,state,action};
+            void* result[]={state+9};
+            if(RMC_TARGET_OBSERVE(sense,dst,nullptr) || RMC_TARGET_ACTOR(infer,choice,nullptr)
+                || RMC_TARGET_STEP(step,result,nullptr)) { losses[r*2]=NAN; return; }
+            ++count;
+        }
+        state+=9;
+    }
+    float seed[9]={};
+    for(unsigned i=count;i>0;--i) {
+        const unsigned r=w*horizon+i-1;
+        auto* s=states+9*(w*(horizon+1)+i-1);
+        const auto* obs=observations+r*8;
+        auto* bars=losses+r*2;
+        float prev[9], feedback[8], extra[9];
+        seed[7]-=1.f;
+        const void* step[]={lane,s,actions+r*2,seed};
+        void* back[]={nullptr,nullptr,prev,bars};
+        const void* act[]={weights,obs,bars};
+        void* next[]={nullptr,nullptr,feedback};
+        const void* sense[]={lane,s,feedback};
+        void* obsback[]={nullptr,nullptr,extra};
+        if(RMC_TARGET_STEP_VJP(step,back,nullptr) || RMC_TARGET_ACTOR_VJP(act,next,nullptr)
+            || RMC_TARGET_OBSERVE_VJP(sense,obsback,nullptr)){bars[0]=NAN;return;}
+        for(int j=0;j<9;++j) seed[j]=prev[j]+extra[j];
+    }
+}
+
+extern "C" __global__ void regress(const float* weights, const float* obs, const float* targets,
+    const float* mask, float* partials, unsigned rows) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    float g[75]={};
+    if(i<rows && mask[i]) {
+        float mean[2],seed[2];
+        const void* inputs[]={weights,obs+8*i,seed};
+        void* forward[]={mean};
+        void* reverse[]={nullptr,g,nullptr};
+        if(RMC_TARGET_ACTOR(inputs,forward,nullptr)) mean[0]=NAN;
+        for(int j=0;j<2;++j) seed[j]=mean[j]-targets[2*i+j];
+        if(RMC_TARGET_ACTOR_VJP(inputs,reverse,nullptr))g[0]=NAN;
+    }
+    for(unsigned j=0;j<75;++j){
+        float sum=rmc_block_sum(g[j]);
+        if(!threadIdx.x) partials[blockIdx.x*75+j]=sum;
+        __syncthreads();
+    }
+}
+
+extern "C" __global__ void fit(float* weights,float* first,float* second,
+    const float* partials, const Projection* info, unsigned blocks, float* age, float rate) {
+    const unsigned j=blockIdx.x;
+    float total=0;
+    for(unsigned i=threadIdx.x;i<blocks;i+=blockDim.x) total+=partials[75*i+j];
+    float gradient=rmc_block_sum(total);
+    if(threadIdx.x) return;
+    float step=++age[j];
+    float moment[]={weights[j],first[j],second[j]},next[3],count=info->active;
+    const void* inputs[]={moment,&gradient,&count,&step,&rate};
+    void* out[]={next};
+    if(info->error||!count||RMC_TARGET_UPDATE(inputs,out,nullptr)){weights[j]=NAN;return;}
+    weights[j]=next[0];first[j]=next[1];second[j]=next[2];
+}

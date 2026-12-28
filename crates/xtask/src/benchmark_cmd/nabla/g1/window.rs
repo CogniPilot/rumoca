@@ -2,6 +2,9 @@
 // Copyright 2026 CogniPilot Foundation.
 
 //! Checked open-loop and closed-loop returns and action gradients from the upstream trainer.
+pub(in crate::benchmark_cmd::nabla) mod actor;
+pub(in crate::benchmark_cmd::nabla) mod replay;
+
 use super::{Fields, checked_file, device_stamp, fields, hash, walking::check_engine};
 use crate::benchmark_cmd::{cuda_builds::checked, nabla::NABLAPO};
 use anyhow::{Context, Result, ensure};
@@ -55,8 +58,11 @@ fn layer_trace() -> PathBuf {
     adapter(true).with_file_name("joystick_layers.py")
 }
 
-fn parameters(widths: &[u64]) -> u64 {
-    widths.windows(2).map(|w| (w[0] + 1) * w[1]).sum()
+fn parameters(widths: &[usize]) -> u64 {
+    widths
+        .windows(2)
+        .map(|w| (w[0] as u64 + 1) * w[1] as u64)
+        .sum()
 }
 
 fn layout(n: u32, h: u32, policy: bool) -> Vec<(&'static str, u64)> {
@@ -77,11 +83,7 @@ fn layout(n: u32, h: u32, policy: bool) -> Vec<(&'static str, u64)> {
     ];
     if policy {
         fields.extend([
-            (
-                "actor_weights",
-                parameters(&[8, 2048, 1024, 512, 256, 32])
-                    + parameters(&[962, 2048, 1024, 512, 256, 29]),
-            ),
+            ("actor_weights", actor::count()),
             ("critic_weights", parameters(&[170, 256, 128, 1])),
             ("noise", 29 * rows),
             ("policy", 29 * rows),
@@ -95,8 +97,7 @@ fn layout(n: u32, h: u32, policy: bool) -> Vec<(&'static str, u64)> {
 
 fn learner_layout(n: u32, h: u32) -> Vec<(&'static str, u64)> {
     let rows = u64::from(n) * u64::from(h);
-    let actor =
-        parameters(&[8, 2048, 1024, 512, 256, 32]) + parameters(&[962, 2048, 1024, 512, 256, 29]);
+    let actor = actor::count();
     let critic = parameters(&[170, 256, 128, 1]);
     vec![
         ("actor_after", actor),

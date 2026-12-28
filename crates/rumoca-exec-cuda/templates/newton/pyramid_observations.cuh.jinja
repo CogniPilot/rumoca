@@ -165,4 +165,16 @@ extern "C" __global__ void __launch_bounds__(32)
     if(ok) ok=m.pull(tree,z[w],bar[w],direct[w],seed[w],lane);
     finishStage(ok,status,6);
 }
+extern "C" __global__ void __launch_bounds__(32)
+{{ model_name }}_saved_observe_reverse(const Sample* x,SavedStep* const* slot,const Observation* bar,
+                                     const Seed* direct,Seed* seed,int* status,unsigned tick) {
+    const int w=blockIdx.x,lane=threadIdx.x&31;
+    if(status[w]) return;
+    const auto& z=checkpoint(slot,tick).z;
+    __shared__ MotionReverse tree;
+    Motion m;
+    bool ok=m.sweep(tree,z,x[w].com,lane);
+    if(ok) ok=m.pull(tree,z,bar[w],direct[w],seed[w],lane);
+    finishStage(ok,status,6);
+}
 }

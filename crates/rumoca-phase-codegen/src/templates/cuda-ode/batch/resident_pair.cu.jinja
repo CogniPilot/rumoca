@@ -187,6 +187,8 @@ input{{ k }} + (size_t)i * {{ width }}u
 {%- if team and not cells and not cooperative %}
     {{- fail("A cooperative batch entry requires at least one checked Map that fits the deployment") }}
 {%- endif %}
+{# Interval kernels can call the proven pair without exposing an independent pair entry. #}
+{% if emit_pair_kernels|default(true) %}
 #if !defined({{ "RMC_CONSUMER_ONLY" if producer else "RMC_PRODUCER_ONLY" }})
 extern "C" __global__ void {% if minimum %}__launch_bounds__({{ pair_launch.threads[loop.index0] }},{{ minimum }}) {% endif %}{{ model_name }}_{{ "producer" if producer else "consumer" }}(
     {% for shape in pair_inputs %}const float* input{{ loop.index0 }}, {% endfor %}
@@ -269,4 +271,5 @@ extern "C" __global__ void {% if minimum %}__launch_bounds__({{ pair_launch.thre
     {% endif %}
 }
 #endif
+{% endif %}
 {%- endfor %}

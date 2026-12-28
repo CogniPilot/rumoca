@@ -2,11 +2,10 @@
 // Copyright 2026 CogniPilot Foundation.
 // Implicit reverse schedule adapted from NablaEngine, Copyright 2026 The NablaEngine Authors.
 // https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine/adjoint.py
-// A controller only carries the state and acceleration, never the solver
-// scratch. Reissue the producer on the backward pass for the same state.
 {% if pair_launch.threads != [32,32] or pair_launch.workers_per_world != [32,32] %}
 {{ fail("A sensitivity interval uses one cooperative warp per system and step") }}
 {% endif %}
+{% set reverse_plan = typed_pure_calls.cuda_pullback %}
 {% macro interval_bounds(stage) -%}
 {% set minimum = pair_launch.min_blocks_per_sm[stage] -%}
 __launch_bounds__(32{% if minimum %},{{ minimum }}{% endif %})
@@ -37,9 +36,15 @@ struct Dual {
 };
 extern "C" {
 // A stale module with different pointer slots must be rejected before launch.
+{% if reverse_plan.max_blocks_per_sm|default(0) %}
+__device__ __constant__ unsigned {{ model_name }}_pullback_max_blocks_per_sm = {{ reverse_plan.max_blocks_per_sm }}u;
+{% endif %}
 __device__ __constant__ unsigned {{ model_name }}_interval_layout[] = {
-    3, sizeof(Sample), sizeof(Step), sizeof(Seed), sizeof(Gradient), sizeof(Observation),
-    sizeof(Dual), sizeof(RmcExchange)
+    4, sizeof(Sample), sizeof(Step), sizeof(Seed), sizeof(Gradient), sizeof(Observation),
+    sizeof(Dual), sizeof(RmcExchange), {{ reverse_plan.max_span }}, {{ reverse_plan.timings|length }},
+{% for cost in reverse_plan.timings %}
+    {{ cost.worlds }}u, {{ cost.span }}u, {{ cost.duration_ns }}u,
+{% endfor %}
 };
 }
 
@@ -54,8 +59,18 @@ extern "C" __global__ void {{ interval_bounds(0) }}
     if(tick && status[blockIdx.x]) return;
     const auto& x=inputs[blockIdx.x];
     const int error=assemble(systems[blockIdx.x],x.q,x.v,x.u,&x.friction,x.com,mode!=0);
-    const bool failed=__any_sync(mask,error);
+    const int failed=__reduce_max_sync(mask,error);
     if(!threadIdx.x) status[blockIdx.x]=failed;
+}
+__device__ __forceinline__ void continueStep(Sample& next,const Sample& x,const Step& z,int lane) {
+    for(int i=lane;i<=n;i+=32) next.q[i]=z.next[i];
+    for(int i=lane;i<n;i+=32) {
+        next.v[i]=z.velocity()[i];
+        next.warm[i]=z.acceleration()[i];
+    }
+    if(lane<n-6) next.u[lane]=x.u[lane];
+    if(!lane) next.friction=x.friction;
+    if(lane<3) next.com[lane]=x.com[lane];
 }
 extern "C" __global__ void {{ interval_bounds(1) }}
 {{ model_name }}_step(const Sample* inputs,RmcExchange* systems,Step* steps,int* status,Sample* continuation) {
@@ -67,15 +82,89 @@ extern "C" __global__ void {{ interval_bounds(1) }}
     finishStage(!error,status,2);
     if(!continuation || __any_sync(mask,error)) return;
     __syncwarp();
-    auto& next=continuation[blockIdx.x];
-    const int lane=threadIdx.x;
-    for(int i=lane;i<=n;i+=32) next.q[i]=z.next[i];
-    for(int i=lane;i<n;i+=32) {
-        next.v[i]=z.velocity()[i];
-        next.warm[i]=z.acceleration()[i];
+    continueStep(continuation[blockIdx.x],x,z,threadIdx.x);
+}
+
+// The implicit derivative consumes the sign of the accepted residual
+// (HingeSensitivity.contactLoad). Record each group's predicates while
+// the row offsets are still in shared memory. Limits have just one row.
+constexpr int maxHits=Tree<RmcExchange>::contacts;
+constexpr int inlineHits=maxHits<8 ? maxHits : 8;
+struct alignas(16) SavedStep {
+    float h[packed],q[packed];
+    Step z;
+    float step;
+    unsigned limits,limitMask;
+    // The pair's two byte-sized shape indices, endpoint, pyramid bit
+    // and negative-residual mask. Store all tickets in solver order.
+    unsigned ticket[maxHits];
+    float mu[maxHits];
+    float geometry[13][inlineHits];
+
+    __device__ __forceinline__ void activeSet(const System& s,const RmcExchange& e,int lane) {
+        const unsigned negative=__ballot_sync(mask,lane<s.limits && s.residual[lane]<0);
+        if(!lane) {
+            limits=s.limits;
+            limitMask=negative;
+        }
+        for(int i=lane;i<maxHits;i+=32) {
+            const int g=s.limits+i;
+            const bool live=g<s.groups;
+            unsigned tag=0;
+            if(live) {
+                const Hit& hit=e.witness[g];
+                const int row=s.start[g];
+                tag=(hit.pair&65535u)|(hit.endpoint<<16)|(unsigned(s.edges[g]==4)<<18);
+                #pragma unroll
+                for(int j=0;j<4;++j)
+                    if(j<s.edges[g] && s.residual[row+j]<0) tag|=1u<<(19+j);
+            }
+            ticket[i]=tag;
+            mu[i]=live ? e.slot6[g] : 0;
+            if(i<inlineHits) {
+                #pragma unroll
+                for(int j=0;j<13;++j) geometry[j][i]=live ? e.witness[g].geometry[j] : 0;
+            }
+        }
     }
-    if(lane<n-6) next.u[lane]=x.u[lane];
-    if(!lane) next.friction=x.friction;
-    if(lane<3) next.com[lane]=x.com[lane];
+    __device__ __forceinline__ int contacts() const {return int(z.next[3*n+2]);}
+    __device__ __forceinline__ bool valid() const {
+        const float count=z.next[3*n+2], rows=z.next[3*n+3];
+        return limits<bodies && count>=0 && count<=maxHits && count==int(count)
+            && rows>=limits+count && rows<=limits+4*count && rows<=System::capacity
+            && rows==int(rows) && (int(rows)-int(limits)-int(count))%3==0;
+    }
+};
+extern "C" {
+__device__ __constant__ unsigned {{ model_name }}_checkpoint_layout[]={5,sizeof(SavedStep)};
+}
+// Publish one borrowed device pointer to a captured graph. Each launch
+// rebinds it on its own stream, ordered against the preceding submission.
+extern "C" __global__ void {{ model_name }}_bind(SavedStep** slot,SavedStep* address) {
+    if(!threadIdx.x && !blockIdx.x) *slot=address;
+}
+__device__ __forceinline__ SavedStep& checkpoint(SavedStep* const* slot,unsigned tick) {
+    return (*slot)[size_t(tick)*gridDim.x+blockIdx.x];
+}
+// Write both triangles directly into the caller's residual. The regular
+// step retains its local tape for consumers of the full interval.
+extern "C" __global__ void {{ interval_bounds(1) }}
+{{ model_name }}_record(const Sample* inputs,RmcExchange* systems,Step* steps,int* status,
+                       Sample* continuation,SavedStep* const* slot,unsigned tick) {
+    const int w=blockIdx.x,lane=threadIdx.x&31;
+    if(status[w]) return;
+    const auto& e=systems[w];
+    auto& z=steps[w];
+    auto& s=checkpoint(slot,tick);
+    const auto& x=inputs[w];
+    const int error=advance(e,x.q,x.v,x.warm,z.next,z.advanced,&s);
+    if(__any_sync(mask,error)) {
+        if(!lane) status[w]=2;
+        return;
+    }
+    __syncwarp();
+    if(continuation) continueStep(continuation[w],x,z,lane);
+    for(int j=lane;j<3*n+4;j+=32) s.z.next[j]=z.next[j];
+    for(int j=lane;j<n;j+=32) s.z.advanced[j]=z.advanced[j];
 }
 }
