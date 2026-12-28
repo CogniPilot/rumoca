@@ -6,7 +6,7 @@ use super::{
     MeIntegrationError, MeNumericalFailure, MeStepCandidate, Settings, accepted_step_roundoff,
     decay::Series,
     equations::{Equations, Failure, Source, Trial},
-    history::{Differences, History, Order, Step, Update},
+    history::{Differences, History, Order, Step},
     kernels,
     newton::{Newton, Problem},
     numerical, try_copy,
@@ -247,19 +247,8 @@ impl Method {
         if error > 1.0 {
             return Ok(error);
         }
-        let update = if step.order == Order::SECOND && self.rapid_origin == Some(self.history.time)
-        {
-            Update::AnchoredQuadratic
-        } else {
-            Update::Differences(step.order)
-        };
-        self.table.extend(
-            update,
-            solved,
-            delta,
-            &mut self.sample_state,
-            &mut self.sample_rate,
-        )?;
+        self.table
+            .extend(solved, delta, &mut self.sample_state, &mut self.sample_rate)?;
         let mid = self.history.time + 0.5 * step.h;
         calls.rhs(mid, &self.sample_state, &mut self.rhs)?;
         let defect = self.midpoint_defect(step.h).ok_or(Failure::NonFinite)?;

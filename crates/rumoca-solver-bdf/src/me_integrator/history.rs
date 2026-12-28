@@ -53,7 +53,7 @@ pub(super) struct Step {
 
 /// The initial quadratic has a known left derivative. Later polynomials
 /// are determined by the history of accepted states.
-pub(super) enum Update {
+enum Update {
     Differences(Order),
     AnchoredQuadratic,
 }
@@ -124,6 +124,7 @@ impl History {
     }
 
     pub(super) fn prepare(&self, step: Step, trial: &mut Differences) {
+        trial.update = Update::Differences(step.order);
         let order = step.order.index();
         let ratio = step.h / self.step_size;
         let transform = (step.h != self.step_size).then(|| regrid(order, ratio));
@@ -214,6 +215,7 @@ pub(super) struct Differences {
     pub(super) prediction: Vec<f64>,
     pub(super) harmonic: Vec<f64>,
     rows: Vec<Row>,
+    update: Update,
 }
 
 fn predict(row: &Row, order: usize) -> (f64, f64) {
@@ -230,6 +232,7 @@ impl Differences {
             prediction: vec![0.0; width],
             harmonic: vec![0.0; width],
             rows: vec![Row::default(); width],
+            update: Update::Differences(Order::FIRST),
         }
     }
 
@@ -243,6 +246,7 @@ impl Differences {
         rate: &[f64],
         probe_rate: &[f64],
     ) -> bool {
+        self.update = Update::AnchoredQuadratic;
         for (i, row) in self.rows.iter_mut().enumerate() {
             row.fill(0.0);
             row[0] = origin[i];
@@ -259,13 +263,12 @@ impl Differences {
     /// polynomial and its derivative for the independent ODE defect check.
     pub(super) fn extend(
         &mut self,
-        update: Update,
         states: &[f64],
         delta: &[f64],
         midpoint: &mut [f64],
         midpoint_rate: &mut [f64],
     ) -> Trial<()> {
-        let order = match update {
+        let order = match self.update {
             Update::Differences(order) => order,
             Update::AnchoredQuadratic => Order::SECOND,
         };
@@ -278,7 +281,7 @@ impl Differences {
             for j in (1..=k).rev() {
                 row[j] += row[j + 1];
             }
-            if let Update::AnchoredQuadratic = update {
+            if let Update::AnchoredQuadratic = self.update {
                 [row[2]] = kernels::anchored_curvature([row[2], delta[i]]);
             }
             row[0] = states[i];

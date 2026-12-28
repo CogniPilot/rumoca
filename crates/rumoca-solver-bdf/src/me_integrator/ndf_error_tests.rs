@@ -6,6 +6,31 @@ use super::{
 use std::cell::Cell;
 
 #[test]
+fn quadratic_start_keeps_a_stationary_left_endpoint_after_correction() {
+    // At x(0) = 0, x' = t - 100 x starts at rest and then increases.
+    // The Euler probe sees only t. A quadratic matching the initial
+    // tangent and the corrected endpoint has x(h/4) = x(h)/16.
+    let mut test = Experiment::new(
+        Scalar(|t, x| t - 100.0 * x, -100.0),
+        0.001,
+        1e-7,
+        &[0.0],
+        &[vec![0]],
+    );
+    let point = test.advance(0.001).unwrap();
+    let h = point.accepted_time();
+    let end = point.accepted_states()[0];
+    assert_eq!(test.method.next.order, Order::SECOND);
+    assert!(end > 0.0);
+    assert!(test.sample(h / 100.0)[0] > 0.0);
+    let quarter = test.sample(h / 4.0)[0];
+    assert!(
+        (16.0 * quarter - end).abs() < 1e-12 * end,
+        "{quarter} {end}"
+    );
+}
+
+#[test]
 fn native_bdf_first_order_accepts_correction_inside_ndf_budget() {
     let h = 0.0016;
     let mut test = scalar(|_, x| -x, -1.0, h, 1.0);
