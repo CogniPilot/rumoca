@@ -44,6 +44,16 @@ package PolicyWindow "Continuous policy inputs and local pullbacks during a roll
     total := previous+linearization[1]*linearization[2];
   end pull;
 
+
+  function average "Exponential moving average of one parameter after an optimizer update"
+    input Real previous;
+    input Real current;
+    input Real decay(min=0,max=1);
+    output Real averaged;
+  algorithm
+    averaged := decay*previous+(1-decay)*current;
+  end average;
+
   annotation(Documentation(info="<html>
 <p>The actor consumes a finite history of sensor frames. A frame can influence
 many later actions, so each reverse step adds a contribution to the history

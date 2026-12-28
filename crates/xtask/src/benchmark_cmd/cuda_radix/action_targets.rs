@@ -76,7 +76,7 @@ impl Stage {
             },
             Self::Regression => Program {
                 model: "FitOperators",
-                files: &["ActorFit.mo", "Adam.mo", "PolicyWindow.mo"],
+                files: &["ActorFit.mo", "Adam.mo", "PolicyWindow.mo", "ValueFit.mo"],
                 binding: "fit_operators.cuh",
                 ports: "regression_ports.cuh.jinja",
                 cubin: "fit.cubin",

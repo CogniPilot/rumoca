@@ -16,6 +16,7 @@ use super::{
     graph::{Forward, Plan},
     network::{Activation, Network},
 };
+use super::{storage::Storage as TapeStorage, value::Value};
 use partition::Partition;
 use rumoca_exec_cuda::CudaKernelArgument::{Address as A, Unsigned as U};
 
@@ -51,7 +52,7 @@ struct LayerBuffers {
 }
 
 pub(crate) struct Dense {
-    network: Network,
+    pub(crate) network: Network,
     rows: u32,
     pub(crate) params: Ptr,
     packed: Ptr,
@@ -70,6 +71,36 @@ impl Dense {
         rows: u32,
         state: Ptr,
         schedule: &schedule::Schedule,
+        alloc: impl FnMut(usize) -> Result<Ptr>,
+    ) -> Result<Self> {
+        Self::allocate(network, rows, state, schedule, None, alloc)
+    }
+
+    pub(crate) fn for_fit(
+        network: &Network,
+        storage: &TapeStorage<Value>,
+        schedule: &schedule::Schedule,
+        alloc: impl FnMut(usize) -> Result<Ptr>,
+    ) -> Result<Self> {
+        if storage.schedule.recompute || network.layers.len() != storage.tape.len() {
+            return Err("value training requires an activation tape".into());
+        }
+        Self::allocate(
+            network.clone(),
+            storage.schedule.batch,
+            storage.state,
+            schedule,
+            Some(storage),
+            alloc,
+        )
+    }
+
+    fn allocate(
+        network: Network,
+        rows: u32,
+        state: Ptr,
+        schedule: &schedule::Schedule,
+        training: Option<&TapeStorage<Value>>,
         mut alloc: impl FnMut(usize) -> Result<Ptr>,
     ) -> Result<Self> {
         network.check(rows, rows)?;
@@ -84,7 +115,7 @@ impl Dense {
                 Bfloat
             };
             let split = Partition::new(schedule, rows, l.outputs, l.inputs, false, &mut alloc)?;
-            let backward = if i >= network.decoder {
+            let backward = if training.is_none() && i >= network.decoder {
                 Partition::new(schedule, rows, l.inputs, l.outputs, true, &mut alloc)?
             } else {
                 None
@@ -94,8 +125,13 @@ impl Dense {
             } else {
                 Bfloat
             };
-            let input = alloc(input_type.bytes() as usize * (rows * l.inputs) as usize)?;
-            let slope = if i >= network.decoder && i + 1 < network.layers.len() {
+            let input = match training {
+                Some(tape) if input_type == Bfloat => tape.tape[i].input,
+                _ => alloc(input_type.bytes() as usize * (rows * l.inputs) as usize)?,
+            };
+            let slope = if let Some(tape) = training {
+                tape.tape[i].slope
+            } else if i >= network.decoder && i + 1 < network.layers.len() {
                 alloc(4 * (rows * l.outputs) as usize)?
             } else {
                 0
@@ -116,8 +152,16 @@ impl Dense {
             0
         };
         Ok(Self {
-            params: alloc(4 * network.parameters as usize)?,
-            packed: alloc(2 * network.parameters as usize)?,
+            params: if let Some(t) = training {
+                t.params
+            } else {
+                alloc(4 * network.parameters as usize)?
+            },
+            packed: if let Some(t) = training {
+                t.packed
+            } else {
+                alloc(2 * network.parameters as usize)?
+            },
             lifted,
             product: alloc(bytes)?,
             delta: alloc(bytes)?,
@@ -127,6 +171,32 @@ impl Dense {
             layers,
             state,
         })
+    }
+
+    /// Reuse the observation sweep for the value fit. Keep the input to
+    /// scalar readouts wide through the dot, rounding only for the adjoint.
+    pub(crate) fn predict(&self, plan: &mut Plan<'_>, store: &TapeStorage<Value>) -> Result<()> {
+        self.pack(plan)?;
+        if self.layers[0].input_type == Float {
+            let size = self.rows * self.network.layers[0].inputs;
+            plan.map(
+                "fit_lift",
+                size,
+                vec![A(store.tape[0].input), A(self.input()), U(size)],
+            )?;
+        }
+        self.forward(plan, store.prediction, false)?;
+        for (i, layer) in self.layers.iter().enumerate().skip(1) {
+            if layer.input_type == Float {
+                let size = self.rows * self.network.layers[i].inputs;
+                plan.map(
+                    "fit_cast",
+                    size,
+                    vec![A(layer.input), A(store.tape[i].input), U(size)],
+                )?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn count(&self) -> usize {

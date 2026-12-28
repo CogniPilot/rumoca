@@ -8,9 +8,11 @@
 #![allow(unsafe_code)]
 
 mod blas;
+mod difference;
 mod graph;
 mod network;
 mod probe;
+mod reflection;
 mod sample;
 mod storage;
 mod train;

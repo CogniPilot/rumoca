@@ -5,6 +5,7 @@
 //! exogenous draws and credit assignments. Recompute the four-tick tape for each
 //! reverse interval, bounding device memory independently of solver iteration count.
 mod policy;
+mod update;
 use super::{
     Batch, NU, Result, Rule,
     cycle::{Ports, verify_layout},
@@ -16,6 +17,7 @@ use crate::actor_regression::{graph::Plan, rollout::schedule::Schedule};
 use policy::Policy;
 use rumoca_exec_cuda::{CUdeviceptr as Ptr, CUmodule, CUstream, CudaDriver, CudaGraph};
 use std::{ffi::OsString, path::Path};
+use update::Learner;
 
 const SNAP: usize = 304;
 const DRAWS: usize = 104;
@@ -33,6 +35,7 @@ struct Window<'d> {
     interval: Interval<'d>,
     stages: Vec<Ports>,
     policy: Option<Policy>,
+    learner: Option<Learner>,
     pre: Ptr,
     restart_obs: Ptr,
     states: Ptr,
@@ -83,6 +86,7 @@ impl<'d> Window<'d> {
         }
         Ok(Self {
             policy: None,
+            learner: None,
             pre: pool.rows(4 * (h + 1) * CRITIC)?,
             restart_obs: pool.rows(4 * CRITIC)?,
             states: pool.rows(4 * (h + 1) * SNAP)?,
@@ -284,6 +288,10 @@ impl<'d> Window<'d> {
         // SAFETY: The graph borrows the window. Its graph, allocations and
         // both checked modules are live until the synchronized status read.
         unsafe { graph.enqueue(CUstream::null())? };
+        self.status()
+    }
+
+    fn status(&self) -> Result<()> {
         let mut flags = vec![255; 4 * self.pool.worlds()];
         self.pool.driver().copy_bytes_d2h(&mut flags, self.error)?;
         for (lane, word) in flags.as_chunks::<4>().0.iter().enumerate() {
@@ -355,10 +363,9 @@ impl<'d> Window<'d> {
         )
     }
 
-    fn check(&self, dir: &Path) -> Result<()> {
+    fn check(&self, dir: &Path, graph: &CudaGraph<'_>) -> Result<()> {
         self.load(dir)?;
-        let graph = self.graph()?;
-        self.launch(&graph)?;
+        self.launch(graph)?;
         let h = self.stages.len();
         let credit = self.fetch(self.last(self.credit, CREDIT, h - 1)?, CREDIT)?;
         let loss = credit
@@ -402,7 +409,7 @@ impl<'d> Window<'d> {
         let gradient = self.fetch(self.gradient, h * NU)?;
         ok &= compare(dir, "gradient", &gradient, NU, &[("actions", NU)])?;
         ok &= self.end_state(dir, &final_state, &metrics)?;
-        self.launch(&graph)?;
+        self.launch(graph)?;
         Batch::same_bits(&gradient, &self.fetch(self.gradient, h * NU)?)?;
         Batch::same_bits(&metrics, &self.fetch(self.metrics, h * METRICS)?)?;
         Batch::same_bits(
@@ -440,10 +447,12 @@ pub(crate) fn run(
     let module = driver.load_cubin(Path::new(&physics))?;
     let mut w = Window::new(driver, module, task, n, h)?;
     let dir = Path::new(&dir);
+    let mut repeats = 0u32;
     if let Some(fit) = args.next() {
         let target = args.next().ok_or("missing target module")?;
         let library = args.next().ok_or("missing BLAS library")?;
         let table = args.next().ok_or("missing policy deployment")?;
+        let deployment = Schedule::read(Path::new(&table))?;
         w.policy = Some(Policy::new(
             &mut w.pool,
             h,
@@ -451,11 +460,30 @@ pub(crate) fn run(
             driver.load_cubin(Path::new(&fit))?,
             driver.load_cubin(Path::new(&target))?,
             Path::new(&library),
-            &Schedule::read(Path::new(&table))?,
+            &deployment,
         )?);
+        if let Some(flag) = args.next() {
+            if flag != "--update" {
+                return Err("expected --update".into());
+            }
+            repeats = args
+                .next()
+                .ok_or("missing repeat count")?
+                .to_string_lossy()
+                .parse()?;
+            if repeats > 1000 {
+                return Err("too many timing samples".into());
+            }
+            w.learner = Some(Learner::new(&mut w, dir, Path::new(&library), &deployment)?);
+        }
     }
     if args.next().is_some() {
         return Err("unexpected window argument".into());
     }
-    w.check(dir)
+    let graph = w.graph()?;
+    w.check(dir, &graph)?;
+    if let Some(ref learner) = w.learner {
+        learner.run(&w, dir, &graph, repeats)?;
+    }
+    Ok(())
 }

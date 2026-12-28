@@ -25,15 +25,15 @@ const PROJECTION: usize = 28;
 
 pub(super) struct Policy {
     pub(super) fit: CUmodule,
-    target: CUmodule,
+    pub(super) target: CUmodule,
     pub(super) blas: Blas,
     state: Ptr,
     projection: Ptr,
-    actor: Dense,
-    critic: Dense,
+    pub(super) actor: Dense,
+    pub(super) critic: Dense,
     noise: Ptr,
-    nominal: Ptr,
-    norm: Ptr,
+    pub(super) nominal: Ptr,
+    pub(super) norm: Ptr,
     scale: Ptr,
     slope: Ptr,
     raw: Ptr,
@@ -59,7 +59,7 @@ impl Policy {
         schedule: &Schedule,
     ) -> Result<Self> {
         let n = u32::try_from(pool.worlds())?;
-        verify_layout(pool.driver(), fit, "rmc_policy_layout", &[5, 2, FIT_STATE])?;
+        verify_layout(pool.driver(), fit, "rmc_policy_layout", &[6, 2, FIT_STATE])?;
         verify_layout(
             pool.driver(),
             target,
@@ -132,10 +132,14 @@ impl Policy {
             driver.copy_h2d(net.params, &read(dir, name, net.count())?)?;
         }
         driver.copy_h2d(self.noise, &read(dir, "noise", rows * NU)?)?;
+        driver.copy_h2d(self.norm, &Self::initial_norm())?;
+        Ok(())
+    }
+
+    pub(super) fn initial_norm() -> [f32; 2 * CRITIC] {
         let mut init = [0f32; 2 * CRITIC];
         init[CRITIC..].fill(1.);
-        driver.copy_h2d(self.norm, &init)?;
-        Ok(())
+        init
     }
 
     pub(super) fn begin(&self, plan: &mut Plan<'_>, w: &Window<'_>) -> Result<()> {
@@ -218,6 +222,11 @@ impl Policy {
         remat: bool,
     ) -> Result<()> {
         let [goals, latent, history, actions] = self.actor.dimensions();
+        let (frames, commands) = if remat {
+            (0, 0)
+        } else {
+            w.learner.as_ref().map_or((0, 0), |l| l.observations())
+        };
         let age = w.last(w.states, SNAP, t)? + 4 * 209;
         plan.map(
             "fit_policy_inputs",
@@ -238,6 +247,8 @@ impl Policy {
                 U(CRITIC as u32),
                 U(goals),
                 A(self.state),
+                A(frames),
+                A(commands),
             ],
         )?;
         if remat {
@@ -376,12 +387,17 @@ impl Policy {
         Ok(matched)
     }
 
-    pub(super) fn check(&self, w: &Window<'_>, dir: &Path) -> Result<bool> {
+    pub(super) fn status(&self, w: &Window<'_>) -> Result<()> {
         let mut flags = [0u8; FIT_STATE];
         w.pool.driver().copy_bytes_d2h(&mut flags, self.state)?;
         if flags[FIT_STATE - 4..] != [0; 4] {
             return Err(format!("policy operator failed {flags:?}").into());
         }
+        Ok(())
+    }
+
+    pub(super) fn check(&self, w: &Window<'_>, dir: &Path) -> Result<bool> {
+        self.status(w)?;
         let h = w.stages.len();
         let mut ok = compare(
             dir,

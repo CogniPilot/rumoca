@@ -141,7 +141,7 @@ extern "C" __global__ void fit_parameter_gradient(
     float* gradient, unsigned weights, unsigned biases, unsigned tiles) {
     unsigned i = blockIdx.x*blockDim.x + threadIdx.x;
     if (i < weights) {
-        gradient[i] = __bfloat162float(first[i]) + __bfloat162float(second[i]);
+        gradient[i] = __bfloat162float(first[i]) + (second ? __bfloat162float(second[i]) : 0.0f);
     } else if (i < weights+biases) {
         float total = 0.0f;
         for (unsigned k = 0; k < tiles; ++k) total += partial[k*biases+i-weights];
@@ -208,7 +208,7 @@ static_assert(sizeof(FitState) == 6*sizeof(unsigned));
 // Rollout ports share the activation, packed weights and matrix products
 // with regression. The adjoint here is with respect to observations only.
 extern "C" {
-__device__ __constant__ unsigned rmc_policy_layout[] = {5,sizeof(Packed),sizeof(FitState)};
+__device__ __constant__ unsigned rmc_policy_layout[] = {6,sizeof(Packed),sizeof(FitState)};
 }
 
 __device__ __forceinline__ float fit_add(
@@ -230,11 +230,16 @@ extern "C" __global__ void fit_init_window(
 extern "C" __global__ void fit_policy_inputs(
     const float* goals, const float* frames, const float* age, Packed* encoder, Packed* decoder,
     unsigned t, unsigned rows, unsigned features, unsigned stride, unsigned history,
-    unsigned channels, unsigned latent, unsigned goalsStride, unsigned goalsWidth, FitState* state) {
+    unsigned channels, unsigned latent, unsigned goalsStride, unsigned goalsWidth, FitState* state,
+    Packed* savedFrames, Packed* savedGoals) {
     const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
     if (i>=rows*features) return;
     const unsigned r=i/features, col=i%features;
-    if (col<goalsWidth) encoder[r*goalsWidth+col]=__float2bfloat16(goals[r*goalsStride+col]);
+    if (col<goalsWidth) {
+        const Packed g=__float2bfloat16(goals[r*goalsStride+col]);
+        encoder[r*goalsWidth+col]=g;
+        if (savedGoals) savedGoals[(t*rows+r)*goalsWidth+col]=g;
+    }
     const float count=age[r*stride];
     if (!(count>=0 && count<=t && unsigned(count)==count)) {
         atomicOr(&state->error,8u);
@@ -243,6 +248,7 @@ extern "C" __global__ void fit_policy_inputs(
     const unsigned lag=min(unsigned(count),history-1-col/channels);
     const float x=frames[((t-lag)*rows+r)*stride+col%channels];
     decoder[r*(latent+features)+latent+col]=__float2bfloat16(x);
+    if (savedFrames) savedFrames[t*rows*features+i]=__float2bfloat16(x);
 }
 
 extern "C" __global__ void fit_history_bar(
@@ -312,7 +318,7 @@ extern "C" __global__ void fit_normalize(
     if (RMC_FIT_NORM(in,out,nullptr) || !isfinite(pair[0])) atomicOr(&state->error,32u);
     if (bytes==4) static_cast<float*>(inputs)[i]=pair[0];
     else static_cast<Packed*>(inputs)[i]=__float2bfloat16(pair[0]);
-    slope[i]=pair[1];
+    if (slope) slope[i]=pair[1];
 }
 
 extern "C" __global__ void fit_bound(
@@ -383,4 +389,79 @@ extern "C" __global__ void fit_join(
     for (unsigned p=1; p<pieces; ++p)
         x=fit_add(partials[p*size+i],1,x,state);
     result[i]=x;
+}
+
+{# Both fits consume observations saved on device by the rollout. Each lane
+   owns one recurrence. Norm updates follow all the value minibatches. #}
+extern "C" __global__ void fit_returns(
+    const float* metrics, float* targets, float* symmetry, unsigned worlds, unsigned horizon,
+    unsigned width, float gamma, float lambda, FitState* state) {
+    const unsigned lane=blockIdx.x*blockDim.x+threadIdx.x;
+    if (lane>=worlds) return;
+    float next=metrics[((horizon-1)*worlds+lane)*width+3];
+    for (unsigned t=horizon; t>0; --t) {
+        const unsigned i=(t-1)*worlds+lane;
+        const float* point=metrics+i*width;
+        const bool terminal=point[1]!=0.0f, reset=point[2]!=0.0f;
+        const void* in[]={point,point+3,&next,&terminal,&reset,&gamma,&lambda};
+        void* out[]={targets+i};
+        if (RMC_FIT_RETURN(in,out,nullptr) || !isfinite(targets[i])) atomicOr(&state->error,1u);
+        symmetry[i]=point[4];
+        next=targets[i];
+    }
+}
+
+extern "C" __global__ void fit_pick(
+    const Packed* features, const unsigned* ids, Packed* dst, unsigned rows, unsigned width) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i<rows*width) dst[i]=features[ids[i/width]*width+i%width];
+}
+
+extern "C" __global__ void fit_value(
+    const float* prediction, const float* targets, const unsigned* ids, unsigned rows,
+    float* loss, float* seed, FitState* state) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=rows) return;
+    const int64_t batch=rows;
+    const void* in[]={&batch,prediction+i,targets+ids[i]};
+    float pair[2]={};
+    void* out[]={pair};
+    if (RMC_FIT_VALUE(in,out,nullptr) || !isfinite(pair[1])) atomicOr(&state->error,2u);
+    loss[i]=pair[0];
+    seed[i]=pair[1];
+}
+
+extern "C" __global__ void fit_average(
+    const float* params, float* average, float decay, unsigned size, FitState* state) {
+    const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=size) return;
+    const void* in[]={average+i,params+i,&decay};
+    float y=0;
+    void* out[]={&y};
+    if (RMC_FIT_AVERAGE(in,out,nullptr) || !isfinite(y)) atomicOr(&state->error,4u);
+    average[i]=y;
+}
+
+extern "C" __global__ void fit_statistics(
+    const float* observations, float* stats, unsigned rows, unsigned width,
+    float rate, float floorVariance, FitState* state) {
+    const unsigned col=blockIdx.x;
+    float a=0, b=0;
+    for (unsigned j=threadIdx.x; j<rows; j+=blockDim.x) {
+        float v=observations[j*width+col];
+        a+=v;
+        b+=v*v;
+    }
+    const float total=rmc_block_sum(a);
+    __syncthreads();
+    const float squares=rmc_block_sum(b);
+    if (threadIdx.x) return;
+    const int64_t n=rows;
+    const void* in[]={stats+col,stats+width+col,&total,&squares,&n,&rate,&floorVariance};
+    float pair[2]={};
+    void* out[]={pair};
+    if (RMC_FIT_STATS(in,out,nullptr) || !isfinite(pair[0]) || !isfinite(pair[1]))
+        atomicOr(&state->error,8u);
+    stats[col]=pair[0];
+    stats[width+col]=pair[1];
 }

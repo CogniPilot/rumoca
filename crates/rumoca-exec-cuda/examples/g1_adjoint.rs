@@ -5,6 +5,7 @@
 //! with independent perturbations. Keep the Newton warm start fixed.
 #![allow(unsafe_code)]
 
+mod action_targets;
 mod actor_regression;
 mod g1_sensitivity;
 

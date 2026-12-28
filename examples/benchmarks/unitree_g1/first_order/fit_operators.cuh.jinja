@@ -3,6 +3,17 @@
 {%- set real_format = "binary32" %}
 {%- set prefix = "RMC_FIT" %}
 {{ contract_expm1(prefix, real_format) }}
+{# Disambiguate pure operators with the same scalar ABI before binding them. #}
+{%- set operation_sequences = {
+    "ACTION": ["load", "load", "load", "binary", "binary", "store"],
+    "AVERAGE": ["load", "load", "load", "binary", "constant", "convert", "binary", "binary", "binary",
+        "store"],
+    "CORRECTIONS": ["load", "load", "load", "constant", "constant", "constant", "compare", "binary",
+        "select", "fold", "convert", "binary", "binary", "select", "fold", "binary", "construct_aggregate",
+        "store"],
+    "VALUE": ["load", "load", "load", "binary", "constant", "constant", "binary", "convert", "binary",
+        "convert", "binary", "binary", "construct_aggregate", "store"]
+} %}
 {%- set signatures = [
     ("AFFINE", ["real"], [[2]], "real", [2], false),
     ("ACT", ["real","real","integer"], [[],[],[]], "real", [2], false),
@@ -15,5 +26,9 @@
     ("NORM", ["real","real","real","real","real"], [[],[],[],[],[]], "real", [2], false),
     ("BOUND", ["real","real"], [[],[]], "real", [2], false),
     ("ACTION", ["real","real","real"], [[],[],[]], "real", [], false),
-    ("PULL", ["real","real"], [[2],[]], "real", [], false)
+    ("PULL", ["real","real"], [[2],[]], "real", [], false),
+    ("AVERAGE", ["real","real","real"], [[],[],[]], "real", [], false),
+    ("RETURN", ["real","real","real","boolean","boolean","real","real"], [[],[],[],[],[],[],[]], "real", [], false),
+    ("VALUE", ["integer","real","real"], [[],[],[]], "real", [2], false),
+    ("STATS", ["real","real","real","real","integer","real","real"], [[],[],[],[],[],[],[]], "real", [2], false)
 ] %}

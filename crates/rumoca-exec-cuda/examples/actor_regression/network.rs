@@ -29,7 +29,7 @@ impl Layer {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Network {
     pub(super) layers: Vec<Layer>,
     pub(super) parameters: u32,

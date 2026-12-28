@@ -395,6 +395,52 @@ With the same seed 20261228, shorter four-interval runs at 4, 16, 64,
 states bitwise. The largest relative L2 error of the action gradients
 across those short runs was 7.56e-6.
 
+### Compare one complete policy and value update on fixed inputs
+
+Build the four modules as above. Use a fresh output directory for the
+reference. Both commands check the same horizon, seed, device, physics
+configuration and file hashes before reporting a measurement.
+
+```bash
+for n in 1 2048
+do
+    cargo xtask verify nabla "$NABLAPO" "$out/update-$n" --python "$NABLAPO_PY" \
+        joystick-window --policy --update --worlds "$n" --horizon 64 \
+        --seed 20261228 --timing-repeats 7
+    cargo xtask "${task[@]}" --replay --interval-cubin "$out/step/adjoint.cubin" \
+        --window-reference "$out/update-$n" --worlds "$n" \
+        --policy-modules "$out/regression/fit.cubin" "$out/projection/targets.cubin" "$CUBLAS" \
+        --update --timing-repeats 7
+done
+```
+
+Each timed sample starts from the same policy, initial states and empty
+Adam moments. It includes a feedback window, the action gradient through
+all physics steps, target projection, eight actor minibatches of 16,384
+samples, five critic epochs of four minibatches, policy averaging and
+observation statistics. At one world the actor still processes 131,072
+examples with replacement. The number of transitions is only 64.
+
+The native graph takes exogenous samples, reflection maps, learning rates
+and minibatch indices from the reference. It computes the actions, targets,
+gradients and parameters on device. It checks the live mask exactly. It
+compares returns, normalizer state, losses, optimizer moments and **changes**
+in weights, including the moving average. The relative L2 tolerances are
+0.0001 for targets and normalizer, 0.001 for losses and 0.01 for parameter
+changes and moments. The scalar critic readout consumes the last hidden
+activation in FP32. Rounding it to BF16 before the dot changed the
+single-world critic loss beyond tolerance.
+
+The reference writes `timing.tsv` and the CUDA runner prints
+`repeat=… elapsed_ns=…`. Use the median synchronized wall time after
+warmup. Divide worlds times horizon by elapsed seconds for control
+transitions per second. Neither measurement includes code generation,
+fixture I/O, graph capture or validation. The reference still computes
+its random samples, permutations and quality diagnostics. Rumoca replays
+the samples and omits the quality diagnostics. Neither run collects
+a replay buffer or continues to a second learned policy. Measure those
+costs and validate learning curves before reporting training speed.
+
 ## What changes
 
 Each collector retains 1,000 states. Each state observes a sliding window

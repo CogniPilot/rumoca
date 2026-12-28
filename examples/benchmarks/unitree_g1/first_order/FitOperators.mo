@@ -14,6 +14,11 @@ model FitOperators "Activation, regression and optimization around batched matri
   input Real signal=0, mean=0, variance=1, limit=10, draw=0, deviation=0;
   input Real linearization[2]={0,1}, previous=0;
   output Real feature[2], bounded[2], action, pulled;
+  input Boolean terminated=false, reset=false;
+  input Real reward=0, bootstrap=0, following=0, gamma=0.99, lambda=0.95;
+  input Real decay=0, total=0, floorVariance=1e-6;
+  input Integer batch=1;
+  output Real averaged, returnTarget, valueError[2], stats[2];
 equation
   affine = ActorFit.activationInput({product,bias});
   negative = ActorFit.exponentialMinusOne(affine[2]);
@@ -27,4 +32,8 @@ equation
   bounded = PolicyWindow.bounded(signal,limit);
   action = PolicyWindow.explore(prediction,deviation,draw);
   pulled = PolicyWindow.pull(linearization,previous);
+  averaged = PolicyWindow.average(previous,value,decay);
+  returnTarget = ValueFit.lambdaReturn(reward,bootstrap,following,terminated,reset,gamma,lambda);
+  valueError = ValueFit.objective(batch,prediction,target);
+  stats = ValueFit.updateStatistics(mean,variance,total,sumSquares,batch,rate,floorVariance);
 end FitOperators;

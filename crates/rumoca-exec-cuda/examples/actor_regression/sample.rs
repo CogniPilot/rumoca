@@ -40,12 +40,7 @@ fn map(path: &Path, width: u32) -> Result<Vec<u8>> {
     if !tail.is_empty() || perm.len() != width as usize {
         return Err("wrong reflection width".into());
     }
-    for (i, &target) in perm.iter().enumerate() {
-        let j = target.unsigned_abs();
-        if j == 0 || j > width || perm[j as usize - 1] != (i as i32 + 1) * target.signum() {
-            return Err("expected signed involution for mirror input".into());
-        }
-    }
+    super::reflection::check_mirror(&perm)?;
     Ok(bytes)
 }
 
@@ -176,6 +171,7 @@ impl Sample {
                 full_adjoint,
                 recompute,
             },
+            None,
         )
     }
 

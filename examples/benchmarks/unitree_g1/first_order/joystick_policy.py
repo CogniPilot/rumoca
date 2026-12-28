@@ -27,7 +27,7 @@ def parameters(layers):
     return jnp.concatenate([x.reshape(-1) for w, b in layers for x in (w, b)])
 
 
-def run(env, physics, cfg, n, horizon, seed):
+def run(env, physics, cfg, n, horizon, seed, observe=None):
     learner = cfg.learner
     c = learner.critic
     spec = actor_spec_for(env, cfg)
@@ -62,8 +62,12 @@ def run(env, physics, cfg, n, horizon, seed):
 
     jax_ffi.read_diagnostics()
     zero = jnp.zeros((horizon, n, env.nu))
-    (value, (last, outs)), gradient = jax.jit(jax.value_and_grad(loss, has_aux=True))(
-        zero, policy, value_net, initial, restart, k3)
+    window_grad = jax.jit(jax.value_and_grad(loss, has_aux=True))
+
+    def replay():
+        return window_grad(zero, policy, value_net, initial, restart, k3)
+
+    (value, (last, outs)), gradient = replay()
     gradient.block_until_ready()
     counts = jax_ffi.read_diagnostics()
     noise = jax.vmap(lambda k: jax.random.normal(jax.random.fold_in(k, 7), (n, env.nu)))(
@@ -80,17 +84,19 @@ def run(env, physics, cfg, n, horizon, seed):
                   goal=outs["goal"], pre=outs["cobs_pre"],
                   actor_weights=parameters(policy["enc"] + policy["dec"]),
                   critic_weights=parameters(value_net), bound=bound)
+    if observe is not None:
+        result.update(observe(env, cfg, seed, policy, value_net, norm, gradient, outs, replay))
     return result, counts
 
 
-def main(out, n, horizon, seed):
+def main(out, n, horizon, seed, observe=None):
     jax_setup()
     cfg = load_config(Path("configs/demos/joystick_early.toml"))
     env = JoystickEnv(cfg.task, scene_path())
     t = cfg.task
     physics = engine.make(env.m, [n], env.foot_pairs, env.torso_id, normal=t.engine_normal,
                           clamp_kv=t.engine_clamp_kv, engine=t.engine)[n]
-    result, counts = run(env, physics, cfg, n, horizon, seed)
+    result, counts = run(env, physics, cfg, n, horizon, seed, observe)
     for name, value in result.items():
         a = np.asarray(value, dtype="<f4")
         if not np.all(np.isfinite(a)):

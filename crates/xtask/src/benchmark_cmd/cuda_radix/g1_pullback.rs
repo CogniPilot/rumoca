@@ -59,6 +59,12 @@ pub(crate) struct Args {
     /// Matrix reduction settings for closed-loop replay on a different target.
     #[arg(long, requires = "policy_modules")]
     policy_deployment: Option<PathBuf>,
+    /// Fit both learners and compare their parameter and optimizer state.
+    #[arg(long, requires = "policy_modules")]
+    update: bool,
+    /// Replay the first learner update this many times after warmup.
+    #[arg(long, requires = "update", value_parser=clap::value_parser!(u32).range(1..=1000))]
+    timing_repeats: Option<u32>,
     #[arg(long, default_value_t = 1)]
     worlds: u32,
     /// Launch policy for a different GPU.
@@ -202,17 +208,12 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
     if args.step {
         step(root, args)?;
         split_compile(&mut command);
-        command.arg("--Ofast-compile=mid");
     } else if args.objective {
         objective(root, args)?;
         split_compile(&mut command);
         // Match the pinned XLA task arithmetic. The physical solver has a
         // separate numerical contract and retains its own division rules.
-        command.args([
-            "--prec-div=false",
-            "--prec-sqrt=false",
-            "--Ofast-compile=mid",
-        ]);
+        command.args(["--prec-div=false", "--prec-sqrt=false"]);
     } else {
         operators(root, args)?;
     }
@@ -272,7 +273,11 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
         let Some(physics) = &args.interval_cubin else {
             anyhow::bail!("a window needs the interval cubin");
         };
-        let (h, _, policy) = reference::window::check(window, args.worlds)?;
+        let (h, _, policy, update) = reference::window::check(window, args.worlds)?;
+        ensure!(
+            !args.update || update,
+            "an update requires a joystick-window --policy --update capture"
+        );
         anyhow::ensure!(
             policy == (args.policy_modules.len() == 3),
             "only closed-loop windows require --policy-modules FIT TARGETS CUBLAS"
@@ -296,6 +301,11 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
                     .unwrap_or(&default)
                     .canonicalize()?,
             );
+        }
+        if args.update {
+            command
+                .arg("--update")
+                .arg(args.timing_repeats.unwrap_or(0).to_string());
         }
     } else if args.step || args.objective {
         if args.step {

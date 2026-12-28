@@ -78,7 +78,7 @@ impl Workspace {
             scale: io.allocate(4 * a)?,
             mirror: io.allocate(4 * a)?,
         };
-        let store = Storage::allocate(driver, net, data, plan)?;
+        let store = Storage::allocate(driver, net, data, plan, None)?;
         driver.copy_bytes_h2d(store.state, &[0; 24])?;
         // In-place optimizer state in the graph, distinct inputs and
         // outputs for the foreign caller. Leave ownership with the caller.

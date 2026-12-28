@@ -3,6 +3,7 @@ Step
 Random
 Adam
 ActorFit
+ValueFit
 PPO
 HostedPPO
 ActionTargets
