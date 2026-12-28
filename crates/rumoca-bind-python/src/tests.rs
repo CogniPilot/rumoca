@@ -198,3 +198,66 @@ fn fixed_wing_outer_loop_embedded_c_galec_matches_cli_dispatch() {
 fn fixed_wing_outer_loop_galec_production_matches_cli_dispatch() {
     assert_binding_codegen_matches_cli_dispatch("galec-production");
 }
+
+#[test]
+fn scalar_names_address_each_array_element_with_its_variable_tag() {
+    let source = "model Gains
+  parameter Integer n = 2;
+  parameter Real w[3] = {1, 2, 3};
+  input Real u[2];
+  Real x[n](each start = 0, each fixed = true);
+equation
+  der(x) = fill(w[1] + w[2] + w[3] + u[1] + u[2], n);
+end Gains;";
+    let mut session = CompileSession::new(SessionConfig::default());
+    let (result, _) = compile_source_in_session(
+        &mut session,
+        source,
+        Some("Gains"),
+        Source::Inline("Gains.mo"),
+        &[],
+    )
+    .expect("Gains should compile");
+    let role = rumoca_compile::compile::VariableRole::Input;
+    let inputs: Vec<String> = model::scalar_names_with_role(&result.dae, role, |_| ())
+        .into_iter()
+        .map(|(name, ())| name)
+        .collect();
+    assert_eq!(inputs, ["u[1]", "u[2]"]);
+    let role = rumoca_compile::compile::VariableRole::Parameter;
+    let tunable =
+        model::scalar_names_with_role(&result.dae, role, |variable| variable.is_tunable());
+    for element in ["w[1]", "w[2]", "w[3]"] {
+        assert!(
+            tunable.contains(&(element.to_string(), true)),
+            "{tunable:?}"
+        );
+    }
+    assert!(!tunable.iter().any(|(name, _)| name == "w"), "{tunable:?}");
+}
+
+#[test]
+fn an_array_base_name_is_answered_with_how_to_address_its_elements() {
+    let scalars = ["w[1]".to_string(), "w[2]".to_string(), "mass".to_string()];
+    let message = unknown_scalar_message("parameter", "w", &scalars);
+    assert!(message.contains("is an array parameter"), "{message}");
+    assert!(message.contains("w[1]"), "{message}");
+    assert_eq!(
+        unknown_scalar_message("parameter", "mas", &scalars),
+        unknown_name_message("parameter", "mas", &scalars)
+    );
+}
+
+#[test]
+fn callable_inputs_sample_on_the_requested_or_default_output_interval() {
+    let opts = |dt, t_end| rumoca_sim::SimOptions {
+        dt,
+        t_end,
+        ..rumoca_sim::SimOptions::default()
+    };
+    assert_eq!(model::output_interval(&opts(Some(0.25), 10.0)), 0.25);
+    assert_eq!(model::output_interval(&opts(None, 10.0)), 0.02);
+    assert_eq!(model::output_interval(&opts(Some(0.0), 10.0)), 0.02);
+    // A very short horizon keeps a floor so sampling stays bounded.
+    assert_eq!(model::output_interval(&opts(None, 0.1)), 1.0e-3);
+}

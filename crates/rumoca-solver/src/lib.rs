@@ -11,6 +11,8 @@ mod backend_options;
 pub use backend_options::{BackendOptions, BackendOptionsError, NumericalBackend};
 #[cfg(not(kani))]
 pub mod fmi_me;
+#[cfg(not(kani))]
+mod input_schedule;
 #[cfg(rumoca_qualification)]
 mod qualification;
 #[cfg(not(kani))]
@@ -29,6 +31,8 @@ mod test_fixtures;
 pub mod timeline;
 mod verification;
 
+#[cfg(not(kani))]
+pub use input_schedule::{InputBreakpoint, InputSchedule};
 #[cfg(not(kani))]
 pub use report_payload::{
     SimulationRequestSummary, SimulationRunMetrics, build_simulation_metrics_value,

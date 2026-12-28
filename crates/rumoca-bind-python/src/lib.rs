@@ -10,6 +10,8 @@
 //! by the Rust compiler/solver types; this module holds the shared compile
 //! plumbing the typed classes reuse.
 
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
+
 use ::rumoca::CompilationResult as HighLevelCompilationResult;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString};
@@ -28,10 +30,12 @@ use serde_json::Value;
 use std::env;
 use std::path::{Path, PathBuf};
 
+mod batch;
 pub mod codegen;
 pub mod diagnostics;
 pub mod error;
 pub mod gradient;
+mod input_schedule;
 mod inputs;
 mod library;
 pub mod linearization;
@@ -76,6 +80,19 @@ pub(crate) fn unknown_name_message(kind: &str, name: &str, candidates: &[String]
                 )
             }
         }
+    }
+}
+
+/// [`unknown_name_message`] for a name looked up among scalar names, which
+/// first explains that an array's base name must be addressed by element.
+pub(crate) fn unknown_scalar_message(kind: &str, name: &str, scalars: &[String]) -> String {
+    let element = format!("{name}[");
+    if scalars.iter().any(|scalar| scalar.starts_with(&element)) {
+        format!(
+            "{name:?} is an array {kind}; address its elements by scalar name, e.g. {element}1]"
+        )
+    } else {
+        unknown_name_message(kind, name, scalars)
     }
 }
 

@@ -127,6 +127,8 @@ for rate in [0.0, 0.05, 0.1]:
 Overriding a **structural** parameter (one that affects sizing/instantiation)
 raises `StructuralParamError`; it needs a recompile. Dependent parameter values
 are recomputed when their tunable inputs change.
+Overrides are keyed by scalar name, so an array parameter's elements are set
+individually (`params={"w[3]": 2.0}`).
 
 A structural parameter *can* be changed by re-instantiating the model — array
 dimensions and conditional components re-evaluate:
@@ -145,6 +147,50 @@ end ArrayDecay;
 """, model="ArrayDecay")
 m3 = array_model.with_params(n=3, recompile=True)
 r3 = m3.simulate(t=(0, 1), dt=0.1)
+```
+
+## Inputs and batch runs
+
+`simulate(inputs={...})` drives a model's `input` variables over the run. Each
+value is held (zero-order hold) until it next changes, and every change is
+applied as an input event at its exact time:
+
+- a number holds that value for the whole run;
+- a `(times, values)` pair is a table: `values[i]` holds on
+  `[times[i], times[i+1])`, the first value holds before `times[0]`, and the
+  last value holds after the final time;
+- a callable `f(t)` is sampled on the output grid (`dt`) and held between
+  samples.
+
+Array inputs are driven element by element (`"u[2]"`). The integrator restarts
+at each change, so prefer a table to a callable when the signal changes rarely:
+a callable changes the input at every output sample. A run without `inputs=`
+takes the same path as before and pays nothing for this.
+
+`simulate_batch` runs one simulation per parameter set without a Python round
+trip per run. The runs execute in parallel with the GIL released (`workers=`
+defaults to the available cores) and return in order. `start` and `inputs` are
+either one mapping shared by every run or a sequence with one mapping per run.
+A failed run raises `SimulationError` naming its index; with
+`return_exceptions=True`, its slot holds the exception instead:
+
+```python
+plant = session.loads("""
+model DrivenDecay
+  parameter Real k = 1;
+  input Real u;
+  Real x(start=0, fixed=true);
+equation
+  der(x) = -k*x + u;
+end DrivenDecay;
+""", model="DrivenDecay")
+step = ([0.0, 1.0], [0.0, 1.0])  # u = 0 until t = 1, then 1
+driven = plant.simulate(t=(0, 3), dt=0.01, inputs={"u": step})
+runs = plant.simulate_batch(
+    [{"k": k} for k in (0.5, 1.0, 2.0)],
+    t=(0, 3), dt=0.01, inputs={"u": step}, return_exceptions=True,
+)
+finals = [run["x"][-1] for run in runs]
 ```
 
 ## Live symbolic export

@@ -48,6 +48,15 @@ pub(crate) fn simulate_prepared_with_observation(
     prepared: &PreparedSimulation,
     observation: Option<&SettingsCollector>,
 ) -> Result<rumoca_solver::SimResult, SimError> {
+    simulate_prepared_with_schedule(prepared, observation, None)
+}
+
+/// Run a prepared simulation, applying `schedule` when the caller has one.
+pub(crate) fn simulate_prepared_with_schedule(
+    prepared: &PreparedSimulation,
+    observation: Option<&SettingsCollector>,
+    schedule: Option<&rumoca_solver::InputSchedule>,
+) -> Result<rumoca_solver::SimResult, SimError> {
     let options = batch_options(&prepared.root_location, &prepared.opts)?;
     let mut cursor = rumoca_solver::fmi_me::driver::batch_output_cursor(&options)?;
     let mut retained =
@@ -73,7 +82,7 @@ pub(crate) fn simulate_prepared_with_observation(
         Some(work.clone()),
     )?;
     let mut session = host.into_session_with_numerical_observation(plugin, host_writer)?;
-    session.run_to_stop(&mut cursor)?;
+    crate::me_backend::run_batch_to_stop(&mut session, &mut cursor, &prepared.opts, schedule)?;
     Ok(crate::me_backend::with_work_counts(session.finish(), &work))
 }
 

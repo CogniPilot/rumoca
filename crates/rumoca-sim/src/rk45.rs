@@ -145,7 +145,7 @@ pub(crate) fn simulate_with_observation(
 ) -> Result<rumoca_solver::SimResult, SimulationDiagnosticError> {
     crate::backend_options::validate(opts)?;
     let (artifact, execution_backend) = lower_runtime_artifact(dae_model, opts)?;
-    simulate_artifact_with_observation(artifact, opts, execution_backend, observation)
+    simulate_artifact_with_observation(artifact, opts, execution_backend, observation, None)
         .map_err(SimulationDiagnosticError::from)
 }
 
@@ -154,7 +154,7 @@ pub(crate) fn simulate_artifact(
     opts: &rumoca_solver::SimOptions,
     execution_backend: Option<rumoca_solver::fmi_me::MeExecutionBackend>,
 ) -> Result<rumoca_solver::SimResult, SimError> {
-    simulate_artifact_with_observation(artifact, opts, execution_backend, None)
+    simulate_artifact_with_observation(artifact, opts, execution_backend, None, None)
 }
 
 pub(crate) fn simulate_artifact_with_observation(
@@ -162,6 +162,7 @@ pub(crate) fn simulate_artifact_with_observation(
     opts: &rumoca_solver::SimOptions,
     execution_backend: Option<rumoca_solver::fmi_me::MeExecutionBackend>,
     observation: Option<&rumoca_solver::fmi_me::numerical_observation::SettingsCollector>,
+    schedule: Option<&rumoca_solver::InputSchedule>,
 ) -> Result<rumoca_solver::SimResult, SimError> {
     let (instance_name, integrator) = integrator_for(opts.solver_mode)?;
     crate::me_backend::simulate_artifact(
@@ -171,6 +172,7 @@ pub(crate) fn simulate_artifact_with_observation(
         instance_name,
         integrator,
         observation,
+        schedule,
     )
 }
 

@@ -149,3 +149,127 @@ end CoupledInputs;
         }
     }
 }
+
+const HELD_INPUT_MODEL: &str = r#"
+model HeldInput
+  input Real u;
+  output Real x(start=0, fixed=true);
+equation
+  der(x) = u;
+end HeldInput;
+"#;
+
+fn held(time: f64, value: f64) -> crate::InputBreakpoint {
+    crate::InputBreakpoint {
+        time,
+        values: vec![("u".into(), value)],
+    }
+}
+
+#[test]
+fn batch_input_schedule_holds_each_value_until_its_next_breakpoint() {
+    let model = compile(HELD_INPUT_MODEL, "HeldInput");
+    // u = 1 on [0, 0.5), -2 on [0.5, 1.5), 4 on [1.5, 2]: x(t) is piecewise linear.
+    let schedule =
+        crate::InputSchedule::new(vec![held(0.0, 1.0), held(0.5, -2.0), held(1.5, 4.0)]).unwrap();
+    for solver_mode in [
+        SimSolverMode::Auto,
+        SimSolverMode::RkLike,
+        SimSolverMode::Bdf,
+    ] {
+        let result = crate::simulate_with_input_schedule(
+            &model,
+            &SimOptions {
+                solver_mode,
+                t_end: 2.0,
+                dt: Some(0.25),
+                ..SimOptions::default()
+            },
+            &schedule,
+        )
+        .unwrap_or_else(|error| panic!("{solver_mode:?}: {error}"));
+        let x = &result.data[result.names.iter().position(|n| n == "x").unwrap()];
+        for (time, expected) in [(0.5, 0.5), (1.0, -0.5), (1.5, -1.5), (2.0, 0.5)] {
+            let row = result
+                .times
+                .iter()
+                .position(|t| (t - time).abs() < 1e-12)
+                .unwrap();
+            assert!(
+                (x[row] - expected).abs() < 1e-9,
+                "{solver_mode:?} x({time}) = {}, expected {expected}",
+                x[row]
+            );
+        }
+    }
+}
+
+#[test]
+fn batch_input_schedule_rejects_a_name_it_only_writes_mid_run() {
+    let model = compile(HELD_INPUT_MODEL, "HeldInput");
+    let late_unknown = crate::InputSchedule::new(vec![
+        held(0.0, 1.0),
+        crate::InputBreakpoint {
+            time: 1.0,
+            values: vec![("x".into(), 1.0)],
+        },
+    ])
+    .unwrap();
+    let error = crate::simulate_with_input_schedule(
+        &model,
+        &SimOptions {
+            t_end: 2.0,
+            ..SimOptions::default()
+        },
+        &late_unknown,
+    )
+    .expect_err("x is not an input");
+    assert!(error.to_string().contains("not an input"), "{error}");
+}
+
+/// A schedule that only sets start values adds no event, so its trace is the
+/// unscheduled run's trace bit for bit, and so is an empty schedule's.
+#[test]
+fn batch_input_schedule_without_run_events_is_the_unscheduled_run() {
+    let model = compile(HELD_INPUT_MODEL, "HeldInput");
+    for solver_mode in [
+        SimSolverMode::Auto,
+        SimSolverMode::RkLike,
+        SimSolverMode::Bdf,
+    ] {
+        let opts = SimOptions {
+            solver_mode,
+            t_end: 2.0,
+            dt: Some(0.25),
+            ..SimOptions::default()
+        };
+        let reference = simulate_dae_with_diagnostics(
+            &model,
+            &SimOptions {
+                initial_inputs: vec![("u".into(), 3.0)],
+                ..opts.clone()
+            },
+        )
+        .unwrap();
+        let bits = |result: &crate::SimResult| -> Vec<Vec<u64>> {
+            std::iter::once(&result.times)
+                .chain(&result.data)
+                .map(|series| series.iter().map(|value| value.to_bits()).collect())
+                .collect()
+        };
+        let start_only = crate::InputSchedule::new(vec![held(0.0, 3.0)]).unwrap();
+        let scheduled = crate::simulate_with_input_schedule(&model, &opts, &start_only).unwrap();
+        assert_eq!(bits(&scheduled), bits(&reference), "{solver_mode:?}");
+
+        let empty = crate::simulate_with_input_schedule(
+            &model,
+            &SimOptions {
+                initial_inputs: vec![("u".into(), 3.0)],
+                ..opts
+            },
+            &crate::InputSchedule::default(),
+        )
+        .unwrap();
+        assert_eq!(bits(&empty), bits(&reference), "{solver_mode:?}");
+    }
+}

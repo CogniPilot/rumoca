@@ -9,9 +9,8 @@ use pyo3::types::{PyBool, PyDict, PyFloat, PyInt};
 use rumoca_compile::compile::{SessionConfig, StructuralOverride, VariableRole};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Instant;
 
-use rumoca_sim::{SimOptions, SimSolverMode, simulate_with_diagnostics};
+use rumoca_sim::{SimOptions, SimSolverMode};
 
 /// Solver controls, bundled so `Model.simulate` stays ergonomic without a long
 /// argument list. The common `dt`/`solver` remain direct `simulate` kwargs and
@@ -59,9 +58,11 @@ impl SimConfig {
     }
 }
 
+use crate::batch::{RunRequest, per_run, prefix_run_error, run_parallel, timed_simulation};
 use crate::codegen::CodegenResult;
 use crate::error::{ApiError, ApiResult};
 use crate::gradient::GradientResult;
+use crate::input_schedule::InputWindow;
 use crate::linearization::Linearization;
 use crate::metadata::{ParamView, ParameterInfo, VarView, VariableInfo};
 use crate::result::Result as SimPyResult;
@@ -212,6 +213,35 @@ impl Model {
 /// Convert an optional `{name: value}` mapping to override pairs.
 fn to_pairs(map: Option<HashMap<String, f64>>) -> Vec<(String, f64)> {
     map.map(|m| m.into_iter().collect()).unwrap_or_default()
+}
+
+/// Every scalar name (`w[1]`, `w[2]`, … for an array) of the variables with
+/// `role`, each paired with `tag` of its declaring variable.
+pub(crate) fn scalar_names_with_role<T: Copy>(
+    dae: &rumoca_ir_dae::Dae,
+    role: VariableRole,
+    tag: impl Fn(rumoca_ir_dae::VariableView<'_>) -> T,
+) -> Vec<(String, T)> {
+    dae.inspect(|view| {
+        view.variables()
+            .filter(|(_, variable)| variable.role() == role)
+            .flat_map(|(_, variable)| {
+                let value = tag(variable);
+                (0..variable.scalar_count())
+                    .filter_map(move |scalar| variable.scalar_name(scalar))
+                    .map(move |name| (name, value))
+            })
+            .collect()
+    })
+}
+
+/// The output interval a run records on: the requested `dt`, else the same
+/// default the batch driver derives from the horizon. Callable inputs are
+/// sampled on this grid.
+pub(crate) fn output_interval(opts: &SimOptions) -> f64 {
+    opts.dt
+        .filter(|dt| dt.is_finite() && *dt > 0.0)
+        .unwrap_or_else(|| ((opts.t_end - opts.t_start).abs() / 500.0).max(1.0e-3))
 }
 
 /// Convert an optional `**kwargs` dict to override pairs (each value as `f64`).
@@ -443,42 +473,103 @@ impl Model {
         start: Option<HashMap<String, f64>>,
         inputs: Option<&Bound<'_, PyAny>>,
     ) -> ApiResult<SimPyResult> {
-        if inputs.is_some() {
-            return Err(ApiError::Sim(
-                "time-varying inputs= are not supported".to_string(),
-            ));
-        }
-
-        // Merge with_params/with_start handles with call-time overrides
-        // (call-time wins), then validate before building options.
-        let param_overrides = merge_overrides(&self.param_overrides, &to_pairs(params));
-        let start_overrides = merge_overrides(&self.start_overrides, &to_pairs(start));
-        self.validate_param_overrides(&param_overrides)?;
-        self.validate_start_overrides(&start_overrides)?;
-
         let (t_start, t_end) = match t {
             Some(t) => parse_time_span(t)?,
             None => (0.0, 1.0),
         };
-        let mut opts = self.build_sim_options(t_start, t_end, dt, config.unwrap_or_default());
-        opts.param_overrides = param_overrides;
-        opts.start_overrides = start_overrides;
+        let base = self.build_sim_options(t_start, t_end, dt, config.unwrap_or_default());
+        let request = self.run_request(&base, params, start, inputs)?;
 
         // Release the GIL for the solve; `attach` is cheap when already held.
         // Bind `&Dae` before the closure so it captures a `Send` reference, not
         // the `!Send` `Rc`. The solver-neutral dispatcher honors `solver_mode`
         // (auto/bdf via bdf, rk-like via rk45), applying overrides identically.
         let dae = &self.result.dae;
-        let started = Instant::now();
-        let sim = Python::attach(|py| py.detach(|| simulate_with_diagnostics(dae, &opts)))
-            .map_err(|e| ApiError::Sim(format!("{e}")))?;
-        let simulate_seconds = started.elapsed().as_secs_f64();
+        let (sim, simulate_seconds) =
+            Python::attach(|py| py.detach(|| timed_simulation(dae, &request)));
+        let sim = sim.map_err(ApiError::Sim)?;
         Ok(SimPyResult::from_sim(
             self.name.clone(),
             sim,
             None,
             Some(simulate_seconds),
         ))
+    }
+
+    /// Simulate one run per entry of `params` over the same horizon and solver
+    /// configuration, without a Python round trip per run: the runs execute
+    /// with the GIL released, spread over `workers` threads (default: the
+    /// available cores). Results come back in `params` order.
+    ///
+    /// `start` and `inputs` are either one mapping shared by every run or a
+    /// sequence with one mapping per run. A failed run raises
+    /// `SimulationError` naming its index, unless `return_exceptions=True`, in
+    /// which case its slot holds the `SimulationError` instance instead.
+    ///
+    /// Coverage exemption: reads and builds Python objects, which exist only under a Python
+    /// interpreter the coverage run lacks; `tests/api_test.py` drives it in the
+    /// `build-python-wheels` job.
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    #[pyo3(signature = (
+        params, t=None, *, dt=None, config=None, start=None, inputs=None, workers=None,
+        return_exceptions=false
+    ))]
+    // SPEC_0021: Exception - the arguments are the Python keyword signature.
+    #[allow(clippy::too_many_arguments)]
+    fn simulate_batch(
+        &self,
+        py: Python<'_>,
+        params: Vec<HashMap<String, f64>>,
+        t: Option<&Bound<'_, PyAny>>,
+        dt: Option<f64>,
+        config: Option<SimConfig>,
+        start: Option<&Bound<'_, PyAny>>,
+        inputs: Option<&Bound<'_, PyAny>>,
+        workers: Option<usize>,
+        return_exceptions: bool,
+    ) -> ApiResult<Vec<Py<PyAny>>> {
+        let (t_start, t_end) = match t {
+            Some(t) => parse_time_span(t)?,
+            None => (0.0, 1.0),
+        };
+        let base = self.build_sim_options(t_start, t_end, dt, config.unwrap_or_default());
+        let runs = params.len();
+        let starts = per_run(start, runs, "start")?;
+        let inputs = per_run(inputs, runs, "inputs")?;
+        let mut requests = Vec::with_capacity(runs);
+        for (index, params) in params.into_iter().enumerate() {
+            let start = match &starts[index] {
+                Some(start) => Some(start.extract::<HashMap<String, f64>>()?),
+                None => None,
+            };
+            let request = self
+                .run_request(&base, Some(params), start, inputs[index].as_ref())
+                .map_err(|error| prefix_run_error(py, index, error))?;
+            requests.push(request);
+        }
+
+        let workers = workers
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from))
+            .clamp(1, runs.max(1));
+        let dae = &self.result.dae;
+        let outcomes = py.detach(|| run_parallel(dae, &requests, workers));
+
+        let mut results = Vec::with_capacity(runs);
+        for (index, (outcome, seconds)) in outcomes.into_iter().enumerate() {
+            let failure = match outcome {
+                Ok(sim) => {
+                    let result = SimPyResult::from_sim(self.name.clone(), sim, None, Some(seconds));
+                    results.push(Py::new(py, result)?.into_any());
+                    continue;
+                }
+                Err(message) => PyErr::from(ApiError::Sim(format!("run {index}: {message}"))),
+            };
+            if !return_exceptions {
+                return Err(ApiError::Py(failure));
+            }
+            results.push(failure.into_value(py).into_any());
+        }
+        Ok(results)
     }
 
     /// Linearize the compiled model at named state and input values.
@@ -663,6 +754,49 @@ impl Model {
 }
 
 impl Model {
+    /// One run's request: `base` (horizon + solver config) with this handle's
+    /// overrides merged under the call-time ones (call-time wins), all
+    /// validated, plus the input schedule when `inputs` was passed.
+    ///
+    /// Coverage exemption: reads Python objects, which exist only under a Python
+    /// interpreter the coverage run lacks; `tests/api_test.py` drives it in the
+    /// `build-python-wheels` job.
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    fn run_request(
+        &self,
+        base: &SimOptions,
+        params: Option<HashMap<String, f64>>,
+        start: Option<HashMap<String, f64>>,
+        inputs: Option<&Bound<'_, PyAny>>,
+    ) -> ApiResult<RunRequest> {
+        let param_overrides = merge_overrides(&self.param_overrides, &to_pairs(params));
+        let start_overrides = merge_overrides(&self.start_overrides, &to_pairs(start));
+        self.validate_param_overrides(&param_overrides)?;
+        self.validate_start_overrides(&start_overrides)?;
+        let mut opts = base.clone();
+        opts.param_overrides = param_overrides;
+        opts.start_overrides = start_overrides;
+        let schedule = match inputs {
+            None => None,
+            Some(inputs) => {
+                let dae = &self.result.dae;
+                let known: Vec<String> = scalar_names_with_role(dae, VariableRole::Input, |_| ())
+                    .into_iter()
+                    .map(|(name, ())| name)
+                    .collect();
+                let window = InputWindow {
+                    t_start: opts.t_start,
+                    t_end: opts.t_end,
+                    sample_dt: output_interval(&opts),
+                };
+                Some(crate::input_schedule::input_schedule(
+                    inputs, &known, &window,
+                )?)
+            }
+        };
+        Ok(RunRequest { opts, schedule })
+    }
+
     fn variables_with_role(&self, role: VariableRole) -> VarView {
         VarView::new(self.result.dae.inspect(|view| {
             view.variables()
@@ -691,12 +825,12 @@ impl Model {
         if overrides.is_empty() {
             return Ok(());
         }
-        let params = self.result.dae.inspect(|view| {
-            view.variables()
-                .filter(|(_, variable)| variable.role() == VariableRole::Parameter)
-                .map(|(_, variable)| (variable.name().to_string(), variable.is_tunable()))
-                .collect::<Vec<_>>()
-        });
+        // Overrides are keyed by scalar name, so an array parameter's elements
+        // (`w[3]`) are individually overridable, exactly as the sim layer keys them.
+        let params =
+            scalar_names_with_role(&self.result.dae, VariableRole::Parameter, |variable| {
+                variable.is_tunable()
+            });
         for (name, _) in overrides {
             let is_tunable = params
                 .iter()
@@ -706,7 +840,7 @@ impl Model {
                 None => {
                     let names: Vec<String> = params.iter().map(|(name, _)| name.clone()).collect();
                     return Err(ApiError::Py(pyo3::exceptions::PyKeyError::new_err(
-                        crate::unknown_name_message("parameter", name, &names),
+                        crate::unknown_scalar_message("parameter", name, &names),
                     )));
                 }
                 Some(false) => {
