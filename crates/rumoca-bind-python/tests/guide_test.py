@@ -70,7 +70,7 @@ def test_guide_python_fences():
     matplotlib.use("Agg")
     text = GUIDE.read_text(encoding="utf-8")
     fences = re.findall(r"```python\n(.*?)\n```", text, flags=re.DOTALL)
-    assert len(fences) == 11, "update the guide inventory when its contexts change"
+    assert len(fences) == 12, "update the guide inventory when its contexts change"
     namespace = {"__name__": "rumoca_python_guide"}
     with TemporaryDirectory(prefix="rumoca-python-guide-") as temporary:
         workspace = Path(temporary)
@@ -102,6 +102,10 @@ def test_guide_python_fences():
             assert namespace["r3"].names == ["x[1]", "x[2]", "x[3]"]
             for name in namespace["r3"].names:
                 assert_decay(namespace["r3"], name, 0.5, 1.0)
+            # x(3) of der(x) = -k*x + u with u stepping 0 -> 1 at t = 1.
+            exact = [(1.0 - np.exp(-k * 2.0)) / k for k in (0.5, 1.0, 2.0)]
+            np.testing.assert_allclose(namespace["finals"], exact, rtol=0, atol=1e-5)
+            assert abs(namespace["driven"]["x"][-1] - namespace["finals"][1]) < 1e-12
             assert list(Path("out/casadi").glob("*.py"))
             written = namespace["written"]
             assert written and all(Path(path).is_file() for path in written)
@@ -110,7 +114,7 @@ def test_guide_python_fences():
             assert namespace["invalid"] and all(
                 isinstance(item, rm.Diagnostic) for item in namespace["invalid"]
             )
-    print("guide_test: 11 exact Python fences, analytic traces, metadata, JAX/CasADi AD, files OK")
+    print("guide_test: 12 exact Python fences, analytic traces, metadata, JAX/CasADi AD, files OK")
 
 
 def test_guide_notebook_cell():

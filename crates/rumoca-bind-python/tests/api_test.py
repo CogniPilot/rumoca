@@ -678,6 +678,130 @@ def test_embedded_numerics_are_on_the_path_only_when_asked_for() -> None:
         assert loaded.name == "UsesClip"
 
 
+INPUTS = (
+    "model Inputs\n"
+    "  input Real u;\n"
+    "  input Real w[2] = {0, 0};\n"
+    "  parameter Real g[3] = {1, 2, 3};\n"
+    "  Real x(start=0, fixed=true);\n"
+    "  Real y(start=0, fixed=true);\n"
+    "equation\n"
+    "  der(x) = u + w[1] - w[2];\n"
+    "  der(y) = g[1] + g[2] + g[3];\n"
+    "end Inputs;\n"
+)
+
+
+def test_time_varying_inputs() -> None:
+    import math
+
+    m = _loads(INPUTS, model="Inputs")
+    for solver in ("auto", "bdf", "rk-like"):
+        cfg = rm.SimConfig(solver=solver)
+        # constant: held for the whole run
+        r = m.simulate(t=2.0, dt=0.1, config=cfg, inputs={"u": 3.0})
+        assert abs(r["x"][-1] - 6.0) < 1e-9
+        # (times, values): zero-order hold, first value before the table starts
+        table = ([0.5, 1.5], [-2.0, 4.0])
+        r = m.simulate(t=2.0, dt=0.25, config=cfg, inputs={"u": table})
+        assert abs(r["x"][-1] - (-2.0 * 0.5 - 2.0 * 1.0 + 4.0 * 0.5)) < 1e-9, solver
+        # callable: sampled on the output grid and held between samples
+        r = m.simulate(t=1.0, dt=0.01, config=cfg, inputs={"u": math.cos})
+        left_sum = sum(math.cos(0.01 * k) * 0.01 for k in range(100))
+        assert abs(r["x"][-1] - left_sum) < 1e-9, solver
+    # array inputs are driven by scalar name
+    r = m.simulate(t=1.0, inputs={"u": 0.0, "w[1]": 5.0, "w[2]": ([0.0, 0.5], [0.0, 2.0])})
+    assert abs(r["x"][-1] - (5.0 - 1.0)) < 1e-9
+
+    def rejects(inputs, exc, text):
+        try:
+            m.simulate(t=1.0, inputs=inputs)
+        except exc as error:
+            assert text in str(error), str(error)
+        else:
+            raise AssertionError(f"expected {exc.__name__} for {inputs!r}")
+
+    rejects({"uu": 1.0}, KeyError, "did you mean")
+    rejects({"u": 0.0, "w": 1.0}, KeyError, "w[1]")
+    rejects({"u": ([0.0, 0.0], [1.0, 2.0])}, ValueError, "strictly increase")
+    rejects({"u": ([0.0, 1.0], [1.0])}, ValueError, "differ in length")
+    rejects({"u": "fast"}, TypeError, "callable")
+
+
+def test_array_parameter_element_override() -> None:
+    m = _loads(INPUTS, model="Inputs")
+    r = m.simulate(t=1.0, inputs={"u": 0.0}, params={"g[3]": 10.0})
+    assert abs(r["y"][-1] - 13.0) < 1e-9
+    assert abs(m.with_params(**{"g[1]": 0.0}).simulate(t=1.0, inputs={"u": 0.0})["y"][-1] - 5.0) < 1e-9
+    try:
+        m.simulate(t=1.0, inputs={"u": 0.0}, params={"g": 1.0})
+    except KeyError as error:
+        assert "g[1]" in str(error)
+    else:
+        raise AssertionError("an array base name should raise KeyError")
+
+
+def test_simulate_batch() -> None:
+    m = _loads(DECAY, model="Decay")
+    ks = [0.5, 1.0, 2.0, 4.0, 8.0]
+    params = [{"k": k} for k in ks]
+    batch = m.simulate_batch(params, t=1.0, dt=0.1)
+    single = [m.simulate(t=1.0, dt=0.1, params=p)["x"][-1] for p in params]
+    assert [r["x"][-1] for r in batch] == single
+    assert [r["x"][-1] for r in m.simulate_batch(params, t=1.0, dt=0.1, workers=1)] == single
+    # a shared start, and per-run inputs
+    shared = m.simulate_batch(params[:2], t=1.0, start={"x": 2.0})
+    assert abs(shared[0]["x"][-1] - 2.0 * (single[0])) < 1e-3
+    driven = _loads(INPUTS, model="Inputs").simulate_batch(
+        [{}, {}], t=1.0, inputs=[{"u": 1.0}, {"u": 2.0}]
+    )
+    assert [round(r["x"][-1], 9) for r in driven] == [1.0, 2.0]
+    # argument errors name the run and keep their type
+    try:
+        m.simulate_batch([{"k": 1.0}, {"kk": 1.0}], t=1.0)
+    except KeyError as error:
+        assert "run 1" in str(error)
+    else:
+        raise AssertionError("expected KeyError for run 1")
+    try:
+        m.simulate_batch(params, t=1.0, start=[{"x": 1.0}])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a per-run sequence must match params in length")
+    # a failed run raises naming its index, or fills its slot on request
+    failing = _loads(
+        "model Blow Real x(start=1); parameter Real k=1; equation der(x)=k*x*x; end Blow;",
+        model="Blow",
+    )
+    mixed = failing.simulate_batch(
+        [{"k": 0.0}, {"k": 1e6}], t=10.0, return_exceptions=True
+    )
+    assert isinstance(mixed[0], rm.Result)
+    if isinstance(mixed[1], Exception):
+        assert isinstance(mixed[1], rm.SimulationError) and "run 1" in str(mixed[1])
+
+
+def test_unscheduled_run_matches_a_start_only_schedule() -> None:
+    # Passing inputs= that only fixes the start value adds no input event, so
+    # the trace is bit-identical to holding the same value through the model.
+    held = _loads(
+        "model Held parameter Real c=3; Real x(start=0, fixed=true);"
+        " equation der(x) = c - x; end Held;",
+        model="Held",
+    )
+    driven = _loads(
+        "model Driven input Real u; Real x(start=0, fixed=true);"
+        " equation der(x) = u - x; end Driven;",
+        model="Driven",
+    )
+    for solver in ("auto", "bdf", "rk-like"):
+        cfg = rm.SimConfig(solver=solver)
+        a = held.simulate(t=2.0, dt=0.1, config=cfg)["x"]
+        b = driven.simulate(t=2.0, dt=0.1, config=cfg, inputs={"u": 3.0})["x"]
+        assert max(abs(p - q) for p, q in zip(a, b)) < 1e-6, solver
+
+
 def main() -> None:
     test_public_namespace_is_clean()
     test_no_removed_attributes()
@@ -705,6 +829,10 @@ def main() -> None:
     test_subscripted_lookup_falls_back_to_base()
     test_provenance_reports_class_and_parameters()
     test_embedded_numerics_are_on_the_path_only_when_asked_for()
+    test_time_varying_inputs()
+    test_array_parameter_element_override()
+    test_simulate_batch()
+    test_unscheduled_run_matches_a_start_only_schedule()
     print("api_test: OK")
 
 

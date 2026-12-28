@@ -25,7 +25,10 @@ Stage = Literal["ast", "flat", "dae", "solve"]
 Solver = Literal["auto", "rk-like", "bdf"] | str
 Level = Literal["error", "warning", "note", "help"]
 ParamKind = Literal["tunable", "structural"]
-Input = float | tuple[Any, Any] | Callable[[float], float]
+# A time-varying input, held zero-order between changes: a constant; a
+# ``(times, values)`` table (first value held before ``times[0]``); or a
+# callable ``f(t)`` sampled on the output grid. Keys are scalar names (``u[2]``).
+Input = float | tuple[Sequence[float], Sequence[float]] | Callable[[float], float]
 Pathish = str | Path | PathLike[str]
 
 __all__: Sequence[str]
@@ -110,6 +113,18 @@ class Model:
         start: Mapping[str, float] | None = ...,
         inputs: Mapping[str, Input] | None = ...,
     ) -> Result: ...
+    def simulate_batch(
+        self,
+        params: Sequence[Mapping[str, float]],
+        t: float | tuple[float, float] | Any = ...,
+        *,
+        dt: float | None = ...,
+        config: SimConfig | None = ...,
+        start: Mapping[str, float] | Sequence[Mapping[str, float]] | None = ...,
+        inputs: Mapping[str, Input] | Sequence[Mapping[str, Input]] | None = ...,
+        workers: int | None = ...,
+        return_exceptions: bool = ...,
+    ) -> list[Result | SimulationError]: ...
     def objective_gradient(
         self,
         objective: str,
