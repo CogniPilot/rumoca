@@ -180,7 +180,9 @@ impl Ports {
     }
 
     fn verify_status(&self, driver: &CudaDriver, physics: Ptr) -> Result<()> {
-        for (label, ptr, width) in [("task", self.status, PHASES), ("physics", physics, 1)] {
+        // A failed physics phase skips the next task launch, leaving its
+        // sentinel untouched. Report the first failure before that sentinel.
+        for (label, ptr, width) in [("physics", physics, 1), ("task", self.status, PHASES)] {
             let mut bytes = vec![255; 4 * self.worlds() * width];
             driver.copy_bytes_d2h(&mut bytes, ptr)?;
             let words = bytes.as_chunks::<4>().0;
