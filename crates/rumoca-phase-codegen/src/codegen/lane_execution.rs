@@ -960,6 +960,8 @@ pub struct CudaLaneCalls<'a> {
     pub packed: Option<&'a solve::SolveTargetProfile>,
     pub maps: Option<(&'a solve::SolveTargetProfile, &'a crate::CudaMapLaunch)>,
     pub local_arrays: Option<&'a solve::SolveTargetProfile>,
+    /// Also used when the same typed call printer targets a CPU.
+    pub differentiation: Option<&'a crate::differentiation::Policy>,
 }
 
 impl CudaLaneCalls<'_> {

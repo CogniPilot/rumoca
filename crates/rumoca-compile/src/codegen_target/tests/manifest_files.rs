@@ -211,3 +211,49 @@ fn target_asset_relative_path_rejects_paths_outside_root() {
         "unexpected error: {error:#}"
     );
 }
+
+#[test]
+fn differentiation_is_a_checked_solve_policy() {
+    let base = r#"
+version = 1
+ir = "solve"
+reads = ["solve"]
+name = "direction"
+[[files]]
+path = "kernel.cu"
+template = "kernel.jinja"
+
+[differentiation]
+mode = "auto"
+"#;
+    let pair = r#"
+[[differentiation.costs]]
+family = 3
+forward_ns = 240
+reverse_ns = 500
+"#;
+    let policy = parse_target_manifest(&format!("{base}{pair}"))
+        .unwrap()
+        .differentiation
+        .unwrap();
+    assert_eq!(policy.costs[0].family, 3);
+    assert_eq!(policy.costs[0].forward_ns.get(), 240);
+    for mode in ["forward", "reverse"] {
+        parse_target_manifest(&base.replace("auto", mode)).unwrap();
+    }
+    for bad in [
+        base.replace("auto", "rev"),
+        format!("{base}unrecognised = true"),
+        format!("{base}{pair}").replace("500", "0"),
+        format!("{base}{pair}workspace = 0"),
+    ] {
+        assert!(parse_target_manifest(&bad).is_err(), "{bad}");
+    }
+    expect_target_error(&format!("{base}{pair}{pair}"), "duplicate differentiation");
+    for bad in [
+        format!("{base}max_workspace_bytes = 4096\n{pair}"),
+        format!("{base}{pair}forward_bytes = 1"),
+    ] {
+        expect_target_error(&bad, "paired forward_bytes");
+    }
+}

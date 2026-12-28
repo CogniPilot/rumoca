@@ -69,6 +69,64 @@ Recompute the table after changing the graph, batch width or device.
 Measure the resulting program and check its outputs before using the
 schedule. The probe does not time the full robot or its policy update.
 
+## Choose forward or reverse differentiation
+
+A loss gradient is a vector–Jacobian product (VJP) with a scalar seed of
+one. For a function `y = f(x)`, a VJP returns `J(x)ᵀ v` for a supplied
+output seed `v`. The caller supplies the same inputs and seed in either
+mode. Reverse mode pulls the seed back in one sweep. Forward mode can
+push each input coordinate through the function and take the dot product
+of each result with the seed. Rumoca performs those contractions without
+storing a dense Jacobian.
+
+Solve targets that use `typed_pullback_call(id)` in their templates can
+put this table in `target.toml`.
+
+```toml
+[differentiation]
+mode = "auto"
+```
+
+With `auto`, the scheduler compares the work of the available checked
+programs per function, including the number of input directions and
+the contractions. A full policy with a scalar loss and many parameters
+usually favors reverse. A local operator can make a different choice.
+Use `"forward"` or `"reverse"` to require one implementation for testing.
+A forced choice fails if its implementation is unavailable or exceeds
+the workspace limit.
+
+Use a measured pair for a specific retained function when launch
+overhead, register allocation or memory traffic dominate the work count.
+Here is an illustrative table for a target requesting one function.
+
+```toml
+[differentiation]
+mode = "auto"
+max_workspace_bytes = 4096
+
+[[differentiation.costs]]
+family = 3
+forward_ns = 2200
+reverse_ns = 2400
+forward_bytes = 4608
+reverse_bytes = 3072
+```
+
+The scheduler selects reverse here because only its workspace fits.
+Times cover the **whole product**, including every seed. Count peak live
+storage in bytes for the same invocation. Omit the byte fields together
+when there is no limit. With a limit, every requested family needs both
+estimates. Without one, missing time pairs use structural work estimates.
+Recalibrate after changing the generated program, device, precision or
+batch size. Numeric family IDs belong to one compiled call table.
+
+Omitting the table preserves the original reverse program. Templates
+using `typed_reverse_call(id)` always request that exact program. Changing
+mode can change floating-point reduction order. Check the derivatives
+and replay the whole trajectory before adopting a faster deployment.
+The [G1 exercise](https://github.com/CogniPilot/rumoca/tree/main/examples/benchmarks/unitree_g1/first_order)
+shows how to time both choices and validate the compiled selection.
+
 ## Tune a coupled pair of CUDA stages
 
 The [G1 example](https://github.com/CogniPilot/rumoca/blob/main/examples/benchmarks/unitree_g1/README.md#tune-the-solver)

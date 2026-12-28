@@ -52,10 +52,11 @@
   {%- endfor %}
 #define {{ prefix }}_{{ name }} rumoca_pure_{{ owner.id }}
   {%- if name in reverse_operators|default([]) %}
-    {%- set reverse = typed_reverse_call(owner.id) %}
-    {%- if reverse is none %}{{ fail("No checked reverse program for " ~ name) }}{% endif %}
+    {%- set reverse = typed_pullback_call(owner.id) %}
+    {%- if reverse is none %}{{ fail("No checked pullback program for " ~ name) }}{% endif %}
     {%- set resident.pullbacks = resident.pullbacks + [reverse] %}
     {%- set resident.pullback_names = resident.pullback_names + [name] %}
+// {{ name }} VJP uses {{ reverse.ad_mode }} mode, {{ reverse.ad_sweeps }} seed direction(s).
 #define {{ prefix }}_{{ name }}_VJP rumoca_pure_reverse_{{ owner.id }}
   {%- endif %}
   {%- if predicates %}

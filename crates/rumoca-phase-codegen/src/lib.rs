@@ -65,6 +65,7 @@ extern crate self as rumoca_phase_codegen;
 
 mod codegen;
 mod cuda_map_launch;
+pub mod differentiation;
 mod errors;
 pub(crate) mod views;
 
