@@ -4,7 +4,8 @@ use rumoca_eval_solve::{
     EvalSolveError, PreparedScalarProgramBlock, PreparedTargetValuePlan, PreparedTornSweep,
     RowInputRequirements, TornSweepComposite,
 };
-use rumoca_ir_solve::LinearOp;
+use rumoca_ir_solve::{LinearOp, RefreshPlan};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
 pub(in crate::runtime::solve_runtime) struct ProgramAnalysis<'source> {
@@ -138,6 +139,13 @@ impl<'source> ProgramAnalysis<'source> {
         row: usize,
     ) -> Option<&'source [usize]> {
         self.source.parameter_static_y_gradient_params(row)
+    }
+
+    pub(in crate::runtime::solve_runtime) fn projected_gradient_parameters(
+        &self,
+        plan: &RefreshPlan,
+    ) -> Option<BTreeSet<usize>> {
+        self.source.projected_gradient_parameters(plan)
     }
 
     /// The program's parameter slots and what each column of its solver-Y

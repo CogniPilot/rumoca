@@ -1,7 +1,8 @@
 use std::{collections::BTreeSet, ops::Range};
 
 use rumoca_ir_solve::{
-    BinaryOp, LinearOp, Reg, ScalarProgramRegisterFlow, ScalarProgramYDependency, UnaryOp,
+    BinaryOp, LinearOp, RefreshPlan, Reg, ScalarProgramRegisterFlow, ScalarProgramYDependency,
+    TensorInputKind, UnaryOp,
 };
 
 use crate::required_registers;
@@ -191,13 +192,21 @@ impl GradientDependency {
         gradient_zero: false,
         gradient_parameter_only: true,
     };
+
+    fn coordinate(index: usize, fixed: &BTreeSet<usize>) -> Self {
+        if fixed.contains(&index) {
+            Self::PARAMETER_VALUE
+        } else {
+            Self::Y_VALUE
+        }
+    }
 }
 
 pub(super) fn parameter_static_y_gradient(row: &[LinearOp]) -> bool {
-    parameter_static_y_gradient_inner(row).unwrap_or(false)
+    parameter_static_y_gradient_inner(row, &BTreeSet::new()).unwrap_or(false)
 }
 
-fn parameter_static_y_gradient_inner(row: &[LinearOp]) -> Option<bool> {
+fn parameter_static_y_gradient_inner(row: &[LinearOp], fixed: &BTreeSet<usize>) -> Option<bool> {
     let register_count = required_registers(row).ok()?;
     let mut registers = vec![GradientDependency::default(); register_count];
     let mut output = None;
@@ -207,7 +216,9 @@ fn parameter_static_y_gradient_inner(row: &[LinearOp]) -> Option<bool> {
                 Some((dst, GradientDependency::PARAMETER_VALUE))
             }
             LinearOp::LoadTime { dst } => Some((dst, GradientDependency::TIME_VALUE)),
-            LinearOp::LoadY { dst, .. } => Some((dst, GradientDependency::Y_VALUE)),
+            LinearOp::LoadY { dst, index } => {
+                Some((dst, GradientDependency::coordinate(index, fixed)))
+            }
             LinearOp::LoadIndexedP { .. } => return Some(false),
             LinearOp::Move { dst, src } => Some((dst, dependency_at(&registers, src)?)),
             LinearOp::Unary { dst, op, arg } => {
@@ -278,7 +289,7 @@ fn parameter_static_y_gradient_inner(row: &[LinearOp]) -> Option<bool> {
             | LinearOp::MatrixMultiply { .. }
             | LinearOp::TensorTranspose { .. }
             | LinearOp::TensorConcatenate { .. } => {
-                tensor_gradient_dependency(op, &mut registers)?;
+                tensor_gradient_dependency(op, &mut registers, fixed)?;
                 None
             }
             LinearOp::LoadSeed { .. } | LinearOp::LinearSolveComponent { .. } => {
@@ -344,21 +355,29 @@ fn write_range(
 /// operation and a matrix product take the scalar rules element by element;
 /// a transpose or a concatenation gives every element the joint of its
 /// sources. `None` refuses the program.
-fn tensor_gradient_dependency(op: &LinearOp, registers: &mut [GradientDependency]) -> Option<()> {
+fn tensor_gradient_dependency(
+    op: &LinearOp,
+    registers: &mut [GradientDependency],
+    fixed: &BTreeSet<usize>,
+) -> Option<()> {
     let (dst, values) = match *op {
         LinearOp::TensorLoad {
             dst_start,
             input,
+            input_start,
             count,
             seed_start: None,
             lanes: 1,
-            ..
         } => {
-            let element = match input {
-                rumoca_ir_solve::TensorInputKind::Y => GradientDependency::Y_VALUE,
-                rumoca_ir_solve::TensorInputKind::P => GradientDependency::PARAMETER_VALUE,
+            let values = match input {
+                TensorInputKind::Y if !fixed.is_empty() => (input_start
+                    ..input_start.checked_add(count)?)
+                    .map(|i| GradientDependency::coordinate(i, fixed))
+                    .collect(),
+                TensorInputKind::Y => vec![GradientDependency::Y_VALUE; count],
+                TensorInputKind::P => vec![GradientDependency::PARAMETER_VALUE; count],
             };
-            (dst_start, vec![element; count])
+            (dst_start, values)
         }
         LinearOp::TensorBinary {
             dst_start,
@@ -516,6 +535,52 @@ fn select_gradient_dependency(
 }
 
 impl super::PreparedScalarProgramBlock {
+    /// Parameter key for the state-direction action through this projection.
+    /// A parameter-only singleton assignment has zero state tangent. Only
+    /// after checking its source and adding its parameters to the key may
+    /// a later row use the target as a fixed coefficient (e.g. `v - R*i`).
+    /// A seed inside a simultaneous block gives no such guarantee.
+    pub fn projected_gradient_parameters(&self, plan: &RefreshPlan) -> Option<BTreeSet<usize>> {
+        let definitions: BTreeSet<_> = plan
+            .static_causal_rows()
+            .iter()
+            .filter(|row| row.direct_assignment_certified() && row.exact_assignment_certified())
+            .map(|row| (row.equation_index(), row.target_index()))
+            .collect();
+        let mut fixed = BTreeSet::new();
+        let mut slots = BTreeSet::new();
+        for block in plan.simultaneous_plan.blocks.scalar_blocks() {
+            for &row in &block.rows {
+                slots.extend(self.projected_row_parameters(row, &fixed)?);
+            }
+            if let (&[row], &[target]) = (block.rows.as_slice(), block.y_indices.as_slice())
+                && definitions.contains(&(row, target))
+                && let Some(program) = self.single_output_row_for_output_index(row)
+                && self
+                    .program_y_input_ranges(program)?
+                    .into_iter()
+                    .flatten()
+                    .all(|i| i == target || fixed.contains(&i))
+            {
+                fixed.insert(target);
+            }
+        }
+        Some(slots)
+    }
+
+    fn projected_row_parameters(&self, row: usize, fixed: &BTreeSet<usize>) -> Option<&[usize]> {
+        let (program, _) = self.row_output_position(row)?;
+        if let Some(params) = self.parameter_static_y_gradient_params(program) {
+            return Some(params);
+        }
+        if fixed.is_empty()
+            || !parameter_static_y_gradient_inner(self.block.program(program)?, fixed)?
+        {
+            return None;
+        }
+        self.row_parameter_indices(program)
+    }
+
     /// The solver-Y intervals program `program` reads, nested regions
     /// included, sorted and merged; `None` for a program the block lacks.
     pub fn program_y_input_ranges(&self, program: usize) -> Option<Vec<std::ops::Range<usize>>> {

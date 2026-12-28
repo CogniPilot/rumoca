@@ -455,7 +455,7 @@ impl SolveRuntime {
             )
             .into();
         let state_jacobian_memo = state_jacobian_memo::StateJacobianMemo::certify(
-            &derivative_refresh.simultaneous_plan,
+            &derivative_refresh,
             implicit_scalar_rhs.source(),
             &model.problem.continuous.derivative_rhs,
             derivative_primal.scalar_source(),
