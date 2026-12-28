@@ -21,6 +21,7 @@ pub(super) struct Order(usize);
 
 impl Order {
     pub(super) const FIRST: Self = Self(1);
+    pub(super) const SECOND: Self = Self(2);
 
     pub(super) fn index(self) -> usize {
         self.0
@@ -115,12 +116,7 @@ impl History {
             if let Some(weights) = transform.as_ref() {
                 regrid_row(row, past, weights, order);
             }
-            let mut sums = [0.0; 2];
-            for j in (1..=order).rev() {
-                sums = kernels::predict([sums[0], sums[1], row[j], WEIGHTS[j - 1][0]]);
-            }
-            trial.prediction[i] = row[0] + sums[0];
-            trial.harmonic[i] = sums[1];
+            (trial.prediction[i], trial.harmonic[i]) = predict(row, order);
         }
     }
 
@@ -185,6 +181,14 @@ pub(super) struct Differences {
     rows: Vec<Row>,
 }
 
+fn predict(row: &Row, order: usize) -> (f64, f64) {
+    let mut sums = [0.0; 2];
+    for j in (1..=order).rev() {
+        sums = kernels::predict([sums[0], sums[1], row[j], WEIGHTS[j - 1][0]]);
+    }
+    (row[0] + sums[0], sums[1])
+}
+
 impl Differences {
     pub(super) fn new(width: usize) -> Self {
         Self {
@@ -192,6 +196,28 @@ impl Differences {
             harmonic: vec![0.0; width],
             rows: vec![Row::default(); width],
         }
+    }
+
+    /// Use only trial storage. A rejected startup leaves the linear
+    /// history, including its exact initial slope, available for retry.
+    pub(super) fn prepare_quadratic(
+        &mut self,
+        h: f64,
+        probe: f64,
+        origin: &[f64],
+        rate: &[f64],
+        probe_rate: &[f64],
+    ) -> bool {
+        for (i, row) in self.rows.iter_mut().enumerate() {
+            row.fill(0.0);
+            row[0] = origin[i];
+            [row[1], row[2]] = kernels::starter_differences([h, probe, rate[i], probe_rate[i]]);
+            (self.prediction[i], self.harmonic[i]) = predict(row, Order::SECOND.index());
+            if !self.prediction[i].is_finite() || !self.harmonic[i].is_finite() {
+                return false;
+            }
+        }
+        true
     }
 
     /// Extend the polynomial to the solved point, then evaluate that same

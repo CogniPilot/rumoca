@@ -155,6 +155,50 @@ fn startup_limits_the_first_trial_before_evaluating_a_fast_coordinate() {
 }
 
 #[test]
+fn quadratic_start_preserves_slope_and_respects_a_shortened_host_interval() {
+    let mut test = Experiment::new(
+        Scalar(|t, _| 4.0 + 0.04 * t, 0.0),
+        0.025,
+        1e-10,
+        &[1.0],
+        &[vec![]],
+    );
+    for start in [0.0, 3.0] {
+        test.reset(start, &[1.0]);
+        let stop = start + 0.015;
+        let step = test.advance(stop).unwrap();
+        assert_eq!(step.accepted_time(), stop);
+        assert_eq!(test.method.next.order.index(), 2);
+        assert_eq!(test.method.history.regular_steps, 1);
+        for t in [start, start + 0.003, start + 0.0075, stop] {
+            let exact = 1.0 + (t - start) * (4.0 + 0.02 * (t + start));
+            assert!((test.sample(t)[0] - exact).abs() < 2e-14);
+        }
+    }
+    assert_eq!(test.work.rejected_steps, 0);
+}
+
+#[test]
+fn a_failed_quadratic_trial_retries_from_the_linear_history() {
+    let mut test = Experiment::new(
+        Scalar(|t, _| if t > 0.005 { -10.0 } else { 4.0 + 0.04 * t }, 0.0),
+        0.025,
+        1e-10,
+        &[1.0],
+        &[vec![]],
+    );
+    let step = test.advance(0.015).unwrap();
+    let t = step.accepted_time();
+    assert!(t > 0.0 && t < 0.005);
+    assert_eq!(test.work.rejected_steps, 1);
+    assert_eq!(test.work.steps, 1);
+    assert_eq!(test.method.next.order.index(), 1);
+    assert_eq!(test.method.history.regular_steps, 1);
+    assert_eq!(test.sample(0.0), [1.0]);
+    assert!((step.accepted_states()[0] - (1.0 + 4.0 * t + 0.02 * t * t)).abs() < 1e-7);
+}
+
+#[test]
 fn native_bdf_initial_step_near_zero_state_can_grow() {
     let time = 0.01333333333333379;
     let initial = 3.31e-11;

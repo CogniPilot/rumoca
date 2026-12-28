@@ -134,17 +134,20 @@ impl Method {
         stop: f64,
     ) -> Result<MeStepCandidate, MeIntegrationError> {
         let mut failures = 0;
-        let mut next = self.next;
         let time = self.history.time;
         let floor = step_floor(time, self.settings.initial);
-        if self.startup {
-            let probe = next.bounded(time, stop)?;
-            next.h = self.first_step(calls, probe)?;
+        let mut prepared = if self.startup {
+            let trial = self.prepare_start(calls, stop)?;
             self.startup = false;
-        }
+            trial
+        } else {
+            None
+        };
+        let mut next = self.next;
         let mut last = None;
         for attempt in 0..MAX_TRIALS {
-            let step = next.bounded(time, stop)?;
+            let quadratic = prepared.is_some();
+            let step = self.prepare_trial(prepared.take(), next, stop)?;
             if attempt != 0 && step.h < floor {
                 break;
             }
@@ -158,7 +161,7 @@ impl Method {
                 && step.h > h + accepted_step_roundoff(time, h)
             {
                 calls.counts.rejected_steps += 1;
-                next.h = h;
+                next.h = next.h.min(h);
                 self.newton.invalidate();
                 continue;
             }
@@ -190,6 +193,10 @@ impl Method {
                     next = retry_after_failure(step, error, can_refresh, failures);
                 }
             }
+            if quadratic {
+                next.order = Order::FIRST;
+                next.h = next.h.min(self.next.h);
+            }
             if failures >= MAX_SOLVE_FAILURES {
                 break;
             }
@@ -208,17 +215,36 @@ impl Method {
         ))
     }
 
-    fn first_step<M: Source>(
+    fn prepare_trial(
+        &mut self,
+        prepared: Option<Step>,
+        next: Proposal,
+        stop: f64,
+    ) -> Result<Step, MeIntegrationError> {
+        if let Some(step) = prepared {
+            return Ok(step);
+        }
+        let step = next.bounded(self.history.time, stop)?;
+        self.history.prepare(step, &mut self.table);
+        Ok(step)
+    }
+
+    /// The ordinary first-order proposal remains the fallback for every
+    /// kind of rejection. A probe is never counted as an accepted step.
+    fn prepare_start<M: Source>(
         &mut self,
         calls: &mut Equations<M>,
-        probe: Step,
-    ) -> Result<f64, MeIntegrationError> {
+        stop: f64,
+    ) -> Result<Option<Step>, MeIntegrationError> {
+        let time = self.history.time;
+        let probe = self.next.bounded(time, stop)?;
         self.history.prepare(probe, &mut self.table);
         let prediction = &self.table.prediction;
+        self.next.h = probe.h * 0.25;
         match calls.rhs(probe.end, prediction, &mut self.rhs) {
             Ok(()) => {}
             Err(Failure::Refused) => return Err(MeIntegrationError::DerivativeRefused),
-            Err(_) => return Ok(probe.h * 0.25),
+            Err(_) => return Ok(None),
         }
         let change = self.settings.norm(
             self.initial_rate
@@ -231,17 +257,33 @@ impl Method {
                 .sum(),
         );
         if !change.is_finite() {
-            return Ok(probe.h * 0.25);
+            return Ok(None);
         }
-        let [suggested, safety] = kernels::first_step([probe.h, change, self.settings.rtol]);
+        let limit = self.settings.initial.min(stop - time);
+        let [suggested, safety, h] =
+            kernels::start_grid([probe.h, change, self.settings.rtol, limit]);
         self.growth_safety = safety;
-        Ok(suggested
-            .max(step_floor(self.history.time, self.settings.initial))
-            .min(probe.h))
+        let floor = step_floor(time, self.settings.initial);
+        self.next.h = suggested.max(floor).min(probe.h);
+        if h < floor || !h.is_finite() {
+            return Ok(None);
+        }
+        let step = Proposal {
+            h,
+            order: Order::SECOND,
+        }
+        .bounded(time, stop)?;
+        let ready = self.table.prepare_quadratic(
+            step.h,
+            probe.h,
+            &self.origin,
+            &self.initial_rate,
+            &self.rhs,
+        );
+        Ok(ready.then_some(step))
     }
 
     fn attempt<M: Source>(&mut self, calls: &mut Equations<M>, step: Step) -> Trial<f64> {
-        self.history.prepare(step, &mut self.table);
         let problem = Problem {
             step,
             settings: &self.settings,

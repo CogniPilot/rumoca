@@ -52,6 +52,12 @@ equation
   assert(max(abs(DE.BackwardDifferences.firstStep(1,0.2,1e-6)-{0.5,0.5})) < 1e-14
     and max(abs(DE.BackwardDifferences.firstStep(1,5000,1e-6)-{0.01,1.0})) < 1e-14,
     "The first step and grid safety use the same weighted rate probe");
+  assert(max(abs(DE.BackwardDifferences.startGrid(1,0.2,1e-6,3)-{0.5,0.5,3})) < 1e-14
+    and max(abs(DE.BackwardDifferences.startGrid(1,0,1e-6,3)-{1,0.5,0})) < 1e-14
+    and max(abs(DE.BackwardDifferences.startGrid(1,5000,1e-6,3)-{0.01,1,0})) < 1e-14,
+    "Only a resolved nonzero rate increment can propose a bounded quadratic trial");
+  assert(max(abs(DE.BackwardDifferences.starterDifferences(0.5,0.25,3,4)-{1,1})) < 1e-14,
+    "The startup polynomial preserves the initial slope when changing grid spacing");
   assert(DE.BackwardDifferences.growthLimit(8,1,2,1) == 0.0625
     and DE.BackwardDifferences.growthLimit(8,3,4,1) == 0
     and DE.BackwardDifferences.growthLimit(8,0,0,5) == 0,

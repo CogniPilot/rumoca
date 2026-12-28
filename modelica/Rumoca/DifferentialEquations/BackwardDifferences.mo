@@ -235,8 +235,23 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     input Real rtol;
     output Real proposal[2] "Initial spacing and growth safety multiplier";
   protected
+    Real grid[3];
+  algorithm
+    grid := startGrid(probe,change,rtol,probe);
+    proposal := {grid[1],grid[2]};
+  end firstStep;
+
+  function startGrid "Choose a first-order grid and an optional quadratic trial"
+    input Real probe "Spacing of the forward Euler probe";
+    input Real change "Weighted norm of probe times the rate increment";
+    input Real rtol;
+    input Real limit "Maximum first spacing allowed by the host";
+    output Real grid[3] "Linear spacing, growth safety and optional quadratic spacing";
+  protected
     Boolean resolved;
     Real budget;
+    Real linear;
+    Real h;
   algorithm
     // The increment is measured in error weights. Its relative size is
     // change*rtol. Compare it to the geometric mean of rtol and one.
@@ -245,9 +260,29 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     // A probe spanning a rapid transient retains the full local controller.
     resolved := change*sqrt(rtol) < 1;
     budget := if resolved then 0.05 else 0.5;
-    proposal := {if change <= budget then probe else probe*sqrt(budget/change),
-                 if resolved then 0.5 else 1.0};
-  end firstStep;
+    linear := probe*sqrt(budget/max(budget,change));
+    // For a smooth solution the second difference is O(h^2). At the
+    // spacing h=O(rtol^(1/3)) suggested by a cubic local error, its
+    // weighted size is O(rtol^(-1/3)). This only proposes a trial.
+    // Limit extrapolation to two ordinary fivefold grid increases.
+    h := if change > 0 then
+      min(limit,probe*min(25,sqrt(1/(rtol^(1/3)*change)))) else 0;
+    grid := {linear,if resolved then 0.5 else 1.0,if resolved and h >= 2*linear then h else 0};
+  end startGrid;
+
+  function starterDifferences "Backward differences at the origin of a quadratic trial"
+    input Real h "Trial spacing";
+    input Real probe "Spacing at which the rate increment was measured";
+    input Real rate;
+    input Real probeRate;
+    output Real differences[2];
+  protected
+    Real d2=(h/probe)*h*(probeRate-rate);
+  algorithm
+    // The interpolant has the supplied initial slope and constant
+    // acceleration (probeRate-rate)/probe, even on a shortened grid.
+    differences := {h*rate-0.5*d2,d2};
+  end starterDifferences;
 
   function growthLimit "Step bound for an isolated positive Jacobian mode"
     input Real diagonal(min=0) "Largest positive diagonal entry d";
