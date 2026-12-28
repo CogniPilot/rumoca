@@ -15,6 +15,7 @@
 //! Simulation", Springer 2006, chapter 7. Choosing a minimum tear set is
 //! NP-hard, which is why every implementation including this one is greedy.
 
+mod causal_paths;
 #[cfg(test)]
 mod cost_tests;
 
@@ -221,7 +222,9 @@ pub fn tear_algebraic_loop(n: usize, eq_unknowns: &[HashSet<usize>]) -> Option<T
 /// degree priorities; local connector progress can increase the final tear set.
 /// A variable with no proven isolator must be a tear in every valid plan.
 /// Seeding those tears can avoid unnecessary guesses earlier in the search.
-/// Compare complete plans, retaining the earlier one on ties.
+/// Preserve a direct residual if seeding would leave every reduced
+/// coefficient dependent on multiple indirect paths. Otherwise prefer
+/// the smaller complete plan, retaining the earlier one on ties.
 pub fn tear_algebraic_loop_with_causal_candidates(
     n: usize,
     eq_unknowns: &[HashSet<usize>],
@@ -271,7 +274,14 @@ pub fn tear_algebraic_loop_with_causal_candidates(
     {
         return ordinary;
     }
-    smaller_plan(ordinary, search(&required))
+    let seeded = search(&required);
+    if let (Some(first), Some(next)) = (&ordinary, &seeded)
+        && next.tear_var_local_indices.len() < first.tear_var_local_indices.len()
+        && causal_paths::loses_direct_balance(first, next, eq_unknowns)
+    {
+        return ordinary;
+    }
+    smaller_plan(ordinary, seeded)
 }
 
 fn smaller_plan(

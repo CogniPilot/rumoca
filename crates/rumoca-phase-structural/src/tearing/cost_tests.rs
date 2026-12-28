@@ -99,6 +99,29 @@ fn an_unknown_without_any_isolator_is_a_better_first_tear_than_the_hub() {
 }
 
 #[test]
+fn keep_a_direct_balance_when_every_reduced_coefficient_would_combine_indirect_paths() {
+    // The last two equations give a = f(x,y), b = g(x,y). Eliminating
+    // both leaves two balances over a and b. Each Jacobian entry then
+    // combines paths via both f and g, which can cancel at a switch.
+    let graph = [
+        HashSet::from([0, 1]),
+        HashSet::from([0, 1]),
+        HashSet::from([0, 2, 3]),
+        HashSet::from([1, 2, 3]),
+    ];
+    let candidates = [
+        HashSet::from([0, 1]),
+        HashSet::from([0, 1]),
+        HashSet::from([0]),
+        HashSet::from([1]),
+    ];
+    let plan = tear_algebraic_loop_with_causal_candidates(4, &graph, &candidates).unwrap();
+    check_partition(&graph, &plan);
+    assert_eq!(plan.tear_var_local_indices, [0, 2, 3]);
+    assert!(plan.residual_eq_local_indices.contains(&2));
+}
+
+#[test]
 fn alternate_tearing_respects_restricted_candidates_and_input_order() {
     let graph = vector_balance_graph();
     let candidates = (0..graph.len())
