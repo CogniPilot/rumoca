@@ -636,6 +636,23 @@ fn closure(facts: &AdditiveValueFacts, toy: &Toy, owner: u32, lifted: u32) -> Ve
     }
 }
 
+fn check_exclusions(facts: &AdditiveValueFacts, toy: &Toy, mask: u32) {
+    for owner in facts.rows.iter().map(|r| r.residual).chain([u32::MAX]) {
+        for lifted in 1..=3 {
+            let expected = closure(facts, toy, owner, lifted);
+            for target in 1..=3 {
+                let terms = operands(&row(&[(target, false)]));
+                let proof = facts.prove_in(toy, owner, lifted, 500, &terms);
+                assert_eq!(
+                    proof.is_some(),
+                    expected[target as usize],
+                    "mask {mask:08b}, owner {owner}, lifted {lifted}, target {target}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn independent_proofs_match_closure_for_small_balance_graphs() {
     let toy = Toy {
@@ -659,20 +676,6 @@ fn independent_proofs_match_closure_for_small_balance_graphs() {
             .filter(|(index, _)| mask & (1 << index) != 0)
             .map(|(_, balance)| balance.clone())
             .collect();
-        let facts = facts(4, &rows);
-        for owner in facts.rows.iter().map(|r| r.residual).chain([u32::MAX]) {
-            for lifted in 1..=3 {
-                let expected = closure(&facts, &toy, owner, lifted);
-                for target in 1..=3 {
-                    let terms = operands(&row(&[(target, false)]));
-                    let proof = facts.prove_in(&toy, owner, lifted, 500, &terms);
-                    assert_eq!(
-                        proof.is_some(),
-                        expected[target as usize],
-                        "mask {mask:08b}, owner {owner}, lifted {lifted}, target {target}"
-                    );
-                }
-            }
-        }
+        check_exclusions(&facts(4, &rows), &toy, mask);
     }
 }

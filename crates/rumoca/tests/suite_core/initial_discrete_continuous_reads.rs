@@ -251,7 +251,10 @@ fn a_previous_value_is_not_a_current_equation() {
     let result = Compiler::new()
         .model("ConnectedMode")
         .compile_str(&source, "PreviousMode.mo");
-    assert!(result.is_err(), "the source defines only the current signal");
+    assert!(
+        result.is_err(),
+        "the source defines only the current signal"
+    );
 }
 
 #[test]
