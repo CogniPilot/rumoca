@@ -33,6 +33,7 @@ pub(super) struct Method {
     /// Left edge of the available history after resolving a rapid transient.
     rapid_origin: Option<f64>,
     growth: Growth,
+    previous_error: f64,
 }
 
 /// Where to apply the starter's safety margin when proposing the next grid.
@@ -109,6 +110,7 @@ impl Method {
             startup: Startup::Probe(None),
             rapid_origin: None,
             growth: Growth::Spacing(1.0),
+            previous_error: 0.0,
             history: History::new(width),
             table: Differences::new(width),
             newton: Newton::new(width, pattern)?,
@@ -286,6 +288,7 @@ impl Method {
 
     fn set_next_step(&mut self, step: Step, error: f64, limit: Option<f64>) {
         self.next = self.propose(step, error);
+        self.previous_error = error;
         if let Some(h) = limit
             && self.next.h > h
         {
@@ -302,7 +305,9 @@ impl Method {
         }
         let growth = |degree, norm| self.growth.factor(degree, norm);
         let mut chosen = order;
-        let mut factor = growth(order, error);
+        // regular_steps guarantees both estimates belong to this grid.
+        let [sustained] = kernels::growth_error([self.previous_error, error]);
+        let mut factor = growth(order, sustained);
         for candidate in [order.lower(), order.higher()].into_iter().flatten() {
             let estimate = self.history.estimate(&self.settings, candidate);
             if !estimate.is_finite() {

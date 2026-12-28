@@ -6,6 +6,29 @@ use super::{
 use std::cell::Cell;
 
 #[test]
+fn quadratic_start_resolves_short_decaying_and_growing_transients() {
+    let mut decay = Experiment::new(Scalar(|_, x| -x, -1.0), 0.01, 1e-6, &[1.0], &[vec![0]]);
+    let error = decay.finish(0.1)[0] - (-0.1_f64).exp();
+    assert!(
+        5.0 * error.abs() < 1e-6,
+        "scaled decay error = {}",
+        5.0 * error
+    );
+
+    let mut growth = Experiment::new(
+        Scalar(|_, x| 3.0 * (x + 0.5), 3.0),
+        0.001,
+        1e-6,
+        &[1.0],
+        &[vec![0]],
+    );
+    // x = 1.5 exp(3t) - 0.5 reaches 1.5 at this time.
+    let crossing = (4.0_f64 / 3.0).ln() / 3.0;
+    let error = growth.finish(crossing)[0] - 1.5;
+    assert!(error.abs() < 1.5e-6, "growth error = {error}");
+}
+
+#[test]
 fn quadratic_start_keeps_a_stationary_left_endpoint_after_correction() {
     // At x(0) = 0, x' = t - 100 x starts at rest and then increases.
     // The Euler probe sees only t. A quadratic matching the initial

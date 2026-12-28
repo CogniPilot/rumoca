@@ -107,6 +107,7 @@ const BACKWARD_DIFFERENCES: &[Entry<'static>] = &[
         "{B.supportedGrowth(x[1],x[2],x[3],x[4],x[5])}",
     ),
     ("step_factor", 4, 1, "{B.stepFactor(x[1],x[2],x[3],x[4])}"),
+    ("growth_error", 2, 1, "{B.growthError(x[1],x[2])}"),
     (
         "error_margin_factor",
         4,

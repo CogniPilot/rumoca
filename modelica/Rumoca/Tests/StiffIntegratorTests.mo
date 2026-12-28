@@ -56,6 +56,12 @@ equation
     and max(abs(DE.BackwardDifferences.startGrid(1,0,1e-6,3)-{1,0.5,0})) < 1e-14
     and max(abs(DE.BackwardDifferences.startGrid(1,5000,1e-6,3)-{0.01,1,0})) < 1e-14,
     "Only a resolved nonzero rate increment can propose a bounded quadratic trial");
+  assert(abs(DE.BackwardDifferences.growthError(0.4,0.2)-sqrt(0.1)) < 1e-14
+    and DE.BackwardDifferences.growthError(0.2,0.4) == 0.4,
+    "Growth must retain evidence of a recent larger error on the same grid");
+  assert(max(abs(DE.BackwardDifferences.startGrid(1,100,1e-6,1)
+    -{sqrt(0.05/100),0.5,0.05^(1/3)})) < 1e-14,
+    "A quadratic grid uses the starting error budget for a cubic local error");
   assert(abs(DE.BackwardDifferences.tangentProbe(0.01,5000,1e-6,2e5,0.001)-1e-5) < 1e-14
     and abs(DE.BackwardDifferences.tangentProbe(0.01,5000,1e-6,5e4,0.001)) < 1e-14
     and abs(DE.BackwardDifferences.tangentProbe(0.01,100,1e-6,2e5,0.001)) < 1e-14,

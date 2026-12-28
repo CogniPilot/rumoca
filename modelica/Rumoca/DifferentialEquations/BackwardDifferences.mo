@@ -24,6 +24,17 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     factor := if norm <= 0 then growth else min(growth,safety*max(0.2,0.9*norm^(-1.0/(degree+1))));
   end stepFactor;
 
+  function growthError "Estimate sustained error on an equal-order, equal-spacing grid"
+    input Real previous;
+    input Real current;
+    output Real estimate;
+  algorithm
+    // Cancellation in one correction can suggest a large step that the
+    // next order+1 accepted steps will have to share. Smooth a decrease
+    // over two intervals, but honor a rising estimate immediately.
+    estimate := max(current,sqrt((previous*previous+current*current)/2));
+  end growthError;
+
   function errorMarginFactor "Keep the linear grid's error margin at every order"
     input Real norm;
     input Real degree;
@@ -393,12 +404,13 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     resolved := probeResolved(change,rtol);
     budget := if resolved then 0.05 else 0.5;
     linear := probe*sqrt(budget/max(budget,change));
-    // For a smooth solution the second difference is O(h^2). At the
-    // spacing h=O(rtol^(1/3)) suggested by a cubic local error, its
-    // weighted size is O(rtol^(-1/3)). This only proposes a trial.
+    // The first quadratic grid also lasts several steps before an order
+    // change. Budget the same fraction of local error as for the linear
+    // grid. For a cubic leading error h scales as (budget*rtol)^(1/3),
+    // and the measured second difference scales as h^2/rtol.
     // Limit extrapolation to two ordinary fivefold grid increases.
     h := if change > 0 then
-      min(limit,probe*min(25,sqrt(1/(rtol^(1/3)*change)))) else 0;
+      min(limit,probe*min(25,budget^(1/3)/sqrt(rtol^(1/3)*change))) else 0;
     grid := {linear,if resolved then 0.5 else 1.0,quadraticSpacing(h,linear,resolved)};
   end startGrid;
 
