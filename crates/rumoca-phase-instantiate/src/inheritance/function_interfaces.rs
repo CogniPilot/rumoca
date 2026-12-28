@@ -125,9 +125,7 @@ fn apply_alias_modifiers(
             valid = false;
             return;
         }
-        if let Some((name, value, final_)) =
-            try_extract_value_modification_any(modification, extend)
-        {
+        if let Some((name, value, final_)) = extends_modification_value(modification, extend) {
             values.insert(name, (value, final_));
         }
     });

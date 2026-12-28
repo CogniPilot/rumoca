@@ -190,13 +190,20 @@ pub(super) fn collect_targeted_mod_keys(
             // attribute paths (`m_flow.min`, `m_flow.max`) and must not mark the
             // bare `m_flow` key as targeted; doing so can leak unrelated parent
             // bindings into nested members with the same name (MLS §7.2 scope).
-            ast::Expression::ClassModification { modifications, .. } => {
+            ast::Expression::ClassModification {
+                modifications,
+                binding,
+                ..
+            } => {
                 // An empty argument has no binding. A resolved class
-                // redeclaration also carries a selection at the alias key.
-                if modifications.is_empty()
-                    && class_overrides
-                        .values()
-                        .any(|selection| selection.alias == *target_name)
+                // redeclaration also carries a selection at the alias key, and
+                // a redeclaration's value binds the element itself, like
+                // `x(...) = e` (MLS §7.3).
+                if binding.is_some()
+                    || (modifications.is_empty()
+                        && class_overrides
+                            .values()
+                            .any(|selection| selection.alias == *target_name))
                 {
                     keys.insert(qn, ());
                 } else {

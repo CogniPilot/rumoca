@@ -714,7 +714,14 @@ fn extract_component_mod_args(
             }
             modelica_grammar_trait::Modification::ClassModificationModificationOpt(class_mod) => (
                 extract_class_mod_arg_list(&class_mod.class_modification),
-                None,
+                class_mod.modification_opt.as_ref().and_then(|value| {
+                    match &*value.modification_expression {
+                        modelica_grammar_trait::ModificationExpression::Expression(expr) => {
+                            Some((*expr.expression).clone())
+                        }
+                        modelica_grammar_trait::ModificationExpression::Break(_) => None,
+                    }
+                }),
             ),
         }
     } else {
@@ -759,15 +766,16 @@ fn convert_component_clause_redecl_inner(
 
     let (args, direct_value) = extract_component_mod_args(decl);
 
-    // If there's a direct value assignment, return Modification with that value
+    // The new declaration's value, with its arguments beside it:
+    // `redeclare parameter Real p(start = 2) = 5` keeps both.
     if let Some(value) = direct_value {
         let class_mod = rumoca_ir_ast::Expression::ClassModification {
             span: merge_spans(new_type_ref.span, value.span()),
             target: new_type_ref,
-            modifications: Vec::new(),
-            each_flags: Vec::new(),
-            final_flags: Vec::new(),
-            redeclare_flags: Vec::new(),
+            modifications: args.args,
+            each_flags: args.each_flags,
+            final_flags: args.final_flags,
+            redeclare_flags: args.redeclare_flags,
             binding: Some(Arc::new(value)),
         };
         return Ok(rumoca_ir_ast::Expression::Modification {
