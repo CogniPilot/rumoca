@@ -527,6 +527,7 @@ For a failed OMC attempt, a reviewed `openmodelica` row can request one
 | --- | --- | --- |
 | `disable_simplify_if_equations` | Internal error in `makeEquationToResidualExp` | Disable `simplifyIfEquations`. |
 | `legacy_instantiation` | Simulation terminated on the event iteration limit | Use `-d=-newInst`. |
+| `omc_tearing` | OMC reports a nonfinite nonlinear iteration variable followed by failed equidistant global homotopy at initialization | Use `--tearingMethod=omcTearing`. |
 
 The new compilation uses exactly the reported solver, tolerance, time
 range and interval count. It cannot override solver settings. The worker discards

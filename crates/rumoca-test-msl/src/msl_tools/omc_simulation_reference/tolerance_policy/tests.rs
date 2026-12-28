@@ -384,6 +384,41 @@ fn legacy_instantiation_is_only_for_a_reported_event_iteration_limit() {
 }
 
 #[test]
+fn tearing_retry_requires_a_nonfinite_iterate_then_failed_initialization() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = MslPaths::current().with_results_dir(dir.path());
+    let target = Target {
+        compiler_workaround: Some(CompilerWorkaround::OmcTearing),
+        ..compiler_target()
+    };
+    let mut result = internal_error(&paths);
+    let iterate = "  LOG_NLS   | error | residualFunc23: Iteration variable `a[2]` is inf or nan.";
+    let failure = "LOG_ASSERT | error | Failed to solve the initialization problem with global homotopy with equidistant step size.";
+    let log =
+        format!("{iterate}\nLOG_ASSERT | debug | residualFunc23 failed at time=0.\n{failure}");
+    for unrelated in [
+        iterate.into(),
+        failure.into(),
+        format!("{failure}\n{iterate}"),
+        log.replacen("error", "warning", 1),
+        log.replace("LOG_ASSERT", "LOG_STDOUT"),
+        log.replace("residualFunc23", "residualFuncX"),
+        log.replace("`a[2]`", "``"),
+    ] {
+        result.omc_diagnostics = Some(unrelated);
+        assert!(!target.applies_to(&result));
+    }
+    result.omc_diagnostics = Some(log);
+    assert!(target.applies_to(&result));
+    assert_eq!(
+        target.comparison_request(&result).unwrap().options(),
+        ", tolerance=1e-6, startTime=0, stopTime=1, numberOfIntervals=500"
+    );
+    result.status = "success".into();
+    assert!(!target.applies_to(&result));
+}
+
+#[test]
 fn only_the_matching_failure_can_select_a_separate_compiler_run() {
     let dir = tempfile::tempdir().unwrap();
     let paths = MslPaths::current().with_results_dir(dir.path());

@@ -75,6 +75,13 @@
       "reason": "OMC a96aa1a-cmake. The draining tank should stay at 209200 J/kg. Default DASSL drifts by 0.0267 J/kg. The 1e-11 and 1e-13 runs both stay within 7e-7 J/kg of the invariant. MSL declares only StopTime. Track the separate Rumoca drift at default tolerance."
     },
     {
+      "model_name": "Modelica.Fluid.Examples.HeatingSystem",
+      "compiler_workaround": "omc_tearing",
+      "channel": "tank.level",
+      "investigation": "openmodelica",
+      "reason": "OMC a96aa1a-cmake fails global homotopy with a nonfinite mass flow at initialization. The omcTearing method completes 6000 s at the default tolerance and a 100-fold refinement with the same columns and grid. Four OMC-only pressure derivatives remain sensitive to refinement."
+    },
+    {
       "model_name": "Modelica.Fluid.Examples.IncompressibleFluidNetwork",
       "tolerance": 1e-9,
       "channel": "pipe1.mediums[1].T",
