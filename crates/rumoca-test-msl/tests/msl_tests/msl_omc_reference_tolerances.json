@@ -170,6 +170,20 @@
       "reason": "OMC a96aa1a-cmake. At 0.075 s the rotor winding heat flow changes by 0.02294 W. The maximum change across the grid falls to 0.00002757 W at 1e-12."
     },
     {
+      "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMEE_LoadDump",
+      "tolerance": 1e-8,
+      "integration": {
+        "gbode_max_step_seconds": 0.0001
+      },
+      "negative_axis": {
+        "real": "smee.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].V_m.re",
+        "imaginary": "smee.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].V_m.im"
+      },
+      "channel": "smee.stator.electroMagneticConverter.singlePhaseElectroMagneticConverter[1].arg_V_m",
+      "investigation": "openmodelica",
+      "reason": "Preserve evaluated parameters to retain atan2 on the negative real axis. DASSL chatters during startup after the compiler change. GBODE bounded by the output interval completes both grids at 1e-8 and 1e-10. Check the short neutral voltage pulses after load disconnection."
+    },
+    {
       "model_name": "Modelica.Magnetic.FundamentalWave.Examples.BasicMachines.SynchronousMachines.SMPM_Braking",
       "tolerance": 1e-12,
       "integration": {
