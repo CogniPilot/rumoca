@@ -4,6 +4,7 @@
 //! Invoke upstream robot benchmarks in their own environments, outside compilation.
 
 pub(crate) mod g1;
+mod hoi;
 mod joystick;
 mod microduck;
 mod mimic;
@@ -66,6 +67,8 @@ enum Benchmark {
         #[arg(long, default_value_t = 8192, value_parser = clap::value_parser!(u32).range(64..))]
         worlds: u32,
     },
+    /// Lift and carry a free box with the pinned G1 humanoid-object trainer.
+    Hoi(hoi::Run),
     /// Upstream G1 joystick training with simulator gradients and domain randomization.
     Joystick(joystick::Run),
     /// Capture the unmodified joystick physics and its four-tick VJP on checked inputs.
@@ -109,7 +112,8 @@ fn verify_checkout(args: &Args) -> Result<PathBuf> {
                 "src",
             ][..],
         ),
-        Benchmark::Joystick(_)
+        Benchmark::Hoi(_)
+        | Benchmark::Joystick(_)
         | Benchmark::JoystickGradient(_)
         | Benchmark::JoystickWindow(_)
         | Benchmark::JoystickReplay(_)
@@ -218,6 +222,7 @@ fn invoke(args: &Args) -> Result<()> {
         Benchmark::Microduck { worlds } => {
             return microduck::invoke(&dir, &output, worlds, reference);
         }
+        Benchmark::Hoi(ref run) => return run.invoke(cmd, &dir, &output),
         Benchmark::Joystick(ref run) => return run.invoke(cmd, &dir, &output),
         Benchmark::JoystickGradient(ref request) => return request.invoke(cmd, &dir, &output),
         Benchmark::JoystickWindow(ref request) => return request.invoke(cmd, &dir, &output),
@@ -281,6 +286,7 @@ pub(crate) fn run(args: &Args) -> Result<()> {
             }
         }
         Benchmark::Microduck { worlds } => microduck::report(&args.output, worlds),
+        Benchmark::Hoi(ref run) => run.report(&args.output),
         Benchmark::Mimic(ref run) => run.report(&args.output),
         Benchmark::Joystick(joystick::Run {
             worlds, updates, ..
