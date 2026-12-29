@@ -1,0 +1,9 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+{%- set real_format = "binary64" %}
+{%- set prefix = "RMC_TIMING" %}
+{%- set signatures = [
+   ("EVENT", ["real","real"], [[2],[4]], "real", [6], true),
+   ("SCREEN", ["real","real"], [[2],[4]], "real", [7], true),
+   ("GRID", ["real","real","integer"], [[2],[4],[]], "real", [6], true)
+] %}

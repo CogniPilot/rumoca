@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, fs, path::Path, process::Command, time::Instant
 pub(crate) mod agibot_speed;
 pub(crate) mod agibot_warp_replay;
 pub(crate) mod compute;
+pub(crate) mod contact_sensitivity;
 mod cuda_builds;
 pub(crate) mod cuda_map_stages;
 pub(crate) mod cuda_radix;

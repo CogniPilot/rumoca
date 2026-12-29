@@ -1,0 +1,8 @@
+setCommandLineOptions("--std=latest");
+root := getEnvironmentVar("RUMOCA_ROOT");
+loadFile(root + "/modelica/Rumoca/package.mo",uses=false);
+loadFile(root + "/examples/models/ContactSensitivity.mo");
+loadFile(root + "/examples/benchmarks/contact_sensitivity/ContactTiming.mo");
+getErrorString();
+buildModel(ContactTiming,startTime=0,stopTime=0,numberOfIntervals=1,outputFormat="csv",cflags="-O3");
+getErrorString();

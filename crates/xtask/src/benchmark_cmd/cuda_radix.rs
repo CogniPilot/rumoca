@@ -11,6 +11,7 @@ use toml::{Table, Value};
 
 mod action_targets;
 pub(crate) mod binned;
+mod contact;
 pub(crate) mod counter;
 pub(crate) mod free_prefix;
 mod g1;
@@ -44,6 +45,9 @@ pub(crate) enum CudaCommand {
         candidate: PathBuf,
         candidate_entry: String,
     },
+    /// Compare event localization against fixed-step contact on identical CUDA batches.
+    #[command(name = "cuda-contact-sensitivity")]
+    Contact(contact::Args),
     /// Verify the order and results of generated, device-resident Map stages.
     #[command(name = "cuda-map-stages")]
     MapStages(super::cuda_map_stages::Args),
@@ -123,6 +127,7 @@ impl CudaCommand {
                 candidate,
                 candidate_entry,
             ),
+            Self::Contact(args) => contact::run(root, args),
             Self::MapStages(args) => super::cuda_map_stages::run(root, args),
             Self::Radix(args) => run(root, args),
             Self::Counter(args) => counter::run(root, args),
@@ -351,6 +356,16 @@ fn compile_with_roots(
         output,
         roots.first().copied(),
     )?;
+    compile_entry(compiler, output, &entry, model, roots)
+}
+
+fn compile_entry(
+    compiler: &Path,
+    output: &Path,
+    entry: &Path,
+    model: &str,
+    roots: &[&Path],
+) -> Result<()> {
     let mut command = stage_compiler(compiler);
     command
         .arg("--cache-dir")

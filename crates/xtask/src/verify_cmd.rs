@@ -598,6 +598,8 @@ pub(crate) enum VerifyCommand {
     EstimatorManifest(bench::manifest::Args),
     /// Compare time integrators with Diffsol or linear algebra with Faer and nalgebra.
     SolverBenchmark(bench::solvers::Args),
+    /// Time 20 ms fixed and localized contact intervals in OpenModelica CPU code.
+    ContactSensitivity(bench::contact_sensitivity::Args),
     /// Benchmark the Modelica DE440s reader against Ephemerides.jl.
     EphemerisBenchmark(bench::ephemeris::Args),
     /// Screen reference implementations and confirm paired neural-network timings.
@@ -869,6 +871,7 @@ pub(crate) fn run(args: VerifyArgs, root: &Path) -> Result<()> {
         VerifyCommand::NeuralBenchmark { config, output } => bench::neural::run(&config, &output),
         VerifyCommand::EstimatorManifest(args) => bench::manifest::run(root, &args),
         VerifyCommand::SolverBenchmark(args) => bench::solvers::run(root, &args),
+        VerifyCommand::ContactSensitivity(args) => bench::contact_sensitivity::run(root, &args),
         VerifyCommand::EphemerisBenchmark(args) => bench::ephemeris::run(root, &args),
         VerifyCommand::GpuExecutionTime(args) => bench::gpu_execution_time::run(root, &args),
         VerifyCommand::MicroduckCuda(args) => bench::microduck_cuda::run(root, *args),

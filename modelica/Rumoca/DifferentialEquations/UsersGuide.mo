@@ -50,7 +50,9 @@ with the same model parameters and relations.</li>
 <li>The caller handles events and publishes their effects. Invalidate cached
 derivatives and multistep history after any discontinuity that changes the
 derivative or model coordinate. Inspect the solver's method-specific documentation
-before choosing event localization and output sampling tolerances.</li>
+before choosing event localization and output sampling tolerances. For
+explicit guard searches and sensitivity updates at isolated events, see
+<a href='modelica://Rumoca.DifferentialEquations.EventSensitivity'>EventSensitivity</a>.</li>
 </ol>
 <p>Adaptive methods scale each component of the estimated local error by
 its absolute tolerance plus the relative tolerance times the larger magnitude
