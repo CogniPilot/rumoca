@@ -3,6 +3,18 @@ within Rumoca.LinearAlgebra;
 package ColumnOperations "Products and updates on contiguous columns"
   import T = Rumoca.LinearAlgebra.Transformations;
 
+  function accumulateBlock "Update the eight partial sums using contiguous vectors"
+    input Real previous[8];
+    input Real a[8];
+    input Real b[8];
+    output Real sums[8];
+  algorithm
+    sums := previous;
+    for lane in 1:8 loop
+      sums[lane] := T.accumulate(sums[lane],a[lane],b[lane]);
+    end for;
+  end accumulateBlock;
+
   function dotFrom "Inner product from first through the end, preserving the eight-lane reduction order"
     input Real a[:];
     input Real b[size(a,1)];
@@ -19,9 +31,7 @@ package ColumnOperations "Products and updates on contiguous columns"
       blocks := div(size(a,1) - first + 1, 8);
       for blockIndex in 1:blocks loop
         offset := first - 1 + (blockIndex - 1)*8;
-        for lane in 1:8 loop
-          sums[lane] := T.accumulate(sums[lane],a[offset+lane],b[offset+lane]);
-        end for;
+        sums := accumulateBlock(sums,a[offset+1:offset+8],b[offset+1:offset+8]);
       end for;
       value := T.finishDot(sums);
       for i in first + blocks*8:size(a,1) loop

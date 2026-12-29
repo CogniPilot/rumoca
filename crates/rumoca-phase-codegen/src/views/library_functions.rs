@@ -4,15 +4,16 @@
 //! specialized at the call site and goes through DAE and Solve.
 //!
 //! Shape variables come only from input axes. Helper calls instantiate those
-//! axes with checked caller axes, including views of entire columns.
-//! An output initialized with an
-//! input may share its caller-owned storage when the shapes coincide and no
+//! axes with checked caller axes, including columns and fixed-width slices.
+//! An output initialized with an input may share its caller-owned
+//! storage when the shapes coincide and no
 //! later use reads the original value. All scalars and arrays must be defined
 //! on every path that reads them or returns them.
 
 mod calls;
 mod expressions;
 mod statements;
+mod windows;
 
 use std::collections::BTreeSet;
 

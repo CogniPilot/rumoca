@@ -87,6 +87,26 @@ fn a_non_contiguous_row_cannot_be_passed_as_a_whole_column() {
     refused(&model, "index-slice");
 }
 
+#[test]
+fn a_fixed_window_requires_a_shared_origin_and_unit_stride() {
+    let source = "function first
+        input Real values[2]; output Real result;
+      algorithm result := values[1]; end first;
+      function transform
+        input Real a[:]; input Integer i; input Integer j; output Real y;
+      algorithm y := first(a[i+1:i+2]); end transform;
+      model Probe input Real a[4]; Real y = transform(a,1,1); end Probe;";
+    let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    let code =
+        render_library_functions(&flat(source), &[("transform", "test")], &[], template).unwrap();
+    assert!(code.contains(".get("));
+    refused(&flat(&source.replace("i+1:i+2", "i+1:j+2")), "window-width");
+    refused(
+        &flat(&source.replace("i+1:i+2", "i+1:2:i+3")),
+        "window-stride",
+    );
+}
+
 fn refused(model: &FlatModel, fact: &str) {
     let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
     let error = render_library_functions(model, &[("transform", "test")], &[], template)

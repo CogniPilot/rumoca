@@ -36,6 +36,11 @@ pub(super) enum Operation {
         slot: usize,
         index: Box<Value>,
     },
+    Window {
+        slot: usize,
+        first: Box<Value>,
+        last: Box<Value>,
+    },
     Vector {
         elements: Vec<Value>,
     },
@@ -317,6 +322,13 @@ impl Scope<'_, '_> {
         let id = self.reference(name, &[], at)?;
         let slot = self.read(id, at)?;
         let (storage, scalar) = (slot.storage, slot.scalar);
+        if let ([_], [Subscript::Expr { expr, .. }]) = (slot.shape.as_slice(), subs)
+            && let Expr::Range {
+                start, step, end, ..
+            } = expr.as_ref()
+        {
+            return self.window(storage, scalar, start, step.as_deref(), end, at);
+        }
         if let ([rows, _], [Subscript::Colon { .. }, column]) = (slot.shape.as_slice(), subs) {
             return Ok(Value {
                 scalar,
