@@ -700,6 +700,78 @@ end LiveArmShapeError;
     );
 }
 
+const PROFILE: &str = r#"
+function profile
+  input Real levels[:];
+  input Real extra[:]=fill(0.0,0);
+  output Real data[3*size(levels,1),if size(extra,1)==0 then 2 else 3];
+protected
+  Integer n=size(levels,1);
+algorithm
+  if size(extra,1)==n then
+    for k in 1:n loop
+      data[3*k-2:3*k,:] := [k,0,0; k,levels[k],extra[k]; k,0,0];
+    end for;
+  else
+    for k in 1:n loop
+      data[3*k-2:3*k,:] := [k,0; k,levels[k]; k,0];
+    end for;
+  end if;
+end profile;
+model Profiles
+  Real wide[6,3]=profile({time,2.0},{11.0,13.0});
+  Real thin[6,2]=profile({time,3.0});
+  Real result=wide[5,3]+thin[5,2];
+end Profiles;
+"#;
+
+#[test]
+fn a_full_slice_keeps_the_specialized_axis_of_each_call() {
+    let report = evaluate(PROFILE, "Profiles", "Profiles.mo");
+    close(algebraic(&report, "result"), 16.0, "result");
+}
+
+#[test]
+fn a_scalar_index_drops_only_its_own_axis() {
+    let source = r#"
+function row
+  input Real v[:];
+  output Real table[1, size(v,1)];
+algorithm
+  if size(v,1)==2 then
+    table[1,:] := {v[2],v[1]};
+  else
+    table[1,:] := {v[1]};
+  end if;
+end row;
+model Rows
+  Real a[1,2]=row({time,7.0});
+  Real b[1,1]=row({5.0});
+  Real y=a[1,1]+b[1,1];
+end Rows;
+"#;
+    let report = evaluate(source, "Rows", "Rows.mo");
+    close(algebraic(&report, "y"), 12.0, "y");
+}
+
+#[test]
+fn an_explicit_slice_does_not_inherit_the_extent_of_its_source_axis() {
+    for (from, to) in [
+        ("[k,0; k,levels[k]; k,0]", "[k,0; k,levels[k]]"),
+        ("data[3*k-2:3*k,:]", "data[3*k-2:3*k,1:3]"),
+    ] {
+        let source = PROFILE.replace(from, to);
+        let error = Compiler::new()
+            .model("Profiles")
+            .compile_str(&source, "Profiles.mo")
+            .expect_err("a fixed selection extent must agree in every branch");
+        assert!(
+            format!("{error:?}").contains("assigns a value of shape"),
+            "{error}"
+        );
+    }
+}
+
 /// An extent the function text fixes is still compared in a dead arm.
 #[test]
 fn a_dead_arm_mismatch_in_literal_extents_is_still_rejected() {

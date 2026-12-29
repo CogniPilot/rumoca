@@ -46,8 +46,9 @@ use super::*;
 ///   `fill(0, 0)` to `ind[nBase*(integer(m/nBase)-1)]` in the arm that runs for
 ///   `m = 1`, where the two agree, and that arm is dead for `m = 3`. Whether an
 ///   extent depends on an input is followed through declaration bindings of
-///   outputs and locals, in declaration order; an extent the analysis cannot place (a subscripted
-///   target, a variable assigned only in the body) is compared as before.
+///   outputs and locals in declaration order. A full slice retains that
+///   dependence. An explicit selection supplies its own extents, which are
+///   checked even when the selected axis depends on an input.
 ///   Ranks are always compared, and so are extents fixed by the function text
 ///   alone. Executed statements are checked with the specialization's values
 ///   as before.
@@ -83,8 +84,16 @@ pub(super) fn check_unexecuted_branches(
     Ok(())
 }
 
+enum ExtentSource {
+    Fixed,
+    Input,
+    WholeAssignment,
+}
+
+type Extents = HashMap<VarName, Vec<ExtentSource>>;
+
 /// The axes that can change with an assignment or specialization.
-fn flexible_extents(function: &rumoca_core::Function) -> HashMap<VarName, Vec<bool>> {
+fn flexible_extents(function: &rumoca_core::Function) -> Extents {
     let reads_any = |expression: &Expression, names: &HashSet<VarName>| {
         let mut read = Vec::new();
         expression.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut read);
@@ -117,9 +126,11 @@ fn flexible_extents(function: &rumoca_core::Function) -> HashMap<VarName, Vec<bo
                 .shape_expr
                 .iter()
                 .map(|extent| match extent {
-                    rumoca_core::Subscript::Index { .. } => false,
-                    rumoca_core::Subscript::Colon { .. } => true,
-                    rumoca_core::Subscript::Expr { expr, .. } => reads_any(expr, &dependent),
+                    rumoca_core::Subscript::Colon { .. } => ExtentSource::WholeAssignment,
+                    rumoca_core::Subscript::Expr { expr, .. } if reads_any(expr, &dependent) => {
+                        ExtentSource::Input
+                    }
+                    _ => ExtentSource::Fixed,
                 })
                 .collect();
             (VarName::new(&param.name), extents)
@@ -127,30 +138,20 @@ fn flexible_extents(function: &rumoca_core::Function) -> HashMap<VarName, Vec<bo
         .collect()
 }
 
-/// Whether a dead-arm mismatch is exempt: the target is a whole declared
-/// variable, the ranks agree, and every extent pair that disagrees has a target
-/// extent that can vary with the assignment or specialization.
-fn exempt_in_dead_arm(
-    component: &rumoca_core::ComponentReference,
-    target: &ValueShape,
-    found: &ValueShape,
-    dead: &HashMap<VarName, Vec<bool>>,
-) -> bool {
+/// Only retained declaration axes can vary with the call. A subscripted
+/// assignment cannot resize a colon declaration (MLS §12.4.5).
+fn may_vary(component: &rumoca_core::ComponentReference, axis: usize, dead: &Extents) -> bool {
     let [part] = component.parts() else {
         return false;
     };
-    if !part.subs.is_empty() || target.len() != found.len() {
-        return false;
+    match dead
+        .get(&VarName::new(&part.ident))
+        .and_then(|axes| axes.get(axis))
+    {
+        Some(ExtentSource::Input) => true,
+        Some(ExtentSource::WholeAssignment) => part.subs.is_empty(),
+        _ => false,
     }
-    let Some(extents) = dead.get(&VarName::new(&part.ident)) else {
-        return false;
-    };
-    extents.len() == target.len()
-        && target
-            .iter()
-            .zip(found)
-            .zip(extents)
-            .all(|((target, found), depends)| target == found || *depends)
 }
 
 /// Check assignment compatibility before semantics-preserving normalization.
@@ -173,7 +174,7 @@ fn check_statements(
     statements: &[rumoca_core::Statement],
     context: FunctionValidationContext<'_>,
     shapes: &ShapeEnvironment,
-    dead: Option<&HashMap<VarName, Vec<bool>>>,
+    dead: Option<&Extents>,
 ) -> Result<(), ToDaeError> {
     for statement in statements {
         check_statement(statement, context, shapes, dead)?;
@@ -185,7 +186,7 @@ fn check_statement(
     statement: &rumoca_core::Statement,
     context: FunctionValidationContext<'_>,
     shapes: &ShapeEnvironment,
-    dead: Option<&HashMap<VarName, Vec<bool>>>,
+    dead: Option<&Extents>,
 ) -> Result<(), ToDaeError> {
     match statement {
         rumoca_core::Statement::Assignment { comp, value, span } => {
@@ -254,24 +255,31 @@ fn check_assignment(
     span: Span,
     context: FunctionValidationContext<'_>,
     shapes: &ShapeEnvironment,
-    dead: Option<&HashMap<VarName, Vec<bool>>>,
+    dead: Option<&Extents>,
 ) -> Result<(), ToDaeError> {
     let (Some(target), Some(found)) = (
-        call_free_target_shape(component, shapes),
+        call_free_target_shape(component, shapes, |extent, axis| (extent, axis)),
         call_free_expression_shape(value, shapes),
     ) else {
         return Ok(());
     };
     // MLS §10.6.13 lets a scalar right-hand side fill an array target, which is
     // the one shape relation an assignment admits beyond equality.
-    if target == found || found.is_empty() {
-        return Ok(());
-    }
-    if let Some(dead) = dead
-        && exempt_in_dead_arm(component, &target, &found, dead)
+    if found.is_empty()
+        || (target.len() == found.len()
+            && target.iter().zip(&found).all(|(&(extent, axis), &actual)| {
+                extent == actual
+                    || dead
+                        .zip(axis)
+                        .is_some_and(|(dead, axis)| may_vary(component, axis, dead))
+            }))
     {
         return Ok(());
     }
+    let target = target
+        .into_iter()
+        .map(|(extent, _)| extent)
+        .collect::<ValueShape>();
     Err(ToDaeError::unsupported_flat(
         "function conditional",
         format!(

@@ -1287,7 +1287,7 @@ fn plan_multi_output_receiver(
     {
         return Ok(plan);
     }
-    let Some(declared) = call_free_target_shape(target, context.shapes) else {
+    let Some(declared) = call_free_target_shape(target, context.shapes, |extent, _| extent) else {
         return Err(ToDaeError::unsupported_flat(
             "function call statement",
             format!(

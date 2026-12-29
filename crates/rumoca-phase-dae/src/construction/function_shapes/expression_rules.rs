@@ -111,16 +111,18 @@ pub(super) fn whole_array_assignments<'body>(
 ///
 /// MLS §11.2.1 writes the left-hand side as a component reference with
 /// subscripts, so the target's shape is the declared shape with those
-/// subscripts applied. `None` is again "not proven here".
-pub(in crate::construction) fn call_free_target_shape(
+/// subscripts applied. Each surviving declaration axis keeps its position
+/// in that declaration. An index array introduces its own axes instead.
+pub(in crate::construction) fn call_free_target_shape<T>(
     component: &rumoca_core::ComponentReference,
     values: &ShapeEnvironment,
-) -> Option<ValueShape> {
+    project: impl Fn(u32, Option<usize>) -> T,
+) -> Option<Vec<T>> {
     let [target] = component.parts() else {
         return None;
     };
     let declared = values.get(&VarName::new(&target.ident))?.clone();
-    apply_subscripts(declared, &target.subs, values).ok()
+    project_subscripts(declared, &target.subs, values, project).ok()
 }
 
 /// The result shape of one call, with its arguments shaped in `scope`: the
@@ -1181,10 +1183,19 @@ fn apply_subscripts(
     subscripts: &[Subscript],
     values: &ShapeEnvironment,
 ) -> Result<ValueShape, ToDaeError> {
-    let mut remaining = shape.into_iter();
+    project_subscripts(shape, subscripts, values, |extent, _| extent)
+}
+
+fn project_subscripts<T>(
+    shape: ValueShape,
+    subscripts: &[Subscript],
+    values: &ShapeEnvironment,
+    project: impl Fn(u32, Option<usize>) -> T,
+) -> Result<Vec<T>, ToDaeError> {
+    let mut remaining = shape.into_iter().enumerate();
     let mut result = Vec::new();
     for subscript in subscripts {
-        let source_extent = remaining.next().ok_or_else(|| {
+        let (axis, source_extent) = remaining.next().ok_or_else(|| {
             ToDaeError::unsupported_flat(
                 "function shape proof",
                 "subscript count exceeds expression rank",
@@ -1204,14 +1215,14 @@ fn apply_subscripts(
                     ));
                 }
             }
-            Subscript::Colon { .. } => result.push(source_extent),
+            Subscript::Colon { .. } => result.push(project(source_extent, Some(axis))),
             Subscript::Expr { expr, .. } => {
                 let index_shape = expression_shape(expr, values, &mut reject_shape_call)?;
-                result.extend(index_shape);
+                result.extend(index_shape.into_iter().map(|extent| project(extent, None)));
             }
         }
     }
-    result.extend(remaining);
+    result.extend(remaining.map(|(axis, extent)| project(extent, Some(axis))));
     Ok(result)
 }
 
