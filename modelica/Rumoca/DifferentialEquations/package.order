@@ -33,6 +33,7 @@ MethodSelection
 PseudoTransient
 Continuation
 RootLocation
+Trajectory
 Rosenbrock2
 implicitFactoredStage
 AdditiveRungeKutta

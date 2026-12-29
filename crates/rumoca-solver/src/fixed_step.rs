@@ -21,6 +21,14 @@ pub(crate) fn duration(start: f64, end: f64) -> f64 {
     kernels::duration([start, end])[0]
 }
 
+pub(crate) fn fraction(start: f64, end: f64, time: f64) -> f64 {
+    kernels::fraction([start, end, time])[0]
+}
+
+pub(crate) fn linear(start: f64, end: f64, theta: f64) -> f64 {
+    kernels::linear([start, end, theta])[0]
+}
+
 pub(crate) fn accepted_roundoff(time: f64, duration: f64) -> f64 {
     kernels::roundoff([time, duration])[0]
 }
@@ -40,9 +48,9 @@ pub fn bounded_step(now: f64, latest: f64, max_step: Option<f64>, step: f64) -> 
 pub fn sample(interval: [f64; 2], time: f64, start: &[f64], end: &[f64], states: &mut [f64]) {
     assert_eq!(start.len(), states.len());
     assert_eq!(end.len(), states.len());
-    let [theta] = kernels::fraction([interval[0], interval[1], time]);
+    let theta = fraction(interval[0], interval[1], time);
     for ((out, &first), &last) in states.iter_mut().zip(start).zip(end) {
-        [*out] = kernels::linear([first, last, theta]);
+        *out = linear(first, last, theta);
     }
 }
 

@@ -29,6 +29,10 @@ pub(crate) mod root_scan;
 #[allow(clippy::double_parens)]
 #[rustfmt::skip]
 pub(crate) mod scaling;
+// SPEC_0021: Exception - retain the grouping in the generated Modelica expressions.
+#[allow(clippy::double_parens, clippy::assign_op_pattern)]
+#[rustfmt::skip]
+pub(crate) mod trajectory;
 
 pub(crate) fn scaled_tolerance(tol: f64, scale: f64) -> f64 {
     scaling::array_tolerance(tol, scale).expect("scalar tolerance")

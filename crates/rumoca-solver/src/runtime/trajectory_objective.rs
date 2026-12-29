@@ -39,9 +39,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use rumoca_eval_solve::linalg::{accumulate, scale_entry};
 use rumoca_ir_solve as solve;
 
+use crate::fixed_step::{self, endpoint as add};
 use crate::fmi_me::ode_driver::{ContinuousOde, OdeDriveError, OdeInterval, integrate_ode};
+use crate::numerics::trajectory;
 use crate::runtime::iterative_solve::{GmresConfig, gmres_with_start};
 use crate::runtime::solve_ops::RuntimeSolveError;
 use crate::runtime::solve_runtime::{
@@ -100,8 +103,8 @@ impl DataSeries {
             .partition_point(|time| *time <= t)
             .clamp(1, self.times.len() - 1);
         let (t0, t1) = (self.times[upper - 1], self.times[upper]);
-        let weight = ((t - t0) / (t1 - t0)).clamp(0.0, 1.0);
-        self.values[upper - 1] + weight * (self.values[upper] - self.values[upper - 1])
+        trajectory::array_linear(t0, t1, self.values[upper - 1], self.values[upper], t)
+            .expect("scalar data interpolation")
     }
 }
 
@@ -139,6 +142,17 @@ pub struct TrajectoryObjective {
 enum ResolvedKind {
     Value,
     SquaredError(DataSeries),
+}
+
+impl ResolvedKind {
+    fn term(&self, t: f64, weight: f64, value: f64) -> (f64, f64) {
+        let target = match self {
+            Self::Value => None,
+            Self::SquaredError(data) => Some(data.value_at(t)),
+        };
+        trajectory::array_term(weight, value, target.unwrap_or_default(), target.is_some())
+            .expect("scalar objective contribution")
+    }
 }
 
 /// An objective whose variables are solver-vector indices.
@@ -220,41 +234,32 @@ impl ResolvedObjective {
     fn running_value(&self, t: f64, y: &[f64]) -> f64 {
         self.running
             .iter()
-            .map(|(index, weight, kind)| match kind {
-                ResolvedKind::Value => weight * y[*index],
-                ResolvedKind::SquaredError(data) => {
-                    let error = y[*index] - data.value_at(t);
-                    weight * error * error
-                }
-            })
-            .sum()
+            .map(|(index, weight, kind)| kind.term(t, *weight, y[*index]).0)
+            .fold(-0.0, add)
     }
 
     /// `∂g/∂y` at `(t, y)`.
     fn running_gradient(&self, t: f64, y: &[f64]) -> Vec<f64> {
         let mut gradient = vec![0.0; self.solver_count];
         for (index, weight, kind) in &self.running {
-            gradient[*index] += match kind {
-                ResolvedKind::Value => *weight,
-                ResolvedKind::SquaredError(data) => 2.0 * weight * (y[*index] - data.value_at(t)),
-            };
+            let (_, derivative) = kind.term(t, *weight, y[*index]);
+            gradient[*index] = add(gradient[*index], derivative);
         }
         gradient
     }
 
     /// `h(y)`.
     fn terminal_value(&self, y: &[f64]) -> f64 {
-        self.terminal
-            .iter()
-            .map(|(index, weight)| weight * y[*index])
-            .sum()
+        self.terminal.iter().fold(-0.0, |sum, &(index, weight)| {
+            accumulate(sum, weight, y[index])
+        })
     }
 
     /// `∂h/∂y`.
     fn terminal_gradient(&self) -> Vec<f64> {
         let mut gradient = vec![0.0; self.solver_count];
         for (index, weight) in &self.terminal {
-            gradient[*index] += weight;
+            gradient[*index] = add(gradient[*index], *weight);
         }
         gradient
     }
@@ -282,7 +287,9 @@ impl QuadratureIntegrand for ResolvedObjective {
         }
         let gradient = self.running_gradient(t, solver_y);
         for (slot, tangent) in out[1..].iter_mut().zip(tangents) {
-            *slot = gradient.iter().zip(tangent).map(|(c, y)| c * y).sum();
+            *slot = trajectory::array_dot(gradient.len(), &gradient, tangent).ok_or_else(|| {
+                invalid_request("objective tangent width differs from the solver vector")
+            })?;
         }
         Ok(())
     }
@@ -321,16 +328,14 @@ pub fn forward_objective_gradient(
     let terminal = resolved.terminal_gradient();
     let gradient = (0..m)
         .map(|j| {
-            let terminal_rate: f64 = terminal
-                .iter()
-                .enumerate()
-                .map(|(i, c)| c * sensitivities[i * m + j])
-                .sum();
-            quadratures[1 + j] + terminal_rate
+            let terminal_rate = terminal.iter().enumerate().fold(-0.0, |sum, (i, &c)| {
+                accumulate(sum, c, sensitivities[i * m + j])
+            });
+            add(quadratures[1 + j], terminal_rate)
         })
         .collect();
     Ok(ObjectiveGradient {
-        value: quadratures[0] + resolved.terminal_value(solver_y),
+        value: add(quadratures[0], resolved.terminal_value(solver_y)),
         parameters: trajectory.parameters.clone(),
         gradient,
     })
@@ -394,26 +399,20 @@ impl Checkpoints {
         let steps = self.times.len() - 1;
         let step = (self.times.partition_point(|time| *time < t).max(1) - 1).min(steps - 1);
         let (t0, t1) = (self.times[step], self.times[step + 1]);
-        let theta = ((t - t0) / (t1 - t0)).clamp(0.0, 1.0);
+        let theta = fixed_step::fraction(t0, t1, t);
         out.fill(0.0);
         for node in 0..self.policy.nodes {
-            let weight = lagrange_weight(self.policy, node, theta);
+            let weight = trajectory::array_checkpoint_weight(
+                i64::try_from(node).expect("admitted checkpoint index"),
+                i64::from(self.policy.degree()),
+                theta,
+            )
+            .expect("scalar checkpoint weight");
             for (slot, value) in out.iter_mut().zip(self.node(step, node)) {
-                *slot += weight * value;
+                *slot = accumulate(*slot, weight, *value);
             }
         }
     }
-}
-
-/// The Lagrange basis polynomial of node `k` of `policy`, evaluated at `theta`.
-fn lagrange_weight(policy: solve::CheckpointPolicy, k: usize, theta: f64) -> f64 {
-    (0..policy.nodes)
-        .filter(|j| *j != k)
-        .map(|j| {
-            let (nk, nj) = (policy.node_fraction(k), policy.node_fraction(j));
-            (theta - nj) / (nk - nj)
-        })
-        .product()
 }
 
 /// The states and the objective value, integrated forward to store the path.
@@ -481,7 +480,8 @@ impl AdjointOde {
     fn evaluate(&self, tau: f64, state: &[f64], out: &mut [f64]) -> Result<(), TrajectoryError> {
         let problem = &self.problem;
         let n = problem.runtime.state_count();
-        let t = (problem.config.t_end - tau).clamp(problem.config.t_start, problem.config.t_end);
+        let t = trajectory::array_reverse_time(problem.config.t_start, problem.config.t_end, tau)
+            .expect("scalar reverse time");
         let mut x = self.scratch.borrow_mut();
         self.path.state_at(t, &mut x);
         let settle = problem.settle;
@@ -589,7 +589,9 @@ pub(crate) fn total_cotangent(
     let mut out = vec![0.0; width];
     if solver > n {
         reverse.apply_steady_residual_transpose(t, y, params, &full, &mut out)?;
-        let rhs: Vec<f64> = (n..solver).map(|k| -(out[k] + c[k])).collect();
+        let rhs: Vec<f64> = (n..solver)
+            .map(|k| scale_entry(-1.0, add(out[k], c[k])))
+            .collect();
         let mut basis = vec![0.0; solver];
         let mut transposed = vec![0.0; width];
         let multipliers = gmres_with_start(
@@ -609,7 +611,7 @@ pub(crate) fn total_cotangent(
         full[n..].copy_from_slice(&multipliers);
     }
     reverse.apply_steady_residual_transpose(t, y, params, &full, &mut out)?;
-    let state_cotangent = (0..n).map(|i| out[i] + c[i]).collect();
+    let state_cotangent = (0..n).map(|i| add(out[i], c[i])).collect();
     Ok((state_cotangent, out[solver..].to_vec()))
 }
 
@@ -700,11 +702,11 @@ pub fn adjoint_objective_gradient(
     let reversed: Vec<f64> = knots
         .iter()
         .rev()
-        .map(|knot| problem.config.t_end - knot)
+        .map(|&knot| fixed_step::duration(knot, problem.config.t_end))
         .collect();
     let mut backward = problem.run(adjoint_initial, vec![1.0; n + m], reversed);
     backward.t_start = 0.0;
-    backward.t_end = problem.config.t_end - problem.config.t_start;
+    backward.t_end = fixed_step::duration(problem.config.t_start, problem.config.t_end);
     let mut final_state = vec![0.0; n + m];
     integrate_ode(adjoint, &backward, build, |interval| {
         final_state.copy_from_slice(interval.end_state());
@@ -713,7 +715,7 @@ pub fn adjoint_objective_gradient(
 
     let gradient = adjoint_parameter_gradient(problem, &final_state, &terminal_parameter);
     Ok(ObjectiveGradient {
-        value: end_state[n] + resolved.terminal_value(&y_end),
+        value: add(end_state[n], resolved.terminal_value(&y_end)),
         parameters: problem
             .parameters()
             .iter()
@@ -736,12 +738,13 @@ fn adjoint_parameter_gradient(
         .iter()
         .enumerate()
         .map(|(j, parameter)| {
-            let initial_term: f64 = final_state[..n]
-                .iter()
-                .zip(&problem.initial_state_sensitivity[j])
-                .map(|(lambda, s)| lambda * s)
-                .sum();
-            final_state[n + j] + terminal_parameter[parameter.slot] + initial_term
+            let initial_term =
+                trajectory::array_dot(n, &final_state[..n], &problem.initial_state_sensitivity[j])
+                    .expect("initial sensitivity spans the state vector");
+            add(
+                add(final_state[n + j], terminal_parameter[parameter.slot]),
+                initial_term,
+            )
         })
         .collect()
 }
@@ -760,7 +763,10 @@ fn store_interval(
             path.samples
                 .extend_from_slice(&interval.end_state()[..path.states]);
         } else {
-            interval.sample(t0 + (t1 - t0) * path.policy.node_fraction(k), node)?;
+            interval.sample(
+                fixed_step::linear(t0, t1, path.policy.node_fraction(k)),
+                node,
+            )?;
             path.samples.extend_from_slice(&node[..path.states]);
         }
     }

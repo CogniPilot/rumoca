@@ -8,6 +8,7 @@
 //! rows. A state that is neither an unknown nor an update target keeps the
 //! constant it was lowered with and has sensitivity zero.
 
+use rumoca_eval_solve::linalg::scale_entry;
 use rumoca_ir_solve::{self as solve, SensitivityParameter};
 
 use crate::runtime::jacobian::solve_steady_state_sensitivity;
@@ -119,7 +120,7 @@ impl<'a> InitialSystem<'a> {
         for (col, parameter) in parameters.iter().enumerate() {
             let column = self.column(self.y_scalars + parameter.slot)?;
             for (row, value) in column.into_iter().enumerate() {
-                rhs[row][col] = self.rhs_sign(row) * value;
+                rhs[row][col] = scale_entry(self.rhs_sign(row), value);
             }
         }
         Ok(rhs)

@@ -119,6 +119,7 @@ fn session(root: &Path) -> Session {
         "DifferentialEquations/PseudoTransient.mo",
         "DifferentialEquations/Continuation.mo",
         "DifferentialEquations/RootLocation.mo",
+        "DifferentialEquations/Trajectory.mo",
         "Tests/package.mo",
         "Tests/ArrayKernelTests.mo",
         "Tests/DormandPrinceTests.mo",
@@ -127,6 +128,7 @@ fn session(root: &Path) -> Session {
         "Tests/BDFStartupTests.mo",
         "Tests/ContinuationTests.mo",
         "Tests/RootLocationTests.mo",
+        "Tests/TrajectoryTests.mo",
         "Tests/AffineEliminationTests.mo",
         "Tests/NewtonScalingTests.mo",
         "Tests/GMRESTests.mo",
@@ -694,8 +696,41 @@ fn update_root_location(compiler: &mut Session, root: &Path, write: bool) {
     }
 }
 
+fn update_trajectory(compiler: &mut Session, root: &Path, write: bool) {
+    let model = checked_array_root(compiler, "Rumoca.Tests.TrajectoryTests");
+    for (path, entries) in [
+        (
+            "crates/rumoca-ir-solve/src/sensitivity/nodes.rs",
+            &[(
+                "Rumoca.DifferentialEquations.Trajectory.nodeFraction",
+                "node_fraction",
+            )][..],
+        ),
+        (
+            "crates/rumoca-solver/src/numerics/trajectory.rs",
+            &[
+                ("Rumoca.DifferentialEquations.Trajectory.history", "history"),
+                (
+                    "Rumoca.DifferentialEquations.Trajectory.checkpointWeight",
+                    "checkpoint_weight",
+                ),
+                ("Rumoca.DifferentialEquations.Trajectory.linear", "linear"),
+                ("Rumoca.DifferentialEquations.Trajectory.term", "term"),
+                (
+                    "Rumoca.DifferentialEquations.Trajectory.reverseTime",
+                    "reverse_time",
+                ),
+                ("Rumoca.LinearAlgebra.ColumnOperations.orderedDot", "dot"),
+            ][..],
+        ),
+    ] {
+        update(&root.join(path), &array_module(&model, entries, &[]), write);
+    }
+}
+
 fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
     update_root_location(compiler, root, write);
+    update_trajectory(compiler, root, write);
     let dense = checked_array_root(compiler, "Rumoca.Tests.ArrayKernelTests");
     for (path, entries) in [
         (

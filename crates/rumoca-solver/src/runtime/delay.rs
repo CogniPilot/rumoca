@@ -5,6 +5,9 @@ use rumoca_ir_solve as solve;
 
 use super::solve_runtime::{CompiledSolveExpression, SolveExecutionBackend};
 use crate::RuntimeSolveError;
+use crate::fixed_step::duration;
+use crate::numerics::{coincides, trajectory};
+use rumoca_eval_solve::linalg::scale_entry;
 use rumoca_eval_solve::{EvalSolveError, PreparedScalarProgramBlock, RowEvalContext};
 
 #[derive(Clone)]
@@ -212,7 +215,7 @@ impl DelayRuntime {
                 points_head: 0,
                 delay_time,
                 delay_max,
-                accepted_query_time: time - delay_time,
+                accepted_query_time: duration(delay_time, time),
                 discontinuity_times: Vec::new(),
                 discontinuity_head: 0,
                 pruned_discontinuity_parity: false,
@@ -382,7 +385,7 @@ impl DelayRuntime {
                     points_head: 0,
                     delay_time,
                     delay_max,
-                    accepted_query_time: accepted_time - delay_time,
+                    accepted_query_time: duration(delay_time, accepted_time),
                     discontinuity_times: Vec::new(),
                     discontinuity_head: 0,
                     pruned_discontinuity_parity: false,
@@ -405,7 +408,7 @@ impl DelayRuntime {
                     points_head: 0,
                     delay_time,
                     delay_max,
-                    accepted_query_time: accepted_time - delay_time,
+                    accepted_query_time: duration(delay_time, accepted_time),
                     discontinuity_times: Vec::new(),
                     discontinuity_head: 0,
                     pruned_discontinuity_parity: false,
@@ -430,7 +433,10 @@ impl DelayRuntime {
             if discontinuity {
                 insert_discontinuity_time(channel, accepted_time);
             }
-            update_suppressed_discontinuity(channel, accepted_time - rows.delay_times[index]);
+            update_suppressed_discontinuity(
+                channel,
+                duration(rows.delay_times[index], accepted_time),
+            );
             prune_history(channel, accepted_time);
         }
         Ok(())
@@ -504,7 +510,7 @@ impl DelayRuntime {
         for ((slot, channel), delay_time) in
             out.iter_mut().zip(&state.channels).zip(&rows.delay_times)
         {
-            *slot = discrete_delay_root(channel, time - *delay_time);
+            *slot = discrete_delay_root(channel, duration(*delay_time, time));
         }
         Ok(())
     }
@@ -707,7 +713,7 @@ fn delayed_value(
     current_source: f64,
     discrete: bool,
 ) -> f64 {
-    let query_time = time - delay_time;
+    let query_time = duration(delay_time, time);
     let points = active_points(channel);
     // During forward trial evaluation, a zero delay is the current source,
     // including discrete source changes whose accepted point is not committed yet.
@@ -737,8 +743,8 @@ fn delayed_value(
     if let Some(value) = smooth_interpolation(points, upper, next, query_time) {
         return value;
     }
-    let fraction = ((query_time - lower.time) / (next.time - lower.time)).clamp(0.0, 1.0);
-    lower.value + fraction * (next.value - lower.value)
+    trajectory::array_linear(lower.time, next.time, lower.value, next.value, query_time)
+        .expect("scalar history interpolation")
 }
 
 /// Cubic (or, near the ends of a smooth run, quadratic) Lagrange
@@ -758,43 +764,30 @@ fn smooth_interpolation(
     query_time: f64,
 ) -> Option<f64> {
     let lower = upper.checked_sub(1)?;
-    let mut stencil = Vec::with_capacity(4);
-    if let Some(before) = lower.checked_sub(1).map(|index| points[index])
-        && before.time < points[lower].time
-    {
-        stencil.push(before);
-    }
-    stencil.push(points[lower]);
-    stencil.push(next);
-    // `next` is an accepted point only when it lies inside the history; the
-    // trial point past the last accepted step has no right neighbour.
-    if let Some(after) = points.get(upper + 1).copied()
-        && upper < points.len()
-        && after.time > next.time
-    {
-        stencil.push(after);
-    }
-    if stencil.len() < 3 || stencil.iter().any(|point| !point.value.is_finite()) {
+    let left = points[lower];
+    let before = lower
+        .checked_sub(1)
+        .map(|i| points[i])
+        .filter(|p| p.time < left.time);
+    let after = points
+        .get(upper + 1)
+        .copied()
+        .filter(|p| p.time > next.time);
+    if before.is_none() && after.is_none() {
         return None;
     }
-    // Interpolate offsets from the bracketing lower point, so a constant run
-    // reads back bit-exactly (the weights sum to one only up to rounding).
-    let base = points[lower].value;
-    let offset = stencil
-        .iter()
-        .enumerate()
-        .map(|(i, point)| {
-            let weight = stencil
-                .iter()
-                .enumerate()
-                .filter(|(j, _)| *j != i)
-                .map(|(_, other)| (query_time - other.time) / (point.time - other.time))
-                .product::<f64>();
-            weight * (point.value - base)
-        })
-        .sum::<f64>();
-    let value = base + offset;
-    value.is_finite().then_some(value)
+    let data = [before.unwrap_or(left), left, next, after.unwrap_or(next)];
+    let window = usize::from(before.is_none())..(3 + usize::from(after.is_some()));
+    let times = data.map(|p| p.time);
+    let values = data.map(|p| p.value);
+    let (value, valid) = trajectory::array_history(
+        window.len(),
+        &times[window.clone()],
+        &values[window],
+        query_time,
+        left.value,
+    )?;
+    valid.then_some(value)
 }
 
 fn append_accepted_point(
@@ -932,13 +925,18 @@ fn discrete_delay_root(channel: &DelayChannelHistory, query_time: f64) -> f64 {
         return 0.0;
     }
     let next = discontinuities.partition_point(|source_time| *source_time < query_time);
-    let left_distance = next
-        .checked_sub(1)
-        .map_or(f64::INFINITY, |index| query_time - discontinuities[index]);
+    let left_distance = next.checked_sub(1).map_or(f64::INFINITY, |index| {
+        duration(discontinuities[index], query_time)
+    });
     let right_distance = discontinuities
         .get(next)
-        .map_or(f64::INFINITY, |source_time| source_time - query_time);
-    delay_root_interval_sign(channel, next) * left_distance.min(right_distance)
+        .map_or(f64::INFINITY, |&source_time| {
+            duration(query_time, source_time)
+        });
+    scale_entry(
+        delay_root_interval_sign(channel, next),
+        left_distance.min(right_distance),
+    )
 }
 
 fn delay_root_interval_sign(channel: &DelayChannelHistory, interval: usize) -> f64 {
@@ -947,7 +945,7 @@ fn delay_root_interval_sign(channel: &DelayChannelHistory, interval: usize) -> f
 }
 
 fn prune_history(channel: &mut DelayChannelHistory, time: f64) {
-    let keep_after = time - channel.delay_max;
+    let keep_after = duration(channel.delay_max, time);
     let first_after = active_points(channel).partition_point(|point| point.time < keep_after);
     // The point before the oldest query brackets it; the one before that is
     // the smooth stencil's left neighbour, its only third point where the
@@ -987,13 +985,13 @@ fn delay_time_matches(left: f64, right: f64) -> bool {
         return false;
     }
     let ulp = local_time_ulp(left).max(local_time_ulp(right));
-    ulp > 0.0 && (left - right).abs() <= 2.0 * ulp
+    ulp > 0.0 && coincides(right, left, scale_entry(2.0, ulp))
 }
 
 fn local_time_ulp(value: f64) -> f64 {
     [
-        (value.next_up() - value).abs(),
-        (value - value.next_down()).abs(),
+        duration(value, value.next_up()),
+        duration(value.next_down(), value),
     ]
     .into_iter()
     .filter(|spacing| spacing.is_finite())
