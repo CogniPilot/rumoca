@@ -36,8 +36,47 @@ model SparseKernelTests "Compressed LU with fill, exact cancellation and two pan
     ok := ok and not accepted and not exhausted;
   end check;
 
+  function checkResume "Keep the first panel and its pruned reach lists when the second needs space"
+    import P = Rumoca.LinearAlgebra.Sparse.LU.Panels;
+    input Real diagonalValue;
+    output Boolean ok;
+  protected
+    Integer ptr[9] = {1,3,6,9,12,15,18,21,23};
+    Integer index[22] = {1,2, 1,2,3, 2,3,4, 3,4,5, 4,5,6, 5,6,7, 6,7,8, 7,8};
+    Real values[22] = {diagonalValue,-1, -1,4,-1, -1,4,-1, -1,4,-1,
+                       -1,4,-1, -1,4,-1, -1,4,-1, -1,4};
+    Integer order[8] = {1,2,3,4,5,6,7,8};
+    Integer pivots[8], first[9], lower[8], position[8], reachEnd[8];
+    Integer prefixRows[16], rows[24], retry;
+    Real diagonal[8], prefix[16], entries[24], x[8];
+    Boolean accepted;
+  algorithm
+    (pivots,diagonal,first,lower,prefixRows,prefix,position,reachEnd,accepted,retry) :=
+       P.advance(ptr,index,values,order,zeros(16),fill(0,8),zeros(8),fill(1,9),
+                 fill(1,8),fill(0,16),fill(0,8),fill(0,8),1,true);
+    ok := not accepted and retry == 5 and first[5] == 8;
+    if ok then
+      rows := fill(0,24);
+      entries := zeros(24);
+      for i in 1:16 loop
+        rows[i] := prefixRows[i];
+        entries[i] := prefix[i];
+      end for;
+      (pivots,diagonal,first,lower,rows,entries,position,reachEnd,accepted,retry) :=
+         P.advance(ptr,index,values,order,entries,pivots,diagonal,first,lower,
+                   rows,position,reachEnd,retry,true);
+      ok := accepted and retry == 0 and first[9] == 15;
+      if ok then
+        x := P.substitute(pivots,diagonal,first,lower,rows,entries,{3,2,2,2,2,2,2,3});
+        ok := max(abs(x-ones(8))) < 1e-12;
+      end if;
+    end if;
+  end checkResume;
+
   parameter Real x = 2.0;
   Boolean sparseOK = check(x);
+  Boolean resumeOK = checkResume(2*x);
 equation
   assert(sparseOK, "Panel cancellation, repeated solves, insufficient storage and singularity");
+  assert(resumeOK, "Sparse LU must resume after the complete prefix with its pivot map intact");
 end SparseKernelTests;

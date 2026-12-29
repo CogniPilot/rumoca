@@ -207,10 +207,45 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     output Boolean ok;
     output Boolean exhausted "Retry with more storage only when this flag is true";
   protected
-    Integer n = size(order,1);
-    Integer capacity = size(storage,1);
     Integer position[size(order,1)];
     Integer reachEnd[size(order,1)];
+    Integer retry;
+  algorithm
+    (pivots,diagonal,first,lower,rows,entries,position,reachEnd,ok,retry) :=
+      advance(colPtr,rowIdx,values,order,storage,fill(0,size(order,1)),
+        zeros(size(order,1)),fill(1,size(colPtr,1)),fill(1,size(order,1)),
+        fill(0,size(storage,1)),fill(0,size(order,1)),fill(0,size(order,1)),1,false);
+    exhausted := retry > 0;
+  end factor;
+
+  function advance "Factor whole panels, optionally yielding before a panel needs more storage"
+    input Integer colPtr[:];
+    input Integer rowIdx[:];
+    input Real values[size(rowIdx,1)];
+    input Integer order[:];
+    input Real storage[:];
+    input Integer savedPivots[size(order,1)];
+    input Real savedDiagonal[size(order,1)];
+    input Integer savedFirst[size(colPtr,1)];
+    input Integer savedLower[size(order,1)];
+    input Integer savedRows[size(storage,1)];
+    input Integer savedPosition[size(order,1)];
+    input Integer savedReachEnd[size(order,1)];
+    input Integer beginColumn "One for a fresh factorization or the previous retry column";
+    input Boolean resumable "Reserve space for a whole panel before modifying the factors";
+    output Integer pivots[size(order,1)];
+    output Real diagonal[size(order,1)];
+    output Integer first[size(colPtr,1)];
+    output Integer lower[size(order,1)];
+    output Integer rows[size(storage,1)];
+    output Real entries[size(storage,1)];
+    output Integer position[size(order,1)];
+    output Integer reachEnd[size(order,1)];
+    output Boolean ok;
+    output Integer retry "Zero on completion or singularity, otherwise resume here with more slots";
+  protected
+    Integer n = size(order,1);
+    Integer capacity = size(storage,1);
     Integer visited[size(order,1)];
     Integer candidates[size(order,1)];
     Integer reached[size(order,1)];
@@ -231,26 +266,34 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     Real value;
   algorithm
     entries := storage;
-    pivots := fill(0,n);
-    diagonal := fill(0.0,n);
-    first := fill(1,size(colPtr,1));
-    lower := fill(1,n);
-    rows := fill(0,capacity);
-    position := fill(0,n);
-    reachEnd := fill(0,n);
+    pivots := savedPivots;
+    diagonal := savedDiagonal;
+    first := savedFirst;
+    lower := savedLower;
+    rows := savedRows;
+    position := savedPosition;
+    reachEnd := savedReachEnd;
     visited := fill(0,n);
     candidates := fill(0,n);
     reached := fill(0,n);
     stack := fill(0,2,n);
     panel := fill(0.0,4,n);
-    ok := n > 0 and size(colPtr,1) == n+1;
-    exhausted := false;
+    ok := n > 0 and size(colPtr,1) == n+1 and beginColumn >= 1 and beginColumn <= n;
+    retry := 0;
     next := 1;
+    if ok then
+      if beginColumn == 1 then
+        position := fill(0,n);
+        first[1] := 1;
+      else
+        next := first[beginColumn];
+      end if;
+    end if;
     for group in 1:div(n+3,4) loop
-      if not ok then
+      start := beginColumn + 4*(group-1);
+      if not ok or start > n then
         break;
       end if;
-      start := 4*(group-1)+1;
       complete := 0;
       available := 0;
       for lane in 1:4 loop
@@ -270,6 +313,14 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
           panel[lane,row] := values[slot];
         end for;
       end for;
+      // Every lane can store at most one entry per reached or available
+      // row except its pivot. A pivot moves one row between the two sets.
+      // Pause before updating any factor or pruning any existing column.
+      if resumable and min(4,n-start+1)*(complete+available-1) > capacity-next+1 then
+        retry := start;
+        ok := false;
+        break;
+      end if;
       // Reverse postorder puts each prior pivot before its descendants.
       for i in 1:min(div(complete,2),n) loop
         row := reached[i];
@@ -295,7 +346,7 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
           end if;
           if value <> 0.0 then
             if next > capacity then
-              exhausted := true;
+              retry := 1;
               ok := false;
               break;
             end if;
@@ -320,7 +371,7 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
           value := panel[lane,row];
           if value <> 0.0 then
             if next > capacity then
-              exhausted := true;
+              retry := 1;
               ok := false;
               break;
             end if;
@@ -348,7 +399,7 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
         reached[complete] := pivot;
       end for;
     end for;
-  end factor;
+  end advance;
 
   function substitute "Apply both triangular solves in pivot row coordinates"
     input Integer pivots[:];

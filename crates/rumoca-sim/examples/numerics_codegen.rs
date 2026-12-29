@@ -490,7 +490,7 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
     let source = array_module(
         &compiled.flat,
         &[
-            ("Rumoca.LinearAlgebra.Sparse.LU.Panels.factor", "factor"),
+            ("Rumoca.LinearAlgebra.Sparse.LU.Panels.advance", "advance"),
             (
                 "Rumoca.LinearAlgebra.Sparse.LU.Panels.substitute",
                 "substitute",
@@ -500,7 +500,7 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
                 "shifted_entry",
             ),
         ],
-        &[("factor", "FactorWorkspace")],
+        &[("advance", "FactorWorkspace")],
     );
     update(
         &root.join("crates/rumoca-solver/src/sparse_lu/panels.rs"),
