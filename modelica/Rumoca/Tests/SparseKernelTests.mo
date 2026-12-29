@@ -123,14 +123,30 @@ model SparseKernelTests "Compressed LU with fill, exact cancellation and two pan
     end if;
   end checkTriangular;
 
+  function checkOrdering "An isolated vertex, an asymmetric star and an optimal chain"
+    import O = Rumoca.LinearAlgebra.Sparse.Ordering;
+    input Integer leaf;
+    output Boolean ok;
+  protected
+    Integer star[5], chain[5], narrow[4];
+  algorithm
+    star := O.reduceProfile({1,5,7,8,10,10},{1,2,3,leaf,1,2,3,1,4});
+    chain := O.reduceProfile({1,2,3,4,5,5},{2,3,leaf,5});
+    narrow := O.reduceProfile({1,3,6,9,11},{1,2,1,2,3,2,3,leaf,3,4});
+    ok := sum(abs(star-{4,3,1,2,5})) == 0 and sum(abs(chain-{1,2,3,4,5})) == 0
+      and sum(abs(narrow-{1,2,3,4})) == 0;
+  end checkOrdering;
+
   parameter Real x = 2.0;
   Boolean sparseOK = check(x);
   Boolean resumeOK = checkResume(2*x);
   Boolean bandOK = checkBand(x);
   Boolean triangularOK = checkTriangular(1e20*x);
+  Boolean orderingOK = checkOrdering(4);
 equation
   assert(sparseOK, "Panel cancellation, repeated solves, insufficient storage and singularity");
   assert(resumeOK, "Sparse LU must resume after the complete prefix with its pivot map intact");
   assert(bandOK, "Band factors must retain row exchanges, extra upper fill and the original ordering");
   assert(triangularOK, "Orient triangular inputs for direct substitution");
+  assert(orderingOK, "Degree ties, repeated edges, disconnected components and minimum profile");
 end SparseKernelTests;

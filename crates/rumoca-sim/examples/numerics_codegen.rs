@@ -89,6 +89,7 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/factorDense.mo",
         "LinearAlgebra/solveFactoredDense.mo",
         "LinearAlgebra/Sparse/package.mo",
+        "LinearAlgebra/Sparse/Ordering.mo",
         "LinearAlgebra/Sparse/LU/package.mo",
         "LinearAlgebra/Sparse/LU/Banded.mo",
         "LinearAlgebra/Sparse/LU/Panels.mo",
@@ -491,6 +492,10 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
     let source = array_module(
         &compiled.flat,
         &[
+            (
+                "Rumoca.LinearAlgebra.Sparse.Ordering.reduceProfile",
+                "reduce_profile",
+            ),
             (
                 "Rumoca.LinearAlgebra.Sparse.LU.Banded.layout",
                 "band_layout",

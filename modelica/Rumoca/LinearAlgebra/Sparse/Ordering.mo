@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: Apache-2.0
+within Rumoca.LinearAlgebra.Sparse;
+package Ordering "Structural ordering of square compressed-column matrices"
+
+  function adjacency "Form A union transpose(A), excluding loops and repeated edges"
+    input Integer colPtr[:];
+    input Integer rowIdx[:];
+    output Integer first[size(colPtr,1)];
+    output Integer neighbors[2*size(rowIdx,1)];
+    output Integer degree[size(colPtr,1)-1];
+    output Integer profile;
+  protected
+    Integer n = size(colPtr,1)-1;
+    Integer cursor[size(colPtr,1)-1];
+    Integer seen[size(colPtr,1)-1];
+    Integer row;
+    Integer low;
+  algorithm
+    first := fill(0,n+1);
+    neighbors := fill(0,2*size(rowIdx,1));
+    degree := fill(0,n);
+    cursor := fill(0,n);
+    seen := fill(0,n);
+    profile := 0;
+    for j in 1:n loop
+      for k in 1:min(colPtr[j+1]-colPtr[j],size(rowIdx,1)) loop
+        row := rowIdx[colPtr[j]+k-1];
+        if row <> j then
+          first[j+1] := first[j+1]+1;
+          first[row+1] := first[row+1]+1;
+        end if;
+      end for;
+    end for;
+    first[1] := 1;
+    for j in 1:n loop
+      first[j+1] := first[j+1]+first[j];
+      cursor[j] := first[j];
+    end for;
+    for j in 1:n loop
+      for k in 1:min(colPtr[j+1]-colPtr[j],size(rowIdx,1)) loop
+        row := rowIdx[colPtr[j]+k-1];
+        if row <> j then
+          neighbors[cursor[j]] := row;
+          neighbors[cursor[row]] := j;
+          cursor[j] := cursor[j]+1;
+          cursor[row] := cursor[row]+1;
+        end if;
+      end for;
+    end for;
+    // Each distinct neighbor occupies one of the first degree[j] slots.
+    for j in 1:n loop
+      low := j;
+      for k in 1:min(first[j+1]-first[j],size(neighbors,1)) loop
+        row := neighbors[first[j]+k-1];
+        if seen[row] <> j then
+          seen[row] := j;
+          low := min(low,row);
+          neighbors[first[j]+degree[j]] := row;
+          degree[j] := degree[j]+1;
+        end if;
+      end for;
+      profile := profile+j-low;
+    end for;
+  end adjacency;
+
+  function byDegree "Stable counting sort of vertices and all adjacency lists"
+    input Integer first[:];
+    input Integer neighbors[:];
+    input Integer degree[:];
+    output Integer roots[size(degree,1)];
+    output Integer sorted[size(neighbors,1)];
+  protected
+    Integer n = size(degree,1);
+    Integer cursor[size(degree,1)];
+    Integer next;
+    Integer d;
+    Integer source;
+    Integer target;
+  algorithm
+    roots := fill(0,n);
+    sorted := fill(0,size(neighbors,1));
+    cursor := fill(0,n);
+    for j in 1:n loop
+      d := degree[j]+1;
+      cursor[d] := cursor[d]+1;
+    end for;
+    next := 1;
+    for j in 1:n loop
+      d := cursor[j];
+      cursor[j] := next;
+      next := next+d;
+    end for;
+    for j in 1:n loop
+      d := degree[j]+1;
+      roots[cursor[d]] := j;
+      cursor[d] := cursor[d]+1;
+    end for;
+    for j in 1:n loop
+      cursor[j] := first[j];
+    end for;
+    // Scatter each vertex into its neighbors' lists in the same order.
+    for j in 1:n loop
+      source := roots[j];
+      for k in 1:min(degree[source],n) loop
+        target := neighbors[first[source]+k-1];
+        sorted[cursor[target]] := source;
+        cursor[target] := cursor[target]+1;
+      end for;
+    end for;
+  end byDegree;
+
+  function reverseBreadthFirst "Enumerate connected components from minimum-degree roots"
+    input Integer first[:];
+    input Integer sorted[:];
+    input Integer degree[:];
+    input Integer roots[size(degree,1)];
+    output Integer order[size(degree,1)];
+    output Integer profile;
+  protected
+    Integer n = size(degree,1);
+    Integer position[size(degree,1)];
+    Integer head;
+    Integer tail;
+    Integer vertex;
+    Integer row;
+    Integer low;
+  algorithm
+    position := fill(0,n);
+    order := fill(0,n);
+    profile := 0;
+    head := n;
+    tail := n;
+    for root in 1:n loop
+      vertex := roots[root];
+      if position[vertex] == 0 then
+        order[tail] := vertex;
+        position[vertex] := tail;
+        tail := tail-1;
+        // The queue grows from the end so its final storage is the ordering.
+        for step in 1:n loop
+          if head == tail then
+            break;
+          end if;
+          vertex := order[head];
+          head := head-1;
+          for k in 1:min(degree[vertex],n) loop
+            row := sorted[first[vertex]+k-1];
+            if position[row] == 0 then
+              order[tail] := row;
+              position[row] := tail;
+              tail := tail-1;
+            end if;
+          end for;
+        end for;
+      end if;
+    end for;
+    for j in 1:n loop
+      low := position[j];
+      for k in 1:min(degree[j],n) loop
+        low := min(low,position[sorted[first[j]+k-1]]);
+      end for;
+      profile := profile+position[j]-low;
+    end for;
+  end reverseBreadthFirst;
+
+  function graphOrder "Reverse Cuthill-McKee, retaining input order on a profile tie"
+    input Integer colPtr[:] "Column pointers of a checked square CSC pattern";
+    input Integer rowIdx[:];
+    output Integer order[size(colPtr,1)-1];
+  protected
+    Integer n = size(colPtr,1)-1;
+    Integer first[size(colPtr,1)];
+    Integer neighbors[2*size(rowIdx,1)];
+    Integer sorted[2*size(rowIdx,1)];
+    Integer degree[size(colPtr,1)-1];
+    Integer roots[size(colPtr,1)-1];
+    Integer original;
+    Integer candidate;
+    Integer edges;
+  algorithm
+    order := fill(0,n);
+    (first,neighbors,degree,original) := adjacency(colPtr,rowIdx);
+    edges := 0;
+    for j in 1:n loop
+      edges := edges+degree[j];
+    end for;
+    // A row's lower envelope contains at least its lower neighbors.
+    // Equality with the undirected edge count proves a minimum profile.
+    candidate := original;
+    if original > div(edges,2) then
+      (roots,sorted) := byDegree(first,neighbors,degree);
+      (order,candidate) := reverseBreadthFirst(first,sorted,degree,roots);
+    end if;
+    if candidate >= original then
+      for j in 1:n loop
+        order[j] := j;
+      end for;
+    end if;
+  end graphOrder;
+
+  function consecutiveEnvelope "Sufficient condition for an already minimum profile"
+    input Integer colPtr[:];
+    input Integer rowIdx[:];
+    output Boolean consecutive;
+  protected
+    Integer start;
+    Integer past;
+    Integer low;
+    Integer high;
+    Integer previous;
+  algorithm
+    consecutive := true;
+    previous := 0;
+    for j in 1:size(colPtr,1)-1 loop
+      start := colPtr[j];
+      past := colPtr[j+1];
+      if start == past then
+        consecutive := false;
+        break;
+      end if;
+      low := rowIdx[start];
+      high := rowIdx[past-1];
+      // Sorted distinct rows with no holes include every row from low
+      // through j. If high never decreases, the earlier columns reaching
+      // j also form a suffix. Their union leaves no holes below j.
+      if low > j or high < j or high < previous or high-low+1 <> past-start then
+        consecutive := false;
+        break;
+      end if;
+      previous := high;
+    end for;
+  end consecutiveEnvelope;
+
+  function reduceProfile "Order a checked square CSC pattern without expanding a minimum envelope"
+    input Integer colPtr[:];
+    input Integer rowIdx[:];
+    output Integer order[size(colPtr,1)-1];
+  algorithm
+    if consecutiveEnvelope(colPtr,rowIdx) then
+      order := fill(0,size(colPtr,1)-1);
+      for j in 1:size(colPtr,1)-1 loop
+        order[j] := j;
+      end for;
+    else
+      order := graphOrder(colPtr,rowIdx);
+    end if;
+  end reduceProfile;
+end Ordering;

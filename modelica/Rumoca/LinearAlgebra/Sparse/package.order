@@ -1,6 +1,7 @@
 UsersGuide
 isValid
 entryColumns
+Ordering
 toDense
 fromDense
 mulVec
