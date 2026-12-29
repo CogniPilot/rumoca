@@ -8,6 +8,7 @@ adaptiveEmbeddedStep
 RK4
 FixedStep
 TimeGrid
+Projection
 FixedStepMethods
 BodyOrientation
 DenseOutput

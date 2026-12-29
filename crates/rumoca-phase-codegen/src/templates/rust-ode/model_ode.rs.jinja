@@ -167,7 +167,21 @@
 {%- endif %}
 {%- endmacro %}
 
-{%- if artifact is defined and artifact.fixed_methods is defined %}
+{%- if artifact is defined and artifact.budgets is defined and artifact.factors is defined %}
+pub const ALGEBRAIC_REFRESH_TOLERANCE: f64 = {{ artifact.factors.tolerance }};
+pub const ALGEBRAIC_REFRESH_MAX_ITERS: usize = {{ artifact.budgets.refreshIterations }};
+pub const ALGEBRAIC_PROJECTION_MAX_ITERS: usize = {{ artifact.budgets.refinementIterations }};
+pub const MANIFOLD_PROJECTION_MAX_ITERS: usize = {{ artifact.budgets.manifoldIterations }};
+pub const ALGEBRAIC_PROJECTION_TRUST_FRACTION: f64 = {{ artifact.factors.trustFraction }};
+pub const ALGEBRAIC_PROJECTION_ITER_FACTOR: usize = {{ artifact.budgets.trustIterations }};
+pub const TORN_OUTER_MAX_ITERS: usize = {{ artifact.budgets.tearIterations }};
+pub const TORN_BACKTRACK_STEPS: usize = {{ artifact.budgets.backtracks }};
+pub const TORN_SUFFICIENT_DECREASE: f64 = {{ artifact.factors.sufficientDecrease }};
+pub const CONVERGED_CORRECTION_FLOOR: f64 = {{ artifact.factors.correctionFloor }};
+pub const CHART_SWITCH_KEEP: f64 = {{ artifact.factors.keepFraction }};
+pub const CHART_SWITCH_IMPROVEMENT: f64 = {{ artifact.factors.improvement }};
+pub const CHART_REGULAR_MULTIPLE: f64 = {{ artifact.factors.regularMultiple }};
+{%- elif artifact is defined and artifact.fixed_methods is defined %}
 use super::{Butcher, Definition};
 {% for method in artifact.fixed_methods %}
 pub(super) const {{ method.symbol }}: Butcher = Butcher {

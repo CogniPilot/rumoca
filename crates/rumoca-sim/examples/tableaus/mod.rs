@@ -5,8 +5,11 @@ mod embedded;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rumoca_compile::{Session, codegen::SolveTemplateRenderer};
-use rumoca_ir_solve as solve;
+use rumoca_compile::Session;
+
+#[cfg(test)]
+use super::parameters::declarations;
+use super::parameters::{Fields, integer, render, value};
 
 const MODEL: &str = "Rumoca.DifferentialEquations.FixedStepMethods";
 
@@ -32,46 +35,6 @@ struct Method {
 #[derive(serde::Serialize)]
 struct Catalogue {
     fixed_methods: Vec<Method>,
-}
-
-type Fields = BTreeMap<String, f64>;
-
-fn declarations(model: &solve::SolveModel) -> BTreeMap<String, Fields> {
-    let mut records = BTreeMap::new();
-    for (path, slot) in model.problem.layout.scalar_bindings() {
-        let Some((name, field)) = path.split_once('.') else {
-            continue;
-        };
-        let value = match slot {
-            solve::ScalarSlot::P { index, .. } => model.parameters.value(index).unwrap(),
-            solve::ScalarSlot::Constant(value) => value,
-            _ => panic!("{path} must be a constant method parameter"),
-        };
-        assert!(value.is_finite(), "non-finite method parameter {path}");
-        let fields = records.entry(name.to_owned()).or_insert_with(Fields::new);
-        assert!(
-            fields.insert(field.to_owned(), value).is_none(),
-            "duplicate {path}"
-        );
-    }
-    records
-}
-
-fn value(name: &str, fields: &mut Fields, field: &str) -> f64 {
-    fields
-        .remove(field)
-        .unwrap_or_else(|| panic!("missing {name}.{field}"))
-}
-
-fn integer(name: &str, fields: &mut Fields, field: &str) -> u32 {
-    let number = value(name, fields, field);
-    let result = number as u32;
-    assert_eq!(
-        f64::from(result),
-        number,
-        "invalid integer in {name}.{field}"
-    );
-    result
 }
 
 fn read_tableau(name: String, fields: &mut Fields) -> Tableau {
@@ -172,29 +135,6 @@ pub(super) fn generate(compiler: &mut Session) -> String {
 
 pub(super) fn generate_embedded(compiler: &mut Session) -> String {
     render(compiler, embedded::MODEL, embedded::catalogue)
-}
-
-fn render<T: serde::Serialize>(
-    compiler: &mut Session,
-    name: &str,
-    build: impl FnOnce(BTreeMap<String, Fields>) -> T,
-) -> String {
-    let compiled = compiler
-        .compile_model(name)
-        .expect("compile method declarations");
-    let model = rumoca_sim::lower_dae_for_simulation(&compiled.dae, &Default::default())
-        .expect("lower method parameters");
-    let methods = build(declarations(&model));
-    let renderer =
-        SolveTemplateRenderer::new_owned_model(model.into(), None).expect("prepare tableaus");
-    let template = super::builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
-    let source = renderer
-        .render_with_name_and_artifact(template, name, &methods)
-        .expect("print tableaus");
-    format!(
-        "// Generated from {name} by numerics_codegen.\n\n{}\n",
-        source.trim()
-    )
 }
 
 #[cfg(test)]

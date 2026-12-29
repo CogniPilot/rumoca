@@ -21,6 +21,8 @@ pub(crate) mod difference_grid;
 #[allow(clippy::double_parens, clippy::assign_op_pattern, clippy::too_many_arguments)]
 #[rustfmt::skip]
 pub(crate) mod gmres;
+#[rustfmt::skip]
+pub(crate) mod projection;
 // SPEC_0021: Exception - preserve Modelica expression grouping in generated code.
 #[allow(clippy::double_parens)]
 #[rustfmt::skip]

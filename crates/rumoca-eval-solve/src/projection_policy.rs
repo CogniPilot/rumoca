@@ -7,6 +7,9 @@
 //! tear-promotion capacity, so a generated component cannot converge under
 //! a different policy than the linked kernel it is compared against.
 
+#[rustfmt::skip]
+mod defaults;
+
 /// Fallback rate (fallbacks per projection call) above which a projection
 /// block is reported: in a run's warnings, its provenance, and the generated
 /// component's `projection` log (SPEC_0044 ME-PROJ-003).
@@ -18,31 +21,31 @@ pub const PROJECTION_FALLBACK_REPORT_MIN_CALLS: u64 = 20;
 
 /// Scaled residual and correction tolerance of every continuous algebraic
 /// refresh issued by the ME component.
-pub const ALGEBRAIC_REFRESH_TOLERANCE: f64 = 1.0e-10;
+pub use defaults::ALGEBRAIC_REFRESH_TOLERANCE;
 
 /// Outer sweep budget of one algebraic refresh before the branch-continuity
 /// multiplier is applied.
-pub const ALGEBRAIC_REFRESH_MAX_ITERS: usize = 32;
+pub use defaults::ALGEBRAIC_REFRESH_MAX_ITERS;
 
 /// Iteration budget of the affine refinement and of the unlimited projection.
-pub const ALGEBRAIC_PROJECTION_MAX_ITERS: usize = 32;
+pub use defaults::ALGEBRAIC_PROJECTION_MAX_ITERS;
 
 /// Outer sweep budget of one projection onto the retained state manifold:
 /// every manifold block takes at most one accepted Newton step per sweep.
-pub const MANIFOLD_PROJECTION_MAX_ITERS: usize = 16;
+pub use defaults::MANIFOLD_PROJECTION_MAX_ITERS;
 
 /// Largest fraction of its own magnitude (or declared scale) one unknown may
 /// move in one accepted dense block Newton step.
-pub const ALGEBRAIC_PROJECTION_TRUST_FRACTION: f64 = 0.25;
+pub use defaults::ALGEBRAIC_PROJECTION_TRUST_FRACTION;
 
 /// Budget multiplier compensating the trust fraction's bounded progress.
-pub const ALGEBRAIC_PROJECTION_ITER_FACTOR: usize = 4;
+pub use defaults::ALGEBRAIC_PROJECTION_ITER_FACTOR;
 
 /// Maximum reduced Newton iterations over the tear variables of one block.
-pub const TORN_OUTER_MAX_ITERS: usize = 64;
+pub use defaults::TORN_OUTER_MAX_ITERS;
 
 /// Maximum step halvings in the reduced Newton line search.
-pub const TORN_BACKTRACK_STEPS: usize = 24;
+pub use defaults::TORN_BACKTRACK_STEPS;
 
 /// Fraction of the scaled residual norm a reduced Newton trial at step
 /// fraction `alpha` must remove to be accepted: the trial norm may be at most
@@ -58,7 +61,7 @@ pub const TORN_BACKTRACK_STEPS: usize = 24;
 /// half its norm in a full Newton step, so the full step stays accepted there.
 /// Coupled certified solves may prove the same full-step decrease in the
 /// scaled correction norm, using one linearization for both residuals.
-pub const TORN_SUFFICIENT_DECREASE: f64 = 0.5;
+pub use defaults::TORN_SUFFICIENT_DECREASE;
 
 /// Fraction of its scaled tolerance a converged Newton correction must exceed,
 /// in at least one coordinate, for a certified block to apply it
@@ -71,7 +74,7 @@ pub const TORN_SUFFICIENT_DECREASE: f64 = 0.5;
 /// coordinate's scale, hundreds of units in the last place, while a change of
 /// the block's inputs by a relative 1e-7 still moves every coordinate whose
 /// sensitivity exceeds a relative 1e-6.
-pub const CONVERGED_CORRECTION_FLOOR: f64 = 1.0e-3;
+pub use defaults::CONVERGED_CORRECTION_FLOOR;
 
 /// Whether a colored projection Jacobian evaluates each application program
 /// once with one tangent lane per color that calls it
@@ -162,17 +165,17 @@ pub const MAX_ALTERNATE_CHARTS_PER_GROUP: usize = 4;
 /// alternate. A chart's `sigma` falls smoothly toward zero as it approaches
 /// its fold, so requesting a change below this keeps the transfer strictly
 /// inside the regular regime.
-pub const CHART_SWITCH_KEEP: f64 = 0.5;
+pub use defaults::CHART_SWITCH_KEEP;
 
 /// Factor by which an alternate's conditioning must exceed the active chart's
 /// to be adopted. Switching back needs the same factor the other way, so the
 /// ratio must swing by its square: the hysteresis band.
-pub const CHART_SWITCH_IMPROVEMENT: f64 = 1.5;
+pub use defaults::CHART_SWITCH_IMPROVEMENT;
 
 /// Multiple of a chart's singular threshold that bounds its regular region.
 /// An alternate below it is never adopted, and an active chart that settles
 /// below it at an accepted step has crossed its fold.
-pub const CHART_REGULAR_MULTIPLE: f64 = 1.0e6;
+pub use defaults::CHART_REGULAR_MULTIPLE;
 
 /// Admission of the torn affine elimination, shared by the linked kernel and
 /// every generated C component: the block is a sparse candidate or a small

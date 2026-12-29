@@ -2,9 +2,10 @@
 //! programs. Standalone array functions keep their formal extents, and the test
 //! model exercises a concrete specialization through DAE and Solve.
 
-mod co_simulation;
+mod fmi;
 #[cfg(test)]
 mod kernel_tests;
+mod parameters;
 mod tableaus;
 
 use std::{fmt::Write, fs, path::Path};
@@ -104,6 +105,7 @@ fn session(root: &Path) -> Session {
         "DifferentialEquations/package.mo",
         "DifferentialEquations/FixedStep.mo",
         "DifferentialEquations/TimeGrid.mo",
+        "DifferentialEquations/Projection.mo",
         "DifferentialEquations/FixedStepMethods.mo",
         "DifferentialEquations/EmbeddedMethods.mo",
         "DifferentialEquations/RightHandSide.mo",
@@ -132,6 +134,7 @@ fn session(root: &Path) -> Session {
         "Tests/ContinuationTests.mo",
         "Tests/RootLocationTests.mo",
         "Tests/TimeGridTests.mo",
+        "Tests/ProjectionTests.mo",
         "Tests/TrajectoryTests.mo",
         "Tests/AffineEliminationTests.mo",
         "Tests/NewtonScalingTests.mo",
@@ -523,6 +526,21 @@ const TIME_GRID: &[(&str, &str)] = &[
     ),
 ];
 
+const CHARTS: &[(&str, &str)] = &[
+    (
+        "Rumoca.DifferentialEquations.Projection.keepThreshold",
+        "chart_keep",
+    ),
+    (
+        "Rumoca.DifferentialEquations.Projection.assessChart",
+        "chart_assess",
+    ),
+    (
+        "Rumoca.DifferentialEquations.Projection.preferChart",
+        "chart_prefer",
+    ),
+];
+
 const NEWTON_SCALING: &[(&str, &str)] = &[
     (
         "Rumoca.LinearAlgebra.NewtonScaling.infinityNorm",
@@ -784,6 +802,18 @@ fn update_integration(compiler: &mut Session, root: &Path, write: bool) {
     let model = checked_array_root(compiler, "Rumoca.Tests.RootLocationTests");
     let step = checked_array_root(compiler, "Rumoca.Tests.DormandPrinceTests");
     let clock = checked_array_root(compiler, "Rumoca.Tests.TimeGridTests");
+    let projection = checked_array_root(compiler, "Rumoca.Tests.ProjectionTests");
+    let scaling = checked_array_root(compiler, "Rumoca.Tests.NewtonScalingTests");
+    update(
+        &root.join("crates/rumoca-solver/src/numerics/projection.rs"),
+        &array_module(&projection, CHARTS, &[]),
+        write,
+    );
+    update(
+        &root.join("crates/rumoca-solver/src/numerics/scaling.rs"),
+        &array_module(&scaling, NEWTON_SCALING, &[]),
+        write,
+    );
     update(
         &root.join("crates/rumoca-solver/src/numerics/time_grid.rs"),
         &array_module(&clock, TIME_GRID, &[]),
@@ -796,7 +826,7 @@ fn update_integration(compiler: &mut Session, root: &Path, write: bool) {
     );
     update(
         &root.join("crates/rumoca-phase-codegen/src/templates/fmi3/step_math.jinja"),
-        &co_simulation::generate(&step, &model, &clock),
+        &fmi::generate(&step, &model, &clock, &projection, &scaling),
         write,
     );
     for (path, entries) in [
@@ -960,12 +990,6 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
             AFFINE,
             &[],
         ),
-        (
-            "Rumoca.Tests.NewtonScalingTests",
-            "crates/rumoca-solver/src/numerics/scaling.rs",
-            NEWTON_SCALING,
-            &[],
-        ),
     ] {
         let checked = checked_array_root(compiler, model);
         let source = array_module(&checked, entries, workspaces);
@@ -1007,6 +1031,11 @@ fn regenerate(write: bool) {
     update(
         &root.join("crates/rumoca-ir-solve/src/fmi/co_simulation/methods.rs"),
         &tableaus::generate_embedded(&mut compiler),
+        write,
+    );
+    update(
+        &root.join("crates/rumoca-eval-solve/src/projection_policy/defaults.rs"),
+        &parameters::projection(&mut compiler),
         write,
     );
     update_array_modules(&mut compiler, &root, write);

@@ -16,6 +16,7 @@ DenseOutputTests
 DormandPrinceTests
 FixedStepTests
 TimeGridTests
+ProjectionTests
 DifferenceGridTests
 BDFTests
 BDFStartupTests

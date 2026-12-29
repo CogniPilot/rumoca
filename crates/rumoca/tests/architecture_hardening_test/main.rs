@@ -1207,6 +1207,11 @@ fn test_solver_methods_are_generated_from_modelica() {
         "RootLocation.initialTolerance",
         "RootLocation.zeroSide",
         "RootLocation.delayDistance",
+        "RootLocation.preferred",
+        "TimeGrid.matches",
+        "TimeGrid.withinUlps",
+        "Projection.assessChart",
+        "Projection.preferChart",
     ] {
         assert!(
             generator.contains(&format!(r#""Rumoca.DifferentialEquations.{method}""#)),
@@ -1219,11 +1224,33 @@ fn test_solver_methods_are_generated_from_modelica() {
         "numerics/bdf.rs",
         "numerics/bdf_startup.rs",
         "numerics/root_scan.rs",
+        "numerics/time_grid.rs",
+        "numerics/projection.rs",
     ] {
         let source =
             fs::read_to_string(solver.join("src").join(path)).expect("read generated method");
         assert!(source.starts_with("// Generated from Rumoca.DifferentialEquations"));
     }
+}
+
+#[test]
+fn fmi_numerical_sources_are_generated_from_modelica() {
+    let root = workspace_root().join("crates");
+    for path in [
+        "rumoca-eval-solve/src/projection_policy/defaults.rs",
+        "rumoca-ir-solve/src/fmi/co_simulation/methods.rs",
+        "rumoca-ir-solve/src/fmi/root_location/kernels.rs",
+    ] {
+        let source = fs::read_to_string(root.join(path)).expect("read generated FMI numerics");
+        assert!(
+            source.starts_with("// Generated from Rumoca.DifferentialEquations"),
+            "{path}"
+        );
+    }
+    let source =
+        fs::read_to_string(root.join("rumoca-phase-codegen/src/templates/fmi3/step_math.jinja"))
+            .expect("read FMI numerical partial");
+    assert!(source.starts_with("{# Generated from Rumoca Modelica functions by numerics_codegen."));
 }
 
 #[test]

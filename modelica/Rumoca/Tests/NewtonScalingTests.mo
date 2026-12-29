@@ -16,6 +16,10 @@ model NewtonScalingTests "Scaled Newton corrections, stopping tests and row cert
     ok := ok and S.coordinate(a,-3,1) == 3 and S.coordinate(-1,0,4) == 4;
     ok := ok and S.tolerance(0,a) == 2.2250738585072014e-308;
     ok := ok and S.tolerance(-0.25,a) == 0.5 and S.accepts(-0.5,a,0.25);
+    ok := ok and not S.aboveFloor(0.125,0.5,0.25) and S.aboveFloor(-0.25,0.5,0.25)
+      and S.scaledMagnitude(-2,0) == 2 and S.scaledMagnitude(-4,2) == 2;
+    ok := ok and S.boundFraction(1,0,2,1,0.25) == 0.125 and S.boundFraction(0.5,1,0,1,0.25) == 0.5
+      and S.checkedFraction(0) == 1 and S.checkedFraction(0.125) == 0.125;
     ok := ok and S.acceptsCorrection(-0.75,a,-3,0.25)
              and not S.acceptsCorrection(0.751,a,-3,0.25)
              and S.acceptsCorrection(-0.25,0,0,-0.25)

@@ -7,13 +7,23 @@ use rumoca_compile::{
     compile::FlatModel,
 };
 
-use super::ROOT_LOCATION;
+use super::{CHARTS, ROOT_LOCATION};
 
 fn group(out: &mut String, name: &str, model: &FlatModel, entries: &[(&str, &str)]) {
+    partial(out, name, "rmc_cs_", model, entries);
+}
+
+fn partial(
+    out: &mut String,
+    name: &str,
+    prefix: &str,
+    model: &FlatModel,
+    entries: &[(&str, &str)],
+) {
     let template = builtin_template_source("c-ode", "model_ode.c.jinja").unwrap();
     let names: Vec<_> = entries
         .iter()
-        .map(|(_, symbol)| format!("rmc_cs_{symbol}"))
+        .map(|(_, symbol)| format!("{prefix}{symbol}"))
         .collect();
     let exports: Vec<_> = entries
         .iter()
@@ -22,7 +32,7 @@ fn group(out: &mut String, name: &str, model: &FlatModel, entries: &[(&str, &str
         .collect();
     let printed = render_library_functions(model, &exports, &[], template)
         .unwrap_or_else(|err| panic!("export {name}: {err}"));
-    writeln!(out, "{{% macro {name}() %}}").unwrap();
+    writeln!(out, "{{% macro {name}(qualifier=\"static\") %}}").unwrap();
     for line in printed.lines().filter(|line| !line.trim().is_empty()) {
         writeln!(out, "{}", line.trim_end()).unwrap();
     }
@@ -172,11 +182,69 @@ fn timing(out: &mut String, clock: &FlatModel) {
     );
 }
 
-pub(super) fn generate(step: &FlatModel, events: &FlatModel, clock: &FlatModel) -> String {
+const SCALING: &[(&str, &str)] = &[
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.effective",
+        "valid_scale",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.tolerance",
+        "scaled_tolerance",
+    ),
+    ("Rumoca.LinearAlgebra.NewtonScaling.accepts", "accepts"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.aboveFloor",
+        "above_floor",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.scaledMagnitude",
+        "scaled_magnitude",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.condition",
+        "condition_entry",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.residualEntry",
+        "residual_entry",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.correctionEntry",
+        "correction_entry",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.boundFraction",
+        "bound_fraction",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.checkedFraction",
+        "checked_fraction",
+    ),
+    ("Rumoca.LinearAlgebra.NewtonScaling.halve", "halve"),
+    ("Rumoca.LinearAlgebra.NewtonScaling.trial", "newton_trial"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.progress",
+        "newton_progress",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.sufficientDecrease",
+        "sufficient_decrease",
+    ),
+];
+
+pub(super) fn generate(
+    step: &FlatModel,
+    events: &FlatModel,
+    clock: &FlatModel,
+    projection: &FlatModel,
+    scaling: &FlatModel,
+) -> String {
     let mut out =
         String::from("{# Generated from Rumoca Modelica functions by numerics_codegen. #}\n");
     steps(&mut out, step);
     location(&mut out, events);
     timing(&mut out, clock);
+    partial(&mut out, "charts", "rmc_", projection, CHARTS);
+    partial(&mut out, "scaling", "rmc_", scaling, SCALING);
     out
 }

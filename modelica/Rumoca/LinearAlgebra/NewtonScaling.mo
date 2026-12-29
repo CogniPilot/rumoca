@@ -87,6 +87,15 @@ public
     accepted := acceptsCorrection(candidate-origin,nominal,origin,tol);
   end agreesWithOrigin;
 
+  function aboveFloor "Detect a meaningful correction at the scaled resolution"
+    input Real value;
+    input Real limit;
+    input Real fraction;
+    output Boolean significant;
+  algorithm
+    significant := abs(value) > fraction*limit;
+  end aboveFloor;
+
   function assess "Test the scaled stopping criterion and the correction floor together"
     input Real values[:];
     input Real scales[size(values,1)];
@@ -106,9 +115,17 @@ public
         significant := false;
         break;
       end if;
-      significant := significant or abs(values[i]) > floorFraction*limit;
+      significant := significant or aboveFloor(values[i],limit,floorFraction);
     end for;
   end assess;
+
+  function scaledMagnitude "Magnitude of one residual component in its row's units"
+    input Real residual;
+    input Real scale;
+    output Real value;
+  algorithm
+    value := T.normalize(abs(residual),effective(scale));
+  end scaledMagnitude;
 
   function residualNorm "Infinity norm and validity of the scaled residual"
     input Real values[:];
@@ -121,7 +138,7 @@ public
     largest := 0.0;
     valid := true;
     for i in 1:size(values,1) loop
-      value := T.normalize(abs(values[i]),effective(scales[i]));
+      value := scaledMagnitude(values[i],scales[i]);
       if not T.finite(value) then
         valid := false;
         break;
@@ -285,27 +302,40 @@ public
                 and accepts(residual,rowScale,tol);
   end originAccepted;
 
+  function boundFraction "Restrict the trial fraction by one coordinate"
+    input Real alpha;
+    input Real origin;
+    input Real correction;
+    input Real scale;
+    input Real fraction;
+    output Real reduced;
+  protected
+    Real magnitude = max(abs(origin),abs(scale));
+    Real bound = fraction*max(magnitude,2.2250738585072014e-308);
+    Real step = abs(correction);
+  algorithm
+    reduced := if fraction > 0 and step > bound then min(alpha,T.normalize(bound,step)) else alpha;
+  end boundFraction;
+
+  function checkedFraction "Restore a full step when the relative trust bound underflows"
+    input Real alpha;
+    output Real usable;
+  algorithm
+    usable := if T.finite(alpha) and alpha > 0 then min(alpha,1.0) else 1.0;
+  end checkedFraction;
+
   function initialFraction "Largest step within every coordinate's relative trust bound"
     input Real origin[:];
     input Real correction[size(origin,1)];
     input Real scales[size(origin,1)];
     input Real fraction;
     output Real alpha;
-  protected
-    Real magnitude, bound, step;
   algorithm
     alpha := 1.0;
     for i in 1:size(origin,1) loop
-      magnitude := max(abs(origin[i]),abs(scales[i]));
-      bound := fraction*max(magnitude,2.2250738585072014e-308);
-      step := abs(correction[i]);
-      if fraction > 0.0 and step > bound then
-        alpha := min(alpha,T.normalize(bound,step));
-      end if;
+      alpha := boundFraction(alpha,origin[i],correction[i],scales[i],fraction);
     end for;
-    if not (T.finite(alpha) and alpha > 0.0) then
-      alpha := 1.0;
-    end if;
+    alpha := checkedFraction(alpha);
   end initialFraction;
 
   function trial "Apply one scaled correction to its original coordinate"

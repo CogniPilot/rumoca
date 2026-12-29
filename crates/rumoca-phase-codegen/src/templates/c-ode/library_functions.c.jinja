@@ -72,7 +72,7 @@ pow({{ lhs }}, {{ rhs }})
 {%- set inputs = f.slots|selectattr("role","equalto","Input")|list %}
 {%- set outputs = f.slots|selectattr("role","equalto","Output")|list %}
 {%- set tuple = outputs|length > 1 %}
-static inline {{ "void" if tuple else scalar(outputs[0].scalar) }} {{ name(f, functions) }}(
+{{ '{{ qualifier }}' }} inline {{ "void" if tuple else scalar(outputs[0].scalar) }} {{ name(f, functions) }}(
     {%- for s in inputs %}{{ scalar(s.scalar) }} v{{ s.storage }}{{ ", " if not loop.last or tuple else "" }}{% endfor %}
     {%- if tuple %}{% for s in outputs %}{{ scalar(s.scalar) }} *out{{ loop.index0 }}{{ ", " if not loop.last else "" }}{% endfor %}
     {%- elif not inputs %}void{% endif %}) {
