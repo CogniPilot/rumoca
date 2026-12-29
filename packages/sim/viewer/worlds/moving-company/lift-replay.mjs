@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as T from '../../vendor/three.module.mjs';
+import {guardedFrame} from '../../frame-errors.mjs';
 
 // Read the exported ECS samples directly. Each capsule position is in ENU metres.
 export function liftSamples(text) {
@@ -92,8 +93,9 @@ export async function liftReplay({nav,scene,renderer,room,draw}){
     previous=now;
     update(Math.min(1,elapsed));
     if(elapsed>=1)pause();
-    else frame=requestAnimationFrame(tick);
+    else frame=requestAnimationFrame(tickFrame);
   }
+  const tickFrame=guardedFrame(tick);
   function pause(){
     cancelAnimationFrame(frame);
     frame=previous=undefined;
@@ -102,7 +104,7 @@ export async function liftReplay({nav,scene,renderer,room,draw}){
   function play(){
     if(elapsed>=1)elapsed=0;
     toggle.textContent='Pause';
-    frame=requestAnimationFrame(tick);
+    frame=requestAnimationFrame(tickFrame);
   }
   toggle.onclick=()=>frame===undefined?play():pause();
   slider.oninput=()=>{elapsed=Number(slider.value);pause();update(elapsed);};
