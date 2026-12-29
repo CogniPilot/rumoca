@@ -540,6 +540,10 @@ the reference evaluator on all six saved averaged actors.
 | Compact replay with cached products | 2,048 | 704.415 | 111,643 | 255 | 254 |
 | Batched reward gradient and narrower actor pullback | 2,048 | 619.214 | 127,005 | 255 | 254 |
 | Wider deployment before narrowing the actor pullback | 3,840 | 1,052.281 | 140,130 | 215 | 251 |
+| Compact state and per-root factors | 2,048 | 605.571 | 129,866 | 255 | 254 |
+| NablaPO on NablaEngine, async allocator | 2,560 | 995.318 | 98,767 | 255 | 256 |
+| Compact state, per-root factors and ordered contact folds | 2,560 | 666.863 | 147,412 | 256 | 255 |
+| Compact state and per-root factors | 4,096 | 952.869 | 165,066 | 255 | 252 |
 
 The narrower pass keeps only the latent columns required by the decoder
 during fitting. The regression still consumes the entire primal input for
@@ -575,6 +579,92 @@ fitting per update. The actor forward and reverse stages including action
 projection cost 152.9 ms. Task forward, task reverse and the batched reward
 pullback cost 160.3 ms together. Kernel sums exclude setup, idle gaps and
 host work. The full trainer clock above includes the time between kernels.
+
+The per-root runs used the ordered pullback, four 5 ms ticks per action
+and a capacity of 40 stored contacts per tick. Above the capacity the
+reverse sweep regenerates the contacts. The limit does not remove
+constraints. To reproduce the settings, build the physics module with
+`--pullback --pack-root-q --contact-cache 40` in place of
+`--pullback --retain-contacts`, rebuild the task against it, then run
+
+```bash
+train_carry "$out/compact-2048" 2048 --checkpoint-span 2 --cache-products
+train_carry "$out/compact-2560" 2560 --checkpoint-span 2 --cache-products
+train_carry "$out/compact-4096" 4096 --checkpoint-span 2 --cache-products
+(
+  unset XLA_PYTHON_CLIENT_MEM_FRACTION
+  export XLA_CLIENT_MEM_FRACTION=0.856 XLA_PYTHON_CLIENT_PREALLOCATE=false
+  export XLA_PYTHON_CLIENT_ALLOCATOR=cuda_async
+  cargo xtask verify nabla "$NABLAPO" "$out/reference-2560" --python "$NABLAPO_PY" \
+    hoi --clips "$OMNIRETARGET_DIR" --learners 2560 --collectors 2560 \
+    --updates 600 --seed 0
+)
+```
+
+At 2,048 learners the compact run reproduced all 600 non-timing rows
+and nine weight files of the first native run and achieved **1.34×** the
+same-width reference throughput. Its first checkpoint above 90% success
+was update 400 at 401.950 s. The corresponding reference checkpoint took
+527.103 s. At 2,560 learners both engines processed 98,304,000 transitions.
+Rumoca achieved **1.49×** throughput, with 0, 0, 88, 254, 256 and 255
+successful evaluations. NablaPO scored 0, 0, 0, 197, 255 and 256. The
+first evaluation above 90% was at 443.602 s for Rumoca and 832.902 s
+for NablaPO. Checkpoints are 100 updates apart, so these are observation
+times. The 4,096-learner run processed 157,286,400 transitions and
+scored 0, 0, 0, 253, 255 and 252 successes. Its final full-clip return
+was 0.96280 and its mean box position error was 24.7 mm. The throughput
+ratio of **1.67×** compares 4,096 native learners with 2,560 reference
+learners. It compares capacity choices on one card, with different
+transition counts and different replay populations.
+
+The compact 2,048 and 4,096 runs used the per-root factors and task
+layout available at `1d886e796`. The 2,560 run also used the ordered
+contact reduction in `ba7ebf34b`. These runs
+predate the smaller replay frame and checked actor input slice.
+
+### Reuse and validate the generated modules
+
+Use an absolute path to a trusted local `--build-cache` with
+`cuda-g1-carry` and `cuda-g1-hoi`. Both stages can reuse unchanged inputs
+when the output directory moves. The CUDA key includes the toolchain,
+options and preprocessed source. The Modelica key covers the compiler,
+sources and target. Keep the uncached build as the control. One carry
+module took 76.18 s to build cold, including 6.22 s to emit CUDA. Two
+rebuilds into new directories took 0.86 s and 0.55 s and produced
+byte-identical modules. `--split-compile` is a separate NVCC option.
+
+The current replay buffer saves three gravity components with each state
+and reconstructs joint positions, rates and gyro values using the goal
+encoder. On a new run, add `--checked-input-slice` to compare a smaller
+input pullback against the full cuBLAS product. The optional probe checks
+the live columns on the device. It requires compatible reduction settings
+and excludes split-K joins. Keep a full-width control when changing the
+library, precision or target. The probe checks sampled values and does
+not prove equivalence on every input.
+
+### Cost of the dense networks
+
+A separate Nsight Systems capture with 4,096 learners and cached hidden
+products averaged 690.1 ms for physics and its pullback, 619.7 ms for
+actor and critic stages including projection and replay, and 203.9 ms
+for the task and reward stages. These are kernel sums per update over
+four warm updates. Checkpoint writes and host work are outside the sums.
+
+For an arithmetic budget, count a multiply and an add as two operations.
+Each dense layer with dimensions `m × k × n` contributes `2mkn` per
+product. Count only the required columns of the input gradient when a
+layer concatenates latent values and constant observations. For example,
+with a checked 106-column goal pullback and padded 992-column history
+splice, the rollout actor costs 4.99 TFLOP forward and 4.07 TFLOP
+backward per update. Eight policy batches of 16,384 add 6.26 TFLOP.
+Critic replay and five passes of value fitting add 1.77 TFLOP. At the
+[GA102 reference rate, Appendix A](https://gcp-cdnx.nvidia.com/content/PDF/nvidia-ampere-ga-102-gpu-architecture-whitepaper-v2.pdf#page=44)
+of 71 dense BF16 TFLOP/s with FP32 accumulation, those products alone
+represent about 241 ms of arithmetic. This estimate excludes physics,
+data movement, activation functions, normalization and optimizer math.
+The optimizer adds approximately 0.98 TFLOP in FP32 matrix products for
+its five Newton–Schulz iterations. Actual clocks, operand types, alignment
+and algorithm choice affect sustained throughput.
 
 ### Scheduling diagnostics
 
