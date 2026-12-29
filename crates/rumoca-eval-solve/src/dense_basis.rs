@@ -103,8 +103,8 @@ impl DenseStageMatrix {
         Ok(())
     }
 
-    fn raised_values(&self) -> DenseMatrix {
-        self.weighted.as_ref().unwrap_or(&self.values).clone()
+    fn raised_values(&self) -> &DenseMatrix {
+        self.weighted.as_ref().unwrap_or(&self.values)
     }
 
     /// Minimum-norm linear correction. Singular trial points are permitted here;
@@ -122,17 +122,15 @@ impl DenseStageMatrix {
         let mut weighed = residual.to_vec();
         arrays::array_correction_rhs(weighed.len(), &mut weighed, &self.raised)
             .ok_or(DenseBasisError::Shape)?;
-        let svd = ThinSvd::new(self.raised_values()).ok_or(DenseBasisError::Decomposition)?;
-        let least = arrays::array_correction_cutoff(
-            self.values.shape(),
-            self.values.as_slice(),
-            svd.singular_values(),
-            f64::EPSILON,
-        )
-        .ok_or(DenseBasisError::Shape)?;
-        let step = svd
-            .solve(&weighed, least)
-            .ok_or(DenseBasisError::Decomposition)?;
+        let step = ThinSvd::solve_once(self.raised_values(), &mut weighed, |singular| {
+            arrays::array_correction_cutoff(
+                self.values.shape(),
+                self.values.as_slice(),
+                singular,
+                f64::EPSILON,
+            )
+        })
+        .ok_or(DenseBasisError::Decomposition)?;
         if !step.iter().all(|x| x.is_finite()) {
             return Err(DenseBasisError::NonFinite);
         }
@@ -162,7 +160,7 @@ impl DenseStageMatrix {
                 ColumnChoice::Eligible(group) => i64::from(group) + 1,
             })
             .collect::<Vec<_>>();
-        let weighted = self.weighted.as_ref().unwrap_or(&self.values);
+        let weighted = self.raised_values();
         let mut free = vec![false; choices.len()];
         let (finite, accepted) = arrays::array_independent(
             self.values.shape(),

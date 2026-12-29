@@ -161,6 +161,22 @@ fn dependent_rows_with_a_null_column_after_rotations_converge() {
 }
 
 #[test]
+fn wide_projection_checks_the_residual_shape_and_uses_the_issued_cutoff() {
+    let a = DenseMatrix::from_row_slice(2, 3, &[0., 0.125, 0., 2., 0., 0.]);
+    let full = ThinSvd::new(a.clone()).unwrap();
+    for limit in [0.125, 0.125_f64.next_down()] {
+        let projected = ThinSvd::solve_once(&a, &mut [1., 4.], |singular| {
+            assert_eq!(singular, full.singular_values());
+            Some(limit)
+        });
+        assert_eq!(projected, full.solve(&[1., 4.], limit));
+    }
+    assert!(ThinSvd::solve_once(&a, &mut [1.], |_| Some(0.)).is_none());
+    assert!(ThinSvd::solve_once(&a, &mut [f64::INFINITY, 1.], |_| Some(0.)).is_none());
+    assert!(ThinSvd::solve_once(&a, &mut [1., 4.], |_| None).is_none());
+}
+
+#[test]
 fn thin_svd_keeps_the_callers_strict_singular_threshold() {
     let matrix = DenseMatrix::from_row_slice(2, 2, &[0., 0.125, 2., 0.]);
     let svd = ThinSvd::new(matrix).unwrap();

@@ -61,11 +61,12 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
     pair := T.jacobiRotation(gram[1],gram[2],gram[3],tolerance);
   end rotation;
 
-  function factorTall "Factor A = U diag(s) Vᵀ for a tall or square matrix"
+  function factorWithRows "Factor A = U diag(s) Vᵀ and apply V to the supplied rows"
     input Real A[:,:];
+    input Real rows[:,size(A,2)];
     input Real epsilon = 2.220446049250313e-16 "Machine epsilon of the evaluation format";
     output Real U[size(A,1),size(A,2)];
-    output Real V[size(A,2),size(A,2)];
+    output Real transformed[size(rows,1),size(A,2)] "rows * V";
     output Real s[size(A,2)] "Singular values in rotation order";
     output Boolean accepted "False for a wide matrix, a non-finite value or failed convergence";
   protected
@@ -77,11 +78,10 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
     Boolean changed;
   algorithm
     U := A;
-    V := fill(0.0,n,n);
+    transformed := rows;
     s := fill(0.0,n);
     accepted := m >= n and epsilon > 0 and epsilon < 1;
     for j in 1:n loop
-      V[j,j] := 1.0;
       s[j] := C.dotFrom(U[:,j],U[:,j],1);
       // A finite sum of squares certifies every input. A non-finite sum
       // may also be overflow from finite entries, handled by scaled norms.
@@ -106,10 +106,10 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
                 U[i,p] := pair[1];
                 U[i,q] := pair[2];
               end for;
-              for i in 1:n loop
-                pair := T.rotatePair({V[i,p],V[i,q]},angle);
-                V[i,p] := pair[1];
-                V[i,q] := pair[2];
+              for i in 1:size(rows,1) loop
+                pair := T.rotatePair({transformed[i,p],transformed[i,q]},angle);
+                transformed[i,p] := pair[1];
+                transformed[i,q] := pair[2];
               end for;
               s[p] := C.dotFrom(U[:,p],U[:,p],1);
               s[q] := C.dotFrom(U[:,q],U[:,q],1);
@@ -123,6 +123,9 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
         end if;
       end for;
       for j in 1:n loop
+        for i in 1:size(rows,1) loop
+          accepted := accepted and T.finite(transformed[i,j]);
+        end for;
         s[j] := normFromSquare(U[:,j],s[j]);
         if not T.finite(s[j]) then
           accepted := false;
@@ -133,6 +136,22 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
         end if;
       end for;
     end if;
+  end factorWithRows;
+
+  function factorTall "Factor A = U diag(s) Vᵀ for a tall or square matrix"
+    input Real A[:,:];
+    input Real epsilon = 2.220446049250313e-16 "Machine epsilon of the evaluation format";
+    output Real U[size(A,1),size(A,2)];
+    output Real V[size(A,2),size(A,2)];
+    output Real s[size(A,2)] "Singular values in rotation order";
+    output Boolean accepted;
+  algorithm
+    U := A;
+    V := fill(0.0,size(A,2),size(A,2));
+    for j in 1:size(A,2) loop
+      V[j,j] := 1.0;
+    end for;
+    (U,V,s,accepted) := factorWithRows(U,V,epsilon);
   end factorTall;
 
   function factor "Store only min(m,n) directions, using the shorter side for Jacobi rotations"
@@ -159,13 +178,30 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
     output Real result[size(V,1)];
     output Boolean accepted;
   protected
+    Real projections[size(U,2)];
+  algorithm
+    projections := fill(0.0,size(U,2));
+    for j in 1:size(U,2) loop
+      projections[j] := C.dotFrom(U[:,j],rhs,1);
+    end for;
+    (result,accepted) := solveProjected(V,s,projections,cutoff);
+  end solve;
+
+  function solveProjected "Apply the right singular directions to the projected right-hand side"
+    input Real V[:,:];
+    input Real s[size(V,2)];
+    input Real projections[size(V,2)] "Uᵀ rhs";
+    input Real cutoff;
+    output Real result[size(V,1)];
+    output Boolean accepted;
+  protected
     Real weight;
   algorithm
     result := fill(0.0,size(V,1));
     accepted := T.finite(cutoff) and cutoff >= 0.0;
     if accepted then
-      for j in 1:size(U,2) loop
-        weight := T.inverseWeight(C.dotFrom(U[:,j],rhs,1),s[j],cutoff);
+      for j in 1:size(V,2) loop
+        weight := T.inverseWeight(projections[j],s[j],cutoff);
         if weight <> 0.0 then
           for i in 1:size(V,1) loop
             result[i] := T.accumulate(result[i],weight,V[i,j]);
@@ -173,7 +209,7 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
         end if;
       end for;
     end if;
-  end solve;
+  end solveProjected;
 
   function weakest "Column of the first smallest singular value, or zero for an empty factor"
     input Real s[:];

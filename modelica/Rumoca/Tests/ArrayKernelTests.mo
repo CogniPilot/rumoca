@@ -121,6 +121,23 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
        and max(abs(axis-{0,1,0})) < 1e-12;
   end checkSVD;
 
+  function checkProjectedSVD
+    import SVD = Rumoca.LinearAlgebra.ThinSVD;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real directions[3,2], row[1,2], s[2], step[3];
+    Boolean accepted, solved;
+  algorithm
+    // Factor the transpose and apply the same rotations to the residual row.
+    (directions,row,s,accepted) := SVD.factorWithRows([x,1;1,x;0,0],[0,3]);
+    (step,solved) := SVD.solveProjected(directions,s,row[1,:],0.0);
+    ok := accepted and solved and max(abs(step-{-1,2,0})) < 1e-12;
+    (directions,row,s,accepted) := SVD.factorWithRows([1,x;1,x;0,0],[2,4]);
+    (step,solved) := SVD.solveProjected(directions,s,row[1,:],1e-14);
+    ok := ok and accepted and solved and max(abs(step-{1,1,0})) < 1e-12;
+  end checkProjectedSVD;
+
   function checkScaling
     import S = Rumoca.LinearAlgebra.ColumnScaling;
     input Real x;
@@ -187,6 +204,7 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
   Boolean productsOK = checkProducts(x);
   Boolean qrOK = checkQR(x);
   Boolean svdOK = checkSVD(x);
+  Boolean projectedOK = checkProjectedSVD(x);
   Boolean scalingOK = checkScaling(x);
   Boolean basisOK = checkBasis(x);
 equation
@@ -196,6 +214,7 @@ equation
   assert(productsOK, "Ordered dot products, empty tails and column updates");
   assert(qrOK, "Tied pivot and diagonal magnitudes of tall and wide matrices");
   assert(svdOK, "Least squares, minimum norm, strict cutoff and a missing direction");
+  assert(projectedOK, "One residual row recovers the minimum-norm step with and without rank loss");
   assert(scalingOK, "Column scale, current rounding bounds and rank thresholds");
   assert(basisOK, "Support growth, tied columns, dependent directions and weighted retries");
 end ArrayKernelTests;

@@ -464,6 +464,14 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
         "normalize",
     ),
     ("Rumoca.LinearAlgebra.ThinSVD.factorTall", "factor_tall"),
+    (
+        "Rumoca.LinearAlgebra.ThinSVD.factorWithRows",
+        "factor_with_rows",
+    ),
+    (
+        "Rumoca.LinearAlgebra.ThinSVD.solveProjected",
+        "solve_projected",
+    ),
     ("Rumoca.LinearAlgebra.ThinSVD.solve", "solve_svd"),
     ("Rumoca.LinearAlgebra.ThinSVD.weakest", "weakest"),
     ("Rumoca.LinearAlgebra.ThinSVD.direction", "direction"),
