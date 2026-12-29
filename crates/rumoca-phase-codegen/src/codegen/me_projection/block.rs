@@ -1555,9 +1555,10 @@ impl BlockRecord {
     /// elimination's recovery matrix at its promotion capacity with its step
     /// flags and reduced row and tear lists, and one program's outputs and
     /// seeds.
-    pub(super) fn workspace(&self, seed_len: usize) -> (usize, usize) {
+    pub(super) fn workspace(&self, seed_len: usize) -> Option<(usize, usize)> {
         let n = self.n;
         let k = self.k.max(self.nelim_tear).max(self.elim_capacity);
+        let matching = super::matching_slots(n.max(k))?;
         let doubles = 24 * n
             + 3 * (self.nnz + 1)
             + 5 * n * n
@@ -1572,7 +1573,7 @@ impl BlockRecord {
             + seed_len
             + 64;
         let sizes = 9 * n + 6 * (k + 1) + 16;
-        (doubles, sizes)
+        Some((doubles, sizes.checked_add(matching)?))
     }
 }
 

@@ -800,7 +800,12 @@ const ROOT_LOCATION: &[(&str, &str)] = &[
     ("Rumoca.DifferentialEquations.RootLocation.window", "window"),
 ];
 
-fn update_integration(compiler: &mut Session, root: &Path, write: bool) {
+fn update_integration(
+    compiler: &mut Session,
+    root: &Path,
+    write: bool,
+    dense: &rumoca_compile::compile::FlatModel,
+) {
     let host = checked_array_root(compiler, "Rumoca.Tests.FMI3Tests");
     let model = checked_array_root(compiler, "Rumoca.Tests.RootLocationTests");
     let step = checked_array_root(compiler, "Rumoca.Tests.DormandPrinceTests");
@@ -834,7 +839,7 @@ fn update_integration(compiler: &mut Session, root: &Path, write: bool) {
     );
     update(
         &root.join("crates/rumoca-phase-codegen/src/templates/fmi3/step_math.jinja"),
-        &fmi::generate(&step, &model, &clock, &projection, &scaling, &host),
+        &fmi::generate(&step, &model, &clock, &projection, &scaling, &host, dense),
         write,
     );
     for (path, entries) in [
@@ -921,9 +926,9 @@ fn update_trajectory(compiler: &mut Session, root: &Path, write: bool) {
 }
 
 fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
-    update_integration(compiler, root, write);
-    update_trajectory(compiler, root, write);
     let dense = checked_array_root(compiler, "Rumoca.Tests.ArrayKernelTests");
+    update_integration(compiler, root, write, &dense);
+    update_trajectory(compiler, root, write);
     for (path, entries) in [
         (
             "crates/rumoca-eval-solve/src/linalg/arrays.rs",

@@ -270,6 +270,44 @@ fn protocol(out: &mut String, host: &FlatModel) {
     );
 }
 
+fn factorizations(out: &mut String, dense: &FlatModel) {
+    partial(
+        out,
+        "lu",
+        "rmc_column_",
+        dense,
+        &[
+            ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
+            ("Rumoca.LinearAlgebra.ColumnLU.pattern", "pattern"),
+            ("Rumoca.LinearAlgebra.ColumnLU.solveListed", "solve_listed"),
+            ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
+        ],
+    );
+    partial(
+        out,
+        "qr",
+        "rmc_column_",
+        dense,
+        &[
+            ("Rumoca.LinearAlgebra.ColumnQR.pivots", "pivots"),
+            (
+                "Rumoca.LinearAlgebra.ColumnScaling.conditioning",
+                "conditioning",
+            ),
+        ],
+    );
+    partial(
+        out,
+        "svd",
+        "rmc_thin_",
+        dense,
+        &[
+            ("Rumoca.LinearAlgebra.ThinSVD.factorTall", "factor"),
+            ("Rumoca.LinearAlgebra.ThinSVD.solve", "solve"),
+        ],
+    );
+}
+
 pub(super) fn generate(
     step: &FlatModel,
     events: &FlatModel,
@@ -277,6 +315,7 @@ pub(super) fn generate(
     projection: &FlatModel,
     scaling: &FlatModel,
     host: &FlatModel,
+    dense: &FlatModel,
 ) -> String {
     let mut out =
         String::from("{# Generated from Rumoca Modelica functions by numerics_codegen. #}\n");
@@ -286,5 +325,6 @@ pub(super) fn generate(
     timing(&mut out, clock);
     partial(&mut out, "charts", "rmc_", projection, CHARTS);
     partial(&mut out, "scaling", "rmc_", scaling, SCALING);
+    factorizations(&mut out, dense);
     out
 }

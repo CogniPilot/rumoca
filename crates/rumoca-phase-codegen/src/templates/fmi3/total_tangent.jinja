@@ -75,7 +75,7 @@ static int {{ stem }}_implicit_tangent(ModelInstance* m, double* seed, double* s
     memcpy(seed, saved, {{ tangent.seed_len }}*sizeof(double));
     /* Reuse the component's existing partial-pivot LU; no second linear
        solver, regularization, or singular least-squares substitute. */
-    rmc_lu(matrix, n, sizes, sizes+n);
+    rmc_lu(matrix, n, sizes, sizes+n, {{ tangent.implicit.sizes }} - n);
     if (!rmc_lu_solve(matrix, n, sizes, right)) return -1;
     for (size_t i=0; i<n; ++i) if (!isfinite(right[i])) return -1;
     for (size_t i=0; i<n; ++i) seed[targets[i]] = right[i];

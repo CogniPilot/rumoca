@@ -9,6 +9,7 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
   protected
     Real factors[3,3], singular[2,2];
     Integer pivots[3], unused[2];
+    Integer ptr[7], row[6];
     Boolean accepted, singularAccepted;
     Real x[3], y[3];
   algorithm
@@ -19,6 +20,9 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
       x := LU.solve(factors,pivots,{1,3,4});
       y := LU.solve(factors,pivots,{1,1,2});
       ok := max(abs(x-{1,-2,3})) < 1e-12 and max(abs(y-{0,2,-1})) < 1e-12;
+      (ptr,row) := LU.pattern(factors);
+      (y,accepted) := LU.solveListed(factors,pivots,ptr,row,{1,3,4});
+      ok := ok and accepted and max(abs(y-x)) == 0;
     end if;
   end checkPivotedLU;
 

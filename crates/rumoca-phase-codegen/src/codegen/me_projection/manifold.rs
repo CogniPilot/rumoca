@@ -112,12 +112,20 @@ fn float_literal(value: f64) -> String {
 /// solution and SVD factors) and the wide minimum-norm solve (transposed
 /// scaled matrix, rotations, right-hand side and solution), plus the JVP seed
 /// and slack.
-fn arena(state_count: usize, rows: usize, max_m: usize, max_n: usize) -> (usize, usize) {
-    let square = 4 * max_n * max_n + 2 * max_n;
-    let wide = 2 * max_m * max_n + max_m * max_m + max_m + max_n;
+fn arena(
+    state_count: usize,
+    rows: usize,
+    max_m: usize,
+    max_n: usize,
+) -> Result<(usize, usize), CodegenError> {
+    let matching =
+        super::matching_slots(max_n).ok_or_else(|| refuse("manifold matching extent overflow"))?;
+    // ThinSVD also keeps singular values and projections, one per direction.
+    let square = 4 * max_n * max_n + 4 * max_n;
+    let wide = 2 * max_m * max_n + max_m * max_m + 3 * max_m + max_n;
     let block_doubles = 3 * max_m + max_m * max_n + 3 * max_n + square.max(wide);
     let doubles = state_count + 2 * rows + block_doubles + state_count + 64;
-    (doubles, 2 * max_n + 8)
+    Ok((doubles, 2 * max_n + 8 + matching))
 }
 
 /// The arena the manifold projection of `problem` needs, `(0, 0)` without
@@ -139,12 +147,12 @@ pub(super) fn manifold_work(problem: &solve::SolveProblem) -> Result<(usize, usi
         .fold((1, 1), |(m, n), block| {
             (m.max(block.rows.len()), n.max(block.y_indices.len()))
         });
-    Ok(arena(
+    arena(
         problem.solve_layout.state_scalar_count(),
         rows,
         max_m,
         max_n,
-    ))
+    )
 }
 
 /// The manifold kernel's view of `problem`, with `scale` the solver variable
@@ -215,7 +223,7 @@ pub(in crate::codegen) fn manifold_value(
     let state_scales = (0..state_count)
         .map(|index| float_literal(scale(index)))
         .collect::<Vec<_>>();
-    let (doubles, sizes) = arena(state_count, rows, max_m, max_n);
+    let (doubles, sizes) = arena(state_count, rows, max_m, max_n)?;
     Ok(minijinja::context! {
         blocks => Value::from_serialize(&blocks),
         pool => pool,

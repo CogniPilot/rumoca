@@ -1607,52 +1607,28 @@ static inline void rmc_restore_assertion_epoch(ModelInstance* m) {
 {% endfor %}
 {%- endmacro %}
 
-{#- The one partial-pivot LU arithmetic owner, shared by primal projection
-    and total sensitivities. No ModelInstance workspace or fallback policy. -#}
+{#- The FMI jacobians arrive in row order. A factor, its one-based pivot
+    indices and its optional sparsity pattern always use ColumnLU storage. -#}
 {%- macro projection_lu_kernel(device=false) %}
-/* nalgebra LU with partial pivoting on the row-major n x n matrix `a`. An
-   exactly zero multiplier or pivot-row entry contributes nothing to a finite
-   update, so those products are skipped; the arithmetic that remains is the
-   dense factorization's, in its order. */
-{{ device_qualifier(device) }} void rmc_lu(double* a, size_t n, size_t* ipiv, size_t* columns) {
-    for (size_t i = 0; i < n; ++i) {
-        size_t piv = i; double best = fabs(a[i * n + i]);
-        for (size_t row = i + 1; row < n; ++row) { double value = fabs(a[row * n + i]); if (value > best) { best = value; piv = row; } }
-        ipiv[i] = i;
-        double diag = a[piv * n + i];
-        if (diag == 0.0) continue;
-        if (piv != i) {
-            ipiv[i] = piv;
-            for (size_t col = 0; col < n; ++col) { double tmp = a[i * n + col]; a[i * n + col] = a[piv * n + col]; a[piv * n + col] = tmp; }
-        }
-        double inv = 1.0 / diag; size_t count = 0; bool finite_row = true;
-        for (size_t col = i + 1; col < n; ++col) {
-            double pivot = a[i * n + col];
-            if (pivot != 0.0) columns[count++] = col;
-            if (!isfinite(pivot)) finite_row = false;
-        }
-        for (size_t row = i + 1; row < n; ++row) {
-            double multiplier = a[row * n + i] * inv;
-            a[row * n + i] = multiplier;
-            if (multiplier == 0.0 && finite_row) continue;
-            if (!finite_row || !isfinite(multiplier)) {
-                for (size_t col = i + 1; col < n; ++col) a[row * n + col] += -a[i * n + col] * multiplier;
-                continue;
-            }
-            for (size_t c = 0; c < count; ++c) { size_t col = columns[c]; a[row * n + col] += -a[i * n + col] * multiplier; }
-        }
+{%- import "fmi-step-math.jinja" as math %}
+{{ math.lu(device_qualifier(device)) }}
+{{ device_qualifier(device) }} bool rmc_lu(double* a, size_t n, size_t* ipiv, size_t* indices, size_t count) {
+    for (size_t i = 0; i < n; ++i) for (size_t j = 0; j < i; ++j) {
+        const double tmp = a[i * n + j];
+        a[i * n + j] = a[j * n + i];
+        a[j * n + i] = tmp;
     }
+    rmc_column_solve_scratch scratch = { NULL, 0, indices, count };
+    const bool accepted = rmc_column_factor(scratch, n, a, ipiv);
+    /* A rejected factor must also fail after a cache hit. Zero is outside
+       the range of one-based pivot indices. */
+    if (!accepted && n) ipiv[0] = 0;
+    return accepted;
 }
-/* nalgebra LU::solve_mut */
 {{ device_qualifier(device) }} bool rmc_lu_solve(const double* lu, size_t n, const size_t* ipiv, double* b) {
-    for (size_t i = 0; i < n; ++i) if (ipiv[i] != i) { double tmp = b[i]; b[i] = b[ipiv[i]]; b[ipiv[i]] = tmp; }
-    for (size_t i = 0; i < n; ++i) { double coeff = b[i]; for (size_t row = i + 1; row < n; ++row) b[row] += -coeff * lu[row * n + i]; }
-    for (size_t i = n; i-- > 0;) {
-        double diag = lu[i * n + i];
-        if (diag == 0.0) return false;
-        double coeff = b[i] / diag; b[i] = coeff;
-        for (size_t row = 0; row < i; ++row) b[row] += -coeff * lu[row * n + i];
-    }
+    if (n && !ipiv[0]) return false;
+    rmc_column_solve_scratch scratch = { NULL, 0, NULL, 0 };
+    rmc_column_solve(scratch, n, lu, ipiv, b);
     return true;
 }
 {%- endmacro %}
