@@ -84,15 +84,18 @@ fn mark_action_coverage(transaction: &solve::EventTransactionProgram, event_acti
 }
 
 /// Periodic invocations belong to the clock partition's ordered work state.
-/// A final invocation of the same owner enters with its committed snapshot.
+/// Initial and final regions run on the boundary's own entry snapshot.
 fn executes_from_snapshot(
     transaction: &solve::EventTransactionProgram,
     filter: EventUpdateRowFilter,
 ) -> bool {
-    if transaction.is_clock_owned() {
-        filter == EventUpdateRowFilter::Terminal && transaction.terminal_parameter_index().is_some()
-    } else {
-        filter.accepts(crate::EventPreMode::EventEntry, false)
+    if !transaction.is_clock_owned() {
+        return filter.accepts(crate::EventPreMode::EventEntry, false);
+    }
+    match filter {
+        EventUpdateRowFilter::Initial => transaction.initial_parameter_index().is_some(),
+        EventUpdateRowFilter::Terminal => transaction.terminal_parameter_index().is_some(),
+        _ => false,
     }
 }
 

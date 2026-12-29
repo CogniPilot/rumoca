@@ -416,42 +416,25 @@ impl ScalarExecutionView<'_> {
             max_iters,
             initial_event,
         } = input;
-        if let Some(event) = initial_event {
-            let row_filter = if event.pre_mode == EventPreMode::EventEntry {
-                // A periodic clock at t_start is the first superdense event
-                // after initialization. Settle initialization rows now; the
-                // EventEntry rows execute exactly once after initial() clears.
-                EventUpdateRowFilter::UnownedOnly
-            } else {
-                EventUpdateRowFilter::All
-            };
-            return self.apply_projected_event_update(
-                ProjectedEventUpdateInput {
-                    y,
-                    p,
-                    t,
-                    tol,
-                    event_pre_y,
-                    event_pre_p,
-                    max_iters,
-                    row_filter,
-                    root_relation_overrides: &mut Vec::new(),
-                },
-                |y, p| project_algebraics(y, p, t),
-            );
-        }
-        let event_pre_y = copy_runtime_values(y, "initial event pre y snapshot")?;
-        let event_pre_p = copy_runtime_values(p, "initial event pre p snapshot")?;
+        let (entry_y, entry_p);
+        let (event_pre_y, event_pre_p) = if initial_event.is_some() {
+            (event_pre_y, event_pre_p)
+        } else {
+            entry_y = copy_runtime_values(y, "initial event pre y snapshot")?;
+            entry_p = copy_runtime_values(p, "initial event pre p snapshot")?;
+            (entry_y.as_slice(), entry_p.as_slice())
+        };
+        // A phase-zero clock ticks in the first event after initial() clears.
         self.apply_projected_event_update(
             ProjectedEventUpdateInput {
                 y,
                 p,
                 t,
                 tol,
-                event_pre_y: &event_pre_y,
-                event_pre_p: &event_pre_p,
+                event_pre_y,
+                event_pre_p,
                 max_iters,
-                row_filter: EventUpdateRowFilter::All,
+                row_filter: EventUpdateRowFilter::Initial,
                 root_relation_overrides: &mut Vec::new(),
             },
             |y, p| project_algebraics(y, p, t),

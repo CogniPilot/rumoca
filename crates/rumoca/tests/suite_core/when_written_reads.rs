@@ -349,6 +349,38 @@ end Probe;
 }
 
 #[test]
+fn initialization_is_complete_before_the_first_tick_of_the_same_algorithm() {
+    let seed = "when initial() then gain:=7; end when;";
+    for (start, expected) in [("0", 35.0), ("0.125", 28.0)] {
+        let tick = format!("when sample({start},0.125) then sum:=pre(sum)+gain; end when;");
+        for (first, second) in [(seed, tick.as_str()), (tick.as_str(), seed)] {
+            let source = format!(
+                r#"
+model Probe
+  Integer gain(start=0,fixed=true);
+  Integer sum(start=0,fixed=true);
+  Integer summary(start=0,fixed=true);
+algorithm
+  {first}
+  {second}
+  when terminal() then summary:=gain+sum; end when;
+end Probe;
+"#
+            );
+            let result = simulate_section(&source);
+            assert!(
+                column(&result, "gain").iter().all(|&n| n == 7.0),
+                "{source}"
+            );
+            assert_eq!(column(&result, "sum").last(), Some(&expected), "{source}");
+            let (last, before) = column(&result, "summary").split_last().unwrap();
+            assert!(before.iter().all(|&value| value == 0.0), "{source}");
+            assert_eq!(*last, expected + 7.0, "{source}");
+        }
+    }
+}
+
+#[test]
 fn a_sampled_array_write_uses_the_tick_just_assigned() {
     let result = simulate_section(
         r#"

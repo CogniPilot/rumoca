@@ -146,6 +146,57 @@ fn final_call_uses_the_completed_sample_and_checks_its_assertion_once() {
 }
 
 #[test]
+fn transaction_activation_inputs_cannot_be_swapped_between_events() {
+    let dae = compile(
+        r#"
+model Probe
+  Integer seed(start=0, fixed=true);
+  Integer a(start=0, fixed=true);
+  Integer b(start=0, fixed=true);
+  Integer value(start=0, fixed=true);
+algorithm
+  when terminal() then value := a+b; end when;
+  when sample(0,0.125) then a := pre(a)+seed; end when;
+  when initial() then seed := 3; end when;
+  when sample(0.125,0.25) then b := pre(b)+1; end when;
+end Probe;
+"#,
+        "Probe",
+    );
+    let model = super::lower_dae_for_simulation(&dae, &SimOptions::default()).unwrap();
+    let [owner] = model.problem.discrete.event_transactions.as_slice() else {
+        panic!("expected one owner for the entire section");
+    };
+    assert_eq!(owner.clock_owners().len(), 2);
+    let layout = &model.problem.solve_layout;
+    assert_eq!(
+        owner.initial_parameter_index(),
+        layout.initial_event_parameter_index
+    );
+    assert_eq!(
+        owner.terminal_parameter_index(),
+        layout.terminal_event_parameter_index
+    );
+    let _scope = model.pure_calls.enter_wire_scope();
+    let original = serde_json::to_value(&model.problem).unwrap();
+    serde_json::from_value::<solve::SolveProblem>(original.clone()).unwrap();
+    for (pair, expected) in [
+        (0, "periodic activation does not use the clock's parameter"),
+        (1, "initial activation requires its Boolean input"),
+        (2, "activation requires its Boolean input"),
+    ] {
+        let mut wire = original.clone();
+        let inputs = wire["discrete"]["event_transactions"][0]["inputs"]
+            .as_array_mut()
+            .unwrap();
+        let left = inputs.len() - 4 + pair;
+        inputs.swap(left, left + 1);
+        let error = serde_json::from_value::<solve::SolveProblem>(wire).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}
+
+#[test]
 fn terminal_transaction_wire_requires_the_issued_activation_parameter() {
     let dae = compile(SAMPLED_SUMMARY, "Probe");
     dae.inspect(|view| assert_eq!(view.model_event_transaction_count(), 1));

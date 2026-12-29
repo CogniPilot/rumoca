@@ -50,5 +50,5 @@
 /// 109 carries the interpolation quantity on each table read.
 /// 110 carries the generated state sources of every executable chart.
 /// 111 records the activation of each transaction target, including the
-/// terminal parameter lane for a final event in a sampled algorithm.
+/// initial and terminal parameter lanes of a sampled algorithm.
 pub const SOLVE_SCHEMA_VERSION: u16 = 111;

@@ -9,12 +9,12 @@ pub enum EventUpdateRowFilter {
     FollowCurrentOnly,
     /// Settle rows without a typed clock owner.
     ///
-    /// This separates two owners at coincident event boundaries. Initialization
-    /// uses it before the phase-zero clock tick; the runtime uses it at a
-    /// coincident root's right limit after clock-owned rows have already run at
-    /// the semantic tick. In both cases typed ownership, not row position,
-    /// decides which rows execute.
+    /// At the right limit of a root coincident with a tick, clock-owned rows
+    /// have already run at the semantic tick.
     UnownedOnly,
+    /// Initialization precedes the first tick. Run the initialization
+    /// region of a sampled algorithm with every periodic pulse held.
+    Initial,
     /// Final event after all stop-time ticks. Unclocked rows settle and
     /// transactions with a terminal region execute with every clock held.
     Terminal,
@@ -32,7 +32,7 @@ impl EventUpdateRowFilter {
         match self {
             Self::All => true,
             Self::FollowCurrentOnly => mode == EventPreMode::FollowCurrent,
-            Self::UnownedOnly | Self::Terminal => !clock_owned,
+            Self::UnownedOnly | Self::Initial | Self::Terminal => !clock_owned,
             Self::Hold => false,
         }
     }

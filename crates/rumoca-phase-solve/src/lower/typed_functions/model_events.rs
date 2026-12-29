@@ -148,6 +148,7 @@ impl<'dae> PendingEventTransaction<'dae> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum RegionActivation<'dae> {
     Periodic(dae::ClockId<'dae>),
+    Initial,
     Terminal(dae::TerminalId<'dae>),
 }
 
@@ -155,6 +156,7 @@ impl<'dae> RegionActivation<'dae> {
     fn from_trigger(view: dae::DaeView<'dae>, trigger: dae::ConditionId<'dae>) -> Option<Self> {
         match view.condition(trigger)?.operation() {
             dae::ConditionOperation::Clock(clock) => Some(Self::Periodic(clock)),
+            dae::ConditionOperation::Initial => Some(Self::Initial),
             dae::ConditionOperation::Discrete(expression) => {
                 match view.expression(expression)?.operation() {
                     dae::ExpressionOperation::Coordinate(dae::CoordinateView::Terminal(id)) => {
@@ -170,7 +172,30 @@ impl<'dae> RegionActivation<'dae> {
     fn clock(self) -> Option<dae::ClockId<'dae>> {
         match self {
             Self::Periodic(clock) => Some(clock),
-            Self::Terminal(_) => None,
+            Self::Initial | Self::Terminal(_) => None,
+        }
+    }
+
+    fn parameter(
+        self,
+        layout: &LoweredLayout<'dae>,
+        provenance: rumoca_core::Span,
+    ) -> Result<usize, LowerError> {
+        match self {
+            Self::Periodic(clock) => layout
+                .clock_activations
+                .get(clock.index() as usize)
+                .copied()
+                .ok_or_else(|| {
+                    LowerError::contract("clock activation has no Solve slot", provenance)
+                }),
+            Self::Initial => layout
+                .solve_layout
+                .initial_event_parameter_index
+                .ok_or_else(|| {
+                    LowerError::contract("initial activation has no Solve slot", provenance)
+                }),
+            Self::Terminal(_) => terminal_parameter(layout, provenance),
         }
     }
 
@@ -184,8 +209,11 @@ impl<'dae> RegionActivation<'dae> {
             Self::Periodic(clock) => {
                 solve::EventTransactionActivation::Periodic(clocks.clock(clock)?)
             }
+            Self::Initial => solve::EventTransactionActivation::Initial {
+                parameter_index: self.parameter(layout, provenance)?,
+            },
             Self::Terminal(_) => solve::EventTransactionActivation::Terminal {
-                parameter_index: terminal_parameter(layout, provenance)?,
+                parameter_index: self.parameter(layout, provenance)?,
             },
         })
     }
@@ -544,7 +572,7 @@ pub(in crate::lower) fn lower_model_event_transactions<'dae>(
         let provenance = transaction.provenance().span();
         let eligible = eligible_event_transaction(view, transaction).ok_or_else(|| {
                 LowerError::non_computable(
-                    "model-event transaction has no construction-issued final definition for every target under exact periodic or terminal activation",
+                    "model-event transaction requires a final definition for each target under an exact periodic, initial or terminal activation",
                     provenance,
                 )
             })?;
@@ -620,21 +648,8 @@ fn transaction_inputs<'dae>(
         })
         .collect::<Result<Vec<_>, _>>()?;
     for activation in activations {
-        let index = match activation {
-            RegionActivation::Periodic(clock) => layout
-                .clock_activations
-                .get(clock.index() as usize)
-                .copied()
-                .ok_or_else(|| {
-                    LowerError::contract(
-                        "event-transaction activation clock has no Solve parameter lane",
-                        provenance,
-                    )
-                })?,
-            RegionActivation::Terminal(_) => terminal_parameter(layout, provenance)?,
-        };
         inputs.push((
-            solve::scalar_slot_p(index),
+            solve::scalar_slot_p(activation.parameter(layout, provenance)?),
             solve::SolveValueType::scalar(solve::SolveScalarType::Boolean),
         ));
     }
@@ -749,7 +764,8 @@ fn eligible_event_transaction<'dae>(
     }
     activations.sort_by_key(|activation| match activation {
         RegionActivation::Periodic(clock) => (0, clock.index()),
-        RegionActivation::Terminal(id) => (1, id.index()),
+        RegionActivation::Initial => (1, 0),
+        RegionActivation::Terminal(id) => (2, id.index()),
     });
     let definitions = transaction
         .targets()
