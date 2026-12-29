@@ -263,8 +263,8 @@ FMI_EXPORT fmi2Status fmi2ExitInitializationMode(fmi2Component c) {
             || evaluate_derivatives(m) != fmi2OK) return fmi2Error;
 {%- if fmi.scalar_events %}
     if (m->type != fmi2ModelExchange && rmc_cs_start(m) != fmi2OK) return fmi2Error;
-{%- else %}
-{{- initial_mode(solve, false) }}
+{%- elif solve.solve_layout.initial_event_parameter_index is not none %}
+    {{ initial_mode(solve, false) }}
 {%- endif %}
     m->state = m->type == fmi2ModelExchange ? MODEL_EVENT : MODEL_STEP;
     return fmi2OK;

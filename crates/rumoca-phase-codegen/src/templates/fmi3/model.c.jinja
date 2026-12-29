@@ -356,8 +356,8 @@ FMI_EXPORT fmi3Status fmi3ExitInitializationMode(fmi3Instance i) {
             || evaluate_derivatives(m) != fmi3OK) return fmi3Error;
 {%- if fmi.scalar_events %}
     if (m->type != INTERFACE_ME && rmc_cs_start(m) != fmi3OK) return fmi3Error;
-{%- else %}
-{{- initial_mode(solve, false) }}
+{%- elif solve.solve_layout.initial_event_parameter_index is not none %}
+    {{ initial_mode(solve, false) }}
 {%- endif %}
     m->state = m->type == INTERFACE_ME ? MODEL_EVENT : MODEL_STEP;
     return fmi3OK;
