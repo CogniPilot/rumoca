@@ -3,7 +3,7 @@ within Rumoca.Simulation.Robotics;
 model FloatingPlant "Floating-base dynamics with independent or affine-coupled hinges"
   import Quat = Rumoca.LieGroups.SO3.Quat;
   import Tree = Rumoca.LinearAlgebra.Sparse.TreeLDL;
-  import Coordinates = Rumoca.MultiBodyLie.AffineCoordinates;
+  import Coordinates = Rumoca.LinearAlgebra.Sparse.SymmetricProjection;
   import Contact = Rumoca.Collision.PyramidalContact;
   import Branches = Rumoca.MultiBodyLie.KinematicBranches;
 
@@ -166,7 +166,7 @@ protected
   Real freeAcceleration[dofs];
   Real openAcceleration[dofs];
 initial equation
-  assert(Coordinates.validPackedProjection(row,column,rig.coordinate,rig.rowStart,rig.column,rig.targetSlot,rig.multiplicity),
+  assert(Coordinates.validMapping(row,column,rig.coordinate,rig.rowStart,rig.column,rig.targetSlot,rig.multiplicity),
     "Reduced inertia mapping does not preserve the physical ancestry pattern");
 
 equation
@@ -194,7 +194,7 @@ equation
     bodyPosition, bodyRotation, jointAxis, contactPoint, contactNormal, contactGap,
     contactBody, activeContacts, contactStiffness, contactDamping, friction, slipSpeed))
     - bias - cat(1,zeros(6),rig.damping .* fullVelocity[7:fullDofs]);
-  (packed,reducedEffort) = Coordinates.projectPackedDynamics(
+  (packed,reducedEffort) = Coordinates.project(
     mass, fullEffort, row, column, rig.coordinate, rig.multiplier, rig.targetSlot, rig.multiplicity,
     dofs, rig.entries);
   airLoad = Rumoca.RigidBody.Aerodynamics.baseLoad(windENU,velocity[1:3],bodyRotation[1,:,:],

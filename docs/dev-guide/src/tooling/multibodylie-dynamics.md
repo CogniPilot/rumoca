@@ -90,6 +90,14 @@ and the floating root solves a six-dimensional system. Joint torques can
 come from coupled electrical equations because the mechanical solve consumes
 the evaluated efforts. [Featherstone, *Rigid Body Dynamics Algorithms*, chapter 7](https://doi.org/10.1007/978-1-4899-7560-7)
 
+The reusable matrix operations live in `Rumoca.LinearAlgebra`. Use
+`SymmetricMatrix.pack` and `unpack` for the upper triangle in row order.
+`SymmetricMatrix.solveDenseVector` assumes a positive-definite matrix and
+stores the factor columns as rows. `ColumnCholesky.solve` shares the pivot
+refinement used in the tiled solve and accepts a device inverse root.
+`Sparse.SymmetricProjection` reduces a system with coupled coordinates,
+and `Sparse.TreeLDL` factors the packed matrix on the ancestor chains.
+
 Keep the packed composite rigid-body path and its leaf-first factorization
 for many right-hand sides at a fixed configuration. Repeated contact and
 task-space queries are the important case. Branch sparsity changes the cost

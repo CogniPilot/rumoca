@@ -12,5 +12,6 @@ assemblyMap
 assemble
 Cholesky
 TreeLDL
+SymmetricProjection
 LU
 Examples

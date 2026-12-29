@@ -17,6 +17,7 @@ Use matrix products and solves instead of forming explicit inverses.</p>
 <tr><td>Repeated two by two solves</td><td><a href=\"modelica://Rumoca.LinearAlgebra.LU2\">LU2</a></td></tr>
 <tr><td>Plane rotations and reflections</td><td><a href=\"modelica://Rumoca.LinearAlgebra.Transformations\">Transformations</a></td></tr>
 <tr><td>Positive-definite system</td><td><a href=\"modelica://Rumoca.LinearAlgebra.solveSPD\">solveSPD</a></td></tr>
+<tr><td>Single vector with known positive-definite input</td><td><a href=\"modelica://Rumoca.LinearAlgebra.SymmetricMatrix.solveDenseVector\">SymmetricMatrix.solveDenseVector</a></td></tr>
 <tr><td>Covariance correction</td><td><a href=\"modelica://Rumoca.LinearAlgebra.josephUpdate\">josephUpdate</a></td></tr>
 <tr><td>Covariance coordinate change</td><td><a href=\"modelica://Rumoca.LinearAlgebra.transformCovariance\">transformCovariance</a></td></tr>
 <tr><td>Factor from noise-factor columns</td><td><a href=\"modelica://Rumoca.LinearAlgebra.covarianceRoot\">covarianceRoot</a></td></tr>

@@ -11,13 +11,6 @@ package HingeSensitivity "First variation of one constrained floating-base step"
   import cross3 = Rumoca.LinearAlgebra.FusedProducts.vectorProduct;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
 
-  function quotient "Divide by the factor diagonal with one final rounding"
-    input Real rhs, diagonal;
-    output Real result[1];
-  algorithm
-    result := {rhs/diagonal};
-  end quotient;
-
   function quaternionLength "Smooth normalization on the domain checked by the forward step"
     input Real q[4];
     output Real length;

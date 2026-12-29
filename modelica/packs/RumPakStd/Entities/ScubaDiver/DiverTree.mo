@@ -172,7 +172,7 @@ package DiverTree "Free torso and bilateral limbs of the fitted diver"
             j:=parent[j];
           end if;
         end for;
-        unitAccel:=Rumoca.MultiBodyLie.Math.solveSPD(matrix,normalJac);
+        unitAccel:=Rumoca.LinearAlgebra.SymmetricMatrix.solveDenseVector(matrix,normalJac);
         inverseMass:=normalJac*unitAccel;
         // Backward-Euler normal compliance at the held acceleration step.
         // J M^-1 J' gives a grazing flipper its own effective contact mass.

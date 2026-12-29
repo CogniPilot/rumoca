@@ -171,7 +171,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
       Real a[6] "Spatial acceleration, frame";
       flow Real pA[6] "Bias wrench contribution";
       Real dI[21] "Balances IA; no physics, zero";
-      flow Real IA[21] "Articulated inertia contribution, symmetric 6x6 packed (Math.packSym)";
+      flow Real IA[21] "Articulated inertia contribution, symmetric 6x6 packed (SymmetricMatrix.pack)";
     end Frame;
     connector Frame_a = Frame;
     connector Frame_b = Frame;
@@ -308,63 +308,12 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
     end principalSpatialInertia;
 
 
-    function packSym "Upper triangle of a symmetric 6x6, row-major (21 entries)"
-      input Real M[6, 6];
-      output Real p[21];
-    algorithm
-      p := {M[1, 1], M[1, 2], M[1, 3], M[1, 4], M[1, 5], M[1, 6], M[2, 2], M[2, 3], M[2, 4], M[2, 5], M[2, 6],
-            M[3, 3], M[3, 4], M[3, 5], M[3, 6], M[4, 4], M[4, 5], M[4, 6], M[5, 5], M[5, 6], M[6, 6]};
-    end packSym;
-
-    function unpackSym "Symmetric 6x6 from its packed upper triangle"
-      input Real p[21];
-      output Real M[6, 6];
-    algorithm
-      M := {{p[1], p[2], p[3], p[4], p[5], p[6]},
-            {p[2], p[7], p[8], p[9], p[10], p[11]},
-            {p[3], p[8], p[12], p[13], p[14], p[15]},
-            {p[4], p[9], p[13], p[16], p[17], p[18]},
-            {p[5], p[10], p[14], p[17], p[19], p[20]},
-            {p[6], p[11], p[15], p[18], p[20], p[21]}};
-    end unpackSym;
-
     function quaternionToT "World -> frame rotation matrix of a quaternion {w, x, y, z} (frame -> world rotation)"
       input Real Q[4];
       output Real T[3, 3];
     algorithm
       T := transpose(LieGroups.SO3.Quat.to_DCM(LieGroups.SO3.Quat.normalize(Q)));
     end quaternionToT;
-
-    function solveSPD "Solve A x = b for a symmetric positive definite A (Cholesky); explicit for the compiler"
-      input Real A[:, size(A, 1)];
-      input Real b[size(A, 1)];
-      output Real x[size(A, 1)];
-    protected
-      Integer n = size(A, 1);
-      Real transposedLower[size(A, 1), size(A, 1)];
-      Real dotProducts[size(A, 1)], column[size(A, 1)], y[size(A, 1)], diagonal;
-    algorithm
-      // Store each factor column in a contiguous row. Only completed columns
-      // contribute to the dot product, in the original increasing order.
-      transposedLower := zeros(n,n);
-      for j in 1:n loop
-        dotProducts := zeros(n);
-        for k in 1:j-1 loop
-          dotProducts := dotProducts + transposedLower[k,:] * transposedLower[k,j];
-        end for;
-        column := A[:,j] - dotProducts;
-        diagonal := sqrt(column[j]);
-        transposedLower[j,:] := {if i >= j then column[i] / diagonal else 0 for i in 1:n};
-      end for;
-      y := zeros(n);
-      for i in 1:n loop
-        y[i] := (b[i] - transposedLower[:,i] * y) / transposedLower[i,i];
-      end for;
-      x := zeros(n);
-      for i in n:-1:1 loop
-        x[i] := (y[i] - transposedLower[i,:] * x) / transposedLower[i,i];
-      end for;
-    end solveSPD;
 
     function revoluteTreePose "Body origins and rotations in world coordinates for a free-root revolute tree"
       input Integer parent[:] "Body 1 is the root; each other parent precedes its children";
@@ -520,7 +469,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
     algorithm
       (massMatrix, bias) := floatingTreeMassBias(parent, offset, fixedRotation, axis, angle, speed,
         inertia, armature, gravityBody);
-      acceleration := solveSPD(massMatrix, effort - bias);
+      acceleration := Rumoca.LinearAlgebra.SymmetricMatrix.solveDenseVector(massMatrix, effort - bias);
       annotation(Documentation(info = "<html><p>Free-root tree dynamics by the composite rigid-body and recursive Newton-Euler algorithms (Featherstone, <i>Rigid Body Dynamics Algorithms</i>, 2008). It reuses this package's spatial transforms and cross products; it does not change the component dynamics or select an integrator.</p><p>Body 1 is free, and each following body has one revolute joint. The generalized ordering is root angular velocity, root linear velocity, then joints in body order. Root velocities and their coordinate derivatives are resolved in the root body. Thus world linear acceleration is <code>transpose(T)*(acceleration[4:6] + cross(w,v))</code>, where T maps world to root coordinates. Fixed rotations map the joint-mount frame to the parent body; offsets are resolved in the parent body. Spatial inertia is about each body's frame origin, as returned by <a href=\"modelica://Rumoca.MultiBodyLie.Math.spatialInertia\">spatialInertia</a>.</p><p>The first six effort entries are a wrench at the root origin. Joint effort is applied shaft torque before reflected armature acceleration, not the component's net <code>tau</code>. Other body loads and contacts are absent. Inputs require a topologically ordered tree, valid rotations and positive-definite physical inertia; no regularization or invented inertia is supplied. The dense mass output is intended for subsequent contact construction, not as a replacement for the existing articulated-body component pass.</p></html>"));
     end floatingTreeDynamics;
   end Math;
@@ -581,13 +530,13 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
         frame_a.R.w = w_a;
         frame_a.v = frame_a.R.T * v_0;
         frame_a.dI = zeros(21);
-        frame_a.a = -Math.solveSPD(Is - Math.unpackSym(frame_a.IA), bias - frame_a.pA) "explicit: the whole tree's articulated inertia at the root";
+        frame_a.a = -Rumoca.LinearAlgebra.SymmetricMatrix.solveDenseVector(Is - Rumoca.LinearAlgebra.SymmetricMatrix.unpack(6, frame_a.IA), bias - frame_a.pA) "explicit: the whole tree's articulated inertia at the root";
         der(r_0) = v_0;
         der(Q) = LieGroups.SO3.Quat.kinematics(Q, w_a);
         der(w_a) = frame_a.a[1:3];
         der(v_0) = a_0;
       else
-        frame_a.IA = Math.packSym(Is);
+        frame_a.IA = Rumoca.LinearAlgebra.SymmetricMatrix.pack(Is);
         frame_a.pA = bias;
         frame_a.dv = zeros(3);
         cat(1, frame_a.t, frame_a.f) = Is * frame_a.a + bias;
@@ -616,7 +565,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
         frame_b.dI = zeros(21);
         frame_a.IA = -Math.translateInertia(frame_b.IA, r);
         frame_a.pA = -cat(1, frame_b.pA[1:3] + cross(r, frame_b.pA[4:6]), frame_b.pA[4:6]);
-        cat(1, frame_a.t, frame_a.f) = Math.unpackSym(frame_a.IA) * frame_a.a + frame_a.pA;
+        cat(1, frame_a.t, frame_a.f) = Rumoca.LinearAlgebra.SymmetricMatrix.unpack(6, frame_a.IA) * frame_a.a + frame_a.pA;
         frame_a.dv = zeros(3);
       else
         frame_a.r_0 = frame_b.r_0 - transpose(frame_b.R.T) * r;
@@ -627,7 +576,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
         frame_a.dI = zeros(21);
         frame_b.IA = -Math.translateInertia(frame_a.IA, -r);
         frame_b.pA = -cat(1, frame_a.pA[1:3] - cross(r, frame_a.pA[4:6]), frame_a.pA[4:6]);
-        cat(1, frame_b.t, frame_b.f) = Math.unpackSym(frame_b.IA) * frame_b.a + frame_b.pA;
+        cat(1, frame_b.t, frame_b.f) = Rumoca.LinearAlgebra.SymmetricMatrix.unpack(6, frame_b.IA) * frame_b.a + frame_b.pA;
         frame_b.dv = zeros(3);
       end if;
     end FixedTranslation;
@@ -680,7 +629,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
         frame_b.dI = zeros(21);
         frame_a.IA = -Math.translateInertia(Math.rotateInertia(frame_b.IA, E), r);
         frame_a.pA = -cat(1, transpose(E) * frame_b.pA[1:3] + cross(r, transpose(E) * frame_b.pA[4:6]), transpose(E) * frame_b.pA[4:6]);
-        cat(1, frame_a.t, frame_a.f) = Math.unpackSym(frame_a.IA) * frame_a.a + frame_a.pA;
+        cat(1, frame_a.t, frame_a.f) = Rumoca.LinearAlgebra.SymmetricMatrix.unpack(6, frame_a.IA) * frame_a.a + frame_a.pA;
         frame_a.dv = zeros(3);
       else
         frame_a.r_0 = frame_b.r_0 + transpose(frame_b.R.T) * r_b;
@@ -691,7 +640,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
         frame_a.dI = zeros(21);
         frame_b.IA = -Math.translateInertia(Math.rotateInertia(frame_a.IA, transpose(E)), r_b);
         frame_b.pA = -cat(1, E * frame_a.pA[1:3] + cross(r_b, E * frame_a.pA[4:6]), E * frame_a.pA[4:6]);
-        cat(1, frame_b.t, frame_b.f) = Math.unpackSym(frame_b.IA) * frame_b.a + frame_b.pA;
+        cat(1, frame_b.t, frame_b.f) = Rumoca.LinearAlgebra.SymmetricMatrix.unpack(6, frame_b.IA) * frame_b.a + frame_b.pA;
         frame_b.dv = zeros(3);
       end if;
     end FixedRotation;
@@ -882,7 +831,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
         frame_b.dI = zeros(21);
         frame_a.IA = Math.rotateInertia(Ia, E);
         frame_a.pA = cat(1, transpose(E) * pa[1:3], transpose(E) * pa[4:6]);
-        cat(1, frame_a.t, frame_a.f) = Math.unpackSym(frame_a.IA) * frame_a.a + frame_a.pA;
+        cat(1, frame_a.t, frame_a.f) = Rumoca.LinearAlgebra.SymmetricMatrix.unpack(6, frame_a.IA) * frame_a.a + frame_a.pA;
         frame_a.dv = zeros(3);
       else
         S = cat(1, -e, zeros(3));
@@ -898,7 +847,7 @@ package MultiBodyLie "MSL MultiBody rewritten on articulated-body connectors (la
         frame_a.dI = zeros(21);
         frame_b.IA = Math.rotateInertia(Ia, transpose(E));
         frame_b.pA = cat(1, E * pa[1:3], E * pa[4:6]);
-        cat(1, frame_b.t, frame_b.f) = Math.unpackSym(frame_b.IA) * frame_b.a + frame_b.pA;
+        cat(1, frame_b.t, frame_b.f) = Rumoca.LinearAlgebra.SymmetricMatrix.unpack(6, frame_b.IA) * frame_b.a + frame_b.pA;
         frame_b.dv = zeros(3);
       end if;
       c = cat(1, cross(Vc[1:3], S[1:3] * w), cross(Vc[4:6], S[1:3] * w)) "crm(Vc) (S w) with S = {+-e, 0}";
@@ -984,7 +933,7 @@ rotor. Both connection-root directions use the same relative coordinate.</p>
         frame_b.dI = zeros(21);
         frame_a.IA = Math.translateInertia(Ia, r);
         frame_a.pA = cat(1, pa[1:3] + cross(r, pa[4:6]), pa[4:6]);
-        cat(1, frame_a.t, frame_a.f) = Math.unpackSym(frame_a.IA) * frame_a.a + frame_a.pA;
+        cat(1, frame_a.t, frame_a.f) = Rumoca.LinearAlgebra.SymmetricMatrix.unpack(6, frame_a.IA) * frame_a.a + frame_a.pA;
         frame_a.dv = zeros(3);
       else
         S = cat(1, zeros(3), -e);
@@ -1001,7 +950,7 @@ rotor. Both connection-root directions use the same relative coordinate.</p>
         frame_a.dI = zeros(21);
         frame_b.IA = Math.translateInertia(Ia, r);
         frame_b.pA = cat(1, pa[1:3] + cross(r, pa[4:6]), pa[4:6]);
-        cat(1, frame_b.t, frame_b.f) = Math.unpackSym(frame_b.IA) * frame_b.a + frame_b.pA;
+        cat(1, frame_b.t, frame_b.f) = Rumoca.LinearAlgebra.SymmetricMatrix.unpack(6, frame_b.IA) * frame_b.a + frame_b.pA;
         frame_b.dv = zeros(3);
       end if;
       c = cat(1, zeros(3), cross(Vc[1:3], S[4:6] * v)) "crm(Vc) (S v) with S = {0, +-e}";
@@ -1129,10 +1078,10 @@ for this situation:
         acc_a = transpose(frame_a.R.T) * (frame_a.a[4:6] + cross(frame_a.R.w, frame_a.v));
         acc_b = transpose(frame_b.R.T) * (frame_b.a[4:6] + cross(frame_b.R.w, frame_b.v));
         // frame_a: m(1-h)((1-h) a_a + h a_b - g) - e f; frame_b: m h((1-h) a_a + h a_b - g) + e f.
-        frame_a.IA = Math.packSym(Math.spatialInertia(ma * (1 - lengthFraction), zeros(3), zeros(3, 3)));
+        frame_a.IA = Rumoca.LinearAlgebra.SymmetricMatrix.pack(Math.spatialInertia(ma * (1 - lengthFraction), zeros(3), zeros(3, 3)));
         frame_a.pA = cat(1, zeros(3), ma * (1 - lengthFraction) * cross(frame_a.R.w, frame_a.v)
           + frame_a.R.T * (ma * lengthFraction * acc_b - ma * g_CM - e_rel_0 * f));
-        frame_b.IA = Math.packSym(Math.spatialInertia(mb * lengthFraction, zeros(3), zeros(3, 3)));
+        frame_b.IA = Rumoca.LinearAlgebra.SymmetricMatrix.pack(Math.spatialInertia(mb * lengthFraction, zeros(3), zeros(3, 3)));
         frame_b.pA = cat(1, zeros(3), mb * lengthFraction * cross(frame_b.R.w, frame_b.v)
           + frame_b.R.T * (mb * (1 - lengthFraction) * acc_a - mb * g_CM + e_rel_0 * f));
       else
@@ -1144,8 +1093,8 @@ for this situation:
         frame_b.IA = zeros(21);
         frame_b.pA = cat(1, zeros(3), frame_b.R.T * (e_rel_0 * f));
       end if;
-      cat(1, frame_a.t, frame_a.f) = Math.unpackSym(frame_a.IA) * frame_a.a + frame_a.pA;
-      cat(1, frame_b.t, frame_b.f) = Math.unpackSym(frame_b.IA) * frame_b.a + frame_b.pA;
+      cat(1, frame_a.t, frame_a.f) = Rumoca.LinearAlgebra.SymmetricMatrix.unpack(6, frame_a.IA) * frame_a.a + frame_a.pA;
+      cat(1, frame_b.t, frame_b.f) = Rumoca.LinearAlgebra.SymmetricMatrix.unpack(6, frame_b.IA) * frame_b.a + frame_b.pA;
       frame_a.dv = zeros(3);
       frame_b.dv = zeros(3);
     end Spring;

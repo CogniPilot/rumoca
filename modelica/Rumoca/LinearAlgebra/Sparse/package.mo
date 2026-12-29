@@ -6,7 +6,9 @@ package Sparse "Fixed-pattern sparse operations, tree factors and pivoted LU"
 stays fixed, as the pattern of a model Jacobian or a covariance does. The
 pattern uses Integer arrays in compressed sparse column (CSC) form.
 The <a href=\"modelica://Rumoca.LinearAlgebra.Sparse.TreeLDL\">TreeLDL</a>
-package uses packed rows along ancestor chains for parent-ordered trees.</p>
+package uses packed rows along ancestor chains for parent-ordered trees.
+<a href=\"modelica://Rumoca.LinearAlgebra.Sparse.SymmetricProjection\">SymmetricProjection</a>
+reduces a symmetric system under a scaled coordinate map.</p>
 <p>The design follows the split used by sparse direct solvers such as
 <em>QDLDL</em>. The <em>symbolic</em> phase can reuse work that depends
 only on the pattern. The numeric phase uses the current coefficients and,

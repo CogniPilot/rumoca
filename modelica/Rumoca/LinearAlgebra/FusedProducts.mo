@@ -28,6 +28,41 @@ package FusedProducts "Vector products and reductions with a defined fused round
     value := fma(a[4],b[4],dot3(a[1:3],b[1:3]));
   end dot4;
 
+  function combine "Addition and subtraction of one pair"
+    input Real x[2];
+    output Real y[2];
+  algorithm
+    y := {x[1]+x[2],x[1]-x[2]};
+  end combine;
+
+  function scale "One rounded product"
+    input Real x[2];
+    output Real y[1];
+  algorithm
+    y[1] := x[1]*x[2];
+  end scale;
+
+  function accumulate "Add or subtract a product with one rounding"
+    input Real x[3];
+    output Real y[2];
+  algorithm
+    y := {fma(x[1],x[2],x[3]),fma(-x[1],x[2],x[3])};
+  end accumulate;
+
+  function transposeTerm "Three-term inner product of two concatenated vectors"
+    input Real x[6];
+    output Real y[1];
+  algorithm
+    y[1] := dot3(x[1:3],x[4:6]);
+  end transposeTerm;
+
+  function rankUpdate "Accumulate the three terms of a rank update in ascending order"
+    input Real x[7];
+    output Real y[1];
+  algorithm
+    y[1] := fma(x[3],x[6],fma(x[2],x[5],fma(x[1],x[4],x[7])));
+  end rankUpdate;
+
   function reducePartials "Balanced sum matching the five reduction rounds of the split forward"
     input Real partials[32];
     output Real total;

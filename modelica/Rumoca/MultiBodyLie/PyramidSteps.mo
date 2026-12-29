@@ -6,47 +6,6 @@ within Rumoca.MultiBodyLie;
 package PyramidSteps "Point operations for tiled unilateral solves"
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
 
-  function combine "Addition and subtraction of one pair"
-    input Real x[2];
-    output Real y[2];
-  algorithm
-    y := {x[1]+x[2],x[1]-x[2]};
-  end combine;
-
-  function scale "One rounded product"
-    input Real x[2];
-    output Real y[1];
-  algorithm
-    y[1] := x[1]*x[2];
-  end scale;
-
-  function accumulate "Add or subtract a product with one rounding"
-    input Real x[3];
-    output Real y[2];
-  algorithm
-    y := {fma(x[1],x[2],x[3]),fma(-x[1],x[2],x[3])};
-  end accumulate;
-
-  function reciprocal "When reusing a factor the reciprocal must be computed from its rounded diagonal"
-    input Real x[1];
-    output Real y[1];
-  algorithm
-    y[1] := 1/x[1];
-  end reciprocal;
-
-  function pivot "Return the factor diagonal and the refined inverse"
-    replaceable function inverseRoot = Rumoca.LinearAlgebra.ColumnCholesky.inverseSquareRoot;
-    input Real x[1];
-    output Real y[2];
-  protected
-    Real diagonal, s;
-  algorithm
-    diagonal := max(1e-30,x[1]);
-    s := inverseRoot(diagonal);
-    y[2] := s*fma(-0.5*diagonal*s,s,1.5);
-    y[1] := diagonal*y[2];
-  end pivot;
-
   function project "Normal, two tangential velocities and friction to the four edge velocities"
     input Real x[4];
     output Real y[4];
@@ -61,13 +20,6 @@ package PyramidSteps "Point operations for tiled unilateral solves"
   algorithm
     y := {x[1]+x[2]+x[3]+x[4],x[5]*(x[1]-x[2]),x[5]*(x[3]-x[4])};
   end pullback;
-
-  function transposeTerm "One column of the three-axis transpose product"
-    input Real x[6];
-    output Real y[1];
-  algorithm
-    y[1] := fma(x[3],x[6],fma(x[1],x[4],x[2]*x[5]));
-  end transposeTerm;
 
   function curvature "Four active weights and friction to the five independent Hessian entries"
     input Real x[5];
@@ -84,13 +36,6 @@ package PyramidSteps "Point operations for tiled unilateral solves"
     y := {fma(x[4],x[8],fma(x[1],x[6],x[2]*x[7])),
           fma(x[2],x[6],x[3]*x[7]),fma(x[4],x[6],x[5]*x[8])};
   end applyCurvature;
-
-  function rankUpdate "Add one projected column to the contact group sum"
-    input Real x[7];
-    output Real y[1];
-  algorithm
-    y[1] := fma(x[3],x[6],fma(x[2],x[5],fma(x[1],x[4],x[7])));
-  end rankUpdate;
 
   function loss "Accumulate the free objective using Ma, force, acceleration and free acceleration"
     input Real x[5];

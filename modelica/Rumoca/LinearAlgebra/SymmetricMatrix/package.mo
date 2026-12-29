@@ -182,6 +182,37 @@ package SymmetricMatrix "Symmetric n x n matrices stored as their packed upper t
     end for;
   end congruence;
 
+  function solveDenseVector "Solve A x = b for positive definite A using transposed factor columns in increasing order"
+    input Real A[:, size(A, 1)];
+    input Real b[size(A, 1)];
+    output Real x[size(A, 1)];
+  protected
+    Integer n = size(A, 1);
+    Real transposedLower[size(A, 1), size(A, 1)];
+    Real dotProducts[size(A, 1)], column[size(A, 1)], y[size(A, 1)], diagonal;
+  algorithm
+    // Store each factor column as a row. Only completed columns
+    // contribute to the dot product, in the original increasing order.
+    transposedLower := zeros(n,n);
+    for j in 1:n loop
+      dotProducts := zeros(n);
+      for k in 1:j-1 loop
+        dotProducts := dotProducts + transposedLower[k,:] * transposedLower[k,j];
+      end for;
+      column := A[:,j] - dotProducts;
+      diagonal := sqrt(column[j]);
+      transposedLower[j,:] := {if i >= j then column[i] / diagonal else 0 for i in 1:n};
+    end for;
+    y := zeros(n);
+    for i in 1:n loop
+      y[i] := (b[i] - transposedLower[:,i] * y) / transposedLower[i,i];
+    end for;
+    x := zeros(n);
+    for i in n:-1:1 loop
+      x[i] := (y[i] - transposedLower[i,:] * x) / transposedLower[i,i];
+    end for;
+  end solveDenseVector;
+
   function solve "x = S^-1 b for a packed symmetric positive definite S (Cholesky); domain: S positive definite only"
     // Domain: S must be positive definite. Symmetric alone is not enough (an indefinite or singular S fails the
     // pivot assert below). Nothing else in this package assumes positive definiteness.

@@ -1,26 +1,5 @@
 within Rumoca.Tests;
 package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and ground contact of MultiBodyLie"
-  model CoupledJointProjection "Project inertia and effort through a shared independent coordinate"
-    import Coordinates = Rumoca.MultiBodyLie.AffineCoordinates;
-    constant Integer sourceRow[6]={1,2,2,3,3,3};
-    constant Integer sourceColumn[6]={1,1,2,1,2,3};
-    constant Integer coordinate[3]={1,1,2};
-    constant Integer slot[6]={1,1,1,2,2,3};
-    constant Real multiplicity[6]={1,2,1,1,1,1};
-    Real reducedMass[3];
-    Real reducedEffort[2];
-  initial equation
-    assert(Coordinates.validPackedProjection(sourceRow,sourceColumn,coordinate,
-      {1,2,4},{1,1,2},slot,multiplicity),"Identified off-diagonal inertia needs a factor of two");
-    assert(not Coordinates.validPackedProjection(sourceRow,sourceColumn,coordinate,
-      {1,2,4},{1,1,2},slot,ones(6)),"Reject a missing off-diagonal contribution");
-  equation
-    (reducedMass,reducedEffort)=Coordinates.projectPackedDynamics({2,1,4,3,-1,5},
-      {time,2,3},sourceRow,sourceColumn,coordinate,{1,2,1},slot,multiplicity,2,3);
-    assert(max(abs(reducedMass-{22,1,5})) < 1e-12 and
-      max(abs(reducedEffort-{time+4,3})) < 1e-12,"Match the reduced inertia and effort");
-  end CoupledJointProjection;
-
   model ShapeAppearance "Instances on one body can have independent visible and thermal appearance"
     inner MultiBodyLie.World world;
     MultiBodyLie.Geometry.VisualShapes shared(n=2,uri={"a","b"},bodyTemperature=285+time);
@@ -535,7 +514,6 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     HalfTurnResidue residue;
     FloatingTree tree;
     SparseTreeInertia sparseInertia;
-    CoupledJointProjection coupledJointProjection;
     DampedFloatingStep floatingStep;
     GroundSphere sphere;
     annotation(experiment(StartTime=0,StopTime=0.1,Interval=0.002,Tolerance=1e-8));
