@@ -6,8 +6,9 @@ package Affine "Substitution through an ordered affine elimination"
   import T = Rumoca.LinearAlgebra.Transformations;
 
   // A partition contains each equation and each coordinate exactly once.
-  // Each column of a range table is an inclusive, one-based interval.
-  // The interval a:a-1 represents an empty row.
+  // Each range starts with inclusive, one-based bounds. The interval
+  // a:a-1 is empty. Each equation also carries its original pivot slot
+  // (zero for a residual). A promoted equation uses the full interval.
 
   function pivot "Check a selected diagonal against all entries in its row"
     input Real values[:];
@@ -71,7 +72,7 @@ package Affine "Substitution through an ordered affine elimination"
 
   function schur "Restrict the residual equations to the independent tear coordinates"
     input Integer tears[2,:];
-    input Integer ranges[2,:] "Slots of each equation in index and values";
+    input Integer ranges[3,:] "First, last and pivot slots of each equation";
     input Integer index[:];
     input Real values[size(index,1)];
     input Integer bounds[2,size(ranges,2)];
@@ -104,7 +105,7 @@ package Affine "Substitution through an ordered affine elimination"
   function reduce "Substitute the causal rows, leaving the right-hand side of the Schur complement"
     input Integer causal[2,:] "Row and target coordinate in substitution order";
     input Integer tears[2,:] "Residual row and tear coordinate in reduced order";
-    input Integer ranges[2,size(causal,2)+size(tears,2)] "Slots of each equation in index and values";
+    input Integer ranges[3,size(causal,2)+size(tears,2)] "First, last and pivot slots of each equation";
     input Integer index[:];
     input Real values[size(index,1)];
     input Real rhs[size(causal,2)+size(tears,2)];
@@ -113,7 +114,7 @@ package Affine "Substitution through an ordered affine elimination"
     output Real particular[size(rhs,1)];
     output Real reduced[size(tears,2)];
   protected
-    Integer row, target, j;
+    Integer row, target, selected;
     Real value, diagonal;
   algorithm
     // Start with zero tears. The checked partition guarantees a nonzero
@@ -124,14 +125,13 @@ package Affine "Substitution through an ordered affine elimination"
       row := causal[1,i];
       target := causal[2,i];
       value := if newton then N.residualEntry(rhs[row],scales[row]) else rhs[row];
-      diagonal := 0.0;
-      for slot in max(1,ranges[1,row]):min(ranges[2,row],size(index,1)) loop
-        j := index[slot];
-        if j == target then
-          diagonal := values[slot];
-        else
-          value := T.eliminate(value,values[slot],particular[j]);
-        end if;
+      selected := ranges[3,row];
+      diagonal := values[selected];
+      for slot in max(1,ranges[1,row]):min(selected-1,size(index,1)) loop
+        value := T.eliminate(value,values[slot],particular[index[slot]]);
+      end for;
+      for slot in max(1,selected+1):min(ranges[2,row],size(index,1)) loop
+        value := T.eliminate(value,values[slot],particular[index[slot]]);
       end for;
       particular[target] := T.normalize(value,diagonal);
     end for;

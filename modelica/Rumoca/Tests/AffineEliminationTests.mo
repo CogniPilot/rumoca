@@ -7,7 +7,7 @@ model AffineEliminationTests "Sparse substitution through a reduced affine syste
     output Boolean ok;
   protected
     Integer causal[2,2] = [2,1; 2,1], tears[2,1] = [3; 3];
-    Integer ranges[2,3] = [1,4,6; 3,5,8], index[8] = {1,2,3,2,3,1,2,3};
+    Integer ranges[3,3] = [1,4,6; 3,5,8; 1,4,0], index[8] = {1,2,3,2,3,1,2,3};
     Integer bounds[2,3] = [3,2,1; 3,2,1];
     Real values[8] = {4,2,3,a,1,1,-2,2};
     Real particular[3], reduced[1], solution[1], delta[3], diagonal;
@@ -38,7 +38,7 @@ model AffineEliminationTests "Sparse substitution through a reduced affine syste
     output Boolean ok;
   protected
     Integer causal[2,3] = [2,4,1; 2,4,1], tears[2,2] = [5,3; 5,3];
-    Integer ranges[2,5] = [1,6,9,11,12; 5,8,10,11,13];
+    Integer ranges[3,5] = [1,6,9,11,12; 5,8,10,11,13; 1,6,0,11,0];
     Integer index[13] = {1,2,3,4,5, 2,3,5, 1,3, 4, 2,5};
     Real values[13] = {1,2,3,4,5, a,4,-2, 1,1, 2, 1,1};
     Integer bounds[2,5] = [5,3,2,5,1; 6,4,2,4,1], column[6] = {1,2,1,2,1,2};
@@ -67,6 +67,24 @@ model AffineEliminationTests "Sparse substitution through a reduced affine syste
     ok := ok and accepted and max(abs(x-{1.0,2.0,3.0,4.0,5.0})) == 0;
   end twoTears;
 
+  function splitRow "Visit both sides of the diagonal in the original column order"
+    import A = Rumoca.LinearAlgebra.Sparse.Affine;
+    input Real a;
+    output Boolean ok;
+  protected
+    Integer causal[2,4] = [1,2,4,3; 1,2,4,3], tears[2,1] = [5; 5];
+    Integer ranges[3,5] = [1,2,3,7,9; 1,2,6,8,9; 1,2,5,8,0];
+    Integer index[9] = {1,2, 1,2,3,4, 1,4, 5};
+    Real values[9] = {a,a, 1e20,-1e20,2,-2, 1,1, 1};
+    Real x[5], reduced[1];
+  algorithm
+    // Row 4 ends in its pivot. In row 3 the two large terms cancel
+    // before x4 contributes. Subtracting the suffix first would lose it.
+    (x,reduced) := A.reduce(causal,tears,ranges,index,values,
+      {a,a,1.0,2.0,7.0},false,fill(1.0,5));
+    ok := max(abs(x-{1.0,1.0,1.0,1.0,0.0})) == 0 and reduced[1] == 7;
+  end splitRow;
+
   function mixedSupport "Full and gapped supports must use the same summation order"
     import A = Rumoca.LinearAlgebra.Sparse.Affine;
     input Real unit;
@@ -89,9 +107,11 @@ model AffineEliminationTests "Sparse substitution through a reduced affine syste
   parameter Real diagonal = 2.0;
   Boolean correct = check(diagonal);
   Boolean multiple = twoTears(diagonal);
+  Boolean split = splitRow(diagonal);
   Boolean ordered = mixedSupport(1.0);
 equation
   assert(correct, "Affine recovery, pivot guard and scaling");
   assert(multiple, "Schur complement with a shared and an empty support");
+  assert(split, "Causal row pivot and ordered substitution");
   assert(ordered, "Preserve the order of sparse and contiguous updates");
 end AffineEliminationTests;

@@ -6,10 +6,19 @@ use rumoca_eval_solve::linalg::DenseMatrix;
 #[test]
 fn compact_changes_cover_first_and_last_modified_slots() {
     let pattern = Pattern {
-        ranges: vec![[1, 0], [1, 1], [2, 3], [4, 3], [4, 4], [5, 6]],
+        ranges: vec![
+            [1, 0, 0],
+            [1, 1, 1],
+            [2, 3, 3],
+            [4, 3, 0],
+            [4, 4, 4],
+            [5, 6, 5],
+        ],
         index: vec![1, 2, 3, 5, 1, 6],
-        diagonal: vec![None; 6],
     };
+    assert_eq!(pattern.diagonal(0), None);
+    assert_eq!(pattern.diagonal(2), Some(2));
+    assert_eq!(pattern.diagonal(5), Some(1));
     let held = [0.0, 2.0, 3.0, f64::NAN, 5.0, 6.0];
     let owners = [1, 2, 2, 4, 5, 5];
     assert!(pattern.changed_rows(&held, &held).is_empty());

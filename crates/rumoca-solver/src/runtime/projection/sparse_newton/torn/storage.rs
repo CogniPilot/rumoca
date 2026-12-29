@@ -12,9 +12,10 @@ fn slots([first, last]: [i64; 2]) -> Range<usize> {
 /// Row indices address the same slots as the block's compact Jacobian.
 #[derive(Clone)]
 pub(super) struct Pattern {
-    pub(super) ranges: Vec<[i64; 2]>,
+    /// First and last slot, then the certified pivot slot. A residual
+    /// equation has no causal pivot and stores zero in that position.
+    pub(super) ranges: Vec<[i64; 3]>,
     pub(super) index: Vec<i64>,
-    pub(super) diagonal: Vec<Option<i64>>,
 }
 
 impl Pattern {
@@ -22,28 +23,30 @@ impl Pattern {
         let n = layout.pattern().rows() as usize;
         let mut ranges = Vec::with_capacity(n);
         let mut index = Vec::new();
-        let mut diagonal = vec![None; n];
         for row in 0..n {
             let first = index.len() as i64 + 1;
             index.extend(layout.row_columns(row).iter().map(|&j| j as i64 + 1));
-            ranges.push([first, index.len() as i64]);
+            ranges.push([first, index.len() as i64, 0]);
         }
         for &(row, target) in layout.causal() {
             let slot = layout
                 .row_columns(row)
                 .binary_search(&target)
                 .expect("the causal diagonal belongs to the certified row");
-            diagonal[row] = Some(slot as i64 + 1);
+            ranges[row][2] = ranges[row][0] + slot as i64;
         }
-        Self {
-            ranges,
-            index,
-            diagonal,
-        }
+        Self { ranges, index }
     }
 
     pub(super) fn row(&self, row: usize) -> Range<usize> {
-        slots(self.ranges[row])
+        let [first, last, _] = self.ranges[row];
+        slots([first, last])
+    }
+
+    /// The pivot test receives only the slice of this row.
+    pub(super) fn diagonal(&self, row: usize) -> Option<i64> {
+        let [first, _, selected] = self.ranges[row];
+        (selected != 0).then(|| selected - first + 1)
     }
 
     /// Exclude identical prefixes and suffixes of a compact source. The

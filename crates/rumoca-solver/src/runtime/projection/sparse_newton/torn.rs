@@ -420,7 +420,7 @@ impl TornSystem {
             self.row_scales[row] = row_scale;
             self.revisit[row] = self.condition_row(read, row, row_scaled);
             if (!self.conditioned || self.revisit[row])
-                && let Some(diagonal) = self.pattern.diagonal[row]
+                && let Some(diagonal) = self.pattern.diagonal(row)
             {
                 self.pivots[row] = self.pivot(row, diagonal);
             }
