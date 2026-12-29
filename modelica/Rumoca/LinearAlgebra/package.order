@@ -12,6 +12,7 @@ reduceAugmented
 ColumnOperations
 ColumnQR
 ColumnScaling
+ColumnBasis
 ThinSVD
 LU2
 Transformations

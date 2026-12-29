@@ -48,7 +48,6 @@ impl Kernel<'_> {
                import MS = Rumoca.DifferentialEquations.MethodSelection;
                import PT = Rumoca.DifferentialEquations.PseudoTransient;
                import L = Rumoca.LinearAlgebra.LU2;
-               import T = Rumoca.LinearAlgebra.Transformations;
                import S = Rumoca.LinearAlgebra.Sparse.LU;
                Real x[{width}];
              equation
@@ -85,6 +84,7 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/ColumnOperations.mo",
         "LinearAlgebra/ColumnQR.mo",
         "LinearAlgebra/ColumnScaling.mo",
+        "LinearAlgebra/ColumnBasis.mo",
         "LinearAlgebra/ThinSVD.mo",
         "LinearAlgebra/Transformations.mo",
         "LinearAlgebra/factorDense.mo",
@@ -338,8 +338,6 @@ const FIXED_STEP: &[Entry<'static>] = &[
     ("endpoint", 2, 1, "{F.endpoint(x[1],x[2])}"),
 ];
 
-const TRANSFORMATIONS: &[Entry<'static>] = &[("remainder_floor", 1, 1, "{T.remainderFloor(x[1])}")];
-
 const LU2: &[Entry<'static>] = &[
     ("factor", 4, 5, "L.factor([x[1], x[2]; x[3], x[4]])"),
     (
@@ -390,24 +388,16 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
         "norm_from",
     ),
     ("Rumoca.LinearAlgebra.ColumnOperations.multiply", "multiply"),
-    (
-        "Rumoca.LinearAlgebra.ColumnOperations.normalized",
-        "normalized",
-    ),
-    (
-        "Rumoca.LinearAlgebra.ColumnOperations.subtractMultiple",
-        "subtract_multiple",
-    ),
-    (
-        "Rumoca.LinearAlgebra.ColumnQR.leadingPivot",
-        "leading_pivot",
-    ),
     ("Rumoca.LinearAlgebra.ColumnQR.pivots", "qr_pivots"),
     (
         "Rumoca.LinearAlgebra.ColumnScaling.hasLowLines",
         "has_low_lines",
     ),
     ("Rumoca.LinearAlgebra.ColumnScaling.weights", "weights"),
+    (
+        "Rumoca.LinearAlgebra.ColumnBasis.independent",
+        "independent",
+    ),
     (
         "Rumoca.LinearAlgebra.ColumnScaling.correctionRhs",
         "correction_rhs",
@@ -420,26 +410,14 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
         "Rumoca.LinearAlgebra.ColumnScaling.conditioning",
         "conditioning",
     ),
-    (
-        "Rumoca.LinearAlgebra.ColumnScaling.largestColumn",
-        "largest_column",
-    ),
     ("Rumoca.LinearAlgebra.Transformations.lowLine", "low_line"),
     (
         "Rumoca.LinearAlgebra.Transformations.lineScale",
         "line_scale",
     ),
     (
-        "Rumoca.LinearAlgebra.Transformations.rankThreshold",
-        "rank_threshold",
-    ),
-    (
         "Rumoca.LinearAlgebra.Transformations.preferPivot",
         "prefer_pivot",
-    ),
-    (
-        "Rumoca.LinearAlgebra.Transformations.scaleEntry",
-        "scale_entry",
     ),
     (
         "Rumoca.LinearAlgebra.Transformations.eliminate",
@@ -552,11 +530,6 @@ fn regenerate(write: bool) {
             ],
         ),
         (
-            "crates/rumoca-eval-solve/src/linalg/kernels.rs",
-            "Rumoca.LinearAlgebra.Transformations",
-            TRANSFORMATIONS,
-        ),
-        (
             "crates/rumoca-solver/src/sparse_lu/kernels.rs",
             "Rumoca.LinearAlgebra.Sparse.LU",
             &[
@@ -595,6 +568,9 @@ fn regenerate(write: bool) {
 
 fn update(file: &Path, expected: &str, write: bool) {
     if write {
+        if fs::read_to_string(file).is_ok_and(|current| current == expected) {
+            return;
+        }
         fs::create_dir_all(file.parent().expect("generated file has a parent")).unwrap();
         fs::write(file, expected).unwrap();
     } else {

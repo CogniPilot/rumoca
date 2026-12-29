@@ -100,7 +100,12 @@ fn singular_diagnostics_recover_both_null_directions() {
     let svd = ThinSvd::new(a.clone()).unwrap();
     let (left, right) = svd.weakest_directions().unwrap();
     for column in 0..3 {
-        assert!(dot(&left, a.column(column)).abs() < 1e-12);
+        assert!(
+            arrays::array_dot_from(left.len(), &left, a.column(column), 1)
+                .unwrap()
+                .abs()
+                < 1e-12
+        );
     }
     for row in 0..2 {
         assert!(
@@ -113,7 +118,7 @@ fn singular_diagnostics_recover_both_null_directions() {
         );
     }
     for vector in [left, right] {
-        assert!((norm(&vector) - 1.).abs() < 1e-12);
+        assert!((arrays::array_norm_from(vector.len(), &vector, 1).unwrap() - 1.).abs() < 1e-12);
     }
 }
 

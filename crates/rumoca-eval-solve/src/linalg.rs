@@ -6,8 +6,6 @@
 #[allow(clippy::excessive_nesting, clippy::assign_op_pattern, clippy::double_parens)]
 #[rustfmt::skip]
 pub(crate) mod arrays;
-#[rustfmt::skip]
-mod kernels;
 mod lu;
 mod svd;
 #[cfg(test)]
@@ -142,14 +140,6 @@ pub(crate) fn qr_pivots(mut matrix: DenseMatrix) -> Vec<f64> {
     diagonal
 }
 
-pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
-    arrays::array_dot_from(a.len(), a, b, 1).expect("dot product columns have equal lengths")
-}
-
-pub(crate) fn norm(column: &[f64]) -> f64 {
-    arrays::array_norm_from(column.len(), column, 1).expect("norm uses the full column")
-}
-
 /// Partial pivoting for dense, sparse and rank-revealing kernels.
 #[inline]
 pub fn prefer_pivot(candidate: f64, current: f64, prefer_tie: bool) -> bool {
@@ -162,34 +152,8 @@ pub fn normalize(value: f64, divisor: f64) -> f64 {
     arrays::array_normalize(value, divisor).expect("scalar normalization")
 }
 
-pub(crate) fn normalize_column(column: &mut [f64], divisor: f64) {
-    arrays::array_normalized(column.len(), column, divisor)
-        .expect("normalization uses the full column")
-}
-
-#[inline]
-pub fn scale_entry(value: f64, weight: f64) -> f64 {
-    arrays::array_scale_entry(value, weight).expect("scalar scale")
-}
-
-pub(crate) fn rank_threshold(matrix: &DenseMatrix, scale: f64) -> f64 {
-    let (rows, columns) = matrix.shape();
-    arrays::array_rank_threshold(rows as f64, columns as f64, f64::EPSILON, scale)
-        .expect("scalar rank threshold")
-}
-
-pub(crate) fn remainder_floor(largest: f64) -> f64 {
-    kernels::remainder_floor([largest])[0]
-}
-
 /// One elimination step for both contiguous columns and sparse scatter.
 #[inline]
 pub fn eliminate(value: f64, factor: f64, pivot: f64) -> f64 {
     arrays::array_eliminate(value, factor, pivot).expect("scalar elimination")
-}
-
-#[inline]
-pub(crate) fn subtract_multiple(target: &mut [f64], factor: f64, source: &[f64]) {
-    arrays::array_subtract_multiple(target.len(), target, factor, source)
-        .expect("column update operands have equal lengths")
 }

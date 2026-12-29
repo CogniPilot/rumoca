@@ -2,10 +2,7 @@
 
 #[cfg(test)]
 mod tests;
-use crate::linalg::{
-    DenseMatrix, ThinSvd, arrays, dot, norm, normalize, normalize_column, qr_pivots,
-    rank_threshold, remainder_floor, scale_entry, subtract_multiple,
-};
+use crate::linalg::{DenseMatrix, ThinSvd, arrays, qr_pivots};
 use crate::typed_program::ROUNDING_UNIT;
 
 /// Column policy supplied by the semantic owner. Higher priorities remain free
@@ -157,17 +154,31 @@ impl DenseStageMatrix {
         if choices.len() != self.values.ncols() || self.values.nrows() > choices.len() {
             return Err(DenseBasisError::Shape);
         }
-        let mut chosen = Vec::new();
-        let regular = Ranking::by_whole(self.values.clone()).complete(choices, &mut chosen)?
-            || self.is_weighed()
-                && Ranking::by_shares(self.raised_values(), &self.shares)
-                    .complete(choices, &mut chosen)?;
-        if !regular {
-            return Err(DenseBasisError::Rank);
+        let policy = choices
+            .iter()
+            .map(|choice| match *choice {
+                ColumnChoice::Dependent => -1,
+                ColumnChoice::Independent => 0,
+                ColumnChoice::Eligible(group) => i64::from(group) + 1,
+            })
+            .collect::<Vec<_>>();
+        let weighted = self.weighted.as_ref().unwrap_or(&self.values);
+        let mut free = vec![false; choices.len()];
+        let (finite, accepted) = arrays::array_independent(
+            self.values.shape(),
+            self.values.as_slice(),
+            weighted.as_slice(),
+            &self.shares,
+            &policy,
+            self.is_weighed(),
+            &mut free,
+        )
+        .ok_or(DenseBasisError::Shape)?;
+        if !finite {
+            return Err(DenseBasisError::NonFinite);
         }
-        let mut free = vec![true; choices.len()];
-        for column in chosen {
-            free[column] = false;
+        if !accepted {
+            return Err(DenseBasisError::Rank);
         }
         Ok((0..choices.len()).filter(|&column| free[column]).collect())
     }
@@ -183,7 +194,7 @@ impl DenseStageMatrix {
     /// The dependent submatrix has its own column-pivoted QR whose smallest
     /// diagonal pivot is the reconstruction's weakest direction. Their ratio
     /// estimates `1/cond` in the same relative pivot scale
-    /// `is_full_column_rank` applies, so `rcond <= singular_threshold`
+    /// `ColumnBasis.fullRank` applies, so `rcond <= singular_threshold`
     /// is exactly the rank loss the acceptance rejects. Measuring the dependent
     /// pivot against the full stage rather than the submatrix's own leading
     /// pivot is what lets a single-column reconstruction chart register as
@@ -221,255 +232,5 @@ impl DenseStageMatrix {
             rcond,
             singular_threshold,
         })
-    }
-}
-
-/// One way of telling a nonzero column remainder from rounding.
-struct Ranking {
-    values: DenseMatrix,
-    /// What a remainder of each column has to exceed.
-    limits: Vec<f64>,
-    /// The size each column is brought to in the final rank check.
-    shares: Vec<f64>,
-}
-
-impl Ranking {
-    /// Every column is held to the size of the whole matrix.
-    fn by_whole(values: DenseMatrix) -> Self {
-        let shares = vec![1.0; values.ncols()];
-        Self::by_shares(values, &shares)
-    }
-
-    /// Every column is held to its share of that size.
-    fn by_shares(values: DenseMatrix, shares: &[f64]) -> Self {
-        let largest = arrays::array_largest_column(values.shape(), values.as_slice())
-            .expect("matrix has a checked shape");
-        let whole = rank_threshold(&values, largest);
-        Self {
-            limits: shares
-                .iter()
-                .map(|share| scale_entry(whole, *share))
-                .collect(),
-            shares: shares.to_vec(),
-            values,
-        }
-    }
-
-    /// Extend `chosen`, in the order of choice, by reorthogonalized pivoting:
-    /// the required columns, then each preference group. Returns whether it is
-    /// now a regular basis that holds every required column.
-    fn complete(
-        &self,
-        choices: &[ColumnChoice],
-        chosen: &mut Vec<usize>,
-    ) -> Result<bool, DenseBasisError> {
-        let mut basis = Basis::default();
-        for &column in chosen.iter() {
-            if !basis.append(self.remainder(column, &basis), self.limits[column])? {
-                return Ok(false);
-            }
-        }
-        for (column, choice) in choices.iter().enumerate() {
-            if *choice != ColumnChoice::Dependent || chosen.contains(&column) {
-                continue;
-            }
-            if !basis.append(self.remainder(column, &basis), self.limits[column])? {
-                return Ok(false);
-            }
-            chosen.push(column);
-        }
-        let priorities = choices
-            .iter()
-            .filter_map(|c| match c {
-                ColumnChoice::Eligible(priority) => Some(*priority),
-                _ => None,
-            })
-            .collect::<std::collections::BTreeSet<_>>();
-        for priority in priorities {
-            self.choose_group(choices, priority, &mut basis, chosen)?;
-        }
-        Ok(chosen.len() == self.values.nrows() && self.is_full_column_rank(chosen))
-    }
-
-    fn remainder(&self, column: usize, basis: &Basis) -> Remainder {
-        Remainder::of(self.values.column(column).to_vec()).against(basis)
-    }
-
-    fn choose_group(
-        &self,
-        choices: &[ColumnChoice],
-        priority: u8,
-        basis: &mut Basis,
-        chosen: &mut Vec<usize>,
-    ) -> Result<(), DenseBasisError> {
-        let mut remaining = choices
-            .iter()
-            .enumerate()
-            .filter(|&(column, choice)| {
-                *choice == ColumnChoice::Eligible(priority) && !chosen.contains(&column)
-            })
-            .map(|(column, _)| {
-                let vector = self.remainder(column, basis);
-                (column, norm(&vector.vector), vector)
-            })
-            .collect::<Vec<_>>();
-        while chosen.len() < self.values.nrows() {
-            let Some(index) = largest_remainder(&remaining, &self.limits) else {
-                break;
-            };
-            let (column, _, vector) = remaining.swap_remove(index);
-            if !basis.append(vector.against(basis), self.limits[column])? {
-                continue;
-            }
-            chosen.push(column);
-            let (direction, support) = basis.last();
-            for (_, norm, vector) in &mut remaining {
-                vector.subtract_direction(direction, support, norm);
-            }
-        }
-        Ok(())
-    }
-
-    /// Confirm the chosen columns span their own count. Column-pivoted QR is
-    /// rank revealing: the pivot ordering places the pivot magnitudes on the
-    /// diagonal in descending order, so the leading entry is the block's largest
-    /// and sets the scale. The block is full rank exactly when every pivot clears
-    /// the leading-pivot-scaled threshold, the same acceptance the spectral-norm
-    /// rank test applied, without computing a full singular value decomposition.
-    fn is_full_column_rank(&self, chosen: &[usize]) -> bool {
-        if chosen.is_empty() {
-            return true;
-        }
-        let mut chosen = chosen.to_vec();
-        chosen.sort_unstable();
-        let block = DenseMatrix::from_fn(self.values.nrows(), chosen.len(), |r, c| {
-            normalize(self.values[(r, chosen[c])], self.shares[chosen[c]])
-        });
-        let relative = rank_threshold(&block, 1.0);
-        let pivots = qr_pivots(block);
-        let least = scale_entry(relative, pivots[0]);
-        pivots.len() == chosen.len() && pivots.iter().all(|&pivot| pivot > least)
-    }
-}
-
-/// The position of the largest remainder above the limit of its column. Of
-/// equal ones the last column is taken. Columns are in
-/// declaration order and a taken column is reconstructed, so among equal
-/// choices the value declared first stays a state.
-fn largest_remainder(remaining: &[(usize, f64, Remainder)], limits: &[f64]) -> Option<usize> {
-    let above = || {
-        remaining
-            .iter()
-            .enumerate()
-            .map(|(index, &(column, norm, _))| (index, column, norm))
-            .filter(|&(_, column, norm)| norm > limits[column])
-    };
-    let largest = above().map(|(_, _, norm)| norm).fold(0.0, f64::max);
-    let floor = remainder_floor(largest);
-    above()
-        .filter(|&(_, _, norm)| norm >= floor)
-        .max_by_key(|&(_, column, _)| column)
-        .map(|(index, _, _)| index)
-}
-
-/// The rows a vector may be nonzero in: a superset of its nonzero entries.
-/// Two vectors with disjoint supports have an exactly zero dot product, so
-/// orthogonalizing one against the other changes nothing and is skipped.
-#[derive(Clone, Default)]
-struct Support(Vec<u64>);
-
-impl Support {
-    fn of(vector: &[f64]) -> Self {
-        let mut words = vec![0; vector.len().div_ceil(64)];
-        for (row, value) in vector.iter().enumerate() {
-            if *value != 0. {
-                words[row / 64] |= 1 << (row % 64);
-            }
-        }
-        Self(words)
-    }
-
-    fn meets(&self, other: &Self) -> bool {
-        self.0.iter().zip(&other.0).any(|(a, b)| a & b != 0)
-    }
-
-    fn absorb(&mut self, other: &Self) {
-        for (a, b) in self.0.iter_mut().zip(&other.0) {
-            *a |= b;
-        }
-    }
-}
-
-/// An orthonormal basis with each direction's support.
-#[derive(Default)]
-struct Basis {
-    directions: Vec<Vec<f64>>,
-    supports: Vec<Support>,
-}
-
-impl Basis {
-    fn last(&self) -> (&[f64], &Support) {
-        (
-            self.directions.last().expect("appended basis direction"),
-            self.supports.last().expect("appended basis support"),
-        )
-    }
-
-    /// Append the direction of `vector`, unless it is within `limit` of zero.
-    fn append(&mut self, mut vector: Remainder, limit: f64) -> Result<bool, DenseBasisError> {
-        let norm = norm(&vector.vector);
-        if !norm.is_finite() {
-            return Err(DenseBasisError::NonFinite);
-        }
-        if norm <= limit {
-            return Ok(false);
-        }
-        normalize_column(&mut vector.vector, norm);
-        self.directions.push(vector.vector);
-        self.supports.push(vector.support);
-        Ok(true)
-    }
-}
-
-/// A vector being orthogonalized, with its support.
-struct Remainder {
-    vector: Vec<f64>,
-    support: Support,
-}
-
-impl Remainder {
-    fn of(vector: Vec<f64>) -> Self {
-        let support = Support::of(&vector);
-        Self { vector, support }
-    }
-
-    /// Twice-iterated Gram-Schmidt against every direction of `basis`.
-    fn against(mut self, basis: &Basis) -> Self {
-        for _ in 0..2 {
-            for (direction, support) in basis.directions.iter().zip(&basis.supports) {
-                self.project_out(direction, support);
-            }
-        }
-        self
-    }
-
-    /// Remove `direction` twice, refreshing `norm` when the vector can change.
-    fn subtract_direction(&mut self, direction: &[f64], support: &Support, length: &mut f64) {
-        if self.project_out(direction, support) {
-            self.project_out(direction, support);
-            *length = norm(&self.vector);
-        }
-    }
-
-    /// One Gram-Schmidt step against `direction`, skipped when the supports
-    /// are disjoint, where the dot product is exactly zero.
-    fn project_out(&mut self, direction: &[f64], support: &Support) -> bool {
-        if !self.support.meets(support) {
-            return false;
-        }
-        let coefficient = dot(direction, &self.vector);
-        subtract_multiple(&mut self.vector, coefficient, direction);
-        self.support.absorb(support);
-        true
     }
 }

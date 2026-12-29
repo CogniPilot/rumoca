@@ -111,6 +111,44 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
        and abs(S.correctionCutoff(A,{4,1},1e-5) - 1.2e-4) < 1e-18;
   end checkScaling;
 
+  function checkBasis
+    import B = Rumoca.LinearAlgebra.ColumnBasis;
+    import C = Rumoca.LinearAlgebra.ColumnOperations;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real half = 0.7071067811865476;
+    Real A[3,3] = [half,0,1;half,half,0;0,half,0];
+    Boolean initialSupport[3,3] = [true,false,true;true,true,false;false,true,false];
+    Real work[3,3], plain[3];
+    Boolean support[3,3], free[3], finite, accepted;
+    Real large[2,3] = [1e17,0,0;0,1,-1];
+    Real weighted[2,3] = [1e17,0,0;0,1e17,-1e17];
+    Real tied[2,3] = [x,x,0;0,0,1];
+  algorithm
+    // Subtracting the first direction introduces a nonzero row, making
+    // the second direction relevant to a previously disjoint column.
+    (work,support) := B.against(A,initialSupport,{1,2,0},2,3);
+    plain := {1.0,0.0,0.0};
+    for pass in 1:2 loop
+      for j in 1:2 loop
+        plain := C.subtractMultiple(plain,C.dotFrom(A[:,j],plain,1),A[:,j]);
+      end for;
+    end for;
+    ok := plain[3] <> 0.0;
+    for i in 1:3 loop
+      ok := ok and work[i,3] == plain[i] and support[i,3];
+    end for;
+    (free,finite,accepted) := B.independent(tied,tied,ones(3),{1,1,1},false);
+    ok := ok and finite and accepted and free[1] and not free[2] and not free[3];
+    (free,finite,accepted) := B.independent(tied,tied,ones(3),{-1,-1,1},false);
+    ok := ok and finite and not accepted;
+    (free,finite,accepted) := B.independent(large,weighted,ones(3),{1,1,2},false);
+    ok := ok and finite and not accepted;
+    (free,finite,accepted) := B.independent(large,weighted,ones(3),{1,1,2},true);
+    ok := ok and finite and accepted and not free[1] and not free[2] and free[3];
+  end checkBasis;
+
   parameter Real x = 2.0;
   Boolean luOK = checkPivotedLU(x);
   Boolean reductionOK = checkRowReduction(x);
@@ -118,6 +156,7 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
   Boolean qrOK = checkQR(x);
   Boolean svdOK = checkSVD(x);
   Boolean scalingOK = checkScaling(x);
+  Boolean basisOK = checkBasis(x);
 equation
   assert(luOK, "Tied pivots, repeated right-hand sides and a singular matrix");
   assert(reductionOK, "Pivoted row reduction with simultaneous right-hand sides");
@@ -125,4 +164,5 @@ equation
   assert(qrOK, "Tied pivot and diagonal magnitudes of tall and wide matrices");
   assert(svdOK, "Least squares, minimum norm, strict cutoff and a missing direction");
   assert(scalingOK, "Column scale, current rounding bounds and rank thresholds");
+  assert(basisOK, "Support growth, tied columns, dependent directions and weighted retries");
 end ArrayKernelTests;

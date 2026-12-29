@@ -162,44 +162,6 @@ fn pivoting_refreshes_only_the_columns_a_direction_meets() {
     assert_eq!(matrix.independent_columns(&choices).unwrap(), [2, 3, 4]);
 }
 
-/// A vector's support grows with each direction projected out of it. Here
-/// `(1, 0, 0)` first meets `d1` on row 0, which makes row 1 nonzero, and only
-/// then meets `d2`, whose support is rows {1, 2}. A support that did not grow
-/// would skip `d2` though their dot product is no longer zero. The skipping
-/// remainder must equal plain Gram-Schmidt bit for bit, and its support must
-/// cover every nonzero entry.
-#[test]
-fn a_remainder_support_grows_with_each_direction_it_meets() {
-    let half = std::f64::consts::FRAC_1_SQRT_2;
-    let directions = [vec![half, half, 0.], vec![0., half, half]];
-    let basis = Basis {
-        supports: directions.iter().map(|x| Support::of(x)).collect(),
-        directions: directions.to_vec(),
-    };
-    let start = vec![1., 0., 0.];
-    let mut plain = start.clone();
-    for _ in 0..2 {
-        for direction in &directions {
-            let weight = dot(direction, &plain);
-            for (entry, x) in plain.iter_mut().zip(direction) {
-                *entry -= weight * x;
-            }
-        }
-    }
-    let skipping = Remainder::of(start).against(&basis);
-    let bits = |vector: &[f64]| vector.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
-    assert_eq!(bits(&skipping.vector), bits(&plain));
-    assert!(plain[2] != 0., "d2 changed the remainder");
-    for (row, value) in plain.iter().enumerate() {
-        if *value != 0. {
-            assert!(
-                skipping.support.0[row / 64] & (1 << (row % 64)) != 0,
-                "row {row} is nonzero but outside the support"
-            );
-        }
-    }
-}
-
 /// Two constraints over three columns beside one of size `whole`, with `row`
 /// the second of them.
 fn beside(whole: f64, row: [f64; 3]) -> DenseStageMatrix {
