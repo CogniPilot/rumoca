@@ -177,6 +177,40 @@ package Lib
     parameter Integer result = checkReceivers("7 9");
     Real y = result*time;
   end Receivers;
+  type Bit = enumeration(Off, On, Unknown);
+  type Other = enumeration(On, Off, Unknown);
+  function decode
+    input String row;
+    output Bit bits[3];
+  protected
+    Integer bytes[:]=octets(row);
+  algorithm
+    for i in 1:3 loop
+      bits[i] := if bytes[i]==48 then Bit.Off elseif bytes[i]==49 then Bit.On else Bit.Unknown;
+    end for;
+  end decode;
+  model Memory
+    parameter Bit bits[3]=decode("10x");
+    parameter Bit first=bits[1];
+    parameter Other other=Other.Off;
+    Real y = (if first==Bit.On and bits[2]==Bit.Off and bits[3]==Bit.Unknown and other==Other.Off then 7 else -1)*time;
+  end Memory;
+  function firstBit
+    input String row;
+    output Bit first;
+  protected
+    Bit bits[3]=decode(row);
+  algorithm
+    first := bits[1];
+  end firstBit;
+  model InitialBit
+    parameter String row="10x";
+    parameter Bit first(fixed=false);
+    Real y = (if first==Bit.On then 7 else -1)*time;
+  initial algorithm
+    first := firstBit(row);
+    assert(first==Bit.On, "unexpected bit");
+  end InitialBit;
 end Lib;
 "#;
 
@@ -234,6 +268,16 @@ fn truncated_tuple_receivers_update_individual_array_elements() {
 #[test]
 fn omitted_and_repeated_receivers_keep_their_output_positions() {
     assert_eq!(last("Lib.Receivers", "y"), 41.0);
+}
+
+#[test]
+fn decoded_array_elements_retain_their_declared_enumeration() {
+    assert_eq!(last("Lib.Memory", "y"), 7.0);
+}
+
+#[test]
+fn initial_algorithm_can_decode_a_fixed_string_into_an_enumeration() {
+    assert_eq!(last("Lib.InitialBit", "y"), 7.0);
 }
 
 #[test]

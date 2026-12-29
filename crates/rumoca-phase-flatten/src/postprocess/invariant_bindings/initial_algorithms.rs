@@ -39,7 +39,7 @@ use crate::FlattenError;
 pub(super) struct Decided {
     index: usize,
     target: VarName,
-    value: Value,
+    binding: Expression,
     warnings: Vec<Statement>,
 }
 
@@ -63,21 +63,19 @@ pub(super) fn apply(flat: &mut flat::Model, decided: Vec<Decided>) {
     for Decided {
         index,
         target,
-        value,
+        binding,
         warnings,
     } in decided.into_iter().rev()
     {
-        let algorithm = if warnings.is_empty() {
-            flat.initial_algorithms.remove(index)
+        if warnings.is_empty() {
+            flat.initial_algorithms.remove(index);
         } else {
-            let algorithm = &mut flat.initial_algorithms[index];
-            algorithm.statements = warnings;
-            algorithm.clone()
-        };
+            flat.initial_algorithms[index].statements = warnings;
+        }
         let Some(variable) = flat.variables.get_mut(&target) else {
             continue;
         };
-        variable.binding = value.to_expression(algorithm.span);
+        variable.binding = Some(binding);
         variable.fixed = Some(vec![true]);
         variable.evaluate = true;
     }
@@ -92,6 +90,9 @@ fn decide(
     algorithm: &flat::Algorithm,
 ) -> Result<Option<Decided>, FlattenError> {
     let Some((target, value, asserts)) = run(flat, inventory, index, algorithm) else {
+        return Ok(None);
+    };
+    let Some(binding) = inventory.binding(&value, algorithm.span, true) else {
         return Ok(None);
     };
     let with_target = FixedReads {
@@ -142,7 +143,7 @@ fn decide(
     Ok(Some(Decided {
         index,
         target,
-        value,
+        binding,
         warnings,
     }))
 }
@@ -512,6 +513,14 @@ impl EvalEnvironment for FixedReads<'_> {
 
     fn get_function(&self, name: &str) -> Option<&Function> {
         self.inventory.get_function(name)
+    }
+
+    fn resolved_function(&self, call: &rumoca_core::Reference) -> Option<&Function> {
+        self.inventory.resolved_function(call)
+    }
+
+    fn predefined_types(&self) -> Option<flat::PredefinedTypeIds> {
+        self.inventory.predefined_types()
     }
 
     fn get_array_dimensions(&self, name: &str) -> Option<&[i64]> {
