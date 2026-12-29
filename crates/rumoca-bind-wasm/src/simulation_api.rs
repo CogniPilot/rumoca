@@ -54,9 +54,7 @@ pub(crate) fn simulate_model_impl(
 /// (`bdf`) solver mode so the structure matches what the addon runs. The
 /// resolved `t_end`/`dt` (from the experiment annotation when the caller passes
 /// 0) travel with the component, since its model description does not carry
-/// experiment bounds. The
-/// main module stays SIMD-free; only the addon that consumes this carries
-/// relaxed-SIMD.
+/// experiment bounds.
 pub(crate) fn lower_model_to_solve_json_impl(
     source: &str,
     model_name: &str,

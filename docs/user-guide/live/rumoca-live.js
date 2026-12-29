@@ -455,8 +455,7 @@
     }
 
     // Lazily import the bdf driver (rumoca_bdf.js), which sits next to
-    // the main WASM. It feature-detects relaxed-SIMD and lazy-loads the separate
-    // bdf addon. Returns null if unavailable (older package without it).
+    // the main WASM and loads the separate addon. Returns null if unavailable.
     function loadBdfDriver() {
         if (!bdfDriverPromise) {
             bdfDriverPromise = loadRuntimeDriver()
@@ -2246,8 +2245,7 @@ self.onmessage = async (event) => {
         const status = document.createElement('span');
         status.className = 'rumoca-live-status';
         toolbar.append(runBtn, stopBtn, daeBtn, resetBtn, settingsBtn, solverLabel, gpuLabel, liveLabel, status);
-        // Enable the stiff (BDF) option only when the browser can load
-        // the relaxed-SIMD addon; otherwise leave it greyed out with a reason.
+        // Enable BDF once the browser has loaded the addon.
         async function refreshBdfAvailability() {
             if (!bdfOption) {
                 return;
@@ -2261,9 +2259,7 @@ self.onmessage = async (event) => {
                 bdfOption.title = 'Stiff/implicit solver (bdf)';
             } else {
                 bdfOption.disabled = true;
-                bdfOption.title =
-                    'The stiff (bdf) solver needs a browser with WebAssembly '
-                    + 'relaxed-SIMD (Chrome 114+, Firefox 120+, Safari 16.4+).';
+                bdfOption.title = 'The BDF solver addon could not be loaded.';
                 if (solverSelect.value === 'bdf') {
                     solverSelect.value = 'auto';
                 }
@@ -3665,8 +3661,7 @@ self.onmessage = async (event) => {
                 );
             }
             if (solver === 'bdf') {
-                // Stiff path: the bdf addon (separate relaxed-SIMD module)
-                // runs on the main thread, like the GPU path. The main module
+                // The BDF addon runs on the main thread. The main module
                 // lowers the model and the addon simulates it. t_end/dt = 0
                 // defer to the model's experiment annotation.
                 const runtime = await loadRuntimeDriver();

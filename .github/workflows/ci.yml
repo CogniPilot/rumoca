@@ -3102,9 +3102,7 @@ jobs:
         # BOTH packages compile Modelica and emit code from every IR
         # (AST/flat/DAE/solve). The only difference is the bundled solver
         # RUNTIME for in-package simulation:
-        #   full-web -> @cognipilot/rumoca       (+ rk45 runtime; browser-safe —
-        #                                          bdf is excluded, it pulls a
-        #                                          non-browser-safe relaxed-SIMD graph)
+        #   full-web -> @cognipilot/rumoca       (embedded RK45, on-demand BDF addon)
         #   core     -> @cognipilot/rumoca-core  (no bundled solver — bring your own)
         variant: [full-web, core]
     env:

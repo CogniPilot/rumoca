@@ -10,10 +10,8 @@
 
 // Minimal module that uses a 1-operand relaxed-SIMD op
 // (`i32x4.relaxed_trunc_f32x4_s`, 0xFD 0x101). `WebAssembly.validate` returns
-// false on engines without relaxed-SIMD. This is a cheap *hint* for greying out
-// the UI; the authoritative check is whether the addon actually instantiates
-// (see `bdfAvailable`). NOTE: verify in a real browser as part of the
-// editor smoke test.
+// false on engines without relaxed-SIMD. Retain the exported feature probe
+// for existing callers. Use bdfAvailable to check the independent BDF addon.
 const RELAXED_SIMD_PROBE = new Uint8Array([
   0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // \0asm v1
   0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7b,       // type: () -> v128
@@ -37,8 +35,7 @@ let addonPromise = null;
 
 /**
  * Lazily import + initialize the BDF addon module from `pkgBase`. Resolves
- * to the module's exports, or rejects (e.g. `CompileError` on a browser without
- * relaxed-SIMD). Cached after the first call.
+ * to the module's exports. A failed load can be retried.
  */
 export function loadBdfAddon(pkgBase) {
   if (!addonPromise) {
@@ -87,9 +84,7 @@ export async function simulateWithBdf(mainModule, pkgBase, source, modelName, tE
     addon = await loadBdfAddon(pkgBase);
   } catch (err) {
     throw new Error(
-      "the stiff (BDF) solver needs a browser with WebAssembly relaxed-SIMD " +
-        "(Chrome 114+, Firefox 120+, Safari 16.4+). Use the rk45 solver or the GPU " +
-        `path instead. (${err && err.message ? err.message : err})`,
+      `Could not load the BDF solver addon. ${err?.message ?? err}`,
     );
   }
   // The payload carries the lowered model plus the resolved t_end/dt (so an

@@ -1898,9 +1898,8 @@ pub fn simulate_model(
     )
 }
 
-/// Compile a model and return its lowered `SolveModel` as JSON, for the lazy
-/// bdf addon (`@cognipilot/rumoca/bdf`) to simulate. Lets the stiff
-/// solver run without putting relaxed-SIMD in this (universal) module.
+/// Compile a model and return the lowered FMI component and experiment
+/// settings as JSON for the BDF addon (`@cognipilot/rumoca/bdf`).
 #[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[wasm_bindgen]
 pub fn lower_model_to_solve_json(

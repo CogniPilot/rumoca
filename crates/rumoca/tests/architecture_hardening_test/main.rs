@@ -365,8 +365,7 @@ fn test_bind_wasm_full_web_uses_browser_safe_solver_graph() {
     );
     assert!(
         !line.contains("\"sim-bdf\""),
-        "full-web must not pull the BDF/Pulp relaxed-SIMD graph into \
-browser smoke builds; found `{line}`"
+        "full-web should keep BDF in the on-demand addon, found `{line}`"
     );
 }
 

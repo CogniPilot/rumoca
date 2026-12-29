@@ -83,8 +83,7 @@ export const patchWasmPackageJson = async (pkgDir, variant, runtimeFiles = []) =
     addFile("flight_view.js");
   }
   // Lazy bdf (stiff/implicit) addon, exposed as `@cognipilot/rumoca/bdf`
-  // (only present in the full-web build). The driver is the entry point; it
-  // lazy-loads the separate relaxed-SIMD addon module on demand.
+  // (only present in the full-web build). The driver loads it on demand.
   if (await exists(path.join(pkgDir, "rumoca_bdf.js"))) {
     pkg.exports["./bdf"] = { import: "./rumoca_bdf.js" };
     addFile("rumoca_bdf.js");
