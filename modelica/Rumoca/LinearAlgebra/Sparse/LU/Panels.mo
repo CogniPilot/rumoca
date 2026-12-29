@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.LinearAlgebra.Sparse.LU;
-package Panels "Left-looking partial pivoting with a shared four-column scatter"
+package Panels "Left-looking partial pivoting with adaptive panels"
   import Rumoca.LinearAlgebra.StructuralRank;
   import T = Rumoca.LinearAlgebra.Transformations;
 
+protected
   function visit "Visit one source row in depth-first postorder using an explicit stack"
     input Integer root;
     input Integer step;
+    input Integer width;
     input Integer position[:] "Pivot position of each row, zero if still available";
     input Integer lower[size(position,1)];
     input Integer reachEnd[size(position,1)] "Exclusive end of each pruned reach list";
@@ -15,14 +17,14 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     input Integer pending[size(position,1)];
     input Integer finished[size(position,1)];
     input Integer frames[2,size(position,1)];
-    input Real data[4,size(position,1)];
+    input Real data[:,size(position,1)];
     input Integer pendingCount;
     input Integer finishedCount;
     output Integer visited[size(position,1)];
     output Integer candidates[size(position,1)];
     output Integer reached[size(position,1)];
     output Integer stack[2,size(position,1)];
-    output Real panel[4,size(position,1)];
+    output Real panel[size(data,1),size(position,1)];
     output Integer available;
     output Integer complete;
   protected
@@ -46,7 +48,7 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     for transition in 1:size(rows,1)+size(position,1)+1 loop
       if visited[row] <> step then
         visited[row] := step;
-        for lane in 1:4 loop
+        for lane in 1:min(width,16) loop
           panel[lane,row] := 0.0;
         end for;
         p := position[row];
@@ -79,43 +81,50 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     end for;
   end visit;
 
-  function eliminate "Update four lanes in one traversal of an entire lower column"
-    input Real data[4,:];
+  function eliminate "Update the active lanes in one traversal of a lower column"
+    input Real data[:,:];
     input Integer pivot;
+    input Integer width;
     input Integer done "Lanes already factored";
     input Integer rows[:];
     input Real entries[size(rows,1)];
     input Integer first;
     input Integer past;
-    output Real panel[4,size(data,2)];
+    output Real panel[size(data,1),size(data,2)];
   protected
-    Real factors[4];
-    Real updated[4];
+    Real factors[16];
     Boolean needed;
     Integer row;
   algorithm
     panel := data;
-    factors := fill(0.0,4);
+    factors := fill(0.0,16);
     needed := false;
-    for lane in 1:4 loop
+    for lane in 1:min(width,16) loop
       if lane > done then
         factors[lane] := panel[lane,pivot];
         needed := needed or factors[lane] <> 0.0;
       end if;
     end for;
-    if needed then
+    // Separate fixed-size loops let the backend vectorize both widths.
+    if needed and width == 4 then
       for slot in max(1,first):min(past-1,size(rows,1)) loop
         row := rows[slot];
-        updated := updatePanel(panel[:,row],factors,entries[slot]);
         for lane in 1:4 loop
-          panel[lane,row] := updated[lane];
+          panel[lane,row] := T.eliminate(panel[lane,row],factors[lane],entries[slot]);
+        end for;
+      end for;
+    elseif needed and size(data,1) == 16 then
+      for slot in max(1,first):min(past-1,size(rows,1)) loop
+        row := rows[slot];
+        for lane in 1:16 loop
+          panel[lane,row] := T.eliminate(panel[lane,row],factors[lane],entries[slot]);
         end for;
       end for;
     end if;
   end eliminate;
 
   function pivotIndex "Return a candidate slot, preferring the diagonal on nonzero ties"
-    input Real panel[4,:];
+    input Real panel[:,:];
     input Integer candidates[size(panel,2)];
     input Integer count;
     input Integer column;
@@ -147,7 +156,7 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     input Integer past;
     input Integer pivot;
     input Integer position[:];
-    input Real panel[4,size(position,1)];
+    input Real panel[:,size(position,1)];
     input Integer lane;
     output Integer rows[size(sourceRows,1)];
     output Real entries[size(sourceRows,1)];
@@ -188,6 +197,7 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     end if;
   end prune;
 
+public
   function factor "Factor a checked square CSC matrix in a supplied structural order"
     input Integer colPtr[:];
     input Integer rowIdx[:];
@@ -246,10 +256,13 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     Integer candidates[size(order,1)];
     Integer reached[size(order,1)];
     Integer stack[2,size(order,1)];
-    Real panel[4,size(order,1)];
+    // Allocate 16 lanes only if the storage can hold more than 16*n
+    // entries. Smaller factorizations keep their four-lane workspace.
+    Real panel[4+12*min(1,div(size(storage,1),16*size(order,1)+1)),size(order,1)];
     Integer complete;
     Integer available;
     Integer start;
+    Integer width;
     Integer column;
     Integer row;
     Integer k;
@@ -272,7 +285,7 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     candidates := fill(0,n);
     reached := fill(0,n);
     stack := fill(0,2,n);
-    panel := fill(0.0,4,n);
+    panel := fill(0.0,size(panel,1),n);
     ok := n > 0 and size(colPtr,1) == n+1 and beginColumn >= 1 and beginColumn <= n;
     retry := 0;
     next := 1;
@@ -285,14 +298,17 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
         next := first[beginColumn];
       end if;
     end if;
+    start := beginColumn;
     for group in 1:div(n+3,4) loop
-      start := beginColumn + 4*(group-1);
       if not ok or start > n then
         break;
       end if;
+      // Base the width on committed fill, independent of capacity or
+      // retries. Since next-1 <= capacity, a wide panel always fits.
+      width := if next > 16*n+1 then 16 else 4;
       complete := 0;
       available := 0;
-      for lane in 1:4 loop
+      for lane in 1:min(width,16) loop
         k := start+lane-1;
         if k > n then
           break;
@@ -302,7 +318,7 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
           row := rowIdx[slot];
           if visited[row] <> start then
             (visited,candidates,reached,stack,panel,available,complete) := visit(
-              row,start,position,lower,reachEnd,rows,visited,candidates,reached,
+              row,start,width,position,lower,reachEnd,rows,visited,candidates,reached,
               stack,panel,available,complete);
           end if;
           panel[lane,row] := values[slot];
@@ -311,7 +327,7 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
       // Every lane can store at most one entry per reached or available
       // row except its pivot. A pivot moves one row between the two sets.
       // Pause before updating any factor or pruning any existing column.
-      if resumable and min(4,n-start+1)*(complete+available-1) > capacity-next+1 then
+      if resumable and min(width,n-start+1)*(complete+available-1) > capacity-next+1 then
         retry := start;
         ok := false;
         break;
@@ -325,9 +341,11 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
       for i in 1:min(complete,n) loop
         row := reached[i];
         prior := position[row];
-        panel := eliminate(panel,row,0,rows,entries,lower[prior],first[prior+1]);
+        if first[prior+1] > lower[prior] then
+          panel := eliminate(panel,row,width,0,rows,entries,lower[prior],first[prior+1]);
+        end if;
       end for;
-      for lane in 1:4 loop
+      for lane in 1:min(width,16) loop
         k := start+lane-1;
         if k > n or not ok then
           break;
@@ -389,10 +407,13 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
             reachEnd[prior] := last;
           end if;
         end for;
-        panel := eliminate(panel,pivot,lane,rows,entries,lower[k],next);
+        if next > lower[k] and k < n and lane < width then
+          panel := eliminate(panel,pivot,width,lane,rows,entries,lower[k],next);
+        end if;
         complete := complete + 1;
         reached[complete] := pivot;
       end for;
+      start := start + width;
     end for;
   end advance;
 

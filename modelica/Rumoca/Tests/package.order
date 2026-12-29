@@ -5,6 +5,7 @@ HorizonChecks
 LinearAlgebraTests
 ArrayKernelTests
 SparseKernelTests
+SparsePanelTests
 SparsePivotGrowthTests
 FactorizationTests
 MathUtilitiesTests
