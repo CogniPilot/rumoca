@@ -782,7 +782,7 @@ disagree with `expressions_semantically_equal`, which ignores both"
 /// declaration, so these two calls are not equal — yet hashing the rendered
 /// name collapsed them into one bucket. Hashing the resolved instance id splits
 /// them, which is safe in the direction that matters: equality compares the
-/// whole `Reference`, so anything that is equal still hashes equal.
+/// resolved target, so anything that is equal still hashes equal.
 #[test]
 fn fingerprint_separates_distinct_function_instances_that_render_alike() {
     let callee = |instance: u32| {
@@ -817,6 +817,38 @@ fn fingerprint_separates_distinct_function_instances_that_render_alike() {
         expression_semantic_fingerprint(&call(1)),
         "the same resolved instance must fingerprint stably"
     );
+}
+
+#[test]
+fn structured_callee_spans_do_not_change_a_resolved_call() {
+    let call = |span, def_id, instance| Expression::FunctionCall {
+        name: declaration_reference(DefId::new(def_id), span).with_resolved_function(
+            super::ResolvedFunctionReference {
+                instance_id: super::FunctionInstanceId::new(instance),
+                base_part_count: 2,
+                transitively_non_replaceable: false,
+            },
+        ),
+        args: Vec::new(),
+        is_constructor: false,
+        span,
+    };
+    let first = call(test_span(), 7, 12);
+    let elsewhere = Span::from_offsets(SourceId::DUMMY, 102, 109);
+    let second = call(elsewhere, 7, 12);
+    assert!(expressions_semantically_equal(&first, &second));
+    assert_eq!(
+        expression_semantic_fingerprint(&first),
+        expression_semantic_fingerprint(&second)
+    );
+    assert!(!expressions_semantically_equal(
+        &first,
+        &call(elsewhere, 8, 12)
+    ));
+    assert!(!expressions_semantically_equal(
+        &first,
+        &call(elsewhere, 7, 13)
+    ));
 }
 
 #[test]

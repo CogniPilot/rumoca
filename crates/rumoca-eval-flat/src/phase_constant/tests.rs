@@ -15,6 +15,7 @@ fn test_span() -> rumoca_core::Span {
 enum TestScalar {
     Real,
     Integer,
+    String,
 }
 
 fn function_param(
@@ -25,6 +26,7 @@ fn function_param(
     let (type_name, type_id) = match scalar {
         TestScalar::Real => ("Real", rumoca_core::TypeId::new(1)),
         TestScalar::Integer => ("Integer", rumoca_core::TypeId::new(2)),
+        TestScalar::String => ("String", rumoca_core::TypeId::new(4)),
     };
     let effective_type = rumoca_core::EffectiveType::new(type_id, type_id, dimensions)
         .expect("fixture function type is valid");

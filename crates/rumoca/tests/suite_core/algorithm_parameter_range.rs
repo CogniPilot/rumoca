@@ -105,3 +105,43 @@ end InitializationOwnedAlgorithmRange;
         "the unproved range must keep its typed DAE rejection: {rendered}"
     );
 }
+
+const SLICES: &str = r#"
+model AlgorithmSlices
+  parameter Integer n = 2;
+  Real data[2,n] = [time, time + 1; 2, time];
+  discrete Real y[2,n](each start=0, each fixed=true);
+algorithm
+  when sample(0, 0.5) then
+    y[1,1:n] := data[1,1:n];
+  end when;
+end AlgorithmSlices;
+"#;
+
+#[test]
+fn both_sides_of_an_event_slice_use_the_structural_length() {
+    let simulation = simulate(SLICES, "AlgorithmSlices");
+    for (name, expected) in [("y[1,1]", 1.0), ("y[1,2]", 2.0), ("y[2,1]", 0.0)] {
+        let position = simulation
+            .names
+            .iter()
+            .position(|candidate| candidate == name)
+            .unwrap_or_else(|| panic!("simulation exposes {name}"));
+        assert_eq!(simulation.data[position].last(), Some(&expected), "{name}");
+    }
+}
+
+#[test]
+fn neither_side_of_an_event_slice_can_fold_an_initialization_owned_bound() {
+    let source = SLICES
+        .replace("Integer n =", "Integer n(fixed=false) =")
+        .replace("[2,n]", "[2,2]");
+    for side in ["y", "data"] {
+        let one_dynamic = source.replace(&format!("{side}[1,1:n]"), &format!("{side}[1,1:2]"));
+        let error = Compiler::new()
+            .model("AlgorithmSlices")
+            .compile_str(&one_dynamic, "AlgorithmSlices.mo")
+            .expect_err("a runtime slice bound has no translation proof");
+        assert!(error.to_string().contains("range end"), "{error}");
+    }
+}

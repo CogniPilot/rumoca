@@ -2,18 +2,11 @@ use super::*;
 
 pub(super) fn lower_condition<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
-    coordinates: &HashMap<VarName, Coordinate<'dae>>,
-    functions: &FunctionRegistry<'_, 'dae>,
-    sample_lattices: &[(Span, PeriodicClockSchedule)],
+    symbols: LoweringSymbols<'_, 'dae>,
     expression: &Expression,
 ) -> Result<(dae::ConditionId<'dae>, Option<dae::ClockId<'dae>>), dae::DaeConstructionError> {
-    let (condition, relations, owner_clock) = lower_condition_tree(
-        construction,
-        coordinates,
-        functions,
-        sample_lattices,
-        expression,
-    )?;
+    let (condition, relations, owner_clock) =
+        lower_condition_tree(construction, symbols, expression)?;
     let provenance = dae::DaeProvenance::generated(
         dae::DaeGeneration::ConditionLowering,
         expression
@@ -90,9 +83,7 @@ type LoweredConditionNode<'dae> = (
 
 fn lower_condition_tree<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
-    coordinates: &HashMap<VarName, Coordinate<'dae>>,
-    functions: &FunctionRegistry<'_, 'dae>,
-    sample_lattices: &[(Span, PeriodicClockSchedule)],
+    symbols: LoweringSymbols<'_, 'dae>,
     expression: &Expression,
 ) -> Result<LoweredCondition<'dae>, dae::DaeConstructionError> {
     let provenance = dae::DaeProvenance::source(
@@ -100,6 +91,10 @@ fn lower_condition_tree<'dae>(
             .span()
             .expect("analysis proves condition provenance"),
     )?;
+    let functions = symbols.functions;
+    let operand = |construction: &mut dae::DaeConstruction<'dae>| {
+        lower_expression_scoped(construction, symbols, &HashMap::new(), expression, None)
+    };
     let (input, relations, owner_clock) = match expression {
         Expression::BuiltinCall {
             function: BuiltinFunction::Initial,
@@ -110,30 +105,20 @@ fn lower_condition_tree<'dae>(
             rhs,
             ..
         } => {
-            let (condition, relations, _) =
-                lower_condition_tree(construction, coordinates, functions, sample_lattices, rhs)?;
+            let (condition, relations, _) = lower_condition_tree(construction, symbols, rhs)?;
             (dae::ConditionInput::Not(condition), relations, None)
         }
         Expression::Binary { op, lhs, rhs, .. } if matches!(op, OpBinary::And | OpBinary::Or) => {
             lower_binary_condition(
                 construction,
-                coordinates,
-                functions,
-                sample_lattices,
+                symbols,
                 (lhs, rhs),
                 matches!(op, OpBinary::Or),
                 provenance,
             )?
         }
         Expression::Array { elements, .. } => {
-            return lower_vector_condition(
-                construction,
-                coordinates,
-                functions,
-                sample_lattices,
-                elements,
-                provenance.span(),
-            );
+            return lower_vector_condition(construction, symbols, elements, provenance.span());
         }
         Expression::BuiltinCall {
             function: BuiltinFunction::Sample,
@@ -156,7 +141,7 @@ fn lower_condition_tree<'dae>(
             rhs,
             ..
         } => {
-            let lowered = lower_expression(construction, coordinates, functions, expression, None)?;
+            let lowered = operand(construction)?;
             let variability = construction
                 .expressions(|expressions| expressions.variability(lowered, provenance))?;
             if variability <= dae::ExpressionVariability::Parameter {
@@ -170,8 +155,7 @@ fn lower_condition_tree<'dae>(
             }
         }
         _ => {
-            let expression =
-                lower_expression(construction, coordinates, functions, expression, None)?;
+            let expression = operand(construction)?;
             let value_type = construction
                 .expressions(|expressions| expressions.value_type(expression, provenance))?;
             if let [extent] = value_type.dimensions() {
@@ -251,18 +235,14 @@ fn lower_sample_condition<'dae>(
 
 fn lower_binary_condition<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
-    coordinates: &HashMap<VarName, Coordinate<'dae>>,
-    functions: &FunctionRegistry<'_, 'dae>,
-    sample_lattices: &[(Span, PeriodicClockSchedule)],
+    symbols: LoweringSymbols<'_, 'dae>,
     operands: (&Expression, &Expression),
     disjunction: bool,
     provenance: dae::DaeProvenance,
 ) -> Result<LoweredConditionNode<'dae>, dae::DaeConstructionError> {
     let (lhs, rhs) = operands;
-    let (lhs, mut relations, lhs_clock) =
-        lower_condition_tree(construction, coordinates, functions, sample_lattices, lhs)?;
-    let (rhs, rhs_relations, rhs_clock) =
-        lower_condition_tree(construction, coordinates, functions, sample_lattices, rhs)?;
+    let (lhs, mut relations, lhs_clock) = lower_condition_tree(construction, symbols, lhs)?;
+    let (rhs, rhs_relations, rhs_clock) = lower_condition_tree(construction, symbols, rhs)?;
     relations.extend(rhs_relations);
     let input = if disjunction {
         dae::ConditionInput::Or(lhs, rhs)
@@ -306,9 +286,7 @@ fn lower_binary_condition<'dae>(
 /// into one edge per leaf.
 fn lower_vector_condition<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
-    coordinates: &HashMap<VarName, Coordinate<'dae>>,
-    functions: &FunctionRegistry<'_, 'dae>,
-    sample_lattices: &[(Span, PeriodicClockSchedule)],
+    symbols: LoweringSymbols<'_, 'dae>,
     elements: &[Expression],
     span: Span,
 ) -> Result<
@@ -337,15 +315,9 @@ fn lower_vector_condition<'dae>(
         return Ok((condition, Vec::new(), None));
     };
     let (mut condition, mut relations, mut owner_clock) =
-        lower_condition_tree(construction, coordinates, functions, sample_lattices, first)?;
+        lower_condition_tree(construction, symbols, first)?;
     for element in &elements[1..] {
-        let (rhs, rhs_relations, rhs_clock) = lower_condition_tree(
-            construction,
-            coordinates,
-            functions,
-            sample_lattices,
-            element,
-        )?;
+        let (rhs, rhs_relations, rhs_clock) = lower_condition_tree(construction, symbols, element)?;
         condition = combine_element_activations(construction, condition, rhs, span)?;
         relations.extend(rhs_relations);
         owner_clock = merge_condition_clock(owner_clock, rhs_clock, true, generated)?;

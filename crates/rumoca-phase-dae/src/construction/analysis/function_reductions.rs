@@ -17,16 +17,7 @@ pub(super) fn validate_integer_reduction(
     ) {
         return validate_while_sum(function, context).map(Some);
     }
-    if function_returns::contains_break(&function.body)
-        && matches!(function.body.as_slice(), [
-            rumoca_core::Statement::Assignment { .. },
-            rumoca_core::Statement::For { indices, .. },
-        ] if matches!(indices.as_slice(), [index]
-            if is_unit_runtime_range(&index.range, function, context.flat)))
-    {
-        return validate_capped_for_sum(function, context).map(Some);
-    }
-    Ok(None)
+    validate_capped_for_sum(function, context)
 }
 
 fn validate_while_sum(
@@ -108,10 +99,12 @@ fn validate_while_sum(
     })
 }
 
+/// Only a proved capped sum replaces the loop. Other loops, including those
+/// with a conditional break, still require the ordinary statement proofs.
 fn validate_capped_for_sum(
     function: &rumoca_core::Function,
     context: FunctionValidationContext<'_>,
-) -> Result<FunctionPlan, ToDaeError> {
+) -> Result<Option<FunctionPlan>, ToDaeError> {
     let [
         rumoca_core::Statement::Assignment {
             value: initial_value,
@@ -124,10 +117,10 @@ fn validate_capped_for_sum(
         },
     ] = function.body.as_slice()
     else {
-        return Err(unsupported_reduction(function));
+        return Ok(None);
     };
     let [index] = indices.as_slice() else {
-        return Err(unsupported_reduction(function));
+        return Ok(None);
     };
     let [
         rumoca_core::Statement::If {
@@ -138,24 +131,33 @@ fn validate_capped_for_sum(
         update_statement @ rumoca_core::Statement::Assignment { value: update, .. },
     ] = equations.as_slice()
     else {
-        return Err(unsupported_reduction(function));
+        return Ok(None);
     };
     let [block] = cond_blocks.as_slice() else {
-        return Err(unsupported_reduction(function));
+        return Ok(None);
     };
     let [rumoca_core::Statement::Break { span: break_span }] = block.stmts.as_slice() else {
-        return Err(unsupported_reduction(function));
+        return Ok(None);
     };
+    let binder = VarName::new(&index.ident);
+    if !is_integer_zero(initial_value)
+        || !is_unit_runtime_range(&index.range, function, context.flat)
+        || !is_break_after_cap(&block.cond, &binder)
+    {
+        return Ok(None);
+    }
     let initial = plan_function_statements(&function.body[..1], context)?;
     let [FunctionStatementPlan::Assignment(result_assignment)] = initial.as_slice() else {
-        return Err(unsupported_reduction(function));
+        return Ok(None);
     };
-    if !result_assignment.is_whole() {
-        return Err(unsupported_reduction(function));
-    }
     let result = result_assignment.target().clone();
+    if !result_assignment.is_whole()
+        || !is_output_integer(function, context.flat, &result)
+        || !is_sum_update(update, &result, &binder)
+    {
+        return Ok(None);
+    }
     let mut loop_roles = context.roles.clone();
-    let binder = VarName::new(&index.ident);
     loop_roles.insert(binder.clone(), PlannedRole::Parameter);
     let loop_context = FunctionValidationContext {
         roles: &loop_roles,
@@ -171,26 +173,20 @@ fn validate_capped_for_sum(
         context.flat,
         context.shapes,
     )?;
-    if !is_output_integer(function, context.flat, &result)
-        || !is_integer_zero(initial_value)
-        || !matches!(
-            update_plan.as_slice(),
-            [FunctionStatementPlan::Assignment(target)]
-                if target.is_whole() && target.target() == &result
-        )
-        || !is_unit_runtime_range(&index.range, function, context.flat)
-        || !is_break_after_cap(&block.cond, &binder)
-        || !is_sum_update(update, &result, &binder)
-    {
-        return Err(unsupported_reduction(function));
+    if !matches!(
+        update_plan.as_slice(),
+        [FunctionStatementPlan::Assignment(target)]
+            if target.is_whole() && target.target() == &result
+    ) {
+        return Ok(None);
     }
     require_span(*span, "function capped for reduction")?;
     require_span(*break_span, "function break statement")?;
-    Ok(FunctionPlan::IntegerReduction {
+    Ok(Some(FunctionPlan::IntegerReduction {
         initial,
         result,
         reduction: FunctionIntegerReduction::ForInclusiveCapped,
-    })
+    }))
 }
 
 fn is_exclusive_bound(

@@ -2,6 +2,7 @@ PartialFileIO
 CFileIO
 FileIO
 Bytes
+Text
 NumPy
 Deflate
 ZIP

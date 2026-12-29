@@ -203,9 +203,9 @@ blocking steps in order: `cargo fmt --check`, workspace clippy (without
 with the `rumoca/msl-sim-tests` regressions, as `verify workspace` runs them
 (`commit_messages` is skipped, since a snapshot has no history), the
 `rumoca-test-msl` harness unit tests (as `verify workspace` runs them on
-Linux), rustdoc of
-the changed crates with warnings denied (default: crates changed relative to
-upstream `main`; `--crates` overrides), and the template runtime tests. The CasADi and JAX template targets need
+Linux), rustdoc with warnings denied for workspace packages changed relative
+to upstream `main`, and the template runtime tests. Use `--crates` to override
+the rustdoc package list. The CasADi and JAX template targets need
 Python packages a local shell may lack, so their failures are reported but
 do not fail the gate. `--coverage` adds the coverage run, report, and gate
 (it needs `cargo-llvm-cov`); the gate judges the revision's diff against its

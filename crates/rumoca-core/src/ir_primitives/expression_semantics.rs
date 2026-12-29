@@ -138,8 +138,7 @@ fn hash_expression_semantics(expr: &Expression, hasher: &mut impl Hasher) {
             is_constructor,
             ..
         } => {
-            // `function_calls_semantically_equal` compares whole `Reference`s,
-            // so the resolved callee is part of equality and may be hashed.
+            // The resolved callee is part of equality and may be hashed.
             // Adding it splits a bucket that the old rendered-name hash merged:
             // two `FunctionInstanceId`s can render identically (an inherited or
             // redeclared instance of one declaration) yet are not equal, and
@@ -361,9 +360,32 @@ fn function_calls_semantically_equal(lhs: &Expression, rhs: &Expression) -> bool
     else {
         return false;
     };
-    lhs_name == rhs_name
+    same_callee(lhs_name, rhs_name)
         && lhs_constructor == rhs_constructor
         && expression_slices_semantically_equal(lhs_args, rhs_args)
+}
+
+/// Two occurrences of a resolved call can carry different spans on every
+/// component of the path. Preserve the resolution and path identities,
+/// including subscripts, when comparing them without their source locations.
+fn same_callee(lhs: &Reference, rhs: &Reference) -> bool {
+    let (Some(left), Some(right)) = (lhs.component_ref(), rhs.component_ref()) else {
+        return lhs == rhs;
+    };
+    if lhs.resolved_function().is_none() {
+        return lhs == rhs;
+    }
+    lhs.resolved_function() == rhs.resolved_function()
+        && lhs.var_name() == rhs.var_name()
+        && lhs.instance_id() == rhs.instance_id()
+        && lhs.is_generated() == rhs.is_generated()
+        && left.local() == right.local()
+        && left.parts().len() == right.parts().len()
+        && left.parts().iter().zip(right.parts()).all(|(a, b)| {
+            a.def_id == b.def_id
+                && a.ident == b.ident
+                && subscripts_semantically_equal(&a.subs, &b.subs)
+        })
 }
 
 fn string_conversions_semantically_equal(lhs: &Expression, rhs: &Expression) -> bool {

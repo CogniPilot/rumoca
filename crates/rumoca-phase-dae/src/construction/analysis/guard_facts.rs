@@ -877,7 +877,7 @@ fn integer_literal(expression: &Expression) -> Option<i64> {
 
 /// `subject <relation> other`.
 #[derive(Clone, Copy)]
-enum Relation {
+pub(in crate::construction) enum Relation {
     Less,
     LessEqual,
     Greater,
@@ -887,7 +887,7 @@ enum Relation {
 }
 
 impl Relation {
-    fn of(op: &OpBinary) -> Option<Self> {
+    pub(in crate::construction) fn of(op: &OpBinary) -> Option<Self> {
         Some(match op {
             OpBinary::Lt => Self::Less,
             OpBinary::Le => Self::LessEqual,
@@ -900,7 +900,7 @@ impl Relation {
     }
 
     /// The relation that holds when this one is false.
-    fn negated(self) -> Self {
+    pub(in crate::construction) fn negated(self) -> Self {
         match self {
             Self::Less => Self::GreaterEqual,
             Self::LessEqual => Self::Greater,
@@ -912,7 +912,7 @@ impl Relation {
     }
 
     /// The same relation with its operands exchanged.
-    fn mirrored(self) -> Self {
+    pub(in crate::construction) fn mirrored(self) -> Self {
         match self {
             Self::Less => Self::Greater,
             Self::LessEqual => Self::GreaterEqual,
@@ -941,7 +941,7 @@ impl Relation {
 
     /// The Integer values of the subject that satisfy it for some value of
     /// `other`.
-    fn integer_bound(self, other: IntegerInterval) -> IntegerInterval {
+    pub(in crate::construction) fn integer_bound(self, other: IntegerInterval) -> IntegerInterval {
         let shifted =
             |endpoint: Option<i64>, delta: i64| endpoint.and_then(|v| v.checked_add(delta));
         match self {

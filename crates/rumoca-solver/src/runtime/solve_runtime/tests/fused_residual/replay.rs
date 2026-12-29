@@ -59,8 +59,15 @@ fn repeat_affine_projection_reuses_the_solution_only_at_identical_inputs() {
     // Neither the incoming guess nor time occurs in the origin residual.
     assert_eq!(project(40.0, 0.5, 2.0, 1e-9), 0);
     assert!(project(40.0, 0.75, 2.0, 1e-9) > 0);
+    // An endpoint, a midpoint check, then another read at the endpoint.
+    assert_eq!(project(3.0, 0.5, 2.0, 1e-9), 0);
     assert!(project(40.0, 0.75, 2.0, 1e-12) > 0);
     assert_eq!(project(1.0, 0.75, 3.0, 1e-12), 0);
+    assert_eq!(project(1.0, 0.5, 3.0, 1e-9), 0);
+    assert!(
+        project(1.0, 0.75, 3.0, 1e-9) > 0,
+        "earliest input was evicted"
+    );
 }
 
 #[test]
@@ -108,6 +115,8 @@ fn time_and_parameter_bits_key_the_origin_and_a_fault_revokes_it() {
     assert_eq!(y, before);
     counts.fail_fused.set(false);
     counts.fail_pair.set(false);
+    project(&mut y, -0.0, 2.0).unwrap();
+    assert_ne!(counts.fused.get(), 0, "a fault must revoke both snapshots");
     project(&mut y, 0.5, 2.0).unwrap();
     assert_ne!(counts.fused.get(), 0);
     assert_eq!(y[4], 2.5);
@@ -144,6 +153,10 @@ fn a_free_coordinate_keeps_its_current_value_on_every_replay() {
         (0.0, 7.0, 7.0, true),
         (1.0, 7.0, 0.0, false),
         (1.0, 3.0, 0.0, true),
+        // A zero in one origin can be free in the other. Each replay
+        // must use its own Jacobian support and the new incoming value.
+        (0.0, 9.0, 9.0, true),
+        (1.0, 5.0, 0.0, true),
     ] {
         let mut y = Y;
         y[3] = incoming;

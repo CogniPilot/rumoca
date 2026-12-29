@@ -37,6 +37,8 @@ use super::*;
 ///   declares, and no function is constructed from this branch.
 /// * every statement form other than an assignment, plus the nested bodies of
 ///   loops and conditionals, which are walked for their assignments only.
+/// * a colon axis. MLS §12.4.5 allows a whole-array assignment to resize it.
+///   The size inferred from another arm never fixes this arm's colon axis.
 /// * an extent pair whose target extent depends on a function input. The
 ///   specialization's values are exactly the ones under which this branch does
 ///   not run, so a disagreement that exists only under them describes a state
@@ -66,7 +68,7 @@ pub(super) fn check_unexecuted_branches(
     selected: Option<usize>,
     context: FunctionValidationContext<'_>,
 ) -> Result<(), ToDaeError> {
-    let dead = input_dependent_extents(context.function);
+    let dead = flexible_extents(context.function);
     for (ordinal, block) in blocks.iter().enumerate() {
         if selected == Some(ordinal) {
             continue;
@@ -81,10 +83,8 @@ pub(super) fn check_unexecuted_branches(
     Ok(())
 }
 
-/// For each declared variable of `function`, which of its extents depend on a
-/// function input: an input's flexible extent (`[:]`), or an extent expression
-/// that reads an input or a local or output whose declaration binding does.
-fn input_dependent_extents(function: &rumoca_core::Function) -> HashMap<VarName, Vec<bool>> {
+/// The axes that can change with an assignment or specialization.
+fn flexible_extents(function: &rumoca_core::Function) -> HashMap<VarName, Vec<bool>> {
     let reads_any = |expression: &Expression, names: &HashSet<VarName>| {
         let mut read = Vec::new();
         expression.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut read);
@@ -107,11 +107,6 @@ fn input_dependent_extents(function: &rumoca_core::Function) -> HashMap<VarName,
             dependent.insert(VarName::new(&param.name));
         }
     }
-    let inputs: HashSet<&str> = function
-        .inputs
-        .iter()
-        .map(|input| input.name.as_str())
-        .collect();
     function
         .inputs
         .iter()
@@ -123,7 +118,7 @@ fn input_dependent_extents(function: &rumoca_core::Function) -> HashMap<VarName,
                 .iter()
                 .map(|extent| match extent {
                     rumoca_core::Subscript::Index { .. } => false,
-                    rumoca_core::Subscript::Colon { .. } => inputs.contains(param.name.as_str()),
+                    rumoca_core::Subscript::Colon { .. } => true,
                     rumoca_core::Subscript::Expr { expr, .. } => reads_any(expr, &dependent),
                 })
                 .collect();
@@ -134,7 +129,7 @@ fn input_dependent_extents(function: &rumoca_core::Function) -> HashMap<VarName,
 
 /// Whether a dead-arm mismatch is exempt: the target is a whole declared
 /// variable, the ranks agree, and every extent pair that disagrees has a target
-/// extent that depends on a function input.
+/// extent that can vary with the assignment or specialization.
 fn exempt_in_dead_arm(
     component: &rumoca_core::ComponentReference,
     target: &ValueShape,
@@ -223,7 +218,7 @@ fn check_statement(
                 cond_blocks,
                 shapes,
             );
-            let proven_dead = selected.map(|_| input_dependent_extents(context.function));
+            let proven_dead = selected.map(|_| flexible_extents(context.function));
             let arm_mode = |arm: Option<usize>| match (&selected, &proven_dead) {
                 (Some(selected), Some(extents)) if *selected != arm => Some(extents),
                 _ => dead,

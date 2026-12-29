@@ -145,6 +145,149 @@ fn simulate_section(source: &str) -> rumoca_sim::SimResult {
 }
 
 #[test]
+fn an_initial_guard_seeds_discrete_values_for_later_statements_and_events() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer address(start = 1, fixed = true);
+  Integer memory[2](each start = 0, each fixed = true);
+  Integer readback(start = 0, fixed = true);
+algorithm
+  if initial() then
+    memory := {1,2};
+  end if;
+  if time >= 0.25 then
+    address := 2;
+    if address > 1 then
+      memory[address] := address + 10;
+    end if;
+    address := 1;
+  end if;
+  readback := memory[2];
+end Probe;
+"#,
+    );
+    assert!(column(&result, "address").iter().all(|&v| v == 1.0));
+    assert!(column(&result, "memory[1]").iter().all(|&v| v == 1.0));
+    let second = column(&result, "memory[2]");
+    assert_eq!(column(&result, "readback"), second);
+    assert_eq!(second.first(), Some(&2.0));
+    assert_eq!(second.last(), Some(&12.0));
+    for (&time, &value) in result.times.iter().zip(second) {
+        assert_eq!(value, if time < 0.25 { 2.0 } else { 12.0 });
+    }
+}
+
+#[test]
+fn a_nested_if_uses_the_reaching_value_for_its_guard_and_index() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer address(start = 1, fixed = true);
+  Integer memory[2](each start = 0, each fixed = true);
+algorithm
+  if sample(0.125, 0.25) then
+    address := 2;
+    if address > 1 then
+      memory[address] := address + 10;
+    end if;
+    address := 1;
+  end if;
+end Probe;
+"#,
+    );
+    assert!(column(&result, "address").iter().all(|&v| v == 1.0));
+    assert!(column(&result, "memory[1]").iter().all(|&v| v == 0.0));
+    assert_eq!(column(&result, "memory[2]").last(), Some(&12.0));
+}
+
+#[test]
+fn a_section_guard_observes_the_reaching_assignment_before_a_rewrite() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer address(start = 1, fixed = true);
+  Integer value(start = 0, fixed = true);
+algorithm
+  if initial() then
+    value := 3;
+  end if;
+  address := if time >= 0.25 then 2 else 1;
+  if address == 2 then
+    value := 5;
+  elseif address == 1 then
+    value := 4;
+  end if;
+  address := 3;
+end Probe;
+"#,
+    );
+    assert!(column(&result, "address").iter().all(|&v| v == 3.0));
+    for (&time, &value) in result.times.iter().zip(column(&result, "value")) {
+        assert_eq!(value, if time >= 0.25 { 5.0 } else { 4.0 }, "t={time}");
+    }
+}
+
+#[test]
+fn a_compound_section_guard_keeps_its_time_event_and_reaching_value() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer address(start = 1, fixed = true);
+  Integer value(start = 0, fixed = true);
+algorithm
+  if initial() then
+    value := 3;
+  end if;
+  address := 2;
+  if address == 2 and time >= 0.25 then
+    value := 5;
+  elseif address == 1 then
+    value := 4;
+  end if;
+  address := 1;
+end Probe;
+"#,
+    );
+    assert!(column(&result, "address").iter().all(|&v| v == 1.0));
+    for (&time, &value) in result.times.iter().zip(column(&result, "value")) {
+        assert_eq!(value, if time >= 0.25 { 5.0 } else { 3.0 }, "t={time}");
+    }
+}
+
+#[test]
+fn an_event_only_if_cannot_observe_an_intermediate_write() {
+    let source = r#"
+model Probe
+  Integer address(start = 1, fixed = true);
+  Integer value(start = 0, fixed = true);
+algorithm
+  if sample(0.125, 0.25) then
+    address := 2;
+    if change(address) then
+      value := address;
+    end if;
+    address := 1;
+  end if;
+end Probe;
+"#;
+    assert_refusal(source, "sequential read of `address`");
+    let through_call = source
+        .replace(
+            "model Probe",
+            "function enabled
+  input Integer index;
+  output Boolean active;
+algorithm
+  active := index > 1;
+end enabled;
+model Probe",
+        )
+        .replace("change(address)", "enabled(address)");
+    assert_refusal(&through_call, "sequential read of `address`");
+}
+
+#[test]
 fn a_sampled_array_write_uses_the_tick_just_assigned() {
     let result = simulate_section(
         r#"
@@ -318,6 +461,104 @@ end Probe;
 }
 
 #[test]
+fn a_discrete_read_after_write_uses_the_word_at_the_assignment() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer word(start=0, fixed=true);
+  Integer mem(start=0, fixed=true);
+  Integer outputWord(start=0, fixed=true);
+algorithm
+  if initial() then
+    mem := 2;
+  end if;
+  if time >= 0.25 then
+    word := 11;
+    mem := word;
+  end if;
+  word := mem;
+  outputWord := word;
+end Probe;
+"#,
+    );
+    for name in ["mem", "word", "outputWord"] {
+        let data = column(&result, name);
+        assert_eq!((data[0], data.last()), (2., Some(&11.)), "{name}");
+    }
+}
+
+#[test]
+fn reassigning_a_temporary_does_not_change_an_earlier_use() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer x;
+  Integer y;
+algorithm
+  x := if time >= 0.25 then 1 else 2;
+  y := x + 5;
+  x := 10*y;
+end Probe;
+"#,
+    );
+    let x = column(&result, "x");
+    let y = column(&result, "y");
+    assert_eq!((x[0], y[0]), (70., 7.));
+    assert_eq!((x.last(), y.last()), (Some(&60.), Some(&6.)));
+}
+
+#[test]
+fn a_cycle_through_an_external_equation_remains_a_current_read() {
+    let source = r#"
+model Probe
+  Integer word(start=0, fixed=true);
+  Integer mem(start=0, fixed=true);
+  Integer outputWord(start=0, fixed=true);
+  Integer other = mem;
+algorithm
+  if initial() then
+    mem := 2;
+  end if;
+  if time >= 0.25 then
+    word := other + 1;
+    mem := word;
+  end if;
+  word := mem;
+  outputWord := word;
+end Probe;
+"#;
+    assert_refusal(source, "current-value dependency cycle");
+}
+
+#[test]
+fn a_true_if_keeps_reading_new_values_while_a_when_holds_its_sample() {
+    for (keyword, expected) in [("if", 12.), ("when", 3.)] {
+        let result = simulate_section(&format!(
+            r#"
+model Probe
+  Integer memory(start=1, fixed=true);
+  Integer readback(start=-1, fixed=true);
+algorithm
+  if initial() then
+    memory := 2;
+  end if;
+  if time >= 0.25 then
+    memory := 11;
+  end if;
+  {keyword} time >= 0.125 then
+    readback := memory + 1;
+  end {keyword};
+end Probe;
+"#,
+        ));
+        let values = column(&result, "readback");
+        assert_eq!(values[0], -1.);
+        assert!(values.contains(&3.));
+        assert_eq!(values.last(), Some(&expected), "{keyword}");
+    }
+}
+
+#[test]
 fn a_discrete_assignment_sequence_publishes_both_final_values() {
     let result = simulate_section(
         r#"
@@ -338,6 +579,45 @@ end Probe;
     for (&x, &y) in x.iter().zip(y) {
         assert_eq!(y, x + 5.0);
     }
+}
+
+#[test]
+fn all_paths_of_a_discrete_section_supply_the_following_read() {
+    let source = r#"
+model Probe
+  Integer address;
+  Integer value;
+  Integer copy;
+algorithm
+  address := if time >= 0.25 then 2 else 1;
+  if address == 2 then
+    value := 5;
+  elseif address == 1 then
+    value := 4;
+  else
+    value := 0;
+  end if;
+  copy := 2*value;
+  address := 3;
+end Probe;
+"#;
+    let result = simulate_section(source);
+    assert!(column(&result, "address").iter().all(|&v| v == 3.0));
+    for ((&t, &v), &copy) in result
+        .times
+        .iter()
+        .zip(column(&result, "value"))
+        .zip(column(&result, "copy"))
+    {
+        assert_eq!(v, if t >= 0.25 { 5.0 } else { 4.0 }, "t={t}");
+        assert_eq!(copy, 2.0 * v, "t={t}");
+    }
+    let missing = source.replace("  else\n    value := 0;\n", "");
+    assert_refusal(&missing, "multi-output algorithm");
+    let early_read = source.replace("elseif address == 1", "elseif value == 1");
+    assert_refusal(&early_read, "multi-output algorithm");
+    let missing_arm = source.replace("    value := 4;", "    copy := 4;");
+    assert_refusal(&missing_arm, "multi-output algorithm");
 }
 
 #[test]

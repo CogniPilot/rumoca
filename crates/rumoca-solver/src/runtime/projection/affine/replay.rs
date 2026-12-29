@@ -9,11 +9,57 @@ use crate::runtime::execution_inputs::{ExecutionInputs, Extent};
 pub(super) struct AffineReplay {
     reads: ExecutionInputs,
     extent: Extent,
+    // A step's endpoint can be queried again after a midpoint evaluation.
+    current: Snapshot,
+    previous: Snapshot,
+}
+
+#[derive(Clone)]
+struct Snapshot {
     inputs: Vec<f64>,
     time: u64,
     /// Only a successful solve at this tolerance publishes the snapshot.
     certified_at: Option<u64>,
-    solution: Vec<f64>,
+    solution: Solution,
+}
+
+/// The latest Jacobian can belong to the other point. Keep the free
+/// columns of this origin with its solution, independently of the guess.
+#[derive(Clone)]
+pub(super) struct Solution {
+    values: Vec<f64>,
+    free: Vec<usize>,
+}
+
+impl Solution {
+    pub(super) fn restore(
+        &self,
+        candidate: &mut [f64],
+        block: &solve::AlgebraicProjectionBlock,
+        incoming: &[f64],
+    ) {
+        super::super::restore_block_values(candidate, &block.y_indices, &self.values);
+        super::keep_undetermined(&self.free, candidate, block, incoming);
+    }
+}
+
+impl Snapshot {
+    fn new(packed: usize, width: usize) -> Option<Self> {
+        let mut inputs = Vec::new();
+        inputs.try_reserve_exact(packed).ok()?;
+        inputs.resize(packed, 0.0);
+        let mut values = Vec::new();
+        values.try_reserve_exact(width).ok()?;
+        Some(Self {
+            inputs,
+            time: 0,
+            certified_at: None,
+            solution: Solution {
+                values,
+                free: Vec::new(),
+            },
+        })
+    }
 }
 
 impl AffineWorkspace {
@@ -23,19 +69,13 @@ impl AffineWorkspace {
     ) -> Option<Box<Self>> {
         let mut extent = Extent::default();
         let reads = ExecutionInputs::for_block(programs, &mut extent)?;
-        let mut inputs = Vec::new();
-        inputs.try_reserve_exact(extent.packed).ok()?;
-        inputs.resize(extent.packed, 0.0);
-        let mut solution = Vec::new();
-        solution.try_reserve_exact(block.y_indices.len()).ok()?;
+        let snapshot = || Snapshot::new(extent.packed, block.y_indices.len());
         Some(Box::new(Self {
             replay: Some(AffineReplay {
+                current: snapshot()?,
+                previous: snapshot()?,
                 reads,
                 extent,
-                inputs,
-                time: 0,
-                certified_at: None,
-                solution,
             }),
             ..Self::default()
         }))
@@ -43,43 +83,67 @@ impl AffineWorkspace {
 }
 
 impl AffineReplay {
-    /// Take the receipt before checking inputs. A fault, a declined
-    /// solve or an untracked call all leave this snapshot unpublished.
+    /// A fault, a declined solve or an untracked call revokes both entries.
+    /// Only a successful commit can publish the new pair.
     pub(super) fn begin(&mut self, y: &[f64], p: &[f64], t: f64, tol: f64) -> Option<Attempt<'_>> {
-        let previous = self.certified_at.take();
         if !self.extent.fits(y, p) || rumoca_eval_solve::nan_trace::nan_trace_enabled() {
+            self.current.certified_at = None;
+            self.previous.certified_at = None;
             return None;
         }
-        let changed = self.reads.update((y, p, t), self.time, &mut self.inputs);
-        self.time = t.to_bits();
         let tolerance = tol.to_bits();
-        if !changed && previous == Some(tolerance) {
-            self.certified_at = previous;
-            return Some(Attempt::Reuse(&self.solution));
+        let point = (y, p, t);
+        if self.current.certified_at == Some(tolerance)
+            && self
+                .reads
+                .matches(point, self.current.time, &self.current.inputs)
+        {
+            return Some(Attempt::Reuse(&self.current.solution));
         }
+        std::mem::swap(&mut self.current, &mut self.previous);
+        let changed = self
+            .reads
+            .update(point, self.current.time, &mut self.current.inputs);
+        self.current.time = t.to_bits();
+        if !changed && self.current.certified_at == Some(tolerance) {
+            return Some(Attempt::Reuse(&self.current.solution));
+        }
+        self.current.certified_at = None;
+        let previous = self.previous.certified_at.take();
         Some(Attempt::Solve(Pending {
             replay: self,
             tolerance,
+            previous,
         }))
     }
 }
 
 pub(super) enum Attempt<'a> {
-    Reuse(&'a [f64]),
+    Reuse(&'a Solution),
     Solve(Pending<'a>),
 }
 
 pub(super) struct Pending<'a> {
     replay: &'a mut AffineReplay,
     tolerance: u64,
+    previous: Option<u64>,
 }
 
 impl Pending<'_> {
-    pub(super) fn commit(self, candidate: &[f64], block: &solve::AlgebraicProjectionBlock) {
-        self.replay.solution.clear();
-        self.replay
-            .solution
+    pub(super) fn commit(
+        self,
+        candidate: &[f64],
+        block: &solve::AlgebraicProjectionBlock,
+        free: &[usize],
+    ) {
+        let solution = &mut self.replay.current.solution;
+        solution.values.clear();
+        solution
+            .values
             .extend(block.y_indices.iter().map(|&i| candidate[i]));
-        self.replay.certified_at = Some(self.tolerance);
+        solution.free.clear();
+        solution.free.extend_from_slice(free);
+        self.replay.current.certified_at = Some(self.tolerance);
+        self.replay.previous.certified_at = self.previous;
     }
 }

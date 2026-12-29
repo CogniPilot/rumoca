@@ -107,11 +107,11 @@ pub(super) use expression_events::{
 pub(super) use expression_semi_linear::SemiLinearRules;
 use expression_semi_linear::analyze_semi_linear_rules;
 use expression_validation::{
-    PreContext, validate_expression, validate_expression_in_context_with_literals,
-    validate_expression_scoped_with_record_array_fields, validate_model_algorithm_expression,
-    validate_model_algorithm_range, validate_model_expression_with_record_array_fields,
-    validate_specialized_expression, validate_specialized_subscripts, validate_subscripts_scoped,
-    validate_when_expression, when_body_context,
+    ExpressionValidator, PreContext, validate_expression,
+    validate_expression_in_context_with_literals,
+    validate_expression_scoped_with_record_array_fields,
+    validate_model_expression_with_record_array_fields, validate_specialized_expression,
+    validate_specialized_subscripts, validate_when_expression, when_body_context,
 };
 use fixed_loops::{IndexBinding, fixed_range, range_values};
 pub use folded_guards::StructuralSelection;
@@ -132,6 +132,7 @@ pub(super) use function_definitions::FunctionValueSeed;
 use function_definitions::{FunctionDefinitions, PathPartialAdmission};
 use function_externals::validate_external_function;
 pub(super) use function_externals::{ExternalArgumentPlan, ExternalFunctionPlan};
+pub(super) use function_impurity::expression_is_repeatable;
 use function_impurity::validate_impure_call_contexts;
 pub(super) use function_loops::flattened_function_loop_source;
 use function_loops::{subscript_is_binder, validate_function_loop};
@@ -152,6 +153,7 @@ use function_returns::{
 pub(super) use function_value_types::record_field_projections;
 use function_value_types::record_field_roots;
 use function_value_types::validate_function_value_type;
+pub(super) use guard_facts::Relation as GuardRelation;
 pub(super) use history_operators::HistoryOperatorPlans;
 use history_operators::analyze_history_operators;
 pub(super) use initial_algorithms::InitialDefinitions;
@@ -230,7 +232,6 @@ pub(super) struct Analysis {
     pub(super) initial_discrete_families: HashSet<usize>,
     pub(super) initial_parameter_equations:
         Vec<initial_parameter_equations::InitialParameterEquation>,
-    pub(super) sample_lattices: Vec<(Span, PeriodicClockSchedule)>,
     pub(super) expression_events: ExpressionEventPlans,
     /// Exact scalar Boolean aliases of MLS §3.7.5 `sample(start, interval)`.
     ///
@@ -876,7 +877,7 @@ fn analyze_with_bindings(
         initial_multi_output_equations: &multi_output_equations.initialization,
         record_equations: &record_equations,
     })?;
-    let (mut sample_lattices, model_algorithm_plans) = analyze_event_algorithms(
+    let model_algorithm_plans = analyze_event_algorithms(
         flat,
         &roles,
         &expression_roles,
@@ -912,7 +913,6 @@ fn analyze_with_bindings(
         &states,
         &constants,
         &current_equations,
-        &mut sample_lattices,
     )?;
     let balance = analyze_source_balance(SourceBalanceAnalysisInput {
         flat,
@@ -949,7 +949,6 @@ fn analyze_with_bindings(
         initial_discrete_families: claimed_initial_families(flat, &initial.discrete_equation_rows),
         initial_discrete_equation_rows: initial.discrete_equation_rows,
         initial_parameter_equations: initial.parameter_equations,
-        sample_lattices,
         expression_events,
         sample_alias_schedules,
         clock_plans: clocks.plans,
@@ -1250,10 +1249,8 @@ fn analyze_initial_owners(
     states: &HashSet<VarName>,
     constants: &EvalContext,
     current_equations: &CurrentEquations<'_>,
-    sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<InitialOwners, ToDaeError> {
-    let mut algorithms =
-        analyze_initial_algorithm_owners(flat, assertions, states, constants, sample_lattices)?;
+    let mut algorithms = analyze_initial_algorithm_owners(flat, assertions, states, constants)?;
     // A definition can read an enumeration literal, just as an initial
     // algorithm can. Only the expression scope contains those declarations.
     let discrete_equation_rows = claim_initial_discrete_equations(
@@ -1270,8 +1267,6 @@ fn analyze_initial_owners(
     })
 }
 
-type EventAlgorithmAnalysis = (Vec<(Span, PeriodicClockSchedule)>, Vec<ModelAlgorithmPlan>);
-
 fn analyze_event_algorithms(
     flat: &flat::Model,
     roles: &HashMap<VarName, PlannedRole>,
@@ -1279,8 +1274,7 @@ fn analyze_event_algorithms(
     states: &HashSet<VarName>,
     constants: &EvalContext,
     function_shapes: &FunctionShapeAnalysis,
-) -> Result<EventAlgorithmAnalysis, ToDaeError> {
-    let mut sample_lattices = Vec::new();
+) -> Result<Vec<ModelAlgorithmPlan>, ToDaeError> {
     validate_when_chains(
         flat,
         roles,
@@ -1288,18 +1282,15 @@ fn analyze_event_algorithms(
         states,
         constants,
         function_shapes.model_values(),
-        &mut sample_lattices,
     )?;
-    let plans = analyze_model_algorithms(
+    analyze_model_algorithms(
         flat,
         roles,
         expression_roles,
         states,
         constants,
         function_shapes,
-        &mut sample_lattices,
-    )?;
-    Ok((sample_lattices, plans))
+    )
 }
 
 fn validate_source_model(flat: &flat::Model) -> Result<(), ToDaeError> {
@@ -1354,7 +1345,6 @@ fn analyze_model_algorithms(
     states: &HashSet<VarName>,
     constants: &EvalContext,
     function_shapes: &FunctionShapeAnalysis,
-    sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<Vec<ModelAlgorithmPlan>, ToDaeError> {
     let mut analyze_section = |algorithm: &flat::Algorithm| {
         validate_model_algorithm(
@@ -1364,7 +1354,6 @@ fn analyze_model_algorithms(
             states,
             function_shapes.model_values(),
             constants,
-            sample_lattices,
         )?;
         analyze_model_algorithm(flat, algorithm, roles, function_shapes)
     };
@@ -1580,7 +1569,6 @@ fn analyze_initial_algorithm_owners(
     assertion_scope: AssertionScope<'_>,
     states: &HashSet<VarName>,
     constants: &EvalContext,
-    sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<InitialAlgorithmAnalysis, ToDaeError> {
     // The replay reads initialization values, where MLS §4.9.5 makes an
     // enumeration literal an ordinary value, so it takes the expression roles.
@@ -1599,7 +1587,6 @@ fn analyze_initial_algorithm_owners(
         assertion_scope,
         states,
         constants,
-        sample_lattices,
     )?;
     Ok(initial_algorithms)
 }
@@ -1621,7 +1608,6 @@ fn validate_assertions<'flat>(
     scope: AssertionScope<'_>,
     states: &HashSet<VarName>,
     constants: &EvalContext,
-    sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<(), ToDaeError> {
     for assertion in assertions {
         require_span(assertion.span, "assert equation")?;
@@ -1631,7 +1617,6 @@ fn validate_assertions<'flat>(
             scope.roles,
             states,
             constants,
-            sample_lattices,
             scope.enumeration_literals,
         )?;
         validate_expression(

@@ -47,6 +47,7 @@
 //! what about it has no owner. A missing capability is reported, never
 //! replaced by a guess.
 
+use super::super::function_impurity::call_is_repeatable;
 use super::*;
 
 /// A zero-output statement call whose callee the Flat function table collected.
@@ -61,6 +62,20 @@ impl<'flat> CheckingCall<'flat> {
     /// The collected callee.
     pub(in crate::construction::analysis) fn function(&self) -> &'flat rumoca_core::Function {
         self.function
+    }
+
+    /// Function bodies are replayed before specialization discovery. The
+    /// substituted body can therefore retain expression calls, provided that
+    /// duplicating or discarding their results cannot repeat a foreign effect.
+    pub(in crate::construction::analysis) fn replay_in_function(
+        &self,
+        constants: &EvalContext,
+    ) -> Option<Vec<rumoca_core::Statement>> {
+        reject_unsupported_checking_call(self).ok()?;
+        if !call_is_repeatable(self.flat, self.function, self.arguments) {
+            return None;
+        }
+        replay(self, constants, CallDiscovery::Pending).ok()
     }
 }
 
@@ -220,8 +235,23 @@ pub(in crate::construction::analysis) fn expand_checking_call(
     call: &CheckingCall<'_>,
     constants: &EvalContext,
 ) -> Result<Vec<rumoca_core::Statement>, ToDaeError> {
+    replay(call, constants, CallDiscovery::Complete)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CallDiscovery {
+    Pending,
+    Complete,
+}
+
+fn replay(
+    call: &CheckingCall<'_>,
+    constants: &EvalContext,
+    discovery: CallDiscovery,
+) -> Result<Vec<rumoca_core::Statement>, ToDaeError> {
     let mut frame = Frame {
         call,
+        discovery,
         constants,
         values: HashMap::new(),
     };
@@ -256,6 +286,7 @@ pub(in crate::construction::analysis) fn expand_checking_call(
 
 /// One call frame: every name the body may read, bound to its exact value.
 struct Frame<'call> {
+    discovery: CallDiscovery,
     call: &'call CheckingCall<'call>,
     constants: &'call EvalContext,
     values: HashMap<VarName, Expression>,
@@ -460,6 +491,7 @@ impl Frame<'_> {
     fn substitute(&mut self, expression: &Expression) -> Result<Expression, ToDaeError> {
         let mut binding = FrameSubstitution {
             call: self.call,
+            discovery: self.discovery,
             values: &self.values,
             error: None,
         };
@@ -473,6 +505,7 @@ impl Frame<'_> {
 
 /// Replace every name the body reads with the value the frame bound it to.
 struct FrameSubstitution<'frame> {
+    discovery: CallDiscovery,
     call: &'frame CheckingCall<'frame>,
     values: &'frame HashMap<VarName, Expression>,
     error: Option<ToDaeError>,
@@ -489,10 +522,9 @@ impl ExpressionRewriter for FrameSubstitution<'_> {
     ) -> rumoca_core::Expression {
         rumoca_core::Expression::CallResult { id, span }
     }
-    /// A checking call's body reaches the DAE only as the assertions it
-    /// raises, so no specialization of it is selected and no callee inside it
-    /// is discovered. A call in one of its expressions would therefore reach
-    /// lowering without a resolved callee, so it is named here instead.
+    /// Once discovery is complete, a callee inside the checking body has no
+    /// specialization. Earlier replay preserves the resolved instance and
+    /// substitutes its arguments in the same frame as its enclosing check.
     fn walk_function_call_expression(
         &mut self,
         name: &rumoca_core::Reference,
@@ -500,17 +532,19 @@ impl ExpressionRewriter for FrameSubstitution<'_> {
         is_constructor: bool,
         span: Span,
     ) -> Expression {
-        self.error.get_or_insert_with(|| {
-            rejected(
-                self.call,
-                format!(
-                    "`{}` calls `{}` while checking; a checking call's expressions are accepted \
-                     as operators and predefined functions alone",
-                    self.call.function.name,
-                    name.var_name()
-                ),
-            )
-        });
+        if self.discovery == CallDiscovery::Complete {
+            self.error.get_or_insert_with(|| {
+                rejected(
+                    self.call,
+                    format!(
+                        "`{}` calls `{}` while checking; a checking call's expressions are accepted \
+                         as operators and predefined functions alone",
+                        self.call.function.name,
+                        name.var_name()
+                    ),
+                )
+            });
+        }
         Expression::FunctionCall {
             name: name.clone(),
             args: self.rewrite_expressions(args),
