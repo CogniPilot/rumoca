@@ -7,14 +7,8 @@ use super::*;
 /// Name of the component an extends modification modifies, when a redeclaration
 /// appears anywhere inside that modification (MLS §7.3).
 ///
-/// `extends Wrap(h(redeclare C a[2]))` carries the redeclaration one level down:
-/// the extends modification itself is an ordinary modification of `h`, and the
-/// redeclare flag lives on the nested class-modification argument.
-/// [`collect_redeclarations`] only reads redeclarations written directly on an
-/// extends modification, so for this nested form neither the redeclared type nor
-/// its dimensions are consumed. The enclosing component `h` is what must be
-/// recorded — everything instantiated beneath it inherits the dropped
-/// dimensions.
+/// In `extends Wrap(h(redeclare C a[2]))` the outer argument selects
+/// `h`. Its nested redeclaration is applied in the occurrence of `h`.
 pub(super) fn enclosing_component_of_nested_redeclare(
     modification: &ast::ExtendModification,
 ) -> Option<&str> {
@@ -124,72 +118,52 @@ fn collect_redeclarations(
     let mut redeclared_components: IndexSet<String> = IndexSet::new();
     let mut replaced = IndexSet::new();
     let mut finals = IndexSet::new();
-    let mut validation_error: Option<Box<InstantiateError>> = None;
 
-    walk_extend_modifications(extend, |modification| {
-        // MLS §7.3: a redeclaration may sit *inside* an ordinary component
-        // modification of the extends clause — `extends Wrap(h(redeclare C
-        // a[2]))` modifies `h` and redeclares `h.a`. Only the outer `h(...)`
-        // reaches this walk, so the redeclaration is recorded against `h`, the
-        // enclosing component whose subtree inherits the dropped dimensions.
+    for modification in &extend.modifications {
         if !modification.redeclare
             && let Some(enclosing) = enclosing_component_of_nested_redeclare(modification)
-            && element(enclosing).is_some()
         {
-            redeclared_components.insert(enclosing.to_string());
+            if element(enclosing).is_some() {
+                redeclared_components.insert(enclosing.to_string());
+            } else if find_nested_class_in_hierarchy(tree, class, enclosing).is_none() {
+                let span = redeclare_target_span(tree, enclosing, modification, extend_span)?;
+                return Err(Box::new(InstantiateError::invalid_mod_path(
+                    enclosing.to_owned(),
+                    span,
+                )));
+            }
+            continue;
         }
         let Some((target_name, _value_expr)) = redeclare_target_value(modification) else {
-            return;
+            continue;
         };
-        if validation_error.is_some() {
-            return;
-        }
         let target_name_owned = target_name.to_string();
         let new_type = extract_redeclare_type_qualified(&modification.expr, tree);
-        let span = match redeclare_target_span(tree, &target_name_owned, modification, extend_span)
-        {
-            Ok(span) => span,
-            Err(err) => {
-                validation_error = Some(err);
-                return;
-            }
-        };
-        let Some(component) = element(&target_name_owned) else {
-            if let Err(err) = check_class_redeclaration(
+        let span = redeclare_target_span(tree, target_name, modification, extend_span)?;
+        let Some(component) = element(target_name) else {
+            check_class_redeclaration(
                 tree,
                 class,
-                &target_name_owned,
+                target_name,
                 new_type.as_deref(),
                 modification,
                 span,
-            ) {
-                validation_error = Some(err);
-            }
-            return;
+            )?;
+            continue;
         };
 
         // MLS 3.7 §5.6.1.4: an element an earlier extends clause brought too
         // is one element of the merged class. Redeclaring it through this
         // clause alone would give that name two different declarations.
         if clause.earlier.contains(&target_name_owned) {
-            validation_error = Some(Box::new(InstantiateError::conflicting_inheritance(
-                target_name_owned.clone(),
+            return Err(Box::new(InstantiateError::conflicting_inheritance(
+                target_name_owned,
                 "previous base",
                 extend.base_name.to_string(),
                 span,
             )));
-            return;
         }
-        if let Err(err) = validate_redeclaration(
-            tree,
-            component,
-            &target_name_owned,
-            new_type.as_deref(),
-            span,
-        ) {
-            validation_error = Some(err);
-            return;
-        }
+        validate_redeclaration(tree, component, target_name, new_type.as_deref(), span)?;
 
         redeclared_components.insert(target_name_owned.clone());
         replaced.insert(target_name_owned.clone());
@@ -211,10 +185,6 @@ fn collect_redeclarations(
         if let Some(new_type_name) = new_type {
             redeclare_types.insert(target_name_owned, new_type_name);
         }
-    });
-
-    if let Some(err) = validation_error {
-        return Err(err);
     }
 
     Ok(CollectedRedeclarations {

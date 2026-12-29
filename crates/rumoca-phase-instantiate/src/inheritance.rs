@@ -54,7 +54,7 @@ use duplicate_identity::{
 use extends_redeclarations::*;
 use nested_modifications::merge_nested_extends_modifications;
 pub(crate) use nested_modifications::{
-    insert_nested_modification, preserve_nested_source_argument,
+    insert_nested_modification, preserve_nested_source_argument, source_index,
 };
 use redeclaration::*;
 

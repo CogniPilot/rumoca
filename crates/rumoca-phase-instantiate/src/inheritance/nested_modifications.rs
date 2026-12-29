@@ -36,11 +36,24 @@ pub(super) fn merge_nested_extends_modifications(
             Some(first) if target.components.contains_key(first) => first.to_string(),
             _ => target_name,
         };
-        let nested_prefix: String = path
-            .skip_while(|part| *part != target_name)
-            .skip(1)
-            .map(|part| format!("{part}."))
-            .collect();
+        let expanded = if modification.redeclare {
+            None
+        } else {
+            path.clone()
+                .position(|part| part == target_name)
+                .and_then(|start| {
+                    crate::component_redeclarations::nested_redeclaration_path(nested, start)
+                })
+        };
+        let nested = expanded.as_ref().unwrap_or(nested);
+        let nested_prefix = if expanded.is_some() {
+            String::new()
+        } else {
+            path.skip_while(|part| *part != target_name)
+                .skip(1)
+                .map(|part| format!("{part}."))
+                .collect()
+        };
         let Some(comp) = target.components.get_mut(&target_name) else {
             continue;
         };
@@ -63,14 +76,10 @@ pub(super) fn merge_nested_extends_modifications(
             let each = modification.each || each_flags.get(index).copied().unwrap_or(false);
             let final_ = modification.final_ || final_flags.get(index).copied().unwrap_or(false);
             insert_nested_modification(tree, comp, &nested_prefix, nested_mod, each, final_)?;
-            if nested_prefix.is_empty() && redeclare_flags.get(index).copied().unwrap_or(false) {
-                preserve_nested_source_argument(
-                    comp,
-                    nested_mod,
-                    each,
-                    final_,
-                    redeclare_flags.get(index).copied().unwrap_or(false),
-                );
+            let redeclare = redeclare_flags.get(index).copied().unwrap_or(false);
+            if nested_prefix.is_empty() && (redeclare || expression_contains_redeclare(nested_mod))
+            {
+                preserve_nested_source_argument(comp, nested_mod, each, final_, redeclare);
             }
         }
     }
@@ -102,6 +111,22 @@ fn extend_nested_target_modifications<'a>(
         )),
         _ => None,
     }
+}
+
+pub(crate) fn source_index(component: &ast::Component, target: &str) -> Option<usize> {
+    component.source_modifications.iter().position(|argument| {
+        argument
+            .modification_target()
+            .is_some_and(|name| name.to_string() == target)
+    })
+}
+
+fn redeclared(component: &ast::Component, index: usize) -> bool {
+    component
+        .source_modification_redeclare_flags
+        .get(index)
+        .copied()
+        .unwrap_or(false)
 }
 
 /// Preserve nested modifier values and their MLS §7.2.5/7.2.6 prefixes together.
@@ -137,6 +162,11 @@ pub(crate) fn insert_nested_modification(
         let class = comp.type_def_id.and_then(|id| tree.get_class_by_def_id(id));
         let refused = if comp.final_attributes.contains(&name) {
             Some(ast::MergeRefusal::Final(name.clone()))
+        } else if matches!(lower, ast::Expression::ComponentReference(_))
+            && source_index(comp, &name).is_some_and(|index| redeclared(comp, index))
+        {
+            // A bare replacement states the type alone, with no value to merge.
+            None
         } else {
             merge_element_modifier(tree, class, &name, &mut stated, lower)
         };
@@ -165,21 +195,25 @@ pub(crate) fn preserve_nested_source_argument(
     redeclare: bool,
 ) {
     let target = argument.modification_target().map(ToString::to_string);
-    let existing = target.as_ref().and_then(|target| {
-        comp.source_modifications.iter().position(|previous| {
-            previous
-                .modification_target()
-                .map(ToString::to_string)
-                .as_ref()
-                == Some(target)
-        })
-    });
+    let existing = target.as_ref().and_then(|name| source_index(comp, name));
+    let mut redeclare = redeclare;
     let count = comp.source_modifications.len();
     let index = existing.unwrap_or(count);
     if index == count {
         comp.source_modifications.push(argument.clone());
     } else {
-        comp.source_modifications[index] = argument.clone();
+        // A nested modifier can add a selection to one sibling while
+        // retaining a different sibling's selection from the lower layer.
+        let merged = target
+            .as_ref()
+            .filter(|_| !redeclare)
+            .and_then(|target| comp.modifications.get(target))
+            .filter(|merged| expression_contains_redeclare(merged));
+        let mut stated = merged.unwrap_or(argument).clone();
+        if !redeclare && redeclared(comp, index) {
+            redeclare = stated.retain_redeclared_type(&comp.source_modifications[index]);
+        }
+        comp.source_modifications[index] = stated;
     }
     for (flags, value) in [
         (&mut comp.source_modification_each_flags, each),

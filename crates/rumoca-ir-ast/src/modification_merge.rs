@@ -84,6 +84,68 @@ impl Expression {
         }
     }
 
+    /// Apply `c(k = 9)` to `redeclare T c(...)` by keeping the selected
+    /// type and its binding. The caller merges the arguments of the two
+    /// layers. The reference naming `T` is not a value binding (MLS §7.3).
+    pub fn retain_redeclared_type(&mut self, lower: &Self) -> bool {
+        let Self::Modification {
+            target: component,
+            value,
+            span,
+        } = lower
+        else {
+            return false;
+        };
+        let Self::ClassModification {
+            target, binding, ..
+        } = self
+        else {
+            return false;
+        };
+        match value.as_ref() {
+            Self::ComponentReference(class) => *target = class.clone(),
+            Self::ClassModification {
+                target: class,
+                binding: previous,
+                ..
+            } => {
+                *target = class.clone();
+                if binding.is_none() {
+                    *binding = previous.clone();
+                }
+            }
+            _ => return false,
+        }
+        *self = Self::Modification {
+            target: component.clone(),
+            value: Arc::new(self.clone()),
+            span: *span,
+        };
+        true
+    }
+
+    /// Return whether this child inherited its lower layer's redeclaration.
+    /// In that case merge only the selected type's arguments. Its name is
+    /// already part of the selection and must never become a binding.
+    fn merge_child_below(
+        &mut self,
+        lower: &Self,
+        lower_redeclared: bool,
+        path: &mut Vec<String>,
+        classify: &ClassifyNested<'_>,
+    ) -> Result<bool, MergeRefusal> {
+        if !lower_redeclared || !self.retain_redeclared_type(lower) {
+            self.merge_below_at(lower, path, classify)?;
+            return Ok(false);
+        }
+        if let (Some(outer), Some(inner)) =
+            (self.nested_modification_mut(), lower.nested_modification())
+        {
+            merge_arguments_below(outer, inner, path, classify)?;
+        }
+        Ok(true)
+    }
+
     /// Merge `default`, a lower-precedence modification of the same element,
     /// below this one: what this modification states wins, nested arguments
     /// merge argument by argument, and a binding only `default` states is kept.
@@ -350,7 +412,7 @@ fn merge_arguments_below(
     for (index, argument) in lower_modifications.iter().enumerate() {
         let target = argument.modification_target().map(ToString::to_string);
         let existing = target.as_ref().and_then(|target| {
-            modifications.iter_mut().find(|stated| {
+            modifications.iter().position(|stated| {
                 stated
                     .modification_target()
                     .map(ToString::to_string)
@@ -359,15 +421,36 @@ fn merge_arguments_below(
             })
         });
         let name = target.unwrap_or_default();
+        let lower_redeclared = lower_redeclare.get(index).copied().unwrap_or(false);
         match existing {
             Some(_) if lower_final.get(index).copied().unwrap_or(false) => {
                 return Err(MergeRefusal::Final(name).within_path(&path.join(".")));
             }
-            Some(stated) => {
+            Some(slot)
+                if redeclare_flags.get(slot).copied().unwrap_or(false) && !lower_redeclared =>
+            {
+                // A new declaration supersedes the old element's arguments.
+                // Its constraint is applied when the replacement is selected
+                // (§7.3.2). An inner final argument still blocks replacement.
+                if let Some(inner) = argument.nested_modification().and_then(first_final) {
+                    return Err(MergeRefusal::Final(inner)
+                        .within(&name)
+                        .within_path(&path.join(".")));
+                }
+            }
+            Some(slot) => {
                 path.push(name);
-                let merged = stated.merge_below_at(argument, path, classify);
+                let retained = modifications[slot].merge_child_below(
+                    argument,
+                    lower_redeclared,
+                    path,
+                    classify,
+                );
                 path.pop();
-                merged?;
+                if retained? {
+                    redeclare_flags.resize(modifications.len(), false);
+                    redeclare_flags[slot] = true;
+                }
             }
             None => {
                 let count = modifications.len();
@@ -377,7 +460,7 @@ fn merge_arguments_below(
                 modifications.push(argument.clone());
                 each_flags.push(lower_each.get(index).copied().unwrap_or(false));
                 final_flags.push(lower_final.get(index).copied().unwrap_or(false));
-                redeclare_flags.push(lower_redeclare.get(index).copied().unwrap_or(false));
+                redeclare_flags.push(lower_redeclared);
             }
         }
     }

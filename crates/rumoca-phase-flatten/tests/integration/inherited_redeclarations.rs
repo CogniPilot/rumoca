@@ -56,6 +56,86 @@ package Redeclare
   model Nested
     Holder h(b(redeclare Two c));
   end Nested;
+  model Wrapped
+    Holder h;
+  end Wrapped;
+  model WrappedTwice
+    Wrapped innerHolder;
+  end WrappedTwice;
+  model NestedExtends
+    extends Wrapped(h(b(redeclare Two c(k = 8))));
+  end NestedExtends;
+  model DottedExtends
+    extends Wrapped(h.b(redeclare Two c(k = 9)));
+  end DottedExtends;
+  model MixedPath
+    extends WrappedTwice(innerHolder.h(b(redeclare Two c(k = 10))));
+  end MixedPath;
+  model DottedComponent
+    Wrapped w(h.b(redeclare Two c(k = 11)));
+  end DottedComponent;
+  model ReplaceableParent
+    replaceable Base b;
+  end ReplaceableParent;
+  model Extended
+    extends Middle;
+    parameter Real tag = 42;
+  end Extended;
+  model Inline
+    ReplaceableParent h(redeclare Extended b(redeclare Two c(k = 12)));
+  end Inline;
+  model ModifiedPrior
+    ReplaceableParent h(redeclare Extended b(c(k = 14)));
+  end ModifiedPrior;
+  model Fresh
+    extends ModifiedPrior(h(b(redeclare Two c)));
+  end Fresh;
+  model Prior
+    ReplaceableParent h(redeclare Extended b);
+  end Prior;
+  model ModifyPrior
+    extends Prior(h(b(redeclare Two c(k = 13))));
+  end ModifyPrior;
+  model Pair
+    extends Base;
+    replaceable One d constrainedby Part;
+  end Pair;
+  model Both
+    Pair pair;
+  end Both;
+  model Selected
+    Both parent(pair(redeclare Two c(k = 4)));
+  end Selected;
+  model OtherSibling
+    extends Selected(parent(pair(redeclare Three d(k = 6))));
+  end OtherSibling;
+  model MixedModifiers
+    Selected s(parent(pair(c(k = 9), redeclare Three d(k = 7))));
+  end MixedModifiers;
+  model LaterValues
+    Selected s(parent(pair(c(k = 9))));
+  end LaterValues;
+  model First
+    extends Wrapped(h(b(redeclare final Two c)));
+  end First;
+  model AfterFinal
+    extends First(h(b(redeclare Three c)));
+  end AfterFinal;
+  model UnknownComponent
+    Middle b(redeclare Two notThere);
+  end UnknownComponent;
+  model UnknownNested
+    Holder h(b(redeclare Two notThere));
+  end UnknownNested;
+  model UnknownNestedExtends
+    extends Wrapped(h(b(redeclare Two notThere)));
+  end UnknownNestedExtends;
+  model UnknownIntermediate
+    extends Wrapped(h(notThere(redeclare Two c)));
+  end UnknownIntermediate;
+  model UnknownRoot
+    extends Wrapped(notThere(b(redeclare Two c)));
+  end UnknownRoot;
   model UnknownInherited
     extends Middle(redeclare Two notThere);
   end UnknownInherited;
@@ -112,8 +192,7 @@ fn literals(expression: &Expression, found: &mut Vec<f64>) {
     });
 }
 
-/// The constants the model's equations state; each model here has one,
-/// `z = n` of the class `c` is.
+/// The number assigned to each child's z identifies its selected class.
 fn equation_constants(model: &str) -> Vec<f64> {
     let flat = flatten(model).unwrap_or_else(|error| panic!("{model} instantiates: {error:?}"));
     let mut found = Vec::new();
@@ -186,4 +265,75 @@ fn an_inherited_element_that_is_not_replaceable_is_refused_like_a_declared_one()
             Ok(_) => panic!("{model} redeclares an element that is not replaceable"),
         }
     }
+}
+
+#[test]
+fn a_nested_redeclaration_selects_its_type_and_applies_its_modifiers() {
+    for (model, variable, value) in [
+        ("Redeclare.NestedExtends", "h.b.c.k", 8.0),
+        ("Redeclare.DottedExtends", "h.b.c.k", 9.0),
+        ("Redeclare.MixedPath", "innerHolder.h.b.c.k", 10.0),
+        ("Redeclare.DottedComponent", "w.h.b.c.k", 11.0),
+        ("Redeclare.Inline", "h.b.c.k", 12.0),
+        ("Redeclare.ModifyPrior", "h.b.c.k", 13.0),
+        ("Redeclare.Fresh", "h.b.c.k", 5.0),
+    ] {
+        assert_eq!(equation_constants(model), vec![2.0], "{model}");
+        assert_eq!(binding_constants(model, variable), vec![value], "{model}");
+    }
+    for model in ["Redeclare.Inline", "Redeclare.ModifyPrior"] {
+        assert_eq!(binding_constants(model, "h.b.tag"), vec![42.0], "{model}");
+    }
+}
+
+#[test]
+fn modifying_a_sibling_or_a_value_preserves_the_previous_selection() {
+    for (model, root, classes, k) in [
+        ("Redeclare.OtherSibling", "parent", [2.0, 3.0], [4.0, 6.0]),
+        (
+            "Redeclare.MixedModifiers",
+            "s.parent",
+            [2.0, 3.0],
+            [9.0, 7.0],
+        ),
+        ("Redeclare.LaterValues", "s.parent", [2.0, 1.0], [9.0, 0.0]),
+    ] {
+        assert_eq!(equation_constants(model), classes, "{model}");
+        for (name, value) in ["c", "d"].into_iter().zip(k) {
+            let variable = format!("{root}.pair.{name}.k");
+            assert_eq!(
+                binding_constants(model, &variable),
+                vec![value],
+                "{model}: {variable}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_missing_redeclaration_target_reports_the_missing_name_at_any_depth() {
+    for model in [
+        "Redeclare.UnknownComponent",
+        "Redeclare.UnknownNested",
+        "Redeclare.UnknownNestedExtends",
+        "Redeclare.UnknownIntermediate",
+        "Redeclare.UnknownRoot",
+    ] {
+        let error = flatten(model).expect_err("a missing element must be refused");
+        let InstantiateError::InvalidModPath { path, span } = *error else {
+            panic!("{model}: {error:?}");
+        };
+        assert_eq!(path, "notThere", "{model}");
+        assert_eq!(&SOURCE[span.start.0..span.end.0], "notThere", "{model}");
+    }
+}
+
+#[test]
+fn a_nested_final_redeclaration_prevents_a_later_replacement() {
+    assert_eq!(equation_constants("Redeclare.First"), vec![2.0]);
+    let error = flatten("Redeclare.AfterFinal").expect_err("cannot replace a final child");
+    assert!(
+        matches!(*error, InstantiateError::RedeclareFinal { .. }),
+        "{error:?}"
+    );
 }

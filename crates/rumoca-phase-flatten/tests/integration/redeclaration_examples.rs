@@ -228,7 +228,7 @@ const ROWS: &[(&str, Expect)] = &[
         "C2_CompInherited",
         Values(&[("b.c.k", 2.0), ("b.c.tag", 2.0)], &[]),
     ),
-    ("C3_CompNotThere", Refused("ET001")),
+    ("C3_CompNotThere", Refused("InvalidModPath")),
     (
         "C4_CompClassInherited",
         Values(&[("b.c.k", 2.0), ("b.c.tag", 2.0)], &[]),
@@ -238,7 +238,7 @@ const ROWS: &[(&str, Expect)] = &[
         "C6_CompPkgInherited",
         Refused("RedeclareConstraintViolation"),
     ),
-    ("C7_CompClassNotThere", Refused("ET001")),
+    ("C7_CompClassNotThere", Refused("InvalidModPath")),
     (
         "C8_CompNested",
         Values(&[("o.m.c.k", 2.0), ("o.m.c.tag", 2.0)], &[]),
