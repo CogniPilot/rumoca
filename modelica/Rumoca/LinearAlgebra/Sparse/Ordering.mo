@@ -163,7 +163,48 @@ package Ordering "Structural ordering of square compressed-column matrices"
     end for;
   end reverseBreadthFirst;
 
-  function graphOrder "Reverse Cuthill-McKee, retaining input order on a profile tie"
+  function foldColumn "Original column at a position in the order 1,n,2,n-1,..."
+    input Integer position;
+    input Integer n;
+    output Integer column;
+  algorithm
+    column := if 2*div(position,2) == position then n+1-div(position,2) else div(position,2)+1;
+  end foldColumn;
+
+  function narrowerFold "Reduce bandwidth without growing the lower envelope"
+    input Integer first[:];
+    input Integer neighbors[:];
+    input Integer degree[:];
+    input Integer original;
+    output Boolean prefer;
+  protected
+    Integer n = size(degree,1);
+    Integer low, high, width, foldedWidth, profile, gap;
+  algorithm
+    width := 0;
+    foldedWidth := 0;
+    profile := 0;
+    for j in 1:n loop
+      low := j;
+      high := j;
+      for k in max(1,first[j]):min(first[j]+degree[j]-1,size(neighbors,1)) loop
+        low := min(low,neighbors[k]);
+        high := max(high,neighbors[k]);
+      end for;
+      // The folded position of i is min(2*i-1,2*(n+1-i)).
+      // Its minimum over a neighborhood occurs at the low or high end.
+      gap := min(2*j-1,2*(n+1-j))-min(2*low-1,2*(n+1-high));
+      width := max(width,j-low);
+      foldedWidth := max(foldedWidth,gap);
+      profile := profile+gap;
+      if profile > original then
+        break;
+      end if;
+    end for;
+    prefer := profile <= original and foldedWidth < width;
+  end narrowerFold;
+
+  function graphOrder "Reduce the envelope, breaking ties with a strictly narrower fold"
     input Integer colPtr[:] "Column pointers of a checked square CSC pattern";
     input Integer rowIdx[:];
     output Integer order[size(colPtr,1)-1];
@@ -177,6 +218,7 @@ package Ordering "Structural ordering of square compressed-column matrices"
     Integer original;
     Integer candidate;
     Integer edges;
+    Boolean fold;
   algorithm
     order := fill(0,n);
     (first,neighbors,degree,original) := adjacency(colPtr,rowIdx);
@@ -192,8 +234,12 @@ package Ordering "Structural ordering of square compressed-column matrices"
       (order,candidate) := reverseBreadthFirst(first,sorted,degree,roots);
     end if;
     if candidate >= original then
+      fold := false;
+      if original > div(edges,2) then
+        fold := narrowerFold(first,neighbors,degree,original);
+      end if;
       for j in 1:n loop
-        order[j] := j;
+        order[j] := if fold then foldColumn(j,n) else j;
       end for;
     end if;
   end graphOrder;
@@ -283,7 +329,7 @@ package Ordering "Structural ordering of square compressed-column matrices"
     elseif foldFits(colPtr,rowIdx,heightLimit) then
       order := fill(0,n);
       for j in 1:n loop
-        order[j] := if 2*div(j,2) == j then n+1-div(j,2) else div(j,2)+1;
+        order[j] := foldColumn(j,n);
       end for;
     else
       order := graphOrder(colPtr,rowIdx);

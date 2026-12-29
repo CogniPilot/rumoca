@@ -156,6 +156,10 @@ model SparseKernelTests "Compressed LU with fill, exact cancellation and two pan
     end if;
     (planned,slots,below,above,height) := B.layout(ptr,rows,order,limit-1);
     ok := ok and height == 0 and sum(abs(planned-order)) == 0;
+    // The folded ring has the same profile and strictly smaller bandwidth
+    // even when the user has requested no packed band storage.
+    planned := O.reduceProfile(ptr,rows);
+    ok := ok and sum(abs(planned-order)) == 0;
   end checkFold;
 
   function checkOrdering "An isolated vertex, an asymmetric star and an optimal chain"
