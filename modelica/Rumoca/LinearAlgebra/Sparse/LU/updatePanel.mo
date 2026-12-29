@@ -6,6 +6,7 @@ function updatePanel "Eliminate a pivot row from four adjacent columns with one 
   input Real multiplier;
   output Real updated[4];
 algorithm
+  updated := row;
   for j in 1:4 loop
     updated[j] := Rumoca.LinearAlgebra.Transformations.eliminate(row[j], pivot[j], multiplier);
   end for;
