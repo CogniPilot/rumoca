@@ -72,7 +72,8 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
     addition:=encodeLevel4(name,matrix);
     first:=total;
     last:=total;
-    while offset<total loop
+    // Each complete record starts with five 32-bit words and a terminated name.
+    while total-offset>=22 loop
       (next,matches):=level4Entry(original,offset,name);
       if matches then
         assert(first==total,"Duplicate MAT variable name");
@@ -81,6 +82,7 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
       end if;
       offset:=next;
     end while;
+    assert(offset==total,"Truncated MAT v4 header");
     assert(total-(last-first)<=maxSize-size(addition,1),"MAT file is too large");
   end planLevel4Update;
 
@@ -129,20 +131,26 @@ protected
     rows:=Bytes.number(bytes,offset+5,4);
     cols:=Bytes.number(bytes,offset+9,4);
     n:=Bytes.number(bytes,offset+17,4);
-    assert(n>1 and n<=size(bytes,1)-offset-20,"Invalid MAT v4 name length");
-    next:=offset+20+n;
-    assert(bytes[next]==0,"Missing MAT v4 name terminator");
-    for i in offset+21:next-1 loop
-      assert(bytes[i]>=32 and bytes[i]<=126,"Expected a printable ASCII MAT variable name");
-    end for;
-    matches:=size(name,1)==n-1;
-    if matches then
-      for i in 1:n-1 loop
-        matches:=matches and bytes[offset+20+i]==name[i];
+    if n>1 and n<=size(bytes,1)-offset-20 then
+      next:=offset+20+n;
+      assert(bytes[next]==0,"Missing MAT v4 name terminator");
+      for i in offset+21:next-1 loop
+        assert(bytes[i]>=32 and bytes[i]<=126,"Expected a printable ASCII MAT variable name");
       end for;
+      matches:=size(name,1)==n-1;
+      if matches then
+        for i in 1:n-1 loop
+          matches:=matches and bytes[offset+20+i]==name[i];
+        end for;
+      end if;
+      if cols==0 or rows<=div(div(remaining-20-n,8),max(cols,1)) then
+        next:=next+8*(rows*cols);
+      else
+        assert(false,"Truncated MAT v4 payload");
+      end if;
+    else
+      assert(false,"Invalid MAT v4 name length");
     end if;
-    assert(rows<=div(div(remaining-20-n,8),max(cols,1)) or cols==0,"Truncated MAT v4 payload");
-    next:=next+8*(rows*cols);
   end level4Entry;
 
   function words "Little-endian 32-bit MAT fields"
