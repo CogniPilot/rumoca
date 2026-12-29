@@ -160,6 +160,15 @@ package Lib
     parameter Integer after = digit("7",1);
     Real y = after*time;
   end Position;
+  model ScaledPosition
+    parameter Integer scale = 3;
+    parameter Boolean automatic = true;
+    parameter Integer after = scale*digit("7",1);
+    parameter Integer position(fixed=false);
+    Real y = (after + position)*time;
+  initial equation
+    position = if automatic then digit("7",1) else 8;
+  end ScaledPosition;
   model Digits
     parameter Integer bits[3] = unpack("1 2 3",3);
     Real y = (100*bits[1] + 10*bits[2] + bits[3])*time;
@@ -202,6 +211,19 @@ fn last_with_parameters(model: &str, variable: &str, param_overrides: Vec<(Strin
 #[test]
 fn an_expression_uses_the_first_output_of_a_translation_call() {
     assert_eq!(last("Lib.Position", "y"), 2.0);
+}
+
+#[test]
+fn selecting_the_first_output_preserves_the_enclosing_parameters() {
+    assert_eq!(last("Lib.ScaledPosition", "y"), 8.0);
+    assert_eq!(
+        last_with_parameters(
+            "Lib.ScaledPosition",
+            "y",
+            vec![("scale".into(), 5.0), ("automatic".into(), 0.0)],
+        ),
+        18.0
+    );
 }
 
 #[test]

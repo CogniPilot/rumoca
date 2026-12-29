@@ -101,7 +101,8 @@ impl ExpressionRewriter for FixedStringOperations<'_, '_> {
         if let Expression::FunctionCall { name, .. } = expr
             && let Some(function) = self.evaluator.functions.resolved_function(name)
             && function.body_is_pure()
-            && matches!(function.outputs.as_slice(), [output] if output.dimensions().is_empty())
+            // MLS §12.4.3: a call in expression position selects its first result.
+            && matches!(function.outputs.as_slice(), [output, ..] if output.dimensions().is_empty())
             && self.evaluator.reads_string_value(expr)
             && let Ok(closed) = self.evaluator.rewrite_expression(expr)
             && let Ok(value) = eval_expr(&closed, &self.evaluator.functions)
