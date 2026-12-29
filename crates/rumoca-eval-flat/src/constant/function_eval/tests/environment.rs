@@ -72,6 +72,35 @@ fn translation() -> TranslationEnvironment {
 }
 
 #[test]
+fn a_foreign_return_must_define_exactly_the_declared_output() {
+    let valid = full_path_name_function();
+    let mut wrong_target = valid.clone();
+    let mut local = valid.outputs[0].clone();
+    local.name = "tmp".into();
+    wrong_target.locals.push(local);
+    wrong_target.external.as_mut().unwrap().output_name = Some("tmp".into());
+    let mut extra = valid.clone();
+    extra.add_output(integer_param("untouched"));
+    let mut scalar = valid.clone();
+    scalar.outputs[0] = integer_param("fullName");
+    let mut vector = valid.clone();
+    let string = rumoca_core::TypeId::new(4);
+    vector.outputs[0].effective_type =
+        rumoca_core::EffectiveType::new(string, string, vec![1]).unwrap();
+    for function in [wrong_target, extra, scalar, vector] {
+        let result = eval_function(
+            &function,
+            vec![Value::String("/".into())],
+            &translation(),
+            &EvalLimits::default(),
+            0,
+            test_span(),
+        );
+        assert!(result.is_err(), "undeclared output read as {result:?}");
+    }
+}
+
+#[test]
 fn a_cataloged_reader_runs_only_in_a_translation_environment() {
     let func = full_path_name_function();
     let name = || vec![Value::String("/".to_string())];

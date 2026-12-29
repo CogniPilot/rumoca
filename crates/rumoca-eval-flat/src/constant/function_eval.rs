@@ -646,8 +646,8 @@ pub(super) fn evaluate_outputs(
         span,
     };
     let mut env = FunctionEnv::new_with_call_args(func, args, &eval)?;
-    if let Some((read, resources)) = translation_read {
-        foreign_reads::execute(func, read, resources, &mut env, &eval)?;
+    if let Some(read) = translation_read {
+        read.execute(&mut env, &eval)?;
         return env.results(func, span);
     }
     if func.is_constructor {

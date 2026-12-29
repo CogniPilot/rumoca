@@ -367,10 +367,23 @@ fn slices_from_a_renamed_external_feed_other_translation_reads() {
 
 #[test]
 fn an_interface_outside_the_catalog_row_is_not_evaluated() {
+    assert_compare_refused(PACKAGE, "Lib.Misdeclared");
+}
+
+#[test]
+fn an_ordinal_result_requires_the_declared_literal_order() {
+    let reversed = PACKAGE.replace(
+        "enumeration(Less, Equal, Greater)",
+        "enumeration(Greater, Equal, Less)",
+    );
+    assert_compare_refused(&reversed, "Lib.Ordering");
+}
+
+fn assert_compare_refused(package: &str, model: &str) {
     let compiled = Compiler::new()
-        .model("Lib.Misdeclared")
-        .compile_str(PACKAGE, "Lib.mo")
-        .expect("Lib.Misdeclared compiles; the call stays unevaluated");
+        .model(model)
+        .compile_str(package, "Lib.mo")
+        .expect("the declaration compiles with its call unevaluated");
     let options = SimOptions {
         t_end: 1.0,
         dt: Some(0.5),
@@ -378,7 +391,7 @@ fn an_interface_outside_the_catalog_row_is_not_evaluated() {
     };
     let error = simulate_dae(&compiled.dae, &options)
         .map(|_| ())
-        .expect_err("a two-argument Real-valued compare is not the cataloged function");
+        .expect_err("the external declaration does not match the compare interface");
     let text = format!("{error:?}");
     assert!(
         text.contains("ModelicaStrings_compare"),

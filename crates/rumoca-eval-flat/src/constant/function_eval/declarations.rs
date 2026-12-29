@@ -118,7 +118,7 @@ impl FunctionEnv {
     /// unsettleable binding does. Falling back to the declared `0` built an
     /// *empty* container that `size()` and a later loop then read as the
     /// component's real extent — a wrong value, not a missing one.
-    fn declared_dimensions(
+    pub(super) fn declared_dimensions(
         &self,
         param: &rumoca_core::FunctionParam,
         eval: &EvalState<'_>,
