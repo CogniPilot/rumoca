@@ -1177,10 +1177,13 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
             return Ok(());
         }
         let mut initial = Vec::with_capacity(real.len());
-        let mut fresh = Vec::with_capacity(real.len());
+        let mut fresh_tensors = Vec::with_capacity(real.len());
         for &index in &real {
             let register = captures[index];
-            fresh.push(self.adjoints[register.index()].is_none());
+            fresh_tensors.push(
+                self.adjoints[register.index()].is_none()
+                    && !body.inputs()[index].dimensions().is_empty(),
+            );
             let start = match self.adjoints[register.index()].take() {
                 Some(adjoint) => adjoint,
                 None => self.zero(&self.type_of(register), provenance)?,
@@ -1236,9 +1239,9 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                 for (carry, &index) in real_captures.iter().enumerate() {
                     let running = sweep.builder.load(carried[carry], provenance)?;
                     sweep.slot_adjoints[index] = Some(running);
-                    if fresh[carry] && !body.inputs()[index].dimensions().is_empty() {
-                        sweep.zero_carries.push(running);
-                    }
+                    sweep
+                        .zero_carries
+                        .extend(fresh_tensors[carry].then_some(running));
                 }
                 sweep.backward()?;
                 for (carry, &index) in real_captures.iter().enumerate() {
