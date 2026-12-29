@@ -812,6 +812,46 @@ const ROOT_LOCATION: &[(&str, &str)] = &[
     ("Rumoca.DifferentialEquations.RootLocation.window", "window"),
 ];
 
+const ROOT_SCAN: &[(&str, &str)] = &[
+    (
+        "Rumoca.DifferentialEquations.RootLocation.initialTolerance",
+        "initial_tolerance",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.zeroSide",
+        "zero_side",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.delayDistance",
+        "delay_distance",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.eventOrder",
+        "event_order",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.changed",
+        "changed",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.transition",
+        "transition",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.coincides",
+        "coincides",
+    ),
+    ("Rumoca.DifferentialEquations.RootLocation.grid", "grid"),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.samplePoint",
+        "sample_point",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.agreement",
+        "agreement",
+    ),
+];
+
 fn update_integration(
     compiler: &mut Session,
     root: &Path,
@@ -874,48 +914,7 @@ fn update_integration(
             "crates/rumoca-ir-solve/src/fmi/root_location/kernels.rs",
             ROOT_LOCATION,
         ),
-        (
-            "crates/rumoca-solver/src/numerics/root_scan.rs",
-            &[
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.initialTolerance",
-                    "initial_tolerance",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.zeroSide",
-                    "zero_side",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.delayDistance",
-                    "delay_distance",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.eventOrder",
-                    "event_order",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.changed",
-                    "changed",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.transition",
-                    "transition",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.coincides",
-                    "coincides",
-                ),
-                ("Rumoca.DifferentialEquations.RootLocation.grid", "grid"),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.samplePoint",
-                    "sample_point",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.agreement",
-                    "agreement",
-                ),
-            ][..],
-        ),
+        ("crates/rumoca-solver/src/numerics/root_scan.rs", ROOT_SCAN),
     ] {
         update_array_module(root, path, &model, entries, &[], write);
     }
