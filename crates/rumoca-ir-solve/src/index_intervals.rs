@@ -177,6 +177,39 @@ impl IndexIntervals {
         Self(result)
     }
 
+    /// Remove the indices of `other` in one pass over both interval lists.
+    #[must_use]
+    pub fn difference(&self, other: &Self) -> Self {
+        let mut result = Self::default();
+        let mut cuts = other.0.as_slice();
+        for &interval in &self.0 {
+            result.append_uncovered(interval, &mut cuts);
+        }
+        result
+    }
+
+    fn append_uncovered(
+        &mut self,
+        (mut first, last): (usize, usize),
+        cuts: &mut &[(usize, usize)],
+    ) {
+        while let Some(&(start, end)) = cuts.first() {
+            if start > last {
+                break;
+            }
+            if first < start {
+                self.0.push((first, start - 1));
+            }
+            if end >= last {
+                // This cut can cover part of the next interval as well.
+                return;
+            }
+            first = first.max(end + 1);
+            *cuts = &cuts[1..];
+        }
+        self.0.push((first, last));
+    }
+
     /// Whether an index of `self` other than `except` is a member of
     /// `inventory` that `resolved` does not admit. Resolution only grows, so
     /// an interval whose members are all resolved is recorded in `settled`
@@ -220,6 +253,22 @@ pub struct SettledIntervals(BTreeSet<(usize, usize)>);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn difference_splits_and_spans_intervals_including_the_largest_index() {
+        let all = IndexIntervals::of_intervals(std::iter::once(0..=usize::MAX));
+        let kept = IndexIntervals::of_intervals([1..=4, 7..=9, 11..=usize::MAX]);
+        let holes = IndexIntervals::of([0, 5, 6, 10]);
+        assert_eq!(all.difference(&holes), kept);
+        assert_eq!(all.difference(&kept), holes);
+        let middle = IndexIntervals::range(3, 14);
+        assert_eq!(
+            kept.difference(&middle),
+            IndexIntervals::of_intervals([1..=2, 14..=usize::MAX])
+        );
+        assert!(kept.difference(&all).is_empty());
+        assert_eq!(kept.difference(&holes), kept);
+    }
 
     #[test]
     fn intervals_coalesce_and_answer_set_queries() {

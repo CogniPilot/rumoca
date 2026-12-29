@@ -28,28 +28,43 @@ pub(super) fn project_affine_block<M: ImplicitProjectionModel>(
     let mut work = cache
         .and_then(|cache| cache.borrow_mut().take_affine_workspace())
         .unwrap_or_default();
-    work.incoming.clear();
-    for &index in &block.y_indices {
-        work.incoming.push(std::mem::take(&mut y[index]));
-    }
-    let settled = settle_affine_block(
-        model,
-        y,
-        (p, t),
-        (block, owner),
-        (block_index, structure),
-        tol,
-        &mut work,
-    );
-    if !matches!(settled, Ok(true)) {
-        super::restore_block_values(y, &block.y_indices, &work.incoming);
-    }
-    let settled = settled?;
-    let changed = settled && super::block_values_changed(y, &block.y_indices, &work.incoming);
+    let attempt = work
+        .replay
+        .as_mut()
+        .map_or(Attempt::Solve(None), |saved| saved.begin(y, p, t, tol));
+    let update = match attempt {
+        Attempt::Reuse(solution) => ProjectionBlockUpdate {
+            changed: solution.restore(y, block),
+            settled: true,
+        },
+        Attempt::Solve(pending) => {
+            let origin = &mut work.origin;
+            origin.incoming.clear();
+            for &index in &block.y_indices {
+                origin.incoming.push(std::mem::take(&mut y[index]));
+            }
+            let settled = settle_affine_block(
+                model,
+                y,
+                (p, t),
+                (block, owner),
+                (block_index, structure),
+                tol,
+                (origin, pending),
+            );
+            if !matches!(settled, Ok(true)) {
+                super::restore_block_values(y, &block.y_indices, &origin.incoming);
+            }
+            let settled = settled?;
+            let changed =
+                settled && super::block_values_changed(y, &block.y_indices, &origin.incoming);
+            ProjectionBlockUpdate { changed, settled }
+        }
+    };
     if let Some(cache) = cache {
         cache.borrow_mut().retain_affine_workspace(work);
     }
-    Ok(ProjectionBlockUpdate { changed, settled })
+    Ok(update)
 }
 
 /// Solve the block's unknowns in `candidate` from the arithmetic origin.
@@ -69,25 +84,15 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
     ),
     (block_index, structure): (usize, Option<&solve::ColoredJacobianStructure>),
     tol: f64,
-    work: &mut AffineWorkspace,
+    (work, pending): (&mut OriginWorkspace, Option<replay::Pending<'_>>),
 ) -> Result<bool, RuntimeSolveError> {
-    let AffineWorkspace {
+    let OriginWorkspace {
         layout,
         linearization,
-        replay,
         incoming,
         residual,
         delta,
     } = work;
-    // The unknowns are zeroed at entry. A previous solve can only supply
-    // values from before the per-call restoration of undetermined columns.
-    let attempt = replay
-        .as_mut()
-        .and_then(|saved| saved.begin(candidate, p, t, tol));
-    if let Some(Attempt::Reuse(solution)) = attempt {
-        solution.restore(candidate, block, incoming);
-        return Ok(true);
-    }
     let point = OriginPoint {
         candidate,
         p,
@@ -120,7 +125,7 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
     }
     if settled {
         let free = linearization.free_columns(candidate, block, structure);
-        if let Some(Attempt::Solve(saved)) = attempt
+        if let Some(saved) = pending
             && system
                 .linearization
                 .measures
@@ -169,10 +174,15 @@ struct AffineLinearization {
 /// A coefficient change invalidates the factor while preserving the block shape.
 #[derive(Clone, Default)]
 pub(crate) struct AffineWorkspace {
+    replay: Option<AffineReplay>,
+    origin: OriginWorkspace,
+}
+
+#[derive(Clone, Default)]
+struct OriginWorkspace {
     /// Derived once from the block, independent of point or matrix revision.
     layout: Option<KeyLayout>,
     linearization: Option<AffineLinearization>,
-    replay: Option<AffineReplay>,
     incoming: Vec<f64>,
     delta: Vec<f64>,
     residual: Vec<f64>,
@@ -299,6 +309,10 @@ struct OriginPoint<'a> {
     structure: Option<&'a solve::ColoredJacobianStructure>,
 }
 
+fn retain_free_value(value: f64) -> bool {
+    value != 0.0 && value.is_finite()
+}
+
 fn keep_undetermined(
     free: &[usize],
     candidate: &mut [f64],
@@ -307,7 +321,7 @@ fn keep_undetermined(
 ) {
     for &offset in free {
         let value = incoming[offset];
-        if value != 0.0 && value.is_finite() {
+        if retain_free_value(value) {
             candidate[block.y_indices[offset]] = value;
         }
     }

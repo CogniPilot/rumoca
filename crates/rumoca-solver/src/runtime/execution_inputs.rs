@@ -105,11 +105,11 @@ impl ExecutionInputs {
         Self::prepare(&reads.y, &reads.p, reads.time, extent)
     }
 
-    /// Projection starts with all local unknowns zero. Reading those
-    /// constants along with the outside inputs gives the same key for
-    /// every incoming guess.
-    pub(super) fn for_block(
+    /// The affine origin supplies +0 for every block unknown, regardless
+    /// of the incoming guess. Only reads outside that set can vary.
+    pub(super) fn for_affine_origin(
         block: &solve::ScalarProgramBlock,
+        unknowns: &[usize],
         extent: &mut Extent,
     ) -> Option<Self> {
         if !block.success_can_be_reused() {
@@ -126,8 +126,14 @@ impl ExecutionInputs {
             p.extend(reads.p.intervals());
             time |= reads.time;
         }
+        // A hit still writes every block coordinate. Check the full extent
+        // even when no coordinate contributes to the input snapshot.
+        if let Some(&last) = unknowns.iter().max() {
+            extent.y = extent.y.max(last.checked_add(1)?);
+        }
+        let local = solve::IndexIntervals::of(unknowns.iter().copied());
         Self::prepare(
-            &solve::IndexIntervals::of_intervals(y),
+            &solve::IndexIntervals::of_intervals(y).difference(&local),
             &solve::IndexIntervals::of_intervals(p),
             time,
             extent,

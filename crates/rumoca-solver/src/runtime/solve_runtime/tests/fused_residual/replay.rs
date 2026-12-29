@@ -23,7 +23,7 @@ fn replay_reads_discarded_index_checks_and_skips_unread_gaps() {
         "complete_reads.mo",
     );
     let mut extent = Extent::default();
-    let reads = ExecutionInputs::for_block(&block, &mut extent).unwrap();
+    let reads = ExecutionInputs::for_affine_origin(&block, &[], &mut extent).unwrap();
     assert_eq!(extent.packed, 2);
     assert!(!extent.fits(&[0.0; 2], &[]));
     let mut saved = [0.0; 2];
@@ -31,6 +31,16 @@ fn replay_reads_discarded_index_checks_and_skips_unread_gaps() {
     assert!(changed(&[0.0, 0.0, 3.0]));
     assert!(!changed(&[0.0, 2.0, 3.0]));
     assert!(changed(&[1.0, 2.0, 3.0]));
+
+    // The block overwrites y[2] at the origin. The discarded check still
+    // reads y[0], including its sign bit, and a hit must fit both slots.
+    let mut extent = Extent::default();
+    let origin = ExecutionInputs::for_affine_origin(&block, &[2], &mut extent).unwrap();
+    assert_eq!(extent.packed, 1);
+    assert!(!extent.fits(&[0.0; 2], &[]));
+    assert!(extent.fits(&[0.0; 3], &[]));
+    assert!(origin.matches((&[0.0, 1.0, 9.0], &[], 0.0), 0, &[0.0]));
+    assert!(!origin.matches((&[-0.0, 1.0, 9.0], &[], 0.0), 0, &[0.0]));
 }
 
 fn batched(model: &solve::SolveModel) -> (SolveRuntime, Rc<Counts>) {

@@ -2,6 +2,9 @@
 //! scale derived from its target instead of its Jacobian can depend on
 //! a coordinate outside the residual reads. That solve is never stored.
 
+#[cfg(test)]
+mod tests;
+
 use super::{AffineWorkspace, solve};
 use crate::runtime::execution_inputs::{ExecutionInputs, Extent};
 
@@ -32,14 +35,23 @@ pub(super) struct Solution {
 }
 
 impl Solution {
+    /// Apply the settled coordinates and report the same changes as a
+    /// fresh solve. Free offsets are in increasing block order.
     pub(super) fn restore(
         &self,
         candidate: &mut [f64],
         block: &solve::AlgebraicProjectionBlock,
-        incoming: &[f64],
-    ) {
-        super::super::restore_block_values(candidate, &block.y_indices, &self.values);
-        super::keep_undetermined(&self.free, candidate, block, incoming);
+    ) -> bool {
+        let mut changed = false;
+        let mut free = self.free.iter().copied().peekable();
+        for (offset, (&index, &value)) in block.y_indices.iter().zip(&self.values).enumerate() {
+            let slot = &mut candidate[index];
+            if free.next_if_eq(&offset).is_some() && super::retain_free_value(*slot) {
+                continue;
+            }
+            changed |= std::mem::replace(slot, value) != value;
+        }
+        changed
     }
 }
 
@@ -68,7 +80,7 @@ impl AffineWorkspace {
         block: &solve::AlgebraicProjectionBlock,
     ) -> Option<Box<Self>> {
         let mut extent = Extent::default();
-        let reads = ExecutionInputs::for_block(programs, &mut extent)?;
+        let reads = ExecutionInputs::for_affine_origin(programs, &block.y_indices, &mut extent)?;
         let snapshot = || Snapshot::new(extent.packed, block.y_indices.len());
         Some(Box::new(Self {
             replay: Some(AffineReplay {
@@ -85,11 +97,11 @@ impl AffineWorkspace {
 impl AffineReplay {
     /// A fault, a declined solve or an untracked call revokes both entries.
     /// Only a successful commit can publish the new pair.
-    pub(super) fn begin(&mut self, y: &[f64], p: &[f64], t: f64, tol: f64) -> Option<Attempt<'_>> {
+    pub(super) fn begin(&mut self, y: &[f64], p: &[f64], t: f64, tol: f64) -> Attempt<'_> {
         if !self.extent.fits(y, p) || rumoca_eval_solve::nan_trace::nan_trace_enabled() {
             self.current.certified_at = None;
             self.previous.certified_at = None;
-            return None;
+            return Attempt::Solve(None);
         }
         let tolerance = tol.to_bits();
         let point = (y, p, t);
@@ -98,7 +110,7 @@ impl AffineReplay {
                 .reads
                 .matches(point, self.current.time, &self.current.inputs)
         {
-            return Some(Attempt::Reuse(&self.current.solution));
+            return Attempt::Reuse(&self.current.solution);
         }
         std::mem::swap(&mut self.current, &mut self.previous);
         let changed = self
@@ -106,11 +118,11 @@ impl AffineReplay {
             .update(point, self.current.time, &mut self.current.inputs);
         self.current.time = t.to_bits();
         if !changed && self.current.certified_at == Some(tolerance) {
-            return Some(Attempt::Reuse(&self.current.solution));
+            return Attempt::Reuse(&self.current.solution);
         }
         self.current.certified_at = None;
         let previous = self.previous.certified_at.take();
-        Some(Attempt::Solve(Pending {
+        Attempt::Solve(Some(Pending {
             replay: self,
             tolerance,
             previous,
@@ -120,7 +132,7 @@ impl AffineReplay {
 
 pub(super) enum Attempt<'a> {
     Reuse(&'a Solution),
-    Solve(Pending<'a>),
+    Solve(Option<Pending<'a>>),
 }
 
 pub(super) struct Pending<'a> {
