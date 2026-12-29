@@ -142,7 +142,7 @@ pub(super) fn checked_tuple_call(
     for output in outputs.iter().flatten() {
         let target = output.to_var_name();
         for argument in args {
-            super::model_algorithms::reject_read_before_definition(flat, argument, &target, false)?;
+            super::model_algorithms::reject_read_before_definition(flat, argument, &target)?;
         }
     }
     let receivers = outputs

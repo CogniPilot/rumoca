@@ -1,6 +1,7 @@
 use super::*;
 
 mod continuous_calls;
+mod scalar_definitions;
 pub(super) use continuous_calls::analyze_continuous_calls;
 
 pub(in crate::construction) enum ModelAlgorithmPlan {
@@ -125,7 +126,7 @@ pub(super) fn analyze_model_algorithm(
             algorithm.span,
         ));
     }
-    let assigned = validate_declarative_sequence(flat, &algorithm.statements, target, false)?;
+    let assigned = scalar_definitions::total(flat, algorithm, &targets)?;
     if !assigned {
         return Err(ToDaeError::unsupported_algorithm(
             "model",
@@ -147,35 +148,12 @@ fn is_total_discrete_sequence(
     targets: &[VarName],
     roles: &HashMap<VarName, PlannedRole>,
 ) -> bool {
-    if targets.len() < 2
-        || !targets.iter().all(|target| {
+    targets.len() >= 2
+        && targets.iter().all(|target| {
             matches!(roles.get(target), Some(PlannedRole::DiscreteValue))
                 && flat.variables[target].dims.is_empty()
         })
-    {
-        return false;
-    }
-    let mut pending = targets.iter().cloned().collect::<HashSet<_>>();
-    for statement in &algorithm.statements {
-        let rumoca_core::Statement::Assignment { comp, value, .. } = statement else {
-            return false;
-        };
-        if comp.parts().iter().any(|part| !part.subs.is_empty())
-            || !uses_sequential_values(flat, value)
-        {
-            return false;
-        }
-        let mut reads = Vec::new();
-        value.collect_var_refs(flat, &mut reads);
-        if reads
-            .iter()
-            .any(|read| pending.iter().any(|target| names_overlap(read, target)))
-        {
-            return false;
-        }
-        pending.remove(&assignment_target(comp));
-    }
-    pending.is_empty()
+        && scalar_definitions::total(flat, algorithm, targets).is_ok_and(|total| total)
 }
 
 /// Ordinary expressions read the reaching definitions. Explicit `pre`
@@ -736,8 +714,8 @@ fn analyze_separated_array_sum(
         });
         binder_spans.push(range_span);
     }
-    reject_read_before_definition(flat, element, array_target, false)?;
-    reject_read_before_definition(flat, element, scalar_target, false)?;
+    reject_read_before_definition(flat, element, array_target)?;
+    reject_read_before_definition(flat, element, scalar_target)?;
     if !is_additive_element_update(update, scalar_target, array_target, subscripts) {
         return Ok(None);
     }
@@ -921,7 +899,7 @@ fn analyze_total_array_definition(
         });
         binder_spans.push(range_span);
     }
-    reject_read_before_definition(flat, value, target, false)?;
+    reject_read_before_definition(flat, value, target)?;
     let domain = StructuredIndexDomain { binders };
     domain.scalar_count().map_err(|error| {
         ToDaeError::unsupported_algorithm(
@@ -995,77 +973,22 @@ fn settled_integer_value(expression: &Expression, model_values: &ShapeEnvironmen
     integer_value(expression).or_else(|| model_values.proven_extent(expression))
 }
 
-fn validate_declarative_sequence(
-    flat: &flat::Model,
-    statements: &[rumoca_core::Statement],
-    target: &VarName,
-    mut assigned: bool,
-) -> Result<bool, ToDaeError> {
-    for statement in statements {
-        match statement {
-            rumoca_core::Statement::Assignment { comp, value, span } => {
-                let written = assignment_target(comp);
-                if &written != target || comp.parts().iter().any(|part| !part.subs.is_empty()) {
-                    return Err(ToDaeError::unsupported_algorithm(
-                        "model",
-                        "declarative scalar algorithm assignment escaped its checked target",
-                        *span,
-                    ));
-                }
-                reject_read_before_definition(flat, value, target, assigned)?;
-                assigned = true;
-            }
-            rumoca_core::Statement::If {
-                cond_blocks,
-                else_block,
-                ..
-            } => {
-                let mut exits = Vec::with_capacity(cond_blocks.len() + 1);
-                for block in cond_blocks {
-                    reject_read_before_definition(flat, &block.cond, target, assigned)?;
-                    exits.push(validate_declarative_sequence(
-                        flat,
-                        &block.stmts,
-                        target,
-                        assigned,
-                    )?);
-                }
-                exits.push(match else_block {
-                    Some(fallback) => {
-                        validate_declarative_sequence(flat, fallback, target, assigned)?
-                    }
-                    None => assigned,
-                });
-                assigned = exits.into_iter().all(std::convert::identity);
-            }
-            _ => {
-                let span = required_statement_span(
-                    statement,
-                    "unsupported declarative model algorithm statement",
-                )?;
-                return Err(ToDaeError::unsupported_algorithm(
-                    "model",
-                    "declarative algorithm requires scalar assignments and conditionals",
-                    span,
-                ));
-            }
-        }
-    }
-    Ok(assigned)
-}
-
 pub(super) fn reject_read_before_definition(
     flat: &flat::Model,
     expression: &Expression,
     target: &VarName,
-    assigned: bool,
 ) -> Result<(), ToDaeError> {
-    if assigned {
-        return Ok(());
-    }
+    reject_pending_reads(flat, expression, |read| read == target)
+}
+
+fn reject_pending_reads(
+    flat: &flat::Model,
+    expression: &Expression,
+    pending: impl Fn(&VarName) -> bool,
+) -> Result<(), ToDaeError> {
     let mut references = Vec::new();
     expression.collect_var_refs(flat, &mut references);
-    if references.iter().any(|reference| reference == target) {
+    if let Some(target) = references.iter().find(|reference| pending(reference)) {
         return Err(ToDaeError::unsupported_algorithm(
             "model",
             format!(

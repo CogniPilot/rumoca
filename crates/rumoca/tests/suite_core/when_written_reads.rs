@@ -582,6 +582,45 @@ end Probe;
 }
 
 #[test]
+fn all_paths_of_a_discrete_section_supply_the_following_read() {
+    let source = r#"
+model Probe
+  Integer address;
+  Integer value;
+  Integer copy;
+algorithm
+  address := if time >= 0.25 then 2 else 1;
+  if address == 2 then
+    value := 5;
+  elseif address == 1 then
+    value := 4;
+  else
+    value := 0;
+  end if;
+  copy := 2*value;
+  address := 3;
+end Probe;
+"#;
+    let result = simulate_section(source);
+    assert!(column(&result, "address").iter().all(|&v| v == 3.0));
+    for ((&t, &v), &copy) in result
+        .times
+        .iter()
+        .zip(column(&result, "value"))
+        .zip(column(&result, "copy"))
+    {
+        assert_eq!(v, if t >= 0.25 { 5.0 } else { 4.0 }, "t={t}");
+        assert_eq!(copy, 2.0 * v, "t={t}");
+    }
+    let missing = source.replace("  else\n    value := 0;\n", "");
+    assert_refusal(&missing, "multi-output algorithm");
+    let early_read = source.replace("elseif address == 1", "elseif value == 1");
+    assert_refusal(&early_read, "multi-output algorithm");
+    let missing_arm = source.replace("    value := 4;", "    copy := 4;");
+    assert_refusal(&missing_arm, "multi-output algorithm");
+}
+
+#[test]
 fn a_discrete_sequence_does_not_create_implicit_memory() {
     let source = r#"
 model Probe
