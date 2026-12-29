@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "baseline_sha256": "fc932dda64a10668aa9c8ef78fb95d75b115c5b60bb9156ca2258dee337b85d7",
+  "rose": [
+    {
+      "model": "Modelica.Electrical.Machines.Examples.ControlledDCDrives.CurrentControlledDCPM",
+      "before": 0.0008055465124228407,
+      "after": 0.0008242788288362735
+    },
+    {
+      "model": "Modelica.Electrical.Machines.Examples.ControlledDCDrives.SpeedControlledDCPM",
+      "before": 0.0007687034064978324,
+      "after": 0.0007858373250369717
+    },
+    {
+      "model": "Modelica.Electrical.Polyphase.Examples.PolyphaseRectifier",
+      "before": 0.00017389117937806816,
+      "after": 0.00017809347321616047
+    },
+    {
+      "model": "Modelica.Fluid.Examples.AST_BatchPlant.Test.TankWithEmptyingPipe1",
+      "before": 0.0031600070199288097,
+      "after": 0.00324488866053666
+    },
+    {
+      "model": "Modelica.Fluid.Examples.ControlledTankSystem.ControlledTanks",
+      "before": 0.0009264512683267765,
+      "after": 0.0011808200118755407
+    },
+    {
+      "model": "Modelica.Mechanics.MultiBody.Examples.Elementary.DoublePendulumInitTip",
+      "before": 0.00032020648353536563,
+      "after": 0.00038856981301167877
+    },
+    {
+      "model": "Modelica.Mechanics.MultiBody.Examples.Elementary.PointGravity",
+      "before": 0.00024191301391336713,
+      "after": 0.0003194175564901775
+    },
+    {
+      "model": "Modelica.Mechanics.MultiBody.Examples.Loops.EngineV6",
+      "before": 0.00022767580121778734,
+      "after": 0.0004595587376743309
+    },
+    {
+      "model": "Modelica.Mechanics.Translational.Examples.GenerationOfFMUs",
+      "before": 0.00011595058295372482,
+      "after": 0.0001509174388176757
+    },
+    {
+      "model": "Modelica.Media.Examples.R134a.R134a1",
+      "before": 0.00042503640876061704,
+      "after": 0.0004366064969628191
+    }
+  ]
+}
