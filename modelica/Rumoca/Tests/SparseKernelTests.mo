@@ -167,12 +167,15 @@ model SparseKernelTests "Compressed LU with fill, exact cancellation and two pan
     input Integer leaf;
     output Boolean ok;
   protected
-    Integer star[5], chain[5], narrow[4];
+    Integer star[5], symmetric[5], repeated[5], chain[5], narrow[4];
   algorithm
     star := O.reduceProfile({1,5,7,8,10,10},{1,2,3,leaf,1,2,3,1,4});
+    symmetric := O.reduceProfile({1,5,7,9,11,11},{1,2,3,leaf,1,2,1,3,1,4});
+    repeated := O.reduceProfile({1,5,7,9,11,11},{1,2,3,leaf,1,2,1,1,1,4});
     chain := O.reduceProfile({1,2,3,4,5,5},{2,3,leaf,5});
     narrow := O.reduceProfile({1,3,6,9,11},{1,2,1,2,3,2,3,leaf,3,4});
     ok := sum(abs(star-{4,3,1,2,5})) == 0 and sum(abs(chain-{1,2,3,4,5})) == 0
+      and sum(abs(symmetric-star)) == 0 and sum(abs(repeated-star)) == 0
       and sum(abs(narrow-{1,2,3,4})) == 0;
   end checkOrdering;
 

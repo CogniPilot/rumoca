@@ -2,7 +2,7 @@
 within Rumoca.LinearAlgebra.Sparse;
 package Ordering "Structural ordering of square compressed-column matrices"
 
-  function adjacency "Form A union transpose(A), excluding loops and repeated edges"
+  function unionPattern "Form A union transpose(A), excluding loops and repeated edges"
     input Integer colPtr[:];
     input Integer rowIdx[:];
     output Integer first[size(colPtr,1)];
@@ -23,8 +23,8 @@ package Ordering "Structural ordering of square compressed-column matrices"
     seen := fill(0,n);
     profile := 0;
     for j in 1:n loop
-      for k in 1:min(colPtr[j+1]-colPtr[j],size(rowIdx,1)) loop
-        row := rowIdx[colPtr[j]+k-1];
+      for k in max(1,colPtr[j]):min(colPtr[j+1]-1,size(rowIdx,1)) loop
+        row := rowIdx[k];
         if row <> j then
           first[j+1] := first[j+1]+1;
           first[row+1] := first[row+1]+1;
@@ -37,8 +37,8 @@ package Ordering "Structural ordering of square compressed-column matrices"
       cursor[j] := first[j];
     end for;
     for j in 1:n loop
-      for k in 1:min(colPtr[j+1]-colPtr[j],size(rowIdx,1)) loop
-        row := rowIdx[colPtr[j]+k-1];
+      for k in max(1,colPtr[j]):min(colPtr[j+1]-1,size(rowIdx,1)) loop
+        row := rowIdx[k];
         if row <> j then
           neighbors[cursor[j]] := row;
           neighbors[cursor[row]] := j;
@@ -50,8 +50,8 @@ package Ordering "Structural ordering of square compressed-column matrices"
     // Each distinct neighbor occupies one of the first degree[j] slots.
     for j in 1:n loop
       low := j;
-      for k in 1:min(first[j+1]-first[j],size(neighbors,1)) loop
-        row := neighbors[first[j]+k-1];
+      for k in max(1,first[j]):min(first[j+1]-1,size(neighbors,1)) loop
+        row := neighbors[k];
         if seen[row] <> j then
           seen[row] := j;
           low := min(low,row);
@@ -61,6 +61,65 @@ package Ordering "Structural ordering of square compressed-column matrices"
       end for;
       profile := profile+j-low;
     end for;
+  end unionPattern;
+
+  function adjacency "Copy just one orientation when the pattern is symmetric"
+    input Integer colPtr[:];
+    input Integer rowIdx[:];
+    output Integer first[size(colPtr,1)];
+    output Integer neighbors[2*size(rowIdx,1)];
+    output Integer degree[size(colPtr,1)-1];
+    output Integer profile;
+  protected
+    Integer n = size(colPtr,1)-1;
+    Integer cursor[size(colPtr,1)-1];
+    Integer row, low, previous, k;
+    Boolean symmetric;
+  algorithm
+    first := fill(0,n+1);
+    neighbors := fill(0,2*size(rowIdx,1));
+    degree := fill(0,n);
+    cursor := fill(0,n);
+    profile := 0;
+    symmetric := true;
+    for j in 1:n loop
+      first[j] := colPtr[j];
+      cursor[j] := colPtr[j];
+    end for;
+    first[n+1] := colPtr[n+1];
+    // The transpose visits each row in increasing column order. Consume
+    // one matching slot per edge. Success exhausts every cursor because
+    // the transpose and the original have the same number of entries.
+    for j in 1:n loop
+      if not symmetric then
+        break;
+      end if;
+      previous := 0;
+      low := j;
+      for slot in max(1,colPtr[j]):min(colPtr[j+1]-1,size(rowIdx,1)) loop
+        row := rowIdx[slot];
+        k := cursor[row];
+        if row <= previous or k >= colPtr[row+1] then
+          symmetric := false;
+          break;
+        end if;
+        if rowIdx[k] <> j then
+          symmetric := false;
+          break;
+        end if;
+        cursor[row] := k+1;
+        previous := row;
+        if row <> j then
+          neighbors[first[j]+degree[j]] := row;
+          degree[j] := degree[j]+1;
+          low := min(low,row);
+        end if;
+      end for;
+      profile := profile+j-low;
+    end for;
+    if not symmetric then
+      (first,neighbors,degree,profile) := unionPattern(colPtr,rowIdx);
+    end if;
   end adjacency;
 
   function byDegree "Stable counting sort of vertices and all adjacency lists"
@@ -101,8 +160,8 @@ package Ordering "Structural ordering of square compressed-column matrices"
     // Scatter each vertex into its neighbors' lists in the same order.
     for j in 1:n loop
       source := roots[j];
-      for k in 1:min(degree[source],n) loop
-        target := neighbors[first[source]+k-1];
+      for k in max(1,first[source]):min(first[source]+degree[source]-1,size(neighbors,1)) loop
+        target := neighbors[k];
         sorted[cursor[target]] := source;
         cursor[target] := cursor[target]+1;
       end for;
@@ -143,23 +202,21 @@ package Ordering "Structural ordering of square compressed-column matrices"
           end if;
           vertex := order[head];
           head := head-1;
-          for k in 1:min(degree[vertex],n) loop
-            row := sorted[first[vertex]+k-1];
+          // Enqueuing fixes a vertex's final position. All neighbors have
+          // one by the end of this visit, so the row profile is final too.
+          low := position[vertex];
+          for k in max(1,first[vertex]):min(first[vertex]+degree[vertex]-1,size(sorted,1)) loop
+            row := sorted[k];
             if position[row] == 0 then
               order[tail] := row;
               position[row] := tail;
               tail := tail-1;
             end if;
+            low := min(low,position[row]);
           end for;
+          profile := profile+position[vertex]-low;
         end for;
       end if;
-    end for;
-    for j in 1:n loop
-      low := position[j];
-      for k in 1:min(degree[j],n) loop
-        low := min(low,position[sorted[first[j]+k-1]]);
-      end for;
-      profile := profile+position[j]-low;
     end for;
   end reverseBreadthFirst;
 
