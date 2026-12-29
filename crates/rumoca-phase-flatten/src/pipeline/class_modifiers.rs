@@ -47,9 +47,10 @@ pub(super) fn forwarded_modifiers<'a>(
             return None;
         }
         let body = overlay.classes.get(&owner.take()?)?;
-        if let Some(component) = body
+        let component = body
             .owner_component_id
-            .and_then(|id| overlay.components.get(&id))
+            .and_then(|id| overlay.components.get(&id));
+        if let Some(component) = component
             && let Some(parent) = component.class_overrides.get(&slot)
         {
             selection = parent;
@@ -60,8 +61,16 @@ pub(super) fn forwarded_modifiers<'a>(
                 declaration: component.declaration_scope(),
             });
         }
+        let inherited = body.class_overrides.get(&slot)?;
+        // A nested modifier can cross several bodies on its way to the
+        // receiver. These carry the effective slot, but only the occurrence
+        // that wrote an extends argument owns its expression (MLS §7.2).
+        if inherited.modifier_args.is_empty() && inherited.target_def_id == selection.target_def_id
+        {
+            owner = component?.owner_class_id;
+        }
         Some(ClassModifierLayer {
-            selection: body.class_overrides.get(&slot)?,
+            selection: inherited,
             body,
             declaration: body.class_def_id,
         })
