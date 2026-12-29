@@ -68,7 +68,7 @@ fn a_non_contiguous_row_cannot_be_passed_as_a_whole_column() {
 
 fn refused(model: &FlatModel, fact: &str) {
     let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
-    let error = render_library_functions(model, &[("transform", "test")], template)
+    let error = render_library_functions(model, &[("transform", "test")], &[], template)
         .unwrap_err()
         .to_string();
     assert!(
@@ -80,6 +80,23 @@ fn refused(model: &FlatModel, fact: &str) {
 #[test]
 fn transferred_input_has_no_readable_alias() {
     refused(&compile("b := a; b[1] := a[2];"), "unavailable-value");
+}
+
+#[test]
+fn scratch_storage_has_a_single_exported_owner() {
+    let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    let model = compile("b := a;");
+    let render = |workspaces: &[(&str, &str)]| {
+        render_library_functions(&model, &[("transform", "test")], workspaces, template)
+    };
+    assert!(
+        render(&[("test", "Scratch")])
+            .unwrap()
+            .contains("pub(crate) struct Scratch")
+    );
+    assert!(render(&[("missing", "Scratch")]).is_err());
+    assert!(render(&[("test", "bad-type")]).is_err());
+    assert!(render(&[("test", "One"), ("test", "Two")]).is_err());
 }
 
 fn nested(body: &str) -> FlatModel {
@@ -104,7 +121,7 @@ fn nested(body: &str) -> FlatModel {
 fn nested_calls_prove_result_shapes_and_exclusive_writes() {
     let model = nested("v := a; (v,y) := step(v,b,v[1]);");
     let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
-    render_library_functions(&model, &[("transform", "test")], template).unwrap();
+    render_library_functions(&model, &[("transform", "test")], &[], template).unwrap();
     refused(&nested("v := a; (v,y) := step(v,v,b[1]);"), "call-alias");
     refused(&nested("(w,y) := step(a,b,c[1]); v := a;"), "result-shape");
     refused(&nested("(v,y) := step(v,b,c[1]);"), "unavailable-value");
@@ -131,7 +148,7 @@ fn nested_calls_require_distinct_output_slots() {
 fn ignored_by_value_results_do_not_need_destinations() {
     let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
     let model = nested("v := a; (v,) := step(v,b,c[1]); y := v[1];");
-    render_library_functions(&model, &[("transform", "test")], template).unwrap();
+    render_library_functions(&model, &[("transform", "test")], &[], template).unwrap();
     let model = nested("v := a; (,y) := step(v,b,c[1]);");
     refused(&model, "skipped-buffer");
 }

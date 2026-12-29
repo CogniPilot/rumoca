@@ -93,13 +93,17 @@ v{{ slot }}
 {%- elif op.kind == "Select" -%}
 (if {{ expr(op.condition, f, functions) }} { {{ expr(op.yes, f, functions) }} } else { {{ expr(op.no, f, functions) }} })
 {%- elif op.kind == "Call" -%}
-{{ name(functions[op.index]) }}({{ actual_shape(op.dimensions) }}{% for arg in op.args %}{{ "&" if arg.borrow else "" }}{{ expr(arg.value, f, functions) }}{{ ", " if not loop.last else "" }}{% endfor %})?
+{{ name(functions[op.index]) }}({{ actual_shape(op.dimensions) }}{% if functions[op.index].workspace %}&mut Default::default(), {% endif %}{% for arg in op.args %}{{ "&" if arg.borrow else "" }}{{ expr(arg.value, f, functions) }}{{ ", " if not loop.last else "" }}{% endfor %})?
 {%- else -%}{{ fail("unsupported-feature:library-function.operation") }}
 {%- endif %}
 {%- endmacro %}
 
 {%- macro buffer(slot, f) -%}
+{%- if f.workspace and f.slots[slot].role == "Local" -%}
+v{{ slot }}.as_mut_slice()
+{%- else -%}
 {{ "&mut " if f.slots[slot].role == "Local" else "" }}v{{ slot }}
+{%- endif -%}
 {%- endmacro %}
 
 {%- macro invoke(call, f, functions, indent) -%}
@@ -118,6 +122,7 @@ v{{ slot }}
 {%- endfor %}
 {{ indent }}{% if call.returns %}{% if call.returns|length > 1 %}({% endif %}{% for slot in call.returns %}{{ "_" if slot is none else "v" ~ slot }}{{ ", " if not loop.last else "" }}{% endfor %}{% if call.returns|length > 1 %}){% endif %} = {% endif %}
 {{- name(callee) }}({{ actual_shape(call.dimensions) }}
+{%- if callee.workspace %}&mut Default::default(), {% endif %}
 {%- for operand in call.operands %}{{ buffer(operand.slot, f) if operand.kind == "Update" else "a" ~ loop.index0 }}{{ ", " if not loop.last or call.buffers else "" }}{% endfor %}
 {%- for slot in call.buffers %}{{ buffer(slot, f) }}{{ ", " if not loop.last else "" }}{% endfor %})?;
 {%- endmacro %}
@@ -169,6 +174,17 @@ v{{ s.storage }}: {% if s.by_value %}{{ value_type(s) }}{% else %}&{% if s.reuse
 {%- endmacro %}
 
 {%- macro procedure(f, functions) -%}
+{%- if f.workspace -%}
+#[derive(Clone, Debug, Default)]
+pub(crate) struct {{ f.workspace }} {
+{%- for s in f.slots %}
+{%- if not s.by_value and s.role == "Local" %}
+    v{{ s.storage }}: Vec<{{ scalar(s.scalar) }}>,
+{%- endif %}
+{%- endfor %}
+}
+
+{% endif -%}
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
 {% if f.export %}pub(crate) {% endif %}fn {{ name(f) }}(
@@ -176,6 +192,9 @@ v{{ s.storage }}: {% if s.by_value %}{{ value_type(s) }}{% else %}&{% if s.reuse
     d0: usize,
 {%- elif f.dimensions > 1 %}
     ({% for d in range(f.dimensions) %}d{{ d }}{{ ", " if not loop.last else "" }}{% endfor %}): ({% for d in range(f.dimensions) %}usize{{ ", " if not loop.last else "" }}{% endfor %}),
+{%- endif %}
+{%- if f.workspace %}
+    scratch: &mut {{ f.workspace }},
 {%- endif %}
 {%- for s in f.slots %}
 {%- if s.role == "Input" or (s.role == "Output" and not s.by_value and s.storage == loop.index0) %}
@@ -186,7 +205,13 @@ v{{ s.storage }}: {% if s.by_value %}{{ value_type(s) }}{% else %}&{% if s.reuse
 {%- for s in f.slots %}
 {%- if s.role != "Binder" and s.storage == loop.index0 %}
 {%- if not s.by_value and s.role == "Local" %}
-    let mut v{{ s.storage }} = vec![{{ {"Real":"0.0_f64","Boolean":"false","Integer":"0i64"}[s.scalar] }}; {{ count(s.shape) }}];
+{%- set zero = {"Real":"0.0_f64","Boolean":"false","Integer":"0i64"}[s.scalar] %}
+{%- if f.workspace %}
+    let mut v{{ s.storage }} = &mut scratch.v{{ s.storage }};
+    v{{ s.storage }}.resize({{ count(s.shape) }}, {{ zero }});
+{%- else %}
+    let mut v{{ s.storage }} = vec![{{ zero }}; {{ count(s.shape) }}];
+{%- endif %}
 {%- elif not s.by_value %}
     if v{{ s.storage }}.len() != {{ count(s.shape) }} { return None; }
 {%- elif s.role != "Input" %}

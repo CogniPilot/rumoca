@@ -36,9 +36,12 @@ fn unsupported(at: Span, fact: &str) -> CodegenError {
 /// Render the named pure functions of a compiled library with their original
 /// parameterized array bounds. Export names are supplied at the text boundary.
 /// References inside a body use only declaration and function instance IDs.
+/// Each workspace names an export and the caller-owned type for its local
+/// arrays. The caller can retain that storage between invocations.
 pub fn render_library_functions(
     model: &flat::Model,
     exports: &[(&str, &str)],
+    workspaces: &[(&str, &str)],
     template: &str,
 ) -> Checked<String> {
     let mut library = Library::new(model);
@@ -53,6 +56,9 @@ pub fn render_library_functions(
             .get_function(&VarName::new(name))
             .ok_or_else(|| CodegenError::template(format!("missing library function {name}")))?;
         library.add(function, Some(symbol))?;
+    }
+    for &(symbol, storage) in workspaces {
+        library.workspace(symbol, storage, &mut symbols)?;
     }
     let context = minijinja::context! { library_functions => &library.functions };
     Ok(crate::codegen::create_environment().render_named_str(
@@ -77,6 +83,30 @@ struct Library<'a> {
 }
 
 impl<'a> Library<'a> {
+    fn workspace<'s>(
+        &mut self,
+        export: &str,
+        name: &'s str,
+        symbols: &mut BTreeSet<&'s str>,
+    ) -> Checked<()> {
+        let procedure = self
+            .functions
+            .iter_mut()
+            .find(|procedure| procedure.export.as_deref() == Some(export))
+            .ok_or_else(|| CodegenError::template(format!("unknown workspace owner {export}")))?;
+        if procedure.workspace.is_some()
+            || !valid_symbol(name)
+            || !name.starts_with(|c: char| c.is_ascii_uppercase())
+            || !symbols.insert(name)
+        {
+            return Err(CodegenError::template(format!(
+                "invalid workspace {name} for {export}"
+            )));
+        }
+        procedure.workspace = Some(name.to_owned());
+        Ok(())
+    }
+
     fn new(model: &'a flat::Model) -> Self {
         Self {
             model,
@@ -167,6 +197,7 @@ struct Slot {
 struct Procedure {
     index: usize,
     export: Option<String>,
+    workspace: Option<String>,
     dimensions: usize,
     slots: Vec<Slot>,
     body: Vec<Step>,
@@ -206,6 +237,7 @@ impl<'a, 'm> Scope<'a, 'm> {
         Ok(Procedure {
             index: 0,
             export: None,
+            workspace: None,
             dimensions: scope.dimensions,
             slots: scope.slots,
             body,

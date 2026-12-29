@@ -459,7 +459,7 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
 fn array_module(model: &rumoca_compile::compile::FlatModel, entries: &[(&str, &str)]) -> String {
     let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
     let printed =
-        render_library_functions(model, entries, template).expect("export library functions");
+        render_library_functions(model, entries, &[], template).expect("export library functions");
     let mut output =
         String::from("// Generated from Rumoca.LinearAlgebra by numerics_codegen.\n\n");
     for line in printed.trim().lines() {

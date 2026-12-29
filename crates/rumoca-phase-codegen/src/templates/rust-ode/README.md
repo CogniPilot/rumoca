@@ -78,6 +78,12 @@ Each one-based index is checked on its own axis. A shape, index or Integer
 arithmetic fault returns `None`. Callers must discard partial results.
 Numerical acceptance is a separate Modelica output.
 
+An export may name a caller-owned workspace. The renderer gives each
+runtime-sized local array a distinct buffer there and resizes it to the
+checked shape on entry. Definite assignment still applies to every read,
+including after an aborted call or a resize. Nested calls have independent
+storage.
+
 `cargo test -p rumoca-sim --example numerics_codegen` checks regeneration
 and rejection of unsupported library constructs. The `rumoca-eval-solve`
 `linalg::tests` exercise the compiled procedures and their buffer boundaries.
