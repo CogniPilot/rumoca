@@ -8,7 +8,6 @@ pub(super) fn validate_model_algorithm(
     states: &HashSet<VarName>,
     model_values: &ShapeEnvironment,
     constants: &EvalContext,
-    sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<(), ToDaeError> {
     require_span(algorithm.span, "model algorithm")?;
     validate_algorithm_statements(
@@ -21,7 +20,6 @@ pub(super) fn validate_model_algorithm(
             constants,
             when_clause: PreContext::Continuous,
         },
-        sample_lattices,
     )?;
     reject_unrepresented_sequential_reads(
         flat,
@@ -679,11 +677,7 @@ impl AlgorithmScope<'_> {
         self.validator(&HashSet::new()).validate(value)
     }
 
-    fn condition(
-        self,
-        value: &Expression,
-        lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
-    ) -> Result<(), ToDaeError> {
+    fn condition(self, value: &Expression) -> Result<(), ToDaeError> {
         validate_condition_in_scope(
             ConditionScope {
                 calls: self.flat,
@@ -694,7 +688,6 @@ impl AlgorithmScope<'_> {
                 enumeration_literals: Some(self.model_values),
             },
             value,
-            lattices,
         )
     }
 
@@ -760,7 +753,6 @@ impl AlgorithmScope<'_> {
         indices: &[rumoca_core::ForIndex],
         equations: &[rumoca_core::Statement],
         span: Span,
-        sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
     ) -> Result<(), ToDaeError> {
         require_span(span, "algorithm for statement")?;
         if indices.is_empty() {
@@ -790,7 +782,6 @@ impl AlgorithmScope<'_> {
                 model_values: &loop_values,
                 ..self
             },
-            sample_lattices,
         )?;
         Ok(())
     }
@@ -826,7 +817,6 @@ impl AlgorithmScope<'_> {
 fn validate_algorithm_statements(
     statements: &[rumoca_core::Statement],
     scope: AlgorithmScope<'_>,
-    sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<(), ToDaeError> {
     for statement in statements {
         match statement {
@@ -840,11 +830,11 @@ fn validate_algorithm_statements(
             } => {
                 require_span(*span, "algorithm if statement")?;
                 for block in cond_blocks {
-                    scope.condition(&block.cond, sample_lattices)?;
-                    validate_algorithm_statements(&block.stmts, scope, sample_lattices)?;
+                    scope.condition(&block.cond)?;
+                    validate_algorithm_statements(&block.stmts, scope)?;
                 }
                 if let Some(statements) = else_block {
-                    validate_algorithm_statements(statements, scope, sample_lattices)?;
+                    validate_algorithm_statements(statements, scope)?;
                 }
             }
             rumoca_core::Statement::For {
@@ -852,7 +842,7 @@ fn validate_algorithm_statements(
                 equations,
                 span,
             } => {
-                scope.for_loop(indices, equations, *span, sample_lattices)?;
+                scope.for_loop(indices, equations, *span)?;
             }
             rumoca_core::Statement::When { blocks, span } => {
                 require_span(*span, "algorithm when statement")?;
@@ -864,12 +854,8 @@ fn validate_algorithm_statements(
                     ));
                 }
                 for block in blocks {
-                    scope.condition(&block.cond, sample_lattices)?;
-                    validate_algorithm_statements(
-                        &block.stmts,
-                        scope.when_body(&block.cond),
-                        sample_lattices,
-                    )?;
+                    scope.condition(&block.cond)?;
+                    validate_algorithm_statements(&block.stmts, scope.when_body(&block.cond))?;
                 }
             }
             rumoca_core::Statement::FunctionCall {

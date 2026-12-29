@@ -14,7 +14,6 @@ pub(super) fn validate_condition_expression(
     roles: &HashMap<VarName, PlannedRole>,
     states: &HashSet<VarName>,
     constants: &EvalContext,
-    sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
     enumeration_literals: &ShapeEnvironment,
 ) -> Result<(), ToDaeError> {
     validate_condition_in_scope(
@@ -27,7 +26,6 @@ pub(super) fn validate_condition_expression(
             enumeration_literals: Some(enumeration_literals),
         },
         expression,
-        sample_lattices,
     )
 }
 
@@ -52,7 +50,6 @@ pub(super) struct ConditionScope<'a> {
 pub(super) fn validate_condition_in_scope(
     scope: ConditionScope<'_>,
     expression: &Expression,
-    sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<(), ToDaeError> {
     let ConditionScope {
         calls,
@@ -83,28 +80,22 @@ pub(super) fn validate_condition_in_scope(
             args,
             span,
         } => {
-            let schedule = evaluate_sample_schedule(args, constants, *span)?;
-            if !sample_lattices
-                .iter()
-                .any(|(existing, _)| *existing == *span)
-            {
-                sample_lattices.push((*span, schedule));
-            }
+            evaluate_sample_schedule(args, constants, *span)?;
             Ok(())
         }
         Expression::Unary {
             op: OpUnary::Not,
             rhs,
             ..
-        } => validate_condition_in_scope(scope, rhs, sample_lattices),
+        } => validate_condition_in_scope(scope, rhs),
         Expression::Binary {
             op: OpBinary::And | OpBinary::Or,
             lhs,
             rhs,
             ..
         } => {
-            validate_condition_in_scope(scope, lhs, sample_lattices)?;
-            validate_condition_in_scope(scope, rhs, sample_lattices)
+            validate_condition_in_scope(scope, lhs)?;
+            validate_condition_in_scope(scope, rhs)
         }
         // MLS §8.5 states the vector form as one of the two ways to enable a
         // `when` during initialization — "`when initial() then` or
@@ -112,10 +103,10 @@ pub(super) fn validate_condition_in_scope(
         // each element through the same condition tree as a scalar activation.
         // Validating the elements as plain expressions instead would reject
         // that spelling of `initial()`, and would let a `sample(...)` element
-        // reach lowering with no collected clock lattice.
+        // reach lowering without validating its schedule.
         Expression::Array { elements, .. } => {
             for element in elements {
-                validate_condition_in_scope(scope, element, sample_lattices)?;
+                validate_condition_in_scope(scope, element)?;
             }
             Ok(())
         }

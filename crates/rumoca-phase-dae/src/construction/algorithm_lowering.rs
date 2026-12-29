@@ -4,7 +4,6 @@ use super::*;
 pub(super) struct AlgorithmEnvironment<'scope, 'shape, 'dae> {
     pub(super) coordinates: &'scope HashMap<VarName, Coordinate<'dae>>,
     pub(super) functions: &'scope FunctionRegistry<'shape, 'dae>,
-    pub(super) sample_lattices: &'scope [(Span, PeriodicClockSchedule)],
     pub(super) tensor_loops: Option<&'scope HashMap<Span, ModelEventTensorLoopPlan>>,
     pub(super) function_calls: Option<&'scope HashMap<Span, ModelEventFunctionCallPlan>>,
     pub(super) when_writes: Option<&'scope analysis::WhenWrites>,
@@ -166,7 +165,6 @@ fn lower_algorithm_plan<'dae>(
                 lowering.construction,
                 lowering.coordinates,
                 lowering.functions,
-                request.environment.sample_lattices,
                 assertions,
             )?;
         }
@@ -731,9 +729,7 @@ fn lower_algorithm_assertion<'dae>(
     let condition = if activation.always {
         lower_condition(
             construction,
-            environment.coordinates,
-            environment.functions,
-            environment.sample_lattices,
+            LoweringSymbols::model(environment.coordinates, environment.functions),
             condition,
         )?
         .0
@@ -884,9 +880,7 @@ fn lower_algorithm_if_condition<'dae>(
     if is_event_condition(expression) {
         let (condition, clock) = lower_condition(
             construction,
-            environment.coordinates,
-            environment.functions,
-            environment.sample_lattices,
+            LoweringSymbols::model(environment.coordinates, environment.functions),
             expression,
         )?;
         return Ok((None, condition, clock));
@@ -901,9 +895,7 @@ fn lower_algorithm_if_condition<'dae>(
     if owner.parent.is_none() {
         let (condition, clock) = lower_condition(
             construction,
-            environment.coordinates,
-            environment.functions,
-            environment.sample_lattices,
+            LoweringSymbols::model(environment.coordinates, environment.functions),
             expression,
         )?;
         return Ok((Some(value), condition, clock));
@@ -1134,9 +1126,7 @@ fn lower_algorithm_when<'dae>(
     for block in blocks {
         let (mut condition, block_clock) = lower_condition(
             construction,
-            environment.coordinates,
-            environment.functions,
-            environment.sample_lattices,
+            LoweringSymbols::model(environment.coordinates, environment.functions),
             &block.cond,
         )?;
         if block_clock.is_some() && owner_clock.is_none() {

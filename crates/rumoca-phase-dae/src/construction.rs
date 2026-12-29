@@ -575,7 +575,6 @@ fn lower_model_owners<'dae>(
         construction,
         coordinates,
         functions,
-        &analysis.sample_lattices,
         flat.assert_equations
             .iter()
             .chain(&flat.initial_assert_equations)
@@ -589,7 +588,6 @@ fn lower_model_owners<'dae>(
             environment: AlgorithmEnvironment {
                 coordinates,
                 functions,
-                sample_lattices: &analysis.sample_lattices,
                 tensor_loops: None,
                 function_calls: None,
                 when_writes: None,
@@ -833,7 +831,6 @@ fn lower_assertions<'dae, 'flat>(
     construction: &mut dae::DaeConstruction<'dae>,
     coordinates: &HashMap<VarName, Coordinate<'dae>>,
     functions: &FunctionRegistry<'_, 'dae>,
-    sample_lattices: &[(Span, PeriodicClockSchedule)],
     assertions: impl IntoIterator<Item = &'flat flat::AssertEquation>,
 ) -> Result<(), dae::DaeConstructionError> {
     for assertion in assertions {
@@ -861,9 +858,7 @@ fn lower_assertions<'dae, 'flat>(
         }
         let (condition, _) = lower_condition(
             construction,
-            coordinates,
-            functions,
-            sample_lattices,
+            LoweringSymbols::model(coordinates, functions),
             &assertion.condition,
         )?;
         let action_guard = negate_condition(construction, condition, assertion.span)?;

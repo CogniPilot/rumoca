@@ -39,15 +39,7 @@ pub(super) fn lower_expression<'dae>(
     expression: &Expression,
     generated_root: Option<dae::DaeGeneration>,
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
-    let symbols = LoweringSymbols {
-        coordinates,
-        functions,
-        shapes: functions.shapes.model_values(),
-        function_body: None,
-        values: None,
-        owner_clock: None,
-        source_comprehension_binders: None,
-    };
+    let symbols = LoweringSymbols::model(coordinates, functions);
     lower_expression_scoped(
         construction,
         symbols,
@@ -74,6 +66,23 @@ pub(super) struct LoweringSymbols<'symbols, 'dae> {
     pub(super) source_comprehension_binders: Option<&'symbols ComprehensionBindings<'dae>>,
 }
 
+impl<'symbols, 'dae> LoweringSymbols<'symbols, 'dae> {
+    pub(super) fn model(
+        coordinates: &'symbols HashMap<VarName, Coordinate<'dae>>,
+        functions: &'symbols FunctionRegistry<'symbols, 'dae>,
+    ) -> Self {
+        Self {
+            coordinates,
+            functions,
+            shapes: functions.shapes.model_values(),
+            function_body: None,
+            values: None,
+            owner_clock: None,
+            source_comprehension_binders: None,
+        }
+    }
+}
+
 pub(super) fn lower_clocked_expression<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
     coordinates: &HashMap<VarName, Coordinate<'dae>>,
@@ -85,13 +94,8 @@ pub(super) fn lower_clocked_expression<'dae>(
     lower_expression_scoped(
         construction,
         LoweringSymbols {
-            coordinates,
-            functions,
-            shapes: functions.shapes.model_values(),
-            function_body: None,
-            values: None,
             owner_clock: Some(owner_clock),
-            source_comprehension_binders: None,
+            ..LoweringSymbols::model(coordinates, functions)
         },
         &HashMap::new(),
         expression,
@@ -148,13 +152,9 @@ pub(super) fn lower_scoped_model_algorithm_expression<'dae>(
     lower_expression_scoped(
         construction,
         LoweringSymbols {
-            coordinates,
-            functions,
-            shapes: functions.shapes.model_values(),
-            function_body: None,
             values: Some(values),
             owner_clock,
-            source_comprehension_binders: None,
+            ..LoweringSymbols::model(coordinates, functions)
         },
         binders,
         expression,
