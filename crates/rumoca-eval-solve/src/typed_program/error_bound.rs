@@ -421,7 +421,7 @@ fn function_spread(operator: SolveUnaryOperator, x: f64, error: f64, result: f64
     match operator {
         SolveUnaryOperator::Sin | SolveUnaryOperator::Cos | SolveUnaryOperator::Atan => Some(error),
         // `e^y - e^x = e^x (e^(y - x) - 1)`.
-        SolveUnaryOperator::Exp => Some(2.0 * result * error.exp_m1()),
+        SolveUnaryOperator::Exp => Some(2.0 * result * rumoca_core::real_math::expm1(error)),
         SolveUnaryOperator::Log | SolveUnaryOperator::Log10 => {
             // The exact argument is at least this.
             let least = (x - error) * (1.0 - f64::EPSILON);

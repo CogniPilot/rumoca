@@ -221,7 +221,7 @@ fn projection_applications_share_one_module_with_identical_results() {
             );
         }
         let scale = if p[0] != 0.0 { 2.0 } else { -2.0 };
-        let expected = scale * y.sin() * (1.0 / p[1]);
+        let expected = scale * rumoca_core::real_math::sin(y) * (1.0 / p[1]);
         assert_eq!(
             evaluate(&batches[0], y, p),
             [expected, 0.0, 0.0, expected].map(f64::to_bits)

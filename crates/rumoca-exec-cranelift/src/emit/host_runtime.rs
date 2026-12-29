@@ -218,7 +218,7 @@ fn with_current_external_tables<R>(f: impl FnOnce(&[ExternalTableData]) -> R) ->
 extern "C" fn rumoca_host_sin(x: f64) -> f64 {
     #[cfg(test)]
     SIN_CALLS.with(|calls| calls.set(calls.get() + 1));
-    x.sin()
+    rumoca_core::real_math::sin(x)
 }
 
 #[cfg(test)]
@@ -234,40 +234,40 @@ pub(super) fn take_sin_calls() -> usize {
     SIN_CALLS.with(|calls| calls.replace(0))
 }
 extern "C" fn rumoca_host_cos(x: f64) -> f64 {
-    x.cos()
+    rumoca_core::real_math::cos(x)
 }
 extern "C" fn rumoca_host_tan(x: f64) -> f64 {
-    x.tan()
+    rumoca_core::real_math::tan(x)
 }
 extern "C" fn rumoca_host_asin(x: f64) -> f64 {
-    x.asin()
+    rumoca_core::real_math::asin(x)
 }
 extern "C" fn rumoca_host_acos(x: f64) -> f64 {
-    x.acos()
+    rumoca_core::real_math::acos(x)
 }
 extern "C" fn rumoca_host_atan(x: f64) -> f64 {
-    x.atan()
+    rumoca_core::real_math::atan(x)
 }
 extern "C" fn rumoca_host_atan2(y: f64, x: f64) -> f64 {
-    y.atan2(x)
+    rumoca_core::real_math::atan2(y, x)
 }
 extern "C" fn rumoca_host_sinh(x: f64) -> f64 {
-    x.sinh()
+    rumoca_core::real_math::sinh(x)
 }
 extern "C" fn rumoca_host_cosh(x: f64) -> f64 {
-    x.cosh()
+    rumoca_core::real_math::cosh(x)
 }
 extern "C" fn rumoca_host_tanh(x: f64) -> f64 {
-    x.tanh()
+    rumoca_core::real_math::tanh(x)
 }
 extern "C" fn rumoca_host_exp(x: f64) -> f64 {
-    x.exp()
+    rumoca_core::real_math::exp(x)
 }
 extern "C" fn rumoca_host_log(x: f64) -> f64 {
-    x.ln()
+    rumoca_core::real_math::log(x)
 }
 extern "C" fn rumoca_host_log10(x: f64) -> f64 {
-    x.log10()
+    rumoca_core::real_math::log10(x)
 }
 extern "C" fn rumoca_host_floor(x: f64) -> f64 {
     x.floor()
@@ -279,7 +279,7 @@ extern "C" fn rumoca_host_trunc(x: f64) -> f64 {
     x.trunc()
 }
 extern "C" fn rumoca_host_powf(x: f64, y: f64) -> f64 {
-    x.powf(y)
+    rumoca_core::real_math::pow(x, y)
 }
 
 unsafe fn publish_table_result(

@@ -355,11 +355,15 @@ fn eval_exp(lhs: &Value, rhs: &Value, span: Span) -> Result<Value, EvalError> {
                     .map(Value::Integer)
                     .ok_or_else(|| integer_overflow_error("integer exponentiation", span))
             } else {
-                Ok(Value::Real((*a as f64).powf(*b as f64)))
+                Ok(Value::Real(rumoca_core::real_math::pow(
+                    *a as f64, *b as f64,
+                )))
             }
         }
-        (Value::Real(a), Value::Real(b)) => Ok(Value::Real(a.powf(*b))),
-        (Value::Integer(a), Value::Real(b)) => Ok(Value::Real((*a as f64).powf(*b))),
+        (Value::Real(a), Value::Real(b)) => Ok(Value::Real(rumoca_core::real_math::pow(*a, *b))),
+        (Value::Integer(a), Value::Real(b)) => {
+            Ok(Value::Real(rumoca_core::real_math::pow(*a as f64, *b)))
+        }
         (Value::Real(a), Value::Integer(b)) => Ok(Value::Real(a.powi(*b as i32))),
         _ => Err(EvalError::type_mismatch(
             "numeric",

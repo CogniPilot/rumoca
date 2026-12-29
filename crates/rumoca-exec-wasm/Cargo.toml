@@ -23,7 +23,7 @@ host-engine = ["dep:wasmi"]
 serde_bytes = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 blake3 = { workspace = true, optional = true }
-libm = { version = "0.2", default-features = false }
+libm = { workspace = true }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 tempfile = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

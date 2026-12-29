@@ -52,6 +52,7 @@ mod ir_primitives;
 pub mod linear_solve;
 mod modelica_builtins;
 pub mod native_body;
+pub mod real_math;
 pub mod resource_roots;
 pub mod simulation_terminal;
 mod source_map;

@@ -100,11 +100,11 @@ impl Scalar {
     pub(super) fn powf(self, rhs: Self) -> Self {
         Self::Real(match rhs.integer() {
             Some(exponent) => rumoca_core::modelica_integer_power(self.real(), exponent),
-            None => self.real().powf(rhs.real()),
+            None => rumoca_core::real_math::pow(self.real(), rhs.real()),
         })
     }
     pub(super) fn atan2(self, rhs: Self) -> Self {
-        Self::Real(self.real().atan2(rhs.real()))
+        Self::Real(rumoca_core::real_math::atan2(self.real(), rhs.real()))
     }
     pub(super) fn min(self, rhs: Self) -> Self {
         if self <= rhs { self } else { rhs }
@@ -117,8 +117,14 @@ impl Scalar {
 macro_rules! real_unary {
     ($($method:ident),*) => { impl Scalar { $(pub(super) fn $method(self) -> Self { Self::Real(self.real().$method()) })* } };
 }
-real_unary!(
-    sqrt, floor, ceil, sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, exp, ln, log10
+real_unary!(sqrt, floor, ceil);
+
+macro_rules! elementary {
+    ($($method:ident => $function:ident),* $(,)?) => { impl Scalar { $(pub(super) fn $method(self) -> Self { Self::Real(rumoca_core::real_math::$function(self.real())) })* } };
+}
+elementary!(
+    sin => sin, cos => cos, tan => tan, asin => asin, acos => acos, atan => atan,
+    sinh => sinh, cosh => cosh, tanh => tanh, exp => exp, ln => log, log10 => log10,
 );
 
 impl PartialEq for Scalar {

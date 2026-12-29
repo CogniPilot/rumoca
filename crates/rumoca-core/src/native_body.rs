@@ -393,10 +393,10 @@ impl NativeBody {
             return match inputs {
                 [[NativeScalar::Real(value)]] => {
                     let result = match self {
-                        Self::BuiltinExp => value.exp(),
-                        Self::BuiltinLog10 => value.log10(),
-                        Self::BuiltinLog => value.ln(),
-                        Self::BuiltinAcos => value.acos(),
+                        Self::BuiltinExp => crate::real_math::exp(*value),
+                        Self::BuiltinLog10 => crate::real_math::log10(*value),
+                        Self::BuiltinLog => crate::real_math::log(*value),
+                        Self::BuiltinAcos => crate::real_math::acos(*value),
                         _ => return Err(mismatch),
                     };
                     Ok(vec![vec![NativeScalar::Real(result)]])

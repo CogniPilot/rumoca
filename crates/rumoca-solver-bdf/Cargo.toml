@@ -13,6 +13,8 @@ automatic = ["dep:rumoca-solver-rk45"]
 [dependencies]
 # The backend implements only rumoca-solver's FMI ME numerical-plugin
 # interface; simulation orchestration and model construction live upstream.
+# Only for its elementary Real functions (SPEC_0041).
+rumoca-core = { workspace = true }
 rumoca-solver = { workspace = true }
 rumoca-solver-rk45 = { workspace = true, optional = true }
 

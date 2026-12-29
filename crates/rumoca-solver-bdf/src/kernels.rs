@@ -1,5 +1,7 @@
 // Generated from Rumoca.DifferentialEquations by numerics_codegen.
 
+use rumoca_core::real_math::PortableReal;
+
 #[allow(dead_code, unused_parens)]
 #[inline]
 fn rumoca_real_min(a: f64, b: f64) -> f64 {
@@ -100,7 +102,7 @@ pub(super) fn step_factor(y: [f64; 4]) -> [f64; 1] {
     let __r14: f64 = __r12 + __r13;
     let __r15: f64 = __r11 / __r14;
     let __r16: f64 = -__r15;
-    let __r17: f64 = __r10.powf(__r16);
+    let __r17: f64 = __r10.portable_powf(__r16);
     let __r18: f64 = __r9 * __r17;
     let __r19: f64 = rumoca_real_max(__r8, __r18);
     let __r20: f64 = __r7 * __r19;
@@ -164,7 +166,7 @@ pub(super) fn error_margin_factor(y: [f64; 4]) -> [f64; 1] {
     let __r19: f64 = __r17 + __r18;
     let __r20: f64 = __r16 / __r19;
     let __r21: f64 = -__r20;
-    let __r22: f64 = __r15.powf(__r21);
+    let __r22: f64 = __r15.portable_powf(__r21);
     let __r23: f64 = __r11 * __r22;
     let __r24: f64 = rumoca_real_max(__r10, __r23);
     let __r25: f64 = rumoca_real_min(__r8, __r24);
@@ -205,7 +207,7 @@ pub(super) fn rejection_factor(y: [f64; 3]) -> [f64; 1] {
     let __r20: f64 = __r18 + __r19;
     let __r21: f64 = __r17 / __r20;
     let __r22: f64 = -__r21;
-    let __r23: f64 = __r16.powf(__r22);
+    let __r23: f64 = __r16.portable_powf(__r22);
     let __r24: f64 = __r15 * __r23;
     let __r25: f64 = rumoca_real_max(__r14, __r24);
     let __r26: f64 = rumoca_real_min(__r12, __r25);
@@ -880,9 +882,9 @@ pub(super) fn start_grid(y: [f64; 4]) -> [f64; 3] {
     let __r3: f64 = __captures[4];
     let __r4: f64 = __captures[5];
     let __r5: f64 = 0.3333333333333333;
-    let __r6: f64 = __r4.powf(__r5);
+    let __r6: f64 = __r4.portable_powf(__r5);
     let __r7: f64 = 0.3333333333333333;
-    let __r8: f64 = __r2.powf(__r7);
+    let __r8: f64 = __r2.portable_powf(__r7);
     let __r9: f64 = __r8 * __r1;
     let __r10: f64 = __r9.sqrt();
     let __r11: f64 = __r6 / __r10;
@@ -1133,7 +1135,7 @@ pub(super) fn forecast_grid(y: [f64; 4]) -> [f64; 1] {
     let __r7: f64 = rumoca_real_max(__r6, __r1);
     let __r8: f64 = __r5 / __r7;
     let __r9: f64 = 0.3333333333333333;
-    let __r10: f64 = __r8.powf(__r9);
+    let __r10: f64 = __r8.portable_powf(__r9);
     let __r11: f64 = 1.0;
     let __r12: f64 = 1.0;
     let __r13: f64 = rumoca_real_max(__r12, __r2);

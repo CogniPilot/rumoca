@@ -252,7 +252,8 @@ fn axpy(target: &mut [f64], factor: f64, source: &[f64]) {
 }
 
 fn norm(v: &[f64]) -> f64 {
-    v.iter().fold(0.0, |acc, value| acc.hypot(*value))
+    v.iter()
+        .fold(0.0, |acc, value| rumoca_core::real_math::hypot(acc, *value))
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -268,7 +269,7 @@ fn givens(a: f64, b: f64) -> (f64, f64) {
     if b == 0.0 {
         (1.0, 0.0)
     } else {
-        let r = a.hypot(b);
+        let r = rumoca_core::real_math::hypot(a, b);
         (a / r, b / r)
     }
 }

@@ -1,5 +1,7 @@
 // Generated from Rumoca.LinearAlgebra by numerics_codegen.
 
+use rumoca_core::real_math::PortableReal;
+
 #[allow(dead_code, unused_parens)]
 #[inline]
 fn rumoca_real_min(a: f64, b: f64) -> f64 {
@@ -462,7 +464,7 @@ pub(crate) fn array_line_scale(
     let mut v5: f64;
     let mut v6: f64;
     v4 = (if v2 { (v1 / v0) } else { (v0 / v1) });
-    v5 = (f64::from_bits(4611686018427387904)).powf(rumoca_real_min(f64::from_bits(4652209618980700160), (((v4).ln() / (f64::from_bits(4611686018427387904)).ln())).floor()));
+    v5 = (f64::from_bits(4611686018427387904)).portable_powf(rumoca_real_min(f64::from_bits(4652209618980700160), (((v4).portable_ln() / (f64::from_bits(4611686018427387904)).portable_ln())).floor()));
     v6 = (if (v5 > v4) { (v5 / f64::from_bits(4611686018427387904)) } else { (if ((f64::from_bits(4611686018427387904) * v5) <= v4) { (f64::from_bits(4611686018427387904) * v5) } else { v5 }) });
     v3 = (if (v2 || (v6 == v4)) { v6 } else { (f64::from_bits(4611686018427387904) * v6) });
     Some(v3)

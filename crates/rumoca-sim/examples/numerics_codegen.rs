@@ -380,6 +380,34 @@ fn generate(compiler: &mut Session, package: &str, entries: &[Entry<'_>]) -> Str
     output
 }
 
+/// The `rust-ode` templates print methods of `f64`, whose elementary functions
+/// belong to the C library of the machine. A linked solver calls the portable
+/// ones from `rumoca-core` instead.
+fn with_portable_functions(rust: String) -> String {
+    let portable = rust
+        .replace(".powf(", ".portable_powf(")
+        .replace(".ln()", ".portable_ln()");
+    for method in [
+        "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "log10",
+    ] {
+        assert!(
+            !portable.contains(&format!(".{method}()")),
+            "add `{method}` to rumoca_core::real_math::PortableReal"
+        );
+    }
+    assert!(
+        !portable.contains(".atan2("),
+        "add `atan2` to rumoca_core::real_math::PortableReal"
+    );
+    if portable == rust {
+        return rust;
+    }
+    let (header, body) = portable
+        .split_once("\n\n")
+        .expect("generated module header");
+    format!("{header}\n\nuse rumoca_core::real_math::PortableReal;\n\n{body}")
+}
+
 const LINEAR_ALGEBRA: &[(&str, &str)] = &[
     ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
     ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
@@ -496,7 +524,7 @@ fn array_module(
             writeln!(output, "{}", line.trim_end()).unwrap();
         }
     }
-    output
+    with_portable_functions(output)
 }
 
 fn regenerate(write: bool) {
@@ -572,7 +600,10 @@ fn regenerate(write: bool) {
             ],
         ),
     ] {
-        let expected = generate(&mut compiler, package, entries);
+        let mut expected = generate(&mut compiler, package, entries);
+        if path.starts_with("crates/") {
+            expected = with_portable_functions(expected);
+        }
         update(&root.join(path), &expected, write);
     }
 }

@@ -1,5 +1,7 @@
 // Generated from Rumoca.DifferentialEquations.PseudoTransient by numerics_codegen.
 
+use rumoca_core::real_math::PortableReal;
+
 #[allow(dead_code, unused_parens)]
 #[inline]
 fn rumoca_real_min(a: f64, b: f64) -> f64 {
@@ -74,7 +76,7 @@ pub(super) fn inverse_step(y: [f64; 4]) -> [f64; 1] {
     let __r4: f64 = __r1.sqrt();
     let __r5: f64 = __r3 * __r4;
     let __r6: f64 = 0.5;
-    let __r7: f64 = __r6.powf(__r2);
+    let __r7: f64 = __r6.portable_powf(__r2);
     let __r8: f64 = __r5 * __r7;
     __result[0] = __r8;
             }

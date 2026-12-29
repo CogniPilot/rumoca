@@ -1,5 +1,7 @@
 // Generated from Rumoca.DifferentialEquations by numerics_codegen.
 
+use rumoca_core::real_math::PortableReal;
+
 #[allow(dead_code, unused_parens)]
 #[inline]
 fn rumoca_real_min(a: f64, b: f64) -> f64 {
@@ -75,7 +77,7 @@ pub(super) fn embedded_factor(y: [f64; 1]) -> [f64; 1] {
     let __r7: f64 = 0.9;
     let __r8: f64 = y[0];
     let __r12: f64 = -0.2;
-    let __r13: f64 = __r8.powf(__r12);
+    let __r13: f64 = __r8.portable_powf(__r12);
     let __r14: f64 = __r7 * __r13;
     let __r15: f64 = rumoca_real_max(__r6, __r14);
     let __r16: f64 = rumoca_real_min(__r5, __r15);
@@ -96,7 +98,7 @@ pub(super) fn start_factor(y: [f64; 1]) -> [f64; 1] {
     let __r7: f64 = 0.9;
     let __r8: f64 = y[0];
     let __r12: f64 = -1.0;
-    let __r13: f64 = __r8.powf(__r12);
+    let __r13: f64 = __r8.portable_powf(__r12);
     let __r14: f64 = __r7 * __r13;
     let __r15: f64 = rumoca_real_max(__r6, __r14);
     let __r16: f64 = rumoca_real_min(__r5, __r15);
