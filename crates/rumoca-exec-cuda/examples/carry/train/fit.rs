@@ -87,11 +87,29 @@ impl<'a> Session<'a, '_> {
                 A(self.critic.state),
             ],
         )?;
+        let pre = if self.t.collect_pre {
+            // The rollout has finished. Reuse the same transient range as
+            // both regressions, which run only after this normalization.
+            let gathered = d
+                .scratch
+                .regression()
+                .bytes(pool, rows as usize * 918 * 4)?;
+            p.bind_module(self.m.task);
+            p.grid(
+                "carry_collect_pre",
+                [rows, 1, 1],
+                vec![A(self.t.ptr), U(self.t.n), A(gathered)],
+            )?;
+            p.bind_module(self.m.fit);
+            gathered
+        } else {
+            self.t.pre
+        };
         p.map(
             "fit_normalize",
             rows * 918,
             vec![
-                A(self.t.pre),
+                A(pre),
                 A(self.stats),
                 A(d.normalized),
                 A(0),

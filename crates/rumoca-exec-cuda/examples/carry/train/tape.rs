@@ -9,6 +9,9 @@ use super::{
 use crate::carry::{floats, starts::upload};
 use std::fs;
 
+const HISTORY_WORDS: usize = 10 * 93;
+const STATE_WORDS: usize = 125 + 29 + 13 + 4;
+
 /// The draw distribution addresses the original FIFO. A compact row stores
 /// only the last observation, so the oldest sample still needs nine older
 /// rows. Those rows are private storage, never additional training samples.
@@ -17,20 +20,60 @@ pub(super) struct Replay {
     capacity: u32,
     slots: u32,
     words: usize,
+    rolling: bool,
 }
 
 impl Replay {
-    fn new(capacity: u32, history_words: Option<u32>) -> Result<Self> {
-        let (slots, words) = match history_words {
-            None => (capacity, 1101),
-            Some(264) => (capacity + 9, 264),
-            Some(_) => return Err("unexpected replay history layout".into()),
+    fn new(capacity: u32, history_words: Option<u32>, state_words: Option<u32>) -> Result<Self> {
+        let (slots, words, rolling) = match (history_words, state_words) {
+            (None, None) => (capacity, STATE_WORDS + HISTORY_WORDS, false),
+            (Some(264), None) => (capacity + 9, 264, false),
+            (Some(264), Some(n)) if n as usize == STATE_WORDS => (capacity + 9, 264, true),
+            _ => return Err("unexpected replay or rollout history layout".into()),
         };
         Ok(Self {
             capacity,
             slots,
             words,
+            rolling,
         })
+    }
+
+    fn bind(driver: &CudaDriver, modules: Modules, capacity: u32) -> Result<(Self, bool)> {
+        let history = driver.optional_global_u32(modules.task, "carry_history_words")?;
+        let state = driver.optional_global_u32(modules.task, "carry_state_words")?;
+        let layout = Self::new(capacity, history, state)?;
+        let window = driver.has_function(modules.task, "carry_begin_window")?;
+        let gather = driver.has_function(modules.task, "carry_collect_pre")?;
+        layout.check_bindings(window, gather)?;
+        Ok((layout, gather))
+    }
+
+    fn check_bindings(self, window: bool, gather: bool) -> Result<()> {
+        if window != self.rolling || (gather && !window) {
+            return Err("inconsistent rollout state and history bindings".into());
+        }
+        Ok(())
+    }
+
+    fn window_words(self) -> usize {
+        if self.rolling { 2 * HISTORY_WORDS } else { 0 }
+    }
+
+    pub(super) fn state_words(self) -> usize {
+        if self.rolling {
+            STATE_WORDS
+        } else {
+            STATE_WORDS + HISTORY_WORDS
+        }
+    }
+
+    fn begin_kernel(self) -> &'static str {
+        if self.rolling {
+            "carry_begin_window"
+        } else {
+            "carry_begin_history"
+        }
     }
 
     /// Convert a logical draw to the latest occurrence of its slot. The
@@ -58,6 +101,7 @@ pub(super) struct Tape {
     pub history: Ptr,
     pub goal: Ptr,
     pub pre: Ptr,
+    pub collect_pre: bool,
     pub post: Ptr,
     pub action: Ptr,
     pub gradient: Ptr,
@@ -95,16 +139,18 @@ impl Tape {
         let goals = table("goal.f32", 68)?;
         let links = pool.bytes(4 * 657 * 390)?;
         let scale = pool.bytes(4 * 29)?;
-        let states = pool.rows(4 * 1101 * (H + 1) as usize)?;
-        let words = pool
-            .driver()
-            .optional_global_u32(modules.task, "carry_history_words")?;
-        let layout = Replay::new(capacity, words)?;
+        let (layout, collect_pre) = Replay::bind(pool.driver(), modules, capacity)?;
+        let states = pool.rows(4 * layout.state_words() * (H + 1) as usize)?;
+        let window = if layout.rolling {
+            pool.rows(4 * layout.window_words())?
+        } else {
+            0
+        };
         let replay = pool.rows(4 * layout.words * layout.slots as usize)?;
         let commands = pool.rows(4 * 87 * H as usize)?;
         let bar = pool.rows(4 * 1121)?;
+        let pre = pool.rows(4 * 918 * if collect_pre { 1 } else { H as usize })?;
         let mut slab = |bytes: usize| pool.rows(bytes * H as usize);
-        let pre = slab(4 * 918)?;
         let post = slab(4 * 918)?;
         let action = slab(4 * 29)?;
         let metrics = slab(4 * 8)?;
@@ -120,11 +166,13 @@ impl Tape {
         let cache = pool.rows(4 * 509 * H as usize)?;
         let fields = [
             motion, labels, goals, links, scale, states, replay, commands, bar, pre, post, action,
-            metrics, gradient, noise, history, goal, draws, clock, error, initial, cache,
-        ];
-        let ptr = pool.bytes(22 * 8)?;
-        pool.driver()
-            .copy_bytes_h2d(ptr, fields.map(u64::to_le_bytes).as_flattened())?;
+            metrics, gradient, noise, history, goal, draws, clock, error, initial, cache, window,
+        ]
+        .map(u64::to_le_bytes);
+        // Original modules do not include the trailing history pointer.
+        let bytes = fields[..22 + usize::from(layout.rolling)].as_flattened();
+        let ptr = pool.bytes(bytes.len())?;
+        pool.driver().copy_bytes_h2d(ptr, bytes)?;
         Ok(Self {
             n,
             task_block: args.task_worlds_per_block,
@@ -137,6 +185,7 @@ impl Tape {
             history,
             goal,
             pre,
+            collect_pre,
             post,
             action,
             gradient,
@@ -196,7 +245,7 @@ impl Tape {
         let mut args = vec![A(self.ptr), U(n), U(mode), U(latest % layout.slots)];
         let (name, blocks) = if compact {
             args.push(U(layout.slots));
-            ("carry_begin_history", n)
+            (layout.begin_kernel(), n)
         } else {
             ("carry_begin", n.div_ceil(128))
         };
@@ -301,11 +350,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rolling_history_changes_only_the_forward_state_layout() -> Result<()> {
+        let old = Replay::new(1000, Some(264), None)?;
+        let new = Replay::new(1000, Some(264), Some(171))?;
+        assert_eq!((old.words, old.slots), (new.words, new.slots));
+        old.check_bindings(false, false)?;
+        new.check_bindings(true, true)?;
+        assert!(old.check_bindings(false, true).is_err());
+        assert!(old.check_bindings(true, true).is_err());
+        assert!(new.check_bindings(false, false).is_err());
+        assert_eq!(old.window_words(), 0);
+        assert_eq!(new.window_words(), 2 * 930);
+        assert_eq!(old.state_words(), 1101);
+        assert_eq!(new.state_words(), 171);
+        assert_eq!(old.begin_kernel(), "carry_begin_history");
+        assert_eq!(new.begin_kernel(), "carry_begin_window");
+        for (history, state) in [(None, 171), (Some(264), 1101), (Some(264), 0)] {
+            assert!(Replay::new(1000, history, Some(state)).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn alternating_histories_retain_each_lane_through_resets_and_clip_rewinds() -> Result<()> {
+        let layout = Replay::new(1000, Some(264), Some(171))?;
+        let slots = layout.window_words() / HISTORY_WORDS;
+        let lanes = 3;
+        let mut rows = vec![[usize::MAX; 10]; slots * lanes];
+        let mut resets = [0; 3];
+        for tick in 0..656usize {
+            let cursor = tick % (H as usize);
+            for (lane, reset) in resets.iter_mut().enumerate() {
+                let source = cursor % slots * lanes + lane;
+                let dest = (cursor + 1) % slots * lanes + lane;
+                assert_ne!(source, dest);
+                // Exercise consecutive resets, resets around the 64-step
+                // boundary and a continuous clip on independent lanes.
+                if tick.is_multiple_of([1, 21, 656][lane]) {
+                    *reset = tick;
+                    rows[source].fill(tick);
+                }
+                for (prior, &frame) in rows[source].iter().rev().enumerate() {
+                    assert_eq!(frame, tick.saturating_sub(prior).max(*reset));
+                }
+                rows[dest] = rows[source];
+                rows[dest].rotate_left(1);
+                rows[dest][9] = tick + 1;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn history_prefixes_survive_eviction_and_never_cross_a_reset() -> Result<()> {
         let worlds = 3;
         for capacity in [3, 8, 1000] {
-            let compact = Replay::new(capacity, Some(264))?;
-            let expanded = Replay::new(capacity, None)?;
+            let compact = Replay::new(capacity, Some(264), Some(171))?;
+            let expanded = Replay::new(capacity, None, None)?;
             let slots = compact.slots;
             let mut ring = vec![u32::MAX; (slots * worlds) as usize];
             for tick in 0..3 * slots {
@@ -331,7 +432,7 @@ mod tests {
                 }
             }
         }
-        assert!(Replay::new(1000, Some(263)).is_err());
+        assert!(Replay::new(1000, Some(263), None).is_err());
         Ok(())
     }
 

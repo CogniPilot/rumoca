@@ -121,7 +121,10 @@ pub(super) fn clip(
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&1u32.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
-    let mut state = vec![0f32; 1101 * t.n as usize];
+    // Only complete H-step windows need a successor. For an even H the
+    // rolling history already occupies slot zero when the cursor rewinds.
+    const { assert!(H.is_multiple_of(2)) };
+    let mut state = vec![0f32; t.replay.state_words() * t.n as usize];
     let mut metrics = vec![0f32; 8 * H as usize * t.n as usize];
     let mut count = 0u32;
     let mut reward = 0.;
@@ -143,8 +146,7 @@ pub(super) fn clip(
                 break 'windows;
             }
         }
-        // Only the tape cursor rewinds. Carry across the entire physical state,
-        // including contact warm starts, observation history and progress.
+        // Retain all physical state, including contact warm starts and progress.
         let last = t.states + u64::from(steps) * state.len() as u64 * 4;
         driver.copy_d2h(&mut state, last)?;
         driver.copy_h2d(t.states, &state)?;
