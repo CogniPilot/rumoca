@@ -11,6 +11,7 @@
 //! [`MAX_INLINED_CALL_DEPTH`] bounds the code it adds.
 
 use super::*;
+use crate::typed_program::program::register_uses::RegisterUses;
 
 /// The deepest chain of calls a reverse form inlines.
 pub(super) const MAX_INLINED_CALL_DEPTH: usize = 8;
@@ -165,6 +166,9 @@ impl<'program> ReverseBuilder<'_, 'program> {
             nested.slot_adjoints[input_count + index] = seed;
             nested.slot_guarded[input_count + index] = guard;
         }
+        if !self.zero_carries.is_empty() {
+            nested.seed_projections(arguments, &mut self.adjoints, &self.zero_carries);
+        }
         nested.backward()?;
         let adjoints = nested.slot_adjoints[..input_count].to_vec();
         self.current_guard = guard || tensor::contains_select(callee.body(), scope.callees);
@@ -177,4 +181,56 @@ impl<'program> ReverseBuilder<'_, 'program> {
         }
         Ok(())
     }
+
+    /// Hand the caller's running adjoint to a callee that only gathers one
+    /// slice. The projection pullback then updates the existing slice, so a
+    /// reverse map can return a sparse fold edit across a call boundary.
+    /// Multiple reads must finish their local sum before the caller adds it.
+    fn seed_projections(
+        &mut self,
+        arguments: &[SolveRegisterId],
+        adjoints: &mut [Option<ProgramRegister<'program>>],
+        carries: &[ProgramRegister<'program>],
+    ) {
+        let mut uses = None;
+        for (input, &argument) in arguments.iter().enumerate() {
+            let index = argument.index();
+            if !adjoints[index].is_some_and(|adjoint| carries.contains(&adjoint))
+                || arguments[..input].contains(&argument)
+            {
+                continue;
+            }
+            let uses = uses.get_or_insert_with(|| RegisterUses::for_program(self.primal));
+            if only_projection(self.primal, input, uses) {
+                self.slot_adjoints[input] = adjoints[index].take();
+            }
+        }
+    }
+}
+
+/// A single immutable load with exactly one projecting consumer.
+fn only_projection(program: &TypedProgram, input: usize, uses: &RegisterUses) -> bool {
+    let mut loaded = None;
+    for op in program.operations() {
+        match op.operation() {
+            SolveOperation::Load { slot, destination } if slot.index() == input => {
+                if loaded.replace(*destination).is_some() {
+                    return false;
+                }
+            }
+            SolveOperation::Store { slot, .. } if slot.index() == input => return false,
+            _ => {}
+        }
+    }
+    let Some(register) = loaded else { return false };
+    let &[reader] = uses.readers(register) else {
+        return false;
+    };
+    matches!(program.operations()[reader].operation(),
+        SolveOperation::ProjectView { aggregate, .. }
+        | SolveOperation::ProjectSlice { aggregate, .. }
+        | SolveOperation::ProjectElement { aggregate, .. }
+        | SolveOperation::ProjectElementDynamic { aggregate, .. }
+        if *aggregate == register
+    )
 }
