@@ -49,7 +49,8 @@ end Pinned;
 "#;
 
 /// A minimal instance around the shared numerics and the manifold kernel,
-/// `DEVICE` naming the kernel's mode.
+/// `DEVICE` naming the kernel's mode. As in a target's unit, the body is
+/// printed first, so the prelude defines the Real extremum helpers it calls.
 const KERNEL: &str = r#"
 {%- from "fmi-me-projection.jinja" import fault_declarations, projection_numerics, manifold_kernel %}
 {%- set mf = solve_blocks.state_manifold %}
@@ -61,6 +62,7 @@ const KERNEL: &str = r#"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+{% set printed_body %}
 #define RMC_COLD
 #define RMC_UNUSED
 #define RMC_NOINLINE
@@ -77,6 +79,7 @@ static void rmc_fault(ModelInstance* m, unsigned code, size_t site) { (void)m; f
 static inline double rmc_now(const ModelInstance* m) { return m->time; }
 {{ projection_numerics(mf.work, device=DEVICE) }}
 {{ manifold_kernel(mf, device=DEVICE) }}
+{%- endset %}{{ real_extremum_prelude("cuda" if DEVICE else "c") }}{{ printed_body }}
 "#;
 
 fn decimal(values: &[f64]) -> String {
