@@ -1,0 +1,9 @@
+device	compiler	precision	problem	stage	exposure	variant	split	blocks	threads	launches	resident	registers	shared_bytes	slots	fp32	int32	shared	local	global	control	special	fixed_ns	elapsed_ns	loads	load_bytes	spill_stores	spill_loads	loop_loads
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-box	G1Carry_saved_gradient	sass1-g1-control	p191control	anchor	4096	32	256	8	255	10736	16464	8598	1738	574	605	187	1960	245	0	155105631.875000	220	1198	100	112	76
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-box	G1Carry_saved_dual	sass1-g1-control	p191control	anchor	4096	32	256	16	82	4240	4600	1891	659	473	28	97	655	148	0	24018544.250000	12	48	0	0	0
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-box	G1Carry_record	sass1-g1-control	p191control	anchor	4096	32	266	8	230	11632	11712	3639	4169	1664	14	361	759	53	0	245088622.625000	6	24	0	0	0
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-box	G1Carry_system	sass1-g1-control	p191control	anchor	4096	32	266	9	160	9552	9296	4044	1577	935	254	187	942	113	0	101046622.375000	62	367	0	0	0
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-box	G1Carry_saved_gradient	sass1-g1-control	p191combo	fit	4096	32	256	8	255	11504	16264	8604	1756	519	514	187	1956	245	0	136498847.375000	173	938	8	8	41
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-box	G1Carry_saved_dual	sass1-g1-control	p191combo	fit	4096	32	256	16	82	4240	4600	1891	659	473	28	97	655	148	0	24195655.750000	12	48	0	0	0
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-box	G1Carry_record	sass1-g1-control	p191combo	fit	4096	32	266	8	254	11632	11208	3605	3745	1638	14	362	719	53	0	223670520.750000	6	24	0	0	0
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-box	G1Carry_system	sass1-g1-control	p191combo	fit	4096	32	266	9	160	9552	9192	4025	1589	925	254	190	927	113	0	94568232.750000	62	367	0	0	0

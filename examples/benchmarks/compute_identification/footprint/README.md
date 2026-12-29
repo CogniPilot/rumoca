@@ -115,6 +115,59 @@ the fastest measured option. Forecasts never enter scores or fit. Recheck
 the complete workload for overlap, launch and transfer costs before
 making throughput claims.
 
+## Predict another grid size
+
+When the same stage variants have been measured at a different block
+count, use their relative timings to estimate the cost of a new grid.
+Only the control needs a measurement at the new size for a forecast.
+
+```sh
+cargo xtask compute replay-footprint --compiler "$RUMOCA" \
+  --input target.tsv --reference-grid measured.tsv --output "$out"
+cat "$out/grid.tsv"
+```
+
+Use the same TSV format for both files. Keep the problem ID independent
+of the block count. For each target family and its measured `anchor`,
+supply the same `anchor` and exactly one measured `fit` row per target
+`holdout` or `forecast` in the reference file. Keep the family key, variant
+IDs, per-variant resource and instruction counts, optional traffic fields,
+and fixed cost unchanged. Only the grid size, split and measured time can
+change. Use stable build IDs and verify the binaries separately. Matching
+counts alone cannot establish that two instruction streams are identical.
+
+The compiled `LaunchCurve` model scales the target control's variable time
+by the measured candidate-to-control ratio at the reference grid. It
+restores the fixed cost once. `grid.tsv` compares that estimate (`ratio_ns`)
+with scaling the candidate's variable time by the number of blocks
+(`linear_ns`) and reusing its reference time (`constant_ns`). The target
+candidate time appears only as an optional label. The usual same-grid
+reports are unchanged. Treat this as a diagnostic and measure the chosen
+grid, especially across occupancy changes or a different workload mix.
+
+To reproduce a prospective check, use [the 4,096-block measurements](rtx3090-4096.tsv)
+as `--reference-grid` and [the 2,560-block measurements](rtx3090-2560.tsv)
+as `--input`. Each row averages eight warmed updates in an Nsight Systems
+trace on the same RTX 3090. The two programs used the same inputs within
+each size. The control used the original pair, solve and reverse placement.
+The candidate changed pair prefetch, triangle loading and lane ownership
+in the forward and reverse passes. We froze the predictions after measuring
+the 2,560-block control and before running the candidate at that size.
+
+| Stage | Predicted ms per update | Measured ms per update |
+|---|---:|---:|
+| System assembly | 63.137 | 62.502 |
+| Forward solve and record | 147.997 | 147.710 |
+| Reverse solve | 14.847 | 15.190 |
+| Reverse gradient | 88.158 | 88.233 |
+| Sum | 314.139 | 313.635 |
+
+Mean absolute percentage error across the stages was 0.89%. Scaling only
+by block count predicted 299.333 ms in total. Errors can cancel in the
+total, so inspect the stages separately. This check covers one grid
+transfer and excludes network fitting and the other parts of the update.
+It does not establish an error bound for new stages.
+
 ## Optional local memory correction
 
 When local memory is a suspected bottleneck, append five tab-separated

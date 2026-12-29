@@ -18,6 +18,7 @@ const MODELS: &[(&str, &str)] = &[
     ("PredictStep", "predict_step"),
     ("StageFootprint", "stage_footprint"),
     ("StageLocalTraffic", "stage_local_traffic"),
+    ("LaunchCurve", "launch_curve"),
 ];
 
 #[derive(clap::Args, Debug)]
@@ -28,6 +29,9 @@ pub(super) struct Args {
     /// Matched observations and optional unmeasured candidates in TSV format.
     #[arg(long)]
     input: PathBuf,
+    /// Measured control and matched fit variants at another grid size.
+    #[arg(long)]
+    reference_grid: Option<PathBuf>,
     /// Fresh directory for the input, generated estimator and scores.
     #[arg(long)]
     output: PathBuf,
@@ -36,6 +40,9 @@ pub(super) struct Args {
 pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     fs::create_dir(&args.output).context("expected a fresh output directory")?;
     fs::copy(&args.input, args.output.join("input.tsv"))?;
+    if let Some(path) = &args.reference_grid {
+        fs::copy(path, args.output.join("reference-grid.tsv"))?;
+    }
     fit::stage(root, &args.output, "footprint")?;
     fs::copy(
         root.join("examples/benchmarks/compute_identification/footprint/example.tsv"),

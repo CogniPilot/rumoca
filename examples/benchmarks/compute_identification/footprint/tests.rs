@@ -163,3 +163,70 @@ fn traffic_ignores_proportional_growth_and_rejects_new_spill_regimes() {
     candidate[4] = -1.;
     assert_eq!(estimate(&candidate), ([0.; 32], false));
 }
+
+fn paired_grids(example: &str) -> (String, String) {
+    let pair = example
+        .lines()
+        .filter(|s| {
+            s.starts_with("device\t") || s.contains("\tbase\t") || s.contains("\tsmaller\t")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let target = pair.replace("\t150\n", "\t350\n");
+    let reference = pair
+        .replace("\t4096\t", "\t2048\t")
+        .replace("\tholdout\t", "\tfit\t");
+    (target, reference)
+}
+
+#[test]
+fn grid_transfer_uses_only_reference_fit_and_controls() {
+    let (target, reference) = paired_grids(EXAMPLE);
+    let report = grid::replay(&target, &reference).unwrap();
+    let line = report.lines().nth(1).unwrap();
+    let cols = line.split('\t').collect::<Vec<_>>();
+    assert_eq!(cols[6..10], ["base", "smaller", "2048", "4096"]);
+    // One 50 ns fixed component. The control's variable cost triples
+    // and the number of blocks doubles against 55 ns of variable work.
+    for (s, expected) in cols[10..13].iter().zip([215., 160., 105.]) {
+        assert!((s.parse::<f64>().unwrap() - expected).abs() < 1e-9);
+    }
+    let unseen = target
+        .replace("holdout", "forecast")
+        .replace("\t105", "\t-");
+    let forecast = grid::replay(&unseen, &reference).unwrap();
+    assert_eq!(forecast, report.replace("\t105\n", "\t-\n"));
+    let smaller_grid = target.replace("\t4096\t", "\t1024\t");
+    let lower = grid::replay(&smaller_grid, &reference).unwrap();
+    let fields: Vec<_> = lower.lines().nth(1).unwrap().split('\t').collect();
+    assert_eq!(cols[10], fields[10]);
+    assert!((fields[11].parse::<f64>().unwrap() - 77.5).abs() < 1e-9);
+}
+
+#[test]
+fn grid_transfer_rejects_unmatched_builds_and_reserved_labels() {
+    let (target, reference) = paired_grids(EXAMPLE);
+    for (from, to) in [
+        ("\tbase\t", "\tother\t"),
+        ("\tsmaller\t", "\tunknown\t"),
+        ("\tfit\t", "\tholdout\t"),
+        ("\t2048\t", "\t4096\t"),
+        ("\t128\t", "\t129\t"),
+        ("\t64\t", "\t65\t"),
+        ("\t32\t", "\t64\t"),
+        ("card\tcompiler\t", "card\tother\t"),
+        ("\t20\t10\t", "\t19\t11\t"),
+        ("\t50\t105", "\t49\t105"),
+    ] {
+        let changed = reference.replace(from, to);
+        assert_ne!(changed, reference);
+        assert!(grid::replay(&target, &changed).is_err(), "{from}");
+    }
+    let bad = reference.replacen("\t2048\t", "\t1024\t", 1);
+    assert!(grid::replay(&target, &bad).is_err());
+    assert!(grid::replay(&target, &target).is_err());
+    let (target, reference) = paired_grids(&traffic_sample());
+    grid::replay(&target, &reference).unwrap();
+    let changed = reference.replace("0\t0\t8\t8\t0", "0\t0\t7\t8\t0");
+    assert!(grid::replay(&target, &changed).is_err());
+}

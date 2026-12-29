@@ -6,7 +6,9 @@
 
 mod data;
 mod fit_step;
+mod grid;
 mod initialize_fit;
+mod launch_curve;
 mod predict_step;
 pub mod regression;
 mod stage_footprint;
@@ -62,14 +64,14 @@ fn transfer(row: &Observation, anchor: &Observation) -> Result<Transfer> {
     })
 }
 
-fn anchor(family: &Family) -> Result<&Observation> {
-    let mut references = family.values().filter(|r| r.split == Split::Anchor);
-    let base = references.next().ok_or("missing anchor")?;
+fn anchor(family: &Family) -> Result<(&str, &Observation)> {
+    let mut references = family.iter().filter(|(_, r)| r.split == Split::Anchor);
+    let (id, base) = references.next().ok_or("missing anchor")?;
     if references.next().is_some() {
         return Err("multiple anchors".into());
     }
     transfer(base, base)?;
-    Ok(base)
+    Ok((id, base))
 }
 
 struct Prediction<'a> {
@@ -81,7 +83,7 @@ struct Prediction<'a> {
 }
 
 fn evaluate(family: &Family) -> Result<Vec<Prediction<'_>>> {
-    let base = anchor(family)?;
+    let (_, base) = anchor(family)?;
     let mut model = Update::new(0.2)?;
     for row in family.values().filter(|r| r.split == Split::Fit) {
         let t = transfer(row, base)?;
@@ -129,10 +131,7 @@ fn scores(
         return Ok(());
     }
     // Keep the established option on ties. Holdout latency is only read to score a choice.
-    let (id, row) = family
-        .iter()
-        .find(|(_, r)| r.split == Split::Anchor)
-        .ok_or("missing anchor")?;
+    let (id, row) = anchor(family)?;
     let baseline = row.elapsed.ok_or("unmeasured anchor")?;
     let best = test.iter().fold(baseline, |best, (_, ns)| best.min(*ns));
     for (index, model) in ["anchor", "prior", "fitted"].into_iter().enumerate() {
@@ -140,7 +139,7 @@ fn scores(
             .iter()
             .map(|(p, ns)| (p.estimates[index] / ns - 1.).abs());
         let mape = error.sum::<f64>() * 100. / test.len() as f64;
-        let mut selection = id.as_str();
+        let mut selection = id;
         let mut predicted = baseline;
         let mut ns = baseline;
         for &(p, elapsed) in &test {
@@ -186,7 +185,13 @@ fn replay(input: &str) -> Result<(String, String)> {
 }
 
 fn main() -> Result<()> {
-    let (rows, summary) = replay(&fs::read_to_string("input.tsv")?)?;
+    let input = fs::read_to_string("input.tsv")?;
+    let (rows, summary) = replay(&input)?;
+    let reference = std::path::Path::new("reference-grid.tsv");
+    if reference.try_exists()? {
+        let grid = grid::replay(&input, &fs::read_to_string(reference)?)?;
+        fs::write("grid.tsv", grid)?;
+    }
     fs::write("predictions.tsv", rows)?;
     fs::write("scores.tsv", summary)?;
     Ok(())
