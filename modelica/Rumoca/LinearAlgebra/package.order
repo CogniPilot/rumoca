@@ -11,6 +11,7 @@ StructuralRank
 ColumnLU
 reduceAugmented
 ColumnOperations
+GMRES
 ColumnQR
 ColumnScaling
 NewtonScaling

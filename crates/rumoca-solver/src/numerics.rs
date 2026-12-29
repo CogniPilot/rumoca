@@ -1,4 +1,4 @@
-//! Numerical procedures compiled from Rumoca.DifferentialEquations.
+//! Numerical procedures compiled from Rumoca.DifferentialEquations and Rumoca.LinearAlgebra.
 //! The host supplies buffers and obtains model data through the FMI boundary.
 
 #[rustfmt::skip]
@@ -15,3 +15,7 @@ pub(crate) mod bdf_startup;
 #[allow(clippy::double_parens, clippy::assign_op_pattern, clippy::excessive_nesting)]
 #[rustfmt::skip]
 pub(crate) mod difference_grid;
+// SPEC_0021: Exception - preserve the argument lists and arithmetic emitted from Modelica.
+#[allow(clippy::double_parens, clippy::assign_op_pattern, clippy::too_many_arguments)]
+#[rustfmt::skip]
+pub(crate) mod gmres;

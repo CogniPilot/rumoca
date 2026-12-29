@@ -6,6 +6,7 @@ LinearAlgebraTests
 ArrayKernelTests
 AffineEliminationTests
 NewtonScalingTests
+GMRESTests
 SparseKernelTests
 SparsePanelTests
 SparsePivotGrowthTests

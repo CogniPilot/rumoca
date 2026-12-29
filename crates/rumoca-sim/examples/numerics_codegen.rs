@@ -89,6 +89,7 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/ColumnBasis.mo",
         "LinearAlgebra/ThinSVD.mo",
         "LinearAlgebra/Transformations.mo",
+        "LinearAlgebra/GMRES.mo",
         "LinearAlgebra/factorDense.mo",
         "LinearAlgebra/solveFactoredDense.mo",
         "LinearAlgebra/Sparse/package.mo",
@@ -124,6 +125,7 @@ fn session(root: &Path) -> Session {
         "Tests/BDFStartupTests.mo",
         "Tests/AffineEliminationTests.mo",
         "Tests/NewtonScalingTests.mo",
+        "Tests/GMRESTests.mo",
         "Tests/SparseKernelTests.mo",
     ] {
         compiler
@@ -621,6 +623,18 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
         update(&root.join(path), &source, write);
     }
     for (model, path, entries, workspaces) in [
+        (
+            "Rumoca.Tests.GMRESTests",
+            "crates/rumoca-solver/src/numerics/gmres.rs",
+            &[
+                ("Rumoca.LinearAlgebra.GMRES.defaults", "defaults"),
+                ("Rumoca.LinearAlgebra.GMRES.length", "length"),
+                ("Rumoca.LinearAlgebra.GMRES.residual", "residual"),
+                ("Rumoca.LinearAlgebra.GMRES.arnoldi", "arnoldi"),
+                ("Rumoca.LinearAlgebra.GMRES.correct", "correct"),
+            ][..],
+            &[][..],
+        ),
         (
             "Rumoca.Tests.BDFTests",
             "crates/rumoca-solver/src/numerics/bdf.rs",
