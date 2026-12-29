@@ -1,5 +1,5 @@
-//! A contiguous window has a fixed length when the two endpoints are
-//! translations of the same resolved index. Bounds still depend on the call.
+//! The length of a contiguous window follows from its common origin.
+//! Its position and whether it fits still depend on the call.
 
 use rumoca_core::{Expression as Expr, Literal, OpBinary, Span};
 
@@ -29,13 +29,32 @@ fn origin(value: &Value) -> Option<(Option<usize>, i64)> {
     }
 }
 
-fn width(first: &Value, last: &Value) -> Option<usize> {
+fn width(first: &Value, last: &Value) -> Option<Axis> {
     let (a, start) = origin(first)?;
-    let (b, end) = origin(last)?;
-    if a != b || start > end {
-        return None;
+    if let Some((b, end)) = origin(last) {
+        if a != b || start > end {
+            return None;
+        }
+        let count = usize::try_from(end.checked_sub(start)?.checked_add(1)?).ok()?;
+        return Some(Axis::Fixed(count));
     }
-    usize::try_from(end.checked_sub(start)?.checked_add(1)?).ok()
+
+    // For base+1 : base+size(x,k), transport x's checked axis including
+    // zero length. No run-time index becomes a new shape parameter.
+    let ((b, base), axis) = match &last.op {
+        Operation::Extent { axis } => ((None, 0), axis),
+        Operation::Binary {
+            operator: OpBinary::Add,
+            left,
+            right,
+        } => match (&left.op, &right.op) {
+            (_, Operation::Extent { axis }) => (origin(left)?, axis),
+            (Operation::Extent { axis }, _) => (origin(right)?, axis),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (a == b && start == base.checked_add(1)?).then(|| axis.clone())
 }
 
 impl Scope<'_, '_> {
@@ -59,10 +78,10 @@ impl Scope<'_, '_> {
         }
         let first = self.expr(start)?.expect(Scalar::Integer, at)?;
         let last = self.expr(end)?.expect(Scalar::Integer, at)?;
-        let count = width(&first, &last).ok_or_else(|| unsupported(at, "window-width"))?;
+        let axis = width(&first, &last).ok_or_else(|| unsupported(at, "window-width"))?;
         Ok(Value {
             scalar,
-            shape: vec![Axis::Fixed(count)],
+            shape: vec![axis],
             op: Operation::Window {
                 slot,
                 first: Box::new(first),

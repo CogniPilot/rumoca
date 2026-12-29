@@ -129,6 +129,34 @@ fn a_fixed_window_requires_a_shared_origin_and_unit_stride() {
     );
 }
 
+#[test]
+fn a_window_can_inherit_a_formal_extent_only_from_the_same_origin() {
+    let source = "function pair
+        input Real a[:]; input Real b[size(a,1)]; output Real y;
+      algorithm y := a[1] + b[1]; end pair;
+      function transform
+        input Real a[:]; input Real b[:]; input Integer i; input Integer j; output Real y;
+      algorithm y := pair(a[i+1:i+size(b,1)],b); end transform;
+      model Probe input Real a[4]; input Real b[2]; Real y = transform(a,b,1,1); end Probe;";
+    let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    for range in ["i+1:i+size(b,1)", "i+1:size(b,1)+i", "1:size(b,1)"] {
+        let model = flat(&source.replace("i+1:i+size(b,1)", range));
+        let code =
+            render_library_functions(&model, &[("transform", "test")], &[], template).unwrap();
+        assert!(code.contains(".get("));
+    }
+    refused(&flat(&source.replace("i+size", "j+size")), "window-width");
+    refused(&flat(&source.replace("i+1:", "i+2:")), "window-width");
+    refused(
+        &flat(&source.replace("i+size(b,1)", "size(a,1)")),
+        "window-width",
+    );
+    refused(
+        &flat(&source.replace("size(b,1)", "size(a,1)")),
+        "argument-extent",
+    );
+}
+
 fn refused(model: &FlatModel, fact: &str) {
     let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
     let error = render_library_functions(model, &[("transform", "test")], &[], template)

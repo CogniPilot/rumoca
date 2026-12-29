@@ -4,7 +4,7 @@
 //! specialized at the call site and goes through DAE and Solve.
 //!
 //! Shape variables come only from input axes. Helper calls instantiate those
-//! axes with checked caller axes, including columns and fixed-width slices.
+//! axes with checked caller axes, including columns and slices of proven length.
 //! An output initialized with an input may share its caller-owned
 //! storage when the shapes coincide and no
 //! later use reads the original value. All scalars and arrays must be defined

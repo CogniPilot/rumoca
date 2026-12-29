@@ -111,7 +111,8 @@ v{{ slot }}
 {%- if v.shape and f.slots[op.slot].role == "Local" and not f.slots[op.slot].by_value %}.as_slice(){% endif -%}
 {%- elif op.kind == "Column" -%}{{ column(v, f, functions) }}
 {%- elif op.kind == "Window" -%}
-<[{{ scalar(v.scalar) }}; {{ length(v.shape[0]) }}]>::try_from(v{{ op.slot }}.get(usize::try_from({{ expr(op.first, f, functions) }}).ok()?.checked_sub(1)?..usize::try_from({{ expr(op.last, f, functions) }}).ok()?)?).ok()?
+{%- set slice -%}v{{ op.slot }}.get(usize::try_from({{ expr(op.first, f, functions) }}).ok()?.checked_sub(1)?..usize::try_from({{ expr(op.last, f, functions) }}).ok()?)?{%- endset -%}
+{% if v.shape[0].Fixed is defined %}<[{{ scalar(v.scalar) }}; {{ length(v.shape[0]) }}]>::try_from({{ slice }}).ok()?{% else %}{{ slice }}{% endif %}
 {%- elif op.kind == "Vector" -%}
 [{% for item in op.elements %}{{ expr(item, f, functions) }}{{ ", " if not loop.last else "" }}{% endfor %}]
 {%- elif op.kind == "Cast" -%}({{ expr(op.arg, f, functions) }} as f64)
