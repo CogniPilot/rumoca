@@ -90,6 +90,7 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/factorDense.mo",
         "LinearAlgebra/solveFactoredDense.mo",
         "LinearAlgebra/Sparse/package.mo",
+        "LinearAlgebra/Sparse/Affine.mo",
         "LinearAlgebra/Sparse/Ordering.mo",
         "LinearAlgebra/Sparse/LU/package.mo",
         "LinearAlgebra/Sparse/LU/Banded.mo",
@@ -106,6 +107,7 @@ fn session(root: &Path) -> Session {
         "DifferentialEquations/PseudoTransient.mo",
         "Tests/package.mo",
         "Tests/ArrayKernelTests.mo",
+        "Tests/AffineEliminationTests.mo",
         "Tests/SparseKernelTests.mo",
     ] {
         compiler
@@ -465,14 +467,52 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
     ("Rumoca.LinearAlgebra.ThinSVD.direction", "direction"),
 ];
 
-fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
-    // The ordinary Modelica test is also the reachability root. Its concrete
-    // sizes exercise a specialization. The exported library keeps the formal
-    // array dimensions of those same resolved functions.
+const SPARSE_LU: &[(&str, &str)] = &[
+    (
+        "Rumoca.LinearAlgebra.Sparse.Ordering.reduceProfile",
+        "reduce_profile",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Sparse.LU.Banded.layout",
+        "band_layout",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Sparse.LU.Banded.factor",
+        "band_factor",
+    ),
+    ("Rumoca.LinearAlgebra.Sparse.LU.Banded.solve", "band_solve"),
+    ("Rumoca.LinearAlgebra.Sparse.LU.Panels.advance", "advance"),
+    (
+        "Rumoca.LinearAlgebra.Sparse.LU.Panels.substitute",
+        "substitute",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Sparse.LU.shiftedEntry",
+        "shifted_entry",
+    ),
+];
+
+const AFFINE: &[(&str, &str)] = &[
+    ("Rumoca.LinearAlgebra.Sparse.Affine.reduce", "reduce"),
+    ("Rumoca.LinearAlgebra.Sparse.Affine.recover", "recover"),
+    ("Rumoca.LinearAlgebra.Sparse.Affine.condition", "condition"),
+    ("Rumoca.LinearAlgebra.Sparse.Affine.pivot", "pivot"),
+    ("Rumoca.LinearAlgebra.Sparse.Affine.response", "response"),
+    ("Rumoca.LinearAlgebra.Sparse.Affine.schur", "schur"),
+];
+
+/// Resolve each procedure from an executable Modelica test. Check lowering
+/// on the test's concrete shapes and export the original formal dimensions.
+fn checked_array_root(compiler: &mut Session, model: &str) -> rumoca_compile::compile::FlatModel {
     let compiled = compiler
-        .compile_model("Rumoca.Tests.ArrayKernelTests")
-        .expect("check array procedures");
-    rumoca_sim::lower_solve_package(&compiled.dae).expect("lower array checks");
+        .compile_model(model)
+        .unwrap_or_else(|err| panic!("{model}: {err}"));
+    rumoca_sim::lower_solve_package(&compiled.dae).unwrap_or_else(|err| panic!("{model}: {err}"));
+    compiled.flat
+}
+
+fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
+    let dense = checked_array_root(compiler, "Rumoca.Tests.ArrayKernelTests");
     for (path, entries) in [
         (
             "crates/rumoca-eval-solve/src/linalg/arrays.rs",
@@ -483,46 +523,27 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
             &[("Rumoca.LinearAlgebra.reduceAugmented", "reduce_augmented")],
         ),
     ] {
-        let source = array_module(&compiled.flat, entries, &[]);
+        let source = array_module(&dense, entries, &[]);
         update(&root.join(path), &source, write);
     }
-    let compiled = compiler
-        .compile_model("Rumoca.Tests.SparseKernelTests")
-        .expect("check sparse procedures");
-    rumoca_sim::lower_solve_package(&compiled.dae).expect("lower sparse checks");
-    let source = array_module(
-        &compiled.flat,
-        &[
-            (
-                "Rumoca.LinearAlgebra.Sparse.Ordering.reduceProfile",
-                "reduce_profile",
-            ),
-            (
-                "Rumoca.LinearAlgebra.Sparse.LU.Banded.layout",
-                "band_layout",
-            ),
-            (
-                "Rumoca.LinearAlgebra.Sparse.LU.Banded.factor",
-                "band_factor",
-            ),
-            ("Rumoca.LinearAlgebra.Sparse.LU.Banded.solve", "band_solve"),
-            ("Rumoca.LinearAlgebra.Sparse.LU.Panels.advance", "advance"),
-            (
-                "Rumoca.LinearAlgebra.Sparse.LU.Panels.substitute",
-                "substitute",
-            ),
-            (
-                "Rumoca.LinearAlgebra.Sparse.LU.shiftedEntry",
-                "shifted_entry",
-            ),
-        ],
-        &[("advance", "FactorWorkspace")],
-    );
-    update(
-        &root.join("crates/rumoca-solver/src/sparse_lu/panels.rs"),
-        &source,
-        write,
-    );
+    for (model, path, entries, workspaces) in [
+        (
+            "Rumoca.Tests.SparseKernelTests",
+            "crates/rumoca-solver/src/sparse_lu/panels.rs",
+            SPARSE_LU,
+            &[("advance", "FactorWorkspace")][..],
+        ),
+        (
+            "Rumoca.Tests.AffineEliminationTests",
+            "crates/rumoca-solver/src/runtime/projection/sparse_newton/torn/affine.rs",
+            AFFINE,
+            &[],
+        ),
+    ] {
+        let checked = checked_array_root(compiler, model);
+        let source = array_module(&checked, entries, workspaces);
+        update(&root.join(path), &source, write);
+    }
 }
 
 fn array_module(

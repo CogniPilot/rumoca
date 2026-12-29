@@ -3,6 +3,17 @@ within Rumoca.LinearAlgebra;
 package ColumnOperations "Products and updates on contiguous columns"
   import T = Rumoca.LinearAlgebra.Transformations;
 
+  function orderedDot "Inner product in increasing index order, including the sign of a zero first term"
+    input Real a[:];
+    input Real b[size(a,1)];
+    output Real total;
+  algorithm
+    total := -0.0;
+    for i in 1:size(a,1) loop
+      total := T.accumulate(total,a[i],b[i]);
+    end for;
+  end orderedDot;
+
   function accumulateBlock "Update the eight partial sums using contiguous vectors"
     input Real previous[8];
     input Real a[8];
