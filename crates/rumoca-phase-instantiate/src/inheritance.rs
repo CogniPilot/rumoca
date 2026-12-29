@@ -361,7 +361,7 @@ fn validate_class_redeclaration(
             replacement
                 .zip(constraint)
                 .is_some_and(|(replacement, constraint)| {
-                    function_reference_compatible(tree, replacement, constraint, modifiers)
+                    function_reference_compatible(tree, replacement, constraint, modifiers, None)
                 })
         } else {
             is_type_subtype(tree, &resolved_new_type, &constraint_type)

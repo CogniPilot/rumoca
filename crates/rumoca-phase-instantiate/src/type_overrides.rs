@@ -43,3 +43,4 @@ pub(super) use override_map::{ClassModifierValues, TypeOverrideMap};
 pub(super) use post_materialization::resolve_post_materialization_component_targets;
 pub(super) use redeclare_modifiers::class_redeclare_modifier_args;
 pub(super) use redeclare_values::resolve_redeclare_value_def_id;
+pub(super) use selected_class_members::resolve_class_override_modifier_targets;

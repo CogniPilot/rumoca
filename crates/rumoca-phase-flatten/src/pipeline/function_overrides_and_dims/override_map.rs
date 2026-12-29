@@ -2,6 +2,7 @@
 //! path for the whole instance overlay.
 
 use super::*;
+use crate::pipeline::class_modifiers::forwarded_modifiers;
 
 type ConstructorOverrideCache =
     rustc_hash::FxHashMap<rumoca_core::DefId, rustc_hash::FxHashMap<String, OverrideTarget>>;
@@ -13,11 +14,18 @@ pub(crate) fn component_overrides(
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
 ) -> rustc_hash::FxHashMap<String, OverrideTarget> {
     let mut cache = ConstructorOverrideCache::default();
-    component_overrides_with_cache(instance, tree, class_index, &mut cache)
+    component_overrides_with_cache(
+        instance,
+        &InstanceOverlay::default(),
+        tree,
+        class_index,
+        &mut cache,
+    )
 }
 
 fn component_overrides_with_cache(
     instance: &rumoca_ir_ast::InstanceData,
+    overlay: &InstanceOverlay,
     tree: &ClassTree,
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
     constructor_cache: &mut ConstructorOverrideCache,
@@ -33,11 +41,14 @@ fn component_overrides_with_cache(
                 overrides.get(&class_override.alias),
                 &target_ref,
             );
-            let function_slot =
+            let (function_slot, modifiers) =
                 if target_ref.class_def.class_type == rumoca_core::ClassType::Function {
-                    FunctionSlot::Exact(class_override.alias_def_id)
+                    (
+                        FunctionSlot::Exact(class_override.alias_def_id),
+                        class_override_modifier_args(class_override, instance, overlay),
+                    )
                 } else {
-                    FunctionSlot::Unrelated
+                    (FunctionSlot::Unrelated, Vec::new())
                 };
             overrides.insert(
                 class_override.alias.clone(),
@@ -45,7 +56,7 @@ fn component_overrides_with_cache(
                     class_override.alias.clone(),
                     target_ref,
                     active,
-                    class_override_modifier_args(&class_override.modifier_args, instance),
+                    modifiers,
                 )
                 .with_function_slot(function_slot),
             );
@@ -55,22 +66,44 @@ fn component_overrides_with_cache(
 }
 
 fn class_override_modifier_args(
-    args: &[rumoca_ir_ast::Expression],
+    selection: &rumoca_ir_ast::ClassOverride,
     instance: &rumoca_ir_ast::InstanceData,
+    overlay: &InstanceOverlay,
 ) -> Vec<FunctionModifierArg> {
     let scope = instance.owner_class_id.map(|owner| {
         let path = instance.qualified_name.to_component_path();
         (owner, path.parent().unwrap_or_else(ComponentPath::root))
     });
-    args.iter()
-        .filter_map(function_modifier_arg_from_ast)
-        .map(|mut arg| {
-            // MLS §7.2.2: actuals of an instance modification belong to the
-            // enclosing instance, not to the component being modified.
+    // MLS §7.2.2–3. The receiving declaration writes the outer layer.
+    // Earlier arguments supply only the inputs it left alone, each read
+    // from the body that wrote that argument.
+    let inherited = forwarded_modifiers(overlay, instance.owner_class_id, selection).map(|layer| {
+        (
+            layer.selection,
+            Some((
+                layer.body.instance_id,
+                layer.body.qualified_name.to_component_path(),
+            )),
+        )
+    });
+    let mut supplied = FxHashSet::default();
+    let mut arguments = Vec::new();
+    for (layer, scope) in std::iter::once((selection, scope)).chain(inherited) {
+        for modifier in &layer.modifier_args {
+            let Some(mut arg) = function_modifier_arg_from_ast(modifier) else {
+                continue;
+            };
+            if let rumoca_ir_ast::Expression::Modification { target, .. } = modifier
+                && let Some(input) = target.target_def_id()
+                && !supplied.insert(input)
+            {
+                continue;
+            }
             arg.scope = scope.clone();
-            arg
-        })
-        .collect()
+            arguments.push(arg);
+        }
+    }
+    arguments
 }
 
 fn cached_component_constructor_aliases(
@@ -169,7 +202,13 @@ pub(crate) fn build_component_override_map(
         insert_component_overrides(
             &mut map,
             instance.qualified_name.to_component_path(),
-            component_overrides_with_cache(instance, tree, class_index, &mut constructor_cache),
+            component_overrides_with_cache(
+                instance,
+                overlay,
+                tree,
+                class_index,
+                &mut constructor_cache,
+            ),
         );
     }
     // MLS §5.4: an outer receiver denotes the corresponding inner instance,

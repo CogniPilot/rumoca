@@ -922,7 +922,11 @@ pub(crate) fn prepare_context_for_equation_flattening(
     outer_refs::redirect_outer_variable_refs(flat, &overlay.outer_prefix_to_inner);
     compute_transitive_alias_closure(&mut ctx.record_aliases);
     array_comprehension::extract_component_array_dimensions(ctx, overlay);
-    ctx.seed_flat_parameter_constant_keys(flat);
+    if class_modifiers::needs_written_bindings(overlay, ctx) {
+        ctx.build_parameter_lookup(flat, tree);
+    } else {
+        ctx.seed_flat_parameter_constant_keys(flat);
+    }
     inject_model_nested_class_constants(tree, class_index, model_name, ctx);
     inject_model_extends_redeclare_constants(tree, class_index, model_name, ctx);
     inject_enclosing_class_constants(tree, class_index, model_name, ctx)?;

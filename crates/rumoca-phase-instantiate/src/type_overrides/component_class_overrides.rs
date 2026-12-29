@@ -95,6 +95,7 @@ pub(crate) fn extract_component_class_overrides(
             nested_class,
             mod_expr,
             def_id,
+            enclosing.class_modifier_values(rhs),
         )?;
         if let Some(replacement) = tree.get_class_by_def_id(def_id) {
             crate::inheritance::refuse_redeclared_short_class_reads(tree, replacement)?;

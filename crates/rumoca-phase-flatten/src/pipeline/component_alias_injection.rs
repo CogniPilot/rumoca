@@ -1,3 +1,4 @@
+use super::class_modifiers::forwarded_modifiers;
 use super::*;
 use crate::path_utils::{root_split, segments as path_segments_of};
 
@@ -307,6 +308,7 @@ pub(crate) fn inject_component_instance_nested_class_constants(
         let mut uncached = 0usize;
         let mut specialized_delta = 0usize;
         let prev = component_constant_footprint(ctx);
+        apply_inherited_package_modifiers(tree, class_index, overlay, ctx);
 
         for (comp_scope_path, comp_scope, comp) in &component_scopes {
             // Only a class instance introduces a scope. A primitive still
@@ -346,6 +348,7 @@ pub(crate) fn inject_component_instance_nested_class_constants(
                     tree,
                     class_index,
                     comp,
+                    overlay,
                     class_def,
                     classes_to_scan: &classes_to_scan,
                     class_context: &class_context,
@@ -360,7 +363,7 @@ pub(crate) fn inject_component_instance_nested_class_constants(
                 inject_component_static_constants(
                     tree,
                     class_index,
-                    comp,
+                    (overlay, comp),
                     &classes_to_scan,
                     &class_context,
                     comp_scope,
@@ -461,6 +464,7 @@ fn component_index_from_scopes<'a>(
 }
 
 struct ComponentStaticInjectCtx<'a, 'tree> {
+    overlay: &'a InstanceOverlay,
     tree: &'a ClassTree,
     class_index: &'a rumoca_ir_ast::ClassDefIndex<'tree>,
     comp: &'a rumoca_ir_ast::InstanceData,
@@ -501,7 +505,7 @@ fn inject_cached_component_static_constants(
     inject_component_static_constants(
         request.tree,
         request.class_index,
-        request.comp,
+        (request.overlay, request.comp),
         request.classes_to_scan,
         request.class_context,
         request.comp_scope,
@@ -589,7 +593,7 @@ fn component_constant_footprint(ctx: &Context) -> usize {
 fn inject_component_static_constants(
     tree: &ClassTree,
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
-    comp: &rumoca_ir_ast::InstanceData,
+    (overlay, comp): (&InstanceOverlay, &rumoca_ir_ast::InstanceData),
     classes_to_scan: &[&ClassDef],
     class_context: &str,
     comp_scope: &str,
@@ -598,6 +602,7 @@ fn inject_component_static_constants(
     inject_component_declared_class_overrides(
         tree,
         class_index,
+        overlay,
         comp_scope,
         comp,
         class_context,
@@ -640,6 +645,7 @@ fn inject_component_static_constants(
     inject_component_declared_class_overrides(
         tree,
         class_index,
+        overlay,
         comp_scope,
         comp,
         class_context,
@@ -711,9 +717,10 @@ fn inject_scan_class_static_constants(
     }
 }
 
-pub(crate) fn inject_component_declared_class_overrides(
+fn inject_component_declared_class_overrides(
     tree: &ClassTree,
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
+    overlay: &InstanceOverlay,
     comp_scope: &str,
     comp: &rumoca_ir_ast::InstanceData,
     resolve_context: &str,
@@ -727,15 +734,19 @@ pub(crate) fn inject_component_declared_class_overrides(
         .and_then(|class| class_index.qualified_name(class))
         .map(str::to_string)
         .unwrap_or_else(|| resolve_context.to_string());
-    let owner_component = comp
+    let written = comp
         .owner_class_id
-        .and_then(|class| ctx.class_owner_components.get(&class).copied());
+        .and_then(|id| overlay.classes.get(&id))
+        .map(|body| body.qualified_name.to_flat_string())
+        .unwrap_or_default();
     let request = ComponentClassOverrideInject {
         tree,
         class_index,
         comp_scope,
         component_instance_id: comp.instance_id,
-        owner_component,
+        overlay,
+        owner_class: comp.owner_class_id,
+        written: &written,
         active_alias,
         modifier_context: &modifier_context,
     };
@@ -750,15 +761,16 @@ struct ComponentClassOverrideInject<'a, 'tree> {
     class_index: &'a rumoca_ir_ast::ClassDefIndex<'tree>,
     comp_scope: &'a str,
     component_instance_id: rumoca_core::InstanceId,
-    /// The component occurrence whose class declares this one.
-    owner_component: Option<rumoca_core::InstanceId>,
+    overlay: &'a InstanceOverlay,
+    owner_class: Option<rumoca_core::InstanceId>,
+    written: &'a str,
     active_alias: Option<&'a str>,
     modifier_context: &'a str,
 }
 
 /// Applies the package selection layers of this component's override (its own
 /// modifier and those it forwards) to the alias scope, under both spellings of
-/// the alias, and records them for components that forward this alias again.
+/// the alias. The nearest modification has precedence (MLS §7.2.3).
 fn apply_package_selection_layers(
     request: &ComponentClassOverrideInject<'_, '_>,
     class_override: &rumoca_ir_ast::ClassOverride,
@@ -767,15 +779,31 @@ fn apply_package_selection_layers(
 ) {
     let alias_name = &class_override.alias;
     let lowered_alias_name = lower_initial(alias_name);
-    let layers = package_selection_layers(request, class_override, ctx);
-    for (layer, modifier_context) in &layers {
+    let layers = forwarded_modifiers(request.overlay, request.owner_class, class_override)
+        .map(|layer| {
+            let context = layer
+                .declaration
+                .and_then(|id| request.class_index.qualified_name(id))
+                .unwrap_or(request.modifier_context);
+            (
+                layer.selection,
+                context,
+                layer.body.qualified_name.to_flat_string(),
+            )
+        })
+        .collect::<Vec<_>>();
+    for (layer, modifier_context, written) in layers.into_iter().rev().chain([(
+        class_override,
+        request.modifier_context,
+        request.written.to_owned(),
+    )]) {
         apply_class_override_constant_modifiers(
             request.tree,
             request.class_index,
             alias_scope,
             request.component_instance_id,
             layer,
-            modifier_context,
+            (modifier_context, &written),
             ctx,
         );
         if lowered_alias_name != *alias_name {
@@ -786,15 +814,11 @@ fn apply_package_selection_layers(
                 &lowered_alias_scope,
                 request.component_instance_id,
                 layer,
-                modifier_context,
+                (modifier_context, &written),
                 ctx,
             );
         }
     }
-    ctx.package_selection_layers.insert(
-        (request.component_instance_id, class_override.alias_def_id),
-        layers,
-    );
 }
 
 fn inject_component_declared_class_override(
@@ -916,7 +940,7 @@ fn inject_active_component_class_override(
         request.comp_scope,
         request.component_instance_id,
         class_override,
-        request.modifier_context,
+        (request.modifier_context, request.written),
         ctx,
     );
 }
@@ -931,31 +955,38 @@ fn lower_initial(name: &str) -> String {
     lowered
 }
 
-/// The class modifications a component's package redeclaration applies, outer
-/// first.
-///
-/// MLS 3.7 §7.3: `redeclare package M = M` hands this component the package
-/// its enclosing component selected for its own `M`, modifiers included, so
-/// `Mid m(redeclare package M = A(c = 30))` gives `m.i` the `c = 30` too.
-/// The enclosing component's layers come first, each read in the class it was
-/// written in; this component's own arguments follow and take precedence
-/// (`redeclare package M = M(d = 5)` keeps `c = 30` and sets `d = 5`).
-fn package_selection_layers(
-    request: &ComponentClassOverrideInject<'_, '_>,
-    class_override: &rumoca_ir_ast::ClassOverride,
-    ctx: &Context,
-) -> Vec<(rumoca_ir_ast::ClassOverride, String)> {
-    let mut layers = class_override
-        .target_ref
-        .as_ref()
-        .and_then(rumoca_ir_ast::ComponentReference::target_def_id)
-        .filter(|referenced| *referenced != class_override.target_def_id)
-        .zip(request.owner_component)
-        .and_then(|(referenced, owner)| ctx.package_selection_layers.get(&(owner, referenced)))
-        .cloned()
-        .unwrap_or_default();
-    layers.push((class_override.clone(), request.modifier_context.to_string()));
-    layers
+/// A package redeclared on an extends clause belongs to the inheriting
+/// class occurrence. This includes the root model, which has no component.
+fn apply_inherited_package_modifiers(
+    tree: &ClassTree,
+    class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
+    overlay: &InstanceOverlay,
+    ctx: &mut Context,
+) {
+    for body in overlay.classes.values() {
+        let owner = body.owner_component_id.unwrap_or(body.instance_id);
+        for selection in body.class_overrides.values() {
+            if selection.modifier_args.is_empty()
+                || !ctx.package_def_ids.contains(&selection.target_def_id)
+            {
+                continue;
+            }
+            let scope = body.qualified_name.child(&selection.alias).to_flat_string();
+            let context = body
+                .class_def_id
+                .and_then(|id| class_index.qualified_name(id))
+                .unwrap_or_default();
+            apply_class_override_constant_modifiers(
+                tree,
+                class_index,
+                &scope,
+                owner,
+                selection,
+                (context, &body.qualified_name.to_flat_string()),
+                ctx,
+            );
+        }
+    }
 }
 
 /// Apply the class modification following a component-local redeclare to the
@@ -972,7 +1003,7 @@ fn apply_class_override_constant_modifiers(
     scope: &str,
     component_instance_id: rumoca_core::InstanceId,
     class_override: &rumoca_ir_ast::ClassOverride,
-    modifier_context: &str,
+    (modifier_context, written): (&str, &str),
     ctx: &mut Context,
 ) {
     for modifier in &class_override.modifier_args {
@@ -982,6 +1013,7 @@ fn apply_class_override_constant_modifiers(
             (scope, None),
             modifier,
             modifier_context,
+            written,
             ctx,
         ) {
             ctx.constant_values_by_occurrence.insert(

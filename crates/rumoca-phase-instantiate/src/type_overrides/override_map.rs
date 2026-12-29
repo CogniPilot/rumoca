@@ -16,6 +16,9 @@ use std::sync::Arc;
 pub(crate) struct ClassModifierValues {
     pub(crate) bindings: IndexMap<ast::QualifiedName, ast::ModificationValue>,
     pub(crate) final_paths: Vec<ast::QualifiedName>,
+    /// An extends clause has no component occurrence to carry its written
+    /// arguments into the overlay. Keep them on the body that wrote them.
+    pub(crate) extends_arguments: Option<(ast::SourceScope, Vec<ast::Expression>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -195,7 +198,11 @@ impl TypeOverrideMap {
     ///
     /// Identity mappings describe locally declared classes, not overrides, so
     /// only changed declaration slots are retained.
-    pub(crate) fn class_overrides(&self, tree: &ast::ClassTree) -> ast::ClassOverrideMap {
+    pub(crate) fn class_overrides(
+        &self,
+        tree: &ast::ClassTree,
+        body: ast::BodyId,
+    ) -> ast::ClassOverrideMap {
         self.targets_by_alias_def_id
             .iter()
             .filter_map(|(alias_def_id, selection)| {
@@ -207,10 +214,17 @@ impl TypeOverrideMap {
                     .name
                     .text
                     .to_string();
-                Some((
-                    *alias_def_id,
-                    ast::ClassOverride::new(alias, *alias_def_id, selection.target_def_id, None),
-                ))
+                let arguments = selection
+                    .modifier_values
+                    .as_ref()
+                    .and_then(|values| values.extends_arguments.as_ref())
+                    .filter(|(scope, _)| *scope == ast::SourceScope::Occurrence(body))
+                    .map(|(_, args)| args.clone())
+                    .unwrap_or_default();
+                let selected =
+                    ast::ClassOverride::new(alias, *alias_def_id, selection.target_def_id, None)
+                        .with_modifier_args(arguments);
+                Some((*alias_def_id, selected))
             })
             .collect()
     }

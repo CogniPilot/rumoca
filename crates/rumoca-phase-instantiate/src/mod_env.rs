@@ -11,6 +11,7 @@ use super::inheritance::{
 use super::nested_scope::{SelectedClassModifiers, target_path};
 use super::type_overrides::{
     ClassModifierValues, TypeOverrideMap, build_type_override_map, extends_class_redeclarations,
+    resolve_class_override_modifier_targets,
 };
 use super::{InstantiateContext, InstantiateError, InstantiateResult};
 use rumoca_eval_ast::eval_instantiate::{
@@ -215,10 +216,11 @@ fn attach_extends_redeclare_class_modifiers(
 ) -> InstantiateResult<()> {
     let path = ctx.current_path();
     let level = u32::try_from(path.parts.len() + 1).unwrap_or(u32::MAX);
+    let scope = body_scope_at(ctx, &path)?;
     let nested_ctx = NestedModificationContext {
         effective_components,
         tree,
-        source_scope: Some(body_scope_at(ctx, &path)?),
+        source_scope: Some(scope),
         level,
         imports,
     };
@@ -239,6 +241,26 @@ fn attach_extends_redeclare_class_modifiers(
             },
             Some(&mut written),
         )?;
+        // Only a package or function has members that Flatten reads
+        // without instantiating them as model components.
+        if !redeclaration.modifications.is_empty()
+            && !redeclaration.alias_def_ids.is_empty()
+            && tree
+                .get_class_by_def_id(redeclaration.target_def_id)
+                .is_some_and(|target| {
+                    matches!(
+                        target.class_type,
+                        rumoca_core::ClassType::Package | rumoca_core::ClassType::Function
+                    )
+                })
+        {
+            let args = resolve_class_override_modifier_targets(
+                tree,
+                redeclaration.target_def_id,
+                redeclaration.modifications.to_vec(),
+            )?;
+            written.extends_arguments = Some((scope, args));
+        }
         let written = Arc::new(written);
         for alias_def_id in redeclaration.alias_def_ids {
             overrides.attach_class_modifier_values(
@@ -293,7 +315,7 @@ fn evaluate_selected_class_modifiers(
     )?;
     Ok(ClassModifierValues {
         bindings,
-        final_paths: written.final_paths,
+        ..written
     })
 }
 

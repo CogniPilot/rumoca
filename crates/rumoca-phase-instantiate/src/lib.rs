@@ -973,7 +973,7 @@ fn instantiate_class(
         // package, components referencing the old type need to use the redeclared version.
         let type_overrides =
             class_type_overrides(tree, class, effective_components, &resolved_imports, ctx)?;
-        let class_overrides = type_overrides.class_overrides(tree);
+        let class_overrides = type_overrides.class_overrides(tree, ast::BodyId(instance_id));
 
         // Extract boolean parameter values for conditional connection evaluation
         // This enables proper handling of patterns like:
@@ -1552,6 +1552,7 @@ fn instantiate_component(
             binding_from_modification,
             effective_components: scope.effective_components,
             nested_types: NestedClassTypeSelection {
+                enclosing: scope.type_overrides,
                 overrides: &nested_type_overrides,
                 redeclarations: &class_overrides,
                 selected_class_modifiers,

@@ -1,5 +1,6 @@
 use super::*;
 
+mod class_modifiers;
 mod component_alias_injection;
 mod component_member_scope;
 mod constant_injection;

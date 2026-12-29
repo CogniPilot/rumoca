@@ -504,6 +504,32 @@ end Redecl;
 }
 
 #[test]
+fn an_inherited_final_package_argument_is_checked_when_forwarded() {
+    let source = r"
+package Sealed
+  package P constant Real c = 1; end P;
+  model Child
+    replaceable package M = P;
+    Real y = M.c;
+  end Child;
+  model Relay
+    replaceable package Selected = P;
+    Child child(redeclare package M = Selected(c = 6));
+  end Relay;
+  model Root extends Relay(redeclare package Selected = P(final c = 4)); end Root;
+end Sealed;
+";
+    let tree = resolved_tree(source);
+    let error = crate::instantiate_model(&tree, "Sealed.Root").expect_err("c is final");
+    assert!(matches!(
+        *error,
+        crate::InstantiateError::RedeclareFinal { ref name, .. } if name == "c"
+    ));
+    let open = resolved_tree(&source.replace("final c", "c"));
+    crate::instantiate_model(&open, "Sealed.Root").expect("an ordinary argument is overridable");
+}
+
+#[test]
 fn final_redeclared_class_modification_seals_the_written_subtree() {
     let source = r"
 model FinalSubtree

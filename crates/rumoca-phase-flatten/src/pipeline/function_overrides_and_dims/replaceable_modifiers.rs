@@ -2,14 +2,20 @@ use super::*;
 
 pub(super) fn append_replaceable_function_modifier_args(
     current_ref: &rumoca_core::Reference,
-    selection: FunctionSelection,
+    rewrite: &ResolvedFunctionRewrite,
     mut args: Vec<Expression>,
     ctx: &FunctionOverrideRewriteContext<'_>,
     span: rumoca_core::Span,
 ) -> Result<Vec<Expression>, FlattenError> {
     let existing_names = named_function_arg_names(&args);
     if let Some((override_target, receiver_scope)) =
-        exact_override_function_target_and_receiver_scope(current_ref, selection, ctx, span)?
+        exact_override_function_target_and_receiver_scope(
+            current_ref,
+            rewrite,
+            ctx,
+            &existing_names,
+            span,
+        )?
     {
         args.extend(
             override_target
@@ -31,7 +37,7 @@ pub(super) fn append_replaceable_function_modifier_args(
     let declaration_receiver_scope = exact_receiver_scope_for_function_modifier(current_ref, ctx);
     args.extend(
         replaceable_function_modifier_args(
-            selection,
+            rewrite.selection,
             current_ref,
             &declaration_receiver_scope,
             ctx,
@@ -104,8 +110,9 @@ fn replaceable_function_modifier_args(
 
 fn exact_override_function_target_and_receiver_scope<'a>(
     current_ref: &rumoca_core::Reference,
-    selection: FunctionSelection,
+    rewrite: &ResolvedFunctionRewrite,
     ctx: &'a FunctionOverrideRewriteContext<'a>,
+    provided: &FxHashSet<String>,
     span: rumoca_core::Span,
 ) -> Result<Option<(&'a OverrideTarget, ComponentPath)>, FlattenError> {
     let (overrides, _) = ctx.function_override_scope(current_ref);
@@ -114,8 +121,14 @@ fn exact_override_function_target_and_receiver_scope<'a>(
         .flat_map(|map| map.values())
         .filter(|target| {
             target.class_type == rumoca_core::ClassType::Function
-                && target.def_id == selection.implementation
-                && !target.modifier_args.is_empty()
+                && match rewrite.modifier_slot {
+                    Some(slot) => target.function_slot == FunctionSlot::Exact(slot),
+                    None => target.def_id == rewrite.selection.implementation,
+                }
+                && target
+                    .modifier_args
+                    .iter()
+                    .any(|arg| !provided.contains(&arg.name))
         });
     let target = matches.next();
     if matches.next().is_some() {
