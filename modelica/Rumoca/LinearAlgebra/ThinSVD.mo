@@ -61,6 +61,31 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
     pair := T.jacobiRotation(gram[1],gram[2],gram[3],tolerance);
   end rotation;
 
+  function sweepScale "Keep rotations of a near-null column away from the subnormal floor"
+    input Real A[:,:];
+    input Real squares[size(A,2)];
+    input Real epsilon;
+    output Real scale;
+  protected
+    Real largest = 0.0;
+  algorithm
+    scale := 1.0;
+    for j in 1:size(A,2) loop
+      largest := max(largest,squares[j]);
+    end for;
+    // Below epsilon a normal sine can still leave the smallest nonzero
+    // entry unchanged. Recover the magnitude even if every square vanished.
+    if largest < epsilon*epsilon then
+      largest := 0.0;
+      for j in 1:size(A,2) loop
+        largest := max(largest,normFromSquare(A[:,j],squares[j]));
+      end for;
+      if largest > 0 then
+        scale := T.lineScale(max(largest,2.2250738585072014e-308),1.0,true);
+      end if;
+    end if;
+  end sweepScale;
+
   function factorWithRows "Factor A = U diag(s) Vᵀ and apply V to the supplied rows"
     input Real A[:,:];
     input Real rows[:,size(A,2)];
@@ -73,6 +98,8 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
     Integer m = size(A,1);
     Integer n = size(A,2);
     Real tolerance = epsilon*sqrt(m);
+    Real scale;
+    Real length;
     Real angle[2];
     Real pair[2];
     Boolean changed;
@@ -92,6 +119,15 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
       end if;
     end for;
     if accepted then
+      scale := sweepScale(U,s,epsilon);
+      if scale > 1 then
+        for j in 1:n loop
+          for i in 1:m loop
+            U[i,j] := T.scaleEntry(U[i,j],scale);
+          end for;
+          s[j] := C.dotFrom(U[:,j],U[:,j],1);
+        end for;
+      end if;
       // During the sweeps s caches squared lengths. Only changed columns
       // need a fresh inner product. A sweep with no rotations proves convergence.
       accepted := false;
@@ -126,12 +162,19 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
         for i in 1:size(rows,1) loop
           accepted := accepted and T.finite(transformed[i,j]);
         end for;
-        s[j] := normFromSquare(U[:,j],s[j]);
+        length := normFromSquare(U[:,j],s[j]);
+        s[j] := T.normalize(length,scale);
         if not T.finite(s[j]) then
           accepted := false;
         elseif s[j] <> 0 then
           for i in 1:m loop
-            U[i,j] := T.normalize(U[i,j],s[j]);
+            U[i,j] := T.normalize(U[i,j],length);
+          end for;
+        elseif length <> 0 then
+          // Restoring the original units rounded this singular value to
+          // zero. Leave its missing direction for direction() to complete.
+          for i in 1:m loop
+            U[i,j] := 0.0;
           end for;
         end if;
       end for;

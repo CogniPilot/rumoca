@@ -138,6 +138,24 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
     ok := ok and accepted and solved and max(abs(step-{1,1,0})) < 1e-12;
   end checkProjectedSVD;
 
+  function checkScaledSVD
+    import SVD = Rumoca.LinearAlgebra.ThinSVD;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real scale = 1e-305;
+    Real U[3,3], V[3,3], s[3], step[3], axis[3];
+    Boolean accepted, solved;
+  algorithm
+    // The first row vanishes. The minimum-norm solution is the sum of the other two.
+    (U,V,s,accepted) := SVD.factorTall(scale*[0,0,0; -3,0,-x; -3,x,0]);
+    (step,solved) := SVD.solve(U,V,s,{0,22*scale,22*scale},scale*0.01);
+    ok := accepted and solved and max(abs(step-{-6,2,-2})) < 1e-12;
+    (U,V,s,accepted) := SVD.factorTall(1e-120*[0,0,0; -3,0,-x; -3,x,0]);
+    axis := SVD.direction(U,SVD.weakest(s));
+    ok := ok and accepted and max(abs(axis-{1,0,0})) < 1e-12;
+  end checkScaledSVD;
+
   function checkScaling
     import S = Rumoca.LinearAlgebra.ColumnScaling;
     input Real x;
@@ -205,6 +223,7 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
   Boolean qrOK = checkQR(x);
   Boolean svdOK = checkSVD(x);
   Boolean projectedOK = checkProjectedSVD(x);
+  Boolean scaledSvdOK = checkScaledSVD(x);
   Boolean scalingOK = checkScaling(x);
   Boolean basisOK = checkBasis(x);
 equation
@@ -215,6 +234,7 @@ equation
   assert(qrOK, "Tied pivot and diagonal magnitudes of tall and wide matrices");
   assert(svdOK, "Least squares, minimum norm, strict cutoff and a missing direction");
   assert(projectedOK, "One residual row recovers the minimum-norm step with and without rank loss");
+  assert(scaledSvdOK, "Uniform scaling preserves convergence and the minimum-norm solution");
   assert(scalingOK, "Column scale, current rounding bounds and rank thresholds");
   assert(basisOK, "Support growth, tied columns, dependent directions and weighted retries");
 end ArrayKernelTests;
