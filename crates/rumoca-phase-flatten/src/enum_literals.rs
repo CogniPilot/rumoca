@@ -9,14 +9,10 @@ use rumoca_ir_ast as ast;
 use rumoca_ir_flat as flat;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// The declaration of every enumeration type of the tree, keyed by the exact
-/// type identity Flat carries for it (MLS §4.9.5). A class that declares
-/// literals is the one owner of its literal order; a type without a Flat
-/// identity is not an enumeration any variable of the model can have.
-pub(crate) fn collect_enumeration_declarations(
+/// Resolve each enumeration once, retaining the source literal order (MLS §4.9.5).
+pub(crate) fn declared_enumerations(
     tree: &ast::ClassTree,
-    flat: &flat::Model,
-) -> indexmap::IndexMap<rumoca_core::TypeId, rumoca_core::EnumerationDeclaration> {
+) -> indexmap::IndexMap<rumoca_core::DefId, rumoca_core::EnumerationDeclaration> {
     let mut declarations = indexmap::IndexMap::new();
     for (def_id, qualified_name) in &tree.def_map {
         let Some(class_def) = tree.get_class_by_def_id(*def_id) else {
@@ -25,11 +21,8 @@ pub(crate) fn collect_enumeration_declarations(
         if class_def.enum_literals.is_empty() {
             continue;
         }
-        let Some(type_id) = flat.type_ids_by_def_id.get(def_id) else {
-            continue;
-        };
         declarations.insert(
-            *type_id,
+            *def_id,
             rumoca_core::EnumerationDeclaration {
                 name: qualified_name.clone(),
                 literals: class_def
@@ -43,29 +36,18 @@ pub(crate) fn collect_enumeration_declarations(
     declarations
 }
 
-/// Every enumeration literal the tree declares, by its canonical path, as its
-/// enumeration type and literal name (MLS §4.9.5).
-pub(crate) fn declared_enumeration_literals(
-    tree: &ast::ClassTree,
-) -> rumoca_eval_flat::phase_constant::DeclaredEnumerationLiterals {
-    let mut declared = rumoca_eval_flat::phase_constant::DeclaredEnumerationLiterals::default();
-    for (def_id, qualified_name) in &tree.def_map {
-        let Some(class_def) = tree.get_class_by_def_id(*def_id) else {
-            continue;
-        };
-        if class_def.enum_literals.is_empty() {
-            continue;
-        }
-        declared.types.insert(*def_id, qualified_name.clone());
-        for literal in &class_def.enum_literals {
-            let literal = literal.ident.text.to_string();
-            declared.literals.insert(
-                format!("{qualified_name}.{literal}"),
-                (qualified_name.clone(), literal),
-            );
-        }
-    }
-    declared
+/// Only declarations with a Flat type identity can type a model variable.
+pub(crate) fn collect_enumeration_declarations(
+    inventory: &rumoca_eval_flat::constant::TranslationInventory,
+    flat: &flat::Model,
+) -> indexmap::IndexMap<rumoca_core::TypeId, rumoca_core::EnumerationDeclaration> {
+    inventory
+        .enumerations()
+        .iter()
+        .filter_map(|(id, declaration)| {
+            Some((*flat.type_ids_by_def_id.get(id)?, declaration.clone()))
+        })
+        .collect()
 }
 
 /// Canonicalize enum literal references in the final flat model.

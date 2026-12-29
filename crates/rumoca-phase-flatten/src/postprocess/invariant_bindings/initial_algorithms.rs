@@ -21,11 +21,11 @@
 
 use std::borrow::Cow;
 
-use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_core::{
     Expression, ExpressionRewriter as _, ExpressionVisitor, Function, FunctionParam, Statement,
     VarName, Variability,
 };
+use rumoca_eval_flat::constant::TranslationInventory;
 use rumoca_eval_flat::constant::{
     DeferredParameterSource, EvalEnvironment, EvalLimits, Value, eval_expr, eval_function,
 };
@@ -503,24 +503,12 @@ impl EvalEnvironment for FixedReads<'_> {
         eval_expr(binding, self.inventory).ok().map(Cow::Owned)
     }
 
-    fn get_enum(&self, name: &str) -> Option<&(String, String)> {
-        self.inventory.get_enum(name)
-    }
-
-    fn enumeration_type(&self, declaration: rumoca_core::DefId) -> Option<&str> {
-        self.inventory.enumeration_type(declaration)
-    }
-
     fn get_function(&self, name: &str) -> Option<&Function> {
         self.inventory.get_function(name)
     }
 
     fn resolved_function(&self, call: &rumoca_core::Reference) -> Option<&Function> {
         self.inventory.resolved_function(call)
-    }
-
-    fn predefined_types(&self) -> Option<flat::PredefinedTypeIds> {
-        self.inventory.predefined_types()
     }
 
     fn get_array_dimensions(&self, name: &str) -> Option<&[i64]> {
@@ -531,8 +519,8 @@ impl EvalEnvironment for FixedReads<'_> {
         None
     }
 
-    fn translation_resources(&self) -> Option<&ResourceRoots> {
-        self.inventory.translation_resources()
+    fn translation(&self) -> Option<&TranslationInventory> {
+        self.inventory.translation()
     }
 }
 

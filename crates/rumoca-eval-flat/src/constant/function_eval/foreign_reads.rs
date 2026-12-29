@@ -40,7 +40,7 @@ pub(super) fn translation_read<'a>(
             return None;
         }
     }
-    Some((read, ctx.translation_resources()?))
+    Some((read, &ctx.translation()?.resources))
 }
 
 /// Bind the row's external arguments in the call environment, evaluate it,

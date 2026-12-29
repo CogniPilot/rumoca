@@ -28,7 +28,7 @@ impl Value {
     /// The literal expression of this value at `span`; `None` for an
     /// enumeration or record value, which has no literal form.
     pub fn to_expression(&self, span: rumoca_core::Span) -> Option<rumoca_core::Expression> {
-        self.to_expression_with_enums(span, &|_, _| None)
+        self.to_expression_with_enums(span, None)
     }
 
     /// Rebuild enumeration leaves only when the caller can supply the
@@ -36,7 +36,7 @@ impl Value {
     pub fn to_expression_with_enums(
         &self,
         span: rumoca_core::Span,
-        resolve: &impl Fn(&str, &str) -> Option<rumoca_core::Reference>,
+        translation: Option<&super::TranslationInventory>,
     ) -> Option<rumoca_core::Expression> {
         use rumoca_core::{ArrayConstructor, Expression, Literal};
         let literal = match self {
@@ -48,7 +48,7 @@ impl Value {
                 return Some(Expression::Array {
                     elements: elements
                         .iter()
-                        .map(|element| element.to_expression_with_enums(span, resolve))
+                        .map(|element| element.to_expression_with_enums(span, translation))
                         .collect::<Option<_>>()?,
                     kind: ArrayConstructor::Array,
                     span,
@@ -56,7 +56,7 @@ impl Value {
             }
             Self::Enum(kind, name) => {
                 return Some(Expression::VarRef {
-                    name: resolve(kind, name)?,
+                    name: translation?.reference(kind, name, span)?,
                     subscripts: Vec::new(),
                     span,
                 });

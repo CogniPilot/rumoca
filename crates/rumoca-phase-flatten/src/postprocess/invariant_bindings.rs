@@ -2,14 +2,12 @@
 
 use std::borrow::Cow;
 
-use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_core::{
     BuiltinFunction, Expression, ExpressionRewriter, ExpressionVisitor, FallibleExpressionRewriter,
     Function, InstanceId, Literal, Reference, Span, Subscript, Variability,
 };
+use rumoca_eval_flat::constant::TranslationInventory;
 use rumoca_eval_flat::constant::{DeferredParameterSource, EvalEnvironment, Value, eval_expr};
-use rumoca_eval_flat::phase_constant::DeclaredEnumerationLiterals;
-use rumoca_ir_ast as ast;
 use rumoca_ir_flat as flat;
 
 use crate::Context;
@@ -21,9 +19,8 @@ use rustc_hash::FxHashMap;
 pub(crate) fn fold_invariant_bindings(
     flat: &mut flat::Model,
     ctx: &Context,
-    tree: &ast::ClassTree,
 ) -> Result<(), crate::FlattenError> {
-    let mut evaluator = BindingEvaluator::new(flat, ctx, tree);
+    let mut evaluator = BindingEvaluator::new(flat, ctx);
     for variable in flat.variables.values() {
         evaluator.value(variable.instance_id);
     }
@@ -64,7 +61,7 @@ pub(crate) fn fold_invariant_bindings(
     for (index, residual) in initial {
         flat.initial_equations[index].residual = residual;
     }
-    let inventory = FunctionInventory::new(flat, ctx, tree);
+    let inventory = FunctionInventory::new(flat, ctx);
     let decided = initial_algorithms::decide_string_initial_algorithms(flat, &inventory)?;
     initial_algorithms::apply(flat, decided);
     Ok(())
@@ -123,7 +120,7 @@ struct BindingEvaluator<'a> {
 }
 
 impl<'a> BindingEvaluator<'a> {
-    fn new(flat: &'a flat::Model, ctx: &'a Context, tree: &'a ast::ClassTree) -> Self {
+    fn new(flat: &'a flat::Model, ctx: &'a Context) -> Self {
         let mut variables = FxHashMap::default();
         for variable in flat.variables.values() {
             variables
@@ -134,7 +131,7 @@ impl<'a> BindingEvaluator<'a> {
         Self {
             flat,
             variables,
-            functions: FunctionInventory::new(flat, ctx, tree),
+            functions: FunctionInventory::new(flat, ctx),
             values: FxHashMap::default(),
             specialized: FxHashMap::default(),
             string_bound: rustc_hash::FxHashSet::default(),
@@ -385,18 +382,14 @@ impl FallibleExpressionRewriter for BindingEvaluator<'_> {
 /// Function locals and recursion remain owned by the constant interpreter.
 struct FunctionInventory<'a> {
     flat: &'a flat::Model,
-    resources: &'a ResourceRoots,
-    enumeration_literals: &'a DeclaredEnumerationLiterals,
-    declarations: &'a ast::AstIndexMap<String, rumoca_core::DefId>,
+    translation: &'a TranslationInventory,
 }
 
 impl<'a> FunctionInventory<'a> {
-    fn new(flat: &'a flat::Model, ctx: &'a Context, tree: &'a ast::ClassTree) -> Self {
+    fn new(flat: &'a flat::Model, ctx: &'a Context) -> Self {
         Self {
             flat,
-            resources: &ctx.resource_roots,
-            enumeration_literals: &ctx.declared_enumeration_literals,
-            declarations: &tree.name_map,
+            translation: &ctx.translation,
         }
     }
 
@@ -404,26 +397,7 @@ impl<'a> FunctionInventory<'a> {
         if !is_foldable(value, scalar) {
             return None;
         }
-        value.to_expression_with_enums(span, &|kind, literal| {
-            let def_id = *self.declarations.get(kind)?;
-            let path = format!("{kind}.{literal}");
-            let (declared, name) = self.get_enum(&path)?;
-            if self.enumeration_type(def_id)? != kind || declared != kind || name != literal {
-                return None;
-            }
-            let component = rumoca_core::ComponentReference::construct(
-                false,
-                span,
-                vec![rumoca_core::ComponentRefPart {
-                    ident: name.clone(),
-                    span,
-                    subs: Vec::new(),
-                    def_id,
-                }],
-            )
-            .ok()?;
-            Some(Reference::with_component_reference(path, component))
-        })
+        value.to_expression_with_enums(span, Some(self.translation))
     }
 }
 
@@ -434,17 +408,6 @@ impl EvalEnvironment for FunctionInventory<'_> {
 
     fn get_value(&self, _name: &str) -> Option<Cow<'_, Value>> {
         None
-    }
-
-    fn get_enum(&self, name: &str) -> Option<&(String, String)> {
-        self.enumeration_literals.literals.get(name)
-    }
-
-    fn enumeration_type(&self, declaration: rumoca_core::DefId) -> Option<&str> {
-        self.enumeration_literals
-            .types
-            .get(&declaration)
-            .map(String::as_str)
     }
 
     fn get_function(&self, name: &str) -> Option<&Function> {
@@ -470,11 +433,7 @@ impl EvalEnvironment for FunctionInventory<'_> {
         None
     }
 
-    fn predefined_types(&self) -> Option<flat::PredefinedTypeIds> {
-        Some(self.flat.predefined_types)
-    }
-
-    fn translation_resources(&self) -> Option<&ResourceRoots> {
-        Some(self.resources)
+    fn translation(&self) -> Option<&TranslationInventory> {
+        Some(self.translation)
     }
 }

@@ -2,8 +2,8 @@
 
 use std::borrow::Cow;
 
+use super::TranslationInventory;
 use super::{DeferredParameterSource, EvalContext, Function, Value};
-use rumoca_core::resource_roots::ResourceRoots;
 
 /// Values and definitions available to constant expression evaluation.
 ///
@@ -34,11 +34,13 @@ pub trait EvalEnvironment {
         }
     }
     /// Look up an explicitly registered enumeration literal.
-    fn get_enum(&self, name: &str) -> Option<&(String, String)>;
+    fn get_enum(&self, name: &str) -> Option<&(String, String)> {
+        self.translation()?.literal(name)
+    }
     /// The canonical name of the enumeration type a declaration declares,
     /// when the evaluation knows the translation's enumerations.
-    fn enumeration_type(&self, _declaration: rumoca_core::DefId) -> Option<&str> {
-        None
+    fn enumeration_type(&self, declaration: rumoca_core::DefId) -> Option<&str> {
+        Some(&self.translation()?.enumerations().get(&declaration)?.name)
     }
     /// The enumeration literal `reference` names: by the declaration of its
     /// enumeration type when the evaluation knows it (MLS §4.9.5), whatever
@@ -66,17 +68,19 @@ pub trait EvalEnvironment {
     fn get_array_dimensions(&self, name: &str) -> Option<&[i64]>;
     /// Identify declared parameters whose values await initialization.
     fn deferred_parameter(&self, name: &str) -> Option<DeferredParameterSource>;
-    /// The resource roots of a translation that evaluates parameter bindings,
+    /// The inventory of a translation that evaluates parameter bindings,
     /// which alone admits the cataloged foreign file readers (SPEC_0040
     /// FLAT-C06). Any other evaluation leaves their calls unevaluated.
-    fn translation_resources(&self) -> Option<&ResourceRoots> {
+    fn translation(&self) -> Option<&TranslationInventory> {
         None
     }
     /// The model's predefined scalar type identities, which decide the type a
     /// declaration gives its values; `None` when the inventory has none, and
     /// then values are stored as computed.
     fn predefined_types(&self) -> Option<rumoca_ir_flat::PredefinedTypeIds> {
-        None
+        self.translation()
+            .map(TranslationInventory::predefined_types)
+            .filter(|types| types.is_complete())
     }
 }
 
