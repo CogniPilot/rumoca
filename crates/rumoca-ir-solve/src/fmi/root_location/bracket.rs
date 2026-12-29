@@ -56,20 +56,19 @@ pub struct RootBracket {
 }
 
 impl RootBracket {
-    pub(super) fn open(low: f64, high: f64, tolerance: f64, slack: u32) -> Self {
+    pub(super) fn open(low: f64, high: f64, tolerance: f64, slack: u32) -> Option<Self> {
         let (schedule, evaluations) =
-            kernels::array_bracket(low, high, tolerance, i64::from(slack))
-                .expect("scalar root bracket");
-        Self {
+            kernels::array_bracket(low, high, tolerance, i64::from(slack))?;
+        Some(Self {
             low,
             high,
             tolerance,
             schedule,
-            evaluation_bound: usize::try_from(evaluations).expect("bounded refinement schedule"),
+            evaluation_bound: usize::try_from(evaluations).ok()?,
             low_weight: 1.0,
             high_weight: 1.0,
             last_moved: None,
-        }
+        })
     }
 
     #[must_use]
@@ -92,7 +91,7 @@ impl RootBracket {
     /// Whether the bracket is no wider than the location tolerance.
     #[must_use]
     pub fn is_located(&self) -> bool {
-        kernels::array_located(self.low, self.high, self.tolerance).expect("scalar bracket width")
+        kernels::array_located(self.low, self.high, self.tolerance)
     }
 
     /// Where, as a fraction of the bracket from `low`, the Illinois-weighted
@@ -105,7 +104,6 @@ impl RootBracket {
     #[must_use]
     pub fn crossing_fraction(&self, at_low: f64, at_high: f64) -> f64 {
         kernels::array_crossing(at_low, at_high, self.low_weight, self.high_weight)
-            .expect("scalar secant fraction")
     }
 
     /// Whether an indicator moved at `trial` as the chord through its end
@@ -120,7 +118,6 @@ impl RootBracket {
     #[must_use]
     pub fn follows_chord(&self, trial: f64, at_low: f64, at_high: f64, value: f64) -> bool {
         kernels::array_follows_chord(self.low, self.high, trial, at_low, at_high, value)
-            .expect("scalar chord test")
     }
 
     /// The crossing fraction the next trial is taken from, over the
@@ -137,10 +134,9 @@ impl RootBracket {
         for (at_low, at_high, follows) in entered {
             let fraction = self.crossing_fraction(at_low, at_high);
             (least, least_following) =
-                kernels::array_earlier(least, least_following, fraction, follows)
-                    .expect("scalar crossing order");
+                kernels::array_earlier(least, least_following, fraction, follows);
         }
-        kernels::array_preferred(least, least_following).expect("scalar crossing preference")
+        kernels::array_preferred(least, least_following)
     }
 
     /// The next coordinate to evaluate, from the
@@ -160,7 +156,7 @@ impl RootBracket {
             self.tolerance,
             self.schedule,
             least_fraction,
-        )?;
+        );
         interior.then_some(point)
     }
 
@@ -174,7 +170,7 @@ impl RootBracket {
     /// tolerance after the earliest crossing, on its far side.
     #[must_use]
     pub fn application_window(&self, upper: f64) -> f64 {
-        kernels::array_window(self.low, self.tolerance, upper).expect("scalar application window")
+        kernels::array_window(self.low, self.tolerance, upper)
     }
 
     /// Narrow to the evaluation at `trial`: it becomes `high` when an indicator
@@ -195,8 +191,7 @@ impl RootBracket {
             self.schedule,
             entered,
             self.last_moved == Some(moved),
-        )
-        .expect("scalar Illinois update");
+        );
         self.last_moved = Some(moved);
     }
 }

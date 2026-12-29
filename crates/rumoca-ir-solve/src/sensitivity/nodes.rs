@@ -5,8 +5,8 @@
 pub(crate) fn array_node_fraction(
     v0: f64,
     v1: f64,
-) -> Option<f64> {
+) -> f64 {
     let mut v2: f64;
     v2 = (v0 / v1);
-    Some(v2)
+    v2
 }

@@ -1308,7 +1308,7 @@ fn try_seed_algebraic_target<M: ImplicitProjectionModel>(
             value,
             context.tolerance,
         );
-        after.is_finite() && scaling_math::array_within_limit(after, row_tol) == Some(true)
+        after.is_finite() && scaling_math::array_within_limit(after, row_tol)
     });
     if accepted {
         return Ok(Some(previous != value));
@@ -1412,7 +1412,6 @@ fn assignment_tolerances<M: ImplicitProjectionModel + ?Sized>(
         after,
         tol,
     )
-    .expect("scalar assignment scales")
 }
 
 struct AlgebraicBlockDeltaContext<'a, M> {
@@ -1835,7 +1834,7 @@ fn unlocalizable_fold(
         .iter()
         .zip(residual.iter().zip(row_scales))
         .filter(|(_, (value, scale))| {
-            scaling_math::array_accepts(**value, **scale, args.tolerance) != Some(true)
+            !scaling_math::array_accepts(**value, **scale, args.tolerance)
         })
         .map(|(row, _)| *row)
         .collect::<std::collections::BTreeSet<_>>();

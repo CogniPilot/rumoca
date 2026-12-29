@@ -10,7 +10,7 @@ use super::{BandFactors, Factors, SparseLuSystem, panels, symbolic::Pattern};
 use rumoca_eval_solve::linalg::{DenseLu, DenseMatrix};
 
 fn shifted(row: usize, column: usize, step: f64, value: f64) -> f64 {
-    panels::array_shifted_entry(row == column, step, value).expect("scalar shifted coefficient")
+    panels::array_shifted_entry(row == column, step, value)
 }
 
 /// Dense workspace for components that supply no structural pattern.

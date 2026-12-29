@@ -150,10 +150,7 @@ pub(in crate::fmi_me) fn update_discrete_states_to_completion(
             discrete.terminate_simulation.is_some(),
             discrete.values_of_continuous_states_changed,
             discrete.nominals_of_continuous_states_changed,
-        )
-        .ok_or_else(|| MeSessionError::Contract {
-            reason: "invalid FMI event iteration result".to_owned(),
-        })?;
+        );
         if !repeat {
             discrete.values_of_continuous_states_changed = values;
             discrete.nominals_of_continuous_states_changed = nominals;

@@ -520,7 +520,6 @@ impl CoupledEventSystem<'_> {
             CoupledEventUnknown::P(index) => {
                 let value = self.base_p.get(index).copied().unwrap_or_default();
                 crate::numerics::scaling::array_coordinate(1.0, value, 0.0)
-                    .expect("scalar parameter scale")
             }
         }
     }

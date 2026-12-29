@@ -112,8 +112,7 @@ where
     let mut step = initial_step;
     let mut endpoint_rejected = false;
     for _ in 0..attempts {
-        let candidate_lambda =
-            continuation::array_propose(accepted_lambda, step).expect("continuation trial");
+        let candidate_lambda = continuation::array_propose(accepted_lambda, step);
         let checkpoint = y.to_vec();
         let checkpoint_p = p.to_vec();
         p[lambda_index] = candidate_lambda;
@@ -125,8 +124,7 @@ where
                     return Ok(());
                 }
                 step =
-                    continuation::array_advance(accepted_lambda, step, endpoint_rejected, minimum)
-                        .expect("accepted continuation step");
+                    continuation::array_advance(accepted_lambda, step, endpoint_rejected, minimum);
             }
             Err(source) => {
                 if matches!(&source, RuntimeSolveError::CompiledExecution { .. }) {
@@ -137,8 +135,7 @@ where
                 y.copy_from_slice(&checkpoint);
                 p.copy_from_slice(&checkpoint_p);
                 endpoint_rejected |= candidate_lambda == 1.0;
-                let (reduced, exhausted) =
-                    continuation::array_retry(step, minimum).expect("rejected continuation step");
+                let (reduced, exhausted) = continuation::array_retry(step, minimum);
                 step = reduced;
                 if exhausted {
                     y.copy_from_slice(&original_y);
@@ -509,9 +506,8 @@ mod tests {
     #[test]
     fn guarded_growth_reserves_a_final_step_and_preserves_small_steps() {
         let (_, min, _) = continuation::array_limits().unwrap();
-        let next_step = |accepted, step, rejected| {
-            continuation::array_advance(accepted, step, rejected, min).unwrap()
-        };
+        let next_step =
+            |accepted, step, rejected| continuation::array_advance(accepted, step, rejected, min);
         assert_eq!(next_step(0.5, 0.5, true), 0.375);
         assert_eq!(next_step(0.5, 0.125, true), 0.1875);
         assert_eq!(next_step(1.0 - 2.0 * min, 0.125, true), min);

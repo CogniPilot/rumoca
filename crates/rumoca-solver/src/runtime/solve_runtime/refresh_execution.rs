@@ -611,12 +611,11 @@ impl ScalarExecutionView<'_> {
         probe_y.clear();
         reserve_runtime_vec_capacity(&mut probe_y, solver_y.len(), "refresh residual probe")?;
         probe_y.extend_from_slice(solver_y);
-        let probe = scaling::array_probe_point(current).expect("scalar refresh probe");
+        let probe = scaling::array_probe_point(current);
         probe_y[index] = probe;
         let probe_residual = self.refresh_row_residual(row, t, &probe_y, params)?;
         let (candidate, usable) =
-            scaling::array_solve_probed_row(current, residual, probe, probe_residual)
-                .expect("scalar refresh secant");
+            scaling::array_solve_probed_row(current, residual, probe, probe_residual);
         if usable {
             return Ok(candidate);
         }

@@ -152,7 +152,7 @@ n - i64::from((n as f64) > x) }
 {%- elif op.kind == "Select" -%}
 (if {{ expr(op.condition, f, functions) }} { {{ expr(op.yes, f, functions) }} } else { {{ expr(op.no, f, functions) }} })
 {%- elif op.kind == "Call" -%}
-{{ name(functions[op.index]) }}({{ actual_shape(op.dimensions) }}{% if functions[op.index].workspace %}&mut Default::default(), {% endif %}{% for arg in op.args %}{{ "&" if arg.borrow else "" }}{{ expr(arg.value, f, functions) }}{{ ", " if not loop.last else "" }}{% endfor %})?
+{{ name(functions[op.index]) }}({{ actual_shape(op.dimensions) }}{% if functions[op.index].workspace %}&mut Default::default(), {% endif %}{% for arg in op.args %}{{ "&" if arg.borrow else "" }}{{ expr(arg.value, f, functions) }}{{ ", " if not loop.last else "" }}{% endfor %}){{ "?" if not functions[op.index].scalar_only else "" }}
 {%- else -%}{{ fail("unsupported-feature:library-function.operation") }}
 {%- endif %}
 {%- endmacro %}
@@ -183,7 +183,7 @@ v{{ slot }}.as_mut_slice()
 {{- name(callee) }}({{ actual_shape(call.dimensions) }}
 {%- if callee.workspace %}&mut Default::default(), {% endif %}
 {%- for operand in call.operands %}{{ buffer(operand.slot, f) if operand.kind == "Update" else "a" ~ loop.index0 }}{{ ", " if not loop.last or call.buffers else "" }}{% endfor %}
-{%- for slot in call.buffers %}{{ buffer(slot, f) }}{{ ", " if not loop.last else "" }}{% endfor %})?;
+{%- for slot in call.buffers %}{{ buffer(slot, f) }}{{ ", " if not loop.last else "" }}{% endfor %}){{ "?" if not callee.scalar_only else "" }};
 {%- endmacro %}
 
 {#- Use the half-open range of predecessors only when the lower endpoint
@@ -282,7 +282,7 @@ pub(crate) struct {{ f.workspace }} {
     {{ argument(s) }},
 {%- endif %}
 {%- endfor %}
-) -> Option<{{ result(f, true) }}> {
+) -> {% if f.scalar_only %}{{ result(f, true) }}{% else %}Option<{{ result(f, true) }}>{% endif %} {
 {%- for s in f.slots %}
 {%- if s.role != "Binder" and s.storage == loop.index0 %}
 {%- if not s.by_value and s.role == "Local" %}
@@ -301,7 +301,7 @@ pub(crate) struct {{ f.workspace }} {
 {%- endif %}
 {%- endfor %}
 {{- steps(f.body, f, functions) }}
-    Some({{ result(f, false) }})
+    {% if f.scalar_only %}{{ result(f, false) }}{% else %}Some({{ result(f, false) }}){% endif %}
 }
 {%- endmacro %}
 

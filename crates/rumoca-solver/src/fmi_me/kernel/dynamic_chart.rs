@@ -218,7 +218,6 @@ fn assess(current: DependentConditioning, keep: f64) -> (f64, bool, bool) {
         keep,
         CHART_REGULAR_MULTIPLE,
     )
-    .expect("scalar chart conditioning")
 }
 
 /// The conditioning below which the active chart is re-tested: a fraction
@@ -227,7 +226,7 @@ fn assess(current: DependentConditioning, keep: f64) -> (f64, bool, bool) {
 /// be well conditioned far below an absolute threshold, so the keep test is
 /// relative to where the chart started.
 pub(super) fn keep_threshold(reference: f64) -> f64 {
-    projection::array_chart_keep(reference, CHART_SWITCH_KEEP).expect("scalar keep threshold")
+    projection::array_chart_keep(reference, CHART_SWITCH_KEEP)
 }
 
 /// Decide from every chart's conditioning at one accepted point.
@@ -268,9 +267,7 @@ pub(super) fn decide(
             CHART_SWITCH_IMPROVEMENT,
             best.is_some(),
             best.map_or(0.0, |(_, sigma)| sigma),
-        )
-        .expect("scalar alternate conditioning")
-        {
+        ) {
             best = Some((index, candidate.rcond));
         }
     }

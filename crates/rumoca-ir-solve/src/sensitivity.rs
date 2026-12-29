@@ -199,7 +199,6 @@ impl CheckpointPolicy {
     #[must_use]
     pub fn node_fraction(self, k: usize) -> f64 {
         nodes::array_node_fraction(k as f64, f64::from(self.degree().max(1)))
-            .expect("scalar checkpoint coordinate")
     }
 
     /// Refuse a plugin whose declared continuous-extension order the nodes

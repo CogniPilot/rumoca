@@ -852,6 +852,22 @@ const ROOT_SCAN: &[(&str, &str)] = &[
     ),
 ];
 
+fn update_location(root: &Path, model: &rumoca_compile::compile::FlatModel, write: bool) {
+    let module = "crates/rumoca-ir-solve/src/fmi/root_location";
+    let linked = root.join(module);
+    let standalone = root.join("crates/rumoca-phase-codegen/src/templates/rust-fixed-ode");
+    let kernels = array_module(model, ROOT_LOCATION, &[]);
+    update(
+        &linked.join("kernels.rs"),
+        &with_portable_functions(kernels.clone(), module),
+        write,
+    );
+    update(&standalone.join("location_kernels.rs"), &kernels, write);
+    let source = fs::read_to_string(linked.join("bracket.rs")).unwrap();
+    let (items, _) = source.split_once("\n#[cfg(test)]").expect("bracket tests");
+    update(&standalone.join("bracket.rs"), items, write);
+}
+
 fn update_integration(
     compiler: &mut Session,
     root: &Path,
@@ -909,15 +925,15 @@ fn update_integration(
         &fmi::generate(&step, &model, &clock, &projection, &scaling, &host, dense),
         write,
     );
-    for (path, entries) in [
-        (
-            "crates/rumoca-ir-solve/src/fmi/root_location/kernels.rs",
-            ROOT_LOCATION,
-        ),
-        ("crates/rumoca-solver/src/numerics/root_scan.rs", ROOT_SCAN),
-    ] {
-        update_array_module(root, path, &model, entries, &[], write);
-    }
+    update_location(root, &model, write);
+    update_array_module(
+        root,
+        "crates/rumoca-solver/src/numerics/root_scan.rs",
+        &model,
+        ROOT_SCAN,
+        &[],
+        write,
+    );
 }
 
 fn update_trajectory(compiler: &mut Session, root: &Path, write: bool) {

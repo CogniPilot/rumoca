@@ -10,23 +10,19 @@ fn event_runtime() -> &'static str {
         .expect("rust-fixed-ode bundles its event runtime")
 }
 
-/// The runtime carries `RootBracket` verbatim; only `open` is public there,
-/// because the generated module may be a crate root.
+/// The runtime carries all the bracket items and the Modelica arithmetic
+/// verbatim. The linked implementation alone has the unit-test module.
 #[test]
 fn the_event_runtime_carries_the_shared_root_bracket_verbatim() {
-    let shared = include_str!("../../../rumoca-ir-solve/src/fmi/root_location/bracket.rs");
-    let start = shared
-        .find("/// Which end of a bracket")
-        .expect("bracket.rs opens its items with BracketEnd");
-    let end = shared
-        .find("#[cfg(test)]")
-        .expect("bracket.rs ends its items before its tests");
-    let items = shared[start..end]
-        .trim_end()
-        .replace("    pub(super) fn open(", "    pub fn open(");
-    assert!(
-        event_runtime().contains(&items),
-        "events.rs must carry bracket.rs's items verbatim"
+    let target = builtin_target("rust-fixed-ode").unwrap();
+    let source = include_str!("../../../rumoca-ir-solve/src/fmi/root_location/bracket.rs");
+    let (items, _) = source.split_once("\n#[cfg(test)]").unwrap();
+    assert_eq!(target.template_source("bracket.rs"), Some(items));
+    assert_eq!(
+        target.template_source("location_kernels.rs"),
+        Some(include_str!(
+            "../../../rumoca-ir-solve/src/fmi/root_location/kernels.rs"
+        ))
     );
 }
 

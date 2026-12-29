@@ -756,10 +756,10 @@ fn operation_14(
 #[inline]
 fn operation_15(
     v0: f64,
-) -> Option<bool> {
+) -> bool {
     let mut v1: bool;
     v1 = ((v0).abs() <= f64::from_bits(9218868437227405311));
-    Some(v1)
+    v1
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
@@ -768,10 +768,10 @@ fn operation_16(
     v0: f64,
     v1: f64,
     v2: bool,
-) -> Option<bool> {
+) -> bool {
     let mut v3: bool;
     v3 = (((v0).abs() > (v1).abs()) || ((v2 && (v0 != f64::from_bits(0))) && ((v0).abs() == (v1).abs())));
-    Some(v3)
+    v3
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
@@ -779,10 +779,10 @@ fn operation_16(
 fn operation_17(
     v0: f64,
     v1: f64,
-) -> Option<f64> {
+) -> f64 {
     let mut v2: f64;
     v2 = (if ((v1).abs() < f64::from_bits(4503599627370496)) { (v0 / v1) } else { (v0 * (f64::from_bits(4607182418800017408) / v1)) });
-    Some(v2)
+    v2
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
@@ -791,10 +791,10 @@ fn operation_18(
     v0: f64,
     v1: f64,
     v2: f64,
-) -> Option<f64> {
+) -> f64 {
     let mut v3: f64;
     v3 = (v0 - (v1 * v2));
-    Some(v3)
+    v3
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
@@ -835,12 +835,12 @@ pub(crate) fn array_band_factor(
         v9 = 0i64;
         v12 = v0[column(v15, d0, d1)?][element(v7, d0)?];
         v11 = (v1).min((v6).checked_sub(v15)?);
-        v5 = operation_15(v12)?;
+        v5 = operation_15(v12);
         for offset in 0i64..(v11).min(v6) {
             let v16 = offset + 1i64;
             v13 = v0[column(v15, d0, d1)?][element((v7).checked_add(v16)?, d0)?];
-            v5 = (v5 && operation_15(v13)?);
-            if operation_16(v13, v12, false)? {
+            v5 = (v5 && operation_15(v13));
+            if operation_16(v13, v12, false) {
                 v9 = v16;
                 v12 = v13;
             }
@@ -854,14 +854,14 @@ pub(crate) fn array_band_factor(
         v0[column(v15, d0, d1)?][element(v7, d0)?] = v12;
         for offset in 0i64..(v11).min(v6) {
             let v17 = offset + 1i64;
-            v0[column(v15, d0, d1)?][element((v7).checked_add(v17)?, d0)?] = operation_17(v0[column(v15, d0, d1)?][element((v7).checked_add(v17)?, d0)?], v12)?;
+            v0[column(v15, d0, d1)?][element((v7).checked_add(v17)?, d0)?] = operation_17(v0[column(v15, d0, d1)?][element((v7).checked_add(v17)?, d0)?], v12);
         }
         v8 = (v8).max((v6).min(((v15).checked_add(v9)?).checked_add(v2)?));
         for offset in 0i64..((v8).checked_sub(v15)?).min(v6) {
             let v18 = offset + 1i64;
             v10 = (v7).checked_sub(v18)?;
             v14 = v0[column((v15).checked_add(v18)?, d0, d1)?][element((v10).checked_add(v9)?, d0)?];
-            if (!operation_15(v14)?) {
+            if (!operation_15(v14)) {
                 v5 = false;
                 break;
             }
@@ -872,7 +872,7 @@ pub(crate) fn array_band_factor(
             if (v14 != f64::from_bits(0)) {
                 for offset in 0i64..(v11).min(v6) {
                     let v19 = offset + 1i64;
-                    v0[column((v15).checked_add(v18)?, d0, d1)?][element((v10).checked_add(v19)?, d0)?] = operation_18(v0[column((v15).checked_add(v18)?, d0, d1)?][element((v10).checked_add(v19)?, d0)?], v14, v0[column(v15, d0, d1)?][element((v7).checked_add(v19)?, d0)?])?;
+                    v0[column((v15).checked_add(v18)?, d0, d1)?][element((v10).checked_add(v19)?, d0)?] = operation_18(v0[column((v15).checked_add(v18)?, d0, d1)?][element((v10).checked_add(v19)?, d0)?], v14, v0[column(v15, d0, d1)?][element((v7).checked_add(v19)?, d0)?]);
                 }
             }
         }
@@ -885,10 +885,10 @@ pub(crate) fn array_band_factor(
 fn operation_20(
     v0: f64,
     v1: f64,
-) -> Option<f64> {
+) -> f64 {
     let mut v2: f64;
     v2 = (v0 / v1);
-    Some(v2)
+    v2
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
@@ -922,13 +922,13 @@ pub(crate) fn array_band_solve(
         for offset in 0i64..(v1).min((v7).checked_sub(v11)?) {
             let v12 = offset + 1i64;
             v9 = v3[element((v11).checked_add(v12)?, d1)?];
-            v4[element(v9, d1)?] = operation_18(v4[element(v9, d1)?], v10, v0[column(v11, d0, d1)?][element((v8).checked_add(v12)?, d0)?])?;
+            v4[element(v9, d1)?] = operation_18(v4[element(v9, d1)?], v10, v0[column(v11, d0, d1)?][element((v8).checked_add(v12)?, d0)?]);
         }
     }
     for offset in (0i64..v7).rev() {
         let v13 = offset + 1i64;
-        v10 = operation_20(v4[element(v3[element(v13, d1)?], d1)?], v0[column(v13, d0, d1)?][element(v8, d0)?])?;
-        if (!operation_15(v10)?) {
+        v10 = operation_20(v4[element(v3[element(v13, d1)?], d1)?], v0[column(v13, d0, d1)?][element(v8, d0)?]);
+        if (!operation_15(v10)) {
             v6 = false;
             break;
         }
@@ -936,7 +936,7 @@ pub(crate) fn array_band_solve(
         for offset in 0i64..((v8).checked_sub(1i64)?).min((v13).checked_sub(1i64)?) {
             let v14 = offset + 1i64;
             v9 = v3[element((v13).checked_sub(v14)?, d1)?];
-            v4[element(v9, d1)?] = operation_18(v4[element(v9, d1)?], v10, v0[column(v13, d0, d1)?][element((v8).checked_sub(v14)?, d0)?])?;
+            v4[element(v9, d1)?] = operation_18(v4[element(v9, d1)?], v10, v0[column(v13, d0, d1)?][element((v8).checked_sub(v14)?, d0)?]);
         }
     }
     Some(v6)
@@ -958,18 +958,18 @@ pub(crate) fn array_tridiagonal_solve(
     v3 = true;
     for offset in 1i64..v4 {
         let v6 = offset + 1i64;
-        v1[element(v6, d0)?] = operation_18(v1[element(v6, d0)?], v1[element((v6).checked_sub(1i64)?, d0)?], v0[column((v6).checked_sub(1i64)?, 4usize, d0)?][element(4i64, 4usize)?])?;
+        v1[element(v6, d0)?] = operation_18(v1[element(v6, d0)?], v1[element((v6).checked_sub(1i64)?, d0)?], v0[column((v6).checked_sub(1i64)?, 4usize, d0)?][element(4i64, 4usize)?]);
     }
     for offset in (0i64..v4).rev() {
         let v7 = offset + 1i64;
-        v5 = operation_20(v1[element(v7, d0)?], v0[column(v7, 4usize, d0)?][element(3i64, 4usize)?])?;
-        if (!operation_15(v5)?) {
+        v5 = operation_20(v1[element(v7, d0)?], v0[column(v7, 4usize, d0)?][element(3i64, 4usize)?]);
+        if (!operation_15(v5)) {
             v3 = false;
             break;
         }
         v1[element(v7, d0)?] = v5;
         if (v7 > 1i64) {
-            v1[element((v7).checked_sub(1i64)?, d0)?] = operation_18(v1[element((v7).checked_sub(1i64)?, d0)?], v5, v0[column(v7, 4usize, d0)?][element(2i64, 4usize)?])?;
+            v1[element((v7).checked_sub(1i64)?, d0)?] = operation_18(v1[element((v7).checked_sub(1i64)?, d0)?], v5, v0[column(v7, 4usize, d0)?][element(2i64, 4usize)?]);
         }
     }
     Some(v3)
@@ -1144,7 +1144,7 @@ fn operation_26(
             v11 = v4[element(v13, d2)?];
             for offset in 0i64..4i64 {
                 let v14 = offset + 1i64;
-                v0[column(v11, d0, d1)?][element(v14, d0)?] = operation_18(v0[column(v11, d0, d1)?][element(v14, d0)?], v9[element(v14, 16usize)?], v5[element(v13, d2)?])?;
+                v0[column(v11, d0, d1)?][element(v14, d0)?] = operation_18(v0[column(v11, d0, d1)?][element(v14, d0)?], v9[element(v14, 16usize)?], v5[element(v13, d2)?]);
             }
         }
     } else if (v10 && (i64::try_from(d0).ok()? == 16i64)) {
@@ -1153,7 +1153,7 @@ fn operation_26(
             v11 = v4[element(v15, d2)?];
             for offset in 0i64..16i64 {
                 let v16 = offset + 1i64;
-                v0[column(v11, d0, d1)?][element(v16, d0)?] = operation_18(v0[column(v11, d0, d1)?][element(v16, d0)?], v9[element(v16, 16usize)?], v5[element(v15, d2)?])?;
+                v0[column(v11, d0, d1)?][element(v16, d0)?] = operation_18(v0[column(v11, d0, d1)?][element(v16, d0)?], v9[element(v16, 16usize)?], v5[element(v15, d2)?]);
             }
         }
     }
@@ -1180,11 +1180,11 @@ fn operation_27(
     for offset in 0i64..(v2).min(i64::try_from(d1).ok()?) {
         let v8 = offset + 1i64;
         v7 = v0[column(v1[element(v8, d1)?], d0, d1)?][element(v4, d0)?];
-        if (!operation_15(v7)?) {
+        if (!operation_15(v7)) {
             v5 = 0i64;
             break;
         }
-        if operation_16(v7, v6, (v1[element(v8, d1)?] == v3))? {
+        if operation_16(v7, v6, (v1[element(v8, d1)?] == v3)) {
             v6 = v7;
             v5 = v8;
         }
@@ -1409,7 +1409,7 @@ pub(crate) fn array_advance(
                 let v50 = offset + 1i64;
                 v36 = v28[element(v50, d2)?];
                 v43 = v30[column(v36, usize::try_from((4i64).checked_add((12i64).checked_mul((1i64).min((i64::try_from(d3).ok()?).checked_div(((16i64).checked_mul(i64::try_from(d2).ok()?)?).checked_add(1i64)?)?))?)?).ok()?, d2)?][element(v49, usize::try_from((4i64).checked_add((12i64).checked_mul((1i64).min((i64::try_from(d3).ok()?).checked_div(((16i64).checked_mul(i64::try_from(d2).ok()?)?).checked_add(1i64)?)?))?)?).ok()?)?];
-                if (!operation_15(v43)?) {
+                if (!operation_15(v43)) {
                     v22 = false;
                     break;
                 }
@@ -1446,7 +1446,7 @@ pub(crate) fn array_advance(
                         break;
                     }
                     v9[element(v38, d3)?] = v36;
-                    v4[element(v38, d3)?] = operation_20(v43, v6[element(v37, d2)?])?;
+                    v4[element(v38, d3)?] = operation_20(v43, v6[element(v37, d2)?]);
                     v38 = (v38).checked_add(1i64)?;
                 }
             }
@@ -1515,17 +1515,17 @@ pub(crate) fn array_substitute(
         for offset in ((1i64).max(v3[element(v10, d0)?])).checked_sub(1i64)?..((v2[element((v10).checked_add(1i64)?, d1)?]).checked_sub(1i64)?).min(i64::try_from(d2).ok()?) {
             let v11 = offset + 1i64;
             v8 = v4[element(v11, d2)?];
-            v6[element(v8, d0)?] = operation_18(v6[element(v8, d0)?], v6[element(v9, d0)?], v5[element(v11, d2)?])?;
+            v6[element(v8, d0)?] = operation_18(v6[element(v8, d0)?], v6[element(v9, d0)?], v5[element(v11, d2)?]);
         }
     }
     for offset in (0i64..i64::try_from(d0).ok()?).rev() {
         let v12 = offset + 1i64;
         v9 = v0[element(v12, d0)?];
-        v6[element(v9, d0)?] = operation_20(v6[element(v9, d0)?], v1[element(v12, d0)?])?;
+        v6[element(v9, d0)?] = operation_20(v6[element(v9, d0)?], v1[element(v12, d0)?]);
         for offset in ((1i64).max(v2[element(v12, d1)?])).checked_sub(1i64)?..((v3[element(v12, d0)?]).checked_sub(1i64)?).min(i64::try_from(d2).ok()?) {
             let v13 = offset + 1i64;
             v8 = v4[element(v13, d2)?];
-            v6[element(v8, d0)?] = operation_18(v6[element(v8, d0)?], v6[element(v9, d0)?], v5[element(v13, d2)?])?;
+            v6[element(v8, d0)?] = operation_18(v6[element(v8, d0)?], v6[element(v9, d0)?], v5[element(v13, d2)?]);
         }
     }
     Some(())
@@ -1537,8 +1537,8 @@ pub(crate) fn array_shifted_entry(
     v0: bool,
     v1: f64,
     v2: f64,
-) -> Option<f64> {
+) -> f64 {
     let mut v3: f64;
-    v3 = operation_18((if v0 { f64::from_bits(4607182418800017408) } else { f64::from_bits(0) }), v1, v2)?;
-    Some(v3)
+    v3 = operation_18((if v0 { f64::from_bits(4607182418800017408) } else { f64::from_bits(0) }), v1, v2);
+    v3
 }

@@ -93,8 +93,7 @@ impl SlidingModes {
                 continue;
             }
             let close = self.sliding[index]
-                || super::kernels::array_located(self.last_event[index], time, gap)
-                    .expect("scalar event gap");
+                || super::kernels::array_located(self.last_event[index], time, gap);
             self.streak[index] = if close {
                 self.streak[index].saturating_add(1)
             } else {

@@ -1689,9 +1689,7 @@ fn lifecycle_contract(violation: MeLifecycleViolation) -> MeError {
 }
 
 fn validate_event_entry(entry: MeEventEntry, tolerance: f64) -> Result<(), MeError> {
-    if !root_scan::array_event_order(entry.event_time, entry.horizon, tolerance)
-        .expect("scalar event horizon")
-    {
+    if !root_scan::array_event_order(entry.event_time, entry.horizon, tolerance) {
         return Err(contract(format!(
             "event entry requires finite values with horizon >= event_time; cause={:?} event_time={} horizon={}",
             entry.cause, entry.event_time, entry.horizon

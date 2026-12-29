@@ -89,7 +89,7 @@ pub(crate) fn array_exponential(
 fn operation_3(
     v0: f64,
     v1: f64,
-) -> Option<f64> {
+) -> f64 {
     let mut v2: f64;
     let mut v3: f64;
     let mut v4: f64;
@@ -98,7 +98,7 @@ fn operation_3(
     v4 = ((v0 - v3) + v3);
     v5 = (v0 - v4);
     v2 = ((((v4 * v4) - v1) + ((f64::from_bits(4611686018427387904) * v4) * v5)) + (v5 * v5));
-    Some(v2)
+    v2
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
@@ -106,7 +106,7 @@ fn operation_3(
 pub(crate) fn array_hypotenuse(
     v0: f64,
     v1: f64,
-) -> Option<f64> {
+) -> f64 {
     let mut v2: f64;
     let mut v3: f64;
     let mut v4: f64;
@@ -139,8 +139,8 @@ pub(crate) fn array_hypotenuse(
         }
         v7 = (v5 * v5);
         v8 = (v6 * v6);
-        v9 = ((operation_3(v6, v8)? + operation_3(v5, v7)?) + v8);
+        v9 = ((operation_3(v6, v8) + operation_3(v5, v7)) + v8);
         v2 = (v10 * ((v9 + v7)).sqrt());
     }
-    Some(v2)
+    v2
 }

@@ -335,7 +335,7 @@ pub fn runtime_value_changed(old: f64, new: f64, tol: f64) -> bool {
     if !old.is_finite() || !new.is_finite() {
         return true;
     }
-    root_scan::array_changed(old, new, tol).expect("scalar value comparison")
+    root_scan::array_changed(old, new, tol)
 }
 
 pub fn runtime_values_changed(before: &[f64], after: &[f64], tol: f64) -> bool {
@@ -639,8 +639,7 @@ fn root_crossing(index: usize, old: f64, new: f64, tol: f64) -> Option<RootCross
 
 fn signed_root_crossing(index: usize, old: f64, new: f64, tol: f64) -> Option<RootCrossing> {
     let (crossed, post_root) =
-        root_scan::array_transition(old, new, tol, old.signum() != new.signum())
-            .expect("scalar signed crossing");
+        root_scan::array_transition(old, new, tol, old.signum() != new.signum());
     crossed.then(|| RootCrossing {
         index,
         post_relation_memory_value: relation_memory_value_from_root(post_root),

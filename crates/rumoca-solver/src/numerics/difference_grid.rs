@@ -169,10 +169,10 @@ pub(crate) fn array_interpolate(
 fn operation_7(
     v0: f64,
     v1: f64,
-) -> Option<f64> {
+) -> f64 {
     let mut v2: f64;
     v2 = (v0 + v1);
-    Some(v2)
+    v2
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
@@ -199,7 +199,7 @@ pub(crate) fn array_extend(
         v6[element(v9, 8usize)?] = (v6[element(v9, 8usize)?] + v6[element((v9).checked_add(1i64)?, 8usize)?]);
     }
     if v1 {
-        v6[element(3i64, 8usize)?] = operation_7(v6[element(3i64, 8usize)?], v3)?;
+        v6[element(3i64, 8usize)?] = operation_7(v6[element(3i64, 8usize)?], v3);
     }
     v6[element(1i64, 8usize)?] = v4;
     v7 = array_interpolate(v0, v2[element(1i64, 8usize)?], v6, v5, f64::from_bits(4602678819172646912))?;

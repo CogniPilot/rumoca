@@ -594,7 +594,6 @@ impl LineSearchStep<'_> {
 
     fn sufficient_decrease(&self, before: f64, after: f64) -> bool {
         kernels::array_sufficient_decrease(before, after, self.alpha, TORN_SUFFICIENT_DECREASE)
-            .expect("scalar decrease test")
     }
 
     /// Compare both residuals in the same coordinates, using the Jacobian
@@ -626,7 +625,6 @@ fn recovered_correction_converged<M: ImplicitProjectionModel>(
         && jacobian.row_products_satisfy(delta, |row, correction| {
             let nominal = model.variable_scale_for_y_index(tearing.causal_steps[row].y_index);
             kernels::array_accepts_correction(correction, nominal, base.causal(row), tol)
-                .expect("scalar recovered correction")
         })
 }
 
@@ -663,7 +661,6 @@ fn causal_correction_converged<M: ImplicitProjectionModel>(
                 let base = step.base.causal(row);
                 let nominal = model.variable_scale_for_y_index(causal.y_index);
                 kernels::array_agrees_with_origin(y[causal.y_index], nominal, base, step.tol)
-                    .expect("scalar causal displacement")
             });
     if !(converged && keep) {
         step.base.restore(tearing, y);

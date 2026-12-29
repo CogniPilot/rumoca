@@ -223,8 +223,7 @@ impl EmbeddedStep {
     ) -> Result<f64, MeIntegrationError> {
         let now = request.current().time();
         let latest = request.latest_accepted_time();
-        let (step, advances) = control::array_propose(now, latest, suggestion, limits().minimum)
-            .ok_or_else(invalid_stage)?;
+        let (step, advances) = control::array_propose(now, latest, suggestion, limits().minimum);
         if !step.is_finite() || !advances {
             return Err(MeIntegrationError::StepSizeUnderflow {
                 method: METHOD,
@@ -248,12 +247,11 @@ impl EmbeddedStep {
                 to_time: request.latest_accepted_time(),
             });
         }
-        control::array_discard(
+        Ok(control::array_discard(
             request.current().time(),
             request.latest_accepted_time(),
             step,
-        )
-        .ok_or_else(invalid_stage)
+        ))
     }
 
     fn retain_interval(
@@ -529,7 +527,7 @@ pub(crate) fn try_copied<T: Copy>(
 }
 
 fn bounded_departure_retake(time: f64, step: f64, abscissa: f64) -> Option<f64> {
-    let (retry, advances) = control::array_retake(time, step, abscissa, limits().minimum)?;
+    let (retry, advances) = control::array_retake(time, step, abscissa, limits().minimum);
     advances.then_some(retry)
 }
 

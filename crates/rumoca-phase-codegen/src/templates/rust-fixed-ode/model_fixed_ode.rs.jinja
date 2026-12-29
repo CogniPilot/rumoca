@@ -495,6 +495,13 @@ const NEIGHBOR: &[usize] = &[{% for root in nb.flat %}{{ root }}, {% endfor %}];
 /// The relations the mode search leaves out, fixed for a whole pass (ME-EVENT-008).
 const PASS_FIXED_ROOTS: &[usize] = &[{% for root in (ev.pass_fixed_relation_roots if ev else []) %}{{ root }}, {% endfor %}];
 const SETTLE_PASS: &[SettleStep] = &[{% for s in (schedule.settle_pass if schedule else []) %}SettleStep::{{ s }}, {% endfor %}];
+mod kernels {
+{% include "rust-fixed-ode-location-kernels.jinja" %}
+}
+mod bracket {
+{% include "rust-fixed-ode-bracket.jinja" %}
+}
+pub use bracket::RootBracket;
 {% include "rust-fixed-ode-events.jinja" %}
 
 {#- Typed API: one record per variable role over the slot arrays, from the

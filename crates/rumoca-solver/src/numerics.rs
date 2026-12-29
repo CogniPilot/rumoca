@@ -41,13 +41,13 @@ pub(crate) mod time_grid;
 pub(crate) mod trajectory;
 
 pub(crate) fn oriented_zero(positive: bool) -> f64 {
-    root_scan::array_zero_side(positive).expect("scalar root orientation")
+    root_scan::array_zero_side(positive)
 }
 
 pub(crate) fn scaled_tolerance(tol: f64, scale: f64) -> f64 {
-    scaling::array_tolerance(tol, scale).expect("scalar tolerance")
+    scaling::array_tolerance(tol, scale)
 }
 
 pub(crate) fn coincides(first: f64, second: f64, margin: f64) -> bool {
-    root_scan::array_coincides(first, second, margin).expect("scalar time comparison")
+    root_scan::array_coincides(first, second, margin)
 }

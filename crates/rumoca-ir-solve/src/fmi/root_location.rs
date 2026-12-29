@@ -112,7 +112,6 @@ impl RootLocationPlan {
             self.maximum_scan_resolution.unwrap_or(f64::INFINITY),
             self.fallback_scan_resolution,
         )
-        .expect("scalar scan spacing")
     }
 
     /// The roundoff of an accepted interval starting at `current_time` and
@@ -120,14 +119,13 @@ impl RootLocationPlan {
     #[must_use]
     pub fn interval_roundoff(&self, current_time: f64, duration: f64) -> f64 {
         kernels::array_roundoff(current_time, duration, self.roundoff_epsilons)
-            .expect("scalar roundoff")
     }
 
     /// The location tolerance: the host's roundoff at the start of a scan
     /// interval, never wider than the scan resolution itself.
     #[must_use]
     pub fn location_tolerance(&self, roundoff: f64, scan_resolution: f64) -> f64 {
-        kernels::array_tolerance(roundoff, scan_resolution).expect("scalar location tolerance")
+        kernels::array_tolerance(roundoff, scan_resolution)
     }
 
     /// Whether a root located at `root_time`, in the accepted interval that
@@ -150,14 +148,14 @@ impl RootLocationPlan {
             event_time,
             self.interval_roundoff(interval_start, duration),
         )
-        .expect("scalar event coordinates")
     }
 
     /// Open the refinement of a domain change observed between `low` (no
     /// changed indicator has left its domain) and `high` (one has), to be
-    /// narrowed to `tolerance` by the plan's method.
+    /// narrowed to `tolerance` by the plan's method. Returns `None` if the
+    /// integer evaluation budget cannot be represented on this host.
     #[must_use]
-    pub fn open_bracket(&self, low: f64, high: f64, tolerance: f64) -> RootBracket {
+    pub fn open_bracket(&self, low: f64, high: f64, tolerance: f64) -> Option<RootBracket> {
         match self.refinement_method {
             RootRefinementMethod::IllinoisMinmax => {
                 RootBracket::open(low, high, tolerance, self.minmax_slack)
@@ -195,7 +193,6 @@ impl RootLocationPlan {
     #[must_use]
     pub fn sliding_gap(&self, scan_resolution: f64) -> f64 {
         kernels::array_sliding_gap(self.sliding_gap_fraction, scan_resolution)
-            .expect("scalar sliding gap")
     }
 }
 
@@ -250,7 +247,9 @@ mod tests {
         let plan = RootLocationPlan::STANDARD;
         let scan = plan.scan_resolution(1.0);
         let tolerance = plan.location_tolerance(plan.interval_roundoff(0.0, scan), scan);
-        let bracket = plan.open_bracket(0.0, scan, tolerance);
+        let bracket = plan
+            .open_bracket(0.0, scan, tolerance)
+            .expect("representable bracket budget");
         assert!(bracket.evaluation_bound() <= 50);
         assert!(bracket.evaluation_bound() < plan.refinement_iteration_cap());
     }

@@ -2,8 +2,8 @@ use super::*;
 
 #[test]
 fn line_scales_bound_the_ratio_on_both_sides_of_each_power_of_two() {
-    let line_scale = |own, whole, row| arrays::array_line_scale(own, whole, row).unwrap();
-    let is_low = |size, whole| arrays::array_low_line(size, whole).unwrap();
+    let line_scale = |own, whole, row| arrays::array_line_scale(own, whole, row);
+    let is_low = |size, whole| arrays::array_low_line(size, whole);
     for exponent in 1..=1023 {
         let power = 2.0_f64.powi(-exponent);
         let inverse = 2.0_f64.powi(exponent);

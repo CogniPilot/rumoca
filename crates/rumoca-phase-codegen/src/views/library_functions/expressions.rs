@@ -409,6 +409,15 @@ impl Scope<'_, '_> {
     }
 
     pub(super) fn expr(&mut self, expr: &Expr) -> Checked<Value> {
+        let value = self.expression(expr)?;
+        // An Integer literal may be widened to Real without executing any
+        // checked arithmetic. An intermediate Integer result cannot.
+        self.scalar_only &= value.shape.is_empty()
+            && (value.scalar != Scalar::Integer || matches!(value.op, Operation::Integer { .. }));
+        Ok(value)
+    }
+
+    fn expression(&mut self, expr: &Expr) -> Checked<Value> {
         match expr {
             Expr::Literal { value, span } => Value::literal(value, *span),
             Expr::Array {

@@ -1002,7 +1002,10 @@ fn shared_template_names_are_globally_unique_and_target_owned() {
             "galec-model.h.jinja <- embedded-c-galec/model.h.jinja".to_string(),
             "galec-solve-c.jinja <- embedded-c-galec/solve_c.jinja".to_string(),
             "modelica-flat-functions.jinja <- base-modelica/functions.jinja".to_string(),
+            "rust-fixed-ode-bracket.jinja <- rust-fixed-ode/bracket.rs".to_string(),
             "rust-fixed-ode-events.jinja <- rust-fixed-ode/events.rs".to_string(),
+            "rust-fixed-ode-location-kernels.jinja <- rust-fixed-ode/location_kernels.rs"
+                .to_string(),
             "rust-library-functions.jinja <- rust-ode/library_functions.rs.jinja".to_string(),
             "rust-typed-owners.jinja <- rust-ode/typed_owners.rs.jinja".to_string(),
             "wgsl-typed-functions.jinja <- wgsl-ode/typed_functions.jinja".to_string(),

@@ -33,7 +33,7 @@ fn write_column_value(matrix: &mut [Vec<f64>], col: usize, value: f64) {
 
 /// Return both flags because unordered entries belong to neither class.
 fn classify_entry(value: f64) -> (bool, bool) {
-    crate::numerics::scaling::array_classify_entry(value).expect("scalar Jacobian entry")
+    crate::numerics::scaling::array_classify_entry(value)
 }
 
 /// Dense state-Jacobian evaluated at a point, with named rows/columns.

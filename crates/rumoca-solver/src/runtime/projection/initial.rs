@@ -892,8 +892,7 @@ fn relax_initial_block_from_row_targets<M: AlgebraicProjectionModel>(
             jacobian[(row_pos, column)],
             ctx.variable_scales[column],
             ctx.tol,
-        )
-        .expect("scalar target correction");
+        );
         if !usable {
             continue;
         }
@@ -925,9 +924,10 @@ fn relax_initial_block_from_row_targets<M: AlgebraicProjectionModel>(
         let row_tol = row_pos
             .and_then(|position| ctx.row_scales.get(position).copied())
             .map_or(ctx.tol, |scale| scaled_tolerance(ctx.tol, scale));
-        residual_after.get(*row).copied().is_some_and(|after| {
-            scaling_math::array_decreases(*before, after, row_tol) == Some(true)
-        })
+        residual_after
+            .get(*row)
+            .copied()
+            .is_some_and(|after| scaling_math::array_decreases(*before, after, row_tol))
     });
     if target_rows_improved {
         trial.commit();
@@ -966,9 +966,9 @@ pub(super) fn residual_sort_key(value: f64) -> f64 {
 }
 
 pub(super) fn residual_converged(residual: &[f64], tol: f64) -> bool {
-    residual.iter().all(|&value| {
-        value.is_finite() && scaling_math::array_within_limit(value, tol) == Some(true)
-    })
+    residual
+        .iter()
+        .all(|&value| value.is_finite() && scaling_math::array_within_limit(value, tol))
 }
 
 pub(super) fn residual_norm(residual: &[f64]) -> f64 {
