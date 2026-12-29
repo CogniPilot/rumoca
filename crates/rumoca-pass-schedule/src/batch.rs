@@ -9,6 +9,8 @@
 //! The caller separates incompatible dispatch regimes into different keys.
 //! Cost predictions never authorize a new kernel or an allocation.
 
+mod shared;
+
 use crate::calibration::{interpolate, median};
 use std::{cmp::Ordering, collections::BTreeMap, num::NonZeroU32};
 
@@ -31,8 +33,22 @@ pub struct Trial<K> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
-    Measured { runs: usize },
-    Interpolated { lower: u32, upper: u32 },
+    Measured {
+        runs: usize,
+    },
+    Interpolated {
+        lower: u32,
+        upper: u32,
+    },
+    /// The anchor is a measured toggle, or one observed count of this
+    /// variant when a fixed stage time was supplied for disjoint sizes.
+    Paired {
+        lower: u32,
+        upper: u32,
+        anchor: u32,
+        extra_bytes_per_world: u64,
+        fixed_update_ns: Option<u64>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +120,15 @@ impl Samples {
 struct Curve {
     points: BTreeMap<u32, Estimate>,
     allowance_bytes: Option<u64>,
+    paired: Option<shared::Variant>,
+}
+
+// Price each interior count from its immediate neighbors, as for a new size.
+fn memory_error(sizes: &[(usize, u64)]) -> Option<u64> {
+    sizes
+        .windows(3)
+        .map(|w| interpolate(w[0], w[2], w[1].0).abs_diff(w[1].1))
+        .max()
 }
 
 impl Curve {
@@ -112,19 +137,14 @@ impl Curve {
             .into_iter()
             .map(|(n, s)| (n, s.estimate()))
             .collect();
-        // Leave out each interior observation in turn. Price it using only
-        // its immediate neighbors, as for a new deployment shape.
         let sizes: Vec<_> = points
             .iter()
             .map(|(&n, e)| (n as usize, e.resident_bytes))
             .collect();
-        let allowance_bytes = sizes
-            .windows(3)
-            .map(|w| interpolate(w[0], w[2], w[1].0).abs_diff(w[1].1))
-            .max();
         Self {
             points,
-            allowance_bytes,
+            allowance_bytes: memory_error(&sizes),
+            paired: None,
         }
     }
 }
@@ -163,7 +183,8 @@ impl<K: Ord> Profile<K> {
 
     /// Measured points take precedence. Bracket an unseen count with
     /// observations of the same implementation. A fixed overhead plus
-    /// per-world work is locally affine in elapsed time, not in throughput.
+    /// per-world work is locally affine in elapsed time. An explicitly
+    /// paired variant can extend coverage inside their combined range.
     pub fn estimate(&self, key: &K, worlds: NonZeroU32) -> Option<Estimate> {
         let curve = self.0.get(key)?;
         let points = &curve.points;
@@ -171,8 +192,11 @@ impl<K: Ord> Profile<K> {
         if let Some(measured) = points.get(&n) {
             return Some(*measured);
         }
-        let (&lower, a) = points.range(..n).next_back()?;
-        let (&upper, b) = points.range(n..).next()?;
+        let (Some((&lower, a)), Some((&upper, b))) =
+            (points.range(..n).next_back(), points.range(n..).next())
+        else {
+            return curve.paired.as_ref()?.estimate(curve, n);
+        };
         let blend = |x, y| interpolate((lower as usize, x), (upper as usize, y), n as usize);
         let resident_bytes = blend(a.resident_bytes, b.resident_bytes);
         // With just two measurements there is no way to cross-validate.

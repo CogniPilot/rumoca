@@ -14,7 +14,7 @@ use std::{
     error::Error,
     fs,
     io::Write,
-    num::NonZeroU32,
+    num::{NonZeroU32, NonZeroU64},
     path::{Path, PathBuf},
 };
 use training_cost::{Measurement, MemoryBasis, SAMPLE};
@@ -40,6 +40,12 @@ struct Request {
     #[arg(long)]
     measured_only: bool,
     #[arg(long)]
+    pair_caches: bool,
+    #[arg(long)]
+    fixed_update_ns: Option<NonZeroU64>,
+    #[arg(long)]
+    cache_bytes_per_world: Option<NonZeroU64>,
+    #[arg(long)]
     validate: Option<PathBuf>,
 }
 
@@ -61,6 +67,25 @@ impl Experiment {
             runs.push(toml::from_str::<Measurement>(&text)?);
         }
         Self::fit(runs)
+    }
+
+    fn pair_caches(&mut self, fixed: Option<NonZeroU64>, bytes: Option<NonZeroU64>) -> Result<()> {
+        let extended: Vec<_> = self
+            .model
+            .schedules()
+            .filter(|k| k.get("cache_products") == Some(&1))
+            .cloned()
+            .collect();
+        let mut count = 0;
+        for key in extended {
+            let mut base = key.clone();
+            base.remove("cache_products");
+            count += usize::from(self.model.pair(&base, &key, fixed, bytes)?);
+        }
+        if count == 0 {
+            return Err("expected a matched cache toggle at a common count or both --cache-bytes-per-world and --fixed-update-ns for disjoint counts".into());
+        }
+        Ok(())
     }
 
     fn fit(runs: Vec<Measurement>) -> Result<Self> {
@@ -156,7 +181,7 @@ impl Search {
                 let status = match price {
                     None => "unpriced",
                     Some(Estimate {
-                        source: Source::Interpolated { .. },
+                        source: Source::Interpolated { .. } | Source::Paired { .. },
                         ..
                     }) if self.measured_only => "unmeasured",
                     Some(p) if p.resident_bytes > self.budget => "over_budget",
@@ -195,13 +220,44 @@ struct Cost {
     allowance_bytes: u64,
     measured_runs: usize,
     interpolated_between: Option<[u32; 2]>,
+    paired: Option<Paired>,
+}
+
+#[derive(Serialize)]
+struct Paired {
+    common_memory_between: [u32; 2],
+    timing_worlds: u32,
+    cache_bytes_per_world: u64,
+    timing_basis: &'static str,
+    fixed_update_ns: Option<u64>,
 }
 
 impl From<Estimate> for Cost {
     fn from(value: Estimate) -> Self {
-        let (measured_runs, interpolated_between) = match value.source {
-            Source::Measured { runs } => (runs, None),
-            Source::Interpolated { lower, upper } => (0, Some([lower, upper])),
+        let (measured_runs, interpolated_between, paired) = match value.source {
+            Source::Measured { runs } => (runs, None, None),
+            Source::Interpolated { lower, upper } => (0, Some([lower, upper]), None),
+            Source::Paired {
+                lower,
+                upper,
+                anchor,
+                extra_bytes_per_world,
+                fixed_update_ns,
+            } => (
+                0,
+                None,
+                Some(Paired {
+                    common_memory_between: [lower, upper],
+                    timing_worlds: anchor,
+                    cache_bytes_per_world: extra_bytes_per_world,
+                    timing_basis: if fixed_update_ns.is_some() {
+                        "fixed_update"
+                    } else {
+                        "paired_toggle"
+                    },
+                    fixed_update_ns,
+                }),
+            ),
         };
         Self {
             elapsed_ns: value.elapsed_ns,
@@ -209,6 +265,7 @@ impl From<Estimate> for Cost {
             allowance_bytes: value.allowance_bytes,
             measured_runs,
             interpolated_between,
+            paired,
         }
     }
 }
@@ -281,7 +338,7 @@ fn validate(
         let Some(expected) = fit.model.estimate(k, n) else {
             continue;
         };
-        if search.measured_only && matches!(expected.source, Source::Interpolated { .. }) {
+        if search.measured_only && !matches!(expected.source, Source::Measured { .. }) {
             continue;
         }
         let truth = measured(&test.model, k, n)
@@ -343,7 +400,10 @@ fn main() -> Result<()> {
     {
         return Err("validation requires separate measurements".into());
     }
-    let fit = Experiment::load(&req.input)?;
+    let mut fit = Experiment::load(&req.input)?;
+    if req.pair_caches || req.fixed_update_ns.is_some() || req.cache_bytes_per_world.is_some() {
+        fit.pair_caches(req.fixed_update_ns, req.cache_bytes_per_world)?;
+    }
     let search = Search::new(&req, &fit)?;
     let selected = Winner::new(&search.select(&fit)?, fit.horizon);
     let validation = req
@@ -470,6 +530,34 @@ mod tests {
         assert!(search.select(&fit).is_err());
         req.reserve_mib = req.memory_mib;
         assert!(Search::new(&req, &fit).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn paired_cache_validation_keeps_unrelated_launches_out() -> Result<()> {
+        let cached = |n, time, mem| {
+            let mut sample = row(n, time, mem);
+            sample.schedule.insert("cache_products".into(), 1);
+            sample
+        };
+        let mut unrelated = cached(4, 11, 3);
+        unrelated.schedule.insert("block".into(), 32);
+        let fixed = NonZeroU64::new(10);
+        let mut fit = Experiment::fit(vec![row(4, 50, 4), cached(2, 20, 4), unrelated])?;
+        assert!(fit.pair_caches(fixed, None).is_err());
+        fit.pair_caches(fixed, NonZeroU64::new(1 << 20))?;
+        let mut req = request("3");
+        req.memory_mib = 7;
+        let search = Search::new(&req, &fit)?;
+        let pick = Winner::new(&search.select(&fit)?, fit.horizon);
+        assert_eq!(pick.cost.elapsed_ns, 25);
+        assert_eq!(pick.cost.paired.as_ref().unwrap().timing_worlds, 2);
+        let test = Experiment::fit(vec![row(3, 40, 3), cached(3, 25, 6)])?;
+        let score = validate(&search, &fit, &pick, &test)?;
+        assert_eq!(score.matched, 2);
+        assert_eq!(score.extra_time_pct, Some(0.));
+        req.measured_only = true;
+        assert!(Search::new(&req, &fit)?.select(&fit).is_err());
         Ok(())
     }
 }

@@ -10,6 +10,20 @@ use crate::{
 };
 use std::{collections::BTreeMap, fs, io::Write, time::Duration};
 
+// Older profiles sampled after the learner had dropped its five executable
+// graphs. Keep those observations usable offline, separate from live graphs.
+const RESIDENCY: &str = "fit-graphs-v1:";
+
+fn check_deployment(recorded: &str, expected: &str) -> Result<()> {
+    let id = recorded.strip_prefix(RESIDENCY).ok_or(
+        "carry plan lacks live graph memory measurements. Record new probes and regenerate the plan"
+    )?;
+    if id != expected {
+        return Err("execution plan deployment mismatch".into());
+    }
+    Ok(())
+}
+
 pub(super) struct Recording {
     meter: Meter,
     deployment: String,
@@ -53,10 +67,14 @@ impl Recording {
         meter.observe(driver, 0, usize::MAX)?;
         Ok(Some(Self {
             meter,
-            deployment: deployment.clone(),
+            deployment: format!("{RESIDENCY}{deployment}"),
             schedule,
             samples: count - 1,
         }))
+    }
+
+    pub(super) fn observe(&mut self, driver: &CudaDriver) -> Result<()> {
+        self.meter.observe(driver, 0, usize::MAX)
     }
 
     pub(super) fn finish(
@@ -65,7 +83,7 @@ impl Recording {
         args: &Args,
         warmed: Duration,
     ) -> Result<()> {
-        self.meter.observe(driver, 0, usize::MAX)?;
+        self.observe(driver)?;
         let measurement = Measurement {
             deployment: self.deployment.clone(),
             horizon: H,
@@ -148,10 +166,8 @@ impl Budget {
         let Some(path) = &args.execution_plan else {
             return Ok(None);
         };
-        let plan = CarryPlan::read(
-            path,
-            args.execution_id.as_deref().ok_or("missing deployment")?,
-        )?;
+        let id = args.execution_id.as_deref().ok_or("missing deployment")?;
+        let plan = CarryPlan::read_checked(path, |recorded| check_deployment(recorded, id))?;
         let launch = Launch::checked(&plan, args.physics_id.as_deref().ok_or("missing physics")?)?;
         let mut meter = Meter::with_basis(plan.memory_basis);
         meter.observe(driver, plan.required_bytes()?, plan.budget_bytes)?;
@@ -195,6 +211,16 @@ allowance_bytes = 500
 physics_model = 1
 task_worlds_per_block = 16
 "#;
+
+    #[test]
+    fn plans_require_both_live_graph_measurements_and_the_right_deployment() -> Result<()> {
+        let current = format!("{RESIDENCY}workload");
+        check_deployment(&current, "workload")?;
+        assert!(check_deployment(&current, "different").is_err());
+        let legacy = check_deployment("workload", "workload").unwrap_err();
+        assert!(legacy.to_string().contains("live graph memory"));
+        Ok(())
+    }
 
     #[test]
     fn selected_module_owns_its_schedule_and_supports_overrides() -> Result<()> {

@@ -571,6 +571,105 @@ budget. Verify close contenders by timing them again in alternating order.
 Changing the batch size can change learning dynamics. Evaluate time to
 the target return separately.
 
+### Predict the effect of caching actor products
+
+For a fixed rollout horizon, holding intermediate actor products trades
+device memory for fewer repeated forward passes. Probe both cache settings
+at one small count and the uncached setting again at a larger count.
+Keep the same model, replay capacity, physics module, learner and hardware.
+Pass `--pair-caches` to borrow information between profiles whose only
+difference is the presence of `cache_products = 1`. For example, time both
+settings at 1,024 worlds and the uncached version at 2,048. Keep both
+measurements at 1,536 separate for validation.
+
+```bash
+cargo xtask compute schedule --input "$out/fit" --output "$out/paired.toml" \
+  --pair-caches --worlds 1536 --validate "$out/check" \
+  --memory-mib 22528 --reserve-mib 1024
+```
+
+The model takes the median of the observed extra bytes per world at matched
+counts. It subtracts this charge before interpolating the common allocation,
+then adds it back for a cached candidate. At the nearest measured toggle,
+the difference in update time per world converts unmatched endpoints into
+the requested variant before timing interpolation. A cache can also slow a
+run down. The scheduler always prefers a direct measurement or two
+observations bracketing the count with the same cache setting.
+
+For disjoint counts, supply the known allocation difference and the time
+spent in stages with work independent of world count. The latter can come
+from an independent profiler trace of fixed learner minibatches. For
+example, the G1 compact actor at 64 decisions caches 7,680 two-byte products
+and eight triples of four-byte normalization statistics for 63 extra
+decisions. It retains 32 two-byte latent products for all 64 decisions.
+That adds `(7680 × 2 + 8 × 3 × 4) × 63 + 32 × 2 × 64 = 977824` bytes per
+world. An RTX 3090 trace measured 229.7836 ms for actor fit with a fixed
+minibatch of 16,384. Exclude critic fit from that fixed cost because its
+minibatch scales with worlds times horizon divided by four.
+
+```bash
+cargo xtask compute schedule --input "$out/fit" --output "$out/capacity.toml" \
+  --pair-caches --cache-bytes-per-world 977824 --fixed-update-ns 229783600 \
+  --worlds auto --candidates 2048,3072,3200,3328,3456,3840 \
+  --memory-mib 22528 --reserve-mib 1024
+```
+
+The fallback subtracts the fixed time from the nearest same-variant timing,
+scales the remaining time by world count, then restores the fixed time.
+The report marks the assumptions in `cost.paired`. Both variants must have
+been measured. Estimates stay within their combined range. The memory
+allowance includes disagreement after removing the cache and the largest
+interior interpolation error. With only two sizes the scheduler reserves at
+least the larger observed allocation. The model cannot see every temporary
+allocation or competing process. Keep the reserve and runtime memory checks.
+
+The carry trainer samples memory after graph capture and after the last
+update while all five learner graphs are alive. The deployment identifier
+starts with `fit-graphs-v1:`. Earlier profiles sampled after releasing
+those graphs. You can still analyze them together offline. Record new
+probes before applying a carry plan. Keep old and new profiles separate.
+
+#### RTX 3090 checks on historical G1 recordings
+
+The following memory comparisons concern the historical sampling boundary.
+Recheck the capacity on the target GPU before a deployment.
+
+Withholding the cached 2,048-world measurement for one launch in a
+six-schedule G1 check left five schedulable variants at 1,536 worlds.
+Pairing restored the sixth. The model predicted 949.20 ms per update for
+that variant against a held-out median of 967.15 ms. Across all six
+schedules the mean absolute percentage errors were 1.19% for time and
+0.16% for memory, with the same fastest schedule as the measurements.
+Separate disjoint-count checks picked the fastest option at 2,560 worlds
+and a 3.80% slower option at 3,072. Remeasure close choices.
+
+In a separate test, the scheduler saw both variants at 2,048 worlds and
+only the uncached variant at 3,840. We froze its prediction before examining
+either 3,200-world result. Each run allocated all 1,000 replay slots and
+measured six updates after one warmup.
+
+| At 3,200 worlds | Predicted ms/update | Measured ms/update | Predicted MiB | Sampled MiB |
+|---|---:|---:|---:|---:|
+| Cached | 1,289.12 | 1,326.96 | 21,175.2 | 21,174 |
+| Uncached | 1,382.52 | 1,413.76 | 18,184.6 | 18,184 |
+
+The paired model inferred 979,968 bytes per cached world. It picked the
+faster variant at 3,200, with 2.53% mean timing error and 0.0044% mean
+memory error over both variants. With a 21,504 MiB budget it rejected
+3,456 cached worlds. A separate probe at that size failed during graph
+creation. The uncached 4,096-world probe also failed, outside the range
+the model could price.
+
+The automatic search across those counts favored 3,200 cached worlds.
+They achieved 154,338 steps/s, spending 0.78% more time per step than
+the measured 155,546 steps/s at 3,840 uncached worlds. The model ranked
+the variants at a fixed size more accurately than the two best sizes.
+
+Short probes can also miss long-run drift. In one 600-update G1 run at
+2,048 worlds, updates 2–5 averaged 996.46 ms. The complete run averaged
+1,029.40 ms per update and the last 100 averaged 1,052.92 ms. Use the
+probe for sizing and a separate complete run for reporting throughput.
+
 ## Tune the distribution of independent work
 
 The hosted AgiBot and MicroDuck training replays can change how a linear

@@ -228,20 +228,23 @@ pub(crate) fn run(
         preview::publish(&args, &t, driver, 0, &metrics)?;
         return preview::clip(&args, &session, &rollout, &mut rng, false);
     }
+    let fit = fit.ok_or("missing optimizer")?;
     if let Some(check) = &mut budget {
         check.verify(driver)?;
     }
+    if let Some(recording) = &mut recording {
+        recording.observe(driver)?;
+    }
     let since_start = Instant::now();
-    let warmed = session.learn(
-        &args,
-        &rollout,
-        &fit.ok_or("missing optimizer")?,
-        &mut rng,
-        since_start,
-    )?;
-    if let Some(ref mut recording) = recording {
+    let warmed = session.learn(&args, &rollout, &fit, &mut rng, since_start)?;
+    if let Some(recording) = &mut recording {
         recording.finish(driver, &args, warmed)?;
     }
+    if let Some(check) = &mut budget {
+        check.verify(driver)?;
+    }
+    // Both samples must include the learner graphs, even after the final update.
+    drop(fit);
     if args.probe_updates.is_some() {
         return Ok(());
     }

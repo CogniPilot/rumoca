@@ -33,10 +33,20 @@ pub(crate) struct Cost {
 
 impl<S: DeserializeOwned> ExecutionPlan<S> {
     pub(crate) fn read(path: &Path, id: &str) -> Result<Self> {
+        Self::read_checked(path, |deployment| {
+            if deployment != id {
+                return Err("execution plan deployment mismatch".into());
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn read_checked(
+        path: &Path,
+        check: impl FnOnce(&str) -> Result<()>,
+    ) -> Result<Self> {
         let plan: Self = toml::from_str(&fs::read_to_string(path)?)?;
-        if plan.deployment != id {
-            return Err("execution plan deployment mismatch".into());
-        }
+        check(&plan.deployment)?;
         Ok(plan)
     }
 

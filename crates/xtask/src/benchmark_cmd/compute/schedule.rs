@@ -6,7 +6,7 @@
 use crate::run_status;
 use anyhow::Result;
 use std::{
-    num::NonZeroU32,
+    num::{NonZeroU32, NonZeroU64},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -34,6 +34,15 @@ pub(super) struct Args {
     /// Require a measurement of every eligible schedule at its requested size.
     #[arg(long)]
     measured_only: bool,
+    /// Share observations between otherwise identical product-cache variants.
+    #[arg(long)]
+    pair_caches: bool,
+    /// For disjoint counts, pair variants with a measured fixed update cost in ns.
+    #[arg(long)]
+    fixed_update_ns: Option<NonZeroU64>,
+    /// Extra cache bytes per world. Omit to infer from same-count cache toggles.
+    #[arg(long)]
+    cache_bytes_per_world: Option<NonZeroU64>,
     /// Score a frozen prediction against a separate directory of complete runs.
     #[arg(long)]
     validate: Option<PathBuf>,
@@ -69,6 +78,15 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     }
     if args.measured_only {
         cmd.arg("--measured-only");
+    }
+    if args.pair_caches {
+        cmd.arg("--pair-caches");
+    }
+    if let Some(fixed) = args.fixed_update_ns {
+        cmd.arg("--fixed-update-ns").arg(fixed.to_string());
+    }
+    if let Some(bytes) = args.cache_bytes_per_world {
+        cmd.arg("--cache-bytes-per-world").arg(bytes.to_string());
     }
     if let Some(validation) = &args.validate {
         cmd.arg("--validate").arg(validation);
