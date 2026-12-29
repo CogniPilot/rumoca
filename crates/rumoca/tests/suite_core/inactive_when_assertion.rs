@@ -394,6 +394,46 @@ end Probe;
 }
 
 #[test]
+fn a_loop_preserves_the_error_that_precedes_its_reads() {
+    let source = r#"
+model Probe
+  function accumulate
+    input Integer data[:], k;
+    output Integer total=0;
+  algorithm
+    assert(k<=size(data,1), "invalid offset");
+    for i in 1:size(data,1) loop
+      total := total + data[k];
+    end for;
+  end accumulate;
+  Integer x;
+algorithm
+  when initial() then
+    x := accumulate({11,22,33},4+integer(time));
+  end when;
+end Probe;
+"#;
+    let run = |source: &str| simulate_runtime_index_source("Probe", source);
+    for body in [
+        "total := total + data[k];",
+        "if data[k]>0 then total := total + data[i]; end if;",
+    ] {
+        let model = source.replace("total := total + data[k];", body);
+        let error = run(&model).expect_err("the assertion precedes the loop");
+        assert!(error.contains("invalid offset"), "{error}");
+        let valid = run(&model.replace("4+integer", "2+integer")).unwrap();
+        assert_eq!(final_value(&valid, "x"), 66.);
+        for checked in [
+            model.replace("k<=size(data,1)", "k<=4"),
+            model.replace("\"invalid offset\"", "\"warning\", AssertionLevel.warning"),
+        ] {
+            let error = run(&checked).expect_err("the read must still fault");
+            assert!(error.contains("is outside 1..=3"), "{error}");
+        }
+    }
+}
+
+#[test]
 fn an_assert_free_function_call_is_unchanged() {
     let result = simulate("InactiveWhen.NoAssertCall").expect("plain(3) is in range");
     assert_eq!(final_value(&result, "y"), 60.0);

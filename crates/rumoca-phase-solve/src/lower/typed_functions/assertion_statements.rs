@@ -12,6 +12,18 @@ pub(super) struct AssertionGate<'program> {
     conjunction: Option<solve::ProgramRegister<'program>>,
 }
 
+/// A binder proved to stay within its array needs no additional capture.
+pub(super) fn needs_index_guard<'dae>(
+    view: dae::DaeView<'dae>,
+    expression: dae::ExprId<'dae>,
+    node: dae::ExpressionView<'dae>,
+) -> bool {
+    !DaeFaults::new(view, &[])
+        .own_class(expression, node)
+        .0
+        .is_prunable()
+}
+
 impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
     pub(super) fn assertion_statement(
         &mut self,
@@ -102,7 +114,13 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .predicates
             .split_first()
             .ok_or(solve::SolveProgramConstructionError::InvalidCallOutput { provenance })?;
-        let mut conjunction = first;
+        let mut conjunction = match self.enclosing_assertions {
+            Some(outer) => {
+                self.builder
+                    .binary(solve::SolveBinaryOperator::And, outer, first, provenance)?
+            }
+            None => first,
+        };
         for &predicate in rest {
             conjunction = self.builder.binary(
                 solve::SolveBinaryOperator::And,
@@ -113,6 +131,50 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         }
         gate.conjunction = Some(conjunction);
         Ok(conjunction)
+    }
+
+    /// A nested statement inherits just the predicates that precede it.
+    /// Its own assertions remain local to the selected arm or iteration.
+    pub(super) fn with_statement_guard<T>(
+        &mut self,
+        gate: &mut AssertionGate<'program>,
+        provenance: rumoca_core::Span,
+        lower: impl FnOnce(&mut Self) -> Result<T, solve::SolveProgramConstructionError>,
+    ) -> Result<T, solve::SolveProgramConstructionError> {
+        if gate.predicates.is_empty() {
+            return lower(self);
+        }
+        let valid = self.assertion_gate_register(gate, provenance)?;
+        let parent = self.enclosing_assertions.replace(valid);
+        let result = lower(self);
+        self.enclosing_assertions = parent;
+        result
+    }
+
+    /// Check the actual subscript inside the region, where its binders and
+    /// reaching definitions exist. All in-range values still contribute to AD.
+    pub(super) fn guarded_region_index(
+        &mut self,
+        rhs: dae::ExprId<'dae>,
+        node: dae::ExpressionView<'dae>,
+        provenance: rumoca_core::Span,
+    ) -> Result<Option<LoweredValue<'program, 'dae>>, solve::SolveProgramConstructionError> {
+        let Some(gate) = self.enclosing_assertions else {
+            return Ok(None);
+        };
+        if !needs_index_guard(self.view, rhs, node) {
+            return Ok(None);
+        }
+        let Some(checks) =
+            guardable_index_checks(self.view, &mut self.totality, &self.callees, vec![rhs])
+        else {
+            return Ok(None);
+        };
+        if checks.is_empty() {
+            return Ok(None);
+        }
+        self.guarded_value(rhs, node.value_type_id(), gate, &checks, provenance)
+            .map(Some)
     }
 
     /// Whether every checked subscript holds a value inside its extent. Each
@@ -194,17 +256,35 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         }
         let provenance = definition.provenance().span();
         let gate = self.assertion_gate_register(gate, provenance)?;
-        let in_bounds = self.subscripts_in_bounds(&checks, provenance)?;
+        let value_type = function_value_type(self.view, definition.target(), provenance)?;
+        let value = self.guarded_value(rhs, value_type, gate, &checks, provenance)?;
+        self.function_values.insert(definition.id(), value);
+        Ok(())
+    }
+
+    fn guarded_value(
+        &mut self,
+        rhs: dae::ExprId<'dae>,
+        value_type: dae::ValueTypeId<'dae>,
+        gate: solve::ProgramRegister<'program>,
+        checks: &[(dae::ExprId<'dae>, u32)],
+        provenance: rumoca_core::Span,
+    ) -> Result<LoweredValue<'program, 'dae>, solve::SolveProgramConstructionError> {
+        let in_bounds = self.subscripts_in_bounds(checks, provenance)?;
         let gate =
             self.builder
                 .binary(solve::SolveBinaryOperator::Or, gate, in_bounds, provenance)?;
-        let value_type = function_value_type(self.view, definition.target(), provenance)?;
         let pending = self.pending_predicates(std::iter::once(rhs))?;
         let leaf_types = lower_value_type_leaves(self.view, value_type, self.builder.arithmetic())?;
         let value_leaf_count = leaf_types.len();
         let mut output_types = leaf_types.clone();
         output_types.extend(self.pending_slot_types(&pending));
-        let (captures, environment) = self.capture_environment_for(std::iter::once(rhs))?;
+        // This conditional already checks all the reads in its RHS. Its true
+        // region executes with those checks discharged.
+        let outer = self.enclosing_assertions.take();
+        let environment = self.capture_environment_for(std::iter::once(rhs));
+        self.enclosing_assertions = outer;
+        let (captures, environment) = environment?;
         let context = self.region_context();
         let true_environment = environment.clone();
         let true_context = context.clone();
@@ -262,11 +342,10 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 return Err(solve::SolveProgramConstructionError::InvalidCallOutput { provenance });
             }
         }
-        self.function_values.insert(
-            definition.id(),
-            LoweredValue::fixed(value_type, destinations[..value_leaf_count].to_vec()),
-        );
-        Ok(())
+        Ok(LoweredValue::fixed(
+            value_type,
+            destinations[..value_leaf_count].to_vec(),
+        ))
     }
 }
 

@@ -232,6 +232,15 @@ fn a_failed_assert_keeps_valid_later_accesses_and_reports_doomed_ones() {
 }
 
 fn check_guarded_access(access: &str, fallback: f64) {
+    check_guarded_body(&format!("y := u*{access};"), fallback);
+}
+
+#[test]
+fn a_guarded_loop_keeps_valid_terms_and_their_directions_after_a_failed_assertion() {
+    check_guarded_body("y := 0; for j in 1:2 loop y := y + u*t[i]/2; end for;", 0.);
+}
+
+fn check_guarded_body(body: &str, fallback: f64) {
     let source = compile(
         &format!(
             r#"
@@ -273,7 +282,7 @@ algorithm
   assert(u>0, "positive");
   t := {{10, 20, 30}};
   i := if u > -5 then 2 else 4;
-  y := u*{access};
+  {body}
 end pick;
 model Function
   Real x;

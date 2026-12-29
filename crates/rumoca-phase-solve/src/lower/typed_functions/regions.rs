@@ -39,6 +39,7 @@ pub(super) struct EnvironmentLayout<'dae> {
     /// Parameters that may arrive absent and the range of the region's state
     /// inputs holding their assigned states (#686).
     pub(super) assigned_parameters: Vec<(dae::FunctionParameterId<'dae>, Range<usize>)>,
+    pub(super) enclosing_assertions: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -231,6 +232,7 @@ pub(super) fn load_region_lowerer<'builder, 'program, 'dae>(
         call_runtime_tensors: HashMap::new(),
         call_states: HashMap::new(),
         predicate_values: vec![None; context.assertion_slots.len()],
+        enclosing_assertions: environment.enclosing_assertions.map(|index| loaded[index]),
         assertion_slots: context.assertion_slots.clone(),
         next_direct_assertion: 0,
         direct_assertion_count: context.direct_assertion_count,
