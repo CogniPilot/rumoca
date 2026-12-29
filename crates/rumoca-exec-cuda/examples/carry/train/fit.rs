@@ -3,8 +3,8 @@
 
 //! Project the raw action cotangents once, then fit the policy and value function.
 use super::{
-    A, CudaDriver, CudaGraph, F, H, Optimizer, Pass, Plan, Pool, Ptr, Result, Rng, Session, Tape,
-    U, Weights, enqueue,
+    A, Checkpoints, CudaDriver, CudaGraph, F, H, Optimizer, Pass, Plan, Pool, Ptr, Result, Rng,
+    Session, Tape, U, Weights, enqueue, workspace::Scratch,
 };
 use crate::action_targets::graph::{Batch, PARTIAL, PROJECTION};
 
@@ -22,6 +22,7 @@ pub(super) struct Fit<'a> {
 }
 
 struct Targets {
+    scratch: Scratch,
     batch: Batch,
     returns: Ptr,
     normalized: Ptr,
@@ -30,9 +31,9 @@ struct Targets {
 }
 
 impl Targets {
-    fn new(pool: &mut Pool<'_>, t: &Tape) -> Result<Self> {
+    fn new(pool: &mut Pool<'_>, t: &Tape, mut scratch: Scratch) -> Result<Self> {
         let rows = H * t.n;
-        let mut buf = |w: usize| pool.bytes(w * rows as usize);
+        let mut buf = |w: usize| scratch.bytes(pool, w * rows as usize);
         let returns = buf(4)?;
         let normalized = buf(2 * 918)?;
         let symmetry = buf(4)?;
@@ -49,6 +50,7 @@ impl Targets {
         };
         Ok(Self {
             batch,
+            scratch,
             returns,
             normalized,
             symmetry,
@@ -58,8 +60,13 @@ impl Targets {
 }
 
 impl<'a> Session<'a, '_> {
-    pub(super) fn fit(&self, pool: &mut Pool<'_>, batch: u32) -> Result<Fit<'a>> {
-        let d = Targets::new(pool, self.t)?;
+    pub(super) fn fit(
+        &self,
+        pool: &mut Pool<'_>,
+        batch: u32,
+        checkpoints: &Checkpoints,
+    ) -> Result<Fit<'a>> {
+        let d = Targets::new(pool, self.t, checkpoints.after_reverse()?)?;
         let rows = H * self.t.n;
         let actor = Optimizer::new(pool, self.actor, batch, 8)?;
         let critic = Optimizer::new(pool, self.critic, rows / 4, 20)?;
@@ -140,7 +147,8 @@ impl<'a> Session<'a, '_> {
     ) -> Result<CudaGraph<'a>> {
         let mut p = Plan::new(self.driver, self.m.fit);
         let n = opt.batch;
-        let pass = Pass::new(pool, w, n)?;
+        let mut scratch = d.scratch.regression();
+        let pass = Pass::allocate(w, n, |bytes| scratch.bytes(pool, bytes))?;
         opt.select(&mut p, w)?;
         let mut pick = |from, to, width| {
             p.map(

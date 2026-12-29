@@ -94,11 +94,16 @@ extern "C" __global__ void {{ interval_bounds(1) }}
 // (HingeSensitivity.contactLoad). Record each group's predicates while
 // the row offsets are still in shared memory. Limits have just one row.
 constexpr int maxHits=Tree<RmcExchange>::contacts;
-#ifdef RMC_RETAIN_CONTACTS
+#if defined(RMC_CONTACT_CACHE) && defined(RMC_RETAIN_CONTACTS)
+#error "Choose a contact cache size or retain all witnesses"
+#elif defined(RMC_CONTACT_CACHE)
+constexpr int inlineHits=RMC_CONTACT_CACHE;
+#elif defined(RMC_RETAIN_CONTACTS)
 constexpr int inlineHits=maxHits;
 #else
 constexpr int inlineHits=maxHits<8 ? maxHits : 8;
 #endif
+static_assert(inlineHits>=1 && inlineHits<=maxHits);
 struct alignas(16) SavedStep {
     float h[packed],q[packed];
     Step z;
@@ -130,9 +135,11 @@ struct alignas(16) SavedStep {
             }
             ticket[i]=tag;
             mu[i]=live ? e.slot6[g] : 0;
-            if(i<inlineHits) {
+            // contacts() publishes this same live prefix. A dead ticket
+            // always has a zero second shape, rejected before geometry.
+            if(live && i<inlineHits) {
                 #pragma unroll
-                for(int j=0;j<13;++j) geometry[j][i]=live ? e.witness[g].geometry[j] : 0;
+                for(int j=0;j<13;++j) geometry[j][i]=e.witness[g].geometry[j];
             }
         }
     }

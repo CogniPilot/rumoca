@@ -9,6 +9,13 @@ namespace rumoca_pyramid {
 constexpr int extra = tail ? tail : 1;
 constexpr bool wideFactor = tail>=4 && tail<=16;
 
+// Both placements visit the high solution rows in the same order. A
+// reused factor consumes the trailing block in ascending order.
+template<bool reuse>
+__device__ __forceinline__ int trailingRow(int begin,int k) {
+    return wideFactor && !reuse ? tail-1-k : begin+k;
+}
+
 struct Corner {
     float a[extra*(extra+1)/2], column[extra], y[extra];
 
@@ -67,14 +74,14 @@ struct Corner {
         for (int i=tail-1;i>=0;--i) {
             #pragma unroll
             for (int k=0;k<tail-i-1;++k) {
-                const int j=wideFactor && !reuse ? tail-1-k : i+1+k;
+                const int j=trailingRow<reuse>(i+1,k);
                 y[i] = dec(a[lower(j,i)],y[j],y[i]);
             }
             y[i] = mul(y[i],scale[i]);
         }
         #pragma unroll
         for (int k=0;k<tail;++k) {
-            const int i=wideFactor && !reuse ? tail-1-k : k;
+            const int i=trailingRow<reuse>(0,k);
             if(lane == 0) rhs[first+i] = y[i];
             v = dec(column[i],y[i],v);
         }
@@ -134,6 +141,15 @@ __device__ __forceinline__ void slide(float* values,const Column& b,float elemen
         if(j+2<first-1-base) values[j+2]=dec(element,c.z,values[j+3]);
         if(j+3<first-1-base) values[j+3]=dec(element,c.w,values[j+4]);
     }
+}
+
+// The wide solve broadcasts the raw pivot RHS and border coefficients,
+// then applies a zero-coefficient update to their lane-local copies. This
+// turns -0 into +0, after which later zero updates leave finite values
+// unchanged. Keep the raw factor for the tape and the narrow schedule.
+__device__ __forceinline__ float afterPublication(float value) {
+    if constexpr(wideFactor) return dec(0.f,value,value);
+    return value;
 }
 
 // For matrices just wider than a warp, peel the first few pivots.
@@ -209,7 +225,8 @@ __device__ __forceinline__ void peel(float* factor,float* rhs,Column* columns,in
             }
             __syncwarp();
             const float4 head=*reinterpret_cast<const float4*>(b.coefficient);
-            y=dec(element,head.x,y);
+            // Defer the wide pivot's local update until its lane is restored.
+            if(!wideFactor || lane>k) y=dec(element,head.x,y);
             values[0]=dec(element,head.y,values[1]);
             values[1]=dec(element,head.z,values[2]);
             values[2]=dec(element,head.w,values[3]);
@@ -230,7 +247,10 @@ __device__ __forceinline__ void peel(float* factor,float* rhs,Column* columns,in
         const int src=first+i-tail;
         float value=broadcast(y,src);
         #pragma unroll
-        for(int j=i+1;j<tail;++j) value=dec(factor[lower(first+j,first+i)],last[j],value);
+        for(int k=0;k<tail-i-1;++k) {
+            const int j=trailingRow<false>(i+1,k);
+            value=dec(factor[lower(first+j,first+i)],last[j],value);
+        }
         last[i]=mul(value,broadcast(invRow,src));
         if(lane==src) rhs[first+i]=last[i];
     }
@@ -242,8 +262,12 @@ __device__ __forceinline__ void peel(float* factor,float* rhs,Column* columns,in
         y=z[i];
         invRow=scale[i];
     }
+    y=afterPublication(y);
     #pragma unroll
-    for(int k=0;k<tail;++k) y=dec(factor[lower(first+k,lane)],last[k],y);
+    for(int k=0;k<tail;++k) {
+        const int j=trailingRow<false>(0,k);
+        y=dec(afterPublication(factor[lower(first+j,lane)]),last[j],y);
+    }
     rhs[lane]=backward<false>(factor,y,invRow,lane);
     __syncwarp();
 }
@@ -257,7 +281,7 @@ static __device__ __noinline__ void solve(int lane) {
     auto* factor=state.matrix();
     auto* rhs=state.right();
     auto* columns=state.buffers();
-    if constexpr(!reuse && tail>0 && tail<=3) {
+    if constexpr(!reuse && tail>0 && tail<={{ pair_launch.max_peeled_rows }}) {
         peel<band,unroll>(factor,rhs,columns,lane);
         return;
     }

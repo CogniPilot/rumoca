@@ -110,7 +110,7 @@ impl Tape {
         let metrics = slab(4 * 8)?;
         let gradient = slab(4 * 29)?;
         let noise = slab(4 * 29)?;
-        let history = slab(2 * 957)?;
+        let history = slab(2 * super::HISTORY as usize)?;
         let goal = slab(2 * 786)?;
         let draws = pool.rows(4 * 4)?;
         let clock = pool.bytes(12)?;

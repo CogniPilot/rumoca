@@ -2,7 +2,7 @@
 // Copyright 2026 CogniPilot Foundation.
 
 //! Bind and measure a complete update outside the timed loop.
-use super::{Args, CudaDriver, H, Result, ReverseLaunch};
+use super::{Args, CudaDriver, H, MAX_WORLDS, Result, ReverseLaunch};
 use crate::{
     training_cost::{Measurement, SAMPLE},
     training_plan::ExecutionPlan,
@@ -116,7 +116,7 @@ impl Launch {
         let span = choices.remove("span");
         let limit = choices.remove("max_blocks_per_sm");
         if plan.horizon != H as usize
-            || !(1..=4096).contains(&plan.selected.worlds)
+            || !(1..=MAX_WORLDS as usize).contains(&plan.selected.worlds)
             || !(1..=32).contains(&block)
             || !choices.is_empty()
             || span.is_some() != limit.is_some()
@@ -223,10 +223,22 @@ task_worlds_per_block = 16
     }
 
     #[test]
+    fn plans_check_device_offsets_independently_of_preview_capacity() -> Result<()> {
+        let mut plan: CarryPlan = toml::from_str(PLAN)?;
+        for worlds in [4097, 8192, MAX_WORLDS] {
+            plan.selected.worlds = worlds as usize;
+            assert_eq!(Launch::checked(&plan, "model")?.worlds, worlds);
+        }
+        plan.selected.worlds += 1;
+        assert!(Launch::checked(&plan, "model").is_err());
+        Ok(())
+    }
+
+    #[test]
     fn reject_incompatible_or_oversized_plans() -> Result<()> {
         for (old, new) in [
             ("5000", "4999"),
-            ("1536", "4097"),
+            ("1536", "0"),
             ("64", "32"),
             ("16", "0"),
             ("16", "33"),

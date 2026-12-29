@@ -7,7 +7,8 @@ mod difference;
 use super::{Capture, ErrorNorm, N, Path, Result, field, forward::check_status};
 use crate::{
     carry::INPUT,
-    g1_plant::{Interval, Rule, Scene, checkpoint::checkpoint},
+    g1_plant::{Interval, Rule, Scene},
+    g1_sensitivity::checkpoint,
 };
 use rumoca_exec_cuda::{CUmodule, CUstream, CudaDriver};
 

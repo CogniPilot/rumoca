@@ -208,7 +208,7 @@ fn configure_execution(a: &Train, command: &mut Command) -> Result<()> {
     // The physics binary and launch policy are candidates within the same
     // task. Keep the device, training data, optimizer and protocol fixed.
     let mut id = Sha256::new();
-    id.update(b"carry-update-v2");
+    id.update(b"carry-update-v3");
     id.update(crate::benchmark_cmd::nabla::g1::device_stamp(command)?);
     for path in [&a.fit, &a.targets, &a.cublas] {
         id.update(hash(path)?);

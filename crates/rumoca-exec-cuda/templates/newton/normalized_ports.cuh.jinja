@@ -23,13 +23,33 @@ extern "C" __global__ void fit_product_checkpoint(
     else row[i]=product[i];
 }
 
+__device__ __forceinline__ void fit_channel_state(
+    Packed product, const float* bias, unsigned j, unsigned width,
+    const float* stats, float* y, FitState* state) {
+    float channel[]={__bfloat162float(product)+bias[j],bias[width+j],bias[2*width+j]};
+    const void* in[]={channel,stats};
+    void* out[]={y};
+    if (RMC_FIT_SILU(in,out,nullptr) || !isfinite(y[0])) atomicOr(&state->error,2u);
+}
+
+__device__ __forceinline__ float fit_centered(
+    float g, float z, const float* stats, const float* sums, unsigned width, FitState* state) {
+    int64_t n=width;
+    float dx=g;
+    const void* in[]={&g,&z,stats,sums,&n};
+    void* out[]={&dx};
+    if (RMC_FIT_CENTER(in,out,nullptr)) atomicOr(&state->error,4u);
+    return dx;
+}
+
 __device__ __forceinline__ void fit_hidden_row(
     const Packed* product, const float* bias, Packed* next, float* slope, float* z,
-    float* saved, unsigned width, FitState* state) {
+    float* saved, unsigned width, FitState* state, Packed* tape=nullptr) {
     unsigned row=blockIdx.x, off=row*width;
     __shared__ float sums[2], stats[3];
     float a=0, b=0;
     for (unsigned j=threadIdx.x;j<width;j+=blockDim.x) {
+        if (tape) tape[off+j]=product[off+j];
         float x=__bfloat162float(product[off+j])+bias[j];
         a+=x;
         b+=x*x;
@@ -46,13 +66,10 @@ __device__ __forceinline__ void fit_hidden_row(
     __syncthreads();
     for (unsigned j=threadIdx.x;j<width;j+=blockDim.x) {
         unsigned i=off+j;
-        float channel[]={__bfloat162float(product[i])+bias[j],bias[width+j],bias[2*width+j]};
         float y[3];
-        const void* in[]={channel,stats};
-        void* out[]={y};
-        if (RMC_FIT_SILU(in,out,nullptr) || !isfinite(y[0])) atomicOr(&state->error,2u);
+        fit_channel_state(product[i],bias,j,width,stats,y,state);
         next[i]=__float2bfloat16(y[0]);
-        if (saved) {
+        if (slope) {
             z[i]=y[1];
             slope[i]=y[2];
         }
@@ -68,6 +85,52 @@ extern "C" __global__ void fit_hidden(
 extern "C" __global__ void fit_hidden_predict(
     const Packed* product, const float* bias, Packed* next, unsigned width, FitState* state) {
     fit_hidden_row(product,bias,next,nullptr,nullptr,nullptr,width,state);
+}
+
+// Frozen weights make the exact hidden pullback recoverable from the
+// packed product and three FP32 moments. With no clock the GEMM already
+// targets the current row's product buffer directly.
+extern "C" __global__ void fit_hidden_record(
+    const Packed* product, const float* bias, Packed* next, Packed* snapshot, float* moments,
+    const unsigned* clock, unsigned steps, unsigned width, FitState* state) {
+    unsigned tick=clock ? *clock : 0;
+    if (tick>=steps) { atomicOr(&state->error,1u); return; }
+    size_t base=size_t(tick)*gridDim.x;
+    Packed* tape=clock ? snapshot+base*width : nullptr;
+    fit_hidden_row(product,bias,next,nullptr,nullptr,moments+base*3,width,state,tape);
+}
+
+extern "C" __global__ void __launch_bounds__(256,4) fit_hidden_replay(
+    const Packed* seed, const Packed* product, const float* moments, const float* bias,
+    Packed* packed, const unsigned* clock, unsigned steps, unsigned width,
+    unsigned stride, FitState* state) {
+    constexpr unsigned chunk=8;
+    unsigned tick=clock ? *clock : 0;
+    if (tick>=steps || width>chunk*blockDim.x) { atomicOr(&state->error,4u); return; }
+    size_t row=size_t(tick)*gridDim.x+blockIdx.x;
+    const float* stats=moments+3*row;
+    __shared__ float sums[2];
+    float g[chunk], z[chunk], a=0, b=0;
+    #pragma unroll
+    for (unsigned k=0;k<chunk;++k) {
+        unsigned j=threadIdx.x+k*blockDim.x;
+        if (j>=width) continue;
+        float y[3];
+        fit_channel_state(product[row*width+j],bias,j,width,stats,y,state);
+        float dy=__bfloat162float(seed[blockIdx.x*stride+j])*y[2];
+        z[k]=y[1];
+        g[k]=dy*bias[width+j];
+        a+=g[k];
+        b+=g[k]*z[k];
+    }
+    fit_reduce_pair(a,b,sums);
+    #pragma unroll
+    for (unsigned k=0;k<chunk;++k) {
+        unsigned j=threadIdx.x+k*blockDim.x;
+        if (j>=width) continue;
+        float dx=fit_centered(g[k],z[k],stats,sums,width,state);
+        packed[blockIdx.x*width+j]=__float2bfloat16(dx);
+    }
 }
 
 // The linear output seed is FP32, whereas hidden cotangents are GEMM results.
@@ -96,11 +159,7 @@ __device__ __forceinline__ void fit_pull_row(
     for (unsigned j=threadIdx.x;j<width;j+=blockDim.x) {
         unsigned i=off+j;
         if (kind==1) {
-            int64_t n=width;
-            float g=row_dx[j];
-            const void* in[]={&g,z+i,stats+3*row,sums,&n};
-            void* out[]={row_dx+j};
-            if (RMC_FIT_CENTER(in,out,nullptr)) atomicOr(&state->error,4u);
+            row_dx[j]=fit_centered(row_dx[j],z[i],stats+3*row,sums,width,state);
         }
         packed[i]=__float2bfloat16(row_dx[j]);
     }
@@ -119,6 +178,64 @@ extern "C" __global__ void fit_hidden_input(
     Packed* packed, unsigned width, unsigned stride, FitState* state) {
     extern __shared__ float scratch[];
     fit_pull_row(seed,slope,z,stats,bias,packed,scratch,nullptr,width,stride,1,state);
+}
+
+// Keep the channel reductions' original per-warp row sequences. Each block
+// owns one such sequence and writes its three unrounded sums to the reused
+// dx workspace. The packed input gradient is consumed by both GEMMs.
+extern "C" __global__ void __launch_bounds__(256, 4) fit_hidden_chains(
+    const Packed* seed, const float* slope, const float* z, const float* stats, const float* bias,
+    Packed* packed, float* lanes, unsigned rows, unsigned width, unsigned stride, FitState* state) {
+    constexpr unsigned chunk=8;
+    if (width>chunk*blockDim.x) { atomicOr(&state->error,4u); return; }
+    __shared__ float sums[2];
+    float db[chunk]={}, ds[chunk]={}, dt[chunk]={};
+    for (unsigned row=blockIdx.x;row<rows;row+=gridDim.x) {
+        float g[chunk], norm[chunk];
+        float a=0, b=0;
+        #pragma unroll
+        for (unsigned k=0;k<chunk;++k) {
+            unsigned j=threadIdx.x+k*blockDim.x;
+            if (j>=width) continue;
+            unsigned i=row*width+j;
+            float dy=__bfloat162float(seed[row*stride+j])*slope[i];
+            norm[k]=z[i];
+            ds[k]+=dy*norm[k];
+            dt[k]+=dy;
+            g[k]=dy*bias[width+j];
+            a+=g[k];
+            b+=g[k]*norm[k];
+        }
+        fit_reduce_pair(a,b,sums);
+        #pragma unroll
+        for (unsigned k=0;k<chunk;++k) {
+            unsigned j=threadIdx.x+k*blockDim.x;
+            if (j>=width) continue;
+            float dx=fit_centered(g[k],norm[k],stats+3*row,sums,width,state);
+            db[k]+=dx;
+            packed[row*width+j]=__float2bfloat16(dx);
+        }
+        __syncthreads();
+    }
+    #pragma unroll
+    for (unsigned k=0;k<chunk;++k) {
+        unsigned j=threadIdx.x+k*blockDim.x;
+        if (j>=width) continue;
+        unsigned off=blockIdx.x*3*width+j;
+        lanes[off]=db[k];
+        lanes[off+width]=ds[k];
+        lanes[off+2*width]=dt[k];
+    }
+}
+
+// Join the eight partials in the same order as fit_channel_pull.
+extern "C" __global__ void fit_channel_chains(
+    const float* lanes, float* partial, unsigned columns) {
+    unsigned j=blockIdx.x*blockDim.x+threadIdx.x;
+    if (j>=columns) return;
+    float v=0;
+    for (unsigned w=0;w<8;++w) v+=lanes[(blockIdx.y*8+w)*columns+j];
+    partial[blockIdx.y*columns+j]=v;
 }
 
 // Warp lanes load adjacent channels. Reduce across row tiles in a second
@@ -159,6 +276,21 @@ extern "C" __global__ void fit_slice(
     if (i>=size) return;
     unsigned j=i+(i/width+1)*offset;
     if (extract) y[i]=x[j]; else y[j]=x[i];
+}
+
+// Bias and layer normalization read their original FP32 vectors. Reserve
+// the corresponding packed slots for explicit zero rows at the splice.
+extern "C" __global__ void fit_cast_splice(
+    const float* src, Packed* dst, unsigned size, unsigned first, unsigned count) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i<size) dst[i]=__float2bfloat16(i>=first && i-first<count ? 0.f : src[i]);
+}
+
+// The decoder pullback may have a wider physical row than the observation.
+extern "C" __global__ void fit_history_pull(
+    const Packed* src, Packed* dst, unsigned size, unsigned width, unsigned latent, unsigned stride) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i<size) dst[i]=src[i+(i/width)*(stride-width)+latent];
 }
 
 // The two look-ahead corrections are shared across all matrices of one update.

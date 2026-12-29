@@ -333,26 +333,38 @@ extern "C" __global__ void carry_recompute(const CarryTape* p, unsigned n,
     if (!threadIdx.x) seed[i]=(!m[1] && (m[2] || *d.clock+1==horizon)) ? -m[4]*0.99f/n : 0.f;
 }
 
-__device__ int carry_pull_reward(const CarryTape& d, const CarryView& view, unsigned f,
-        const float* x, const float* previous, const float* applied, float weight,
-        float* state, float* prev, float* action) {
+// The immediate reward has no dependency on a later state's cotangent.
+// Evaluate its pullback over the whole saved window before the recurrent sweep.
+struct CarryCostBar { float state[84], previous[29], motor[29]; };
+static_assert(sizeof(CarryCostBar)==142*sizeof(float));
+extern "C" __global__ void carry_cost_pull(
+        const CarryTape* p, unsigned n, unsigned count, CarryCostBar* result) {
+    unsigned row=blockIdx.x*blockDim.x+threadIdx.x;
+    if (row>=count) return;
+    const auto& d=*p;
+    const auto& s=d.states[row];
+    unsigned f=min(unsigned(s.frame)+1,656u);
+    const float* x=d.cache+509*row;
+    const float* links=x+97;
+    const float* applied=d.commands[row].motor+29;
+    auto& bar=result[row];
     float dx[84], ds[390], contact[22], seed[14]={};
-    seed[12]=weight;
+    seed[12]=-d.metrics[8*row+4]/n;
     for (int j=0;j<11;++j) {
-        contact[j]=view.gaps[j]<0.03f;
+        contact[j]=x[498+j]<0.03f;
         contact[11+j]=d.labels[11*f+j];
     }
-    const void* in[]={x,view.links,previous,applied,d.motion+84*f,d.links+390*f,contact,seed};
-    void* out[]={nullptr,dx,ds,prev,action,nullptr,nullptr,nullptr};
+    const void* in[]={x,links,s.prev,applied,d.motion+84*f,d.links+390*f,contact,seed};
+    void* out[]={nullptr,dx,ds,bar.previous,bar.motor,nullptr,nullptr,nullptr};
     int rc=RMC_HOI_COST_VJP(in,out,nullptr);
-    const void* raise[]={x,view.links,ds,dx};
-    void* raised[]={state};
+    const void* raise[]={x,links,ds,dx};
+    void* raised[]={bar.state};
     if (!rc) rc=RMC_HOI_RAISE(raise,raised,nullptr);
-    return rc;
+    if (rc) atomicOr(d.error,32u);
 }
 
-extern "C" __global__ void carry_seed(const CarryTape* p, unsigned n, const float* value, const CarryHalf* critic, const float* slope,
-        float* tail, float* motor) {
+extern "C" __global__ void carry_seed_from_cost(const CarryTape* p, unsigned n, const float* value, const CarryHalf* critic, const float* slope,
+        float* tail, float* motor, const CarryCostBar* cost) {
     unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
     if (i>=n) return;
     auto& d=*p;
@@ -374,14 +386,13 @@ extern "C" __global__ void carry_seed(const CarryTape* p, unsigned n, const floa
         seed[j]=__bfloat162float(critic[k])*slope[k]+(live ? a : 0.f);
     }
     if (!rc) rc=view.pull(x,applied,seed,dx,da);
-    float r[84], dp[29], dm[29];
-    if (!rc) rc=carry_pull_reward(d,view,f,x,s.prev,applied,-m[4]/n,r,dp,dm);
+    const auto& grad=cost[row];
     if (rc) atomicOr(d.error,32u);
     for (int j=0;j<84;++j)
-        tail[84*i+j]=dx[j]+r[j]+(live ? b.state[j] : 0.f);
+        tail[84*i+j]=dx[j]+grad.state[j]+(live ? b.state[j] : 0.f);
     for (int j=0;j<29;++j) {
-        motor[29*i+j]=da[j]+dm[j]+(live ? b.applied[j] : 0.f);
-        b.applied[j]=dp[j];
+        motor[29*i+j]=da[j]+grad.motor[j]+(live ? b.applied[j] : 0.f);
+        b.applied[j]=grad.previous[j];
     }
 }
 

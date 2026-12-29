@@ -9,11 +9,12 @@ mod optimizer;
 use super::{
     Ptr, Result,
     blas::{Matrix, Storage},
-    graph::Plan,
+    graph::{BLOCK, Plan},
     network::{Activation, Layer, Network},
 };
 use crate::g1_plant::Pool;
 pub(crate) use optimizer::Optimizer;
+use rumoca_exec_cuda::CUmodule;
 use rumoca_exec_cuda::CudaKernelArgument::{Address as A, Float32 as F, Unsigned as U};
 
 fn offset(p: Ptr, i: u32) -> Ptr {
@@ -24,6 +25,34 @@ fn hidden(l: Layer) -> bool {
 }
 fn channels(l: Layer) -> u32 {
     l.outputs * if hidden(l) { 3 } else { 1 }
+}
+
+// One block follows each warp's row sequence in fit_channel_pull.
+// Its three partials per column must fit the existing [rows, widest] dx.
+fn channel_chains(rows: u32, width: u32, tiles: u32) -> Option<u32> {
+    let blocks = tiles * 8;
+    (width <= 8 * BLOCK && rows >= 3 * blocks).then_some(blocks)
+}
+
+/// Pad only the decoder's input cotangent, never a contraction dimension.
+/// Both the weight's zero-filled channel tail and the output workspace
+/// have to fit the aligned width.
+fn splice_columns(l: Layer, widest: u32) -> u32 {
+    let aligned = l.inputs.next_multiple_of(8);
+    if aligned <= widest && aligned - l.inputs <= channels(l) / l.outputs {
+        aligned
+    } else {
+        l.inputs
+    }
+}
+
+fn aligned_splice(p: &Plan<'_>, n: &Network) -> Result<Option<u32>> {
+    if n.decoder == 0 || !p.supports("fit_cast_splice")? {
+        return Ok(None);
+    }
+    let l = n.layers[n.decoder];
+    let columns = splice_columns(l, n.widest());
+    Ok((columns > l.inputs).then_some(columns))
 }
 
 pub(crate) struct Weights {
@@ -93,15 +122,20 @@ impl Weights {
         self.network.parameters
     }
     pub(crate) fn pack(&self, p: &mut Plan<'_>, avg: bool) -> Result<()> {
-        p.map(
-            "fit_cast",
-            self.len(),
-            vec![
-                A(if avg { self.average } else { self.values }),
-                A(self.packed),
-                U(self.len()),
-            ],
-        )
+        let mut args = vec![
+            A(if avg { self.average } else { self.values }),
+            A(self.packed),
+            U(self.len()),
+        ];
+        if let Some(columns) = aligned_splice(p, &self.network)? {
+            let l = self.network.layers[self.network.decoder];
+            args.extend([
+                U(l.start + l.weights()),
+                U((columns - l.inputs) * l.outputs),
+            ]);
+            return p.map("fit_cast_splice", self.len(), args);
+        }
+        p.map("fit_cast", self.len(), args)
     }
     pub(crate) fn update_average(&self, p: &mut Plan<'_>, decay: Ptr) -> Result<()> {
         p.map(
@@ -124,16 +158,22 @@ struct Saved {
     z: Ptr,
     slope: Ptr,
     stats: Ptr,
+    product: Ptr,
 }
 
+#[derive(Clone, Copy)]
 struct Products {
     clock: Ptr,
     steps: u32,
-    layers: Vec<Ptr>,
+}
+
+impl Products {
+    const CURRENT: Self = Self { clock: 0, steps: 1 };
 }
 
 pub(crate) struct Pass {
     products: Option<Products>,
+    compact: bool,
     pub(crate) rows: u32,
     pub(crate) input: Ptr,
     pub(crate) history: Ptr,
@@ -151,25 +191,83 @@ pub(crate) struct Pass {
 }
 
 impl Pass {
-    pub(crate) fn new(pool: &mut Pool<'_>, w: &Weights, rows: u32) -> Result<Self> {
+    /// A frozen network needs input cotangents only. A clock retains the
+    /// packed products over several steps with identical weights.
+    pub(crate) fn frozen(
+        pool: &mut Pool<'_>,
+        w: &Weights,
+        rows: u32,
+        module: CUmodule,
+        window: Option<(Ptr, u32)>,
+    ) -> Result<Self> {
         let n = &w.network;
+        let compact = n
+            .layers
+            .iter()
+            .all(|&l| !hidden(l) || l.outputs <= 8 * BLOCK)
+            && pool.driver().has_function(module, "fit_hidden_record")?;
+        let products = match window {
+            Some((0, _) | (_, 0)) => return Err("invalid actor cache window".into()),
+            Some((clock, steps)) => Some(Products { clock, steps }),
+            None => None,
+        };
+        Self::buffers(n, rows, compact, products, |bytes| pool.bytes(bytes))
+    }
+
+    pub(crate) fn allocate(
+        w: &Weights,
+        rows: u32,
+        reserve: impl FnMut(usize) -> Result<Ptr>,
+    ) -> Result<Self> {
+        Self::buffers(&w.network, rows, false, None, reserve)
+    }
+
+    fn buffers(
+        n: &Network,
+        rows: u32,
+        compact: bool,
+        products: Option<Products>,
+        mut reserve: impl FnMut(usize) -> Result<Ptr>,
+    ) -> Result<Self> {
         n.check(rows, rows)?;
         let mut layers = Vec::new();
-        let mut buf = |bytes: u32, width: u32| {
-            pool.bytes((rows as usize) * (bytes as usize) * (width.max(1) as usize))
+        let mut block = |bytes: u32, width: u32, ticks: u32| {
+            let total = (rows as usize)
+                .checked_mul(bytes as usize)
+                .and_then(|b| b.checked_mul(width.max(1) as usize))
+                .and_then(|b| b.checked_mul(ticks as usize))
+                .ok_or("activation checkpoint overflow")?;
+            reserve(total)
         };
+        let widest = n.widest();
+        let steps = products.unwrap_or(Products::CURRENT).steps;
+        // Each GEMM reads its input before the activation kernel overwrites
+        // it. Only a parameter gradient needs the old input later.
+        let shared = if compact { block(2, widest, 1)? } else { 0 };
+        let mut pull_width = 1;
         for &l in &n.layers {
+            let replay = compact && hidden(l);
+            let keep = replay || (products.is_some() && l.activation != Activation::Linear);
+            if !replay {
+                pull_width = pull_width.max(l.outputs);
+            }
             layers.push(Saved {
-                input: buf(2, l.inputs)?,
-                z: buf(4, l.outputs)?,
-                slope: buf(4, l.outputs)?,
-                stats: buf(4, 3)?,
+                input: if compact {
+                    shared
+                } else {
+                    block(2, l.inputs, 1)?
+                },
+                z: if replay { 0 } else { block(4, l.outputs, 1)? },
+                slope: if replay { 0 } else { block(4, l.outputs, 1)? },
+                stats: block(4, 3, if replay { steps } else { 1 })?,
+                product: if keep { block(2, l.outputs, steps)? } else { 0 },
             });
         }
-        let widest = n.widest();
+        let mut buf = |bytes, width| block(bytes, width, 1);
         let history = if n.decoder > 0 { n.history } else { 0 };
         Ok(Self {
-            products: None,
+            products,
+            compact,
             rows,
             input: layers[0].input,
             layers,
@@ -179,47 +277,20 @@ impl Pass {
             input_bar: buf(2, n.layers[0].inputs)?,
             history_bar: buf(2, history)?,
             product: buf(2, widest)?,
-            dx: buf(4, widest)?,
-            dy: buf(4, widest)?,
+            dx: buf(4, if compact { pull_width } else { widest })?,
+            dy: buf(4, if compact { pull_width } else { widest })?,
             packed: buf(2, widest)?,
-            partial: pool.bytes(4 * 3 * widest as usize * 128)?,
-            weights_bar: pool
-                .bytes(2 * n.layers.iter().map(|l| l.weights()).max().unwrap() as usize)?,
+            partial: if compact {
+                0
+            } else {
+                reserve(4 * 3 * widest as usize * 128)?
+            },
+            weights_bar: if compact {
+                0
+            } else {
+                reserve(2 * n.layers.iter().map(|l| l.weights()).max().unwrap() as usize)?
+            },
         })
-    }
-
-    /// A reverse input pass needs the nonlinearities' slopes. Cache the
-    /// packed GEMM outputs that feed them while weights stay fixed over
-    /// this window. The final linear prediction has no input-dependent slope.
-    pub(crate) fn cache_products(
-        &mut self,
-        pool: &mut Pool<'_>,
-        w: &Weights,
-        clock: Ptr,
-        steps: u32,
-    ) -> Result<()> {
-        let layers = w
-            .network
-            .layers
-            .iter()
-            .map(|layer| {
-                if layer.activation == Activation::Linear {
-                    return Ok(0);
-                }
-                let size = (self.rows as usize)
-                    .checked_mul(layer.outputs as usize)
-                    .and_then(|n| n.checked_mul(steps as usize))
-                    .and_then(|n| n.checked_mul(2))
-                    .ok_or("product checkpoint overflow")?;
-                pool.bytes(size)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        self.products = Some(Products {
-            clock,
-            steps,
-            layers,
-        });
-        Ok(())
     }
 
     pub(crate) fn predict(&self, p: &mut Plan<'_>, w: &Weights, average: bool) -> Result<()> {
@@ -230,8 +301,77 @@ impl Pass {
         self.apply(p, w, average, false)
     }
 
+    fn hidden_record(
+        &self,
+        p: &mut Plan<'_>,
+        w: &Weights,
+        i: usize,
+        product: Ptr,
+        bias: Ptr,
+        next: Ptr,
+    ) -> Result<()> {
+        let s = &self.layers[i];
+        let window = self.products.unwrap_or(Products::CURRENT);
+        p.grid(
+            "fit_hidden_record",
+            [self.rows, 1, 1],
+            vec![
+                A(product),
+                A(bias),
+                A(next),
+                A(s.product),
+                A(s.stats),
+                A(window.clock),
+                U(window.steps),
+                U(w.network.layers[i].outputs),
+                A(w.state),
+            ],
+        )
+    }
+
+    fn hidden_replay(&self, p: &mut Plan<'_>, w: &Weights, i: usize, seed: Matrix) -> Result<()> {
+        let s = &self.layers[i];
+        let l = w.network.layers[i];
+        let window = self.products.unwrap_or(Products::CURRENT);
+        p.grid(
+            "fit_hidden_replay",
+            [self.rows, 1, 1],
+            vec![
+                A(seed.data),
+                A(s.product),
+                A(s.stats),
+                A(offset(w.values, l.start + l.weights())),
+                A(self.packed),
+                A(window.clock),
+                U(window.steps),
+                U(l.outputs),
+                U(seed.cols),
+                A(w.state),
+            ],
+        )
+    }
+
+    fn splice_history(&self, p: &mut Plan<'_>, n: &Network, input: Ptr) -> Result<()> {
+        let size = self.rows * n.history;
+        p.map(
+            "fit_slice",
+            size,
+            vec![
+                A(self.history),
+                A(input),
+                U(size),
+                U(n.history),
+                U(n.latent),
+                U(0),
+            ],
+        )
+    }
+
     fn apply(&self, p: &mut Plan<'_>, w: &Weights, average: bool, rollout: bool) -> Result<()> {
-        let predict = rollout && p.supports("fit_hidden_predict")?;
+        if self.compact && average && !rollout {
+            return Err("frozen pullback requires the forward weights".into());
+        }
+        let predict = rollout && (self.compact || p.supports("fit_hidden_predict")?);
         let products = self.products.as_ref().filter(|_| !average);
         let restore = !rollout && products.is_some();
         let n = &w.network;
@@ -240,33 +380,29 @@ impl Pass {
         for (i, &l) in n.layers.iter().enumerate() {
             let s = &self.layers[i];
             let next = self.layers.get(i + 1).map_or(0, |a| a.input);
-            if restore && l.activation == Activation::Linear {
+            let replay = self.compact && hidden(l);
+            if restore && (replay || l.activation == Activation::Linear) {
                 continue;
             }
             if !restore && i == n.decoder && n.decoder > 0 {
-                let size = rows * n.history;
-                p.map(
-                    "fit_slice",
-                    size,
-                    vec![
-                        A(self.history),
-                        A(s.input),
-                        U(size),
-                        U(n.history),
-                        U(n.latent),
-                        U(0),
-                    ],
-                )?;
+                self.splice_history(p, n, s.input)?;
             }
+            let record = replay && (!rollout || products.is_some());
+            let product = if record && products.is_none() {
+                s.product
+            } else {
+                self.product
+            };
             if !restore {
                 p.product(
                     Matrix::new(s.input, rows, l.inputs),
                     Matrix::new(w.packed + 2 * u64::from(l.start), l.inputs, l.outputs),
-                    Matrix::new(self.product, rows, l.outputs),
+                    Matrix::new(product, rows, l.outputs),
                 );
             }
             if let Some(cache) = products
-                && cache.layers[i] != 0
+                && s.product != 0
+                && !record
             {
                 let count = rows * l.outputs;
                 p.map(
@@ -274,7 +410,7 @@ impl Pass {
                     count,
                     vec![
                         A(self.product),
-                        A(cache.layers[i]),
+                        A(s.product),
                         A(cache.clock),
                         U(cache.steps),
                         U(count),
@@ -286,7 +422,9 @@ impl Pass {
             let bias = offset(values, l.start + l.weights());
             let prediction = if next == 0 { self.prediction } else { 0 };
             let slope = if predict { 0 } else { s.slope };
-            if hidden(l) && predict {
+            if record {
+                self.hidden_record(p, w, i, product, bias, next)?;
+            } else if hidden(l) && predict {
                 p.grid(
                     "fit_hidden_predict",
                     [rows, 1, 1],
@@ -334,14 +472,17 @@ impl Pass {
         p: &mut Plan<'_>,
         w: &Weights,
         i: usize,
-        seed: Ptr,
-        input_only: bool,
+        seed: Matrix,
+        gradient: Option<Ptr>,
     ) -> Result<()> {
         let s = &self.layers[i];
         let l = w.network.layers[i];
+        if self.compact && hidden(l) {
+            return self.hidden_replay(p, w, i, seed);
+        }
         let bias = l.start + l.weights();
         let mut args = vec![
-            A(seed),
+            A(seed.data),
             A(s.slope),
             A(s.z),
             A(s.stats),
@@ -349,19 +490,64 @@ impl Pass {
             A(self.packed),
         ];
         // Limit the per-row scratch space to 16 KiB.
-        if input_only && hidden(l) && l.outputs <= 4096 {
-            args.extend([U(l.outputs), U(l.stride), A(w.state)]);
+        if gradient.is_none() && hidden(l) && l.outputs <= 4096 && p.supports("fit_hidden_input")? {
+            args.extend([U(l.outputs), U(seed.cols), A(w.state)]);
             return p.grid_shared("fit_hidden_input", [self.rows, 1, 1], 4 * l.outputs, args);
         }
-        args.extend([
-            A(self.dx),
-            A(self.dy),
-            U(l.outputs),
-            U(l.stride),
-            U(l.activation as u32),
-            A(w.state),
-        ]);
-        p.grid("fit_hidden_pull", [self.rows, 1, 1], args)
+        let rows = self.rows;
+        let tiles = rows.div_ceil(32).min(128);
+        if gradient.is_some()
+            && hidden(l)
+            && let Some(blocks) = channel_chains(rows, l.outputs, tiles)
+            && p.supports("fit_hidden_chains")?
+        {
+            args.extend([A(self.dx), U(rows), U(l.outputs), U(seed.cols), A(w.state)]);
+            p.grid("fit_hidden_chains", [blocks, 1, 1], args)?;
+            p.grid(
+                "fit_channel_chains",
+                [channels(l).div_ceil(BLOCK), tiles, 1],
+                vec![A(self.dx), A(self.partial), U(channels(l))],
+            )?;
+        } else {
+            args.extend([
+                A(self.dx),
+                A(self.dy),
+                U(l.outputs),
+                U(seed.cols),
+                U(l.activation as u32),
+                A(w.state),
+            ]);
+            p.grid("fit_hidden_pull", [rows, 1, 1], args)?;
+            if gradient.is_none() {
+                return Ok(());
+            }
+            p.grid(
+                "fit_channel_pull",
+                [l.outputs.div_ceil(32), tiles, 1],
+                vec![
+                    A(self.dx),
+                    A(self.dy),
+                    A(s.z),
+                    A(self.partial),
+                    U(rows),
+                    U(l.outputs),
+                    U(l.activation as u32),
+                ],
+            )?;
+        }
+        if let Some(g) = gradient {
+            p.map(
+                "fit_channel_sum",
+                channels(l),
+                vec![
+                    A(self.partial),
+                    A(offset(g, bias)),
+                    U(channels(l)),
+                    U(tiles),
+                ],
+            )?;
+        }
+        Ok(())
     }
 
     pub(crate) fn reverse(
@@ -372,39 +558,15 @@ impl Pass {
     ) -> Result<()> {
         let n = &w.network;
         let rows = self.rows;
-        let mut seed = self.seed;
-        let input_only = gradient.is_none() && p.supports("fit_hidden_input")?;
+        if self.compact && gradient.is_some() {
+            return Err("parameter gradient requested from a frozen pass".into());
+        }
+        let mut seed = Matrix::new(self.seed, rows, n.actions).stored(Storage::Float);
         for (i, &l) in n.layers.iter().enumerate().rev() {
             let s = &self.layers[i];
-            let kind = l.activation as u32;
-            let bias = l.start + l.weights();
-            self.pull_activation(p, w, i, seed, input_only)?;
+            self.pull_activation(p, w, i, seed, gradient)?;
             let adj = Matrix::new(self.packed, rows, l.outputs);
             if let Some(g) = gradient {
-                let tiles = rows.div_ceil(32).min(128);
-                p.grid(
-                    "fit_channel_pull",
-                    [l.outputs.div_ceil(32), tiles, 1],
-                    vec![
-                        A(self.dx),
-                        A(self.dy),
-                        A(s.z),
-                        A(self.partial),
-                        U(rows),
-                        U(l.outputs),
-                        U(kind),
-                    ],
-                )?;
-                p.map(
-                    "fit_channel_sum",
-                    channels(l),
-                    vec![
-                        A(self.partial),
-                        A(offset(g, bias)),
-                        U(channels(l)),
-                        U(tiles),
-                    ],
-                )?;
                 p.product(
                     Matrix::new(s.input, rows, l.inputs).transpose(),
                     adj,
@@ -416,31 +578,110 @@ impl Pass {
                     vec![A(self.weights_bar), A(offset(g, l.start)), U(l.weights())],
                 )?;
             }
-            if i == 0 && gradient.is_some() {
+            // Fitting treats observations as constants. Keep the full primal
+            // in the weight gradient above, but propagate only the latent
+            // prefix through the splice. The seed carries its own row stride.
+            let splice = i == n.decoder && n.decoder > 0 && gradient.is_none();
+            let padded = if splice { aligned_splice(p, n)? } else { None };
+            let columns = if gradient.is_some() {
+                n.adjoint_columns(i, false)
+            } else {
+                padded.unwrap_or(l.inputs)
+            };
+            if columns == 0 {
                 break;
             }
-            seed = if i == 0 { self.input_bar } else { self.product };
+            let dst = if i == 0 { self.input_bar } else { self.product };
+            seed = Matrix::new(dst, rows, columns);
             p.product(
                 adj,
-                Matrix::new(w.packed + 2 * u64::from(l.start), l.inputs, l.outputs).transpose(),
-                Matrix::new(seed, rows, l.inputs),
+                Matrix::new(w.packed + 2 * u64::from(l.start), columns, l.outputs).transpose(),
+                seed,
             );
-            if i == n.decoder && n.decoder > 0 && gradient.is_none() {
+            if splice {
                 let size = rows * n.history;
+                let (name, mode) =
+                    padded.map_or(("fit_slice", 1), |stride| ("fit_history_pull", stride));
                 p.map(
-                    "fit_slice",
+                    name,
                     size,
                     vec![
-                        A(seed),
+                        A(seed.data),
                         A(self.history_bar),
                         U(size),
                         U(n.history),
                         U(n.latent),
-                        U(1),
+                        U(mode),
                     ],
                 )?;
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splice_alignment_respects_both_matrix_capacities() -> Result<()> {
+        let net = Network::new(&[7, 13, 3], &[13, 16, 4])?;
+        let layer = net.layers[net.decoder];
+        assert_eq!(splice_columns(layer, 16), 16);
+        assert_eq!(splice_columns(layer, 15), 13);
+        let wider_gap = Layer {
+            inputs: 12,
+            ..layer
+        };
+        let linear = Layer {
+            activation: Activation::Linear,
+            ..layer
+        };
+        assert_eq!(splice_columns(wider_gap, 16), 12);
+        assert_eq!(splice_columns(linear, 16), 13);
+        Ok(())
+    }
+
+    #[test]
+    fn frozen_inputs_are_transient_but_products_live_for_the_entire_window() -> Result<()> {
+        let network = Network::new(&[7, 19, 3], &[13, 16, 4])?;
+        let window = Products { clock: 8, steps: 5 };
+        let rows = 17;
+        let mut next = 256;
+        let mut sizes = std::collections::BTreeMap::new();
+        let pass = Pass::buffers(&network, rows, true, Some(window), |bytes| {
+            let ptr = next;
+            sizes.insert(ptr, bytes);
+            next += (bytes as u64).next_multiple_of(256);
+            Ok(ptr)
+        })?;
+        let total = (rows * window.steps) as usize;
+        assert!(pass.layers.iter().all(|s| s.input == pass.input));
+        assert_eq!(sizes[&pass.input], rows as usize * 2 * 19);
+        for i in [0, 2] {
+            let s = &pass.layers[i];
+            assert_eq!(
+                sizes[&s.product],
+                2 * total * network.layers[i].outputs as usize
+            );
+            assert_eq!(sizes[&s.stats], 3 * 4 * total);
+            assert_eq!((s.z, s.slope), (0, 0));
+        }
+        assert_ne!(pass.layers[0].product, pass.layers[2].product);
+        assert_ne!(pass.layers[1].slope, 0);
+        assert_eq!(pass.layers[3].product, 0);
+        assert_eq!((pass.partial, pass.weights_bar), (0, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn channel_chains_fit_local_columns_and_reuse_only_allocated_rows() {
+        assert_eq!(channel_chains(23, 1, 1), None);
+        assert_eq!(channel_chains(24, 8 * BLOCK, 1), Some(8));
+        assert_eq!(channel_chains(33, 17, 2), None);
+        assert_eq!(channel_chains(48, 17, 2), Some(16));
+        assert_eq!(channel_chains(16384, 8 * BLOCK + 1, 128), None);
+        assert_eq!(channel_chains(16384, 8 * BLOCK, 128), Some(1024));
     }
 }

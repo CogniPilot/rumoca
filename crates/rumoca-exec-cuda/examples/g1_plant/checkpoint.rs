@@ -35,32 +35,10 @@ pub(crate) struct Checkpoint {
     pub(crate) status: Ptr,
 }
 
-/// Own one interval of recorded physics, including the graph's indirection slot.
-pub(crate) fn checkpoint(physics: &mut Interval<'_>) -> Result<(Checkpoint, Ptr, usize)> {
-    let words = physics.bind_variable_checkpoint(ReverseLaunch::default())?;
-    let ticks = physics.frames.len();
-    let bytes = ticks.checked_mul(4 * words).ok_or("record overflow")?;
-    let base = physics.pool.rows(bytes)?;
-    let slot = physics.pool.bytes(size_of_val(&base))?;
-    physics
-        .pool
-        .driver()
-        .copy_bytes_h2d(slot, &base.to_le_bytes())?;
-    Ok((
-        Checkpoint {
-            slot,
-            input: physics.frames[0].x,
-            output: physics.frames[ticks - 1].z,
-            observation: None,
-            status: physics.status,
-        },
-        base,
-        words,
-    ))
-}
-
-fn checkpoint_words(scene: Scene, bytes: &[u8]) -> Result<usize> {
-    for retained in [CACHED_CONTACTS, CONTACTS] {
+pub(crate) fn checkpoint_words(scene: Scene, bytes: &[u8]) -> Result<usize> {
+    // The inline prefix changes the aligned stride, while every variant
+    // reserves the complete ticket table for uncached witnesses.
+    for retained in 1..=CONTACTS {
         let words = scene.words_for(retained);
         let expected = [
             CHECKPOINT_ABI.to_le_bytes(),
@@ -112,15 +90,17 @@ impl ReverseLaunch {
 
 impl Interval<'_> {
     pub(crate) fn bind_checkpoint_layout(&mut self, launch: ReverseLaunch) -> Result<()> {
-        let header = self.header()?;
-        validate_layout(self.scene, &header)?;
-        self.apply_launch(launch)
+        self.bind_checkpoint(launch, validate_layout)
     }
 
-    pub(crate) fn bind_variable_checkpoint(&mut self, launch: ReverseLaunch) -> Result<usize> {
-        let words = checkpoint_words(self.scene, &self.header()?)?;
+    pub(crate) fn bind_checkpoint<T>(
+        &mut self,
+        launch: ReverseLaunch,
+        read_layout: fn(Scene, &[u8]) -> Result<T>,
+    ) -> Result<T> {
+        let layout = read_layout(self.scene, &self.header()?)?;
         self.apply_launch(launch)?;
-        Ok(words)
+        Ok(layout)
     }
 
     fn header(&self) -> Result<[u8; 8]> {
@@ -207,18 +187,29 @@ mod tests {
     }
 
     #[test]
-    fn full_witnesses_require_variable_width_storage() -> Result<()> {
+    fn every_cache_width_has_a_unique_checked_stride() -> Result<()> {
         for scene in [Scene::ROBOT, Scene::new(true)] {
-            let words = scene.words_for(super::CONTACTS);
-            let header = [
-                CHECKPOINT_ABI.to_le_bytes(),
-                (4 * words as u32).to_le_bytes(),
-            ];
-            assert_eq!(
-                super::checkpoint_words(scene, header.as_flattened())?,
-                words
-            );
-            assert!(validate_layout(scene, header.as_flattened()).is_err());
+            let other = Scene::new(scene.roots() == 1);
+            for retained in 0..=super::CONTACTS + 1 {
+                let words = scene.words_for(retained);
+                let header = [
+                    CHECKPOINT_ABI.to_le_bytes(),
+                    (4 * words as u32).to_le_bytes(),
+                ];
+                let bytes = header.as_flattened();
+                let result = super::checkpoint_words(scene, bytes);
+                if (1..=super::CONTACTS).contains(&retained) {
+                    assert_eq!(result?, words);
+                    assert!(super::checkpoint_words(other, bytes).is_err());
+                    assert!(scene.words_for(retained - 1) < words);
+                } else {
+                    assert!(result.is_err());
+                }
+                assert_eq!(
+                    validate_layout(scene, bytes).is_ok(),
+                    retained == super::CACHED_CONTACTS
+                );
+            }
         }
         Ok(())
     }

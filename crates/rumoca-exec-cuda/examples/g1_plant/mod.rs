@@ -269,6 +269,17 @@ impl<'d> Interval<'d> {
         reset_errors: bool,
         checkpoint: Option<Checkpoint>,
     ) -> Result<()> {
+        self.append_step_with_loads(launches, rule, reset_errors, checkpoint, None)
+    }
+
+    pub(crate) fn append_step_with_loads(
+        &self,
+        launches: &mut Vec<Launch>,
+        rule: Rule,
+        reset_errors: bool,
+        checkpoint: Option<Checkpoint>,
+        box_loads: Option<Ptr>,
+    ) -> Result<()> {
         let status = checkpoint.map_or(self.status, |c| c.status);
         let observation = checkpoint.and_then(|c| c.observation).or(self.observation);
         for i in 0..self.frames.len() {
@@ -298,11 +309,14 @@ impl<'d> Interval<'d> {
             let frame = self.frame(self.frames.len() - 1, checkpoint);
             launches.push(Launch::new("observe", &[frame.x, frame.z, o.value, status]));
         }
+        if let Some(rows) = box_loads {
+            self.append_box_loads(launches, rows, checkpoint)?;
+        }
         Ok(())
     }
 
     /// Export the active contact rows while the last substep is still live.
-    pub(crate) fn append_box_loads(
+    fn append_box_loads(
         &self,
         launches: &mut Vec<Launch>,
         rows: Ptr,

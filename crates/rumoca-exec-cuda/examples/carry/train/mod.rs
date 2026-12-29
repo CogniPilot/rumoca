@@ -7,6 +7,7 @@ mod fit;
 mod preview;
 mod rollout;
 mod tape;
+mod workspace;
 
 use super::{CUmodule, CUstream, CudaDriver, PathBuf, Result, fs};
 use crate::{
@@ -26,7 +27,12 @@ use rumoca_exec_cuda::{
 };
 use std::{ffi::OsString, io::Write, time::Instant};
 use tape::Tape;
+use workspace::Checkpoints;
 const H: u32 = 64;
+// The longest flat unsigned learner row is the per-decision history.
+// The module-specific physics record byte stride is checked at allocation.
+const HISTORY: u32 = 957;
+const MAX_WORLDS: u32 = u32::MAX / H / HISTORY;
 
 #[derive(Parser)]
 struct Args {
@@ -35,7 +41,7 @@ struct Args {
     fit: PathBuf,
     targets: PathBuf,
     cublas: PathBuf,
-    #[arg(value_parser=clap::value_parser!(u32).range(1..=4096))]
+    #[arg(value_parser=clap::value_parser!(u32).range(1..=i64::from(MAX_WORLDS)))]
     worlds: u32,
     #[arg(value_parser=clap::value_parser!(u32).range(1..=600))]
     updates: u32,
@@ -129,12 +135,16 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Args> {
     if args.probe_updates.is_some_and(|count| count > args.updates) {
         return Err("probe length exceeds learner schedule".into());
     }
+    Ok(args)
+}
+
+fn validate_preview(args: &Args) -> Result<()> {
     if args.preview_worlds > args.worlds
         || (args.preview_checkpoint.is_some() && args.preview_worlds == 0)
     {
         return Err("expected 1..=min(worlds,4096) preview worlds for replay".into());
     }
-    Ok(args)
+    Ok(())
 }
 
 pub(crate) fn run(
@@ -144,6 +154,7 @@ pub(crate) fn run(
 ) -> Result<()> {
     let mut args = parse_args(args)?;
     let mut budget = calibration::Budget::apply(driver, &mut args)?;
+    validate_preview(&args)?;
     fs::create_dir(&args.output)?;
     let mut recording = calibration::Recording::start(driver, &args)?;
     let launch = ReverseLaunch::new(
@@ -195,11 +206,12 @@ pub(crate) fn run(
         critic.len(),
         t.replay.capacity()
     );
-    let rollout = session.capture(&mut pool, words, args.cache_products)?;
+    let checkpoints = Checkpoints::new(&mut pool, words, physics.frames.len())?;
+    let rollout = session.capture(&mut pool, &checkpoints, args.cache_products)?;
     let fit = if args.preview_checkpoint.is_some() {
         None
     } else {
-        Some(session.fit(&mut pool, args.batch)?)
+        Some(session.fit(&mut pool, args.batch, &checkpoints)?)
     };
     session.initialize(&args, &mut rng)?;
     println!(

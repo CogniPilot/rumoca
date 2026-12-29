@@ -4,8 +4,8 @@
 //! Retain the solver checkpoints across decisions. The live Newton workspace
 //! is shared by all ticks of a world, including the reverse sweep.
 use super::{
-    A, Blas, CudaDriver, CudaGraph, F, H, Modules, Pass, Plan, Pool, Ptr, Result, Tape, U, Weights,
-    enqueue,
+    A, Blas, Checkpoints, CudaDriver, CudaGraph, F, H, Modules, Pass, Plan, Pool, Ptr, Result,
+    Tape, U, Weights, enqueue,
 };
 use crate::{
     action_targets::graph::PROJECTION,
@@ -18,6 +18,7 @@ pub(super) struct Rollout<'a> {
     evaluate: CudaGraph<'a>,
     step: CudaGraph<'a>,
     record: CudaGraph<'a>,
+    cost: Option<CudaGraph<'a>>,
     replay: CudaGraph<'a>,
     seed: CudaGraph<'a>,
     pull: CudaGraph<'a>,
@@ -44,6 +45,7 @@ struct Work {
     forces: Ptr,
     obs: Ptr,
     slope: Ptr,
+    cost: Option<Ptr>,
     motor: Ptr,
     loss: Ptr,
     norms: Ptr,
@@ -54,11 +56,10 @@ impl<'a> Session<'a, '_> {
     pub(super) fn capture(
         &self,
         pool: &mut Pool<'_>,
-        words: usize,
+        checkpoints: &Checkpoints,
         cache_products: bool,
     ) -> Result<Rollout<'a>> {
         let n = self.t.n;
-        let stride = u32::try_from(4 * words * 4 * n as usize)?;
         let saved = Checkpoint {
             slot: pool.bytes(8)?,
             input: self.physics.frames[0].x,
@@ -66,29 +67,35 @@ impl<'a> Session<'a, '_> {
             observation: None,
             status: self.physics.status,
         };
-        let mut actor = Pass::new(pool, self.actor, n)?;
-        if cache_products {
-            actor.cache_products(pool, self.actor, self.t.clock, H)?;
-        }
+        let window = cache_products.then_some((self.t.clock, H));
+        let actor = Pass::frozen(pool, self.actor, n, self.m.fit, window)?;
         let w = Work {
             saved,
-            stride,
-            base: pool.bytes(stride as usize * H as usize)?,
+            stride: checkpoints.stride,
+            base: checkpoints.base,
             actor,
-            critic: Pass::new(pool, self.critic, n)?,
+            critic: Pass::frozen(pool, self.critic, n, self.m.fit, None)?,
             forces: pool.rows(320 * 4)?,
             obs: pool.rows(918 * 4)?,
             slope: pool.rows(918 * 4)?,
+            cost: self
+                .driver
+                .has_function(self.m.task, "carry_cost_pull")?
+                .then(|| pool.rows(4 * 142 * H as usize))
+                .transpose()?,
             motor: pool.rows(29 * 4)?,
             loss: pool.rows(29 * 4)?,
             norms: pool.rows(4)?,
             projection: pool.bytes(PROJECTION)?,
         };
         let mut ops = Vec::new();
-        self.physics
-            .append_step(&mut ops, Rule::Exact, true, Some(saved))?;
-        self.physics
-            .append_box_loads(&mut ops, w.forces, Some(saved))?;
+        self.physics.append_step_with_loads(
+            &mut ops,
+            Rule::Exact,
+            true,
+            Some(saved),
+            Some(w.forces),
+        )?;
         let step = self.physics.capture(&ops)?;
         ops.clear();
         self.physics
@@ -99,6 +106,7 @@ impl<'a> Session<'a, '_> {
             evaluate: self.forward(&w, true)?,
             step,
             record: self.record(&w)?,
+            cost: w.cost.map(|cost| self.cost_pull(cost)).transpose()?,
             replay: self.replay(&w)?,
             seed: self.seed(&w)?,
             pull,
@@ -177,6 +185,18 @@ impl<'a> Session<'a, '_> {
         p.capture(self.blas)
     }
 
+    fn cost_pull(&self, cost: Ptr) -> Result<CudaGraph<'a>> {
+        let n = self.t.n;
+        let mut p = Plan::new(self.driver, self.m.task);
+        p.map_worlds(
+            "carry_cost_pull",
+            n * H,
+            self.t.task_block,
+            vec![A(self.t.ptr), U(n), U(n * H), A(cost)],
+        )?;
+        p.capture(self.blas)
+    }
+
     fn replay(&self, w: &Work) -> Result<CudaGraph<'a>> {
         let n = self.t.n;
         let mut p = Plan::new(self.driver, self.m.task);
@@ -232,20 +252,22 @@ impl<'a> Session<'a, '_> {
     fn seed(&self, w: &Work) -> Result<CudaGraph<'a>> {
         let n = self.t.n;
         let mut p = Plan::new(self.driver, self.m.task);
-        p.map_worlds(
-            "carry_seed",
-            n,
-            self.t.task_block,
-            vec![
-                A(self.t.ptr),
-                U(n),
-                A(w.critic.prediction),
-                A(w.critic.input_bar),
-                A(w.slope),
-                A(self.physics.seed),
-                A(w.motor),
-            ],
-        )?;
+        let mut args = vec![
+            A(self.t.ptr),
+            U(n),
+            A(w.critic.prediction),
+            A(w.critic.input_bar),
+            A(w.slope),
+            A(self.physics.seed),
+            A(w.motor),
+        ];
+        let name = if let Some(cost) = w.cost {
+            args.push(A(cost));
+            "carry_seed_from_cost"
+        } else {
+            "carry_seed"
+        };
+        p.map_worlds(name, n, self.t.task_block, args)?;
         p.capture(self.blas)
     }
 
@@ -334,6 +356,9 @@ impl Rollout<'_> {
     }
 
     pub(super) fn reverse(&self) -> Result<()> {
+        if let Some(cost) = &self.cost {
+            enqueue(cost)?;
+        }
         for _ in 0..H {
             for graph in [&self.replay, &self.seed, &self.pull, &self.back] {
                 enqueue(graph)?;

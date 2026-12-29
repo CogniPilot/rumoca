@@ -39,6 +39,9 @@ pub struct CudaPairLaunch {
     pub pivot_band: u32,
     /// Unroll count inside a band. Changing it never reorders the pivots.
     pub pivot_unroll: u32,
+    /// Peel leading pivots when at most this many rows exceed one warp.
+    /// Zero keeps all excess rows in the trailing block.
+    pub max_peeled_rows: u32,
     /// Maximum rows owned by one lane per triangular tile. Zero uses
     /// the fixed strided assignment. Both orders preserve each cell's fold.
     pub triangle_rows: u32,
@@ -73,6 +76,7 @@ impl Default for CudaPairLaunch {
             order: None,
             pivot_band: 32,
             pivot_unroll: 2,
+            max_peeled_rows: 3,
             triangle_rows: 0,
             mass_product: MassProduct::Packed,
             jacobian_groups: 0,
@@ -125,6 +129,12 @@ impl CudaPairLaunch {
         if self.queue_batches > 32 {
             return Err(CodegenError::template(
                 "CUDA prefix queues support at most 32 batches before draining",
+            ));
+        }
+        // The cooperative factor accepts at most 41 rows and maps 32 to lanes.
+        if self.max_peeled_rows > 9 {
+            return Err(CodegenError::template(
+                "CUDA cooperative factors can peel at most 9 leading rows",
             ));
         }
         let valid = |[band, unroll]: [u32; 2]| {
@@ -242,6 +252,18 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(plan.validate().is_ok(), jacobian_groups <= 32);
+        }
+    }
+
+    #[test]
+    fn factor_peeling_keeps_the_narrow_default_and_bounds_the_prefix() {
+        let default: CudaPairLaunch = serde_json::from_str("{}").unwrap();
+        assert_eq!(default.max_peeled_rows, 3);
+        for width in [0, 1, 3, 4, 9, 10] {
+            let plan: CudaPairLaunch =
+                serde_json::from_value(serde_json::json!({"max_peeled_rows": width})).unwrap();
+            assert_eq!(plan.max_peeled_rows, width);
+            assert_eq!(plan.validate().is_ok(), width <= 9);
         }
     }
 

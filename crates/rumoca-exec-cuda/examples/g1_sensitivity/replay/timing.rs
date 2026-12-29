@@ -4,7 +4,7 @@
 //! Reuse the exact input, warm start, command and terminal seed from the replay gate.
 
 use super::{Batch, INPUT, OUTPUT, Result, Rule, TICKS};
-use crate::g1_plant::{Interval, checkpoint::checkpoint};
+use crate::{g1_plant::Interval, g1_sensitivity::checkpoint};
 use rumoca_exec_cuda::{CUmodule, CUstream, CudaDriver};
 
 const WARMUP: usize = 4;
