@@ -16,9 +16,7 @@
 
 use super::{AlgebraicProjectionModel, RuntimeSolveError, project_initial_variables_with_plan};
 
-const INITIAL_CONTINUATION_STEP: f64 = 0.125;
-const MIN_CONTINUATION_STEP: f64 = 1.0 / 16_384.0;
-const MAX_CONTINUATION_ATTEMPTS: usize = 256;
+use crate::numerics::continuation;
 
 /// Solve the initialization system while advancing `homotopy(actual,
 /// simplified)` from the simplified system (λ = 0) to the actual one (λ = 1).
@@ -55,35 +53,17 @@ where
         tol,
         max_iters,
     } = system;
-    let Some(lambda_index) = homotopy_parameter_index else {
-        if !plan.iterates_discretes {
-            // MLS 3.6 §8.6: ordinary runtime definitions still hold at
-            // initialization. This path has no coupled discrete iteration,
-            // but its dependents must set those definitions before projection
-            // or a later algebraic read can observe declaration seeds (#468).
-            continuation_dependents(y, p)?;
-            project_initial_variables_with_plan(model, y, p, t, plan, tol, None)?;
-            // A definition can read a state that projection just determined
-            // without the initial rows depending on that definition in turn.
-            return continuation_dependents(y, p);
-        }
-        // A planned row holds a discrete at its current value, so the
-        // projection and the discrete assignments alternate to their fixed
-        // point, exactly as each continuation step below does.
-        return project_with_discrete_iteration(
-            |y, p| project_initial_variables_with_plan(model, y, p, t, plan, tol, None),
-            &mut continuation_dependents,
-            (y, p),
-            max_iters,
-        );
-    };
-    let parameter_count = p.len();
-    if lambda_index >= parameter_count {
-        return Err(RuntimeSolveError::solve_ir(format!(
-            "initial homotopy parameter index {lambda_index} is outside {parameter_count} parameters"
-        )));
+    if homotopy_parameter_index.is_none() && !plan.iterates_discretes {
+        // MLS 3.6 §8.6: ordinary runtime definitions still hold at
+        // initialization. This path has no coupled discrete iteration,
+        // but its dependents must set those definitions before projection
+        // or a later algebraic read can observe declaration seeds (#468).
+        continuation_dependents(y, p)?;
+        project_initial_variables_with_plan(model, y, p, t, plan, tol, None)?;
+        // A definition can read a state that projection just determined
+        // without the initial rows depending on that definition in turn.
+        return continuation_dependents(y, p);
     }
-
     let mut solve_at_lambda = |y: &mut [f64], p: &mut [f64], steady| {
         project_with_discrete_iteration(
             |y, p| project_initial_variables_with_plan(model, y, p, t, plan, tol, steady),
@@ -93,6 +73,18 @@ where
         )
     };
 
+    let Some(lambda_index) = homotopy_parameter_index else {
+        return solve_at_lambda(y, p, None);
+    };
+    let parameter_count = p.len();
+    if lambda_index >= parameter_count {
+        return Err(RuntimeSolveError::solve_ir(format!(
+            "initial homotopy parameter index {lambda_index} is outside {parameter_count} parameters"
+        )));
+    }
+
+    let (initial_step, minimum, attempts) =
+        continuation::array_limits().expect("continuation limits");
     let original_y = y.to_vec();
     let original_p = p.to_vec();
     p[lambda_index] = 0.0;
@@ -113,25 +105,28 @@ where
                 p.copy_from_slice(&original_p);
             });
         }
-        return Err(continuation_error(0.0, INITIAL_CONTINUATION_STEP, source));
+        return Err(continuation_error(0.0, initial_step, source));
     }
 
     let mut accepted_lambda = 0.0;
-    let mut step = INITIAL_CONTINUATION_STEP;
+    let mut step = initial_step;
     let mut endpoint_rejected = false;
-    for _ in 0..MAX_CONTINUATION_ATTEMPTS {
-        if accepted_lambda == 1.0 {
-            p[lambda_index] = 1.0;
-            return Ok(());
-        }
-        let candidate_lambda = f64::min(1.0, accepted_lambda + step);
+    for _ in 0..attempts {
+        let candidate_lambda =
+            continuation::array_propose(accepted_lambda, step).expect("continuation trial");
         let checkpoint = y.to_vec();
         let checkpoint_p = p.to_vec();
         p[lambda_index] = candidate_lambda;
         match solve_at_lambda(y, p, None) {
             Ok(()) => {
                 accepted_lambda = candidate_lambda;
-                step = next_step(accepted_lambda, step, endpoint_rejected);
+                if accepted_lambda == 1.0 {
+                    p[lambda_index] = accepted_lambda;
+                    return Ok(());
+                }
+                step =
+                    continuation::array_advance(accepted_lambda, step, endpoint_rejected, minimum)
+                        .expect("accepted continuation step");
             }
             Err(source) => {
                 if matches!(&source, RuntimeSolveError::CompiledExecution { .. }) {
@@ -142,8 +137,10 @@ where
                 y.copy_from_slice(&checkpoint);
                 p.copy_from_slice(&checkpoint_p);
                 endpoint_rejected |= candidate_lambda == 1.0;
-                step *= 0.5;
-                if step < MIN_CONTINUATION_STEP {
+                let (reduced, exhausted) =
+                    continuation::array_retry(step, minimum).expect("rejected continuation step");
+                step = reduced;
+                if exhausted {
                     y.copy_from_slice(&original_y);
                     p.copy_from_slice(&original_p);
                     return Err(continuation_error(candidate_lambda, step, source));
@@ -155,23 +152,9 @@ where
     y.copy_from_slice(&original_y);
     p.copy_from_slice(&original_p);
     Err(RuntimeSolveError::solve_ir(format!(
-        "initial homotopy continuation exceeded {MAX_CONTINUATION_ATTEMPTS} attempts at \
+        "initial homotopy continuation exceeded {attempts} attempts at \
          lambda={accepted_lambda:.9} step={step:.3e}"
     )))
-}
-
-/// Following a rejected endpoint, grow the successful step from at most
-/// half the remaining interval. The usual 1.5 growth then leaves at least
-/// a quarter for the next solve. Reserve a full minimum step whenever two
-/// still fit, and always solve the actual system at λ = 1.
-fn next_step(accepted: f64, step: f64, endpoint_rejected: bool) -> f64 {
-    let remaining = 1.0 - accepted;
-    let (base, limit) = if endpoint_rejected && remaining >= 2.0 * MIN_CONTINUATION_STEP {
-        (step.min(remaining * 0.5), remaining - MIN_CONTINUATION_STEP)
-    } else {
-        (step, remaining)
-    };
-    (base * 1.5).max(MIN_CONTINUATION_STEP).min(limit)
 }
 
 /// Alternate `project` with the discrete assignments `dependents` until the
@@ -525,7 +508,10 @@ mod tests {
 
     #[test]
     fn guarded_growth_reserves_a_final_step_and_preserves_small_steps() {
-        let min = MIN_CONTINUATION_STEP;
+        let (_, min, _) = continuation::array_limits().unwrap();
+        let next_step = |accepted, step, rejected| {
+            continuation::array_advance(accepted, step, rejected, min).unwrap()
+        };
         assert_eq!(next_step(0.5, 0.5, true), 0.375);
         assert_eq!(next_step(0.5, 0.125, true), 0.1875);
         assert_eq!(next_step(1.0 - 2.0 * min, 0.125, true), min);
@@ -539,6 +525,7 @@ mod tests {
         let mut y = [0.0];
         let mut p = [1.0];
         let mut accepted = 0.0;
+        let (_, min, _) = continuation::array_limits().unwrap();
         let mut attempts = 0;
         project_initial_variables_with_homotopy(
             super::super::InitialHomotopySystem {
@@ -554,7 +541,7 @@ mod tests {
             |_, p| {
                 let endpoint = p[0] == 1.0;
                 attempts += usize::from(endpoint);
-                if endpoint && 1.0 - accepted > 2.0 * MIN_CONTINUATION_STEP {
+                if endpoint && 1.0 - accepted > 2.0 * min {
                     return Err(RuntimeSolveError::solve_ir(
                         "endpoint outside convergence radius",
                     ));

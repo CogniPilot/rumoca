@@ -27,7 +27,30 @@ fn column(index: i64, rows: usize, columns: usize) -> Option<std::ops::Range<usi
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_0(
+pub(crate) fn array_accumulate(
+    v0: f64,
+    v1: f64,
+    v2: f64,
+) -> Option<f64> {
+    let mut v3: f64;
+    v3 = (v0 + (v1 * v2));
+    Some(v3)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_scale_entry(
+    v0: f64,
+    v1: f64,
+) -> Option<f64> {
+    let mut v2: f64;
+    v2 = (v0 * v1);
+    Some(v2)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+fn operation_2(
     (d0, d1): (usize, usize),
     v0: &[i64],
     v1: &[i64],
@@ -107,7 +130,7 @@ fn operation_0(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_1(
+fn operation_3(
     (d0, d1): (usize, usize),
     v0: &[f64],
     v1: i64,
@@ -143,13 +166,13 @@ fn operation_1(
         }
         v5[element((v11).checked_add(1i64)?, usize::try_from((i64::try_from(d1).ok()?).checked_add(1i64)?).ok()?)?] = v10;
     }
-    v2 = operation_0((usize::try_from((i64::try_from(d1).ok()?).checked_add(1i64)?).ok()?, usize::try_from((i64::try_from(d0).ok()?).checked_mul(i64::try_from(d1).ok()?)?).ok()?), v5.as_slice(), v6.as_slice())?;
+    v2 = operation_2((usize::try_from((i64::try_from(d1).ok()?).checked_add(1i64)?).ok()?, usize::try_from((i64::try_from(d0).ok()?).checked_mul(i64::try_from(d1).ok()?)?).ok()?), v5.as_slice(), v6.as_slice())?;
     Some(v2)
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_2(
+fn operation_4(
     (d0, d1): (usize, usize),
     v0: &[f64],
     v1: i64,
@@ -163,7 +186,7 @@ fn operation_2(
             break;
         }
         if (v0[column(v3, d0, d1)?][element((if (v1 == 0i64) { v3 } else { v1 }), d0)?] == f64::from_bits(0)) {
-            v2 = operation_1((d0, d1), v0, v1)?;
+            v2 = operation_3((d0, d1), v0, v1)?;
             break;
         }
     }
@@ -172,7 +195,7 @@ fn operation_2(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_3(
+fn operation_5(
     v0: f64,
 ) -> Option<bool> {
     let mut v1: bool;
@@ -194,7 +217,7 @@ pub(crate) fn array_prefer_pivot(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_5(
+fn operation_7(
     v0: f64,
     v1: f64,
 ) -> Option<f64> {
@@ -234,7 +257,7 @@ pub(crate) fn array_factor(
     v4 = i64::try_from(d0).ok()?;
     if usize::try_from(v4).ok()? != d0 { return None; }
     v2.fill(0i64);
-    v3 = operation_2((d0, d0), v0, 0i64)?;
+    v3 = operation_4((d0, d0), v0, 0i64)?;
     for offset in 0i64..v4 {
         let v10 = offset + 1i64;
         if (!v3) {
@@ -242,11 +265,11 @@ pub(crate) fn array_factor(
         }
         v5 = v10;
         v6 = v0[column(v10, d0, d0)?][element(v10, d0)?];
-        v3 = operation_3(v6)?;
+        v3 = operation_5(v6)?;
         for offset in ((v10).checked_add(1i64)?).checked_sub(1i64)?..v4 {
             let v11 = offset + 1i64;
             v7 = v0[column(v10, d0, d0)?][element(v11, d0)?];
-            v3 = (v3 && operation_3(v7)?);
+            v3 = (v3 && operation_5(v7)?);
             if array_prefer_pivot(v7, v6, false)? {
                 v5 = v11;
                 v6 = v7;
@@ -267,12 +290,12 @@ pub(crate) fn array_factor(
         }
         for offset in ((v10).checked_add(1i64)?).checked_sub(1i64)?..v4 {
             let v13 = offset + 1i64;
-            v0[column(v10, d0, d0)?][element(v13, d0)?] = operation_5(v0[column(v10, d0, d0)?][element(v13, d0)?], v6)?;
+            v0[column(v10, d0, d0)?][element(v13, d0)?] = operation_7(v0[column(v10, d0, d0)?][element(v13, d0)?], v6)?;
         }
         for offset in ((v10).checked_add(1i64)?).checked_sub(1i64)?..v4 {
             let v14 = offset + 1i64;
             v9 = v0[column(v14, d0, d0)?][element(v10, d0)?];
-            if (!operation_3(v9)?) {
+            if (!operation_5(v9)?) {
                 v3 = false;
                 break;
             }
@@ -340,19 +363,7 @@ pub(crate) fn array_solve(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_10(
-    v0: f64,
-    v1: f64,
-    v2: f64,
-) -> Option<f64> {
-    let mut v3: f64;
-    v3 = (v0 + (v1 * v2));
-    Some(v3)
-}
-
-#[allow(unused_parens, unused_mut, unused_variables)]
-#[inline]
-fn operation_11(
+fn operation_12(
     v0: [f64; 8usize],
     v1: [f64; 8usize],
     v2: [f64; 8usize],
@@ -361,14 +372,14 @@ fn operation_11(
     v3 = v0;
     for offset in 0i64..8i64 {
         let v4 = offset + 1i64;
-        v3[element(v4, 8usize)?] = operation_10(v3[element(v4, 8usize)?], v1[element(v4, 8usize)?], v2[element(v4, 8usize)?])?;
+        v3[element(v4, 8usize)?] = array_accumulate(v3[element(v4, 8usize)?], v1[element(v4, 8usize)?], v2[element(v4, 8usize)?])?;
     }
     Some(v3)
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_12(
+fn operation_13(
     v0: [f64; 8usize],
 ) -> Option<f64> {
     let mut v1: f64;
@@ -402,11 +413,11 @@ pub(crate) fn array_dot_from(
         for offset in 0i64..v6 {
             let v7 = offset + 1i64;
             v5 = ((v2).checked_sub(1i64)?).checked_add(((v7).checked_sub(1i64)?).checked_mul(8i64)?)?;
-            v4 = operation_11(v4, <[f64; 8usize]>::try_from(v0.get(usize::try_from((v5).checked_add(1i64)?).ok()?.checked_sub(1)?..usize::try_from((v5).checked_add(8i64)?).ok()?)?).ok()?, <[f64; 8usize]>::try_from(v1.get(usize::try_from((v5).checked_add(1i64)?).ok()?.checked_sub(1)?..usize::try_from((v5).checked_add(8i64)?).ok()?)?).ok()?)?;
+            v4 = operation_12(v4, <[f64; 8usize]>::try_from(v0.get(usize::try_from((v5).checked_add(1i64)?).ok()?.checked_sub(1)?..usize::try_from((v5).checked_add(8i64)?).ok()?)?).ok()?, <[f64; 8usize]>::try_from(v1.get(usize::try_from((v5).checked_add(1i64)?).ok()?.checked_sub(1)?..usize::try_from((v5).checked_add(8i64)?).ok()?)?).ok()?)?;
         }
-        v3 = operation_12(v4)?;
+        v3 = operation_13(v4)?;
         for v8 in (v2).checked_add((v6).checked_mul(8i64)?)?..=i64::try_from(d0).ok()? {
-            v3 = operation_10(v3, v0[element(v8, d0)?], v1[element(v8, d0)?])?;
+            v3 = array_accumulate(v3, v0[element(v8, d0)?], v1[element(v8, d0)?])?;
         }
     }
     Some(v3)
@@ -442,7 +453,7 @@ pub(crate) fn array_multiply(
         let v3 = offset + 1i64;
         for offset in 0i64..i64::try_from(d0).ok()? {
             let v4 = offset + 1i64;
-            v2[element(v4, d0)?] = operation_10(v2[element(v4, d0)?], v0[column(v3, d0, d1)?][element(v4, d0)?], v1[element(v3, d1)?])?;
+            v2[element(v4, d0)?] = array_accumulate(v2[element(v4, d0)?], v0[column(v3, d0, d1)?][element(v4, d0)?], v1[element(v3, d1)?])?;
         }
     }
     Some(())
@@ -450,7 +461,7 @@ pub(crate) fn array_multiply(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_16(
+fn operation_17(
     (d0, d1): (usize, usize),
     v0: &[f64],
     v1: i64,
@@ -476,7 +487,7 @@ fn operation_16(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_17(
+fn operation_18(
     v0: f64,
     v1: f64,
 ) -> Option<[f64; 2usize]> {
@@ -489,7 +500,7 @@ fn operation_17(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_18(
+fn operation_19(
     v0: f64,
     v1: f64,
 ) -> Option<[f64; 2usize]> {
@@ -502,7 +513,7 @@ fn operation_18(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_19(
+fn operation_20(
     v0: f64,
     v1: f64,
     v2: [f64; 2usize],
@@ -534,7 +545,7 @@ pub(crate) fn array_qr_pivots(
     v1.fill(f64::from_bits(0));
     for offset in 0i64..(v3).min(v4) {
         let v10 = offset + 1i64;
-        v5 = operation_16((d0, d1), v0, v10)?;
+        v5 = operation_17((d0, d1), v0, v10)?;
         if (v5 != v10) {
             for offset in 0i64..v3 {
                 let v11 = offset + 1i64;
@@ -543,10 +554,10 @@ pub(crate) fn array_qr_pivots(
                 v0[column(v5, d0, d1)?][element(v11, d0)?] = v6;
             }
         }
-        v7 = operation_17(v0[column(v10, d0, d1)?][element(v10, d0)?], array_dot_from(d0, &v0[column(v10, d0, d1)?], &v0[column(v10, d0, d1)?], v10)?)?;
+        v7 = operation_18(v0[column(v10, d0, d1)?][element(v10, d0)?], array_dot_from(d0, &v0[column(v10, d0, d1)?], &v0[column(v10, d0, d1)?], v10)?)?;
         v1[element(v10, d0.min(d1))?] = (v7[element(1i64, 2usize)?]).abs();
         if (v7[element(2i64, 2usize)?] != f64::from_bits(0)) {
-            v0[column(v10, d0, d1)?][element(v10, d0)?] = operation_10(v0[column(v10, d0, d1)?][element(v10, d0)?], f64::from_bits(4607182418800017408), v7[element(1i64, 2usize)?])?;
+            v0[column(v10, d0, d1)?][element(v10, d0)?] = array_accumulate(v0[column(v10, d0, d1)?][element(v10, d0)?], f64::from_bits(4607182418800017408), v7[element(1i64, 2usize)?])?;
             for v12 in v10..=v3 {
                 v0[column(v10, d0, d1)?][element(v12, d0)?] = array_normalize(v0[column(v10, d0, d1)?][element(v12, d0)?], v7[element(2i64, 2usize)?])?;
             }
@@ -556,9 +567,9 @@ pub(crate) fn array_qr_pivots(
             }
             for offset in ((v10).checked_add(1i64)?).checked_sub(1i64)?..v4 {
                 let v14 = offset + 1i64;
-                v9 = operation_18(v7[element(1i64, 2usize)?], array_dot_from(d0, &v0[column(v10, d0, d1)?], &v0[column(v14, d0, d1)?], v10)?)?;
+                v9 = operation_19(v7[element(1i64, 2usize)?], array_dot_from(d0, &v0[column(v10, d0, d1)?], &v0[column(v14, d0, d1)?], v10)?)?;
                 for v15 in v10..=v3 {
-                    v0[column(v14, d0, d1)?][element(v15, d0)?] = operation_19(v0[column(v14, d0, d1)?][element(v15, d0)?], v0[column(v10, d0, d1)?][element(v15, d0)?], v9)?;
+                    v0[column(v14, d0, d1)?][element(v15, d0)?] = operation_20(v0[column(v14, d0, d1)?][element(v15, d0)?], v0[column(v10, d0, d1)?][element(v15, d0)?], v9)?;
                 }
             }
         }
@@ -568,7 +579,7 @@ pub(crate) fn array_qr_pivots(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_21(
+fn operation_22(
     (d0, d1): (usize, usize),
     v0: &[f64],
 ) -> Option<f64> {
@@ -595,7 +606,7 @@ pub(crate) fn array_low_line(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_23(
+fn operation_24(
     (d0, d1): (usize, usize),
     v0: &[f64],
     v1: i64,
@@ -619,11 +630,11 @@ pub(crate) fn array_has_low_lines(
     if v0.len() != d0.checked_mul(d1)? { return None; }
     let mut v1: bool;
     let mut v2: f64;
-    v2 = operation_21((d0, d1), v0)?;
+    v2 = operation_22((d0, d1), v0)?;
     v1 = false;
     for offset in 0i64..i64::try_from(d0).ok()? {
         let v3 = offset + 1i64;
-        if array_low_line(operation_23((d0, d1), v0, v3)?, v2)? {
+        if array_low_line(operation_24((d0, d1), v0, v3)?, v2)? {
             v1 = true;
             break;
         }
@@ -660,17 +671,6 @@ pub(crate) fn array_line_scale(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_26(
-    v0: f64,
-    v1: f64,
-) -> Option<f64> {
-    let mut v2: f64;
-    v2 = (v0 * v1);
-    Some(v2)
-}
-
-#[allow(unused_parens, unused_mut, unused_variables)]
-#[inline]
 pub(crate) fn array_weights(
     (d0, d1): (usize, usize),
     v0: &[f64],
@@ -703,17 +703,17 @@ pub(crate) fn array_weights(
             v1[column(v12, d0, d1)?][element(v13, d0)?] = array_normalize(v1[column(v12, d0, d1)?][element(v13, d0)?], v2)?;
         }
     }
-    v9 = operation_21((d0, d1), v0)?;
+    v9 = operation_22((d0, d1), v0)?;
     for offset in 0i64..v7 {
         let v14 = offset + 1i64;
-        v10 = operation_23((d0, d1), v0, v14)?;
-        v11 = rumoca_real_max(v10, operation_23((d0, d1), v1, v14)?);
+        v10 = operation_24((d0, d1), v0, v14)?;
+        v11 = rumoca_real_max(v10, operation_24((d0, d1), v1, v14)?);
         if (array_low_line(v10, v9)? && (v11 < v9)) {
             v3[element(v14, d0)?] = array_line_scale(v11, v9, true)?;
             v6 = (v6 || (v3[element(v14, d0)?] != f64::from_bits(4607182418800017408)));
             for offset in 0i64..v8 {
                 let v15 = offset + 1i64;
-                v1[column(v15, d0, d1)?][element(v14, d0)?] = operation_26(v1[column(v15, d0, d1)?][element(v14, d0)?], v3[element(v14, d0)?])?;
+                v1[column(v15, d0, d1)?][element(v14, d0)?] = array_scale_entry(v1[column(v15, d0, d1)?][element(v14, d0)?], v3[element(v14, d0)?])?;
             }
         }
     }
@@ -722,10 +722,10 @@ pub(crate) fn array_weights(
         v4[element(v16, d1)?] = array_norm_from(d0, &v1[column(v16, d0, d1)?], 1i64)?;
         for offset in 0i64..v7 {
             let v17 = offset + 1i64;
-            v1[column(v16, d0, d1)?][element(v17, d0)?] = operation_26(v0[column(v16, d0, d1)?][element(v17, d0)?], v3[element(v17, d0)?])?;
+            v1[column(v16, d0, d1)?][element(v17, d0)?] = array_scale_entry(v0[column(v16, d0, d1)?][element(v17, d0)?], v3[element(v17, d0)?])?;
         }
     }
-    v9 = operation_21((d0, d1), v1)?;
+    v9 = operation_22((d0, d1), v1)?;
     for offset in 0i64..v8 {
         let v18 = offset + 1i64;
         v10 = array_norm_from(d0, &v1[column(v18, d0, d1)?], 1i64)?;
@@ -831,7 +831,7 @@ fn operation_31(
     let a4 = v4;
     operation_30((d0, d1), v0, v1, a2, a3, a4)?;
     v10 = array_norm_from(d0, &v0[column(v4, d0, d1)?], 1i64)?;
-    v8 = operation_3(v10)?;
+    v8 = operation_5(v10)?;
     v9 = (v8 && (v10 > v5));
     if v9 {
         for offset in 0i64..i64::try_from(d0).ok()? {
@@ -1023,7 +1023,7 @@ fn operation_36(
     let mut v17 = vec![0.0_f64; d1];
     v9 = i64::try_from(d0).ok()?;
     v10 = i64::try_from(d1).ok()?;
-    v14 = operation_28((v9 as f64), (v10 as f64), v4, operation_21((d0, d1), v0)?)?;
+    v14 = operation_28((v9 as f64), (v10 as f64), v4, operation_22((d0, d1), v0)?)?;
     if usize::try_from(v10).ok()? != d1 { return None; }
     v17.fill(f64::from_bits(0));
     if usize::try_from(v10).ok()? != d1 { return None; }
@@ -1033,7 +1033,7 @@ fn operation_36(
     v15.fill(false);
     for offset in 0i64..v10 {
         let v18 = offset + 1i64;
-        v17[element(v18, d1)?] = operation_26(v14, v1[element(v18, d1)?])?;
+        v17[element(v18, d1)?] = array_scale_entry(v14, v1[element(v18, d1)?])?;
         for offset in 0i64..v9 {
             let v19 = offset + 1i64;
             v15[column(v18, d0, d1)?][element(v19, d0)?] = (v0[column(v18, d0, d1)?][element(v19, d0)?] != f64::from_bits(0));
@@ -1163,7 +1163,7 @@ fn operation_38(
     v4 = (v6 == v5);
     if (v4 && (v5 > 0i64)) {
         array_qr_pivots((d0, d0), &mut v7, &mut v8)?;
-        v9 = operation_26(operation_28((v5 as f64), (v5 as f64), v3, f64::from_bits(4607182418800017408))?, v8[element(1i64, d0.min(d0))?])?;
+        v9 = array_scale_entry(operation_28((v5 as f64), (v5 as f64), v3, f64::from_bits(4607182418800017408))?, v8[element(1i64, d0.min(d0))?])?;
         for offset in 0i64..v5 {
             let v12 = offset + 1i64;
             v4 = (v8[element(v12, d0.min(d0))?] > v9);
@@ -1240,7 +1240,7 @@ pub(crate) fn array_correction_rhs(
     if v1.len() != d0 { return None; }
     for offset in 0i64..i64::try_from(d0).ok()? {
         let v3 = offset + 1i64;
-        v0[element(v3, d0)?] = operation_26((-v0[element(v3, d0)?]), v1[element(v3, d0)?])?;
+        v0[element(v3, d0)?] = array_scale_entry((-v0[element(v3, d0)?]), v1[element(v3, d0)?])?;
     }
     Some(())
 }
@@ -1276,7 +1276,7 @@ fn operation_42(
     let mut v1: f64;
     v1 = f64::from_bits(0);
     if ((i64::try_from(d0).ok()? > 0i64) && (i64::try_from(d1).ok()? > 0i64)) {
-        v1 = array_norm_from(d0, &v0[column(operation_16((d0, d1), v0, 1i64)?, d0, d1)?], 1i64)?;
+        v1 = array_norm_from(d0, &v0[column(operation_17((d0, d1), v0, 1i64)?, d0, d1)?], 1i64)?;
     }
     Some(v1)
 }
@@ -1304,7 +1304,7 @@ pub(crate) fn array_conditioning(
             let v7 = offset + 1i64;
             v6 = rumoca_real_min(v6, v1[element(v7, d2)?]);
         }
-        if ((v5 > f64::from_bits(0)) && operation_3(v6)?) {
+        if ((v5 > f64::from_bits(0)) && operation_5(v6)?) {
             v3 = array_normalize(v6, v5)?;
         }
     }
@@ -1317,7 +1317,7 @@ fn operation_44(
     v0: f64,
 ) -> Option<bool> {
     let mut v1: bool;
-    v1 = ((v0 >= f64::from_bits(4503599627370496)) && operation_3(v0)?);
+    v1 = ((v0 >= f64::from_bits(4503599627370496)) && operation_5(v0)?);
     Some(v1)
 }
 
@@ -1618,10 +1618,10 @@ pub(crate) fn array_factor_with_rows(
     for offset in 0i64..v8 {
         let v11 = offset + 1i64;
         v5[element(v11, d1)?] = array_dot_from(d0, &v0[column(v11, d0, d1)?], &v0[column(v11, d0, d1)?], 1i64)?;
-        if (!operation_3(v5[element(v11, d1)?])?) {
+        if (!operation_5(v5[element(v11, d1)?])?) {
             for offset in 0i64..v7 {
                 let v12 = offset + 1i64;
-                v6 = (v6 && operation_3(v0[column(v11, d0, d1)?][element(v12, d0)?])?);
+                v6 = (v6 && operation_5(v0[column(v11, d0, d1)?][element(v12, d0)?])?);
             }
         }
     }
@@ -1632,7 +1632,7 @@ pub(crate) fn array_factor_with_rows(
                 let v13 = offset + 1i64;
                 for offset in 0i64..v7 {
                     let v14 = offset + 1i64;
-                    v0[column(v13, d0, d1)?][element(v14, d0)?] = operation_26(v0[column(v13, d0, d1)?][element(v14, d0)?], v9)?;
+                    v0[column(v13, d0, d1)?][element(v14, d0)?] = array_scale_entry(v0[column(v13, d0, d1)?][element(v14, d0)?], v9)?;
                 }
                 v5[element(v13, d1)?] = array_dot_from(d0, &v0[column(v13, d0, d1)?], &v0[column(v13, d0, d1)?], 1i64)?;
             }
@@ -1643,11 +1643,11 @@ pub(crate) fn array_factor_with_rows(
             let v15 = offset + 1i64;
             for offset in 0i64..i64::try_from(d2).ok()? {
                 let v16 = offset + 1i64;
-                v6 = (v6 && operation_3(v1[column(v15, d2, d1)?][element(v16, d2)?])?);
+                v6 = (v6 && operation_5(v1[column(v15, d2, d1)?][element(v16, d2)?])?);
             }
             v10 = operation_46(d0, &v0[column(v15, d0, d1)?], v5[element(v15, d1)?])?;
             v5[element(v15, d1)?] = array_normalize(v10, v9)?;
-            if (!operation_3(v5[element(v15, d1)?])?) {
+            if (!operation_5(v5[element(v15, d1)?])?) {
                 v6 = false;
             } else if (v5[element(v15, d1)?] != f64::from_bits(0)) {
                 for offset in 0i64..v7 {
@@ -1720,7 +1720,7 @@ pub(crate) fn array_solve_projected(
     let mut v6: f64;
     if usize::try_from(i64::try_from(d0).ok()?).ok()? != d0 { return None; }
     v4.fill(f64::from_bits(0));
-    v5 = (operation_3(v3)? && (v3 >= f64::from_bits(0)));
+    v5 = (operation_5(v3)? && (v3 >= f64::from_bits(0)));
     if v5 {
         for offset in 0i64..i64::try_from(d1).ok()? {
             let v7 = offset + 1i64;
@@ -1728,7 +1728,7 @@ pub(crate) fn array_solve_projected(
             if (v6 != f64::from_bits(0)) {
                 for offset in 0i64..i64::try_from(d0).ok()? {
                     let v8 = offset + 1i64;
-                    v4[element(v8, d0)?] = operation_10(v4[element(v8, d0)?], v6, v0[column(v7, d0, d1)?][element(v8, d0)?])?;
+                    v4[element(v8, d0)?] = array_accumulate(v4[element(v8, d0)?], v6, v0[column(v7, d0, d1)?][element(v8, d0)?])?;
                 }
             }
         }
@@ -1868,7 +1868,7 @@ pub(crate) fn array_direction(
             for offset in 0i64..v4 {
                 let v12 = offset + 1i64;
                 if (v12 != v1) {
-                    v7 = operation_10(v7, v0[column(v12, d0, d1)?][element(v11, d0)?], v0[column(v12, d0, d1)?][element(v11, d0)?])?;
+                    v7 = array_accumulate(v7, v0[column(v12, d0, d1)?][element(v11, d0)?], v0[column(v12, d0, d1)?][element(v11, d0)?])?;
                 }
             }
             if (v7 < v8) {
@@ -1907,7 +1907,7 @@ pub(crate) fn array_ordered_row_dot(
     v3 = (-f64::from_bits(0));
     for offset in 0i64..i64::try_from(d1).ok()? {
         let v4 = offset + 1i64;
-        v3 = operation_10(v3, v0[element(v2, d0)? + element(v4, d1)? * d0], v1[element(v4, d1)?])?;
+        v3 = array_accumulate(v3, v0[element(v2, d0)? + element(v4, d1)? * d0], v1[element(v4, d1)?])?;
     }
     Some(v3)
 }
@@ -1937,7 +1937,7 @@ fn operation_65(
     let mut v5: [f64; 8usize];
     if usize::try_from(8i64).ok()? != 8usize { return None; }
     v5 = [v3; 8usize];
-    v4 = operation_11(v0, <[f64; 8usize]>::try_from(v1.get(usize::try_from(v2).ok()?.checked_sub(1)?..usize::try_from((v2).checked_add(7i64)?).ok()?)?).ok()?, v5)?;
+    v4 = operation_12(v0, <[f64; 8usize]>::try_from(v1.get(usize::try_from(v2).ok()?.checked_sub(1)?..usize::try_from((v2).checked_add(7i64)?).ok()?)?).ok()?, v5)?;
     Some(v4)
 }
 

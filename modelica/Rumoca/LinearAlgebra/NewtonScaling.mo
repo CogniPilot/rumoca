@@ -300,6 +300,18 @@ public
     end if;
   end backtrack;
 
+  function progress "Accept a settled residual or a strict decrease above coordinate resolution"
+    input Real before;
+    input Real after;
+    input Real tolerance;
+    input Boolean atResolution;
+    output Boolean accepted;
+    output Boolean settled;
+  algorithm
+    settled := T.finite(after) and after <= abs(tolerance);
+    accepted := settled or (T.finite(after) and not atResolution and after < before);
+  end progress;
+
   function sufficientDecrease "Require a fractional decrease proportional to the step"
     input Real before;
     input Real after;

@@ -11,6 +11,8 @@ pub(crate) mod bdf;
 #[allow(clippy::double_parens, clippy::assign_op_pattern, clippy::too_many_arguments)]
 #[rustfmt::skip]
 pub(crate) mod bdf_startup;
+#[rustfmt::skip]
+pub(crate) mod continuation;
 // SPEC_0021: Exception - retain the operator grouping and assignments emitted from Modelica.
 #[allow(clippy::double_parens, clippy::assign_op_pattern, clippy::excessive_nesting)]
 #[rustfmt::skip]

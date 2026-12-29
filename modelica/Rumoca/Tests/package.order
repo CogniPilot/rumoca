@@ -18,6 +18,7 @@ FixedStepTests
 DifferenceGridTests
 BDFTests
 BDFStartupTests
+ContinuationTests
 BodyOrientationTests
 DifferentialEquationTests
 PackedLinearAlgebraTests

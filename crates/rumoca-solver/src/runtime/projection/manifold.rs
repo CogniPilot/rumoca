@@ -535,11 +535,12 @@ fn project_manifold_block<M: ManifoldProjectionModel>(
                 .map(|&row| full_residual[row])
                 .collect::<Vec<_>>();
             let after = scaled_residual_norm(&after_residual, &row_scales);
-            if after.is_finite() && (after <= tol.abs() || (!at_resolution && after < before)) {
+            let (accepted, settled) = super::trial_progress(before, after, tol, at_resolution);
+            if accepted {
                 trial.commit();
                 return Ok(ProjectionBlockUpdate {
                     changed: true,
-                    settled: after <= tol.abs(),
+                    settled,
                 });
             }
         }

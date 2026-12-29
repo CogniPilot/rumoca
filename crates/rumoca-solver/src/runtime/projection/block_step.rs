@@ -150,11 +150,25 @@ pub(super) fn propose_from_saved<'a>(
     }
 }
 
-pub(super) fn trial_coordinate(origin: f64, alpha: f64, correction: f64) -> (f64, bool, bool) {
+pub(in crate::runtime) fn trial_coordinate(
+    origin: f64,
+    alpha: f64,
+    correction: f64,
+) -> (f64, bool, bool) {
     kernels::array_trial(origin, alpha, correction).expect("scalar trial coordinate")
 }
 
-pub(super) fn halve(alpha: f64) -> f64 {
+/// Whether to retain the trial and whether the residual already meets tolerance.
+pub(in crate::runtime) fn trial_progress(
+    before: f64,
+    after: f64,
+    tolerance: f64,
+    at_resolution: bool,
+) -> (bool, bool) {
+    kernels::array_progress(before, after, tolerance, at_resolution).expect("scalar line search")
+}
+
+pub(in crate::runtime) fn halve(alpha: f64) -> f64 {
     kernels::array_halve(alpha).expect("scalar step fraction")
 }
 

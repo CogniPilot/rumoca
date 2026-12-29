@@ -117,12 +117,14 @@ fn session(root: &Path) -> Session {
         "DifferentialEquations/ExponentialStart.mo",
         "DifferentialEquations/MethodSelection.mo",
         "DifferentialEquations/PseudoTransient.mo",
+        "DifferentialEquations/Continuation.mo",
         "Tests/package.mo",
         "Tests/ArrayKernelTests.mo",
         "Tests/DormandPrinceTests.mo",
         "Tests/DifferenceGridTests.mo",
         "Tests/BDFTests.mo",
         "Tests/BDFStartupTests.mo",
+        "Tests/ContinuationTests.mo",
         "Tests/AffineEliminationTests.mo",
         "Tests/NewtonScalingTests.mo",
         "Tests/GMRESTests.mo",
@@ -343,6 +345,14 @@ const RK45: &[(&str, &str)] = &[
 ];
 
 const LINEAR_ALGEBRA: &[(&str, &str)] = &[
+    (
+        "Rumoca.LinearAlgebra.Transformations.accumulate",
+        "accumulate",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Transformations.scaleEntry",
+        "scale_entry",
+    ),
     ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
     ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
     ("Rumoca.LinearAlgebra.ColumnOperations.dotFrom", "dot_from"),
@@ -454,6 +464,7 @@ const AFFINE: &[(&str, &str)] = &[
 ];
 
 const NEWTON_SCALING: &[(&str, &str)] = &[
+    ("Rumoca.LinearAlgebra.NewtonScaling.progress", "progress"),
     ("Rumoca.LinearAlgebra.NewtonScaling.effective", "effective"),
     (
         "Rumoca.LinearAlgebra.NewtonScaling.coordinate",
@@ -623,6 +634,23 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
         update(&root.join(path), &source, write);
     }
     for (model, path, entries, workspaces) in [
+        (
+            "Rumoca.Tests.ContinuationTests",
+            "crates/rumoca-solver/src/numerics/continuation.rs",
+            &[
+                ("Rumoca.DifferentialEquations.Continuation.limits", "limits"),
+                (
+                    "Rumoca.DifferentialEquations.Continuation.propose",
+                    "propose",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.Continuation.advance",
+                    "advance",
+                ),
+                ("Rumoca.DifferentialEquations.Continuation.retry", "retry"),
+            ][..],
+            &[][..],
+        ),
         (
             "Rumoca.Tests.GMRESTests",
             "crates/rumoca-solver/src/numerics/gmres.rs",

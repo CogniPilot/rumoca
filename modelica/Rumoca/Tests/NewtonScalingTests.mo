@@ -61,10 +61,16 @@ model NewtonScalingTests "Scaled Newton corrections, stopping tests and row cert
     output Boolean ok;
   protected
     Real alpha, nextAlpha, value;
-    Boolean retry, valid, changed;
+    Boolean retry, valid, changed, accepted, settled;
   algorithm
     alpha := S.initialFraction({0.0,-4.0},{8.0,8.0},{a,-1.0},0.25);
     ok := alpha == 0.0625;
+    (accepted,settled) := S.progress(a,1,0.25,false);
+    ok := ok and accepted and not settled;
+    (accepted,settled) := S.progress(a,1,0.25,true);
+    ok := ok and not accepted and not settled;
+    (accepted,settled) := S.progress(a,0.25,0.25,true);
+    ok := ok and accepted and settled;
     alpha := S.initialFraction({4.0,0.0},{-8.0,0.0},{1.0,1.0},0.25);
     ok := ok and alpha == 0.125;
     (value,valid,changed) := S.trial(4.0,alpha,-8.0);

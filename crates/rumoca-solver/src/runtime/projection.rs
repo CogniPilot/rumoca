@@ -37,6 +37,7 @@ use block_step::algebraic_step_at_resolution;
 use block_step::{
     BlockTrial, TrialMotion, block_values_changed, next_scaled_backtrack, restore_block_values,
 };
+pub(super) use block_step::{halve, trial_coordinate, trial_progress};
 use converged_correction::ConvergedCorrection;
 #[cfg(test)]
 use initial::project_initial_block;
@@ -50,11 +51,11 @@ pub(crate) use initial_directions::{InitialDirections, InitialProductSink};
 use scaling::{
     OriginRowScales, algebraic_block_measures, algebraic_block_scales, algebraic_plan_row_scales,
     fallback_targets, initial_block_coordinate_scales, initial_block_row_scales,
-    initial_residual_scales, jacobian_row_scales, model_variable_scale,
-    origin_bounded_residual_converged, scaled_residual_converged, scaled_residual_norm,
-    scaled_tolerance,
+    initial_residual_scales, model_variable_scale, origin_bounded_residual_converged,
+    scaled_residual_converged, scaled_tolerance,
 };
 pub(crate) use scaling::{ScaledNewtonSystem, scaled_newton_delta, scaled_newton_delta_with_cache};
+pub(super) use scaling::{jacobian_row_scales, scaled_residual_norm, valid_variable_scale};
 pub(crate) use scaling::{scaled_newton_delta_issued_torn, scaled_newton_delta_with_tearing};
 use singleton::{SingletonAssignmentStep, initial_row_target_name, singleton_assignment_improves};
 pub(crate) use sparse_newton::SparseNewtonCache;

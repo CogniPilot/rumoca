@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Tests;
 model ArrayKernelTests "Exercise dimension-generic linear algebra through its ordinary Modelica API"
+  import T = Rumoca.LinearAlgebra.Transformations;
   function checkPivotedLU
     import LU = Rumoca.LinearAlgebra.ColumnLU;
     input Real a;
@@ -249,6 +250,7 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
   Boolean scalingOK = checkScaling(x);
   Boolean basisOK = checkBasis(x);
 equation
+  assert(T.accumulate(T.scaleEntry(3,2),-0.5,4) == 4, "Combine two weighted entries");
   assert(luOK, "Tied pivots, repeated right-hand sides and a singular matrix");
   assert(supportOK, "Require distinct supporting rows without imposing a pivot magnitude cutoff");
   assert(reductionOK, "Pivoted row reduction with simultaneous right-hand sides");

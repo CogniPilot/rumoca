@@ -39,7 +39,7 @@ pub(super) fn converged_above_floor(
     accepted.then_some(significant)
 }
 
-pub(super) fn scaled_residual_norm(residual: &[f64], scales: &[f64]) -> f64 {
+pub(in crate::runtime) fn scaled_residual_norm(residual: &[f64], scales: &[f64]) -> f64 {
     match kernels::array_residual_norm(residual.len(), residual, scales) {
         Some((norm, true)) => norm,
         _ => f64::INFINITY,
@@ -50,7 +50,7 @@ pub(super) fn scaled_tolerance(tol: f64, scale: f64) -> f64 {
     kernels::array_tolerance(tol, scale).expect("scalar tolerance")
 }
 
-pub(super) fn valid_variable_scale(scale: f64) -> f64 {
+pub(in crate::runtime) fn valid_variable_scale(scale: f64) -> f64 {
     kernels::array_effective(scale).expect("scalar scale")
 }
 
@@ -288,7 +288,7 @@ fn row_rounding_error(
     error
 }
 
-pub(super) fn jacobian_row_scales(
+pub(in crate::runtime) fn jacobian_row_scales(
     jacobian: &BlockJacobian,
     variable_scales: &[f64],
     fallback_scales: &[f64],

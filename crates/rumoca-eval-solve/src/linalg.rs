@@ -197,6 +197,18 @@ pub(crate) fn qr_pivots(mut matrix: DenseMatrix) -> Vec<f64> {
     diagonal
 }
 
+/// Extend a sum by one product in the declared evaluation order.
+#[inline]
+pub fn accumulate(sum: f64, left: f64, right: f64) -> f64 {
+    arrays::array_accumulate(sum, left, right).expect("scalar product term")
+}
+
+/// Scale a matrix or vector entry without introducing an extra addition.
+#[inline]
+pub fn scale_entry(value: f64, scale: f64) -> f64 {
+    arrays::array_scale_entry(value, scale).expect("scalar scale")
+}
+
 /// Normalize an entry by a selected nonzero pivot or norm.
 #[inline]
 pub fn normalize(value: f64, divisor: f64) -> f64 {
