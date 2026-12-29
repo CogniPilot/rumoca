@@ -38,6 +38,7 @@ mod function_signatures;
 mod instanced;
 mod modifier_targets;
 mod path_utils;
+mod record_interfaces;
 mod semantic_scope;
 mod typechecker;
 pub mod unit_syntax;
@@ -281,6 +282,9 @@ pub struct TypeChecker {
     /// Keys are class DefIds; values map component member names to their TypeIds
     /// (including inherited members, with extends `break` names removed).
     component_modifier_member_types: HashMap<DefId, HashMap<String, TypeId>>,
+    /// The public elements of every record class whose elements are certain
+    /// (MLS §6.2), for record arguments of another class (§12.4.1).
+    record_interfaces: HashMap<DefId, record_interfaces::RecordInterface>,
     /// Complete function signatures after inherited inputs and outputs are
     /// merged in declaration order.
     function_signatures: HashMap<DefId, function_signatures::FunctionSignature>,
@@ -333,6 +337,7 @@ impl TypeChecker {
             current_instance_domain_shape: Vec::new(),
             component_modifier_targets: HashMap::new(),
             component_modifier_member_types: HashMap::new(),
+            record_interfaces: HashMap::new(),
             function_signatures: HashMap::new(),
             current_call_type_overrides: function_signatures::CallTypeOverrides::default(),
             call_type_overrides: function_signatures::CallTypeOverridesMemo::default(),
@@ -402,6 +407,11 @@ impl TypeChecker {
         self.rebuild_type_roots(tree, &tree.type_table);
         self.index_resolved_declarations(tree, &tree.type_table);
         self.component_modifier_targets = modifier_targets::build_component_modifier_targets(tree);
+        self.record_interfaces = record_interfaces::build_record_interfaces(
+            tree,
+            &tree.type_table,
+            &self.type_ids_by_def_id,
+        );
         self.component_modifier_member_types =
             match modifier_targets::build_component_modifier_member_types(
                 tree,

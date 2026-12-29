@@ -179,6 +179,78 @@ impl TypeChecker {
         }
     }
 
+    /// MLS §12.4.1: a record argument of another class agrees with a record
+    /// parameter when both have the same named public elements (§6.2), each
+    /// of an agreeing type and the same sizes, at every level. A record whose
+    /// interface is uncertain does not agree this way.
+    pub(in crate::typechecker) fn record_argument_agrees(
+        &self,
+        type_table: &TypeTable,
+        expected: TypeId,
+        found: TypeId,
+    ) -> bool {
+        self.record_interfaces_agree(type_table, expected, found, 0)
+    }
+
+    fn record_interfaces_agree(
+        &self,
+        type_table: &TypeTable,
+        expected: TypeId,
+        found: TypeId,
+        depth: usize,
+    ) -> bool {
+        const DEEPEST_RECORD: usize = 32;
+        if depth > DEEPEST_RECORD {
+            return false;
+        }
+        let expected_root = self.resolve_type_root(type_table, expected);
+        let found_root = self.resolve_type_root(type_table, found);
+        let (Some(Type::Class(expected_class)), Some(Type::Class(found_class))) =
+            (type_table.get(expected_root), type_table.get(found_root))
+        else {
+            return false;
+        };
+        let (Some(expected_elements), Some(found_elements)) = (
+            self.record_interfaces.get(&expected_class.def_id),
+            self.record_interfaces.get(&found_class.def_id),
+        ) else {
+            return false;
+        };
+        expected_elements.len() == found_elements.len()
+            && expected_elements.iter().all(|(name, expected_element)| {
+                found_elements.get(name).is_some_and(|found_element| {
+                    found_element.shape == expected_element.shape
+                        && self.record_element_types_agree(
+                            type_table,
+                            expected_element.type_id,
+                            found_element.type_id,
+                            depth,
+                        )
+                })
+            })
+    }
+
+    /// An element agrees when its type is the parameter element's type, or
+    /// extends it, or is a record that agrees by its own elements. A builtin
+    /// element agrees only with the same builtin: Integer for Real is not
+    /// coerced inside a record.
+    fn record_element_types_agree(
+        &self,
+        type_table: &TypeTable,
+        expected: TypeId,
+        found: TypeId,
+        depth: usize,
+    ) -> bool {
+        if expected == found || self.nominal_class_types_compatible(type_table, expected, found) {
+            return true;
+        }
+        let expected_root = self.resolve_type_root(type_table, expected);
+        let found_root = self.resolve_type_root(type_table, found);
+        expected_root == found_root
+            || self.nominal_class_types_compatible(type_table, expected_root, found_root)
+            || self.record_interfaces_agree(type_table, expected, found, depth + 1)
+    }
+
     fn class_extends(&self, found: rumoca_core::DefId, expected: rumoca_core::DefId) -> bool {
         let mut pending = vec![found];
         let mut visited = std::collections::HashSet::new();

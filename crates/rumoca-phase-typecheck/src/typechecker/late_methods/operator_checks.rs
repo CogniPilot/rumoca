@@ -239,6 +239,9 @@ impl TypeChecker {
             let Some(found) = self.infer_expression_type(value, type_table) else {
                 continue;
             };
+            if self.record_argument_agrees(type_table, expected, found) {
+                continue;
+            }
             self.check_expected_expression_type(
                 expected,
                 found,

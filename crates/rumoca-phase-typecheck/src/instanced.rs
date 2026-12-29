@@ -180,6 +180,11 @@ impl TypeChecker {
         model_name: &str,
         type_table: &TypeTable,
     ) -> bool {
+        self.record_interfaces = crate::record_interfaces::build_record_interfaces(
+            tree,
+            type_table,
+            &self.type_ids_by_def_id,
+        );
         let root_def_ids =
             self.instanced_modifier_member_type_roots(tree, overlay, model_name, type_table);
         self.component_modifier_member_types =

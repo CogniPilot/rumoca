@@ -1647,6 +1647,10 @@ pub(crate) fn expand_record_arg(
         return Ok(());
     }
 
+    if expand_record_if_arg(scope, arg, fields, out)? {
+        return Ok(());
+    }
+
     if expand_record_var_ref(
         arg,
         fields,
@@ -1667,17 +1671,79 @@ pub(crate) fn expand_record_arg(
         out.push(rumoca_core::Expression::FieldAccess {
             base: Box::new(arg.clone()),
             field: field.name.clone(),
-            field_def_id: field.def_id.ok_or_else(|| {
-                FlattenError::missing_resolved_class_metadata(
-                    &field.name,
-                    "record function field identity",
-                    source_span,
-                )
-            })?,
+            field_def_id: own_field_identity(scope, arg, field, source_span)?,
             span: source_span,
         });
     }
     Ok(())
+}
+
+/// The identity of `field` in the record `arg` has: for a call, the record
+/// the callee returns, which may be another class with the same element
+/// names (MLS §12.4.1); otherwise the parameter's own field.
+fn own_field_identity(
+    scope: &RecordArgScope<'_>,
+    arg: &rumoca_core::Expression,
+    field: &rumoca_core::FunctionParam,
+    span: rumoca_core::Span,
+) -> Result<rumoca_core::DefId, FlattenError> {
+    let own = match arg {
+        rumoca_core::Expression::FunctionCall {
+            name,
+            is_constructor: false,
+            ..
+        } => scope.constructors.result_field(name, &field.name),
+        _ => None,
+    };
+    own.unwrap_or(field.def_id).ok_or_else(|| {
+        FlattenError::missing_resolved_class_metadata(
+            &field.name,
+            "record function field identity",
+            span,
+        )
+    })
+}
+
+/// A conditional record passes, per field, the conditional of that field of
+/// each branch, so each branch is read by its own record's names (MLS
+/// §3.6.5): `if c then f(t) else s` is `if c then f(t).p else s.p`, ...
+fn expand_record_if_arg(
+    scope: &RecordArgScope<'_>,
+    arg: &rumoca_core::Expression,
+    fields: &[rumoca_core::FunctionParam],
+    out: &mut Vec<rumoca_core::Expression>,
+) -> Result<bool, FlattenError> {
+    let rumoca_core::Expression::If {
+        branches,
+        else_branch,
+        span,
+    } = arg
+    else {
+        return Ok(false);
+    };
+    let mut per_branch = Vec::with_capacity(branches.len() + 1);
+    for value in branches
+        .iter()
+        .map(|(_, value)| value)
+        .chain([&**else_branch])
+    {
+        let mut branch_fields = Vec::with_capacity(fields.len());
+        expand_record_arg(scope, value, fields, &mut branch_fields)?;
+        per_branch.push(branch_fields);
+    }
+    let else_fields = per_branch.pop().unwrap_or_default();
+    for (index, else_value) in else_fields.into_iter().enumerate() {
+        out.push(rumoca_core::Expression::If {
+            branches: branches
+                .iter()
+                .zip(&per_branch)
+                .map(|((condition, _), values)| (condition.clone(), values[index].clone()))
+                .collect(),
+            else_branch: Box::new(else_value),
+            span: *span,
+        });
+    }
+    Ok(true)
 }
 
 /// MLS §3.7.5: the history of a whole record argument is the history of its
