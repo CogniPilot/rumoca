@@ -112,7 +112,7 @@ impl Scope<'_, '_> {
         match expr {
             Expr::VarRef {
                 name, subscripts, ..
-            } if outer && !self.assigned.contains(&id) => {
+            } if outer && !self.assigned.contains(&id) && !self.slots[id].by_value => {
                 let source = self.reference(name, subscripts, at)?;
                 let input = self.read(source, at)?;
                 let output = &self.slots[id];
@@ -149,6 +149,19 @@ impl Scope<'_, '_> {
                     slot: self.slots[id].storage,
                     value,
                     extents,
+                })
+            }
+            _ if self.slots[id].by_value => {
+                let value = self.expr(expr)?;
+                let result = &self.slots[id];
+                if value.scalar != result.scalar || value.shape != result.shape {
+                    return Err(unsupported(at, "assignment-shape"));
+                }
+                self.assigned.insert(id);
+                Ok(Step::Update {
+                    slot: id,
+                    indices: Vec::new(),
+                    value,
                 })
             }
             _ => Err(unsupported(at, "array-initializer")),

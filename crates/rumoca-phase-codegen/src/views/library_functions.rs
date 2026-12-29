@@ -3,11 +3,14 @@
 //! equations, events, or solver policy. A call in a simulation is still
 //! specialized at the call site and goes through DAE and Solve.
 //!
-//! Shape variables come only from input axes. An output initialized with an
+//! Shape variables come only from input axes. Helper calls instantiate those
+//! axes with checked caller axes, including views of entire columns.
+//! An output initialized with an
 //! input may share its caller-owned storage when the shapes coincide and no
 //! later use reads the original value. All scalars and arrays must be defined
 //! on every path that reads them or returns them.
 
+mod calls;
 mod expressions;
 mod statements;
 
@@ -137,10 +140,17 @@ enum Role {
     Binder,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 enum Axis {
     Fixed(usize),
     Parameter(usize),
+    Minimum(Box<[Axis; 2]>),
+}
+
+/// Scalars and fixed-size vectors can be returned or assigned by value.
+/// Runtime-sized arrays stay in a borrowed buffer owned by the caller.
+fn by_value(shape: &[Axis]) -> bool {
+    matches!(shape, [] | [Axis::Fixed(_)])
 }
 
 #[derive(Serialize)]
@@ -150,6 +160,7 @@ struct Slot {
     shape: Vec<Axis>,
     role: Role,
     reused: bool,
+    by_value: bool,
 }
 
 #[derive(Serialize)]
@@ -233,6 +244,7 @@ impl<'a, 'm> Scope<'a, 'm> {
             let axis = self.axis(sub, role, p.span)?;
             self.slots[index].shape.push(axis);
         }
+        self.slots[index].by_value = by_value(&self.slots[index].shape);
         Ok(index)
     }
 
@@ -248,6 +260,7 @@ impl<'a, 'm> Scope<'a, 'm> {
             shape: Vec::new(),
             role,
             reused: false,
+            by_value: true,
         });
         Ok(storage)
     }

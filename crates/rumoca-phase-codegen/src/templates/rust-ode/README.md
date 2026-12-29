@@ -65,9 +65,11 @@ reachable, resolved functions and exercises a concrete DAE and Solve lowering.
 The library export uses their checked structured Flat bodies before the call
 site specializes the dimensions. It accepts no model equations or events.
 
-Array arguments use caller-owned column-major slices. A first assignment
-of an input to an equal-shaped output transfers the storage, and subsequent
-reads of the original value are refused. Shape checks precede the body.
+Runtime-sized arrays use caller-owned column-major slices. A first assignment
+of an input to an equal-shaped buffered output transfers the storage, and
+subsequent reads of the original value are refused. Fixed-size vectors pass
+by value. A helper may read a whole matrix or column when all occurrences of
+each formal axis match the same caller axis. Shape checks precede the body.
 Each one-based index is checked on its own axis. A shape, index or Integer
 arithmetic fault returns `None`. Callers must discard partial results.
 Numerical acceptance is a separate Modelica output.

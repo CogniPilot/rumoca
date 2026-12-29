@@ -5,7 +5,6 @@ use super::{Session, builtin_template_source, render_library_functions};
 use rumoca_compile::compile::FlatModel;
 
 fn compile(body: &str) -> FlatModel {
-    let mut session = Session::new(Default::default());
     let source = format!(
         "function transform
            input Real a[:];
@@ -20,10 +19,51 @@ fn compile(body: &str) -> FlatModel {
            x = transform(v);
          end Probe;"
     );
-    session.add_document("Probe.mo", &source).unwrap();
+    flat(&source)
+}
+
+fn flat(source: &str) -> FlatModel {
+    let mut session = Session::new(Default::default());
+    session.add_document("Probe.mo", source).unwrap();
     session
         .compile_model_flat_strict_reachable_uncached_with_recovery_detailed("Probe")
         .unwrap()
+}
+
+#[test]
+fn one_specialization_cannot_prove_two_independent_axes_equal() {
+    // Both inputs happen to have length 3 at the call in Probe. The
+    // standalone procedure must be sound over its own formal dimensions.
+    let model = flat(
+        "function innerProduct
+           input Real a[:]; input Real b[size(a,1)]; output Real result;
+         algorithm result := a[1]*b[1];
+         end innerProduct;
+         function transform
+           input Real a[:]; input Real b[:]; output Real result;
+         algorithm result := innerProduct(a,b);
+         end transform;
+         model Probe input Real a[3]; input Real b[3];
+           Real result = transform(a,b);
+         end Probe;",
+    );
+    refused(&model, "argument-extent");
+}
+
+#[test]
+fn a_non_contiguous_row_cannot_be_passed_as_a_whole_column() {
+    let model = flat(
+        "function first
+           input Real a[:]; output Real result;
+         algorithm result := a[1];
+         end first;
+         function transform
+           input Real a[:,:]; output Real result;
+         algorithm result := first(a[1,:]);
+         end transform;
+         model Probe input Real a[3,3]; Real result = transform(a); end Probe;",
+    );
+    refused(&model, "index-slice");
 }
 
 fn refused(model: &FlatModel, fact: &str) {

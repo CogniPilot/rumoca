@@ -1,23 +1,24 @@
-//! Typed scalar expressions and one-based indexing of rectangular values.
+//! Typed expressions and one-based indexing of rectangular values.
 
 use crate::CodegenError;
 use rumoca_core::{
-    BuiltinFunction as Builtin, Expression as Expr, Literal, OpBinary, OpUnary, Reference, Span,
-    Subscript,
+    ArrayConstructor, BuiltinFunction as Builtin, Expression as Expr, Literal, OpBinary, OpUnary,
+    Reference, Span, Subscript,
 };
 use serde::Serialize;
 
-use super::{Axis, Checked, Role, Scalar, Scope, unsupported};
+use super::{Axis, Checked, Role, Scalar, Scope, by_value, calls::Argument, unsupported};
 
 #[derive(Serialize)]
 pub(super) struct Value {
     pub(super) scalar: Scalar,
-    op: Operation,
+    pub(super) shape: Vec<Axis>,
+    pub(super) op: Operation,
 }
 
 #[derive(Serialize)]
 #[serde(tag = "kind")]
-enum Operation {
+pub(super) enum Operation {
     Integer {
         value: i64,
     },
@@ -30,6 +31,13 @@ enum Operation {
     Read {
         slot: usize,
         indices: Vec<Value>,
+    },
+    Column {
+        slot: usize,
+        index: Box<Value>,
+    },
+    Vector {
+        elements: Vec<Value>,
     },
     Extent {
         axis: Axis,
@@ -57,13 +65,18 @@ enum Operation {
     },
     Call {
         index: usize,
-        args: Vec<Value>,
+        dimensions: Vec<Axis>,
+        args: Vec<Argument>,
     },
 }
 
 impl Value {
     fn new(scalar: Scalar, op: Operation) -> Self {
-        Self { scalar, op }
+        Self {
+            scalar,
+            shape: Vec::new(),
+            op,
+        }
     }
 
     fn literal(literal: &Literal, at: Span) -> Checked<Self> {
@@ -78,6 +91,9 @@ impl Value {
     }
 
     pub(super) fn expect(self, scalar: Scalar, at: Span) -> Checked<Self> {
+        if !self.shape.is_empty() {
+            return Err(unsupported(at, "expected-scalar"));
+        }
         match (self.scalar, scalar) {
             (Scalar::Integer, Scalar::Real) => Ok(Self::new(
                 scalar,
@@ -99,6 +115,9 @@ impl Value {
     }
 
     fn unary(self, operator: &OpUnary, at: Span) -> Checked<Self> {
+        if !self.shape.is_empty() {
+            return Err(unsupported(at, "unary-array"));
+        }
         match (operator, self.scalar) {
             (OpUnary::Not, Scalar::Boolean)
             | (OpUnary::Minus | OpUnary::Plus, Scalar::Real | Scalar::Integer) => Ok(Self::new(
@@ -136,14 +155,44 @@ impl Value {
 
     fn select(condition: Self, yes: Self, no: Self, at: Span) -> Checked<Self> {
         let result = yes.common(&no, at)?;
-        Ok(Self::new(
-            result,
-            Operation::Select {
+        let (yes, no) = if yes.shape.is_empty() {
+            (yes.expect(result, at)?, no.expect(result, at)?)
+        } else if yes.shape == no.shape && by_value(&yes.shape) && yes.scalar == no.scalar {
+            (yes, no)
+        } else {
+            return Err(unsupported(at, "branch-shape"));
+        };
+        Ok(Self {
+            scalar: result,
+            shape: yes.shape.clone(),
+            op: Operation::Select {
                 condition: Box::new(condition.expect(Scalar::Boolean, at)?),
-                yes: Box::new(yes.expect(result, at)?),
-                no: Box::new(no.expect(result, at)?),
+                yes: Box::new(yes),
+                no: Box::new(no),
             },
-        ))
+        })
+    }
+
+    fn vector(elements: Vec<Self>, at: Span) -> Checked<Self> {
+        let first = elements
+            .first()
+            .ok_or_else(|| unsupported(at, "empty-vector"))?;
+        let mut scalar = first.scalar;
+        for item in &elements {
+            if first.common(item, at)? == Scalar::Real {
+                scalar = Scalar::Real;
+            }
+        }
+        let shape = vec![Axis::Fixed(elements.len())];
+        let elements = elements
+            .into_iter()
+            .map(|v| v.expect(scalar, at))
+            .collect::<Checked<_>>()?;
+        Ok(Self {
+            scalar,
+            shape,
+            op: Operation::Vector { elements },
+        })
     }
 }
 
@@ -161,19 +210,33 @@ impl Scope<'_, '_> {
                 Ok(Axis::Parameter(index))
             }
             Subscript::Index { value, .. } => fixed(*value),
-            Subscript::Expr { expr, .. } => match &**expr {
-                Expr::BuiltinCall {
-                    function: Builtin::Size,
-                    args,
-                    ..
-                } => self.size(args, at),
-                Expr::Literal {
-                    value: Literal::Integer(n),
-                    ..
-                } => fixed(*n),
-                _ => Err(unsupported(at, "extent-expression")),
-            },
+            Subscript::Expr { expr, .. } => self.extent(expr, at),
             _ => Err(unsupported(at, "unbound-extent")),
+        }
+    }
+
+    fn extent(&self, expr: &Expr, at: Span) -> Checked<Axis> {
+        match expr {
+            Expr::BuiltinCall {
+                function: Builtin::Size,
+                args,
+                ..
+            } => self.size(args, at),
+            Expr::BuiltinCall {
+                function: Builtin::Min,
+                args,
+                ..
+            } if args.len() == 2 => Ok(Axis::Minimum(Box::new([
+                self.extent(&args[0], at)?,
+                self.extent(&args[1], at)?,
+            ]))),
+            Expr::Literal {
+                value: Literal::Integer(n),
+                ..
+            } => usize::try_from(*n)
+                .map(Axis::Fixed)
+                .map_err(|_| unsupported(at, "negative-extent")),
+            _ => Err(unsupported(at, "extent-expression")),
         }
     }
 
@@ -192,7 +255,7 @@ impl Scope<'_, '_> {
         };
         let axis = usize::try_from(*n).ok().and_then(|n| n.checked_sub(1));
         let slot = self.reference(name, subscripts, at)?;
-        axis.and_then(|axis| self.slots[slot].shape.get(axis).copied())
+        axis.and_then(|axis| self.slots[slot].shape.get(axis).cloned())
             .ok_or_else(|| unsupported(at, "size-axis"))
     }
 
@@ -221,31 +284,60 @@ impl Scope<'_, '_> {
         if self.slots[id].shape.len() != subs.len() {
             return Err(unsupported(at, "index-rank"));
         }
-        subs.iter()
-            .map(|sub| match sub {
-                Subscript::Index { value, .. } => Value::literal(&Literal::Integer(*value), at),
-                Subscript::Expr { expr, .. } => self.expr(expr)?.expect(Scalar::Integer, at),
-                _ => Err(unsupported(at, "index-slice")),
-            })
-            .collect()
+        subs.iter().map(|sub| self.index(sub, at)).collect()
+    }
+
+    fn index(&mut self, sub: &Subscript, at: Span) -> Checked<Value> {
+        match sub {
+            Subscript::Index { value, .. } => Value::literal(&Literal::Integer(*value), at),
+            Subscript::Expr { expr, .. } => self.expr(expr)?.expect(Scalar::Integer, at),
+            _ => Err(unsupported(at, "index-slice")),
+        }
     }
 
     fn load(&mut self, name: &Reference, subs: &[Subscript], at: Span) -> Checked<Value> {
         let id = self.reference(name, &[], at)?;
-        let indices = self.indices(id, subs, at)?;
         let slot = self.read(id, at)?;
-        Ok(Value::new(
-            slot.scalar,
-            Operation::Read {
-                slot: slot.storage,
+        let (storage, scalar) = (slot.storage, slot.scalar);
+        if let ([rows, _], [Subscript::Colon { .. }, column]) = (slot.shape.as_slice(), subs) {
+            return Ok(Value {
+                scalar,
+                shape: vec![rows.clone()],
+                op: Operation::Column {
+                    slot: storage,
+                    index: Box::new(self.index(column, at)?),
+                },
+            });
+        }
+        let (shape, indices) = if subs.is_empty() {
+            (slot.shape.clone(), Vec::new())
+        } else {
+            (Vec::new(), self.indices(id, subs, at)?)
+        };
+        Ok(Value {
+            scalar,
+            shape,
+            op: Operation::Read {
+                slot: storage,
                 indices,
             },
-        ))
+        })
     }
 
     pub(super) fn expr(&mut self, expr: &Expr) -> Checked<Value> {
         match expr {
             Expr::Literal { value, span } => Value::literal(value, *span),
+            Expr::Array {
+                elements,
+                kind: ArrayConstructor::Array,
+                span,
+            } => {
+                let values = elements
+                    .iter()
+                    .map(|v| self.expr(v))
+                    .collect::<Checked<_>>()?;
+                Value::vector(values, *span)
+            }
             Expr::VarRef {
                 name,
                 subscripts,
@@ -311,12 +403,19 @@ impl Scope<'_, '_> {
             }
             (Builtin::Abs, [x]) => {
                 let arg = self.expr(x)?;
-                if arg.scalar == Scalar::Boolean {
+                if arg.scalar == Scalar::Boolean || !arg.shape.is_empty() {
                     return Err(unsupported(at, "numeric-argument"));
                 }
                 (arg.scalar, vec![arg])
             }
             (Builtin::Sqrt, [x]) => (Scalar::Real, vec![self.expr(x)?.expect(Scalar::Real, at)?]),
+            (Builtin::Div, [x, y]) => (
+                Scalar::Integer,
+                vec![
+                    self.expr(x)?.expect(Scalar::Integer, at)?,
+                    self.expr(y)?.expect(Scalar::Integer, at)?,
+                ],
+            ),
             (Builtin::Min | Builtin::Max, [x, y]) => {
                 let (a, b) = (self.expr(x)?, self.expr(y)?);
                 let ty = a.common(&b, at)?;
@@ -334,37 +433,5 @@ impl Scope<'_, '_> {
                 args,
             },
         ))
-    }
-
-    fn call(&mut self, name: &Reference, args: &[Expr], at: Span) -> Checked<Value> {
-        let function = name
-            .resolved_function()
-            .and_then(|r| self.library.model.get_function_instance(r.instance_id))
-            .ok_or_else(|| unsupported(at, "unresolved-callee"))?;
-        let index = self.library.add(function, None)?;
-        let callee = &self.library.functions[index];
-        if callee.slots.iter().any(|s| !s.shape.is_empty()) {
-            return Err(unsupported(at, "array-call"));
-        }
-        let mut results = callee.slots.iter().filter(|s| s.role == Role::Output);
-        let result = results
-            .next()
-            .ok_or_else(|| unsupported(at, "no-result"))?
-            .scalar;
-        if results.next().is_some() || args.len() != function.inputs.len() {
-            return Err(unsupported(at, "call-arity"));
-        }
-        let inputs: Vec<_> = callee
-            .slots
-            .iter()
-            .filter(|s| s.role == Role::Input)
-            .map(|s| s.scalar)
-            .collect();
-        let args = args
-            .iter()
-            .zip(inputs)
-            .map(|(arg, input)| self.expr(arg)?.expect(input, at))
-            .collect::<Checked<_>>()?;
-        Ok(Value::new(result, Operation::Call { index, args }))
     }
 }
