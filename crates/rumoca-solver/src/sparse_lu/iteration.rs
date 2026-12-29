@@ -5,11 +5,11 @@
 //! symbolic factorization once and refactors numerically only when `I - h J`
 //! changes (a Jacobian refresh or a new step).
 
-use super::{SparseLuSystem, kernels};
+use super::{SparseLuSystem, panels};
 use rumoca_eval_solve::linalg::{DenseLu, DenseMatrix};
 
 fn shifted(row: usize, column: usize, step: f64, value: f64) -> f64 {
-    kernels::shifted_entry([f64::from(row == column), step, value])[0]
+    panels::array_shifted_entry(row == column, step, value).expect("scalar shifted coefficient")
 }
 
 /// Dense workspace for components that supply no structural pattern.

@@ -1,37 +1,41 @@
-//! Column order and source slots from a fixed, sorted CSC pattern.
-
-use std::ops::Range;
+//! One-based CSC pattern and fixed structural column ordering.
 
 #[derive(Clone, Debug)]
-pub(super) struct Column {
-    pub original: usize,
-    pub slots: Range<usize>,
+pub(super) struct Pattern {
+    pub starts: Vec<i64>,
+    pub rows: Vec<i64>,
+    pub order: Vec<i64>,
 }
 
-/// Keep contiguous source ranges, including structurally empty columns.
-pub(super) fn columns(n: usize, coordinates: &[(usize, usize)]) -> Box<[Column]> {
-    let mut starts = vec![0; n + 1];
-    let mut graph = vec![Vec::new(); n];
-    for &(row, col) in coordinates {
-        starts[col + 1] += 1;
-        if row != col {
-            graph[row].push(col);
-            graph[col].push(row);
+impl Pattern {
+    pub(super) fn new(n: usize, coordinates: &[(usize, usize)]) -> Self {
+        let mut starts = vec![0; n + 1];
+        starts[0] = 1;
+        let mut rows = Vec::with_capacity(coordinates.len());
+        let mut graph = vec![Vec::new(); n];
+        for &(row, col) in coordinates {
+            starts[col + 1] += 1;
+            rows.push(row as i64 + 1);
+            if row != col {
+                graph[row].push(col);
+                graph[col].push(row);
+            }
+        }
+        for j in 0..n {
+            starts[j + 1] += starts[j];
+            graph[j].sort_unstable();
+            graph[j].dedup();
+        }
+        let order = reduce_profile(&mut graph)
+            .into_iter()
+            .map(|column| column as i64 + 1)
+            .collect();
+        Self {
+            starts,
+            rows,
+            order,
         }
     }
-    for j in 0..n {
-        starts[j + 1] += starts[j];
-        graph[j].sort_unstable();
-        graph[j].dedup();
-    }
-    let order = reduce_profile(&mut graph);
-    order
-        .into_iter()
-        .map(|original| Column {
-            original,
-            slots: starts[original]..starts[original + 1],
-        })
-        .collect()
 }
 
 /// Reverse Cuthill-McKee on the symmetrized pattern. Keep source order on

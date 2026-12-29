@@ -48,7 +48,6 @@ impl Kernel<'_> {
                import MS = Rumoca.DifferentialEquations.MethodSelection;
                import PT = Rumoca.DifferentialEquations.PseudoTransient;
                import L = Rumoca.LinearAlgebra.LU2;
-               import S = Rumoca.LinearAlgebra.Sparse.LU;
                Real x[{width}];
              equation
                der(x) = {right};
@@ -91,6 +90,7 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/solveFactoredDense.mo",
         "LinearAlgebra/Sparse/package.mo",
         "LinearAlgebra/Sparse/LU/package.mo",
+        "LinearAlgebra/Sparse/LU/Panels.mo",
         "LinearAlgebra/Sparse/LU/updatePanel.mo",
         "LinearAlgebra/Sparse/LU/shiftedEntry.mo",
         "DifferentialEquations/package.mo",
@@ -103,6 +103,7 @@ fn session(root: &Path) -> Session {
         "DifferentialEquations/PseudoTransient.mo",
         "Tests/package.mo",
         "Tests/ArrayKernelTests.mo",
+        "Tests/SparseKernelTests.mo",
     ] {
         compiler
             .add_document(
@@ -451,15 +452,43 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
             &[("Rumoca.LinearAlgebra.reduceAugmented", "reduce_augmented")],
         ),
     ] {
-        let source = array_module(&compiled.flat, entries);
+        let source = array_module(&compiled.flat, entries, &[]);
         update(&root.join(path), &source, write);
     }
+    let compiled = compiler
+        .compile_model("Rumoca.Tests.SparseKernelTests")
+        .expect("check sparse procedures");
+    rumoca_sim::lower_solve_package(&compiled.dae).expect("lower sparse checks");
+    let source = array_module(
+        &compiled.flat,
+        &[
+            ("Rumoca.LinearAlgebra.Sparse.LU.Panels.factor", "factor"),
+            (
+                "Rumoca.LinearAlgebra.Sparse.LU.Panels.substitute",
+                "substitute",
+            ),
+            (
+                "Rumoca.LinearAlgebra.Sparse.LU.shiftedEntry",
+                "shifted_entry",
+            ),
+        ],
+        &[("factor", "FactorWorkspace")],
+    );
+    update(
+        &root.join("crates/rumoca-solver/src/sparse_lu/panels.rs"),
+        &source,
+        write,
+    );
 }
 
-fn array_module(model: &rumoca_compile::compile::FlatModel, entries: &[(&str, &str)]) -> String {
+fn array_module(
+    model: &rumoca_compile::compile::FlatModel,
+    entries: &[(&str, &str)],
+    workspaces: &[(&str, &str)],
+) -> String {
     let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
-    let printed =
-        render_library_functions(model, entries, &[], template).expect("export library functions");
+    let printed = render_library_functions(model, entries, workspaces, template)
+        .expect("export library functions");
     let mut output =
         String::from("// Generated from Rumoca.LinearAlgebra by numerics_codegen.\n\n");
     for line in printed.trim().lines() {
@@ -527,24 +556,6 @@ fn regenerate(write: bool) {
                     "{PT.inverseStep({x[1],x[2]},x[3],x[4])}",
                 ),
                 ("shifted_diagonal", 2, 1, "{PT.shiftedDiagonal(x[1],x[2])}"),
-            ],
-        ),
-        (
-            "crates/rumoca-solver/src/sparse_lu/kernels.rs",
-            "Rumoca.LinearAlgebra.Sparse.LU",
-            &[
-                (
-                    "shifted_entry",
-                    3,
-                    1,
-                    "{S.shiftedEntry(noEvent(x[1] > 0),x[2],x[3])}",
-                ),
-                (
-                    "update_panel",
-                    9,
-                    4,
-                    "S.updatePanel({x[1],x[2],x[3],x[4]},{x[5],x[6],x[7],x[8]},x[9])",
-                ),
             ],
         ),
         (

@@ -5,9 +5,13 @@
 mod factor;
 mod iteration;
 #[rustfmt::skip]
-mod kernels;
-#[rustfmt::skip]
 mod lu2;
+// SPEC_0021: Exception - generated procedures preserve the source control
+// flow, argument lists, and fully parenthesized Modelica expressions.
+#[allow(clippy::excessive_nesting, clippy::assign_op_pattern, clippy::double_parens,
+        clippy::too_many_arguments, clippy::too_many_lines)]
+#[rustfmt::skip]
+mod panels;
 #[cfg(test)]
 mod sparse_tests;
 mod symbolic;
@@ -65,7 +69,7 @@ impl Factors {
                 let matrix = DenseMatrix::from_column_major(n, n, values.to_vec());
                 *slot = Some(Box::new(matrix.lu()));
             }
-            Self::Sparse(factor) => factor.refactor(coordinates, values),
+            Self::Sparse(factor) => factor.refactor(values),
         }
     }
 }
