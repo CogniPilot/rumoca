@@ -381,6 +381,91 @@ end Probe;
 }
 
 #[test]
+fn ordinary_statements_on_either_side_of_a_sample_run_in_place() {
+    for (threshold, schedule, early, late) in [
+        ("0.25", "0,0.125", 16.0, 14.0),
+        ("0.2", "0.125,0.25", 6.0, 6.0),
+    ] {
+        let assign = format!("x := if time >= {threshold} then 4 else 2;");
+        let sample = format!("when sample({schedule}) then n := pre(n)+x; end when;");
+        for (first, second, expected) in [(&assign, &sample, early), (&sample, &assign, late)] {
+            let source = format!(
+                r#"
+model Probe
+  Integer x(start=0,fixed=true);
+  Integer n(start=0,fixed=true);
+  Integer y(start=0,fixed=true);
+algorithm
+  {first}
+  {second}
+  y := 2*n;
+end Probe;
+"#
+            );
+            let result = simulate_section(&source);
+            assert_eq!(column(&result, "n").last(), Some(&expected), "{source}");
+            for (&n, &y) in column(&result, "n").iter().zip(column(&result, "y")) {
+                assert_eq!(y, 2.0 * n, "{source}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_strict_time_crossing_observes_the_tick_without_repeating_it() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer value(start=0, fixed=true);
+  Integer total(start=0, fixed=true);
+algorithm
+  value := if time > 0.25 then 4 else 2;
+  when sample(0,0.125) then total := pre(total) + value; end when;
+end Probe;
+"#,
+    );
+    for (time, value, total) in [
+        (0.1875, 2.0, 4.0),
+        (0.3125, 4.0, 6.0),
+        (0.375, 4.0, 10.0),
+        (0.5625, 4.0, 14.0),
+    ] {
+        let i = result.times.iter().rposition(|&t| t == time).unwrap();
+        assert_eq!(column(&result, "value")[i], value, "at {time}");
+        assert_eq!(column(&result, "total")[i], total, "at {time}");
+    }
+}
+
+#[test]
+fn a_sampled_section_keeps_initial_and_between_tick_assignments() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer value(start=0,fixed=true);
+  Integer total(start=0,fixed=true);
+  Integer display(start=0,fixed=true);
+algorithm
+  if initial() then value := 2; end if;
+  if time >= 0.25 then value := 4; end if;
+  when sample(0.125,0.25) then total := pre(total)+value; end when;
+  display := 2*total;
+end Probe;
+"#,
+    );
+    for (time, value, total) in [
+        (0.0, 2.0, 0.0),
+        (0.125, 2.0, 2.0),
+        (0.25, 4.0, 2.0),
+        (0.375, 4.0, 6.0),
+    ] {
+        let sample = result.times.iter().rposition(|&t| t == time).unwrap();
+        assert_eq!(column(&result, "value")[sample], value);
+        assert_eq!(column(&result, "total")[sample], total);
+        assert_eq!(column(&result, "display")[sample], 2.0 * total);
+    }
+}
+
+#[test]
 fn a_sampled_array_write_uses_the_tick_just_assigned() {
     let result = simulate_section(
         r#"

@@ -83,23 +83,38 @@ fn mark_action_coverage(transaction: &solve::EventTransactionProgram, event_acti
     }
 }
 
-/// Periodic invocations belong to the clock partition's ordered work state.
-/// Initial and final regions run on the boundary's own entry snapshot.
-fn executes_from_snapshot(
-    transaction: &solve::EventTransactionProgram,
-    filter: EventUpdateRowFilter,
-) -> bool {
-    if !transaction.is_clock_owned() {
-        return filter.accepts(crate::EventPreMode::EventEntry, false);
-    }
-    match filter {
-        EventUpdateRowFilter::Initial => transaction.initial_parameter_index().is_some(),
-        EventUpdateRowFilter::Terminal => transaction.terminal_parameter_index().is_some(),
-        _ => false,
-    }
-}
-
 impl ScalarExecutionView<'_> {
+    /// A tick executes the whole section on the partition's work state.
+    /// At other events ordinary statements use the entry snapshot. Never
+    /// run a prefix of the section during the pre-tick settle.
+    pub(super) fn transaction_uses_snapshot(
+        &self,
+        index: usize,
+        filter: EventUpdateRowFilter,
+        time: f64,
+    ) -> Result<bool, RuntimeSolveError> {
+        let transaction = &self.model.problem.discrete.event_transactions[index];
+        if !transaction.is_clock_owned() {
+            return Ok(filter.accepts(crate::EventPreMode::EventEntry, false));
+        }
+        let section = transaction.has_section_statements();
+        Ok(match filter {
+            EventUpdateRowFilter::AfterTick => section,
+            EventUpdateRowFilter::Initial => {
+                section || transaction.initial_parameter_index().is_some()
+            }
+            EventUpdateRowFilter::Terminal => {
+                section || transaction.terminal_parameter_index().is_some()
+            }
+            EventUpdateRowFilter::All => {
+                section && !self.event_transaction_active_at(index, time)?
+            }
+            EventUpdateRowFilter::UnownedOnly
+            | EventUpdateRowFilter::Hold
+            | EventUpdateRowFilter::FollowCurrentOnly => false,
+        })
+    }
+
     pub(super) fn evaluate_event_transactions_for_snapshot(
         &self,
         snapshot: &DiscretePreSnapshot<'_>,
@@ -114,8 +129,7 @@ impl ScalarExecutionView<'_> {
         }
         let mut evaluated = Vec::new();
         for transaction_index in 0..self.scalar.event_transaction_programs.len() {
-            let transaction = &self.model.problem.discrete.event_transactions[transaction_index];
-            if !executes_from_snapshot(transaction, snapshot.row_filter) {
+            if !self.transaction_uses_snapshot(transaction_index, snapshot.row_filter, time)? {
                 continue;
             }
             if skip_solver_or_time
@@ -164,7 +178,7 @@ impl ScalarExecutionView<'_> {
             let periodic = transaction.is_clock_owned()
                 && row_filter.accepts(crate::EventPreMode::EventEntry, true)
                 && self.event_transaction_active_at(transaction_index, time)?;
-            if !periodic && !executes_from_snapshot(transaction, row_filter) {
+            if !periodic && !self.transaction_uses_snapshot(transaction_index, row_filter, time)? {
                 continue;
             }
             self.project_one_event_transaction_action_values(

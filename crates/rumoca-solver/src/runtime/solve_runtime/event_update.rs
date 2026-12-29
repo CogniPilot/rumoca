@@ -7,11 +7,11 @@ use crate::runtime::solve_events::event_eval_params_with_relation_overrides;
 pub enum EventUpdateRowFilter {
     All,
     FollowCurrentOnly,
-    /// Settle rows without a typed clock owner.
-    ///
-    /// At the right limit of a root coincident with a tick, clock-owned rows
-    /// have already run at the semantic tick.
+    /// Settle rows without a typed clock owner before a partition runs.
     UnownedOnly,
+    /// A root following a consumed tick starts from its committed values.
+    /// The section runs again with every periodic pulse held.
+    AfterTick,
     /// Initialization precedes the first tick. Run the initialization
     /// region of a sampled algorithm with every periodic pulse held.
     Initial,
@@ -32,7 +32,7 @@ impl EventUpdateRowFilter {
         match self {
             Self::All => true,
             Self::FollowCurrentOnly => mode == EventPreMode::FollowCurrent,
-            Self::UnownedOnly | Self::Initial | Self::Terminal => !clock_owned,
+            Self::UnownedOnly | Self::AfterTick | Self::Initial | Self::Terminal => !clock_owned,
             Self::Hold => false,
         }
     }

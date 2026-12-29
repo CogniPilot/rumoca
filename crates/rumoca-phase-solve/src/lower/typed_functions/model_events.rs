@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 
-use indexmap::IndexMap;
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
@@ -200,20 +199,21 @@ impl<'dae> RegionActivation<'dae> {
     }
 
     fn lower(
-        self,
+        trigger: Option<Self>,
         layout: &LoweredLayout<'dae>,
         clocks: &LoweredClocks<'dae>,
         provenance: rumoca_core::Span,
     ) -> Result<solve::EventTransactionActivation, LowerError> {
-        Ok(match self {
-            Self::Periodic(clock) => {
+        Ok(match trigger {
+            None => solve::EventTransactionActivation::Unclocked,
+            Some(Self::Periodic(clock)) => {
                 solve::EventTransactionActivation::Periodic(clocks.clock(clock)?)
             }
-            Self::Initial => solve::EventTransactionActivation::Initial {
-                parameter_index: self.parameter(layout, provenance)?,
+            Some(value @ Self::Initial) => solve::EventTransactionActivation::Initial {
+                parameter_index: value.parameter(layout, provenance)?,
             },
-            Self::Terminal(_) => solve::EventTransactionActivation::Terminal {
-                parameter_index: self.parameter(layout, provenance)?,
+            Some(value @ Self::Terminal(_)) => solve::EventTransactionActivation::Terminal {
+                parameter_index: value.parameter(layout, provenance)?,
             },
         })
     }
@@ -224,12 +224,14 @@ struct EligibleEventDefinition<'dae> {
     target: dae::ModelEventTarget<'dae>,
     value: dae::ExprId<'dae>,
     value_type: dae::ValueTypeId<'dae>,
-    activation: RegionActivation<'dae>,
+    activation: Option<RegionActivation<'dae>>,
 }
 
-/// A single source activation. Distinct triggers may tick on the same clock.
+/// A contiguous source region. Section statements on opposite sides of
+/// a when must see different reaching definitions (MLS §11.1.2).
 struct EventRegion<'dae> {
-    activation: RegionActivation<'dae>,
+    trigger: dae::ConditionId<'dae>,
+    activation: Option<RegionActivation<'dae>>,
     members: Vec<usize>,
 }
 
@@ -240,6 +242,8 @@ struct EligibleEventTransaction<'dae> {
     statement_count: usize,
 }
 
+type EventAssertion<'dae> = RegisteredExpressionAssertion<'dae, Option<RegionActivation<'dae>>>;
+
 impl<'dae> PureCallRegistry<'dae> {
     fn add_event_transaction_owner(
         &mut self,
@@ -247,13 +251,7 @@ impl<'dae> PureCallRegistry<'dae> {
         transaction: &EligibleEventTransaction<'dae>,
         coordinate_types: &[(ModelCoordinateKey<'dae>, dae::ValueTypeId<'dae>)],
         provenance: rumoca_core::Span,
-    ) -> Result<
-        (
-            solve::SolvePureCallSite,
-            Vec<RegisteredExpressionAssertion<'dae, RegionActivation<'dae>>>,
-        ),
-        CallLoweringError,
-    > {
+    ) -> Result<(solve::SolvePureCallSite, Vec<EventAssertion<'dae>>), CallLoweringError> {
         let definitions = &transaction.definitions;
         let (callees, predicate_ranges, assertions, assertion_slots, selected_calls) = self
             .register_expression_calls(
@@ -312,7 +310,7 @@ impl<'dae> PureCallRegistry<'dae> {
                         &mut lowerer,
                         definitions,
                         &region.members,
-                        activations[&region.activation],
+                        region.activation.map(|trigger| activations[&trigger]),
                         provenance,
                         &mut values,
                     )?;
@@ -348,7 +346,7 @@ fn store_transaction_outputs<'program, 'dae>(
     Ok(())
 }
 
-/// Lower one source region as a lazy typed conditional.
+/// Lower ordinary statements in place and activated statements lazily.
 ///
 /// The true region evaluates every target definition together, retaining one
 /// construction-issued call scope across mixed aggregate outputs. The false
@@ -361,12 +359,23 @@ fn lower_event_region<'program, 'dae>(
     lowerer: &mut ExpressionLowerer<'_, 'program, 'dae>,
     definitions: &[EligibleEventDefinition<'dae>],
     members: &[usize],
-    activation: solve::ProgramRegister<'program>,
+    activation: Option<solve::ProgramRegister<'program>>,
     provenance: rumoca_core::Span,
     values: &mut [Option<LoweredValue<'program, 'dae>>],
 ) -> Result<(), solve::SolveProgramConstructionError> {
-    let lowered =
-        activated_assignment_group(lowerer, definitions, members, activation, provenance)?;
+    let lowered = if let Some(activation) = activation {
+        activated_assignment_group(lowerer, definitions, members, activation, provenance)?
+    } else {
+        lowerer.plan_eager_demand(members.iter().map(|&index| definitions[index].value));
+        members
+            .iter()
+            .map(|&index| {
+                let definition = definitions[index];
+                let value = lowerer.expression(definition.value)?;
+                lowerer.coerce_value(value, definition.value_type, provenance)
+            })
+            .collect::<Result<_, _>>()?
+    };
     for (&index, value) in members.iter().zip(lowered) {
         lowerer.model_coordinates.insert(
             model_event_target_key(definitions[index].target),
@@ -572,7 +581,7 @@ pub(in crate::lower) fn lower_model_event_transactions<'dae>(
         let provenance = transaction.provenance().span();
         let eligible = eligible_event_transaction(view, transaction).ok_or_else(|| {
                 LowerError::non_computable(
-                    "model-event transaction requires a final definition for each target under an exact periodic, initial or terminal activation",
+                    "model-event transaction requires a final definition for each target under one exact section, periodic, initial or terminal activation",
                     provenance,
                 )
             })?;
@@ -589,7 +598,8 @@ pub(in crate::lower) fn lower_model_event_transactions<'dae>(
         let assertions = assertions
             .into_iter()
             .map(|registered| {
-                let activation = registered.scope.lower(layout, clocks, provenance)?;
+                let activation =
+                    RegionActivation::lower(registered.scope, layout, clocks, provenance)?;
                 event_transaction_assertion(view, registered.assertion, activation, provenance)
                     .map(|action| (action, registered.projection))
             })
@@ -687,7 +697,7 @@ fn transaction_targets<'dae>(
                 variable_scalar_slot(layout, target.variable(), 0, provenance)?,
                 lower_primitive_type(view, definition.value_type, arithmetic)
                     .map_err(|error| LowerError::contract(error.to_string(), provenance))?,
-                definition.activation.lower(layout, clocks, provenance)?,
+                RegionActivation::lower(definition.activation, layout, clocks, provenance)?,
             ))
         })
         .collect()
@@ -731,35 +741,46 @@ fn eligible_event_transaction<'dae>(
     view: dae::DaeView<'dae>,
     transaction: dae::ModelEventTransactionView<'dae>,
 ) -> Option<EligibleEventTransaction<'dae>> {
-    let steps = transaction.steps().collect::<Vec<_>>();
+    let steps = transaction.steps();
+    let statement_count = steps.len();
     let mut final_values = HashMap::new();
     let mut activations = Vec::new();
     // DAE-C21 issues the trigger for each region in source order. The
     // canonical activations determine the input ABI only (SOLVE-C55).
-    let mut regions = IndexMap::new();
-    for step in &steps {
-        let activation = RegionActivation::from_trigger(view, step.trigger())?;
-        if activation.clock() != step.clock() {
+    let mut regions = Vec::<EventRegion<'dae>>::new();
+    for step in steps {
+        let activation = match view.condition(step.trigger())?.operation() {
+            dae::ConditionOperation::Always => None,
+            _ => Some(RegionActivation::from_trigger(view, step.trigger())?),
+        };
+        if activation.and_then(RegionActivation::clock) != step.clock() {
             return None;
         }
-        if !activations.contains(&activation) {
+        if let Some(activation) = activation
+            && !activations.contains(&activation)
+        {
             activations.push(activation);
         }
-        regions
-            .entry(step.trigger())
-            .or_insert_with(|| EventRegion {
+        if regions
+            .last()
+            .is_none_or(|last| last.trigger != step.trigger())
+        {
+            regions.push(EventRegion {
+                trigger: step.trigger(),
                 activation,
                 members: Vec::new(),
             });
+        }
         for definition in step.definitions() {
-            final_values.insert(
-                definition.target().variable(),
-                (step.trigger() == step.guard()).then_some((
-                    definition.target(),
-                    definition.value(),
-                    step.trigger(),
-                )),
-            );
+            // The final definition must cover its entire trigger. A later
+            // trigger cannot silently erase an earlier trigger's write.
+            let key = definition.target().variable();
+            let complete = (step.trigger() == step.guard()).then_some(definition);
+            if let Some((prior, _)) = final_values.insert(key, (regions.len() - 1, complete))
+                && regions[prior].activation != activation
+            {
+                return None;
+            }
         }
     }
     activations.sort_by_key(|activation| match activation {
@@ -772,13 +793,13 @@ fn eligible_event_transaction<'dae>(
         .enumerate()
         .map(|(index, target)| {
             let variable = view.variable(view.variable_id(target.variable() as usize)?)?;
-            let (defined_target, value, trigger) =
-                final_values.get(&target.variable()).copied().flatten()?;
-            let region = regions.get_mut(&trigger)?;
+            let (position, definition) = final_values.remove(&target.variable())?;
+            let definition = definition?;
+            let region = regions.get_mut(position)?;
             region.members.push(index);
-            (defined_target == target).then_some(EligibleEventDefinition {
+            (definition.target() == target).then_some(EligibleEventDefinition {
                 target,
-                value,
+                value: definition.value(),
                 value_type: variable.value_type_id(),
                 activation: region.activation,
             })
@@ -787,11 +808,11 @@ fn eligible_event_transaction<'dae>(
     Some(EligibleEventTransaction {
         activations,
         regions: regions
-            .into_values()
+            .into_iter()
             .filter(|region| !region.members.is_empty())
             .collect(),
         definitions,
-        statement_count: steps.len(),
+        statement_count,
     })
 }
 
@@ -880,9 +901,14 @@ fn model_coordinate_source<'dae>(
             "an event transaction reads a continuous derivative without an issued refresh input",
             provenance,
         )),
-        ModelCoordinateKey::Condition(_) => Err(LowerError::non_computable(
-            "an event transaction reads a condition level without an issued condition input",
-            provenance,
-        )),
+        ModelCoordinateKey::Condition(id) => {
+            let activation = RegionActivation::from_trigger(view,id).ok_or_else(|| LowerError::non_computable(
+                "an event transaction reads a condition level without an issued condition input",
+                provenance,
+            ))?;
+            activation
+                .parameter(layout, provenance)
+                .map(solve::scalar_slot_p)
+        }
     }
 }

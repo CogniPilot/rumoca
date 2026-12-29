@@ -29,10 +29,16 @@ impl EventTransactionInput {
 /// and the terminal event each read their own one-shot Boolean parameter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventTransactionActivation {
+    /// A definition under the section's Always trigger, in source order
+    /// with the activated definitions of the same section.
     Unclocked,
     Periodic(PeriodicClockId),
-    Initial { parameter_index: usize },
-    Terminal { parameter_index: usize },
+    Initial {
+        parameter_index: usize,
+    },
+    Terminal {
+        parameter_index: usize,
+    },
 }
 
 impl EventTransactionActivation {
@@ -112,6 +118,8 @@ pub struct EventTransactionProgram {
     assertion_action_indices: Box<[Box<[usize]>]>,
     statement_count: usize,
     clock_owners: Box<[PeriodicClockId]>,
+    #[serde(skip)]
+    activations: ActivationInputs,
     span: Span,
 }
 
@@ -222,7 +230,10 @@ impl EventTransactionProgram {
             .into_iter()
             .map(Vec::into_boxed_slice)
             .collect::<Box<[_]>>();
+        let activations =
+            ActivationInputs::checked(&targets, &construction.clock_owners, &inputs, span)?;
         let program = Self {
+            activations,
             site: construction.site,
             inputs,
             targets,
@@ -293,30 +304,25 @@ impl EventTransactionProgram {
     }
 
     #[must_use]
-    pub fn has_unclocked_region(&self) -> bool {
-        self.targets
-            .iter()
-            .any(|target| target.clock_owner().is_none())
+    pub const fn has_unclocked_region(&self) -> bool {
+        self.activations.section
+            || self.activations.initial.is_some()
+            || self.activations.terminal.is_some()
     }
 
     #[must_use]
-    pub fn initial_parameter_index(&self) -> Option<usize> {
-        self.targets
-            .iter()
-            .find_map(|target| match target.activation {
-                EventTransactionActivation::Initial { parameter_index } => Some(parameter_index),
-                _ => None,
-            })
+    pub const fn has_section_statements(&self) -> bool {
+        self.activations.section
     }
 
     #[must_use]
-    pub fn terminal_parameter_index(&self) -> Option<usize> {
-        self.targets
-            .iter()
-            .find_map(|target| match target.activation {
-                EventTransactionActivation::Terminal { parameter_index } => Some(parameter_index),
-                _ => None,
-            })
+    pub const fn initial_parameter_index(&self) -> Option<usize> {
+        self.activations.initial
+    }
+
+    #[must_use]
+    pub const fn terminal_parameter_index(&self) -> Option<usize> {
+        self.activations.terminal
     }
 
     pub(crate) fn validate_activation_layout(
@@ -345,8 +351,7 @@ impl EventTransactionProgram {
         for (clock, input) in self
             .clock_owners()
             .iter()
-            .rev()
-            .zip(self.periodic_inputs_rev())
+            .zip(&self.inputs[self.activations.periodic.clone()])
         {
             let index = *parameters
                 .get(clock.index())
@@ -358,19 +363,6 @@ impl EventTransactionProgram {
             }
         }
         Ok(())
-    }
-
-    // The checked Boolean suffix contains clocks in canonical order, then
-    // the initial and terminal inputs when present. Read from the end so
-    // malformed wires with too few inputs never require index arithmetic.
-    fn periodic_inputs_rev(&self) -> impl Iterator<Item = &EventTransactionInput> {
-        let boundaries = usize::from(self.initial_parameter_index().is_some())
-            + usize::from(self.terminal_parameter_index().is_some());
-        self.inputs
-            .iter()
-            .rev()
-            .skip(boundaries)
-            .take(self.clock_owners.len())
     }
 
     #[must_use]
@@ -401,7 +393,6 @@ fn validate_event_transaction_interface(
     if *statement_count == 0 || targets.is_empty() {
         return Err(invalid("statement or target catalog is empty"));
     }
-    validate_event_transaction_activations(program, &invalid)?;
     if producer_owners.len() != targets.len() {
         return Err(invalid(
             "producer projections do not cover the complete target tuple",
@@ -415,76 +406,89 @@ fn validate_event_transaction_interface(
     validate_event_transaction_targets(targets, &invalid)
 }
 
-fn validate_event_transaction_activations(
-    program: &EventTransactionProgram,
-    invalid: &impl Fn(&'static str) -> SolveProblemShapeContractError,
-) -> Result<(), SolveProblemShapeContractError> {
-    let targets = program.targets();
-    let clock_owners = program.clock_owners();
-    if clock_owners
-        .windows(2)
-        .any(|pair| pair[0].index() >= pair[1].index())
-    {
-        return Err(invalid("activation clocks are not sorted and unique"));
-    }
-    let target_clocks = targets
-        .iter()
-        .filter_map(EventTransactionTarget::clock_owner)
-        .collect::<std::collections::BTreeSet<_>>();
-    if target_clocks
-        .iter()
-        .copied()
-        .ne(clock_owners.iter().copied())
-    {
-        return Err(invalid(
-            "target clocks do not exactly cover the canonical activation-clock set",
-        ));
-    }
-    let boolean = SolveValueType::scalar(SolveScalarType::Boolean);
-    let mut tail = program.inputs().iter().rev();
-    let terminal = tail.next();
-    let initial = if program.terminal_parameter_index().is_some() {
-        tail.next()
-    } else {
-        terminal
-    };
-    let is_boundary_input = |input: Option<&EventTransactionInput>, index| {
-        input.is_some_and(|input| {
-            input.source() == crate::scalar_slot_p(index) && input.value_type() == &boolean
-        })
-    };
-    for target in targets {
-        match target.activation {
-            EventTransactionActivation::Periodic(_) => {}
-            EventTransactionActivation::Unclocked if !program.is_clock_owned() => {}
-            EventTransactionActivation::Initial { parameter_index } if program.is_clock_owned() => {
-                if !is_boundary_input(initial, parameter_index) {
-                    return Err(invalid("initial activation requires its Boolean input"));
-                }
-            }
-            EventTransactionActivation::Terminal { parameter_index }
-                if program.is_clock_owned() =>
-            {
-                if !is_boundary_input(terminal, parameter_index) {
-                    return Err(invalid("terminal activation requires its Boolean input"));
-                }
-            }
-            _ => return Err(invalid("inconsistent transaction target activation")),
-        }
-    }
-    if program
-        .periodic_inputs_rev()
-        .filter(|input| input.value_type() == &boolean)
-        .count()
-        != clock_owners.len()
-    {
-        return Err(invalid(
-            "periodic activations require one Boolean input per clock",
-        ));
-    }
-    Ok(())
+/// Checked layout of the activation suffix. The wire carries only the
+/// target activations and inputs. Construction and replay both derive this
+/// index once so dispatch never scans the output tuple at an event.
+#[derive(Clone, Debug)]
+struct ActivationInputs {
+    periodic: std::ops::Range<usize>,
+    initial: Option<usize>,
+    terminal: Option<usize>,
+    section: bool,
 }
 
+impl ActivationInputs {
+    fn checked(
+        targets: &[EventTransactionTarget],
+        clocks: &[PeriodicClockId],
+        inputs: &[EventTransactionInput],
+        span: Span,
+    ) -> Result<Self, SolveProblemShapeContractError> {
+        let invalid = |detail| crate::event_transaction_contract(0, detail, span);
+        let mut periodic = std::collections::BTreeSet::new();
+        let mut initial = None;
+        let mut terminal = None;
+        let mut section = false;
+        for target in targets {
+            let (slot, parameter) = match target.activation {
+                EventTransactionActivation::Unclocked => {
+                    section = true;
+                    continue;
+                }
+                EventTransactionActivation::Periodic(clock) => {
+                    periodic.insert(clock);
+                    continue;
+                }
+                EventTransactionActivation::Initial { parameter_index } => {
+                    (&mut initial, parameter_index)
+                }
+                EventTransactionActivation::Terminal { parameter_index } => {
+                    (&mut terminal, parameter_index)
+                }
+            };
+            if clocks.is_empty() || *slot.get_or_insert(parameter) != parameter {
+                return Err(invalid("inconsistent transaction target activation"));
+            }
+        }
+        if periodic.into_iter().ne(clocks.iter().copied()) {
+            return Err(invalid(
+                "target clocks do not exactly cover the canonical activation-clock set",
+            ));
+        }
+        let boolean = SolveValueType::scalar(SolveScalarType::Boolean);
+        let mut tail = inputs.iter().rev();
+        for (index, detail) in [
+            (terminal, "terminal activation requires its Boolean input"),
+            (initial, "initial activation requires its Boolean input"),
+        ] {
+            if let Some(index) = index
+                && !tail.next().is_some_and(|input| {
+                    input.source() == crate::scalar_slot_p(index) && input.value_type() == &boolean
+                })
+            {
+                return Err(invalid(detail));
+            }
+        }
+        let end = tail.len();
+        let start = end
+            .checked_sub(clocks.len())
+            .ok_or_else(|| invalid("missing periodic inputs"))?;
+        if inputs[start..end]
+            .iter()
+            .any(|input| input.value_type() != &boolean)
+        {
+            return Err(invalid(
+                "periodic activations require one Boolean input per clock",
+            ));
+        }
+        Ok(Self {
+            periodic: start..end,
+            initial,
+            terminal,
+            section,
+        })
+    }
+}
 fn validate_event_transaction_call(
     site: &SolvePureCallSite,
     inputs: &[EventTransactionInput],

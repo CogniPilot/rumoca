@@ -156,7 +156,7 @@ impl SolveMeKernel {
         let application_time =
             event_update_application_time(event_time, self.time, self.state_time_coincidence);
         let row_filter = if self.state_time_coincidence.is_consumed() {
-            EventUpdateRowFilter::UnownedOnly
+            EventUpdateRowFilter::AfterTick
         } else {
             EventUpdateRowFilter::All
         };
@@ -251,7 +251,7 @@ impl SolveMeKernel {
         self.pending_event_pre_y = Some(event_pre_y);
         self.pending_event_pre_p = Some(event_pre_p);
         let row_filter = if self.state_time_coincidence.is_some() {
-            EventUpdateRowFilter::UnownedOnly
+            EventUpdateRowFilter::AfterTick
         } else {
             EventUpdateRowFilter::All
         };

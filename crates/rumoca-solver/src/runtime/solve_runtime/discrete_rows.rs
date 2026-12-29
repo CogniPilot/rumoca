@@ -195,7 +195,7 @@ impl ScalarExecutionView<'_> {
         let ordered_clocked = self.clock_partition_owns_clocked_rows();
         let mut evaluated_transactions = Vec::new();
         for transaction_index in 0..self.scalar.event_transaction_programs.len() {
-            if self.model.problem.discrete.event_transactions[transaction_index].is_clock_owned() {
+            if !self.transaction_uses_snapshot(transaction_index, EventUpdateRowFilter::All, t)? {
                 continue;
             }
             self.eval_event_transaction_outputs(transaction_index, &eval_y, &eval_p, t)?;
