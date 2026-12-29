@@ -251,8 +251,11 @@ fn a_lane_derivative_of_a_model_with_only_states_reads_its_slots_in_place() {
 /// Clang rejects an unused `static inline` helper in a C unit under
 /// `-Werror=unused-function`, and every compiler rejects a call without a
 /// definition, so a unit defines a Real extremum helper exactly when it calls
-/// it, whichever route prints the call: a scalar row, a kernel row, or a
-/// typed body. `pick` takes an Integer minimum, which needs no helper.
+/// it, whichever route prints the call: a scalar row, a kernel row, a typed
+/// body, or a step kernel. `pick` takes an Integer minimum, which needs no
+/// helper. An FMI unit's `DoStep` checks its communication point with the
+/// step kernel `rmc_cs_communication_point`, which takes a Real maximum, so
+/// every FMI unit calls `rumoca_real_max` whatever its model.
 #[test]
 fn a_unit_defines_exactly_the_real_extremum_helpers_it_calls() {
     for (model, minimum, maximum) in [
@@ -266,7 +269,11 @@ fn a_unit_defines_exactly_the_real_extremum_helpers_it_calls() {
         for target in ["c-ode", "fmi2", "fmi3"] {
             let files = render_for(target, &format!("UnprintedRefresh.{model}"))
                 .unwrap_or_else(|error| panic!("{target} {model}: {error}"));
-            for (helper, called) in [("rumoca_real_min(", minimum), ("rumoca_real_max(", maximum)] {
+            let step_kernel = target != "c-ode";
+            for (helper, called) in [
+                ("rumoca_real_min(", minimum),
+                ("rumoca_real_max(", maximum || step_kernel),
+            ] {
                 let calling = files
                     .iter()
                     .filter(|file| calls_what_it_defines(file, helper));
