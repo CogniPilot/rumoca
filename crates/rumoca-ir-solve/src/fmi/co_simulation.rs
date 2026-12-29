@@ -271,7 +271,7 @@ impl CoSimulationStepPlan {
             adaptive_step: None,
             fixed_step: Some(HeunStepPlan {
                 max_step_seconds: max_step,
-                predictor_weight: HEUN_PREDICTOR[0],
+                predictor_weight: HEUN_PREDICTOR,
                 update_weights: HEUN_UPDATE,
             }),
             ..Self::STANDARD

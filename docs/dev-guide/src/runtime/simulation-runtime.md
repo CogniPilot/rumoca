@@ -52,6 +52,23 @@ value. The concrete configuration belongs to the selected backend crate:
 | `VelImplicit` | `VelImplicit` | `rumoca_solver_velimplicit::VelImplicitConfig` |
 | `FixedStep` | `FixedStep` | `rumoca_solver::fixed_step::FixedStepConfig` |
 
+### Adding an explicit fixed-step method
+
+Add a `final parameter Method` to
+`modelica/Rumoca/DifferentialEquations/FixedStepMethods.mo`. The component name
+is the public method name. Give it a strictly lower triangular stage matrix
+and select at most one primary method for each order. Set `endStage` to the
+one-based index of the slope at the end of the interval, or use zero for
+linear interpolation. Include a numerical test in `Rumoca.Tests`.
+
+Run `cargo run -p rumoca-sim --example numerics_codegen -- --write` to
+regenerate the checked tables. The compiler evaluates the declarations.
+The same driver interprets every table. For example,
+`rumoca_sim::named_fixed_step_backend_options(0.001, "Midpoint")` selects
+explicit midpoint, while `fixed_step_backend_options(0.001, 2)` selects Heun.
+
+### Validating solver options
+
 Leave the payload absent to use the selected backend's defaults, including
 normal `Auto` selection. An explicit payload requires an explicit solver;
 `Auto` does not distribute custom options among candidate backends. Backend

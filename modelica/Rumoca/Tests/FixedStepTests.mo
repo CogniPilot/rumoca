@@ -2,10 +2,17 @@
 within Rumoca.Tests;
 model FixedStepTests "Grid clipping and explicit and linearly implicit Euler checks"
   import F = Rumoca.DifferentialEquations.FixedStep;
+  Rumoca.DifferentialEquations.FixedStepMethods methods;
   parameter Real h = 1e-3;
   Real x[2], qv[2], bounds[2], retained[2];
   Boolean ok, acceptedSingular;
 equation
+  assert(methods.Midpoint.b * methods.Midpoint.c == 0.5 and
+      methods.Midpoint.A[2,1] == methods.Midpoint.c[2],
+    "The midpoint stage must advance by half a step");
+  assert(sum(methods.Midpoint.b[i]*methods.Midpoint.c[i]^2 for i in 1:2) == 0.25 and
+      sum(methods.Heun.b[i]*methods.Heun.c[i]^2 for i in 1:2) == 0.5,
+    "The two second-order rules have different quadratures for t squared");
   bounds = F.interval(-1.0e16,1.0,2.0e16);
   assert(bounds[2] == 1, "A clipped step must end exactly at the requested coordinate");
   qv = F.cartesian(3,1,-2,0.25);

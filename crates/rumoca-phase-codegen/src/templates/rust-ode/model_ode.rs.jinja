@@ -167,7 +167,21 @@
 {%- endif %}
 {%- endmacro %}
 
-{%- if library_functions is defined %}
+{%- if artifact is defined and artifact.fixed_methods is defined %}
+use super::{Butcher, Definition};
+{% for method in artifact.fixed_methods %}
+pub(super) const {{ method.symbol }}: Butcher = Butcher {
+    abscissae: &[{{ method.abscissae|join(", ") }}],
+    rows: &[{% for row in method.rows %}&[{{ row|join(", ") }}]{{ ", " if not loop.last else "" }}{% endfor %}],
+    weights: &[{{ method.weights|join(", ") }}],
+    end_stage: {% if method.end_stage is none %}None{% else %}Some({{ method.end_stage }}){% endif %},
+    extension_order: {{ method.extension_order }},
+};
+{% endfor %}
+pub(super) const METHODS: &[Definition] = &[
+{% for method in artifact.fixed_methods %}    Definition { name: "{{ method.name }}", order: {{ method.order }}, primary: {{ method.primary }}, table: {{ method.symbol }} },
+{% endfor %}];
+{%- elif library_functions is defined %}
 {%- from "rust-library-functions.jinja" import procedures %}
 {{ procedures(library_functions) }}
 {%- elif solve_units is defined %}

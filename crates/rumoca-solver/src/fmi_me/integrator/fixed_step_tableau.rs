@@ -59,6 +59,18 @@ impl MeFixedStepTerms<'_> {
 pub struct MeFixedStepTableau(FixedStepTableau);
 
 impl MeFixedStepTableau {
+    /// The explicit methods compiled into this host.
+    pub fn methods() -> impl Iterator<Item = (&'static str, u32)> {
+        FixedStepTableau::methods()
+    }
+
+    /// The declared order and checked stage program of a named method.
+    pub fn named(name: &str) -> Result<(u32, Self), MeFixedStepRefusal> {
+        FixedStepTableau::named(name)
+            .map(|(order, table)| (order, Self(table)))
+            .map_err(MeFixedStepRefusal)
+    }
+
     /// The table of the method of `order` with `roles`.
     pub fn issue(order: u32, roles: MeFixedStepRoles) -> Result<Self, MeFixedStepRefusal> {
         FixedStepTableau::issue(order, roles.issued())

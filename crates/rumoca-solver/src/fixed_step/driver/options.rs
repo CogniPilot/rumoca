@@ -1,6 +1,6 @@
 //! Exact request validation and preparation identity owned by this backend.
 
-use super::{FixedStepConfig, FixedStepScheme, Method};
+use super::{FixedStepConfig, FixedStepScheme, MeFixedStepTableau, Method};
 use crate::{BackendOptionsError, NumericalBackend};
 
 /// Process-local exact configuration value, not a digest or caller assertion.
@@ -12,20 +12,34 @@ pub struct FixedStepOptionsKey {
 }
 
 impl FixedStepConfig {
+    /// Resolve a Modelica declaration without guessing its order or falling
+    /// back to the primary method if the requested name is unavailable.
+    pub fn named(step: f64, method: &str) -> Result<Self, BackendOptionsError> {
+        let (name, order) = MeFixedStepTableau::methods()
+            .find(|(name, _)| *name == method)
+            .ok_or_else(invalid_method)?;
+        Self {
+            step,
+            order,
+            scheme: FixedStepScheme::Named(name),
+        }
+        .validate_request()
+    }
+
     /// Validate an explicit request before any component construction/reset.
     /// The returned immutable value is the one the numerical factory consumes.
     pub fn validate_request(self) -> Result<Self, BackendOptionsError> {
+        self.checked_method().map(|_| self)
+    }
+
+    pub(super) fn checked_method(self) -> Result<Method, BackendOptionsError> {
         if !self.step.is_finite() || self.step <= 0.0 {
             return Err(BackendOptionsError::InvalidValue {
                 backend: NumericalBackend::FixedStep,
                 field: "step",
             });
         }
-        match Method::from_config(self.order, self.scheme) {
-            None => Err(invalid_order()),
-            Some(None) => Err(invalid_scheme()),
-            Some(Some(_)) => Ok(self),
-        }
+        Method::from_config(self.order, self.scheme)
     }
 
     /// Identity includes every concrete configuration field. The exhaustive
@@ -42,6 +56,13 @@ impl FixedStepConfig {
             order,
             scheme,
         }
+    }
+}
+
+pub(super) fn invalid_method() -> BackendOptionsError {
+    BackendOptionsError::InvalidValue {
+        backend: NumericalBackend::FixedStep,
+        field: "method",
     }
 }
 
@@ -64,6 +85,20 @@ pub(super) fn invalid_scheme() -> BackendOptionsError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_are_exact_and_same_order_methods_have_distinct_keys() {
+        let config = FixedStepConfig::named(0.5, "Midpoint").unwrap();
+        let heun = FixedStepConfig::named(0.5, "Heun").unwrap();
+        assert_eq!(heun.order, config.order);
+        assert_ne!(config.exact_key(), heun.exact_key());
+        assert_eq!(
+            FixedStepConfig::named(0.5, "Missing"),
+            Err(invalid_method())
+        );
+        let wrong = FixedStepConfig { order: 4, ..config };
+        assert_eq!(wrong.validate_request(), Err(invalid_order()));
+    }
 
     #[test]
     fn the_default_is_a_one_millisecond_classical_step() {

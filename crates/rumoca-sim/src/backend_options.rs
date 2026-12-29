@@ -4,6 +4,21 @@ use rumoca_solver::{
     BackendOptions, BackendOptionsError, NumericalBackend, SimOptions, SimSolverMode,
 };
 
+/// Choose an explicit fixed-step method by its Modelica declaration name.
+/// The declaration supplies the order and the continuous extension.
+pub fn named_fixed_step_backend_options(
+    step: f64,
+    method: &str,
+) -> Result<BackendOptions, BackendOptionsError> {
+    if !cfg!(feature = "solver-rk45") {
+        return Err(BackendOptionsError::BackendUnavailable {
+            backend: NumericalBackend::FixedStep,
+        });
+    }
+    let config = rumoca_solver::fixed_step::FixedStepConfig::named(step, method)?;
+    Ok(BackendOptions::new(NumericalBackend::FixedStep, config))
+}
+
 /// Capture a `fixed-step` configuration a host received as plain numbers,
 /// such as a binding's options document.
 ///

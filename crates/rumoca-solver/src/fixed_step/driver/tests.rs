@@ -126,6 +126,22 @@ fn integrate(t_end: f64, step: f64, order: u32) -> (Trace, usize) {
 }
 
 #[test]
+fn all_declared_methods_drive_the_callback_and_retain_their_extension() {
+    for (name, order) in MeFixedStepTableau::methods() {
+        let system = Rc::new(Oscillator::default());
+        let config = FixedStepConfig::named(0.125, name).unwrap();
+        let (declared, table) = MeFixedStepTableau::named(name).unwrap();
+        let trace = integrate_with(&system, 0.125, &|setup| {
+            fixed_step_integrator(setup, config).unwrap()
+        })
+        .unwrap();
+        assert_eq!(order, declared);
+        assert_eq!(trace.orders, [table.extension_order()], "{name}");
+        assert_eq!(trace.evaluations, [table.stage_count()], "{name}");
+    }
+}
+
+#[test]
 fn each_order_spends_exactly_its_stage_count_on_every_step() {
     // Eight full steps, then three full steps and a clipped one.
     for (step, steps) in [(0.125, 8), (0.3, 4)] {
@@ -393,7 +409,7 @@ fn a_step_without_the_issued_capability_is_the_typed_construction_refusal() {
 fn one_step_interior_error(order: u32, step: f64) -> f64 {
     let system: Rc<dyn ContinuousOde> = Rc::new(Oscillator::default());
     let mut worst = 0.0_f64;
-    let extension_order = Method::from_order(order)
+    let extension_order = Method::from_config(order, FixedStepScheme::Explicit)
         .expect("a supported order")
         .continuous_extension_order();
     integrate_ode(

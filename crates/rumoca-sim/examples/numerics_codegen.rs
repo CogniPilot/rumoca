@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod kernel_tests;
+mod tableaus;
 
 use std::{fmt::Write, fs, path::Path};
 
@@ -100,6 +101,7 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/Sparse/LU/shiftedEntry.mo",
         "DifferentialEquations/package.mo",
         "DifferentialEquations/FixedStep.mo",
+        "DifferentialEquations/FixedStepMethods.mo",
         "DifferentialEquations/RightHandSide.mo",
         "DifferentialEquations/AcceptedStep.mo",
         "DifferentialEquations/EmbeddedTrial.mo",
@@ -694,6 +696,11 @@ fn array_module(
 fn regenerate(write: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut compiler = session(&root);
+    update(
+        &root.join("crates/rumoca-ir-solve/src/fmi/fixed_step_tableau/methods.rs"),
+        &tableaus::generate(&mut compiler),
+        write,
+    );
     update_array_modules(&mut compiler, &root, write);
     for (path, package, entries) in [
         (

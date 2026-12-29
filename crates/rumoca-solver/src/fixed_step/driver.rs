@@ -1,14 +1,6 @@
-//! Fixed-step explicit Runge-Kutta methods behind the solver-neutral FMI ME
-//! plugin contract.
-//!
-//! One accepted step of length `h = min(step, latest - now)` advances
-//! `x' = f(t, x)` by the method the configured order selects:
-//!
-//! | order | method | derivative evaluations per step |
-//! |---|---|---|
-//! | 1 | explicit Euler | 1 |
-//! | 2 | Heun (explicit trapezoid) | 2 |
-//! | 4 | classical Runge-Kutta | 4 |
+//! Fixed-step FMI ME driver. The Modelica catalogue supplies the stage
+//! program and the default method at each order. A named request can
+//! select another table of the same order.
 //!
 //! The semi-implicit scheme, valid with order 1 only, is the partitioned
 //! (symplectic) Euler step over the kinematic states the Solve IR issues
@@ -21,41 +13,11 @@
 //! state, or no other state, the step is explicit Euler bit for bit and spends
 //! one evaluation; otherwise one full and one kinematic evaluation.
 //!
-//! The stages, their times, the terms each stage state and the endpoint fold,
-//! the fold's starting value and the stage that closes the step are not
-//! written here: the plugin interprets the `MeFixedStepTableau` the Solve IR
-//! issues for the configured order and scheme, so every executor of a fixed
-//! step reads one definition of its arithmetic.
-//!
-//! There is no error estimate, no step-size control and no rejection: the
-//! step is the caller's choice, clipped only so an accepted interval never
-//! crosses the request's latest accepted coordinate, on which a clipped step
-//! lands exactly.
-//!
-//! The continuous extension is the cubic Hermite interpolant through both
-//! endpoints with the step's first stage as the start slope and its last
-//! stage, which every two- and four-stage method here evaluates at the end
-//! time, as the end slope. It costs no evaluation. For Heun it is the method's
-//! quadratic continuous extension (order 2) and for the classical method its
-//! cubic one (order 3); explicit and semi-implicit Euler have no end-time
-//! stage, so their extension is the chord (order 1). Each is the method's
-//! native extension, and the order declared for a step is that extension's
-//! own.
-//!
-//! A component that refuses a trial point gets its typed discard back at once
-//! with nothing committed: the step is fixed, so repeating it would evaluate
-//! the same points, and a shorter one would be a step-size policy this method
-//! does not have.
-//!
-//! # References
-//!
-//! The three tableaus and the continuous extensions of the two- and four-stage
-//! methods, with the Hermite form used here: E. Hairer, S. P. Norsett and
-//! G. Wanner, "Solving Ordinary Differential Equations I: Nonstiff Problems",
-//! 2nd rev. ed., Springer 1993, sections II.1 (the methods of Runge, Heun and
-//! Kutta) and II.6 (dense output and continuous extensions). The partitioned
-//! Euler method and its symplecticity: E. Hairer, C. Lubich and G. Wanner,
-//! "Geometric Numerical Integration", 2nd ed., Springer 2006, section VI.3.
+//! The checked table supplies the folds, stage coordinates, update and
+//! continuous extension. With an end slope, the driver samples the
+//! Hermite extension. Otherwise it samples the chord. Neither requires
+//! a new model evaluation. On a failed trial the driver forwards the
+//! typed discard without committing the step.
 
 mod options;
 #[cfg(test)]
@@ -84,9 +46,7 @@ const METHOD: &str = "fixed-step";
 pub struct FixedStepConfig {
     /// The fixed internal step `h` in seconds.
     pub step: f64,
-    /// The method's order: 1 (explicit Euler), 2 (Heun) or 4 (classical
-    /// Runge-Kutta). For the explicit scheme it is also the derivative
-    /// evaluations spent per step.
+    /// The endpoint order of the method.
     pub order: u32,
     /// How the states advance; the semi-implicit scheme requires order 1.
     pub scheme: FixedStepScheme,
@@ -108,6 +68,8 @@ pub enum FixedStepScheme {
     /// Every state from the stages of the explicit method the order selects.
     #[default]
     Explicit,
+    /// A specific explicit method from the Modelica catalogue.
+    Named(&'static str),
     /// Partitioned Euler over the Solve IR kinematic states: the other states
     /// advance first and the kinematic states from their derivative at the
     /// advanced values.
@@ -119,26 +81,28 @@ pub enum FixedStepScheme {
 struct Method(MeFixedStepTableau);
 
 impl Method {
-    fn from_order(order: u32) -> Option<Self> {
-        MeFixedStepTableau::issue(order, MeFixedStepRoles::Uniform)
-            .ok()
-            .map(Self)
-    }
-
-    /// `None` for an order no method implements, `Some(None)` for a scheme
-    /// the order does not admit.
-    fn from_config(order: u32, scheme: FixedStepScheme) -> Option<Option<Self>> {
-        let uniform = Self::from_order(order)?;
-        match scheme {
-            FixedStepScheme::Explicit => Some(Some(uniform)),
-            FixedStepScheme::SemiImplicit => {
-                match MeFixedStepTableau::issue(order, MeFixedStepRoles::Kinematic) {
-                    Ok(tableau) => Some(Some(Self(tableau))),
-                    Err(refusal) if refusal.roles_not_admitted() => Some(None),
-                    Err(_) => None,
+    fn from_config(order: u32, scheme: FixedStepScheme) -> Result<Self, BackendOptionsError> {
+        let roles = match scheme {
+            FixedStepScheme::Named(name) => {
+                let (declared, table) =
+                    MeFixedStepTableau::named(name).map_err(|_| options::invalid_method())?;
+                if declared != order {
+                    return Err(options::invalid_order());
                 }
+                return Ok(Self(table));
             }
-        }
+            FixedStepScheme::Explicit => MeFixedStepRoles::Uniform,
+            FixedStepScheme::SemiImplicit => MeFixedStepRoles::Kinematic,
+        };
+        MeFixedStepTableau::issue(order, roles)
+            .map(Self)
+            .map_err(|reason| {
+                if reason.roles_not_admitted() {
+                    options::invalid_scheme()
+                } else {
+                    options::invalid_order()
+                }
+            })
     }
 
     /// Local accuracy order of the method's native continuous extension.
@@ -167,10 +131,7 @@ pub fn fixed_step_integrator(
     setup: MeNumericalSetup,
     config: FixedStepConfig,
 ) -> Result<Box<dyn MeIntegratorBackend + 'static>, BackendOptionsError> {
-    let config = config.validate_request()?;
-    let method = Method::from_config(config.order, config.scheme)
-        .ok_or_else(options::invalid_order)?
-        .ok_or_else(options::invalid_scheme)?;
+    let method = config.checked_method()?;
     Ok(Box::new(FixedStepIntegrator::new(
         setup.state_nominals().len(),
         config.step,
