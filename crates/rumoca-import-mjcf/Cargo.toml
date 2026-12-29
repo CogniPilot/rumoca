@@ -7,6 +7,11 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[features]
+# Compares the importer with the pinned G1 binary, which
+# `cargo xtask verify robot-import --g1-mjb` puts in place.
+g1-reference-tests = []
+
 [dependencies]
 rumoca-core = { workspace = true }
 anyhow = { workspace = true }

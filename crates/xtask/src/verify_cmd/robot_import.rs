@@ -9,6 +9,9 @@ use std::{
     process::Command,
 };
 
+/// Where the importer's pinned G1 comparison reads the model.
+const PINNED_G1: &str = "target/robot-import/g1_train.mjb";
+
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
 pub(crate) struct Args {
     /// Built rumoca CLI.
@@ -154,22 +157,23 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
         )?;
     }
     if let Some(mjb) = &args.g1_mjb {
-        let results = checked(
-            Command::new("cargo")
-                .current_dir(root)
-                .env("RUMOCA_G1_MJB", mjb.canonicalize()?)
-                .args([
-                    "test",
-                    "--locked",
-                    "-p",
-                    "rumoca-import-mjcf",
-                    "--test",
-                    "mjb",
-                    "--",
-                    "--include-ignored",
-                    "--nocapture",
-                ]),
-        )?;
+        let pinned = root.join(PINNED_G1);
+        fs::create_dir_all(pinned.parent().context("pinned G1 path has a parent")?)?;
+        // Read first: `mjb` may already be the file in place.
+        let model = fs::read(mjb).with_context(|| mjb.display().to_string())?;
+        fs::write(&pinned, model).with_context(|| pinned.display().to_string())?;
+        let results = checked(Command::new("cargo").current_dir(root).args([
+            "test",
+            "--locked",
+            "-p",
+            "rumoca-import-mjcf",
+            "--features",
+            "g1-reference-tests",
+            "--test",
+            "g1_reference",
+            "--",
+            "--nocapture",
+        ]))?;
         ensure!(
             results.contains("/4961 exact,"),
             "pinned G1 comparison did not run"
