@@ -1,0 +1,25 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set algebraic = solve_blocks.continuous.algebraic_assignments %}
+{%- if not algebraic or solve.layout.bindings.distance.Y is not defined %}
+{{ fail("Display material requires a scalar distance output") }}
+{%- endif %}
+// Generated from {{ model_name }} by build-render-lod.mjs.
+export const displayDistance = `
+float displayDistance(vec2 pixel, vec4 signals) {
+  float p[{{ solve.layout.p_scalars }}];
+  float y[{{ solve.layout.y_scalars }}];
+{%- set inputs = {"x":"pixel.x", "y":"pixel.y", "lateral":"signals.x", "vertical":"signals.y", "height":"signals.z", "clockSeconds":"signals.w"} %}
+{%- for name,slot in solve.layout.bindings | dictsort %}
+{%- if slot.P is defined %}
+  p[{{ slot.P.index }}] = {{ inputs[name] }};
+{%- endif %}
+{%- endfor %}
+{%- set cfg = {"time": "signals.w", "y": "y[{}]", "p": "p[{}]"} %}
+{%- for program in algebraic.scalar_plan.programs %}
+{%- set ops = algebraic.fallback_programs[loop.index0] %}
+{%- for target in program.output_indices %}
+  y[{{ target }}] = {{ render_solve_row_output_wgsl(ops, loop.index0, cfg) | replace("rumoca_real_min(", "min(") | replace("rumoca_real_max(", "max(") }};
+{%- endfor %}
+{%- endfor %}
+  return y[{{ solve.layout.bindings.distance.Y.index }}];
+}`;

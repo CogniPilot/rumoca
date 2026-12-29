@@ -75,15 +75,15 @@ function lid(ctx,tag) {
   ctx.strokeRect(573,663,350,1);
 }
 
-function printAtlas(art,sizes) {
+function printAtlas(art,sizes,tags=boxes) {
   const canvas=document.createElement('canvas');
   const cell=512;
   canvas.width=cell*3;
-  canvas.height=cell*boxes.length;
+  canvas.height=cell*tags.length;
   const ctx=canvas.getContext('2d');
   ctx.fillStyle='white';
   ctx.fillRect(0,0,canvas.width,canvas.height);
-  for(const [i,tag] of boxes.entries()){
+  for(const [i,tag] of tags.entries()){
     const text=sizes[i].map(m=>Math.round(1000*m)).join(' × ')+' mm';
     ctx.save();
     ctx.translate(0,i*cell);
@@ -101,10 +101,10 @@ function printAtlas(art,sizes) {
   return map;
 }
 
-export async function paper(sizes,blue=true) {
+export async function paper(sizes,blue=true,{tags=boxes,cartonsOnly=false}={}) {
   const loader=new T.TextureLoader();
   const [kraft,art,enamel,epoxy,timber,rubber]=await Promise.all(
-    ['kraft','movers','enamel',...(blue?['epoxy','timber','rubber']:[])].map(
+    ['kraft','movers',...(cartonsOnly?[]:blue?['enamel','epoxy','timber','rubber']:['enamel'])].map(
       name=>loader.loadAsync(new URL(name+'.webp',import.meta.url).href)));
   for(const texture of [kraft,enamel,epoxy,timber,rubber]) {
     if(!texture) continue;
@@ -112,7 +112,7 @@ export async function paper(sizes,blue=true) {
     texture.wrapS=texture.wrapT=T.MirroredRepeatWrapping;
     texture.anisotropy=4;
   }
-  const print=printAtlas(art.image,sizes);
+  const print=printAtlas(art.image,sizes,tags);
   art.dispose();
-  return {kraft,print,blue,enamel,epoxy,timber,rubber};
+  return {kraft,print,rows:tags.length,blue,enamel,epoxy,timber,rubber};
 }

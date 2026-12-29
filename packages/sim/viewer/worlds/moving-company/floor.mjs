@@ -1,4 +1,5 @@
 import * as T from '../../vendor/three.module.mjs';
+import {planarReflection} from '../../planar-reflection.mjs';
 import {presentationPass} from './resolve.mjs';
 import {patterns, surface} from './surfaces.mjs';
 import {areaLighting,floorShadows} from './penumbra.mjs';
@@ -67,17 +68,11 @@ export function tileFloor(scene, renderer, data, sun, stock, pitch) {
   const blue=stock.blue;
   const shadows=floorShadows(scene,renderer,sun,fleet);
   const present=presentationPass(renderer);
-  const mirror = new T.PerspectiveCamera();
-  mirror.layers.set(1);
-  const buffer = new T.WebGLRenderTarget(2,2,{
-    minFilter:T.LinearMipmapLinearFilter, generateMipmaps:true,
-  });
-  const matrix = new T.Matrix4();
-  const blur = {value:2};
+  const reflection=planarReflection(renderer,scene,'y',1);
   const uniforms = {
     ...shadows.uniforms,blue:{value:blue},pitch:{value:new T.Vector2(...(pitch??[11,10]))},
     gridAnchor:{value:fleet ? new T.Vector2() : new T.Vector2(-4,-5)},
-    reflection:{value:buffer.texture}, mirrorProjection:{value:matrix}, blur,
+    ...reflection.uniforms,
     batchView:{value:fleet}, rectangles:{value:data.solids.length},
     foundation:{value:Array.from({length:16},(_,i)=>bounds(data.solids[i]??data.landing))},
     dropZone:{value:new T.Vector2(...data.destination)},
@@ -93,27 +88,9 @@ export function tileFloor(scene, renderer, data, sun, stock, pitch) {
   floor.receiveShadow = true;
   scene.add(floor);
 
-  const aim = new T.Vector3();
   return camera => {
-    const w = Math.min(fleet?860:1100, Math.ceil(renderer.domElement.width*(fleet ? .48 : .68)));
-    const h = Math.max(1,Math.round(w/camera.aspect));
-    buffer.setSize(w,h);
-    blur.value = Math.max(1.3, Math.log2(h/115));
-    mirror.projectionMatrix.copy(camera.projectionMatrix);
-    mirror.position.copy(camera.position);
-    mirror.position.y *= -1;
-    camera.getWorldDirection(aim);
-    aim.y *= -1;
-    mirror.up.set(0,-1,0);
-    mirror.lookAt(aim.add(mirror.position));
-    mirror.updateMatrixWorld();
-    matrix.multiplyMatrices(mirror.projectionMatrix,mirror.matrixWorldInverse);
-    floor.visible = false;
-    renderer.setRenderTarget(buffer);
-    renderer.render(scene,mirror);
-    renderer.setRenderTarget(null);
+    reflection.update(camera,floor,fleet);
     floor.receiveShadow = !shadows.update();
-    floor.visible = true;
     present(scene,camera);
   };
 }

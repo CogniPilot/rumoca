@@ -21,12 +21,23 @@ function outline(size,dimensions,segments) {
 // shell meets the outer shell at the perimeter of each punched opening.
 export function shell(size,dimensions,detail) {
   const [w,d,h]=size;
-  const thickness=dimensions[3];
+  const thickness=dimensions?.[3];
   const r=detail?.008:0;
   const source=detail?rounded(1,1,1,r,null).geometry:new T.BoxGeometry();
   const {position,normal,uv}=source.attributes;
   const vertices=[...position.array],normals=[...normal.array],tex=[...uv.array];
   const panels=Array(position.count).fill(0),triangles=[];
+  // A sealed payload has no cutouts or interior walls.
+  if(!dimensions){
+    for(const [face,group] of source.groups.entries()){
+      for(let k=group.start;k<group.start+group.count;k++){
+        panels[source.index.getX(k)]=[0,0,2,2,1,1][face];
+      }
+    }
+    source.setAttribute('panelIndex',new T.Float32BufferAttribute(panels,1));
+    source.clearGroups();
+    return source;
+  }
   for (const [i,group] of source.groups.entries()){
     const center=group.start+(group.count-6)/2;
     for(let k=group.start;k<group.start+group.count;k++){

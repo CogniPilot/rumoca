@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {readFile,mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {audioFrames} from '../viewer/carry/events.mjs';
+import {decode,playback} from '../viewer/carry/playback.mjs';
+import {history,series} from '../viewer/carry/reward.mjs';
+import {Session,best,throughput} from '../carry-lab/session.mjs';
+
+function recording(n,frames){
+  const bytes=new ArrayBuffer(16+n*frames*(217*4+1));
+  const header=new DataView(bytes);
+  header.setUint32(0,0x47315032);
+  header.setUint32(8,n,true);
+  header.setUint32(12,frames,true);
+  return bytes;
+}
+
+test('pause the complete take at the last pose and never tween across a recorded reset',()=>{
+  const bytes=recording(1,5);
+  new Uint8Array(bytes,bytes.byteLength-5)[3]=1;
+  const replay=playback(decode(bytes));
+  assert.equal(replay.advance(3.7,2),4);
+  assert.equal(replay.sample(0,1.5).mix,.5);
+  assert.equal(replay.sample(0,2.7).mix,0);
+  assert.notEqual(replay.sample(0,2.7).region,replay.sample(0,3).region);
+  assert.throws(()=>decode(bytes.slice(0,-1)),/Invalid/);
+  assert.equal(playback(decode(recording(2,5))).advance(4,2),1);
+});
+
+function take(full){
+  const next=audioFrames(full);
+  let t=0;
+  return (overrides={})=>next({time:t++*.02,left:0,right:0,gap:0,rotation:0,x:0,y:0,span:0,...overrides});
+}
+
+test('Modelica audio greets on each full play and whistles once after a loaded gait',async()=>{
+  for(const full of [true,true,false]){
+    const pose=take(full);
+    assert.equal(pose().greeting,Number(full));
+    assert.ok(pose({gap:.1}).lift>0);
+    assert.equal(pose({gap:.8,left:.04}).greeting,0);
+    assert.ok(pose({gap:.8}).left>0);
+    for(let i=0;i<158;i++)assert.equal(pose({gap:.8}).whistle,0);
+    pose({gap:.8,right:.06});
+    assert.equal(pose({gap:.8}).whistle,full ? .82 : 0);
+    pose({gap:.8,right:.06});
+    assert.equal(pose({gap:.8}).whistle,0);
+  }
+  const source=await readFile(new URL('../viewer/carry/replay-audio.mjs',import.meta.url),'utf8');
+  assert.match(source,/RumPakStd_Worlds_MovingCompany_ReplayAudio/);
+});
+
+test('spatial jumps across episodes do not sound like footsteps or carton impacts',()=>{
+  const pose=take(false);
+  pose({left:.08,gap:.3});
+  const reset=pose({span:1,x:50});
+  for(const name of ['kick','land','left','lift','drag'])assert.equal(reset[name],0);
+  pose({span:1,x:50,gap:.1});
+  assert.ok(pose({span:1,x:50}).land>0);
+  assert.equal(pose({span:1,x:50}).land,0);
+});
+
+test('reward times use measured update durations and preserve penalties',async()=>{
+  const values=Array.from({length:11},(_,i)=>['reward',i+1,i===0?-.14:.14,i===0?3:1]);
+  const rows=await history([['training'],[11,1,100,.14],...values]);
+  const points=series(rows,true);
+  assert.equal(points[0].y,-1);
+  assert.equal(points.at(-1).seconds,13);
+  assert.equal(points.at(-1).mean,1);
+  assert.equal(series(rows,false)[0].y,-.14);
+});
+
+test('warmup is excluded and sizing uses total transitions per measured second',()=>{
+  const rate=throughput([[1,1,1e4],[2,1,100],[3,2,250]]);
+  assert.equal(rate,200);
+  assert.equal(best([{count:16,rate},{count:32,rate:180}]).count,16);
+});
+
+test('Lab publishes recorded sample duration and counts without starting training',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'rumoca-carry-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  await writeFile(join(dir,'poses.bin'),new Uint8Array(recording(16,3)));
+  await writeFile(join(dir,'updates.tsv'),'header\n1\t3.5\t99\t0.05\t5\t7\t1\t2\n2\t0.3');
+  const session=new Session({output:dir,sample:dir,robot:'agibot'});
+  assert.match(session.status(),/^idle\t16\t600\t1/);
+  assert.match(session.status(),/reward\t1\t0.05\t3.5\n$/);
+  assert.equal(session.action('go'),false);
+});

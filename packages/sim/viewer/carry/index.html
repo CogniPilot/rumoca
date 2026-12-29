@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Box carry · Rumoca Lab</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a href="/library/?sim=1&amp;model=Entities.UnitreeG1.Plant&amp;choose=moving-company-carry#entities"><img src="/library/rumoca.svg" alt="">Rumoca Lab</a>
+  <h1>Moving Company</h1>
+  <span id="phase">Connecting</span>
+</header>
+<main>
+  <section id="stage" aria-label="Training worlds">
+    <canvas></canvas>
+    <div id="pending"><strong>Connecting to learner</strong></div>
+    <nav hidden>
+      <button id="all" aria-pressed="false">All worlds</button>
+      <button id="single" aria-pressed="false">One world</button>
+      <button id="fleet" aria-pressed="true">Group</button>
+      <select id="lane" aria-label="World" hidden></select>
+      <button id="face" hidden aria-pressed="false" title="Follow the visor of the selected robot">Face</button>
+      <button id="box" hidden aria-pressed="false" title="Follow the box">Box</button>
+      <button id="clip" title="Show the complete policy replay. Click again to restart." hidden>Full carry</button>
+      <button id="pause">Pause view</button>
+      <button id="sound" aria-pressed="false" title="Listen to the focused robot or the centre of the group">Sound off</button>
+    </nav>
+    <div id="transport" hidden role="group" aria-label="Policy replay">
+      <button id="play">Play</button>
+      <input type="range" id="timeline" min="0" max="655" step="1" aria-label="Playback time">
+      <output id="timecode" for="timeline" aria-live="off"></output>
+    </div>
+    <div id="source"></div>
+  </section>
+  <aside>
+    <div id="inspector">
+    <small>HUMANOID &nbsp; / &nbsp; CUDA</small>
+    <h2>Loading robot…</h2>
+    <p>2 kg box carry · Level ground · ∇PO</p>
+    <div id="stats">
+      <div>Worlds<b id="worlds">—</b></div>
+      <div><span id="rateLabel">Steps/s</span><b id="rate">—</b></div>
+      <div title="Mean reward divided by 0.14, the nominal maximum">Reward<b id="reward">—</b></div>
+      <div>Terminations<b id="term">—</b></div>
+    </div>
+    <section id="clock" title="Measured learner time since the first step. Setup and auto sizing are separate.">
+      <div><span id="timeLabel">Training time</span><strong id="progress">0.00 min</strong><span id="percent"></span></div>
+      <progress aria-label="Training progress" value="0" max="600"></progress>
+    </section>
+    <section id="chart">
+      <div class="chart-head"><h3>Reward history</h3>
+        <select aria-label="Reward scale"><option value="normalized">Normalized</option><option value="raw">Raw</option></select>
+      </div>
+      <div hidden class="plot">
+        <svg role="img" aria-label="Mean step reward by minute and trailing ten-update average" tabindex="0" viewBox="0 0 276 100" preserveAspectRatio="none"></svg>
+        <output></output>
+        <p><span>━</span> Mean reward &nbsp; <span>━</span> 10-sample average</p>
+      </div>
+    </section>
+    <p id="message" role="status"></p>
+    <section id="policies" hidden>
+      <label for="policy">Starting policy</label>
+      <div class="row">
+        <select id="policy"><option value="">From scratch</option></select>
+        <button id="import">Import…</button>
+      </div>
+      <div class="row" id="policyTools" hidden>
+        <button id="watch" disabled>Watch</button>
+        <input type="file" id="file" hidden accept=".f32">
+        <a hidden id="save" download>Save</a>
+      </div>
+      <p id="warm" hidden>Warm start with policy weights. Optimizer, critic and replay start fresh.</p>
+    </section>
+    <details id="trials" hidden><summary>Measured steps/s</summary><ol></ol><p id="limit"></p></details>
+    </div>
+    <p id="error" role="alert"></p>
+    <div id="actions">
+      <button id="size" hidden>Train · Auto size</button>
+      <button id="go" hidden>Go</button>
+      <button id="stop" hidden>Stop</button>
+    </div>
+  </aside>
+</main>
+<script type="module" src="app.mjs"></script>
+</body>
+</html>
