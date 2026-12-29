@@ -121,10 +121,19 @@ fn generated_column_views_check_each_axis_and_preserve_empty_iterations() {
 
 #[test]
 fn generated_column_lu_refuses_bad_lengths_and_out_of_bounds_pivots() {
-    assert_eq!(arrays::array_factor(usize::MAX, &mut [], &mut []), None);
-    assert_eq!(arrays::array_factor(2, &mut [0.; 3], &mut [0; 2]), None);
+    assert_eq!(
+        lu::kernels::array_factor(usize::MAX, &mut [], &mut []),
+        None
+    );
+    assert_eq!(
+        lu::kernels::array_factor(2, &mut [0.; 3], &mut [0; 2]),
+        None
+    );
     for invalid in [i64::MIN, -1, 0, 2, i64::MAX] {
-        assert_eq!(arrays::array_solve(1, &[1.], &[invalid], &mut [1.]), None);
+        assert_eq!(
+            lu::kernels::array_solve(1, &[1.], &[invalid], &mut [1.]),
+            None
+        );
     }
     let mut empty = DenseMatrix::zeros(0, 0).lu();
     assert!(empty.solve_mut(&mut []));

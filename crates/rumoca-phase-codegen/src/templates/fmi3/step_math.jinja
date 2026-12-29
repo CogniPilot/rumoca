@@ -1049,14 +1049,14 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
 }
 {% endmacro %}
 {% macro qr(qualifier="static") %}
-typedef struct { double data[2]; } rmc_column_conditioning_vec2;
-{{ qualifier }} inline rmc_column_conditioning_vec2 rmc_column_conditioning_vec2_make(double a0, double a1) {
-    rmc_column_conditioning_vec2 v = { { a0, a1 } };
-    return v;
-}
 typedef struct { double data[8]; } rmc_column_conditioning_vec8;
 {{ qualifier }} inline rmc_column_conditioning_vec8 rmc_column_conditioning_vec8_make(double a0, double a1, double a2, double a3, double a4, double a5, double a6, double a7) {
     rmc_column_conditioning_vec8 v = { { a0, a1, a2, a3, a4, a5, a6, a7 } };
+    return v;
+}
+typedef struct { double data[2]; } rmc_column_conditioning_vec2;
+{{ qualifier }} inline rmc_column_conditioning_vec2 rmc_column_conditioning_vec2_make(double a0, double a1) {
+    rmc_column_conditioning_vec2 v = { { a0, a1 } };
     return v;
 }
 {{ qualifier }} inline int64_t rmc_column_conditioning_min(int64_t a, int64_t b) { return a < b ? a : b; }
@@ -1065,60 +1065,108 @@ typedef struct { double data[8]; } rmc_column_conditioning_vec8;
     v3 = ((fabs(v0) > fabs(v1)) || ((v2 && (v0 != 0x0.0000000000000p-1022)) && (fabs(v0) == fabs(v1))));
     return v3;
 }
-{{ qualifier }} inline int64_t rmc_column_conditioning_call_1(int64_t d0, int64_t d1, const double* v0, int64_t v1) {
-    int64_t v2;
-    double v3;
-    v2 = INT64_C(0);
-    if ((v1 >= INT64_C(1)) && (v1 <= rmc_column_conditioning_min(d0, d1))) {
-        v2 = v1;
-        v3 = v0[((size_t)(v1) - 1) + (size_t)d0 * ((size_t)(v1) - 1)];
+{{ qualifier }} inline rmc_column_conditioning_vec8 rmc_column_conditioning_call_1(rmc_column_conditioning_vec8 v0, rmc_column_conditioning_vec8 v1) {
+    rmc_column_conditioning_vec8 v2;
+    v2 = v0;
+    {
+        const int64_t limit = INT64_C(8);
+        for (int64_t v3 = INT64_C(1); v3 <= limit;) {
+            if (rmc_column_conditioning_call_0(v1.data[((size_t)(v3) - 1)], v2.data[((size_t)(v3) - 1)], false)) {
+                v2.data[((size_t)(v3) - 1)] = fabs(v1.data[((size_t)(v3) - 1)]);
+            }
+            if (v3 == limit) break;
+            ++v3;
+        }
+    }
+    return v2;
+}
+{{ qualifier }} inline double rmc_column_conditioning_call_2(int64_t d0, const double* v0, int64_t v1) {
+    double v2;
+    rmc_column_conditioning_vec8 v3;
+    int64_t v4;
+    int64_t v5;
+    v2 = 0x0.0000000000000p-1022;
+    if ((v1 >= INT64_C(1)) && (v1 <= d0)) {
+        for (size_t i = 0; i < (size_t)INT64_C(8); ++i) v3.data[i] = 0x0.0000000000000p-1022;
+        v5 = (((d0 - v1) + INT64_C(1)) / INT64_C(8));
         {
-            const int64_t limit = d1;
-            for (int64_t v4 = v1; v4 <= limit;) {
-                {
-                    const int64_t limit = d0;
-                    for (int64_t v5 = v1; v5 <= limit;) {
-                        if (rmc_column_conditioning_call_0(v0[((size_t)(v5) - 1) + (size_t)d0 * ((size_t)(v4) - 1)], v3, false)) {
-                            v3 = v0[((size_t)(v5) - 1) + (size_t)d0 * ((size_t)(v4) - 1)];
-                            v2 = v4;
-                        }
-                        if (v5 == limit) break;
-                        ++v5;
-                    }
+            const int64_t limit = v5;
+            for (int64_t v6 = INT64_C(1); v6 <= limit;) {
+                v4 = ((v1 - INT64_C(1)) + ((v6 - INT64_C(1)) * INT64_C(8)));
+                v3 = rmc_column_conditioning_call_1(v3, rmc_column_conditioning_vec8_make(v0[((size_t)((v4 + INT64_C(1))) - 1) + 0], v0[((size_t)((v4 + INT64_C(1))) - 1) + 1], v0[((size_t)((v4 + INT64_C(1))) - 1) + 2], v0[((size_t)((v4 + INT64_C(1))) - 1) + 3], v0[((size_t)((v4 + INT64_C(1))) - 1) + 4], v0[((size_t)((v4 + INT64_C(1))) - 1) + 5], v0[((size_t)((v4 + INT64_C(1))) - 1) + 6], v0[((size_t)((v4 + INT64_C(1))) - 1) + 7]));
+                if (v6 == limit) break;
+                ++v6;
+            }
+        }
+        {
+            const int64_t limit = INT64_C(8);
+            for (int64_t v7 = INT64_C(1); v7 <= limit;) {
+                if (rmc_column_conditioning_call_0(v3.data[((size_t)(v7) - 1)], v2, false)) {
+                    v2 = v3.data[((size_t)(v7) - 1)];
                 }
-                if (v4 == limit) break;
-                ++v4;
+                if (v7 == limit) break;
+                ++v7;
+            }
+        }
+        {
+            const int64_t limit = d0;
+            for (int64_t v8 = (v1 + (v5 * INT64_C(8))); v8 <= limit;) {
+                if (rmc_column_conditioning_call_0(v0[((size_t)(v8) - 1)], v2, false)) {
+                    v2 = fabs(v0[((size_t)(v8) - 1)]);
+                }
+                if (v8 == limit) break;
+                ++v8;
             }
         }
     }
     return v2;
 }
-{{ qualifier }} inline rmc_column_conditioning_vec2 rmc_column_conditioning_call_2(double v0, double v1) {
+{{ qualifier }} inline int64_t rmc_column_conditioning_call_3(int64_t d0, int64_t d1, int64_t d2, const double* v0, int64_t v1, const double* v2) {
+    int64_t v3;
+    double v4;
+    double v5;
+    v3 = v1;
+    v4 = v0[((size_t)(v1) - 1) + (size_t)d0 * ((size_t)(v1) - 1)];
+    {
+        const int64_t limit = d1;
+        for (int64_t v6 = v1; v6 <= limit;) {
+            v5 = ((v6 <= d2) ? v2[((size_t)(v6) - 1)] : rmc_column_conditioning_call_2(d0, (v0 + (size_t)d0 * ((size_t)(v6) - 1)), v1));
+            if (rmc_column_conditioning_call_0(v5, v4, false)) {
+                v4 = v5;
+                v3 = v6;
+            }
+            if (v6 == limit) break;
+            ++v6;
+        }
+    }
+    return v3;
+}
+{{ qualifier }} inline rmc_column_conditioning_vec2 rmc_column_conditioning_call_4(double v0, double v1) {
     rmc_column_conditioning_vec2 v2;
     double v3;
     v3 = sqrt(v1);
     v2 = rmc_column_conditioning_vec2_make(((v0 >= 0x0.0000000000000p-1022) ? v3 : (-v3)), sqrt((0x1.0000000000000p1 * (v1 + (fabs(v0) * v3)))));
     return v2;
 }
-{{ qualifier }} inline double rmc_column_conditioning_call_3(double v0, double v1, double v2) {
+{{ qualifier }} inline double rmc_column_conditioning_call_5(double v0, double v1, double v2) {
     double v3;
     v3 = (v0 + (v1 * v2));
     return v3;
 }
-{{ qualifier }} inline rmc_column_conditioning_vec8 rmc_column_conditioning_call_4(rmc_column_conditioning_vec8 v0, rmc_column_conditioning_vec8 v1, rmc_column_conditioning_vec8 v2) {
+{{ qualifier }} inline rmc_column_conditioning_vec8 rmc_column_conditioning_call_6(rmc_column_conditioning_vec8 v0, rmc_column_conditioning_vec8 v1, rmc_column_conditioning_vec8 v2) {
     rmc_column_conditioning_vec8 v3;
     v3 = v0;
     {
         const int64_t limit = INT64_C(8);
         for (int64_t v4 = INT64_C(1); v4 <= limit;) {
-            v3.data[((size_t)(v4) - 1)] = rmc_column_conditioning_call_3(v3.data[((size_t)(v4) - 1)], v1.data[((size_t)(v4) - 1)], v2.data[((size_t)(v4) - 1)]);
+            v3.data[((size_t)(v4) - 1)] = rmc_column_conditioning_call_5(v3.data[((size_t)(v4) - 1)], v1.data[((size_t)(v4) - 1)], v2.data[((size_t)(v4) - 1)]);
             if (v4 == limit) break;
             ++v4;
         }
     }
     return v3;
 }
-{{ qualifier }} inline double rmc_column_conditioning_call_5(rmc_column_conditioning_vec8 v0) {
+{{ qualifier }} inline double rmc_column_conditioning_call_7(rmc_column_conditioning_vec8 v0) {
     double v1;
     v1 = 0x0.0000000000000p-1022;
     {
@@ -1131,7 +1179,7 @@ typedef struct { double data[8]; } rmc_column_conditioning_vec8;
     }
     return v1;
 }
-{{ qualifier }} inline double rmc_column_conditioning_call_6(int64_t d0, const double* v0, const double* v1, int64_t v2) {
+{{ qualifier }} inline double rmc_column_conditioning_call_8(int64_t d0, const double* v0, const double* v1, int64_t v2) {
     double v3;
     rmc_column_conditioning_vec8 v4;
     int64_t v5;
@@ -1144,16 +1192,16 @@ typedef struct { double data[8]; } rmc_column_conditioning_vec8;
             const int64_t limit = v6;
             for (int64_t v7 = INT64_C(1); v7 <= limit;) {
                 v5 = ((v2 - INT64_C(1)) + ((v7 - INT64_C(1)) * INT64_C(8)));
-                v4 = rmc_column_conditioning_call_4(v4, rmc_column_conditioning_vec8_make(v0[((size_t)((v5 + INT64_C(1))) - 1) + 0], v0[((size_t)((v5 + INT64_C(1))) - 1) + 1], v0[((size_t)((v5 + INT64_C(1))) - 1) + 2], v0[((size_t)((v5 + INT64_C(1))) - 1) + 3], v0[((size_t)((v5 + INT64_C(1))) - 1) + 4], v0[((size_t)((v5 + INT64_C(1))) - 1) + 5], v0[((size_t)((v5 + INT64_C(1))) - 1) + 6], v0[((size_t)((v5 + INT64_C(1))) - 1) + 7]), rmc_column_conditioning_vec8_make(v1[((size_t)((v5 + INT64_C(1))) - 1) + 0], v1[((size_t)((v5 + INT64_C(1))) - 1) + 1], v1[((size_t)((v5 + INT64_C(1))) - 1) + 2], v1[((size_t)((v5 + INT64_C(1))) - 1) + 3], v1[((size_t)((v5 + INT64_C(1))) - 1) + 4], v1[((size_t)((v5 + INT64_C(1))) - 1) + 5], v1[((size_t)((v5 + INT64_C(1))) - 1) + 6], v1[((size_t)((v5 + INT64_C(1))) - 1) + 7]));
+                v4 = rmc_column_conditioning_call_6(v4, rmc_column_conditioning_vec8_make(v0[((size_t)((v5 + INT64_C(1))) - 1) + 0], v0[((size_t)((v5 + INT64_C(1))) - 1) + 1], v0[((size_t)((v5 + INT64_C(1))) - 1) + 2], v0[((size_t)((v5 + INT64_C(1))) - 1) + 3], v0[((size_t)((v5 + INT64_C(1))) - 1) + 4], v0[((size_t)((v5 + INT64_C(1))) - 1) + 5], v0[((size_t)((v5 + INT64_C(1))) - 1) + 6], v0[((size_t)((v5 + INT64_C(1))) - 1) + 7]), rmc_column_conditioning_vec8_make(v1[((size_t)((v5 + INT64_C(1))) - 1) + 0], v1[((size_t)((v5 + INT64_C(1))) - 1) + 1], v1[((size_t)((v5 + INT64_C(1))) - 1) + 2], v1[((size_t)((v5 + INT64_C(1))) - 1) + 3], v1[((size_t)((v5 + INT64_C(1))) - 1) + 4], v1[((size_t)((v5 + INT64_C(1))) - 1) + 5], v1[((size_t)((v5 + INT64_C(1))) - 1) + 6], v1[((size_t)((v5 + INT64_C(1))) - 1) + 7]));
                 if (v7 == limit) break;
                 ++v7;
             }
         }
-        v3 = rmc_column_conditioning_call_5(v4);
+        v3 = rmc_column_conditioning_call_7(v4);
         {
             const int64_t limit = d0;
             for (int64_t v8 = (v2 + (v6 * INT64_C(8))); v8 <= limit;) {
-                v3 = rmc_column_conditioning_call_3(v3, v0[((size_t)(v8) - 1)], v1[((size_t)(v8) - 1)]);
+                v3 = rmc_column_conditioning_call_5(v3, v0[((size_t)(v8) - 1)], v1[((size_t)(v8) - 1)]);
                 if (v8 == limit) break;
                 ++v8;
             }
@@ -1161,24 +1209,24 @@ typedef struct { double data[8]; } rmc_column_conditioning_vec8;
     }
     return v3;
 }
-{{ qualifier }} inline double rmc_column_conditioning_call_7(double v0, double v1) {
+{{ qualifier }} inline double rmc_column_conditioning_call_9(double v0, double v1) {
     double v2;
     v2 = (v0 / v1);
     return v2;
 }
-{{ qualifier }} inline double rmc_column_conditioning_call_8(int64_t d0, const double* v0, int64_t v1) {
+{{ qualifier }} inline double rmc_column_conditioning_call_10(int64_t d0, const double* v0, int64_t v1) {
     double v2;
-    v2 = sqrt(rmc_column_conditioning_call_6(d0, v0, v0, v1));
+    v2 = sqrt(rmc_column_conditioning_call_8(d0, v0, v0, v1));
     return v2;
 }
-{{ qualifier }} inline rmc_column_conditioning_vec2 rmc_column_conditioning_call_9(double v0, double v1) {
+{{ qualifier }} inline rmc_column_conditioning_vec2 rmc_column_conditioning_call_11(double v0, double v1) {
     rmc_column_conditioning_vec2 v2;
     double v3;
     v3 = ((v0 > 0x0.0000000000000p-1022) ? (-0x1.0000000000000p0) : 0x1.0000000000000p0);
     v2 = rmc_column_conditioning_vec2_make((v1 * (v3 * (-0x1.0000000000000p1))), v3);
     return v2;
 }
-{{ qualifier }} inline double rmc_column_conditioning_call_10(double v0, double v1, rmc_column_conditioning_vec2 v2) {
+{{ qualifier }} inline double rmc_column_conditioning_call_12(double v0, double v1, rmc_column_conditioning_vec2 v2) {
     double v3;
     v3 = ((v2.data[((size_t)(INT64_C(1)) - 1)] * v1) + (v2.data[((size_t)(INT64_C(2)) - 1)] * v0));
     return v3;
@@ -1187,86 +1235,128 @@ typedef struct { double data[8]; } rmc_column_conditioning_vec8;
     int64_t v3;
     int64_t v4;
     int64_t v5;
-    double v6;
-    rmc_column_conditioning_vec2 v7;
-    double v8;
-    rmc_column_conditioning_vec2 v9;
+    int64_t v6;
+    double v7;
+    rmc_column_conditioning_vec2 v8;
+    double v9;
+    rmc_column_conditioning_vec2 v10;
     v3 = d0;
     v4 = d1;
+    v6 = rmc_column_conditioning_min(v3, v4);
     for (size_t i = 0; i < (size_t)rmc_column_conditioning_min(d0, d1); ++i) v1[i] = 0x0.0000000000000p-1022;
     {
-        const int64_t limit = rmc_column_conditioning_min(v3, v4);
-        for (int64_t v10 = INT64_C(1); v10 <= limit;) {
-            v5 = rmc_column_conditioning_call_1(d0, d1, v0, v10);
-            if (v5 != v10) {
+        const int64_t limit = v6;
+        for (int64_t v11 = INT64_C(1); v11 <= limit;) {
+            v1[((size_t)(v11) - 1)] = rmc_column_conditioning_call_2(d0, (v0 + (size_t)d0 * ((size_t)(v11) - 1)), INT64_C(1));
+            if (v11 == limit) break;
+            ++v11;
+        }
+    }
+    {
+        const int64_t limit = v6;
+        for (int64_t v12 = INT64_C(1); v12 <= limit;) {
+            v5 = rmc_column_conditioning_call_3(d0, d1, rmc_column_conditioning_min(d0, d1), v0, v12, v1);
+            if (v5 != v12) {
                 {
                     const int64_t limit = v3;
-                    for (int64_t v11 = INT64_C(1); v11 <= limit;) {
-                        v6 = v0[((size_t)(v11) - 1) + (size_t)d0 * ((size_t)(v10) - 1)];
-                        v0[((size_t)(v11) - 1) + (size_t)d0 * ((size_t)(v10) - 1)] = v0[((size_t)(v11) - 1) + (size_t)d0 * ((size_t)(v5) - 1)];
-                        v0[((size_t)(v11) - 1) + (size_t)d0 * ((size_t)(v5) - 1)] = v6;
-                        if (v11 == limit) break;
-                        ++v11;
-                    }
-                }
-            }
-            v7 = rmc_column_conditioning_call_2(v0[((size_t)(v10) - 1) + (size_t)d0 * ((size_t)(v10) - 1)], rmc_column_conditioning_call_6(d0, (v0 + (size_t)d0 * ((size_t)(v10) - 1)), (v0 + (size_t)d0 * ((size_t)(v10) - 1)), v10));
-            v1[((size_t)(v10) - 1)] = fabs(v7.data[((size_t)(INT64_C(1)) - 1)]);
-            if (v7.data[((size_t)(INT64_C(2)) - 1)] != 0x0.0000000000000p-1022) {
-                v0[((size_t)(v10) - 1) + (size_t)d0 * ((size_t)(v10) - 1)] = rmc_column_conditioning_call_3(v0[((size_t)(v10) - 1) + (size_t)d0 * ((size_t)(v10) - 1)], 0x1.0000000000000p0, v7.data[((size_t)(INT64_C(1)) - 1)]);
-                {
-                    const int64_t limit = v3;
-                    for (int64_t v12 = v10; v12 <= limit;) {
-                        v0[((size_t)(v12) - 1) + (size_t)d0 * ((size_t)(v10) - 1)] = rmc_column_conditioning_call_7(v0[((size_t)(v12) - 1) + (size_t)d0 * ((size_t)(v10) - 1)], v7.data[((size_t)(INT64_C(2)) - 1)]);
-                        if (v12 == limit) break;
-                        ++v12;
-                    }
-                }
-                v8 = rmc_column_conditioning_call_8(d0, (v0 + (size_t)d0 * ((size_t)(v10) - 1)), v10);
-                {
-                    const int64_t limit = v3;
-                    for (int64_t v13 = v10; v13 <= limit;) {
-                        v0[((size_t)(v13) - 1) + (size_t)d0 * ((size_t)(v10) - 1)] = rmc_column_conditioning_call_7(v0[((size_t)(v13) - 1) + (size_t)d0 * ((size_t)(v10) - 1)], v8);
+                    for (int64_t v13 = INT64_C(1); v13 <= limit;) {
+                        v7 = v0[((size_t)(v13) - 1) + (size_t)d0 * ((size_t)(v12) - 1)];
+                        v0[((size_t)(v13) - 1) + (size_t)d0 * ((size_t)(v12) - 1)] = v0[((size_t)(v13) - 1) + (size_t)d0 * ((size_t)(v5) - 1)];
+                        v0[((size_t)(v13) - 1) + (size_t)d0 * ((size_t)(v5) - 1)] = v7;
                         if (v13 == limit) break;
                         ++v13;
                     }
                 }
+                if (v5 <= v6) {
+                    v1[((size_t)(v5) - 1)] = v1[((size_t)(v12) - 1)];
+                }
+            }
+            v8 = rmc_column_conditioning_call_4(v0[((size_t)(v12) - 1) + (size_t)d0 * ((size_t)(v12) - 1)], rmc_column_conditioning_call_8(d0, (v0 + (size_t)d0 * ((size_t)(v12) - 1)), (v0 + (size_t)d0 * ((size_t)(v12) - 1)), v12));
+            v1[((size_t)(v12) - 1)] = fabs(v8.data[((size_t)(INT64_C(1)) - 1)]);
+            if (v8.data[((size_t)(INT64_C(2)) - 1)] != 0x0.0000000000000p-1022) {
+                v0[((size_t)(v12) - 1) + (size_t)d0 * ((size_t)(v12) - 1)] = rmc_column_conditioning_call_5(v0[((size_t)(v12) - 1) + (size_t)d0 * ((size_t)(v12) - 1)], 0x1.0000000000000p0, v8.data[((size_t)(INT64_C(1)) - 1)]);
                 {
-                    const int64_t limit = v4;
-                    for (int64_t v14 = (v10 + INT64_C(1)); v14 <= limit;) {
-                        v9 = rmc_column_conditioning_call_9(v7.data[((size_t)(INT64_C(1)) - 1)], rmc_column_conditioning_call_6(d0, (v0 + (size_t)d0 * ((size_t)(v10) - 1)), (v0 + (size_t)d0 * ((size_t)(v14) - 1)), v10));
-                        {
-                            const int64_t limit = v3;
-                            for (int64_t v15 = v10; v15 <= limit;) {
-                                v0[((size_t)(v15) - 1) + (size_t)d0 * ((size_t)(v14) - 1)] = rmc_column_conditioning_call_10(v0[((size_t)(v15) - 1) + (size_t)d0 * ((size_t)(v14) - 1)], v0[((size_t)(v15) - 1) + (size_t)d0 * ((size_t)(v10) - 1)], v9);
-                                if (v15 == limit) break;
-                                ++v15;
-                            }
-                        }
+                    const int64_t limit = v3;
+                    for (int64_t v14 = v12; v14 <= limit;) {
+                        v0[((size_t)(v14) - 1) + (size_t)d0 * ((size_t)(v12) - 1)] = rmc_column_conditioning_call_9(v0[((size_t)(v14) - 1) + (size_t)d0 * ((size_t)(v12) - 1)], v8.data[((size_t)(INT64_C(2)) - 1)]);
                         if (v14 == limit) break;
                         ++v14;
                     }
                 }
+                v9 = rmc_column_conditioning_call_10(d0, (v0 + (size_t)d0 * ((size_t)(v12) - 1)), v12);
+                {
+                    const int64_t limit = v3;
+                    for (int64_t v15 = v12; v15 <= limit;) {
+                        v0[((size_t)(v15) - 1) + (size_t)d0 * ((size_t)(v12) - 1)] = rmc_column_conditioning_call_9(v0[((size_t)(v15) - 1) + (size_t)d0 * ((size_t)(v12) - 1)], v9);
+                        if (v15 == limit) break;
+                        ++v15;
+                    }
+                }
             }
-            if (v10 == limit) break;
-            ++v10;
+            {
+                const int64_t limit = v4;
+                for (int64_t v16 = (v12 + INT64_C(1)); v16 <= limit;) {
+                    v10 = rmc_column_conditioning_vec2_make(0x0.0000000000000p-1022, 0x1.0000000000000p0);
+                    if (v8.data[((size_t)(INT64_C(2)) - 1)] != 0x0.0000000000000p-1022) {
+                        v10 = rmc_column_conditioning_call_11(v8.data[((size_t)(INT64_C(1)) - 1)], rmc_column_conditioning_call_8(d0, (v0 + (size_t)d0 * ((size_t)(v12) - 1)), (v0 + (size_t)d0 * ((size_t)(v16) - 1)), v12));
+                        {
+                            const int64_t limit = v3;
+                            for (int64_t v17 = v12; v17 <= limit;) {
+                                v0[((size_t)(v17) - 1) + (size_t)d0 * ((size_t)(v16) - 1)] = rmc_column_conditioning_call_12(v0[((size_t)(v17) - 1) + (size_t)d0 * ((size_t)(v16) - 1)], v0[((size_t)(v17) - 1) + (size_t)d0 * ((size_t)(v12) - 1)], v10);
+                                if (v17 == limit) break;
+                                ++v17;
+                            }
+                        }
+                    }
+                    if (v16 <= v6) {
+                        v1[((size_t)(v16) - 1)] = (((v10.data[((size_t)(INT64_C(1)) - 1)] != 0x0.0000000000000p-1022) || ((v1[((size_t)(v16) - 1)] > 0x0.0000000000000p-1022) && (fabs(v0[((size_t)(v12) - 1) + (size_t)d0 * ((size_t)(v16) - 1)]) >= v1[((size_t)(v16) - 1)]))) ? rmc_column_conditioning_call_2(d0, (v0 + (size_t)d0 * ((size_t)(v16) - 1)), (v12 + INT64_C(1))) : v1[((size_t)(v16) - 1)]);
+                    }
+                    if (v16 == limit) break;
+                    ++v16;
+                }
+            }
+            if (v12 == limit) break;
+            ++v12;
         }
     }
 }
-{{ qualifier }} inline double rmc_column_conditioning_call_12(int64_t d0, int64_t d1, const double* v0) {
+{{ qualifier }} inline int64_t rmc_column_conditioning_call_14(int64_t d0, int64_t d1, const double* v0, int64_t v1) {
+    int64_t v2;
+    double v3;
+    double v4;
+    v2 = INT64_C(0);
+    if ((v1 >= INT64_C(1)) && (v1 <= rmc_column_conditioning_min(d0, d1))) {
+        v2 = v1;
+        v3 = v0[((size_t)(v1) - 1) + (size_t)d0 * ((size_t)(v1) - 1)];
+        {
+            const int64_t limit = d1;
+            for (int64_t v5 = v1; v5 <= limit;) {
+                v4 = rmc_column_conditioning_call_2(d0, (v0 + (size_t)d0 * ((size_t)(v5) - 1)), v1);
+                if (rmc_column_conditioning_call_0(v4, v3, false)) {
+                    v3 = v4;
+                    v2 = v5;
+                }
+                if (v5 == limit) break;
+                ++v5;
+            }
+        }
+    }
+    return v2;
+}
+{{ qualifier }} inline double rmc_column_conditioning_call_15(int64_t d0, int64_t d1, const double* v0) {
     double v1;
     v1 = 0x0.0000000000000p-1022;
     if ((d0 > INT64_C(0)) && (d1 > INT64_C(0))) {
-        v1 = rmc_column_conditioning_call_8(d0, (v0 + (size_t)d0 * ((size_t)(rmc_column_conditioning_call_1(d0, d1, v0, INT64_C(1))) - 1)), INT64_C(1));
+        v1 = rmc_column_conditioning_call_10(d0, (v0 + (size_t)d0 * ((size_t)(rmc_column_conditioning_call_14(d0, d1, v0, INT64_C(1))) - 1)), INT64_C(1));
     }
     return v1;
 }
-{{ qualifier }} inline double rmc_column_conditioning_call_13(double v0, double v1, double v2, double v3) {
+{{ qualifier }} inline double rmc_column_conditioning_call_16(double v0, double v1, double v2, double v3) {
     double v4;
     v4 = (({{ real_extremum_name("max") }}(v0, v1) * v2) * v3);
     return v4;
 }
-{{ qualifier }} inline bool rmc_column_conditioning_call_14(double v0) {
+{{ qualifier }} inline bool rmc_column_conditioning_call_17(double v0) {
     bool v1;
     v1 = (fabs(v0) <= 0x1.fffffffffffffp1023);
     return v1;
@@ -1276,8 +1366,8 @@ typedef struct { double data[8]; } rmc_column_conditioning_vec8;
     double v4;
     double v5;
     double v6;
-    v5 = rmc_column_conditioning_call_12(d0, d1, v0);
-    v4 = rmc_column_conditioning_call_13(((double)(d0)), ((double)(d1)), v2, 0x1.0000000000000p0);
+    v5 = rmc_column_conditioning_call_15(d0, d1, v0);
+    v4 = rmc_column_conditioning_call_16(((double)(d0)), ((double)(d1)), v2, 0x1.0000000000000p0);
     v3 = 0x0.0000000000000p-1022;
     if (d2 > INT64_C(0)) {
         v6 = v1[((size_t)(INT64_C(1)) - 1)];
@@ -1289,8 +1379,8 @@ typedef struct { double data[8]; } rmc_column_conditioning_vec8;
                 ++v7;
             }
         }
-        if ((v5 > 0x0.0000000000000p-1022) && rmc_column_conditioning_call_14(v6)) {
-            v3 = rmc_column_conditioning_call_7(v6, v5);
+        if ((v5 > 0x0.0000000000000p-1022) && rmc_column_conditioning_call_17(v6)) {
+            v3 = rmc_column_conditioning_call_9(v6, v5);
         }
     }
     *out0 = v3;

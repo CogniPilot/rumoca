@@ -99,11 +99,28 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
     Real A[4,3] = [x,0,0;0,0,-4;0,3,0;0,0,0];
     Real B[2,3] = [0,1,0;-x,0,x];
     Real tall[3], wide[2], work[4,3], other[2,3];
+    Real moved[10,3] = zeros(10,3);
+    Real rotated[3,3] = [8,7,0;0,1,0;0,0,3];
+    Real orthogonal[6,3] = [0,-1,0;x,0.5,0;x,0.5,0;x,0.5,0;x,0.5,0;0,0,0.75];
+    Real peaks[3], swapped[10,3], changed[3,3], dropped[6,3];
   algorithm
     (tall,work) := QR.pivots(A);
     (wide,other) := QR.pivots(B);
     ok := QR.pivotColumn(B,1) == 1 and QR.leadingPivot(A) == tall[1]
        and max(abs(tall-{4,3,2})) < 1e-12 and max(abs(wide-{2,1})) < 1e-12;
+    // The first swap displaces a peak in the tail after a full eight-row block.
+    moved[9,1] := -x;
+    moved[1,2] := 9;
+    moved[10,3] := 5;
+    (peaks,swapped) := QR.pivots(moved);
+    ok := ok and max(abs(peaks-{9,5,2})) < 1e-12;
+    // The first reflection eliminates the 7, leaving column three next.
+    (peaks,changed) := QR.pivots(rotated);
+    ok := ok and max(abs(peaks-{8,3,1})) < 1e-12;
+    // Even a zero projection retires row one. Column two loses its only
+    // unit entry and its four remaining halves lose to the 0.75 entry.
+    (peaks,dropped) := QR.pivots(orthogonal);
+    ok := ok and max(abs(peaks-{4,0.75,1})) < 1e-12;
   end checkQR;
 
   function checkSVD

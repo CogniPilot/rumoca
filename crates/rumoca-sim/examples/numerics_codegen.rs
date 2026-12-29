@@ -361,6 +361,11 @@ const RK45: &[(&str, &str)] = &[
     ),
 ];
 
+const COLUMN_LU: &[(&str, &str)] = &[
+    ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
+    ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
+];
+
 const LINEAR_ALGEBRA: &[(&str, &str)] = &[
     (
         "Rumoca.LinearAlgebra.Transformations.accumulate",
@@ -370,8 +375,6 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
         "Rumoca.LinearAlgebra.Transformations.scaleEntry",
         "scale_entry",
     ),
-    ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
-    ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
     ("Rumoca.LinearAlgebra.ColumnOperations.dotFrom", "dot_from"),
     ("Rumoca.LinearAlgebra.Transformations.addEntry", "add_entry"),
     (
@@ -975,6 +978,10 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
         (
             "crates/rumoca-eval-solve/src/linalg/arrays.rs",
             LINEAR_ALGEBRA,
+        ),
+        (
+            "crates/rumoca-eval-solve/src/linalg/lu/kernels.rs",
+            COLUMN_LU,
         ),
         ("crates/rumoca-eval-solve/src/linalg/products.rs", PRODUCTS),
         (
