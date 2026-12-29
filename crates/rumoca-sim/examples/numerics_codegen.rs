@@ -36,6 +36,7 @@ impl Kernel<'_> {
                import B = Rumoca.DifferentialEquations.BackwardDifferences;
                import D = Rumoca.DifferentialEquations.DenseOutput;
                import DE = Rumoca.DifferentialEquations;
+               import F = Rumoca.DifferentialEquations.FixedStep;
                import E = Rumoca.DifferentialEquations.ExponentialStart;
                import MS = Rumoca.DifferentialEquations.MethodSelection;
                import PT = Rumoca.DifferentialEquations.PseudoTransient;
@@ -78,11 +79,14 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/package.mo",
         "LinearAlgebra/LU2.mo",
         "LinearAlgebra/Transformations.mo",
+        "LinearAlgebra/factorDense.mo",
+        "LinearAlgebra/solveFactoredDense.mo",
         "LinearAlgebra/Sparse/package.mo",
         "LinearAlgebra/Sparse/LU/package.mo",
         "LinearAlgebra/Sparse/LU/updatePanel.mo",
         "LinearAlgebra/Sparse/LU/shiftedEntry.mo",
         "DifferentialEquations/package.mo",
+        "DifferentialEquations/FixedStep.mo",
         "DifferentialEquations/BackwardDifferences.mo",
         "DifferentialEquations/DenseOutput.mo",
         "DifferentialEquations/embeddedStepFactor.mo",
@@ -315,6 +319,15 @@ const EXPONENTIAL_START: &[Entry<'static>] = &[
     ),
 ];
 
+const FIXED_STEP: &[Entry<'static>] = &[
+    ("interval", 4, 2, "F.interval(x[1],x[2],x[3],x[4])"),
+    ("fraction", 3, 1, "{F.fraction(x[1],x[2],x[3])}"),
+    ("linear", 3, 1, "{F.linear(x[1],x[2],x[3])}"),
+    ("cartesian", 4, 2, "F.cartesian(x[1],x[2],x[3],x[4])"),
+    ("right_hand_side", 2, 1, "{F.rightHandSide(x[1],x[2])}"),
+    ("endpoint", 2, 1, "{F.endpoint(x[1],x[2])}"),
+];
+
 const TRANSFORMATIONS: &[Entry<'static>] = &[
     (
         "rank_threshold",
@@ -406,6 +419,11 @@ fn regenerate(write: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut compiler = session(&root);
     for (path, package, entries) in [
+        (
+            "crates/rumoca-solver/src/fixed_step/kernels.rs",
+            "Rumoca.DifferentialEquations.FixedStep",
+            FIXED_STEP,
+        ),
         (
             "crates/rumoca-solver-bdf/src/kernels.rs",
             "Rumoca.DifferentialEquations",

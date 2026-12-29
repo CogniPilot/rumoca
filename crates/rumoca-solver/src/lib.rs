@@ -7,6 +7,8 @@ mod backend_options;
 #[cfg(not(kani))]
 pub use backend_options::{BackendOptions, BackendOptionsError, NumericalBackend};
 #[cfg(not(kani))]
+pub mod fixed_step;
+#[cfg(not(kani))]
 pub mod fmi_me;
 #[cfg(not(kani))]
 mod input_schedule;

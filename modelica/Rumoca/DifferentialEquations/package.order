@@ -5,6 +5,7 @@ EmbeddedTrial
 embeddedStepFactor
 adaptiveEmbeddedStep
 RK4
+FixedStep
 DenseOutput
 DormandPrince
 BogackiShampine

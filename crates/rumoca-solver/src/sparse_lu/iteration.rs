@@ -1,4 +1,4 @@
-//! Sparse LU of the iteration matrix `I - h J` on the structural pattern.
+//! LU of the iteration matrix `I - h J` with or without a structural pattern.
 //!
 //! The structure is the state-Jacobian pattern plus the diagonal, fixed for the
 //! life of one `initialize`, so `rumoca_solver`'s pattern-keyed LU computes the
@@ -6,6 +6,49 @@
 //! changes (a Jacobian refresh or a new step).
 
 use super::{SparseLuSystem, kernels};
+use rumoca_eval_solve::linalg::{DenseLu, DenseMatrix};
+
+fn shifted(row: usize, column: usize, step: f64, value: f64) -> f64 {
+    kernels::shifted_entry([f64::from(row == column), step, value])[0]
+}
+
+/// Dense workspace for components that supply no structural pattern.
+#[derive(Default)]
+pub struct DenseIterationLu {
+    factors: Option<(usize, DenseLu)>,
+}
+
+impl DenseIterationLu {
+    /// Factor a shifted, row-major Jacobian without constructing another copy.
+    pub fn factor(&mut self, jacobian: &[f64], width: usize, step: f64) -> bool {
+        if width.checked_mul(width) != Some(jacobian.len()) {
+            self.factors = None;
+            return false;
+        }
+        let entry = |row, column| shifted(row, column, step, jacobian[row * width + column]);
+        if let Some((n, lu)) = &mut self.factors
+            && *n == width
+        {
+            return lu.refactor_with(entry);
+        }
+        let lu = DenseMatrix::from_fn(width, width, entry).lu();
+        let valid = lu.is_invertible();
+        self.factors = Some((width, lu));
+        valid
+    }
+
+    /// A failed attempt invalidates all previous factors.
+    pub fn solve_into(&self, rhs: &[f64], out: &mut [f64]) {
+        out.copy_from_slice(rhs);
+        if !self
+            .factors
+            .as_ref()
+            .is_some_and(|(_, lu)| lu.solve_mut(out))
+        {
+            out.fill(f64::NAN);
+        }
+    }
+}
 
 /// Sparse factors of a shifted Jacobian, reusable across numerical trials.
 pub struct SparseIterationLu {
@@ -80,9 +123,8 @@ impl SparseIterationLu {
     /// Factor `I - h J`. Returns `false` when the numeric factorization fails.
     pub fn factor(&mut self, step: f64) -> bool {
         let jacobian = &self.jacobian;
-        self.system.fill(|index, row, column| {
-            kernels::shifted_entry([f64::from(row == column), step, jacobian[index]])[0]
-        });
+        self.system
+            .fill(|index, row, column| shifted(row, column, step, jacobian[index]));
         self.factored = self.system.refactor_if_changed();
         self.factored
     }

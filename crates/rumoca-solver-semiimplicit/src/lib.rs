@@ -8,6 +8,7 @@ mod tests;
 pub use observation::{CartesianWorkCounts, CartesianWorkObserver};
 pub use quaternion::UnitBodyQuaternion;
 
+use rumoca_solver::fixed_step;
 use rumoca_solver::fmi_me::{
     MeAdvanceRequest, MeCartesianPartition, MeContinuousPoint, MeDerivativeHandle,
     MeIntegrationError, MeIntegratorBackend, MeNumericalFailure, MeNumericalSetup, MeStepCandidate,
@@ -116,18 +117,17 @@ impl MeIntegratorBackend for CartesianEuler {
         request: &MeAdvanceRequest,
     ) -> Result<MeStepCandidate, MeIntegrationError> {
         let current = request.current();
-        let step = self
-            .step
-            .min(request.max_step_duration().unwrap_or(self.step))
-            .min(request.latest_accepted_time() - current.time());
-        let end = current.time() + step;
-        if !step.is_finite() || step <= 0.0 || end <= current.time() {
-            return Err(MeIntegrationError::StepSizeUnderflow {
-                method: METHOD,
-                from_time: current.time(),
-                to_time: request.latest_accepted_time(),
-            });
-        }
+        let (step, end) = fixed_step::bounded_step(
+            current.time(),
+            request.latest_accepted_time(),
+            request.max_step_duration(),
+            self.step,
+        )
+        .ok_or(MeIntegrationError::StepSizeUnderflow {
+            method: METHOD,
+            from_time: current.time(),
+            to_time: request.latest_accepted_time(),
+        })?;
         let handle = self.derivatives.as_ref().ok_or_else(|| {
             failure(
                 MeNumericalFailure::Construction,
@@ -146,11 +146,13 @@ impl MeIntegratorBackend for CartesianEuler {
         }
         let rates = handle.derivatives(current.time(), current.states())?;
         let mut after = current.states().to_vec();
-        for (_, velocity) in partition.pairs() {
-            after[velocity] = current.states()[velocity] + step * rates[velocity];
-        }
         for (position, velocity) in partition.pairs() {
-            after[position] = current.states()[position] + step * after[velocity];
+            [after[position], after[velocity]] = fixed_step::cartesian(
+                current.states()[position],
+                current.states()[velocity],
+                rates[velocity],
+                step,
+            );
         }
         if after.iter().any(|value| !value.is_finite()) {
             return Err(failure(
@@ -184,18 +186,13 @@ impl MeIntegratorBackend for CartesianEuler {
                 "invalid sample coordinate or extent",
             ));
         }
-        let fraction = ((time - interval.start) / (interval.end - interval.start)).clamp(0.0, 1.0);
-        if time == interval.start {
-            states.copy_from_slice(&interval.before);
-        } else if time == interval.end {
-            states.copy_from_slice(&interval.after);
-        } else {
-            for ((out, before), after) in
-                states.iter_mut().zip(&interval.before).zip(&interval.after)
-            {
-                *out = before + fraction * (after - before);
-            }
-        }
+        fixed_step::sample(
+            [interval.start, interval.end],
+            time,
+            &interval.before,
+            &interval.after,
+            states,
+        );
         Ok(())
     }
 

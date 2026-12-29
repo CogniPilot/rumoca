@@ -5,6 +5,7 @@ HorizonChecks
 LinearAlgebraTests
 MathUtilitiesTests
 DenseOutputTests
+FixedStepTests
 DifferentialEquationTests
 PackedLinearAlgebraTests
 SparseLinearAlgebraTests

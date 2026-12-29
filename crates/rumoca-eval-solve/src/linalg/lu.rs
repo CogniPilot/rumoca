@@ -32,6 +32,19 @@ impl DenseLu {
         self.is_invertible()
     }
 
+    /// Replace the coefficients directly in the factor buffer. This avoids
+    /// materializing a shifted Jacobian before copying it into this workspace.
+    pub fn refactor_with(&mut self, mut entry: impl FnMut(usize, usize) -> f64) -> bool {
+        self.pivots.clear();
+        for col in 0..self.factors.ncols() {
+            for (row, value) in self.factors.column_mut(col).iter_mut().enumerate() {
+                *value = entry(row, col);
+            }
+        }
+        self.factor();
+        self.is_invertible()
+    }
+
     fn factor(&mut self) {
         let n = self.factors.nrows();
         if self.factors.as_slice().iter().any(|x| !x.is_finite()) {

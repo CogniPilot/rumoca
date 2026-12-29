@@ -14,7 +14,7 @@
 //! colour of the component's structural state-Jacobian pattern, and reused for
 //! `jacobian_reuse` steps; it is refreshed after every initialize and
 //! truncate/reset (events, reinit), so a step never crosses a structural change
-//! with a stale matrix. With the `sparse-linalg` feature and a structural
+//! with a stale matrix. With a structural
 //! pattern, `I - h J` is factored by `rumoca_solver`'s pattern-keyed sparse LU
 //! on the pattern plus the diagonal, its symbolic analysis computed once per
 //! initialize; without a pattern, or when that structure is rejected, the dense
@@ -37,9 +37,8 @@ use rumoca_solver::fmi_me::{
     accepted_interval_contains,
 };
 
-use crate::linear::DenseLu;
-#[cfg(feature = "sparse-linalg")]
-use rumoca_solver::sparse_lu::SparseIterationLu;
+use rumoca_solver::fixed_step;
+use rumoca_solver::sparse_lu::{DenseIterationLu, SparseIterationLu};
 
 const METHOD: &str = "velimplicit";
 
@@ -72,8 +71,7 @@ pub struct VelImplicitConfig {
     pub step: f64,
     /// Refresh the Jacobian every this many accepted steps (at least 1).
     pub jacobian_reuse: u32,
-    /// Factor `I - h J` with the sparse LU when a structural pattern is known
-    /// (requires the `sparse-linalg` feature; ignored without it).
+    /// Factor `I - h J` with the sparse LU when a structural pattern is known.
     pub sparse_lu: bool,
 }
 
@@ -111,11 +109,9 @@ struct VelImplicitIntegrator {
     jacobian_valid: bool,
     steps_since_refresh: u32,
     /// Factors of `I - h J` for `factored_step`.
-    lu: DenseLu,
+    lu: DenseIterationLu,
     /// Sparse factors of `I - h J`, used instead of `lu` while present.
-    #[cfg(feature = "sparse-linalg")]
     sparse: Option<SparseIterationLu>,
-    #[cfg(feature = "sparse-linalg")]
     sparse_lu: bool,
     factored_step: Option<f64>,
     work: Work,
@@ -129,7 +125,6 @@ struct Work {
     increment: Vec<f64>,
     seed: Vec<f64>,
     column: Vec<f64>,
-    matrix: Vec<f64>,
 }
 
 struct LinearInterval {
@@ -151,10 +146,8 @@ impl VelImplicitIntegrator {
             jacobian: Vec::new(),
             jacobian_valid: false,
             steps_since_refresh: 0,
-            lu: DenseLu::default(),
-            #[cfg(feature = "sparse-linalg")]
+            lu: DenseIterationLu::default(),
             sparse: None,
-            #[cfg(feature = "sparse-linalg")]
             sparse_lu: config.sparse_lu,
             factored_step: None,
             work: Work::default(),
@@ -174,7 +167,6 @@ impl VelImplicitIntegrator {
 
     /// Use the sparse LU for `I - h J` when it is enabled and a structural
     /// pattern is known and accepted; otherwise keep the dense LU.
-    #[cfg(feature = "sparse-linalg")]
     fn select_linear_solver(&mut self) {
         let width = self.width;
         self.sparse = self
@@ -186,7 +178,6 @@ impl VelImplicitIntegrator {
 
     /// The factorization `factor` uses for `I - h J`.
     fn iteration_matrix_solver(&self) -> IterationMatrixSolver {
-        #[cfg(feature = "sparse-linalg")]
         if self.sparse.is_some() {
             return IterationMatrixSolver::Sparse;
         }
@@ -197,17 +188,10 @@ impl VelImplicitIntegrator {
         let width = self.width;
         let derivatives = self.derivatives.as_ref().ok_or_else(missing_handle)?;
         let Work { seed, column, .. } = &mut self.work;
-        #[cfg(feature = "sparse-linalg")]
         let mut sparse = self.sparse.as_mut();
-        #[cfg(feature = "sparse-linalg")]
         if let Some(sparse) = sparse.as_deref_mut() {
             sparse.clear();
         } else {
-            self.jacobian.clear();
-            self.jacobian.resize(width * width, 0.0);
-        }
-        #[cfg(not(feature = "sparse-linalg"))]
-        {
             self.jacobian.clear();
             self.jacobian.resize(width * width, 0.0);
         }
@@ -223,7 +207,6 @@ impl VelImplicitIntegrator {
             if derivatives.has_failed() {
                 return Err(MeIntegrationError::DerivativeRefused);
             }
-            #[cfg(feature = "sparse-linalg")]
             if let Some(sparse) = sparse.as_deref_mut() {
                 colour
                     .iter()
@@ -248,22 +231,11 @@ impl VelImplicitIntegrator {
         // A failed factorization may already have overwritten the previous
         // factors, so no step is valid until this one succeeds.
         self.factored_step = None;
-        #[cfg(feature = "sparse-linalg")]
-        if let Some(sparse) = self.sparse.as_mut() {
-            if !sparse.factor(step) {
-                return Err(singular_iteration_matrix());
-            }
-            self.factored_step = Some(step);
-            return Ok(());
-        }
-        let width = self.width;
-        let matrix = &mut self.work.matrix;
-        matrix.clear();
-        matrix.extend(self.jacobian.iter().map(|entry| -step * entry));
-        for diagonal in 0..width {
-            matrix[diagonal * width + diagonal] += 1.0;
-        }
-        if !self.lu.factor(matrix, width) {
+        let accepted = match &mut self.sparse {
+            Some(sparse) => sparse.factor(step),
+            None => self.lu.factor(&self.jacobian, self.width, step),
+        };
+        if !accepted {
             return Err(singular_iteration_matrix());
         }
         self.factored_step = Some(step);
@@ -301,17 +273,14 @@ impl VelImplicitIntegrator {
             ..
         } = &mut self.work;
         for (value, derivative) in rhs.iter_mut().zip(derivative.iter()) {
-            *value = step * derivative;
+            *value = fixed_step::right_hand_side(*derivative, step);
         }
-        #[cfg(feature = "sparse-linalg")]
         match self.sparse.as_mut() {
             Some(sparse) => sparse.solve_into(rhs, increment),
             None => self.lu.solve_into(rhs, increment),
         }
-        #[cfg(not(feature = "sparse-linalg"))]
-        self.lu.solve_into(rhs, increment);
         for ((endpoint, start), delta) in rhs.iter_mut().zip(state).zip(increment.iter()) {
-            *endpoint = start + delta;
+            *endpoint = fixed_step::endpoint(*start, *delta);
         }
         if rhs.iter().any(|value| !value.is_finite()) {
             return Err(MeIntegrationError::numerical(
@@ -321,23 +290,6 @@ impl VelImplicitIntegrator {
             ));
         }
         Ok(())
-    }
-
-    /// Clip `step` to the request's bounds, or report underflow.
-    fn bounded_step(
-        &self,
-        request: &MeAdvanceRequest,
-        step: f64,
-    ) -> Result<f64, MeIntegrationError> {
-        let now = request.current().time();
-        let latest = request.latest_accepted_time();
-        representable_step(now, latest, request.max_step_duration(), step).ok_or(
-            MeIntegrationError::StepSizeUnderflow {
-                method: METHOD,
-                from_time: now,
-                to_time: latest,
-            },
-        )
     }
 }
 
@@ -363,7 +315,6 @@ impl MeIntegratorBackend for VelImplicitIntegrator {
             .state_jacobian_columns()
             .map(<[Vec<usize>]>::to_vec);
         self.colour_columns()?;
-        #[cfg(feature = "sparse-linalg")]
         self.select_linear_solver();
         LAST_SOLVER.set(Some(self.iteration_matrix_solver()));
         for buffer in [
@@ -387,8 +338,15 @@ impl MeIntegratorBackend for VelImplicitIntegrator {
         &mut self,
         request: &MeAdvanceRequest,
     ) -> Result<MeStepCandidate, MeIntegrationError> {
-        let step = self.bounded_step(request, self.step)?;
         let start = request.current();
+        let latest = request.latest_accepted_time();
+        let (step, end_time) =
+            fixed_step::bounded_step(start.time(), latest, request.max_step_duration(), self.step)
+                .ok_or(MeIntegrationError::StepSizeUnderflow {
+                    method: METHOD,
+                    from_time: start.time(),
+                    to_time: latest,
+                })?;
         // Every evaluation of a step (the RHS and, when due, the Jacobian) is
         // at the accepted start point, so a component that refuses it would
         // refuse any smaller step too: the refusal is returned at once as the
@@ -401,7 +359,6 @@ impl MeIntegratorBackend for VelImplicitIntegrator {
             return Err(error);
         }
         self.steps_since_refresh += 1;
-        let end_time = start.time() + step;
         let end = self.work.rhs.clone();
         self.accepted_interval = Some(LinearInterval {
             start_time: start.time(),
@@ -441,15 +398,13 @@ impl MeIntegratorBackend for VelImplicitIntegrator {
                 ),
             ));
         }
-        let span = interval.end_time - interval.start_time;
-        let theta = if span > 0.0 {
-            ((time - interval.start_time) / span).clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        for ((out, start), end) in states.iter_mut().zip(&interval.start).zip(&interval.end) {
-            *out = start + theta * (end - start);
-        }
+        fixed_step::sample(
+            [interval.start_time, interval.end_time],
+            time,
+            &interval.start,
+            &interval.end,
+            states,
+        );
         Ok(())
     }
 
@@ -481,13 +436,6 @@ fn singular_iteration_matrix() -> MeIntegrationError {
         MeNumericalFailure::LinearAlgebra,
         "the iteration matrix I - h J is singular",
     )
-}
-
-/// `step` clipped to `latest - now` and `max_step`, or `None` when it is not
-/// positive and finite or `now + step` does not advance the coordinate.
-fn representable_step(now: f64, latest: f64, max_step: Option<f64>, step: f64) -> Option<f64> {
-    let bounded = max_step.map_or(step, |max| step.min(max)).min(latest - now);
-    (bounded.is_finite() && bounded > 0.0 && now + bounded > now).then_some(bounded)
 }
 
 /// Write one Jacobian column from a directional derivative: only its
@@ -530,15 +478,6 @@ mod tests {
             .refresh_jacobian(0.0, &[1.0])
             .expect_err("no derivative capability before initialize");
         assert_eq!(error.to_string(), missing_handle().to_string());
-    }
-
-    #[test]
-    fn a_step_that_cannot_advance_the_coordinate_is_refused() {
-        // At t = 1e6 a 2.5e-11 s step rounds back to t.
-        assert_eq!(representable_step(1.0e6, 2.0e6, None, 2.5e-11), None);
-        assert_eq!(representable_step(1.0, 2.0, None, 0.0), None);
-        assert_eq!(representable_step(1.0, 1.5, Some(0.1), 1.0), Some(0.1));
-        assert_eq!(representable_step(1.0, 1.05, None, 1.0), Some(1.05 - 1.0));
     }
 
     #[test]
@@ -639,7 +578,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sparse-linalg")]
     #[test]
     fn without_a_pattern_the_dense_lu_is_used() {
         let mut backend = integrator(3);
@@ -650,7 +588,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sparse-linalg")]
     #[test]
     fn a_pattern_selects_the_sparse_lu_unless_disabled() {
         let mut backend = integrator(3);
@@ -668,7 +605,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sparse-linalg")]
     #[test]
     fn the_sparse_and_dense_steps_agree_on_a_stiff_decay() {
         // The same 2-state step through both factorizations: x1' = -k x1,

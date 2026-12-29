@@ -13,7 +13,7 @@ mod sparse_tests;
 mod symbolic;
 
 use factor::SparseFactors;
-pub use iteration::SparseIterationLu;
+pub use iteration::{DenseIterationLu, SparseIterationLu};
 use rumoca_eval_solve::linalg::{DenseLu, DenseMatrix};
 
 /// A square matrix with fixed coordinates in column-major order.

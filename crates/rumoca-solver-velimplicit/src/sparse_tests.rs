@@ -1,5 +1,4 @@
-use crate::linear::DenseLu;
-use rumoca_solver::sparse_lu::SparseIterationLu;
+use rumoca_solver::sparse_lu::{DenseIterationLu, SparseIterationLu};
 
 /// A banded pattern with two columns lacking their diagonal.
 fn pattern() -> Vec<Vec<usize>> {
@@ -27,15 +26,12 @@ fn matches_the_dense_factorization_on_a_structural_pattern() {
         let derivative = jacobian_column(column);
         sparse.scatter_column(column, &derivative);
         for &row in &pattern()[column] {
-            dense[row * width + column] = -step * derivative[row];
+            dense[row * width + column] = derivative[row];
         }
     }
-    for diagonal in 0..width {
-        dense[diagonal * width + diagonal] += 1.0;
-    }
     assert!(sparse.factor(step));
-    let mut lu = DenseLu::default();
-    assert!(lu.factor(&dense, width));
+    let mut lu = DenseIterationLu::default();
+    assert!(lu.factor(&dense, width, step));
     let rhs = [1.0, -2.0, 0.5, 3.0];
     let (mut got, mut want) = ([0.0; 4], [0.0; 4]);
     sparse.solve_into(&rhs, &mut got);
@@ -69,4 +65,24 @@ fn a_singular_iteration_matrix_is_not_solved() {
     let mut out = [0.0; 2];
     sparse.solve_into(&[1.0, 1.0], &mut out);
     assert!(!factored || out.iter().any(|value| !value.is_finite()));
+}
+
+#[test]
+fn dense_iteration_pivots_and_invalidates_a_failed_refactor() {
+    let mut lu = DenseIterationLu::default();
+    // At h=1, I-J has rows [0,2,1], [3,1,0] and [1,0,4].
+    let jacobian = [1., -2., -1., -3., 0., 0., -1., 0., -3.];
+    assert!(lu.factor(&jacobian, 3, 1.));
+    let mut out = [0.; 3];
+    lu.solve_into(&[-3.5, 1., 3.], &mut out);
+    for (got, want) in out.iter().zip([1., -2., 0.5]) {
+        assert!((got - want).abs() < 1.0e-14);
+    }
+    assert!(!lu.factor(&[1., 0., 0., 0., 1., 0., 0., 0., 1.], 3, 1.));
+    lu.solve_into(&[1.; 3], &mut out);
+    assert!(out.iter().all(|x| x.is_nan()));
+    assert!(lu.factor(&jacobian, 3, 1.));
+    assert!(!lu.factor(&[0.], 3, 1.));
+    lu.solve_into(&[1.; 3], &mut out);
+    assert!(out.iter().all(|x| x.is_nan()));
 }

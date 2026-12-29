@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: Apache-2.0
+within Rumoca.DifferentialEquations;
+package FixedStep "Fixed time grids and first-order updates"
+  import T = Rumoca.LinearAlgebra.Transformations;
+
+  function interval "Clip to the host bound and land exactly on the last coordinate"
+    input Real startTime(unit="s");
+    input Real latest(unit="s");
+    input Real step(unit="s");
+    input Real maximum(unit="s") = step;
+    output Real bounds[2] "Duration and end coordinate";
+  protected
+    Real remaining = latest - startTime;
+    Real h = min(step, maximum);
+  algorithm
+    bounds := if remaining <= h then {remaining, latest} else {h, startTime + h};
+  end interval;
+
+  function fraction "Position of an observation in the accepted interval"
+    input Real startTime(unit="s");
+    input Real endTime(unit="s");
+    input Real t(unit="s");
+    output Real theta;
+  algorithm
+    theta := if endTime > startTime then
+      min(1.0, max(0.0, (t - startTime)/(endTime - startTime))) else 1.0;
+  end fraction;
+
+  function linear "First-order continuous extension with exact endpoints"
+    input Real first;
+    input Real last;
+    input Real theta;
+    output Real value;
+  algorithm
+    value := if theta <= 0.0 then first else if theta >= 1.0 then last
+             else first + theta*(last - first);
+  end linear;
+
+  function cartesian "Semi-implicit Euler for one position and velocity pair"
+    input Real position;
+    input Real velocity;
+    input Real acceleration;
+    input Real h(unit="s");
+    output Real next[2];
+  protected
+    Real v = T.accumulate(velocity, h, acceleration);
+  algorithm
+    next := {T.accumulate(position, h, v), v};
+  end cartesian;
+
+  function rightHandSide "Scale one derivative for the linearly implicit system"
+    input Real rate;
+    input Real h(unit="s");
+    output Real rhs;
+  algorithm
+    rhs := T.scaleEntry(h, rate);
+  end rightHandSide;
+
+  function endpoint "Apply the solved increment to the accepted state"
+    input Real x;
+    input Real increment;
+    output Real value;
+  algorithm
+    value := x + increment;
+  end endpoint;
+
+  function linearlyImplicit "One Euler step with a supplied state Jacobian"
+    input Real x[:];
+    input Real rate[size(x,1)];
+    input Real jacobian[size(x,1),size(x,1)];
+    input Real h(unit="s");
+    output Real next[size(x,1)];
+    output Boolean solved;
+  protected
+    Real matrix[size(x,1),size(x,1)];
+    Real rhs[size(x,1),1];
+    Real delta[size(x,1),1];
+    Integer pivots[size(x,1)];
+  algorithm
+    next := x;
+    for i in 1:size(x,1) loop
+      rhs[i,1] := rightHandSide(rate[i], h);
+      for j in 1:size(x,1) loop
+        matrix[i,j] := Rumoca.LinearAlgebra.Sparse.LU.shiftedEntry(i == j, h, jacobian[i,j]);
+      end for;
+    end for;
+    (matrix, pivots, solved) := Rumoca.LinearAlgebra.factorDense(matrix, 0.0);
+    if solved then
+      delta := Rumoca.LinearAlgebra.solveFactoredDense(matrix, pivots, rhs);
+      for i in 1:size(x,1) loop
+        next[i] := endpoint(x[i], delta[i,1]);
+      end for;
+    end if;
+  end linearlyImplicit;
+end FixedStep;
