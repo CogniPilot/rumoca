@@ -6,6 +6,7 @@ scenarios. The files are intentionally top-level models or packages, not an
 at the model it needs.
 
 - `Ball.mo`: bouncing ball with `reinit` event behavior.
+- `BouncingBall.mo` follows the sensitivities through seven impacts and checks them against perturbed flights.
 - `Circuit.mo`: small package-style circuit model.
 - `GalecCounter.mo`: fixed-sample discrete model used by the GALEC/eFMI
   codegen example.

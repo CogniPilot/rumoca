@@ -200,6 +200,20 @@ try {
     check(markerCount > 0, `LSP diagnostics produced ${markerCount} markers`);
   }
 
+  // The analytic velocity sensitivity stays at one to within roundoff.
+  await page.goto(`${base}/docs/user-guide/book/simulation/bouncing-ball.html`, {
+    waitUntil: "domcontentloaded",
+  });
+  await page.locator(".rumoca-live-run").first().click();
+  const traces = page.locator(".rumoca-live-plot-svg polyline");
+  await traces.nth(5).waitFor({ timeout: 120000 });
+  check(await traces.count() === 6, "BouncingBall plots both states and all four sensitivities");
+  const flat = await traces.nth(5).evaluate((trace) => {
+    const points = Array.from(trace.points);
+    return points.length > 700 && points.every((point) => point.y === points[0].y);
+  });
+  check(flat, "roundoff in the constant velocity sensitivity occupies less than a pixel");
+
   // The authored event-free SympyDecay scenario exercises the positive path.
   await page.goto(`${base}/docs/user-guide/book/simulation/running.html`, {
     waitUntil: "domcontentloaded",

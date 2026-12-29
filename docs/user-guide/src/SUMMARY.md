@@ -30,6 +30,7 @@
 - [Running Simulations](./simulation/running.md)
 - [Scenario Files (rumoca-scenario.toml)](./simulation/scenario-tomls.md)
 - [Solvers and Accuracy](./simulation/solvers.md)
+- [Sensitivities through a Bounce](./simulation/bouncing-ball.md)
 - [Interactive Simulation](./simulation/interactive.md)
 - [Entity-Component-System Worlds and Viewers](./simulation/ecs-worlds.md)
 - [Import a Robot into an ECS World](./simulation/importing-robots.md)

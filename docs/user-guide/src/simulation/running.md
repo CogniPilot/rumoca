@@ -67,6 +67,9 @@ scenario:
 rumoca sim -c examples/simulation/rumoca-scenario.ball.toml
 ```
 
+To see how the impact time depends on the initial conditions, run
+[Sensitivities through a bounce](bouncing-ball.md).
+
 ### SwitchedRLC
 
 A compact circuit-style example with switching behavior:
