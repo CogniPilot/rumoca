@@ -543,7 +543,7 @@ let {{ pn }}d{{ edit.output }}: (usize, [{{ scal(vty) }}; {{ vty.scalar_count }}
 {% if types[init].dimensions|length > 0 %}{% set carry_in.refs = carry_in.refs + ["&" ~ f ~ "c" ~ loop.index0 ~ "[..]"] %}{% set carry_in.refowned = carry_in.refowned + [false] %}{% else %}{% set carry_in.refs = carry_in.refs + [f ~ "c" ~ loop.index0] %}{% set carry_in.refowned = carry_in.refowned + [true] %}{% endif -%}
 {% endfor -%}
 {% set bexprs = namespace(list=[], owned=[]) %}{% for b in binders %}{% set bexprs.list = bexprs.list + [f ~ "b" ~ loop.index0] %}{% set bexprs.owned = bexprs.owned + [true] %}{% endfor -%}
-'{{ f }}: {% for b in binders %}for {{ f }}b{{ loop.index0 }} in ({{ b.lower }}i64..={{ b.upper }}i64).step_by({{ b.step }}) {
+'{{ f }}: {% for b in binders %}for {{ f }}b{{ loop.index0 }} in {{ indices(b) }} {
 {% endfor -%}
 {% if op.continuation|default(none) -%}
 let ({{ f }}go,) = {
@@ -575,7 +575,7 @@ let ({% for init in op.initial %}{{ f }}n{{ loop.index0 }}, {% endfor %}) = {
 {% set bx = namespace(list=[], owned=[]) %}{% for b in op.domain.binders %}{% set bx.list = bx.list + [m ~ "b" ~ loop.index0] %}{% set bx.owned = bx.owned + [true] %}{% endfor -%}
 let mut {{ pn }}r{{ op.destination }} = {{ zeros(ty) }};
 { let mut point = 0usize;
-{% for b in op.domain.binders %}for {{ m }}b{{ loop.index0 }} in ({{ b.lower }}i64..={{ b.upper }}i64).step_by({{ b.step }}) {
+{% for b in op.domain.binders %}for {{ m }}b{{ loop.index0 }} in {{ indices(b) }} {
 {% endfor -%}
 let ({{ m }}v,) = {
 {{ body(op.body.body, m ~ "x", caps.exprs + bx.list, caps.owned + bx.owned) }}
@@ -583,6 +583,14 @@ let ({{ m }}v,) = {
 {% if out.dimensions|length > 0 %}{{ pn }}r{{ op.destination }}[point * {{ out.scalar_count }}..(point + 1) * {{ out.scalar_count }}].copy_from_slice(&{{ m }}v[..]);{% else %}{{ pn }}r{{ op.destination }}[point] = {{ m }}v;{% endif %}
 point += 1;
 {% for b in op.domain.binders %}}{% endfor %} let _ = point; }
+{%- endmacro %}
+
+{# Reverse folds begin at the high endpoint. Reverse before stepping to
+   preserve the initial binder when its stride does not divide the span. #}
+{%- macro indices(b) -%}
+{% if b.step < 0 %}({{ b.upper }}i64..={{ b.lower }}i64).rev().step_by({{ 0 - b.step }})
+{%- else %}({{ b.lower }}i64..={{ b.upper }}i64).step_by({{ b.step }})
+{%- endif %}
 {%- endmacro %}
 
 {#- One emitted owner: inputs by slice (tensor) or value (scalar), outputs as
