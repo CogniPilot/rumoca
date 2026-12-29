@@ -288,6 +288,36 @@ model Probe",
 }
 
 #[test]
+fn coincident_sample_regions_publish_current_values_in_source_order() {
+    let advance = "when sample(0,0.125) then ticks:=pre(ticks)+1; end when;";
+    for (sampling, expected) in [("0,0.125", 5.5), ("0.25,0.25", 5.5), ("0.0625,0.1875", 4.5)] {
+        let read = format!("when sample({sampling}) then marker:=ticks+0.5; end when;");
+        for (first, second, at_quarter, at_end) in [
+            (advance, read.as_str(), 3.5, expected),
+            (read.as_str(), advance, 2.5, 4.5),
+        ] {
+            let source = format!(
+                r#"
+model Probe
+  Integer ticks(start=0,fixed=true);
+  Real marker(start=0,fixed=true);
+algorithm
+  {first}
+  {second}
+end Probe;
+"#
+            );
+            let result = simulate_section(&source);
+            let quarter = result.times.iter().rposition(|&t| t == 0.25).unwrap();
+            let marker = column(&result, "marker");
+            assert_eq!(column(&result, "ticks").last(), Some(&5.0));
+            assert_eq!(marker[quarter], at_quarter, "{source}");
+            assert_eq!(marker.last(), Some(&at_end), "{source}");
+        }
+    }
+}
+
+#[test]
 fn a_sampled_array_write_uses_the_tick_just_assigned() {
     let result = simulate_section(
         r#"

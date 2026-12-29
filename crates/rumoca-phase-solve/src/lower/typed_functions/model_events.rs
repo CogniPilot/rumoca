@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use indexmap::IndexMap;
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
@@ -150,8 +151,15 @@ struct EligibleEventDefinition<'dae> {
     clock: dae::ClockId<'dae>,
 }
 
+/// A single source activation. Distinct triggers may tick on the same clock.
+struct EventRegion<'dae> {
+    clock: dae::ClockId<'dae>,
+    members: Vec<usize>,
+}
+
 struct EligibleEventTransaction<'dae> {
     clock_owners: Vec<dae::ClockId<'dae>>,
+    regions: Vec<EventRegion<'dae>>,
     definitions: Vec<EligibleEventDefinition<'dae>>,
     statement_count: usize,
 }
@@ -221,12 +229,12 @@ impl<'dae> PureCallRegistry<'dae> {
                     ..ExpressionLowerer::for_model_coordinates(view, builder, model_coordinates)
                 };
                 let mut values = vec![None; definitions.len()];
-                for clock in &transaction.clock_owners {
-                    lower_clock_member_group(
+                for region in &transaction.regions {
+                    lower_event_region(
                         &mut lowerer,
                         definitions,
-                        *clock,
-                        activations[clock],
+                        &region.members,
+                        activations[&region.clock],
                         provenance,
                         &mut values,
                     )?;
@@ -262,35 +270,30 @@ fn store_transaction_outputs<'program, 'dae>(
     Ok(())
 }
 
-/// Lower one exact clock region as a lazy typed conditional.
+/// Lower one source region as a lazy typed conditional.
 ///
 /// The true region evaluates every target definition together, retaining one
 /// construction-issued call scope across mixed aggregate outputs. The false
 /// region copies the aligned current target values and returns `true` for any
 /// call-scoped assertion predicate, so an inactive clock cannot execute work
 /// or fail an assertion. The outer transaction later commits the complete
-/// tuple atomically.
-/// Lower the definitions owned by one clock and place each result at its
-/// original definition index.
-///
-/// The transaction commits atomically, so per-clock grouping only decides which
-/// activation guards a definition, never the order results are stored in.
-fn lower_clock_member_group<'program, 'dae>(
+/// tuple atomically. Each later region captures the current definitions
+/// published here. Explicit `pre` coordinates retain their entry registers.
+fn lower_event_region<'program, 'dae>(
     lowerer: &mut ExpressionLowerer<'_, 'program, 'dae>,
     definitions: &[EligibleEventDefinition<'dae>],
-    clock: dae::ClockId<'dae>,
+    members: &[usize],
     activation: solve::ProgramRegister<'program>,
     provenance: rumoca_core::Span,
     values: &mut [Option<LoweredValue<'program, 'dae>>],
 ) -> Result<(), solve::SolveProgramConstructionError> {
-    let members = definitions
-        .iter()
-        .enumerate()
-        .filter_map(|(index, definition)| (definition.clock == clock).then_some(index))
-        .collect::<Vec<_>>();
     let lowered =
-        activated_assignment_group(lowerer, definitions, &members, activation, provenance)?;
-    for (index, value) in members.into_iter().zip(lowered) {
+        activated_assignment_group(lowerer, definitions, members, activation, provenance)?;
+    for (&index, value) in members.iter().zip(lowered) {
+        lowerer.model_coordinates.insert(
+            model_event_target_key(definitions[index].target),
+            value.clone(),
+        );
         values[index] = Some(value);
     }
     Ok(())
@@ -663,6 +666,9 @@ fn eligible_event_transaction<'dae>(
     let steps = transaction.steps().collect::<Vec<_>>();
     let mut final_values = HashMap::new();
     let mut clock_owners = Vec::new();
+    // DAE-C21 issues the trigger for each region in source order. The
+    // sorted set of clocks determines the input ABI only (SOLVE-C55).
+    let mut regions = IndexMap::new();
     for step in &steps {
         let clock = step.clock()?;
         let is_clock_level = step.trigger() == step.guard()
@@ -673,30 +679,46 @@ fn eligible_event_transaction<'dae>(
         if !clock_owners.contains(&clock) {
             clock_owners.push(clock);
         }
+        let region = regions
+            .entry(step.trigger())
+            .or_insert_with(|| EventRegion {
+                clock,
+                members: Vec::new(),
+            });
+        if region.clock != clock {
+            return None;
+        }
         for definition in step.definitions() {
             final_values.insert(
                 definition.target().variable(),
-                is_clock_level.then_some((definition.target(), definition.value(), clock)),
+                is_clock_level.then_some((definition.target(), definition.value(), step.trigger())),
             );
         }
     }
     clock_owners.sort_by_key(|clock| clock.index());
     let definitions = transaction
         .targets()
-        .map(|target| {
+        .enumerate()
+        .map(|(index, target)| {
             let variable = view.variable(view.variable_id(target.variable() as usize)?)?;
-            let (defined_target, value, clock) =
+            let (defined_target, value, trigger) =
                 final_values.get(&target.variable()).copied().flatten()?;
+            let region = regions.get_mut(&trigger)?;
+            region.members.push(index);
             (defined_target == target).then_some(EligibleEventDefinition {
                 target,
                 value,
                 value_type: variable.value_type_id(),
-                clock,
+                clock: region.clock,
             })
         })
         .collect::<Option<Vec<_>>>()?;
     Some(EligibleEventTransaction {
         clock_owners,
+        regions: regions
+            .into_values()
+            .filter(|region| !region.members.is_empty())
+            .collect(),
         definitions,
         statement_count: steps.len(),
     })
