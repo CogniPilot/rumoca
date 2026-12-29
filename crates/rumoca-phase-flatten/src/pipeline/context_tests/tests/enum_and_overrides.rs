@@ -490,3 +490,55 @@ fn test_component_overrides_prefers_explicit_redeclare_over_default() {
         "explicit class redeclare must override default replaceable binding"
     );
 }
+
+/// MLS §§3.6.5, 7.2.4, 8.3.4. All conditions of the modifier read the
+/// writing instance's parameter, including one shadowed by its own target.
+/// No other parameter holds Steady. Only the declaration establishes the
+/// identity of that literal in the first guard.
+#[test]
+fn forwarded_conditional_enum_selects_initial_equations_in_the_writing_scope() {
+    let source = r"
+    model Root
+      type Init = enumeration(NoInit, Steady, State);
+      model Integrator
+        parameter Init init = Init.State;
+        Real y(start = 0);
+      initial equation
+        if init == Init.State then
+          y = 0.3;
+        end if;
+      equation
+        der(y) = 1;
+      end Integrator;
+      model Outer
+        parameter Init init = Init.State;
+        Integrator i(init = if init == Init.Steady then Init.Steady
+          $otherwise init == Init.State then Init.State else Init.NoInit);
+      end Outer;
+      Outer outerInstance(init = Init.$initial);
+      Integrator direct(init = Init.NoInit);
+    end Root;";
+    for (otherwise, initial, count) in [
+        ("else if", "NoInit", 0),
+        ("elseif", "NoInit", 0),
+        ("else if", "State", 1),
+    ] {
+        let source = source
+            .replace("$otherwise", otherwise)
+            .replace("$initial", initial);
+        let stored = rumoca_phase_parse::parse_to_ast(&source, TEST_FILE).expect("parse");
+        let mut tree = ast::ClassTree::from_parsed(stored);
+        tree.source_map.add(TEST_FILE, &source);
+        let resolved = rumoca_phase_resolve::resolve(ast::ParsedTree::new(tree)).expect("resolve");
+        let ast::InstancedTree { tree, mut overlay } =
+            rumoca_phase_instantiate::instantiate(resolved, "Root").expect("instantiate");
+        rumoca_phase_typecheck::typecheck_instanced(&tree, &mut overlay, "Root")
+            .expect("typecheck");
+        let flat = crate::flatten_ref(&tree, &overlay, "Root").expect("flatten");
+        assert_eq!(
+            flat.initial_equations.len(),
+            count,
+            "{initial} with {otherwise}"
+        );
+    }
+}

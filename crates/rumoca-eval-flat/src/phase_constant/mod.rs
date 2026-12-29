@@ -152,6 +152,21 @@ impl<'a> ParamEvaluator<'a> {
         crate::constant::eval_expr(expr, &self.eval_ctx).ok()
     }
 
+    /// Evaluate an enumeration binding with the same declaration identities
+    /// as its guards (MLS §§3.6.5, 4.9.5). A literal may occur only in a
+    /// comparison, without any parameter holding that value.
+    pub fn eval_enum(&mut self, expr: &rumoca_core::Expression) -> Option<String> {
+        register_enum_value_candidates(expr, &mut self.eval_ctx);
+        let Value::Enum(type_name, literal) = self.eval_value(expr, None)? else {
+            return None;
+        };
+        if type_name.is_empty() {
+            Some(literal)
+        } else {
+            Some(format!("{type_name}.{literal}"))
+        }
+    }
+
     pub fn eval_integer(
         &mut self,
         expr: &rumoca_core::Expression,
@@ -755,48 +770,6 @@ pub fn try_extract_enum_value(expr: &rumoca_core::Expression) -> Option<String> 
         }
         _ => None,
     }
-}
-
-/// Try to evaluate a flat expression to an enum literal with context.
-///
-/// This supports:
-/// - direct enum literals (`Types.Dynamics.SteadyState`)
-/// - enum parameter references
-/// - conditional enum expressions where conditions are compile-time evaluable
-///   (MLS §4.9.5, §8.3.4).
-pub fn try_eval_flat_expr_enum(
-    expr: &rumoca_core::Expression,
-    known_ints: &FxHashMap<String, i64>,
-    known_bools: &FxHashMap<String, bool>,
-    known_enums: &FxHashMap<String, String>,
-) -> Option<String> {
-    let param_ctx = ParamEvalContext {
-        known_ints,
-        known_reals: &FxHashMap::default(),
-        known_bools,
-        known_enums,
-        array_dims: &FxHashMap::default(),
-        known_values: no_known_values(),
-        translation: None,
-        functions: &FxHashMap::default(),
-        var_context: None,
-        // No functions here, so no call (and no shared call result) is evaluated.
-        call_results: &rumoca_core::WithoutCallResults,
-    };
-    let mut evaluator = ParamEvaluator::new(&param_ctx);
-    evaluator.set_var_context(None);
-    register_enum_value_candidates(expr, &mut evaluator.eval_ctx);
-    crate::constant::eval_expr(expr, &evaluator.eval_ctx)
-        .ok()
-        .and_then(|value| {
-            value.as_enum().map(|(type_name, literal)| {
-                if type_name.is_empty() {
-                    literal.to_string()
-                } else {
-                    format!("{type_name}.{literal}")
-                }
-            })
-        })
 }
 
 fn register_enum_value_candidates(
