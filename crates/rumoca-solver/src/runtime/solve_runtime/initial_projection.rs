@@ -12,7 +12,6 @@ use crate::runtime::projection::{
     AlgebraicProjectionModel, ImplicitProjectionModel, InitialDirections, InitialHomotopySystem,
     InitialProductSink, ScaledNewtonSystem, project_initial_variables_with_homotopy,
 };
-use nalgebra::DVector;
 use rumoca_core::Span;
 use rumoca_eval_solve::JacobianEvalInputs;
 
@@ -145,7 +144,7 @@ impl ImplicitProjectionModel for InitialProjectionModel<'_> {
         &self,
         block_index: usize,
         system: ScaledNewtonSystem<'_>,
-    ) -> Option<DVector<f64>> {
+    ) -> Option<Vec<f64>> {
         self.runtime
             .scalar
             .algebraic_newton_caches

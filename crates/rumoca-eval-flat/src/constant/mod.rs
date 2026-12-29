@@ -25,6 +25,7 @@ mod matrix_ops;
 mod operators;
 mod range_eval;
 mod subscripts;
+mod translation;
 
 #[cfg(test)]
 mod tests;
@@ -38,6 +39,7 @@ pub use expr_eval::{
     eval_expr, eval_expr_with_span, try_eval_bool, try_eval_integer, try_eval_real,
 };
 pub use function_eval::{EvalLimits, eval_function};
+pub use translation::TranslationInventory;
 pub use value::Value;
 
 use indexmap::IndexMap;

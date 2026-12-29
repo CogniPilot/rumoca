@@ -59,23 +59,54 @@ pub(super) fn solver_backend_dep_is_banned(_section: &str, dependency: &str) -> 
 /// Cargo locks optional, build, dev and target-specific dependencies too,
 /// including renamed dependencies under their actual package names.
 #[test]
-fn diffsol_is_exclusive_to_the_standalone_solver_benchmark() {
+fn numerical_reference_libraries_stay_out_of_the_workspace() {
     let root = workspace_root();
-    let locked = |path: &Path| {
-        fs::read_to_string(path)
-            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
-            .lines()
-            .any(|line| line == "name = \"diffsol\"")
-    };
     let standalone = workspace_crate_dirs(&root)
         .into_iter()
         .map(|dir| dir.join("Cargo.lock"))
         .filter(|path| path.is_file());
     for path in std::iter::once(root.join("Cargo.lock")).chain(standalone) {
-        assert!(!locked(&path), "Diffsol entered {}", path.display());
+        let names = locked_packages(&path);
+        for package in ["diffsol", "nalgebra", "faer", "faer-traits"] {
+            assert!(
+                !names.contains(package),
+                "{package} entered {}",
+                path.display()
+            );
+        }
     }
-    assert!(
-        locked(&root.join("infra/benchmarks/solvers/diffsol/Cargo.lock")),
-        "keep the comparison pinned independently from the Rumoca workspace"
+}
+
+#[test]
+fn matrix_references_have_their_own_benchmark_lock() {
+    let names = locked_packages(
+        &workspace_root().join("infra/benchmarks/solvers/linear-algebra/Cargo.lock"),
     );
+    assert!(names.contains("faer") && names.contains("nalgebra"));
+    assert!(!names.contains("diffsol"));
+}
+
+#[test]
+fn standalone_solver_reference_has_no_faer_dependency() {
+    let names =
+        locked_packages(&workspace_root().join("infra/benchmarks/solvers/diffsol/Cargo.lock"));
+    assert!(
+        names.contains("diffsol"),
+        "keep the independent reference pinned"
+    );
+    assert!(!names.contains("faer") && !names.contains("faer-traits"));
+}
+
+fn locked_packages(path: &Path) -> BTreeSet<String> {
+    let contents =
+        fs::read_to_string(path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+    let lock = contents
+        .parse::<toml::Table>()
+        .expect("valid Cargo lockfile");
+    lock["package"]
+        .as_array()
+        .expect("locked packages")
+        .iter()
+        .map(|p| p["name"].as_str().expect("package name").to_owned())
+        .collect()
 }

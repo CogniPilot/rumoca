@@ -195,32 +195,30 @@ impl TypeChecker {
             .last()
             .map(|part| part.ident.text.as_ref())
             .unwrap_or_default();
-        if leaf == "String" || rumoca_core::BuiltinFunction::from_name(leaf).is_some() {
-            return;
-        }
         let dotted_name = Self::component_ref_name(comp);
-        let input_components: Vec<_> = if let Some(signature) = comp
-            .root_def_id()
-            .and_then(|def_id| self.function_signatures.get(&def_id))
-        {
-            signature
-                .inputs
-                .iter()
-                .map(|(name, component)| (name.as_str(), component))
-                .collect()
-        } else {
-            let Some(function) = self.user_function_definition(comp, &dotted_name) else {
-                return;
+        let input_components: Vec<_> =
+            if let Some(signature) = self.resolved_function_signature(comp) {
+                signature
+                    .inputs
+                    .iter()
+                    .map(|(name, component)| (name.as_str(), component))
+                    .collect()
+            } else {
+                if leaf == "String" || rumoca_core::BuiltinFunction::from_name(leaf).is_some() {
+                    return;
+                }
+                let Some(function) = self.user_function_definition(comp, &dotted_name) else {
+                    return;
+                };
+                function
+                    .components
+                    .iter()
+                    .filter(|(_, component)| {
+                        matches!(component.causality, rumoca_core::Causality::Input(_))
+                    })
+                    .map(|(name, component)| (name.as_str(), component))
+                    .collect()
             };
-            function
-                .components
-                .iter()
-                .filter(|(_, component)| {
-                    matches!(component.causality, rumoca_core::Causality::Input(_))
-                })
-                .map(|(name, component)| (name.as_str(), component))
-                .collect()
-        };
         let inputs: Vec<_> = input_components
             .into_iter()
             .map(|(name, component)| {

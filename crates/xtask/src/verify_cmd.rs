@@ -30,6 +30,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand, ValueEnum};
+pub(crate) use gate::extract_snapshot;
 use serde::Serialize;
 use std::ffi::OsStr;
 use std::fs;
@@ -595,7 +596,7 @@ pub(crate) enum VerifyCommand {
     EstimatorSources { destination: PathBuf },
     /// Record source, capture, and result provenance for a native estimator comparison.
     EstimatorManifest(bench::manifest::Args),
-    /// Compare Rumoca's Modelica time integrators with the isolated Diffsol reference.
+    /// Compare time integrators with Diffsol or linear algebra with Faer and nalgebra.
     SolverBenchmark(bench::solvers::Args),
     /// Benchmark the Modelica DE440s reader against Ephemerides.jl.
     EphemerisBenchmark(bench::ephemeris::Args),

@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: Apache-2.0
+within Rumoca.Tests;
+model ArrayKernelTests "Exercise dimension-generic linear algebra through its ordinary Modelica API"
+  function checkPivotedLU
+    import LU = Rumoca.LinearAlgebra.ColumnLU;
+    input Real a;
+    output Boolean ok;
+  protected
+    Real factors[3,3], singular[2,2];
+    Integer pivots[3], unused[2];
+    Boolean accepted, singularAccepted;
+    Real x[3], y[3];
+  algorithm
+    (factors,pivots,accepted) := LU.factor([0,1,1; a,1,1; -a,3,4]);
+    (singular,unused,singularAccepted) := LU.factor([1,2; 2,4]);
+    ok := accepted and not singularAccepted and pivots[1] == 2 and pivots[2] == 3 and pivots[3] == 3;
+    if ok then
+      x := LU.solve(factors,pivots,{1,3,4});
+      y := LU.solve(factors,pivots,{1,1,2});
+      ok := max(abs(x-{1,-2,3})) < 1e-12 and max(abs(y-{0,2,-1})) < 1e-12;
+    end if;
+  end checkPivotedLU;
+
+  function checkRowReduction
+    import reduce = Rumoca.LinearAlgebra.reduceAugmented;
+    input Real a;
+    output Boolean ok;
+  protected
+    Real reduced[4,2], singular[3,2];
+    Boolean accepted, singularAccepted;
+  algorithm
+    (reduced,accepted) := reduce([a,-a;1,3;3,1;0,8]);
+    (singular,singularAccepted) := reduce([1,a;2,4;3,6]);
+    ok := accepted and not singularAccepted
+       and max(abs(reduced-[1,0;0,1;1,1;-1,2])) < 1e-12;
+  end checkRowReduction;
+
+  function checkProducts
+    import C = Rumoca.LinearAlgebra.ColumnOperations;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real a[10] = {1e16,1.0,-1e16,1.0,-1e16,1.0,1e16,1.0,5.0,7.0};
+    Real b[10] = fill(1.0,10);
+    Real vector[3];
+  algorithm
+    vector := C.multiply([x,1; -1,0; 0,1],{3,1});
+    vector := C.subtractMultiple(vector,1.0,{1,-1,1});
+    vector := C.normalized(vector,x);
+    ok := C.dotFrom(a,b,1) == 16.0 and C.dotFrom(a,b,9) == 12.0
+       and C.dotFrom(a,b,11) == 0.0 and C.normFrom({x,3,4},2) == 5
+       and max(abs(vector-{3,-1,0})) < 1e-12;
+  end checkProducts;
+
+  function checkQR
+    import QR = Rumoca.LinearAlgebra.ColumnQR;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real A[4,3] = [x,0,0;0,0,-4;0,3,0;0,0,0];
+    Real B[2,3] = [0,1,0;-x,0,x];
+    Real tall[3], wide[2], work[4,3], other[2,3];
+  algorithm
+    (tall,work) := QR.pivots(A);
+    (wide,other) := QR.pivots(B);
+    ok := QR.pivotColumn(B,1) == 1 and QR.leadingPivot(A) == tall[1]
+       and max(abs(tall-{4,3,2})) < 1e-12 and max(abs(wide-{2,1})) < 1e-12;
+  end checkQR;
+
+  function checkSVD
+    import SVD = Rumoca.LinearAlgebra.ThinSVD;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real U[3,2], V[2,2], s[2], solution[2], minimum[3], axis[3];
+    Boolean accepted, solved;
+  algorithm
+    // Equal column norms require a rotation. The third row is independent of the solution.
+    (U,V,s,accepted) := SVD.factor([x,1;1,x;0,0]);
+    (solution,solved) := SVD.solve(U,V,s,{0,3,7},0.0);
+    ok := accepted and solved and max(abs(solution-{-1,2})) < 1e-12
+       and abs(s[SVD.weakest(s)]-1.0) < 1e-12;
+    (V,U,s,accepted) := SVD.factor([x,0,x;0,1,0]);
+    (minimum,solved) := SVD.solve(V,U,s,{4,3},0.0);
+    ok := ok and accepted and solved and max(abs(minimum-{1,3,1})) < 1e-12;
+    (U,V,s,accepted) := SVD.factorTall([x,0;0,0;0,0]);
+    (solution,solved) := SVD.solve(U,V,s,{4,2,1},x);
+    axis := SVD.direction(U,SVD.weakest(s));
+    ok := ok and accepted and solved and max(abs(solution)) == 0.0
+       and max(abs(axis-{0,1,0})) < 1e-12;
+  end checkSVD;
+
+  function checkScaling
+    import S = Rumoca.LinearAlgebra.ColumnScaling;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real A[2,3] = [1e17,0,0;0,1,-1];
+    Real raised[2], shares[3], weighted[2,3], rhs[2], rcond, threshold;
+    Boolean changed;
+  algorithm
+    (raised,shares,weighted,changed) := S.weights(A,zeros(2,3),1.1102230246251565e-16);
+    rhs := S.correctionRhs({-1,x},raised);
+    ok := S.hasLowLines(A) and changed and raised[1] == 1 and raised[2] == 72057594037927936.0
+       and rhs[1] == 1 and rhs[2] == -x*raised[2] and weighted[2,3] == -raised[2];
+    (raised,shares,weighted,changed) := S.weights(A,fill(16.0,2,3),1.1102230246251565e-16);
+    (rcond,threshold) := S.conditioning(A,{1e16,1e12},1e-5);
+    ok := ok and not changed and min(raised) == 1 and max(raised) == 1
+       and min(shares) == 1 and max(shares) == 1 and max(abs(weighted-A)) == 0
+       and abs(rcond-1e-5) < 1e-18 and abs(threshold-3e-5) < 1e-18
+       and abs(S.correctionCutoff(A,{4,1},1e-5) - 1.2e-4) < 1e-18;
+  end checkScaling;
+
+  function checkBasis
+    import B = Rumoca.LinearAlgebra.ColumnBasis;
+    import C = Rumoca.LinearAlgebra.ColumnOperations;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real half = 0.7071067811865476;
+    Real A[3,3] = [half,0,1;half,half,0;0,half,0];
+    Boolean initialSupport[3,3] = [true,false,true;true,true,false;false,true,false];
+    Real work[3,3], plain[3];
+    Boolean support[3,3], free[3], finite, accepted;
+    Real large[2,3] = [1e17,0,0;0,1,-1];
+    Real weighted[2,3] = [1e17,0,0;0,1e17,-1e17];
+    Real tied[2,3] = [x,x,0;0,0,1];
+  algorithm
+    // Subtracting the first direction introduces a nonzero row, making
+    // the second direction relevant to a previously disjoint column.
+    (work,support) := B.against(A,initialSupport,{1,2,0},2,3);
+    plain := {1.0,0.0,0.0};
+    for pass in 1:2 loop
+      for j in 1:2 loop
+        plain := C.subtractMultiple(plain,C.dotFrom(A[:,j],plain,1),A[:,j]);
+      end for;
+    end for;
+    ok := plain[3] <> 0.0;
+    for i in 1:3 loop
+      ok := ok and work[i,3] == plain[i] and support[i,3];
+    end for;
+    (free,finite,accepted) := B.independent(tied,tied,ones(3),{1,1,1},false);
+    ok := ok and finite and accepted and free[1] and not free[2] and not free[3];
+    (free,finite,accepted) := B.independent(tied,tied,ones(3),{-1,-1,1},false);
+    ok := ok and finite and not accepted;
+    (free,finite,accepted) := B.independent(large,weighted,ones(3),{1,1,2},false);
+    ok := ok and finite and not accepted;
+    (free,finite,accepted) := B.independent(large,weighted,ones(3),{1,1,2},true);
+    ok := ok and finite and accepted and not free[1] and not free[2] and free[3];
+  end checkBasis;
+
+  parameter Real x = 2.0;
+  Boolean luOK = checkPivotedLU(x);
+  Boolean reductionOK = checkRowReduction(x);
+  Boolean productsOK = checkProducts(x);
+  Boolean qrOK = checkQR(x);
+  Boolean svdOK = checkSVD(x);
+  Boolean scalingOK = checkScaling(x);
+  Boolean basisOK = checkBasis(x);
+equation
+  assert(luOK, "Tied pivots, repeated right-hand sides and a singular matrix");
+  assert(reductionOK, "Pivoted row reduction with simultaneous right-hand sides");
+  assert(productsOK, "Ordered dot products, empty tails and column updates");
+  assert(qrOK, "Tied pivot and diagonal magnitudes of tall and wide matrices");
+  assert(svdOK, "Least squares, minimum norm, strict cutoff and a missing direction");
+  assert(scalingOK, "Column scale, current rounding bounds and rank thresholds");
+  assert(basisOK, "Support growth, tied columns, dependent directions and weighted retries");
+end ArrayKernelTests;

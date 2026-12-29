@@ -1,7 +1,7 @@
 //! The origin-bounded residual certificate decides exactly as the full row
 //! scales at the candidate do.
 
-use nalgebra::DMatrix;
+use rumoca_eval_solve::linalg::DenseMatrix;
 use rumoca_ir_solve as solve;
 
 use super::super::{BlockJacobian, ImplicitProjectionModel, RuntimeSolveError};
@@ -108,7 +108,7 @@ fn origin_bounded_certificate_decides_as_the_full_row_scales() {
                 .collect(),
             nominals: (0..=n).map(|_| [1.0, 0.5, 1e3][random.choose(3)]).collect(),
         };
-        let jacobian = DMatrix::from_fn(n, n, |_, _| {
+        let jacobian = DenseMatrix::from_fn(n, n, |_, _| {
             let sign = if random.unit() < 0.5 { -1.0 } else { 1.0 };
             sign * magnitude(&mut random) * random.unit()
         });
@@ -169,7 +169,7 @@ fn an_underflowed_origin_contribution_does_not_bound_the_row_scale() {
         targets: vec![Some(0)],
         nominals: vec![0.5, 1.0],
     };
-    let jacobian = DMatrix::from_element(1, 1, 5e-324);
+    let jacobian = DenseMatrix::filled(1, 1, 5e-324);
     let jacobian = BlockJacobian::dense(jacobian);
     let (origin_y, y) = (vec![0.0, 0.0], vec![100.0, 0.0]);
     let measures = origin_measures(&model, &origin_y, &block, &jacobian);
@@ -211,7 +211,7 @@ fn overflowing_contributions_use_the_target_or_the_owning_coordinate() {
         targets: vec![Some(1), None],
         nominals: vec![1.0, 5.0, 1.0],
     };
-    let jacobian = BlockJacobian::dense(DMatrix::from_element(2, 2, f64::MAX));
+    let jacobian = BlockJacobian::dense(DenseMatrix::filled(2, 2, f64::MAX));
     let measures = origin_measures(&model, &[0.0, 7.0, 0.0], &block, &jacobian);
     let origin = OriginRowScales {
         jacobian: &jacobian,
@@ -253,7 +253,7 @@ fn block_measures_give_each_row_its_scale_magnitude_and_derived_flag() {
         nominals: vec![1.0, 0.5, 1e3, 2.0, 7.0],
     };
     #[rustfmt::skip]
-    let jacobian = BlockJacobian::dense(DMatrix::from_row_slice(4, 4, &[
+    let jacobian = BlockJacobian::dense(DenseMatrix::from_row_slice(4, 4, &[
         2.0, -3.0, 0.0, 0.0,
         0.0, 0.0, 0.0, 0.0,
         f64::INFINITY, 1e-3, 0.0, 0.0,

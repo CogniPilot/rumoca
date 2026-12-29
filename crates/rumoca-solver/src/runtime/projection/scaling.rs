@@ -7,11 +7,7 @@
 //! Equations", SIAM 1996, section 7.2 and the scaled stopping criteria of
 //! section 7.2.1.
 
-use faer::{
-    Col,
-    sparse::{SparseColMat, Triplet},
-};
-use nalgebra::{DMatrix, DVector};
+use rumoca_eval_solve::linalg::DenseMatrix;
 use rumoca_eval_solve::tensor_policy::{LinearSolveKernel, select_linear_solve_kernel};
 use rumoca_ir_solve as solve;
 
@@ -19,7 +15,6 @@ use super::{
     AlgebraicProjectionModel, BlockJacobian, ImplicitProjectionModel, RuntimeSolveError,
     SparseNewtonCache, algebraic_block_jacobian, initial_block_jacobian, y_index_for_slot,
 };
-use crate::sparse_lu::OneMatrixLu;
 
 pub(super) fn scaled_residual_converged(residual: &[f64], scales: &[f64], tol: f64) -> bool {
     residual.len() == scales.len()
@@ -418,14 +413,14 @@ pub(crate) struct ScaledNewtonSystem<'a> {
     pub(crate) revision: Option<&'a super::affine::Revision>,
 }
 
-pub(crate) fn scaled_newton_delta(system: ScaledNewtonSystem<'_>) -> Option<DVector<f64>> {
+pub(crate) fn scaled_newton_delta(system: ScaledNewtonSystem<'_>) -> Option<Vec<f64>> {
     scaled_newton_delta_impl(system, None, true)
 }
 
 pub(crate) fn scaled_newton_delta_with_cache(
     system: ScaledNewtonSystem<'_>,
     cache: &mut SparseNewtonCache,
-) -> Option<DVector<f64>> {
+) -> Option<Vec<f64>> {
     scaled_newton_delta_impl(system, Some(cache), true)
 }
 
@@ -433,7 +428,7 @@ pub(crate) fn scaled_newton_delta_with_tearing(
     system: ScaledNewtonSystem<'_>,
     cache: &mut SparseNewtonCache,
     layout: &solve::AffineEliminationLayout,
-) -> Option<DVector<f64>> {
+) -> Option<Vec<f64>> {
     if system.structure != Some(layout.pattern())
         || system.jacobian.nrows() != system.residual.len()
         || system.jacobian.nrows() != system.row_scales.len()
@@ -459,7 +454,7 @@ pub(crate) fn scaled_newton_delta_with_tearing(
 pub(crate) fn scaled_newton_delta_issued_torn(
     system: ScaledNewtonSystem<'_>,
     cache: &mut SparseNewtonCache,
-    delta: &mut DVector<f64>,
+    delta: &mut Vec<f64>,
 ) -> Option<()> {
     cache.solve_torn_issued(
         system.jacobian,
@@ -470,21 +465,19 @@ pub(crate) fn scaled_newton_delta_issued_torn(
     )
 }
 
-fn scaled_newton_rhs(residual: &[f64], row_scales: &[f64]) -> DVector<f64> {
-    DVector::from_iterator(
-        residual.len(),
-        residual
-            .iter()
-            .zip(row_scales)
-            .map(|(&value, &scale)| -value / valid_variable_scale(scale)),
-    )
+fn scaled_newton_rhs(residual: &[f64], row_scales: &[f64]) -> Vec<f64> {
+    residual
+        .iter()
+        .zip(row_scales)
+        .map(|(&value, &scale)| -value / valid_variable_scale(scale))
+        .collect::<Vec<_>>()
 }
 
 fn scaled_newton_delta_impl(
     system: ScaledNewtonSystem<'_>,
     mut cache: Option<&mut SparseNewtonCache>,
     allow_rank_deficient_fallback: bool,
-) -> Option<DVector<f64>> {
+) -> Option<Vec<f64>> {
     let ScaledNewtonSystem {
         jacobian,
         residual,
@@ -537,14 +530,14 @@ fn scaled_newton_delta_impl(
     let scaled_jacobian = scaled_jacobian(jacobian, row_scales, variable_scales);
     let direct = solve_square_newton_system(&scaled_jacobian, &rhs);
     let scaled_delta = if allow_rank_deficient_fallback {
-        direct.or_else(|| scaled_jacobian.svd(true, true).solve(&rhs, tolerance).ok())?
+        direct.or_else(|| scaled_jacobian.least_squares(&rhs, tolerance))?
     } else {
         direct?
     };
     Some(unscale_newton_delta(&scaled_delta, variable_scales))
 }
 
-fn solve_square_newton_system(matrix: &DMatrix<f64>, rhs: &DVector<f64>) -> Option<DVector<f64>> {
+fn solve_square_newton_system(matrix: &DenseMatrix, rhs: &[f64]) -> Option<Vec<f64>> {
     if matrix.nrows() != matrix.ncols() {
         return None;
     }
@@ -555,99 +548,59 @@ pub(super) fn scaled_jacobian(
     jacobian: &BlockJacobian,
     row_scales: &[f64],
     variable_scales: &[f64],
-) -> DMatrix<f64> {
-    DMatrix::from_fn(jacobian.nrows(), jacobian.ncols(), |row, column| {
+) -> DenseMatrix {
+    DenseMatrix::from_fn(jacobian.nrows(), jacobian.ncols(), |row, column| {
         jacobian[(row, column)] * valid_variable_scale(variable_scales[column])
             / valid_variable_scale(row_scales[row])
     })
 }
 
-fn unscale_newton_delta(scaled_delta: &DVector<f64>, variable_scales: &[f64]) -> DVector<f64> {
-    DVector::from_iterator(
-        scaled_delta.len(),
-        scaled_delta
-            .iter()
-            .copied()
-            .zip(variable_scales.iter().copied())
-            .map(|(value, scale)| value * valid_variable_scale(scale)),
-    )
+fn unscale_newton_delta(scaled_delta: &[f64], variable_scales: &[f64]) -> Vec<f64> {
+    scaled_delta
+        .iter()
+        .copied()
+        .zip(variable_scales.iter().copied())
+        .map(|(value, scale)| value * valid_variable_scale(scale))
+        .collect::<Vec<_>>()
 }
 
 fn sparse_scaled_newton_delta(
     matrix: &BlockJacobian,
-    rhs: &DVector<f64>,
+    rhs: &[f64],
     row_scales: &[f64],
     variable_scales: &[f64],
     structure: &solve::StructuralPattern,
     cache: Option<&mut SparseNewtonCache>,
-) -> Option<DVector<f64>> {
+) -> Option<Vec<f64>> {
     let dimension = matrix.nrows();
     if structure.rows() as usize != dimension || structure.columns() as usize != dimension {
         return None;
     }
-    if let Some(cache) = cache {
-        return cache.solve_scaled(matrix, rhs, row_scales, variable_scales, structure);
-    }
-    let triplets = structure
-        .nonzero_coordinates()
-        .into_iter()
-        .map(|(row, column)| {
-            let value = matrix[(row, column)] * valid_variable_scale(variable_scales[column])
-                / valid_variable_scale(row_scales[row]);
-            Triplet::new(row, column, value)
-        })
-        .collect::<Vec<_>>();
-    solve_sparse_triplets(dimension, rhs, &triplets)
+    let mut local;
+    let cache = match cache {
+        Some(cache) => cache,
+        None => {
+            local = SparseNewtonCache::default();
+            &mut local
+        }
+    };
+    cache.solve_scaled(matrix, rhs, row_scales, variable_scales, structure)
 }
 
 #[cfg(test)]
 pub(super) fn sparse_newton_delta(
-    matrix: &DMatrix<f64>,
-    rhs: &DVector<f64>,
+    matrix: &DenseMatrix,
+    rhs: &[f64],
     structure: &solve::StructuralPattern,
-) -> Option<DVector<f64>> {
+) -> Option<Vec<f64>> {
     let dimension = matrix.nrows();
     if structure.rows() as usize != dimension || structure.columns() as usize != dimension {
         return None;
     }
-    let triplets = sparse_triplets(matrix, structure);
-    solve_sparse_triplets(dimension, rhs, &triplets)
-}
-
-fn solve_sparse_triplets(
-    dimension: usize,
-    rhs: &DVector<f64>,
-    triplets: &[Triplet<usize, usize, f64>],
-) -> Option<DVector<f64>> {
-    let sparse =
-        SparseColMat::<usize, f64>::try_new_from_triplets(dimension, dimension, triplets).ok()?;
-    let factorization = OneMatrixLu::factor(&sparse)?;
-    solve_with_sparse_factor(&factorization, rhs)
-}
-
-fn solve_with_sparse_factor(
-    factorization: &OneMatrixLu,
-    rhs: &DVector<f64>,
-) -> Option<DVector<f64>> {
-    let dimension = rhs.len();
-    let sparse_rhs = Col::from_fn(dimension, |row| rhs[row]);
-    let solution = factorization.solve(&sparse_rhs);
-    solution
-        .iter()
-        .all(|value| value.is_finite())
-        .then(|| DVector::from_iterator(dimension, solution.iter().copied()))
-}
-
-#[cfg(test)]
-fn sparse_triplets(
-    matrix: &DMatrix<f64>,
-    structure: &solve::StructuralPattern,
-) -> Vec<Triplet<usize, usize, f64>> {
-    structure
-        .nonzero_coordinates()
-        .into_iter()
-        .map(|(row, column)| Triplet::new(row, column, matrix[(row, column)]))
-        .collect()
+    let mut system =
+        crate::sparse_lu::SparseLuSystem::new(dimension, structure.nonzero_coordinates())?;
+    system.fill(|_, row, column| matrix[(row, column)]);
+    system.refactor_if_changed().then(|| system.solve(rhs))?
 }
 
 /// `structure` when it is shaped like `jacobian`.

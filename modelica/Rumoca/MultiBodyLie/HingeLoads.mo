@@ -6,9 +6,10 @@ within Rumoca.MultiBodyLie;
 package HingeLoads "Tangent-space reverse transport of HingeSensitivity motion fields"
   import H = Rumoca.MultiBodyLie.HingeSteps;
   import K = Rumoca.MultiBodyLie.FusedKinematics;
+  import dot3 = Rumoca.LinearAlgebra.FusedProducts.dot3;
   import R = Rumoca.MultiBodyLie.RootFrame;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
-  import crossProduct = Rumoca.MultiBodyLie.RootFrame.vectorProduct;
+  import crossProduct = Rumoca.LinearAlgebra.FusedProducts.vectorProduct;
 
   function rotationTorque "Project a quaternion cotangent to a world torque"
     input Real q[4], rotationSeed[4];
@@ -135,7 +136,7 @@ gradient projects to the world torque in slots 4 through 6.</p></html>"));
       result[14+j*6:16+j*6] := load[14+j*6:16+j*6];
     end for;
     result[35] := if orderedAxis then fma(axis[3],torque[3],fma(axis[2],torque[2],axis[1]*torque[1]))
-      else R.dot3(axis,torque);
-    result[36] := R.dot3(axis,load[8:10])+R.dot3(load[11:13],crossProduct(w,axis));
+      else dot3(axis,torque);
+    result[36] := dot3(axis,load[8:10])+dot3(load[11:13],crossProduct(w,axis));
   end jointWork;
 end HingeLoads;

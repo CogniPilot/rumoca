@@ -215,7 +215,7 @@ impl<'a> FunctionOverrideExpressionRewriter<'a> {
 
     fn exposed_callee(&self, name: &rumoca_core::Reference) -> Option<rumoca_core::Reference> {
         self.ctx
-            .selected_packages?
+            .selected_owners?
             .expose_callee(self.ctx.tree, self.ctx.class_index, name)
     }
 

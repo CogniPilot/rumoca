@@ -1,28 +1,35 @@
-//! Regenerate the numerical kernels through the normal Modelica → Solve → Rust
-//! pipeline. The compiler itself can then build from a source distribution
-//! without running a second copy of the compiler during Cargo builds.
+//! Regenerate numerical kernels from Modelica. Scalar entries use checked Solve
+//! programs. Standalone array functions keep their formal extents, and the test
+//! model exercises a concrete specialization through DAE and Solve.
+
+#[cfg(test)]
+mod kernel_tests;
 
 use std::{fmt::Write, fs, path::Path};
 
 use rumoca_compile::{
     Session,
-    codegen::{SolveTemplateRenderer, templates::builtin_template_source},
+    codegen::{
+        SolveTemplateRenderer, render_library_functions, templates::builtin_template_source,
+    },
 };
 
+#[derive(serde::Serialize)]
 struct Kernel<'a> {
     name: &'a str,
     inputs: usize,
     outputs: usize,
+    #[serde(skip)]
     expression: &'a str,
 }
 
 impl Kernel<'_> {
-    fn render(&self, compiler: &mut Session) -> String {
+    fn compile(&self, compiler: &mut Session) -> SolveTemplateRenderer {
         let Self {
-            name,
             inputs,
             outputs,
             expression,
+            ..
         } = *self;
         let width = inputs.max(outputs);
         let pad = width - outputs;
@@ -36,6 +43,7 @@ impl Kernel<'_> {
                import B = Rumoca.DifferentialEquations.BackwardDifferences;
                import D = Rumoca.DifferentialEquations.DenseOutput;
                import DE = Rumoca.DifferentialEquations;
+               import F = Rumoca.DifferentialEquations.FixedStep;
                import E = Rumoca.DifferentialEquations.ExponentialStart;
                import MS = Rumoca.DifferentialEquations.MethodSelection;
                import PT = Rumoca.DifferentialEquations.PseudoTransient;
@@ -59,13 +67,8 @@ impl Kernel<'_> {
             "",
         )
         .unwrap();
-        let rust = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
-        let options = format!(
-            "{{% set scalar_kernel = {{'name':'{name}', 'inputs': {inputs}, 'outputs': {outputs}, 'width': {width}}} %}}"
-        );
+        renderer.require_scalar_derivative_programs().unwrap();
         renderer
-            .render_with_name(&(options + rust), "Kernel")
-            .unwrap_or_else(|e| panic!("{name}: {e}"))
     }
 }
 
@@ -75,13 +78,32 @@ fn session(root: &Path) -> Session {
         "package.mo",
         "LinearAlgebra/package.mo",
         "LinearAlgebra/LU2.mo",
+        "LinearAlgebra/ColumnLU.mo",
+        "LinearAlgebra/reduceAugmented.mo",
+        "LinearAlgebra/ColumnOperations.mo",
+        "LinearAlgebra/ColumnQR.mo",
+        "LinearAlgebra/ColumnScaling.mo",
+        "LinearAlgebra/ColumnBasis.mo",
+        "LinearAlgebra/ThinSVD.mo",
+        "LinearAlgebra/Transformations.mo",
+        "LinearAlgebra/factorDense.mo",
+        "LinearAlgebra/solveFactoredDense.mo",
+        "LinearAlgebra/Sparse/package.mo",
+        "LinearAlgebra/Sparse/LU/package.mo",
+        "LinearAlgebra/Sparse/LU/Panels.mo",
+        "LinearAlgebra/Sparse/LU/updatePanel.mo",
+        "LinearAlgebra/Sparse/LU/shiftedEntry.mo",
         "DifferentialEquations/package.mo",
+        "DifferentialEquations/FixedStep.mo",
         "DifferentialEquations/BackwardDifferences.mo",
         "DifferentialEquations/DenseOutput.mo",
         "DifferentialEquations/embeddedStepFactor.mo",
         "DifferentialEquations/ExponentialStart.mo",
         "DifferentialEquations/MethodSelection.mo",
         "DifferentialEquations/PseudoTransient.mo",
+        "Tests/package.mo",
+        "Tests/ArrayKernelTests.mo",
+        "Tests/SparseKernelTests.mo",
     ] {
         compiler
             .add_document(
@@ -308,6 +330,15 @@ const EXPONENTIAL_START: &[Entry<'static>] = &[
     ),
 ];
 
+const FIXED_STEP: &[Entry<'static>] = &[
+    ("interval", 4, 2, "F.interval(x[1],x[2],x[3],x[4])"),
+    ("fraction", 3, 1, "{F.fraction(x[1],x[2],x[3])}"),
+    ("linear", 3, 1, "{F.linear(x[1],x[2],x[3])}"),
+    ("cartesian", 4, 2, "F.cartesian(x[1],x[2],x[3],x[4])"),
+    ("right_hand_side", 2, 1, "{F.rightHandSide(x[1],x[2])}"),
+    ("endpoint", 2, 1, "{F.endpoint(x[1],x[2])}"),
+];
+
 const LU2: &[Entry<'static>] = &[
     ("factor", 4, 5, "L.factor([x[1], x[2]; x[3], x[4]])"),
     (
@@ -325,7 +356,7 @@ const LU2: &[Entry<'static>] = &[
 ];
 
 fn generate(compiler: &mut Session, package: &str, entries: &[Entry<'_>]) -> String {
-    let mut output = format!("// Generated from {package} by numerics_codegen.\n");
+    let mut units = Vec::new();
     for &(name, inputs, outputs, expression) in entries {
         let kernel = Kernel {
             name,
@@ -333,9 +364,135 @@ fn generate(compiler: &mut Session, package: &str, entries: &[Entry<'_>]) -> Str
             outputs,
             expression,
         };
-        let printed = kernel.render(compiler);
-        writeln!(output).unwrap();
-        for line in printed.trim().lines().filter(|s| !s.trim().is_empty()) {
+        let renderer = kernel.compile(compiler);
+        units.push((kernel, renderer));
+    }
+    let rust = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    let printed = SolveTemplateRenderer::render_collection(rust, &units)
+        .unwrap_or_else(|e| panic!("{package}: {e}"));
+    let mut output = format!("// Generated from {package} by numerics_codegen.\n\n");
+    for line in printed.trim().lines().filter(|s| !s.trim().is_empty()) {
+        if output.ends_with("}\n") {
+            writeln!(output).unwrap();
+        }
+        writeln!(output, "{}", line.trim_end()).unwrap();
+    }
+    output
+}
+
+const LINEAR_ALGEBRA: &[(&str, &str)] = &[
+    ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
+    ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
+    ("Rumoca.LinearAlgebra.ColumnOperations.dotFrom", "dot_from"),
+    (
+        "Rumoca.LinearAlgebra.ColumnOperations.normFrom",
+        "norm_from",
+    ),
+    ("Rumoca.LinearAlgebra.ColumnOperations.multiply", "multiply"),
+    ("Rumoca.LinearAlgebra.ColumnQR.pivots", "qr_pivots"),
+    (
+        "Rumoca.LinearAlgebra.ColumnScaling.hasLowLines",
+        "has_low_lines",
+    ),
+    ("Rumoca.LinearAlgebra.ColumnScaling.weights", "weights"),
+    (
+        "Rumoca.LinearAlgebra.ColumnBasis.independent",
+        "independent",
+    ),
+    (
+        "Rumoca.LinearAlgebra.ColumnScaling.correctionRhs",
+        "correction_rhs",
+    ),
+    (
+        "Rumoca.LinearAlgebra.ColumnScaling.correctionCutoff",
+        "correction_cutoff",
+    ),
+    (
+        "Rumoca.LinearAlgebra.ColumnScaling.conditioning",
+        "conditioning",
+    ),
+    ("Rumoca.LinearAlgebra.Transformations.lowLine", "low_line"),
+    (
+        "Rumoca.LinearAlgebra.Transformations.lineScale",
+        "line_scale",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Transformations.preferPivot",
+        "prefer_pivot",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Transformations.eliminate",
+        "eliminate",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Transformations.normalize",
+        "normalize",
+    ),
+    ("Rumoca.LinearAlgebra.ThinSVD.factorTall", "factor_tall"),
+    ("Rumoca.LinearAlgebra.ThinSVD.solve", "solve_svd"),
+    ("Rumoca.LinearAlgebra.ThinSVD.weakest", "weakest"),
+    ("Rumoca.LinearAlgebra.ThinSVD.direction", "direction"),
+];
+
+fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
+    // The ordinary Modelica test is also the reachability root. Its concrete
+    // sizes exercise a specialization. The exported library keeps the formal
+    // array dimensions of those same resolved functions.
+    let compiled = compiler
+        .compile_model("Rumoca.Tests.ArrayKernelTests")
+        .expect("check array procedures");
+    rumoca_sim::lower_solve_package(&compiled.dae).expect("lower array checks");
+    for (path, entries) in [
+        (
+            "crates/rumoca-eval-solve/src/linalg/arrays.rs",
+            LINEAR_ALGEBRA,
+        ),
+        (
+            "crates/rumoca-core/src/linear_solve/augmented.rs",
+            &[("Rumoca.LinearAlgebra.reduceAugmented", "reduce_augmented")],
+        ),
+    ] {
+        let source = array_module(&compiled.flat, entries, &[]);
+        update(&root.join(path), &source, write);
+    }
+    let compiled = compiler
+        .compile_model("Rumoca.Tests.SparseKernelTests")
+        .expect("check sparse procedures");
+    rumoca_sim::lower_solve_package(&compiled.dae).expect("lower sparse checks");
+    let source = array_module(
+        &compiled.flat,
+        &[
+            ("Rumoca.LinearAlgebra.Sparse.LU.Panels.factor", "factor"),
+            (
+                "Rumoca.LinearAlgebra.Sparse.LU.Panels.substitute",
+                "substitute",
+            ),
+            (
+                "Rumoca.LinearAlgebra.Sparse.LU.shiftedEntry",
+                "shifted_entry",
+            ),
+        ],
+        &[("factor", "FactorWorkspace")],
+    );
+    update(
+        &root.join("crates/rumoca-solver/src/sparse_lu/panels.rs"),
+        &source,
+        write,
+    );
+}
+
+fn array_module(
+    model: &rumoca_compile::compile::FlatModel,
+    entries: &[(&str, &str)],
+    workspaces: &[(&str, &str)],
+) -> String {
+    let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    let printed = render_library_functions(model, entries, workspaces, template)
+        .expect("export library functions");
+    let mut output =
+        String::from("// Generated from Rumoca.LinearAlgebra by numerics_codegen.\n\n");
+    for line in printed.trim().lines() {
+        if !line.trim().is_empty() || !output.ends_with("\n\n") {
             writeln!(output, "{}", line.trim_end()).unwrap();
         }
     }
@@ -345,7 +502,13 @@ fn generate(compiler: &mut Session, package: &str, entries: &[Entry<'_>]) -> Str
 fn regenerate(write: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut compiler = session(&root);
+    update_array_modules(&mut compiler, &root, write);
     for (path, package, entries) in [
+        (
+            "crates/rumoca-solver/src/fixed_step/kernels.rs",
+            "Rumoca.DifferentialEquations.FixedStep",
+            FIXED_STEP,
+        ),
         (
             "crates/rumoca-solver-bdf/src/kernels.rs",
             "Rumoca.DifferentialEquations",
@@ -416,6 +579,10 @@ fn regenerate(write: bool) {
 
 fn update(file: &Path, expected: &str, write: bool) {
     if write {
+        if fs::read_to_string(file).is_ok_and(|current| current == expected) {
+            return;
+        }
+        fs::create_dir_all(file.parent().expect("generated file has a parent")).unwrap();
         fs::write(file, expected).unwrap();
     } else {
         assert_eq!(

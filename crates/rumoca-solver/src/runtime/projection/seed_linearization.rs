@@ -3,7 +3,7 @@
 //! A small or dense block factors its matrix densely once. A sparse candidate
 //! block solves through its issued torn affine elimination when the shared
 //! admission (`projection_policy::affine_elimination_capacity`) accepts it,
-//! and otherwise through faer's sparse LU of its pattern. The torn system
+//! and otherwise through sparse LU of its pattern. The torn system
 //! binds the complete matrix once for all directions at this point;
 //! a solve it declines is answered by the dense factorization and counted as
 //! a [`ProjectionFallback::SeedDense`] fallback at the block's site.
@@ -12,7 +12,7 @@ use std::cell::{OnceCell, RefCell};
 
 use super::sparse_newton::{TornDirections, admitted_elimination};
 use super::*;
-use nalgebra::{Dyn, LU};
+use rumoca_eval_solve::linalg::DenseLu;
 use rumoca_eval_solve::tensor_policy::{LinearSolveKernel, select_linear_solve_kernel};
 
 mod kernel;
@@ -28,14 +28,14 @@ pub(crate) struct SeedBlockLinearization {
 }
 
 enum SeedSolver {
-    Dense(LU<f64, Dyn, Dyn>),
+    Dense(DenseLu),
     Structured(Box<StructuredSeed>),
 }
 
 struct StructuredSeed {
     kind: RefCell<StructuredSolve>,
     /// The dense factorization, formed only once a structured solve declines.
-    dense: OnceCell<LU<f64, Dyn, Dyn>>,
+    dense: OnceCell<DenseLu>,
     site: Option<usize>,
 }
 
@@ -76,12 +76,7 @@ impl StructuredSolve {
         })
     }
 
-    fn solve_into(
-        &mut self,
-        matrix: &BlockJacobian,
-        rhs: &DVector<f64>,
-        solution: &mut DVector<f64>,
-    ) -> bool {
+    fn solve_into(&mut self, matrix: &BlockJacobian, rhs: &[f64], solution: &mut Vec<f64>) -> bool {
         match self {
             Self::Torn(torn) => torn.solve_into(rhs, solution),
             Self::Sparse {
@@ -193,7 +188,7 @@ impl SeedBlockLinearization {
         out.extend(algebraic_block_scales(model, seed, (block, owner), &self.jacobian, pattern).0)
     }
 
-    pub(super) fn solve_into(&self, rhs: &DVector<f64>, solution: &mut DVector<f64>) -> bool {
+    pub(super) fn solve_into(&self, rhs: &[f64], solution: &mut Vec<f64>) -> bool {
         #[cfg(rumoca_qualification)]
         let _qualification = crate::qualification::enter(
             "algebraic-seed",
@@ -204,9 +199,9 @@ impl SeedBlockLinearization {
         let seed = match &self.solver {
             SeedSolver::Dense(factor) => {
                 if solution.len() != rhs.len() {
-                    *solution = DVector::zeros(rhs.len());
+                    *solution = vec![0.0; rhs.len()];
                 }
-                solution.copy_from(rhs);
+                solution.copy_from_slice(rhs);
                 return factor.solve_mut(solution);
             }
             SeedSolver::Structured(seed) => seed,
@@ -235,7 +230,7 @@ impl SeedBlockLinearization {
         block: &solve::AlgebraicProjectionBlock,
         y: &[f64],
         args: AlgebraicProjectionArgs<'_>,
-        rhs: &DVector<f64>,
+        rhs: &[f64],
     ) {
         if !tracing::enabled!(target: "rumoca_solver::projection", tracing::Level::DEBUG) {
             return;
@@ -254,7 +249,7 @@ impl SeedBlockLinearization {
             matrix_rows = self.jacobian.nrows(),
             matrix_columns = self.jacobian.ncols(),
             matrix_column_major = ?self.jacobian.as_dense().as_slice(),
-            rhs = ?rhs.as_slice(),
+            rhs = ?rhs,
             point_y = ?y,
             parameters = ?args.parameters,
             time = args.time,
@@ -330,11 +325,11 @@ fn solve_direction<M: ImplicitProjectionModel>(
     mut kernel: Option<&mut CoordinateKernel>,
 ) -> Result<(), RuntimeSolveError> {
     let mut row_scales = Vec::new();
-    let mut rhs = DVector::zeros(0);
-    let mut solution = DVector::zeros(0);
+    let mut rhs = Vec::<f64>::new();
+    let mut solution = Vec::<f64>::new();
     for (block_index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
         if block.rows.len() != rhs.len() {
-            rhs = DVector::zeros(block.rows.len());
+            rhs = vec![0.0; block.rows.len()];
         }
         write_block_direction(
             model,
@@ -345,7 +340,7 @@ fn solve_direction<M: ImplicitProjectionModel>(
             rhs.as_mut_slice(),
         )?;
         let linearization = model.algebraic_seed_linearization(block_index, block, y, args)?;
-        rhs.neg_mut();
+        rhs.iter_mut().for_each(|v| *v = -*v);
         if !linearization.solve_into(&rhs, &mut solution) {
             let failure = match singular_mode(block, args.parameters) {
                 Some((unknowns, mode)) => RuntimeSolveError::SingularActiveMode { unknowns, mode },
@@ -481,7 +476,7 @@ fn refine_direction<M: ImplicitProjectionModel>(
         inputs[index] = 0.0;
     }
     // Later blocks see corrected predecessor directions in their RHS.
-    let mut base = DVector::zeros(block.rows.len());
+    let mut base = vec![0.0; block.rows.len()];
     write_block_direction(
         model,
         (y, args.parameters, args.time),
@@ -490,15 +485,24 @@ fn refine_direction<M: ImplicitProjectionModel>(
         "algebraic sensitivity refinement rhs",
         base.as_mut_slice(),
     )?;
-    let values = DVector::from_iterator(
-        block.y_indices.len(),
-        block.y_indices.iter().map(|&index| seed[index]),
-    );
-    let residual = match source {
-        Refinement::Assembled => linearization.jacobian.mul_vector(&values) + base,
+    let values = block
+        .y_indices
+        .iter()
+        .map(|&index| seed[index])
+        .collect::<Vec<_>>();
+    let mut residual = match source {
+        Refinement::Assembled => {
+            for (value, update) in base
+                .iter_mut()
+                .zip(linearization.jacobian.mul_vector(&values))
+            {
+                *value += update;
+            }
+            base
+        }
         Refinement::SeededColumns => {
             inputs.fill(0.0);
-            let mut column = DVector::zeros(block.rows.len());
+            let mut column = vec![0.0; block.rows.len()];
             for &index in &block.y_indices {
                 if seed[index] == 0.0 {
                     continue;
@@ -513,7 +517,9 @@ fn refine_direction<M: ImplicitProjectionModel>(
                     column.as_mut_slice(),
                 )?;
                 inputs[index] = 0.0;
-                base += &column;
+                for (value, update) in base.iter_mut().zip(&column) {
+                    *value += update;
+                }
             }
             base
         }
@@ -522,7 +528,8 @@ fn refine_direction<M: ImplicitProjectionModel>(
         return Ok(());
     }
     let mut correction = values;
-    if !linearization.solve_into(&(-residual), &mut correction) {
+    residual.iter_mut().for_each(|entry| *entry = -*entry);
+    if !linearization.solve_into(&residual, &mut correction) {
         return Err(RuntimeSolveError::DirectionalDerivativeUnavailable {
             reason: "algebraic projection sensitivity matrix is singular during refinement".into(),
         });

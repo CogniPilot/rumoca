@@ -1,4 +1,51 @@
-# Solver work–precision benchmark
+# Solver benchmarks
+
+## Linear algebra
+
+Run the same comparison as CI with
+
+```bash
+cargo xtask verify solver-benchmark --linear-algebra --rounds 6
+```
+
+The command builds only the locked `linear-algebra` benchmark and its
+dependencies. Faer and nalgebra live in the benchmark workspace. The
+compiler, solver crates and xtask have no dependency on either library.
+
+| Computation | References | Cases |
+| --- | --- | --- |
+| Dense LU | Faer and nalgebra | Square, cyclic pivots and unequal row scales |
+| Sparse LU | Faer | Tridiagonal, pivoted band, arrowhead, grid and long-range couplings |
+| Thin SVD | Faer and nalgebra | Square, tall and wide matrices with full and deficient rank |
+
+Each implementation receives the same column-major coefficients. Sparse
+solvers consume the same sorted coordinates and choose their own orderings.
+nalgebra has no equivalent general sparse LU. A dense conversion would
+measure a different workload. The SVD solves use a common absolute cutoff.
+Their expected solutions lie in the row space, so the minimum-norm answer
+is known even when infinitely many solutions fit the right-hand side.
+
+Before timing, the driver checks fresh factors, changed values, restored
+values and two right-hand sides. Each relative infinity-norm solution error
+must be at most `1e-9`. Each infinity-norm residual, divided by
+`||A|| ||x|| + ||b||`, must be at most `1e-10`. Failure or a nonfinite
+answer stops the job. Timings are reported regardless of which solver wins.
+
+The driver interleaves single-threaded runs and rotates the starting library
+each round. It times sparse setup, factorization with alternating coefficient
+sets, a solve using existing factors and a complete fresh solve separately.
+The default is three rounds. Batch calibration chooses a common operation
+count per case and phase. Use `--repeats N` to fix that count, or
+`--rounds 1 --repeats 1` to smoke-test the driver.
+
+Find `summary.md` and `report.json` in
+`target/bench/solvers/linear-algebra/` or the CI artifact
+`linear-algebra-benchmark`. The JSON includes the run environment, versions,
+raw per-operation nanoseconds, medians and accuracy. Each speedup is the
+reference median divided by Rumoca's median. The summary gives the median
+across cases and the lowest ratio in each group.
+
+## Integrator work–precision comparison
 
 The two-state stiff transient and harmonic oscillator have analytical solutions.
 Both implementations stop at 0.001, 0.01, 0.1, 1, 5, and 10 seconds. The report's
@@ -42,10 +89,11 @@ Regenerate the kernels with
 
 ### Reading the report
 
-Only this benchmark builds the Diffsol reference. Its standalone Cargo
-workspace and lockfile live in `infra/benchmarks/solvers/diffsol`. Its pinned Git
-dependency is fetched on the first comparison. Ordinary Rumoca builds and
-other xtask commands do not resolve that dependency.
+Only this benchmark builds the Diffsol reference. The workspace template and
+lockfile live in `infra/benchmarks/solvers/diffsol`. The first comparison fetches
+the pinned commit into the benchmark target directory. Each run applies the
+feature gates in `optional-faer.patch` to a private snapshot before Cargo
+resolves the nalgebra-only build. The patch leaves all integrator code intact.
 
 The default sweep compares six methods against four references.
 Tsitouras, TR-BDF2 and ESDIRK34 use their counterparts in Diffsol. The
@@ -66,8 +114,9 @@ absolute results. Use `--runtime PATH` to reuse an existing build of
   configuration contributes no timing ratio.
 
 Speed ratios above one favor Rumoca. The driver retains accepted history and
-calls the generated solver functions. Diffsol uses its dense Faer LU for the
-implicit methods on these small systems. Both executables repeat each whole
+calls the generated solver functions. Diffsol uses its dense nalgebra LU for
+the implicit methods. Re-run both drivers before comparing with timings from
+the previous backend. Both executables repeat each whole
 solve in five timed samples after one warm-up. The output gives best and worst
 sample times divided by the number of solves in a sample. Compilation, rendering,
 and event localization are outside the measured interval.

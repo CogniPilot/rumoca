@@ -3,8 +3,12 @@ Assertions
 RuleChecks
 HorizonChecks
 LinearAlgebraTests
+ArrayKernelTests
+SparseKernelTests
+FactorizationTests
 MathUtilitiesTests
 DenseOutputTests
+FixedStepTests
 DifferentialEquationTests
 PackedLinearAlgebraTests
 SparseLinearAlgebraTests

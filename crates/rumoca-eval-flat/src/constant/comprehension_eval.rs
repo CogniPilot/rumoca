@@ -10,11 +10,11 @@ use std::borrow::Cow;
 
 use rumoca_core::{ComprehensionIndex, Span};
 
+use super::TranslationInventory;
 use super::errors::EvalError;
 use super::expr_eval::eval_expr_with_span;
 use super::value::Value;
 use super::{DeferredParameterSource, EvalEnvironment, Expression, Function};
-use rumoca_core::resource_roots::ResourceRoots;
 
 /// One comprehension iterator bound to its current value over an outer scope.
 struct BinderScope<'scope> {
@@ -67,8 +67,8 @@ impl EvalEnvironment for BinderScope<'_> {
         self.outer.deferred_parameter(name)
     }
 
-    fn translation_resources(&self) -> Option<&ResourceRoots> {
-        self.outer.translation_resources()
+    fn translation(&self) -> Option<&TranslationInventory> {
+        self.outer.translation()
     }
 
     fn enumeration_type(&self, declaration: rumoca_core::DefId) -> Option<&str> {
@@ -119,8 +119,8 @@ impl EvalEnvironment for IteratorDeclarations<'_> {
     fn deferred_parameter(&self, name: &str) -> Option<DeferredParameterSource> {
         self.outer.deferred_parameter(name)
     }
-    fn translation_resources(&self) -> Option<&ResourceRoots> {
-        self.outer.translation_resources()
+    fn translation(&self) -> Option<&TranslationInventory> {
+        self.outer.translation()
     }
 
     fn enumeration_type(&self, declaration: rumoca_core::DefId) -> Option<&str> {

@@ -121,6 +121,24 @@ fn full_path_name_resolves_existing_and_missing_names() {
 }
 
 #[test]
+fn a_foreign_matrix_destination_has_the_exact_declared_storage() {
+    let sizes = TranslationRead::ReadMatrixSizes;
+    assert!(sizes.accepts_output_extents(&[], &[2]));
+    assert!(!sizes.accepts_output_extents(&[], &[1]));
+    let matrix = TranslationRead::ReadRealMatrix;
+    let args = [
+        string("file.mat"),
+        string("A"),
+        Value::Integer(3),
+        Value::Integer(2),
+        Value::Bool(false),
+    ];
+    assert!(matrix.accepts_output_extents(&args, &[3, 2]));
+    assert!(!matrix.accepts_output_extents(&args, &[2, 3]));
+    assert!(!matrix.accepts_output_extents(&args, &[6]));
+}
+
+#[test]
 fn mat_readers_return_sizes_and_row_major_values() {
     let dir = scratch("mat");
     write_mat(&dir.join("m.mat"));

@@ -1,6 +1,7 @@
 //! Translation-time environment reads made from user functions.
 
 use super::*;
+use crate::constant::TranslationInventory;
 
 /// `fullName = ModelicaInternal_fullPathName(name)` (SPEC_0040 FLAT-C06).
 fn full_path_name_function() -> Function {
@@ -24,7 +25,7 @@ fn full_path_name_function() -> Function {
 /// An environment of a translation that evaluates parameter bindings.
 struct TranslationEnvironment {
     values: EvalContext,
-    resources: rumoca_core::resource_roots::ResourceRoots,
+    inventory: TranslationInventory,
 }
 
 impl EvalEnvironment for TranslationEnvironment {
@@ -52,8 +53,50 @@ impl EvalEnvironment for TranslationEnvironment {
         self.values.deferred_parameter(name)
     }
 
-    fn translation_resources(&self) -> Option<&rumoca_core::resource_roots::ResourceRoots> {
-        Some(&self.resources)
+    fn translation(&self) -> Option<&TranslationInventory> {
+        Some(&self.inventory)
+    }
+}
+
+fn translation() -> TranslationEnvironment {
+    TranslationEnvironment {
+        values: EvalContext::new(),
+        inventory: TranslationInventory::new(
+            Default::default(),
+            super::declared_types::typed_context()
+                .predefined_types()
+                .unwrap(),
+            Default::default(),
+        ),
+    }
+}
+
+#[test]
+fn a_foreign_return_must_define_exactly_the_declared_output() {
+    let valid = full_path_name_function();
+    let mut wrong_target = valid.clone();
+    let mut local = valid.outputs[0].clone();
+    local.name = "tmp".into();
+    wrong_target.locals.push(local);
+    wrong_target.external.as_mut().unwrap().output_name = Some("tmp".into());
+    let mut extra = valid.clone();
+    extra.add_output(integer_param("untouched"));
+    let mut scalar = valid.clone();
+    scalar.outputs[0] = integer_param("fullName");
+    let mut vector = valid.clone();
+    let string = rumoca_core::TypeId::new(4);
+    vector.outputs[0].effective_type =
+        rumoca_core::EffectiveType::new(string, string, vec![1]).unwrap();
+    for function in [wrong_target, extra, scalar, vector] {
+        let result = eval_function(
+            &function,
+            vec![Value::String("/".into())],
+            &translation(),
+            &EvalLimits::default(),
+            0,
+            test_span(),
+        );
+        assert!(result.is_err(), "undeclared output read as {result:?}");
     }
 }
 
@@ -73,11 +116,8 @@ fn a_cataloged_reader_runs_only_in_a_translation_environment() {
         matches!(outside, Err(EvalError::NotConstant { .. })),
         "an evaluation outside translation leaves the call unevaluated: {outside:?}"
     );
-    let translation = TranslationEnvironment {
-        values: EvalContext::new(),
-        resources: rumoca_core::resource_roots::ResourceRoots::new(),
-    };
-    // Apart from its resource roots, the translation environment reads the
+    let translation = translation();
+    // Apart from its translation inventory, the translation environment reads the
     // inventories of its evaluation context.
     let context: &dyn EvalEnvironment = &translation.values;
     let environment: &dyn EvalEnvironment = &translation;
@@ -89,7 +129,7 @@ fn a_cataloged_reader_runs_only_in_a_translation_environment() {
         context.get_array_dimensions("x")
     );
     assert!(environment.deferred_parameter("x").is_none());
-    assert!(context.translation_resources().is_none());
+    assert!(context.translation().is_none());
     let value = eval_function(
         &func,
         name(),

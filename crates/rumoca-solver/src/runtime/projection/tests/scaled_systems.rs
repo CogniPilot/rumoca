@@ -18,7 +18,7 @@ fn sparse_row_scaling_preserves_finite_maxima_and_zero_or_nonfinite_fallbacks() 
         provenance,
     )
     .unwrap();
-    let mut matrix = DMatrix::zeros(4, 4);
+    let mut matrix = DenseMatrix::zeros(4, 4);
     matrix[(0, 0)] = 2e-9;
     matrix[(0, 2)] = -3.0;
     matrix[(1, 1)] = f64::INFINITY;
@@ -151,7 +151,7 @@ fn projection_scale_expands_to_the_current_coordinate_magnitude() {
         rhs: 50.0,
         variable_scale: 1.0,
     };
-    let jacobian = DMatrix::from_element(1, 1, 1.0e-5);
+    let jacobian = DenseMatrix::filled(1, 1, 1.0e-5);
 
     let (row_scales, variable_scales) = algebraic_block_scales(
         &model,
@@ -167,7 +167,7 @@ fn projection_scale_expands_to_the_current_coordinate_magnitude() {
 
 #[test]
 fn scaled_newton_system_normalizes_mixed_magnitude_columns() {
-    let jacobian = DMatrix::from_diagonal(&DVector::from_vec(vec![1.0e-12, 1.0e12]));
+    let jacobian = DenseMatrix::from_row_slice(2, 2, &[1.0e-12, 0.0, 0.0, 1.0e12]);
     let jacobian = BlockJacobian::dense(jacobian);
     let delta = scaled_newton_delta(ScaledNewtonSystem {
         revision: None,
@@ -187,7 +187,7 @@ fn scaled_newton_system_normalizes_mixed_magnitude_columns() {
 #[test]
 fn sparse_newton_system_matches_dense_solution() {
     let dimension = 32;
-    let jacobian = DMatrix::from_fn(dimension, dimension, |row, column| {
+    let jacobian = DenseMatrix::from_fn(dimension, dimension, |row, column| {
         if row == column {
             4.0
         } else if row.abs_diff(column) == 1 {
@@ -196,7 +196,7 @@ fn sparse_newton_system_matches_dense_solution() {
             0.0
         }
     });
-    let rhs = DVector::from_element(dimension, 1.0);
+    let rhs = vec![1.0; dimension];
     let dependencies = (0..dimension)
         .map(|row| {
             (0..dimension)
@@ -227,7 +227,12 @@ fn sparse_newton_system_matches_dense_solution() {
         .solve(&rhs)
         .expect("dense system should solve");
 
-    assert!((&sparse - dense).amax() <= 1.0e-12);
+    assert!(
+        sparse
+            .iter()
+            .zip(dense)
+            .all(|(s, d)| (s - d).abs() <= 1.0e-12)
+    );
 }
 
 /// `eps = 100*Modelica.Constants.eps` feeding a guarded division, the shape

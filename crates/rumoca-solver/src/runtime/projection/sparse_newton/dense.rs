@@ -7,7 +7,7 @@
 //! on their exact bits and reuses it until any of them changes. Every solve
 //! is therefore bit-identical to a fresh factorization.
 
-use nalgebra::{DMatrix, DVector, Dyn, LU};
+use rumoca_eval_solve::linalg::{DenseLu, DenseMatrix};
 
 use super::super::scaling::scaled_jacobian;
 
@@ -19,8 +19,8 @@ pub(super) struct DenseNewtonFactor {
 
 #[derive(Clone)]
 struct Factor {
-    scaled: DMatrix<f64>,
-    lu: LU<f64, Dyn, Dyn>,
+    scaled: DenseMatrix,
+    lu: DenseLu,
 }
 
 impl DenseNewtonFactor {
@@ -29,31 +29,24 @@ impl DenseNewtonFactor {
     pub(super) fn solve(
         &mut self,
         source: &super::super::BlockJacobian,
-        rhs: &DVector<f64>,
+        rhs: &[f64],
         scales: (&[f64], &[f64]),
         tolerance: f64,
         allow_rank_deficient_fallback: bool,
-    ) -> Option<DVector<f64>> {
+    ) -> Option<Vec<f64>> {
         let (row_scales, variable_scales) = scales;
         if source.nrows() != source.ncols() {
             // A non-square system has no LU; only the least-squares fallback
             // can answer, exactly as for a fresh solve.
             return allow_rank_deficient_fallback
                 .then(|| scaled_jacobian(source, row_scales, variable_scales))
-                .and_then(|scaled| scaled.svd(true, true).solve(rhs, tolerance).ok());
+                .and_then(|scaled| scaled.least_squares(rhs, tolerance));
         }
         let dense = source.as_dense();
         let factor = self.prepare(&dense, source, (row_scales, variable_scales))?;
         let direct = factor.lu.solve(rhs);
         if allow_rank_deficient_fallback {
-            direct.or_else(|| {
-                factor
-                    .scaled
-                    .clone()
-                    .svd(true, true)
-                    .solve(rhs, tolerance)
-                    .ok()
-            })
+            direct.or_else(|| factor.scaled.clone().least_squares(rhs, tolerance))
         } else {
             direct
         }
@@ -61,15 +54,17 @@ impl DenseNewtonFactor {
 
     fn prepare(
         &mut self,
-        dense: &DMatrix<f64>,
+        dense: &DenseMatrix,
         source: &super::super::BlockJacobian,
         (row_scales, variable_scales): (&[f64], &[f64]),
     ) -> Option<&Factor> {
         let unchanged = self.factor.is_some()
-            && self.key.len() == 2 + dense.len() + row_scales.len() + variable_scales.len()
+            && self.key.len()
+                == 2 + dense.as_slice().len() + row_scales.len() + variable_scales.len()
             && self.key[0] == source.nrows() as u64
             && self.key[1] == source.ncols() as u64
             && dense
+                .as_slice()
                 .iter()
                 .chain(row_scales)
                 .chain(variable_scales)
@@ -83,6 +78,7 @@ impl DenseNewtonFactor {
         self.key.push(source.ncols() as u64);
         self.key.extend(
             dense
+                .as_slice()
                 .iter()
                 .chain(row_scales)
                 .chain(variable_scales)

@@ -256,10 +256,6 @@ impl CompiledProjectionJacobian {
             CompileError::Input("projection Jacobian workspace is already in use".into())
         })?;
         validate_input_requirements(self.inputs, y, p, Some(&seed))?;
-        #[cfg(test)]
-        let mut registers = self.jit.regs_scratch.try_borrow_mut().map_err(|_| {
-            CompileError::Input("Jacobian register workspace is already in use".into())
-        })?;
         // The seed is all zero between calls: every color sets and clears its
         // own seed entries, and a failed call clears the whole seed below.
         let called = with_active_external_tables(external_tables, || {
@@ -269,12 +265,7 @@ impl CompiledProjectionJacobian {
             #[cfg(test)]
             if self.validate {
                 let actual = scratch.matrix.clone();
-                self.evaluate(
-                    &mut scratch,
-                    (&mut seed, &mut registers),
-                    (y, p, t),
-                    external_tables,
-                )?;
+                self.evaluate(&mut scratch, &mut seed, (y, p, t), external_tables)?;
                 validate_matrix(&actual, &scratch.matrix)?;
                 scratch.matrix.copy_from_slice(&actual);
             }
@@ -292,7 +283,7 @@ impl CompiledProjectionJacobian {
     fn evaluate(
         &self,
         scratch: &mut ProjectionScratch,
-        (seed, registers): (&mut [f64], &mut Vec<f64>),
+        seed: &mut [f64],
         (y, p, t): (&[f64], &[f64], f64),
         external_tables: &[ExternalTableData],
     ) -> Result<(), CompileError> {
@@ -311,7 +302,6 @@ impl CompiledProjectionJacobian {
                 color.outputs(),
                 &mut scratch.program_output,
                 &mut scratch.matrix,
-                registers,
                 &context,
             )?;
             for &index in color.seed_indices() {
@@ -326,17 +316,12 @@ impl CompiledProjectionJacobian {
         selection: &rumoca_ir_solve::ProjectionOutputSelection,
         program_output: &mut [f64],
         matrix: &mut [f64],
-        registers: &mut Vec<f64>,
         context: &JacobianCallContext<'_>,
     ) -> Result<(), CompileError> {
         for program in selection.programs() {
             let output = &mut program_output[..program.output_count()];
-            self.jit.call_jacobian_row(
-                &self.jit.rows[program.program()],
-                registers,
-                context,
-                output,
-            )?;
+            self.jit
+                .call_jacobian_row(&self.jit.rows[program.program()], context, output)?;
             let placements = super::projection_batch::compact_placements(
                 &self.application,
                 program.placements(),

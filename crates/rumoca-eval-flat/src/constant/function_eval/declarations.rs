@@ -90,7 +90,20 @@ impl FunctionEnv {
                 span: eval.span,
             });
         }
-        Ok(type_default_value(&param.type_name, &dimensions))
+        // The initial cell and every subsequent store use one type identity.
+        // An alias or a synthesized output need not spell the predefined name.
+        let declared = match self.declared.get(&param.name) {
+            Some(&declared) => declared,
+            // Standalone evaluation may have no predefined type inventory.
+            None if eval.ctx.predefined_types().is_none() => match param.type_name.as_str() {
+                "Integer" => DeclaredScalar::Integer,
+                "Boolean" => DeclaredScalar::Boolean,
+                "String" => DeclaredScalar::String,
+                _ => DeclaredScalar::Real,
+            },
+            None => DeclaredScalar::Real,
+        };
+        Ok(type_default_value(declared, &dimensions))
     }
 
     /// The declared extent of `param` in the environment bound so far.
@@ -105,7 +118,7 @@ impl FunctionEnv {
     /// unsettleable binding does. Falling back to the declared `0` built an
     /// *empty* container that `size()` and a later loop then read as the
     /// component's real extent — a wrong value, not a missing one.
-    fn declared_dimensions(
+    pub(super) fn declared_dimensions(
         &self,
         param: &rumoca_core::FunctionParam,
         eval: &EvalState<'_>,
@@ -156,13 +169,12 @@ impl FunctionEnv {
 }
 
 /// Create a default value for a given type.
-fn type_default_value(type_name: &str, dims: &[i64]) -> Value {
-    let scalar = match type_name {
-        "Real" => Value::Real(0.0),
-        "Integer" => Value::Integer(0),
-        "Boolean" => Value::Bool(false),
-        "String" => Value::String(String::new()),
-        _ => Value::Real(0.0), // Default to Real for unknown types
+fn type_default_value(declared: DeclaredScalar, dims: &[i64]) -> Value {
+    let scalar = match declared {
+        DeclaredScalar::Real => Value::Real(0.0),
+        DeclaredScalar::Integer => Value::Integer(0),
+        DeclaredScalar::Boolean => Value::Bool(false),
+        DeclaredScalar::String => Value::String(String::new()),
     };
 
     if dims.is_empty() {

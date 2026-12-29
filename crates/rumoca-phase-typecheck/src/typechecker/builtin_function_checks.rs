@@ -18,7 +18,7 @@ impl TypeChecker {
         let Some(name) = (comp.parts.len() == 1).then(|| comp.parts[0].ident.text.as_ref()) else {
             return;
         };
-        if comp.root_def_id().is_some() && self.user_function_definition(comp, name).is_some() {
+        if self.resolved_function_signature(comp).is_some() {
             return;
         }
 

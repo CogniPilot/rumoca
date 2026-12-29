@@ -68,6 +68,7 @@ mod tests;
 pub use options::FixedStepOptionsKey;
 
 use rumoca_solver::BackendOptionsError;
+use rumoca_solver::fixed_step::bounded_step;
 use rumoca_solver::fmi_me::{
     MeAdvanceRequest, MeContinuousPoint, MeDerivativeHandle, MeFixedStepRoles, MeFixedStepTableau,
     MeFixedStepTerms, MeIntegrationError, MeIntegratorBackend, MeNumericalFailure,
@@ -540,19 +541,4 @@ fn combine_into(
         let delta = tableau.fold(terms, |stage| slopes[stage][index]);
         *out = value + step * delta;
     }
-}
-
-/// The step length and the coordinate it ends at: `step` clipped to
-/// `max_step` and to `latest - now`, where a step clipped to the remaining
-/// interval ends exactly at `latest`. `None` when the length is not positive
-/// and finite or does not advance the coordinate.
-fn bounded_step(now: f64, latest: f64, max_step: Option<f64>, step: f64) -> Option<(f64, f64)> {
-    let remaining = latest - now;
-    let unclipped = max_step.map_or(step, |max| step.min(max));
-    let (length, end_time) = if remaining <= unclipped {
-        (remaining, latest)
-    } else {
-        (unclipped, now + unclipped)
-    };
-    (length.is_finite() && length > 0.0 && end_time > now).then_some((length, end_time))
 }

@@ -492,6 +492,22 @@ pub fn flatten_ref_in_closure_with_connector_quantity_policy(
     (result, connector_quantity_warnings)
 }
 
+fn translation_inventory(
+    tree: &ast::ClassTree,
+) -> rumoca_eval_flat::constant::TranslationInventory {
+    rumoca_eval_flat::constant::TranslationInventory::new(
+        resource_roots::resource_roots(tree),
+        flat::PredefinedTypeIds {
+            real: tree.type_table.real(),
+            integer: tree.type_table.integer(),
+            boolean: tree.type_table.boolean(),
+            string: tree.type_table.string(),
+            clock: tree.type_table.clock(),
+        },
+        enum_literals::declared_enumerations(tree),
+    )
+}
+
 fn flatten_ref_with_connector_quantity_policy_and_warnings(
     tree: &ast::ClassTree,
     overlay: &ast::InstanceOverlay,
@@ -505,8 +521,7 @@ fn flatten_ref_with_connector_quantity_policy_and_warnings(
     ctx.declared_dimensions = std::sync::Arc::new(
         rumoca_eval_ast::eval::DeclaredDimensions::from_instanced(tree, overlay),
     );
-    ctx.resource_roots = resource_roots::resource_roots(tree);
-    ctx.declared_enumeration_literals = enum_literals::declared_enumeration_literals(tree);
+    ctx.translation = translation_inventory(tree);
     ctx.materialize_structured_families = options.materialize_structured_families;
     if !model_name.is_empty() {
         ctx.simulated_root_name = Some(crate::path_utils::leaf_segment(model_name).to_string());
@@ -545,13 +560,7 @@ fn flatten_ref_with_connector_quantity_policy_and_warnings(
         pipeline::component_type_alias_packages(overlay, tree, &class_index, &ctx)?;
     let mut flat = flat::Model::new();
     flat.predefined_string_declaration = ctx.predefined_string_declaration;
-    flat.predefined_types = flat::PredefinedTypeIds {
-        real: tree.type_table.real(),
-        integer: tree.type_table.integer(),
-        boolean: tree.type_table.boolean(),
-        string: tree.type_table.string(),
-        clock: tree.type_table.clock(),
-    };
+    flat.predefined_types = ctx.translation.predefined_types();
     let component_override_map =
         build_component_override_map(overlay, tree, &class_index, model_name)?;
 

@@ -120,6 +120,20 @@ fn integers_stored_in_real_outputs_and_locals_are_reals() {
 /// Nothing converts a Real to an Integer, or a Boolean to a number: such an
 /// actual is refused as a type error.
 #[test]
+fn entry_storage_uses_the_canonical_type_of_an_alias_or_synthetic_output() {
+    for spelling in ["Count", ""] {
+        let mut func = Function::new("test.count", Span::DUMMY);
+        func.pure = true;
+        func.add_output(function_param("n", spelling, rumoca_core::TypeId::new(2)));
+        func.body = vec![assign(component_reference("n"), integer_literal(7))];
+        assert_eq!(
+            typed_fold(&func, vec![]).expect("the output holds an Integer on entry"),
+            Value::Integer(7)
+        );
+    }
+}
+
+#[test]
 fn a_value_that_does_not_convert_to_the_declared_type_is_refused() {
     let mut func = Function::new("test.identity", Span::DUMMY);
     func.add_input(integer_param("n"));

@@ -34,6 +34,9 @@ fn simulate(model: &str) -> std::process::Output {
 fn library_numerical_assertions_hold() {
     for model in [
         "Rumoca.Tests.DenseOutputTests",
+        "Rumoca.Tests.FixedStepTests",
+        "Rumoca.Tests.ArrayKernelTests",
+        "Rumoca.Tests.FactorizationTests",
         "Rumoca.Tests.SparseLinearAlgebraTests",
         "Rumoca.Tests.StiffIntegratorTests",
     ] {

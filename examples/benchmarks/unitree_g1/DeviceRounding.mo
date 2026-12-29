@@ -14,7 +14,7 @@ package DeviceRounding "Binary32 deployment used by the reference CUDA rollout"
     scale := inverseRoot(Rumoca.MultiBodyLie.FusedKinematics.normSquared(q));
   end inverseNorm;
 
-  function solve = Rumoca.MultiBodyLie.ColumnCholesky.solve(
+  function solve = Rumoca.LinearAlgebra.ColumnCholesky.solve(
     redeclare function inverseRoot = DeviceRounding.inverseRoot);
   function newton = Rumoca.MultiBodyLie.UnilateralNewton.solve(
     redeclare function linearSolve = DeviceRounding.solve);

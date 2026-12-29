@@ -1,6 +1,32 @@
 use super::*;
 use rumoca_ir_solve::MAX_TENSOR_LANES;
 
+impl CompiledJacobianRows {
+    pub(super) fn check_jacobian_row(
+        &self,
+        row: &CompiledJacobianRow,
+        ctx: &JacobianCallContext<'_>,
+        out: &[f64],
+    ) -> Result<(), CompileError> {
+        let mut expected = vec![0.0; out.len()];
+        let inputs = RowInputs {
+            y: ctx.y,
+            p: ctx.p,
+            t: ctx.t,
+            seed: Some(ctx.v),
+            external_tables: ctx.external_tables,
+        };
+        let mut registers = self.regs_scratch.try_borrow_mut().map_err(|_| {
+            CompileError::Input("Jacobian register workspace is already in use".into())
+        })?;
+        execute_row(&row.plan, &mut registers, inputs, &mut expected)?;
+        for (actual, expected) in out.iter().zip(expected) {
+            validate_jit_matches_interpreter("jacobian", *actual, expected)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy)]
 struct GeneralOpContext<'a> {
     inputs: RowInputs<'a>,

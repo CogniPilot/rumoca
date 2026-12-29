@@ -5,10 +5,9 @@
 //! `(I - h J) dx = h f(x)` with a Jacobian `J` that is reused for several steps
 //! and refreshed after every reset.
 
-mod linear;
 mod me_integrator;
 mod options;
-#[cfg(all(test, feature = "sparse-linalg"))]
+#[cfg(test)]
 mod sparse_tests;
 
 pub use me_integrator::{

@@ -36,6 +36,66 @@ fn integer_vector(values: &[i64]) -> Expression {
     }
 }
 
+fn array_result(values: &[i64]) -> Function {
+    let mut function = Function::new("readDigits", test_span());
+    function.add_output(integer_vector_param("v", values.len() as i64));
+    function.body = vec![assign(component_reference("v"), integer_vector(values))];
+    function
+}
+
+#[test]
+fn the_first_result_keeps_its_shape_and_the_full_call_keeps_all_outputs() {
+    let mut vector = array_result(&[7]);
+    vector.add_output(integer_param("length"));
+    vector
+        .body
+        .push(assign(component_reference("length"), integer_literal(1)));
+    let expected = Value::Array(vec![Value::Integer(7)]);
+    assert_eq!(
+        fold(&vector).unwrap(),
+        Value::Array(vec![expected.clone(), Value::Integer(1)])
+    );
+    let mut context = EvalContext::new();
+    context.functions.insert("readDigits".into(), vector);
+    assert_eq!(
+        crate::constant::eval_expr_with_span(&call("readDigits", vec![]), &context, test_span())
+            .unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn an_array_extent_does_not_determine_the_number_of_results() {
+    let mut context = EvalContext::new();
+    context
+        .functions
+        .insert("readDigits".into(), array_result(&[7, 9]));
+    let mut caller = Function::new("caller", test_span());
+    caller.add_output(integer_param("first"));
+    caller.add_output(integer_param("second"));
+    caller.body = vec![Statement::FunctionCall {
+        comp: Reference::new("readDigits"),
+        args: vec![],
+        outputs: vec![
+            Some(component_reference("first")),
+            Some(component_reference("second")),
+        ],
+        span: test_span(),
+    }];
+    let result = eval_function(
+        &caller,
+        vec![],
+        &context,
+        &EvalLimits::default(),
+        0,
+        test_span(),
+    );
+    assert!(
+        matches!(result, Err(EvalError::FunctionError { message, .. })
+        if message.contains("2 output positions"))
+    );
+}
+
 /// `function f() output Integer y[extent]; algorithm y[<target>] := <value>;`
 fn slice_writer(extent: i64, target: Subscript, value: Expression) -> Function {
     let mut func = Function::new("test.sliceWriter", Span::DUMMY);

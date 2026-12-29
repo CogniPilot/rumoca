@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use nalgebra::{DMatrix, DVector};
+use rumoca_eval_solve::linalg::DenseMatrix;
 use rumoca_ir_solve::CompactPatternLayout;
 
 /// A projection block's Jacobian, stored densely when the block carries no
@@ -18,7 +18,7 @@ pub(crate) struct BlockJacobian {
 
 #[derive(Clone, Debug)]
 enum Storage {
-    Dense(DMatrix<f64>),
+    Dense(DenseMatrix),
     Compact {
         layout: Arc<CompactPatternLayout>,
         values: Vec<f64>,
@@ -29,14 +29,14 @@ enum Storage {
 static OUTSIDE: f64 = 0.0;
 
 impl BlockJacobian {
-    pub(crate) fn dense(matrix: DMatrix<f64>) -> Self {
+    pub(crate) fn dense(matrix: DenseMatrix) -> Self {
         Self {
             storage: Storage::Dense(matrix),
         }
     }
 
     pub(crate) fn zeros(rows: usize, columns: usize) -> Self {
-        Self::dense(DMatrix::zeros(rows, columns))
+        Self::dense(DenseMatrix::zeros(rows, columns))
     }
 
     /// A zero matrix stored in `layout`.
@@ -100,7 +100,7 @@ impl BlockJacobian {
     /// Zero every stored entry, keeping the storage.
     pub(crate) fn clear(&mut self) {
         match &mut self.storage {
-            Storage::Dense(matrix) => matrix.fill(0.0),
+            Storage::Dense(matrix) => matrix.as_mut_slice().fill(0.0),
             Storage::Compact { values, .. } => values.fill(0.0),
         }
     }
@@ -116,7 +116,7 @@ impl BlockJacobian {
 
     /// The dense form, borrowed when the storage is dense. Only a dense
     /// kernel (a small block's LU, a rank-deficient fallback) asks for it.
-    pub(crate) fn as_dense(&self) -> Cow<'_, DMatrix<f64>> {
+    pub(crate) fn as_dense(&self) -> Cow<'_, DenseMatrix> {
         match &self.storage {
             Storage::Dense(matrix) => Cow::Borrowed(matrix),
             Storage::Compact { layout, values } => Cow::Owned(compact_to_dense(layout, values)),
@@ -180,23 +180,25 @@ impl BlockJacobian {
     }
 
     /// `self * vector`.
-    pub(crate) fn mul_vector(&self, vector: &DVector<f64>) -> DVector<f64> {
+    pub(crate) fn mul_vector(&self, vector: &[f64]) -> Vec<f64> {
         match &self.storage {
-            Storage::Dense(matrix) => matrix * vector,
-            Storage::Compact { layout, values } => DVector::from_fn(layout.rows(), |row, _| {
-                let (slots, columns) = layout.row(row);
-                columns
-                    .iter()
-                    .zip(&values[slots])
-                    .map(|(&column, &value)| value * vector[column])
-                    .sum()
-            }),
+            Storage::Dense(matrix) => matrix.mul_vector(vector),
+            Storage::Compact { layout, values } => (0..layout.rows())
+                .map(|row| {
+                    let (slots, columns) = layout.row(row);
+                    columns
+                        .iter()
+                        .zip(&values[slots])
+                        .map(|(&column, &value)| value * vector[column])
+                        .sum()
+                })
+                .collect::<Vec<_>>(),
         }
     }
 }
 
-fn compact_to_dense(layout: &CompactPatternLayout, values: &[f64]) -> DMatrix<f64> {
-    let mut dense = DMatrix::zeros(layout.rows(), layout.columns());
+fn compact_to_dense(layout: &CompactPatternLayout, values: &[f64]) -> DenseMatrix {
+    let mut dense = DenseMatrix::zeros(layout.rows(), layout.columns());
     for row in 0..layout.rows() {
         let (slots, columns) = layout.row(row);
         for (&column, &value) in columns.iter().zip(&values[slots]) {

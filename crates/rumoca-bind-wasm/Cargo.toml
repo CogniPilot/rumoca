@@ -65,10 +65,7 @@ wasmi = { version = "0.46", default-features = false, features = ["std"] }
 fmi-derivative-operation = ["precompiled-runtime", "rumoca-sim/fmi-derivative-operation"]
 browser-profile = ["rumoca-core/browser-profile"]
 default = ["console_error_panic_hook"]
-# The full web build is the browser-safe simulation build: explicit rk45 only.
-# Bdf must NOT be added here — it pulls the Pulp relaxed-SIMD graph, which
-# is not safe in all browsers (guarded by
-# architecture_hardening_test::test_bind_wasm_full_web_uses_browser_safe_solver_graph).
+# The full web build embeds RK45. The BDF addon loads separately on demand.
 full-web = ["precompiled-runtime", "sim-rk45", "native-assignments"]
 # Stateless CPU kernels use checked lowering through the optional runtime facade.
 # Enabling this surface does not enable an ODE solver.

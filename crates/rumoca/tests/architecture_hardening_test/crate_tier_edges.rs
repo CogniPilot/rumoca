@@ -26,9 +26,7 @@ use std::path::PathBuf;
 /// optional, behind `fmi-binary-wire` alone: see
 /// [`EVAL_SOLVE_BINARY_WIRE_DEPENDENCY`].
 const EVAL_SOLVE_DEPENDENCIES: &[&str] = &[
-    "faer",
     "indexmap",
-    "nalgebra",
     "rmp-serde",
     "rumoca-core",
     "rumoca-ir-solve",
@@ -64,7 +62,7 @@ fn test_eval_solve_dependency_set_is_pinned() {
     assert_eq!(
         names, expected,
         "rumoca-eval-solve [dependencies] must stay exactly {expected:?} \
-(faer is the pure numeric dense-SVD library, not a solver crate; SPEC_0029 Dependency Tiers: a Tier 3 evaluation crate may not depend on a \
+(SPEC_0029 Dependency Tiers: a Tier 3 evaluation crate may not depend on a \
 Tier 4/5 crate such as rumoca-solver). Found {names:?}."
     );
 }

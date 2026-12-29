@@ -2,7 +2,7 @@
 // Copyright 2026 CogniPilot Foundation.
 // Adapted from NablaEngine g1_engine/source.py, Copyright 2026 The NablaEngine Authors.
 // https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/source.py
-within Rumoca.MultiBodyLie;
+within Rumoca.LinearAlgebra;
 package ColumnCholesky "Cholesky with successive fused column updates and reciprocal pivots"
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
 
@@ -12,6 +12,33 @@ package ColumnCholesky "Cholesky with successive fused column updates and recipr
   algorithm
     y := 1/sqrt(x);
   end inverseSquareRoot;
+
+  function pivot "Return the factor diagonal and the refined inverse"
+    replaceable function estimate = inverseSquareRoot;
+    input Real x[1];
+    output Real y[2];
+  protected
+    Real diagonal, s;
+  algorithm
+    diagonal := max(1e-30,x[1]);
+    s := estimate(diagonal);
+    y[2] := s*fma(-0.5*diagonal*s,s,1.5);
+    y[1] := diagonal*y[2];
+  end pivot;
+
+  function reciprocal "When reusing a factor the reciprocal must be computed from its rounded diagonal"
+    input Real x[1];
+    output Real y[1];
+  algorithm
+    y[1] := 1/x[1];
+  end reciprocal;
+
+  function quotient "Divide by the factor diagonal with one final rounding"
+    input Real rhs, diagonal;
+    output Real result[1];
+  algorithm
+    result := {rhs/diagonal};
+  end quotient;
 
   function backSubstitute "Complete the triangular solve in the forward kernel's block order"
     input Real factor[:,:];
@@ -76,6 +103,7 @@ package ColumnCholesky "Cholesky with successive fused column updates and recipr
 
   function solve "Factor a positive definite matrix and solve for a single right-hand side"
     replaceable function inverseRoot = inverseSquareRoot;
+    function diagonalPair = pivot(redeclare function estimate = inverseRoot);
     input Real matrix[:,:];
     input Real rhs[size(matrix,1)];
     output Real solution[size(matrix,1)];
@@ -84,7 +112,7 @@ package ColumnCholesky "Cholesky with successive fused column updates and recipr
   protected
     Integer n = size(matrix,1);
     Real inverse[size(matrix,1)];
-    Real diagonal, scale, entry, projected;
+    Real diagonal, pair[2], entry, projected;
   algorithm
     assert(size(matrix,2)==size(matrix,1), "Expected a square matrix");
     factor := matrix;
@@ -105,10 +133,9 @@ package ColumnCholesky "Cholesky with successive fused column updates and recipr
         projected := fma(-entry,solution[j],projected);
         diagonal := fma(-entry,entry,diagonal);
       end for;
-      diagonal := max(1e-30,diagonal);
-      scale := inverseRoot(diagonal);
-      inverse[i] := scale*fma(-0.5*diagonal*scale,scale,1.5);
-      factor[i,i] := diagonal*inverse[i];
+      pair := diagonalPair({diagonal});
+      inverse[i] := pair[2];
+      factor[i,i] := pair[1];
       solution[i] := inverse[i]*projected;
     end for;
     solution := backSubstitute(factor,solution,inverse);

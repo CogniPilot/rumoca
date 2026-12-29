@@ -1,4 +1,5 @@
 mod bounded_function_domains_tests;
+mod builtin_shadowing;
 mod cache_behavior_source_root_tests;
 mod cache_behavior_tests;
 mod class_body_semantics_tests;
@@ -18,6 +19,7 @@ mod flat_model_query_tests;
 mod instantiation_query_tests;
 mod missing_inner_diagnostics_tests;
 mod model_closure_tests;
+mod nested_function_redeclare;
 mod observed_definition_warning_tests;
 mod operator_record_closure_tests;
 mod overconstrained_closure_tests;

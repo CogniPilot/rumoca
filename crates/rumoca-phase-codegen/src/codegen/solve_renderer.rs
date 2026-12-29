@@ -440,6 +440,26 @@ impl SolveTemplateRenderer {
         Ok(SOLVE_ENVIRONMENT.render_named_str("inline", template, &self.context)?)
     }
 
+    /// Render independent checked Solve products as one translation unit.
+    /// Each entry owns its artifact metadata and state layout. One render
+    /// records the union of helper calls for the entire file.
+    pub fn render_collection<T: serde::Serialize>(
+        template: &str,
+        entries: &[(T, Self)],
+    ) -> Result<String, CodegenError> {
+        let units = entries
+            .iter()
+            .map(|(artifact, renderer)| {
+                minijinja::context! {
+                    artifact => Value::from_serialize(artifact),
+                    ..renderer.context.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        let context = minijinja::context! { solve_units => units };
+        Ok(SOLVE_ENVIRONMENT.render_named_str("inline", template, context)?)
+    }
+
     /// Admit the issued view for the built-in C ODE target before any file is
     /// written (`explicit_host::c_ode`); the template only prints it.
     pub fn admit_c_ode_host(&self) -> Result<(), CodegenError> {

@@ -1122,7 +1122,8 @@ pub(crate) fn finalize_flat_model(
     ctx.refresh_enum_parameter_lookup(flat);
     enum_literals::canonicalize_flat_enum_literals(flat, tree, ctx.values.enumerations());
     flat.enum_literal_ordinals = collect_enum_literal_ordinals(tree, closure);
-    flat.enumeration_declarations = enum_literals::collect_enumeration_declarations(tree, flat);
+    flat.enumeration_declarations =
+        enum_literals::collect_enumeration_declarations(&ctx.translation, flat);
     flat.package_constant_ambiguities = ctx.take_package_constant_ambiguities();
     crate::postprocess::split_partly_differentiated_arrays(flat)?;
     flat.ignored_call_equations = ctx.ignored_call_equations.take().into_values().collect();

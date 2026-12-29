@@ -2,6 +2,8 @@
 // Copyright 2026 CogniPilot Foundation.
 model G1Tiles "G1 split deployment and independent point functions used by the tiled solve"
   import Rig = HingeRig;
+  import Products = Rumoca.LinearAlgebra.FusedProducts;
+  import Cholesky = Rumoca.LinearAlgebra.ColumnCholesky;
   import Stages = Rumoca.MultiBodyLie.PyramidSteps;
   extends G1Split;
   partial package TreeData "Scene-specific physical parameters of the plant"
@@ -25,7 +27,7 @@ model G1Tiles "G1 split deployment and independent point functions used by the t
       geomOrientation=Rig.geomOrientation,geomHalfLength=Rig.geomHalfLength);
   end TrainingData;
   replaceable package Scene = TrainingData constrainedby TreeData;
-  function diagonal = Stages.pivot(redeclare function inverseRoot = DeviceRounding.inverseRoot);
+  function diagonal = Cholesky.pivot(redeclare function estimate = DeviceRounding.inverseRoot);
 
   function implicitParameters
     import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
@@ -67,17 +69,17 @@ model G1Tiles "G1 split deployment and independent point functions used by the t
   output Real configuration[7], base[7];
 equation
   when tick then
-    combineOut = Stages.combine(sample(operands[1:2]));
-    scaleOut = Stages.scale(sample(operands[1:2]));
-    accumulateOut = Stages.accumulate(sample(operands[1:3]));
-    reciprocalOut = Stages.reciprocal(sample(operands[1:1]));
+    combineOut = Products.combine(sample(operands[1:2]));
+    scaleOut = Products.scale(sample(operands[1:2]));
+    accumulateOut = Products.accumulate(sample(operands[1:3]));
+    reciprocalOut = Cholesky.reciprocal(sample(operands[1:1]));
     pivotOut = diagonal(sample(operands[1:1]));
     projectOut = Stages.project(sample(operands[1:4]));
     pullbackOut = Stages.pullback(sample(operands[1:5]));
-    transposeTermOut = Stages.transposeTerm(sample(operands[1:6]));
+    transposeTermOut = Products.transposeTerm(sample(operands[1:6]));
     curvatureOut = Stages.curvature(sample(operands[1:5]));
     applyCurvatureOut = Stages.applyCurvature(sample(operands[1:8]));
-    rankUpdateOut = Stages.rankUpdate(sample(operands[1:7]));
+    rankUpdateOut = Products.rankUpdate(sample(operands[1:7]));
     lossOut = Stages.loss(sample(operands[1:5]));
     penaltyOut = Stages.penalty(sample(operands[1:3]));
     rayOut = Stages.ray(sample(operands[1:6]));

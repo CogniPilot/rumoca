@@ -1,10 +1,5 @@
-use faer::{
-    Col,
-    prelude::Solve,
-    sparse::{SparseColMat, Triplet},
-};
-use nalgebra::DMatrix;
 use rumoca_core::{SourceId, Span};
+use rumoca_eval_solve::linalg::DenseMatrix;
 use rumoca_ir_solve::{PatternDerivation, PatternProvenance};
 
 use super::*;
@@ -33,8 +28,8 @@ fn pattern(dimension: usize, upper: bool) -> StructuralPattern {
     .unwrap()
 }
 
-fn matrix(pattern: &StructuralPattern, diagonal: f64) -> DMatrix<f64> {
-    let mut matrix = DMatrix::zeros(pattern.rows() as usize, pattern.columns() as usize);
+fn matrix(pattern: &StructuralPattern, diagonal: f64) -> DenseMatrix {
+    let mut matrix = DenseMatrix::zeros(pattern.rows() as usize, pattern.columns() as usize);
     for (row, column) in pattern.nonzero_coordinates() {
         matrix[(row, column)] = if row == column { diagonal } else { -0.5 };
     }
@@ -42,47 +37,31 @@ fn matrix(pattern: &StructuralPattern, diagonal: f64) -> DMatrix<f64> {
 }
 
 fn fresh_solution(
-    matrix: &DMatrix<f64>,
-    rhs: &DVector<f64>,
+    matrix: &DenseMatrix,
+    rhs: &[f64],
     row_scales: &[f64],
     variable_scales: &[f64],
     pattern: &StructuralPattern,
-) -> DVector<f64> {
+) -> Vec<f64> {
     try_fresh_solution(matrix, rhs, row_scales, variable_scales, pattern).unwrap()
 }
 
 fn try_fresh_solution(
-    matrix: &DMatrix<f64>,
-    rhs: &DVector<f64>,
+    matrix: &DenseMatrix,
+    rhs: &[f64],
     row_scales: &[f64],
     variable_scales: &[f64],
     pattern: &StructuralPattern,
-) -> Option<DVector<f64>> {
-    let triplets = pattern
-        .nonzero_coordinates()
-        .into_iter()
-        .map(|(row, column)| {
-            Triplet::new(
-                row,
-                column,
-                matrix[(row, column)] * valid_variable_scale(variable_scales[column])
-                    / valid_variable_scale(row_scales[row]),
-            )
-        })
-        .collect::<Vec<_>>();
-    let sparse =
-        SparseColMat::try_new_from_triplets(matrix.nrows(), matrix.ncols(), &triplets).unwrap();
-    let solution = sparse
-        .sp_lu()
-        .ok()?
-        .solve(&Col::from_fn(rhs.len(), |row| rhs[row]));
-    solution
-        .iter()
-        .all(|value| value.is_finite())
-        .then(|| DVector::from_iterator(rhs.len(), solution.iter().copied()))
+) -> Option<Vec<f64>> {
+    let mut fresh = SparseLuSystem::new(matrix.nrows(), pattern.nonzero_coordinates())?;
+    fresh.fill(|_, row, column| {
+        matrix[(row, column)] * valid_variable_scale(variable_scales[column])
+            / valid_variable_scale(row_scales[row])
+    });
+    fresh.refactor_if_changed().then(|| fresh.solve(rhs))?
 }
 
-fn assert_same_bits(actual: &DVector<f64>, expected: &DVector<f64>) {
+fn assert_same_bits(actual: &[f64], expected: &[f64]) {
     assert_eq!(actual.len(), expected.len());
     for (actual, expected) in actual.iter().zip(expected.iter()) {
         assert_eq!(actual.to_bits(), expected.to_bits());
@@ -96,7 +75,9 @@ fn retained_sparse_storage_matches_fresh_factors_with_changing_coefficients_and_
     let mut workspace_address = None;
     for iteration in 0..40 {
         let matrix = matrix(&pattern, if iteration % 4 < 2 { 4.0 } else { 0.125 });
-        let rhs = DVector::from_fn(24, |row, _| (row + iteration) as f64 - 3.25);
+        let rhs = (0..24)
+            .map(|row| (row + iteration) as f64 - 3.25)
+            .collect::<Vec<_>>();
         let row_scales = vec![if iteration % 7 == 0 { 2.0 } else { 1.0 }; 24];
         let variable_scales = vec![if iteration % 9 == 0 { 0.25 } else { 1.0 }; 24];
         let actual = cache
@@ -120,7 +101,7 @@ fn singular_refactor_never_reuses_successful_factors_and_recovers() {
     let pattern = pattern(24, false);
     let matrix = matrix(&pattern, 4.0);
     let mut cache = SparseNewtonCache::default();
-    let rhs = DVector::from_element(24, 1.0);
+    let rhs = vec![1.0; 24];
     let scales = vec![1.0; 24];
     let expected = fresh_solution(&matrix, &rhs, &scales, &scales, &pattern);
     assert_same_bits(
@@ -135,7 +116,7 @@ fn singular_refactor_never_reuses_successful_factors_and_recovers() {
             .unwrap(),
         &expected,
     );
-    let zero = DMatrix::zeros(24, 24);
+    let zero = DenseMatrix::zeros(24, 24);
     for _ in 0..2 {
         assert!(
             cache
@@ -183,7 +164,9 @@ fn changed_pattern_and_dimension_reconstruct_the_sparse_owner() {
     for pattern in [pattern(24, false), pattern(24, true), pattern(19, true)] {
         let matrix = matrix(&pattern, 3.0);
         let dimension = matrix.nrows();
-        let rhs = DVector::from_fn(dimension, |row, _| row as f64 - 2.75);
+        let rhs = (0..dimension)
+            .map(|row| row as f64 - 2.75)
+            .collect::<Vec<_>>();
         let scales = vec![1.0; dimension];
         let actual = cache
             .solve_scaled(
@@ -203,7 +186,7 @@ fn changed_pattern_and_dimension_reconstruct_the_sparse_owner() {
 fn nonfinite_rhs_or_matrix_does_not_poison_later_finite_solves() {
     let pattern = pattern(24, false);
     let matrix = matrix(&pattern, 4.0);
-    let rhs = DVector::from_element(24, 1.0);
+    let rhs = vec![1.0; 24];
     let scales = vec![1.0; 24];
     let expected = fresh_solution(&matrix, &rhs, &scales, &scales, &pattern);
     let mut cache = SparseNewtonCache::default();
@@ -267,7 +250,7 @@ fn cloned_successful_cache_owns_independent_numeric_storage() {
     let pattern = pattern(24, false);
     let original = matrix(&pattern, 4.0);
     let changed = matrix(&pattern, 0.125);
-    let rhs = DVector::from_element(24, 1.0);
+    let rhs = vec![1.0; 24];
     let scales = vec![1.0; 24];
     let mut cache = SparseNewtonCache::default();
     let expected = cache
@@ -319,8 +302,8 @@ fn pseudo_random(seed: &mut u64) -> f64 {
     ((*seed >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0
 }
 
-fn dense_system(dimension: usize, seed: &mut u64) -> (DMatrix<f64>, Vec<f64>, Vec<f64>) {
-    let jacobian = DMatrix::from_fn(dimension, dimension, |row, column| {
+fn dense_system(dimension: usize, seed: &mut u64) -> (DenseMatrix, Vec<f64>, Vec<f64>) {
+    let jacobian = DenseMatrix::from_fn(dimension, dimension, |row, column| {
         pseudo_random(seed) + if row == column { 4.0 } else { 0.0 }
     });
     let row_scales = (0..dimension)
@@ -333,11 +316,11 @@ fn dense_system(dimension: usize, seed: &mut u64) -> (DMatrix<f64>, Vec<f64>, Ve
 }
 
 fn dense_delta(
-    jacobian: &DMatrix<f64>,
+    jacobian: &DenseMatrix,
     residual: &[f64],
     scales: (&[f64], &[f64]),
     cache: Option<&mut SparseNewtonCache>,
-) -> Option<DVector<f64>> {
+) -> Option<Vec<f64>> {
     let jacobian = super::super::BlockJacobian::dense(jacobian.clone());
     let system = crate::runtime::projection::ScaledNewtonSystem {
         revision: None,
@@ -354,7 +337,7 @@ fn dense_delta(
     }
 }
 
-fn assert_same_option_bits(actual: Option<DVector<f64>>, expected: Option<DVector<f64>>) {
+fn assert_same_option_bits(actual: Option<Vec<f64>>, expected: Option<Vec<f64>>) {
     match (actual, expected) {
         (Some(actual), Some(expected)) => assert_same_bits(&actual, &expected),
         (None, None) => {}
@@ -399,7 +382,7 @@ fn dense_factor_reuse_is_bit_identical_across_repeated_right_hand_sides() {
 #[test]
 fn dense_factor_guards_match_fresh_rectangular_singular_and_nonfinite_systems() {
     let mut cache = SparseNewtonCache::default();
-    let rectangular = DMatrix::from_element(4, 3, 1.0);
+    let rectangular = DenseMatrix::filled(4, 3, 1.0);
     assert_same_option_bits(
         dense_delta(
             &rectangular,
@@ -409,7 +392,7 @@ fn dense_factor_guards_match_fresh_rectangular_singular_and_nonfinite_systems() 
         ),
         dense_delta(&rectangular, &[1.0; 4], (&[1.0; 4], &[1.0; 3]), None),
     );
-    let zero = DMatrix::zeros(4, 4);
+    let zero = DenseMatrix::zeros(4, 4);
     for _ in 0..2 {
         assert_same_option_bits(
             dense_delta(
@@ -421,7 +404,7 @@ fn dense_factor_guards_match_fresh_rectangular_singular_and_nonfinite_systems() 
             dense_delta(&zero, &[1.0, 0.0, -1.0, 2.0], (&[1.0; 4], &[1.0; 4]), None),
         );
     }
-    let mut nonfinite = DMatrix::identity(4, 4);
+    let mut nonfinite = DenseMatrix::identity(4);
     nonfinite[(1, 2)] = f64::NAN;
     assert_same_option_bits(
         dense_delta(
@@ -432,7 +415,7 @@ fn dense_factor_guards_match_fresh_rectangular_singular_and_nonfinite_systems() 
         ),
         dense_delta(&nonfinite, &[1.0; 4], (&[1.0; 4], &[1.0; 4]), None),
     );
-    let identity = DMatrix::identity(4, 4);
+    let identity = DenseMatrix::identity(4);
     assert_same_option_bits(
         dense_delta(
             &identity,
@@ -453,9 +436,12 @@ fn structurally_singular_factor_is_rejected_and_new_pattern_recovers() {
     .unwrap();
     let singular = StructuralPattern::from_row_dependencies(2, 2, &[vec![0], vec![0]], at).unwrap();
     let mut cache = SparseNewtonCache::default();
-    let source =
-        super::super::BlockJacobian::dense(DMatrix::from_row_slice(2, 2, &[1.0, 0.0, 2.0, 0.0]));
-    let rhs = DVector::from_column_slice(&[1.0, 2.0]);
+    let source = super::super::BlockJacobian::dense(DenseMatrix::from_row_slice(
+        2,
+        2,
+        &[1.0, 0.0, 2.0, 0.0],
+    ));
+    let rhs = [1.0, 2.0];
     for _ in 0..2 {
         assert!(
             cache

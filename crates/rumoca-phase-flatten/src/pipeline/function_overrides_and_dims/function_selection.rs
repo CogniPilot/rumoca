@@ -344,7 +344,9 @@ fn exact_redeclared_function_rewrite(
             target.class_type == rumoca_core::ClassType::Function
                 && target.function_slot == FunctionSlot::Exact(selection.exposure)
         });
-    let target = matches.next();
+    let target = matches
+        .next()
+        .or_else(|| ctx.selected_owners?.function(selection.exposure));
     if matches.next().is_some() {
         return Err(FlattenError::missing_function_selection_identity(
             reference.as_str(),
@@ -525,13 +527,13 @@ fn selected_package_call(
     span: rumoca_core::Span,
 ) -> Result<Option<ResolvedFunctionRewrite>, FlattenError> {
     let selected = ctx
-        .selected_packages
+        .selected_owners
         .and_then(|packages| packages.body_member(ctx.tree, ctx.class_index, path));
     let target = selected.or_else(|| {
         if !function_alias_requires_exact_selection(class) {
             return None;
         }
-        SelectedPackages::of_call(ctx.tree, ctx.class_index, path)?.alias_member(
+        SelectedOwners::of_call(ctx.tree, ctx.class_index, path)?.alias_member(
             ctx.tree,
             ctx.class_index,
             class,

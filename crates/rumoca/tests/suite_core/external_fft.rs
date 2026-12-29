@@ -86,14 +86,67 @@ fn a_sampled_impulse_reaches_the_transform_on_its_last_tick() {
     let mut session = Session::default();
     session.add_document("Signal.mo", &source).unwrap();
     let model = session.compile_model("Signal.M").unwrap();
-    let result = simulate_dae(
-        &model.dae,
-        &SimOptions {
-            t_end: 0.08,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let options = SimOptions {
+        t_end: 0.08,
+        ..Default::default()
+    };
+    assert_impulse(&simulate_dae(&model.dae, &options).unwrap());
+}
+
+#[test]
+fn terminal_transform_includes_the_last_trigger_and_holds_results_until_stop() {
+    let mut session = Session::default();
+    session.add_document("Signal.mo", SOURCE).unwrap();
+    session
+        .add_document(
+            "Analyzer.mo",
+            r#"
+model Analyzer
+  Integer info(start=-1, fixed=true);
+  Integer tick(start=0, fixed=true);
+  Real buf[6](each start=0, each fixed=true);
+  Real a[4](each start=0, each fixed=true), p[4](each start=0, each fixed=true);
+  Boolean trigger;
+equation
+  trigger = sample(0.25, 0.0625);
+algorithm
+  when {trigger} then
+    tick := pre(tick)+1;
+    if tick <= 6 then
+      buf[tick] := if tick == 6 then 4.0 else 0.0;
+    end if;
+  end when;
+  when terminal() then
+    if tick < 6 then
+      assert(false, "Need six samples");
+    else
+      (info,a,p) := Signal.spectrum(buf);
+      assert(info == 0, "Transform failed");
+    end if;
+  end when;
+end Analyzer;
+"#,
+        )
+        .unwrap();
+    let model = session.compile_model("Analyzer").unwrap();
+    let options = SimOptions {
+        t_end: 0.5625,
+        dt: Some(0.0625),
+        ..Default::default()
+    };
+    let result = simulate_dae(&model.dae, &options).unwrap();
+    let info = &result.data[result.names.iter().position(|n| n == "info").unwrap()];
+    assert!(info[..info.len() - 1].iter().all(|&status| status == -1.0));
+    assert_impulse(&result);
+    let short = SimOptions {
+        t_end: 0.5,
+        ..options
+    };
+    let error = simulate_dae(&model.dae, &short).unwrap_err();
+    assert!(error.to_string().contains("Need six samples"), "{error}");
+}
+
+fn assert_impulse(result: &rumoca_sim::SimResult) {
     let last = |name: &str| {
         let col = result.names.iter().position(|n| n == name).unwrap();
         *result.data[col].last().unwrap()

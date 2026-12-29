@@ -26,7 +26,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 pub(crate) use steady_state::SteadyStateProjection;
 
-use nalgebra::{DMatrix, DVector};
+use rumoca_eval_solve::linalg::DenseMatrix;
 use rumoca_ir_solve as solve;
 
 use super::fallbacks::ProjectionFallback;
@@ -319,7 +319,7 @@ pub(crate) trait ImplicitProjectionModel {
         &self,
         _block_index: usize,
         system: ScaledNewtonSystem<'_>,
-    ) -> Option<DVector<f64>> {
+    ) -> Option<Vec<f64>> {
         scaled_newton_delta(system)
     }
 
@@ -329,7 +329,7 @@ pub(crate) trait ImplicitProjectionModel {
         &self,
         _block_index: usize,
         _system: ScaledNewtonSystem<'_>,
-        _: &mut DVector<f64>,
+        _: &mut Vec<f64>,
     ) -> Option<()> {
         None
     }
@@ -1144,15 +1144,13 @@ fn project_algebraic_residual_block<M: ImplicitProjectionModel>(
 fn nudge_singular_zero_seed(
     y: &mut [f64],
     y_indices: &[usize],
-    jacobian: &DMatrix<f64>,
+    jacobian: &DenseMatrix,
     variable_scales: &[f64],
 ) -> bool {
     if jacobian.ncols() != y_indices.len() {
         return false;
     }
-    let vanished_row = jacobian
-        .row_iter()
-        .any(|row| row.iter().all(|entry| *entry == 0.0));
+    let vanished_row = (0..jacobian.nrows()).any(|r| jacobian.row(r).all(|entry| entry == 0.0));
     let mut nudged = false;
     for (column, y_index) in y_indices.iter().copied().enumerate() {
         let Some(slot) = y.get_mut(y_index) else {
@@ -1731,7 +1729,7 @@ impl<M: AlgebraicProjectionModel> ImplicitProjectionModel
         &self,
         block_index: usize,
         system: ScaledNewtonSystem<'_>,
-    ) -> Option<DVector<f64>> {
+    ) -> Option<Vec<f64>> {
         self.model.solve_algebraic_newton_delta(block_index, system)
     }
 
@@ -1744,7 +1742,7 @@ impl<M: AlgebraicProjectionModel> ImplicitProjectionModel
         &self,
         block_index: usize,
         system: ScaledNewtonSystem<'_>,
-        out: &mut DVector<f64>,
+        out: &mut Vec<f64>,
     ) -> Option<()> {
         self.model.solve_affine_torn_delta(block_index, system, out)
     }

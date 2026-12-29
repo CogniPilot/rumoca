@@ -609,8 +609,13 @@ pub(super) fn trace_initial_projection_block<M: AlgebraicProjectionModel>(
                 .unwrap_or_else(|| "<none>".to_owned())
         })
         .collect::<Vec<_>>();
-    let decomposition = jacobian.as_dense().into_owned().svd(true, true);
-    let singular_values = &decomposition.singular_values;
+    let Some(decomposition) =
+        rumoca_eval_solve::linalg::ThinSvd::new(jacobian.as_dense().into_owned())
+    else {
+        tracing::debug!(target: "rumoca_solver::projection", "initial Jacobian decomposition failed");
+        return;
+    };
+    let singular_values = decomposition.singular_values();
     let largest = singular_values.iter().copied().fold(0.0_f64, f64::max);
     let rank_threshold = tolerance.max(f64::EPSILON * largest * rows.len() as f64);
     let numerical_rank = singular_values
@@ -623,49 +628,41 @@ pub(super) fn trace_initial_projection_block<M: AlgebraicProjectionModel>(
         variables = ?variables,
         row_targets = ?targets,
         residual = ?residual,
-        singular_values = ?singular_values.as_slice(),
+        singular_values = ?singular_values,
         numerical_rank,
         rank_threshold,
         "coupled initial projection block diagnostics"
     );
-    if numerical_rank < rows.len().min(y_indices.len()) {
-        trace_initial_projection_nullspace(
-            model,
-            rows,
-            &variables,
-            decomposition.u.as_ref(),
-            decomposition.v_t.as_ref(),
-        );
+    if numerical_rank < rows.len().min(variables.len())
+        && let Some((left, right)) = decomposition.weakest_directions()
+    {
+        trace_initial_projection_nullspace(model, rows, &variables, &left, &right);
     }
 }
 
-pub(super) fn trace_initial_projection_nullspace<M: AlgebraicProjectionModel>(
+fn trace_initial_projection_nullspace<M: AlgebraicProjectionModel>(
     model: &M,
     rows: &[usize],
     variables: &[String],
-    left_vectors: Option<&DMatrix<f64>>,
-    right_vectors_transposed: Option<&DMatrix<f64>>,
+    left: &[f64],
+    right: &[f64],
 ) {
-    let null_index = rows.len().min(variables.len()).saturating_sub(1);
-    let left_null = left_vectors.map(|vectors| {
-        rows.iter()
-            .enumerate()
-            .map(|(index, &row)| {
-                let target = model
-                    .initial_target(row)
-                    .and_then(y_index_for_slot)
-                    .and_then(|y_index| model.variable_name_for_y_index(y_index));
-                (row, target, vectors[(index, null_index)])
-            })
-            .collect::<Vec<_>>()
-    });
-    let right_null = right_vectors_transposed.map(|vectors| {
-        variables
-            .iter()
-            .enumerate()
-            .map(|(index, variable)| (variable.as_str(), vectors[(null_index, index)]))
-            .collect::<Vec<_>>()
-    });
+    let left_null = rows
+        .iter()
+        .zip(left)
+        .map(|(&row, &value)| {
+            let target = model
+                .initial_target(row)
+                .and_then(y_index_for_slot)
+                .and_then(|index| model.variable_name_for_y_index(index));
+            (row, target, value)
+        })
+        .collect::<Vec<_>>();
+    let right_null = variables
+        .iter()
+        .map(String::as_str)
+        .zip(right)
+        .collect::<Vec<_>>();
     tracing::debug!(
         target: "rumoca_solver::projection",
         left_null = ?left_null,

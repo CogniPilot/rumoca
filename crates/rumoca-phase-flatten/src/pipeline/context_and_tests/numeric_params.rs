@@ -240,11 +240,7 @@ impl Context {
             &self.functions,
             var_context,
         )
-        .with_translation(
-            self.values.aggregates(),
-            &self.resource_roots,
-            &self.declared_enumeration_literals,
-        )
+        .with_translation(self.values.aggregates(), &self.translation)
         .with_call_results(&self.call_results)
     }
 

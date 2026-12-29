@@ -36,6 +36,7 @@ pub(super) fn validate_output_len(out: &[f64], row_count: usize) -> Result<(), C
     )))
 }
 
+#[inline]
 pub(super) fn validate_input_requirements(
     requirements: InputRequirements,
     y: &[f64],
@@ -65,6 +66,7 @@ fn validate_input_len(
     Err(input_compile_error(vector, required_len - 1, actual_len))
 }
 
+#[cold]
 pub(super) fn input_compile_error(vector: &'static str, index: usize, len: usize) -> CompileError {
     CompileError::Input(format!(
         "missing {vector}[{index}] while evaluating Cranelift row; vector length is {len}"

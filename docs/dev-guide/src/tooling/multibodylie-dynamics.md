@@ -90,6 +90,14 @@ and the floating root solves a six-dimensional system. Joint torques can
 come from coupled electrical equations because the mechanical solve consumes
 the evaluated efforts. [Featherstone, *Rigid Body Dynamics Algorithms*, chapter 7](https://doi.org/10.1007/978-1-4899-7560-7)
 
+The reusable matrix operations live in `Rumoca.LinearAlgebra`. Use
+`SymmetricMatrix.pack` and `unpack` for the upper triangle in row order.
+`SymmetricMatrix.solveDenseVector` assumes a positive-definite matrix and
+stores the factor columns as rows. `ColumnCholesky.solve` shares the pivot
+refinement used in the tiled solve and accepts a device inverse root.
+`Sparse.SymmetricProjection` reduces a system with coupled coordinates,
+and `Sparse.TreeLDL` factors the packed matrix on the ancestor chains.
+
 Keep the packed composite rigid-body path and its leaf-first factorization
 for many right-hand sides at a fixed configuration. Repeated contact and
 task-space queries are the important case. Branch sparsity changes the cost
@@ -126,7 +134,7 @@ quadratic in a rotated principal frame. [Wensing, Kim, and Slotine, 2017](https:
 
 Long chains and mixed translational and angular coordinates can be ill
 conditioned even with valid inertias. Measure scaled residuals and compare
-Float32 with Float64 before choosing precision. `TreeInertia.factorScaled`
+Float32 with Float64 before choosing precision. `Rumoca.LinearAlgebra.Sparse.TreeLDL.factorScaled`
 equilibrates the diagonal and rejects pivots at or below the coordinate
 count times the caller's machine epsilon. Supply `2^(-23.0)` for binary32
 or `2^(-52.0)` for binary64. Reuse the accepted

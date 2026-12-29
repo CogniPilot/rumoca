@@ -182,6 +182,37 @@ package SymmetricMatrix "Symmetric n x n matrices stored as their packed upper t
     end for;
   end congruence;
 
+  function solveDenseVector "Solve A x = b for positive definite A using transposed factor columns in increasing order"
+    input Real A[:, size(A, 1)];
+    input Real b[size(A, 1)];
+    output Real x[size(A, 1)];
+  protected
+    Integer n = size(A, 1);
+    Real transposedLower[size(A, 1), size(A, 1)];
+    Real dotProducts[size(A, 1)], column[size(A, 1)], y[size(A, 1)], diagonal;
+  algorithm
+    // Store each factor column as a row. Only completed columns
+    // contribute to the dot product, in the original increasing order.
+    transposedLower := zeros(n,n);
+    for j in 1:n loop
+      dotProducts := zeros(n);
+      for k in 1:j-1 loop
+        dotProducts := dotProducts + transposedLower[k,:] * transposedLower[k,j];
+      end for;
+      column := A[:,j] - dotProducts;
+      diagonal := sqrt(column[j]);
+      transposedLower[j,:] := {if i >= j then column[i] / diagonal else 0 for i in 1:n};
+    end for;
+    y := zeros(n);
+    for i in 1:n loop
+      y[i] := (b[i] - transposedLower[:,i] * y) / transposedLower[i,i];
+    end for;
+    x := zeros(n);
+    for i in n:-1:1 loop
+      x[i] := (y[i] - transposedLower[i,:] * x) / transposedLower[i,i];
+    end for;
+  end solveDenseVector;
+
   function solve "x = S^-1 b for a packed symmetric positive definite S (Cholesky); domain: S positive definite only"
     // Domain: S must be positive definite. Symmetric alone is not enough (an indefinite or singular S fails the
     // pivot assert below). Nothing else in this package assumes positive definiteness.
@@ -288,6 +319,88 @@ package SymmetricMatrix "Symmetric n x n matrices stored as their packed upper t
       end for;
     end for;
   end cholesky;
+
+  function independentRows "Select a nonsingular principal submatrix of a positive semidefinite matrix"
+    input Real matrix[:,:];
+    input Real epsilon;
+    output Boolean keep[size(matrix,1)];
+    output Integer rank;
+  protected
+    Integer n=size(matrix,1);
+    Integer pivot;
+    Real work[size(matrix,1),size(matrix,1)];
+    Real scale[size(matrix,1)];
+    Real column[size(matrix,1)];
+    Real best,roundoff;
+  algorithm
+    assert(size(matrix,2)==n,"Expected a square matrix");
+    work := matrix;
+    rank := 0;
+    keep := fill(false,n);
+    // Compare to the original diagonal so that rows may differ in scale.
+    // Do not promote a roundoff-sized diagonal to an independent direction.
+    roundoff := 0;
+    for i in 1:n loop
+      roundoff := max(roundoff,matrix[i,i]*(16*n*epsilon)^2);
+    end for;
+    for i in 1:n loop
+      scale[i] := if matrix[i,i]>roundoff then 1/matrix[i,i] else 0;
+    end for;
+    for k in 1:n loop
+      best := 16*n*epsilon;
+      pivot := 0;
+      for i in 1:n loop
+        if not keep[i] and work[i,i]*scale[i]>best then
+          best := work[i,i]*scale[i];
+          pivot := i;
+        end if;
+      end for;
+      if pivot==0 then
+        break;
+      end if;
+      rank := rank+1;
+      keep[pivot] := true;
+      column := work[:,pivot]/sqrt(work[pivot,pivot]);
+      work := work-{{column[i]*column[j] for j in 1:n} for i in 1:n};
+    end for;
+  end independentRows;
+
+  function solveEquilibrated "Solve a diagonally equilibrated SPD block for any number of right-hand sides"
+    input Real D[:,size(D,1)];
+    input Real rhs[size(D,1),:];
+    output Real response[size(D,1),size(rhs,2)];
+    output Boolean ok;
+  protected
+    Real scale[size(D,1)];
+    Real normalized[size(D,1),size(D,1)];
+    Real scaledRhs[size(D,1),size(rhs,2)];
+  algorithm
+    response := zeros(size(D,1),size(rhs,2));
+    ok := false;
+    scale := zeros(size(D,1));
+    scaledRhs := zeros(size(D,1),size(rhs,2));
+    for i in 1:size(D,1) loop
+      if not (D[i,i] > 0) then
+        return;
+      end if;
+      scale[i] := sqrt(D[i,i]);
+      if not (1/scale[i] > 0) then
+        return;
+      end if;
+      scaledRhs[i,:] := rhs[i,:]/scale[i];
+    end for;
+    normalized := identity(size(D,1));
+    for i in 1:size(D,1) loop
+      for j in i+1:size(D,1) loop
+        normalized[i,j] := (D[i,j]/max(scale[i],scale[j]))/min(scale[i],scale[j]);
+        normalized[j,i] := normalized[i,j];
+      end for;
+    end for;
+    (response,ok) := solveMatrix(pack(normalized),scaledRhs);
+    for i in 1:size(D,1) loop
+      response[i,:] := response[i,:]/scale[i];
+    end for;
+  end solveEquilibrated;
 
   function solveMatrix "Solve a packed SPD system for multiple right-hand sides"
     input Real p[:];

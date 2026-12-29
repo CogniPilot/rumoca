@@ -58,7 +58,7 @@ impl ColoredRows {
         }
     }
 
-    fn jacobian(&self) -> Result<DMatrix<f64>, RuntimeSolveError> {
+    fn jacobian(&self) -> Result<DenseMatrix, RuntimeSolveError> {
         let block = &self.plan.blocks.scalar_blocks()[0];
         initial::algebraic_block_jacobian(
             self,
@@ -153,8 +153,8 @@ impl ImplicitProjectionModel for ColoredRows {
     }
 }
 
-fn expected_jacobian() -> DMatrix<f64> {
-    DMatrix::from_row_slice(3, 3, &[2.0, 3.0, 0.0, 0.0, 0.0, 5.0, 0.0, 7.0, 0.0])
+fn expected_jacobian() -> DenseMatrix {
+    DenseMatrix::from_row_slice(3, 3, &[2.0, 3.0, 0.0, 0.0, 0.0, 5.0, 0.0, 7.0, 0.0])
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn settled_initial_colors_and_unit_seeds_agree_in_the_block_layout() {
     for (structure, expected_calls) in [(None, 3), (Some(&model.structure), 2)] {
         let directions = InitialDirections::for_block(block, structure);
         let mut calls = 0;
-        let mut matrix = DMatrix::<f64>::zeros(3, 3);
+        let mut matrix = DenseMatrix::zeros(3, 3);
         directions
             .evaluate(
                 (5, 5),

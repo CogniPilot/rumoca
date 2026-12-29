@@ -419,7 +419,7 @@ fn checked_transaction_returns_predicate_and_failure_capture_with_the_result() {
             targets: vec![(
                 solve::scalar_slot_p(1),
                 site.outputs()[0].value_type().clone(),
-                None,
+                solve::EventTransactionActivation::Unclocked,
             )],
             producer_owners: vec![solve::EventTransactionProducerOwner::ScalarRows {
                 start_row: 0,

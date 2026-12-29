@@ -2,7 +2,7 @@
 within RumPakStd.Tests;
 package AgibotDynamicsTests "AgiBot dynamics regressions"
   model DeferredFreeSolve "Evaluate the selected free solver only on fallback"
-    import Tree = Rumoca.MultiBodyLie.TreeInertia;
+    import Tree = Rumoca.LinearAlgebra.Sparse.TreeLDL;
     import Dynamics = RumPakStd.Entities.AgibotA3Ultra.ContactDynamics;
 
     function fallbackOnly

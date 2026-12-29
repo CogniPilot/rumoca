@@ -4,7 +4,7 @@ use super::*;
 /// limit, so the reduction runs instead of the full-system solve.
 #[test]
 fn a_reduced_system_past_the_small_dense_size_takes_the_reduction() {
-    let expected = DVector::from_element(DIMENSION, 2.0);
+    let expected = vec![2.0; DIMENSION];
     let original = CyclicAffine::new(&[], &expected);
     let mut plan = original.plan;
     let mut blocks = plan.blocks.scalar_blocks().to_vec();
@@ -35,7 +35,7 @@ fn a_reduced_system_past_the_small_dense_size_takes_the_reduction() {
 /// declines, and a later zero guard restores the issued reduction.
 #[test]
 fn future_dependency_guards_recheck_raw_coefficients_before_cached_solve() {
-    let expected = DVector::from_element(DIMENSION, 2.0);
+    let expected = vec![2.0; DIMENSION];
     let original = CyclicAffine::new(&[], &expected);
     let mut dependencies: Vec<_> = (0..DIMENSION)
         .map(|row| vec![row, (row + 1) % DIMENSION])
@@ -56,7 +56,11 @@ fn future_dependency_guards_recheck_raw_coefficients_before_cached_solve() {
     row_scales[22] = 1e100;
     for coefficient in [0.0, 1e-310, 0.5, f64::NAN, 0.0] {
         matrix[(22, 0)] = coefficient;
-        let residual = -(&matrix * &expected);
+        let residual = matrix
+            .mul_vector(&expected)
+            .into_iter()
+            .map(|v| -v)
+            .collect::<Vec<_>>();
         let delta = scaled_newton_delta_with_tearing(
             ScaledNewtonSystem {
                 revision: None,
@@ -103,7 +107,7 @@ fn project(model: &CyclicAffine, tolerance: f64) -> Vec<f64> {
 
 #[test]
 fn failed_reduced_refinement_restarts_the_original_full_system() {
-    let expected = DVector::from_element(DIMENSION, 2.0);
+    let expected = vec![2.0; DIMENSION];
     let mut model = CyclicAffine::new(&[], &expected);
     model.invalid_torn_correction = true;
     let y = project(&model, 1e-10);
@@ -117,7 +121,9 @@ fn failed_reduced_refinement_restarts_the_original_full_system() {
 
 #[test]
 fn cached_reduction_tracks_coefficients_scaling_rhs_and_rejected_factors() {
-    let expected = DVector::from_fn(DIMENSION, |row, _| 1.0 + row as f64 / 8.0);
+    let expected = (0..DIMENSION)
+        .map(|row| 1.0 + row as f64 / 8.0)
+        .collect::<Vec<_>>();
     let model = CyclicAffine::new(&[], &expected);
     let layout = model.structures.algebraic_projection()[0]
         .affine_elimination()
@@ -125,8 +131,15 @@ fn cached_reduction_tracks_coefficients_scaling_rhs_and_rejected_factors() {
     let mut matrix = model.matrix.clone();
     for (iteration, diagonal) in [1.0, 2.0, 2.0, 0.0, f64::NAN, 1.0].into_iter().enumerate() {
         matrix[(0, 0)] = diagonal;
-        let expected = &expected * (iteration as f64 + 1.0);
-        let residual = -(&matrix * &expected);
+        let expected = expected
+            .iter()
+            .map(|x| x * (iteration as f64 + 1.0))
+            .collect::<Vec<_>>();
+        let residual = matrix
+            .mul_vector(&expected)
+            .into_iter()
+            .map(|v| -v)
+            .collect::<Vec<_>>();
         let row_scales: Vec<_> = (0..DIMENSION)
             .map(|i| 1.0 + (i + iteration) as f64)
             .collect();
@@ -164,7 +177,7 @@ fn cached_reduction_tracks_coefficients_scaling_rhs_and_rejected_factors() {
 
 #[test]
 fn reduced_affine_refinement_preserves_tiny_switching_voltage() {
-    let mut matrix = DMatrix::identity(DIMENSION, DIMENSION);
+    let mut matrix = DenseMatrix::identity(DIMENSION);
     let small = [
         [1.0, -1.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 1e-5],
@@ -176,7 +189,7 @@ fn reduced_affine_refinement_preserves_tiny_switching_voltage() {
             matrix[(row, column)] = small[row][column];
         }
     }
-    let mut rhs = DVector::zeros(DIMENSION);
+    let mut rhs = vec![0.0; DIMENSION];
     rhs[0] = 50.0;
     rhs[1] = -50.0;
     rhs[3] = 0.002 + 1e-12 - 50.0 * 2e-5;

@@ -2,8 +2,8 @@ use super::*;
 
 /// Cells the call-output family owning `register` has retained.
 fn retained(registers: &DependencyRegisters, register: Reg) -> Option<usize> {
-    let (_, piece) = registers.pieces.range(..=register).next_back()?;
-    let FamilyKind::Call { projected, .. } = &piece.family.kind else {
+    let (family, _) = registers.pieces.at(register)?;
+    let FamilyKind::Call { projected, .. } = &family.kind else {
         return None;
     };
     Some(projected.lock().unwrap().len())

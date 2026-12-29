@@ -2455,13 +2455,7 @@ fn validate_event_transaction_shape(
 ) -> Result<(), SolveProblemShapeContractError> {
     let mut claimed_actions = BTreeSet::new();
     for (program_index, program) in problem.discrete.event_transactions.iter().enumerate() {
-        for &clock in program.clock_owners() {
-            validate_indices(
-                "discrete.event_transactions.clock_owners",
-                &[clock.index()],
-                clock_count,
-            )?;
-        }
+        program.validate_activation_layout(program_index, problem)?;
         for input in program.inputs() {
             validate_event_transaction_storage_range(
                 "discrete.event_transactions.input",

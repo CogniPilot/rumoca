@@ -27,7 +27,8 @@ NablaEngine
 -----------
 Copyright 2026 The NablaEngine Authors
 
-MultiBodyLie/ColumnCholesky.mo, FusedKinematics.mo, RootFrame.mo,
+LinearAlgebra/ColumnCholesky.mo, LinearAlgebra/FusedProducts.mo,
+MultiBodyLie/FusedKinematics.mo, RootFrame.mo,
 PyramidBlocks.mo, PyramidSteps.mo, HingeSteps.mo and UnilateralNewton.mo adapt numerical
 routines from NablaEngine. The cooperative pyramid templates in
 crates/rumoca-exec-cuda/templates/newton/ adapt the split forward solver
@@ -48,7 +49,7 @@ Copyright 2021 DeepMind Technologies Limited
 Copyright 2024 DeepMind Technologies Limited
 
 Rumoca adapts routines from MuJoCo into Modelica under the Apache License,
-Version 2.0, in Collision/ and MultiBodyLie/TreeInertia.mo. Convex contact
+Version 2.0, in Collision/ and LinearAlgebra/Sparse/TreeLDL.mo. Convex contact
 manifolds follow MuJoCo 4.1.0.
 https://github.com/google-deepmind/mujoco/tree/4.1.0/src/engine
 Mesh and heightfield contacts, reference constraint weights, joint-stop rows,

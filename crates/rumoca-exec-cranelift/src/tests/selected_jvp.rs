@@ -57,7 +57,7 @@ fn grouped_native_jvp_returns_all_outputs_in_one_invocation() {
 #[test]
 fn grouped_native_jvp_checks_extents_and_external_tables() {
     let compiled = compile_jacobian_scalar_program_block(&aggregate_and_table()).unwrap();
-    let mut out = Vec::new();
+    let mut out = vec![9.0, 8.0];
     let inputs = rumoca_eval_solve::JacobianEvalInputs {
         y: &[3.0],
         p: &[2.0],
@@ -89,6 +89,7 @@ fn grouped_native_jvp_checks_extents_and_external_tables() {
             .call_program_outputs(1, inputs, &[], &mut out)
             .is_err()
     );
+    assert_eq!(out, [9.0, 8.0]);
     let tables = [ExternalTableData {
         id: 42,
         data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
@@ -283,6 +284,35 @@ fn native_jvp_outputs_at_coordinates_match_one_call_each_and_prevalidate() {
         "the output slice must hold one value per coordinate"
     );
     assert_eq!(untouched, [7.0; 2]);
+}
+
+#[test]
+fn failed_selected_jvp_keeps_the_transaction_private_and_allows_a_new_seed() {
+    let compiled = compile_jacobian_scalar_program_block(&aggregate_and_table()).unwrap();
+    let inputs = rumoca_eval_solve::JacobianEvalInputs {
+        y: &[3.0],
+        p: &[2.0],
+        t: 0.5,
+        seed: &[4.0, -2.0],
+    };
+    let mut out = [17.0, 11.0];
+    assert!(
+        compiled
+            .call_program_outputs_at(&[(0, 0), (1, 0)], inputs, &[], &mut out)
+            .is_err()
+    );
+    assert_eq!(compiled.jit.program_call_count(), 2);
+    assert_eq!(out, [17.0, 11.0]);
+
+    let inputs = rumoca_eval_solve::JacobianEvalInputs {
+        seed: &[2.0, 3.0],
+        ..inputs
+    };
+    compiled
+        .call_program_outputs_at(&[(0, 0)], inputs, &[], &mut out)
+        .unwrap();
+    assert_eq!(out, [8.0, 11.0]);
+    assert_eq!(compiled.jit.program_call_count(), 3);
 }
 
 /// `2 seed[0]`, then `y[0] seed[1]`, then a lookup in table 0.

@@ -247,14 +247,8 @@ impl DependencyRegisters {
     }
 
     pub(crate) fn state(&self, register: Reg) -> Option<Cow<'_, DependencyState>> {
-        let (&start, piece) = self.pieces.range(..=register).next_back()?;
-        (u64::from(register) < piece.end)
-            .then(|| {
-                piece
-                    .family
-                    .state(piece.offset + (register - start) as usize)
-            })
-            .flatten()
+        let (family, index) = self.pieces.at(register)?;
+        family.state(index)
     }
 
     /// Checks every source cell through interval coverage, before issuing a view.
@@ -289,7 +283,7 @@ impl DependencyRegisters {
 
     #[cfg(test)]
     pub(super) fn family_count(&self) -> usize {
-        self.pieces.len()
+        self.pieces.iter_from(0).count()
     }
 }
 

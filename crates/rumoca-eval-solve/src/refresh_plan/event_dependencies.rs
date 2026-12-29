@@ -273,7 +273,7 @@ fn extend_transaction_dependencies(
         .iter()
         .filter(|transaction| match clock_owner {
             Some(clock) => transaction.clock_owners().binary_search(&clock).is_ok(),
-            None => !transaction.is_clock_owned(),
+            None => transaction.has_unclocked_region(),
         })
     {
         dependencies.mark_opaque();

@@ -53,6 +53,41 @@ kernel.
   input outside its checked domain) is `SolveError::FunctionFault`, and a
   non-finite refresh or state derivative is `SolveError::NonFinite`.
 
+## Numerical library generation
+
+`cargo run -p rumoca-sim --example numerics_codegen -- --check` verifies the
+checked-in functions that the solver links. Fixed-size kernels share one
+translation unit per collection of Solve programs. The internal
+`library_functions.rs.jinja` partial also prints standalone pure functions
+with formal input extents. This keeps a single LU procedure for any matrix
+size. The assertion model in `Rumoca.Tests.ArrayKernelTests` supplies the
+reachable, resolved functions and exercises a concrete DAE and Solve lowering.
+The library export uses their checked structured Flat bodies before the call
+site specializes the dimensions. It accepts no model equations or events.
+
+Runtime-sized arrays use caller-owned column-major slices. A first assignment
+of an input to an equal-shaped buffered output transfers the storage, and
+subsequent reads of the original value are refused. Fixed-size vectors pass
+by value. A helper may read a whole matrix or column when all occurrences of
+each formal axis match the same caller axis. Multiple results bind to distinct
+whole destinations. Scalar arguments are captured before any destination is
+written. A donated array is reused in place or copied into a separate
+destination. Competing reads through overlapping slices are rejected. The
+caller may omit by-value results. Shape checks precede the body.
+Each one-based index is checked on its own axis. A shape, index or Integer
+arithmetic fault returns `None`. Callers must discard partial results.
+Numerical acceptance is a separate Modelica output.
+
+An export may name a caller-owned workspace. The renderer gives each
+runtime-sized local array a distinct buffer there and resizes it to the
+checked shape on entry. Definite assignment still applies to every read,
+including after an aborted call or a resize. Nested calls have independent
+storage.
+
+`cargo test -p rumoca-sim --example numerics_codegen` checks regeneration
+and rejection of unsupported library constructs. The `rumoca-eval-solve`
+`linalg::tests` exercise the compiled procedures and their buffer boundaries.
+
 ## Unsupported
 
 The module is not a simulator or FMI implementation. It rejects implicit

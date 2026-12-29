@@ -36,17 +36,59 @@ struct StopEvent {
     pre_mode: EventPreMode,
     /// A scheduled time event is among the events of this instant.
     time_relation: bool,
-    terminal: bool,
+    phases: StopPhases,
+}
+
+/// A final event starts from the committed values of any event at the same
+/// simulation time. A terminal-only stop has no ordinary event to execute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopPhases {
+    Ordinary,
+    Terminal,
+    OrdinaryThenTerminal,
+}
+
+impl StopPhases {
+    // A terminal-only stop imposes no pre policy on the ordinary phase.
+    fn merge(
+        self,
+        mode: EventPreMode,
+        other: Self,
+        other_mode: EventPreMode,
+    ) -> (Self, EventPreMode) {
+        let phases = if self == other {
+            self
+        } else {
+            Self::OrdinaryThenTerminal
+        };
+        let pre_mode = match (self, other) {
+            (Self::Terminal, _) => other_mode,
+            (_, Self::Terminal) => mode,
+            _ => mode.merge(other_mode),
+        };
+        (phases, pre_mode)
+    }
+
+    pub fn has_terminal(self) -> bool {
+        self != Self::Ordinary
+    }
 }
 
 impl StopEvent {
+    fn merge_coincident(&mut self, other: Self) {
+        (self.phases, self.pre_mode) =
+            self.phases
+                .merge(self.pre_mode, other.phases, other.pre_mode);
+        self.time_relation |= other.time_relation;
+    }
+
     fn runtime_stop(self) -> RuntimeEventStop {
         RuntimeEventStop {
             pre_mode: self.pre_mode,
             observe_right_limit: self.pre_mode == EventPreMode::FollowCurrent,
             relation_right_limit: self.time_relation
                 && self.pre_mode != EventPreMode::FollowCurrent,
-            terminal: self.terminal,
+            phases: self.phases,
         }
     }
 }
@@ -86,7 +128,7 @@ impl SolveStopSchedule {
                     time,
                     pre_mode: CLOCK_TICK_PRE_MODE,
                     time_relation: false,
-                    terminal: false,
+                    phases: StopPhases::Ordinary,
                 },
             );
         }
@@ -168,7 +210,7 @@ impl SolveStopSchedule {
                         time: tick_time,
                         pre_mode: CLOCK_TICK_PRE_MODE,
                         time_relation: false,
-                        terminal: false,
+                        phases: StopPhases::Ordinary,
                     },
                 );
             }
@@ -221,7 +263,7 @@ impl StopEvent {
         self.time.to_bits() == other.time.to_bits()
             && self.pre_mode == other.pre_mode
             && self.time_relation == other.time_relation
-            && self.terminal == other.terminal
+            && self.phases == other.phases
     }
 }
 
@@ -236,7 +278,7 @@ pub struct RuntimeEventStop {
     /// own at the same instant (MLS 3.7 §8.5). Without this the relation
     /// keeps the instant's value until the next event of any kind.
     pub relation_right_limit: bool,
-    pub terminal: bool,
+    pub phases: StopPhases,
 }
 
 impl RuntimeEventStop {
@@ -245,17 +287,12 @@ impl RuntimeEventStop {
             pre_mode,
             observe_right_limit: pre_mode == EventPreMode::FollowCurrent,
             relation_right_limit: false,
-            terminal: false,
+            phases: StopPhases::Ordinary,
         }
     }
 
     pub fn dynamic_time_event() -> Self {
-        Self {
-            pre_mode: EventPreMode::FollowCurrent,
-            observe_right_limit: true,
-            relation_right_limit: false,
-            terminal: false,
-        }
+        Self::static_event(EventPreMode::FollowCurrent)
     }
 
     pub fn merge_dynamic_time_event(self) -> Self {
@@ -263,11 +300,14 @@ impl RuntimeEventStop {
     }
 
     pub fn merge(self, other: Self) -> Self {
+        let (phases, pre_mode) = self
+            .phases
+            .merge(self.pre_mode, other.phases, other.pre_mode);
         Self {
-            pre_mode: self.pre_mode.merge(other.pre_mode),
+            pre_mode,
             observe_right_limit: self.observe_right_limit || other.observe_right_limit,
             relation_right_limit: self.relation_right_limit || other.relation_right_limit,
-            terminal: self.terminal || other.terminal,
+            phases,
         }
     }
 }
@@ -404,7 +444,7 @@ fn collect_static_ode_events(
             time,
             pre_mode: SCHEDULED_INSTANT_PRE_MODE,
             time_relation: true,
-            terminal: false,
+            phases: StopPhases::Ordinary,
         })
         .collect();
     if problem.events.has_terminal_event && scheduled_time_in_horizon(t_end, t_start, t_end) {
@@ -412,7 +452,7 @@ fn collect_static_ode_events(
             time: t_end,
             pre_mode: EventPreMode::EventEntry,
             time_relation: false,
-            terminal: true,
+            phases: StopPhases::Terminal,
         });
     }
     merge_stop_events(events)
@@ -425,9 +465,7 @@ fn merge_initial_event_mode(mode: &mut Option<EventPreMode>, event_mode: EventPr
 fn merge_next_stop(next: &mut Option<StopEvent>, candidate: StopEvent) {
     match next {
         Some(event) if sample_time_match_with_tol(event.time, candidate.time) => {
-            event.pre_mode = event.pre_mode.merge(candidate.pre_mode);
-            event.time_relation |= candidate.time_relation;
-            event.terminal |= candidate.terminal;
+            event.merge_coincident(candidate);
         }
         Some(event) if event.time < candidate.time => {}
         _ => *next = Some(candidate),
@@ -436,11 +474,7 @@ fn merge_next_stop(next: &mut Option<StopEvent>, candidate: StopEvent) {
 
 fn merge_coincident_stop(found: &mut Option<StopEvent>, candidate: StopEvent) {
     match found {
-        Some(event) => {
-            event.pre_mode = event.pre_mode.merge(candidate.pre_mode);
-            event.time_relation |= candidate.time_relation;
-            event.terminal |= candidate.terminal;
-        }
+        Some(event) => event.merge_coincident(candidate),
         None => *found = Some(candidate),
     }
 }
@@ -452,9 +486,7 @@ fn merge_stop_events(mut events: Vec<StopEvent>) -> Vec<StopEvent> {
         if let Some(last) = merged.last_mut()
             && sample_time_match_with_tol(last.time, event.time)
         {
-            last.pre_mode = last.pre_mode.merge(event.pre_mode);
-            last.time_relation |= event.time_relation;
-            last.terminal |= event.terminal;
+            last.merge_coincident(event);
             continue;
         }
         merged.push(event);
@@ -737,6 +769,27 @@ mod tests {
     }
 
     #[test]
+    fn terminal_keeps_the_coincident_events_entry_policy_in_either_order() {
+        let mut problem = solve::SolveProblem::default();
+        problem.events.has_terminal_event = true;
+        let schedule = SolveStopSchedule::new(&problem, 0.0, 1.0);
+        let terminal = schedule.next_stop(0.0, 1.0).1.unwrap();
+        assert_eq!(terminal.merge(terminal), terminal);
+        for ordinary in [
+            RuntimeEventStop::static_event(EventPreMode::EventEntry),
+            RuntimeEventStop::dynamic_time_event(),
+        ] {
+            let both = RuntimeEventStop {
+                phases: StopPhases::OrdinaryThenTerminal,
+                ..ordinary
+            };
+            assert_eq!(terminal.merge(ordinary), both);
+            assert_eq!(ordinary.merge(terminal), both);
+            assert_eq!(both.merge(terminal), both);
+        }
+    }
+
+    #[test]
     fn terminal_operator_schedules_terminal_event_at_horizon() {
         let mut problem = solve::SolveProblem::default();
         problem.events.has_terminal_event = true;
@@ -751,7 +804,7 @@ mod tests {
                 pre_mode: EventPreMode::EventEntry,
                 observe_right_limit: false,
                 relation_right_limit: false,
-                terminal: true,
+                phases: StopPhases::Terminal,
             })
         );
     }

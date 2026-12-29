@@ -84,7 +84,7 @@ equation
     firstMoment = O.moment(sample(q[1:7]),sample(sampleValues[1:4]));
     subtreeCenter = O.center(sample(sampleValues[1:4]));
     centerVelocity = O.twist(sample(bodyState[1:13]),sample(q[1:3]));
-    quotient = S.quotient(sample(operands[1]),sample(operands[2]));
+    quotient = Rumoca.LinearAlgebra.ColumnCholesky.quotient(sample(operands[1]),sample(operands[2]));
     drive = jointLaw(sample(index),sample(v[1:3]),sample(plane));
     dualTerms = dualDynamics(sample(index),sample(v[1:5]));
     floorLoad = ContactAD.floorLoad(sample(q[1:8]),sample(v[1:13]),sample(slot),sample(v[14:26]));

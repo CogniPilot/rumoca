@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Benchmarks.MuJoCo.Native;
 package Integration "Coordinate updates in MuJoCo arithmetic order"
-  import Rumoca.MultiBodyLie.TreeInertia;
+  import Rumoca.LinearAlgebra.Sparse.TreeLDL;
 
   function angularStep "Advance a scalar-first quaternion with MuJoCo 4.1 native arithmetic"
     input Real orientation[4] "Current orientation";
@@ -61,7 +61,7 @@ the same order as the native implementation.</p>
         diagonal := rowStart[i + 1] - 1;
         effectiveMass[diagonal] := packedMass[diagonal] + step*dampingDerivative[i];
       end for;
-      (effectiveAcceleration, solved) := TreeInertia.solve(effectiveMass,
+      (effectiveAcceleration, solved) := TreeLDL.solve(effectiveMass,
         smoothForce + constraintForce, rowStart, column);
       assert(solved, "Implicit Euler requires a positive-definite damped inertia");
     else

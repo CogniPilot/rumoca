@@ -47,10 +47,10 @@ fn fmi_selects_checked_nested_packed_substitution_only_for_literal_inputs() {
 
 #[test]
 fn fmi_renders_checked_packed_inertia_loops_from_the_modelica_function() {
-    let inertia = include_str!("../../../../modelica/Rumoca/MultiBodyLie/TreeInertia.mo");
+    let inertia = include_str!("../../../../modelica/Rumoca/LinearAlgebra/Sparse/TreeLDL.mo");
     let (_, functions) = inertia.split_once("  function factor ").unwrap();
     let route = include_str!("../fixtures/packed_substitution/AncestryRoute.mo");
-    let source_text = format!("package TreeInertia\n  function factor {functions}\n{route}");
+    let source_text = format!("package TreeLDL\n  function factor {functions}\n{route}");
     let result = Compiler::new()
         .model("AncestryRoute")
         .compile_str(&source_text, "AncestryRoute.mo")

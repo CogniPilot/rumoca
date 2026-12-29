@@ -236,8 +236,8 @@ pub struct TypeChecker {
     eval_ctx: rumoca_eval_ast::eval::TypeCheckEvalContext,
     /// Source map for file name → SourceId resolution in diagnostics.
     source_map: SourceMap,
-    /// Exact Resolve identities of synchronous predefined intrinsics.
-    predefined_intrinsics: HashMap<DefId, rumoca_core::BuiltinFunction>,
+    /// The same intrinsic declarations used by flattening.
+    predefined_intrinsics: rumoca_ir_ast::PredefinedIntrinsicIds,
     /// DefId → fully-qualified class name map for anchor-aware dotted type lookup.
     def_qualified_names: HashMap<DefId, String>,
     /// Resolved TypeId map for user-defined type DefIds.
@@ -316,7 +316,7 @@ impl TypeChecker {
             unit_metadata_policy: UnitMetadataPolicy::Strict,
             eval_ctx: rumoca_eval_ast::eval::TypeCheckEvalContext::new(),
             source_map: SourceMap::default(),
-            predefined_intrinsics: HashMap::new(),
+            predefined_intrinsics: Default::default(),
             def_qualified_names: HashMap::new(),
             type_ids_by_def_id: HashMap::new(),
             class_base_def_ids: HashMap::new(),
@@ -382,16 +382,6 @@ impl TypeChecker {
     /// Type check a ClassTree.
     pub fn check(&mut self, tree: &mut ClassTree) {
         self.source_map = tree.source_map.clone();
-        self.predefined_intrinsics = rumoca_core::BuiltinFunction::PREDEFINED_IDENTITY_REQUIRED
-            .iter()
-            .filter_map(|intrinsic| {
-                tree.scope_tree
-                    .predefined_member(&rumoca_core::ComponentPath::from_flat_path(
-                        intrinsic.name(),
-                    ))
-                    .map(|identity| (identity, *intrinsic))
-            })
-            .collect();
         self.def_qualified_names = tree
             .def_map
             .iter()
@@ -410,7 +400,7 @@ impl TypeChecker {
         tree.type_table = type_table;
         self.type_ids_by_def_id = type_ids_by_def_id;
         self.rebuild_type_roots(tree, &tree.type_table);
-        self.collect_component_index_domains(tree, &tree.type_table);
+        self.index_resolved_declarations(tree, &tree.type_table);
         self.component_modifier_targets = modifier_targets::build_component_modifier_targets(tree);
         self.component_modifier_member_types =
             match modifier_targets::build_component_modifier_member_types(

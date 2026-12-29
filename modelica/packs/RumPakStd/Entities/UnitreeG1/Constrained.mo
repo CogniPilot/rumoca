@@ -93,7 +93,7 @@ package Constrained "Floating-base G1 with pyramidal contact and joint limits"
   function integrateRate "Apply the implicit damping and advance a floating tree"
     import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
     replaceable function integrate = Rumoca.MultiBodyLie.FusedKinematics.floatingStep;
-    replaceable function linearSolve = Rumoca.MultiBodyLie.ColumnCholesky.solve;
+    replaceable function linearSolve = Rumoca.LinearAlgebra.ColumnCholesky.solve;
     input Real q[36], v[35], mass[35,35], rate[35];
     output Real nextPosition[36], nextVelocity[35], advanced[35];
   algorithm

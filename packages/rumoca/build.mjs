@@ -160,11 +160,8 @@ const generateEditorVendor = async () => {
 };
 
 // Build the bdf (stiff/implicit) addon and ship it inside the same package.
-// It is a SEPARATE wasm module carrying relaxed-SIMD (faer/pulp), loaded lazily
-// by rumoca_bdf.js only when the browser supports it — so the main module
-// stays SIMD-free / universal. Only meaningful for `full-web` (the package that
-// has the `lower_model_to_solve_json` export the addon consumes); `core` lacks
-// it, so the addon is not shipped there.
+// rumoca_bdf.js loads it separately. Only `full-web` provides the
+// `lower_model_to_solve_json` export that supplies its FMI component.
 const buildBdfAddon = async (pkgDir, args) => {
   const tmpSubdir = ".bdf-build";
   const tmpDir = path.join(pkgRoot, tmpSubdir);

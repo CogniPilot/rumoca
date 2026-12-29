@@ -60,11 +60,12 @@ pub(super) fn analyze_model_algorithm(
     if let Some(assertions) = assertion_only_algorithm(flat, algorithm) {
         return Ok(ModelAlgorithmPlan::Assertions { assertions });
     }
-    if let Some(sections) = split_algorithm_checks(flat, algorithm) {
+    let targets = model_algorithm_targets(flat, algorithm);
+    let event = discrete_execution(flat, algorithm, &targets, roles);
+    if let Some(sections) = split_algorithm_checks(flat, algorithm, &targets, event.is_some())? {
         return analyze_algorithm_sections(flat, sections, roles, shapes);
     }
-    let targets = model_algorithm_targets(flat, algorithm);
-    if discrete_execution(flat, algorithm, &targets, roles).is_some() {
+    if event.is_some() {
         if targets.iter().any(|target| {
             !matches!(
                 roles[target],
@@ -279,31 +280,44 @@ fn statement_checks(
 fn split_algorithm_checks(
     flat: &flat::Model,
     algorithm: &flat::Algorithm,
-) -> Option<Vec<flat::Algorithm>> {
-    let targets = model_algorithm_targets(flat, algorithm)
-        .into_iter()
-        .collect::<HashSet<_>>();
+    targets: &[VarName],
+    has_event_owner: bool,
+) -> Result<Option<Vec<flat::Algorithm>>, ToDaeError> {
     let mut checks = Vec::new();
     let mut assigning = Vec::new();
     for statement in &algorithm.statements {
         let split = split_statement_checks(flat, statement);
-        if let Some(check) = split.checks {
-            let mut reads = Vec::new();
-            collect_statement_reads(flat, &check, &mut reads);
-            if reads.iter().any(|read| targets.contains(read)) {
-                return None;
-            }
-            checks.push(check);
-        }
         assigning.extend(split.rest);
+        let Some(check) = split.checks else { continue };
+        let mut reads = Vec::new();
+        collect_statement_reads(flat, &check, &mut reads);
+        if let Some(read) = reads
+            .iter()
+            .find(|read| targets.iter().any(|target| names_overlap(read, target)))
+        {
+            // An event section can keep the guard and the assignment
+            // together. A separate assertion equation cannot observe
+            // an intermediate definition of the assigning section.
+            if has_event_owner {
+                return Ok(None);
+            }
+            return Err(ToDaeError::unsupported_algorithm(
+                "model",
+                format!(
+                    "sequential read of `{read}` by a check or its guard requires the same event owner as its assignment"
+                ),
+                required_statement_span(&check, "dependent algorithm check")?,
+            ));
+        }
+        checks.push(check);
     }
     if checks.is_empty() || assigning.is_empty() {
-        return None;
+        return Ok(None);
     }
-    Some(vec![
+    Ok(Some(vec![
         flat::Algorithm::new(checks, algorithm.span, algorithm.origin.clone()),
         flat::Algorithm::new(assigning, algorithm.span, algorithm.origin.clone()),
-    ])
+    ]))
 }
 
 /// One statement split into its checks and everything else.
@@ -1442,10 +1456,16 @@ fn collect_statement_reads(
             }
         }
         rumoca_core::Statement::Assert {
-            condition, message, ..
+            condition,
+            message,
+            level,
+            ..
         } => {
             condition.collect_var_refs(flat, reads);
             message.collect_var_refs(flat, reads);
+            if let Some(level) = level {
+                level.collect_var_refs(flat, reads);
+            }
         }
         _ => {}
     }

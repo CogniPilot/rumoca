@@ -30,13 +30,22 @@ fn output_dimensions_inherit_only_the_callers_translation_permissions() {
         }],
     );
     let infer = |translate| {
-        let resources = ResourceRoots::new();
-        let enums = DeclaredEnumerationLiterals::default();
+        let inventory = TranslationInventory::new(
+            Default::default(),
+            flat::PredefinedTypeIds {
+                real: rumoca_core::TypeId::new(1),
+                integer: rumoca_core::TypeId::new(2),
+                boolean: rumoca_core::TypeId::new(3),
+                string: rumoca_core::TypeId::new(4),
+                clock: rumoca_core::TypeId::new(5),
+            },
+            Default::default(),
+        );
         let (ints, reals, bools, literals, dims) = Default::default();
         let mut ctx =
             ParamEvalContext::new(&ints, &reals, &bools, &literals, &dims, &functions, None);
         if translate {
-            ctx = ctx.with_translation(no_known_values(), &resources, &enums);
+            ctx = ctx.with_translation(no_known_values(), &inventory);
         }
         infer_array_dimensions_full_with_functions(&call, &ctx)
     };

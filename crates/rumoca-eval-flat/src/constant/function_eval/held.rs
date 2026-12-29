@@ -22,9 +22,6 @@ pub(crate) enum Held {
     Absent(String),
     /// A record at least one of whose fields has no value.
     Record(IndexMap<String, Held>),
-    /// The outputs of a call with several, at least one of them without a
-    /// value.
-    Outputs(Vec<Held>),
 }
 
 impl From<Value> for Held {
@@ -46,16 +43,6 @@ impl Held {
         Self::Value(Value::Record(values))
     }
 
-    /// The outputs of a call with several; a plain array of their values
-    /// when every output has one, as before.
-    pub(crate) fn outputs(outputs: Vec<Held>) -> Self {
-        if !outputs.iter().all(Self::is_value) {
-            return Self::Outputs(outputs);
-        }
-        let values = outputs.into_iter().filter_map(Self::into_value).collect();
-        Self::Value(Value::Array(values))
-    }
-
     fn is_value(&self) -> bool {
         matches!(self, Self::Value(_))
     }
@@ -68,8 +55,8 @@ impl Held {
     }
 
     /// The value to compute with. This is the one place a missing value is
-    /// refused: by the name of the variable nothing assigned, also when it
-    /// is a field of a record or one output of several.
+    /// refused: by the name of the variable nothing assigned, including a
+    /// missing field of a record.
     pub(crate) fn present(self, span: Span) -> Result<Value, EvalError> {
         match self {
             Self::Value(value) => Ok(value),
@@ -79,11 +66,6 @@ impl Held {
                 .map(|(name, field)| field.present(span).map(|value| (name, value)))
                 .collect::<Result<_, _>>()
                 .map(Value::Record),
-            Self::Outputs(outputs) => outputs
-                .into_iter()
-                .map(|output| output.present(span))
-                .collect::<Result<_, _>>()
-                .map(Value::Array),
         }
     }
 
@@ -137,7 +119,6 @@ impl Held {
             Self::Value(value) => value.type_name(),
             Self::Absent(_) => "absent value",
             Self::Record(_) => "Record",
-            Self::Outputs(_) => "Array",
         }
     }
 }
@@ -157,8 +138,8 @@ pub(crate) enum Slot {
     /// Its name is only made when it is read, so a local assigned before
     /// any read allocates none.
     Unset,
-    /// What a copy handed on that is not one value: none, a record with a
-    /// field without one, or several outputs.
+    /// What a copy handed on that is not one value: none or a record
+    /// with a missing field.
     Held(Box<Held>),
 }
 

@@ -132,7 +132,7 @@ impl Model {
         }
     }
 
-    fn jacobian(&self, k: f64, t: f64) -> Result<DMatrix<f64>, RuntimeSolveError> {
+    fn jacobian(&self, k: f64, t: f64) -> Result<DenseMatrix, RuntimeSolveError> {
         manifold_block_jacobian(
             self,
             &[0.0; 5],
@@ -236,8 +236,11 @@ fn selected_tensor_outputs_preserve_colors_placements_and_changing_coefficients(
         for (k, t) in [(2.0, 0.5), (-3.0, 2.0), (0.0, -1.0)] {
             model.programs.borrow_mut().clear();
             model.full_calls.set(0);
-            let expected =
-                DMatrix::from_row_slice(3, 3, &[k, 0.0, t, 0.0, 2.0 * k - t, 0.0, 0.0, 0.0, k + t]);
+            let expected = DenseMatrix::from_row_slice(
+                3,
+                3,
+                &[k, 0.0, t, 0.0, 2.0 * k - t, 0.0, 0.0, 0.0, k + t],
+            );
             assert_eq!(model.jacobian(k, t).unwrap(), expected);
             assert_eq!(model.full_calls.get(), if decline { 3 } else { 0 });
             if !decline {

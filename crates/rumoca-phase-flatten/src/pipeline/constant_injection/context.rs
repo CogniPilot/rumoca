@@ -28,14 +28,8 @@ pub(crate) struct Context {
     pub(crate) declared_constants: rumoca_ir_ast::DeclaredConstants,
     /// Evaluated parameter and constant values by kind, including array dimensions.
     pub(crate) values: super::ParameterInventory,
-    /// The directory of each loaded top-level package, against which a
-    /// foreign file reader resolves MLS §13.5 URIs (SPEC_0040 FLAT-C06).
-    pub(crate) resource_roots: rumoca_core::resource_roots::ResourceRoots,
-    /// Every enumeration literal the tree declares, by its canonical path
-    /// (MLS §4.9.5), which a translation evaluation resolves a literal
-    /// reference through.
-    pub(crate) declared_enumeration_literals:
-        rumoca_eval_flat::phase_constant::DeclaredEnumerationLiterals,
+    /// Types and resource roots for all translation-time evaluations (FLAT-C06).
+    pub(crate) translation: rumoca_eval_flat::constant::TranslationInventory,
     /// General constant expression values (scalars/arrays) extracted from
     /// class/package constants and redeclare/extends modifications.
     pub constant_values: rustc_hash::FxHashMap<String, rumoca_core::Expression>,

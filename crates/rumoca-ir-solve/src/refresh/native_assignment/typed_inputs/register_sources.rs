@@ -53,7 +53,7 @@ impl RegisterSources {
 
     pub(super) fn has_integer_sources(&self, inputs: &input_runs::NativeInputInventory) -> bool {
         self.inventory
-            .iter()
+            .iter_from(0)
             .any(|(&register, piece)| match piece.family.as_ref() {
                 RegisterSource::Other => false,
                 RegisterSource::Result { .. } => true,
@@ -74,32 +74,19 @@ impl RegisterSources {
         let Some(start) = op.dst_register() else {
             return;
         };
-        self.inventory.install(
-            start,
-            op.dst_register_count(),
-            Arc::new(RegisterSource::Other),
-        );
-        match op {
-            LinearOp::LoadP { dst, index } => {
-                self.inventory
-                    .install(*dst, 1, Arc::new(RegisterSource::Input { p_start: *index }))
-            }
-            LinearOp::TensorLoad {
-                dst_start,
+        let owner = match op {
+            LinearOp::LoadP { index, .. }
+            | LinearOp::TensorLoad {
                 input: crate::TensorInputKind::P,
-                input_start,
-                count,
+                input_start: index,
                 seed_start: None,
                 lanes: 1,
-            } => self.inventory.install(
-                *dst_start,
-                *count,
-                Arc::new(RegisterSource::Input {
-                    p_start: *input_start,
-                }),
-            ),
-            _ => {}
-        }
+                ..
+            } => RegisterSource::Input { p_start: *index },
+            _ => RegisterSource::Other,
+        };
+        self.inventory
+            .install(start, op.dst_register_count(), Arc::new(owner));
     }
 
     pub(super) fn call_results(

@@ -8,22 +8,18 @@ repository.workspace = true
 homepage.workspace = true
 
 [features]
-default = ["sparse-linalg"]
-sparse-linalg = ["dep:faer"]
 native-wasm = ["dep:rumoca-exec-wasm"]
 # Test-only audit of the input write paths; enabled only as a dev-dependency
 # feature, never by a production build.
 input-write-audit = []
 
 [dependencies]
-faer = { workspace = true, optional = true }
 indexmap = { workspace = true }
 rumoca-core = { workspace = true }
 rumoca-eval-solve = { workspace = true }
 rumoca-ir-solve = { workspace = true }
 rumoca-exec-wasm = { workspace = true, optional = true }
 rustc-hash = { workspace = true }
-nalgebra = "0.34"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["unbounded_depth"] }
 thiserror = { workspace = true }

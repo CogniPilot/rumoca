@@ -21,11 +21,11 @@
 
 use std::borrow::Cow;
 
-use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_core::{
     Expression, ExpressionRewriter as _, ExpressionVisitor, Function, FunctionParam, Statement,
     VarName, Variability,
 };
+use rumoca_eval_flat::constant::TranslationInventory;
 use rumoca_eval_flat::constant::{
     DeferredParameterSource, EvalEnvironment, EvalLimits, Value, eval_expr, eval_function,
 };
@@ -39,7 +39,7 @@ use crate::FlattenError;
 pub(super) struct Decided {
     index: usize,
     target: VarName,
-    value: Value,
+    binding: Expression,
     warnings: Vec<Statement>,
 }
 
@@ -63,21 +63,19 @@ pub(super) fn apply(flat: &mut flat::Model, decided: Vec<Decided>) {
     for Decided {
         index,
         target,
-        value,
+        binding,
         warnings,
     } in decided.into_iter().rev()
     {
-        let algorithm = if warnings.is_empty() {
-            flat.initial_algorithms.remove(index)
+        if warnings.is_empty() {
+            flat.initial_algorithms.remove(index);
         } else {
-            let algorithm = &mut flat.initial_algorithms[index];
-            algorithm.statements = warnings;
-            algorithm.clone()
-        };
+            flat.initial_algorithms[index].statements = warnings;
+        }
         let Some(variable) = flat.variables.get_mut(&target) else {
             continue;
         };
-        variable.binding = value.to_expression(algorithm.span);
+        variable.binding = Some(binding);
         variable.fixed = Some(vec![true]);
         variable.evaluate = true;
     }
@@ -92,6 +90,9 @@ fn decide(
     algorithm: &flat::Algorithm,
 ) -> Result<Option<Decided>, FlattenError> {
     let Some((target, value, asserts)) = run(flat, inventory, index, algorithm) else {
+        return Ok(None);
+    };
+    let Some(binding) = inventory.binding(&value, algorithm.span, true) else {
         return Ok(None);
     };
     let with_target = FixedReads {
@@ -142,7 +143,7 @@ fn decide(
     Ok(Some(Decided {
         index,
         target,
-        value,
+        binding,
         warnings,
     }))
 }
@@ -502,16 +503,12 @@ impl EvalEnvironment for FixedReads<'_> {
         eval_expr(binding, self.inventory).ok().map(Cow::Owned)
     }
 
-    fn get_enum(&self, name: &str) -> Option<&(String, String)> {
-        self.inventory.get_enum(name)
-    }
-
-    fn enumeration_type(&self, declaration: rumoca_core::DefId) -> Option<&str> {
-        self.inventory.enumeration_type(declaration)
-    }
-
     fn get_function(&self, name: &str) -> Option<&Function> {
         self.inventory.get_function(name)
+    }
+
+    fn resolved_function(&self, call: &rumoca_core::Reference) -> Option<&Function> {
+        self.inventory.resolved_function(call)
     }
 
     fn get_array_dimensions(&self, name: &str) -> Option<&[i64]> {
@@ -522,8 +519,8 @@ impl EvalEnvironment for FixedReads<'_> {
         None
     }
 
-    fn translation_resources(&self) -> Option<&ResourceRoots> {
-        self.inventory.translation_resources()
+    fn translation(&self) -> Option<&TranslationInventory> {
+        self.inventory.translation()
     }
 }
 

@@ -12,11 +12,11 @@
 use std::cell::Cell;
 
 use diffsol::{
-    FaerLU, FaerMat, FaerVec, OdeBuilder, OdeEquations, OdeSolverMethod, OdeSolverStopReason,
-    VectorHost,
+    NalgebraLU, NalgebraMat, NalgebraVec, OdeBuilder, OdeEquations, OdeSolverMethod,
+    OdeSolverStopReason, VectorHost,
 };
 
-type Matrix = FaerMat<f64>;
+type Matrix = NalgebraMat<f64>;
 
 mod workload;
 
@@ -36,7 +36,7 @@ fn solve(p: &Problem, method: &str, rtol: f64) -> (Vec<f64>, usize, usize, Optio
             move |_p, _t, out| out.as_mut_slice().copy_from_slice(&x0),
             n,
         );
-    let evaluate = |x: &FaerVec<f64>, _: &FaerVec<f64>, t, out: &mut FaerVec<f64>| {
+    let evaluate = |x: &NalgebraVec<f64>, _: &NalgebraVec<f64>, t, out: &mut NalgebraVec<f64>| {
         evaluations.set(evaluations.get() + 1);
         rhs(t, x.as_slice(), out.as_mut_slice());
     };
@@ -54,9 +54,9 @@ fn solve(p: &Problem, method: &str, rtol: f64) -> (Vec<f64>, usize, usize, Optio
             .build()
             .expect("implicit problem");
         match method {
-            "bdf" => run(problem.bdf::<FaerLU<f64>>().expect("bdf"), p),
-            "trbdf2" => run(problem.tr_bdf2::<FaerLU<f64>>().expect("trbdf2"), p),
-            "esdirk34" => run(problem.esdirk34::<FaerLU<f64>>().expect("esdirk34"), p),
+            "bdf" => run(problem.bdf::<NalgebraLU<f64>>().expect("bdf"), p),
+            "trbdf2" => run(problem.tr_bdf2::<NalgebraLU<f64>>().expect("trbdf2"), p),
+            "esdirk34" => run(problem.esdirk34::<NalgebraLU<f64>>().expect("esdirk34"), p),
             other => panic!("unknown method {other}"),
         }
     };
@@ -65,7 +65,7 @@ fn solve(p: &Problem, method: &str, rtol: f64) -> (Vec<f64>, usize, usize, Optio
 
 fn run<'a, E, S>(mut solver: S, problem: &Problem) -> (Vec<f64>, usize, Option<f64>)
 where
-    E: OdeEquations<T = f64, V = FaerVec<f64>> + 'a,
+    E: OdeEquations<T = f64, V = NalgebraVec<f64>> + 'a,
     S: OdeSolverMethod<'a, E>,
 {
     let endpoint = [problem.t_end];

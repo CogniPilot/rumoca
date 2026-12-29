@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Simulation.Robotics;
 package ContactDynamics "Surface and self contact for the coupled-joint floating-base plant"
-  import Tree = Rumoca.MultiBodyLie.TreeInertia;
+  import Tree = Rumoca.LinearAlgebra.Sparse.TreeLDL;
   import Contact = Rumoca.Collision.PyramidalContact;
   import Geometry = Rumoca.MultiBodyLie.Geometry;
   import Constraints = Rumoca.Collision.UnilateralSolver;

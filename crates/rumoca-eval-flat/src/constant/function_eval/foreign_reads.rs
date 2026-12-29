@@ -1,110 +1,202 @@
-//! Executing a cataloged foreign file reader as a function body (SPEC_0040
-//! FLAT-C06).
+//! Translation-only external calls with verified result destinations (FLAT-C06).
 
 use rumoca_core::foreign_read::{ReadArgument, ReadElement};
 use rumoca_core::resource_roots::ResourceRoots;
-use rumoca_core::{Expression, Function};
+use rumoca_core::{EnumerationDeclaration, Expression, Function, FunctionParam, Subscript};
 
 use super::{EvalError, EvalState, FunctionEnv, Value, eval_expr_in_function};
-use crate::constant::EvalEnvironment;
+use crate::constant::{DeclaredScalar, EvalEnvironment};
 use crate::translation_reads::TranslationRead;
 
-/// The catalog row an external function's body is, when the environment
-/// evaluates parameter bindings at translation.
+/// One external call in ABI order. Its destinations cover each declared output
+/// exactly once, including any return-form result at the end.
+pub(super) struct CheckedRead<'a> {
+    row: TranslationRead,
+    resources: &'a ResourceRoots,
+    inputs: Vec<(&'a Expression, ReadElement)>,
+    outputs: Vec<Destination<'a>>,
+}
+
+struct Destination<'a> {
+    formal: &'a FunctionParam,
+    enumeration: Option<&'a EnumerationDeclaration>,
+}
+
 pub(super) fn translation_read<'a>(
-    func: &Function,
+    func: &'a Function,
     ctx: &'a dyn EvalEnvironment,
-) -> Option<(TranslationRead, &'a ResourceRoots)> {
+) -> Option<CheckedRead<'a>> {
     let external = func.external.as_ref()?;
-    let read = TranslationRead::from_external(
+    let row = TranslationRead::from_external(
         &external.language,
         external
             .function_name
             .as_deref()
             .unwrap_or(func.name.last_segment()),
     )?;
-    if read == TranslationRead::Utf8Octets {
-        let types = ctx.predefined_types()?;
-        let ([input], [output]) = (func.inputs.as_slice(), func.outputs.as_slice()) else {
-            return None;
-        };
-        if !func.body_is_pure()
-            || input.effective_type.canonical_type() != types.string
-            || !input.dimensions().is_empty()
-            || output.effective_type.canonical_type() != types.integer
-            || !matches!(
-                output.shape_expr.as_slice(),
-                [rumoca_core::Subscript::Colon { .. }]
-            )
+    if external.args.len() != row.interface().len()
+        || external.output_name.is_some() != row.returns().is_some()
+        || (row == TranslationRead::Utf8Octets && !octet_signature(func, ctx))
+    {
+        return None;
+    }
+    let mut call = CheckedRead {
+        row,
+        resources: &ctx.translation()?.resources,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+    };
+    for (argument, &role) in external.args.iter().zip(row.interface()) {
+        match role {
+            ReadArgument::Input(element) => call.inputs.push((argument, element)),
+            ReadArgument::Output(element, rank) => {
+                let Expression::VarRef {
+                    name, subscripts, ..
+                } = argument
+                else {
+                    return None;
+                };
+                if !subscripts.is_empty() {
+                    return None;
+                }
+                let output = destination(func, ctx, name.as_str(), element, rank)?;
+                if let (Some(reference), Some(formal)) =
+                    (name.component_ref(), output.formal.def_id)
+                    && reference.target_def_id() != formal
+                {
+                    return None;
+                }
+                call.push(output)?;
+            }
+        }
+    }
+    if let (Some(output), Some(element)) = (&external.output_name, row.returns()) {
+        call.push(destination(func, ctx, output, element, 0)?)?;
+    }
+    (call.outputs.len() == func.outputs.len()).then_some(call)
+}
+
+fn octet_signature(func: &Function, ctx: &dyn EvalEnvironment) -> bool {
+    let ([input], [output]) = (func.inputs.as_slice(), func.outputs.as_slice()) else {
+        return false;
+    };
+    func.body_is_pure()
+        && input.dimensions().is_empty()
+        && ctx
+            .predefined_types()
+            .is_some_and(|types| input.effective_type.canonical_type() == types.string)
+        && matches!(output.shape_expr.as_slice(), [Subscript::Colon { .. }])
+}
+
+fn destination<'a>(
+    func: &'a Function,
+    ctx: &'a dyn EvalEnvironment,
+    name: &str,
+    element: ReadElement,
+    rank: usize,
+) -> Option<Destination<'a>> {
+    let formal = func.outputs.iter().find(|output| output.name == name)?;
+    if formal.dimensions().len() != rank {
+        return None;
+    }
+    let declared = DeclaredScalar::of(&formal.effective_type, &ctx.predefined_types()?);
+    let enumeration = match (element, declared) {
+        (ReadElement::String, Some(DeclaredScalar::String))
+        | (ReadElement::Boolean, Some(DeclaredScalar::Boolean))
+        | (ReadElement::Real, Some(DeclaredScalar::Real))
+        | (ReadElement::Integer, Some(DeclaredScalar::Integer)) => None,
+        (ReadElement::Enumeration(literals), None) => {
+            let declaration = ctx
+                .translation()?
+                .enumerations()
+                .get(&formal.type_def_id?)?;
+            if declaration.literals.as_slice() != literals {
+                return None;
+            }
+            Some(declaration)
+        }
+        _ => return None,
+    };
+    Some(Destination {
+        formal,
+        enumeration,
+    })
+}
+
+impl<'a> CheckedRead<'a> {
+    fn push(&mut self, output: Destination<'a>) -> Option<()> {
+        if self
+            .outputs
+            .iter()
+            .any(|other| other.formal.name == output.formal.name)
         {
             return None;
         }
+        self.outputs.push(output);
+        Some(())
     }
-    Some((read, ctx.translation_resources()?))
-}
 
-/// Bind the row's external arguments in the call environment, evaluate it,
-/// and store what it writes in the function's outputs.
-pub(super) fn execute(
-    func: &Function,
-    read: TranslationRead,
-    resources: &ResourceRoots,
-    env: &mut FunctionEnv,
-    eval: &EvalState<'_>,
-) -> Result<(), EvalError> {
-    let mismatch = || {
-        EvalError::function_error(
-            format!(
-                "{} declares an external interface outside the `{}` catalog row",
-                func.name,
-                read.entry_point()
-            ),
-            eval.span,
-        )
-    };
-    let external = func.external.as_ref().ok_or_else(mismatch)?;
-    let interface = read.interface();
-    if external.args.len() != interface.len()
-        || external.output_name.is_some() != read.returns().is_some()
-    {
-        return Err(mismatch());
-    }
-    let mut inputs = Vec::new();
-    let mut written = Vec::new();
-    for (argument, role) in external.args.iter().zip(interface) {
-        match *role {
-            ReadArgument::Input(element) => {
-                let value = eval_expr_in_function(argument, env, eval)?;
-                if !has_element(&value, element) {
-                    return Err(mismatch());
-                }
-                inputs.push(value);
+    pub(super) fn execute(
+        self,
+        env: &mut FunctionEnv,
+        eval: &EvalState<'_>,
+    ) -> Result<(), EvalError> {
+        let mismatch = || {
+            EvalError::function_error(
+                format!(
+                    "external interface outside the `{}` catalog row",
+                    self.row.entry_point()
+                ),
+                eval.span,
+            )
+        };
+        let mut inputs = Vec::with_capacity(self.inputs.len());
+        for (argument, element) in self.inputs {
+            let value = eval_expr_in_function(argument, env, eval)?;
+            if !has_element(&value, element) {
+                return Err(mismatch());
             }
-            ReadArgument::Output(..) => {
-                written.push(output_formal(func, argument).ok_or_else(mismatch)?);
+            inputs.push(value);
+        }
+        for output in &self.outputs {
+            if !self
+                .row
+                .accepts_output_extents(&inputs, &env.declared_dimensions(output.formal, eval)?)
+            {
+                return Err(mismatch());
             }
         }
+        let values = self
+            .row
+            .evaluate(&inputs, self.resources)
+            .map_err(|error| EvalError::function_error(error.to_string(), eval.span))?;
+        if values.len() != self.outputs.len() {
+            return Err(mismatch());
+        }
+        for (output, value) in self.outputs.into_iter().zip(values) {
+            let value = output.convert(value).ok_or_else(mismatch)?;
+            *env.outputs
+                .get_mut(&output.formal.name)
+                .ok_or_else(mismatch)? = super::Slot::Value(value);
+        }
+        Ok(())
     }
-    if let Some(output) = &external.output_name {
-        written.push(output.clone());
-    }
-    let values = read
-        .evaluate(&inputs, resources)
-        .map_err(|error| EvalError::function_error(error.to_string(), eval.span))?;
-    if values.len() != written.len() {
-        return Err(mismatch());
-    }
-    let returned = external.output_name.as_ref().zip(read.returns());
-    for (name, value) in written.into_iter().zip(values) {
-        let value = match returned {
-            Some((output, ReadElement::Enumeration(literals))) if *output == name => {
-                enumeration_value(func, output, literals, &value, eval).ok_or_else(mismatch)?
-            }
-            _ => value,
+}
+
+impl Destination<'_> {
+    fn convert(&self, value: Value) -> Option<Value> {
+        let Some(declared) = self.enumeration else {
+            return Some(value);
         };
-        env.outputs.insert(name, super::Slot::Value(value));
+        let Value::Integer(ordinal) = value else {
+            return None;
+        };
+        let index = usize::try_from(ordinal).ok()?.checked_sub(1)?;
+        Some(Value::Enum(
+            declared.name.clone(),
+            declared.literals.get(index)?.clone(),
+        ))
     }
-    Ok(())
 }
 
 fn has_element(value: &Value, element: ReadElement) -> bool {
@@ -115,41 +207,4 @@ fn has_element(value: &Value, element: ReadElement) -> bool {
             | (Value::Real(_), ReadElement::Real)
             | (Value::Bool(_), ReadElement::Boolean)
     )
-}
-
-/// The value of the enumeration output `output` whose one-based ordinal the
-/// row returned: the literal the row names at that ordinal, of the canonical
-/// enumeration type the output's declaration identifies (MLS §4.9.5), never
-/// of its source spelling.
-fn enumeration_value(
-    func: &Function,
-    output: &str,
-    literals: &[&str],
-    ordinal: &Value,
-    eval: &EvalState<'_>,
-) -> Option<Value> {
-    let formal = func.outputs.iter().find(|formal| formal.name == output)?;
-    let type_name = eval.ctx.enumeration_type(formal.type_def_id?)?;
-    let Value::Integer(ordinal) = ordinal else {
-        return None;
-    };
-    let literal = literals.get(usize::try_from(*ordinal).ok()?.checked_sub(1)?)?;
-    eval.ctx
-        .get_enum(&format!("{type_name}.{literal}"))
-        .map(|(type_name, literal)| Value::Enum(type_name.clone(), literal.clone()))
-}
-
-/// The output formal an output argument position names, which is that formal
-/// unsubscripted.
-fn output_formal(func: &Function, argument: &Expression) -> Option<String> {
-    let Expression::VarRef {
-        name, subscripts, ..
-    } = argument
-    else {
-        return None;
-    };
-    func.outputs
-        .iter()
-        .find(|output| subscripts.is_empty() && output.name == name.as_str())
-        .map(|output| output.name.clone())
 }

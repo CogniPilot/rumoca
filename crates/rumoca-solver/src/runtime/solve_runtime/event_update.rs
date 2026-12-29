@@ -7,14 +7,17 @@ use crate::runtime::solve_events::event_eval_params_with_relation_overrides;
 pub enum EventUpdateRowFilter {
     All,
     FollowCurrentOnly,
-    /// Settle rows without a typed clock owner.
-    ///
-    /// This separates two owners at coincident event boundaries. Initialization
-    /// uses it before the phase-zero clock tick; the runtime uses it at a
-    /// coincident root's right limit after clock-owned rows have already run at
-    /// the semantic tick. In both cases typed ownership, not row position,
-    /// decides which rows execute.
+    /// Settle rows without a typed clock owner before a partition runs.
     UnownedOnly,
+    /// A root following a consumed tick starts from its committed values.
+    /// The section runs again with every periodic pulse held.
+    AfterTick,
+    /// Initialization precedes the first tick. Run the initialization
+    /// region of a sampled algorithm with every periodic pulse held.
+    Initial,
+    /// Final event after all stop-time ticks. Unclocked rows settle and
+    /// transactions with a terminal region execute with every clock held.
+    Terminal,
     /// No discrete row is re-evaluated; only the continuous projection moves.
     ///
     /// MLS Appendix B changes discrete values, conditions, and relation memory
@@ -29,7 +32,7 @@ impl EventUpdateRowFilter {
         match self {
             Self::All => true,
             Self::FollowCurrentOnly => mode == EventPreMode::FollowCurrent,
-            Self::UnownedOnly => !clock_owned,
+            Self::UnownedOnly | Self::AfterTick | Self::Initial | Self::Terminal => !clock_owned,
             Self::Hold => false,
         }
     }

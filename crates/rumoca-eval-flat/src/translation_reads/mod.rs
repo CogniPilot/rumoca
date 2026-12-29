@@ -133,6 +133,20 @@ impl TranslationRead {
         }
     }
 
+    /// Check a foreign destination's declared storage before opening a file.
+    /// The builtin octet transfer owns its variable extent.
+    pub(crate) fn accepts_output_extents(self, inputs: &[Value], dims: &[i64]) -> bool {
+        match self {
+            Self::ReadMatrixSizes => dims == [2],
+            Self::ReadRealMatrix => matches!(
+                inputs,
+                [_, _, Value::Integer(rows), Value::Integer(cols), _] if dims == [*rows, *cols]
+            ),
+            Self::Utf8Octets => dims.len() == 1,
+            _ => dims.is_empty(),
+        }
+    }
+
     /// Evaluate the row over its input values, in interface order, returning
     /// its output values in interface order followed by the returned value.
     /// An enumeration is returned as its one-based ordinal.

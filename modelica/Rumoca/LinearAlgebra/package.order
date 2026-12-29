@@ -5,7 +5,17 @@ symmetrize
 quadraticForm
 quadraticFormDerivative
 contractionResidual
+FusedProducts
+ColumnCholesky
+ColumnLU
+reduceAugmented
+ColumnOperations
+ColumnQR
+ColumnScaling
+ColumnBasis
+ThinSVD
 LU2
+Transformations
 factorDense
 solveFactoredDense
 solve

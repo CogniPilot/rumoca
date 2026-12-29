@@ -2,8 +2,7 @@
 //!
 //! The main module lowers a model to a correlated FMI component. This module
 //! replays that wire format and runs the same Rumoca BDF plugin as native
-//! simulation. Keeping the sparse linear algebra in a separate module lets
-//! the main package load on browsers without relaxed SIMD support.
+//! simulation. The browser downloads this module only for implicit solves.
 
 use rumoca_ir_solve::fmi::FmiComponent;
 use rumoca_solver::{

@@ -1,14 +1,13 @@
 //! Backend-neutral simulation contracts and runtime helpers for Rumoca.
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 
-#[cfg(all(not(kani), not(feature = "sparse-linalg")))]
-compile_error!("rumoca-solver production builds require the `sparse-linalg` feature");
-
 #[cfg(not(kani))]
 mod backend_options;
 
 #[cfg(not(kani))]
 pub use backend_options::{BackendOptions, BackendOptionsError, NumericalBackend};
+#[cfg(not(kani))]
+pub mod fixed_step;
 #[cfg(not(kani))]
 pub mod fmi_me;
 #[cfg(not(kani))]
@@ -23,7 +22,7 @@ pub mod runtime;
 mod runtime;
 #[cfg(not(kani))]
 pub mod solver;
-#[cfg(feature = "sparse-linalg")]
+#[cfg(not(kani))]
 pub mod sparse_lu;
 #[cfg(all(test, not(kani)))]
 mod test_fixtures;
@@ -71,7 +70,7 @@ pub use runtime::report::{
 };
 #[cfg(not(kani))]
 pub use runtime::schedule::{
-    CoincidentScheduledEvent, RuntimeEventStop, RuntimeStopSchedule, SolveStopSchedule,
+    CoincidentScheduledEvent, RuntimeEventStop, RuntimeStopSchedule, SolveStopSchedule, StopPhases,
     coincident_scheduled_event, initial_runtime_event_stop, initial_static_event_pre_mode,
     merge_runtime_event_stops,
 };

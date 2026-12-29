@@ -14,8 +14,7 @@ pub fn try_eval_flat_expr_boolean(
         known_enums,
         array_dims: &FxHashMap::default(),
         known_values: no_known_values(),
-        resources: None,
-        declared_enums: None,
+        translation: None,
         functions: &FxHashMap::default(),
         var_context: None,
         // No functions here, so no call (and no shared call result) is evaluated.

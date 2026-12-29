@@ -58,8 +58,8 @@ impl CoordinateKernel {
         &mut self,
         jacobian: &BlockJacobian,
         indices: &[usize],
-        rhs: &DVector<f64>,
-        solution: &mut DVector<f64>,
+        rhs: &[f64],
+        solution: &mut Vec<f64>,
         failure: RuntimeSolveError,
     ) -> Result<(), RuntimeSolveError> {
         if rhs.iter().any(|&v| v != 0.0) {
@@ -69,7 +69,7 @@ impl CoordinateKernel {
             return Err(failure);
         };
         self.failure.get_or_insert(failure);
-        *solution = DVector::zeros(indices.len());
+        *solution = vec![0.0; indices.len()];
         for column in free {
             let index = indices[column];
             self.coordinates.push(index);
@@ -149,7 +149,7 @@ mod tests {
                 None,
             ),
         ] {
-            let matrix = BlockJacobian::dense(DMatrix::from_row_slice(3, 3, &values));
+            let matrix = BlockJacobian::dense(DenseMatrix::from_row_slice(3, 3, &values));
             assert_eq!(free_columns(&matrix), expected);
         }
     }
@@ -157,11 +157,11 @@ mod tests {
     #[test]
     fn even_a_tiny_nonzero_directional_residual_needs_a_unique_solve() {
         let mut kernel = CoordinateKernel::new(None);
-        let mut out = DVector::from_element(1, 9.0);
+        let mut out = vec![9.0; 1];
         let result = kernel.admit(
             &BlockJacobian::zeros(1, 1),
             &[3],
-            &DVector::from_element(1, f64::MIN_POSITIVE),
+            &[f64::MIN_POSITIVE],
             &mut out,
             RuntimeSolveError::solve_ir("singular"),
         );

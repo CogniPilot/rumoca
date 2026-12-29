@@ -1,70 +1,5 @@
 within Rumoca.Tests;
 package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and ground contact of MultiBodyLie"
-  model NewtonMatvecWidths "Even, odd and single-column reductions with an unpaired final term"
-    import Newton = Rumoca.MultiBodyLie.UnilateralNewton;
-    function check
-      input Real x;
-      output Real error;
-    protected
-      Real one[2], even[2], odd[2], cancellation[1];
-    algorithm
-      one := Newton.matvec([1;-2],{x});
-      even := Newton.matvec([1,2,3,4; 4,3,2,1],{1.0,x,-1.0,-x});
-      odd := Newton.matvec([1,2,3,4,5; 4,3,2,1,6],{1.0,x,-1.0,-x,x});
-      cancellation := Newton.matvec([1e20,1,-1e20,1],fill(1.0,4));
-      error := max(abs(one-{x,-2*x}))+max(abs(even-{-2-2*x,2+2*x}))
-        +max(abs(odd-{-2+3*x,2+8*x}))+abs(cancellation[1]-2);
-    end check;
-    Real error;
-  equation
-    error = check(0.5);
-    assert(error == 0, "Preserve both partial sums and include a final unpaired column exactly once");
-  end NewtonMatvecWidths;
-
-  model RepeatedCholesky "Use a second right-hand side across a 32-column boundary"
-    import Cholesky = Rumoca.MultiBodyLie.ColumnCholesky;
-    function check
-      input Real diagonal;
-      output Real error;
-    protected
-      Real matrix[35,35], factor[35,35];
-      Real x[35], y[35], first[35], second[35];
-    algorithm
-      // The rank-one term couples all columns, including the trailing three.
-      matrix := diagonal*identity(35)+fill(0.25,35,35);
-      x := {0.25*i for i in 1:35};
-      y := {0.5*mod(i,5)-1 for i in 1:35};
-      (first,factor) := Cholesky.solve(matrix,diagonal*x+fill(sum(x)/4,35));
-      second := Cholesky.solveFactored(factor,diagonal*y+fill(sum(y)/4,35));
-      error := max(abs(first-x))+max(abs(second-y));
-    end check;
-    Real error;
-  equation
-    error = check(2);
-    assert(error < 1e-10, "Cholesky and repeated triangular solves must recover both vectors");
-  end RepeatedCholesky;
-
-  model CoupledJointProjection "Project inertia and effort through a shared independent coordinate"
-    import Coordinates = Rumoca.MultiBodyLie.AffineCoordinates;
-    constant Integer sourceRow[6]={1,2,2,3,3,3};
-    constant Integer sourceColumn[6]={1,1,2,1,2,3};
-    constant Integer coordinate[3]={1,1,2};
-    constant Integer slot[6]={1,1,1,2,2,3};
-    constant Real multiplicity[6]={1,2,1,1,1,1};
-    Real reducedMass[3];
-    Real reducedEffort[2];
-  initial equation
-    assert(Coordinates.validPackedProjection(sourceRow,sourceColumn,coordinate,
-      {1,2,4},{1,1,2},slot,multiplicity),"Identified off-diagonal inertia needs a factor of two");
-    assert(not Coordinates.validPackedProjection(sourceRow,sourceColumn,coordinate,
-      {1,2,4},{1,1,2},slot,ones(6)),"Reject a missing off-diagonal contribution");
-  equation
-    (reducedMass,reducedEffort)=Coordinates.projectPackedDynamics({2,1,4,3,-1,5},
-      {time,2,3},sourceRow,sourceColumn,coordinate,{1,2,1},slot,multiplicity,2,3);
-    assert(max(abs(reducedMass-{22,1,5})) < 1e-12 and
-      max(abs(reducedEffort-{time+4,3})) < 1e-12,"Match the reduced inertia and effort");
-  end CoupledJointProjection;
-
   model ShapeAppearance "Instances on one body can have independent visible and thermal appearance"
     inner MultiBodyLie.World world;
     MultiBodyLie.Geometry.VisualShapes shared(n=2,uri={"a","b"},bodyTemperature=285+time);
@@ -201,9 +136,9 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
   model PackedBodyInertia "Packed projection agrees with dense inertia on a moving branched tree"
     import Dynamics = Rumoca.MultiBodyLie.CenterOfMassFrame;
     import Spatial = Rumoca.MultiBodyLie.Math;
-    import Tree = Rumoca.MultiBodyLie.TreeInertia;
+    import Tree = Rumoca.LinearAlgebra.Sparse.TreeLDL;
     constant Integer parent[4] = {0,1,2,1};
-    constant Integer coordinateParent[9] = Tree.coordinateParents(parent);
+    constant Integer coordinateParent[9] = Tree.expandRoot(parent,6);
     constant Integer start[10] = Tree.rowStarts(coordinateParent);
     constant Integer entries = start[10]-1;
     constant Integer row[entries] = Tree.rowIndices(start,entries);
@@ -263,7 +198,7 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
   end BranchKinematics;
 
   model SparseTreeInertia "A branching inertia factor can solve more than one generalized effort"
-    import Inertia = Rumoca.MultiBodyLie.TreeInertia;
+    import Inertia = Rumoca.LinearAlgebra.Sparse.TreeLDL;
     import Integrator = Rumoca.MultiBodyLie.Integration;
     constant Integer parent[5] = {0,1,2,1,4};
     constant Integer rowStart[6] = Inertia.rowStarts(parent);
@@ -340,7 +275,7 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
   end PhysicalInertia;
 
   model ScaledTreeInertia "A high-ratio branching tree and precision-selective pivot rejection"
-    import Inertia = Rumoca.MultiBodyLie.TreeInertia;
+    import Inertia = Rumoca.LinearAlgebra.Sparse.TreeLDL;
     constant Integer parent[12] = {0,1,2,3,4,5,6,3,8,9,10,11};
     constant Integer start[13] = Inertia.rowStarts(parent);
     constant Integer column[58] = Inertia.columnIndices(parent,58,start);
@@ -368,7 +303,7 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
       Real scale[2];
     algorithm
       (lower,inverseDiagonal,scale,accepted) :=
-        Rumoca.MultiBodyLie.TreeInertia.factorScaled({1,1-1e-8,1},{1,2,4},{1,1,2},epsilon);
+        Rumoca.LinearAlgebra.Sparse.TreeLDL.factorScaled({1,1-1e-8,1},{1,2,4},{1,1,2},epsilon);
     end acceptNearDependent;
   equation
     (lower,inverseDiagonal,equilibration,accepted) = Inertia.factorScaled(
@@ -440,7 +375,7 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
   end ArticulatedMixedMotion;
 
   model TreeConstraintResponse "Reuse the same inertial factor for a near-toggle four-bar and contact"
-    import Inertia = Rumoca.MultiBodyLie.TreeInertia;
+    import Inertia = Rumoca.LinearAlgebra.Sparse.TreeLDL;
     import Constraints = Rumoca.MultiBodyLie.TreeConstraints;
     constant Real mass[3,3] = diagonal({2.0,3.0,4.0});
     constant Integer start[4] = {1,2,3,4};
@@ -579,7 +514,6 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     HalfTurnResidue residue;
     FloatingTree tree;
     SparseTreeInertia sparseInertia;
-    CoupledJointProjection coupledJointProjection;
     DampedFloatingStep floatingStep;
     GroundSphere sphere;
     annotation(experiment(StartTime=0,StopTime=0.1,Interval=0.002,Tolerance=1e-8));

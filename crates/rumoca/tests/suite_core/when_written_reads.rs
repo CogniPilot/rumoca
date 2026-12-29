@@ -288,6 +288,184 @@ model Probe",
 }
 
 #[test]
+fn coincident_sample_regions_publish_current_values_in_source_order() {
+    let advance = "when sample(0,0.125) then ticks:=pre(ticks)+1; end when;";
+    for (sampling, expected) in [("0,0.125", 5.5), ("0.25,0.25", 5.5), ("0.0625,0.1875", 4.5)] {
+        let read = format!("when sample({sampling}) then marker:=ticks+0.5; end when;");
+        for (first, second, at_quarter, at_end) in [
+            (advance, read.as_str(), 3.5, expected),
+            (read.as_str(), advance, 2.5, 4.5),
+        ] {
+            let source = format!(
+                r#"
+model Probe
+  Integer ticks(start=0,fixed=true);
+  Real marker(start=0,fixed=true);
+algorithm
+  {first}
+  {second}
+end Probe;
+"#
+            );
+            let result = simulate_section(&source);
+            let quarter = result.times.iter().rposition(|&t| t == 0.25).unwrap();
+            let marker = column(&result, "marker");
+            assert_eq!(column(&result, "ticks").last(), Some(&5.0));
+            assert_eq!(marker[quarter], at_quarter, "{source}");
+            assert_eq!(marker.last(), Some(&at_end), "{source}");
+        }
+    }
+}
+
+#[test]
+fn terminal_enters_from_the_last_sample_even_at_a_coincident_stop() {
+    for (period, expected) in [("0.125", 5.0), ("0.1875", 4.0)] {
+        let tick = format!("when sample(0,{period}) then ticks:=pre(ticks)+1; end when;");
+        let finish = "when terminal() then marker:=pre(marker)+pre(ticks)+0.5; end when;";
+        for (first, separator, last) in [
+            (tick.as_str(), "algorithm", finish),
+            (tick.as_str(), "", finish),
+            (finish, "", tick.as_str()),
+        ] {
+            let source = format!(
+                r#"
+model Probe
+  Integer ticks(start=0, fixed=true);
+  Real marker(start=0, fixed=true);
+algorithm
+  {first}
+{separator}
+  {last}
+end Probe;
+"#
+            );
+            let result = simulate_section(&source);
+            let marker = column(&result, "marker");
+            assert!(marker[..marker.len() - 1].iter().all(|&value| value == 0.0));
+            assert_eq!(column(&result, "ticks").last(), Some(&expected), "{source}");
+            assert_eq!(marker.last(), Some(&(expected + 0.5)), "{source}");
+        }
+    }
+}
+
+#[test]
+fn initialization_is_complete_before_the_first_tick_of_the_same_algorithm() {
+    let seed = "when initial() then gain:=7; end when;";
+    for (start, expected) in [("0", 35.0), ("0.125", 28.0)] {
+        let tick = format!("when sample({start},0.125) then sum:=pre(sum)+gain; end when;");
+        for (first, second) in [(seed, tick.as_str()), (tick.as_str(), seed)] {
+            let source = format!(
+                r#"
+model Probe
+  Integer gain(start=0,fixed=true);
+  Integer sum(start=0,fixed=true);
+  Integer summary(start=0,fixed=true);
+algorithm
+  {first}
+  {second}
+  when terminal() then summary:=gain+sum; end when;
+end Probe;
+"#
+            );
+            let result = simulate_section(&source);
+            assert!(
+                column(&result, "gain").iter().all(|&n| n == 7.0),
+                "{source}"
+            );
+            assert_eq!(column(&result, "sum").last(), Some(&expected), "{source}");
+            let (last, before) = column(&result, "summary").split_last().unwrap();
+            assert!(before.iter().all(|&value| value == 0.0), "{source}");
+            assert_eq!(*last, expected + 7.0, "{source}");
+        }
+    }
+}
+
+#[test]
+fn ordinary_statements_on_either_side_of_a_sample_run_in_place() {
+    for (threshold, schedule, early, late) in [
+        ("0.25", "0,0.125", 16.0, 14.0),
+        ("0.2", "0.125,0.25", 6.0, 6.0),
+    ] {
+        let assign = format!("x := if time >= {threshold} then 4 else 2;");
+        let sample = format!("when sample({schedule}) then n := pre(n)+x; end when;");
+        for (first, second, expected) in [(&assign, &sample, early), (&sample, &assign, late)] {
+            let source = format!(
+                r#"
+model Probe
+  Integer x(start=0,fixed=true);
+  Integer n(start=0,fixed=true);
+  Integer y(start=0,fixed=true);
+algorithm
+  {first}
+  {second}
+  y := 2*n;
+end Probe;
+"#
+            );
+            let result = simulate_section(&source);
+            assert_eq!(column(&result, "n").last(), Some(&expected), "{source}");
+            for (&n, &y) in column(&result, "n").iter().zip(column(&result, "y")) {
+                assert_eq!(y, 2.0 * n, "{source}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_strict_time_crossing_observes_the_tick_without_repeating_it() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer value(start=0, fixed=true);
+  Integer total(start=0, fixed=true);
+algorithm
+  value := if time > 0.25 then 4 else 2;
+  when sample(0,0.125) then total := pre(total) + value; end when;
+end Probe;
+"#,
+    );
+    for (time, value, total) in [
+        (0.1875, 2.0, 4.0),
+        (0.3125, 4.0, 6.0),
+        (0.375, 4.0, 10.0),
+        (0.5625, 4.0, 14.0),
+    ] {
+        let i = result.times.iter().rposition(|&t| t == time).unwrap();
+        assert_eq!(column(&result, "value")[i], value, "at {time}");
+        assert_eq!(column(&result, "total")[i], total, "at {time}");
+    }
+}
+
+#[test]
+fn a_sampled_section_keeps_initial_and_between_tick_assignments() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer value(start=0,fixed=true);
+  Integer total(start=0,fixed=true);
+  Integer display(start=0,fixed=true);
+algorithm
+  if initial() then value := 2; end if;
+  if time >= 0.25 then value := 4; end if;
+  when sample(0.125,0.25) then total := pre(total)+value; end when;
+  display := 2*total;
+end Probe;
+"#,
+    );
+    for (time, value, total) in [
+        (0.0, 2.0, 0.0),
+        (0.125, 2.0, 2.0),
+        (0.25, 4.0, 2.0),
+        (0.375, 4.0, 6.0),
+    ] {
+        let sample = result.times.iter().rposition(|&t| t == time).unwrap();
+        assert_eq!(column(&result, "value")[sample], value);
+        assert_eq!(column(&result, "total")[sample], total);
+        assert_eq!(column(&result, "display")[sample], 2.0 * total);
+    }
+}
+
+#[test]
 fn a_sampled_array_write_uses_the_tick_just_assigned() {
     let result = simulate_section(
         r#"

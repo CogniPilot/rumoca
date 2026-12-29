@@ -18,8 +18,8 @@ mod function_dimensions;
 
 use rustc_hash::FxHashMap;
 
+use crate::constant::TranslationInventory;
 use crate::constant::Value;
-use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_ir_flat as flat;
 
 use rumoca_core::{ComponentPath, ExpressionVisitor, scoped_component_path_candidates};
@@ -41,16 +41,6 @@ fn eval_param_expr(expr: &rumoca_core::Expression, ctx: &ParamEvalContext<'_>) -
     ParamEvaluator::new(ctx).eval_value(expr, ctx.var_context)
 }
 
-/// The enumerations a translation declares (MLS §4.9.5).
-#[derive(Debug, Default)]
-pub struct DeclaredEnumerationLiterals {
-    /// Each literal by its canonical path (`<type>.<literal>`), as its
-    /// enumeration type and literal name.
-    pub literals: FxHashMap<String, (String, String)>,
-    /// The canonical name of each enumeration type, by its declaration.
-    pub types: FxHashMap<rumoca_core::DefId, String>,
-}
-
 /// Context for compile-time parameter expression evaluation (MLS §4.4).
 #[derive(Clone, Copy)]
 pub struct ParamEvalContext<'a> {
@@ -62,12 +52,8 @@ pub struct ParamEvalContext<'a> {
     /// Evaluated String and array parameter values, read whole by the
     /// interpreter and indexed by it (MLS §10.1, §12.4).
     pub known_values: &'a FxHashMap<String, Value>,
-    /// The resource roots of a translation, which admit the cataloged
-    /// foreign file readers (SPEC_0040 FLAT-C06).
-    pub resources: Option<&'a ResourceRoots>,
-    /// Every declared enumeration literal of a translation by its canonical
-    /// path, as its enumeration type and literal name (MLS §4.9.5).
-    pub declared_enums: Option<&'a DeclaredEnumerationLiterals>,
+    /// The types and resource roots available only at translation (SPEC_0040 FLAT-C06).
+    pub translation: Option<&'a TranslationInventory>,
     /// Functions available for evaluation.
     pub functions: &'a FxHashMap<String, rumoca_core::Function>,
     /// The fully qualified name of the variable whose binding we're evaluating.
@@ -94,8 +80,7 @@ impl<'a> ParamEvalContext<'a> {
             known_enums,
             array_dims,
             known_values: no_known_values(),
-            resources: None,
-            declared_enums: None,
+            translation: None,
             functions,
             var_context,
             call_results: &rumoca_core::WithoutCallResults,
@@ -112,17 +97,15 @@ impl<'a> ParamEvalContext<'a> {
     }
 
     /// The same context of a translation: it reads `known_values` for String
-    /// and array values and admits the readers `resources` resolves for.
+    /// and array values and admits the cataloged readers (SPEC_0040 FLAT-C06).
     pub fn with_translation(
         self,
         known_values: &'a FxHashMap<String, Value>,
-        resources: &'a ResourceRoots,
-        declared_enums: &'a DeclaredEnumerationLiterals,
+        translation: &'a TranslationInventory,
     ) -> Self {
         Self {
             known_values,
-            resources: Some(resources),
-            declared_enums: Some(declared_enums),
+            translation: Some(translation),
             ..self
         }
     }
@@ -278,8 +261,7 @@ pub fn infer_array_dimensions_full_with_conds(
         known_enums,
         array_dims,
         known_values: no_known_values(),
-        resources: None,
-        declared_enums: None,
+        translation: None,
         functions: &functions,
         var_context: None,
         // No functions here, so no call (and no shared call result) is evaluated.
@@ -795,8 +777,7 @@ pub fn try_eval_flat_expr_enum(
         known_enums,
         array_dims: &FxHashMap::default(),
         known_values: no_known_values(),
-        resources: None,
-        declared_enums: None,
+        translation: None,
         functions: &FxHashMap::default(),
         var_context: None,
         // No functions here, so no call (and no shared call result) is evaluated.

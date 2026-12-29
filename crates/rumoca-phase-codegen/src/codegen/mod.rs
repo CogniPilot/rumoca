@@ -885,7 +885,7 @@ fn c_hex_real(bits: u64, binary32: bool) -> String {
 }
 
 /// Create a minijinja environment with all custom filters and functions.
-fn create_environment() -> Environment<'static> {
+pub(super) fn create_environment() -> Environment<'static> {
     let mut env = Environment::new();
     configure_environment(&mut env);
     register_filters_and_symbols(&mut env);

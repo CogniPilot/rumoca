@@ -4,8 +4,7 @@
 //! register state and has no safe form, and this crate may use `unsafe`.
 #![cfg(target_arch = "x86_64")]
 
-use faer::{Accum, Mat, Par, linalg::matmul::matmul};
-use rumoca_eval_solve::dense_basis::with_wide_registers;
+use rumoca_eval_solve::dense_basis::DenseStageMatrix;
 use rumoca_ir_solve::{MassMatrix, MassMatrixEntry};
 use rumoca_solver::{PreparedMassMatrix, sparse_lu::SparseLuSystem};
 use std::arch::{asm, x86_64::__cpuid_count};
@@ -43,7 +42,10 @@ fn fill_an_upper_half() {
 
 /// The state after `work`, which starts with every upper half clear.
 fn state_after(work: impl FnOnce()) -> Option<u32> {
-    with_wide_registers(|| ());
+    upper_halves_in_use()?;
+    // SAFETY: the state query above verified AVX support. Clear only before
+    // the operation under test so its return state is measured directly.
+    unsafe { std::arch::x86_64::_mm256_zeroupper() };
     work();
     upper_halves_in_use()
 }
@@ -55,28 +57,29 @@ fn a_filled_upper_half_is_seen_and_cleared() {
         return;
     }
     assert_ne!(state_after(fill_an_upper_half), Some(0));
-    assert_eq!(
-        state_after(|| with_wide_registers(fill_an_upper_half)),
-        Some(0)
-    );
+    assert_eq!(state_after(|| ()), Some(0));
 }
 
-/// The kernels that leave them in use serve products from width 17 on.
 #[test]
-fn a_matrix_product_leaves_no_upper_half_in_use() {
+fn a_minimum_norm_stage_correction_leaves_no_upper_half_in_use() {
     if upper_halves_in_use().is_none() {
         return;
     }
     for width in [8, 16, 17, 32, 100] {
-        let factor = Mat::<f64>::from_fn(width, width, |row, column| (row + 2 * column) as f64);
-        let mut product = Mat::<f64>::zeros(width, width);
-        let (left, right) = (factor.as_ref(), factor.as_ref());
-        let multiply = || matmul(product.as_mut(), Accum::Add, left, right, 1.0, Par::Seq);
+        let mut values = vec![0.; width * width];
+        for row in 0..width {
+            values[row * width + row] = 2.;
+            values[row * width + (row + 1) % width] = 1.;
+        }
+        let stage = DenseStageMatrix::new(width, width, &values).unwrap();
+        let rhs = vec![3.; width];
+        let mut result = Vec::new();
         assert_eq!(
-            state_after(|| with_wide_registers(multiply)),
+            state_after(|| result = stage.correction(&rhs).unwrap()),
             Some(0),
-            "product of width {width}"
+            "stage of width {width}"
         );
+        assert!(result.iter().all(|x| (x + 1.).abs() < 1e-11));
     }
 }
 

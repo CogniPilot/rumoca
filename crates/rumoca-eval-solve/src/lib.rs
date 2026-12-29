@@ -8,8 +8,6 @@
 
 // SPEC_0021 file-size exception - split plan: extract external-table access into its own module, leaving this file as the row-evaluation facade; tracked as RDD2/GALEC cleanup debt (SPEC_0021 follow-up).
 
-pub mod model_jacobian;
-
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -54,11 +52,13 @@ pub(crate) use event_messages::{
 };
 #[cfg(feature = "wire-replay")]
 pub mod fmi_wire;
+pub mod model_jacobian;
 #[cfg(feature = "wire-replay")]
 pub mod model_wire;
 pub use errors::EvalSolveError;
 pub use event_observations::{CheckedEventObservationContext, EventObservationAuthority};
 pub mod dense_basis;
+pub mod linalg;
 pub mod linear_solve;
 pub mod nan_trace;
 mod native_tensors;

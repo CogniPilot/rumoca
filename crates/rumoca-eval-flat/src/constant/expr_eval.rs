@@ -11,7 +11,7 @@ use super::range_eval::eval_range;
 use super::value::Value;
 use super::{
     BuiltinFunction, EvalLimits, Expression, Function, Literal, OpBinary, OpUnary, Subscript,
-    eval_builtin, function_eval, is_builtin,
+    eval_builtin, function_eval,
 };
 
 /// Evaluate a flat expression to a constant value.
@@ -288,27 +288,16 @@ fn eval_fn_call(
     ctx: &dyn EvalEnvironment,
     span: Span,
 ) -> Result<function_eval::Held, EvalError> {
-    if let Some(func) = ctx.resolved_function(call) {
-        return eval_user_function(func, args, ctx, span);
+    match function_eval::call_target(call, ctx, span)? {
+        function_eval::CallTarget::User(func) => eval_user_function(func, args, ctx, span),
+        function_eval::CallTarget::Builtin(name) => {
+            let arg_values: Vec<Value> = args
+                .iter()
+                .map(|a| eval_expr_with_span(a, ctx, span))
+                .collect::<Result<_, _>>()?;
+            eval_builtin(name, &arg_values, span).map(Into::into)
+        }
     }
-    let name = call.as_str();
-    if call.resolved_function().is_some() && is_builtin(name) {
-        return Err(super::builtins::unheld_resolved_call(name, span));
-    }
-    if is_builtin(name) {
-        let arg_values: Vec<Value> = args
-            .iter()
-            .map(|a| eval_expr_with_span(a, ctx, span))
-            .collect::<Result<_, _>>()?;
-        return eval_builtin(name, &arg_values, span).map(Into::into);
-    }
-    if let Some(func) = ctx.get_function(name) {
-        return eval_user_function(func, args, ctx, span);
-    }
-    Err(EvalError::not_constant(
-        format!("unknown function: {}", name),
-        span,
-    ))
 }
 
 /// Evaluate a user-defined function.
@@ -318,7 +307,7 @@ fn eval_user_function(
     ctx: &dyn EvalEnvironment,
     span: Span,
 ) -> Result<function_eval::Held, EvalError> {
-    // Impure/external refusal lives in eval_function_with_call_args, the one
+    // Impure/external refusal lives in evaluate_outputs, the one
     // entrance every call path shares.
     let mut call_args = Vec::with_capacity(args.len());
     for arg in args {
@@ -331,14 +320,8 @@ fn eval_user_function(
             value: eval_held(value, ctx, span)?,
         });
     }
-    function_eval::eval_function_with_call_args(
-        func,
-        call_args,
-        ctx,
-        &EvalLimits::default(),
-        0,
-        span,
-    )
+    function_eval::evaluate_outputs(func, call_args, ctx, &EvalLimits::default(), 0, span)?
+        .first(span)
 }
 
 fn named_function_call_arg(expr: &Expression) -> Option<(&str, &Expression)> {

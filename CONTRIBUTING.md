@@ -56,6 +56,7 @@ The canonical top-level command groups are:
 - `cargo xtask verify full` for the full local/CI verification suite
 - `cargo xtask verify quick` for lint, MSL parity, the pinned corpus, architecture gates, and workspace tests
 - `cargo xtask verify ...` for local and CI verification gates
+- `cargo xtask verify solver-benchmark` for integrators or `cargo xtask verify solver-benchmark --linear-algebra` for [dense and sparse solver comparisons](infra/benchmarks/solvers/README.md)
 - `cargo xtask verify neural-benchmark` for opt-in [neural network comparisons](infra/benchmarks/neural_networks/README.md), and `cargo xtask verify estimator-sources` for [native estimator fixtures](infra/benchmarks/estimation/README.md)
 - `cargo xtask vscode ...` for VS Code extension workflows
 - `cargo xtask playground ...` for browser playground workflows

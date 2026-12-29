@@ -19,7 +19,9 @@ const CERTIFIED_SLOTS: &[usize] = &[0];
 
 impl ParameterScaledCycle {
     fn new(retains: bool) -> Self {
-        let expected = DVector::from_fn(DIMENSION, |row, _| 1.0 + row as f64 / 8.0);
+        let expected = (0..DIMENSION)
+            .map(|row| 1.0 + row as f64 / 8.0)
+            .collect::<Vec<_>>();
         Self {
             cycle: CyclicAffine::new(&[], &expected),
             retains,
@@ -95,7 +97,7 @@ impl ImplicitProjectionModel for ParameterScaledCycle {
         &self,
         block: usize,
         system: ScaledNewtonSystem<'_>,
-        out: &mut DVector<f64>,
+        out: &mut Vec<f64>,
     ) -> Option<()> {
         if let Some(revision) = system.revision {
             let mut seen = self.revisions.borrow_mut();

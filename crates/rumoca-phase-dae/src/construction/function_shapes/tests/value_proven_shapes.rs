@@ -407,6 +407,36 @@ fn msl_inertia_diagonal_proves_a_compact_square_shape() {
 }
 
 #[test]
+fn runtime_subscript_uses_its_proven_result_shape_without_evaluating_its_value() {
+    let mut sources = SourceMap::new();
+    let source = sources.add("index_shape.mo", "A[:,choose(A)]");
+    let span = Span::from_offsets(source, 0, 14);
+    let mut values = ShapeEnvironment::with_capacity(1);
+    values.insert(VarName::new("A"), vec![3, 4]);
+    let index = Expression::FunctionCall {
+        name: Reference::new("choose"),
+        args: vec![var_ref("A", span)],
+        is_constructor: false,
+        span,
+    };
+    let selection = Expression::Index {
+        base: Box::new(var_ref("A", span)),
+        subscripts: vec![
+            Subscript::colon(span),
+            Subscript::expr(Box::new(index), span),
+        ],
+        span,
+    };
+    for (result, expected) in [(vec![], vec![3]), (vec![2], vec![3, 2])] {
+        let shape = expression_shape(&selection, &values, &mut |_, _, _, _, _| {
+            Ok::<_, ToDaeError>(FunctionValueShape::Fixed(result.clone()))
+        });
+        assert_eq!(shape.unwrap(), expected);
+    }
+    assert!(expression_shape(&selection, &values, &mut reject_shape_call).is_err());
+}
+
+#[test]
 fn outer_product_preserves_unequal_vector_extents_in_source_order() {
     let mut sources = SourceMap::new();
     let source = sources.add("outer_product_shape.mo", "outerProduct(x,y)");

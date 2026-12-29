@@ -11,7 +11,7 @@ package FusedKinematics "Floating hinge tree with explicit quaternion rounding o
     input Real q[4];
     output Real square;
   algorithm
-    square := fma(q[4],q[4],fma(q[3],q[3],fma(q[1],q[1],q[2]*q[2])));
+    square := Rumoca.LinearAlgebra.FusedProducts.dot4(q,q);
     assert(square > 0, "Invalid free-joint orientation");
   end normSquared;
 
@@ -28,7 +28,7 @@ package FusedKinematics "Floating hinge tree with explicit quaternion rounding o
   end product;
 
   function floatingStep "Translate in world axes, rotate by the local angular velocity and advance hinges"
-    replaceable function inverseRoot = Rumoca.MultiBodyLie.ColumnCholesky.inverseSquareRoot;
+    replaceable function inverseRoot = Rumoca.LinearAlgebra.ColumnCholesky.inverseSquareRoot;
     input Real q[:], v[size(q,1)-1], step;
     output Real advanced[size(q,1)];
   protected

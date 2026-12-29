@@ -5,8 +5,8 @@ use std::borrow::Cow;
 use rumoca_core::Function;
 use rustc_hash::FxHashMap;
 
+use crate::constant::TranslationInventory;
 use crate::constant::{DeferredParameterSource, EvalContext, EvalEnvironment, Value};
-use rumoca_core::resource_roots::ResourceRoots;
 
 use super::ParamEvalContext;
 use super::enum_identity::EnumCanonicalizer;
@@ -35,9 +35,9 @@ impl<'a> BorrowedContext<'a> {
             functions,
             canonicalizer: EnumCanonicalizer::new(parameters.known_enums).with_declared(
                 parameters
-                    .declared_enums
+                    .translation
                     .into_iter()
-                    .flat_map(|declared| declared.literals.keys().map(String::as_str)),
+                    .flat_map(TranslationInventory::paths),
             ),
         }
     }
@@ -89,15 +89,7 @@ impl EvalEnvironment for BorrowedContext<'_> {
     fn get_enum(&self, name: &str) -> Option<&(String, String)> {
         self.literals
             .get_enum(name)
-            .or_else(|| self.parameters.declared_enums?.literals.get(name))
-    }
-
-    fn enumeration_type(&self, declaration: rumoca_core::DefId) -> Option<&str> {
-        self.parameters
-            .declared_enums?
-            .types
-            .get(&declaration)
-            .map(String::as_str)
+            .or_else(|| self.translation()?.literal(name))
     }
 
     fn get_function(&self, name: &str) -> Option<&Function> {
@@ -114,7 +106,7 @@ impl EvalEnvironment for BorrowedContext<'_> {
         self.literals.deferred_parameter(name)
     }
 
-    fn translation_resources(&self) -> Option<&ResourceRoots> {
-        self.parameters.resources
+    fn translation(&self) -> Option<&TranslationInventory> {
+        self.parameters.translation
     }
 }

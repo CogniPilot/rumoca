@@ -4,7 +4,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of the 15-hinge Micro
   import Tree = Rumoca.MultiBodyLie.Math;
   import Frames = Rumoca.MultiBodyLie.Frames;
   import Integrator = Rumoca.MultiBodyLie.Integration;
-  import Inertia = Rumoca.MultiBodyLie.TreeInertia;
+  import Inertia = Rumoca.LinearAlgebra.Sparse.TreeLDL;
   import Quat = Rumoca.LieGroups.SO3.Quat;
   import Contact = Rumoca.Collision.PyramidalContact;
 
@@ -17,7 +17,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of the 15-hinge Micro
   constant Integer jawBody = jawJoint + 1;
   constant Integer parent[bodies] = {0,1,2,3,4,5,1,7,8,9,10,1,12,13,14,15};
   constant Integer inertiaEntries = 156 "Six floating coordinates and three five-hinge ancestor chains";
-  constant Integer inertiaParent[dofs] = Inertia.coordinateParents(parent);
+  constant Integer inertiaParent[dofs] = Inertia.expandRoot(parent,6);
   constant Integer inertiaRowStart[dofs+1] = Inertia.rowStarts(inertiaParent);
   constant Integer inertiaColumn[inertiaEntries] = Inertia.columnIndices(inertiaParent,inertiaEntries,inertiaRowStart);
   constant Integer viewerBody[15] = {1,2,3,4,5,6,7,8,9,10,12,13,14,15,16};

@@ -12,15 +12,24 @@ pub use parameter_gathers::BorrowedParameterGathers;
 pub use program::{RegisterOperandPiece, RegisterOperationVersions, RegisterVersionProgram};
 
 use crate::Reg;
-use std::{collections::BTreeMap, ops::Deref, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 
 pub(crate) struct RegisterVersionInventory<T> {
-    pieces: BTreeMap<Reg, RegisterVersionPiece<T>>,
+    pieces: Pieces<T>,
+}
+
+type Version<T> = (Reg, RegisterVersionPiece<T>);
+
+/// A single ordered sequence until a write needs a middle insertion.
+/// Changing the index moves the same disjoint versions and their owners.
+enum Pieces<T> {
+    Ordered(Vec<Version<T>>),
+    Indexed(BTreeMap<Reg, RegisterVersionPiece<T>>),
 }
 impl<T> Default for RegisterVersionInventory<T> {
     fn default() -> Self {
         Self {
-            pieces: BTreeMap::new(),
+            pieces: Pieces::Ordered(Vec::new()),
         }
     }
 }
@@ -43,91 +52,81 @@ impl<T> Clone for RegisterVersionPiece<T> {
 pub(crate) struct RegisterVersionView<T> {
     pub(crate) pieces: Vec<(usize, usize, RegisterVersionPiece<T>)>,
 }
-impl<T> Deref for RegisterVersionInventory<T> {
-    type Target = BTreeMap<Reg, RegisterVersionPiece<T>>;
-    fn deref(&self) -> &Self::Target {
-        &self.pieces
-    }
-}
 impl<T> RegisterVersionInventory<T> {
-    pub(crate) fn install(&mut self, start: Reg, count: usize, family: Arc<T>) {
+    /// Install the complete write and report whether any earlier writer was
+    /// displaced. Admission and operand capture use the same interval decision.
+    pub(crate) fn install(&mut self, start: Reg, count: usize, family: Arc<T>) -> bool {
         if count == 0 {
-            return;
+            return false;
         }
-        let end = u64::from(start) + count as u64;
-        // Splitting a destination retains the exact source family and offset.
-        let first = self
-            .pieces
-            .range(..=start)
-            .next_back()
-            .map_or(start, |(&key, _)| key);
-        let affected: Vec<_> = self
-            .pieces
-            .range(first..)
-            .take_while(|(key, _)| u64::from(**key) < end)
-            .filter(|(_, piece)| piece.end > u64::from(start))
-            .map(|(&key, piece)| (key, piece.clone()))
-            .collect();
-        for (key, piece) in affected {
-            self.pieces.remove(&key);
-            if key < start {
-                self.pieces.insert(
-                    key,
-                    RegisterVersionPiece {
-                        end: u64::from(start),
-                        ..piece.clone()
-                    },
-                );
-            }
-            if piece.end > end {
-                let offset = piece.offset + (end - u64::from(key)) as usize;
-                self.pieces
-                    .insert(end as Reg, RegisterVersionPiece { offset, ..piece });
-            }
+        let piece = RegisterVersionPiece {
+            end: u64::from(start) + count as u64,
+            offset: 0,
+            family,
+        };
+        let ordered = match &mut self.pieces {
+            Pieces::Indexed(pieces) => return install_indexed(pieces, start, piece),
+            Pieces::Ordered(ordered) => ordered,
+        };
+        if ordered
+            .last()
+            .is_none_or(|(_, p)| p.end <= u64::from(start))
+        {
+            ordered.push((start, piece));
+            return false;
         }
-        self.pieces.insert(
-            start,
-            RegisterVersionPiece {
-                end,
-                offset: 0,
-                family,
-            },
-        );
+        let index = first_reaching(ordered, start);
+        if let Some((key, old)) = ordered.get_mut(index)
+            && *key == start
+            && old.end == piece.end
+        {
+            *old = piece;
+            return true;
+        }
+        // A left-to-right update can keep splitting the final range without
+        // moving any preceding piece. The gap before that range is excluded.
+        if ordered.last().is_some_and(|(key, _)| *key <= start) {
+            let (replaced, patch) = replacement(start, piece, ordered.pop());
+            ordered.extend(patch.into_iter().flatten());
+            return replaced;
+        }
+        let mut indexed = std::mem::take(ordered).into_iter().collect();
+        let replaced = install_indexed(&mut indexed, start, piece);
+        self.pieces = Pieces::Indexed(indexed);
+        replaced
     }
+
+    /// Iterate in register order starting at the first piece that could
+    /// cover any part of the requested suffix.
+    pub(crate) fn iter_from(
+        &self,
+        start: Reg,
+    ) -> impl Iterator<Item = (&Reg, &RegisterVersionPiece<T>)> {
+        let (ordered, indexed) = match &self.pieces {
+            Pieces::Ordered(sequence) => (&sequence[first_reaching(sequence, start)..], None),
+            Pieces::Indexed(pieces) => (&[][..], Some(pieces.range(first_key(pieces, start)..))),
+        };
+        ordered
+            .iter()
+            .map(|(k, p)| (k, p))
+            .chain(indexed.into_iter().flatten())
+    }
+
+    pub(crate) fn at(&self, register: Reg) -> Option<(&T, usize)> {
+        let (&start, piece) = self.iter_from(register).next()?;
+        let index = register.checked_sub(start)?;
+        Some((&piece.family, piece.offset + index as usize))
+    }
+
     pub(crate) fn view(&self, start: Reg, count: usize) -> Option<RegisterVersionView<T>> {
-        let end = u64::from(start).checked_add(u64::try_from(count).ok()?)?;
-        if end > u64::from(Reg::MAX) + 1 {
-            return None;
-        }
-        let mut cursor = u64::from(start);
-        let mut pieces = Vec::new();
-        while cursor < end {
-            let (&key, piece) = self.pieces.range(..=cursor as Reg).next_back()?;
-            if piece.end <= cursor {
-                return None;
-            }
-            let limit = piece.end.min(end);
-            let offset = piece.offset + (cursor - u64::from(key)) as usize;
-            pieces.push((
-                (cursor - u64::from(start)) as usize,
-                (limit - u64::from(start)) as usize,
-                RegisterVersionPiece {
-                    offset,
-                    ..piece.clone()
-                },
-            ));
-            cursor = limit;
-        }
-        Some(RegisterVersionView { pieces })
+        self.strided_view(start, count, 1, 1)
     }
+
     pub(crate) fn first_missing(&self, start: Reg, count: usize) -> Reg {
         let end = u64::from(start) + count as u64;
         let mut cursor = u64::from(start);
-        while cursor < end {
-            let Some((_, piece)) = self.pieces.range(..=cursor as Reg).next_back() else {
-                break;
-            };
-            if piece.end <= cursor {
+        for (&key, piece) in self.iter_from(start) {
+            if u64::from(key) > cursor || cursor >= end {
                 break;
             }
             cursor = piece.end.min(end);
@@ -152,21 +151,12 @@ impl<T> RegisterVersionInventory<T> {
         if end > u64::from(Reg::MAX) + 1 {
             return None;
         }
-        let first = self
-            .pieces
-            .range(..=start)
-            .next_back()
-            .map_or(start, |(&key, _)| key);
         let mut pieces = Vec::new();
         let mut cursor = 0;
         for (&key, piece) in self
-            .pieces
-            .range(first..)
+            .iter_from(start)
             .take_while(|(key, _)| u64::from(**key) < end)
         {
-            if piece.end <= u64::from(start) {
-                continue;
-            }
             let low = u64::from(key).max(u64::from(start)) - u64::from(start);
             let high = piece.end.min(end) - u64::from(start);
             if selected_gap(cursor, low as usize, stride, lanes) {
@@ -188,6 +178,67 @@ impl<T> RegisterVersionInventory<T> {
         Some(RegisterVersionView { pieces })
     }
 }
+
+/// One entry per written range. A compact tensor, gap or high register
+/// never allocates one slot per covered or skipped coordinate.
+fn first_reaching<T>(pieces: &[Version<T>], start: Reg) -> usize {
+    let index = start as usize;
+    if pieces.get(index).is_some_and(|(key, _)| *key == start) {
+        return index;
+    }
+    pieces.partition_point(|(_, p)| p.end <= u64::from(start))
+}
+
+fn first_key<T>(pieces: &BTreeMap<Reg, RegisterVersionPiece<T>>, start: Reg) -> Reg {
+    pieces
+        .range(..start)
+        .next_back()
+        .filter(|(_, p)| p.end > u64::from(start))
+        .map_or(start, |(&key, _)| key)
+}
+
+fn install_indexed<T>(
+    pieces: &mut BTreeMap<Reg, RegisterVersionPiece<T>>,
+    start: Reg,
+    write: RegisterVersionPiece<T>,
+) -> bool {
+    let first = first_key(pieces, start);
+    let last = (write.end - 1) as Reg;
+    let removed = pieces.extract_if(first..=last, |_, _| true);
+    let (replaced, patch) = replacement(start, write, removed);
+    pieces.extend(patch.into_iter().flatten());
+    replaced
+}
+
+/// Keep precisely the two possible exterior fragments, preserving the
+/// original family's offset on the right. A captured view owns its versions.
+fn replacement<T>(
+    start: Reg,
+    write: RegisterVersionPiece<T>,
+    removed: impl IntoIterator<Item = Version<T>>,
+) -> (bool, [Option<Version<T>>; 3]) {
+    let mut overlap = false;
+    let mut left = None;
+    let mut right = None;
+    for (key, piece) in removed {
+        overlap = true;
+        if key < start {
+            left = Some((
+                key,
+                RegisterVersionPiece {
+                    end: u64::from(start),
+                    ..piece.clone()
+                },
+            ));
+        }
+        if piece.end > write.end {
+            let offset = piece.offset + (write.end - u64::from(key)) as usize;
+            right = Some((write.end as Reg, RegisterVersionPiece { offset, ..piece }));
+        }
+    }
+    (overlap, [left, Some((start, write)), right])
+}
+
 fn selected_gap(start: usize, end: usize, stride: usize, lanes: usize) -> bool {
     if start >= end {
         return false;

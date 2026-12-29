@@ -4,10 +4,9 @@
 // https://github.com/sailab-ai/NablaEngine/tree/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine
 within Rumoca.MultiBodyLie;
 package CapsuleLoads "Contact gradients on the accepted sphere and capsule features"
-  import dot3 = Rumoca.MultiBodyLie.RootFrame.dot3;
-  import R = Rumoca.MultiBodyLie.RootFrame;
+  import dot3 = Rumoca.LinearAlgebra.FusedProducts.dot3;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
-  import crossProduct = Rumoca.MultiBodyLie.RootFrame.vectorProduct;
+  import crossProduct = Rumoca.LinearAlgebra.FusedProducts.vectorProduct;
 
   function floorLoad "Pull the accepted plane-capsule contact back to its center and shaft"
     input Real pose[8], frame[13];
@@ -20,11 +19,11 @@ package CapsuleLoads "Contact gradients on the accepted sphere and capsule featu
     load[1:3] := seed[1:3];
     load[3] := seed[3]+fma(-0.5,seed[3],seed[13]);
     load[4:6] := (1-2*endpoint)*pose[7]*load[1:3];
-    beta := sqrt(R.dot3({pose[4],pose[5],0},{pose[4],pose[5],0}));
+    beta := sqrt(dot3({pose[4],pose[5],0},{pose[4],pose[5],0}));
     if pose[7]>0 and beta>=0.5 then
       tangent := frame[7:9];
       total := crossProduct(seed[10:12],frame[4:6])+seed[7:9];
-      along := R.dot3(tangent,total);
+      along := dot3(tangent,total);
       for k in 1:2 loop
         load[k+3] := load[k+3]+fma(-tangent[k],along,total[k])/beta;
       end for;
@@ -107,7 +106,7 @@ package CapsuleLoads "Contact gradients on the accepted sphere and capsule featu
   end sphereSegment;
 
   function movingNormal "Differentiate the common perpendicular of two sliding shafts"
-    replaceable function inverseRoot = Rumoca.MultiBodyLie.ColumnCholesky.inverseSquareRoot;
+    replaceable function inverseRoot = Rumoca.LinearAlgebra.ColumnCholesky.inverseSquareRoot;
     input Real a[3], b[3], w[3], area2, xy[2], radius, witness[13], seed[13];
     input Boolean rotateNormal;
     output Real load[12];

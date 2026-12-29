@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-within Rumoca.MultiBodyLie;
-package TreeInertia "Sparse inertia factorization for parent-ordered generalized coordinates"
-  function coordinateParents
-    input Integer bodyParent[:];
-    input Integer rootDofs(min=1) = 6;
-    output Integer parent[size(bodyParent,1)+rootDofs-1];
+within Rumoca.LinearAlgebra.Sparse;
+package TreeLDL "Leaf-first transpose(L) * D * L on a parent-ordered sparsity pattern"
+  function expandRoot "Expand a root block into a chain of scalar coordinates"
+    input Integer nodeParent[:];
+    input Integer rootWidth(min=1);
+    output Integer parent[size(nodeParent,1)+rootWidth-1];
   algorithm
-    assert(size(bodyParent,1) >= 1 and rootDofs >= 1, "Tree inertia needs a root body and coordinate");
-    assert(bodyParent[1] == 0, "Tree inertia root must have parent zero");
+    assert(size(nodeParent,1) >= 1 and rootWidth >= 1, "The tree needs a root node and a positive root width");
+    assert(nodeParent[1] == 0, "Tree matrix root must have parent zero");
     parent := fill(0,size(parent,1));
-    for i in 2:rootDofs loop
+    for i in 2:rootWidth loop
       parent[i] := i-1;
     end for;
-    for i in 2:size(bodyParent,1) loop
-      assert(bodyParent[i] > 0 and bodyParent[i] < i, "Tree inertia parents must precede their children");
-      parent[rootDofs+i-1] := rootDofs+bodyParent[i]-1;
+    for i in 2:size(nodeParent,1) loop
+      assert(nodeParent[i] > 0 and nodeParent[i] < i, "Tree matrix parents must precede their children");
+      parent[rootWidth+i-1] := rootWidth+nodeParent[i]-1;
     end for;
-  end coordinateParents;
+  end expandRoot;
 
   function rowStarts "One-based offsets for the lower triangle's ancestor chains and diagonals"
     input Integer parent[:];
@@ -26,7 +26,7 @@ package TreeInertia "Sparse inertia factorization for parent-ordered generalized
   algorithm
     start := fill(1,size(start,1));
     for i in 1:size(parent,1) loop
-      assert(parent[i] >= 0 and parent[i] < i, "Inertia coordinates must be parent-ordered");
+      assert(parent[i] >= 0 and parent[i] < i, "Matrix coordinates must be parent-ordered");
       count := if parent[i] == 0 then 1 else 1+start[parent[i]+1]-start[parent[i]];
       start[i+1] := start[i]+count;
     end for;
@@ -41,7 +41,7 @@ package TreeInertia "Sparse inertia factorization for parent-ordered generalized
     Integer coordinate;
     Integer slot;
   algorithm
-    assert(start[size(start,1)] == entries+1, "Tree inertia storage must match the ancestry pattern");
+    assert(start[size(start,1)] == entries+1, "Tree matrix storage must match the ancestry pattern");
     column := fill(1,size(column,1));
     for i in 1:size(parent,1) loop
       coordinate := i;
@@ -61,13 +61,13 @@ package TreeInertia "Sparse inertia factorization for parent-ordered generalized
   protected
     Integer slot;
   algorithm
-    assert(size(start,1) >= 1, "Tree inertia requires a row offset");
+    assert(size(start,1) >= 1, "Tree matrix requires a row offset");
     assert(start[1] == 1 and start[size(start,1)] == entries+1,
-      "Tree inertia storage must match the row offsets");
+      "Tree matrix storage must match the row offsets");
     row := fill(0,entries);
     for i in 1:(size(start,1)-1) loop
       assert(start[i] >= 1 and start[i] < start[i+1] and start[i+1] <= entries+1,
-        "Each tree inertia row must contain its diagonal");
+        "Each tree matrix row must contain its diagonal");
       slot := start[i];
       while slot < start[i+1] loop
         row[slot] := i;
@@ -76,9 +76,9 @@ package TreeInertia "Sparse inertia factorization for parent-ordered generalized
     end for;
   end rowIndices;
 
-  function packLower "Extract a proven tree-pattern mass matrix. All omitted entries must already be zero"
-    input Real mass[:,size(mass,1)];
-    input Integer start[size(mass,1)+1];
+  function packLower "Extract a proven tree-pattern matrix. All omitted entries must already be zero"
+    input Real matrix[:,size(matrix,1)];
+    input Integer start[size(matrix,1)+1];
     input Integer column[:];
     input Boolean symmetrize = false;
     output Real packed[size(column,1)];
@@ -87,11 +87,11 @@ package TreeInertia "Sparse inertia factorization for parent-ordered generalized
     Integer j;
   algorithm
     packed := zeros(size(column,1));
-    for i in 1:size(mass,1) loop
+    for i in 1:size(matrix,1) loop
       slot := start[i];
       while slot < start[i+1] loop
         j := column[slot];
-        packed[slot] := if symmetrize then 0.5*(mass[i,j]+mass[j,i]) else mass[i,j];
+        packed[slot] := if symmetrize then 0.5*(matrix[i,j]+matrix[j,i]) else matrix[i,j];
         slot := slot+1;
       end while;
     end for;
@@ -102,13 +102,13 @@ package TreeInertia "Sparse inertia factorization for parent-ordered generalized
   // Copyright 2021 DeepMind Technologies Limited.
   // https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_core_smooth.c#L1847-L1953
   // https://github.com/google-deepmind/mujoco/blob/b85fdca54f0e0038b804af146a0b4e94199e00d0/src/engine/engine_util_sparse.h#L170-L198
-  function factor "Factor symmetric tree inertia as transpose(L)*D*L"
+  function factor "Factor a symmetric tree matrix as transpose(L)*D*L"
     input Real packed[:];
     input Integer start[:] "One-based ancestry row starts with an end sentinel";
     input Integer column[size(packed,1)];
     output Real lower[size(packed,1)] "Unit lower factor, with D in its stored diagonal slots";
     output Real inverseDiagonal[size(start,1)-1];
-    output Boolean ok "False if an inertia pivot cannot safely be inverted";
+    output Boolean ok "False if a pivot cannot safely be inverted";
   algorithm
     (lower,inverseDiagonal,ok) := factorWithPivotWindow(packed,start,column,1.0e-300,1.0e300);
   end factor;
@@ -129,7 +129,7 @@ package TreeInertia "Sparse inertia factorization for parent-ordered generalized
     Integer slot;
   algorithm
     assert(epsilon >= 2.220446049250313e-16 and epsilon < 1,
-      "Tree inertia requires an epsilon for binary64 or lower precision");
+      "Tree matrix requires an epsilon for binary64 or lower precision");
     lower := zeros(size(packed,1));
     inverseDiagonal := zeros(size(start,1)-1);
     inverseScale := zeros(size(start,1)-1);
@@ -241,7 +241,7 @@ protected
   end factorWithPivotWindow;
 
 public
-  function solveFactored "Reuse the configuration-dependent factor for another generalized effort"
+  function solveFactored "Reuse the factors for a new right-hand side"
     input Real lower[:];
     input Real rhs[:];
     input Real inverseDiagonal[size(rhs,1)];
@@ -289,7 +289,7 @@ public
     end for;
   end solveFactored;
 
-  function solve "Factor and solve one generalized effort"
+  function solve "Factor and solve one right-hand side"
     input Real packed[:];
     input Real rhs[:];
     input Integer start[size(rhs,1)+1];
@@ -312,12 +312,12 @@ public
     output Real solution[size(rhs,1)];
   end SolveChecked;
 
-  function solveChecked "Solve one generalized effort after checking the inertia pivots"
+  function solveChecked "Solve one right-hand side after checking the pivots"
     extends SolveChecked;
   protected
     Boolean accepted;
   algorithm
-    (solution,accepted) := Rumoca.MultiBodyLie.TreeInertia.solve(packed,rhs,start,column);
-    assert(accepted,"Tree inertia factorization failed");
+    (solution,accepted) := solve(packed,rhs,start,column);
+    assert(accepted,"Tree matrix factorization failed");
   end solveChecked;
-end TreeInertia;
+end TreeLDL;

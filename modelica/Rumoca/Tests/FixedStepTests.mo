@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+within Rumoca.Tests;
+model FixedStepTests "Grid clipping and explicit and linearly implicit Euler checks"
+  import F = Rumoca.DifferentialEquations.FixedStep;
+  parameter Real h = 1e-3;
+  Real x[2], qv[2], bounds[2], retained[2];
+  Boolean ok, acceptedSingular;
+equation
+  bounds = F.interval(-1.0e16,1.0,2.0e16);
+  assert(bounds[2] == 1, "A clipped step must end exactly at the requested coordinate");
+  qv = F.cartesian(3,1,-2,0.25);
+  assert(qv[1] == 3.125 and qv[2] == 0.5, "Drift uses the updated velocity");
+  assert(F.linear(1,3,F.fraction(2,3,2.25)) == 1.5, "Check linear interpolation");
+  (x,ok) = F.linearlyImplicit({1,0},{-1e6,1},[-1e6,0;1,-1],h);
+  assert(ok and abs(x[1]-1/(1+1e6*h)) < 1e-14 and
+    abs(x[2]-h/(1+1e6*h)/(1+h)) < 1e-14, "Stiff coupled Euler step");
+  (retained,acceptedSingular) = F.linearlyImplicit({1,2},{1,1},[2,0;0,2],0.5);
+  assert(not acceptedSingular and retained[1] == 1 and retained[2] == 2,
+    "A singular iteration matrix must leave the starting state unchanged");
+end FixedStepTests;

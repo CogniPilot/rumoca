@@ -111,16 +111,25 @@ pub(super) fn whole_array_assignments<'body>(
 ///
 /// MLS §11.2.1 writes the left-hand side as a component reference with
 /// subscripts, so the target's shape is the declared shape with those
-/// subscripts applied. `None` is again "not proven here".
-pub(in crate::construction) fn call_free_target_shape(
+/// subscripts applied. Each surviving declaration axis keeps its position
+/// in that declaration. An index array introduces its own axes instead.
+pub(in crate::construction) fn call_free_target_shape<T>(
     component: &rumoca_core::ComponentReference,
     values: &ShapeEnvironment,
-) -> Option<ValueShape> {
+    project: impl Fn(u32, Option<usize>) -> T,
+) -> Option<Vec<T>> {
     let [target] = component.parts() else {
         return None;
     };
     let declared = values.get(&VarName::new(&target.ident))?.clone();
-    apply_subscripts(declared, &target.subs, values).ok()
+    project_subscripts(
+        declared,
+        &target.subs,
+        values,
+        &mut reject_shape_call,
+        project,
+    )
+    .ok()
 }
 
 /// The result shape of one call, with its arguments shaped in `scope`: the
@@ -164,14 +173,15 @@ pub(super) fn expression_value_shape<E: From<ToDaeError>>(
     expression_shape(expression, values, function_result).map(FunctionValueShape::Fixed)
 }
 
-fn reference_shape(
+fn reference_shape<E: From<ToDaeError>>(
     name: &rumoca_core::Reference,
     subscripts: &[Subscript],
     values: &ShapeEnvironment,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     if let Some(axes) = values.runtime_axes(name.var_name()) {
-        return runtime_selection_shape(axes, subscripts, values, span);
+        return runtime_selection_shape(axes, subscripts, values, function_result, span);
     }
     let unresolved = || ToDaeError::unresolved_reference(name.as_str(), span);
     let shape = if values.is_source_comprehension_binder(name) {
@@ -187,7 +197,7 @@ fn reference_shape(
             .cloned()
             .ok_or_else(unresolved)?
     };
-    apply_subscripts(shape, subscripts, values)
+    apply_subscripts(shape, subscripts, values, function_result)
 }
 
 pub(super) fn expression_shape<E: From<ToDaeError>>(
@@ -200,15 +210,15 @@ pub(super) fn expression_shape<E: From<ToDaeError>>(
         Expression::Literal { .. } => Ok(Vec::new()),
         Expression::VarRef {
             name, subscripts, ..
-        } => reference_shape(name, subscripts, values, span).map_err(E::from),
+        } => reference_shape(name, subscripts, values, function_result, span),
         Expression::Index {
             base, subscripts, ..
         } => {
             if let Some(axes) = values.runtime_expression_axes(base)? {
-                return runtime_selection_shape(&axes, subscripts, values, span).map_err(E::from);
+                return runtime_selection_shape(&axes, subscripts, values, function_result, span);
             }
             let shape = expression_shape(base, values, function_result)?;
-            apply_subscripts(shape, subscripts, values).map_err(E::from)
+            apply_subscripts(shape, subscripts, values, function_result)
         }
         Expression::Unary { rhs, .. } => expression_shape(rhs, values, function_result),
         Expression::Binary { op, lhs, rhs, .. } => {
@@ -326,7 +336,7 @@ fn field_access_shape<E: From<ToDaeError>>(
                     span,
                     "record field projection element",
                 )?);
-                apply_subscripts(projected, subscripts, values).map_err(E::from)
+                apply_subscripts(projected, subscripts, values, function_result)
             }
         };
     }
@@ -1147,12 +1157,13 @@ fn binary_shape(
     }
 }
 
-fn runtime_selection_shape(
+fn runtime_selection_shape<E: From<ToDaeError>>(
     axes: &[ExtentConstraint],
     subscripts: &[Subscript],
     values: &ShapeEnvironment,
+    function_result: &mut FunctionResultShape<'_, E>,
     span: Span,
-) -> Result<ValueShape, ToDaeError> {
+) -> Result<ValueShape, E> {
     let unsupported = || {
         ToDaeError::unsupported_flat(
             "function shape proof",
@@ -1161,30 +1172,46 @@ fn runtime_selection_shape(
         )
     };
     if subscripts.len() != axes.len() {
-        return Err(unsupported());
+        return Err(unsupported().into());
     }
     let mut dimensions = Vec::new();
     for (subscript, axis) in subscripts.iter().zip(axes) {
         match (subscript, axis) {
             (Subscript::Index { .. }, _) => {}
             (Subscript::Expr { expr, .. }, _)
-                if expression_shape(expr, values, &mut reject_shape_call)?.is_empty() => {}
+                if expression_shape(expr, values, function_result)?.is_empty() => {}
             (Subscript::Colon { .. }, ExtentConstraint::Fixed(extent)) => dimensions.push(*extent),
-            _ => return Err(unsupported()),
+            _ => return Err(unsupported().into()),
         }
     }
     Ok(dimensions)
 }
 
-fn apply_subscripts(
+/// MLS §10.5. A scalar subscript removes an axis at any value. A vector
+/// subscript contributes its own extent. In either case the caller's shape
+/// resolver proves the result type without executing the subscript.
+fn apply_subscripts<E: From<ToDaeError>>(
     shape: ValueShape,
     subscripts: &[Subscript],
     values: &ShapeEnvironment,
-) -> Result<ValueShape, ToDaeError> {
-    let mut remaining = shape.into_iter();
+    function_result: &mut FunctionResultShape<'_, E>,
+) -> Result<ValueShape, E> {
+    project_subscripts(shape, subscripts, values, function_result, |extent, _| {
+        extent
+    })
+}
+
+fn project_subscripts<T, E: From<ToDaeError>>(
+    shape: ValueShape,
+    subscripts: &[Subscript],
+    values: &ShapeEnvironment,
+    function_result: &mut FunctionResultShape<'_, E>,
+    project: impl Fn(u32, Option<usize>) -> T,
+) -> Result<Vec<T>, E> {
+    let mut remaining = shape.into_iter().enumerate();
     let mut result = Vec::new();
     for subscript in subscripts {
-        let source_extent = remaining.next().ok_or_else(|| {
+        let (axis, source_extent) = remaining.next().ok_or_else(|| {
             ToDaeError::unsupported_flat(
                 "function shape proof",
                 "subscript count exceeds expression rank",
@@ -1204,14 +1231,14 @@ fn apply_subscripts(
                     ));
                 }
             }
-            Subscript::Colon { .. } => result.push(source_extent),
+            Subscript::Colon { .. } => result.push(project(source_extent, Some(axis))),
             Subscript::Expr { expr, .. } => {
-                let index_shape = expression_shape(expr, values, &mut reject_shape_call)?;
-                result.extend(index_shape);
+                let index_shape = expression_shape(expr, values, function_result)?;
+                result.extend(index_shape.into_iter().map(|extent| project(extent, None)));
             }
         }
     }
-    result.extend(remaining);
+    result.extend(remaining.map(|(axis, extent)| project(extent, Some(axis))));
     Ok(result)
 }
 

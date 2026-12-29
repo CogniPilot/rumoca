@@ -39,9 +39,23 @@ pub(super) fn eval_fn_call_stmt(
         .iter()
         .map(|arg| eval_held(arg, env, eval).map(FunctionCallArg::positional))
         .collect::<Result<_, _>>()?;
-    let result = call_resolved(comp, call_args, eval)?;
-    if !outputs.is_empty() {
-        assign_fn_outputs(outputs, result, env, eval)?;
+    let CallResults(results) = call_resolved(comp, call_args, eval)?;
+    if outputs.len() > results.len() {
+        return Err(EvalError::function_error(
+            format!(
+                "{} output positions for {} results",
+                outputs.len(),
+                results.len()
+            ),
+            span,
+        ));
+    }
+    // MLS §11.2.1.1: after one call, assign in order. Omitted positions
+    // consume their result, and a shorter list drops the trailing results.
+    for (target, value) in outputs.iter().zip(results) {
+        if let Some(target) = target {
+            assign_value(target, value.into(), env, eval)?;
+        }
     }
     Ok(FlowControl::Continue)
 }

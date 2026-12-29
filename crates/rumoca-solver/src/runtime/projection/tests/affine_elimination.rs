@@ -10,8 +10,8 @@ const DIMENSION: usize = 24;
 type ResidualOverride = fn(&[f64], &mut [f64]);
 
 struct CyclicAffine {
-    matrix: DMatrix<f64>,
-    rhs: DVector<f64>,
+    matrix: DenseMatrix,
+    rhs: Vec<f64>,
     plan: solve::AlgebraicProjectionPlan,
     structures: solve::ContinuousStructuralArtifacts,
     full_solves: Cell<usize>,
@@ -21,15 +21,15 @@ struct CyclicAffine {
 }
 
 impl CyclicAffine {
-    fn new(zero_pivots: &[usize], expected: &DVector<f64>) -> Self {
-        let mut matrix = DMatrix::zeros(DIMENSION, DIMENSION);
+    fn new(zero_pivots: &[usize], expected: &[f64]) -> Self {
+        let mut matrix = DenseMatrix::zeros(DIMENSION, DIMENSION);
         for row in 0..DIMENSION - 1 {
             matrix[(row, row)] = if zero_pivots.contains(&row) { 0.0 } else { 1.0 };
             matrix[(row, row + 1)] = -1.0;
         }
         matrix[(DIMENSION - 1, 0)] = 1.0;
         matrix[(DIMENSION - 1, DIMENSION - 1)] = 1.0;
-        let rhs = &matrix * expected;
+        let rhs = matrix.mul_vector(expected);
         let plan = solve::AlgebraicProjectionPlan {
             blocks: (vec![solve::AlgebraicProjectionBlock {
                 rows: (0..DIMENSION).collect(),
@@ -57,8 +57,8 @@ impl CyclicAffine {
     }
 
     fn from_system(
-        matrix: DMatrix<f64>,
-        rhs: DVector<f64>,
+        matrix: DenseMatrix,
+        rhs: Vec<f64>,
         plan: solve::AlgebraicProjectionPlan,
         dependencies: Vec<Vec<usize>>,
     ) -> Self {
@@ -103,8 +103,8 @@ impl CyclicAffine {
 }
 
 fn source_programs(
-    matrix: &DMatrix<f64>,
-    rhs: &DVector<f64>,
+    matrix: &DenseMatrix,
+    rhs: &[f64],
     directional: bool,
     span: rumoca_core::Span,
 ) -> solve::ScalarProgramBlock {
@@ -161,8 +161,9 @@ impl ImplicitProjectionModel for CyclicAffine {
         _: f64,
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
-        let residual = &self.matrix * DVector::from_column_slice(y) - &self.rhs;
-        out.copy_from_slice(residual.as_slice());
+        for ((slot, value), b) in out.iter_mut().zip(self.matrix.mul_vector(y)).zip(&self.rhs) {
+            *slot = value - b;
+        }
         if let Some(evaluate) = self.residual_override {
             evaluate(y, out);
         }
@@ -176,7 +177,7 @@ impl ImplicitProjectionModel for CyclicAffine {
         v: &[f64],
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
-        out.copy_from_slice((&self.matrix * DVector::from_column_slice(v)).as_slice());
+        out.copy_from_slice(&self.matrix.mul_vector(v));
         Ok(())
     }
     fn implicit_target(&self, row: usize) -> Option<solve::ScalarSlot> {
@@ -198,7 +199,7 @@ impl ImplicitProjectionModel for CyclicAffine {
         &self,
         _: usize,
         system: ScaledNewtonSystem<'_>,
-    ) -> Option<DVector<f64>> {
+    ) -> Option<Vec<f64>> {
         self.full_solves.set(self.full_solves.get() + 1);
         scaled_newton_delta(system)
     }
@@ -207,10 +208,10 @@ impl ImplicitProjectionModel for CyclicAffine {
         &self,
         _: usize,
         system: ScaledNewtonSystem<'_>,
-        out: &mut DVector<f64>,
+        out: &mut Vec<f64>,
     ) -> Option<()> {
         if self.invalid_torn_correction {
-            *out = DVector::zeros(DIMENSION);
+            *out = vec![0.0; DIMENSION];
             return Some(());
         }
         scaled_newton_delta_with_tearing(
@@ -223,7 +224,9 @@ impl ImplicitProjectionModel for CyclicAffine {
 }
 
 fn project_cycle(zero_pivots: &[usize]) -> CyclicAffine {
-    let expected = DVector::from_fn(DIMENSION, |row, _| 1.0 + row as f64 / 8.0);
+    let expected = (0..DIMENSION)
+        .map(|row| 1.0 + row as f64 / 8.0)
+        .collect::<Vec<_>>();
     let model = CyclicAffine::new(zero_pivots, &expected);
     let mut y = vec![-10.0; DIMENSION];
     project_algebraics_with_plan_certified(

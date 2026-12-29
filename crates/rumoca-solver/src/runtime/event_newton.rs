@@ -1,4 +1,4 @@
-use nalgebra::{DMatrix, DVector};
+use rumoca_eval_solve::linalg::DenseMatrix;
 
 use super::solve_ops::RuntimeSolveError;
 
@@ -141,9 +141,9 @@ fn eval_finite_residual<M: CoupledEventNewtonModel>(
 fn exact_jacobian<M: CoupledEventNewtonModel>(
     model: &M,
     unknowns: &[f64],
-) -> Result<DMatrix<f64>, RuntimeSolveError> {
+) -> Result<DenseMatrix, RuntimeSolveError> {
     let count = unknowns.len();
-    let mut jacobian = DMatrix::zeros(count, count);
+    let mut jacobian = DenseMatrix::zeros(count, count);
     let mut direction = vec![0.0; count];
     let mut column_values = vec![0.0; count];
     for column in 0..count {
@@ -155,13 +155,13 @@ fn exact_jacobian<M: CoupledEventNewtonModel>(
                 "Jacobian evaluation produced a non-finite value",
             ));
         }
-        jacobian.set_column(column, &DVector::from_column_slice(&column_values));
+        jacobian.column_mut(column).copy_from_slice(&column_values);
     }
     Ok(jacobian)
 }
 
 fn jacobian_row_scales(
-    jacobian: &DMatrix<f64>,
+    jacobian: &DenseMatrix,
     variable_scales: &[f64],
     fallback_scales: &[f64],
 ) -> Vec<f64> {
@@ -185,37 +185,35 @@ fn jacobian_row_scales(
 }
 
 fn scaled_newton_delta(
-    jacobian: &DMatrix<f64>,
+    jacobian: &DenseMatrix,
     residual: &[f64],
     row_scales: &[f64],
     variable_scales: &[f64],
     tolerance: f64,
-) -> Option<DVector<f64>> {
+) -> Option<Vec<f64>> {
     let mut scaled_jacobian = jacobian.clone();
     for row in 0..scaled_jacobian.nrows() {
         for column in 0..scaled_jacobian.ncols() {
             scaled_jacobian[(row, column)] *= variable_scales[column] / row_scales[row];
         }
     }
-    let rhs = DVector::from_iterator(
-        residual.len(),
-        residual
-            .iter()
-            .zip(row_scales)
-            .map(|(value, scale)| -value / scale),
-    );
+    let rhs = residual
+        .iter()
+        .zip(row_scales)
+        .map(|(value, scale)| -value / scale)
+        .collect::<Vec<_>>();
     let scaled_delta = scaled_jacobian
         .clone()
         .lu()
         .solve(&rhs)
-        .or_else(|| scaled_jacobian.svd(true, true).solve(&rhs, tolerance).ok())?;
-    Some(DVector::from_iterator(
-        scaled_delta.len(),
+        .or_else(|| scaled_jacobian.least_squares(&rhs, tolerance))?;
+    Some(
         scaled_delta
             .iter()
             .zip(variable_scales)
-            .map(|(value, scale)| value * scale),
-    ))
+            .map(|(value, scale)| value * scale)
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn accept_newton_delta<M: CoupledEventNewtonModel>(

@@ -151,6 +151,60 @@ jobs:
       - name: Test CI scripts
         run: node --test .github/scripts/*.test.mjs
 
+  linear-algebra-benchmark:
+    if: github.event.action != 'closed' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    name: Linear algebra benchmark
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      REPORT_DIR: target/bench/solvers/linear-algebra
+      BENCH_MANIFEST: infra/benchmarks/solvers/linear-algebra/Cargo.toml
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          persist-credentials: false
+
+      - name: Verify source checkout identity
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$CI_SOURCE_SHA"
+          printf 'source=%s workflow=%s tree=%s\n' "$CI_SOURCE_SHA" "$CI_WORKFLOW_SHA" "$(git rev-parse HEAD^{tree})"
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy
+          rustc -Vv
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linear-algebra
+          workspaces: |
+            . -> target
+            infra/benchmarks/solvers/linear-algebra -> ../../../../target/bench/solvers/linear-algebra/build
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Check the independent benchmark
+        run: |
+          cargo fmt --manifest-path "$BENCH_MANIFEST" -- --check
+          cargo clippy --release --locked --manifest-path "$BENCH_MANIFEST" --target-dir "$REPORT_DIR/build" --all-targets --no-deps -- -D warnings
+          cargo test --release --locked --manifest-path "$BENCH_MANIFEST" --target-dir "$REPORT_DIR/build"
+
+      - name: Compare Rumoca with Faer and nalgebra
+        run: |
+          cargo xtask verify solver-benchmark --linear-algebra --rounds 6
+          cat "$REPORT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain linear algebra timings and accuracy
+        uses: actions/upload-artifact@v6
+        with:
+          name: linear-algebra-benchmark
+          if-no-files-found: error
+          path: |
+            ${{ env.REPORT_DIR }}/summary.md
+            ${{ env.REPORT_DIR }}/report.json
+
   lint:
     if: github.event.action != 'closed'
     name: Lint
@@ -3102,9 +3156,7 @@ jobs:
         # BOTH packages compile Modelica and emit code from every IR
         # (AST/flat/DAE/solve). The only difference is the bundled solver
         # RUNTIME for in-package simulation:
-        #   full-web -> @cognipilot/rumoca       (+ rk45 runtime; browser-safe —
-        #                                          bdf is excluded, it pulls a
-        #                                          non-browser-safe relaxed-SIMD graph)
+        #   full-web -> @cognipilot/rumoca       (embedded RK45, on-demand BDF addon)
         #   core     -> @cognipilot/rumoca-core  (no bundled solver — bring your own)
         variant: [full-web, core]
     env:

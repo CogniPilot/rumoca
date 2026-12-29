@@ -2,13 +2,12 @@
 
 use std::borrow::Cow;
 
-use rumoca_core::resource_roots::ResourceRoots;
 use rumoca_core::{
     BuiltinFunction, Expression, ExpressionRewriter, ExpressionVisitor, FallibleExpressionRewriter,
     Function, InstanceId, Literal, Reference, Span, Subscript, Variability,
 };
+use rumoca_eval_flat::constant::TranslationInventory;
 use rumoca_eval_flat::constant::{DeferredParameterSource, EvalEnvironment, Value, eval_expr};
-use rumoca_eval_flat::phase_constant::DeclaredEnumerationLiterals;
 use rumoca_ir_flat as flat;
 
 use crate::Context;
@@ -21,11 +20,7 @@ pub(crate) fn fold_invariant_bindings(
     flat: &mut flat::Model,
     ctx: &Context,
 ) -> Result<(), crate::FlattenError> {
-    let mut evaluator = BindingEvaluator::new(
-        flat,
-        &ctx.resource_roots,
-        &ctx.declared_enumeration_literals,
-    );
+    let mut evaluator = BindingEvaluator::new(flat, ctx);
     for variable in flat.variables.values() {
         evaluator.value(variable.instance_id);
     }
@@ -40,7 +35,6 @@ pub(crate) fn fold_invariant_bindings(
         })
         .collect::<Vec<_>>();
     let mut specialized = evaluator.specialized;
-    let values = evaluator.values;
     let string_bound = evaluator.string_bound;
     for variable in flat.variables.values_mut() {
         // Its value is fixed here, so it is not tunable either: setting it
@@ -51,32 +45,23 @@ pub(crate) fn fold_invariant_bindings(
         let Some(binding) = variable.binding.as_ref() else {
             continue;
         };
-        let folded = values
-            .get(&variable.instance_id)
-            .and_then(Option::as_ref)
-            .and_then(|value| value.to_expression(binding.span()?))
-            .or_else(|| specialized.remove(&variable.instance_id));
-        if folded.is_none() {
+        let Some(folded) = specialized.remove(&variable.instance_id) else {
             continue;
-        }
+        };
         // A start value that restates the binding is the same value.
         if variable
             .start
             .as_ref()
             .is_some_and(|start| start.semantically_eq_ignoring_spans(binding))
         {
-            variable.start.clone_from(&folded);
+            variable.start = Some(folded.clone());
         }
-        variable.binding = folded;
+        variable.binding = Some(folded);
     }
     for (index, residual) in initial {
         flat.initial_equations[index].residual = residual;
     }
-    let inventory = FunctionInventory {
-        flat,
-        resources: &ctx.resource_roots,
-        enumeration_literals: &ctx.declared_enumeration_literals,
-    };
+    let inventory = FunctionInventory::new(flat, ctx);
     let decided = initial_algorithms::decide_string_initial_algorithms(flat, &inventory)?;
     initial_algorithms::apply(flat, decided);
     Ok(())
@@ -101,12 +86,12 @@ impl ExpressionRewriter for FixedStringOperations<'_, '_> {
         if let Expression::FunctionCall { name, .. } = expr
             && let Some(function) = self.evaluator.functions.resolved_function(name)
             && function.body_is_pure()
-            && matches!(function.outputs.as_slice(), [output] if output.dimensions().is_empty())
+            // MLS §12.4.3: a call in expression position selects its first result.
+            && matches!(function.outputs.as_slice(), [output, ..] if output.dimensions().is_empty())
             && self.evaluator.reads_string_value(expr)
             && let Ok(closed) = self.evaluator.rewrite_expression(expr)
             && let Ok(value) = eval_expr(&closed, &self.evaluator.functions)
-            && is_foldable(&value, true)
-            && let Some(result) = expr.span().and_then(|span| value.to_expression(span))
+            && let Some(result) = expr.span().and_then(|span| self.evaluator.functions.binding(&value, span, true))
         {
             self.changed = true;
             return result;
@@ -126,7 +111,8 @@ struct BindingEvaluator<'a> {
     functions: FunctionInventory<'a>,
     // None also marks an evaluation in progress, so cyclic bindings cannot fold.
     values: FxHashMap<InstanceId, Option<Value>>,
-    // A specialized binding is still an expression, never a proven value.
+    // Replacements include expressions that still read tunable parameters.
+    // Only the separate value cache authorizes transitive substitution.
     specialized: FxHashMap<InstanceId, Expression>,
     /// Non-String parameters evaluated here only because their binding reads
     /// a String's value.
@@ -134,11 +120,7 @@ struct BindingEvaluator<'a> {
 }
 
 impl<'a> BindingEvaluator<'a> {
-    fn new(
-        flat: &'a flat::Model,
-        resources: &'a ResourceRoots,
-        enumeration_literals: &'a DeclaredEnumerationLiterals,
-    ) -> Self {
+    fn new(flat: &'a flat::Model, ctx: &'a Context) -> Self {
         let mut variables = FxHashMap::default();
         for variable in flat.variables.values() {
             variables
@@ -149,11 +131,7 @@ impl<'a> BindingEvaluator<'a> {
         Self {
             flat,
             variables,
-            functions: FunctionInventory {
-                flat,
-                resources,
-                enumeration_literals,
-            },
+            functions: FunctionInventory::new(flat, ctx),
             values: FxHashMap::default(),
             specialized: FxHashMap::default(),
             string_bound: rustc_hash::FxHashSet::default(),
@@ -198,14 +176,17 @@ impl<'a> BindingEvaluator<'a> {
         if !variable.dims.is_empty() && !self.reads_string(binding) {
             return None;
         }
-        let Ok(binding) = self.rewrite_expression(binding) else {
+        let Ok(closed) = self.rewrite_expression(binding) else {
             if reads_string_value && let Some(replacement) = self.specialize_strings(binding) {
                 self.specialized.insert(id, replacement);
             }
             return None;
         };
-        let value = eval_expr(&binding, &self.functions).ok()?;
-        let value = is_foldable(&value, variable.dims.is_empty()).then_some(value)?;
+        let value = eval_expr(&closed, &self.functions).ok()?;
+        let replacement =
+            self.functions
+                .binding(&value, binding.span()?, variable.dims.is_empty())?;
+        self.specialized.insert(id, replacement);
         if string_bound {
             self.string_bound.insert(id);
         }
@@ -306,15 +287,15 @@ impl<'a> BindingEvaluator<'a> {
     }
 }
 
-/// A scalar folds to its literal; an array folds when every element is one.
+/// Fold finite scalar values and arrays of representable elements.
 fn is_foldable(value: &Value, scalar: bool) -> bool {
     match value {
         Value::Real(value) => value.is_finite(),
-        Value::Integer(_) | Value::Bool(_) | Value::String(_) => true,
+        Value::Integer(_) | Value::Bool(_) | Value::String(_) | Value::Enum(..) => true,
         Value::Array(elements) => {
             !scalar && elements.iter().all(|element| is_foldable(element, false))
         }
-        Value::Enum(..) | Value::Record(_) => false,
+        Value::Record(_) => false,
     }
 }
 
@@ -393,7 +374,7 @@ impl FallibleExpressionRewriter for BindingEvaluator<'_> {
             return Err(());
         }
         let value = self.reference_value(id, subscripts).ok_or(())?;
-        value.to_expression(span).ok_or(())
+        self.functions.binding(&value, span, false).ok_or(())
     }
 }
 
@@ -401,8 +382,23 @@ impl FallibleExpressionRewriter for BindingEvaluator<'_> {
 /// Function locals and recursion remain owned by the constant interpreter.
 struct FunctionInventory<'a> {
     flat: &'a flat::Model,
-    resources: &'a ResourceRoots,
-    enumeration_literals: &'a DeclaredEnumerationLiterals,
+    translation: &'a TranslationInventory,
+}
+
+impl<'a> FunctionInventory<'a> {
+    fn new(flat: &'a flat::Model, ctx: &'a Context) -> Self {
+        Self {
+            flat,
+            translation: &ctx.translation,
+        }
+    }
+
+    fn binding(&self, value: &Value, span: Span, scalar: bool) -> Option<Expression> {
+        if !is_foldable(value, scalar) {
+            return None;
+        }
+        value.to_expression_with_enums(span, Some(self.translation))
+    }
 }
 
 impl EvalEnvironment for FunctionInventory<'_> {
@@ -412,17 +408,6 @@ impl EvalEnvironment for FunctionInventory<'_> {
 
     fn get_value(&self, _name: &str) -> Option<Cow<'_, Value>> {
         None
-    }
-
-    fn get_enum(&self, name: &str) -> Option<&(String, String)> {
-        self.enumeration_literals.literals.get(name)
-    }
-
-    fn enumeration_type(&self, declaration: rumoca_core::DefId) -> Option<&str> {
-        self.enumeration_literals
-            .types
-            .get(&declaration)
-            .map(String::as_str)
     }
 
     fn get_function(&self, name: &str) -> Option<&Function> {
@@ -448,11 +433,7 @@ impl EvalEnvironment for FunctionInventory<'_> {
         None
     }
 
-    fn predefined_types(&self) -> Option<flat::PredefinedTypeIds> {
-        Some(self.flat.predefined_types)
-    }
-
-    fn translation_resources(&self) -> Option<&ResourceRoots> {
-        Some(self.resources)
+    fn translation(&self) -> Option<&TranslationInventory> {
+        Some(self.translation)
     }
 }

@@ -9,8 +9,10 @@ use super::*;
 use crate::runtime::projection::affine::Revision;
 use rumoca_eval_solve::projection_policy::torn_promotion_capacity;
 
-fn expected() -> DVector<f64> {
-    DVector::from_fn(DIMENSION, |row, _| 1.0 + row as f64 / 8.0)
+fn expected() -> Vec<f64> {
+    (0..DIMENSION)
+        .map(|row| 1.0 + row as f64 / 8.0)
+        .collect::<Vec<_>>()
 }
 
 fn row_scales() -> Vec<f64> {
@@ -23,23 +25,24 @@ fn variable_scales() -> Vec<f64> {
 
 /// The torn and the full-system scaled Newton deltas of `matrix` from the
 /// origin toward `expected`, with the reduced size the torn solve used.
-fn torn_delta(
-    model: &CyclicAffine,
-    matrix: &DMatrix<f64>,
-) -> (Option<DVector<f64>>, Option<usize>) {
+fn torn_delta(model: &CyclicAffine, matrix: &DenseMatrix) -> (Option<Vec<f64>>, Option<usize>) {
     torn_delta_from(model, matrix, &BlockJacobian::dense(matrix.clone()))
 }
 
 /// [`torn_delta`] with `jacobian` holding `matrix` in a storage of its own.
 fn torn_delta_from(
     model: &CyclicAffine,
-    matrix: &DMatrix<f64>,
+    matrix: &DenseMatrix,
     jacobian: &BlockJacobian,
-) -> (Option<DVector<f64>>, Option<usize>) {
+) -> (Option<Vec<f64>>, Option<usize>) {
     let layout = model.structures.algebraic_projection()[0]
         .affine_elimination()
         .unwrap();
-    let residual = -(matrix * expected());
+    let residual = matrix
+        .mul_vector(&expected())
+        .into_iter()
+        .map(|v| -v)
+        .collect::<Vec<_>>();
     let delta = scaled_newton_delta_with_tearing(
         ScaledNewtonSystem {
             revision: None,
@@ -56,11 +59,15 @@ fn torn_delta_from(
     (delta, model.cache.borrow().torn_reduced_size())
 }
 
-fn full_delta(model: &CyclicAffine, matrix: &DMatrix<f64>) -> DVector<f64> {
+fn full_delta(model: &CyclicAffine, matrix: &DenseMatrix) -> Vec<f64> {
     let layout = model.structures.algebraic_projection()[0]
         .affine_elimination()
         .unwrap();
-    let residual = -(matrix * expected());
+    let residual = matrix
+        .mul_vector(&expected())
+        .into_iter()
+        .map(|v| -v)
+        .collect::<Vec<_>>();
     scaled_newton_delta(ScaledNewtonSystem {
         revision: None,
         jacobian: &BlockJacobian::dense(matrix.clone()),
@@ -74,7 +81,7 @@ fn full_delta(model: &CyclicAffine, matrix: &DMatrix<f64>) -> DVector<f64> {
 }
 
 /// Per-coordinate differential bound against the full-system fallback.
-fn assert_matches_fallback(label: &str, torn: &DVector<f64>, full: &DVector<f64>) {
+fn assert_matches_fallback(label: &str, torn: &[f64], full: &[f64]) {
     let scales = variable_scales();
     for (index, (a, b)) in torn.iter().zip(full.iter()).enumerate() {
         let bound = 1e-9 * a.abs().max(scales[index]);
@@ -85,7 +92,7 @@ fn assert_matches_fallback(label: &str, torn: &DVector<f64>, full: &DVector<f64>
     }
 }
 
-fn cycle_with_diagonal(pivots: &[(usize, f64)]) -> (CyclicAffine, DMatrix<f64>) {
+fn cycle_with_diagonal(pivots: &[(usize, f64)]) -> (CyclicAffine, DenseMatrix) {
     let model = CyclicAffine::new(&[], &expected());
     let mut matrix = model.matrix.clone();
     for &(row, value) in pivots {
@@ -177,7 +184,7 @@ fn a_singular_nonfinite_or_rectangular_system_still_declines() {
     let layout = model.structures.algebraic_projection()[0]
         .affine_elimination()
         .unwrap();
-    let rectangular = matrix.columns(0, DIMENSION - 1).into_owned();
+    let rectangular = DenseMatrix::from_fn(DIMENSION, DIMENSION - 1, |r, c| matrix[(r, c)]);
     let residual = vec![0.0; DIMENSION];
     let delta = scaled_newton_delta_with_tearing(
         ScaledNewtonSystem {
@@ -256,7 +263,7 @@ fn promotions_are_rederived_on_every_factorization() {
     let again = torn_delta(&model, &promoted);
     let (fresh_model, _) = cycle_with_diagonal(&[]);
     let fresh = torn_delta(&fresh_model, &promoted);
-    let bits = |delta: &Option<DVector<f64>>| {
+    let bits = |delta: &Option<Vec<f64>>| {
         delta
             .as_ref()
             .map(|delta| delta.iter().map(|x| x.to_bits()).collect::<Vec<_>>())
@@ -289,7 +296,7 @@ fn a_kept_elimination_matches_a_fresh_cache() {
         (&[(3, f64::NAN)], None),
         (&[(9, -0.75)], Some(1)),
     ];
-    let bits = |delta: &Option<DVector<f64>>| {
+    let bits = |delta: &Option<Vec<f64>>| {
         delta
             .as_ref()
             .map(|delta| delta.iter().map(|x| x.to_bits()).collect::<Vec<_>>())
@@ -306,7 +313,7 @@ fn a_kept_elimination_matches_a_fresh_cache() {
 }
 
 /// FNV-1a over the bit patterns of a delta.
-fn fingerprint(delta: &DVector<f64>) -> u64 {
+fn fingerprint(delta: &[f64]) -> u64 {
     delta.iter().fold(0xcbf2_9ce4_8422_2325, |hash, value| {
         value
             .to_bits()
@@ -355,8 +362,8 @@ fn incremental_conditioning_matches_a_fresh_cache() {
         let fresh = torn_delta(&fresh_model, &matrix);
         assert_eq!(reused.1, fresh.1);
         assert_eq!(
-            reused.0.as_ref().map(fingerprint),
-            fresh.0.as_ref().map(fingerprint),
+            reused.0.as_deref().map(fingerprint),
+            fresh.0.as_deref().map(fingerprint),
             "pivots {pivots:?}"
         );
     }
@@ -413,8 +420,8 @@ fn compact_and_dense_sources_condition_the_same_bits() {
         let read = torn_delta_from(&compact_model, &matrix, &compact);
         assert_eq!(read.1, dense.1);
         assert_eq!(
-            read.0.as_ref().map(fingerprint),
-            dense.0.as_ref().map(fingerprint),
+            read.0.as_deref().map(fingerprint),
+            dense.0.as_deref().map(fingerprint),
             "pivots {pivots:?}"
         );
     }
@@ -424,13 +431,17 @@ fn compact_and_dense_sources_condition_the_same_bits() {
 /// `jacobian_matrix` under `revision`.
 fn delta_under(
     model: &CyclicAffine,
-    (jacobian_matrix, residual_matrix): (&DMatrix<f64>, &DMatrix<f64>),
+    (jacobian_matrix, residual_matrix): (&DenseMatrix, &DenseMatrix),
     revision: Option<&Revision>,
 ) -> u64 {
     let layout = model.structures.algebraic_projection()[0]
         .affine_elimination()
         .unwrap();
-    let residual = -(residual_matrix * expected());
+    let residual = residual_matrix
+        .mul_vector(&expected())
+        .into_iter()
+        .map(|v| -v)
+        .collect::<Vec<_>>();
     let delta = scaled_newton_delta_with_tearing(
         ScaledNewtonSystem {
             revision,
@@ -473,7 +484,7 @@ fn issued_rhs_and_recovery_use_the_scales_of_the_current_factor() {
     let layout = structure.affine_elimination().unwrap();
     let jacobian = BlockJacobian::dense(matrix.clone());
     let mut cache = SparseNewtonCache::for_block(structure);
-    let mut out = DVector::zeros(0);
+    let mut out = Vec::<f64>::new();
     for value in [3.5, 0.0, -1.0, f64::NAN, f64::INFINITY, 0.5] {
         let revision = Revision::new();
         let mut rows = row_scales();
@@ -481,7 +492,11 @@ fn issued_rhs_and_recovery_use_the_scales_of_the_current_factor() {
         rows[11] = value;
         columns[9] = value;
         for gain in [1.0, -0.75] {
-            let residual = &matrix * expected() * gain;
+            let residual = matrix
+                .mul_vector(&expected())
+                .into_iter()
+                .map(|v| v * gain)
+                .collect::<Vec<_>>();
             let system = || ScaledNewtonSystem {
                 revision: Some(&revision),
                 jacobian: &jacobian,
@@ -511,11 +526,15 @@ fn issued_delta_overwrites_every_coordinate_across_promotions() {
     let structure = &model.structures.algebraic_projection()[0];
     let mut cache = SparseNewtonCache::for_block(structure);
     assert!(cache.has_issued_torn());
-    let mut out = DVector::zeros(0);
+    let mut out = Vec::<f64>::new();
     for pivots in [&[][..], &[(7, 0.0)], &[(4, 3.5), (9, -0.75)], &[]] {
         let (fresh, matrix) = cycle_with_diagonal(pivots);
-        let residual = -(&matrix * expected());
-        let prior = (out.len() == DIMENSION).then(|| out.as_ptr());
+        let residual = matrix
+            .mul_vector(&expected())
+            .into_iter()
+            .map(|v| -v)
+            .collect::<Vec<_>>();
+        let prior = (out.len() == DIMENSION).then_some(out.as_ptr());
         out.fill(f64::NAN);
         scaled_newton_delta_issued_torn(
             ScaledNewtonSystem {

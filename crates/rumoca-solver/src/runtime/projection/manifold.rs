@@ -13,7 +13,7 @@
 #[cfg(test)]
 mod selected_tests;
 
-use nalgebra::DMatrix;
+use rumoca_eval_solve::linalg::DenseMatrix;
 
 use super::BlockJacobian;
 #[cfg(test)]
@@ -393,7 +393,7 @@ fn manifold_block_jacobian<M: ManifoldProjectionModel>(
     {
         return Ok(BlockJacobian::dense(jacobian));
     }
-    let mut jacobian = DMatrix::zeros(block.rows.len(), block.y_indices.len());
+    let mut jacobian = DenseMatrix::zeros(block.rows.len(), block.y_indices.len());
     let mut seed = vec![0.0; y.len()];
     let mut jvp = vec![0.0; model.manifold_residual_len()];
     for (column, state) in block.y_indices.iter().copied().enumerate() {
@@ -415,8 +415,8 @@ fn selected_manifold_jacobian<M: ManifoldProjectionModel>(
     t: f64,
     block: &solve::AlgebraicProjectionBlock,
     structure: &solve::ColoredJacobianStructure,
-) -> Result<Option<DMatrix<f64>>, RuntimeSolveError> {
-    let mut jacobian = DMatrix::zeros(block.rows.len(), block.y_indices.len());
+) -> Result<Option<DenseMatrix>, RuntimeSolveError> {
+    let mut jacobian = DenseMatrix::zeros(block.rows.len(), block.y_indices.len());
     let column_rows = structure.column_rows();
     let mut seed = vec![0.0; y.len()];
     let mut values = vec![0.0; block.rows.len()];

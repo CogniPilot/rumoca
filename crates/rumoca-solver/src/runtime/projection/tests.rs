@@ -1862,7 +1862,7 @@ fn nudge_singular_zero_seed_advances_only_vanished_zero_columns() {
     // Column 0 (unknown y[2]) vanishes at the seed while column 1 (unknown y[3])
     // stays live. Only the vanished-column zero advances, to +scale; the
     // live-column zero is a determined value and is left untouched.
-    let jacobian = DMatrix::from_row_slice(2, 2, &[0.0, 1.0, 0.0, 2.0]);
+    let jacobian = DenseMatrix::from_row_slice(2, 2, &[0.0, 1.0, 0.0, 2.0]);
     let mut y = vec![0.0, 0.0, 0.0, 0.0];
     assert!(nudge_singular_zero_seed(
         &mut y, &indices, &jacobian, &scales
@@ -1875,7 +1875,7 @@ fn nudge_singular_zero_seed_advances_only_vanished_zero_columns() {
 
     // With both columns vanished, a nonzero seed keeps its chosen branch and a
     // zero seed advances to that unknown's +scale.
-    let jacobian = DMatrix::from_row_slice(2, 2, &[0.0, 0.0, 0.0, 0.0]);
+    let jacobian = DenseMatrix::from_row_slice(2, 2, &[0.0, 0.0, 0.0, 0.0]);
     let mut y = vec![0.0, 0.0, -5.0, 0.0];
     assert!(nudge_singular_zero_seed(
         &mut y, &indices, &jacobian, &scales
@@ -1884,7 +1884,7 @@ fn nudge_singular_zero_seed_advances_only_vanished_zero_columns() {
     assert_eq!(y[3], 4.0, "a vanished-column zero seed advances to +scale");
 
     // A fully regular block never nudges, whatever the seeds.
-    let jacobian = DMatrix::from_row_slice(2, 2, &[3.0, 1.0, 1.0, 2.0]);
+    let jacobian = DenseMatrix::from_row_slice(2, 2, &[3.0, 1.0, 1.0, 2.0]);
     let mut y = vec![0.0, 0.0, 0.0, 7.0];
     assert!(!nudge_singular_zero_seed(
         &mut y, &indices, &jacobian, &scales

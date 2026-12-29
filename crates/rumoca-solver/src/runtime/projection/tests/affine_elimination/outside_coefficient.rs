@@ -24,7 +24,9 @@ struct CoordinateScaledCycle {
 
 impl CoordinateScaledCycle {
     fn new(retains: bool, reads: usize) -> Self {
-        let expected = DVector::from_fn(DIMENSION, |row, _| 1.0 + row as f64 / 8.0);
+        let expected = (0..DIMENSION)
+            .map(|row| 1.0 + row as f64 / 8.0)
+            .collect::<Vec<_>>();
         let columns = (0..DIMENSION)
             .map(|row| {
                 let mut unknowns = [row, (row + 1) % DIMENSION];

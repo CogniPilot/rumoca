@@ -6,22 +6,16 @@ package HingeSensitivity "First variation of one constrained floating-base step"
   import K = Rumoca.MultiBodyLie.FusedKinematics;
   import R = Rumoca.MultiBodyLie.RootFrame;
   import H = Rumoca.MultiBodyLie.HingeSteps;
-  import dot3 = Rumoca.MultiBodyLie.RootFrame.dot3;
-  import cross3 = Rumoca.MultiBodyLie.RootFrame.vectorProduct;
+  import dot4 = Rumoca.LinearAlgebra.FusedProducts.dot4;
+  import dot3 = Rumoca.LinearAlgebra.FusedProducts.dot3;
+  import cross3 = Rumoca.LinearAlgebra.FusedProducts.vectorProduct;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
-
-  function quotient "Divide by the factor diagonal with one final rounding"
-    input Real rhs, diagonal;
-    output Real result[1];
-  algorithm
-    result := {rhs/diagonal};
-  end quotient;
 
   function quaternionLength "Smooth normalization on the domain checked by the forward step"
     input Real q[4];
     output Real length;
   algorithm
-    length := sqrt(fma(q[4],q[4],fma(q[3],q[3],fma(q[1],q[1],q[2]*q[2]))));
+    length := sqrt(dot4(q,q));
   end quaternionLength;
 
   function turn "Normalized quaternion update including the derivative at zero spin"
@@ -48,13 +42,6 @@ package HingeSensitivity "First variation of one constrained floating-base step"
   // The two tangent projections follow NablaEngine forest_engine/adjoint.py,
   // Copyright 2026 The NablaEngine Authors, Apache-2.0.
   // https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine/adjoint.py
-  function dot4
-    input Real a[4], b[4];
-    output Real value;
-  algorithm
-    value := fma(a[4],b[4],dot3(a[1:3],b[1:3]));
-  end dot4;
-
   function turnPullback "Fused tangent projection for the free-joint update"
     input Real q[4], omega[3], h, seed[4];
     output Real result[7] "Quaternion and angular-rate cotangents";
