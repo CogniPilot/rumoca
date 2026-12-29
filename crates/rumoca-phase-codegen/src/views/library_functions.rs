@@ -174,7 +174,15 @@ enum Role {
 enum Axis {
     Fixed(usize),
     Parameter(usize),
-    Minimum(Box<[Axis; 2]>),
+    Binary(ExtentOp, Box<[Axis; 2]>),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+enum ExtentOp {
+    Add,
+    Sub,
+    Mul,
+    Min,
 }
 
 /// Scalars and fixed-size vectors can be returned or assigned by value.

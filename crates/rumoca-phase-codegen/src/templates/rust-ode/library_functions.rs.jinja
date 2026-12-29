@@ -9,10 +9,31 @@
 {% if f.export %}array_{{ f.export }}{% else %}operation_{{ f.index }}{% endif %}
 {%- endmacro %}
 
+{%- macro integer_binary(op, lhs, rhs) -%}
+({{ lhs }}).checked_{{ {"Add":"add","Sub":"sub","Mul":"mul"}[op] }}({{ rhs }})?
+{%- endmacro %}
+
+{#- Keep intermediate Integer expressions signed. Only the root of an
+    extent must be nonnegative and representable as a buffer length. -#}
+{%- macro signed_extent(axis) -%}
+{%- if axis.Fixed is defined %}{{ axis.Fixed }}i64
+{%- elif axis.Parameter is defined %}i64::try_from(d{{ axis.Parameter }}).ok()?
+{%- elif axis.Binary is defined -%}
+{%- set lhs = signed_extent(axis.Binary[1][0]) -%}
+{%- set rhs = signed_extent(axis.Binary[1][1]) -%}
+{%- if axis.Binary[0] == "Min" %}({{ lhs }}).min({{ rhs }})
+{%- else %}{{ integer_binary(axis.Binary[0], lhs, rhs) }}
+{%- endif %}
+{%- else %}{{ fail("unsupported-feature:library-function.extent") }}
+{%- endif %}
+{%- endmacro %}
+
 {%- macro length(axis) -%}
 {%- if axis.Fixed is defined %}{{ axis.Fixed }}usize
 {%- elif axis.Parameter is defined %}d{{ axis.Parameter }}
-{%- elif axis.Minimum is defined %}{{ length(axis.Minimum[0]) }}.min({{ length(axis.Minimum[1]) }})
+{%- elif axis.Binary is defined and axis.Binary[0] == "Min" and axis.Binary[1][0].Binary is not defined and axis.Binary[1][1].Binary is not defined -%}
+{{ length(axis.Binary[1][0]) }}.min({{ length(axis.Binary[1][1]) }})
+{%- elif axis.Binary is defined %}usize::try_from({{ signed_extent(axis) }}).ok()?
 {%- else %}{{ fail("unsupported-feature:library-function.extent") }}
 {%- endif %}
 {%- endmacro %}
@@ -43,7 +64,7 @@ v{{ slot }}
 {%- set lhs = expr(op.left, f, functions) -%}
 {%- set rhs = expr(op.right, f, functions) -%}
 {%- if ty == "Integer" -%}
-({{ lhs }}).checked_{{ {"Add":"add","Sub":"sub","Mul":"mul"}[op.operator] }}({{ rhs }})?
+{{ integer_binary(op.operator, lhs, rhs) }}
 {%- elif op.operator == "Exp" -%}
 ({{ lhs }}).powf({{ rhs }})
 {%- else -%}

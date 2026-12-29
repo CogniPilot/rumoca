@@ -22,10 +22,13 @@ impl Axis {
         match self {
             Self::Parameter(id) => dimensions[*id].clone(),
             Self::Fixed(_) => Some(self.clone()),
-            Self::Minimum(pair) => Some(Self::Minimum(Box::new([
-                pair[0].substitute(dimensions)?,
-                pair[1].substitute(dimensions)?,
-            ]))),
+            Self::Binary(op, pair) => Some(Self::Binary(
+                *op,
+                Box::new([
+                    pair[0].substitute(dimensions)?,
+                    pair[1].substitute(dimensions)?,
+                ]),
+            )),
         }
     }
 }

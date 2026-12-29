@@ -7,7 +7,7 @@ use rumoca_core::{
 };
 use serde::Serialize;
 
-use super::{Axis, Checked, Role, Scalar, Scope, by_value, calls::Argument, unsupported};
+use super::{Axis, Checked, ExtentOp, Role, Scalar, Scope, by_value, calls::Argument, unsupported};
 
 #[derive(Serialize)]
 pub(super) struct Value {
@@ -222,6 +222,12 @@ impl Scope<'_, '_> {
     }
 
     fn extent(&self, expr: &Expr, at: Span) -> Checked<Axis> {
+        let binary = |op, lhs, rhs| {
+            Ok(Axis::Binary(
+                op,
+                Box::new([self.extent(lhs, at)?, self.extent(rhs, at)?]),
+            ))
+        };
         match expr {
             Expr::BuiltinCall {
                 function: Builtin::Size,
@@ -232,10 +238,16 @@ impl Scope<'_, '_> {
                 function: Builtin::Min,
                 args,
                 ..
-            } if args.len() == 2 => Ok(Axis::Minimum(Box::new([
-                self.extent(&args[0], at)?,
-                self.extent(&args[1], at)?,
-            ]))),
+            } if args.len() == 2 => binary(ExtentOp::Min, &args[0], &args[1]),
+            Expr::Binary { op, lhs, rhs, .. } => {
+                let op = match op {
+                    OpBinary::Add => ExtentOp::Add,
+                    OpBinary::Sub => ExtentOp::Sub,
+                    OpBinary::Mul => ExtentOp::Mul,
+                    _ => return Err(unsupported(at, "extent-expression")),
+                };
+                binary(op, lhs, rhs)
+            }
             Expr::Literal {
                 value: Literal::Integer(n),
                 ..
