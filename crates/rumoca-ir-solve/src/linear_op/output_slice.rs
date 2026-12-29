@@ -3,7 +3,8 @@
 //! A residual program of an array equation stores every row of the equation;
 //! a caller that reads one row needs only that row's computation. Liveness is
 //! tracked per register element: an elementwise tensor operation (a load, a
-//! binary operation, an integer power, a scalar fill, or a transpose) whose
+//! binary operation, an integer power, a scalar fill, a transpose, or a
+//! concatenation) whose
 //! destination is partly read is narrowed to the elements read, so the slice
 //! of a row of an `n`-element equation does about `1/n` of the work.
 
@@ -199,7 +200,9 @@ fn sweep(op: &LinearOp, live: &mut BTreeSet<Reg>) -> Option<Option<Kept>> {
             }
             Some(Kept::Elements(elements))
         }
-        LinearOp::TensorFill { lanes: 1, .. } | LinearOp::TensorTranspose { lanes: 1, .. } => {
+        LinearOp::TensorFill { lanes: 1, .. }
+        | LinearOp::TensorTranspose { lanes: 1, .. }
+        | LinearOp::TensorConcatenate { lanes: 1, .. } => {
             return sweep_copy(op, live);
         }
         _ => return None,
@@ -207,16 +210,16 @@ fn sweep(op: &LinearOp, live: &mut BTreeSet<Reg>) -> Option<Option<Kept>> {
     Some(kept)
 }
 
-/// The destination range of an elementwise copy (a scalar fill or a
-/// transpose) and the one register element `k` copies.
-fn copy_shape(op: &LinearOp) -> Option<(Reg, usize, Reg, usize)> {
+/// The destination range of an elementwise copy (a scalar fill, a
+/// transpose or a concatenation) and the source ranges it reads.
+fn copy_shape(op: &LinearOp) -> Option<(Reg, usize, Vec<(Reg, usize)>)> {
     match op {
         LinearOp::TensorFill {
             dst_start,
             value_start,
             count,
             lanes: 1,
-        } => Some((*dst_start, *count, *value_start, 1)),
+        } => Some((*dst_start, *count, vec![(*value_start, 1)])),
         LinearOp::TensorTranspose {
             dst_start,
             src_start,
@@ -226,10 +229,33 @@ fn copy_shape(op: &LinearOp) -> Option<(Reg, usize, Reg, usize)> {
             lanes: 1,
         } => {
             let count = rows.checked_mul(*columns)?.checked_mul(*element_width)?;
-            Some((*dst_start, count, *src_start, count))
+            Some((*dst_start, count, vec![(*src_start, count)]))
+        }
+        LinearOp::TensorConcatenate {
+            dst_start,
+            sources,
+            dimensions,
+            axis,
+            lanes: 1,
+        } => {
+            if *axis >= dimensions.len() {
+                return None;
+            }
+            let reads = sources
+                .iter()
+                .map(|source| Some((source.start, extent(&source.dimensions)?)))
+                .collect::<Option<Vec<_>>>()?;
+            Some((*dst_start, extent(dimensions)?, reads))
         }
         _ => None,
     }
+}
+
+/// The number of elements of a dense tensor of `dimensions`.
+fn extent(dimensions: &[u32]) -> Option<usize> {
+    dimensions
+        .iter()
+        .try_fold(1usize, |count, &length| count.checked_mul(length as usize))
 }
 
 /// The register destination element `k` of a copy reads.
@@ -248,17 +274,53 @@ fn copy_source(op: &LinearOp, k: usize) -> Option<Reg> {
             let (i, j) = (q / columns, q % columns);
             register(*src_start, (j * rows + i) * element_width + e)
         }
+        LinearOp::TensorConcatenate {
+            sources,
+            dimensions,
+            axis,
+            ..
+        } => concatenation_source(sources, dimensions, *axis, k),
         _ => None,
     }
 }
 
+/// The register destination element `k` of a concatenation along `axis`
+/// reads: the result's index on `axis` selects the source, and the source
+/// holds the same outer and inner indices.
+fn concatenation_source(
+    sources: &[TensorConcatenateSource],
+    dimensions: &[u32],
+    axis: usize,
+    k: usize,
+) -> Option<Reg> {
+    let inner = extent(dimensions.get(axis + 1..)?)?;
+    let block = (*dimensions.get(axis)? as usize).checked_mul(inner)?;
+    if block == 0 {
+        return None;
+    }
+    let (outer, within) = (k / block, k % block);
+    let (mut index, inside) = (within / inner, within % inner);
+    for source in sources {
+        let length = *source.dimensions.get(axis)? as usize;
+        if index < length {
+            let element = (outer * length + index) * inner + inside;
+            return register(source.start, element);
+        }
+        index -= length;
+    }
+    None
+}
+
 fn sweep_copy(op: &LinearOp, live: &mut BTreeSet<Reg>) -> Option<Option<Kept>> {
-    let (dst, count, src, src_count) = copy_shape(op)?;
+    let (dst, count, reads) = copy_shape(op)?;
     let elements = live_elements(live, dst, count)?;
     if elements.is_empty() {
         return Some(None);
     }
-    if overlaps(dst, count, src, src_count, 1) {
+    if reads
+        .iter()
+        .any(|&(src, src_count)| overlaps(dst, count, src, src_count, 1))
+    {
         return None;
     }
     for &k in &elements {
@@ -359,8 +421,10 @@ fn narrow(op: &LinearOp, elements: &[usize], out: &mut Vec<LinearOp>) -> Option<
                 });
             }
         }
-        LinearOp::TensorFill { .. } | LinearOp::TensorTranspose { .. } => {
-            let (dst_start, count, _, _) = copy_shape(op)?;
+        LinearOp::TensorFill { .. }
+        | LinearOp::TensorTranspose { .. }
+        | LinearOp::TensorConcatenate { .. } => {
+            let (dst_start, count, _) = copy_shape(op)?;
             if elements.len() == count {
                 out.push(op.clone());
                 return Some(());
@@ -563,6 +627,144 @@ mod tests {
             *width = 2;
         }
         assert!(slice_to_output(&lanes, 1).is_none());
+    }
+
+    fn source(start: Reg, dimensions: &[u32]) -> TensorConcatenateSource {
+        TensorConcatenateSource {
+            start,
+            dimensions: dimensions.into(),
+        }
+    }
+
+    /// r[0..3] = y[0..3]; r[3] = 0; r[4..7] = cat(1, r[1..3], {r3}), the
+    /// shifted vector of a ladder's KCL; store r[4..7].
+    pub(super) fn shifted_vector_program() -> Vec<LinearOp> {
+        vec![
+            LinearOp::TensorLoad {
+                dst_start: 0,
+                input: TensorInputKind::Y,
+                input_start: 0,
+                count: 3,
+                seed_start: None,
+                lanes: 1,
+            },
+            LinearOp::Const { dst: 3, value: 0.0 },
+            LinearOp::TensorConcatenate {
+                dst_start: 4,
+                sources: vec![source(1, &[2, 1]), source(3, &[1, 1])].into(),
+                dimensions: vec![3, 1].into(),
+                axis: 0,
+                lanes: 1,
+            },
+            LinearOp::StoreOutputRange {
+                start: 4,
+                count: 3,
+                stride: 1,
+            },
+        ]
+    }
+
+    #[test]
+    fn a_row_of_a_concatenation_keeps_only_its_operands_element() {
+        let program = shifted_vector_program();
+        let full = run(&program);
+        let first = slice_to_output(&program, 0).expect("the concatenation slices");
+        assert_eq!(
+            first,
+            vec![
+                LinearOp::LoadY { dst: 1, index: 1 },
+                LinearOp::Move { dst: 4, src: 1 },
+                LinearOp::StoreOutput { src: 4 },
+            ]
+        );
+        let last = slice_to_output(&program, 2).expect("the concatenation slices");
+        assert_eq!(
+            last,
+            vec![
+                LinearOp::Const { dst: 3, value: 0.0 },
+                LinearOp::Move { dst: 6, src: 3 },
+                LinearOp::StoreOutput { src: 6 },
+            ]
+        );
+        for output in 0..full.len() {
+            let slice = slice_to_output(&program, output).expect("every row slices");
+            assert_eq!(run(&slice), vec![full[output]], "row {output}");
+        }
+    }
+
+    #[test]
+    fn a_concatenation_along_its_second_axis_reads_each_source_in_place() {
+        // r[0..4] = y[0..4] as [[y0, y1], [y2, y3]]; r[4..6] = p[0..2] as a
+        // column; r[6..12] = cat(2, r[0..4], r[4..6]) = [[y0, y1, p0], [y2, y3, p1]].
+        let program = vec![
+            LinearOp::TensorLoad {
+                dst_start: 0,
+                input: TensorInputKind::Y,
+                input_start: 0,
+                count: 4,
+                seed_start: None,
+                lanes: 1,
+            },
+            LinearOp::TensorLoad {
+                dst_start: 4,
+                input: TensorInputKind::P,
+                input_start: 0,
+                count: 2,
+                seed_start: None,
+                lanes: 1,
+            },
+            LinearOp::TensorConcatenate {
+                dst_start: 6,
+                sources: vec![source(0, &[2, 2]), source(4, &[2, 1])].into(),
+                dimensions: vec![2, 3].into(),
+                axis: 1,
+                lanes: 1,
+            },
+            LinearOp::StoreOutputRange {
+                start: 6,
+                count: 6,
+                stride: 1,
+            },
+        ];
+        let full = run(&program);
+        for (output, read) in [(2, 4), (3, 2), (5, 5)] {
+            let slice = slice_to_output(&program, output).expect("the concatenation slices");
+            assert_eq!(
+                slice[1],
+                LinearOp::Move {
+                    dst: 6 + output as Reg,
+                    src: read
+                }
+            );
+            assert_eq!(run(&slice), vec![full[output]], "element {output}");
+        }
+    }
+
+    #[test]
+    fn a_concatenation_reading_its_destination_or_with_lanes_declines() {
+        let mut overlapping = shifted_vector_program();
+        if let LinearOp::TensorConcatenate { sources, .. } = &mut overlapping[2] {
+            sources[1].start = 5;
+        }
+        assert!(slice_to_output(&overlapping, 0).is_none());
+        let mut lanes = shifted_vector_program();
+        if let LinearOp::TensorConcatenate { lanes: width, .. } = &mut lanes[2] {
+            *width = 2;
+        }
+        assert!(slice_to_output(&lanes, 0).is_none());
+        let mut axis = shifted_vector_program();
+        if let LinearOp::TensorConcatenate { axis: past, .. } = &mut axis[2] {
+            *past = 2;
+        }
+        assert!(slice_to_output(&axis, 0).is_none());
+    }
+
+    #[test]
+    fn a_concatenation_element_past_its_sources_has_no_source() {
+        let sources = [source(1, &[2, 1])];
+        assert_eq!(concatenation_source(&sources, &[3, 1], 0, 1), Some(2));
+        assert_eq!(concatenation_source(&sources, &[3, 1], 0, 2), None);
+        assert_eq!(concatenation_source(&sources, &[0, 1], 0, 0), None);
     }
 
     /// r0 = y0; store r0; r1 = 0; r4 = table(r1, r1, r0); store r4. The

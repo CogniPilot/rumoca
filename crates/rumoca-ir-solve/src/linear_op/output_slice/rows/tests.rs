@@ -100,6 +100,14 @@ fn an_unmodelled_operation_declines_only_the_outputs_stored_after_it() {
     assert_eq!(slices, reference(&program, &[0, 1], false));
 }
 
+#[test]
+fn every_row_of_a_concatenation_slices_in_one_pass_as_output_by_output() {
+    let program = super::super::tests::shifted_vector_program();
+    let slices = slice_to_outputs(&program, &[0, 1, 2], false).expect("no budget");
+    assert!(slices.iter().all(Option::is_some), "{slices:?}");
+    assert_eq!(assert_same(&program), 3 + 4);
+}
+
 /// `program` with a table lookup, an operation that can fail, at a random
 /// position.
 fn with_fallible(stream: &mut Stream, mut program: Vec<LinearOp>) -> Vec<LinearOp> {

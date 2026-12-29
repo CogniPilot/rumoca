@@ -196,6 +196,34 @@ fn transpose(
     }
 }
 
+/// A dense row-major concatenation along `axis`, element by element in
+/// source order, as the evaluator visits it; sources are read before any
+/// destination is written.
+fn concatenate(
+    r: &mut [f64],
+    dst: usize,
+    sources: &[TensorConcatenateSource],
+    (dimensions, axis): (&[u32], usize),
+) {
+    let inner: usize = dimensions[axis + 1..].iter().map(|&d| d as usize).product();
+    let result_axis = dimensions[axis] as usize;
+    let mut writes = Vec::new();
+    let mut offset = 0;
+    for source in sources {
+        let length = source.dimensions[axis] as usize;
+        let count: usize = source.dimensions.iter().map(|&d| d as usize).product();
+        for element in 0..count {
+            let (outer, within) = (element / (length * inner), element % (length * inner));
+            let destination = outer * result_axis * inner + offset * inner + within;
+            writes.push((destination, r[source.start as usize + element]));
+        }
+        offset += length;
+    }
+    for (destination, value) in writes {
+        r[dst + destination] = value;
+    }
+}
+
 /// One operation as the emitted C runs it; stored outputs go to `out`.
 fn execute(op: &LinearOp, r: &mut [f64], out: &mut Vec<u64>) {
     match *op {
@@ -278,6 +306,13 @@ fn execute(op: &LinearOp, r: &mut [f64], out: &mut Vec<u64>) {
                 (rows, columns, element_width),
             );
         }
+        LinearOp::TensorConcatenate {
+            dst_start,
+            ref sources,
+            ref dimensions,
+            axis,
+            ..
+        } => concatenate(r, dst_start as usize, sources, (dimensions, axis)),
         LinearOp::StoreOutput { src } => out.push(r[src as usize].to_bits()),
         LinearOp::StoreOutputRange {
             start,
