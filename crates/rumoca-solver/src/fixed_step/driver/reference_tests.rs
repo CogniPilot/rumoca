@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rumoca_solver::fmi_me::ode_driver::{ContinuousOde, OdeRun, integrate_ode};
+use crate::fmi_me::ode_driver::{ContinuousOde, OdeRun, integrate_ode};
 
 use super::*;
 

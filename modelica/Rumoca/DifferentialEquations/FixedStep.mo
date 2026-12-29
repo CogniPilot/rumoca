@@ -26,6 +26,39 @@ package FixedStep "Fixed time grids and first-order updates"
       min(1.0, max(0.0, (t - startTime)/(endTime - startTime))) else 1.0;
   end fraction;
 
+  function stageTime "Use the exact boundary coordinates for the first and last stages"
+    input Real t;
+    input Real h;
+    input Real last;
+    input Real abscissa;
+    output Real atTime;
+  algorithm
+    atTime := if abscissa == 0 then t else if abscissa == 1 then last else t+abscissa*h;
+  end stageTime;
+
+  function chord "Weighted endpoint form of a linear continuous extension"
+    input Real first;
+    input Real last;
+    input Real theta;
+    output Real value;
+  algorithm
+    value := (1-theta)*first+theta*last;
+  end chord;
+
+  function hermite "Cubic extension with the step used to evaluate the stage rates"
+    input Real first;
+    input Real last;
+    input Real startRate;
+    input Real endRate;
+    input Real h;
+    input Real theta;
+    output Real value;
+  protected
+    Real curvature = (1-2*theta)*(last-first)+(theta-1)*h*startRate+theta*h*endRate;
+  algorithm
+    value := chord(first,last,theta)+theta*(theta-1)*curvature;
+  end hermite;
+
   function linear "First-order continuous extension with exact endpoints"
     input Real first;
     input Real last;

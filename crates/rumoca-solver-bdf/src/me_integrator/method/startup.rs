@@ -48,11 +48,17 @@ impl Method {
     }
 
     #[cfg(feature = "automatic")]
-    pub(in super::super) fn explicit_seed(&self) -> Option<rumoca_solver_rk45::ExplicitSeed<'_>> {
+    pub(in super::super) fn explicit_seed(
+        &self,
+    ) -> Option<rumoca_solver::fmi_me::embedded::ExplicitSeed<'_>> {
         let Startup::Probe(Some(norm)) = self.startup else {
             return None;
         };
-        rumoca_solver_rk45::ExplicitSeed::new(&self.startup_rate, self.settings.initial, norm)
+        rumoca_solver::fmi_me::embedded::ExplicitSeed::new(
+            &self.startup_rate,
+            self.settings.initial,
+            norm,
+        )
     }
 
     #[cfg(feature = "automatic")]

@@ -26,6 +26,9 @@
 //! and G. Wanner, "Geometric Numerical Integration", 2nd ed., Springer 2006,
 //! section VI.3.
 
+#[rustfmt::skip]
+mod kernels;
+
 /// The value every weighted fold starts from: `-0.0`, the one identity of
 /// IEEE 754 addition (`-0.0 + x` is `x` for every `x`, signed zeros
 /// included), so the first term passes through the fold unchanged.
@@ -274,14 +277,7 @@ impl FixedStepTableau {
     /// `start + c * step` otherwise.
     #[must_use]
     pub fn stage_time(&self, stage: usize, start: f64, step: f64, end: f64) -> f64 {
-        let abscissa = self.stages[stage].abscissa;
-        if abscissa == 0.0 {
-            start
-        } else if abscissa == 1.0 {
-            end
-        } else {
-            start + abscissa * step
-        }
+        kernels::stage_time([start, step, end, self.stages[stage].abscissa])[0]
     }
 
     /// The terms the endpoint folds, in fold order.
@@ -300,7 +296,7 @@ impl FixedStepTableau {
     /// slope of stage `j` at the entry being folded.
     pub fn fold(&self, terms: &[FixedStepTerm], mut slope: impl FnMut(usize) -> f64) -> f64 {
         terms.iter().fold(self.fold_start, |sum, term| {
-            sum + term.weight * slope(term.stage)
+            kernels::accumulate([sum, term.weight, slope(term.stage)])[0]
         })
     }
 

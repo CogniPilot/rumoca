@@ -1,5 +1,5 @@
 use super::*;
-use rumoca_solver::fmi_me::ode_driver::{ContinuousOde, OdeRun, integrate_ode};
+use crate::fmi_me::ode_driver::{ContinuousOde, OdeRun, integrate_ode};
 use std::{cell::Cell, rc::Rc};
 
 struct StartingJump;
@@ -33,7 +33,7 @@ fn a_jump_below_the_embedded_error_threshold_still_resolves_the_endpoint() {
     integrate_ode(
         Rc::new(StartingJump),
         &run,
-        &crate::me_integrator::model_exchange_integrator,
+        &crate::fmi_me::embedded::model_exchange_integrator,
         |interval| {
             let error = (interval.end_state()[0] - interval.end_time()).abs();
             assert!(error <= run.absolute_tolerance, "error = {error}");
@@ -76,7 +76,7 @@ fn accepted_step_history_improves_samples_without_more_derivative_requests() {
     integrate_ode(
         system.clone(),
         &run,
-        &crate::me_integrator::model_exchange_integrator,
+        &crate::fmi_me::embedded::model_exchange_integrator,
         |interval| {
             let mut value = [0.0];
             let t = interval.start_time() + 0.25;

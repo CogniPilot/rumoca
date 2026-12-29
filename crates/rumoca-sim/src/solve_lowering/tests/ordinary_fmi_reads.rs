@@ -281,7 +281,9 @@ fn read_trajectory(reads: bool) -> rumoca_solver::SimResult {
     let (component, mut retained) =
         component(crate::SimExecutionPolicy::NativeRequired, false, true);
     let host = retained.lease(traced()).unwrap();
-    let rk45 = rumoca_solver_rk45::model_exchange_integrator(host.numerical_setup(None).unwrap());
+    let rk45 = rumoca_solver::fmi_me::embedded::model_exchange_integrator(
+        host.numerical_setup(None).unwrap(),
+    );
     let plugin: Box<dyn MeIntegratorBackend> = if reads {
         Box::new(ReadOnInitialize {
             reference: vr(&component, "pair"),

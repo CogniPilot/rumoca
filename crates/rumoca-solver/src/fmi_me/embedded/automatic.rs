@@ -2,8 +2,8 @@
 //! method retains the one derivative handle issued by the host.
 
 use super::{
-    MeAdvanceRequest, MeContinuousPoint, MeDerivativeHandle, MeIntegrationError,
-    MeNumericalFailure, MeNumericalSetup, MeStepCandidate, MeWorkCounts, Rk45Integrator, switching,
+    EmbeddedStep, MeAdvanceRequest, MeContinuousPoint, MeDerivativeHandle, MeIntegrationError,
+    MeNumericalFailure, MeNumericalSetup, MeStepCandidate, MeWorkCounts, switching,
 };
 
 const CHECK_INTERVAL: u8 = 8;
@@ -30,7 +30,7 @@ impl<'a> ExplicitSeed<'a> {
 /// Owns the explicit stages and their continuous extension. No stage or
 /// derivative handle crosses a restart.
 pub struct ExplicitPhase {
-    method: Rk45Integrator,
+    method: EmbeddedStep,
     monitor: Monitor,
     suggested_at: Option<f64>,
 }
@@ -44,7 +44,7 @@ impl ExplicitPhase {
         seed: ExplicitSeed<'_>,
     ) -> Result<Self, MeIntegrationError> {
         let mut phase = Self {
-            method: Rk45Integrator::new(setup),
+            method: EmbeddedStep::new(setup),
             monitor: Monitor::default(),
             suggested_at: None,
         };
@@ -122,7 +122,7 @@ impl ExplicitPhase {
     }
 }
 
-impl Rk45Integrator {
+impl EmbeddedStep {
     // Both final stages have c = 1. Their difference removes explicit time
     // dependence from the rate estimate without a further component call.
     fn fast_rate(&self, step: f64) -> Result<bool, MeIntegrationError> {

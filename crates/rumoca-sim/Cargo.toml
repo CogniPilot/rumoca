@@ -19,7 +19,7 @@ native-fmi-ls-build = ["native-fmi-ls", "rumoca-exec-wasm/fixed-native-guest-bui
 tracing = ["rumoca-phase-solve/tracing"]
 wasm-solvers = ["solver-bdf", "solver-rk45"]
 solver-bdf = ["dep:rumoca-solver-bdf"]
-solver-rk45 = ["dep:rumoca-solver-rk45", "rumoca-solver-bdf?/automatic"]
+solver-rk45 = ["rumoca-solver-bdf?/automatic"]
 solver-velimplicit = ["solver-rk45", "dep:rumoca-solver-velimplicit"]
 # HTML simulation report renderer. Pure-Rust deps (web + compile);
 # cross-compiles cleanly. Independent of scheduled loop execution so
@@ -60,7 +60,6 @@ quick-xml = { workspace = true, optional = true }
 rumoca-eval-solve = { workspace = true, features = ["wire-replay"] }
 rumoca-solver = { workspace = true }
 rumoca-solver-bdf = { workspace = true, optional = true }
-rumoca-solver-rk45 = { workspace = true, optional = true }
 rumoca-solver-velimplicit = { workspace = true, optional = true }
 serde = { workspace = true }
 toml = { workspace = true }

@@ -60,7 +60,6 @@ members = [
     "crates/rumoca-sim",
     "crates/rumoca-opt",
     "crates/rumoca-solver-bdf",
-    "crates/rumoca-solver-rk45",
     "crates/rumoca-solver-semiimplicit",
     "crates/rumoca-solver-velimplicit",
     "crates/rumoca-phase-typecheck",
@@ -151,7 +150,6 @@ rumoca-solver = { path = "crates/rumoca-solver" }
 rumoca-sim = { path = "crates/rumoca-sim", default-features = false }
 rumoca-opt = { path = "crates/rumoca-opt" }
 rumoca-solver-bdf = { path = "crates/rumoca-solver-bdf" }
-rumoca-solver-rk45 = { path = "crates/rumoca-solver-rk45" }
 rumoca-solver-semiimplicit = { path = "crates/rumoca-solver-semiimplicit" }
 rumoca-solver-velimplicit = { path = "crates/rumoca-solver-velimplicit" }
 rumoca-phase-typecheck = { path = "crates/rumoca-phase-typecheck" }

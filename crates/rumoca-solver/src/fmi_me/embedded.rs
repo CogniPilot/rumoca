@@ -9,20 +9,25 @@ mod automatic;
 #[allow(clippy::double_parens, clippy::too_many_arguments, clippy::assign_op_pattern)]
 #[rustfmt::skip]
 mod control;
+mod dense_output;
 mod numerical_observation;
 #[rustfmt::skip]
 mod switching;
 
 pub use automatic::{ExplicitPhase, ExplicitSeed};
 
-use rumoca_solver::fmi_me::numerical_observation::{AdapterWriter, SettingsStage};
-use rumoca_solver::fmi_me::{
+use crate::fmi_me::numerical_observation::{AdapterWriter, SettingsStage};
+use crate::fmi_me::{
     MeAdvanceRequest, MeContinuousPoint, MeDerivativeHandle, MeIntegrationError,
     MeIntegratorBackend, MeNumericalFailure, MeNumericalSetup, MeStepCandidate, MeWorkCounts,
     accepted_interval_contains,
 };
 
-use crate::dense_output::Dopri5DenseOutput;
+use dense_output::Dopri5DenseOutput;
+
+/// Session option identity for the embedded method with default settings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Rk45Options;
 
 const METHOD: &str = "rk45";
 const MIN_STEP: f64 = 1.0e-12;
@@ -31,7 +36,7 @@ const MIN_STEP: f64 = 1.0e-12;
 const MAX_DEPARTURE_RETAKES: u32 = 8;
 const CONTINUOUS_EXTENSION_ORDER: u32 = 4;
 
-/// Build the RK45 numerical plugin accepted by the common FMI ME host.
+/// Run the embedded Modelica step through the host derivative callback.
 ///
 /// The returned trait object exposes no RK-specific structure to the host.
 #[must_use]
@@ -50,40 +55,40 @@ pub fn model_exchange_integrator_with_observation(
     if let Some(writer) = &observation {
         numerical_observation::record_requested(writer, &setup);
     }
-    let mut plugin = Rk45Integrator::new(&setup);
+    let mut plugin = EmbeddedStep::new(&setup);
     plugin.observation = observation;
     plugin.record_settings(SettingsStage::Constructed);
-    Box::new(Plugin {
+    Box::new(CallbackDriver {
         method: plugin,
         derivatives: None,
     })
 }
 
-struct Plugin {
-    method: Rk45Integrator,
+struct CallbackDriver {
+    method: EmbeddedStep,
     derivatives: Option<MeDerivativeHandle>,
 }
 
-struct Rk45Integrator {
+struct EmbeddedStep {
     observation: Option<AdapterWriter>,
     relative_tolerance: f64,
     state_absolute_tolerances: Vec<f64>,
     initial_step: f64,
     next_step: f64,
     accepted_interval: Option<Dopri5DenseOutput>,
-    work: Rk45Work,
+    work: StageStorage,
     fsal_time: Option<f64>,
 }
 
 #[derive(Default)]
-struct Rk45Work {
+struct StageStorage {
     rates: Vec<f64>,
     stage: Vec<f64>,
     endpoint: Vec<f64>,
     departures: [Vec<usize>; 6],
 }
 
-impl Rk45Work {
+impl StageStorage {
     fn resize(&mut self, width: usize) -> Result<(), MeIntegrationError> {
         let entries =
             width
@@ -116,7 +121,7 @@ fn invalid_stage() -> MeIntegrationError {
     )
 }
 
-impl Rk45Integrator {
+impl EmbeddedStep {
     fn new(setup: &MeNumericalSetup) -> Self {
         let state_absolute_tolerances = setup.scaled_absolute_tolerances().collect();
         let initial_step = setup.initial_step_hint().unwrap_or(1.0e-3);
@@ -127,7 +132,7 @@ impl Rk45Integrator {
             initial_step,
             next_step: initial_step,
             accepted_interval: None,
-            work: Rk45Work::default(),
+            work: StageStorage::default(),
             fsal_time: None,
         }
     }
@@ -146,7 +151,7 @@ impl Rk45Integrator {
         let state = start.states();
         let width = state.len();
         let times = control::array_stage_times(time, step).ok_or_else(invalid_stage)?;
-        let Rk45Work {
+        let StageStorage {
             rates,
             stage,
             endpoint,
@@ -273,7 +278,7 @@ impl Rk45Integrator {
     }
 }
 
-impl MeIntegratorBackend for Plugin {
+impl MeIntegratorBackend for CallbackDriver {
     fn continuous_extension_order(&self) -> Option<u32> {
         Some(CONTINUOUS_EXTENSION_ORDER)
     }
@@ -314,7 +319,7 @@ impl MeIntegratorBackend for Plugin {
     }
 }
 
-impl Rk45Integrator {
+impl EmbeddedStep {
     fn initialize(
         &mut self,
         point: &MeContinuousPoint,
@@ -629,7 +634,7 @@ mod tests {
 
     #[test]
     fn setup_derives_one_positive_absolute_tolerance_per_state() {
-        let backend = Rk45Integrator::new(&setup());
+        let backend = EmbeddedStep::new(&setup());
         assert_eq!(backend.state_absolute_tolerances.len(), 1);
         assert!(backend.state_absolute_tolerances[0] > 0.0);
         assert_eq!(backend.initial_step.to_bits(), backend.next_step.to_bits());

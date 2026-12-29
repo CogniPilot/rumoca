@@ -187,7 +187,7 @@ fn explicit_backend_default_is_consumed_and_has_its_own_cache_identity() {
     let mut explicit = options();
     explicit.backend_options = Some(crate::BackendOptions::new(
         crate::NumericalBackend::Rk45,
-        rumoca_solver_rk45::Rk45Options,
+        rumoca_solver::fmi_me::embedded::Rk45Options,
     ));
     let mut configured = cache.acquire(Arc::clone(&model), explicit.clone()).unwrap();
     assert!(!configured.preparation_reused());

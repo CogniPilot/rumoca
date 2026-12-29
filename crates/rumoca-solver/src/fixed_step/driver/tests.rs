@@ -5,8 +5,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use rumoca_solver::fmi_me::ode_driver::{ContinuousOde, OdeDriveError, OdeRun, integrate_ode};
-use rumoca_solver::{BackendOptionsError, NumericalBackend};
+use crate::fmi_me::ode_driver::{ContinuousOde, OdeDriveError, OdeRun, integrate_ode};
+use crate::{BackendOptionsError, NumericalBackend};
 
 use super::*;
 

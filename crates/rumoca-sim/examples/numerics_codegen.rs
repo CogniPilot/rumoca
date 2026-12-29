@@ -269,6 +269,7 @@ const BACKWARD_DIFFERENCES: &[Entry<'static>] = &[
 ];
 
 const DENSE_OUTPUT: &[Entry<'static>] = &[
+    ("fraction", 3, 1, "{D.fraction(x[1],x[2],x[3])}"),
     ("endpoint", 3, 1, "{D.endpoint(x[1],x[2],x[3])}"),
     (
         "mean_rate",
@@ -335,6 +336,14 @@ const EXPONENTIAL_START: &[Entry<'static>] = &[
 const FIXED_STEP: &[Entry<'static>] = &[
     ("interval", 4, 2, "F.interval(x[1],x[2],x[3],x[4])"),
     ("fraction", 3, 1, "{F.fraction(x[1],x[2],x[3])}"),
+    ("chord", 3, 1, "{F.chord(x[1],x[2],x[3])}"),
+    (
+        "hermite",
+        6,
+        1,
+        "{F.hermite(x[1],x[2],x[3],x[4],x[5],x[6])}",
+    ),
+    ("advance", 3, 1, "{D.endpoint(x[1],x[2],x[3])}"),
     ("linear", 3, 1, "{F.linear(x[1],x[2],x[3])}"),
     ("cartesian", 4, 2, "F.cartesian(x[1],x[2],x[3],x[4])"),
     ("right_hand_side", 2, 1, "{F.rightHandSide(x[1],x[2])}"),
@@ -630,7 +639,7 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
     for (model, path, entries, workspaces) in [
         (
             "Rumoca.Tests.DormandPrinceTests",
-            "crates/rumoca-solver-rk45/src/me_integrator/control.rs",
+            "crates/rumoca-solver/src/fmi_me/embedded/control.rs",
             RK45,
             &[][..],
         ),
@@ -688,6 +697,14 @@ fn regenerate(write: bool) {
     update_array_modules(&mut compiler, &root, write);
     for (path, package, entries) in [
         (
+            "crates/rumoca-ir-solve/src/fmi/fixed_step_tableau/kernels.rs",
+            "Rumoca.DifferentialEquations.FixedStep",
+            &[
+                ("stage_time", 4, 1, "{F.stageTime(x[1],x[2],x[3],x[4])}"),
+                ("accumulate", 3, 1, "{D.endpoint(x[1],x[2],x[3])}"),
+            ][..],
+        ),
+        (
             "crates/rumoca-solver/src/fixed_step/kernels.rs",
             "Rumoca.DifferentialEquations.FixedStep",
             FIXED_STEP,
@@ -703,12 +720,12 @@ fn regenerate(write: bool) {
             EXPONENTIAL_START,
         ),
         (
-            "crates/rumoca-solver-rk45/src/dense_output/kernels.rs",
+            "crates/rumoca-solver/src/fmi_me/embedded/dense_output/kernels.rs",
             "Rumoca.DifferentialEquations.DenseOutput",
             DENSE_OUTPUT,
         ),
         (
-            "crates/rumoca-solver-rk45/src/me_integrator/switching.rs",
+            "crates/rumoca-solver/src/fmi_me/embedded/switching.rs",
             "Rumoca.DifferentialEquations.MethodSelection",
             &[
                 ("initial_margin", 2, 1, "{MS.initialMargin(x[1],x[2])}"),

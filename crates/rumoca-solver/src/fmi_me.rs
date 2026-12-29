@@ -64,6 +64,7 @@
 mod decline_log;
 pub use decline_log::take_native_declines;
 pub mod driver;
+pub mod embedded;
 pub mod fixed_step;
 pub(crate) mod instance;
 pub mod integrator;

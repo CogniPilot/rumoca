@@ -10,7 +10,7 @@ in the shared runtime layer, and solver backends are thin adapters.
 |---|---|
 | `rumoca-sim` | Simulation orchestration over the compiled model |
 | `rumoca-solver` | Shared solver API, result types, report payloads |
-| `rumoca-solver-rk45` | Explicit Runge–Kutta-style backend (`rk-like`) |
+| `Rumoca.DifferentialEquations` | Explicit Runge–Kutta methods compiled to kernels for the FMI ME driver |
 | `rumoca-solver-bdf` | Rumoca variable-order BDF/NDF integrator with a sparse analytic Jacobian |
 | `rumoca-input`, `rumoca-input-keyboard`, `rumoca-input-gamepad` | Interactive input devices |
 | `rumoca-signal-frame` | Signal payload types |
@@ -48,9 +48,9 @@ value. The concrete configuration belongs to the selected backend crate:
 | `SimSolverMode` | `NumericalBackend` | Concrete configuration |
 |---|---|---|
 | `Bdf` | `Bdf` | `rumoca_solver_bdf::BdfOptions` |
-| `RkLike` | `Rk45` | `rumoca_solver_rk45::Rk45Options` |
+| `RkLike` | `Rk45` | `rumoca_solver::fmi_me::embedded::Rk45Options` |
 | `VelImplicit` | `VelImplicit` | `rumoca_solver_velimplicit::VelImplicitConfig` |
-| `FixedStep` | `FixedStep` | `rumoca_solver_rk45::FixedStepConfig` |
+| `FixedStep` | `FixedStep` | `rumoca_solver::fixed_step::FixedStepConfig` |
 
 Leave the payload absent to use the selected backend's defaults, including
 normal `Auto` selection. An explicit payload requires an explicit solver;

@@ -8,7 +8,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
-# Like rumoca-solver-rk45, this crate implements only the FMI 3 ME
+# This crate implements only the FMI 3 ME
 # numerical-plugin interface (SPEC_0038 §Internal Solver Boundary).
 rumoca-solver = { workspace = true }
 

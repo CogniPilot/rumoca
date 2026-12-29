@@ -1,7 +1,10 @@
 //! Fixed-grid operations shared by the numerical plugins.
 
+mod driver;
 #[rustfmt::skip]
 mod kernels;
+
+pub use driver::{FixedStepConfig, FixedStepOptionsKey, FixedStepScheme, fixed_step_integrator};
 
 /// Return a representable step and its end coordinate. A clipped step
 /// lands on the host's exact bound, including across a change of sign.

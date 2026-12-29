@@ -1,7 +1,7 @@
 //! Exact request validation and preparation identity owned by this backend.
 
 use super::{FixedStepConfig, FixedStepScheme, Method};
-use rumoca_solver::{BackendOptionsError, NumericalBackend};
+use crate::{BackendOptionsError, NumericalBackend};
 
 /// Process-local exact configuration value, not a digest or caller assertion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

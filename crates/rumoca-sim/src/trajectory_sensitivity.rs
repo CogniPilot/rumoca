@@ -67,7 +67,7 @@ impl TrajectoryPlugin {
         setup: rumoca_solver::fmi_me::MeNumericalSetup,
     ) -> Box<dyn rumoca_solver::fmi_me::MeIntegratorBackend> {
         match self {
-            Self::Rk45 => rumoca_solver_rk45::model_exchange_integrator(setup),
+            Self::Rk45 => rumoca_solver::fmi_me::embedded::model_exchange_integrator(setup),
             #[cfg(feature = "solver-bdf")]
             Self::Bdf => rumoca_solver_bdf::model_exchange_integrator(setup),
         }

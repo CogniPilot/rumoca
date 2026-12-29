@@ -104,6 +104,15 @@ keeps the earlier node away from the origin and limits the interval spanned by t
     value := start+h*slope;
   end endpoint;
 
+  function fraction "Position in a step with the original integration duration"
+    input Real t;
+    input Real h;
+    input Real sampleTime;
+    output Real theta;
+  algorithm
+    theta := min(1.0,max(0.0,(sampleTime-t)/h));
+  end fraction;
+
   function evaluate "Evaluate one coordinate in endpoint form"
     input Real start;
     input Real h;

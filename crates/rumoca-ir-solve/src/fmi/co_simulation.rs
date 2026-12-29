@@ -9,8 +9,8 @@
 //!
 //! The method is the embedded pair of J. R. Dormand and P. J. Prince, "A
 //! family of embedded Runge-Kutta formulae", Journal of Computational and
-//! Applied Mathematics 6(1):19-26, 1980, the tableau `rumoca-solver-rk45`
-//! integrates Model Exchange with. The step-size controller is the elementary
+//! Applied Mathematics 6(1):19-26, 1980, the tableau used by
+//! `Rumoca.DifferentialEquations.DormandPrince`. The step-size controller is the elementary
 //! one of E. Hairer, S. P. Norsett and G. Wanner, "Solving Ordinary
 //! Differential Equations I: Nonstiff Problems", 2nd rev. ed., Springer 1993,
 //! section II.4 (equations II.4.12 and II.4.13), with the same constants.

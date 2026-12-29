@@ -5,8 +5,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use rumoca_solver::fmi_me::ode_driver::{ContinuousOde, OdeDriveError, OdeRun, integrate_ode};
-use rumoca_solver::{BackendOptionsError, NumericalBackend};
+use crate::fmi_me::ode_driver::{ContinuousOde, OdeDriveError, OdeRun, integrate_ode};
+use crate::{BackendOptionsError, NumericalBackend};
 
 use super::tests::{Shared, StepHook};
 use super::*;
@@ -361,7 +361,7 @@ fn a_kinematic_request_to_a_system_without_kinematic_states_is_refused() {
         matches!(
             &outcome,
             Err(OdeDriveError::Integration(MeIntegrationError::Component(
-                rumoca_solver::fmi_me::MeError::Evaluation { message }
+                crate::fmi_me::MeError::Evaluation { message }
             ))) if message == "the system has no kinematic states"
         ),
         "{outcome:?}"

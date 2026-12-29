@@ -67,15 +67,15 @@ mod tests;
 
 pub use options::FixedStepOptionsKey;
 
-use rumoca_solver::BackendOptionsError;
-use rumoca_solver::fixed_step::bounded_step;
-use rumoca_solver::fmi_me::{
+use super::{bounded_step, kernels};
+use crate::BackendOptionsError;
+use crate::fmi_me::{
     MeAdvanceRequest, MeContinuousPoint, MeDerivativeHandle, MeFixedStepRoles, MeFixedStepTableau,
     MeFixedStepTerms, MeIntegrationError, MeIntegratorBackend, MeNumericalFailure,
     MeNumericalSetup, MeStepCandidate, accepted_interval_contains,
 };
 
-use crate::me_integrator::{evaluate_derivative_in, resize_work, try_copied};
+use crate::fmi_me::embedded::{evaluate_derivative_in, resize_work, try_copied};
 
 const METHOD: &str = "fixed-step";
 
@@ -234,25 +234,17 @@ impl HermiteInterval {
     }
 
     fn evaluate_into(&self, time: f64, states: &mut [f64]) {
-        let span = self.end_time - self.start_time;
-        let theta = if span > 0.0 {
-            ((time - self.start_time) / span).clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
+        let [theta] = kernels::fraction([self.start_time, self.end_time, time]);
         let chord = states.iter_mut().zip(&self.start).zip(&self.end);
         if self.end_slope.is_empty() {
             for ((out, start), end) in chord {
-                *out = (1.0 - theta) * start + theta * end;
+                [*out] = kernels::chord([*start, *end, theta]);
             }
             return;
         }
         let slopes = self.start_slope.iter().zip(&self.end_slope);
         for (((out, start), end), (start_slope, end_slope)) in chord.zip(slopes) {
-            let curvature = (1.0 - 2.0 * theta) * (end - start)
-                + (theta - 1.0) * self.step * start_slope
-                + theta * self.step * end_slope;
-            *out = (1.0 - theta) * start + theta * end + theta * (theta - 1.0) * curvature;
+            [*out] = kernels::hermite([*start, *end, *start_slope, *end_slope, self.step, theta]);
         }
     }
 }
@@ -492,7 +484,7 @@ fn advance_kinematic(
     }
     evaluate_kinematic(derivatives, time, stage, slope)?;
     for &index in kinematic {
-        end[index] = state[index] + step * slope[index];
+        [end[index]] = kernels::advance([state[index], step, slope[index]]);
     }
     Ok(())
 }
@@ -539,6 +531,6 @@ fn combine_into(
 ) {
     for (index, (out, value)) in out.iter_mut().zip(state).enumerate() {
         let delta = tableau.fold(terms, |stage| slopes[stage][index]);
-        *out = value + step * delta;
+        [*out] = kernels::advance([*value, step, delta]);
     }
 }

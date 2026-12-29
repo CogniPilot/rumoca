@@ -7,7 +7,7 @@ mod kernels;
 #[cfg(test)]
 mod tests;
 
-use rumoca_solver::fmi_me::{MeIntegrationError, MeNumericalFailure};
+use crate::fmi_me::{MeIntegrationError, MeNumericalFailure};
 
 const METHOD: &str = "rk45";
 
@@ -106,7 +106,7 @@ impl Dopri5DenseOutput {
                 self.start_state.len()
             )));
         }
-        let theta = ((time - self.t_start) / self.step).clamp(0.0, 1.0);
+        let [theta] = kernels::fraction([self.t_start, self.step, time]);
         for ((slot, start), coefficients) in state
             .iter_mut()
             .zip(&self.start_state)

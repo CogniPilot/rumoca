@@ -1411,7 +1411,7 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
 #endif
 {% endmacro %}
 
-{#- Adaptive tableau and controller of rumoca-solver-rk45, with the
+{#- Adaptive tableau and controller issued by Solve, with the
     controller constants read from the plan. -#}
 {%- macro cs_integrator_adaptive(fmi, solve, prefix) %}
 {%- set plan = fmi.co_simulation.controller %}

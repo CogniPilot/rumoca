@@ -1,7 +1,7 @@
 //! Passive readback of the existing RK configuration, not adaptive-step policy.
 
-use super::{MeNumericalSetup, Rk45Integrator};
-use rumoca_solver::fmi_me::numerical_observation::{
+use super::{EmbeddedStep, MeNumericalSetup};
+use crate::fmi_me::numerical_observation::{
     AdapterWriter, SettingField, SettingValue, SettingsStage,
 };
 
@@ -42,7 +42,7 @@ pub(super) fn record_requested(writer: &AdapterWriter, setup: &MeNumericalSetup)
     );
 }
 
-impl Rk45Integrator {
+impl EmbeddedStep {
     pub(super) fn record_settings(&self, stage: SettingsStage) {
         let Some(writer) = &self.observation else {
             return;
@@ -76,7 +76,7 @@ impl Rk45Integrator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumoca_solver::fmi_me::{
+    use crate::fmi_me::{
         MeAdvanceRequest, MeContinuousPoint, MeDerivativeHandle, MeIntegrationError,
         MeIntegratorBackend, MeStepCandidate,
         numerical_observation::{

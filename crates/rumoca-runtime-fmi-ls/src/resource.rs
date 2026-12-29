@@ -144,7 +144,7 @@ impl FmiLsResource {
                 let (owner, result) = match component
                     .complete_native_initialization_with_integrator_retaining(
                         options,
-                        rumoca_solver_rk45::model_exchange_integrator,
+                        rumoca_solver::fmi_me::embedded::model_exchange_integrator,
                     ) {
                     Ok(session) => (ResourceOwner::Session(Box::new(session)), Ok(())),
                     Err((component, error)) => {
