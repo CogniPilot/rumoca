@@ -82,6 +82,51 @@ fn transferred_input_has_no_readable_alias() {
     refused(&compile("b := a; b[1] := a[2];"), "unavailable-value");
 }
 
+fn nested(body: &str) -> FlatModel {
+    flat(&format!(
+        "function step
+           input Real a[:]; input Real b[size(a,1)]; input Real x;
+           output Real v[size(a,1)]; output Real y;
+         algorithm v := a; v[1] := b[1]; y := x;
+         end step;
+         function transform
+           input Real a[:]; input Real b[size(a,1)]; input Real c[:];
+           output Real v[size(a,1)]; output Real y;
+         protected Real w[size(c,1)];
+         algorithm {body}
+         end transform;
+         model Probe input Real a[3], b[3], c[3]; Real v[3], y;
+         equation (v,y) = transform(a,b,c); end Probe;"
+    ))
+}
+
+#[test]
+fn nested_calls_prove_result_shapes_and_exclusive_writes() {
+    let model = nested("v := a; (v,y) := step(v,b,v[1]);");
+    let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    render_library_functions(&model, &[("transform", "test")], template).unwrap();
+    refused(&nested("v := a; (v,y) := step(v,v,b[1]);"), "call-alias");
+    refused(&nested("(w,y) := step(a,b,c[1]); v := a;"), "result-shape");
+    refused(&nested("(v,y) := step(v,b,c[1]);"), "unavailable-value");
+    refused(
+        &nested("(a,y) := step(a,b,c[1]); v := a;"),
+        "read-only-target",
+    );
+}
+
+#[test]
+fn nested_calls_require_distinct_output_slots() {
+    let model = flat(
+        "function pair
+           input Real x; output Real y; output Real z;
+         algorithm y := x; z := 2*x; end pair;
+         function transform input Real x; output Real y;
+         algorithm (y,y) := pair(x); end transform;
+         model Probe input Real x; Real y = transform(x); end Probe;",
+    );
+    refused(&model, "call-alias");
+}
+
 #[test]
 fn zero_iterations_and_missing_branches_do_not_define_a_result() {
     refused(
@@ -116,9 +161,7 @@ fn absent_identity_cannot_be_recovered_from_the_spelling() {
 #[test]
 fn a_recursive_call_is_rejected_before_emission() {
     let model = compile("b := transform(a);");
-    // Array calls outside the supported transfers are rejected independently
-    // of recursion. A scalar call must also have a finite dependency order.
-    refused(&model, "array-initializer");
+    refused(&model, "recursion");
     let mut session = Session::new(Default::default());
     session
         .add_document(

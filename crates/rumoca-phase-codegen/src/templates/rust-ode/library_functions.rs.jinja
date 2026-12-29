@@ -98,9 +98,35 @@ v{{ slot }}
 {%- endif %}
 {%- endmacro %}
 
+{%- macro buffer(slot, f) -%}
+{{ "&mut " if f.slots[slot].role == "Local" else "" }}v{{ slot }}
+{%- endmacro %}
+
+{%- macro invoke(call, f, functions, indent) -%}
+{%- set callee = functions[call.index] -%}
+{%- for operand in call.operands %}
+{%- set source = operand if operand.kind == "Pass" else operand.source %}
+{%- set formal = callee.slots[loop.index0] %}
+{%- if source %}
+{{ indent }}let a{{ loop.index0 }}{% if not formal.by_value %}: &[{{ scalar(formal.scalar) }}]{% endif %} = {{ "&" if source.borrow else "" }}{{ expr(source.value, f, functions) }};
+{%- endif %}
+{%- endfor %}
+{%- for operand in call.operands %}
+{%- if operand.kind == "Update" and operand.source %}
+{{ indent }}v{{ operand.slot }}.copy_from_slice(a{{ loop.index0 }});
+{%- endif %}
+{%- endfor %}
+{{ indent }}{% if call.returns %}{% if call.returns|length > 1 %}({% endif %}{% for slot in call.returns %}v{{ slot }}{{ ", " if not loop.last else "" }}{% endfor %}{% if call.returns|length > 1 %}){% endif %} = {% endif %}
+{{- name(callee) }}({{ actual_shape(call.dimensions) }}
+{%- for operand in call.operands %}{{ buffer(operand.slot, f) if operand.kind == "Update" else "a" ~ loop.index0 }}{{ ", " if not loop.last or call.buffers else "" }}{% endfor %}
+{%- for slot in call.buffers %}{{ buffer(slot, f) }}{{ ", " if not loop.last else "" }}{% endfor %})?;
+{%- endmacro %}
+
 {%- macro steps(body, f, functions, indent="    ") -%}
 {%- for s in body %}
-{%- if s.kind == "Update" %}
+{%- if s.kind == "Invoke" %}
+{{- invoke(s.invocation, f, functions, indent) }}
+{%- elif s.kind == "Update" %}
 {{ indent }}{{ access(s.slot, s.indices, f, functions) }} = {{ expr(s.value, f, functions) }};
 {%- elif s.kind == "Fill" %}
 {%- for dim in s.extents %}

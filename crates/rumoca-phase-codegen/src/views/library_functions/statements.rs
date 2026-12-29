@@ -8,11 +8,14 @@ use rumoca_core::{
 };
 use serde::Serialize;
 
-use super::{Checked, Role, Scalar, Scope, Value, unsupported};
+use super::{Checked, Role, Scalar, Scope, Value, calls::Invocation, unsupported};
 
 #[derive(Serialize)]
 #[serde(tag = "kind")]
 pub(super) enum Step {
+    Invoke {
+        invocation: Box<Invocation>,
+    },
     Update {
         slot: usize,
         indices: Vec<Value>,
@@ -62,6 +65,18 @@ impl Scope<'_, '_> {
                 };
                 let id = self.find(Some(part.def_id), at)?;
                 self.assign(id, &part.subs, value, at, outer)
+            }
+            Statement::FunctionCall {
+                comp,
+                args,
+                outputs,
+                ..
+            } => {
+                let targets = outputs
+                    .iter()
+                    .map(|output| self.destination(output, at))
+                    .collect::<Checked<Vec<_>>>()?;
+                self.invoke(comp, args, &targets, at)
             }
             Statement::For {
                 indices, equations, ..
@@ -119,6 +134,12 @@ impl Scope<'_, '_> {
 
     fn initialize_array(&mut self, id: usize, expr: &Expr, at: Span, outer: bool) -> Checked<Step> {
         match expr {
+            Expr::FunctionCall {
+                name,
+                args,
+                is_constructor: false,
+                ..
+            } if !self.slots[id].by_value => self.invoke(name, args, &[id], at),
             Expr::VarRef {
                 name, subscripts, ..
             } if outer && !self.assigned.contains(&id) && !self.slots[id].by_value => {

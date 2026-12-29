@@ -1,11 +1,14 @@
-//! Library helper calls borrow input arrays. Each colon introduces a shape
-//! parameter and every reuse via size(...) must agree at the call site.
+//! Helper calls instantiate formal axes from actual operands. A scalar
+//! expression returns by value. Statement calls can also fill caller buffers.
 
-use rumoca_core::{Expression as Expr, Reference, Span};
+use std::collections::BTreeSet;
+
+use rumoca_core::{ComponentReference, Expression as Expr, Reference, Span};
 use serde::Serialize;
 
 use super::{
-    Axis, Checked, Role, Scope, Slot, Value, by_value, expressions::Operation, unsupported,
+    Axis, Checked, Procedure, Role, Scope, Slot, Step, Value, by_value, expressions::Operation,
+    unsupported,
 };
 
 #[derive(Serialize)]
@@ -34,9 +37,6 @@ impl Argument {
         dimensions: &mut [Option<Axis>],
         at: Span,
     ) -> Checked<Self> {
-        if formal.reused {
-            return Err(unsupported(at, "nested-storage-transfer"));
-        }
         if formal.shape.is_empty() {
             return Ok(Self {
                 value: value.expect(formal.scalar, at)?,
@@ -59,14 +59,30 @@ impl Argument {
     }
 }
 
+struct Bound {
+    index: usize,
+    dimensions: Vec<Option<Axis>>,
+    args: Vec<Argument>,
+}
+
+impl Bound {
+    fn dimensions(&self, at: Span) -> Checked<Vec<Axis>> {
+        self.dimensions
+            .iter()
+            .cloned()
+            .collect::<Option<_>>()
+            .ok_or_else(|| unsupported(at, "unbound-call-extent"))
+    }
+}
+
 impl Scope<'_, '_> {
-    pub(super) fn call(&mut self, name: &Reference, args: &[Expr], at: Span) -> Checked<Value> {
+    fn bind_inputs(&mut self, name: &Reference, args: &[Expr], at: Span) -> Checked<Bound> {
         let function = name
             .resolved_function()
             .and_then(|r| self.library.model.get_function_instance(r.instance_id))
             .ok_or_else(|| unsupported(at, "unresolved-callee"))?;
         let index = self.library.add(function, None)?;
-        if function.outputs.len() != 1 || args.len() != function.inputs.len() {
+        if args.len() != function.inputs.len() {
             return Err(unsupported(at, "call-arity"));
         }
         let actuals = args
@@ -74,30 +90,190 @@ impl Scope<'_, '_> {
             .map(|arg| self.expr(arg))
             .collect::<Checked<Vec<_>>>()?;
         let callee = &self.library.functions[index];
-        let result = &callee.slots[function.inputs.len()];
-        if !result.by_value {
-            return Err(unsupported(at, "nested-array-output"));
-        }
-        let mut bindings = vec![None; callee.dimensions];
+        let mut dimensions = vec![None; callee.dimensions];
         let args = callee
             .slots
             .iter()
-            .filter(|s| s.role == Role::Input)
             .zip(actuals)
-            .map(|(param, arg)| Argument::bind(param, arg, &mut bindings, at))
+            .map(|(param, arg)| Argument::bind(param, arg, &mut dimensions, at))
             .collect::<Checked<_>>()?;
-        let dimensions = bindings
-            .into_iter()
-            .collect::<Option<_>>()
-            .ok_or_else(|| unsupported(at, "unbound-call-extent"))?;
+        Ok(Bound {
+            index,
+            dimensions,
+            args,
+        })
+    }
+
+    pub(super) fn call(&mut self, name: &Reference, args: &[Expr], at: Span) -> Checked<Value> {
+        let bound = self.bind_inputs(name, args, at)?;
+        let callee = &self.library.functions[bound.index];
+        let mut outputs = callee.slots.iter().filter(|slot| slot.role == Role::Output);
+        let result = outputs.next().ok_or_else(|| unsupported(at, "no-output"))?;
+        if outputs.next().is_some() || !result.by_value {
+            return Err(unsupported(at, "call-result"));
+        }
         Ok(Value {
             scalar: result.scalar,
             shape: result.shape.clone(),
             op: Operation::Call {
-                index,
-                dimensions,
-                args,
+                index: bound.index,
+                dimensions: bound.dimensions(at)?,
+                args: bound.args,
             },
+        })
+    }
+
+    pub(super) fn destination(
+        &self,
+        target: &Option<ComponentReference>,
+        at: Span,
+    ) -> Checked<usize> {
+        let target = target
+            .as_ref()
+            .ok_or_else(|| unsupported(at, "skipped-output"))?;
+        let [part] = target.parts() else {
+            return Err(unsupported(at, "compound-target"));
+        };
+        if !part.subs.is_empty() {
+            return Err(unsupported(at, "whole-output"));
+        }
+        self.find(Some(part.def_id), at)
+    }
+
+    pub(super) fn invoke(
+        &mut self,
+        name: &Reference,
+        args: &[Expr],
+        targets: &[usize],
+        at: Span,
+    ) -> Checked<Step> {
+        let bound = self.bind_inputs(name, args, at)?;
+        let callee = &self.library.functions[bound.index];
+        let outputs = Destinations::check(callee, &bound, &self.slots, targets, at)?;
+        let dimensions = bound.dimensions(at)?;
+        let operands = bound
+            .args
+            .into_iter()
+            .enumerate()
+            .map(|(i, arg)| outputs.operand(i, arg, at))
+            .collect::<Checked<_>>()?;
+        self.assigned.extend(targets);
+        Ok(Step::Invoke {
+            invocation: Box::new(Invocation {
+                index: bound.index,
+                dimensions,
+                operands,
+                buffers: outputs.buffers,
+                returns: outputs.returns,
+            }),
+        })
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct Invocation {
+    index: usize,
+    dimensions: Vec<Axis>,
+    operands: Vec<Operand>,
+    buffers: Vec<usize>,
+    returns: Vec<usize>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind")]
+enum Operand {
+    Pass(Argument),
+    Update {
+        slot: usize,
+        source: Option<Argument>,
+    },
+}
+
+/// Every dynamic result is either a separate output argument or the final
+/// contents of exactly one donated input. Each storage location has one writer.
+struct Destinations {
+    writes: BTreeSet<usize>,
+    donated: Vec<Option<usize>>,
+    buffers: Vec<usize>,
+    returns: Vec<usize>,
+}
+
+impl Destinations {
+    fn check(
+        callee: &Procedure,
+        bound: &Bound,
+        slots: &[Slot],
+        targets: &[usize],
+        at: Span,
+    ) -> Checked<Self> {
+        let mut outputs = callee.slots.iter().filter(|slot| slot.role == Role::Output);
+        let mut result = Self {
+            writes: BTreeSet::new(),
+            donated: vec![None; bound.args.len()],
+            buffers: Vec::new(),
+            returns: Vec::new(),
+        };
+        for &target in targets {
+            let formal = outputs
+                .next()
+                .ok_or_else(|| unsupported(at, "output-arity"))?;
+            let actual = &slots[target];
+            let shape = formal
+                .shape
+                .iter()
+                .map(|axis| axis.substitute(&bound.dimensions))
+                .collect::<Option<Vec<_>>>();
+            if !matches!(actual.role, Role::Output | Role::Local) {
+                return Err(unsupported(at, "read-only-target"));
+            }
+            if actual.scalar != formal.scalar
+                || actual.by_value != formal.by_value
+                || shape.as_ref() != Some(&actual.shape)
+            {
+                return Err(unsupported(at, "result-shape"));
+            }
+            if !result.writes.insert(actual.storage) {
+                return Err(unsupported(at, "call-alias"));
+            }
+            if formal.by_value {
+                result.returns.push(actual.storage);
+            } else if let Some(donated) = result.donated.get_mut(formal.storage) {
+                *donated = Some(actual.storage);
+            } else {
+                result.buffers.push(actual.storage);
+            }
+        }
+        if outputs.next().is_some() {
+            return Err(unsupported(at, "output-arity"));
+        }
+        Ok(result)
+    }
+
+    /// Capture scalar reads before any mutation. A slice may overlap a
+    /// destination only if it is the entire corresponding donated array.
+    fn operand(&self, index: usize, arg: Argument, at: Span) -> Checked<Operand> {
+        let target = self.donated[index];
+        if !by_value(&arg.value.shape) {
+            let root = match &arg.value.op {
+                Operation::Read { slot, .. } if Some(*slot) == target => {
+                    return Ok(Operand::Update {
+                        slot: *slot,
+                        source: None,
+                    });
+                }
+                Operation::Read { slot, .. } | Operation::Column { slot, .. } => slot,
+                _ => return Err(unsupported(at, "borrowed-argument")),
+            };
+            if self.writes.contains(root) {
+                return Err(unsupported(at, "call-alias"));
+            }
+        }
+        Ok(match target {
+            Some(slot) => Operand::Update {
+                slot,
+                source: Some(arg),
+            },
+            None => Operand::Pass(arg),
         })
     }
 }
