@@ -49,22 +49,29 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
     input String matrixName;
     input Real matrix[:,:];
     output Integer bytes[:];
+  protected
+    Integer addition[:],first,last;
   algorithm
-    bytes:=appendLevel4(original,Bytes.asciiOctets(matrixName),matrix);
+    (addition,first,last):=planLevel4Update(original,Bytes.asciiOctets(matrixName),matrix);
+    bytes:=cat(1,original[1:first],original[last+1:size(original,1)],addition);
   end appendRealMatrix;
 
-  function appendLevel4 "Preserve other MAT v4 records and replace an exact name or append"
+  function planLevel4Update "Validate the whole v4 file and locate the record to remove before appending"
     input Integer original[:];
     input Integer name[:];
     input Real matrix[:,:];
-    output Integer bytes[:];
+    output Integer addition[:] "Encoded record to append";
+    output Integer first "Zero-based start of the old record, or the end of the buffer";
+    output Integer last "Exclusive end of the old record";
   protected
     Integer total=size(original,1);
-    Integer addition[:]=encodeLevel4(name,matrix);
-    Integer offset=0,next,first=total,last=total;
+    Integer offset=0,next;
     Boolean matches;
   algorithm
     assert(total>0,"Expected an existing MAT v4 file");
+    addition:=encodeLevel4(name,matrix);
+    first:=total;
+    last:=total;
     while offset<total loop
       (next,matches):=level4Entry(original,offset,name);
       if matches then
@@ -75,8 +82,7 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
       offset:=next;
     end while;
     assert(total-(last-first)<=maxSize-size(addition,1),"MAT file is too large");
-    bytes:=cat(1,original[1:first],original[last+1:total],addition);
-  end appendLevel4;
+  end planLevel4Update;
 
   impure function writeRealMatrix "Create a MAT file or append to an existing dense real MAT v4 file"
     input String fileName;
@@ -117,13 +123,13 @@ protected
     Integer remaining=size(bytes,1)-offset;
     Integer rows,cols,n;
   algorithm
-    assert(remaining>=21,"Truncated MAT v4 header");
+    assert(offset>=0 and offset<=size(bytes,1)-21,"Truncated MAT v4 header");
     assert(Bytes.number(bytes,offset+1,4)==0 and Bytes.number(bytes,offset+13,4)==0,
       "Append requires a little-endian MAT v4 file with dense real double matrices");
     rows:=Bytes.number(bytes,offset+5,4);
     cols:=Bytes.number(bytes,offset+9,4);
     n:=Bytes.number(bytes,offset+17,4);
-    assert(n>1 and n<=remaining-20,"Invalid MAT v4 name length");
+    assert(n>1 and n<=size(bytes,1)-offset-20,"Invalid MAT v4 name length");
     next:=offset+20+n;
     assert(bytes[next]==0,"Missing MAT v4 name terminator");
     for i in offset+21:next-1 loop
