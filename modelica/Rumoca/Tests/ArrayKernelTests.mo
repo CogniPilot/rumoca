@@ -191,15 +191,26 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
   protected
     Real A[4,4] = [1,0,0,0; 1,x,0,0; 0,1,1,0; 0,0,0,3];
     Real U[4,4], V[4,4], s[4], step[4];
-    Integer last[4];
+    Integer next[4];
+    Real B[6,6] = [1,0,0,0,1,0; 0,1,0,x,0,0; 0,0,1,0,x,0;
+                   0,0,0,1,0,0; 0,0,0,0,1,0; 0,0,0,0,0,1];
+    Real left[6,6], right[6,6], sigma[6], result[6];
+    Integer links[6];
     Boolean accepted, solved;
   algorithm
     // Rotating columns one and two introduces overlap with column three.
-    last := SVD.blockEnds(A);
+    next := SVD.columnSuccessors(A);
     (U,V,s,accepted) := SVD.factorTall(A);
     (step,solved) := SVD.solve(U,V,s,{1,5,5,-3},0.0);
-    ok := accepted and solved and max(abs(last-{3,3,3,4})) == 0
+    ok := accepted and solved and max(abs(next-{2,3,0,0})) == 0
        and max(abs(step-{1,2,3,-1})) < 1e-12;
+    // Columns 1 and 3 meet only through 5. The disjoint pair 2,4
+    // remains separate even though the two groups are interleaved.
+    links := SVD.columnSuccessors(B);
+    (left,right,sigma,accepted) := SVD.factorTall(B);
+    (result,solved) := SVD.solve(left,right,sigma,{-1,5,-2,3,-2,4},0.0);
+    ok := ok and accepted and solved and max(abs(links-{3,4,5,0,0,0})) == 0
+       and max(abs(result-{1,-1,2,3,-2,4})) < 1e-12;
   end checkBlockSVD;
 
   function checkScaling
