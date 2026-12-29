@@ -67,8 +67,8 @@ The output uses the coordinate order and frames of <code>speed</code>.</p>
     input Real armature[size(parent,1)-1];
     input Real speed[size(parent,1)+5] "World-linear root speed, body-angular root speed, then joint speeds";
     input Real gravity[3];
-    input Integer row[:] "Row indices issued by TreeInertia.rowIndices";
-    input Integer column[size(row,1)] "Column indices issued by TreeInertia.columnIndices";
+    input Integer row[:] "Row indices issued by TreeLDL.rowIndices";
+    input Integer column[size(row,1)] "Column indices issued by TreeLDL.columnIndices";
     output Real packed[size(column,1)];
     output Real bias[size(speed,1)];
   protected

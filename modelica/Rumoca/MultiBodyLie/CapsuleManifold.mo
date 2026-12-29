@@ -9,8 +9,8 @@
 within Rumoca.MultiBodyLie;
 package CapsuleManifold "Zero-margin contacts for spheres, capsules and a horizontal floor"
   import Pose = Rumoca.MultiBodyLie.FusedKinematics;
-  import dot3 = Rumoca.MultiBodyLie.RootFrame.dot3;
-  import vectorProduct = Rumoca.MultiBodyLie.RootFrame.vectorProduct;
+  import dot3 = Rumoca.LinearAlgebra.FusedProducts.dot3;
+  import vectorProduct = Rumoca.LinearAlgebra.FusedProducts.vectorProduct;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
   function frame "Normal and a deterministic orthogonal pair of tangents"
     input Real normal[3];

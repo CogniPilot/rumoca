@@ -1,6 +1,6 @@
 within Rumoca;
 package LinearAlgebra
-  "Dimension-generic numerical linear algebra including dense and banded positive-definite solves"
+  "Dense, banded and sparse matrix operations and factorizations"
   annotation(Documentation(info = "<html>
     <h4>Choose an operation</h4>
 <p>Dimension-generic functions accept arrays whose extents follow their inputs.
@@ -8,6 +8,11 @@ Use matrix products and solves instead of forming explicit inverses.</p>
 <table>
 <tr><th>Task</th><th>Function</th></tr>
 <tr><td>General square system</td><td><a href=\"modelica://Rumoca.LinearAlgebra.solve\">solve</a></td></tr>
+<tr><td>Products with specified rounding order</td><td><a href=\"modelica://Rumoca.LinearAlgebra.FusedProducts\">FusedProducts</a></td></tr>
+<tr><td>Fused Cholesky and repeated triangular solves</td><td><a href=\"modelica://Rumoca.LinearAlgebra.ColumnCholesky\">ColumnCholesky</a></td></tr>
+<tr><td>Positive-definite system with different diagonal scales</td><td><a href=\"modelica://Rumoca.LinearAlgebra.SymmetricMatrix.solveEquilibrated\">SymmetricMatrix.solveEquilibrated</a></td></tr>
+<tr><td>Independent rows of a positive semidefinite matrix</td><td><a href=\"modelica://Rumoca.LinearAlgebra.SymmetricMatrix.independentRows\">SymmetricMatrix.independentRows</a></td></tr>
+<tr><td>Symmetric system on a parent-ordered tree</td><td><a href=\"modelica://Rumoca.LinearAlgebra.Sparse.TreeLDL\">Sparse.TreeLDL</a></td></tr>
 <tr><td>Repeated two by two solves</td><td><a href=\"modelica://Rumoca.LinearAlgebra.LU2\">LU2</a></td></tr>
 <tr><td>Plane rotations and reflections</td><td><a href=\"modelica://Rumoca.LinearAlgebra.Transformations\">Transformations</a></td></tr>
 <tr><td>Positive-definite system</td><td><a href=\"modelica://Rumoca.LinearAlgebra.solveSPD\">solveSPD</a></td></tr>

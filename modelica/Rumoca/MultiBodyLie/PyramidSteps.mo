@@ -35,7 +35,7 @@ package PyramidSteps "Point operations for tiled unilateral solves"
   end reciprocal;
 
   function pivot "Return the factor diagonal and the refined inverse"
-    replaceable function inverseRoot = Rumoca.MultiBodyLie.ColumnCholesky.inverseSquareRoot;
+    replaceable function inverseRoot = Rumoca.LinearAlgebra.ColumnCholesky.inverseSquareRoot;
     input Real x[1];
     output Real y[2];
   protected

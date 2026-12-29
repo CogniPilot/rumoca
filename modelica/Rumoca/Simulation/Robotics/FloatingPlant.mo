@@ -2,7 +2,7 @@
 within Rumoca.Simulation.Robotics;
 model FloatingPlant "Floating-base dynamics with independent or affine-coupled hinges"
   import Quat = Rumoca.LieGroups.SO3.Quat;
-  import Tree = Rumoca.MultiBodyLie.TreeInertia;
+  import Tree = Rumoca.LinearAlgebra.Sparse.TreeLDL;
   import Coordinates = Rumoca.MultiBodyLie.AffineCoordinates;
   import Contact = Rumoca.Collision.PyramidalContact;
   import Branches = Rumoca.MultiBodyLie.KinematicBranches;
@@ -92,7 +92,7 @@ protected
   final parameter Real jointMountQuaternion[bodyCount-1,4] = if useBranchKinematics then
     {Quat.from_DCM(rig.mount[i,:,:]) for i in 1:bodyCount-1} else zeros(bodyCount-1,4)
     "Unit mount rotations for branch kinematics";
-  final parameter Integer parent[fullDofs] = Tree.coordinateParents(rig.parent);
+  final parameter Integer parent[fullDofs] = Tree.expandRoot(rig.parent,6);
   final parameter Integer rowStart[fullDofs+1] = Tree.rowStarts(parent);
   final parameter Integer row[rig.physicalEntries] = Tree.rowIndices(rowStart,rig.physicalEntries);
   final parameter Integer column[rig.physicalEntries] = Tree.columnIndices(

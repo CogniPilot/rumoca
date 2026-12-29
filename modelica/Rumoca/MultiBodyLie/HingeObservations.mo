@@ -4,12 +4,14 @@
 within Rumoca.MultiBodyLie;
 package HingeObservations "Kinematics of a floating-base tree for a body-motion loss"
   import K = Rumoca.MultiBodyLie.FusedKinematics;
+  import dot3 = Rumoca.LinearAlgebra.FusedProducts.dot3;
   import R = Rumoca.MultiBodyLie.RootFrame;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
   import rotationTorque = Rumoca.MultiBodyLie.HingeLoads.rotationTorque;
+  import dot4 = Rumoca.LinearAlgebra.FusedProducts.dot4;
   import S = Rumoca.MultiBodyLie.HingeSensitivity;
   import H = Rumoca.MultiBodyLie.HingeSteps;
-  import crossProduct = Rumoca.MultiBodyLie.RootFrame.vectorProduct;
+  import crossProduct = Rumoca.LinearAlgebra.FusedProducts.vectorProduct;
 
   function root "Normalize the scalar-first root and express both velocities in world axes"
     input Real pose[7], rate[6];
@@ -92,8 +94,8 @@ package HingeObservations "Kinematics of a floating-base tree for a body-motion 
     result[4:6] := torque+crossProduct(arm,force);
     result[7:9] := load[7:9]+crossProduct(arm,load[10:12]);
     result[10:12] := load[10:12];
-    result[13] := R.dot3(axis,torque);
-    result[14] := R.dot3(axis,load[7:9]);
+    result[13] := dot3(axis,torque);
+    result[14] := dot3(axis,load[7:9]);
   end hingeLoad;
 
   function rootLoad "The direct quaternion seeds enter before projection onto the unit sphere"
@@ -104,7 +106,7 @@ package HingeObservations "Kinematics of a floating-base tree for a body-motion 
   algorithm
     torque := load[4:6]+crossProduct(omega,load[7:9]);
     bar := 2*K.product(cat(1,{0.0},torque),q)+rotationSeed+normalizedSeed;
-    radial := S.dot4(q,bar);
+    radial := dot4(q,bar);
     length := S.quaternionLength(raw);
     result[1:3] := load[1:3];
     for i in 1:4 loop

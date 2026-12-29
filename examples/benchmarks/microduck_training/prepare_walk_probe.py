@@ -92,7 +92,7 @@ def inertia_equations(dt, gravity, storage, packed, direct_packed):
   Real bodyRotation[A.bodies,3,3];
   Real jointAxis[A.hinges,3];
   constant Integer inertiaRow[A.inertiaEntries] =
-    Rumoca.MultiBodyLie.TreeInertia.rowIndices(A.inertiaRowStart,A.inertiaEntries);
+    Rumoca.LinearAlgebra.Sparse.TreeLDL.rowIndices(A.inertiaRowStart,A.inertiaEntries);
 """, f"""  (bodyPosition,bodyRotation,jointAxis) = A.pose(rig,q);
   (packedMass,bias) = Rumoca.MultiBodyLie.CenterOfMassFrame.packedMassAndBias(
     A.parent,bodyPosition,bodyRotation,jointAxis,rig.spatialInertia,
@@ -101,7 +101,7 @@ def inertia_equations(dt, gravity, storage, packed, direct_packed):
     packedMass,v,A.inertiaRowStart,A.inertiaColumn,effort-bias,zeros(21),{dt!r});"""
     if packed:
         velocity_step = f"""Rumoca.MultiBodyLie.Integration.dampedTreeVelocity(
-    mass, Rumoca.MultiBodyLie.TreeInertia.packLower(mass,A.inertiaRowStart,A.inertiaColumn),
+    mass, Rumoca.LinearAlgebra.Sparse.TreeLDL.packLower(mass,A.inertiaRowStart,A.inertiaColumn),
     A.inertiaRowStart,A.inertiaColumn,v,effort-bias,zeros(21),{dt!r})"""
     else:
         velocity_step = f"""Rumoca.MultiBodyLie.Integration.dampedVelocity(

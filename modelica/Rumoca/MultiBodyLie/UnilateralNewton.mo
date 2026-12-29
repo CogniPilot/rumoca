@@ -4,70 +4,9 @@
 // https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py
 within Rumoca.MultiBodyLie;
 package UnilateralNewton "Warm-started Newton solve for unilateral acceleration constraints"
+  import Products = Rumoca.LinearAlgebra.FusedProducts;
   import Blocks = Rumoca.MultiBodyLie.PyramidBlocks;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
-
-  function reducePartials "Balanced sum matching the five reduction rounds of the split forward"
-    input Real partials[32];
-    output Real total;
-  protected
-    Real sums[32];
-    Integer stride;
-  algorithm
-    sums := partials;
-    stride := 16;
-    for level in 1:5 loop
-      for k in 1:16 loop
-        if k > stride then
-          break;
-        end if;
-        sums[k] := sums[k]+sums[k+stride];
-      end for;
-      stride := div(stride,2);
-    end for;
-    total := sums[1];
-  end reducePartials;
-
-  function innerProduct "Partition the terms by index before pairwise reduction"
-    input Real a[:], b[size(a,1)];
-    output Real result;
-  protected
-    Real sums[32];
-    Integer k;
-  algorithm
-    sums := zeros(32);
-    for j in 1:size(a,1) loop
-      k := 1+mod(j-1,32);
-      sums[k] := fma(a[j],b[j],sums[k]);
-    end for;
-    result := reducePartials(sums);
-  end innerProduct;
-
-  function rowProduct "Odd and even products of one row in ascending column order"
-    input Real M[:,:], v[size(M,2)];
-    input Integer i;
-    output Real total;
-  protected
-    Real a, b;
-  algorithm
-    a := 0;
-    b := 0;
-    for j in 1:2:size(M,2)-1 loop
-      a := fma(M[i,j],v[j],a);
-      b := fma(M[i,j+1],v[j+1],b);
-    end for;
-    if mod(size(M,2),2) == 1 then
-      a := fma(M[i,size(M,2)],v[size(M,2)],a);
-    end if;
-    total := a+b;
-  end rowProduct;
-
-  function matvec "Each row has an independent reduction"
-    input Real M[:,:], v[size(M,2)];
-    output Real result[size(M,1)];
-  algorithm
-    result := {rowProduct(M,v,i) for i in 1:size(M,1)};
-  end matvec;
 
   function objective "Evaluate the primal cost and its gradient on the current active set"
     input Real forceError[:], deviation[size(forceError,1)];
@@ -98,7 +37,7 @@ package UnilateralNewton "Warm-started Newton solve for unilateral acceleration 
         sums[k] := sums[k]+0.5*weight[r]*residual[r]*residual[r];
       end if;
     end for;
-    cost := reducePartials(sums);
+    cost := Products.reducePartials(sums);
     gradient := forceError-Blocks.pullback(J,column,edges,mu,forces,size(forceError,1));
   end objective;
 
@@ -143,8 +82,8 @@ package UnilateralNewton "Warm-started Newton solve for unilateral acceleration 
       if samePiece then
         break;
       end if;
-      slope := fma(alpha,curvature,reducePartials(slopes)+linear);
-      second := reducePartials(curvatures)+curvature;
+      slope := fma(alpha,curvature,Products.reducePartials(slopes)+linear);
+      second := Products.reducePartials(curvatures)+curvature;
       if k == 1 then
         initialSlope := slope;
       end if;
@@ -164,7 +103,7 @@ package UnilateralNewton "Warm-started Newton solve for unilateral acceleration 
   end lineSearch;
 
   function solve "Minimize the regularized unilateral contact and limit objective"
-    replaceable function linearSolve = Rumoca.MultiBodyLie.ColumnCholesky.solve;
+    replaceable function linearSolve = Rumoca.LinearAlgebra.ColumnCholesky.solve;
     input Real mass[:,:];
     input Real force[size(mass,1)];
     input Real warm[size(mass,1)];
@@ -194,9 +133,9 @@ package UnilateralNewton "Warm-started Newton solve for unilateral acceleration 
     assert(0 <= rows and rows <= size(weight,1), "Invalid active constraint count");
     assert(meanInertia > 0 and tolerance >= 0, "Invalid Newton convergence scale");
     scale := 1/(size(mass,1)*meanInertia);
-    smoothRate := matvec(mass,smooth);
+    smoothRate := Products.matvec(mass,smooth);
     acceleration := warm;
-    momentumRate := matvec(mass,warm);
+    momentumRate := Products.matvec(mass,warm);
     residual := Blocks.project(J,column,edges,mu,warm,size(weight,1))-reference;
     smoothResidual := Blocks.project(J,column,edges,mu,smooth,size(weight,1))-reference;
     (cost,gradient) := objective(momentumRate-force,warm-smooth,J,column,edges,mu,weight,residual,rows);
@@ -213,13 +152,13 @@ package UnilateralNewton "Warm-started Newton solve for unilateral acceleration 
     H := mass;
     for k in 1:maxIterations loop
       if samePiece then
-        p := Rumoca.MultiBodyLie.ColumnCholesky.solveFactored(H,-gradient);
+        p := Rumoca.LinearAlgebra.ColumnCholesky.solveFactored(H,-gradient);
       else
         (p,H) := linearSolve(Blocks.hessian(mass,J,column,edges,mu,weight,residual,limits),-gradient);
       end if;
-      Mp := matvec(mass,p);
+      Mp := Products.matvec(mass,p);
       Jp := Blocks.project(J,column,edges,mu,p,size(weight,1));
-      alpha := lineSearch(innerProduct(momentumRate-force,p),innerProduct(p,Mp),
+      alpha := lineSearch(Products.innerProduct(momentumRate-force,p),Products.innerProduct(p,Mp),
         residual,Jp,weight,rows);
       for i in 1:size(mass,1) loop
         acceleration[i] := fma(alpha,p[i],acceleration[i]);
@@ -236,7 +175,7 @@ package UnilateralNewton "Warm-started Newton solve for unilateral acceleration 
       end for;
       (trialCost,gradient) := objective(momentumRate-force,acceleration-smooth,J,column,edges,mu,weight,residual,rows);
       iterations := k;
-      if scale*(cost-trialCost) < tolerance or scale*sqrt(innerProduct(gradient,gradient)) < tolerance then
+      if scale*(cost-trialCost) < tolerance or scale*sqrt(Products.innerProduct(gradient,gradient)) < tolerance then
         break;
       end if;
       cost := trialCost;

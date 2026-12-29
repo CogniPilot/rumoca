@@ -5,6 +5,8 @@
 // Composite inertia reduction adapted from g1_engine/step.py in the same revision.
 within Rumoca.MultiBodyLie;
 package RootFrame "World-frame RNEA at body origins and composite inertias about the floating base"
+  import vectorProduct = Rumoca.LinearAlgebra.FusedProducts.vectorProduct;
+  import dot3 = Rumoca.LinearAlgebra.FusedProducts.dot3;
   import Kinematics = Rumoca.MultiBodyLie.FusedKinematics;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
 
@@ -21,27 +23,12 @@ package RootFrame "World-frame RNEA at body origins and composite inertias about
     vectorInBody[3] := fma(q[3],t[1],fma(-q[2],t[2],fma(q[1],t[3],vectorInWorld[3])));
   end inverseRotate;
 
-  function vectorProduct "Round the second product before subtraction"
-    input Real a[3], b[3];
-    output Real c[3];
-  algorithm
-    c := {fma(a[2],b[3],-(a[3]*b[2])),fma(a[3],b[1],-(a[1]*b[3])),
-      fma(a[1],b[2],-(a[2]*b[1]))};
-  end vectorProduct;
-
   function inertiaVector "Apply the central inertia in world axes"
     input Real frame[4], principal[3], vectorInWorld[3];
     output Real result[3];
   algorithm
     result := Kinematics.rotate(frame,principal .* inverseRotate(frame,vectorInWorld));
   end inertiaVector;
-
-  function dot3 "Inner product with one rounded product"
-    input Real a[3], b[3];
-    output Real result;
-  algorithm
-    result := fma(a[3],b[3],fma(a[1],b[1],a[2]*b[2]));
-  end dot3;
 
   function spatialInertia "Pack the symmetric rotational block, first moment and mass about the root"
     input Real frame[4], principal[3], c[3], mass;

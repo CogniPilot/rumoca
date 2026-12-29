@@ -12,6 +12,6 @@ model AncestryRoute
   output Real generic[8];
   output Boolean genericOk;
 equation
-  (specialized, specializedOk) = TreeInertia.solve(mass, rhs, starts, columns);
-  (generic, genericOk) = TreeInertia.solve(mass, rhs, starts, runtimeColumns);
+  (specialized, specializedOk) = TreeLDL.solve(mass, rhs, starts, columns);
+  (generic, genericOk) = TreeLDL.solve(mass, rhs, starts, runtimeColumns);
 end AncestryRoute;

@@ -15,12 +15,10 @@ AffineCoordinates
 Integration
 FloatingStepSensitivity
 FreeRigidBody
-TreeInertia
 KinematicBranches
 TreeConstraints
 CenterOfMassFrame
 ArticulatedBody
-ColumnCholesky
 PyramidBlocks
 PyramidSteps
 HingeSteps

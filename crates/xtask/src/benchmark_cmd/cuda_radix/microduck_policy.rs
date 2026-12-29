@@ -26,7 +26,8 @@ const RUMOCA: &[&str] = &[
     "LinearAlgebra/SymmetricMatrix/package.mo",
     "MultiBodyLie/package.mo",
     "MultiBodyLie/Integration.mo",
-    "MultiBodyLie/TreeInertia.mo",
+    "LinearAlgebra/Sparse/package.mo",
+    "LinearAlgebra/Sparse/TreeLDL.mo",
     "ReinforcementLearning/package.mo",
     "ReinforcementLearning/VelocityTracking.mo",
 ];

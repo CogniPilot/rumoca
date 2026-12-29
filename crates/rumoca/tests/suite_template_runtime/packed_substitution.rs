@@ -7,10 +7,10 @@ use std::{fs, path::Path, process::Command};
 /// Modelica function does, compiled.
 #[test]
 fn fmi_packed_inertia_factor_rejects_an_indefinite_mass_compiled() {
-    let inertia = include_str!("../../../../modelica/Rumoca/MultiBodyLie/TreeInertia.mo");
+    let inertia = include_str!("../../../../modelica/Rumoca/LinearAlgebra/Sparse/TreeLDL.mo");
     let (_, functions) = inertia.split_once("  function factor ").unwrap();
     let route = include_str!("../fixtures/packed_substitution/AncestryRoute.mo");
-    let source = format!("package TreeInertia\n  function factor {functions}\n{route}");
+    let source = format!("package TreeLDL\n  function factor {functions}\n{route}");
     let result = Compiler::new()
         .model("AncestryRoute")
         .compile_str(&source, "AncestryRoute.mo")

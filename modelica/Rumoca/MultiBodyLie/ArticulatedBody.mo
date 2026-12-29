@@ -199,7 +199,7 @@ package ArticulatedBody "Free acceleration of a floating articulated tree"
         end for;
       end for;
       // Diagonal scaling keeps translational, rotational and padded axes comparable.
-      (response,ok) := solveJointBlock(D,rhs);
+      (response,ok) := Symmetric.solveEquilibrated(D,rhs);
       assert(ok,"Articulated joint block must have positive, independent inertia pivots");
       parentResponse[i,:,:] := response[:,1:6];
       offsetResponse[i,:] := response[:,7];
@@ -227,43 +227,6 @@ package ArticulatedBody "Free acceleration of a floating articulated tree"
   end blockAcceleration;
 
 protected
-  function solveJointBlock "Solve a small equilibrated SPD block for the motion and effort right-hand sides"
-    input Real D[:,size(D,1)];
-    input Real rhs[size(D,1),7];
-    output Real response[size(D,1),7];
-    output Boolean ok;
-  protected
-    Real scale[size(D,1)];
-    Real normalized[size(D,1),size(D,1)];
-    Real scaledRhs[size(D,1),7];
-  algorithm
-    response := zeros(size(D,1),7);
-    ok := false;
-    scale := zeros(size(D,1));
-    scaledRhs := zeros(size(D,1),7);
-    for i in 1:size(D,1) loop
-      if not (D[i,i] > 0) then
-        return;
-      end if;
-      scale[i] := sqrt(D[i,i]);
-      if not (1/scale[i] > 0) then
-        return;
-      end if;
-      scaledRhs[i,:] := rhs[i,:]/scale[i];
-    end for;
-    normalized := identity(size(D,1));
-    for i in 1:size(D,1) loop
-      for j in i+1:size(D,1) loop
-        normalized[i,j] := (D[i,j]/max(scale[i],scale[j]))/min(scale[i],scale[j]);
-        normalized[j,i] := normalized[i,j];
-      end for;
-    end for;
-    (response,ok) := Symmetric.solveMatrix(Symmetric.pack(normalized),scaledRhs);
-    for i in 1:size(D,1) loop
-      response[i,:] := response[i,:]/scale[i];
-    end for;
-  end solveJointBlock;
-
   function transformMotion "Move a spatial motion to the attachment frame"
     input Real parentToBody[3,3];
     input Real offset[3];

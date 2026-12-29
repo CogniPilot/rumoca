@@ -5,6 +5,8 @@ symmetrize
 quadraticForm
 quadraticFormDerivative
 contractionResidual
+FusedProducts
+ColumnCholesky
 LU2
 Transformations
 factorDense

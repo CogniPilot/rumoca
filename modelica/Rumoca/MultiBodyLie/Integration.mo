@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.MultiBodyLie;
 package Integration "Discrete updates for mechanical systems"
+  import TreeLDL = Rumoca.LinearAlgebra.Sparse.TreeLDL;
+
   function dampedVelocity
     "Advance generalized velocities with implicit joint damping"
     input Real mass[:, size(mass, 1)] "Generalized mass matrix at the start of the step";
@@ -81,7 +83,7 @@ package Integration "Discrete updates for mechanical systems"
     Real effectiveMass[size(packedMass,1)];
   algorithm
     effectiveMass := packedEffectiveInertia(packedMass,rowStart,damping,step);
-    (increment,solved) := TreeInertia.solve(effectiveMass,rightHandSide,rowStart,column);
+    (increment,solved) := TreeLDL.solve(effectiveMass,rightHandSide,rowStart,column);
   end packedVelocityIncrement;
 
   function packedEffectiveInertia "Add implicit diagonal damping to an ancestry-pattern inertia"

@@ -4,7 +4,7 @@
 within Rumoca.MultiBodyLie;
 package LoopClosure "Constraints between two frames in a revolute tree"
   import Quat = Rumoca.LieGroups.SO3.Quat;
-  import Inertia = Rumoca.MultiBodyLie.TreeInertia;
+  import Inertia = Rumoca.LinearAlgebra.Sparse.TreeLDL;
   import Constraints = Rumoca.MultiBodyLie.TreeConstraints;
 
   record Attachments "Both local frames survive the merging of welded links"

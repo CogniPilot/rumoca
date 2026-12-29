@@ -1186,7 +1186,7 @@ connects its servos to a shared battery so voltage changes can affect all
 the actuators.</p>
 
 <h4>Reusable and checked inertia solves</h4>
-<p><a href=\"modelica://Rumoca.MultiBodyLie.TreeInertia\">TreeInertia</a>
+<p><a href=\"modelica://Rumoca.LinearAlgebra.Sparse.TreeLDL\">TreeLDL</a>
 stores only the symmetric entries allowed by the tree and factors them
 once per configuration. The same factor serves multiple effort and
 constraint queries. Principal mass properties can be checked during

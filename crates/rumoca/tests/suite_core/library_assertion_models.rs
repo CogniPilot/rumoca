@@ -35,6 +35,7 @@ fn library_numerical_assertions_hold() {
     for model in [
         "Rumoca.Tests.DenseOutputTests",
         "Rumoca.Tests.FixedStepTests",
+        "Rumoca.Tests.FactorizationTests",
         "Rumoca.Tests.SparseLinearAlgebraTests",
         "Rumoca.Tests.StiffIntegratorTests",
     ] {

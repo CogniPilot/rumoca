@@ -2,7 +2,7 @@
 // Copyright 2026 CogniPilot Foundation.
 // Adapted from NablaEngine g1_engine/source.py, Copyright 2026 The NablaEngine Authors.
 // https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/source.py
-within Rumoca.MultiBodyLie;
+within Rumoca.LinearAlgebra;
 package ColumnCholesky "Cholesky with successive fused column updates and reciprocal pivots"
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
 

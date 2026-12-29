@@ -7,8 +7,8 @@ package HingeSteps "Independent row operations on a floating-base tree"
   import K = Rumoca.MultiBodyLie.FusedKinematics;
   import R = Rumoca.MultiBodyLie.RootFrame;
   import P = Rumoca.MultiBodyLie.PyramidBlocks;
-  import crossProduct = Rumoca.MultiBodyLie.RootFrame.vectorProduct;
-  import dot3 = Rumoca.MultiBodyLie.RootFrame.dot3;
+  import crossProduct = Rumoca.LinearAlgebra.FusedProducts.vectorProduct;
+  import dot3 = Rumoca.LinearAlgebra.FusedProducts.dot3;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
 
   function pdDemand "Evaluate either an error feedback drive or a gain with affine bias"

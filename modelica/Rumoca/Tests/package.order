@@ -3,6 +3,7 @@ Assertions
 RuleChecks
 HorizonChecks
 LinearAlgebraTests
+FactorizationTests
 MathUtilitiesTests
 DenseOutputTests
 FixedStepTests

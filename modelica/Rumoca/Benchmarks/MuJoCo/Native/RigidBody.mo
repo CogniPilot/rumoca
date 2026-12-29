@@ -2,7 +2,7 @@
 // Arithmetic order derived from MuJoCo 4.1.0, Copyright 2021 DeepMind Technologies Limited.
 within Rumoca.Benchmarks.MuJoCo.Native;
 package RigidBody "Native composite-rigid-body inertia and recursive Newton-Euler bias"
-  import Rumoca.MultiBodyLie.TreeInertia;
+  import Rumoca.LinearAlgebra.Sparse.TreeLDL;
   import Rumoca.Benchmarks.MuJoCo.Native.SpatialGeometry.crossProduct;
 
   function packedInertia "Accumulate composite inertias and form the packed mass matrix"
@@ -180,7 +180,7 @@ package RigidBody "Native composite-rigid-body inertia and recursive Newton-Eule
   protected
     Boolean ok;
   algorithm
-    (factor, inverseDiagonal, ok) := TreeInertia.factor(mass, rowStart, column);
+    (factor, inverseDiagonal, ok) := TreeLDL.factor(mass, rowStart, column);
     assert(ok, "The smooth dynamics require a positive-definite inertia");
     acceleration := BLAS.solveLD(factor, column, rowStart[2:size(rowStart, 1)] - fill(1, size(smoothForce, 1)),
       inverseDiagonal, smoothForce);

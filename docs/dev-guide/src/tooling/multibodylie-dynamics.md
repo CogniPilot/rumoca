@@ -126,7 +126,7 @@ quadratic in a rotated principal frame. [Wensing, Kim, and Slotine, 2017](https:
 
 Long chains and mixed translational and angular coordinates can be ill
 conditioned even with valid inertias. Measure scaled residuals and compare
-Float32 with Float64 before choosing precision. `TreeInertia.factorScaled`
+Float32 with Float64 before choosing precision. `Rumoca.LinearAlgebra.Sparse.TreeLDL.factorScaled`
 equilibrates the diagonal and rejects pivots at or below the coordinate
 count times the caller's machine epsilon. Supply `2^(-23.0)` for binary32
 or `2^(-52.0)` for binary64. Reuse the accepted

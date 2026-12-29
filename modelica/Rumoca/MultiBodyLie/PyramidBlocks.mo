@@ -5,8 +5,8 @@
 within Rumoca.MultiBodyLie;
 package PyramidBlocks "Compact joint limits and friction pyramids on a floating hinge tree"
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
-  import dot3 = Rumoca.MultiBodyLie.RootFrame.dot3;
-  import crossProduct = Rumoca.MultiBodyLie.RootFrame.vectorProduct;
+  import dot3 = Rumoca.LinearAlgebra.FusedProducts.dot3;
+  import crossProduct = Rumoca.LinearAlgebra.FusedProducts.vectorProduct;
 
   function impedancePower "Use the direct product on quadratic impedance branches"
     input Real x, power;

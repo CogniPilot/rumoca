@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.MultiBodyLie;
 package TreeConstraints "Constraint-space solves using a prepared tree inertia"
-  import Inertia = Rumoca.MultiBodyLie.TreeInertia;
+  import Inertia = Rumoca.LinearAlgebra.Sparse.TreeLDL;
 
   function response "Assemble M^-1 J' and the symmetric Delassus matrix J M^-1 J' from an accepted factor"
     input Real lower[:];
@@ -60,53 +60,6 @@ package TreeConstraints "Constraint-space solves using a prepared tree inertia"
     end if;
   end projectBilateral;
 
-  function independentRows "Select a nonsingular principal submatrix of a positive semidefinite response"
-    input Real delassus[:,:];
-    input Real epsilon;
-    output Boolean keep[size(delassus,1)];
-    output Integer rank;
-  protected
-    Integer n=size(delassus,1);
-    Integer pivot;
-    Real work[size(delassus,1),size(delassus,1)];
-    Real scale[size(delassus,1)];
-    Real column[size(delassus,1)];
-    Real best,roundoff;
-  algorithm
-    assert(size(delassus,2)==n,"Expected a square constraint response");
-    work := delassus;
-    rank := 0;
-    keep := fill(false,n);
-    // Translation and rotation can have very different units. Compare the
-    // remaining response relative to each original row, with stable ties.
-    // A change of world frame can leave roundoff on structurally zero
-    // axes. Equilibrating those as real constraints would change the rank.
-    roundoff := 0;
-    for i in 1:n loop
-      roundoff := max(roundoff,delassus[i,i]*(16*n*epsilon)^2);
-    end for;
-    for i in 1:n loop
-      scale[i] := if delassus[i,i]>roundoff then 1/delassus[i,i] else 0;
-    end for;
-    for k in 1:n loop
-      best := 16*n*epsilon;
-      pivot := 0;
-      for i in 1:n loop
-        if not keep[i] and work[i,i]*scale[i]>best then
-          best := work[i,i]*scale[i];
-          pivot := i;
-        end if;
-      end for;
-      if pivot==0 then
-        break;
-      end if;
-      rank := rank+1;
-      keep[pivot] := true;
-      column := work[:,pivot]/sqrt(work[pivot,pivot]);
-      work := work-outerProduct(column,column);
-    end for;
-  end independentRows;
-
   function projectRedundant "Reuse the bilateral solver after a rank-revealing pivot selection"
     input Real motion[:,:];
     input Real delassus[size(motion,2),size(motion,2)];
@@ -122,7 +75,7 @@ package TreeConstraints "Constraint-space solves using a prepared tree inertia"
     Real selected[size(motion,2),size(motion,2)];
     Real rhs[size(motion,2)],reaction[size(motion,2)];
   algorithm
-    (keep,rank) := independentRows(delassus,epsilon);
+    (keep,rank) := Rumoca.LinearAlgebra.SymmetricMatrix.independentRows(delassus,epsilon);
     selected := delassus;
     rhs := residual;
     for i in 1:n loop
