@@ -74,7 +74,12 @@ impl Scope<'_, '_> {
             } => {
                 let targets = outputs
                     .iter()
-                    .map(|output| self.destination(output, at))
+                    .map(|output| {
+                        output
+                            .as_ref()
+                            .map(|target| self.destination(target, at))
+                            .transpose()
+                    })
                     .collect::<Checked<Vec<_>>>()?;
                 self.invoke(comp, args, &targets, at)
             }
@@ -139,7 +144,7 @@ impl Scope<'_, '_> {
                 args,
                 is_constructor: false,
                 ..
-            } if !self.slots[id].by_value => self.invoke(name, args, &[id], at),
+            } if !self.slots[id].by_value => self.invoke(name, args, &[Some(id)], at),
             Expr::VarRef {
                 name, subscripts, ..
             } if outer && !self.assigned.contains(&id) && !self.slots[id].by_value => {

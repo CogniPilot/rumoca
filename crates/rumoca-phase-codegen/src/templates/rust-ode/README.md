@@ -69,7 +69,11 @@ Runtime-sized arrays use caller-owned column-major slices. A first assignment
 of an input to an equal-shaped buffered output transfers the storage, and
 subsequent reads of the original value are refused. Fixed-size vectors pass
 by value. A helper may read a whole matrix or column when all occurrences of
-each formal axis match the same caller axis. Shape checks precede the body.
+each formal axis match the same caller axis. Multiple results bind to distinct
+whole destinations. Scalar arguments are captured before any destination is
+written. A donated array is reused in place or copied into a separate
+destination. Competing reads through overlapping slices are rejected. The
+caller may omit by-value results. Shape checks precede the body.
 Each one-based index is checked on its own axis. A shape, index or Integer
 arithmetic fault returns `None`. Callers must discard partial results.
 Numerical acceptance is a separate Modelica output.

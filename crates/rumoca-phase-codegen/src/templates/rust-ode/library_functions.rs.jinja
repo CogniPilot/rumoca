@@ -116,7 +116,7 @@ v{{ slot }}
 {{ indent }}v{{ operand.slot }}.copy_from_slice(a{{ loop.index0 }});
 {%- endif %}
 {%- endfor %}
-{{ indent }}{% if call.returns %}{% if call.returns|length > 1 %}({% endif %}{% for slot in call.returns %}v{{ slot }}{{ ", " if not loop.last else "" }}{% endfor %}{% if call.returns|length > 1 %}){% endif %} = {% endif %}
+{{ indent }}{% if call.returns %}{% if call.returns|length > 1 %}({% endif %}{% for slot in call.returns %}{{ "_" if slot is none else "v" ~ slot }}{{ ", " if not loop.last else "" }}{% endfor %}{% if call.returns|length > 1 %}){% endif %} = {% endif %}
 {{- name(callee) }}({{ actual_shape(call.dimensions) }}
 {%- for operand in call.operands %}{{ buffer(operand.slot, f) if operand.kind == "Update" else "a" ~ loop.index0 }}{{ ", " if not loop.last or call.buffers else "" }}{% endfor %}
 {%- for slot in call.buffers %}{{ buffer(slot, f) }}{{ ", " if not loop.last else "" }}{% endfor %})?;

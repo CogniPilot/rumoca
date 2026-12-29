@@ -123,14 +123,7 @@ impl Scope<'_, '_> {
         })
     }
 
-    pub(super) fn destination(
-        &self,
-        target: &Option<ComponentReference>,
-        at: Span,
-    ) -> Checked<usize> {
-        let target = target
-            .as_ref()
-            .ok_or_else(|| unsupported(at, "skipped-output"))?;
+    pub(super) fn destination(&self, target: &ComponentReference, at: Span) -> Checked<usize> {
         let [part] = target.parts() else {
             return Err(unsupported(at, "compound-target"));
         };
@@ -144,7 +137,7 @@ impl Scope<'_, '_> {
         &mut self,
         name: &Reference,
         args: &[Expr],
-        targets: &[usize],
+        targets: &[Option<usize>],
         at: Span,
     ) -> Checked<Step> {
         let bound = self.bind_inputs(name, args, at)?;
@@ -157,7 +150,7 @@ impl Scope<'_, '_> {
             .enumerate()
             .map(|(i, arg)| outputs.operand(i, arg, at))
             .collect::<Checked<_>>()?;
-        self.assigned.extend(targets);
+        self.assigned.extend(targets.iter().flatten().copied());
         Ok(Step::Invoke {
             invocation: Box::new(Invocation {
                 index: bound.index,
@@ -176,7 +169,7 @@ pub(super) struct Invocation {
     dimensions: Vec<Axis>,
     operands: Vec<Operand>,
     buffers: Vec<usize>,
-    returns: Vec<usize>,
+    returns: Vec<Option<usize>>,
 }
 
 #[derive(Serialize)]
@@ -195,28 +188,38 @@ struct Destinations {
     writes: BTreeSet<usize>,
     donated: Vec<Option<usize>>,
     buffers: Vec<usize>,
-    returns: Vec<usize>,
+    returns: Vec<Option<usize>>,
 }
 
 impl Destinations {
+    fn skip(&mut self, formal: &Slot, at: Span) -> Checked<()> {
+        if !formal.by_value {
+            return Err(unsupported(at, "skipped-buffer"));
+        }
+        self.returns.push(None);
+        Ok(())
+    }
+
     fn check(
         callee: &Procedure,
         bound: &Bound,
         slots: &[Slot],
-        targets: &[usize],
+        targets: &[Option<usize>],
         at: Span,
     ) -> Checked<Self> {
-        let mut outputs = callee.slots.iter().filter(|slot| slot.role == Role::Output);
+        let outputs = callee.slots.iter().filter(|slot| slot.role == Role::Output);
+        let mut targets = targets.iter();
         let mut result = Self {
             writes: BTreeSet::new(),
             donated: vec![None; bound.args.len()],
             buffers: Vec::new(),
             returns: Vec::new(),
         };
-        for &target in targets {
-            let formal = outputs
-                .next()
-                .ok_or_else(|| unsupported(at, "output-arity"))?;
+        for formal in outputs {
+            let Some(&Some(target)) = targets.next() else {
+                result.skip(formal, at)?;
+                continue;
+            };
             let actual = &slots[target];
             let shape = formal
                 .shape
@@ -236,14 +239,14 @@ impl Destinations {
                 return Err(unsupported(at, "call-alias"));
             }
             if formal.by_value {
-                result.returns.push(actual.storage);
+                result.returns.push(Some(actual.storage));
             } else if let Some(donated) = result.donated.get_mut(formal.storage) {
                 *donated = Some(actual.storage);
             } else {
                 result.buffers.push(actual.storage);
             }
         }
-        if outputs.next().is_some() {
+        if targets.next().is_some() {
             return Err(unsupported(at, "output-arity"));
         }
         Ok(result)

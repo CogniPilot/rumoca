@@ -128,6 +128,15 @@ fn nested_calls_require_distinct_output_slots() {
 }
 
 #[test]
+fn ignored_by_value_results_do_not_need_destinations() {
+    let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    let model = nested("v := a; (v,) := step(v,b,c[1]); y := v[1];");
+    render_library_functions(&model, &[("transform", "test")], template).unwrap();
+    let model = nested("v := a; (,y) := step(v,b,c[1]);");
+    refused(&model, "skipped-buffer");
+}
+
+#[test]
 fn zero_iterations_and_missing_branches_do_not_define_a_result() {
     refused(
         &compile("for k in 1:size(a,1) loop b := fill(1.0,size(a,1)); end for;"),
