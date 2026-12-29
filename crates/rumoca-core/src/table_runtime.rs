@@ -352,19 +352,11 @@ fn eval_table_1d_lookup(
     let (x_min, x_max) = table_x_bounds(table)?;
     let (x_real, out_of_range, preserve_slope) =
         extrapolated_x(x, x_min, x_max, table.extrapolation);
-    if table.data.len() == 1 {
-        return Ok(TableLookupResult {
-            value: table_row_value(table, 0, output_col)?,
-            curvature: 0.0,
-            slope: 0.0,
-        });
-    }
-
     let last_idx = table.data.len() - 1;
-    // Every row at one abscissa is a step there (`BooleanTable` with one
-    // switching time gives `[t1, 0; t1, 1]`): before it the first row holds,
-    // from it on the last row, as the table's left and right limits.
-    if x_min == x_max {
+    // A held exterior value is an outer limit. Do not clamp a point before
+    // the first jump onto its right limit. A table with only one distinct
+    // abscissa is a single step and has no interior segment.
+    if table.data.len() == 1 || x_min == x_max || (out_of_range && !preserve_slope) {
         let row = if x < x_min { 0 } else { last_idx };
         return Ok(TableLookupResult {
             value: table_row_value(table, row, output_col)?,
@@ -392,7 +384,9 @@ fn eval_table_1d_lookup(
     }
     if (x1 - x0).abs() <= f64::EPSILON {
         return Ok(TableLookupResult {
-            value: y0,
+            // At a repeated final knot the segment has no width, but its
+            // second row is the value at and beyond the jump.
+            value: if x_real >= x1 { y1 } else { y0 },
             curvature: 0.0,
             slope: 0.0,
         });
@@ -432,7 +426,8 @@ fn lookup_segment_index(
             table_id: table.id,
             reason: "table requires at least two rows for segment lookup",
         })?;
-    if x_real <= table_row_x(table, 0)? {
+    // Equality belongs to the rightmost row at this knot, including the first.
+    if x_real < table_row_x(table, 0)? {
         return Ok(0);
     }
     if x_real >= table_row_x(table, last_idx)? {
@@ -584,6 +579,24 @@ mod tests {
         assert_eq!(value_at(&table, 699.9), 0.0);
         assert_eq!(value_at(&table, 700.0), 1.0);
         assert_eq!(value_at(&table, 800.0), 1.0);
+    }
+
+    #[test]
+    fn repeated_endpoints_use_interior_segments_and_outer_limits() {
+        let knots = [(0.0, 2.0), (0.0, 4.0), (1.0, 6.0), (1.0, 3.0)];
+        for extrapolation in [HOLD_LAST_POINT, LAST_TWO_POINTS] {
+            for smoothness in [1, CONSTANT_SEGMENTS] {
+                let tables = table_1d(&knots, smoothness, extrapolation);
+                for (x, expected) in [(-0.25, 2.0), (0.0, 4.0), (1.0, 3.0), (1.25, 3.0)] {
+                    assert_eq!(value_at(&tables, x), expected, "x={x}");
+                }
+                let slope = if smoothness == 1 { 2.0 } else { 0.0 };
+                assert_eq!(slope_at(&tables, -0.25), 0.0);
+                assert_eq!(slope_at(&tables, 0.0), slope);
+                assert_eq!(value_at(&tables, 0.5), 4.0 + slope * 0.5);
+                assert_eq!(slope_at(&tables, 1.0), 0.0);
+            }
+        }
     }
 
     #[test]
