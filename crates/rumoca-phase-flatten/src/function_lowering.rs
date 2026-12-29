@@ -6,10 +6,13 @@
 //! - Normalizing structured record-field component references
 //! - Rewriting FieldAccess expressions on decomposed record params to direct VarRef
 
+mod constructor_fields;
 mod record_copies;
 mod record_defaults;
 #[cfg(test)]
 mod tests;
+use constructor_fields::ConstructorField;
+pub(crate) use constructor_fields::ConstructorFields;
 use record_copies::expand_record_copies;
 use record_defaults::seed_complete_record_defaults;
 
@@ -803,7 +806,10 @@ fn lower_record_function_params_once(flat: &mut flat::Model) -> Result<bool, Fla
         }
     }
 
-    let mut decomposition_map = RecordDecompositionMap::default();
+    let mut decomposition_map = RecordDecompositionMap {
+        constructors: ConstructorFields::collect(flat.functions.values()),
+        ..RecordDecompositionMap::default()
+    };
     let mut local_decomposed_params: HashMap<String, HashSet<String>> = HashMap::new();
 
     for (func_name, func) in flat.functions.iter_mut() {
@@ -1159,6 +1165,7 @@ struct RecordDecompositionMap {
     by_name: HashMap<String, Vec<DecomposedParam>>,
     name_by_instance: HashMap<rumoca_core::FunctionInstanceId, String>,
     unique_name_by_def: HashMap<rumoca_core::DefId, Option<String>>,
+    constructors: ConstructorFields,
 }
 
 impl RecordDecompositionMap {
@@ -1405,13 +1412,13 @@ impl RecordCallArgDecomposer<'_> {
         let Some(decomposed) = self.map.get_reference(name) else {
             return rewritten_args;
         };
-        match decompose_record_call_args(
-            name.as_str(),
-            &rewritten_args,
-            decomposed,
-            self.local_record_params,
-            self.aggregate_record_values,
-        ) {
+        let scope = RecordArgScope {
+            function_name: name.as_str(),
+            constructors: &self.map.constructors,
+            local_record_params: self.local_record_params,
+            aggregate_record_values: self.aggregate_record_values,
+        };
+        match decompose_record_call_args(&scope, &rewritten_args, decomposed) {
             Ok(args) => args,
             Err(error) => {
                 self.error.get_or_insert(error);
@@ -1483,12 +1490,19 @@ impl StatementRewriter for RecordCallArgDecomposer<'_> {
     }
 }
 
+/// What the arguments of one call are read against.
+pub(crate) struct RecordArgScope<'a> {
+    /// The called function, for diagnostics.
+    pub(crate) function_name: &'a str,
+    pub(crate) constructors: &'a ConstructorFields,
+    pub(crate) local_record_params: Option<&'a HashSet<String>>,
+    pub(crate) aggregate_record_values: Option<&'a HashSet<String>>,
+}
+
 fn decompose_record_call_args(
-    function_name: &str,
+    scope: &RecordArgScope<'_>,
     old_args: &[rumoca_core::Expression],
     decomposed: &[DecomposedParam],
-    local_record_params: Option<&HashSet<String>>,
-    aggregate_record_values: Option<&HashSet<String>>,
 ) -> Result<Vec<rumoca_core::Expression>, FlattenError> {
     let mut args = Vec::new();
     let mut positional_index = 0usize;
@@ -1499,14 +1513,7 @@ fn decompose_record_call_args(
                 continue;
             };
             let mut expanded = Vec::new();
-            expand_record_arg(
-                function_name,
-                value,
-                &dp.fields,
-                local_record_params,
-                aggregate_record_values,
-                &mut expanded,
-            )?;
+            expand_record_arg(scope, value, &dp.fields, &mut expanded)?;
             for (field, value) in dp.fields.iter().zip(expanded) {
                 args.push(named_function_arg_marker(
                     format!("{}_{}", dp.param_name, field.name),
@@ -1520,14 +1527,7 @@ fn decompose_record_call_args(
             .iter()
             .find(|dp| dp.original_index == positional_index)
         {
-            expand_record_arg(
-                function_name,
-                arg,
-                &dp.fields,
-                local_record_params,
-                aggregate_record_values,
-                &mut args,
-            )?;
+            expand_record_arg(scope, arg, &dp.fields, &mut args)?;
         } else {
             args.push(arg.clone());
         }
@@ -1572,13 +1572,16 @@ fn named_function_arg_marker(
 
 /// Expand a record argument into scalar field arguments.
 pub(crate) fn expand_record_arg(
-    function_name: &str,
+    scope: &RecordArgScope<'_>,
     arg: &rumoca_core::Expression,
     fields: &[rumoca_core::FunctionParam],
-    local_record_params: Option<&HashSet<String>>,
-    aggregate_record_values: Option<&HashSet<String>>,
     out: &mut Vec<rumoca_core::Expression>,
 ) -> Result<(), FlattenError> {
+    let RecordArgScope {
+        local_record_params,
+        aggregate_record_values,
+        ..
+    } = *scope;
     if expand_record_pre_arg(
         arg,
         fields,
@@ -1588,7 +1591,7 @@ pub(crate) fn expand_record_arg(
     )? {
         return Ok(());
     }
-    if expand_record_constructor_arg(function_name, arg, fields, out)? {
+    if expand_record_constructor_arg(scope, arg, fields, out)? {
         return Ok(());
     }
 
@@ -1604,14 +1607,7 @@ pub(crate) fn expand_record_arg(
         let mut per_element = Vec::with_capacity(elements.len());
         for element in elements {
             let mut element_fields = Vec::with_capacity(fields.len());
-            expand_record_arg(
-                function_name,
-                element,
-                fields,
-                local_record_params,
-                aggregate_record_values,
-                &mut element_fields,
-            )?;
+            expand_record_arg(scope, element, fields, &mut element_fields)?;
             per_element.push(element_fields);
         }
         for index in 0..fields.len() {
@@ -1639,14 +1635,7 @@ pub(crate) fn expand_record_arg(
     } = arg
     {
         let mut element_fields = Vec::with_capacity(fields.len());
-        expand_record_arg(
-            function_name,
-            expr,
-            fields,
-            local_record_params,
-            aggregate_record_values,
-            &mut element_fields,
-        )?;
+        expand_record_arg(scope, expr, fields, &mut element_fields)?;
         out.extend(element_fields.into_iter().map(|field_expr| {
             rumoca_core::Expression::ArrayComprehension {
                 expr: Box::new(field_expr),
@@ -1808,68 +1797,68 @@ fn expand_record_var_ref(
     Ok(true)
 }
 
+/// Pass a constructor call field by field: `S(1, 2)` for a parameter with the
+/// fields `p` and `T` is the value `S` gives its own field `p`, then the one
+/// it gives `T` (MLS §12.6), whatever order `S` declares them in.
 fn expand_record_constructor_arg(
-    function_name: &str,
+    scope: &RecordArgScope<'_>,
     arg: &rumoca_core::Expression,
     fields: &[rumoca_core::FunctionParam],
     out: &mut Vec<rumoca_core::Expression>,
 ) -> Result<bool, FlattenError> {
-    // Constructor call Complex(re, im) → extract positional/named args
-    if let rumoca_core::Expression::FunctionCall {
+    let rumoca_core::Expression::FunctionCall {
+        name,
         args: ctor_args,
         is_constructor: true,
         span,
-        ..
     } = arg
-    {
-        let positional: Vec<&rumoca_core::Expression> = ctor_args
-            .iter()
-            .filter(|a| {
-                !matches!(a, rumoca_core::Expression::FunctionCall { is_constructor: true, name, .. }
+    else {
+        return Ok(false);
+    };
+    let positional: Vec<&rumoca_core::Expression> = ctor_args
+        .iter()
+        .filter(|a| {
+            !matches!(a, rumoca_core::Expression::FunctionCall { is_constructor: true, name, .. }
                 if name.as_str().starts_with("__rumoca_named_arg__."))
-            })
-            .collect();
-
-        for (i, field) in fields.iter().enumerate() {
-            out.push(record_constructor_field_arg(
-                function_name,
-                ctor_args,
-                &positional,
-                i,
-                field,
-                *span,
-            )?);
+        })
+        .collect();
+    let own_fields = scope.constructors.of(name);
+    for field in fields {
+        if let Some(empty) = empty_record_field_arg(field, *span) {
+            out.push(empty);
+            continue;
         }
-        return Ok(true);
+        if let Some(value) = named_constructor_arg(ctor_args, &field.name) {
+            out.push(value.clone());
+            continue;
+        }
+        let own_fields = own_fields.ok_or_else(|| {
+            FlattenError::missing_resolved_class_metadata(
+                name.as_str(),
+                "record constructor fields",
+                *span,
+            )
+        })?;
+        let value = unnamed_field_value(own_fields, &positional, &field.name).ok_or_else(|| {
+            missing_record_constructor_field_error(scope.function_name, &field.name, *span)
+        })?;
+        out.push(value.clone());
     }
-    Ok(false)
+    Ok(true)
 }
 
-fn record_constructor_field_arg(
-    function_name: &str,
-    ctor_args: &[rumoca_core::Expression],
-    positional: &[&rumoca_core::Expression],
-    index: usize,
-    field: &rumoca_core::FunctionParam,
-    span: rumoca_core::Span,
-) -> Result<rumoca_core::Expression, FlattenError> {
-    if let Some(empty) = empty_record_field_arg(field, span) {
-        return Ok(empty);
-    }
-    if let Some(value) = named_constructor_arg(ctor_args, field.name.as_str()) {
-        return Ok(value.clone());
-    }
-    if let Some(value) = positional.get(index) {
-        return Ok((*value).clone());
-    }
-    if let Some(default) = &field.default {
-        return Ok(default.clone());
-    }
-    Err(missing_record_constructor_field_error(
-        function_name,
-        field.name.as_str(),
-        span,
-    ))
+/// The value a constructor call gives the field `name` it does not name: the
+/// positional argument at the field's own place, or the field's default.
+fn unnamed_field_value<'a>(
+    own_fields: &'a [ConstructorField],
+    positional: &[&'a rumoca_core::Expression],
+    name: &str,
+) -> Option<&'a rumoca_core::Expression> {
+    let place = own_fields.iter().position(|field| field.name == name)?;
+    positional
+        .get(place)
+        .copied()
+        .or(own_fields[place].default.as_ref())
 }
 
 fn empty_record_field_arg(

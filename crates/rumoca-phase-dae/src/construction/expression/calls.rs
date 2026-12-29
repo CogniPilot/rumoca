@@ -599,13 +599,15 @@ pub(super) fn lower_record_array_field_access_with<'e, 'dae>(
         let ordinal = construction.expressions(|expressions| {
             expressions.record_field_ordinal(base, &plan.name, provenance)
         })?;
-        if ordinal != Some(plan.ordinal) {
-            return Err(dae::DaeConstructionError::InvalidExpressionForm {
+        // The value's own record type decides the place. It has to be one of a
+        // record that holds this very declaration.
+        let ordinal = ordinal.filter(|&ordinal| plan.has_place(ordinal)).ok_or(
+            dae::DaeConstructionError::InvalidExpressionForm {
                 span: provenance.span(),
-            });
-        }
+            },
+        )?;
         return construction
-            .expressions(|expressions| expressions.at(provenance).field(base, plan.ordinal));
+            .expressions(|expressions| expressions.at(provenance).field(base, ordinal));
     }
     let Some(plan) = fields.get(expression) else {
         return Err(dae::DaeConstructionError::InvalidExpressionForm {

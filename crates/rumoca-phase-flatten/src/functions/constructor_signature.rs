@@ -116,8 +116,10 @@ fn constructor_inputs_match(
 
 /// One step of the walk a record constructor's inputs come from.
 enum ConstructorInputStep<'c> {
-    /// A component of a record visited, in order; a later step with the same
-    /// name (a redeclaration) replaces it in place.
+    /// A component of a record visited, in order. A later step with the same
+    /// name replaces it: a `redeclare` element where it is written, as
+    /// Instantiate places the component itself (MLS 3.7 §7.3 names no place),
+    /// the same element met again in place (§5.6.1.4).
     Component(&'c str, &'c ast::Component),
     /// An extended record has been walked; its extends clause's value
     /// modifications apply now.
@@ -125,9 +127,10 @@ enum ConstructorInputStep<'c> {
 }
 
 /// The walk a record constructor's inputs are laid out by (MLS 3.7 §12.6):
-/// each extended record's first, then the record's own components. The
-/// constructor signature and the binding of positional constructor arguments
-/// both take their order from this one walk.
+/// the record's own components in declaration order, each extended record's
+/// at the place of its extends clause (§7.1). The constructor signature and
+/// the binding of positional constructor arguments both take their order from
+/// this one walk.
 fn walk_constructor_inputs<'c, 't: 'c, E>(
     class_index: &ast::ClassDefIndex<'t>,
     class_def: &'c ast::ClassDef,
@@ -137,21 +140,28 @@ fn walk_constructor_inputs<'c, 't: 'c, E>(
     if !visited.insert(class_def as *const ast::ClassDef as usize) {
         return Ok(());
     }
+    let mut own = class_def.components.iter().peekable();
     for ext in &class_def.extends {
+        let stands_before =
+            |component: &ast::Component| component.name_token.location.start < ext.location.start;
+        while let Some((name, component)) = own.next_if(|(_, own)| stands_before(own)) {
+            step(ConstructorInputStep::Component(name.as_str(), component))?;
+        }
         if let Some(base) = constructor_base_class(class_index, ext) {
             walk_constructor_inputs(class_index, base, visited, step)?;
             step(ConstructorInputStep::ExtendsWalked(ext))?;
         }
     }
-    for (name, component) in &class_def.components {
+    for (name, component) in own {
         step(ConstructorInputStep::Component(name.as_str(), component))?;
     }
     Ok(())
 }
 
 /// The record's components in the order of its constructor's inputs
-/// ([`walk_constructor_inputs`]), a redeclared component keeping its first
-/// position. A positional constructor call binds its arguments in this order.
+/// ([`walk_constructor_inputs`]), a redeclared component where its
+/// redeclaration is written. A positional constructor call binds its
+/// arguments in this order.
 pub(crate) fn record_constructor_input_components<'tree>(
     class_index: &ast::ClassDefIndex<'tree>,
     class_def: &'tree ast::ClassDef,
@@ -160,9 +170,12 @@ pub(crate) fn record_constructor_input_components<'tree>(
     let walked =
         walk_constructor_inputs(class_index, class_def, &mut HashSet::new(), &mut |step| {
             if let ConstructorInputStep::Component(name, component) = step {
-                match inputs.iter_mut().find(|(known, _)| *known == name) {
-                    Some(input) => input.1 = component,
-                    None => inputs.push((name, component)),
+                match inputs.iter().position(|(known, _)| *known == name) {
+                    Some(known) if !component.is_redeclare => inputs[known].1 = component,
+                    known => {
+                        known.map(|known| inputs.remove(known));
+                        inputs.push((name, component));
+                    }
                 }
             }
             Ok::<(), std::convert::Infallible>(())
@@ -210,16 +223,33 @@ fn collect_constructor_params(
                     &qualify::ImportMap::default(),
                     &HashSet::new(),
                 )?;
-                if let Some(index) = param_index.get(comp_name).copied() {
-                    params[index] = param;
-                } else {
-                    param_index.insert(comp_name.to_string(), params.len());
-                    params.push(param);
-                }
+                place_constructor_param(params, param_index, param, component.is_redeclare);
                 Ok(())
             }
         },
     )
+}
+
+/// Add one input in walk order. An input already there is replaced in place,
+/// or moved here when a `redeclare` element replaces it.
+fn place_constructor_param(
+    params: &mut Vec<rumoca_core::FunctionParam>,
+    param_index: &mut HashMap<String, usize>,
+    param: rumoca_core::FunctionParam,
+    redeclared: bool,
+) {
+    if let Some(&known) = param_index.get(&param.name) {
+        if !redeclared {
+            params[known] = param;
+            return;
+        }
+        params.remove(known);
+        for index in param_index.values_mut().filter(|index| **index > known) {
+            *index -= 1;
+        }
+    }
+    param_index.insert(param.name.clone(), params.len());
+    params.push(param);
 }
 
 /// MLS 3.7 §12.6: a record constructor's inputs carry the record's components
