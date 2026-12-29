@@ -2,6 +2,7 @@
 //! linearly implicit integrators. The structure fixes the column order.
 //! Only the numerical pivots and fill can change at refactorization.
 
+mod band;
 mod factor;
 mod iteration;
 #[rustfmt::skip]
@@ -15,6 +16,7 @@ mod panels;
 mod sparse_tests;
 mod symbolic;
 
+use band::BandFactors;
 use factor::SparseFactors;
 pub use iteration::{DenseIterationLu, SparseIterationLu};
 use rumoca_eval_solve::linalg::{DenseLu, DenseMatrix};
@@ -36,6 +38,7 @@ pub struct SparseLuSystem {
 enum Factors {
     Small(Option<SmallLu>),
     Dense(Option<Box<DenseLu>>),
+    Band(Box<BandFactors>),
     Sparse(Box<SparseFactors>),
 }
 
@@ -46,7 +49,10 @@ impl Factors {
         } else if n.checked_mul(n) == Some(coordinates.len()) {
             Self::Dense(None)
         } else {
-            Self::Sparse(Box::new(SparseFactors::new(n, coordinates)))
+            match BandFactors::try_new(symbolic::Pattern::new(n, coordinates)) {
+                Ok(band) => Self::Band(Box::new(band)),
+                Err(pattern) => Self::Sparse(Box::new(SparseFactors::new(pattern))),
+            }
         }
     }
 
@@ -54,6 +60,7 @@ impl Factors {
         match self {
             Self::Small(factor) => factor.is_some(),
             Self::Dense(factor) => factor.as_ref().is_some_and(|f| f.is_invertible()),
+            Self::Band(factor) => factor.valid,
             Self::Sparse(factor) => factor.usable(),
         }
     }
@@ -68,6 +75,7 @@ impl Factors {
                 let matrix = DenseMatrix::from_column_major(n, n, values.to_vec());
                 *slot = Some(Box::new(matrix.lu()));
             }
+            Self::Band(factor) => factor.refactor(values),
             Self::Sparse(factor) => factor.refactor(values),
         }
     }
@@ -187,6 +195,7 @@ impl SparseLuSystem {
     #[cfg(test)]
     pub(crate) fn workspace_address(&self) -> usize {
         match &self.factors {
+            Factors::Band(factor) => factor.storage().as_ptr() as usize,
             Factors::Sparse(factor) => factor.workspace_address(),
             Factors::Dense(Some(factor)) => std::ptr::from_ref(factor.as_ref()) as usize,
             _ => self.values.as_ptr() as usize,
@@ -205,6 +214,7 @@ impl SparseLuSystem {
             }
             Factors::Small(None) | Factors::Dense(None) => false,
             Factors::Dense(Some(factor)) => factor.solve_mut(rhs),
+            Factors::Band(factor) => factor.solve_in_place(rhs),
             Factors::Sparse(factor) => factor.solve_in_place(rhs),
         }
     }

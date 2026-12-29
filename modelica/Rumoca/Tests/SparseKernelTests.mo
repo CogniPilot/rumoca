@@ -73,10 +73,64 @@ model SparseKernelTests "Compressed LU with fill, exact cancellation and two pan
     end if;
   end checkResume;
 
+  function checkBand "A permuted tridiagonal with consecutive row exchanges and upper fill"
+    import B = Rumoca.LinearAlgebra.Sparse.LU.Banded;
+    input Real scale;
+    output Boolean ok;
+  protected
+    Integer order[5], slot[13], below, above, height, column, pivots[5];
+    Real coefficients[13] = {1,scale,4,3,6,1,3,0,-1,4,-1,5,2};
+    Real packed[4,5], band[4,5], a[5], b[5];
+    Boolean accepted;
+  algorithm
+    (order,slot,below,above,height) := B.layout({1,4,7,9,11,14},
+      {1,3,5,2,4,5,1,3,2,4,1,2,5},{3,1,5,2,4});
+    ok := below == 1 and above == 1 and height == 4;
+    packed := zeros(4,5);
+    for p in 1:13 loop
+      column := div(slot[p]-1,4)+1;
+      packed[slot[p]-4*(column-1),column] := coefficients[p];
+    end for;
+    (band,pivots,accepted) := B.factor(packed,below,above);
+    ok := ok and accepted and pivots[1] == 2 and pivots[2] == 3;
+    if ok then
+      (a,ok) := B.solve(band,below,pivots,order,{5,27,2,28,16});
+      (b,accepted) := B.solve(band,below,pivots,order,{3,7,2,10,7});
+      ok := ok and accepted and max(abs(a-{1,2,3,4,5})) < 1e-12 and max(abs(b-ones(5))) < 1e-12;
+    end if;
+    packed[4,1] := 0.0;
+    (band,pivots,accepted) := B.factor(packed,below,above);
+    ok := ok and not accepted;
+  end checkBand;
+
+  function checkTriangular "No numerical elimination on a permuted triangular system"
+    import B = Rumoca.LinearAlgebra.Sparse.LU.Banded;
+    input Real scale;
+    output Boolean ok;
+  protected
+    Integer order[3], slot[5], below, above, height, pivots[3];
+    Real band[2,3], solution[3];
+    Boolean accepted;
+  algorithm
+    (order,slot,below,above,height) := B.layout({1,3,5,6},{1,2,2,3,3},{1,2,3});
+    ok := below == 0 and above == 1 and height == 2
+      and sum(abs(order-{3,2,1})) == 0 and sum(abs(slot-{6,5,4,3,2})) == 0;
+    (band,pivots,accepted) := B.factor([0,scale,scale; 1,1,1],below,above);
+    ok := ok and accepted;
+    if ok then
+      (solution,accepted) := B.solve(band,below,pivots,order,{1,scale,2});
+      ok := accepted and max(abs(solution-{1,0,2})) < 1e-12;
+    end if;
+  end checkTriangular;
+
   parameter Real x = 2.0;
   Boolean sparseOK = check(x);
   Boolean resumeOK = checkResume(2*x);
+  Boolean bandOK = checkBand(x);
+  Boolean triangularOK = checkTriangular(1e20*x);
 equation
   assert(sparseOK, "Panel cancellation, repeated solves, insufficient storage and singularity");
   assert(resumeOK, "Sparse LU must resume after the complete prefix with its pivot map intact");
+  assert(bandOK, "Band factors must retain row exchanges, extra upper fill and the original ordering");
+  assert(triangularOK, "Orient triangular inputs for direct substitution");
 end SparseKernelTests;

@@ -19,16 +19,18 @@ pub(super) struct SparseFactors {
 }
 
 impl SparseFactors {
-    pub(super) fn new(n: usize, coordinates: &[(usize, usize)]) -> Self {
+    pub(super) fn new(pattern: Pattern) -> Self {
+        let n = pattern.order.len();
+        let nnz = pattern.rows.len();
         Self {
-            pattern: Pattern::new(n, coordinates),
+            pattern,
             workspace: panels::FactorWorkspace::default(),
             pivots: vec![0; n],
             diagonal: vec![0.0; n],
             first: vec![0; n + 1],
             lower: vec![0; n],
-            rows: vec![0; coordinates.len()],
-            entries: vec![0.0; coordinates.len()],
+            rows: vec![0; nnz],
+            entries: vec![0.0; nnz],
             positions: vec![0; n],
             reach_end: vec![0; n],
             permutation: vec![0; n],

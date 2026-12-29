@@ -90,6 +90,7 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/solveFactoredDense.mo",
         "LinearAlgebra/Sparse/package.mo",
         "LinearAlgebra/Sparse/LU/package.mo",
+        "LinearAlgebra/Sparse/LU/Banded.mo",
         "LinearAlgebra/Sparse/LU/Panels.mo",
         "LinearAlgebra/Sparse/LU/updatePanel.mo",
         "LinearAlgebra/Sparse/LU/shiftedEntry.mo",
@@ -490,6 +491,15 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
     let source = array_module(
         &compiled.flat,
         &[
+            (
+                "Rumoca.LinearAlgebra.Sparse.LU.Banded.layout",
+                "band_layout",
+            ),
+            (
+                "Rumoca.LinearAlgebra.Sparse.LU.Banded.factor",
+                "band_factor",
+            ),
+            ("Rumoca.LinearAlgebra.Sparse.LU.Banded.solve", "band_solve"),
             ("Rumoca.LinearAlgebra.Sparse.LU.Panels.advance", "advance"),
             (
                 "Rumoca.LinearAlgebra.Sparse.LU.Panels.substitute",
