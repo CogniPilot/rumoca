@@ -107,7 +107,7 @@ impl<'a> Session<'a, '_> {
             step,
             record: self.record(&w)?,
             cost: w.cost.map(|cost| self.cost_pull(cost)).transpose()?,
-            replay: self.replay(&w)?,
+            replay: self.replay(&w, cache_products)?,
             seed: self.seed(&w)?,
             pull,
             back: self.back(&w)?,
@@ -197,7 +197,7 @@ impl<'a> Session<'a, '_> {
         p.capture(self.blas)
     }
 
-    fn replay(&self, w: &Work) -> Result<CudaGraph<'a>> {
+    fn replay(&self, w: &Work, cache_products: bool) -> Result<CudaGraph<'a>> {
         let n = self.t.n;
         let mut p = Plan::new(self.driver, self.m.task);
         self.tick(&mut p, true)?;
@@ -212,14 +212,17 @@ impl<'a> Session<'a, '_> {
             self.t.task_block,
             vec![A(self.t.ptr), U(n), A(0), A(self.physics.frames[0].x)],
         )?;
+        // Restoring cached products skips every actor GEMM, so neither
+        // actor input is read. Older modules always write both inputs.
+        let restore = self.t.replay.packed() && cache_products;
         p.grid(
             "carry_recompute",
             [n, 1, 1],
             vec![
                 A(self.t.ptr),
                 U(n),
-                A(w.actor.input),
-                A(w.actor.history),
+                A(if restore { 0 } else { w.actor.input }),
+                A(if restore { 0 } else { w.actor.history }),
                 A(w.obs),
                 A(w.critic.seed),
                 U(H),

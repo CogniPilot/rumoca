@@ -11,6 +11,7 @@ struct CarryReplay : CarryState { float hist[93]; };
 static_assert(sizeof(CarryReplay)==264*sizeof(float));
 extern "C" {
 __device__ __constant__ unsigned carry_state_words = sizeof(CarryState)/sizeof(float);
+__device__ __constant__ unsigned carry_post_words = 183;
 __device__ __constant__ unsigned carry_history_words = sizeof(CarryReplay)/sizeof(float);
 }
 struct CarryControl { float action[29], motor[58]; };
@@ -39,6 +40,12 @@ static_assert(sizeof(CarryTape)==23*sizeof(void*));
 // Read one slot and write the other, so no thread overwrites a peer's input.
 __device__ float* carry_window(const CarryTape& d, unsigned n, unsigned tick, unsigned i) {
     return d.window+930*((tick&1)*n+i);
+}
+
+// The 680 motion columns and 55 contact labels are immutable at each
+// reference frame. Keep only the other columns in the decision tape.
+__host__ __device__ constexpr unsigned carry_column(unsigned k) {
+    return k<93 ? k : k<144 ? k+680 : k+735;
 }
 struct CarryView {
     float links[390], markers[11], gaps[11], objects[35], frame[7], feedback[24];
@@ -70,12 +77,12 @@ struct CarryView {
         return rc;
     }
 
-    __device__ int observe(const float* x, const float* applied, float* out) {
+    __device__ int observe(const float* x, const float* applied, float* out, bool compact=false) {
         const void* in[]={x,links,applied,objects,frame,gaps,feedback};
         float values[183];
         void* result[]={values};
         int rc=RMC_HOI_OBS(in,result,nullptr);
-        for (int j=0;j<183;++j) out[j<93 ? j : j<144 ? j+680 : j+735]=values[j];
+        for (int j=0;j<183;++j) out[compact ? j : carry_column(j)]=values[j];
         return rc;
     }
 
@@ -136,7 +143,7 @@ __device__ void carry_save(const CarryTape& d, unsigned row, const CarryState& s
 }
 
 // mode 0 seeds the FIFO, 1 advances it, 2 samples the learner, 3 evaluates from the clip start.
-extern "C" __global__ void carry_begin_window(
+extern "C" __global__ void carry_begin_columns(
         const CarryTape* p, unsigned n, unsigned mode, unsigned slot, unsigned slots) {
     unsigned i=blockIdx.x;
     auto& d=*p;
@@ -202,26 +209,80 @@ extern "C" __global__ void carry_observe(const CarryTape* p, unsigned n) {
     if (*d.clock || !s.episode) return;
     unsigned f=unsigned(s.frame);
     CarryView view;
-    float* pre=d.pre+918*row;
+    float* pre=d.pre+183*row;
     int rc=view.setup(d,s.x,f,s.miss,s.loads);
-    if (!rc) rc=view.observe(s.x,s.prev,pre);
-    pre[916]=s.miss;
+    if (!rc) rc=view.observe(s.x,s.prev,pre,true);
+    pre[181]=s.miss;
     if (rc) atomicOr(d.error,2u);
 }
 
 // Continuing trajectories see the preceding post-step row. Only the
 // initial row of each sampled window needs a separate observation.
-__device__ const float* carry_before(const CarryTape& d, unsigned n, unsigned row) {
+struct CarryObservation {
+    const float* sample;
+    const float* reference;
+
+    __host__ __device__ constexpr float operator[](unsigned j) const {
+        if (!sample) return reference[j];
+        if (j<93) return sample[j];
+        if (j>=773 && j<824) return sample[j-680];
+        if (j>=879) return sample[j-735];
+        return reference[j];
+    }
+};
+
+// Prove the read and write layouts agree on every column. A reset
+// selects the entire reference row, including its dynamic columns.
+constexpr bool carry_column_layout() {
+    float sample[183]={}, reference[918]={};
+    for (unsigned k=0;k<183;++k) sample[k]=float(carry_column(k)+1);
+    CarryObservation row{sample,reference}, reset{nullptr,reference};
+    for (unsigned j=0;j<918;++j) {
+        bool fixed=(93<=j && j<773) || (824<=j && j<879);
+        if (row[j]!=(fixed ? 0.f : float(j+1)) || reset[j]!=0.f) return false;
+    }
+    return carry_column(180)==915 && carry_column(181)==916;
+}
+static_assert(carry_column_layout());
+
+__device__ CarryObservation carry_before(const CarryTape& d, unsigned n, unsigned row) {
     const auto& s=d.states[row];
-    if (!s.episode) return d.initial+918*unsigned(s.frame);
-    return row<n ? d.pre+918*row : d.post+918*(row-n);
+    const float* sample=!s.episode ? nullptr : row<n ? d.pre+183*row : d.post+183*(row-n);
+    return {sample,d.initial+918*unsigned(s.frame)};
 }
 
-// Gather into expired checkpoint space just for the critic normalization.
-extern "C" __global__ void carry_collect_pre(const CarryTape* p, unsigned n, float* dst) {
+__device__ CarryObservation carry_after(const CarryTape& d, unsigned row) {
+    // The post-step row precedes any reset of the successor state.
+    unsigned f=min(unsigned(d.states[row].frame)+1,656u);
+    return {d.post+183*row,d.initial+918*f};
+}
+
+extern "C" __global__ void carry_collect_post(const CarryTape* p, float* dst) {
     unsigned row=blockIdx.x;
-    const float* src=carry_before(*p,n,row);
+    auto src=carry_after(*p,row);
     for (unsigned j=threadIdx.x;j<918;j+=blockDim.x) dst[918*row+j]=src[j];
+}
+
+// The first nine history frames precede the first decision. All later
+// rows append a single frame. A reset repeats the first frame of the new
+// episode, including episodes starting before this rollout window.
+__device__ CarryHalf carry_packed_history(const CarryTape& d, unsigned n,
+        unsigned row, unsigned j, CarryObservation pre) {
+    if (j>=930) return __float2bfloat16(pre[879+j-930]);
+    unsigned lag=min(9u-j/93,unsigned(d.states[row].episode));
+    return d.history[93*(row+(9-lag)*n)+j%93];
+}
+
+// Reconstruct both regressions in expired checkpoint storage.
+extern "C" __global__ void carry_collect_inputs(const CarryTape* p, unsigned n, float* dst,
+                                               CarryHalf* goal, CarryHalf* history) {
+    unsigned row=blockIdx.x;
+    auto src=carry_before(*p,n,row);
+    for (unsigned j=threadIdx.x;j<957;j+=blockDim.x) {
+        history[row*957+j]=carry_packed_history(*p,n,row,j,src);
+        if (j<918) dst[918*row+j]=src[j];
+        if (j<786) goal[786*row+j]=__float2bfloat16(src[93+j]);
+    }
 }
 
 extern "C" __global__ void carry_inputs(const CarryTape* p, unsigned n,
@@ -229,17 +290,18 @@ extern "C" __global__ void carry_inputs(const CarryTape* p, unsigned n,
     auto& d=*p;
     unsigned i=blockIdx.x, row=*d.clock*n+i;
     auto& s=d.states[row];
-    const float* pre=carry_before(d,n,row);
+    auto pre=carry_before(d,n,row);
     float* hist=carry_window(d,n,*d.clock,i);
     for (unsigned j=threadIdx.x;j<957;j+=blockDim.x) {
-        if (row<n && s.episode) carry_static(d,unsigned(s.frame),d.pre+918*row,j);
         if (!s.episode && j<930) hist[j]=pre[j%93];
         float x=j<930 ? hist[j] : pre[879+j-930];
-        history[i*957+j]=d.history[row*957+j]=__float2bfloat16(x);
+        CarryHalf value=__float2bfloat16(x);
+        history[i*957+j]=value;
+        if (j>=837 && j<930) d.history[93*(row+9*n)+j-837]=value;
+        if (row<n && j<837) d.history[93*(row+(j/93)*n)+j%93]=value;
     }
-    __syncthreads();
     for (unsigned j=threadIdx.x;j<786;j+=blockDim.x)
-        goal[i*786+j]=d.goal[row*786+j]=__float2bfloat16(pre[93+j]);
+        goal[i*786+j]=__float2bfloat16(pre[93+j]);
 }
 
 extern "C" __global__ void carry_command(const CarryTape* p, unsigned n, const float* mu, float* input) {
@@ -286,7 +348,7 @@ extern "C" __global__ void carry_finish(const CarryTape* p, unsigned n, const fl
     auto& next=d.states[row+n];
     unsigned f=min(unsigned(s.frame)+1,656u);
     const float* x=z+170*i;
-    float* post=d.post+row*918;
+    float* post=d.post+row*183;
     const float* applied=d.commands[row].motor+29;
     const void* load[]={forces+320*i};
     void* force[]={next.loads};
@@ -296,7 +358,7 @@ extern "C" __global__ void carry_finish(const CarryTape* p, unsigned n, const fl
     if (bad) { atomicOr(d.error,8u); return; }
     CarryView view;
     if (!rc) rc=view.setup(d,x,f,s.miss,next.loads);
-    if (!rc) rc=view.observe(x,applied,post);
+    if (!rc) rc=view.observe(x,applied,post,true);
     float* cache=d.cache+509*row;
     for (int j=0;j<84;++j) cache[j]=x[j];
     for (int j=0;j<13;++j) cache[84+j]=next.loads[j];
@@ -312,14 +374,14 @@ extern "C" __global__ void carry_finish(const CarryTape* p, unsigned n, const fl
     m[4]=s.discount; m[5]=s.episode+1;
     float error=0;
     for (int j=0;j<3;++j) { float a=x[36+j]-d.motion[84*f+36+j]; error+=a*a; }
-    m[6]=error; m[7]=post[915];
+    m[6]=error; m[7]=post[180];
     if (done && !test) {
         carry_reset(d,next,d.draws[n+(d.clock[1]==1 ? row : i)]);
     } else {
         for (int j=0;j<125;++j) next.x[j]=x[j];
         for (int j=0;j<29;++j) next.prev[j]=applied[j];
         next.frame=f; next.episode=s.episode+1;
-        next.discount=s.discount*0.99f; next.miss=post[916];
+        next.discount=s.discount*0.99f; next.miss=post[181];
     }
 }
 
@@ -327,11 +389,10 @@ extern "C" __global__ void carry_record(const CarryTape* p, unsigned n, unsigned
     auto& d=*p;
     unsigned i=blockIdx.x, row=*d.clock*n+i;
     auto& next=d.states[row+n];
-    float* post=d.post+918*row;
+    float* post=d.post+183*row;
     const float* current=carry_window(d,n,*d.clock,i);
     float* future=carry_window(d,n,*d.clock+1,i);
     for (unsigned j=threadIdx.x;j<930;j+=blockDim.x) {
-        carry_static(d,min(unsigned(d.states[row].frame)+1,656u),post,j);
         if (next.episode!=0) future[j]=j<837 ? current[j+93] : post[j-837];
     }
     __syncthreads();
@@ -346,11 +407,16 @@ extern "C" __global__ void carry_recompute(const CarryTape* p, unsigned n,
     auto& d=*p;
     unsigned i=blockIdx.x, row=*d.clock*n+i;
     const float* m=d.metrics+8*row;
-    for (unsigned j=threadIdx.x;j<957;j+=blockDim.x) {
-        history[i*957+j]=d.history[row*957+j];
-        if (j<786) goal[i*786+j]=d.goal[row*786+j];
-        if (j<918) obs[i*918+j]=d.post[row*918+j];
+    // A replay restoring actor products needs only the critic row.
+    if (goal) {
+        auto pre=carry_before(d,n,row);
+        for (unsigned j=threadIdx.x;j<957;j+=blockDim.x) {
+            history[i*957+j]=carry_packed_history(d,n,row,j,pre);
+            if (j<786) goal[i*786+j]=__float2bfloat16(pre[93+j]);
+        }
     }
+    auto post=carry_after(d,row);
+    for (unsigned j=threadIdx.x;j<918;j+=blockDim.x) obs[i*918+j]=post[j];
     if (!threadIdx.x) seed[i]=(!m[1] && (m[2] || *d.clock+1==horizon)) ? -m[4]*0.99f/n : 0.f;
 }
 

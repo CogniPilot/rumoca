@@ -26,6 +26,8 @@ struct Targets {
     batch: Batch,
     returns: Ptr,
     normalized: Ptr,
+    history: Ptr,
+    goal: Ptr,
     symmetry: Ptr,
     decay: Ptr,
 }
@@ -37,6 +39,11 @@ impl Targets {
         let returns = buf(4)?;
         let normalized = buf(2 * 918)?;
         let symmetry = buf(4)?;
+        let (history, goal) = if t.replay.packed() {
+            (buf(2 * super::HISTORY as usize)?, buf(2 * 786)?)
+        } else {
+            (t.history, t.goal)
+        };
         let batch = Batch {
             rows,
             loss: t.gradient,
@@ -53,6 +60,8 @@ impl Targets {
             scratch,
             returns,
             normalized,
+            history,
+            goal,
             symmetry,
             decay: pool.bytes(4)?,
         })
@@ -60,6 +69,30 @@ impl Targets {
 }
 
 impl<'a> Session<'a, '_> {
+    // Both regressions may overwrite this buffer after normalization.
+    // Their actor inputs are gathered separately and stay live until fit.
+    fn prepare_inputs(&self, pool: &mut Pool<'_>, p: &mut Plan<'_>, d: &Targets) -> Result<Ptr> {
+        if !self.t.replay.collect_pre() {
+            return Ok(self.t.pre);
+        }
+        let rows = H * self.t.n;
+        let gathered = d
+            .scratch
+            .regression()
+            .bytes(pool, rows as usize * 918 * 4)?;
+        p.bind_module(self.m.task);
+        let mut args = vec![A(self.t.ptr), U(self.t.n), A(gathered)];
+        let name = if self.t.replay.packed() {
+            args.extend([A(d.goal), A(d.history)]);
+            "carry_collect_inputs"
+        } else {
+            "carry_collect_pre"
+        };
+        p.grid(name, [rows, 1, 1], args)?;
+        p.bind_module(self.m.fit);
+        Ok(gathered)
+    }
+
     pub(super) fn fit(
         &self,
         pool: &mut Pool<'_>,
@@ -87,24 +120,7 @@ impl<'a> Session<'a, '_> {
                 A(self.critic.state),
             ],
         )?;
-        let pre = if self.t.collect_pre {
-            // The rollout has finished. Reuse the same transient range as
-            // both regressions, which run only after this normalization.
-            let gathered = d
-                .scratch
-                .regression()
-                .bytes(pool, rows as usize * 918 * 4)?;
-            p.bind_module(self.m.task);
-            p.grid(
-                "carry_collect_pre",
-                [rows, 1, 1],
-                vec![A(self.t.ptr), U(self.t.n), A(gathered)],
-            )?;
-            p.bind_module(self.m.fit);
-            gathered
-        } else {
-            self.t.pre
-        };
+        let pre = self.prepare_inputs(pool, &mut p, &d)?;
         p.map(
             "fit_normalize",
             rows * 918,
@@ -127,11 +143,25 @@ impl<'a> Session<'a, '_> {
         let value = self.regress(pool, &critic, self.critic, &d, false)?;
         let mut p = Plan::new(self.driver, self.m.fit);
         self.actor.update_average(&mut p, d.decay)?;
+        // The regressions have released their transient space. Reuse
+        // the pre-step gather buffer for the post-step running statistics.
+        let post = if self.t.replay.packed() {
+            p.bind_module(self.m.task);
+            p.grid(
+                "carry_collect_post",
+                [rows, 1, 1],
+                vec![A(self.t.ptr), A(pre)],
+            )?;
+            p.bind_module(self.m.fit);
+            pre
+        } else {
+            self.t.post
+        };
         p.grid(
             "fit_statistics",
             [918, 1, 1],
             vec![
-                A(self.t.post),
+                A(post),
                 A(self.stats),
                 U(rows),
                 U(918),
@@ -176,8 +206,8 @@ impl<'a> Session<'a, '_> {
             )
         };
         if actor {
-            pick(self.t.history, pass.history, 957)?;
-            pick(self.t.goal, pass.input, 786)?;
+            pick(d.history, pass.history, 957)?;
+            pick(d.goal, pass.input, 786)?;
         } else {
             pick(d.normalized, pass.input, 918)?;
         }
