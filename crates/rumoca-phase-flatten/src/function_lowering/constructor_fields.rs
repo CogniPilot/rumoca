@@ -14,6 +14,7 @@ use std::collections::{HashMap, hash_map::Entry};
 mod tests;
 
 /// One field a constructor fills: its name and its default.
+#[derive(Clone)]
 pub(super) struct ConstructorField {
     pub(super) name: String,
     pub(super) default: Option<Expression>,
@@ -53,7 +54,7 @@ impl ConstructorFields {
             self.by_declaration.insert((def_id, name.clone()), index);
             match self.by_def.entry(def_id) {
                 Entry::Vacant(entry) => {
-                    entry.insert(constructor_fields(constructor));
+                    entry.insert(fields.clone());
                 }
                 Entry::Occupied(mut entry) => keep_common(entry.get_mut(), &fields),
             }

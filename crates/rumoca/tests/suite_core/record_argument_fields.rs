@@ -18,6 +18,10 @@ package R
   record Between Real a; extends S; Real b; end Between;
   record Base replaceable Real p; Real T; end Base;
   record Again extends Base; redeclare Real p; end Again;
+  record Last extends S; Real q; end Last;
+  record BaseOne replaceable Real p = 1; Real T; end BaseOne;
+  record Early redeclare Real p = 5; extends BaseOne; end Early;
+  record Late redeclare Real p = 5; extends Base; end Late;
 
   function own input First s; output Real y;
   algorithm y := 100 * s.q + 10 * s.p + s.T; end own;
@@ -28,6 +32,7 @@ package R
 
   function f input S s; output Real y; algorithm y := 10 * s.p + s.T; end f;
   function g input Base s; output Real y; algorithm y := 10 * s.p + s.T; end g;
+  function h input BaseOne s; output Real y; algorithm y := 10 * s.p + s.T; end h;
   function pair input S s[2]; output Real y;
   algorithm y := 1000 * (10 * s[1].p + s[1].T) + 10 * s[2].p + s[2].T; end pair;
   function same input S s; output S r; algorithm r := s; end same;
@@ -74,6 +79,11 @@ package R
   model PresetValue Real y = f(Preset(7, 1 + time)); end PresetValue;
   model BothSides Real y = f(Between(7, 1 + time, 2, 8)); end BothSides;
   model Redeclared Real y = g(Again(2, 1 + time)); end Redeclared;
+  model LastPos Real y = f(Last(1 + time, 2, 7)); end LastPos;
+  model EarlyDefault Real y = h(Early(T = 2 + time)); end EarlyDefault;
+  model EarlyPositional Real y = h(Early(6, 2 + time)); end EarlyPositional;
+  model LateDefault Real y = g(Late(T = 2 + time)); end LateDefault;
+  model EarlyConstant constant Early k = Early(6, 2); Real y = h(k) + 10 * time; end EarlyConstant;
 
   record Holder First i; Real z; end Holder;
   function held input Holder o; output Real y;
@@ -180,6 +190,7 @@ fn a_derived_record_passed_for_its_base_keeps_its_fields() {
         ("Through", [12.0, 22.0]),
         ("Body", [12.0, 22.0]),
         ("Branch", [12.0, 22.0]),
+        ("LastPos", [12.0, 22.0]),
     ]);
 }
 
@@ -200,5 +211,18 @@ fn a_derived_record_passed_for_its_base_uses_its_own_order_and_defaults() {
         ("PresetValue", [14.0, 24.0]),
         ("BothSides", [12.0, 22.0]),
         ("Redeclared", [12.0, 22.0]),
+    ]);
+}
+
+/// A `redeclare` element written before the extends clause keeps its place
+/// and its declaration: the replaceable element it replaces, met afterwards
+/// at the extends clause, neither moves it nor takes its default back.
+#[test]
+fn a_field_redeclared_before_its_extends_clause_keeps_its_declaration() {
+    assert_rows(&[
+        ("EarlyDefault", [52.0, 53.0]),
+        ("EarlyPositional", [62.0, 63.0]),
+        ("LateDefault", [52.0, 53.0]),
+        ("EarlyConstant", [62.0, 72.0]),
     ]);
 }
