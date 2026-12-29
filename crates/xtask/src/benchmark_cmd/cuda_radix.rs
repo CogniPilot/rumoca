@@ -87,7 +87,7 @@ pub(crate) enum CudaCommand {
     /// Replay G1 Modelica forward dynamics against a pinned NablaEngine capture.
     #[command(name = "cuda-g1")]
     G1(g1::Args),
-    /// Check device pullbacks against central differences of the same compiled dynamics operators.
+    /// Run the `check_pullbacks` verification battery on the device pullbacks.
     #[command(name = "cuda-g1-pullback")]
     G1Pullback(Box<g1_pullback::Args>),
     /// Compile the Modelica action-target operators and replay a captured gradient batch.

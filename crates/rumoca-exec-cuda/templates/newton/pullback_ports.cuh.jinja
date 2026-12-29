@@ -19,7 +19,7 @@ extern "C" {
     {%- if time_products|default(false) %}
 __device__ __constant__ unsigned rmc_product_{{ name }}_layout[2] = { {{ owner.id }}, {{ 1 if owner.ad_mode == "forward" else 2 }} };
 // Time just the requested product. Keep the independent primal replay,
-// finite differences and any task-specific checks outside this kernel.
+// the derivative check and any task-specific checks outside this kernel.
 __global__ void rmc_product_{{ name }}(const float* input, float* output, unsigned* status, unsigned worlds) {
     const unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
     if(i>=worlds) return;
@@ -56,8 +56,8 @@ __global__ void rmc_vjp_{{ name }}(const float* input, float* output, unsigned* 
         if(!(fabsf(stable[j]-reference)<=2.e-6f*(1.f+fabsf(reference)))) code=2;
     }
     {%- elif name == "WORK" %}
-    // Compare on the quaternion manifold. The finite-difference perturbations
-    // in the following rows leave the unit sphere and test the ordinary VJP.
+    // Compare on the quaternion manifold. The displaced points in the
+    // following rows leave the unit sphere and test the ordinary VJP.
     if(i % {{ 2*width.x+1 }}u == 0) {
         static_assert({{ width.x }}==45 && {{ width.y }}==1);
         float stable[34],torque[3];
