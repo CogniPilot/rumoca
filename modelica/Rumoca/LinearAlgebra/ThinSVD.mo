@@ -11,11 +11,10 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
     normal := square >= 2.2250738585072014e-308 and T.finite(square);
   end normalSquare;
 
-  function columnNorm "Rescale only when direct squaring loses range"
+  function normFromSquare "Rescale only when direct squaring loses range"
     input Real column[:];
+    input Real square "Sum of squares from the latest update of this column";
     output Real length;
-  protected
-    Real square = C.dotFrom(column,column,1);
   algorithm
     if normalSquare(square) then
       length := sqrt(square);
@@ -25,6 +24,13 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
         length := T.extendNorm(length,column[i]);
       end for;
     end if;
+  end normFromSquare;
+
+  function columnNorm "Euclidean length of a column"
+    input Real column[:];
+    output Real length;
+  algorithm
+    length := normFromSquare(column,C.dotFrom(column,column,1));
   end columnNorm;
 
   function rotation "Rotate from the two-column Gram matrix, scaling the pair together if needed"
@@ -76,18 +82,18 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
     accepted := m >= n and epsilon > 0 and epsilon < 1;
     for j in 1:n loop
       V[j,j] := 1.0;
-      for i in 1:m loop
-        if not T.finite(U[i,j]) then
-          accepted := false;
-        end if;
-      end for;
+      s[j] := C.dotFrom(U[:,j],U[:,j],1);
+      // A finite sum of squares certifies every input. A non-finite sum
+      // may also be overflow from finite entries, handled by scaled norms.
+      if not T.finite(s[j]) then
+        for i in 1:m loop
+          accepted := accepted and T.finite(U[i,j]);
+        end for;
+      end if;
     end for;
     if accepted then
       // During the sweeps s caches squared lengths. Only changed columns
       // need a fresh inner product. A sweep with no rotations proves convergence.
-      for j in 1:n loop
-        s[j] := C.dotFrom(U[:,j],U[:,j],1);
-      end for;
       accepted := false;
       for sweep in 1:64 loop
         changed := false;
@@ -117,7 +123,7 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
         end if;
       end for;
       for j in 1:n loop
-        s[j] := columnNorm(U[:,j]);
+        s[j] := normFromSquare(U[:,j],s[j]);
         if not T.finite(s[j]) then
           accepted := false;
         elseif s[j] <> 0 then

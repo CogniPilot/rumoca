@@ -12,53 +12,57 @@ package ColumnLU "Partial pivoting with ordered updates down contiguous columns"
     Integer n = size(A,1);
     Integer pivot;
     Real diagonal;
+    Real candidate;
     Real swap;
     Real coefficient;
   algorithm
     LU := A;
     pivots := fill(0,n);
     accepted := true;
-    for j in 1:n loop
-      for i in 1:n loop
-        if not T.finite(LU[i,j]) then
-          accepted := false;
+    for k in 1:n loop
+      // The active column and pivot row together cover every entry
+      // before it leaves the trailing matrix. A non-finite update cannot
+      // turn finite under later subtract-multiply operations.
+      pivot := k;
+      diagonal := LU[k,k];
+      accepted := T.finite(diagonal);
+      for i in k+1:n loop
+        candidate := LU[i,k];
+        accepted := accepted and T.finite(candidate);
+        if T.preferPivot(candidate,diagonal,false) then
+          pivot := i;
+          diagonal := candidate;
         end if;
       end for;
-    end for;
-    for k in 1:n loop
-      if accepted then
-        pivot := k;
-        for i in k+1:n loop
-          if T.preferPivot(LU[i,k],LU[pivot,k],false) then
-            pivot := i;
-          end if;
+      if not accepted or diagonal == 0.0 then
+        accepted := false;
+        break;
+      end if;
+      pivots[k] := pivot;
+      if pivot <> k then
+        for j in 1:n loop
+          swap := LU[k,j];
+          LU[k,j] := LU[pivot,j];
+          LU[pivot,j] := swap;
         end for;
-        diagonal := LU[pivot,k];
-        if diagonal == 0.0 or not T.finite(diagonal) then
+      end if;
+      for i in k+1:n loop
+        LU[i,k] := T.multiplier(LU[i,k],diagonal);
+      end for;
+      for j in k+1:n loop
+        coefficient := LU[k,j];
+        if not T.finite(coefficient) then
           accepted := false;
-        else
-          pivots[k] := pivot;
-          if pivot <> k then
-            for j in 1:n loop
-              swap := LU[k,j];
-              LU[k,j] := LU[pivot,j];
-              LU[pivot,j] := swap;
-            end for;
-          end if;
+          break;
+        end if;
+        if coefficient <> 0.0 then
           for i in k+1:n loop
-            LU[i,k] := T.multiplier(LU[i,k],diagonal);
-          end for;
-          for j in k+1:n loop
-            coefficient := LU[k,j];
-            if not T.finite(coefficient) then
-              accepted := false;
-            elseif coefficient <> 0.0 then
-              for i in k+1:n loop
-                LU[i,j] := T.eliminate(LU[i,j],coefficient,LU[i,k]);
-              end for;
-            end if;
+            LU[i,j] := T.eliminate(LU[i,j],coefficient,LU[i,k]);
           end for;
         end if;
+      end for;
+      if not accepted then
+        break;
       end if;
     end for;
   end factor;
