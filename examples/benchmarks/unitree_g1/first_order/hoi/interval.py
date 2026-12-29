@@ -84,6 +84,10 @@ def write_reference(m, cfg, arrays, out, provenance, order):
         pair = np.asarray(ct["pair"])
         same_bits(pair, data["pair"][:, -1].astype(np.int32), "contact ordering")
         if ticks == 1:
+            if np.any(data["lq_tree"]) or np.any(data["lh_sparse"]) or np.any(data["h_lowrank"]):
+                raise ValueError("unexpected compact storage in coupled reference factors")
+            write("implicit", data["L_Q"], data["qacc_adv"])
+            write("constraint", data["L_H"], data["zone"])
             fields = [pair[..., None], data["slot"][..., -1, :, None], np.asarray(ct["dist"])[..., None],
                       np.asarray(ct["pos"]), np.asarray(ct["normal"])]
             rows = np.concatenate(fields, axis=-1)

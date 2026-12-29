@@ -308,7 +308,17 @@ fn main() -> Result<()> {
             &reference,
             args.ordered || args.compare_orders,
         )?;
-        compare(&reference, &witnesses)
+        compare(&reference, &witnesses)?;
+        if !(args.ordered || args.compare_orders) {
+            println!("Contact geometry only. Capture with --also-ordered to check the dynamics.");
+            return Ok(());
+        }
+        let dir = if args.compare_orders {
+            args.reference.join("ordered")
+        } else {
+            args.reference.clone()
+        };
+        carry_interval::forward::verify(&driver, module, &reference, &dir)
     })
 }
 

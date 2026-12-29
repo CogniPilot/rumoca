@@ -2,6 +2,8 @@
 // Copyright 2026 CogniPilot Foundation.
 
 //! Report numerical sensitivity to ordering on identical captured intervals.
+pub(super) mod forward;
+
 use super::{CONTACTS, Capture, N, Path, Result, compare_scene, field};
 use std::ops::Range;
 
@@ -17,7 +19,18 @@ struct ErrorNorm {
 
 impl ErrorNorm {
     fn add(&mut self, row: usize, reference: &[f32], actual: &[f32]) {
-        self.changed += usize::from(reference != actual);
+        assert_eq!(reference.len(), actual.len());
+        let differs = reference
+            .iter()
+            .zip(actual)
+            .position(|(x, y)| x.to_bits() != y.to_bits());
+        if let Some(column) = differs {
+            if self.changed == 0 {
+                self.row = row;
+                self.column = column;
+            }
+            self.changed += 1;
+        }
         for (k, (&x, &y)) in reference.iter().zip(actual).enumerate() {
             let error = f64::from(y) - f64::from(x);
             self.reference_squared += f64::from(x).powi(2);
@@ -107,6 +120,13 @@ pub(super) fn contrast(dir: &Path, data: &Capture) -> Result<Capture> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_comparison_detects_signed_zero_without_inflating_norm() {
+        let norm = compare_field(&[2.0, 0.0], &[2.0, -0.0], 2, 0..2);
+        assert_eq!((norm.changed, norm.row, norm.column), (1, 0, 1));
+        assert_eq!(norm.relative(), 0.0);
+    }
 
     #[test]
     fn relative_error_uses_only_requested_columns() {

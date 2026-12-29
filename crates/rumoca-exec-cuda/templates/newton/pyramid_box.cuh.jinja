@@ -10,19 +10,16 @@ extern "C" __global__ void box_witnesses(const float *q,const float *v,const flo
     __shared__ Tree<RmcExchange> t;
     __shared__ float box[10];
     int parent,depth,height;
-    q+=world*({{ pair_inputs[0][0] }}+7);
-    v+=world*(n+6);
+    q+=world*positionCount;
+    v+=world*n;
     u+=world*{{ pair_inputs[3][0] }};
     float *out=witnesses+world*slots*14;
     poseSweep(t,q,v,u,parent,depth,height,lane,false);
     if(height<0 || !locate(t,lane)) {if(!lane) boxes[10*world]=NAN; return;}
     if(!lane) {
-        bool ok=true;
-        auto start=checked<16,RMC_PYRAMID_INITIALIZE,RMC_PYRAMID_INITIALIZE_PREDICATES>(
-            ok,q+{{ pair_inputs[0][0] }},v+n);
-        auto frame=apply<12,RMC_PYRAMID_BOXPOSE>(start.v);
+        auto frame=apply<12,RMC_PYRAMID_BOXPOSE>(t.pose[bodies]);
         #pragma unroll
-        for(int i=0;i<10;++i) boxes[10*world+i]=box[i]=ok?frame[i]:NAN;
+        for(int i=0;i<10;++i) boxes[10*world+i]=box[i]=frame[i];
     }
     __syncwarp();
     if(lane<corners) {
@@ -43,21 +40,15 @@ extern "C" __global__ void scene_contacts(const float *q,const float *v,const fl
     const int lane=threadIdx.x, world=blockIdx.x;
     __shared__ Tree<RmcExchange> t;
     int parent,depth,height;
-    q+=world*({{ pair_inputs[0][0] }}+7);
-    v+=world*(n+6);
+    q+=world*positionCount;
+    v+=world*n;
     u+=world*{{ pair_inputs[3][0] }};
     rows+=world*(1+9*Tree<RmcExchange>::contacts);
     if(!lane) rows[0]=-1;
     poseSweep(t,q,v,u,parent,depth,height,lane,true);
     if(height<0 || !locate(t,lane)) return;
-    bool ok=true;
-    if(!lane) {
-        auto start=checked<16,RMC_PYRAMID_INITIALIZE,RMC_PYRAMID_INITIALIZE_PREDICATES>(
-            ok,q+{{ pair_inputs[0][0] }},v+n);
-        locateBox(t.manifold,start.v);
-    }
+    if(!lane) locateBox(t.manifold,t.pose[bodies]);
     __syncwarp();
-    if(!__all_sync(mask,ok)) return;
     const int ncon=scanPairs(t.manifold,lane,true);
     if(!lane) rows[0]=ncon;
     for(int i=lane;i<ncon;i+=32) {
@@ -69,5 +60,20 @@ extern "C" __global__ void scene_contacts(const float *q,const float *v,const fl
         #pragma unroll
         for(int k=0;k<6;++k) row[3+k]=h.geometry[k];
     }
+}
+
+// Out-of-band probe of the two factorizations needed by the adjoint.
+// The replay compares these before looking at the resulting gradients.
+extern "C" __global__ void scene_factors(const RmcExchange* records,float* out) {
+    constexpr int capacity=Layout<RmcExchange>::capacity;
+    constexpr int width=2*packed+n+capacity;
+    const auto& e=records[blockIdx.x];
+    auto* dst=out+blockIdx.x*width;
+    for(int j=threadIdx.x;j<packed;j+=32) {
+        dst[j]=e.tape.q[j];
+        dst[packed+n+j]=e.tape.h[j];
+    }
+    for(int j=threadIdx.x;j<n;j+=32) dst[packed+j]=e.advanced[j];
+    for(int j=threadIdx.x;j<capacity;j+=32) dst[2*packed+n+j]=j<e.slot10[0] && e.tape.residual[j]<0;
 }
 }

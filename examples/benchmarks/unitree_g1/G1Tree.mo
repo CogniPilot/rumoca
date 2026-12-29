@@ -41,11 +41,15 @@ model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
   protected
     Real center[3];
   algorithm
-    center := D.center[i,:];
-    if i == 16 then
-      center := center+offset;
+    if size(Scene.freeBodies,1) > 0 and i > size(D.bodyMass,1) then
+      data := Scene.freeBodies[i-size(D.bodyMass,1),:];
+    else
+      center := D.center[i,:];
+      if i == 16 then
+        center := center+offset;
+      end if;
+      data := cat(1,{D.bodyMass[i]},center,D.principal[i,:],D.inertiaOrientation[i,:]);
     end if;
-    data := cat(1,{D.bodyMass[i]},center,D.principal[i,:],D.inertiaOrientation[i,:]);
   end bodyData;
 
   function jointLaw "Actuator, hinge limit and inertia parameters of one joint"
@@ -68,7 +72,7 @@ model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
     input Real qv[3];
     output Real data[6];
   algorithm
-    data := jointLaw(i,qv,false);
+    data := jointLaw(i,qv,Scene.affineDrive);
   end jointData;
 
   function baseAxes

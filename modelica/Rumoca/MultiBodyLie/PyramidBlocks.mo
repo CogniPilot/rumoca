@@ -83,18 +83,26 @@ package PyramidBlocks "Compact joint limits and friction pyramids on a floating 
 
   function contact "The common ancestor chain cancels from the relative point velocity"
     input Integer parent[:], pair[2];
-    input Real position[size(parent,1),3], rotation[3,3], axis[size(parent,1)-1,3];
+    input Real position[:,3], rotation[:,3], axis[size(parent,1)-1,3]
+      "Origins for all bodies. Stack each independent root's 3 by 3 frame in rotation";
     input Real point[3], frame[3,3];
-    input Integer width = size(parent,1)+5;
+    input Integer width = size(parent,1)+5+6*(size(position,1)-size(parent,1));
     output Real J[3,width];
     output Integer column[width];
   protected
-    Integer signs[size(parent,1)], link, used, body;
+    Integer signs[size(position,1)], link, used, body, localAxis, load;
     Real angular[3], linear[3], velocity[3], offset[3];
   algorithm
-    signs := fill(0,size(parent,1));
+    assert(size(position,1) >= size(parent,1) and size(rotation,1) == 3*(1+size(position,1)-size(parent,1)),
+      "Expected one rotation per independent root");
+    signs := fill(0,size(position,1));
     for side in 1:2 loop
       link := pair[side];
+      assert(0 <= link and link <= size(signs,1), "Contact body outside the forest");
+      if link > size(parent,1) then
+        signs[link] := signs[link]+(if side == 1 then -1 else 1);
+        link := 0;
+      end if;
       for ancestor in 1:size(parent,1) loop
         if link == 0 then
           break;
@@ -108,13 +116,22 @@ package PyramidBlocks "Compact joint limits and friction pyramids on a floating 
     column := fill(0,size(column,1));
     used := 0;
     offset := point-position[1,:];
-    for i in 1:size(parent,1)+5 loop
-      body := max(1,i-5);
+    for i in 1:size(parent,1)+5+6*(size(position,1)-size(parent,1)) loop
+      load := div(i-size(parent,1),6);
+      body := if load > 0 then size(parent,1)+load else max(1,i-5);
       if signs[body] <> 0 then
-        if i <= 3 then
+        if load > 0 then
+          localAxis := i-(size(parent,1)+5+6*(load-1));
+          if localAxis <= 3 then
+            velocity := {if localAxis == j then 1.0 else 0.0 for j in 1:3};
+          else
+            angular := rotation[3*load+1:3*load+3,localAxis-3];
+            velocity := crossProduct(angular,point-position[body,:]);
+          end if;
+        elseif i <= 3 then
           velocity := {if i == j then 1.0 else 0.0 for j in 1:3};
         elseif i <= 6 then
-          velocity := crossProduct(rotation[:,i-3],offset);
+          velocity := crossProduct(rotation[1:3,i-3],offset);
         else
           angular := axis[i-6,:];
           linear := crossProduct(angular,position[1,:]-position[body,:]);
@@ -324,12 +341,12 @@ package PyramidBlocks "Compact joint limits and friction pyramids on a floating 
     end for;
   end hessian;
 
-  function assemble "One floating tree with joint limits and dimension 1 or 3 contacts"
+  function assemble "Floating tree and free bodies with joint limits and dimension 1 or 3 contacts"
     input Integer capacity, parent[:];
-    input Real position[size(parent,1),3], rootRotation[3,3], axis[size(parent,1)-1,3];
-    input Real bodyWeight[size(parent,1)], hingeWeight[size(parent,1)-1];
+    input Real position[:,3], rootRotation[:,3], axis[size(parent,1)-1,3];
+    input Real bodyWeight[size(position,1)], hingeWeight[size(parent,1)-1];
     input Real hingePosition[size(parent,1)-1], bounds[size(parent,1)-1,2];
-    input Real velocity[size(parent,1)+5];
+    input Real velocity[:];
     input Integer contacts, pair[:,2], dimension[size(pair,1)];
     input Real point[size(pair,1),3], frame[size(pair,1),3,3];
     input Real friction[size(pair,1)], distance[size(pair,1)];
@@ -347,6 +364,7 @@ package PyramidBlocks "Compact joint limits and friction pyramids on a floating 
     Real speed[capacity], k, damping, D;
     Integer g, b;
   algorithm
+    assert(size(velocity,1) == size(parent,1)+5+6*(size(position,1)-size(parent,1)), "Velocity dimension does not match the forest");
     assert(0 <= contacts and contacts <= size(pair,1) and impedanceRatio > 0,
       "Invalid number of contacts or friction impedance ratio");
     J := zeros(size(J,1),3,width);

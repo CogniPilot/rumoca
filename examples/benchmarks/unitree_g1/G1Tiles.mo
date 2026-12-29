@@ -5,6 +5,10 @@ model G1Tiles "G1 split deployment and independent point functions used by the t
   import Stages = Rumoca.MultiBodyLie.PyramidSteps;
   extends G1Split;
   partial package TreeData "Scene-specific physical parameters of the plant"
+    constant Boolean affineDrive;
+    constant Real meanInertia;
+    constant Integer iterations;
+    constant Real freeBodies[:,11] "Additional free bodies in the mass, center, principal, quaternion layout";
     constant Real bodyInvWeight[30];
     constant Real hingeInvWeight[29];
     constant Real controlRange[29,2];
@@ -15,7 +19,8 @@ model G1Tiles "G1 split deployment and independent point functions used by the t
     constant Real geomHalfLength[33];
   end TreeData;
   package TrainingData
-    extends TreeData(bodyInvWeight=Rig.bodyInvWeight,hingeInvWeight=Rig.hingeInvWeight,
+    extends TreeData(affineDrive=false,meanInertia=Rig.meanInertia,iterations=10,
+      freeBodies=zeros(0,11),bodyInvWeight=Rig.bodyInvWeight,hingeInvWeight=Rig.hingeInvWeight,
       controlRange=Rig.controlRange,armature=Rig.armature,kp=Rig.kp,kd=Rig.kd,
       geomOrientation=Rig.geomOrientation,geomHalfLength=Rig.geomHalfLength);
   end TrainingData;
@@ -28,8 +33,10 @@ model G1Tiles "G1 split deployment and independent point functions used by the t
     input Real diagonalIn;
     output Real result[7];
   algorithm
-    result[1] := fma(Rig.stepSize,Rig.damping[i]+Scene.kd[i],diagonalIn);
-    result[2:7] := {Rig.stepSize,1/(35*Rig.meanInertia),1e-8,10,40,1e30};
+    result[1] := if i <= size(Scene.kd,1) then
+      fma(Rig.stepSize,Rig.damping[i]+Scene.kd[i],diagonalIn) else diagonalIn;
+    result[2:7] := {Rig.stepSize,1/((35+6*size(Scene.freeBodies,1))*Scene.meanInertia),
+      1e-8,1.0*Scene.iterations,40,1e30};
   end implicitParameters;
 
   function updateBase

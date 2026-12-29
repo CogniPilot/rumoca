@@ -90,7 +90,8 @@ another target.
 
 The reference adapter first checks that the four 5 ms ticks reproduce the
 evaluation states bit for bit, including the warm start. It saves the
-inputs, first-tick contacts, pair table, and the one- and four-tick results
+inputs, first-tick contacts, pair table, implicit and constraint factors,
+active rows, and the one- and four-tick results
 with the same random terminal loss directions. File hashes, checkpoint,
 engine build and protocol are recorded in `capture.toml`. One sample is a
 single held action. The four lanes from a single actor are correlated.
@@ -124,6 +125,20 @@ on 2,521 of 2,624 samples. After four ticks, the relative L2 differences
 were `2.09e-8` for generalized positions, `1.28e-6` for velocities and
 `1.25e-5` for the action pullback. These measure variation within the
 reference engine. They are neither tolerances nor native training results.
+
+For an ordered capture, the native run holds the same command over four
+5 ms physics ticks. The first-tick diagnostic reads the two packed
+Cholesky factors, implicit accelerations for the robot and load, and active
+row codes. The four-tick check starts again from the input, including the
+original warm start. Reference factors and intermediate states are used
+only for comparison. Positions, velocities and warm starts must match in
+binary32 at ticks 1 and 4, and all four solver counters at each tick.
+
+On the RTX 3090, the seed-0 checkpoint below gave zero differing bits in
+the first-tick diagnostic and in the compared state arrays for all 2,624
+held actions. All counters agreed. This tests forward dynamics on the
+ordered sample. It leaves the coupled action derivatives and complete
+training update to be verified separately.
 
 ## RTX 3090 pilot, 28 December 2026
 

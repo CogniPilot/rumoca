@@ -9,6 +9,7 @@ LU2
 factorDense
 solveFactoredDense
 solve
+solveVector
 solveSPD
 josephUpdate
 transformCovariance

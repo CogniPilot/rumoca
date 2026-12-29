@@ -54,6 +54,8 @@ struct Metadata {
     pairs: String,
     input: String,
     contacts: String,
+    implicit: String,
+    constraint: String,
     step1: String,
     step4: String,
 }
@@ -80,6 +82,8 @@ impl Metadata {
             ("pairs", &self.pairs, 536 * 4),
             ("input", &self.input, self.worlds * 238),
             ("contacts", &self.contacts, self.worlds * 64 * 9),
+            ("implicit", &self.implicit, self.worlds * 902),
+            ("constraint", &self.constraint, self.worlds * 1181),
             ("step1", &self.step1, self.worlds * 242),
             ("step4", &self.step4, self.worlds * 254),
         ] {

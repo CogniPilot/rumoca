@@ -9,6 +9,7 @@ within Rumoca.MultiBodyLie;
 package BoxManifold "Contact witnesses on oriented boxes"
   import K = Rumoca.MultiBodyLie.FusedKinematics;
   import M = Rumoca.MultiBodyLie.CapsuleManifold;
+  import H = Rumoca.MultiBodyLie.HingeSteps;
   import rotation = Rumoca.LieGroups.SO3.Quat.to_DCM;
 
   function appendBody "Interleave the floor and a free body's contacts by first body"
@@ -323,4 +324,68 @@ package BoxManifold "Contact witnesses on oriented boxes"
       end if;
     end for;
   end capsulePoints;
+
+  function collect "Expand a body-ordered pair table into an active contact prefix"
+    input Integer capacity, body[:], table[:,3];
+    input Real capsules[size(body,1),9] "World position, axis, half length, shape and bounding radii";
+    input Real box[10], radius;
+    input Integer boxBody;
+    input Boolean regularize = false;
+    output Integer count, ids[capacity], owners[capacity,2];
+    output Real point[capacity,3], frame[capacity,3,3], gap[capacity];
+  protected
+    Integer a, b, object, owner[size(body,1)+2], n;
+    Real shapes[size(body,1)+2,9], keep[2], points[28], hit[13];
+  algorithm
+    object := size(body,1)+1;
+    owner := cat(1,{0},body,{boxBody});
+    shapes := zeros(size(body,1)+2,9);
+    shapes[2:object,:] := capsules;
+    shapes[object+1,1:3] := box[1:3];
+    shapes[object+1,9] := radius;
+    count := 0;
+    ids := fill(0,capacity);
+    owners := fill(0,capacity,2);
+    point := zeros(capacity,3);
+    frame := zeros(capacity,3,3);
+    gap := zeros(capacity);
+    for i in 1:size(table,1) loop
+      a := table[i,1]+1;
+      b := table[i,2]+1;
+      keep := H.candidate(cat(1,shapes[a,1:3],{shapes[a,9]}),
+        cat(1,shapes[b,1:3],{shapes[b,9]}),a == 1);
+      if keep[2] > 0 then
+        points := zeros(28);
+        n := 2;
+        if b <= object then
+          points := H.manifold(shapes[a,1:8],shapes[b,1:8],a == 1,regularize);
+        elseif a > 1 then
+          points := capsulePoints(shapes[a,1:8],box);
+        else
+          n := 8;
+        end if;
+        for j in 1:8 loop
+          if j > n then
+            break;
+          end if;
+          if n == 8 then
+            hit := floorWitness(box,j-1);
+          else
+            hit := points[14*j-13:14*j-1];
+          end if;
+          if hit[13] < 0 then
+            count := count+1;
+            assert(count <= capacity, "Contact capacity exceeded");
+            ids[count] := i;
+            owners[count,:] := {owner[a],owner[b]};
+            point[count,:] := hit[1:3];
+            for k in 1:3 loop
+              frame[count,k,:] := hit[3*k+1:3*k+3];
+            end for;
+            gap[count] := hit[13];
+          end if;
+        end for;
+      end if;
+    end for;
+  end collect;
 end BoxManifold;
