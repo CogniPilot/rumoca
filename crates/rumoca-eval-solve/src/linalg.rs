@@ -1,7 +1,7 @@
 //! Dense numerical workspaces shared by basis selection and linked projection.
 //! The model supplies shape, sparsity, rank policy and any scaling.
 
-// SPEC_0021: Exception - generated statements retain Modelica control flow, explicit assignments and fully parenthesized expression trees.
+// SPEC_0021: Exception - generated kernels retain Modelica control flow and expressions.
 #[allow(clippy::excessive_nesting, clippy::assign_op_pattern, clippy::double_parens)]
 #[rustfmt::skip]
 pub(crate) mod arrays;
