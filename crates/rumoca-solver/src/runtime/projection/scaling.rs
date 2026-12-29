@@ -10,7 +10,7 @@
 // SPEC_0021: Exception - generated operations preserve the Modelica grouping.
 #[allow(clippy::double_parens)]
 #[rustfmt::skip]
-mod kernels;
+pub(super) mod kernels;
 #[cfg(test)]
 mod origin_bounded_tests;
 

@@ -396,19 +396,25 @@ fn step_limit_bounds_each_unknown_by_a_fraction_of_its_own_magnitude() {
     let y = [4.0, 1000.0];
     // The second unknown asks for a step of 2.5x its magnitude; the cap admits
     // 0.25*1000 = 250, i.e. one tenth of the requested delta.
-    let alpha = limit.initial_alpha(&y, &[0, 1], &[0.5, 2500.0], &[1.0, 1.0]);
+    let alpha = limit
+        .initial_alpha(&y, &[0.5, 2500.0], &[1.0, 1.0])
+        .unwrap();
     assert!(
         (alpha - 0.1).abs() <= 1.0e-12,
         "expected the tightest per-unknown bound to set alpha, got {alpha}"
     );
     assert!(
-        (StepLimit::None.initial_alpha(&y, &[0, 1], &[0.5, 2500.0], &[1.0, 1.0]) - 1.0).abs()
+        (StepLimit::None
+            .initial_alpha(&y, &[0.5, 2500.0], &[1.0, 1.0])
+            .unwrap()
+            - 1.0)
+            .abs()
             <= 1.0e-12,
         "an unlimited step must start at the full Newton length"
     );
     // A near-zero unknown falls back to its declared scale rather than pinning
     // alpha at zero.
-    let alpha_at_zero = limit.initial_alpha(&[0.0], &[0], &[8.0], &[2.0]);
+    let alpha_at_zero = limit.initial_alpha(&[0.0], &[8.0], &[2.0]).unwrap();
     assert!(
         (alpha_at_zero - 0.0625).abs() <= 1.0e-12,
         "expected the declared scale to bound a step from zero, got {alpha_at_zero}"

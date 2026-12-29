@@ -7,6 +7,8 @@
 //! line-search counterpart the projection also uses, and section 7.2 is why the
 //! bound is relative to each unknown's own magnitude.
 
+use super::scaling::kernels;
+
 /// Per-iteration bound on how far one unknown may move, as a fraction of its own
 /// magnitude, in the branch-preserving algebraic projection.
 ///
@@ -65,30 +67,15 @@ impl StepLimit {
     /// Largest step fraction admissible for `delta` under this limit.
     pub(super) fn initial_alpha(
         self,
-        y: &[f64],
-        y_indices: &[usize],
+        origin: &[f64],
         delta: &[f64],
         scales: &[f64],
-    ) -> f64 {
+    ) -> Option<f64> {
         let fraction = match self {
             Self::Fraction(fraction) => fraction,
             #[cfg(test)]
-            Self::None => return 1.0,
+            Self::None => return Some(1.0),
         };
-        let mut alpha = 1.0_f64;
-        for ((&y_index, &step), &scale) in y_indices.iter().zip(delta).zip(scales) {
-            let Some(&value) = y.get(y_index) else {
-                continue;
-            };
-            let bound = fraction * value.abs().max(scale.abs()).max(f64::MIN_POSITIVE);
-            if step.abs() > bound {
-                alpha = alpha.min(bound / step.abs());
-            }
-        }
-        if alpha.is_finite() && alpha > 0.0 {
-            alpha.min(1.0)
-        } else {
-            1.0
-        }
+        kernels::array_initial_fraction(origin.len(), origin, delta, scales, fraction)
     }
 }

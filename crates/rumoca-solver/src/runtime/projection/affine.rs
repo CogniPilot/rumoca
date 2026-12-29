@@ -724,11 +724,12 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
     fn apply_correction(&self, y: &mut [f64], delta: &[f64]) -> Option<bool> {
         let mut changed = false;
         for (&index, &correction) in self.block.y_indices.iter().zip(delta) {
-            let value = y[index] + correction;
-            if !value.is_finite() {
+            let (value, valid, moved) =
+                super::block_step::trial_coordinate(y[index], 1.0, correction);
+            if !valid {
                 return None;
             }
-            changed |= value != y[index];
+            changed |= moved;
             y[index] = value;
         }
         Some(changed)

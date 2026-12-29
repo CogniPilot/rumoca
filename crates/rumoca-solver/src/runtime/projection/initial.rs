@@ -804,27 +804,10 @@ fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
     let before = scaled_residual_norm(residual, descent);
     let mut alpha = 1.0;
     for _ in 0..12 {
-        let mut changed = false;
-        for (column, &value) in delta.iter().enumerate() {
-            let step = alpha * value;
-            if !step.is_finite() {
-                return Ok(ProjectionBlockUpdate {
-                    changed: false,
-                    settled: false,
-                });
-            }
-            let origin = trial.origin()[column];
-            let candidate = origin + step;
-            changed |= candidate != origin;
-            trial.set(column, candidate);
-        }
-        if !changed {
-            return Ok(ProjectionBlockUpdate {
-                changed: false,
-                settled: false,
-            });
-        }
-        let evaluated = initial_block_residual(ctx.model, trial.state(), ctx.p, ctx.t, ctx.rows);
+        let TrialMotion::Moved { point, .. } = trial.propose(alpha, delta)? else {
+            break;
+        };
+        let evaluated = initial_block_residual(ctx.model, point, ctx.p, ctx.t, ctx.rows);
         if let Some(after) = at_trial(evaluated)? {
             let settled = scaled_residual_converged(&after, ctx.row_scales, ctx.tol);
             // The transient may initially increase a derivative as another
@@ -838,7 +821,7 @@ fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
                 });
             }
         }
-        alpha *= 0.5;
+        alpha = block_step::halve(alpha);
     }
     Ok(ProjectionBlockUpdate {
         changed: false,
@@ -877,7 +860,11 @@ fn relax_initial_block_from_row_targets<M: AlgebraicProjectionModel>(
         if !delta.is_finite() || delta.abs() <= variable_tol {
             continue;
         }
-        trial.set(column, trial.origin()[column] + delta);
+        let (value, valid, _) = block_step::trial_coordinate(trial.origin()[column], 1.0, delta);
+        if !valid {
+            return Ok(false);
+        }
+        trial.set(column, value);
         updated_rows.push((row, residual_value.abs()));
     }
 

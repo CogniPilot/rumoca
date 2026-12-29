@@ -32,9 +32,10 @@ use rumoca_ir_solve as solve;
 use super::fallbacks::ProjectionFallback;
 use super::solve_ops::RuntimeSolveError;
 pub(crate) use block_jacobian::BlockJacobian;
+#[cfg(test)]
+use block_step::algebraic_step_at_resolution;
 use block_step::{
-    BlockTrial, algebraic_step_at_resolution, block_values, block_values_changed,
-    next_scaled_backtrack, restore_block_values,
+    BlockTrial, TrialMotion, block_values_changed, next_scaled_backtrack, restore_block_values,
 };
 use converged_correction::ConvergedCorrection;
 #[cfg(test)]
@@ -1104,7 +1105,7 @@ fn project_algebraic_residual_block<M: ImplicitProjectionModel>(
     if residual_converged
         && let Some(correction) = ConvergedCorrection::check(&delta, &variable_scales, tol)
     {
-        return Ok(correction.apply(y, block, changed));
+        return correction.apply(y, block, changed);
     }
 
     let update = accept_algebraic_block_delta(
@@ -1448,75 +1449,37 @@ fn accept_algebraic_block_delta<M: ImplicitProjectionModel>(
         variable_scales,
         step_limit,
     } = context;
-    let snapshot = block_values(y, &block.y_indices);
     if !before.is_finite() {
         return Ok(ProjectionBlockUpdate {
             changed: false,
             settled: false,
         });
     }
-    let mut alpha = step_limit.initial_alpha(y, &block.y_indices, delta, variable_scales);
-    loop {
-        restore_block_values(y, &block.y_indices, &snapshot);
-        let mut changed = false;
-        let mut step_at_resolution = true;
-        for (y_idx, value) in block.y_indices.iter().copied().zip(delta.iter().copied()) {
-            let step = alpha * value;
-            if !step.is_finite() {
-                restore_block_values(y, &block.y_indices, &snapshot);
-                return Ok(ProjectionBlockUpdate {
-                    changed: false,
-                    settled: false,
-                });
-            }
-            let Some(slot) = y.get_mut(y_idx) else {
-                restore_block_values(y, &block.y_indices, &snapshot);
-                return Err(RuntimeSolveError::solve_ir(format!(
-                    "algebraic projection references y index {y_idx}, but the model has only {} variables",
-                    y.len()
-                )));
-            };
-            let candidate = *slot + step;
-            if !candidate.is_finite() {
-                restore_block_values(y, &block.y_indices, &snapshot);
-                return Ok(ProjectionBlockUpdate {
-                    changed: false,
-                    settled: false,
-                });
-            }
-            changed |= candidate != *slot;
-            step_at_resolution &= algebraic_step_at_resolution(*slot, candidate);
-            *slot = candidate;
-        }
-        if !changed {
-            restore_block_values(y, &block.y_indices, &snapshot);
-            return Ok(ProjectionBlockUpdate {
-                changed: false,
-                settled: false,
-            });
-        }
-        // A failed evaluation of the trial leaves the block as it was.
-        let after = match algebraic_selected_residual_norm(
+    let mut trial = BlockTrial::new(y, &block.y_indices, "algebraic")?;
+    let mut alpha = step_limit
+        .initial_alpha(trial.origin(), delta, variable_scales)
+        .ok_or_else(|| RuntimeSolveError::solve_ir("incompatible algebraic step dimensions"))?;
+    while let TrialMotion::Moved {
+        point,
+        at_resolution,
+    } = trial.propose(alpha, delta)?
+    {
+        let after = algebraic_selected_residual_norm(
             model,
-            y,
+            point,
             parameters,
             time,
             &block.rows,
             row_scales,
-        ) {
-            Ok(after) => after,
-            Err(error) => {
-                restore_block_values(y, &block.y_indices, &snapshot);
-                return Err(error);
-            }
-        };
-        if after.is_finite() && (after <= tolerance || (!step_at_resolution && after < before)) {
+        )?;
+        if after.is_finite() && (after <= tolerance || (!at_resolution && after < before)) {
+            trial.commit();
             return Ok(ProjectionBlockUpdate {
                 changed: true,
                 settled: after <= tolerance,
             });
         }
-        if step_at_resolution {
+        if at_resolution {
             break;
         }
         let Some(next_alpha) = next_scaled_backtrack(alpha, delta, variable_scales, tolerance)
@@ -1525,7 +1488,6 @@ fn accept_algebraic_block_delta<M: ImplicitProjectionModel>(
         };
         alpha = next_alpha;
     }
-    restore_block_values(y, &block.y_indices, &snapshot);
     Ok(ProjectionBlockUpdate {
         changed: false,
         settled: false,

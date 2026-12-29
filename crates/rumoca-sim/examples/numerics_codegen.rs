@@ -534,6 +534,17 @@ const NEWTON_SCALING: &[(&str, &str)] = &[
         "Rumoca.LinearAlgebra.NewtonScaling.originAccepted",
         "origin_accepted",
     ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.initialFraction",
+        "initial_fraction",
+    ),
+    ("Rumoca.LinearAlgebra.NewtonScaling.trial", "trial"),
+    ("Rumoca.LinearAlgebra.NewtonScaling.halve", "halve"),
+    ("Rumoca.LinearAlgebra.NewtonScaling.backtrack", "backtrack"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.sufficientDecrease",
+        "sufficient_decrease",
+    ),
 ];
 
 /// Resolve each procedure from an executable Modelica test. Check lowering

@@ -2,6 +2,11 @@
 
 #[allow(dead_code, unused_parens)]
 #[inline]
+fn rumoca_real_min(a: f64, b: f64) -> f64 {
+    (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a < b)) { a } else { b }) })
+}
+#[allow(dead_code, unused_parens)]
+#[inline]
 fn rumoca_real_max(a: f64, b: f64) -> f64 {
     (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a > b)) { a } else { b }) })
 }
@@ -295,4 +300,126 @@ pub(crate) fn array_origin_accepted(
     let mut v6: bool;
     v6 = ((operation_0((v0 * v1))? && (v2 || (v0 == f64::from_bits(0)))) && array_accepts(v3, v4, v5)?);
     Some(v6)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_initial_fraction(
+    d0: usize,
+    v0: &[f64],
+    v1: &[f64],
+    v2: &[f64],
+    v3: f64,
+) -> Option<f64> {
+    if v0.len() != d0 { return None; }
+    if v1.len() != d0 { return None; }
+    if v2.len() != d0 { return None; }
+    let mut v4: f64;
+    let mut v5: f64;
+    let mut v6: f64;
+    let mut v7: f64;
+    v4 = f64::from_bits(4607182418800017408);
+    for offset in 0i64..i64::try_from(d0).ok()? {
+        let v8 = offset + 1i64;
+        v5 = rumoca_real_max((v0[element(v8, d0)?]).abs(), (v2[element(v8, d0)?]).abs());
+        v6 = (v3 * rumoca_real_max(v5, f64::from_bits(4503599627370496)));
+        v7 = (v1[element(v8, d0)?]).abs();
+        if ((v3 > f64::from_bits(0)) && (v7 > v6)) {
+            v4 = rumoca_real_min(v4, operation_7(v6, v7)?);
+        }
+    }
+    if (!(operation_0(v4)? && (v4 > f64::from_bits(0)))) {
+        v4 = f64::from_bits(4607182418800017408);
+    }
+    Some(v4)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+fn operation_20(
+    v0: f64,
+    v1: f64,
+    v2: f64,
+) -> Option<f64> {
+    let mut v3: f64;
+    v3 = (v0 + (v1 * v2));
+    Some(v3)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_trial(
+    v0: f64,
+    v1: f64,
+    v2: f64,
+) -> Option<(f64, bool, bool)> {
+    let mut v3: f64;
+    let mut v4: bool;
+    let mut v5: bool;
+    v3 = operation_20(v0, v1, v2)?;
+    v4 = operation_0(v3)?;
+    v5 = (v3 != v0);
+    Some((v3, v4, v5))
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_halve(
+    v0: f64,
+) -> Option<f64> {
+    let mut v1: f64;
+    v1 = (f64::from_bits(4602678819172646912) * v0);
+    Some(v1)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_backtrack(
+    d0: usize,
+    v0: f64,
+    v1: &[f64],
+    v2: &[f64],
+    v3: f64,
+) -> Option<(f64, bool)> {
+    if v1.len() != d0 { return None; }
+    if v2.len() != d0 { return None; }
+    let mut v4: f64;
+    let mut v5: bool;
+    v4 = array_halve(v0)?;
+    v5 = false;
+    if ((v4 > f64::from_bits(0)) && (v4 < v0)) {
+        for offset in 0i64..i64::try_from(d0).ok()? {
+            let v6 = offset + 1i64;
+            if (((v4 * v1[element(v6, d0)?])).abs() > array_tolerance(v3, v2[element(v6, d0)?])?) {
+                v5 = true;
+                break;
+            }
+        }
+    }
+    Some((v4, v5))
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+fn operation_24(
+    v0: f64,
+    v1: f64,
+    v2: f64,
+) -> Option<f64> {
+    let mut v3: f64;
+    v3 = (v0 - (v1 * v2));
+    Some(v3)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_sufficient_decrease(
+    v0: f64,
+    v1: f64,
+    v2: f64,
+    v3: f64,
+) -> Option<bool> {
+    let mut v4: bool;
+    v4 = (operation_0(v0)? && (v1 <= (operation_24(f64::from_bits(4607182418800017408), v3, v2)? * v0)));
+    Some(v4)
 }

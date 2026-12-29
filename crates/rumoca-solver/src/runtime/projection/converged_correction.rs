@@ -18,8 +18,8 @@
 use rumoca_eval_solve::projection_policy::CONVERGED_CORRECTION_FLOOR;
 use rumoca_ir_solve as solve;
 
-use super::ProjectionBlockUpdate;
 use super::scaling::converged_above_floor;
+use super::{BlockTrial, ProjectionBlockUpdate, RuntimeSolveError, TrialMotion};
 
 /// Only a correction that meets tolerance in every coordinate can settle a block.
 pub(super) struct ConvergedCorrection<'a> {
@@ -46,19 +46,23 @@ impl<'a> ConvergedCorrection<'a> {
         y: &mut [f64],
         block: &solve::AlgebraicProjectionBlock,
         changed: bool,
-    ) -> ProjectionBlockUpdate {
-        let update = ProjectionBlockUpdate {
+    ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
+        if self.significant() {
+            let mut trial = BlockTrial::new(y, &block.y_indices, "algebraic")?;
+            if matches!(
+                trial.propose(1.0, self.delta)?,
+                TrialMotion::NonFinite { .. }
+            ) {
+                return Ok(ProjectionBlockUpdate {
+                    changed,
+                    settled: false,
+                });
+            }
+            trial.commit();
+        }
+        Ok(ProjectionBlockUpdate {
             changed,
             settled: true,
-        };
-        if !self.significant() {
-            return update;
-        }
-        for (&index, &step) in block.y_indices.iter().zip(self.delta) {
-            if let Some(slot) = y.get_mut(index) {
-                *slot += step;
-            }
-        }
-        update
+        })
     }
 }

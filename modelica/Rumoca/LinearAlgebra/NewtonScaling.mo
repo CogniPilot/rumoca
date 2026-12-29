@@ -198,4 +198,77 @@ package NewtonScaling "Row and variable scaling for Newton systems"
     accepted := T.finite(magnitude*largestScale) and (derived or magnitude == 0.0)
                 and accepts(residual,rowScale,tol);
   end originAccepted;
+
+  function initialFraction "Largest step within every coordinate's relative trust bound"
+    input Real origin[:];
+    input Real correction[size(origin,1)];
+    input Real scales[size(origin,1)];
+    input Real fraction;
+    output Real alpha;
+  protected
+    Real magnitude, bound, step;
+  algorithm
+    alpha := 1.0;
+    for i in 1:size(origin,1) loop
+      magnitude := max(abs(origin[i]),abs(scales[i]));
+      bound := fraction*max(magnitude,2.2250738585072014e-308);
+      step := abs(correction[i]);
+      if fraction > 0.0 and step > bound then
+        alpha := min(alpha,T.normalize(bound,step));
+      end if;
+    end for;
+    if not (T.finite(alpha) and alpha > 0.0) then
+      alpha := 1.0;
+    end if;
+  end initialFraction;
+
+  function trial "Apply one scaled correction to its original coordinate"
+    input Real origin;
+    input Real alpha;
+    input Real correction;
+    output Real candidate;
+    output Boolean valid;
+    output Boolean changed;
+  algorithm
+    candidate := T.accumulate(origin,alpha,correction);
+    valid := T.finite(candidate);
+    changed := candidate <> origin;
+  end trial;
+
+  function halve "Reduce a trial fraction for backtracking"
+    input Real alpha;
+    output Real nextAlpha;
+  algorithm
+    nextAlpha := 0.5*alpha;
+  end halve;
+
+  function backtrack "Retry while a smaller step can exceed a coordinate's scaled tolerance"
+    input Real alpha;
+    input Real correction[:];
+    input Real scales[size(correction,1)];
+    input Real tol;
+    output Real nextAlpha;
+    output Boolean retry;
+  algorithm
+    nextAlpha := halve(alpha);
+    retry := false;
+    if nextAlpha > 0.0 and nextAlpha < alpha then
+      for i in 1:size(correction,1) loop
+        if abs(nextAlpha*correction[i]) > tolerance(tol,scales[i]) then
+          retry := true;
+          break;
+        end if;
+      end for;
+    end if;
+  end backtrack;
+
+  function sufficientDecrease "Require a fractional decrease proportional to the step"
+    input Real before;
+    input Real after;
+    input Real alpha;
+    input Real fraction;
+    output Boolean accepted;
+  algorithm
+    accepted := T.finite(before) and after <= T.eliminate(1.0,fraction,alpha)*before;
+  end sufficientDecrease;
 end NewtonScaling;

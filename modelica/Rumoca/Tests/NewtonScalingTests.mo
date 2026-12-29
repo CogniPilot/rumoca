@@ -49,8 +49,36 @@ model NewtonScalingTests "Scaled Newton corrections, stopping tests and row cert
     ok := ok and S.originAccepted(0,a,false,0,weighted,0.25);
   end check;
 
+  function checkSteps "Bound the first trial and stop when no component can move significantly"
+    import S = Rumoca.LinearAlgebra.NewtonScaling;
+    input Real a;
+    output Boolean ok;
+  protected
+    Real alpha, nextAlpha, value;
+    Boolean retry, valid, changed;
+  algorithm
+    alpha := S.initialFraction({0.0,-4.0},{8.0,8.0},{a,-1.0},0.25);
+    ok := alpha == 0.0625;
+    alpha := S.initialFraction({4.0,0.0},{-8.0,0.0},{1.0,1.0},0.25);
+    ok := ok and alpha == 0.125;
+    (value,valid,changed) := S.trial(4.0,alpha,-8.0);
+    ok := ok and valid and changed and value == 3.0;
+    (value,valid,changed) := S.trial(1.0,alpha,1e-30);
+    ok := ok and valid and not changed and value == 1.0;
+    (nextAlpha,retry) := S.backtrack(1.0,{a,-1.0},{a,0.0},0.25);
+    ok := ok and retry and nextAlpha == 0.5;
+    (nextAlpha,retry) := S.backtrack(0.5,{a,-1.0},{a,0.0},0.25);
+    ok := ok and not retry and nextAlpha == 0.25;
+    (nextAlpha,retry) := S.backtrack(0.0,{a,-1.0},{a,0.0},0.0);
+    ok := ok and not retry;
+    ok := ok and S.sufficientDecrease(4,3,0.5,0.5)
+             and not S.sufficientDecrease(4,3.01,0.5,0.5);
+  end checkSteps;
+
   parameter Real scale = 2;
   Boolean correct = check(scale);
+  Boolean steps = checkSteps(scale);
 equation
   assert(correct, "Newton scaling and convergence");
+  assert(steps, "Scaled Newton step and line search");
 end NewtonScalingTests;

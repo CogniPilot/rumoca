@@ -31,6 +31,7 @@
 use rumoca_eval_solve::linalg::DenseMatrix;
 use rumoca_ir_solve as solve;
 
+use super::block_step::{TrialMotion, halve, propose_from_saved, trial_coordinate};
 use super::converged_correction::ConvergedCorrection;
 use super::scaling::{
     ScaledNewtonSystem, jacobian_row_scales, model_variable_scale, scaled_correction_converged,
@@ -550,7 +551,7 @@ fn line_search<M: ImplicitProjectionModel>(
         if let Some(residual) = line_search_step(model, y, p, t, tearing, &step)? {
             return Ok(Some(residual));
         }
-        step.alpha *= 0.5;
+        step.alpha = halve(step.alpha);
         crate::runtime::fallbacks::note_torn_step_halving();
     }
     step.base.restore(tearing, y);
@@ -570,15 +571,34 @@ struct LineSearchStep<'a> {
 }
 
 impl LineSearchStep<'_> {
+    /// Install the whole tear step from its saved origin or none of it.
+    fn apply_tears(
+        &self,
+        tearing: &solve::BlockTearing,
+        y: &mut [f64],
+    ) -> Result<bool, RuntimeSolveError> {
+        let origin = &self.base.values[..self.base.tears];
+        let motion =
+            propose_from_saved(y, &tearing.tear_y_indices, origin, self.alpha, self.delta)?;
+        Ok(!matches!(motion, TrialMotion::NonFinite { .. }))
+    }
+
     fn stalled(&self) -> bool {
         self.delta.iter().enumerate().all(|(tear, &delta)| {
             let current = self.base.tear(tear);
-            current + self.alpha * delta == current
+            let (_, _, changed) = trial_coordinate(current, self.alpha, delta);
+            !changed
         })
     }
 
     fn sufficient_decrease(&self, before: f64, after: f64) -> bool {
-        before.is_finite() && after <= (1.0 - TORN_SUFFICIENT_DECREASE * self.alpha) * before
+        super::scaling::kernels::array_sufficient_decrease(
+            before,
+            after,
+            self.alpha,
+            TORN_SUFFICIENT_DECREASE,
+        )
+        .expect("scalar decrease test")
     }
 
     /// Compare both residuals in the same coordinates, using the Jacobian
@@ -631,15 +651,7 @@ fn causal_correction_converged<M: ImplicitProjectionModel>(
     keep: bool,
 ) -> Result<bool, RuntimeSolveError> {
     if tearing.causal_steps.is_empty() {
-        if !keep {
-            return Ok(true);
-        }
-        for (tear, (&index, &direction)) in
-            tearing.tear_y_indices.iter().zip(step.delta).enumerate()
-        {
-            y[index] = step.base.tear(tear) + direction;
-        }
-        return Ok(true);
+        return Ok(!keep || step.apply_tears(tearing, y)?);
     }
     // The preceding sweep already evaluated this finite, converged residual.
     // Only tear and causal coordinates can differ between these two trials.
@@ -677,18 +689,9 @@ fn line_search_step<M: ImplicitProjectionModel>(
     tearing: &solve::BlockTearing,
     step: &LineSearchStep<'_>,
 ) -> Result<Option<Vec<f64>>, RuntimeSolveError> {
-    step.base.restore(tearing, y);
-    for (tear, (&tear_index, &direction)) in tearing
-        .tear_y_indices
-        .iter()
-        .zip(step.delta.iter())
-        .enumerate()
-    {
-        let candidate = step.base.tear(tear) + step.alpha * direction;
-        if !candidate.is_finite() {
-            return Ok(None);
-        }
-        y[tear_index] = candidate;
+    step.base.restore_causal(tearing, y);
+    if !step.apply_tears(tearing, y)? {
+        return Ok(None);
     }
     let mut residual = Vec::with_capacity(tearing.residual_rows.len());
     if !model.torn_block_sweep(tearing, y, p, t, &mut residual)? || !all_finite(&residual) {
@@ -745,8 +748,8 @@ impl TornValues {
     fn matches_candidate(&self, step: &LineSearchStep<'_>) -> bool {
         step.delta.iter().enumerate().all(|(index, &delta)| {
             let current = step.base.tear(index);
-            let candidate = current + step.alpha * delta;
-            candidate.is_finite() && candidate.to_bits() == current.to_bits()
+            let (candidate, valid, _) = trial_coordinate(current, step.alpha, delta);
+            valid && candidate.to_bits() == current.to_bits()
         }) && self.values[self.tears..]
             .iter()
             .zip(&step.base.values[step.base.tears..])
@@ -757,6 +760,10 @@ impl TornValues {
         for (&index, &value) in tearing.tear_y_indices.iter().zip(&self.values) {
             y[index] = value;
         }
+        self.restore_causal(tearing, y);
+    }
+
+    fn restore_causal(&self, tearing: &solve::BlockTearing, y: &mut [f64]) {
         for (step, &value) in tearing.causal_steps.iter().zip(&self.values[self.tears..]) {
             y[step.y_index] = value;
         }
