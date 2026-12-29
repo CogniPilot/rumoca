@@ -297,6 +297,9 @@ fn alias_consumed_fold_carries(
 /// result and every other arm never loads it, and no guard rebinds it. The
 /// returning arm then publishes the capture onto itself, and any other arm
 /// writes the result without reading the capture; guards run before arms.
+/// SOLVE-C78: the cells go to one result only. Two results returning the same
+/// capture are two values afterwards; sharing cells, a later rule that takes
+/// one of them in place (a fold carry) would rewrite the other.
 fn alias_carried_conditional_captures(
     register_types: &[SolveValueType],
     operations: &[SolveSpannedOperation],
@@ -319,11 +322,13 @@ fn alias_carried_conditional_captures(
             .chain(else_ifs.iter().map(|arm| &arm.body))
             .chain(std::iter::once(&**otherwise))
             .collect::<Vec<_>>();
+        let mut lent = Vec::new();
         for (output, destination) in destinations.iter().enumerate() {
             // A guard that rebinds the position hands later arms another value.
             let Some(capture) = carried_input(&arms, captures.len(), output)
                 .filter(|input| else_ifs.iter().all(|arm| !arm.rebinds().contains(input)))
                 .and_then(|input| captures.get(input).copied())
+                .filter(|capture| !lent.contains(capture))
             else {
                 continue;
             };
@@ -331,8 +336,13 @@ fn alias_carried_conditional_captures(
                 .chain(captures.iter())
                 .filter(|&&register| register == capture)
                 .count();
-            if reads == 1 && last_read_at(last_reads, capture, index) {
-                take_own_cells(register_types, homes, capture, *destination, false);
+            if reads != 1 || !last_read_at(last_reads, capture, index) {
+                continue;
+            }
+            let before = homes[destination.index()];
+            take_own_cells(register_types, homes, capture, *destination, false);
+            if homes[destination.index()] != before {
+                lent.push(capture);
             }
         }
     }

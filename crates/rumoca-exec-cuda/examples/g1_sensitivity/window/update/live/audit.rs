@@ -79,8 +79,8 @@ impl Inputs {
                 k.driver.copy_h2d(w.draws, &draws)?;
             }
             let mut noise = w.fetch(w.last(p.noise, NU, t)?, NU)?;
-            // Collector sigma is twice learner sigma. Preserve the same
-            // perturbation with an exact power-of-two shift of the draw.
+            // Collector sigma is twice learner sigma. Keep the same action
+            // noise with an exact power-of-two shift of the draw.
             for value in &mut noise {
                 *value *= 0.5;
             }

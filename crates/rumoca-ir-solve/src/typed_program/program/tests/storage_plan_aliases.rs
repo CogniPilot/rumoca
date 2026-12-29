@@ -540,3 +540,157 @@ fn consumed_updates_follow_a_relocated_fold_result_to_its_private_root() {
     assert_eq!(homes[2], SolveRegisterHome::Register { register: 1 });
     assert_eq!(homes[5], homes[2]);
 }
+
+/// The register whose own cells `register` lives in, or `None` for a slot
+/// view.
+fn storage_root(homes: &[SolveRegisterHome], register: usize) -> Option<usize> {
+    match homes[register] {
+        SolveRegisterHome::Own => Some(register),
+        SolveRegisterHome::Register { register: root } => Some(root),
+        _ => None,
+    }
+}
+
+/// Registers sharing one root's cells hold them one after another: each
+/// takes them at the operation that reads the previous holder for the last
+/// time, so no two of them are live at once (SOLVE-C78). A fold or
+/// conditional region is a body with its own registers and plan, so this
+/// checks the top-level body's registers only.
+fn assert_private(program: &TypedProgram) {
+    let homes = program.storage_plan().aliases().registers();
+    let last_reads = program.register_last_reads();
+    let mut definitions = vec![0; homes.len()];
+    for (index, issued) in program.operations().iter().enumerate() {
+        issued
+            .operation()
+            .visit_output_registers(|register| definitions[register.index()] = index);
+    }
+    let root = |register: usize| storage_root(homes, register);
+    let live = |register: usize| {
+        let first = definitions[register];
+        (first, last_reads[register].unwrap_or(first))
+    };
+    for a in 0..homes.len() {
+        for b in a + 1..homes.len() {
+            if root(a).is_none() || root(a) != root(b) {
+                continue;
+            }
+            let ((first_a, last_a), (first_b, last_b)) = (live(a), live(b));
+            assert!(
+                last_a <= first_b || last_b <= first_a,
+                "registers {a} and {b} share root {:?} while both are live",
+                root(a)
+            );
+        }
+    }
+}
+
+/// An arm that returns its first input as both results.
+fn both_results<'r>(
+    arm: &mut TypedProgramBuilder<'r>,
+    inputs: &[ProgramSlot<'r>],
+    outputs: &[ProgramSlot<'r>],
+) -> Result<(), SolveProgramConstructionError> {
+    let value = arm.load(inputs[0], span(6))?;
+    arm.store(outputs[0], value, span(7))?;
+    arm.store(outputs[1], value, span(8))
+}
+
+/// Both arms return the capture as both results, and a fold rewrites carry
+/// 0 while it passes carry 1 on; the shape of SOLVE-C78's `(x, x)` row.
+fn twice_returned_capture() -> TypedProgram {
+    TypedProgram::construct(profile(), |builder| {
+        let input = slot(
+            builder,
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            0,
+        )?;
+        let flag = builder.declare_slot(
+            SolveValueType::scalar(SolveScalarType::Boolean),
+            SolveStorageClass::Input,
+            SolveSlotAccess::ReadOnly,
+            span(1),
+        )?;
+        let output = slot(
+            builder,
+            SolveStorageClass::Output,
+            SolveSlotAccess::ReadWrite,
+            2,
+        )?;
+        let loaded = builder.load(input, span(3))?;
+        let test = builder.load(flag, span(4))?;
+        let capture = builder.unary(SolveUnaryOperator::Negate, loaded, span(5))?;
+        let results = builder.conditional(
+            test,
+            &[capture],
+            vec![vector(3); 2],
+            span(9),
+            both_results,
+            both_results,
+        )?;
+        let folded = builder.fold(
+            one_pass(),
+            &[results[0], results[1]],
+            &[],
+            span(10),
+            |region, carried, _, _, outputs| {
+                let first = region.load(carried[0], span(11))?;
+                let index =
+                    region.constant(SolveValue::integer(profile(), 1).unwrap(), span(12))?;
+                let value = region.constant(SolveValue::real(profile(), 7.0), span(13))?;
+                let set = region.update_element(first, value, &[index], span(14))?;
+                region.store(outputs[0], set, span(15))?;
+                let second = region.load(carried[1], span(16))?;
+                region.store(outputs[1], second, span(17))
+            },
+        )?;
+        let sum = builder.binary(SolveBinaryOperator::Add, folded[0], folded[1], span(18))?;
+        builder.store(output, sum, span(19))
+    })
+    .unwrap()
+}
+
+/// SOLVE-C78: a capture's cells go to one of the results that return it;
+/// the other keeps its own, so the fold rewriting carry 0 in place leaves
+/// carry 1 alone.
+#[test]
+fn a_capture_returned_as_two_results_lends_its_cells_to_one() {
+    let program = twice_returned_capture();
+    let homes = program.storage_plan().aliases().registers();
+    assert_resolved(homes);
+    let SolveOperation::Fold {
+        initial,
+        destinations,
+        ..
+    } = program.operations()[4].operation()
+    else {
+        panic!("operation 4 is the fold");
+    };
+    let roots = |registers: &[SolveRegisterId]| {
+        (
+            storage_root(homes, registers[0].index()),
+            storage_root(homes, registers[1].index()),
+        )
+    };
+    let (first, second) = roots(initial);
+    assert_ne!(first, second, "the fold's entries share cells");
+    let (first, second) = roots(destinations);
+    assert_ne!(first, second, "the fold's results share cells");
+    assert_private(&program);
+}
+
+/// The rows above keep every root private too.
+#[test]
+fn every_alias_rule_keeps_a_root_private() {
+    for program in [
+        update_chain(SolveStorageClass::Input),
+        fold_program(false, false),
+        fold_program(true, false),
+        fold_program(false, true),
+        carried_conditional(false),
+        carried_conditional(true),
+    ] {
+        assert_private(&program);
+    }
+}

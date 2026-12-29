@@ -45,8 +45,7 @@ impl Model<'_> {
             rumoca_core::is_plain_class_path(package),
             "invalid package path"
         );
-        let (within, name) = package
-            .rsplit_once('.')
+        let (within, name) = rumoca_core::split_last_top_level(package)
             .map_or((String::new(), package), |(ns, n)| (format!(" {ns}"), n));
         let mut s = format!("within{within};\npackage {name}\n");
         self.check_tree()?;

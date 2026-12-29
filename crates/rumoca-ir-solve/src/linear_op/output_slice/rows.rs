@@ -304,9 +304,11 @@ fn element_shape(op: &LinearOp) -> Option<(Reg, usize, bool)> {
             *count,
             overlaps(*dst_start, *count, *src_start, *count, 1),
         )),
-        LinearOp::TensorFill { lanes: 1, .. } | LinearOp::TensorTranspose { lanes: 1, .. } => {
-            let (dst, count, src, src_count) = copy_shape(op)?;
-            Some((dst, count, overlaps(dst, count, src, src_count, 1)))
+        LinearOp::TensorFill { lanes: 1, .. }
+        | LinearOp::TensorTranspose { lanes: 1, .. }
+        | LinearOp::TensorConcatenate { lanes: 1, .. } => {
+            let shape = copy_shape(op)?;
+            Some((shape.dst, shape.count, shape.reads_destination()))
         }
         _ => None,
     }

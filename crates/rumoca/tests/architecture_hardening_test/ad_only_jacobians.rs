@@ -56,6 +56,14 @@ const VERIFICATION_BATTERIES: &[(&str, &str)] = &[
         "ranked typed-program JVPs against independent primal differences",
     ),
     (
+        "crates/rumoca-exec-cuda/examples/check_pullbacks.rs",
+        "device pullbacks against independent differences of the same operators",
+    ),
+    (
+        "crates/rumoca-exec-cuda/examples/g1_adjoint.rs",
+        "the constrained step's device pullback against independent primal differences",
+    ),
+    (
         "crates/rumoca-opt/src/tests.rs",
         "neural parameter gradients against independent objective differences",
     ),

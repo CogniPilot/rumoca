@@ -266,21 +266,11 @@ fn accumulate_block(
     Ok(())
 }
 
-/// Reverse one scalar-output row into its complete solver-`y` gradient.
+/// Reverse one row into its complete solver-`y` gradient, in one
+/// forward/reverse sweep. `weights` seeds each of the row's outputs; without
+/// them the row must have a single scalar output. A row this doesn't fit
+/// returns `false`, a missing reverse rule a diagnostic.
 ///
-/// A scalar residual row has one output, so reverse mode obtains every
-/// `d(row)/d(y[i])` in one forward/reverse sweep. An absent or non-scalar row
-/// returns `false`. A missing reverse rule returns a diagnostic.
-pub fn reverse_scalar_row_y_gradient(
-    program: &ScalarVjpProgram<'_>,
-    row_idx: usize,
-    inputs: &ReverseInputs<'_>,
-    y_gradient: &mut [f64],
-    scratch: &mut ReverseScratch,
-) -> Result<bool, EvalSolveError> {
-    reverse_y_component(program, row_idx, None, inputs, y_gradient, scratch)
-}
-
 /// A row's stores share a primal tape. Seed each register exactly at the
 /// store, before any later reuse, including stores of strided subarrays.
 pub(crate) fn reverse_y_component(

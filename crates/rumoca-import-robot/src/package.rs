@@ -155,13 +155,21 @@ fn valid_name(name: &str) -> bool {
         )
 }
 
+/// A package path none of whose names is empty or reserved.
+fn valid_parent(path: &str) -> bool {
+    rumoca_core::is_plain_class_path(path)
+        && rumoca_core::split_path_with_indices(path)
+            .into_iter()
+            .all(valid_name)
+}
+
 pub fn build(mut robot: Assembly, roots: Roots, name: &str, options: &Options) -> Result<Package> {
     ensure!(
         valid_name(name),
         "expected a plain Modelica package name, got {name}"
     );
     ensure!(
-        options.within.is_empty() || options.within.split('.').all(valid_name),
+        options.within.is_empty() || valid_parent(&options.within),
         "invalid Modelica parent path"
     );
     let mut tree = Tree::assemble(&robot).or_else(|e| recover(&mut robot, e))?;
@@ -283,5 +291,22 @@ impl Package {
         fs::write(visual.join("preview.webp"), &self.thumbnail)?;
         fs::rename(root, directory)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_parent;
+
+    #[test]
+    fn a_parent_path_has_only_plain_unreserved_names() {
+        for path in ["Robots", "My_Lib.Robots.Arms"] {
+            assert!(valid_parent(path), "{path}");
+        }
+        for path in [
+            "", ".A", "A.", "A..B", "A.end", "A.b c", "A[1.5].B", "A.'x.y'",
+        ] {
+            assert!(!valid_parent(path), "{path}");
+        }
     }
 }

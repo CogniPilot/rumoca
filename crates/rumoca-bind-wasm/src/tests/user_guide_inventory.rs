@@ -21,6 +21,8 @@ fn profile_owner(profile: &Value, language: &str, page: &str) -> Result<&'static
         ("toml", "configuration-context") => "guide-toml",
         ("toml", "cargo-manifest") => "guide-cargo",
         ("toml", "target-manifest") => "guide-target-manifest",
+        ("toml", "target-policy") => "guide-target-policy",
+        ("bash", "executable-import") if page == "simulation/importing-robots.md" => "robot-import",
         ("js", "executable-visualizer") => "book-browser",
         ("python" | "sh" | "julia", "control-lab")
             if page == "simulation/f16-control-design.md" =>
@@ -71,6 +73,35 @@ fn require_neural_benchmark() {
     require_source(
         "crates/rumoca-bind-python/tests/wheel_test.py",
         "\"guide_test.py\", \"guide_scenario_test.py\", \"benchmark_test.py\"",
+    );
+    require_source(".github/workflows/ci.yml", "export_args=(--require-guide)");
+    require_source(
+        ".github/workflows/ci.yml",
+        "cargo xtask python test --wheel",
+    );
+}
+
+fn require_python_guide() {
+    require_source(
+        "crates/rumoca-bind-python/tests/guide_scenario_test.py",
+        "def test_guide_cmake_fences(",
+    );
+    require_source(
+        "crates/rumoca-bind-python/tests/guide_test.py",
+        "def test_guide_python_fences(",
+    );
+    require_source(
+        "crates/rumoca-bind-python/tests/guide_test.py",
+        "def test_guide_notebook_cell(",
+    );
+    require_source(
+        "crates/rumoca-bind-python/tests/wheel_test.py",
+        "\"guide_test.py\", \"guide_scenario_test.py\"",
+    );
+    require_source("crates/xtask/src/python_cmd.rs", "--require-guide");
+    require_source(
+        "crates/xtask/src/verify_cmd.rs",
+        "&[\"python\", \"test\", \"--require-guide\"]",
     );
     require_source(".github/workflows/ci.yml", "export_args=(--require-guide)");
     require_source(
@@ -172,6 +203,19 @@ fn require_execution_owner(owner: &str) {
         "guide-target-manifest" => require_config_fragment_owner(
             "fn user_guide_target_manifest_excerpts_parse_as_a_dae_target(",
         ),
+        "guide-target-policy" => require_config_fragment_owner(
+            "fn user_guide_target_policy_excerpts_parse_in_a_solve_target(",
+        ),
+        "robot-import" => {
+            require_source(
+                "crates/xtask/src/verify_cmd/robot_import.rs",
+                "(\"hcdf\", \"linkage.hcdf\", \"MassLoop\"),",
+            );
+            require_source(
+                ".github/workflows/ci.yml",
+                "cargo xtask verify robot-import",
+            );
+        }
         "opt-rhs" => {
             require_source(
                 "crates/rumoca-opt/src/tests.rs",
@@ -190,34 +234,7 @@ fn require_execution_owner(owner: &str) {
             );
             require_source(".github/workflows/ci.yml", "export_args=(--require-guide)");
         }
-        "python-guide" => {
-            require_source(
-                "crates/rumoca-bind-python/tests/guide_scenario_test.py",
-                "def test_guide_cmake_fences(",
-            );
-            require_source(
-                "crates/rumoca-bind-python/tests/guide_test.py",
-                "def test_guide_python_fences(",
-            );
-            require_source(
-                "crates/rumoca-bind-python/tests/guide_test.py",
-                "def test_guide_notebook_cell(",
-            );
-            require_source(
-                "crates/rumoca-bind-python/tests/wheel_test.py",
-                "\"guide_test.py\", \"guide_scenario_test.py\"",
-            );
-            require_source("crates/xtask/src/python_cmd.rs", "--require-guide");
-            require_source(
-                "crates/xtask/src/verify_cmd.rs",
-                "&[\"python\", \"test\", \"--require-guide\"]",
-            );
-            require_source(".github/workflows/ci.yml", "export_args=(--require-guide)");
-            require_source(
-                ".github/workflows/ci.yml",
-                "cargo xtask python test --wheel",
-            );
-        }
+        "python-guide" => require_python_guide(),
         "f16-control-lab" => {
             require_source("packages/playground/labs/f16/build.mjs", "checkGuideCells(");
             require_source(
@@ -277,7 +294,7 @@ fn user_guide_other_language_inventory_rejects_unclassified_or_changed_examples(
         .into_iter()
         .filter(|fence| fence.language != "modelica")
         .collect();
-    assert_eq!(fences.len(), 151, "review newly added guide contexts");
+    assert_eq!(fences.len(), 164, "review newly added guide contexts");
     assert_eq!(
         entries.len(),
         fences.len(),

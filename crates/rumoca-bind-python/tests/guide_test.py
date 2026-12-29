@@ -20,6 +20,7 @@ from guide_fixture import stage_examples
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 GUIDE = REPOSITORY / "docs/user-guide/src/tools/python.md"
+ROBOT_GUIDE = REPOSITORY / "docs/user-guide/src/simulation/importing-robots.md"
 
 
 def assert_decay(result, name, rate, end):
@@ -135,6 +136,24 @@ def test_guide_notebook_cell():
     print("guide_test: actual notebook Model and SolveExport OK")
 
 
+
+def test_robot_import_guide_fence():
+    text = ROBOT_GUIDE.read_text(encoding="utf-8")
+    fences = re.findall(r"```python\n(.*?)\n```", text, flags=re.DOTALL)
+    assert len(fences) == 1, "update the guide inventory when its contexts change"
+    namespace = {"__name__": "rumoca_robot_import_guide"}
+    # The example names its fixture from the repository root.
+    with chdir(REPOSITORY):
+        exec(compile(fences[0], f"{ROBOT_GUIDE}:python-fence-1", "exec"), namespace)
+    pkg = namespace["pkg"]
+    assert pkg.complete and not pkg.has_errors
+    assert pkg.name == "Arm" and pkg.source.rstrip().endswith("end Arm;")
+    entry = namespace["entry"]
+    assert entry.name == "package.mo" and entry.parent.name == "Arm"
+    print("guide_test: exact robot import fence, complete package written OK")
+
+
 if __name__ == "__main__":
     test_guide_python_fences()
     test_guide_notebook_cell()
+    test_robot_import_guide_fence()

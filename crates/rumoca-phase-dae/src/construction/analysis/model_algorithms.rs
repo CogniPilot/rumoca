@@ -127,6 +127,15 @@ pub(super) fn analyze_model_algorithm(
             algorithm.span,
         ));
     }
+    if let Some((read, span)) = target_read_by_a_check(flat, algorithm, &targets)? {
+        return Err(ToDaeError::unsupported_algorithm(
+            "model",
+            format!(
+                "sequential read of `{read}` by a check or its branch guard: a check that reads an algorithm target cannot be separated from the assignments"
+            ),
+            span,
+        ));
+    }
     let assigned = scalar_definitions::total(flat, algorithm, &targets)?;
     if !assigned {
         return Err(ToDaeError::unsupported_algorithm(
@@ -265,6 +274,28 @@ fn statement_checks(
         }
         _ => false,
     }
+}
+
+/// The first algorithm target a check reads, in its condition or in the
+/// guard of a branch holding it, with the statement holding the check: the
+/// read that keeps [`split_algorithm_checks`] from separating the checks.
+fn target_read_by_a_check(
+    flat: &flat::Model,
+    algorithm: &flat::Algorithm,
+    targets: &[VarName],
+) -> Result<Option<(VarName, Span)>, ToDaeError> {
+    for statement in &algorithm.statements {
+        let Some(check) = split_statement_checks(flat, statement).checks else {
+            continue;
+        };
+        let mut reads = Vec::new();
+        collect_statement_reads(flat, &check, &mut reads);
+        if let Some(read) = reads.into_iter().find(|read| targets.contains(read)) {
+            let span = required_statement_span(statement, "model algorithm check")?;
+            return Ok(Some((read, span)));
+        }
+    }
+    Ok(None)
 }
 
 /// Split the checks of an algorithm from the statements that assign, when

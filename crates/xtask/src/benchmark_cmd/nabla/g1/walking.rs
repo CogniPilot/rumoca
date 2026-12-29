@@ -62,7 +62,7 @@ pub(in crate::benchmark_cmd::nabla) struct Request {
     inputs: PathBuf,
     #[arg(long, default_value_t = 4096, value_parser = super::super::g1_width)]
     worlds: u32,
-    /// Seed for the independent task probes, actions, output cotangents and perturbations.
+    /// Seed for the independent task probes, actions, output cotangents and displacements.
     #[arg(long, default_value_t = 20261228)]
     task_seed: u32,
     /// Retain production XLA reduction order instead of the reproducible comparison setting.

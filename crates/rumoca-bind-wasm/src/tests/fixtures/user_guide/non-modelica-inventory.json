@@ -36,6 +36,16 @@
       "owner": "guide-target-manifest",
       "scope": "target.toml [[files]] excerpt: parsed by the target manifest front door inside the minimal ir = \"dae\" manifest the page describes. Not a scenario configuration; not rendered by the guide tests."
     },
+    "target-policy-toml": {
+      "classification": "target-policy",
+      "owner": "guide-target-policy",
+      "scope": "target.toml [differentiation] or [cuda_maps.pullback] excerpt: parsed by the target manifest front door inside a minimal ir = \"solve\" manifest, and the parsed policy values are checked. Not rendered, measured or scheduled by the guide tests."
+    },
+    "robot-import-bash": {
+      "classification": "executable-import",
+      "owner": "robot-import",
+      "scope": "CI's modelica-library job runs cargo xtask verify robot-import, which runs these importers with --strict on these fixtures and simulates each generated Example. The guide's package names and exact text are not replayed."
+    },
     "environment-setup-bash": {
       "classification": "environment-setup",
       "owner": "package-install",
@@ -121,6 +131,15 @@
     {"page": "cfd/flow.md", "language": "js", "source_sha256": "adeea9fb96b94930ab93bad6c34c19d814eff88cdbf37551372d694751f601f5", "profile": "executable-visualizer-js", "source_line_count": 9},
     {"page": "codegen/compute-identification.md", "language": "bash", "source_sha256": "6fb062eee7d0685a55773156fa8c0d35bb17fa704ece889a71477eae913b0558", "profile": "executable-command-bash", "source_line_count": 5},
     {"page": "codegen/compute-identification.md", "language": "bash", "source_sha256": "bb018469bf9b720bcf268b17fa05b76c6e68a37ea68b30b8669ae9bec3d0527c", "profile": "executable-command-bash", "source_line_count": 3},
+    {"page": "codegen/compute-identification.md", "language": "bash", "source_sha256": "b054d045a637c43c98878886047f5d84d86e58bb3e18746bff3536a4915ad560", "profile": "executable-command-bash", "source_line_count": 2},
+    {"page": "codegen/compute-identification.md", "language": "toml", "source_sha256": "3b0cda18a64e86e104c93c26cafe653bd747624a15916030c4b5fb0571c0d59d", "profile": "target-policy-toml", "source_line_count": 2},
+    {"page": "codegen/compute-identification.md", "language": "toml", "source_sha256": "bfed2a9f3dea4fee36198017bb7813bc1ebe786997e1ed0e2cc852091d9e0bc4", "profile": "target-policy-toml", "source_line_count": 10},
+    {"page": "codegen/compute-identification.md", "language": "toml", "source_sha256": "9488a05ec56de439f6a4fd257f3cac5cf5ed9f74d3e70fd756d0a0ce735fe529", "profile": "target-policy-toml", "source_line_count": 9},
+    {"page": "codegen/compute-identification.md", "language": "bash", "source_sha256": "d84a3101fca3f53aacfe5df2b7da8fcc77fef532d537a4b60f97f64b6fef12b7", "profile": "executable-command-bash", "source_line_count": 5},
+    {"page": "codegen/compute-identification.md", "language": "bash", "source_sha256": "2f45591af685e6ec8e2410481683e079976909fd348ee2fc2c307facbdb44d01", "profile": "executable-command-bash", "source_line_count": 3},
+    {"page": "codegen/compute-identification.md", "language": "bash", "source_sha256": "98dbbc9cd6b1d285c2070ed690e6b4c4c650cd9c7b2989b9b73d6f590a23e978", "profile": "executable-command-bash", "source_line_count": 13},
+    {"page": "codegen/compute-identification.md", "language": "bash", "source_sha256": "5cf3468a981690e91ac31ef250a166d295607d2f86dcbe0d5c91862fd14bfdb4", "profile": "executable-command-bash", "source_line_count": 8},
+    {"page": "codegen/compute-identification.md", "language": "bash", "source_sha256": "904b6ed68c9868e1fad546f3b0cd9de92db157587913173019eecfaaf80a79a1", "profile": "executable-command-bash", "source_line_count": 1},
     {"page": "codegen/compute-identification.md", "language": "bash", "source_sha256": "b4b4daf55b8b763612b3ac5940b0a6b04366336538fe681eba371f9f27aad641", "profile": "executable-command-bash", "source_line_count": 6},
     {"page": "codegen/custom-targets.md", "language": "bash", "source_sha256": "db957192b6486608de09294de51045874aadb92c62e72dcd0e326e0fe7a780fb", "profile": "project-template-bash", "source_line_count": 1},
     {"page": "codegen/custom-targets.md", "language": "bash", "source_sha256": "5f0cab1aae832750e073ce61cbbcc9cfc4bfee80dfca3021c66eb54641668950", "profile": "project-template-bash", "source_line_count": 1},
@@ -193,6 +212,10 @@
     {"page": "simulation/f16-control-design.md", "language": "python", "source_sha256": "b78a69197de896760bd8d9246b8191cd1e3e7b202452d7948d664ea032c9c3b3", "profile": "f16-control-lab", "source_line_count": 9},
     {"page": "simulation/f16-control-design.md", "language": "python", "source_sha256": "b1416e2dd1a16710d17fe8b749d05924cc6b3e84d7f6a72f383dccb9832c57e8", "profile": "f16-control-lab", "source_line_count": 52},
     {"page": "simulation/f16-control-design.md", "language": "julia", "source_sha256": "eb6806ccb3af8986ff217baa1d62e6d3c9e9e577006f4776ec9f23315cfd5d7b", "profile": "f16-control-lab", "source_line_count": 13},
+    {"page": "simulation/importing-robots.md", "language": "bash", "source_sha256": "4b2231520a6794f54c056883ae8c15f369fc299b385d2541d7ed568bde69e3a8", "profile": "robot-import-bash", "source_line_count": 6},
+    {"page": "simulation/importing-robots.md", "language": "bash", "source_sha256": "d8610b3698d95113a9f0d0c923ec24b785e24f0bdfbf9fcf2a183ef7430a48c9", "profile": "project-template-bash", "source_line_count": 2},
+    {"page": "simulation/importing-robots.md", "language": "python", "source_sha256": "1f653e67d7ec9c46c1c2e07d6eb592ceede3806cafb709ae0dfd3f3cf89485d5", "profile": "executable-context-python", "source_line_count": 13},
+    {"page": "simulation/importing-robots.md", "language": "bash", "source_sha256": "58c4897e4b416a73ce36ecd44d8f17ef25f8562593f52be5146e1426a43126fc", "profile": "robot-import-bash", "source_line_count": 1},
     {"page": "simulation/inspect.md", "language": "bash", "source_sha256": "0cc19194a61d3c0e061198d89bf921896d35182ea0739dce55b7fcd296b53cf7", "profile": "project-template-bash", "source_line_count": 2},
     {"page": "simulation/inspect.md", "language": "bash", "source_sha256": "c87f863f2fce12ccc32b803bc7432ee897b7b3f23fdf74b678f8f5fdb0806e40", "profile": "project-template-bash", "source_line_count": 1},
     {"page": "simulation/inspect.md", "language": "xml", "source_sha256": "c7e68f979f0b2d0ceaba041ec3908f5d75cb64e26133702fe48ad41355933a50", "profile": "explanatory-output-xml", "source_line_count": 4},
