@@ -1,7 +1,8 @@
-# Keep the large observation and distance pullbacks in separate device functions.
-# Verify the applied actions in the observation row after changing this policy.
+# Inline the observation and cost calls. Isolate the counted transfer
+# when a typed result is too large for the local copy budget.
 [cuda_maps]
 min_points = 0
+inline_copy_bytes = 512
 
 [cuda_maps.pair]
-inline_calls = false
+inline_calls = true
