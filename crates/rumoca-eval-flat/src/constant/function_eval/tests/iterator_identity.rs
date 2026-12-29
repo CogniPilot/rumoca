@@ -12,7 +12,7 @@ fn function_comprehension_inactive_source_id_cannot_read_same_name_input() {
     };
     let id = rumoca_core::DefId::new(42);
     let env = FunctionEnv {
-        inputs: IndexMap::from([("i".to_string(), Value::Integer(9))]),
+        inputs: IndexMap::from([("i".to_string(), Slot::Value(Value::Integer(9)))]),
         outputs: IndexMap::new(),
         locals: IndexMap::new(),
         source_iterators: Vec::new(),
@@ -34,7 +34,7 @@ fn function_comprehension_inactive_source_id_cannot_read_same_name_input() {
     assert!(
         matches!(error, EvalError::UnknownVariable { name, span } if name == "i" && span == test_span())
     );
-    assert_eq!(env.inputs["i"], Value::Integer(9));
+    assert_eq!(env.inputs["i"], Slot::Value(Value::Integer(9)));
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn function_comprehension_source_values_keep_same_name_input_and_iterator_separa
         span: test_span(),
     };
     let env = FunctionEnv {
-        inputs: IndexMap::from([("i".to_string(), Value::Integer(9))]),
+        inputs: IndexMap::from([("i".to_string(), Slot::Value(Value::Integer(9)))]),
         outputs: IndexMap::new(),
         locals: IndexMap::new(),
         source_iterators: Vec::new(),

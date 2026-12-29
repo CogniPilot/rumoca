@@ -23,10 +23,15 @@ use rumoca_core::ExpressionVisitor;
 use super::errors::EvalError;
 use super::value::Value;
 use super::{EvalEnvironment, EvalIndexMap};
+use std::borrow::Cow;
 
+mod declarations;
+mod held;
 mod record_fields;
 mod slice_assignment;
 mod statement_calls;
+pub(crate) use held::Held;
+use held::Slot;
 use record_fields::{RecordField, record_layout};
 
 use super::DeclaredScalar;
@@ -71,127 +76,6 @@ enum FlowControl {
     Return,
 }
 
-/// Which declaration list [`FunctionEnv::declare_all`] is binding.
-#[derive(Clone, Copy)]
-enum DeclaredKind {
-    Output,
-    Local,
-}
-
-/// The order a function's outputs and locals may be bound in on entry.
-///
-/// MLS 3.6 §12.4.4: the declaration bindings "are executed in an order where a
-/// variable is not used before its binding"; the *only* error the rule names is
-/// that no such order exists. So this is a topological sort over "declaration
-/// `d` reads declaration `e`", seeded in written order so an independent set
-/// keeps its declaration order, with a cycle reported by name.
-///
-/// A declaration's reads include the names its written extent mentions
-/// (MLS §12.2), because the shaped default cannot be built before them either.
-fn binding_order(
-    func: &Function,
-    span: Span,
-) -> Result<Vec<(DeclaredKind, &rumoca_core::FunctionParam)>, EvalError> {
-    let declarations: Vec<(DeclaredKind, &rumoca_core::FunctionParam)> = func
-        .outputs
-        .iter()
-        .map(|output| (DeclaredKind::Output, output))
-        .chain(func.locals.iter().map(|local| (DeclaredKind::Local, local)))
-        .collect();
-    if declarations.len() < 2 {
-        return Ok(declarations);
-    }
-    let position: EvalIndexMap<usize> = declarations
-        .iter()
-        .enumerate()
-        .map(|(index, (_, param))| (param.name.clone(), index))
-        .collect();
-
-    let mut ordered = Vec::with_capacity(declarations.len());
-    let mut state = vec![VisitState::Unvisited; declarations.len()];
-    for index in 0..declarations.len() {
-        visit_declaration(
-            index,
-            &declarations,
-            &position,
-            &mut state,
-            &mut ordered,
-            span,
-        )?;
-    }
-    Ok(ordered
-        .into_iter()
-        .map(|index| declarations[index])
-        .collect())
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum VisitState {
-    Unvisited,
-    InProgress,
-    Placed,
-}
-
-fn visit_declaration(
-    index: usize,
-    declarations: &[(DeclaredKind, &rumoca_core::FunctionParam)],
-    position: &EvalIndexMap<usize>,
-    state: &mut [VisitState],
-    ordered: &mut Vec<usize>,
-    span: Span,
-) -> Result<(), EvalError> {
-    match state[index] {
-        VisitState::Placed => return Ok(()),
-        VisitState::InProgress => {
-            return Err(EvalError::CircularDependency {
-                path: declarations[index].1.name.clone(),
-                span,
-            });
-        }
-        VisitState::Unvisited => {}
-    }
-    state[index] = VisitState::InProgress;
-    for read in declaration_reads(declarations[index].1) {
-        let Some(dependency) = position.get(&read).copied() else {
-            continue;
-        };
-        if dependency != index {
-            visit_declaration(dependency, declarations, position, state, ordered, span)?;
-        }
-    }
-    state[index] = VisitState::Placed;
-    ordered.push(index);
-    Ok(())
-}
-
-/// Every name the declaration of `param` reads: its binding and its extents.
-fn declaration_reads(param: &rumoca_core::FunctionParam) -> Vec<String> {
-    let mut reads = ReferenceCollector::default();
-    if let Some(default) = &param.default {
-        reads.visit_expression(default);
-    }
-    for subscript in &param.shape_expr {
-        reads.visit_subscript(subscript);
-    }
-    reads.names
-}
-
-#[derive(Default)]
-struct ReferenceCollector {
-    names: Vec<String>,
-}
-
-impl rumoca_core::ExpressionVisitor for ReferenceCollector {
-    fn visit_var_ref(&mut self, name: &rumoca_core::Reference, subscripts: &[Subscript]) {
-        self.names.push(name.as_str().to_string());
-        self.walk_var_ref(name, subscripts);
-    }
-
-    /// Walks function parameters and bodies, which never hold a model's
-    /// shared call result.
-    fn visit_call_result(&mut self, _id: rumoca_core::CallResultId) {}
-}
-
 /// The structured root of one variable read: its resolved declaration
 /// identity when the reference carries one, and its leading declared segment.
 struct ReadRoot {
@@ -234,11 +118,11 @@ fn default_read_roots(param: &rumoca_core::FunctionParam) -> Vec<ReadRoot> {
 /// Function execution environment with mutable variable bindings.
 struct FunctionEnv {
     /// Input parameters (bound from arguments).
-    inputs: IndexMap<String, Value>,
+    inputs: IndexMap<String, Slot>,
     /// Output variables (assigned by function body).
-    outputs: IndexMap<String, Value>,
+    outputs: IndexMap<String, Slot>,
     /// Local/protected variables.
-    locals: IndexMap<String, Value>,
+    locals: IndexMap<String, Slot>,
     source_iterators: Vec<(rumoca_core::IndexBinderProvenance, String, Value)>,
     source_iterator_declarations: std::collections::HashSet<rumoca_core::DefId>,
     /// The declared fields of each scalar record output or local declared
@@ -252,20 +136,18 @@ struct FunctionEnv {
 
 /// Function-call argument after expression evaluation.
 #[derive(Debug, Clone)]
-pub struct FunctionCallArg {
-    pub name: Option<String>,
-    pub value: Value,
+pub(crate) struct FunctionCallArg {
+    pub(crate) name: Option<String>,
+    /// What the argument hands on: a value, or none when it is exactly a
+    /// variable nothing assigned (MLS 3.7 §12.4.4).
+    pub(crate) value: Held,
 }
 
 impl FunctionCallArg {
-    pub fn positional(value: Value) -> Self {
-        Self { name: None, value }
-    }
-
-    pub fn named(name: String, value: Value) -> Self {
+    pub(crate) fn positional(value: impl Into<Held>) -> Self {
         Self {
-            name: Some(name),
-            value,
+            name: None,
+            value: value.into(),
         }
     }
 }
@@ -292,12 +174,16 @@ impl FunctionEnv {
             None => IndexMap::new(),
         };
         let mut inputs = Self::bind_inputs(func, args, eval.span)?;
-        for (name, value) in &mut inputs {
-            if let Some(declared) = declared.get(name) {
+        for (name, held) in &mut inputs {
+            if let (Some(declared), Held::Value(value)) = (declared.get(name), held) {
                 *value =
                     declared.convert(std::mem::replace(value, Value::Integer(0)), eval.span)?;
             }
         }
+        let inputs = inputs
+            .into_iter()
+            .map(|(name, held)| (name, Slot::from(held)))
+            .collect();
         let mut env = Self {
             inputs,
             outputs: IndexMap::new(),
@@ -355,9 +241,9 @@ impl FunctionEnv {
                 .default
                 .as_ref()
                 .expect("bind_inputs proved every unbound formal has a default");
-            let value = eval_expr_in_function(default, self, eval)?;
+            let value = eval_held(default, self, eval)?;
             let value = self.declared_value(&param.name, value, eval.span)?;
-            self.inputs.insert(param.name.clone(), value);
+            self.inputs.insert(param.name.clone(), Slot::from(value));
         }
         Ok(())
     }
@@ -405,7 +291,7 @@ impl FunctionEnv {
         func: &Function,
         args: Vec<FunctionCallArg>,
         span: Span,
-    ) -> Result<IndexMap<String, Value>, EvalError> {
+    ) -> Result<IndexMap<String, Held>, EvalError> {
         let mut inputs = IndexMap::new();
         let mut next_positional = 0;
         let mut seen_named = false;
@@ -450,9 +336,9 @@ impl FunctionEnv {
 
     fn bind_named_input(
         func: &Function,
-        inputs: &mut IndexMap<String, Value>,
+        inputs: &mut IndexMap<String, Held>,
         name: String,
-        value: Value,
+        value: Held,
         span: Span,
     ) -> Result<(), EvalError> {
         if !func.inputs.iter().any(|param| param.name == name) {
@@ -472,10 +358,10 @@ impl FunctionEnv {
 
     fn bind_positional_input(
         func: &Function,
-        inputs: &mut IndexMap<String, Value>,
+        inputs: &mut IndexMap<String, Held>,
         next_positional: usize,
         seen_named: bool,
-        value: Value,
+        value: Held,
         span: Span,
     ) -> Result<(), EvalError> {
         if seen_named {
@@ -502,146 +388,8 @@ impl FunctionEnv {
         Ok(())
     }
 
-    /// Bind a function's declared outputs and locals on entry.
-    ///
-    /// MLS 3.6 §12.4.4 makes a declaration equation inside a function the value
-    /// the component holds on entry, and fixes the order they run in: the
-    /// bindings "are executed in an order where a variable is not used before
-    /// its binding", an error being reported only when no such order exists.
-    /// That is a topological order over the declarations, not the written one —
-    /// `Integer a = b + 1; Integer b = 2;` is a legal acyclic program OMC folds
-    /// to `3`, so evaluating in declaration order would refuse it. A cycle is
-    /// the one case §12.4.4 calls an error, and it is reported by name.
-    ///
-    /// Substituting a type default for a declaration that *has* a binding is
-    /// what silently folded `Integer mBasic = integer(m/n)` to `0`, so a
-    /// binding that cannot be evaluated propagates its error and the whole call
-    /// refuses to fold: there is no second value the entry state could take.
-    ///
-    /// A declaration without a binding gets the zero of its declared shape,
-    /// which is the value the DAE lowering creates for it and the container a
-    /// later `y[i] := …` writes into.
-    fn declare_all(&mut self, func: &Function, eval: &EvalState<'_>) -> Result<(), EvalError> {
-        for (kind, param) in binding_order(func, eval.span)? {
-            let value = match &param.default {
-                Some(default) => eval_expr_in_function(default, self, eval)?,
-                None => self.shaped_default(param, eval)?,
-            };
-            let value = self.declared_value(&param.name, value, eval.span)?;
-            // A scalar record keeps its declared field layout whether it is
-            // declared with a binding or not (MLS 3.6 §11.2.1).
-            if param.type_class == Some(rumoca_core::ClassType::Record)
-                && param.dimensions().is_empty()
-            {
-                self.record_layouts
-                    .insert(param.name.clone(), record_layout(param, eval));
-            }
-            match kind {
-                DeclaredKind::Output => self.outputs.insert(param.name.clone(), value),
-                DeclaredKind::Local => self.locals.insert(param.name.clone(), value),
-            };
-        }
-        Ok(())
-    }
-
-    /// The zero of `param`'s declared shape, for a declaration with no binding.
-    ///
-    /// A declared extent is now read from the call's own bound inputs
-    /// (MLS §12.2), so the size of the container about to be allocated is
-    /// decided by model values. The evaluator's element budget bounds that
-    /// decision and reports a form it will not fold rather than materializing
-    /// whatever the model asked for.
-    fn shaped_default(
-        &self,
-        param: &rumoca_core::FunctionParam,
-        eval: &EvalState<'_>,
-    ) -> Result<Value, EvalError> {
-        let dimensions = self.declared_dimensions(param, eval)?;
-        // A scalar record component starts with no field values; its fields
-        // are assigned one by one (MLS 3.6 §11.2.1).
-        if dimensions.is_empty() && param.type_class == Some(rumoca_core::ClassType::Record) {
-            return Ok(Value::Record(IndexMap::new()));
-        }
-        let budget = i64::try_from(eval.limits.max_iterations).unwrap_or(i64::MAX);
-        let elements = dimensions
-            .iter()
-            .try_fold(1_i64, |total, extent| total.checked_mul(*extent));
-        if elements.is_none_or(|elements| elements > budget) {
-            return Err(EvalError::UnsupportedExpression {
-                kind: format!(
-                    "declared extent {dimensions:?} of `{}` is beyond the \
-                     constant-evaluation element budget",
-                    param.name
-                ),
-                span: eval.span,
-            });
-        }
-        Ok(type_default_value(&param.type_name, &dimensions))
-    }
-
-    /// The declared extent of `param` in the environment bound so far.
-    ///
-    /// MLS 3.6 §12.2 admits a function component's array dimension "given by
-    /// the input formal parameters", so `output Real orientation[m]` only has
-    /// an extent once `m` is bound. `effective_type` can only carry the extent
-    /// of a declaration whose dimensions are literal, and reports `0` for the
-    /// rest; the written `shape_expr` is what actually names `m`.
-    ///
-    /// An extent this environment cannot settle refuses the call, exactly as an
-    /// unsettleable binding does. Falling back to the declared `0` built an
-    /// *empty* container that `size()` and a later loop then read as the
-    /// component's real extent — a wrong value, not a missing one.
-    fn declared_dimensions(
-        &self,
-        param: &rumoca_core::FunctionParam,
-        eval: &EvalState<'_>,
-    ) -> Result<Vec<i64>, EvalError> {
-        let declared = param.dimensions();
-        if param.shape_expr.len() != declared.len() {
-            return Ok(declared.to_vec());
-        }
-        param
-            .shape_expr
-            .iter()
-            .zip(declared)
-            .map(|(subscript, fallback)| self.declared_extent(param, subscript, *fallback, eval))
-            .collect()
-    }
-
-    /// One declared dimension of `param`.
-    fn declared_extent(
-        &self,
-        param: &rumoca_core::FunctionParam,
-        subscript: &Subscript,
-        fallback: i64,
-        eval: &EvalState<'_>,
-    ) -> Result<i64, EvalError> {
-        let extent = match subscript {
-            Subscript::Index { value, .. } => *value,
-            // A written dimension that is a plain `:` carries no extent at all,
-            // so there is nothing for this environment to settle.
-            Subscript::Colon { .. } => fallback,
-            Subscript::Expr { expr, .. } => {
-                let value = eval_expr_in_function(expr, self, eval)?;
-                value.as_integer().ok_or_else(|| {
-                    EvalError::type_mismatch("Integer", value.type_name(), eval.span)
-                })?
-            }
-        };
-        if extent < 0 {
-            return Err(EvalError::function_error(
-                format!(
-                    "declared dimension of `{}` evaluates to the negative extent {extent}",
-                    param.name
-                ),
-                eval.span,
-            ));
-        }
-        Ok(extent)
-    }
-
-    /// Look up a variable by name (checks inputs, outputs, locals).
-    fn get(&self, name: &str) -> Option<&Value> {
+    /// Look up a variable's slot by name (checks inputs, outputs, locals).
+    fn get(&self, name: &str) -> Option<&Slot> {
         self.inputs
             .get(name)
             .or_else(|| self.outputs.get(name))
@@ -649,19 +397,28 @@ impl FunctionEnv {
     }
 
     /// `value` converted to the declared scalar type of `name`, when that is
-    /// a predefined type (see [`DeclaredScalar::convert`]).
-    fn declared_value(&self, name: &str, value: Value, span: Span) -> Result<Value, EvalError> {
-        match self.declared.get(name) {
-            Some(declared) => declared.convert(value, span),
-            None => Ok(value),
+    /// a predefined type (see [`DeclaredScalar::convert`]); no value stays
+    /// none.
+    fn declared_value(&self, name: &str, value: Held, span: Span) -> Result<Held, EvalError> {
+        match (self.declared.get(name), value) {
+            (Some(declared), Held::Value(value)) => declared.convert(value, span).map(Held::Value),
+            (_, value) => Ok(value),
+        }
+    }
+
+    /// [`Self::declared_value`] for what is stored in a slot.
+    fn declared_slot(&self, name: &str, slot: Slot, span: Span) -> Result<Slot, EvalError> {
+        match (self.declared.get(name), slot) {
+            (Some(declared), Slot::Value(value)) => declared.convert(value, span).map(Slot::Value),
+            (_, slot) => Ok(slot),
         }
     }
 
     /// Set a variable value (must be output or local, not input), converted
     /// to its declared type; `Ok(false)` when `name` is not an output or a
     /// local.
-    fn set(&mut self, name: &str, value: Value, span: Span) -> Result<bool, EvalError> {
-        let value = self.declared_value(name, value, span)?;
+    fn set(&mut self, name: &str, value: impl Into<Slot>, span: Span) -> Result<bool, EvalError> {
+        let value = self.declared_slot(name, value.into(), span)?;
         let slot = match self.outputs.get_mut(name) {
             Some(slot) => slot,
             None => match self.locals.get_mut(name) {
@@ -673,12 +430,13 @@ impl FunctionEnv {
         Ok(true)
     }
 
-    /// Get the return value (single output or tuple of outputs).
-    fn return_value(&self, span: Span) -> Result<Value, EvalError> {
+    /// Get the return value (single output or tuple of outputs). An output
+    /// nothing assigned is handed back as none; only a use of it is refused.
+    fn return_value(&self, span: Span) -> Result<Held, EvalError> {
         let mut outputs = self
             .outputs
             .iter()
-            .map(|(name, value)| self.complete_record(name, value, span))
+            .map(|(name, slot)| self.complete_record(name, slot, span))
             .collect::<Result<Vec<_>, _>>()?;
         if outputs.len() == 1 {
             outputs.pop().ok_or_else(|| {
@@ -686,36 +444,8 @@ impl FunctionEnv {
             })
         } else {
             // Multiple outputs -> tuple/array
-            Ok(Value::Array(outputs))
+            Ok(Held::outputs(outputs))
         }
-    }
-}
-
-/// Create a default value for a given type.
-fn type_default_value(type_name: &str, dims: &[i64]) -> Value {
-    let scalar = match type_name {
-        "Real" => Value::Real(0.0),
-        "Integer" => Value::Integer(0),
-        "Boolean" => Value::Bool(false),
-        "String" => Value::String(String::new()),
-        _ => Value::Real(0.0), // Default to Real for unknown types
-    };
-
-    if dims.is_empty() {
-        scalar
-    } else {
-        create_array_value(&scalar, dims)
-    }
-}
-
-/// Create a multi-dimensional array filled with a default value.
-fn create_array_value(default: &Value, dims: &[i64]) -> Value {
-    if dims.is_empty() {
-        default.clone()
-    } else {
-        let size = dims[0] as usize;
-        let inner = create_array_value(default, &dims[1..]);
-        Value::Array(vec![inner; size])
     }
 }
 
@@ -731,7 +461,7 @@ pub fn eval_function(
     span: Span,
 ) -> Result<Value, EvalError> {
     let args = args.into_iter().map(FunctionCallArg::positional).collect();
-    eval_function_with_call_args(func, args, ctx, limits, depth, span)
+    eval_function_with_call_args(func, args, ctx, limits, depth, span)?.present(span)
 }
 
 /// The declared rank of the formal input an argument binds, if it names one.
@@ -764,10 +494,13 @@ fn vectorized_extent(
         let Some(rank) = bound_input_rank(func, position, arg) else {
             continue;
         };
-        if value_rank(&arg.value) <= rank {
+        let Some(value) = arg.value.as_value() else {
+            continue;
+        };
+        if value_rank(value) <= rank {
             continue;
         }
-        let Value::Array(elements) = &arg.value else {
+        let Value::Array(elements) = value else {
             unreachable!("a value of positive rank is an array")
         };
         if extent.is_some_and(|extent| extent != elements.len()) {
@@ -802,26 +535,29 @@ fn element_call_arg(
     arg: &FunctionCallArg,
     element: usize,
 ) -> FunctionCallArg {
-    let vectorized =
-        bound_input_rank(func, position, arg).is_some_and(|rank| value_rank(&arg.value) > rank);
-    match &arg.value {
-        Value::Array(elements) if vectorized => FunctionCallArg {
+    let value = arg.value.as_value();
+    let vectorized = bound_input_rank(func, position, arg)
+        .is_some_and(|rank| value.is_some_and(|value| value_rank(value) > rank));
+    match value {
+        Some(Value::Array(elements)) if vectorized => FunctionCallArg {
             name: arg.name.clone(),
-            value: elements[element].clone(),
+            value: Held::Value(elements[element].clone()),
         },
         _ => arg.clone(),
     }
 }
 
-/// Evaluate a user-defined function with already evaluated positional/named arguments.
-pub fn eval_function_with_call_args(
+/// Evaluate a user-defined function with already evaluated positional/named
+/// arguments. What it gives back may hold an output or a record field
+/// nothing assigned; only a use of that is refused.
+pub(crate) fn eval_function_with_call_args(
     func: &Function,
     args: Vec<FunctionCallArg>,
     ctx: &dyn EvalEnvironment,
     limits: &EvalLimits,
     depth: usize,
     span: Span,
-) -> Result<Value, EvalError> {
+) -> Result<Held, EvalError> {
     if depth > limits.recursion_depth {
         return Err(EvalError::function_error(
             format!(
@@ -847,6 +583,20 @@ pub fn eval_function_with_call_args(
             span,
         ));
     }
+    // A foreign reader computes with its arguments, so each needs a value.
+    let args = if translation_read.is_some() {
+        args.into_iter()
+            .map(|arg| {
+                let value = arg.value.present(span)?;
+                Ok(FunctionCallArg {
+                    name: arg.name,
+                    value: Held::Value(value),
+                })
+            })
+            .collect::<Result<_, EvalError>>()?
+    } else {
+        args
+    };
 
     if let Some(extent) = vectorized_extent(func, &args, span)? {
         return (0..extent)
@@ -856,10 +606,11 @@ pub fn eval_function_with_call_args(
                     .enumerate()
                     .map(|(position, arg)| element_call_arg(func, position, arg, element))
                     .collect();
-                eval_function_with_call_args(func, args, ctx, limits, depth, span)
+                // An element of the result array needs a value.
+                eval_function_with_call_args(func, args, ctx, limits, depth, span)?.present(span)
             })
             .collect::<Result<Vec<_>, _>>()
-            .map(Value::Array);
+            .map(|elements| Held::Value(Value::Array(elements)));
     }
     let eval = EvalState {
         ctx,
@@ -910,7 +661,7 @@ fn record_constructor_value(
     func: &Function,
     env: &FunctionEnv,
     span: Span,
-) -> Result<Value, EvalError> {
+) -> Result<Held, EvalError> {
     let mut fields = IndexMap::with_capacity(func.inputs.len());
     for component in &func.inputs {
         let value = env.inputs.get(&component.name).ok_or_else(|| {
@@ -922,9 +673,9 @@ fn record_constructor_value(
                 span,
             )
         })?;
-        fields.insert(component.name.clone(), value.clone());
+        fields.insert(component.name.clone(), value.held(&component.name));
     }
-    Ok(Value::Record(fields))
+    Ok(Held::record(fields))
 }
 
 /// Mutable state during statement evaluation.
@@ -980,7 +731,15 @@ fn eval_assignment(
     env: &mut FunctionEnv,
     eval: &EvalState<'_>,
 ) -> Result<FlowControl, EvalError> {
-    let val = eval_expr_in_function(value, env, eval)?;
+    // Only a variable, a field or a call's result can hand on no value or a
+    // record with a field missing; anything else computes a value, which is
+    // stored as it is.
+    let val = match value {
+        Expression::VarRef { .. }
+        | Expression::FunctionCall { .. }
+        | Expression::FieldAccess { .. } => Slot::from(eval_held(value, env, eval)?),
+        _ => Slot::Value(eval_value(value, env, eval)?),
+    };
     // MLS 3.6 §10.5 "Indexing": "The array indexing operator `name[…]` is used
     // to access array elements for retrieval of their values or for updating
     // these values." So `y[i] := e` and `y[a:b] := e` update elements of `y`;
@@ -989,6 +748,8 @@ fn eval_assignment(
     // replace the whole vector with `v`, which folded `symmetricOrientation(6)`
     // to three elements instead of six.
     if let Some((base_name, subscripts)) = parse_subscripted_assignment(comp) {
+        // An element of an array is written with a value.
+        let val = val.into_value(&base_name, eval.span)?;
         assign_subscripted(env, &base_name, &subscripts, val, eval)?;
         return Ok(FlowControl::Continue);
     }
@@ -997,7 +758,7 @@ fn eval_assignment(
         // MLS 3.6 §11.2.1: the target may select a field of a record
         // component, so `head.m := e` writes the field `m` of `head`.
         [root, fields @ ..] if !fields.is_empty() && fields.iter().all(|f| f.subs.is_empty()) => {
-            env.set_field(&root.ident, fields, val, eval.span)?
+            env.set_field(&root.ident, fields, val.into_held(&name), eval.span)?
         }
         _ => env.set(&name, val, eval.span)?,
     };
@@ -1066,22 +827,26 @@ fn eval_stmt_list(
 /// Assign function outputs to variables.
 fn assign_fn_outputs(
     outputs: &[Option<ComponentReference>],
-    result: Value,
+    result: Held,
     env: &mut FunctionEnv,
     eval: &EvalState<'_>,
 ) -> Result<(), EvalError> {
-    match &result {
-        Value::Array(arr) if arr.len() == outputs.len() => {
-            assign_multiple_outputs(outputs, arr, env, eval)
+    match result {
+        Held::Outputs(held) if held.len() == outputs.len() => {
+            assign_multiple_outputs(outputs, held, env, eval)
         }
-        _ if outputs.len() == 1 => {
+        Held::Value(Value::Array(arr)) if arr.len() == outputs.len() => {
+            let held = arr.into_iter().map(Held::Value).collect();
+            assign_multiple_outputs(outputs, held, env, eval)
+        }
+        result if outputs.len() == 1 => {
             if let Some(output) = &outputs[0] {
                 assign_single_output(output, result, env, eval)
             } else {
                 Ok(())
             }
         }
-        _ => Err(EvalError::function_error(
+        result => Err(EvalError::function_error(
             format!(
                 "function output count mismatch: expected {}, got {:?}",
                 outputs.len(),
@@ -1092,19 +857,19 @@ fn assign_fn_outputs(
     }
 }
 
-/// Assign multiple outputs from array result.
+/// Assign multiple outputs, each handed on as it was given back.
 fn assign_multiple_outputs(
     outputs: &[Option<ComponentReference>],
-    arr: &[Value],
+    held: Vec<Held>,
     env: &mut FunctionEnv,
     eval: &EvalState<'_>,
 ) -> Result<(), EvalError> {
-    for (output, val) in outputs.iter().zip(arr.iter()) {
+    for (output, val) in outputs.iter().zip(held) {
         let Some(output) = output else {
             continue;
         };
         let name = component_ref_to_name(output);
-        if !env.set(&name, val.clone(), eval.span)? {
+        if !env.set(&name, val, eval.span)? {
             return Err(EvalError::function_error(
                 format!("cannot assign to output variable: {}", name),
                 eval.span,
@@ -1117,7 +882,7 @@ fn assign_multiple_outputs(
 /// Assign single output from result.
 fn assign_single_output(
     output: &ComponentReference,
-    result: Value,
+    result: Held,
     env: &mut FunctionEnv,
     eval: &EvalState<'_>,
 ) -> Result<(), EvalError> {
@@ -1169,11 +934,14 @@ fn eval_for_loop_body(
     body: &[Statement],
     state: &mut StmtState<'_>,
     eval: &EvalState<'_>,
-    original: &Option<Value>,
+    original: &Option<Slot>,
 ) -> Result<FlowControl, EvalError> {
     for val in range_values {
         check_iteration_limit(state.iteration_count, eval)?;
-        state.env.locals.insert(var_name.to_string(), val.clone());
+        state
+            .env
+            .locals
+            .insert(var_name.to_string(), Slot::Value(val.clone()));
 
         let flow = if indices.len() > 1 {
             eval_for_statement(&indices[1..], body, state, eval)?
@@ -1212,7 +980,7 @@ fn check_iteration_limit(
 }
 
 /// Restore loop variable to original value or remove it.
-fn restore_loop_var(env: &mut FunctionEnv, var_name: &str, original: Option<Value>) {
+fn restore_loop_var(env: &mut FunctionEnv, var_name: &str, original: Option<Slot>) {
     if let Some(orig) = original {
         env.locals.insert(var_name.to_string(), orig);
     } else {
@@ -1271,12 +1039,16 @@ fn eval_expr_in_function(
             span: eval.span,
         }),
         Expression::Literal { value: literal, .. } => eval_literal(literal),
+        // A variable, a field and a call's result are computed with here:
+        // each needs a value.
         Expression::VarRef {
             name, subscripts, ..
-        } => eval_var_ref(name, subscripts, env, eval),
+        } => eval_var_ref::<Value>(name, subscripts, env, eval),
+        Expression::FunctionCall { .. } | Expression::FieldAccess { .. } => {
+            held_at(expr, env, eval)?.present(eval.span)
+        }
         Expression::Binary { op, lhs, rhs, .. } => eval_binary(op, lhs, rhs, env, eval),
         Expression::Unary { op, rhs, .. } => eval_unary(op, rhs, env, eval),
-        Expression::FunctionCall { name, args, .. } => eval_fn_call_expr(name, args, env, eval),
         Expression::StringConversion { .. } => Err(EvalError::UnsupportedExpression {
             kind: "predefined String conversion".to_string(),
             span: eval.span,
@@ -1317,24 +1089,63 @@ fn eval_expr_in_function(
         Expression::Tuple { elements, .. } => {
             eval_array_values(elements, env, eval).map(Value::Array)
         }
+    }
+}
+
+/// What `expr` hands on when it is assigned, bound or passed (MLS 3.7
+/// §12.4.4): a variable, a field of a record and a call's result are handed
+/// on as they are, a value or none; anything else is computed, and
+/// computing with a missing value is refused.
+fn eval_held(
+    expr: &Expression,
+    env: &FunctionEnv,
+    eval: &EvalState<'_>,
+) -> Result<Held, EvalError> {
+    let eval_state = EvalState {
+        span: expr.span().unwrap_or(eval.span),
+        ..*eval
+    };
+    held_at(expr, env, &eval_state)
+}
+
+/// The value of `expr`, evaluated at its own span like [`eval_held`].
+fn eval_value(
+    expr: &Expression,
+    env: &FunctionEnv,
+    eval: &EvalState<'_>,
+) -> Result<Value, EvalError> {
+    let eval_state = EvalState {
+        span: expr.span().unwrap_or(eval.span),
+        ..*eval
+    };
+    eval_expr_in_function(expr, env, &eval_state)
+}
+
+/// [`eval_held`] with `eval` already at the span of `expr`.
+fn held_at(expr: &Expression, env: &FunctionEnv, eval: &EvalState<'_>) -> Result<Held, EvalError> {
+    match expr {
+        Expression::VarRef {
+            name, subscripts, ..
+        } => eval_var_ref::<Held>(name, subscripts, env, eval),
+        Expression::FunctionCall { name, args, .. } => eval_fn_call_expr(name, args, env, eval),
         Expression::FieldAccess {
             base,
             field,
             field_def_id,
             ..
         } => {
-            let base_val = eval_expr_in_function(base, env, eval)?;
+            let base_held = eval_held(base, env, eval)?;
             if is_exact_single_record_output(base, *field_def_id, eval.ctx) {
-                return Ok(base_val);
+                return Ok(base_held);
             }
-            let record = base_val.as_record().ok_or_else(|| {
-                EvalError::type_mismatch("Record", base_val.type_name(), eval.span)
-            })?;
-            record
-                .get(field)
-                .cloned()
-                .ok_or_else(|| EvalError::unknown_variable(field, eval.span))
+            base_held.field(field).ok_or_else(|| match base_held {
+                Held::Value(Value::Record(_)) | Held::Record(_) => {
+                    EvalError::unknown_variable(field, eval.span)
+                }
+                other => EvalError::type_mismatch("Record", other.type_name(), eval.span),
+            })
         }
+        _ => eval_expr_in_function(expr, env, eval).map(Held::Value),
     }
 }
 
@@ -1377,13 +1188,52 @@ fn eval_literal(literal: &Literal) -> Result<Value, EvalError> {
     })
 }
 
-/// Evaluate a variable reference.
-fn eval_var_ref(
+/// What a variable reference is read as: a value to compute with, or what
+/// a copy hands on (MLS 3.7 §12.4.4). One reading serves both, and each is
+/// compiled on its own, so a read to compute with takes a value straight out
+/// of its slot.
+trait Reading: Sized {
+    fn from_value(value: Value) -> Self;
+    /// A whole slot read: a copy hands it on, a computation needs its value.
+    fn from_slot(slot: &Slot, name: &str, span: Span) -> Result<Self, EvalError>;
+    fn from_held(held: Held, span: Span) -> Result<Self, EvalError>;
+}
+
+impl Reading for Value {
+    fn from_value(value: Value) -> Self {
+        value
+    }
+
+    fn from_slot(slot: &Slot, name: &str, span: Span) -> Result<Self, EvalError> {
+        slot.value(name, span).map(Cow::into_owned)
+    }
+
+    fn from_held(held: Held, span: Span) -> Result<Self, EvalError> {
+        held.present(span)
+    }
+}
+
+impl Reading for Held {
+    fn from_value(value: Value) -> Self {
+        Held::Value(value)
+    }
+
+    fn from_slot(slot: &Slot, name: &str, _span: Span) -> Result<Self, EvalError> {
+        Ok(slot.held(name))
+    }
+
+    fn from_held(held: Held, _span: Span) -> Result<Self, EvalError> {
+        Ok(held)
+    }
+}
+
+/// Evaluate a variable reference, as a value or as what a copy hands on.
+fn eval_var_ref<R: Reading>(
     reference: &rumoca_core::Reference,
     subscripts: &[rumoca_core::Subscript],
     env: &FunctionEnv,
     eval: &EvalState<'_>,
-) -> Result<Value, EvalError> {
+) -> Result<R, EvalError> {
     let name = reference.as_str();
     if let Some((_, _, value)) = env
         .source_iterators
@@ -1398,7 +1248,7 @@ fn eval_var_ref(
             }
         })
     {
-        return apply_subscripts_flat(value, subscripts, env, eval);
+        return apply_subscripts_flat(value, subscripts, env, eval).map(R::from_value);
     }
     if reference
         .target_def_id()
@@ -1406,29 +1256,38 @@ fn eval_var_ref(
     {
         return Err(EvalError::unknown_variable(name, eval.span));
     }
-    if let Some(val) = env.get(name) {
+    if let Some(slot) = env.get(name) {
         if env.record_layouts.contains_key(name) {
-            return env.complete_record(name, val, eval.span);
+            let record = env.complete_record(name, slot, eval.span)?;
+            return R::from_held(record, eval.span);
         }
-        return apply_subscripts_flat(val, subscripts, env, eval);
+        if subscripts.is_empty() {
+            return R::from_slot(slot, name, eval.span);
+        }
+        // An element is selected from the value, read in place.
+        let value = slot.value(name, eval.span)?;
+        return apply_subscripts_flat(&value, subscripts, env, eval).map(R::from_value);
     }
     // A value the environment supplies is indexed like a local one: `names[i]`
     // is one element of `names`, never the whole array.
     if let Some(val) = eval.ctx.get_reference_value(reference) {
-        return apply_subscripts_flat(&val, subscripts, env, eval);
+        return apply_subscripts_flat(&val, subscripts, env, eval).map(R::from_value);
     }
     if let Some((type_name, literal)) = eval.ctx.reference_enum(reference) {
-        return Ok(Value::Enum(type_name.clone(), literal.clone()));
+        return Ok(R::from_value(Value::Enum(
+            type_name.clone(),
+            literal.clone(),
+        )));
     }
     // MLS 3.6 §12.2: a record component's fields are read through the joined
     // reference Flat renders, so `z.im` names the field `im` of the bound local
     // `z`.
-    if let Some(value) = read_bound_field_path(reference, env, eval)? {
-        return if subscripts.is_empty() {
-            Ok(value)
-        } else {
-            apply_subscripts_flat(&value, subscripts, env, eval)
-        };
+    if let Some(held) = read_bound_field_path(reference, env, eval)? {
+        if subscripts.is_empty() {
+            return R::from_held(held, eval.span);
+        }
+        let value = held.present(eval.span)?;
+        return apply_subscripts_flat(&value, subscripts, env, eval).map(R::from_value);
     }
     // An enumeration literal is a registered value (`get_enum` above). A
     // qualified name that names no value is unknown: reading it as an
@@ -1453,7 +1312,7 @@ fn read_bound_field_path(
     reference: &rumoca_core::Reference,
     env: &FunctionEnv,
     eval: &EvalState<'_>,
-) -> Result<Option<Value>, EvalError> {
+) -> Result<Option<Held>, EvalError> {
     let segments = reference.segments();
     let Some((head, fields)) = segments.split_first() else {
         return Ok(None);
@@ -1464,12 +1323,10 @@ fn read_bound_field_path(
     let Some(root) = env.get(head) else {
         return Ok(None);
     };
-    let mut current = root.clone();
+    let mut current = root.held(head);
     for field in fields {
         current = current
-            .as_record()
-            .and_then(|record| record.get(*field))
-            .cloned()
+            .field(field)
             .ok_or_else(|| EvalError::UnsupportedExpression {
                 kind: format!(
                     "field `{field}` of a bound {} value",
@@ -1516,12 +1373,12 @@ fn eval_fn_call_expr(
     args: &[Expression],
     env: &FunctionEnv,
     eval: &EvalState<'_>,
-) -> Result<Value, EvalError> {
-    let arg_values: Vec<Value> = args
+) -> Result<Held, EvalError> {
+    let call_args: Vec<FunctionCallArg> = args
         .iter()
-        .map(|a| eval_expr_in_function(a, env, eval))
+        .map(|arg| eval_held(arg, env, eval).map(FunctionCallArg::positional))
         .collect::<Result<_, _>>()?;
-    call_resolved(name, arg_values, eval)
+    call_resolved(name, call_args, eval)
 }
 
 /// Evaluate an array expression.
@@ -1594,7 +1451,7 @@ fn eval_array_index(
         && env.get(name.as_str()).is_some()
         && !env.record_layouts.contains_key(name.as_str())
     {
-        return eval_var_ref(name, subscripts, env, eval);
+        return eval_var_ref::<Value>(name, subscripts, env, eval);
     }
     let base_val = eval_expr_in_function(base, env, eval)?;
     if subscripts.is_empty() {
@@ -1697,11 +1554,18 @@ fn eval_comprehension_recursive(
 /// (MLS 3.7 §5.3) when there is one, otherwise by its name.
 fn call_resolved(
     call: &rumoca_core::Reference,
-    args: Vec<Value>,
+    args: Vec<FunctionCallArg>,
     eval: &EvalState<'_>,
-) -> Result<Value, EvalError> {
+) -> Result<Held, EvalError> {
     if let Some(func) = eval.ctx.resolved_function(call) {
-        return eval_function(func, args, eval.ctx, eval.limits, eval.depth + 1, eval.span);
+        return eval_function_with_call_args(
+            func,
+            args,
+            eval.ctx,
+            eval.limits,
+            eval.depth + 1,
+            eval.span,
+        );
     }
     let name = call.as_str();
     if call.resolved_function().is_some() && super::is_builtin(name) {
@@ -1711,19 +1575,36 @@ fn call_resolved(
 }
 
 /// Call a function (builtin or user-defined).
-fn call_function(name: &str, args: Vec<Value>, eval: &EvalState<'_>) -> Result<Value, EvalError> {
+fn call_function(
+    name: &str,
+    args: Vec<FunctionCallArg>,
+    eval: &EvalState<'_>,
+) -> Result<Held, EvalError> {
     if super::is_builtin(name) {
+        // A builtin computes with its arguments, so each needs a value.
+        let args = args
+            .into_iter()
+            .map(|arg| arg.value.present(eval.span))
+            .collect::<Result<Vec<_>, _>>()?;
         return super::builtins::eval_builtin_within(
             name,
             &args,
             eval.span,
             eval.limits.max_iterations,
-        );
+        )
+        .map(Held::Value);
     }
     if let Some(func) = eval.ctx.get_function(name) {
         // Impure/external refusal lives in eval_function_with_call_args, the
         // one entrance every call path shares.
-        return eval_function(func, args, eval.ctx, eval.limits, eval.depth + 1, eval.span);
+        return eval_function_with_call_args(
+            func,
+            args,
+            eval.ctx,
+            eval.limits,
+            eval.depth + 1,
+            eval.span,
+        );
     }
     Err(EvalError::not_constant(
         format!("unknown function: {}", name),
@@ -1890,7 +1771,7 @@ fn assign_array_element(
     eval: &EvalState<'_>,
 ) -> Result<(), EvalError> {
     let declared = env.declared.get(base_name).copied();
-    let slot = match env.outputs.get_mut(base_name) {
+    let held = match env.outputs.get_mut(base_name) {
         Some(slot) => slot,
         None => match env.locals.get_mut(base_name) {
             Some(slot) => slot,
@@ -1902,6 +1783,16 @@ fn assign_array_element(
             }
             None => return Err(EvalError::unknown_variable(base_name, eval.span)),
         },
+    };
+    let slot = match held.value_mut() {
+        Some(slot) => slot,
+        None => {
+            return Err(EvalError::type_mismatch(
+                "Array",
+                held.type_name(),
+                eval.span,
+            ));
+        }
     };
     set_array_element(slot, indices, value, declared, eval.span)
 }
