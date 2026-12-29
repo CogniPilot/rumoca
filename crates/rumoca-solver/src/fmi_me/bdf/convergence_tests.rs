@@ -16,11 +16,11 @@ fn solve(
 ) -> (Result<f64, Failure>, MeWorkCounts) {
     let setup = MeNumericalSetup::new(1e-6, 1e-6, vec![1.0], 1, None).unwrap();
     let settings = Settings::new(&setup).unwrap();
-    let h = Order::FIRST.alpha();
+    let h = Order::First.alpha();
     let step = Step {
         end: h,
         h,
-        order: Order::FIRST,
+        order: Order::First,
     };
     let mut table = Differences::new(1);
     table.prediction[0] = prediction;
@@ -118,12 +118,12 @@ impl super::equations::Source for MovingMatrix {
 #[test]
 fn two_secants_recover_a_changed_operator_without_refactoring() {
     let setup = MeNumericalSetup::new(1e-6, 1e-6, vec![1.0, 2.0], 2, None).unwrap();
-    let h = Order::FIRST.alpha();
+    let h = Order::First.alpha();
     let problem = Problem {
         step: Step {
             end: h,
             h,
-            order: Order::FIRST,
+            order: Order::First,
         },
         settings: &Settings::new(&setup).unwrap(),
         table: &Differences::new(2),
@@ -147,12 +147,12 @@ fn two_secants_recover_a_changed_operator_without_refactoring() {
 #[test]
 fn a_flat_residual_cannot_certify_an_accelerated_step() {
     let setup = MeNumericalSetup::new(1e-6, 1e-6, vec![1.0], 1, None).unwrap();
-    let h = Order::FIRST.alpha();
+    let h = Order::First.alpha();
     let problem = Problem {
         step: Step {
             end: h,
             h,
-            order: Order::FIRST,
+            order: Order::First,
         },
         settings: &Settings::new(&setup).unwrap(),
         table: &Differences::new(1),
@@ -176,12 +176,12 @@ fn a_flat_residual_cannot_certify_an_accelerated_step() {
 #[test]
 fn a_small_correction_on_a_retained_chord_still_refines_the_equation() {
     let setup = MeNumericalSetup::new(1e-6, 1e-6, vec![1.0], 1, None).unwrap();
-    let h = Order::FIRST.alpha();
+    let h = Order::First.alpha();
     let problem = Problem {
         step: Step {
             end: h,
             h,
-            order: Order::FIRST,
+            order: Order::First,
         },
         settings: &Settings::new(&setup).unwrap(),
         table: &Differences::new(1),
@@ -209,12 +209,12 @@ fn a_small_correction_on_a_retained_chord_still_refines_the_equation() {
 #[test]
 fn extra_secants_follow_the_measured_chord_contraction_and_residual() {
     let setup = MeNumericalSetup::new(1e-6, 1e-6, vec![1.0], 1, None).unwrap();
-    let h = Order::FIRST.alpha();
+    let h = Order::First.alpha();
     let problem = Problem {
         step: Step {
             end: h,
             h,
-            order: Order::FIRST,
+            order: Order::First,
         },
         settings: &Settings::new(&setup).unwrap(),
         table: &Differences::new(1),

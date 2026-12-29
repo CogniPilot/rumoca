@@ -171,7 +171,7 @@ fn expand_trace_filter_exposes_backend_neutral_driver_target() {
     );
     assert_eq!(
         expand_trace_filter("bdf"),
-        "rumoca_solver_bdf::me_integrator=debug"
+        "rumoca_solver::fmi_me::bdf=debug"
     );
     assert_eq!(
         expand_trace_filter("driver"),

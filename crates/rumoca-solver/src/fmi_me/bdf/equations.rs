@@ -1,8 +1,6 @@
 //! Only trial evaluations cross the numerical method boundary.
 
-use rumoca_solver::fmi_me::{
-    MeDerivativeHandle, MeIntegrationError, MeNumericalFailure, MeWorkCounts,
-};
+use crate::fmi_me::{MeDerivativeHandle, MeIntegrationError, MeNumericalFailure, MeWorkCounts};
 
 use super::numerical;
 

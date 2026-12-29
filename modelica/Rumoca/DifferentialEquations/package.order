@@ -25,6 +25,9 @@ hermiteStep
 hermiteSample
 NumericalDifferentiation
 BackwardDifferences
+DifferenceGrid
+BDF
+BDFStartup
 ExponentialStart
 MethodSelection
 PseudoTransient

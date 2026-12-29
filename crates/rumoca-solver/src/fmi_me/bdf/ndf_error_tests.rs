@@ -43,7 +43,7 @@ fn quadratic_start_keeps_a_stationary_left_endpoint_after_correction() {
     let point = test.advance(0.001).unwrap();
     let h = point.accepted_time();
     let end = point.accepted_states()[0];
-    assert_eq!(test.method.next.order, Order::SECOND);
+    assert_eq!(test.method.next.order, Order::Second);
     assert!(end > 0.0);
     assert!(test.sample(h / 100.0)[0] > 0.0);
     let quarter = test.sample(h / 4.0)[0];
@@ -108,7 +108,7 @@ fn replaced_bdf_state_starts_a_new_equal_step_history() {
     assert!(test.method.history.sample(0.0, &mut [0.0]).is_err());
     test.advance(1.0).unwrap();
     assert_eq!(test.method.history.regular_steps, 1);
-    assert_eq!(test.method.next.order, Order::FIRST);
+    assert_eq!(test.method.next.order, Order::First);
     assert_eq!(test.method.next.h, 0.001);
 }
 
@@ -212,7 +212,7 @@ fn native_bdf_rejects_nonfinite_midpoint_without_poisoning_history() {
 
 #[test]
 fn coefficients_are_for_orders_one_through_five() {
-    let mut order = Order::FIRST;
+    let mut order = Order::First;
     for (i, kappa) in [-0.185, -1.0 / 9.0, -0.0823, -0.0415, 0.0]
         .into_iter()
         .enumerate()

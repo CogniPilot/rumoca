@@ -308,7 +308,7 @@ pub fn integrate_ode(
 
     while point.time() < run.t_end {
         let stop = next_stop(run, point.time());
-        let request = MeAdvanceRequest::new(point.clone(), Some(stop), run.t_end, None, None)?;
+        let request = MeAdvanceRequest::new(point, Some(stop), run.t_end, None, None)?;
         let advanced = {
             let window = controller.activate_until(None);
             let outcome = plugin.advance(&request);
@@ -325,7 +325,7 @@ pub fn integrate_ode(
             ))
             .into());
         }
-        let accepted = proposal.accepted().clone();
+        let accepted = proposal.accepted();
         observer(&OdeInterval {
             t0: proposal.previous().time(),
             t1: accepted.time(),
@@ -335,7 +335,7 @@ pub fn integrate_ode(
             plugin: plugin.as_ref(),
         })
         .map_err(OdeDriveError::Observer)?;
-        point = accepted;
+        point = proposal.into_endpoint();
     }
     Ok(())
 }

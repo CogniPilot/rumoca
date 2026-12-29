@@ -63,6 +63,13 @@ pub fn jacobian_column_groups(
             "invalid state Jacobian dimensions",
         ));
     }
+    // A common row forces a distinct colour per column. Avoid constructing
+    // the quadratic conflict table for a fully coupled component.
+    if let Some(row) = pattern.first().and_then(|rows| rows.first())
+        && pattern.iter().all(|rows| rows.first() == Some(row))
+    {
+        return Ok((0..width).map(|column| vec![column]).collect());
+    }
     let mut colours = Vec::new();
     let mut used_rows: Vec<Vec<bool>> = Vec::new();
     for (column, rows) in pattern.iter().enumerate() {
@@ -92,8 +99,7 @@ pub fn jacobian_column_groups(
 /// and the accepted interval duration.
 #[must_use]
 pub fn accepted_step_roundoff(current_time: f64, accepted_interval_duration: f64) -> f64 {
-    (100.0 * f64::EPSILON * (current_time.abs() + accepted_interval_duration.abs()))
-        .max(f64::MIN_POSITIVE)
+    crate::fixed_step::accepted_roundoff(current_time, accepted_interval_duration)
 }
 
 /// Return the scheduled coordinate when an accepted endpoint reaches it
@@ -116,8 +122,8 @@ pub fn accepted_interval_contains(start: f64, end: f64, time: f64) -> bool {
     if !start.is_finite() || !end.is_finite() || !time.is_finite() || end < start {
         return false;
     }
-    let roundoff = accepted_step_roundoff(start, end - start);
-    time >= start - roundoff && time <= end + roundoff
+    let [first, last] = crate::fixed_step::sampling_bounds(start, end);
+    time >= first && time <= last
 }
 
 /// The kind of numerical failure a plugin's own library reported.
@@ -818,6 +824,11 @@ impl MeStepProposal {
         &self.accepted
     }
 
+    /// A standalone ODE observer has finished with both endpoints.
+    pub(super) fn into_endpoint(self) -> MeContinuousPoint {
+        self.accepted
+    }
+
     /// The plugin's declared local accuracy order for this step's native
     /// continuous extension.
     #[must_use]
@@ -1202,6 +1213,10 @@ mod tests {
         assert_eq!(groups, [vec![0, 2], vec![3]]);
         assert!(jacobian_column_groups(1, &[vec![1]]).is_err());
         assert!(jacobian_column_groups(2, &[vec![1]]).is_err());
+        assert_eq!(
+            jacobian_column_groups(3, &[vec![1, 0], vec![1], vec![1, 2]]).unwrap(),
+            [vec![0], vec![1], vec![2]]
+        );
     }
 
     #[test]

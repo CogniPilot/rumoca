@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use rumoca_solver::fmi_me::{
+use crate::fmi_me::{
     MeIntegrationError, MeNumericalFailure,
     numerical_observation::{
         FailureCategory, LifecycleCall, ObservationRoute, RecordKind, SettingsCollector,
@@ -130,7 +130,7 @@ fn prepared_scaling_reports_underflow_and_overflow_clamps_without_inventing_a_pr
                 r.kind
                     == RecordKind::BackendValues {
                         stage: SettingsStage::Requested,
-                        backend: rumoca_solver::NumericalBackend::Bdf,
+                        backend: crate::NumericalBackend::Bdf,
                         tag: 1,
                     }
             })
@@ -145,7 +145,7 @@ fn prepared_scaling_reports_underflow_and_overflow_clamps_without_inventing_a_pr
                 stage: SettingsStage::ConstructionStarted
                     | SettingsStage::Constructed
                     | SettingsStage::RetainedAfterReset,
-                backend: rumoca_solver::NumericalBackend::Bdf,
+                backend: crate::NumericalBackend::Bdf,
                 tag: 1
             } | RecordKind::Initialized
         )));
@@ -317,7 +317,7 @@ fn real_pre_builder_refusal_records_preparation_without_inventing_builder_or_sol
             r.kind
                 == RecordKind::BackendValues {
                     stage: SettingsStage::Requested,
-                    backend: rumoca_solver::NumericalBackend::Bdf,
+                    backend: crate::NumericalBackend::Bdf,
                     tag: 1,
                 }
         })
@@ -345,7 +345,7 @@ fn real_pre_builder_refusal_records_preparation_without_inventing_builder_or_sol
             stage: SettingsStage::ConstructionStarted
                 | SettingsStage::Constructed
                 | SettingsStage::RetainedAfterReset,
-            backend: rumoca_solver::NumericalBackend::Bdf,
+            backend: crate::NumericalBackend::Bdf,
             tag: 1
         } | RecordKind::Initialized
     )));

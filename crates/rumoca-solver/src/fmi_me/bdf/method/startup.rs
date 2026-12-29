@@ -4,8 +4,9 @@
 use super::super::decay::{self, Grid, Handoff, Probe};
 use super::{
     Equations, Failure, Growth, MeIntegrationError, MeNumericalFailure, MeStepCandidate, Method,
-    Order, Proposal, Source, Step, Trial, kernels, numerical, step_floor, try_copy,
+    Order, Proposal, Source, Step, Trial, kernels, numerical, try_copy,
 };
+use crate::numerics::bdf_startup;
 
 pub(super) enum Startup {
     /// The scaled norm of the Jacobian at this point, if already available.
@@ -47,21 +48,15 @@ impl Method {
         Ok(())
     }
 
-    #[cfg(feature = "automatic")]
     pub(in super::super) fn explicit_seed(
         &self,
-    ) -> Option<rumoca_solver::fmi_me::embedded::ExplicitSeed<'_>> {
+    ) -> Option<crate::fmi_me::embedded::ExplicitSeed<'_>> {
         let Startup::Probe(Some(norm)) = self.startup else {
             return None;
         };
-        rumoca_solver::fmi_me::embedded::ExplicitSeed::new(
-            &self.startup_rate,
-            self.settings.initial,
-            norm,
-        )
+        crate::fmi_me::embedded::ExplicitSeed::new(&self.startup_rate, self.settings.initial, norm)
     }
 
-    #[cfg(feature = "automatic")]
     pub(in super::super) fn resume_implicit(
         &mut self,
         time: f64,
@@ -77,10 +72,15 @@ impl Method {
     fn begin(&mut self, time: f64, state: &[f64], nominals: &[f64]) {
         // Bound the Euler probe before building the first difference.
         // A failed projection at that point can be a terminal refusal.
-        let h = self
-            .settings
-            .probe_limit(state, &self.startup_rate, nominals)
-            .max(step_floor(time, self.settings.initial));
+        let h = bdf_startup::array_initial_step(
+            state.len(),
+            state,
+            &self.startup_rate,
+            nominals,
+            time,
+            self.settings.initial,
+        )
+        .expect("validated startup dimensions");
         self.history.restart(time, state, &self.startup_rate, h);
         self.rapid_origin = None;
         self.origin.copy_from_slice(state);
@@ -92,7 +92,7 @@ impl Method {
         self.growth = Growth::Spacing(1.0);
         self.next = Proposal {
             h,
-            order: Order::FIRST,
+            order: Order::First,
         };
     }
 
@@ -126,28 +126,36 @@ impl Method {
         &mut self,
         calls: &mut Equations<M>,
         stop: f64,
-    ) -> Result<Option<(f64, f64)>, MeIntegrationError> {
+        limit: f64,
+    ) -> Result<Option<(f64, f64, bool)>, MeIntegrationError> {
         let time = self.history.time;
         let probe = self.next.bounded(time, stop)?;
-        self.history.prepare(probe, &mut self.table);
+        self.history.prepare(probe, &mut self.table)?;
         let prediction = &self.table.prediction;
-        self.next.h = probe.h * 0.25;
+        self.next.h = kernels::retry([probe.h])[0];
         match calls.rhs(probe.end, prediction, &mut self.rhs) {
             Ok(()) => {}
             Err(Failure::Refused) => return Err(MeIntegrationError::DerivativeRefused),
             Err(_) => return Ok(None),
         }
-        let change = self.settings.norm(
-            self.startup_rate
-                .iter()
-                .enumerate()
-                .map(|(i, &rate)| {
-                    self.settings
-                        .square(i, prediction[i], probe.h * (self.rhs[i] - rate))
-                })
-                .sum(),
-        );
-        Ok(change.is_finite().then_some((probe.h, change)))
+        let (change, rapid) = bdf_startup::array_probe(
+            prediction.len(),
+            prediction,
+            &self.rhs,
+            &self.startup_rate,
+            &self.settings.atol,
+            self.settings.rtol,
+            probe.h,
+            limit,
+            self.rapid_origin.is_some(),
+        )
+        .ok_or_else(|| {
+            numerical(
+                MeNumericalFailure::Construction,
+                "invalid Euler probe arrays",
+            )
+        })?;
+        Ok(change.is_finite().then_some((probe.h, change, rapid)))
     }
 
     /// The ordinary first-order proposal remains the fallback for every
@@ -160,21 +168,22 @@ impl Method {
         norm: Option<f64>,
     ) -> Result<Option<Step>, MeIntegrationError> {
         let time = self.history.time;
-        let limit = self.settings.initial.min(stop - time);
-        let Some((width, change)) = self.euler_probe(calls, stop)? else {
+        let [limit] = kernels::start_limit([time, stop, self.settings.initial]);
+        let Some((width, change, rapid)) = self.euler_probe(calls, stop, limit)? else {
             return Ok(None);
         };
         let [suggested, safety, spacing] =
             kernels::start_grid([width, change, self.settings.rtol, limit]);
         let rates = Probe {
             h: width,
+            settings: &self.settings,
+            suggested,
+            change,
             origin: &self.origin,
             initial_rate: &self.startup_rate,
             state: &self.table.prediction,
             rate: &self.rhs,
         };
-        let rapid =
-            self.rapid_origin.is_none() && change > 1.0 && rates.rapid_decay(limit, &self.settings);
         // Only a possible rapid start can request a fresh chord.
         // Linearize at the accepted origin, never at a trial endpoint.
         if rapid
@@ -188,41 +197,28 @@ impl Method {
                 .or_else(|| decay::jacobian_norm(matrix, &self.settings, &mut self.sample_rate))?;
             Some(decay::Linearization { matrix, norm })
         });
-        let candidate = tangent.filter(|_| rapid);
-        let grid = candidate.and_then(|t| rates.grid(t, &self.settings, &mut self.sample_state));
-        if let Some(grid) = grid.filter(|g| g.spacing >= suggested.max(floor)) {
-            self.startup = Startup::Decay(grid);
-        } else if let Some(tangent) = candidate {
-            let [short] = kernels::tangent_probe([
-                suggested,
-                change,
-                self.settings.rtol,
-                tangent.norm,
-                self.settings.newton_tolerance,
-            ]);
-            if short > floor && short < width {
+        if let Some(tangent) = tangent.filter(|_| rapid) {
+            let (grid, short) = rates.decay_grid(tangent, floor, &mut self.sample_state)?;
+            if let Some(grid) = grid {
+                self.startup = Startup::Decay(grid);
+            } else if short > 0.0 {
                 self.rapid_origin = Some(time);
                 self.next.h = short;
                 self.startup = Startup::Probe(Some(tangent.norm));
                 return Ok(None);
             }
         }
-        let h = tangent.map_or(spacing, |tangent| {
-            rates.limit_quadratic(
-                tangent,
-                change,
-                suggested,
-                spacing,
-                &self.settings,
-                &mut self.sample_rate,
-            )
-        });
-        self.growth = if h < spacing {
+        let [bounded] = kernels::maximum([suggested, floor]);
+        let (h, fixed_margin) = match tangent {
+            Some(tangent) => rates.quadratic_grid(tangent, spacing, &mut self.sample_rate)?,
+            None => (spacing, false),
+        };
+        self.growth = if fixed_margin {
             Growth::Error(safety)
         } else {
             Growth::Spacing(safety)
         };
-        self.next.h = suggested.max(floor).min(width);
+        [self.next.h] = kernels::minimum([bounded, width]);
         self.quadratic_trial(h, width, floor, stop)
     }
 
@@ -238,7 +234,7 @@ impl Method {
         }
         let step = Proposal {
             h,
-            order: Order::SECOND,
+            order: Order::Second,
         }
         .bounded(self.history.time, stop)?;
         let ready = self.table.prepare_quadratic(
@@ -266,12 +262,11 @@ impl Method {
         if grid.spacing < floor || grid.spacing < self.next.h {
             return Ok(None);
         }
-        let trial = Proposal {
+        let (trial, h) = Proposal {
             h: grid.spacing,
-            order: Order::FIRST,
+            order: Order::First,
         }
-        .bounded(self.history.time, stop)?;
-        let h = trial.end - self.history.time;
+        .interval(self.history.time, stop)?;
         self.series.form(
             matrix,
             h,
@@ -300,7 +295,7 @@ impl Method {
             .accept_series(trial.end, &state, &self.rhs, next_h, &mut self.series);
         self.next = Proposal {
             h: next_h,
-            order: Order::FIRST,
+            order: Order::First,
         };
         calls.counts.steps += 1;
         // The frozen linearization is first order for a general time-dependent RHS.
@@ -320,7 +315,7 @@ impl Method {
         self.series
             .evaluate(0.5, &mut self.sample_state, &mut self.sample_rate)?;
         calls.rhs(
-            self.history.time + 0.5 * h,
+            kernels::midpoint_time([self.history.time, h])[0],
             &self.sample_state,
             &mut self.rhs,
         )?;

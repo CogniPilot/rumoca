@@ -1,7 +1,7 @@
 # Solver benchmarks
 
-Rumoca ships its own BDF integrator in `rumoca-solver-bdf`. The explicit
-Runge–Kutta, linearly implicit, and BDF plugins share the Model Exchange host.
+Rumoca defines the BDF calculations in `Rumoca.DifferentialEquations`.
+The BDF, explicit Runge–Kutta and linearly implicit drivers share the Model Exchange host.
 The host supplies derivatives and owns events and output sampling.
 
 ## Reproducing the comparison
@@ -13,7 +13,7 @@ cargo xtask verify solver-benchmark
 cargo xtask verify solver-benchmark --repeats 1 --tolerances 1e-6
 ```
 
-The command builds the Modelica methods, the production BDF plugin, and the
+The command builds the Modelica methods, the production BDF driver, and the
 standalone reference. The two problems use analytic solutions at the same
 six stop times. The JSON report pairs methods at equal requested tolerance.
 Check the maximum checkpoint errors alongside the timing ratios. Two methods
@@ -45,15 +45,18 @@ lockfile and repeat the sweep. The root lockfile stays unchanged.
 
 ## Regenerating Modelica numerical kernels
 
-The formulas live in `Rumoca.DifferentialEquations.BackwardDifferences`.
-The checked-in Rust functions let the compiler build without first installing
-an older compiler. The regeneration test compiles each fixed-width operation
-through Solve IR and the Rust ODE target.
+`Rumoca.DifferentialEquations.BDFStartup` chooses the first grid.
+`BDF` owns the nonlinear and error controllers, `DifferenceGrid` updates the
+history and `BackwardDifferences` supplies their common formulas. The
+Rust driver calls these generated functions between model evaluations.
+Checked-in kernels let the compiler build without an older compiler.
+Regeneration compiles fixed-width operations through Solve IR and checks
+the array procedures against executable models in `Rumoca.Tests`.
 
 ```bash
 cargo run -p rumoca-sim --no-default-features --features solver-rk45 --example numerics_codegen -- --write
 cargo test -p rumoca-sim --example numerics_codegen
-cargo test -p rumoca-solver-bdf
+cargo test -p rumoca-solver --lib fmi_me::bdf
 ```
 
 The first command can run with the BDF backend disabled. The second checks

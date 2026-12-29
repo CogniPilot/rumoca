@@ -3,6 +3,55 @@ within Rumoca.DifferentialEquations;
 package FixedStep "Fixed time grids and first-order updates"
   import T = Rumoca.LinearAlgebra.Transformations;
 
+  function roundoff "Shared Model Exchange resolution for an accepted interval"
+    input Real timePoint;
+    input Real duration;
+    output Real resolution;
+  algorithm
+    resolution := max(100.0*2.220446049250313e-16*(abs(timePoint)+abs(duration)),
+      2.2250738585072014e-308);
+  end roundoff;
+
+  function bounds "Closed sampling interval including the time resolution"
+    input Real first;
+    input Real last;
+    output Real limits[2];
+  protected
+    Real margin;
+  algorithm
+    margin := roundoff(first,last-first);
+    limits := {first-margin,last+margin};
+  end bounds;
+
+  function gridCount "Nearest number of whole intervals from zero, rounding a half step up"
+    input Real stopTime;
+    input Real step;
+    output Real count;
+  protected
+    Real intervals = stopTime/step;
+    Real whole = floor(intervals);
+  algorithm
+    // Round the fractional part on its own. Adding a half before floor
+    // could round a representable value just below the tie up to the tie.
+    count := whole+floor(2*(intervals-whole));
+  end gridCount;
+
+  function gridTime "Coordinate on a uniform grid, independent of intervening events"
+    input Real index;
+    input Real step;
+    output Real t;
+  algorithm
+    t := index*step;
+  end gridTime;
+
+  function duration "Remaining time to a scheduled boundary"
+    input Real startTime;
+    input Real endTime;
+    output Real h;
+  algorithm
+    h := endTime-startTime;
+  end duration;
+
   function interval "Clip to the host bound and land exactly on the last coordinate"
     input Real startTime(unit="s");
     input Real latest(unit="s");
@@ -10,7 +59,7 @@ package FixedStep "Fixed time grids and first-order updates"
     input Real maximum(unit="s") = step;
     output Real bounds[2] "Duration and end coordinate";
   protected
-    Real remaining = latest - startTime;
+    Real remaining = duration(startTime,latest);
     Real h = min(step, maximum);
   algorithm
     bounds := if remaining <= h then {remaining, latest} else {h, startTime + h};

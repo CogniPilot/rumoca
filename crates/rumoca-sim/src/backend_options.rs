@@ -63,7 +63,7 @@ pub fn fixed_step_semi_implicit_backend_options(step: f64, order: u32) -> Backen
 pub(crate) enum ValidatedOptions {
     Defaults,
     #[cfg(feature = "solver-bdf")]
-    Bdf(rumoca_solver_bdf::BdfOptions),
+    Bdf(rumoca_solver::fmi_me::bdf::BdfOptions),
     #[cfg(feature = "solver-rk45")]
     Rk45(rumoca_solver::fmi_me::embedded::Rk45Options),
     #[cfg(feature = "solver-velimplicit")]
@@ -77,7 +77,7 @@ pub(crate) enum ValidatedOptions {
 pub(crate) enum OptionsIdentity {
     Absent,
     #[cfg(feature = "solver-bdf")]
-    Bdf(rumoca_solver_bdf::BdfOptions),
+    Bdf(rumoca_solver::fmi_me::bdf::BdfOptions),
     #[cfg(feature = "solver-rk45")]
     Rk45(rumoca_solver::fmi_me::embedded::Rk45Options),
     #[cfg(feature = "solver-velimplicit")]
@@ -247,14 +247,14 @@ mod tests {
         let absent = validate(&opts).unwrap().identity();
         opts.backend_options = Some(BackendOptions::new(
             NumericalBackend::Bdf,
-            rumoca_solver_bdf::BdfOptions::default(),
+            rumoca_solver::fmi_me::bdf::BdfOptions::default(),
         ));
         let explicit = validate_for_backend(&opts, NumericalBackend::Bdf)
             .unwrap()
             .identity();
         assert_eq!(
             explicit,
-            OptionsIdentity::Bdf(rumoca_solver_bdf::BdfOptions::default())
+            OptionsIdentity::Bdf(rumoca_solver::fmi_me::bdf::BdfOptions::default())
         );
         assert_ne!(absent, explicit);
         opts.backend_options = Some(BackendOptions::new(NumericalBackend::Bdf, 9_u32));

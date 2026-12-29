@@ -211,7 +211,28 @@ model SparseKernelTests "Compressed LU with fill, exact cancellation and two pan
     ok := ok and accepted;
   end checkSupport;
 
+  function checkTridiagonal "Apply the same accepted factor through both substitution algorithms"
+    import B = Rumoca.LinearAlgebra.Sparse.LU.Banded;
+    input Real diagonal;
+    output Boolean ok;
+  protected
+    Integer pivots[4];
+    Real band[4,4], solution[4], reference[4];
+    Boolean accepted, solved;
+  algorithm
+    (band,pivots,accepted) := B.factor(
+      [0,0,0,0; 0,-1,-1,-1; diagonal,diagonal,diagonal,diagonal; -1,-1,-1,0],1,1);
+    ok := accepted and max(abs(pivots-{1,2,3,4})) == 0;
+    if ok then
+      (solution,solved) := B.solveTridiagonal(band,{0,0,0,5});
+      (reference,accepted) := B.solve(band,1,pivots,{1,2,3,4},{0,0,0,5});
+      ok := solved and accepted and max(abs(reference-solution)) == 0
+        and max(abs(solution-{1,2,3,4})) < 1e-12;
+    end if;
+  end checkTridiagonal;
+
   parameter Real x = 2.0;
+  Boolean directOK = checkTridiagonal(x);
   Boolean sparseOK = check(x);
   Boolean resumeOK = checkResume(2*x);
   Boolean bandOK = checkBand(x);
@@ -220,6 +241,7 @@ model SparseKernelTests "Compressed LU with fill, exact cancellation and two pan
   Boolean foldOK = checkFold(7);
   Boolean supportOK = checkSupport(x);
 equation
+  assert(directOK, "Natural tridiagonal substitution must preserve the pivoted result");
   assert(sparseOK, "Panel cancellation, repeated solves, insufficient storage and singularity");
   assert(resumeOK, "Sparse LU must resume after the complete prefix with its pivot map intact");
   assert(bandOK, "Band factors must retain row exchanges, extra upper fill and the original ordering");

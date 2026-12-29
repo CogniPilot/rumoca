@@ -568,7 +568,7 @@ Author reminder: keep visualization assets outside the runtime-contract crate."
         !workspace_root()
             .join("crates/rumoca-solver/src/with_diffsol")
             .exists(),
-        "rumoca-solver must not retain a with_diffsol backend tree; BDF implementation belongs in rumoca-solver-bdf"
+        "the Model Exchange host must not ship a Diffsol backend"
     );
 }
 
@@ -676,63 +676,30 @@ target-specific execution/emission belongs in codegen or rumoca-exec-* crates: {
     );
 }
 
-/// SPEC_0041 §4 (bound by SPEC_0029 §12): a concrete solver backend consumes
-/// ONLY rumoca-solver's generic opaque FMI ME importer/host contract. The
-/// final gate is ZERO production `rumoca-ir-solve` / `rumoca-eval-solve` /
-/// `rumoca-exec-*` dependency or import in concrete solver crates.
-///
-/// Ratchet state, per crate:
-/// - `rumoca-exec-*`: the final gate holds everywhere already — see
-///   [`test_concrete_solver_backends_consume_the_me_contract_only`], which
-///   scans every dependency table of every concrete solver manifest.
-/// - Both concrete solver crates have reached the final gate: Solve IR and its
-///   evaluator are absent from every dependency table.
 #[test]
-fn test_solver_bdf_crate_owns_backend_dependency() {
+fn test_solver_methods_have_no_standalone_backend_crates() {
     let root = workspace_root();
-    let cargo_toml = root.join("crates/rumoca-solver-bdf/Cargo.toml");
-    let content = fs::read_to_string(&cargo_toml).expect("read rumoca-solver-bdf Cargo.toml");
-
+    let standalone = solver_backend_boundary::standalone_backends(&root);
     assert!(
-        section_contains_dependency(&content, "dependencies", "rumoca-solver"),
-        "rumoca-solver-bdf must depend on rumoca-solver for the opaque FMI ME \
-importer/host contract"
+        standalone.is_empty(),
+        "unexpected numerical crates {standalone:?}"
     );
-    assert!(
-        !manifest_declares_production_dependency(&content, "rumoca-sim"),
-        "rumoca-solver-bdf must not depend on the rumoca-sim facade"
-    );
-    assert!(
-        !manifest_declares_production_dependency(&content, "diffsol"),
-        "rumoca-solver-bdf must use Rumoca’s own numerical methods"
-    );
-    for banned in [
-        "rumoca-ir-dae",
-        "rumoca-core",
-        "rumoca-phase-structural",
-        "rumoca-phase-solve",
-    ] {
+    let sources = solver_backend_boundary::numerical_driver_files(&root);
+    for path in sources {
         assert!(
-            !manifest_declares_production_dependency(&content, banned),
-            "rumoca-solver-bdf must not depend on {banned}; \
-DAE-to-Solve lowering belong upstream in rumoca-phase-solve"
+            path.is_file(),
+            "missing numerical driver {}",
+            path.display()
         );
     }
-    assert!(
-        !manifest_declares_production_dependency(&content, "rumoca-web"),
-        "rumoca-solver-bdf must not depend on rumoca-web"
-    );
-
-    for crate_name in solver_backend_boundary::BACKENDS {
-        let manifest = root.join(format!("crates/{crate_name}/Cargo.toml"));
-        let manifest = fs::read_to_string(&manifest).expect("read concrete solver Cargo.toml");
-        for banned in ["rumoca-ir-solve", "rumoca-eval-solve"] {
-            assert!(
-                !manifest_declares_production_dependency(&manifest, banned),
-                "{crate_name} reached the SPEC_0041 final gate: production {banned} must not \
-return; concrete solver backends consume only the opaque FMI ME contract"
-            );
-        }
+    let manifest = fs::read_to_string(root.join("crates/rumoca-solver/Cargo.toml"))
+        .expect("read Model Exchange host manifest");
+    for (_, name) in all_manifest_dependency_names(&manifest) {
+        assert!(
+            !name.starts_with("rumoca-solver-")
+                && !matches!(name.as_str(), "rumoca-sim" | "diffsol"),
+            "unexpected driver dependency {name}"
+        );
     }
 }
 

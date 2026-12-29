@@ -60,7 +60,7 @@ impl Factors {
         match self {
             Self::Small(factor) => factor.is_some(),
             Self::Dense(factor) => factor.as_ref().is_some_and(|f| f.is_invertible()),
-            Self::Band(factor) => factor.valid,
+            Self::Band(factor) => factor.usable(),
             Self::Sparse(factor) => factor.usable(),
         }
     }
@@ -130,7 +130,11 @@ impl SparseLuSystem {
             return None;
         }
         let factors = Factors::new(dimension, &coordinates);
-        Some(Self {
+        Some(Self::with_factors(dimension, coordinates, factors))
+    }
+
+    fn with_factors(dimension: usize, coordinates: Vec<(usize, usize)>, factors: Factors) -> Self {
+        Self {
             dimension,
             values: vec![0.; coordinates.len()].into_boxed_slice(),
             factor_values: vec![0.; coordinates.len()].into_boxed_slice(),
@@ -138,7 +142,7 @@ impl SparseLuSystem {
             factors,
             factorizations: 0,
             current: false,
-        })
+        }
     }
 
     /// (row, column) of each stored value, in storage (column-major) order.

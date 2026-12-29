@@ -6,12 +6,12 @@ in the shared runtime layer, and solver backends are thin adapters.
 
 ## Layering
 
-| Crate | Role |
+| Crate or package | Role |
 |---|---|
 | `rumoca-sim` | Simulation orchestration over the compiled model |
 | `rumoca-solver` | Shared solver API, result types, report payloads |
-| `Rumoca.DifferentialEquations` | Explicit Runge–Kutta methods compiled to kernels for the FMI ME driver |
-| `rumoca-solver-bdf` | Rumoca variable-order BDF/NDF integrator with a sparse analytic Jacobian |
+| `Rumoca.DifferentialEquations` | Explicit Runge–Kutta stages, BDF/NDF startup, nonlinear iteration, error control and history updates |
+| `rumoca_solver::fmi_me::bdf` | FMI callbacks, Jacobian assembly, factor reuse, trial buffers and accepted history |
 | `rumoca-input`, `rumoca-input-keyboard`, `rumoca-input-gamepad` | Interactive input devices |
 | `rumoca-signal-frame` | Signal payload types |
 | `rumoca-transport-udp`, `rumoca-transport-websocket` | External coupling and viewer transport |
@@ -47,7 +47,7 @@ value. The concrete configuration belongs to the selected backend crate:
 
 | `SimSolverMode` | `NumericalBackend` | Concrete configuration |
 |---|---|---|
-| `Bdf` | `Bdf` | `rumoca_solver_bdf::BdfOptions` |
+| `Bdf` | `Bdf` | `rumoca_solver::fmi_me::bdf::BdfOptions` |
 | `RkLike` | `Rk45` | `rumoca_solver::fmi_me::embedded::Rk45Options` |
 | `VelImplicit` | `VelImplicit` | `rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig` |
 | `FixedStep` | `FixedStep` | `rumoca_solver::fixed_step::FixedStepConfig` |

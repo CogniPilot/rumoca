@@ -594,7 +594,7 @@ cutover:
 | Former production consumer | Common-contract mapping |
 |---|---|
 | `rumoca-solver/src/fmi_me/embedded.rs::proposed_step` | Read only the request's checked latest accepted coordinate and cap the private RK trial duration |
-| `rumoca-solver-bdf/src/me_integrator.rs::advance` | Enforce §6 by bounding every trial with the host-issued latest accepted coordinate before evaluating its derivatives |
+| `rumoca-solver/src/fmi_me/bdf.rs::advance` | Enforce §6 by bounding every trial with the host-issued latest accepted coordinate before evaluating its derivatives |
 | `rumoca-solver/src/runtime/driver.rs::bound_stop_by_delay_history` call in the runtime driver | Delete the artificial master-loop stop; the selected plugin consumes the same `max_step_duration` |
 | `rumoca-solver/src/fmi_me/no_state.rs::NoStateOrchestration::max_accepted_step_size` and `runtime/no_state.rs::no_state_root_scan_step_ceiling` | Delete; the common host owns one scan policy and the time-only plugin has no root policy |
 

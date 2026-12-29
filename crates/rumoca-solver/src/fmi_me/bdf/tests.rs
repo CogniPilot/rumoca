@@ -123,12 +123,13 @@ fn startup_after_reset_respects_the_hosts_roundoff_window() {
 
 #[test]
 fn startup_probe_keeps_the_tighter_bound_and_ignores_stationary_coordinates() {
-    let bound = super::kernels::probe_limit([0.1, -2.0, 100.0, 1.0])[0];
+    use crate::numerics::bdf_startup::array_initial_step;
+    let bound = array_initial_step(1, &[-2.0], &[100.0], &[1.0], 0.0, 0.1).unwrap();
     assert!((bound - 0.0002).abs() < 1e-18);
     for rate in [0.0, 0.5, -0.5] {
         assert_eq!(
-            super::kernels::probe_limit([bound, 0.0, rate, 1.0]),
-            [bound]
+            array_initial_step(2, &[-2.0, 0.0], &[100.0, rate], &[1.0; 2], 0.0, 0.1),
+            Some(bound)
         );
     }
 }

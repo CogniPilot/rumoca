@@ -132,8 +132,8 @@ Subsystem targets (not compiler phases):
            `sim --config` scenario runs (ignored by compile/check/batch sim)
 
 Runtime diagnostic targets (simulation/solver internals; enable a whole crate
-or a `::`-sub-target, e.g. --trace=rumoca_solver_bdf::me_integrator):
-  rumoca_solver_bdf       ::bdf (event/root tracing) ::bdf_eval (eval counts)
+or a `::`-sub-target, e.g. --trace=rumoca_solver::fmi_me::bdf):
+  rumoca_solver::fmi_me::bdf       ::bdf (event/root tracing) ::bdf_eval (eval counts)
   rumoca_solver::fmi_me::embedded::eval (RK eval counts/events)
   rumoca_solver               ::hotpath (solver step/root counters)
                               ::driver (backend-neutral event/root driver)

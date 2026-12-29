@@ -197,7 +197,7 @@ pub(super) const METHODS: &[Definition] = &[
 {{ fail("unsupported-feature:rust-ode.kernel-layout") }}
 {%- endif %}
 #[inline]
-pub(super) {% if not scalar_kernel.inputs %}const {% endif %}fn {{ scalar_kernel.name }}({% if scalar_kernel.inputs %}y: [f64; {{ scalar_kernel.inputs }}]{% endif %}) -> [f64; {{ scalar_kernel.outputs }}] {
+pub({% if scalar_kernel.crate_visible|default(false) %}crate{% else %}super{% endif %}) {% if not scalar_kernel.inputs %}const {% endif %}fn {{ scalar_kernel.name }}({% if scalar_kernel.inputs %}y: [f64; {{ scalar_kernel.inputs }}]{% endif %}) -> [f64; {{ scalar_kernel.outputs }}] {
     let mut __out = [0.0; {{ width }}];
 {%- for program in rhs.scalar_plan.programs %}
 {%- for op in program.ops %}

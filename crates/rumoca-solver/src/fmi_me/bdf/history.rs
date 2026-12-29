@@ -6,6 +6,7 @@ use super::{
     MeIntegrationError, MeNumericalFailure, Settings, accepted_interval_contains, decay::Series,
     kernels, numerical,
 };
+use crate::numerics::difference_grid as grid;
 
 const WEIGHTS: [[f64; 3]; 5] = [
     kernels::order_1(),
@@ -15,32 +16,62 @@ const WEIGHTS: [[f64; 3]; 5] = [
     kernels::order_5(),
 ];
 
+// Select a fixed-width instance once per vector. The generated inner loops
+// then have constant extents even when a trial changes order.
+macro_rules! on_grid {
+    ($order:expr, $this:expr, $operation:ident, $($arg:expr),+) => {{
+        match $order {
+            Order::First => $this.$operation::<1>($($arg),+),
+            Order::Second => $this.$operation::<2>($($arg),+),
+            Order::Third => $this.$operation::<3>($($arg),+),
+            Order::Fourth => $this.$operation::<4>($($arg),+),
+            Order::Fifth => $this.$operation::<5>($($arg),+),
+        }
+    }};
+}
+
 /// A degree with coefficients supplied by NumericalDifferentiation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Order(usize);
+pub(super) enum Order {
+    First = 1,
+    Second,
+    Third,
+    Fourth,
+    Fifth,
+}
 
 impl Order {
-    pub(super) const FIRST: Self = Self(1);
-    pub(super) const SECOND: Self = Self(2);
+    const ALL: [Self; WEIGHTS.len()] = [
+        Self::First,
+        Self::Second,
+        Self::Third,
+        Self::Fourth,
+        Self::Fifth,
+    ];
 
     pub(super) fn index(self) -> usize {
-        self.0
+        self as usize
+    }
+
+    pub(super) fn from_degree(degree: i64) -> Option<Self> {
+        let index = usize::try_from(degree).ok()?.checked_sub(1)?;
+        Self::ALL.get(index).copied()
     }
 
     pub(super) fn lower(self) -> Option<Self> {
-        (self.0 > 1).then(|| Self(self.0 - 1))
+        Some(Self::ALL[self.index().checked_sub(2)?])
     }
 
     pub(super) fn higher(self) -> Option<Self> {
-        (self.0 < WEIGHTS.len()).then(|| Self(self.0 + 1))
+        Self::ALL.get(self.index()).copied()
     }
 
     pub(super) fn alpha(self) -> f64 {
-        WEIGHTS[self.0 - 1][1]
+        WEIGHTS[self.index() - 1][1]
     }
 
     pub(super) fn coefficient(self) -> f64 {
-        WEIGHTS[self.0 - 1][2]
+        WEIGHTS[self.index() - 1][2]
     }
 }
 
@@ -101,8 +132,12 @@ impl History {
         for ((row, &value), &rate) in self.rows.iter_mut().zip(values).zip(rates) {
             row.fill(0.0);
             row[0] = value;
-            row[1] = h * rate;
+            row[1] = crate::fixed_step::right_hand_side(rate, h);
         }
+    }
+
+    pub(super) fn columns(&self) -> &[f64] {
+        self.rows.as_flattened()
     }
 
     pub(super) fn value(&self, index: usize) -> f64 {
@@ -123,18 +158,34 @@ impl History {
                 .eq(states.iter().copied())
     }
 
-    pub(super) fn prepare(&self, step: Step, trial: &mut Differences) {
+    pub(super) fn prepare(
+        &self,
+        step: Step,
+        trial: &mut Differences,
+    ) -> Result<(), MeIntegrationError> {
         trial.update = Update::Differences(step.order);
-        let order = step.order.index();
-        let ratio = step.h / self.step_size;
-        let transform = (step.h != self.step_size).then(|| regrid(order, ratio));
-        for (i, (past, row)) in self.rows.iter().zip(&mut trial.rows).enumerate() {
-            *row = *past;
-            if let Some(weights) = transform.as_ref() {
-                regrid_row(row, past, weights, order);
-            }
-            (trial.prediction[i], trial.harmonic[i]) = predict(row, order);
+        on_grid!(step.order, self, prepare_rows, step.h, trial)
+    }
+
+    fn prepare_rows<const K: i64>(
+        &self,
+        h: f64,
+        trial: &mut Differences,
+    ) -> Result<(), MeIntegrationError> {
+        let changed = h != self.step_size;
+        let mut transform = [0.0; WEIGHTS.len() * WEIGHTS.len()];
+        if changed {
+            grid::array_regrid(K, h, self.step_size, &mut transform).ok_or_else(invalid_grid)?;
         }
+        for (i, (&past, row)) in self.rows.iter().zip(&mut trial.rows).enumerate() {
+            *row = if changed {
+                grid::array_transform_row(K, &transform, past).ok_or_else(invalid_grid)?
+            } else {
+                past
+            };
+            [trial.prediction[i], trial.harmonic[i]] = predict(*row, K).ok_or_else(invalid_grid)?;
+        }
+        Ok(())
     }
 
     pub(super) fn accept(&mut self, step: Step, trial: &mut Differences) {
@@ -172,14 +223,15 @@ impl History {
     }
 
     pub(super) fn estimate(&self, settings: &Settings, order: Order) -> f64 {
-        let coefficient = order.coefficient();
-        let sum = self
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(i, row)| settings.square(i, row[0], coefficient * row[order.index() + 1]))
-            .sum();
-        settings.norm(sum)
+        super::controller::array_history_norm(
+            self.rows.len(),
+            self.columns(),
+            &settings.atol,
+            settings.rtol,
+            order.index() as i64,
+            order.coefficient(),
+        )
+        .unwrap_or(f64::NAN)
     }
 
     pub(super) fn sample(&self, time: f64, states: &mut [f64]) -> Result<(), MeIntegrationError> {
@@ -192,14 +244,16 @@ impl History {
         {
             return Err(numerical(failure, "invalid BDF sample time or state width"));
         }
-        let t = time.clamp(self.left_time, self.time);
-        let width = self.time - self.left_time;
-        let from_left = (t - self.left_time) / width;
+        let [from_left, from_right] =
+            kernels::sample_coordinates([self.left_time, self.time, time]);
         match extension {
             Extension::Differences(step) => {
-                let weights = basis(step.order.index(), (t - self.time) / width);
-                for ((out, &left), row) in states.iter_mut().zip(&self.left).zip(&self.rows) {
-                    *out = interpolate(left, row, &weights, step.order, from_left);
+                let order = step.order.index() as i64;
+                let mut weights = [0.0; 2 * WEIGHTS.len()];
+                grid::array_weights(order, from_right, &mut weights).ok_or_else(invalid_grid)?;
+                for ((out, &left), &row) in states.iter_mut().zip(&self.left).zip(&self.rows) {
+                    *out = grid::array_interpolate(order, left, row, &weights, from_left)
+                        .ok_or_else(invalid_grid)?;
                 }
             }
             Extension::Series => self.series.sample(from_left, states),
@@ -218,12 +272,16 @@ pub(super) struct Differences {
     update: Update,
 }
 
-fn predict(row: &Row, order: usize) -> (f64, f64) {
-    let mut sums = [0.0; 2];
-    for j in (1..=order).rev() {
-        sums = kernels::predict([sums[0], sums[1], row[j], WEIGHTS[j - 1][0]]);
-    }
-    (row[0] + sums[0], sums[1])
+fn invalid_grid() -> MeIntegrationError {
+    numerical(
+        MeNumericalFailure::AdvanceExhausted,
+        "invalid backward-difference order or storage",
+    )
+}
+
+#[inline]
+fn predict(row: Row, order: i64) -> Option<[f64; 2]> {
+    grid::array_predict(order, row, WEIGHTS.map(|values| values[0]))
 }
 
 impl Differences {
@@ -232,7 +290,7 @@ impl Differences {
             prediction: vec![0.0; width],
             harmonic: vec![0.0; width],
             rows: vec![Row::default(); width],
-            update: Update::Differences(Order::FIRST),
+            update: Update::Differences(Order::First),
         }
     }
 
@@ -251,7 +309,11 @@ impl Differences {
             row.fill(0.0);
             row[0] = origin[i];
             [row[1], row[2]] = kernels::starter_differences([h, probe, rate[i], probe_rate[i]]);
-            (self.prediction[i], self.harmonic[i]) = predict(row, Order::SECOND.index());
+            let Some([prediction, harmonic]) = predict(*row, Order::Second.index() as i64) else {
+                return false;
+            };
+            self.prediction[i] = prediction;
+            self.harmonic[i] = harmonic;
             if !self.prediction[i].is_finite() || !self.harmonic[i].is_finite() {
                 return false;
             }
@@ -270,82 +332,36 @@ impl Differences {
     ) -> Trial<()> {
         let order = match self.update {
             Update::Differences(order) => order,
-            Update::AnchoredQuadratic => Order::SECOND,
+            Update::AnchoredQuadratic => Order::Second,
         };
-        let k = order.index();
-        let weights = basis(k, -0.5);
+        on_grid!(
+            order,
+            self,
+            extend_rows,
+            states,
+            delta,
+            midpoint,
+            midpoint_rate
+        )
+    }
+    fn extend_rows<const K: i64>(
+        &mut self,
+        states: &[f64],
+        delta: &[f64],
+        midpoint: &mut [f64],
+        midpoint_rate: &mut [f64],
+    ) -> Trial<()> {
+        let anchored = matches!(self.update, Update::AnchoredQuadratic);
+        let mut weights = [0.0; 2 * WEIGHTS.len()];
+        grid::array_weights(K, -0.5, &mut weights).ok_or(Failure::NonFinite)?;
         for (i, row) in self.rows.iter_mut().enumerate() {
-            let left = row[0];
-            row[k + 2] = delta[i] - row[k + 1];
-            row[k + 1] = delta[i];
-            for j in (1..=k).rev() {
-                row[j] += row[j + 1];
-            }
-            if let Update::AnchoredQuadratic = self.update {
-                [row[2]] = kernels::anchored_curvature([row[2], delta[i]]);
-            }
-            row[0] = states[i];
-            midpoint[i] = interpolate(left, row, &weights, order, 0.5);
-            midpoint_rate[i] = (1..=k).map(|j| weights[j][1] * row[j]).sum();
+            (*row, midpoint[i], midpoint_rate[i]) =
+                grid::array_extend(K, anchored, *row, delta[i], states[i], &weights)
+                    .ok_or(Failure::NonFinite)?;
             if !midpoint[i].is_finite() || !midpoint_rate[i].is_finite() {
                 return Err(Failure::NonFinite);
             }
         }
         Ok(())
-    }
-}
-
-type Basis = [[f64; 2]; WEIGHTS.len() + 1];
-
-fn basis(order: usize, theta: f64) -> Basis {
-    let mut weights = Basis::default();
-    weights[0] = [1.0, 0.0];
-    for j in 1..=order {
-        let [value, derivative] = weights[j - 1];
-        weights[j] = kernels::basis([theta, j as f64, value, derivative]);
-    }
-    weights
-}
-
-fn interpolate(left: f64, row: &Row, weights: &Basis, order: Order, from_left: f64) -> f64 {
-    // Shift the constant and linear terms together to the nearer node.
-    // Higher Newton basis polynomials vanish at both nodes.
-    let mut value = if from_left < 0.5 {
-        left + from_left * row[1]
-    } else {
-        row[0] + weights[1][0] * row[1]
-    };
-    for j in 2..=order.index() {
-        value += weights[j][0] * row[j];
-    }
-    value
-}
-
-/// Evaluate each basis at the new grid's nodes, then difference those
-/// values. The constant state never enters a subtractive transformation.
-fn regrid(order: usize, ratio: f64) -> [Row; WEIGHTS.len() + 1] {
-    let mut matrix = [Row::default(); WEIGHTS.len() + 1];
-    for (j, row) in matrix.iter_mut().enumerate().take(order + 1).skip(1) {
-        let weights = basis(order, -(j as f64) * ratio);
-        for k in 1..=order {
-            row[k] = weights[k][0];
-        }
-    }
-    for degree in 1..=order {
-        for j in (degree..=order).rev() {
-            for k in 1..=order {
-                matrix[j][k] = matrix[j - 1][k] - matrix[j][k];
-            }
-        }
-    }
-    matrix
-}
-
-fn regrid_row(row: &mut Row, past: &Row, weights: &[Row], order: usize) {
-    row[1..].fill(0.0);
-    for j in 1..=order {
-        for k in 1..=order {
-            row[j] += weights[j][k] * past[k];
-        }
     }
 }

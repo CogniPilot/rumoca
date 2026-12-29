@@ -5,19 +5,16 @@ mod coupling;
 mod growth;
 mod secants;
 
+use crate::{fmi_me::integrator::jacobian_column_groups, sparse_lu::SparseIterationLu};
 use growth::ExpandingMode;
-use rumoca_solver::{fmi_me::integrator::jacobian_column_groups, sparse_lu::SparseIterationLu};
 use secants::Secants;
 
 use super::{
-    MeIntegrationError, MeNumericalFailure, Settings,
-    equations::{Equations, Failure, Source, Trial, finite},
+    MeIntegrationError, MeNumericalFailure, Settings, controller,
+    equations::{Equations, Failure, Source, Trial},
     history::{Differences, History, Step},
     kernels, numerical,
 };
-
-const MAX_ITERATIONS: usize = 8;
-const MAX_BACKTRACKS: usize = 6;
 
 struct Linearization {
     matrix: SparseIterationLu,
@@ -75,7 +72,8 @@ impl Linearization {
                 self.matrix.scatter_column(column, &self.product);
             }
         }
-        self.expansion = ExpandingMode::detect(&self.matrix, &mut self.seed);
+        self.matrix.prepare_repeated_solve();
+        self.expansion = ExpandingMode::detect(&self.matrix, state, &mut self.seed);
         self.weak_contraction = false;
         self.valid = true;
         Ok(())
@@ -90,7 +88,7 @@ impl Linearization {
         if !self.valid {
             self.refresh(calls, step.end, state)?;
         }
-        let shift = step.h / step.order.alpha();
+        let [shift] = kernels::shift([step.h, step.order.alpha()]);
         if self.factored == Some(shift) {
             return Ok(());
         }
@@ -137,18 +135,26 @@ impl Iterate {
         rhs: &mut [f64],
     ) -> Trial<()> {
         let Step { h, order, .. } = problem.step;
-        for (i, value) in rhs.iter_mut().enumerate() {
-            *value = kernels::residual([
+        // The midpoint check needs the unpreconditioned residual. Keep it
+        // alongside the solve input as each component becomes available.
+        for (i, (value, slot)) in rhs.iter_mut().zip(&mut self.correction).enumerate() {
+            let [residual] = kernels::residual([
                 h,
                 order.alpha(),
                 problem.table.harmonic[i],
                 self.delta[i],
                 *value,
-            ])[0];
+            ]);
+            if !residual.is_finite() {
+                return Err(Failure::NonFinite);
+            }
+            *value = residual;
+            *slot = residual;
         }
-        finite(rhs)?;
-        matrix.matrix.solve_into(rhs, &mut self.correction);
-        finite(&self.correction)?;
+        if !matrix.matrix.solve_in_place(&mut self.correction) {
+            return Err(Failure::NonFinite);
+        }
+        // A non-finite correction always gives a non-finite scaled RMS.
         self.norm = problem.settings.scaled_norm(&self.state, &self.correction);
         if !self.norm.is_finite() {
             return Err(Failure::NonFinite);
@@ -168,6 +174,7 @@ pub(super) struct Newton {
     current: Iterate,
     trial: Iterate,
     secants: Secants,
+    coupling: controller::CouplingWorkspace,
     rhs: Vec<f64>,
 }
 
@@ -177,7 +184,8 @@ impl Newton {
             linear: Linearization::new(width, pattern)?,
             current: Iterate::new(width),
             trial: Iterate::new(width),
-            secants: Secants::default(),
+            secants: Secants::new(width),
+            coupling: controller::CouplingWorkspace::default(),
             rhs: vec![0.0; width],
         })
     }
@@ -203,23 +211,6 @@ impl Newton {
 
     fn residual_norm(&self, settings: &Settings) -> f64 {
         settings.scaled_norm(&self.current.state, &self.rhs)
-    }
-
-    /// Recheck an unresolved first correction even when it rounds away.
-    /// After a recheck, keep refining a weak chord or a residual larger
-    /// than the whole local error budget while the endpoint can still move.
-    fn needs_refinement(&self, settings: &Settings, iteration: usize) -> bool {
-        if iteration == 0 {
-            return self.unresolved_residual(settings);
-        }
-        if iteration + 1 == MAX_ITERATIONS || self.current.state == self.trial.state {
-            return false;
-        }
-        if self.linear.weak_contraction {
-            self.unresolved_residual(settings)
-        } else {
-            self.residual_norm(settings) > 1.0
-        }
     }
 
     pub(super) fn initialize<M: Source>(
@@ -276,35 +267,41 @@ impl Newton {
         if self.current.norm == 0.0 {
             return Ok(());
         }
-        for iteration in 0..MAX_ITERATIONS {
+        let (_, _, iterations, _, _) =
+            controller::array_limits(self.rhs.len() as i64).expect("BDF work limits");
+        for iteration in 1..=iterations {
             calls.counts.newton_iterations += 1;
             if !self.propose(calls, problem, retained)? {
                 continue;
             }
             std::mem::swap(&mut self.current, &mut self.trial);
-            // The first accepted direction tests the chord itself. Later
-            // corrections can already benefit from secant acceleration.
-            if iteration == 0 {
-                self.linear.weak_contraction |=
-                    self.current.norm >= kernels::chord_tail_limit([self.trial.norm])[0];
-            }
-            if self.current.norm > problem.settings.newton_tolerance {
+            let (weak, converged, residual_limit, retire) = controller::array_convergence(
+                self.trial.norm,
+                self.current.norm,
+                problem.settings.newton_tolerance,
+                retained,
+                self.linear.weak_contraction,
+                iteration,
+                iterations,
+            )
+            .ok_or(Failure::NonFinite)?;
+            self.linear.weak_contraction = weak;
+            if !converged {
                 continue;
             }
-            if retained && self.needs_refinement(problem.settings, iteration) {
+            if residual_limit > 0.0
+                && (iteration == 1 || self.current.state != self.trial.state)
+                && self.residual_norm(problem.settings) > residual_limit
+            {
                 self.secants.record(problem, &self.trial, &self.current);
                 continue;
             }
-            self.retire_slow_jacobian(iteration);
+            if retire {
+                self.invalidate();
+            }
             return Ok(());
         }
         Err(Failure::Convergence)
-    }
-
-    fn retire_slow_jacobian(&mut self, iteration: usize) {
-        if iteration >= 4 {
-            self.invalidate();
-        }
     }
 
     /// A fresh Jacobian uses Armijo backtracking. With a retained matrix
@@ -318,27 +315,32 @@ impl Newton {
     ) -> Trial<bool> {
         let mut damping = 1.0;
         let direction = self.secants.direction(&self.current.correction);
-        for _ in 0..=MAX_BACKTRACKS {
+        let (_, _, _, backtracks, _) =
+            controller::array_limits(self.rhs.len() as i64).expect("BDF work limits");
+        for _ in 0..=backtracks {
             self.trial
                 .update(&self.current, &problem.table.prediction, direction, damping);
             calls.rhs(problem.step.end, &self.trial.state, &mut self.rhs)?;
             self.trial
                 .measure(problem, &mut self.linear, &mut self.rhs)?;
-            if self.trial.norm <= problem.settings.newton_tolerance {
-                return Ok(true);
-            }
-            let decreased =
-                self.trial.norm <= kernels::contraction([self.current.norm, damping])[0];
-            if retained {
+            let (accept, record, retry) = controller::array_chord(
+                self.current.norm,
+                self.trial.norm,
+                damping,
+                problem.settings.newton_tolerance,
+                retained,
+            )
+            .ok_or(Failure::NonFinite)?;
+            if record {
                 let independent = self.secants.record(problem, &self.current, &self.trial);
-                return (decreased || independent)
-                    .then_some(decreased)
+                return (accept || independent)
+                    .then_some(accept)
                     .ok_or(Failure::Convergence);
             }
-            if decreased {
+            if accept {
                 return Ok(true);
             }
-            damping *= 0.5;
+            damping = retry;
         }
         Err(Failure::Convergence)
     }

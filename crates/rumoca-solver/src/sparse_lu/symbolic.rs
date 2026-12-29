@@ -11,6 +11,19 @@ pub(super) struct Pattern {
 
 impl Pattern {
     pub(super) fn new(n: usize, coordinates: &[(usize, usize)]) -> Self {
+        let mut pattern = Self::in_order(n, coordinates);
+        panels::array_reduce_profile(
+            (n + 1, coordinates.len()),
+            &pattern.starts,
+            &pattern.rows,
+            pattern.band_height_limit(),
+            &mut pattern.order,
+        )
+        .expect("checked square CSC indices and one vertex per column");
+        pattern
+    }
+
+    pub(super) fn in_order(n: usize, coordinates: &[(usize, usize)]) -> Self {
         let mut starts = vec![1; n + 1];
         let mut rows = Vec::with_capacity(coordinates.len());
         let mut previous = 0;
@@ -22,20 +35,11 @@ impl Pattern {
             rows.push(row as i64 + 1);
         }
         starts[previous + 1..].fill(rows.len() as i64 + 1);
-        let mut pattern = Self {
+        Self {
             starts,
             rows,
-            order: vec![0; n],
-        };
-        panels::array_reduce_profile(
-            (n + 1, coordinates.len()),
-            &pattern.starts,
-            &pattern.rows,
-            pattern.band_height_limit(),
-            &mut pattern.order,
-        )
-        .expect("checked square CSC indices and one vertex per column");
-        pattern
+            order: (1..=n as i64).collect(),
+        }
     }
 
     /// A packed band may use at most a dense matrix or the row and value

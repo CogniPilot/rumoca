@@ -21,7 +21,7 @@ const ALLOWED_HOST_RUNTIME_SURFACES: [&str; 3] =
 #[test]
 fn test_numerical_plugin_reaches_the_model_only_through_the_fmi_me_contract() {
     let root = workspace_root();
-    let mut offenders = super::solver_backend_boundary::BACKENDS
+    let mut offenders = super::solver_backend_boundary::standalone_backends(&root)
         .iter()
         .flat_map(|name| me_boundary_offenders(&root.join("crates").join(name)))
         .collect::<Vec<_>>();

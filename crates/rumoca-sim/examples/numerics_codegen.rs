@@ -20,6 +20,7 @@ struct Kernel<'a> {
     name: &'a str,
     inputs: usize,
     outputs: usize,
+    crate_visible: bool,
     #[serde(skip)]
     expression: &'a str,
 }
@@ -45,7 +46,6 @@ impl Kernel<'_> {
                import D = Rumoca.DifferentialEquations.DenseOutput;
                import DE = Rumoca.DifferentialEquations;
                import F = Rumoca.DifferentialEquations.FixedStep;
-               import E = Rumoca.DifferentialEquations.ExponentialStart;
                import MS = Rumoca.DifferentialEquations.MethodSelection;
                import PT = Rumoca.DifferentialEquations.PseudoTransient;
                import L = Rumoca.LinearAlgebra.LU2;
@@ -108,6 +108,9 @@ fn session(root: &Path) -> Session {
         "DifferentialEquations/adaptiveEmbeddedStep.mo",
         "DifferentialEquations/DormandPrince.mo",
         "DifferentialEquations/BackwardDifferences.mo",
+        "DifferentialEquations/DifferenceGrid.mo",
+        "DifferentialEquations/BDF.mo",
+        "DifferentialEquations/BDFStartup.mo",
         "DifferentialEquations/DenseOutput.mo",
         "DifferentialEquations/embeddedStepFactor.mo",
         "DifferentialEquations/ExponentialStart.mo",
@@ -116,6 +119,9 @@ fn session(root: &Path) -> Session {
         "Tests/package.mo",
         "Tests/ArrayKernelTests.mo",
         "Tests/DormandPrinceTests.mo",
+        "Tests/DifferenceGridTests.mo",
+        "Tests/BDFTests.mo",
+        "Tests/BDFStartupTests.mo",
         "Tests/AffineEliminationTests.mo",
         "Tests/NewtonScalingTests.mo",
         "Tests/SparseKernelTests.mo",
@@ -137,132 +143,37 @@ fn session(root: &Path) -> Session {
 type Entry<'a> = (&'a str, usize, usize, &'a str);
 
 const BACKWARD_DIFFERENCES: &[Entry<'static>] = &[
-    ("order_threshold", 2, 1, "{B.orderThreshold(x[1],x[2])}"),
-    ("grid_step", 2, 1, "{B.gridStep(x[1],x[2])}"),
-    (
-        "supported_growth",
-        5,
-        1,
-        "{B.supportedGrowth(x[1],x[2],x[3],x[4],x[5])}",
-    ),
-    ("step_factor", 4, 1, "{B.stepFactor(x[1],x[2],x[3],x[4])}"),
-    ("growth_error", 2, 1, "{B.growthError(x[1],x[2])}"),
-    (
-        "error_margin_factor",
-        4,
-        1,
-        "{B.errorMarginFactor(x[1],x[2],x[3],x[4])}",
-    ),
     (
         "rejection_factor",
         3,
         1,
         "{B.rejectionFactor(x[1],x[2],noEvent(x[3]>0))}",
     ),
-    ("basis", 4, 2, "B.basis(x[1],x[2],{x[3],x[4]})"),
-    ("predict", 4, 2, "B.predict({x[1],x[2]},x[3],x[4])"),
+    ("proposal", 3, 3, "B.proposal(x[1],x[2],x[3])"),
+    ("step_floor", 2, 1, "{B.stepFloor(x[1],x[2])}"),
+    ("start_limit", 3, 1, "{B.startLimit(x[1],x[2],x[3])}"),
+    ("midpoint_time", 2, 1, "{B.midpointTime(x[1],x[2])}"),
+    ("growth_boundary", 2, 1, "{B.growthBoundary(x[1],x[2])}"),
+    ("shift", 2, 1, "{B.shift(x[1],x[2])}"),
+    ("maximum", 2, 1, "{max(x[1],x[2])}"),
+    ("minimum", 2, 1, "{min(x[1],x[2])}"),
+    ("retry", 1, 1, "{B.retry(x[1])}"),
+    (
+        "sample_coordinates",
+        3,
+        2,
+        "B.samplingCoordinates(x[1],x[2],x[3])",
+    ),
     ("residual", 5, 1, "{B.residual(x[1],x[2],x[3],x[4],x[5])}"),
     ("correct", 4, 2, "B.correct(x[1],x[2],x[3],x[4])"),
-    (
-        "scaled_square",
-        4,
-        1,
-        "{B.scaledSquare(x[1],x[2],x[3],x[4])}",
-    ),
-    ("secant_weight", 3, 1, "{B.secantWeight(x[1],x[2],x[3])}"),
-    (
-        "inner_product_term",
-        3,
-        1,
-        "{B.innerProductTerm(x[1],x[2],x[3])}",
-    ),
-    ("secant_pair", 4, 2, "B.secantPair({x[1],x[2]},{x[3],x[4]})"),
-    (
-        "orthogonalize",
-        5,
-        2,
-        "B.orthogonalize({x[1],x[2]},{x[3],x[4]},x[5])",
-    ),
-    (
-        "independent_scale",
-        3,
-        1,
-        "{B.independentScale(x[1],x[2],x[3])}",
-    ),
-    ("normalize_pair", 3, 2, "B.normalizePair({x[1],x[2]},x[3])"),
-    (
-        "accelerated_step",
-        4,
-        1,
-        "{B.acceleratedStep(x[1],{x[2],x[3]},x[4])}",
-    ),
-    (
-        "midpoint_defect",
-        8,
-        2,
-        "B.midpointDefect(x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8])",
-    ),
-    (
-        "correction_uncertainty",
-        7,
-        3,
-        "B.correctionUncertainty(x[1],x[2],x[3],x[4],x[5],x[6],x[7])",
-    ),
-    (
-        "coupled_rate",
-        7,
-        1,
-        "{B.coupledRate(x[1],x[2],x[3],x[4],x[5],x[6],x[7])}",
-    ),
-    (
-        "coupled_square",
-        8,
-        1,
-        "{B.coupledSquare(x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8])}",
-    ),
     ("newton_tolerance", 2, 1, "{B.newtonTolerance(x[1],x[2])}"),
-    ("probe_limit", 4, 1, "{B.probeLimit(x[1],x[2],x[3],x[4])}"),
     ("start_grid", 4, 3, "B.startGrid(x[1],x[2],x[3],x[4])"),
-    (
-        "tangent_probe",
-        5,
-        1,
-        "{B.tangentProbe(x[1],x[2],x[3],x[4],x[5])}",
-    ),
-    (
-        "curvature_grid",
-        4,
-        1,
-        "{B.curvatureGrid(x[1],x[2],x[3],x[4])}",
-    ),
-    (
-        "forecast_defect",
-        8,
-        2,
-        "B.forecastDefect(x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8])",
-    ),
-    (
-        "forecast_grid",
-        4,
-        1,
-        "{B.forecastGrid(x[1],x[2],x[3],x[4])}",
-    ),
     (
         "starter_differences",
         4,
         2,
         "B.starterDifferences(x[1],x[2],x[3],x[4])",
     ),
-    (
-        "anchored_curvature",
-        2,
-        1,
-        "{B.anchoredCurvature(x[1],x[2])}",
-    ),
-    ("growth_limit", 4, 1, "{B.growthLimit(x[1],x[2],x[3],x[4])}"),
-    ("chord_tail_limit", 1, 1, "{B.chordTailLimit(x[1])}"),
-    ("contraction", 2, 1, "{B.contraction(x[1],x[2])}"),
-    ("root_mean_square", 2, 1, "{B.rootMeanSquare(x[1],x[2])}"),
     ("order_1", 0, 3, "B.coefficients(1,true)"),
     ("order_2", 0, 3, "B.coefficients(2,true)"),
     ("order_3", 0, 3, "B.coefficients(3,true)"),
@@ -300,42 +211,12 @@ const DENSE_OUTPUT: &[Entry<'static>] = &[
     ),
 ];
 
-const EXPONENTIAL_START: &[Entry<'static>] = &[
-    (
-        "decay_margin",
-        5,
-        1,
-        "{E.decayMargin(x[1],x[2],x[3],x[4],x[5])}",
-    ),
-    ("row_norm", 4, 1, "{E.rowNorm(x[1],x[2],x[3],x[4])}"),
-    ("spacing", 2, 1, "{E.spacing(x[1],x[2])}"),
-    ("tangent", 4, 1, "{E.tangent(x[1],x[2],x[3],x[4])}"),
-    (
-        "probe_error",
-        6,
-        1,
-        "{E.probeError(x[1],x[2],x[3],x[4],x[5],x[6])}",
-    ),
-    ("accumulate", 3, 1, "{E.accumulate(x[1],x[2],x[3])}"),
-    ("coefficient", 3, 1, "{E.coefficient(x[1],x[2],x[3])}"),
-    ("horner", 5, 2, "E.horner({x[1],x[2]},x[3],x[4],x[5])"),
-    ("tail_weight", 3, 1, "{E.tailWeight(x[1],x[2],x[3])}"),
-    ("tail_bound", 3, 1, "{E.tailBound(x[1],x[2],x[3])}"),
-    (
-        "endpoint",
-        7,
-        4,
-        "E.endpoint(x[1],x[2],x[3],x[4],x[5],x[6],x[7])",
-    ),
-    (
-        "handoff",
-        6,
-        1,
-        "{E.handoff(x[1],x[2],x[3],x[4],x[5],x[6])}",
-    ),
-];
-
 const FIXED_STEP: &[Entry<'static>] = &[
+    ("grid_count", 2, 1, "{F.gridCount(x[1],x[2])}"),
+    ("grid_time", 2, 1, "{F.gridTime(x[1],x[2])}"),
+    ("duration", 2, 1, "{F.duration(x[1],x[2])}"),
+    ("roundoff", 2, 1, "{F.roundoff(x[1],x[2])}"),
+    ("bounds", 2, 2, "F.bounds(x[1],x[2])"),
     ("interval", 4, 2, "F.interval(x[1],x[2],x[3],x[4])"),
     ("fraction", 3, 1, "{F.fraction(x[1],x[2],x[3])}"),
     ("chord", 3, 1, "{F.chord(x[1],x[2],x[3])}"),
@@ -368,10 +249,16 @@ const LU2: &[Entry<'static>] = &[
     ),
 ];
 
-fn generate(compiler: &mut Session, package: &str, entries: &[Entry<'_>]) -> String {
+fn generate(
+    compiler: &mut Session,
+    package: &str,
+    entries: &[Entry<'_>],
+    crate_visible: bool,
+) -> String {
     let mut units = Vec::new();
     for &(name, inputs, outputs, expression) in entries {
         let kernel = Kernel {
+            crate_visible,
             name,
             inputs,
             outputs,
@@ -541,6 +428,10 @@ const SPARSE_LU: &[(&str, &str)] = &[
         "band_factor",
     ),
     ("Rumoca.LinearAlgebra.Sparse.LU.Banded.solve", "band_solve"),
+    (
+        "Rumoca.LinearAlgebra.Sparse.LU.Banded.solveTridiagonal",
+        "tridiagonal_solve",
+    ),
     ("Rumoca.LinearAlgebra.Sparse.LU.Panels.advance", "advance"),
     (
         "Rumoca.LinearAlgebra.Sparse.LU.Panels.substitute",
@@ -613,6 +504,97 @@ const NEWTON_SCALING: &[(&str, &str)] = &[
     ),
 ];
 
+const BDF: &[(&str, &str)] = &[
+    ("Rumoca.DifferentialEquations.BDF.limits", "limits"),
+    ("Rumoca.DifferentialEquations.BDF.chord", "chord"),
+    (
+        "Rumoca.DifferentialEquations.BDF.convergence",
+        "convergence",
+    ),
+    ("Rumoca.DifferentialEquations.BDF.retry", "retry"),
+    (
+        "Rumoca.DifferentialEquations.BDF.historyNorm",
+        "history_norm",
+    ),
+    ("Rumoca.DifferentialEquations.BDF.nextStep", "next_step"),
+    (
+        "Rumoca.DifferentialEquations.BDF.correctionNorm",
+        "correction_norm",
+    ),
+    ("Rumoca.DifferentialEquations.BDF.midpoint", "midpoint"),
+    (
+        "Rumoca.DifferentialEquations.BDF.recordSecant",
+        "record_secant",
+    ),
+    ("Rumoca.DifferentialEquations.BDF.direction", "direction"),
+    (
+        "Rumoca.DifferentialEquations.BDF.seriesValue",
+        "series_value",
+    ),
+    ("Rumoca.DifferentialEquations.BDF.acceptance", "acceptance"),
+    (
+        "Rumoca.DifferentialEquations.BDF.coupledError",
+        "coupled_error",
+    ),
+    ("Rumoca.DifferentialEquations.BDF.series", "series"),
+    (
+        "Rumoca.DifferentialEquations.BDF.tailResolved",
+        "tail_resolved",
+    ),
+    ("Rumoca.DifferentialEquations.BDF.handoff", "handoff"),
+];
+
+const BDF_STARTUP: &[(&str, &str)] = &[
+    (
+        "Rumoca.DifferentialEquations.BDFStartup.initialStep",
+        "initial_step",
+    ),
+    ("Rumoca.DifferentialEquations.BDFStartup.probe", "probe"),
+    (
+        "Rumoca.DifferentialEquations.BDFStartup.jacobianNorm",
+        "jacobian_norm",
+    ),
+    (
+        "Rumoca.DifferentialEquations.BDFStartup.decayGrid",
+        "decay_grid",
+    ),
+    (
+        "Rumoca.DifferentialEquations.BDFStartup.quadraticGrid",
+        "quadratic_grid",
+    ),
+    (
+        "Rumoca.DifferentialEquations.BDFStartup.expansion",
+        "expansion",
+    ),
+];
+
+const DIFFERENCE_GRID: &[(&str, &str)] = &[
+    (
+        "Rumoca.DifferentialEquations.DifferenceGrid.weights",
+        "weights",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DifferenceGrid.regrid",
+        "regrid",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DifferenceGrid.transformRow",
+        "transform_row",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DifferenceGrid.predict",
+        "predict",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DifferenceGrid.interpolate",
+        "interpolate",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DifferenceGrid.extend",
+        "extend",
+    ),
+];
+
 /// Resolve each procedure from an executable Modelica test. Check lowering
 /// on the test's concrete shapes and export the original formal dimensions.
 fn checked_array_root(compiler: &mut Session, model: &str) -> rumoca_compile::compile::FlatModel {
@@ -639,6 +621,24 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
         update(&root.join(path), &source, write);
     }
     for (model, path, entries, workspaces) in [
+        (
+            "Rumoca.Tests.BDFTests",
+            "crates/rumoca-solver/src/numerics/bdf.rs",
+            BDF,
+            &[("coupled_error", "CouplingWorkspace")][..],
+        ),
+        (
+            "Rumoca.Tests.BDFStartupTests",
+            "crates/rumoca-solver/src/numerics/bdf_startup.rs",
+            BDF_STARTUP,
+            &[][..],
+        ),
+        (
+            "Rumoca.Tests.DifferenceGridTests",
+            "crates/rumoca-solver/src/numerics/difference_grid.rs",
+            DIFFERENCE_GRID,
+            &[][..],
+        ),
         (
             "Rumoca.Tests.DormandPrinceTests",
             "crates/rumoca-solver/src/fmi_me/embedded/control.rs",
@@ -717,14 +717,9 @@ fn regenerate(write: bool) {
             FIXED_STEP,
         ),
         (
-            "crates/rumoca-solver-bdf/src/kernels.rs",
-            "Rumoca.DifferentialEquations",
+            "crates/rumoca-solver/src/numerics/backward_differences.rs",
+            "Rumoca.DifferentialEquations.BackwardDifferences",
             BACKWARD_DIFFERENCES,
-        ),
-        (
-            "crates/rumoca-solver-bdf/src/me_integrator/decay/kernels.rs",
-            "Rumoca.DifferentialEquations.ExponentialStart",
-            EXPONENTIAL_START,
         ),
         (
             "crates/rumoca-solver/src/fmi_me/embedded/dense_output/kernels.rs",
@@ -767,7 +762,12 @@ fn regenerate(write: bool) {
             ],
         ),
     ] {
-        let mut expected = generate(&mut compiler, package, entries);
+        let mut expected = generate(
+            &mut compiler,
+            package,
+            entries,
+            path.starts_with("crates/rumoca-solver/src/numerics/"),
+        );
         if path.starts_with("crates/") {
             expected = with_portable_functions(expected);
         }

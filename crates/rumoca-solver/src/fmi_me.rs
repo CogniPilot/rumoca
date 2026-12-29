@@ -61,6 +61,7 @@
 //!   component mints that stage where the failure happens rather than letting a
 //!   host re-derive it from rendered text.
 
+pub mod bdf;
 mod decline_log;
 pub use decline_log::take_native_declines;
 pub mod driver;

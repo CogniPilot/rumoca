@@ -64,7 +64,7 @@ fn solve(p: &Problem, method: &str, rtol: f64) -> Measurement {
         system,
         &run,
         &|setup| {
-            rumoca_solver_bdf::model_exchange_integrator_with_work_counts(
+            rumoca_solver::fmi_me::bdf::model_exchange_integrator_with_work_counts(
                 setup,
                 None,
                 Some(work.clone()),

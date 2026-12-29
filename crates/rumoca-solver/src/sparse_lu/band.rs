@@ -10,10 +10,24 @@ pub(super) struct BandFactors {
     height: usize,
     packed: Vec<f64>,
     pivots: Vec<i64>,
-    pub(super) valid: bool,
+    substitution: Option<Substitution>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Substitution {
+    Pivoted,
+    NaturalTridiagonal,
 }
 
 impl BandFactors {
+    pub(super) fn usable(&self) -> bool {
+        self.substitution.is_some()
+    }
+
+    pub(super) fn preserves_order(&self) -> bool {
+        self.order.iter().copied().eq(1..=self.order.len() as i64)
+    }
+
     pub(super) fn try_new(mut pattern: Pattern) -> Result<Self, Pattern> {
         let n = pattern.order.len();
         let nnz = pattern.rows.len();
@@ -40,28 +54,50 @@ impl BandFactors {
             height,
             packed: vec![0.0; height * n],
             pivots: vec![0; n],
-            valid: false,
+            substitution: None,
         })
     }
 
     pub(super) fn refactor(&mut self, values: &[f64]) {
-        self.valid = false;
+        self.substitution = None;
         self.packed.fill(0.0);
         for (&slot, &value) in self.slots.iter().zip(values) {
             self.packed[slot as usize - 1] = value;
         }
-        self.valid = panels::array_band_factor(
+        if panels::array_band_factor(
             (self.height, self.order.len()),
             &mut self.packed,
             self.below,
             self.above,
             &mut self.pivots,
-        ) == Some(true);
+        ) == Some(true)
+        {
+            // Every refactor can change the pivots, even with fixed bandwidth.
+            self.substitution = Some(
+                if self.below == 1
+                    && self.above == 1
+                    && self.preserves_order()
+                    && self.pivots == self.order
+                {
+                    Substitution::NaturalTridiagonal
+                } else {
+                    Substitution::Pivoted
+                },
+            );
+        }
     }
 
     pub(super) fn solve_in_place(&self, rhs: &mut [f64]) -> bool {
-        if !self.valid || rhs.len() != self.order.len() {
+        if rhs.len() != self.order.len() {
             return false;
+        }
+        match self.substitution {
+            None => return false,
+            Some(Substitution::NaturalTridiagonal) => {
+                return panels::array_tridiagonal_solve(self.order.len(), &self.packed, rhs)
+                    == Some(true);
+            }
+            Some(Substitution::Pivoted) => {}
         }
         panels::array_band_solve(
             (self.height, self.order.len()),

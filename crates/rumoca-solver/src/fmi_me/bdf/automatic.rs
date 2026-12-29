@@ -8,7 +8,7 @@ use super::{
     Active, MeAdvanceRequest, MeContinuousPoint, MeDerivativeHandle, MeIntegrationError,
     MeNumericalSetup, MeStepCandidate, MeWorkCounts, Method,
 };
-use rumoca_solver::fmi_me::embedded::ExplicitPhase;
+use crate::fmi_me::embedded::ExplicitPhase;
 
 pub(super) enum Choice {
     Fixed,

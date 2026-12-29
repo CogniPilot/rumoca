@@ -1,11 +1,11 @@
 use std::{cell::Cell, rc::Rc};
 
-use rumoca_solver::fmi_me::{
+use crate::fmi_me::{
     MeWorkCounts, MeWorkCountsSink,
     ode_driver::{ContinuousOde, DenseOdeJacobian, OdeDriveError, OdeRun, integrate_ode},
 };
 
-use crate::{automatic_integrator, model_exchange_integrator_with_work_counts};
+use crate::fmi_me::bdf::{automatic_integrator, model_exchange_integrator_with_work_counts};
 
 // cos(t) is the exact solution for all choices of the attracting rate.
 struct Tracking {

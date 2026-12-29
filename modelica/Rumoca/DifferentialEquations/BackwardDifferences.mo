@@ -4,6 +4,115 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
   constant Real harmonic[5] = {1,3/2,11/6,25/12,137/60};
   constant Real modification[5] = {-0.185,-1/9,-0.0823,-0.0415,0};
 
+  function proposal "Land on the bound when the remainder is below the coordinate resolution"
+    input Real t;
+    input Real stop;
+    input Real proposed;
+    output Real trial[3] "Spacing, right coordinate and represented duration";
+  protected
+    Real remaining;
+    Real h;
+    Real right;
+  algorithm
+    remaining := stop-t;
+    if remaining-proposed <= FixedStep.roundoff(t,remaining) then
+      h := remaining;
+      right := stop;
+    else
+      h := proposed;
+      right := t+proposed;
+    end if;
+    trial := {h,right,right-t};
+  end proposal;
+
+  function stepFloor "Keep a retry distinguishable from the last accepted coordinate"
+    input Real t;
+    input Real initialStep;
+    output Real limit;
+  algorithm
+    limit := max(min(4*2.220446049250313e-16*abs(initialStep),1e-13),2*FixedStep.roundoff(t,0));
+  end stepFloor;
+
+  function startLimit "Maximum probe within the remaining host interval"
+    input Real t;
+    input Real stop;
+    input Real initialStep;
+    output Real limit;
+  algorithm
+    limit := min(initialStep,stop-t);
+  end startLimit;
+
+  function midpointTime "Use the step of the difference grid, including on clipped trials"
+    input Real t;
+    input Real h;
+    output Real midpoint;
+  algorithm
+    midpoint := FixedStep.stageTime(t,h,t+h,0.5);
+  end midpointTime;
+
+  function growthBoundary "Do not retry for a difference below the grid resolution"
+    input Real t;
+    input Real limit;
+    output Real boundary;
+  algorithm
+    boundary := limit+FixedStep.roundoff(t,limit);
+  end growthBoundary;
+
+  function retry "Spacing after a failed nonlinear solve or startup probe"
+    input Real h;
+    output Real reduced;
+  algorithm
+    reduced := 0.25*h;
+  end retry;
+
+  function probeChange "Euler probe change in state units"
+    input Real h;
+    input Real rate;
+    input Real initialRate;
+    output Real change;
+  algorithm
+    change := h*(rate-initialRate);
+  end probeChange;
+
+  function samplingCoordinates "Sample from the nearer endpoint of the represented interval"
+    input Real left;
+    input Real right;
+    input Real requested;
+    output Real theta[2];
+  protected
+    Real t;
+    Real width;
+  algorithm
+    t := max(left,min(right,requested));
+    width := right-left;
+    theta := {(t-left)/width,(t-right)/width};
+  end samplingCoordinates;
+
+  function defectTotals "Maximum state error and accumulated mean-square numerator"
+    input Real largest;
+    input Real squares;
+    input Real stateError;
+    input Real excursionSquare;
+    output Real totals[2];
+  algorithm
+    totals := {max(largest,stateError),squares+excursionSquare};
+  end defectTotals;
+
+  function growthEntry "Accumulate the isolated row, column and remaining Gershgorin discs"
+    input Real rowRadius;
+    input Real columnRadius;
+    input Real edge;
+    input Real value;
+    input Boolean selectedRow;
+    input Boolean selectedColumn;
+    input Boolean diagonal;
+    output Real bounds[3];
+  algorithm
+    bounds := {if selectedRow and not selectedColumn then rowRadius+abs(value) else rowRadius,
+      if selectedColumn and not selectedRow then max(columnRadius,abs(value)) else columnRadius,
+      if selectedRow or selectedColumn then edge else edge+(if diagonal then value else abs(value))};
+  end growthEntry;
+
   function coefficients "Harmonic sum, implicit weight and error coefficient at order k"
     input Integer k(min=1,max=5);
     input Boolean useNDF=true;
@@ -69,6 +178,20 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     threshold := if safety < 1 then current else 1.15*current;
   end orderThreshold;
 
+  function preferOrder "Permit a tie only when increasing order on a nonconstant solution"
+    input Real reference;
+    input Real safety;
+    input Real alternative;
+    input Boolean increasing;
+    input Real error;
+    output Boolean preferred;
+  protected
+    Real threshold = orderThreshold(reference,safety);
+  algorithm
+    preferred := alternative > threshold or
+      (increasing and error > 0 and alternative == threshold);
+  end preferOrder;
+
   function gridStep "Choose the spacing of the next regular grid"
     input Real h;
     input Real ratio "Step ratio permitted by the error estimate";
@@ -113,6 +236,14 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
   algorithm
     next := {sums[1]+difference, sums[2]+harmonic*difference};
   end predict;
+
+  function shift "Jacobian multiplier in the implicit correction system"
+    input Real h;
+    input Real alpha;
+    output Real scale;
+  algorithm
+    scale := h/alpha;
+  end shift;
 
   function residual "Negative shifted residual in correction coordinates"
     input Real h;
@@ -191,7 +322,7 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     input Real projection;
     output Real next[2];
   algorithm
-    next := pair - projection*basisPair;
+    next := {pair[1]-projection*basisPair[1],pair[2]-projection*basisPair[2]};
   end orthogonalize;
 
   function independentScale "Reject nearly dependent secants before normalization"
@@ -208,7 +339,7 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
     input Real scale;
     output Real next[2];
   algorithm
-    next := scale*pair;
+    next := {scale*pair[1],scale*pair[2]};
   end normalizePair;
 
   function acceleratedStep "Apply one term of the inverse multisecant update"
@@ -530,6 +661,14 @@ package BackwardDifferences "Numerical differentiation in backward-difference co
   algorithm
     bound := (1-1e-4*damping)*oldNorm;
   end contraction;
+
+  function backtrack "Required decrease and damping for the next trial"
+    input Real oldNorm;
+    input Real damping;
+    output Real control[2];
+  algorithm
+    control := {contraction(oldNorm,damping),0.5*damping};
+  end backtrack;
 
   function rootMeanSquare "Combine the scaled component squares"
     input Real sumSquares;

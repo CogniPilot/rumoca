@@ -142,13 +142,15 @@ pub fn fixed_step_integrator(
 struct FixedStepIntegrator {
     width: usize,
     step: f64,
-    method: Method,
     derivatives: Option<MeDerivativeHandle>,
-    work: Work,
+    work: ExplicitStages,
     accepted_interval: Option<HermiteInterval>,
 }
 
-struct Work {
+/// One checked stage program and the scratch space it needs. Both FMI
+/// importers run this same program against their own derivative callbacks.
+pub(crate) struct ExplicitStages {
+    method: Method,
     /// Stage derivatives `k_1..k_s` of the current step, then the kinematic
     /// derivative of the partitioned scheme.
     slopes: Vec<Vec<f64>>,
@@ -156,6 +158,70 @@ struct Work {
     stage: Vec<f64>,
     /// The step's endpoint.
     end: Vec<f64>,
+}
+
+impl ExplicitStages {
+    fn new(method: Method) -> Self {
+        Self {
+            slopes: vec![Vec::new(); method.slope_count()],
+            stage: Vec::new(),
+            end: Vec::new(),
+            method,
+        }
+    }
+
+    pub(crate) fn named(name: &str, width: usize) -> Result<Self, MeIntegrationError> {
+        let (_, tableau) = MeFixedStepTableau::named(name).map_err(|_| {
+            MeIntegrationError::numerical(
+                METHOD,
+                MeNumericalFailure::Construction,
+                "unknown Modelica fixed-step method",
+            )
+        })?;
+        let mut stages = Self::new(Method(tableau));
+        stages.resize(width)?;
+        Ok(stages)
+    }
+
+    fn resize(&mut self, width: usize) -> Result<(), MeIntegrationError> {
+        for slope in &mut self.slopes {
+            resize_work(slope, width, "fixed-step derivative workspace")?;
+        }
+        resize_work(&mut self.stage, width, "fixed-step stage workspace")?;
+        resize_work(&mut self.end, width, "fixed-step endpoint workspace")?;
+        Ok(())
+    }
+
+    pub(crate) fn evaluate<E>(
+        &mut self,
+        time: f64,
+        state: &[f64],
+        step: f64,
+        end_time: f64,
+        mut derivative: impl FnMut(f64, &[f64], &mut Vec<f64>) -> Result<(), E>,
+    ) -> Result<&[f64], E> {
+        let Self {
+            method: Method(tableau),
+            slopes: k,
+            stage,
+            end,
+        } = self;
+        for index in 0..tableau.stage_count() {
+            let (done, rest) = k.split_at_mut(index);
+            let terms = tableau.stage_terms(index);
+            // A stage that folds no slope is evaluated at the start state.
+            let point: &[f64] = if terms.is_empty() {
+                state
+            } else {
+                combine_into(tableau, state, step, terms, done, stage);
+                stage
+            };
+            let at = tableau.stage_time(index, time, step, end_time);
+            derivative(at, point, &mut rest[0])?;
+        }
+        combine_into(tableau, state, step, tableau.update_terms(), k, end);
+        Ok(end)
+    }
 }
 
 /// One accepted interval and what its continuous extension reads.
@@ -212,15 +278,10 @@ impl HermiteInterval {
 
 impl FixedStepIntegrator {
     fn new(width: usize, step: f64, method: Method) -> Self {
-        let work = Work {
-            slopes: vec![Vec::new(); method.slope_count()],
-            stage: Vec::new(),
-            end: Vec::new(),
-        };
+        let work = ExplicitStages::new(method);
         Self {
             width,
             step,
-            method,
             derivatives: None,
             work,
             accepted_interval: None,
@@ -237,26 +298,16 @@ impl FixedStepIntegrator {
         end_time: f64,
     ) -> Result<(), MeIntegrationError> {
         let derivatives = self.derivatives.as_ref().ok_or_else(missing_handle)?;
-        let Method(tableau) = &self.method;
-        let Work {
+        self.work
+            .evaluate(time, state, step, end_time, |at, point, slope| {
+                evaluate(derivatives, at, point, slope)
+            })?;
+        let ExplicitStages {
+            method: Method(tableau),
             slopes: k,
             stage,
             end,
         } = &mut self.work;
-        for index in 0..tableau.stage_count() {
-            let (done, rest) = k.split_at_mut(index);
-            let terms = tableau.stage_terms(index);
-            // A stage that folds no slope is evaluated at the start state.
-            let point: &[f64] = if terms.is_empty() {
-                state
-            } else {
-                combine_into(tableau, state, step, terms, done, stage);
-                stage
-            };
-            let at = tableau.stage_time(index, time, step, end_time);
-            evaluate(derivatives, at, point, &mut rest[0])?;
-        }
-        combine_into(tableau, state, step, tableau.update_terms(), k, end);
         if tableau.roles() == MeFixedStepRoles::Kinematic {
             let slope = &mut k[tableau.stage_count()];
             advance_kinematic(derivatives, time, state, step, stage, slope, end)?;
@@ -281,14 +332,14 @@ impl FixedStepIntegrator {
     ) -> Result<(), MeIntegrationError> {
         let mut fresh = HermiteInterval::default();
         let interval = self.accepted_interval.as_mut().unwrap_or(&mut fresh);
-        interval.reserve(self.width, self.method.end_stage().is_some())?;
+        interval.reserve(self.width, self.work.method.end_stage().is_some())?;
         interval.start_time = start.time();
         interval.end_time = end_time;
         interval.step = step;
         overwrite(&mut interval.start, start.states());
         overwrite(&mut interval.end, &self.work.end);
         interval.end_slope.clear();
-        if let Some(end_stage) = self.method.end_stage() {
+        if let Some(end_stage) = self.work.method.end_stage() {
             overwrite(&mut interval.start_slope, &self.work.slopes[0]);
             overwrite(&mut interval.end_slope, &self.work.slopes[end_stage]);
         }
@@ -301,7 +352,7 @@ impl FixedStepIntegrator {
 
 impl MeIntegratorBackend for FixedStepIntegrator {
     fn continuous_extension_order(&self) -> Option<u32> {
-        Some(self.method.continuous_extension_order())
+        Some(self.work.method.continuous_extension_order())
     }
 
     fn initialize(
@@ -316,12 +367,7 @@ impl MeIntegratorBackend for FixedStepIntegrator {
                 "numerical setup, derivative source, and component state widths differ",
             ));
         }
-        let width = self.width;
-        for slope in &mut self.work.slopes {
-            resize_work(slope, width, "fixed-step derivative workspace")?;
-        }
-        resize_work(&mut self.work.stage, width, "fixed-step stage workspace")?;
-        resize_work(&mut self.work.end, width, "fixed-step endpoint workspace")?;
+        self.work.resize(self.width)?;
         self.derivatives = Some(derivatives);
         self.accepted_interval = None;
         Ok(())
@@ -349,7 +395,7 @@ impl MeIntegratorBackend for FixedStepIntegrator {
         Ok(MeStepCandidate::new(
             end_time,
             endpoint,
-            self.method.continuous_extension_order(),
+            self.work.method.continuous_extension_order(),
         ))
     }
 

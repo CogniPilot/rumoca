@@ -57,7 +57,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         None => build(
             root,
             &target,
-            "rumoca-solver-bdf",
+            "rumoca-solver",
             "rumoca-bdf-benchmark",
             Product::Example,
         )?,

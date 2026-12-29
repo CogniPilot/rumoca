@@ -31,7 +31,7 @@ struct Run {
 
 fn plugin(solver_mode: SimSolverMode, setup: MeNumericalSetup) -> Box<dyn MeIntegratorBackend> {
     match solver_mode {
-        SimSolverMode::Bdf => rumoca_solver_bdf::model_exchange_integrator(setup),
+        SimSolverMode::Bdf => rumoca_solver::fmi_me::bdf::model_exchange_integrator(setup),
         _ => rumoca_solver::fmi_me::embedded::model_exchange_integrator(setup),
     }
 }

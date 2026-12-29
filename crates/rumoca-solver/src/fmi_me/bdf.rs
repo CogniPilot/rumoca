@@ -1,12 +1,12 @@
 //! Rumoca numerical differentiation behind the opaque Model Exchange interface.
 
-#[cfg(feature = "automatic")]
 mod automatic;
 mod decay;
 mod equations;
 mod history;
 mod method;
 mod newton;
+mod options;
 
 #[cfg(test)]
 mod convergence_tests;
@@ -23,17 +23,18 @@ mod tests;
 #[cfg(test)]
 mod work_counts_tests;
 
-use crate::kernels;
-use equations::Equations;
-use method::Method;
-use rumoca_solver::fmi_me::numerical_observation::{
+use crate::fmi_me::numerical_observation::{
     AdapterWriter, SettingField, SettingValue, SettingsStage,
 };
-use rumoca_solver::fmi_me::{
+use crate::fmi_me::{
     MeAdvanceRequest, MeContinuousPoint, MeDerivativeHandle, MeIntegrationError,
     MeIntegratorBackend, MeNumericalFailure, MeNumericalSetup, MeStepCandidate, MeWorkCounts,
     MeWorkCountsSink, accepted_interval_contains, accepted_step_roundoff,
 };
+use crate::numerics::{backward_differences as kernels, bdf as controller};
+use equations::Equations;
+use method::Method;
+pub use options::{BdfMethod, BdfOptions};
 
 const METHOD: &str = "bdf";
 
@@ -57,7 +58,7 @@ pub fn model_exchange_integrator_with_observation(
 }
 
 /// Construct the same numerical method, also publishing its running work totals
-/// to `work` (measurement only; see `rumoca_solver::fmi_me::work_counts`).
+/// to `work` (measurement only; see `crate::fmi_me::work_counts`).
 #[must_use]
 pub fn model_exchange_integrator_with_work_counts(
     setup: MeNumericalSetup,
@@ -69,7 +70,6 @@ pub fn model_exchange_integrator_with_work_counts(
 
 /// One implicit-capable integrator that may advance with the explicit pair
 /// when the linearization at initialization leaves room for step growth.
-#[cfg(feature = "automatic")]
 #[must_use]
 pub fn automatic_integrator(
     setup: MeNumericalSetup,
@@ -93,7 +93,6 @@ fn plugin(
         work,
         counts: MeWorkCounts::default(),
         active: None,
-        #[cfg(feature = "automatic")]
         choice: automatic::Choice::Fixed,
     }
 }
@@ -104,7 +103,6 @@ struct BdfIntegrator {
     work: Option<MeWorkCountsSink>,
     counts: MeWorkCounts,
     active: Option<Active>,
-    #[cfg(feature = "automatic")]
     choice: automatic::Choice,
 }
 
@@ -139,48 +137,20 @@ impl Settings {
         }
     }
 
-    fn square(&self, index: usize, value: f64, error: f64) -> f64 {
-        kernels::scaled_square([error, value, self.atol[index], self.rtol])[0]
-    }
-
-    fn probe_limit(&self, state: &[f64], rate: &[f64], nominals: &[f64]) -> f64 {
-        state.iter().zip(rate).zip(nominals).fold(
-            self.initial,
-            |bound, ((&value, &rate), &nominal)| {
-                kernels::probe_limit([bound, value, rate, nominal])[0]
-            },
-        )
-    }
-
     fn scaled_norm(&self, state: &[f64], error: &[f64]) -> f64 {
-        debug_assert_eq!(state.len(), self.atol.len());
-        debug_assert_eq!(error.len(), state.len());
-        self.norm(
-            error
-                .iter()
-                .enumerate()
-                .map(|(i, &value)| self.square(i, state[i], value))
-                .sum(),
+        self.correction_norm(state, error, 1.0)
+    }
+
+    fn correction_norm(&self, state: &[f64], error: &[f64], coefficient: f64) -> f64 {
+        controller::array_correction_norm(
+            state.len(),
+            state,
+            error,
+            &self.atol,
+            self.rtol,
+            coefficient,
         )
-    }
-
-    fn norm(&self, sum: f64) -> f64 {
-        kernels::root_mean_square([sum, self.atol.len() as f64])[0]
-    }
-
-    /// Enforce each state's own tolerance even beside many stationary
-    /// coordinates. The extra excursion check remains a vector RMS.
-    fn defect_norms(&self, defects: impl Iterator<Item = [f64; 2]>) -> Option<[f64; 2]> {
-        let mut largest = 0.0_f64;
-        let mut squares = 0.0;
-        for [state, excursion_square] in defects {
-            if !state.is_finite() {
-                return None;
-            }
-            largest = largest.max(state);
-            squares += excursion_square;
-        }
-        squares.is_finite().then(|| [largest, self.norm(squares)])
+        .unwrap_or(f64::NAN)
     }
 }
 
@@ -224,7 +194,6 @@ impl BdfIntegrator {
             self.setup.state_nominals(),
             failure,
         )?;
-        #[cfg(feature = "automatic")]
         self.choice
             .initialize(&self.setup, point, &source, &mut method)?;
         if let Some(writer) = writer {
@@ -244,7 +213,6 @@ impl BdfIntegrator {
         request: &MeAdvanceRequest,
     ) -> Result<MeStepCandidate, MeIntegrationError> {
         let active = self.active.as_mut().ok_or_else(uninitialized)?;
-        #[cfg(feature = "automatic")]
         if let Some(phase) = self.choice.explicit_mut() {
             return phase.advance(active, &mut self.counts, request, &self.setup);
         }
@@ -301,7 +269,6 @@ impl MeIntegratorBackend for BdfIntegrator {
 
     fn sample(&self, time: f64, states: &mut [f64]) -> Result<(), MeIntegrationError> {
         let active = self.active.as_ref().ok_or_else(uninitialized)?;
-        #[cfg(feature = "automatic")]
         if let Some(explicit) = self.choice.explicit() {
             return explicit.sample(time, states);
         }
@@ -314,7 +281,6 @@ impl MeIntegratorBackend for BdfIntegrator {
             .method
             .settings
             .observe(self.observation.as_ref(), SettingsStage::RetainedAfterReset);
-        #[cfg(feature = "automatic")]
         if let Some(phase) = self.choice.explicit_mut() {
             return phase.explicit.truncate_reset(point);
         }
@@ -370,7 +336,7 @@ fn record_bdf_settings(
 ) {
     observation.backend_values(
         stage,
-        rumoca_solver::NumericalBackend::Bdf,
+        crate::NumericalBackend::Bdf,
         1,
         scalars,
         absolute_tolerances,

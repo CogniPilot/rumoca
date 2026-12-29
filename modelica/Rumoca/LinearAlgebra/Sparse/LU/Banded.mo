@@ -124,7 +124,7 @@ package Banded "Partial pivoting in compact storage for narrow CSC patterns"
       band[center+shift,k] := band[center,k];
       band[center,k] := diagonal;
       for i in 1:min(count,n) loop
-        band[center+i,k] := T.normalize(band[center+i,k],diagonal);
+        band[center+i,k] := T.multiplier(band[center+i,k],diagonal);
       end for;
       // The pivot row can reach at most its original right boundary or
       // the last column already touched by an earlier row exchange.
@@ -149,6 +149,34 @@ package Banded "Partial pivoting in compact storage for narrow CSC patterns"
       end for;
     end for;
   end factor;
+
+  function solveTridiagonal "Natural ordering, one sub- and superdiagonal, no exchanged rows"
+    input Real band[4,:] "Accepted factor with identity permutation and pivots";
+    input Real b[size(band,2)];
+    output Real x[size(band,2)];
+    output Boolean ok;
+  protected
+    Integer n = size(band,2);
+    Real value;
+  algorithm
+    x := b;
+    ok := true;
+    // Without a row exchange the reserved upper fill row is zero.
+    for k in 2:n loop
+      x[k] := T.eliminate(x[k],x[k-1],band[4,k-1]);
+    end for;
+    for k in n:-1:1 loop
+      value := T.normalize(x[k],band[3,k]);
+      if not T.finite(value) then
+        ok := false;
+        break;
+      end if;
+      x[k] := value;
+      if k > 1 then
+        x[k-1] := T.eliminate(x[k-1],value,band[2,k]);
+      end if;
+    end for;
+  end solveTridiagonal;
 
   function solve "Apply the pivot at its elimination step in original RHS storage"
     input Real band[:,:];

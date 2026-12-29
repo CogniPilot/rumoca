@@ -7,6 +7,9 @@ model FixedStepTests "Grid clipping and explicit and linearly implicit Euler che
   Real x[2], qv[2], bounds[2], retained[2];
   Boolean ok, acceptedSingular;
 equation
+  assert(F.gridCount(1.25,0.5) == 3 and F.gridCount(1.24,0.5) == 2 and
+    F.gridCount(0.49999999999999994,1) == 0, "Round at half a step");
+  assert(F.duration(0.375,F.gridTime(2,0.25)) == 0.125, "Resume at the original grid after an event");
   assert(methods.Midpoint.b * methods.Midpoint.c == 0.5 and
       methods.Midpoint.A[2,1] == methods.Midpoint.c[2],
     "The midpoint stage must advance by half a step");

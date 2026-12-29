@@ -6,7 +6,28 @@ mod driver;
 mod kernels;
 pub mod linearly_implicit;
 
+pub(crate) use driver::ExplicitStages;
 pub use driver::{FixedStepConfig, FixedStepOptionsKey, FixedStepScheme, fixed_step_integrator};
+
+pub(crate) fn grid_count(stop: f64, step: f64) -> usize {
+    kernels::grid_count([stop, step])[0] as usize
+}
+
+pub(crate) fn grid_time(index: usize, step: f64) -> f64 {
+    kernels::grid_time([index as f64, step])[0]
+}
+
+pub(crate) fn duration(start: f64, end: f64) -> f64 {
+    kernels::duration([start, end])[0]
+}
+
+pub(crate) fn accepted_roundoff(time: f64, duration: f64) -> f64 {
+    kernels::roundoff([time, duration])[0]
+}
+
+pub(crate) fn sampling_bounds(start: f64, end: f64) -> [f64; 2] {
+    kernels::bounds([start, end])
+}
 
 /// Return a representable step and its end coordinate. A clipped step
 /// lands on the host's exact bound, including across a change of sign.
