@@ -536,6 +536,21 @@ impl TransposeCandidate {
 mod tests {
     use super::{TransposeCandidate, solve};
 
+    /// The transpose of rows 6 and 8: row 8 couples back into unknown 3.
+    fn pull_back(weights: &[(usize, f64)], coupling: f64, gradient: &mut [f64]) {
+        gradient.fill(0.);
+        for &(row, w) in weights {
+            if row == 6 {
+                gradient[3] += w;
+                gradient[1] -= 2. * w;
+            } else {
+                assert_eq!(row, 8);
+                gradient[2] += w;
+                gradient[3] += coupling * w;
+            }
+        }
+    }
+
     #[test]
     fn batch_checks_pivots_in_target_order_and_retries_dependent_outputs() {
         let blocks = [(6, 3), (8, 2)].map(|(row, target)| solve::AlgebraicProjectionBlock {
@@ -555,17 +570,7 @@ mod tests {
             let solved = sweep
                 .substitute(&blocks, &mut mu, &mut |weights, gradient| {
                     count += 1;
-                    gradient.fill(0.);
-                    for &(row, w) in weights {
-                        if row == 6 {
-                            gradient[3] += w;
-                            gradient[1] -= 2. * w;
-                        } else {
-                            assert_eq!(row, 8);
-                            gradient[2] += w;
-                            gradient[3] += coupling * w;
-                        }
-                    }
+                    pull_back(weights, coupling, gradient);
                     Ok(true)
                 })
                 .unwrap();

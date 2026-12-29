@@ -15,6 +15,11 @@ SOURCE_ROOT = FIXTURE_ROOT / "Lib"
 EXPECTED_PUBLIC = {
     "validate",
     "validate_source",
+    "import_mjcf",
+    "import_sdf",
+    "import_hcdf",
+    "RobotImport",
+    "ImportFinding",
     "format",
     "version",
     "targets",

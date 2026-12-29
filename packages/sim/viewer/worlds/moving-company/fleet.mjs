@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as T from '../../vendor/three.module.mjs';
+import {guardedFrame} from '../../frame-errors.mjs';
 import {renderInstances} from '../../render-instances.mjs';
 import {variation,title} from './variations.mjs';
 import {tileFloor} from './floor.mjs';
@@ -102,8 +103,9 @@ export function fleet({scene,renderer,camera,layout,canvas,stock,asset,optional,
     shadows(renderer,sun,center,distance,camera.aspect);
     draw(camera);
   }
+  const renderFrame=guardedFrame(render);
   function enqueue(){
-    if(!scheduled)requestAnimationFrame(render);
+    if(!scheduled)requestAnimationFrame(renderFrame);
     scheduled=true;
   }
   const nav=document.querySelector('nav');

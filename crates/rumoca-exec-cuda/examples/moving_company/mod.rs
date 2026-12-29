@@ -73,7 +73,7 @@ fn scores(data: &[f32]) -> Scores {
         reward: 0.,
         trips: 0,
     };
-    for lane in data.chunks_exact(STATE_WORDS) {
+    for lane in data.as_chunks::<STATE_WORDS>().0 {
         let end = &lane[STATE_WORDS - 9..];
         score.steps += end[0] as usize;
         score.reward += end[5] as f64;
