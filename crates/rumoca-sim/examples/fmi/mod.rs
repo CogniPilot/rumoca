@@ -278,9 +278,17 @@ fn factorizations(out: &mut String, dense: &FlatModel) {
         dense,
         &[
             ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
+            ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
+        ],
+    );
+    partial(
+        out,
+        "lu_lists",
+        "rmc_column_",
+        dense,
+        &[
             ("Rumoca.LinearAlgebra.ColumnLU.pattern", "pattern"),
             ("Rumoca.LinearAlgebra.ColumnLU.solveListed", "solve_listed"),
-            ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
         ],
     );
     partial(

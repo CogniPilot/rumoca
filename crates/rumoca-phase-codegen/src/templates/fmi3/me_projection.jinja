@@ -540,14 +540,15 @@ typedef struct { size_t n; double* scaled; double* lu; size_t* ipiv; const doubl
     return rmc_dense_factor_in(m, jac, n, rscale, vscale, NULL, NULL, f);
 }
 {%- if keep %}
+{{ math.lu_lists(q) }}
 /* Two triangular passes share a pointer array and the off-diagonal row slots. */
 {{ q }} void rmc_lu_lists(const double* lu, size_t n, size_t* lists) {
-    rmc_column_solve_scratch scratch = { NULL, 0, NULL, 0 };
+    rmc_column_solve_listed_scratch scratch = { NULL, 0, NULL, 0 };
     rmc_column_pattern(scratch, n, lu, lists, lists + 2 * n + 1);
 }
 {{ q }} bool rmc_lu_solve_lists(const double* lu, size_t n, const size_t* ipiv, const size_t* lists, double* b, size_t* zeros) {
     if (n && !ipiv[0]) return false;
-    rmc_column_solve_scratch scratch = { NULL, 0, zeros, n };
+    rmc_column_solve_listed_scratch scratch = { NULL, 0, zeros, n };
     return rmc_column_solve_listed(scratch, n, lu, ipiv, lists, lists + 2 * n + 1, b);
 }
 {%- endif %}

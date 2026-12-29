@@ -2,7 +2,7 @@
     Dynamic rectangular arrays borrow contiguous column-major storage. Fixed
     vectors are values, including when an assignment reads the old vector.
     The only dynamic Integer arrays admitted here are index workspaces. -#}
-{%- set current = namespace(slots=[], prefix="", vectors=[], scratch=false) -%}
+{%- set current = namespace(slots=[], prefix="", vectors=[], extrema=[], scratch=false) -%}
 {%- macro scalar(t) -%}
 {{ {"Real":"double","Boolean":"bool","Integer":"int64_t"}[t] }}
 {%- endmacro %}
@@ -11,11 +11,16 @@
 {{ f.export or (functions[-1].export ~ "_call_" ~ f.index) }}
 {%- endmacro %}
 
+{%- macro extremum(op) -%}
+{%- if op not in current.extrema %}{% set current.extrema = current.extrema + [op] %}{% endif -%}
+{{ current.prefix }}_{{ op|lower }}
+{%- endmacro %}
+
 {%- macro extent(axis) -%}
 {%- if axis.Fixed is defined %}INT64_C({{ axis.Fixed }})
 {%- elif axis.Parameter is defined %}d{{ axis.Parameter }}
 {%- elif axis.Binary is defined and axis.Binary[0] == "Min" -%}
-{{ current.prefix }}_min({{ extent(axis.Binary[1][0]) }}, {{ extent(axis.Binary[1][1]) }})
+{{ extremum("Min") }}({{ extent(axis.Binary[1][0]) }}, {{ extent(axis.Binary[1][1]) }})
 {%- elif axis.Binary is defined and axis.Binary[0] in ["Add","Sub","Mul"] -%}
 ({{ extent(axis.Binary[1][0]) }} {{ {"Add":"+","Sub":"-","Mul":"*"}[axis.Binary[0]] }} {{ extent(axis.Binary[1][1]) }})
 {%- else -%}{{ fail("unsupported-feature:c-library-function.extent") }}
@@ -64,9 +69,7 @@ v{{ slot }}
 
 {%- macro helpers(functions) -%}
 {%- set current.prefix = functions[-1].export -%}
-{%- set needs = namespace(arrays=false) %}
 {%- for f in functions %}
-{%- if f.dimensions %}{% set needs.arrays = true %}{% endif %}
 {%- for s in f.slots %}
 {%- if s.role == "Local" and not s.by_value %}{% set current.scratch = true %}{% endif %}
 {%- if s.by_value and s.shape and s.shape[0].Fixed not in current.vectors %}
@@ -80,26 +83,23 @@ typedef struct { double data[{{ n }}]; } {{ value_type(s) }};
 {%- endif %}
 {%- endfor %}
 {%- endfor %}
-{%- if needs.arrays %}
-{{ '{{ qualifier }}' }} inline int64_t {{ current.prefix }}_min(int64_t a, int64_t b) { return a < b ? a : b; }
-{{ '{{ qualifier }}' }} inline int64_t {{ current.prefix }}_max(int64_t a, int64_t b) { return a > b ? a : b; }
-{%- endif %}
 {%- if current.scratch %}
 typedef struct { double* reals; size_t real_count; size_t* indices; size_t index_count; } {{ current.prefix }}_scratch;
 {%- endif %}
 {%- endmacro %}
 
-{%- macro binary(op, functions) -%}
+{%- macro binary(op, functions, nested) -%}
 {%- set lhs = expr(op.left, functions) -%}
 {%- set rhs = expr(op.right, functions) -%}
 {%- if op.operator == "Exp" -%}
 pow({{ lhs }}, {{ rhs }})
 {%- else -%}
-({{ lhs }} {{ {"Add":"+","Sub":"-","Mul":"*","Div":"/","Eq":"==","Neq":"!=","Lt":"<","Le":"<=","Gt":">","Ge":">=","And":"&&","Or":"||"}[op.operator] }} {{ rhs }})
+{%- set symbol = {"Add":"+","Sub":"-","Mul":"*","Div":"/","Eq":"==","Neq":"!=","Lt":"<","Le":"<=","Gt":">","Ge":">=","And":"&&","Or":"||"}[op.operator] -%}
+{{ "(" if nested else "" }}{{ lhs }} {{ symbol }} {{ rhs }}{{ ")" if nested else "" }}
 {%- endif -%}
 {%- endmacro %}
 
-{%- macro expr(v, functions) -%}
+{%- macro expr(v, functions, nested=true) -%}
 {%- set op = v.op -%}
 {%- if op.kind == "Real" -%}{{ op.bits|c_hex_real(false) }}
 {%- elif op.kind == "Integer" -%}INT64_C({{ op.value }})
@@ -115,14 +115,14 @@ pow({{ lhs }}, {{ rhs }})
 {{ value_type(v) }}_make({% for k in range(v.shape[0].Fixed) %}v{{ op.slot }}[{{ offset(op.first, functions) }} + {{ k }}]{{ ", " if not loop.last else "" }}{% endfor %})
 {%- elif op.kind == "Intrinsic" and v.scalar == "Integer" -%}
 {%- if op.function in ["Min","Max"] -%}
-{{ current.prefix }}_{{ op.function|lower }}({{ expr(op.args[0], functions) }}, {{ expr(op.args[1], functions) }})
+{{ extremum(op.function) }}({{ expr(op.args[0], functions) }}, {{ expr(op.args[1], functions) }})
 {%- elif op.function == "Div" -%}
 ({{ expr(op.args[0], functions) }} / {{ expr(op.args[1], functions) }})
 {%- else %}{{ fail("unsupported-feature:c-library-function.integer-intrinsic") }}
 {%- endif -%}
 {%- elif op.kind == "Cast" -%}((double)({{ expr(op.arg, functions) }}))
 {%- elif op.kind == "Unary" -%}({{ {"Minus":"-","Plus":"","Not":"!"}[op.operator] }}{{ expr(op.arg, functions) }})
-{%- elif op.kind == "Binary" -%}{{ binary(op, functions) }}
+{%- elif op.kind == "Binary" -%}{{ binary(op, functions, nested) }}
 {%- elif op.kind == "Intrinsic" and v.scalar == "Real" -%}
 {%- if op.function in ["Max","Min"] -%}
 {{ '{{ real_extremum_name("' ~ op.function|lower ~ '") }}' }}({{ expr(op.args[0], functions) }}, {{ expr(op.args[1], functions) }})
@@ -169,7 +169,7 @@ pow({{ lhs }}, {{ rhs }})
 {{ indent }}    }
 {{ indent }}}
 {%- elif s.kind == "If" %}
-{{ indent }}{% for branch in s.branches %}{{ " else " if not loop.first else "" }}if ({{ expr(branch.condition, functions) }}) { {{- steps(branch.body, functions, indent ~ "    ") }}
+{{ indent }}{% for branch in s.branches %}{{ " else " if not loop.first else "" }}if ({{ expr(branch.condition, functions, nested=false) }}) { {{- steps(branch.body, functions, indent ~ "    ") }}
 {{ indent }}}{% endfor %}{% if s.otherwise %} else { {{- steps(s.otherwise, functions, indent ~ "    ") }}
 {{ indent }}}{% endif %}
 {%- elif s.kind != "Reuse" %}{{ fail("unsupported-feature:c-library-function.statement") }}
@@ -230,7 +230,13 @@ pow({{ lhs }}, {{ rhs }})
 
 {%- macro procedures(functions) -%}
 {{ helpers(functions) }}
+{%- set body %}
 {%- for f in functions %}
 {{ procedure(f, functions) }}
 {%- endfor %}
+{%- endset %}
+{%- for op in current.extrema %}
+{{ '{{ qualifier }}' }} inline int64_t {{ current.prefix }}_{{ op|lower }}(int64_t a, int64_t b) { return a {{ "<" if op == "Min" else ">" }} b ? a : b; }
+{%- endfor %}
+{{- body }}
 {%- endmacro %}

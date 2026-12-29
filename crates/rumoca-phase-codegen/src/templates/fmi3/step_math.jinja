@@ -197,7 +197,7 @@
     {
         const int64_t limit = INT64_C(2100);
         for (int64_t v7 = INT64_C(1); v7 <= limit;) {
-            if ((v4 < v6)) {
+            if (v4 < v6) {
                 v4 = (0x1.0000000000000p1 * v4);
                 v5 = (v5 + INT64_C(1));
             } else {
@@ -550,9 +550,9 @@
 }
 {% endmacro %}
 {% macro lu(qualifier="static") %}
+typedef struct { double* reals; size_t real_count; size_t* indices; size_t index_count; } rmc_column_solve_scratch;
 {{ qualifier }} inline int64_t rmc_column_solve_min(int64_t a, int64_t b) { return a < b ? a : b; }
 {{ qualifier }} inline int64_t rmc_column_solve_max(int64_t a, int64_t b) { return a > b ? a : b; }
-typedef struct { double* reals; size_t real_count; size_t* indices; size_t index_count; } rmc_column_solve_scratch;
 {{ qualifier }} inline bool rmc_column_solve_call_0(rmc_column_solve_scratch scratch, int64_t d0, int64_t d1, const size_t* v0, const size_t* v1) {
     (void)scratch;
     bool v2;
@@ -599,7 +599,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
             {
                 const int64_t limit = v15;
                 for (int64_t v16 = INT64_C(1); v16 <= limit;) {
-                    if (((v16 > v11) || (v12 != INT64_C(0)))) {
+                    if ((v16 > v11) || (v12 != INT64_C(0))) {
                         break;
                     }
                     v9 = (int64_t)v8[((size_t)(v16) - 1)];
@@ -611,7 +611,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
                             if (v14) {
                                 v6[((size_t)(v10) - 1)] = v15;
                                 v7[((size_t)(v10) - 1)] = v9;
-                                if (((int64_t)v4[((size_t)(v10) - 1)] == INT64_C(0))) {
+                                if ((int64_t)v4[((size_t)(v10) - 1)] == INT64_C(0)) {
                                     v12 = v10;
                                     break;
                                 }
@@ -626,7 +626,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
                     ++v16;
                 }
             }
-            if ((v12 == INT64_C(0))) {
+            if (v12 == INT64_C(0)) {
                 v2 = false;
                 break;
             }
@@ -638,7 +638,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
                     v4[((size_t)(v12) - 1)] = v9;
                     v5[((size_t)(v9) - 1)] = v12;
                     v12 = v13;
-                    if ((v12 == INT64_C(0))) {
+                    if (v12 == INT64_C(0)) {
                         break;
                     }
                     if (v18 == limit) break;
@@ -682,7 +682,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
                 const int64_t limit = rmc_column_solve_min(v4, v8);
                 for (int64_t v12 = rmc_column_solve_max(INT64_C(1), v7); v12 <= limit;) {
                     v9 = ((v1 == INT64_C(0)) ? v12 : ((v11 + v12) - v1));
-                    if ((((v9 >= INT64_C(1)) && (v9 <= v3)) && (v0[((size_t)(v12) - 1) + (size_t)d0 * ((size_t)(v11) - 1)] != 0x0.0000000000000p-1022))) {
+                    if (((v9 >= INT64_C(1)) && (v9 <= v3)) && (v0[((size_t)(v12) - 1) + (size_t)d0 * ((size_t)(v11) - 1)] != 0x0.0000000000000p-1022)) {
                         v6[((size_t)(v10) - 1)] = v9;
                         v10 = (v10 + INT64_C(1));
                     }
@@ -708,7 +708,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
             if ((!v2)) {
                 break;
             }
-            if ((v0[((size_t)(((v1 == INT64_C(0)) ? v3 : v1)) - 1) + (size_t)d0 * ((size_t)(v3) - 1)] == 0x0.0000000000000p-1022)) {
+            if (v0[((size_t)(((v1 == INT64_C(0)) ? v3 : v1)) - 1) + (size_t)d0 * ((size_t)(v3) - 1)] == 0x0.0000000000000p-1022) {
                 v2 = rmc_column_solve_call_1(scratch, d0, d1, v0, v1);
                 break;
             }
@@ -772,12 +772,12 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
                     ++v11;
                 }
             }
-            if (((!v3) || (v6 == 0x0.0000000000000p-1022))) {
+            if ((!v3) || (v6 == 0x0.0000000000000p-1022)) {
                 v3 = false;
                 break;
             }
             v2[((size_t)(v10) - 1)] = v5;
-            if ((v5 != v10)) {
+            if (v5 != v10) {
                 {
                     const int64_t limit = v4;
                     for (int64_t v12 = INT64_C(1); v12 <= limit;) {
@@ -805,7 +805,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
                         v3 = false;
                         break;
                     }
-                    if ((v9 != 0x0.0000000000000p-1022)) {
+                    if (v9 != 0x0.0000000000000p-1022) {
                         {
                             const int64_t limit = v4;
                             for (int64_t v15 = (v10 + INT64_C(1)); v15 <= limit;) {
@@ -825,41 +825,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
     }
     return v3;
 }
-{{ qualifier }} inline void rmc_column_pattern(rmc_column_solve_scratch scratch, int64_t d0, const double* v0, size_t* v1, size_t* v2) {
-    (void)scratch;
-    int64_t v3;
-    int64_t v4;
-    int64_t v5;
-    int64_t v6;
-    int64_t v7;
-    v3 = d0;
-    v4 = INT64_C(1);
-    for (size_t i = 0; i < (size_t)((INT64_C(2) * d0) + INT64_C(1)); ++i) v1[i] = INT64_C(1);
-    for (size_t i = 0; i < (size_t)(d0 * (d0 - INT64_C(1))); ++i) v2[i] = INT64_C(0);
-    {
-        const int64_t limit = (INT64_C(2) * v3);
-        for (int64_t v8 = INT64_C(1); v8 <= limit;) {
-            v5 = ((v8 <= v3) ? v8 : (((INT64_C(2) * v3) + INT64_C(1)) - v8));
-            v6 = ((v8 <= v3) ? (v5 + INT64_C(1)) : INT64_C(1));
-            v7 = ((v8 <= v3) ? v3 : (v5 - INT64_C(1)));
-            {
-                const int64_t limit = rmc_column_solve_min(v3, v7);
-                for (int64_t v9 = rmc_column_solve_max(INT64_C(1), v6); v9 <= limit;) {
-                    if ((v0[((size_t)(v9) - 1) + (size_t)d0 * ((size_t)(v5) - 1)] != 0x0.0000000000000p-1022)) {
-                        v2[((size_t)(v4) - 1)] = v9;
-                        v4 = (v4 + INT64_C(1));
-                    }
-                    if (v9 == limit) break;
-                    ++v9;
-                }
-            }
-            v1[((size_t)((v8 + INT64_C(1))) - 1)] = v4;
-            if (v8 == limit) break;
-            ++v8;
-        }
-    }
-}
-{{ qualifier }} inline void rmc_column_solve_call_9(rmc_column_solve_scratch scratch, int64_t d0, const size_t* v0, double* v1) {
+{{ qualifier }} inline void rmc_column_solve_call_8(rmc_column_solve_scratch scratch, int64_t d0, const size_t* v0, double* v1) {
     (void)scratch;
     double v3;
     {
@@ -873,112 +839,17 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
         }
     }
 }
-{{ qualifier }} inline double rmc_column_solve_call_10(double v0, double v1) {
+{{ qualifier }} inline double rmc_column_solve_call_9(double v0, double v1) {
     double v2;
     v2 = (v0 / v1);
     return v2;
-}
-{{ qualifier }} inline bool rmc_column_solve_listed(rmc_column_solve_scratch scratch, int64_t d0, const double* v0, const size_t* v1, const size_t* v2, const size_t* v3, double* v4) {
-    (void)scratch;
-    bool v6;
-    int64_t v7;
-    if (scratch.index_count < (size_t)d0) return false;
-    size_t* v8 = scratch.indices;
-    scratch.indices += (size_t)d0;
-    scratch.index_count -= (size_t)d0;
-    int64_t v9;
-    int64_t v10;
-    int64_t v11;
-    int64_t v12;
-    int64_t v13;
-    int64_t v14;
-    double v15;
-    v7 = d0;
-    v9 = INT64_C(0);
-    rmc_column_solve_call_9(scratch, d0, v1, v4);
-    for (size_t i = 0; i < (size_t)d0; ++i) v8[i] = INT64_C(0);
-    {
-        const int64_t limit = v7;
-        for (int64_t v16 = INT64_C(1); v16 <= limit;) {
-            if ((v4[((size_t)(v16) - 1)] == 0x0.0000000000000p-1022)) {
-                v9 = (v9 + INT64_C(1));
-                v8[((size_t)(v9) - 1)] = v16;
-            }
-            if (v16 == limit) break;
-            ++v16;
-        }
-    }
-    v6 = true;
-    {
-        const int64_t limit = (INT64_C(2) * v7);
-        for (int64_t v17 = INT64_C(1); v17 <= limit;) {
-            v11 = ((v17 <= v7) ? v17 : (((INT64_C(2) * v7) + INT64_C(1)) - v17));
-            v13 = ((v17 <= v7) ? (v11 + INT64_C(1)) : INT64_C(1));
-            v14 = ((v17 <= v7) ? v7 : (v11 - INT64_C(1)));
-            if ((v17 > v7)) {
-                v4[((size_t)(v11) - 1)] = rmc_column_solve_call_10(v4[((size_t)(v11) - 1)], v0[((size_t)(v11) - 1) + (size_t)d0 * ((size_t)(v11) - 1)]);
-            }
-            v15 = v4[((size_t)(v11) - 1)];
-            if (rmc_column_solve_call_3(v15)) {
-                if (((((int64_t)v2[((size_t)(v17) - 1)] < INT64_C(1)) || ((int64_t)v2[((size_t)((v17 + INT64_C(1))) - 1)] < (int64_t)v2[((size_t)(v17) - 1)])) || ((int64_t)v2[((size_t)((v17 + INT64_C(1))) - 1)] > ((d0 * (d0 - INT64_C(1))) + INT64_C(1))))) {
-                    v6 = false;
-                    break;
-                }
-                {
-                    const int64_t limit = rmc_column_solve_min((d0 * (d0 - INT64_C(1))), ((int64_t)v2[((size_t)((v17 + INT64_C(1))) - 1)] - INT64_C(1)));
-                    for (int64_t v18 = rmc_column_solve_max(INT64_C(1), (int64_t)v2[((size_t)(v17) - 1)]); v18 <= limit;) {
-                        v12 = (int64_t)v3[((size_t)(v18) - 1)];
-                        if (((v12 < v13) || (v12 > v14))) {
-                            v6 = false;
-                            break;
-                        }
-                        v4[((size_t)(v12) - 1)] = rmc_column_solve_call_6(v4[((size_t)(v12) - 1)], v15, v0[((size_t)(v12) - 1) + (size_t)d0 * ((size_t)(v11) - 1)]);
-                        if (v18 == limit) break;
-                        ++v18;
-                    }
-                }
-                if ((!v6)) {
-                    break;
-                }
-                v10 = INT64_C(0);
-                {
-                    const int64_t limit = rmc_column_solve_min(v7, v9);
-                    for (int64_t v19 = INT64_C(1); v19 <= limit;) {
-                        v12 = (int64_t)v8[((size_t)(v19) - 1)];
-                        if ((((v13 <= v12) && (v12 <= v14)) && (v0[((size_t)(v12) - 1) + (size_t)d0 * ((size_t)(v11) - 1)] == 0x0.0000000000000p-1022))) {
-                            v4[((size_t)(v12) - 1)] = rmc_column_solve_call_6(v4[((size_t)(v12) - 1)], v15, v0[((size_t)(v12) - 1) + (size_t)d0 * ((size_t)(v11) - 1)]);
-                        }
-                        if ((v4[((size_t)(v12) - 1)] == 0x0.0000000000000p-1022)) {
-                            v10 = (v10 + INT64_C(1));
-                            v8[((size_t)(v10) - 1)] = v12;
-                        }
-                        if (v19 == limit) break;
-                        ++v19;
-                    }
-                }
-                v9 = v10;
-            } else {
-                {
-                    const int64_t limit = rmc_column_solve_min(v7, v14);
-                    for (int64_t v20 = rmc_column_solve_max(INT64_C(1), v13); v20 <= limit;) {
-                        v4[((size_t)(v20) - 1)] = rmc_column_solve_call_6(v4[((size_t)(v20) - 1)], v15, v0[((size_t)(v20) - 1) + (size_t)d0 * ((size_t)(v11) - 1)]);
-                        if (v20 == limit) break;
-                        ++v20;
-                    }
-                }
-            }
-            if (v17 == limit) break;
-            ++v17;
-        }
-    }
-    return v6;
 }
 {{ qualifier }} inline void rmc_column_solve(rmc_column_solve_scratch scratch, int64_t d0, const double* v0, const size_t* v1, double* v2) {
     (void)scratch;
     int64_t v4;
     double v5;
     v4 = d0;
-    rmc_column_solve_call_9(scratch, d0, v1, v2);
+    rmc_column_solve_call_8(scratch, d0, v1, v2);
     {
         const int64_t limit = v4;
         for (int64_t v6 = INT64_C(1); v6 <= limit;) {
@@ -998,7 +869,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
     {
         const int64_t limit = INT64_C(1);
         for (int64_t v8 = v4; v8 >= limit;) {
-            v5 = rmc_column_solve_call_10(v2[((size_t)(v8) - 1)], v0[((size_t)(v8) - 1) + (size_t)d0 * ((size_t)(v8) - 1)]);
+            v5 = rmc_column_solve_call_9(v2[((size_t)(v8) - 1)], v0[((size_t)(v8) - 1) + (size_t)d0 * ((size_t)(v8) - 1)]);
             v2[((size_t)(v8) - 1)] = v5;
             {
                 const int64_t limit = (v8 - INT64_C(1));
@@ -1014,6 +885,169 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
     }
 }
 {% endmacro %}
+{% macro lu_lists(qualifier="static") %}
+typedef struct { double* reals; size_t real_count; size_t* indices; size_t index_count; } rmc_column_solve_listed_scratch;
+{{ qualifier }} inline int64_t rmc_column_solve_listed_min(int64_t a, int64_t b) { return a < b ? a : b; }
+{{ qualifier }} inline int64_t rmc_column_solve_listed_max(int64_t a, int64_t b) { return a > b ? a : b; }
+{{ qualifier }} inline void rmc_column_pattern(rmc_column_solve_listed_scratch scratch, int64_t d0, const double* v0, size_t* v1, size_t* v2) {
+    (void)scratch;
+    int64_t v3;
+    int64_t v4;
+    int64_t v5;
+    int64_t v6;
+    int64_t v7;
+    v3 = d0;
+    v4 = INT64_C(1);
+    for (size_t i = 0; i < (size_t)((INT64_C(2) * d0) + INT64_C(1)); ++i) v1[i] = INT64_C(1);
+    for (size_t i = 0; i < (size_t)(d0 * (d0 - INT64_C(1))); ++i) v2[i] = INT64_C(0);
+    {
+        const int64_t limit = (INT64_C(2) * v3);
+        for (int64_t v8 = INT64_C(1); v8 <= limit;) {
+            v5 = ((v8 <= v3) ? v8 : (((INT64_C(2) * v3) + INT64_C(1)) - v8));
+            v6 = ((v8 <= v3) ? (v5 + INT64_C(1)) : INT64_C(1));
+            v7 = ((v8 <= v3) ? v3 : (v5 - INT64_C(1)));
+            {
+                const int64_t limit = rmc_column_solve_listed_min(v3, v7);
+                for (int64_t v9 = rmc_column_solve_listed_max(INT64_C(1), v6); v9 <= limit;) {
+                    if (v0[((size_t)(v9) - 1) + (size_t)d0 * ((size_t)(v5) - 1)] != 0x0.0000000000000p-1022) {
+                        v2[((size_t)(v4) - 1)] = v9;
+                        v4 = (v4 + INT64_C(1));
+                    }
+                    if (v9 == limit) break;
+                    ++v9;
+                }
+            }
+            v1[((size_t)((v8 + INT64_C(1))) - 1)] = v4;
+            if (v8 == limit) break;
+            ++v8;
+        }
+    }
+}
+{{ qualifier }} inline void rmc_column_solve_listed_call_1(rmc_column_solve_listed_scratch scratch, int64_t d0, const size_t* v0, double* v1) {
+    (void)scratch;
+    double v3;
+    {
+        const int64_t limit = d0;
+        for (int64_t v4 = INT64_C(1); v4 <= limit;) {
+            v3 = v1[((size_t)(v4) - 1)];
+            v1[((size_t)(v4) - 1)] = v1[((size_t)((int64_t)v0[((size_t)(v4) - 1)]) - 1)];
+            v1[((size_t)((int64_t)v0[((size_t)(v4) - 1)]) - 1)] = v3;
+            if (v4 == limit) break;
+            ++v4;
+        }
+    }
+}
+{{ qualifier }} inline double rmc_column_solve_listed_call_2(double v0, double v1) {
+    double v2;
+    v2 = (v0 / v1);
+    return v2;
+}
+{{ qualifier }} inline bool rmc_column_solve_listed_call_3(double v0) {
+    bool v1;
+    v1 = (fabs(v0) <= 0x1.fffffffffffffp1023);
+    return v1;
+}
+{{ qualifier }} inline double rmc_column_solve_listed_call_4(double v0, double v1, double v2) {
+    double v3;
+    v3 = (v0 - (v1 * v2));
+    return v3;
+}
+{{ qualifier }} inline bool rmc_column_solve_listed(rmc_column_solve_listed_scratch scratch, int64_t d0, const double* v0, const size_t* v1, const size_t* v2, const size_t* v3, double* v4) {
+    (void)scratch;
+    bool v6;
+    int64_t v7;
+    if (scratch.index_count < (size_t)d0) return false;
+    size_t* v8 = scratch.indices;
+    scratch.indices += (size_t)d0;
+    scratch.index_count -= (size_t)d0;
+    int64_t v9;
+    int64_t v10;
+    int64_t v11;
+    int64_t v12;
+    int64_t v13;
+    int64_t v14;
+    double v15;
+    v7 = d0;
+    v9 = INT64_C(0);
+    rmc_column_solve_listed_call_1(scratch, d0, v1, v4);
+    for (size_t i = 0; i < (size_t)d0; ++i) v8[i] = INT64_C(0);
+    {
+        const int64_t limit = v7;
+        for (int64_t v16 = INT64_C(1); v16 <= limit;) {
+            if (v4[((size_t)(v16) - 1)] == 0x0.0000000000000p-1022) {
+                v9 = (v9 + INT64_C(1));
+                v8[((size_t)(v9) - 1)] = v16;
+            }
+            if (v16 == limit) break;
+            ++v16;
+        }
+    }
+    v6 = true;
+    {
+        const int64_t limit = (INT64_C(2) * v7);
+        for (int64_t v17 = INT64_C(1); v17 <= limit;) {
+            v11 = ((v17 <= v7) ? v17 : (((INT64_C(2) * v7) + INT64_C(1)) - v17));
+            v13 = ((v17 <= v7) ? (v11 + INT64_C(1)) : INT64_C(1));
+            v14 = ((v17 <= v7) ? v7 : (v11 - INT64_C(1)));
+            if (v17 > v7) {
+                v4[((size_t)(v11) - 1)] = rmc_column_solve_listed_call_2(v4[((size_t)(v11) - 1)], v0[((size_t)(v11) - 1) + (size_t)d0 * ((size_t)(v11) - 1)]);
+            }
+            v15 = v4[((size_t)(v11) - 1)];
+            if (rmc_column_solve_listed_call_3(v15)) {
+                if ((((int64_t)v2[((size_t)(v17) - 1)] < INT64_C(1)) || ((int64_t)v2[((size_t)((v17 + INT64_C(1))) - 1)] < (int64_t)v2[((size_t)(v17) - 1)])) || ((int64_t)v2[((size_t)((v17 + INT64_C(1))) - 1)] > ((d0 * (d0 - INT64_C(1))) + INT64_C(1)))) {
+                    v6 = false;
+                    break;
+                }
+                {
+                    const int64_t limit = rmc_column_solve_listed_min((d0 * (d0 - INT64_C(1))), ((int64_t)v2[((size_t)((v17 + INT64_C(1))) - 1)] - INT64_C(1)));
+                    for (int64_t v18 = rmc_column_solve_listed_max(INT64_C(1), (int64_t)v2[((size_t)(v17) - 1)]); v18 <= limit;) {
+                        v12 = (int64_t)v3[((size_t)(v18) - 1)];
+                        if ((v12 < v13) || (v12 > v14)) {
+                            v6 = false;
+                            break;
+                        }
+                        v4[((size_t)(v12) - 1)] = rmc_column_solve_listed_call_4(v4[((size_t)(v12) - 1)], v15, v0[((size_t)(v12) - 1) + (size_t)d0 * ((size_t)(v11) - 1)]);
+                        if (v18 == limit) break;
+                        ++v18;
+                    }
+                }
+                if ((!v6)) {
+                    break;
+                }
+                v10 = INT64_C(0);
+                {
+                    const int64_t limit = rmc_column_solve_listed_min(v7, v9);
+                    for (int64_t v19 = INT64_C(1); v19 <= limit;) {
+                        v12 = (int64_t)v8[((size_t)(v19) - 1)];
+                        if (((v13 <= v12) && (v12 <= v14)) && (v0[((size_t)(v12) - 1) + (size_t)d0 * ((size_t)(v11) - 1)] == 0x0.0000000000000p-1022)) {
+                            v4[((size_t)(v12) - 1)] = rmc_column_solve_listed_call_4(v4[((size_t)(v12) - 1)], v15, v0[((size_t)(v12) - 1) + (size_t)d0 * ((size_t)(v11) - 1)]);
+                        }
+                        if (v4[((size_t)(v12) - 1)] == 0x0.0000000000000p-1022) {
+                            v10 = (v10 + INT64_C(1));
+                            v8[((size_t)(v10) - 1)] = v12;
+                        }
+                        if (v19 == limit) break;
+                        ++v19;
+                    }
+                }
+                v9 = v10;
+            } else {
+                {
+                    const int64_t limit = rmc_column_solve_listed_min(v7, v14);
+                    for (int64_t v20 = rmc_column_solve_listed_max(INT64_C(1), v13); v20 <= limit;) {
+                        v4[((size_t)(v20) - 1)] = rmc_column_solve_listed_call_4(v4[((size_t)(v20) - 1)], v15, v0[((size_t)(v20) - 1) + (size_t)d0 * ((size_t)(v11) - 1)]);
+                        if (v20 == limit) break;
+                        ++v20;
+                    }
+                }
+            }
+            if (v17 == limit) break;
+            ++v17;
+        }
+    }
+    return v6;
+}
+{% endmacro %}
 {% macro qr(qualifier="static") %}
 typedef struct { double data[2]; } rmc_column_conditioning_vec2;
 {{ qualifier }} inline rmc_column_conditioning_vec2 rmc_column_conditioning_vec2_make(double a0, double a1) {
@@ -1026,7 +1060,6 @@ typedef struct { double data[8]; } rmc_column_conditioning_vec8;
     return v;
 }
 {{ qualifier }} inline int64_t rmc_column_conditioning_min(int64_t a, int64_t b) { return a < b ? a : b; }
-{{ qualifier }} inline int64_t rmc_column_conditioning_max(int64_t a, int64_t b) { return a > b ? a : b; }
 {{ qualifier }} inline bool rmc_column_conditioning_call_0(double v0, double v1, bool v2) {
     bool v3;
     v3 = ((fabs(v0) > fabs(v1)) || ((v2 && (v0 != 0x0.0000000000000p-1022)) && (fabs(v0) == fabs(v1))));
@@ -1036,7 +1069,7 @@ typedef struct { double data[8]; } rmc_column_conditioning_vec8;
     int64_t v2;
     double v3;
     v2 = INT64_C(0);
-    if (((v1 >= INT64_C(1)) && (v1 <= rmc_column_conditioning_min(d0, d1)))) {
+    if ((v1 >= INT64_C(1)) && (v1 <= rmc_column_conditioning_min(d0, d1))) {
         v2 = v1;
         v3 = v0[((size_t)(v1) - 1) + (size_t)d0 * ((size_t)(v1) - 1)];
         {
@@ -1104,7 +1137,7 @@ typedef struct { double data[8]; } rmc_column_conditioning_vec8;
     int64_t v5;
     int64_t v6;
     v3 = 0x0.0000000000000p-1022;
-    if (((v2 >= INT64_C(1)) && (v2 <= d0))) {
+    if ((v2 >= INT64_C(1)) && (v2 <= d0)) {
         for (size_t i = 0; i < (size_t)INT64_C(8); ++i) v4.data[i] = 0x0.0000000000000p-1022;
         v6 = (((d0 - v2) + INT64_C(1)) / INT64_C(8));
         {
@@ -1165,7 +1198,7 @@ typedef struct { double data[8]; } rmc_column_conditioning_vec8;
         const int64_t limit = rmc_column_conditioning_min(v3, v4);
         for (int64_t v10 = INT64_C(1); v10 <= limit;) {
             v5 = rmc_column_conditioning_call_1(d0, d1, v0, v10);
-            if ((v5 != v10)) {
+            if (v5 != v10) {
                 {
                     const int64_t limit = v3;
                     for (int64_t v11 = INT64_C(1); v11 <= limit;) {
@@ -1179,7 +1212,7 @@ typedef struct { double data[8]; } rmc_column_conditioning_vec8;
             }
             v7 = rmc_column_conditioning_call_2(v0[((size_t)(v10) - 1) + (size_t)d0 * ((size_t)(v10) - 1)], rmc_column_conditioning_call_6(d0, (v0 + (size_t)d0 * ((size_t)(v10) - 1)), (v0 + (size_t)d0 * ((size_t)(v10) - 1)), v10));
             v1[((size_t)(v10) - 1)] = fabs(v7.data[((size_t)(INT64_C(1)) - 1)]);
-            if ((v7.data[((size_t)(INT64_C(2)) - 1)] != 0x0.0000000000000p-1022)) {
+            if (v7.data[((size_t)(INT64_C(2)) - 1)] != 0x0.0000000000000p-1022) {
                 v0[((size_t)(v10) - 1) + (size_t)d0 * ((size_t)(v10) - 1)] = rmc_column_conditioning_call_3(v0[((size_t)(v10) - 1) + (size_t)d0 * ((size_t)(v10) - 1)], 0x1.0000000000000p0, v7.data[((size_t)(INT64_C(1)) - 1)]);
                 {
                     const int64_t limit = v3;
@@ -1223,7 +1256,7 @@ typedef struct { double data[8]; } rmc_column_conditioning_vec8;
 {{ qualifier }} inline double rmc_column_conditioning_call_12(int64_t d0, int64_t d1, const double* v0) {
     double v1;
     v1 = 0x0.0000000000000p-1022;
-    if (((d0 > INT64_C(0)) && (d1 > INT64_C(0)))) {
+    if ((d0 > INT64_C(0)) && (d1 > INT64_C(0))) {
         v1 = rmc_column_conditioning_call_8(d0, (v0 + (size_t)d0 * ((size_t)(rmc_column_conditioning_call_1(d0, d1, v0, INT64_C(1))) - 1)), INT64_C(1));
     }
     return v1;
@@ -1246,7 +1279,7 @@ typedef struct { double data[8]; } rmc_column_conditioning_vec8;
     v5 = rmc_column_conditioning_call_12(d0, d1, v0);
     v4 = rmc_column_conditioning_call_13(((double)(d0)), ((double)(d1)), v2, 0x1.0000000000000p0);
     v3 = 0x0.0000000000000p-1022;
-    if ((d2 > INT64_C(0))) {
+    if (d2 > INT64_C(0)) {
         v6 = v1[((size_t)(INT64_C(1)) - 1)];
         {
             const int64_t limit = d2;
@@ -1256,7 +1289,7 @@ typedef struct { double data[8]; } rmc_column_conditioning_vec8;
                 ++v7;
             }
         }
-        if (((v5 > 0x0.0000000000000p-1022) && rmc_column_conditioning_call_14(v6))) {
+        if ((v5 > 0x0.0000000000000p-1022) && rmc_column_conditioning_call_14(v6)) {
             v3 = rmc_column_conditioning_call_7(v6, v5);
         }
     }
@@ -1280,9 +1313,9 @@ typedef struct { double data[2]; } rmc_thin_solve_vec2;
     rmc_thin_solve_vec2 v = { { a0, a1 } };
     return v;
 }
-{{ qualifier }} inline int64_t rmc_thin_solve_min(int64_t a, int64_t b) { return a < b ? a : b; }
-{{ qualifier }} inline int64_t rmc_thin_solve_max(int64_t a, int64_t b) { return a > b ? a : b; }
 typedef struct { double* reals; size_t real_count; size_t* indices; size_t index_count; } rmc_thin_solve_scratch;
+{{ qualifier }} inline int64_t rmc_thin_solve_max(int64_t a, int64_t b) { return a > b ? a : b; }
+{{ qualifier }} inline int64_t rmc_thin_solve_min(int64_t a, int64_t b) { return a < b ? a : b; }
 {{ qualifier }} inline double rmc_thin_solve_call_0(double v0, double v1, double v2) {
     double v3;
     v3 = (v0 + (v1 * v2));
@@ -1321,7 +1354,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
     int64_t v5;
     int64_t v6;
     v3 = 0x0.0000000000000p-1022;
-    if (((v2 >= INT64_C(1)) && (v2 <= d0))) {
+    if ((v2 >= INT64_C(1)) && (v2 <= d0)) {
         for (size_t i = 0; i < (size_t)INT64_C(8); ++i) v4.data[i] = 0x0.0000000000000p-1022;
         v6 = (((d0 - v2) + INT64_C(1)) / INT64_C(8));
         {
@@ -1409,7 +1442,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
             ++v5;
         }
     }
-    if ((v4 < (v2 * v2))) {
+    if (v4 < (v2 * v2)) {
         v4 = 0x0.0000000000000p-1022;
         {
             const int64_t limit = d1;
@@ -1419,7 +1452,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
                 ++v6;
             }
         }
-        if ((v4 > 0x0.0000000000000p-1022)) {
+        if (v4 > 0x0.0000000000000p-1022) {
             v3 = rmc_thin_solve_call_8({{ real_extremum_name("max") }}(v4, 0x1.0000000000000p-1022), 0x1.0000000000000p0, true);
         }
     }
@@ -1444,7 +1477,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
             {
                 const int64_t limit = v2;
                 for (int64_t v6 = INT64_C(1); v6 <= limit;) {
-                    if ((v0[((size_t)(v5) - 1) + (size_t)d0 * ((size_t)(v6) - 1)] != 0x0.0000000000000p-1022)) {
+                    if (v0[((size_t)(v5) - 1) + (size_t)d0 * ((size_t)(v6) - 1)] != 0x0.0000000000000p-1022) {
                         v3 = v6;
                         break;
                     }
@@ -1452,11 +1485,11 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
                     ++v6;
                 }
             }
-            if ((v3 > INT64_C(0))) {
+            if (v3 > INT64_C(0)) {
                 {
                     const int64_t limit = v3;
                     for (int64_t v7 = v2; v7 >= limit;) {
-                        if ((v0[((size_t)(v5) - 1) + (size_t)d0 * ((size_t)(v7) - 1)] != 0x0.0000000000000p-1022)) {
+                        if (v0[((size_t)(v5) - 1) + (size_t)d0 * ((size_t)(v7) - 1)] != 0x0.0000000000000p-1022) {
                             v1[((size_t)(v3) - 1)] = rmc_thin_solve_max((int64_t)v1[((size_t)(v3) - 1)], v7);
                             break;
                         }
@@ -1464,7 +1497,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
                         --v7;
                     }
                 }
-                if (((v3 == INT64_C(1)) && ((int64_t)v1[((size_t)(v3) - 1)] == v2))) {
+                if ((v3 == INT64_C(1)) && ((int64_t)v1[((size_t)(v3) - 1)] == v2)) {
                     break;
                 }
             }
@@ -1478,7 +1511,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
         const int64_t limit = v2;
         for (int64_t v8 = INT64_C(1); v8 <= limit;) {
             v4 = rmc_thin_solve_max(v4, (int64_t)v1[((size_t)(v8) - 1)]);
-            if ((v4 <= v8)) {
+            if (v4 <= v8) {
                 {
                     const int64_t limit = v8;
                     for (int64_t v9 = v3; v9 <= limit;) {
@@ -1529,7 +1562,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
     rmc_thin_solve_vec2 v5;
     rmc_thin_solve_vec3 v6;
     double v7;
-    if ((rmc_thin_solve_call_5(v2) && rmc_thin_solve_call_5(v3))) {
+    if (rmc_thin_solve_call_5(v2) && rmc_thin_solve_call_5(v3)) {
         v6 = rmc_thin_solve_vec3_make(v2, v3, rmc_thin_solve_call_3(scratch, d0, v0, v1, INT64_C(1)));
     } else {
         v7 = 0x0.0000000000000p-1022;
@@ -1542,7 +1575,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
             }
         }
         for (size_t i = 0; i < (size_t)INT64_C(3); ++i) v6.data[i] = 0x0.0000000000000p-1022;
-        if ((v7 > 0x0.0000000000000p-1022)) {
+        if (v7 > 0x0.0000000000000p-1022) {
             {
                 const int64_t limit = d0;
                 for (int64_t v9 = INT64_C(1); v9 <= limit;) {
@@ -1588,7 +1621,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
                         const int64_t limit = rmc_thin_solve_min(v9, (int64_t)v12[((size_t)(v15) - 1)]);
                         for (int64_t v16 = (v15 + INT64_C(1)); v16 <= limit;) {
                             v10 = rmc_thin_solve_call_14(scratch, d0, (v0 + (size_t)d0 * ((size_t)(v15) - 1)), (v0 + (size_t)d0 * ((size_t)(v16) - 1)), v2[((size_t)(v15) - 1)], v2[((size_t)(v16) - 1)], v3);
-                            if ((v10.data[((size_t)(INT64_C(2)) - 1)] != 0x0.0000000000000p-1022)) {
+                            if (v10.data[((size_t)(INT64_C(2)) - 1)] != 0x0.0000000000000p-1022) {
                                 {
                                     const int64_t limit = v8;
                                     for (int64_t v17 = INT64_C(1); v17 <= limit;) {
@@ -1667,7 +1700,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
     }
     if (v6) {
         v9 = rmc_thin_solve_call_9(scratch, d0, d1, v0, v5, v2);
-        if ((v9 > 0x1.0000000000000p0)) {
+        if (v9 > 0x1.0000000000000p0) {
             {
                 const int64_t limit = v8;
                 for (int64_t v13 = INT64_C(1); v13 <= limit;) {
@@ -1701,7 +1734,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
                 v5[((size_t)(v15) - 1)] = rmc_thin_solve_call_17(v10, v9);
                 if ((!rmc_thin_solve_call_4(v5[((size_t)(v15) - 1)]))) {
                     v6 = false;
-                } else if ((v5[((size_t)(v15) - 1)] != 0x0.0000000000000p-1022)) {
+                } else if (v5[((size_t)(v15) - 1)] != 0x0.0000000000000p-1022) {
                     {
                         const int64_t limit = v7;
                         for (int64_t v17 = INT64_C(1); v17 <= limit;) {
@@ -1710,7 +1743,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
                             ++v17;
                         }
                     }
-                } else if ((v10 != 0x0.0000000000000p-1022)) {
+                } else if (v10 != 0x0.0000000000000p-1022) {
                     {
                         const int64_t limit = v7;
                         for (int64_t v18 = INT64_C(1); v18 <= limit;) {
@@ -1758,7 +1791,7 @@ typedef struct { double* reals; size_t real_count; size_t* indices; size_t index
             const int64_t limit = d1;
             for (int64_t v7 = INT64_C(1); v7 <= limit;) {
                 v6 = rmc_thin_solve_call_20(v2[((size_t)(v7) - 1)], v1[((size_t)(v7) - 1)], v3);
-                if ((v6 != 0x0.0000000000000p-1022)) {
+                if (v6 != 0x0.0000000000000p-1022) {
                     {
                         const int64_t limit = d0;
                         for (int64_t v8 = INT64_C(1); v8 <= limit;) {
