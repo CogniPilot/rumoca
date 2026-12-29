@@ -90,16 +90,39 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
        and max(abs(axis-{0,1,0})) < 1e-12;
   end checkSVD;
 
+  function checkScaling
+    import S = Rumoca.LinearAlgebra.ColumnScaling;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real A[2,3] = [1e17,0,0;0,1,-1];
+    Real raised[2], shares[3], weighted[2,3], rhs[2], rcond, threshold;
+    Boolean changed;
+  algorithm
+    (raised,shares,weighted,changed) := S.weights(A,zeros(2,3),1.1102230246251565e-16);
+    rhs := S.correctionRhs({-1,x},raised);
+    ok := S.hasLowLines(A) and changed and raised[1] == 1 and raised[2] == 72057594037927936.0
+       and rhs[1] == 1 and rhs[2] == -x*raised[2] and weighted[2,3] == -raised[2];
+    (raised,shares,weighted,changed) := S.weights(A,fill(16.0,2,3),1.1102230246251565e-16);
+    (rcond,threshold) := S.conditioning(A,{1e16,1e12},1e-5);
+    ok := ok and not changed and min(raised) == 1 and max(raised) == 1
+       and min(shares) == 1 and max(shares) == 1 and max(abs(weighted-A)) == 0
+       and abs(rcond-1e-5) < 1e-18 and abs(threshold-3e-5) < 1e-18
+       and abs(S.correctionCutoff(A,{4,1},1e-5) - 1.2e-4) < 1e-18;
+  end checkScaling;
+
   parameter Real x = 2.0;
   Boolean luOK = checkPivotedLU(x);
   Boolean reductionOK = checkRowReduction(x);
   Boolean productsOK = checkProducts(x);
   Boolean qrOK = checkQR(x);
   Boolean svdOK = checkSVD(x);
+  Boolean scalingOK = checkScaling(x);
 equation
   assert(luOK, "Tied pivots, repeated right-hand sides and a singular matrix");
   assert(reductionOK, "Pivoted row reduction with simultaneous right-hand sides");
   assert(productsOK, "Ordered dot products, empty tails and column updates");
   assert(qrOK, "Tied pivot and diagonal magnitudes of tall and wide matrices");
   assert(svdOK, "Least squares, minimum norm, strict cutoff and a missing direction");
+  assert(scalingOK, "Column scale, current rounding bounds and rank thresholds");
 end ArrayKernelTests;

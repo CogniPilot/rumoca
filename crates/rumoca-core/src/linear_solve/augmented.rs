@@ -53,7 +53,7 @@ fn operation_3(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-pub(super) fn array_reduce_augmented(
+pub(crate) fn array_reduce_augmented(
     (d0, d1): (usize, usize),
     v0: &mut [f64],
 ) -> Option<bool> {

@@ -84,6 +84,7 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/reduceAugmented.mo",
         "LinearAlgebra/ColumnOperations.mo",
         "LinearAlgebra/ColumnQR.mo",
+        "LinearAlgebra/ColumnScaling.mo",
         "LinearAlgebra/ThinSVD.mo",
         "LinearAlgebra/Transformations.mo",
         "LinearAlgebra/factorDense.mo",
@@ -337,36 +338,7 @@ const FIXED_STEP: &[Entry<'static>] = &[
     ("endpoint", 2, 1, "{F.endpoint(x[1],x[2])}"),
 ];
 
-const TRANSFORMATIONS: &[Entry<'static>] = &[
-    (
-        "rank_threshold",
-        4,
-        1,
-        "{T.rankThreshold(x[1],x[2],x[3],x[4])}",
-    ),
-    (
-        "low_line",
-        2,
-        1,
-        "{if noEvent(T.lowLine(x[1],x[2])) then 1.0 else 0.0}",
-    ),
-    (
-        "line_scale",
-        3,
-        1,
-        "{T.lineScale(x[1],x[2],noEvent(x[3] > 0))}",
-    ),
-    ("remainder_floor", 1, 1, "{T.remainderFloor(x[1])}"),
-    ("scale_entry", 2, 1, "{T.scaleEntry(x[1],x[2])}"),
-    (
-        "prefer_pivot",
-        3,
-        1,
-        "{if noEvent(T.preferPivot(x[1],x[2],x[3] > 0)) then 1.0 else 0.0}",
-    ),
-    ("normalize", 2, 1, "{T.normalize(x[1],x[2])}"),
-    ("eliminate", 3, 1, "{T.eliminate(x[1],x[2],x[3])}"),
-];
+const TRANSFORMATIONS: &[Entry<'static>] = &[("remainder_floor", 1, 1, "{T.remainderFloor(x[1])}")];
 
 const LU2: &[Entry<'static>] = &[
     ("factor", 4, 5, "L.factor([x[1], x[2]; x[3], x[4]])"),
@@ -431,6 +403,52 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
         "leading_pivot",
     ),
     ("Rumoca.LinearAlgebra.ColumnQR.pivots", "qr_pivots"),
+    (
+        "Rumoca.LinearAlgebra.ColumnScaling.hasLowLines",
+        "has_low_lines",
+    ),
+    ("Rumoca.LinearAlgebra.ColumnScaling.weights", "weights"),
+    (
+        "Rumoca.LinearAlgebra.ColumnScaling.correctionRhs",
+        "correction_rhs",
+    ),
+    (
+        "Rumoca.LinearAlgebra.ColumnScaling.correctionCutoff",
+        "correction_cutoff",
+    ),
+    (
+        "Rumoca.LinearAlgebra.ColumnScaling.conditioning",
+        "conditioning",
+    ),
+    (
+        "Rumoca.LinearAlgebra.ColumnScaling.largestColumn",
+        "largest_column",
+    ),
+    ("Rumoca.LinearAlgebra.Transformations.lowLine", "low_line"),
+    (
+        "Rumoca.LinearAlgebra.Transformations.lineScale",
+        "line_scale",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Transformations.rankThreshold",
+        "rank_threshold",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Transformations.preferPivot",
+        "prefer_pivot",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Transformations.scaleEntry",
+        "scale_entry",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Transformations.eliminate",
+        "eliminate",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Transformations.normalize",
+        "normalize",
+    ),
     ("Rumoca.LinearAlgebra.ThinSVD.factorTall", "factor_tall"),
     ("Rumoca.LinearAlgebra.ThinSVD.solve", "solve_svd"),
     ("Rumoca.LinearAlgebra.ThinSVD.weakest", "weakest"),

@@ -3,8 +3,8 @@
 #[cfg(test)]
 mod tests;
 use crate::linalg::{
-    DenseMatrix, ThinSvd, dot, is_low, leading_pivot, line_scale, norm, normalize,
-    normalize_column, qr_pivots, rank_threshold, remainder_floor, scale_entry, subtract_multiple,
+    DenseMatrix, ThinSvd, arrays, dot, norm, normalize, normalize_column, qr_pivots,
+    rank_threshold, remainder_floor, scale_entry, subtract_multiple,
 };
 use crate::typed_program::ROUNDING_UNIT;
 
@@ -49,6 +49,8 @@ pub struct DenseStageMatrix {
     /// The part of the rank threshold each column is held to: a power of two,
     /// and one for every column but a proven low one.
     shares: Vec<f64>,
+    /// Present only when the current evidence supports scaling.
+    weighted: Option<DenseMatrix>,
 }
 
 impl DenseStageMatrix {
@@ -63,6 +65,7 @@ impl DenseStageMatrix {
             values: DenseMatrix::from_row_slice(rows, columns, values),
             raised: vec![1.0; rows],
             shares: vec![1.0; columns],
+            weighted: None,
         })
     }
 
@@ -71,10 +74,8 @@ impl DenseStageMatrix {
     /// line whether it is a small term or the rounding left where terms cancel;
     /// [`Self::weigh`] tells them apart.
     pub fn has_low_lines(&self) -> bool {
-        let whole = largest_column(&self.values);
-        (0..self.values.nrows()).any(|row| is_low(largest_in_row(&self.values, row), whole))
-            || (0..self.values.ncols())
-                .any(|column| is_low(norm(self.values.column(column)), whole))
+        arrays::array_has_low_lines(self.values.shape(), self.values.as_slice())
+            .expect("stage matrix has a checked shape")
     }
 
     /// Judge each low row and each low column by its own size instead of the
@@ -91,38 +92,22 @@ impl DenseStageMatrix {
         if errors.len() != rows * columns {
             return Err(DenseBasisError::Shape);
         }
-        let mut units = DenseMatrix::from_fn(rows, columns, |r, c| {
-            normalize(errors[r * columns + c], ROUNDING_UNIT)
-        });
-        let whole = largest_column(&self.values);
-        for row in 0..rows {
-            let size = largest_in_row(&self.values, row);
-            let own = size.max(largest_in_row(&units, row));
-            if is_low(size, whole) && own < whole {
-                self.raised[row] = line_scale(own, whole, true);
-                units
-                    .as_mut_slice()
-                    .chunks_exact_mut(rows)
-                    .for_each(|column| column[row] = scale_entry(column[row], self.raised[row]));
-            }
-        }
-        let weighed = self.raised_values();
-        let whole = largest_column(&weighed);
-        for (column, share) in self.shares.iter_mut().enumerate() {
-            let size = norm(weighed.column(column));
-            let own = size.max(norm(units.column(column)));
-            if is_low(size, whole) && own < whole {
-                *share = line_scale(own, whole, false);
-            }
-        }
+        let mut weighted = DenseMatrix::from_row_slice(rows, columns, errors);
+        let changed = arrays::array_weights(
+            self.values.shape(),
+            self.values.as_slice(),
+            weighted.as_mut_slice(),
+            ROUNDING_UNIT,
+            &mut self.raised,
+            &mut self.shares,
+        )
+        .ok_or(DenseBasisError::Shape)?;
+        self.weighted = changed.then_some(weighted);
         Ok(())
     }
 
-    /// The matrix with its low rows raised.
     fn raised_values(&self) -> DenseMatrix {
-        DenseMatrix::from_fn(self.values.nrows(), self.values.ncols(), |row, column| {
-            scale_entry(self.values[(row, column)], self.raised[row])
-        })
+        self.weighted.as_ref().unwrap_or(&self.values).clone()
     }
 
     /// Minimum-norm linear correction. Singular trial points are permitted here;
@@ -137,14 +122,17 @@ impl DenseStageMatrix {
         if self.values.nrows() == 0 || self.values.ncols() == 0 {
             return Ok(vec![0.; self.values.ncols()]);
         }
-        let weighed = residual
-            .iter()
-            .zip(&self.raised)
-            .map(|(residual, factor)| scale_entry(-residual, *factor))
-            .collect::<Vec<_>>();
+        let mut weighed = residual.to_vec();
+        arrays::array_correction_rhs(weighed.len(), &mut weighed, &self.raised)
+            .ok_or(DenseBasisError::Shape)?;
         let svd = ThinSvd::new(self.raised_values()).ok_or(DenseBasisError::Decomposition)?;
-        let largest = svd.singular_values().iter().copied().fold(0., f64::max);
-        let least = rank_threshold(&self.values, largest);
+        let least = arrays::array_correction_cutoff(
+            self.values.shape(),
+            self.values.as_slice(),
+            svd.singular_values(),
+            f64::EPSILON,
+        )
+        .ok_or(DenseBasisError::Shape)?;
         let step = svd
             .solve(&weighed, least)
             .ok_or(DenseBasisError::Decomposition)?;
@@ -185,10 +173,7 @@ impl DenseStageMatrix {
     }
 
     fn is_weighed(&self) -> bool {
-        self.raised
-            .iter()
-            .chain(&self.shares)
-            .any(|&own| own != 1.0)
+        self.weighted.is_some()
     }
 
     /// Reciprocal conditioning of the `dependent` columns of this stage,
@@ -221,32 +206,22 @@ impl DenseStageMatrix {
                 return Err(DenseBasisError::Shape);
             }
         }
-        let stage_scale = leading_pivot(&self.values);
         let block = DenseMatrix::from_fn(self.values.nrows(), dependent.len(), |r, c| {
             self.values[(r, dependent[c])]
         });
-        let smallest = qr_pivots(block).into_iter().fold(f64::INFINITY, f64::min);
-        let rcond = if stage_scale > 0.0 && smallest.is_finite() {
-            normalize(smallest, stage_scale)
-        } else {
-            0.0
-        };
+        let pivots = qr_pivots(block);
+        let (rcond, singular_threshold) = arrays::array_conditioning(
+            (self.values.nrows(), self.values.ncols(), pivots.len()),
+            self.values.as_slice(),
+            &pivots,
+            f64::EPSILON,
+        )
+        .ok_or(DenseBasisError::Shape)?;
         Ok(DependentConditioning {
             rcond,
-            singular_threshold: rank_threshold(&self.values, 1.0),
+            singular_threshold,
         })
     }
-}
-
-/// The norm of the largest column.
-fn largest_column(values: &DenseMatrix) -> f64 {
-    (0..values.ncols())
-        .map(|c| norm(values.column(c)))
-        .fold(0.0, f64::max)
-}
-
-fn largest_in_row(values: &DenseMatrix, row: usize) -> f64 {
-    values.row(row).map(f64::abs).fold(0.0, f64::max)
 }
 
 /// One way of telling a nonzero column remainder from rounding.
@@ -267,7 +242,9 @@ impl Ranking {
 
     /// Every column is held to its share of that size.
     fn by_shares(values: DenseMatrix, shares: &[f64]) -> Self {
-        let whole = rank_threshold(&values, largest_column(&values));
+        let largest = arrays::array_largest_column(values.shape(), values.as_slice())
+            .expect("matrix has a checked shape");
+        let whole = rank_threshold(&values, largest);
         Self {
             limits: shares
                 .iter()

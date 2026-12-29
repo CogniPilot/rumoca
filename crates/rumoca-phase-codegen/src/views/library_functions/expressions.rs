@@ -137,12 +137,13 @@ impl Value {
     }
 
     fn binary(self, operator: &OpBinary, rhs: Self, at: Span) -> Checked<Self> {
-        use OpBinary::{Add, And, Div, Eq, Ge, Gt, Le, Lt, Mul, Neq, Or, Sub};
+        use OpBinary::{Add, And, Div, Eq, Exp, Ge, Gt, Le, Lt, Mul, Neq, Or, Sub};
         let common = self.common(&rhs, at)?;
         let numeric = common != Scalar::Boolean;
         let (operand, result) = match operator {
             Add | Sub | Mul if numeric => (common, common),
             Div if numeric => (Scalar::Real, Scalar::Real),
+            Exp if numeric && rhs.scalar == Scalar::Real => (Scalar::Real, Scalar::Real),
             Lt | Le | Gt | Ge if numeric => (common, Scalar::Boolean),
             Eq | Neq => (common, Scalar::Boolean),
             And | Or if !numeric => (Scalar::Boolean, Scalar::Boolean),
@@ -413,7 +414,9 @@ impl Scope<'_, '_> {
                 }
                 (arg.scalar, vec![arg])
             }
-            (Builtin::Sqrt, [x]) => (Scalar::Real, vec![self.expr(x)?.expect(Scalar::Real, at)?]),
+            (Builtin::Sqrt | Builtin::Log | Builtin::Floor, [x]) => {
+                (Scalar::Real, vec![self.expr(x)?.expect(Scalar::Real, at)?])
+            }
             (Builtin::Div, [x, y]) => (
                 Scalar::Integer,
                 vec![

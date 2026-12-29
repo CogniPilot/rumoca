@@ -226,6 +226,20 @@ fn a_low_row_counts_once_its_rounding_error_is_bounded() {
 }
 
 #[test]
+fn replacing_error_evidence_revokes_previously_supported_scaling() {
+    let mut matrix = beside(1e17, [0., 1., -1.]);
+    let choices = [ColumnChoice::Eligible(0); 3];
+    matrix.weigh(&[0.; 6]).unwrap();
+    assert!(matrix.independent_columns(&choices).is_ok());
+    matrix.weigh(&[f64::INFINITY; 6]).unwrap();
+    assert!(!matrix.is_weighed());
+    assert_eq!(
+        matrix.independent_columns(&choices),
+        Err(DenseBasisError::Rank)
+    );
+}
+
+#[test]
 fn what_cancellation_leaves_is_no_constraint() {
     let choices = [ColumnChoice::Eligible(0); 3];
     // 1e-7 left of terms near 1e9, once with its bound and once with none.

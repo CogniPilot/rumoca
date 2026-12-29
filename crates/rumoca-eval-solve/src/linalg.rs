@@ -5,7 +5,7 @@
 // explicit assignments and fully parenthesized expression trees.
 #[allow(clippy::excessive_nesting, clippy::assign_op_pattern, clippy::double_parens)]
 #[rustfmt::skip]
-mod arrays;
+pub(crate) mod arrays;
 #[rustfmt::skip]
 mod kernels;
 mod lu;
@@ -135,11 +135,6 @@ impl IndexMut<(usize, usize)> for DenseMatrix {
     }
 }
 
-pub(crate) fn leading_pivot(matrix: &DenseMatrix) -> f64 {
-    arrays::array_leading_pivot(matrix.shape(), &matrix.values)
-        .expect("dense matrix has a checked shape")
-}
-
 pub(crate) fn qr_pivots(mut matrix: DenseMatrix) -> Vec<f64> {
     let mut diagonal = vec![0.0; matrix.rows.min(matrix.columns)];
     arrays::array_qr_pivots(matrix.shape(), &mut matrix.values, &mut diagonal)
@@ -158,13 +153,13 @@ pub(crate) fn norm(column: &[f64]) -> f64 {
 /// Partial pivoting for dense, sparse and rank-revealing kernels.
 #[inline]
 pub fn prefer_pivot(candidate: f64, current: f64, prefer_tie: bool) -> bool {
-    kernels::prefer_pivot([candidate, current, f64::from(prefer_tie)])[0] != 0.0
+    arrays::array_prefer_pivot(candidate, current, prefer_tie).expect("scalar pivot comparison")
 }
 
 /// Normalize an entry by a selected nonzero pivot or norm.
 #[inline]
 pub fn normalize(value: f64, divisor: f64) -> f64 {
-    kernels::normalize([value, divisor])[0]
+    arrays::array_normalize(value, divisor).expect("scalar normalization")
 }
 
 pub(crate) fn normalize_column(column: &mut [f64], divisor: f64) {
@@ -174,20 +169,13 @@ pub(crate) fn normalize_column(column: &mut [f64], divisor: f64) {
 
 #[inline]
 pub fn scale_entry(value: f64, weight: f64) -> f64 {
-    kernels::scale_entry([value, weight])[0]
+    arrays::array_scale_entry(value, weight).expect("scalar scale")
 }
 
 pub(crate) fn rank_threshold(matrix: &DenseMatrix, scale: f64) -> f64 {
     let (rows, columns) = matrix.shape();
-    kernels::rank_threshold([rows as f64, columns as f64, f64::EPSILON, scale])[0]
-}
-
-pub(crate) fn is_low(size: f64, whole: f64) -> bool {
-    kernels::low_line([size, whole])[0] != 0.
-}
-
-pub(crate) fn line_scale(own: f64, whole: f64, row: bool) -> f64 {
-    kernels::line_scale([own, whole, f64::from(row)])[0]
+    arrays::array_rank_threshold(rows as f64, columns as f64, f64::EPSILON, scale)
+        .expect("scalar rank threshold")
 }
 
 pub(crate) fn remainder_floor(largest: f64) -> f64 {
@@ -197,7 +185,7 @@ pub(crate) fn remainder_floor(largest: f64) -> f64 {
 /// One elimination step for both contiguous columns and sparse scatter.
 #[inline]
 pub fn eliminate(value: f64, factor: f64, pivot: f64) -> f64 {
-    kernels::eliminate([value, factor, pivot])[0]
+    arrays::array_eliminate(value, factor, pivot).expect("scalar elimination")
 }
 
 #[inline]

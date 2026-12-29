@@ -34,6 +34,8 @@ v{{ slot }}
 {%- set rhs = expr(op.right, f, functions) -%}
 {%- if ty == "Integer" -%}
 ({{ lhs }}).checked_{{ {"Add":"add","Sub":"sub","Mul":"mul"}[op.operator] }}({{ rhs }})?
+{%- elif op.operator == "Exp" -%}
+({{ lhs }}).powf({{ rhs }})
 {%- else -%}
 ({{ lhs }} {{ {"Add":"+","Sub":"-","Mul":"*","Div":"/","Eq":"==","Neq":"!=","Lt":"<","Le":"<=","Gt":">","Ge":">=","And":"&&","Or":"||"}[op.operator] }} {{ rhs }})
 {%- endif -%}
@@ -42,7 +44,8 @@ v{{ slot }}
 {%- macro intrinsic(op, ty, f, functions) -%}
 {%- set x = expr(op.args[0], f, functions) -%}
 {%- if op.function == "Abs" and ty == "Integer" -%}({{ x }}).checked_abs()?
-{%- elif op.function in ["Abs", "Sqrt"] -%}({{ x }}).{{ op.function|lower }}()
+{%- elif op.function in ["Abs", "Sqrt", "Floor"] -%}({{ x }}).{{ op.function|lower }}()
+{%- elif op.function == "Log" -%}({{ x }}).ln()
 {%- elif op.function == "Div" -%}({{ x }}).checked_div({{ expr(op.args[1], f, functions) }})?
 {%- elif op.function in ["Max", "Min"] -%}
 {%- set y = expr(op.args[1], f, functions) -%}
@@ -142,7 +145,7 @@ v{{ s.storage }}: {% if s.by_value %}{{ value_type(s) }}{% else %}&{% if s.reuse
 {%- macro procedure(f, functions) -%}
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-{% if f.export %}pub(super) {% endif %}fn {{ name(f) }}(
+{% if f.export %}pub(crate) {% endif %}fn {{ name(f) }}(
 {%- if f.dimensions == 1 %}
     d0: usize,
 {%- elif f.dimensions > 1 %}
