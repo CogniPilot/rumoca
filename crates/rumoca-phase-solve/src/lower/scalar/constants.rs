@@ -317,7 +317,7 @@ impl<'dae> ScalarSelector<'dae> {
             dae::PureBuiltin::Atan2 => {
                 let lhs = self.constant_real_inner(argument(0)?, scalar, reach, active)?;
                 let rhs = self.constant_real_inner(argument(1)?, scalar, reach, active)?;
-                Ok(lhs.atan2(rhs))
+                Ok(rumoca_core::real_math::atan2(lhs, rhs))
             }
             dae::PureBuiltin::Min | dae::PureBuiltin::Max if arguments.len() == 2 => {
                 let lhs = argument(0)?;
@@ -517,18 +517,18 @@ fn constant_unary_builtin(op: solve::UnaryOp, value: f64) -> f64 {
         solve::UnaryOp::Floor => value.floor(),
         solve::UnaryOp::Ceil => value.ceil(),
         solve::UnaryOp::Trunc => value.trunc(),
-        solve::UnaryOp::Sin => value.sin(),
-        solve::UnaryOp::Cos => value.cos(),
-        solve::UnaryOp::Tan => value.tan(),
-        solve::UnaryOp::Asin => value.asin(),
-        solve::UnaryOp::Acos => value.acos(),
-        solve::UnaryOp::Atan => value.atan(),
-        solve::UnaryOp::Sinh => value.sinh(),
-        solve::UnaryOp::Cosh => value.cosh(),
-        solve::UnaryOp::Tanh => value.tanh(),
-        solve::UnaryOp::Exp => value.exp(),
-        solve::UnaryOp::Log => value.ln(),
-        solve::UnaryOp::Log10 => value.log10(),
+        solve::UnaryOp::Sin => rumoca_core::real_math::sin(value),
+        solve::UnaryOp::Cos => rumoca_core::real_math::cos(value),
+        solve::UnaryOp::Tan => rumoca_core::real_math::tan(value),
+        solve::UnaryOp::Asin => rumoca_core::real_math::asin(value),
+        solve::UnaryOp::Acos => rumoca_core::real_math::acos(value),
+        solve::UnaryOp::Atan => rumoca_core::real_math::atan(value),
+        solve::UnaryOp::Sinh => rumoca_core::real_math::sinh(value),
+        solve::UnaryOp::Cosh => rumoca_core::real_math::cosh(value),
+        solve::UnaryOp::Tanh => rumoca_core::real_math::tanh(value),
+        solve::UnaryOp::Exp => rumoca_core::real_math::exp(value),
+        solve::UnaryOp::Log => rumoca_core::real_math::log(value),
+        solve::UnaryOp::Log10 => rumoca_core::real_math::log10(value),
     }
 }
 
@@ -565,7 +565,9 @@ fn constant_binary(
         dae::BinaryOperator::Divide | dae::BinaryOperator::ElementwiseDivide if rhs != 0.0 => {
             lhs / rhs
         }
-        dae::BinaryOperator::Power | dae::BinaryOperator::ElementwisePower => lhs.powf(rhs),
+        dae::BinaryOperator::Power | dae::BinaryOperator::ElementwisePower => {
+            rumoca_core::real_math::pow(lhs, rhs)
+        }
         // Relations and connectives carry Boolean truth as 0.0/1.0, exactly as
         // the emitted `Compare` and `Binary` ops do at run time.
         dae::BinaryOperator::Equal => f64::from(u8::from(lhs == rhs)),

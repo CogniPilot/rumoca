@@ -153,29 +153,29 @@ fn scalar_safe_math(name: &str, arguments: &[Value]) -> Result<Value, Evaluation
         "safe_ln" => Value::Real(if value.is_nan() {
             f64::NAN
         } else {
-            value.max(0.0).ln()
+            rumoca_core::real_math::log(value.max(0.0))
         }),
         "safe_lg" => Value::Real(if value.is_nan() {
             f64::NAN
         } else {
-            value.max(0.0).log10()
+            rumoca_core::real_math::log10(value.max(0.0))
         }),
         "safe_tan" => Value::Real(if value >= std::f64::consts::FRAC_PI_2 {
             f64::INFINITY
         } else if value <= -std::f64::consts::FRAC_PI_2 {
             f64::NEG_INFINITY
         } else {
-            value.tan()
+            rumoca_core::real_math::tan(value)
         }),
         "safe_asin" => Value::Real(if value.is_nan() {
             f64::NAN
         } else {
-            value.clamp(-1.0, 1.0).asin()
+            rumoca_core::real_math::asin(value.clamp(-1.0, 1.0))
         }),
         "safe_acos" => Value::Real(if value.is_nan() {
             f64::NAN
         } else {
-            value.clamp(-1.0, 1.0).acos()
+            rumoca_core::real_math::acos(value.clamp(-1.0, 1.0))
         }),
         _ => return Err(EvaluationError::UnsupportedBuiltin(name.to_owned())),
     })
@@ -195,18 +195,18 @@ fn scalar_unary_math(name: &str, arguments: &[Value]) -> Result<Value, Evaluatio
         "absolute" => value.abs(),
         "fractional" => value.fract(),
         "sqrt" => value.sqrt(),
-        "exp" => value.exp(),
-        "ln" => value.ln(),
-        "lg" => value.log10(),
-        "sin" => value.sin(),
-        "cos" => value.cos(),
-        "tan" => value.tan(),
-        "asin" => value.asin(),
-        "acos" => value.acos(),
-        "atan" => value.atan(),
-        "sinh" => value.sinh(),
-        "cosh" => value.cosh(),
-        "tanh" => value.tanh(),
+        "exp" => rumoca_core::real_math::exp(value),
+        "ln" => rumoca_core::real_math::log(value),
+        "lg" => rumoca_core::real_math::log10(value),
+        "sin" => rumoca_core::real_math::sin(value),
+        "cos" => rumoca_core::real_math::cos(value),
+        "tan" => rumoca_core::real_math::tan(value),
+        "asin" => rumoca_core::real_math::asin(value),
+        "acos" => rumoca_core::real_math::acos(value),
+        "atan" => rumoca_core::real_math::atan(value),
+        "sinh" => rumoca_core::real_math::sinh(value),
+        "cosh" => rumoca_core::real_math::cosh(value),
+        "tanh" => rumoca_core::real_math::tanh(value),
         _ => return Err(EvaluationError::UnsupportedBuiltin(name.to_owned())),
     }))
 }
@@ -219,7 +219,7 @@ fn scalar_binary_or_array(
     Ok(match name {
         "atan2" => {
             let (y, x) = builtin_real_pair(arguments)?;
-            Value::Real(y.atan2(x))
+            Value::Real(rumoca_core::real_math::atan2(y, x))
         }
         "min" => {
             let (a, b) = builtin_real_pair(arguments)?;

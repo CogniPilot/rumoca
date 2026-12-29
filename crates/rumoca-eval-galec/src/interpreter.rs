@@ -640,7 +640,9 @@ impl<'a> Evaluator<'a> {
             (Op::Sub, Value::Real(a), Value::Real(b)) => Ok(Value::Real(a - b)),
             (Op::Mul, Value::Real(a), Value::Real(b)) => Ok(Value::Real(a * b)),
             (Op::Div, Value::Real(a), Value::Real(b)) => Ok(Value::Real(a / b)),
-            (Op::Pow, Value::Real(a), Value::Real(b)) => Ok(Value::Real(a.powf(b))),
+            (Op::Pow, Value::Real(a), Value::Real(b)) => {
+                Ok(Value::Real(rumoca_core::real_math::pow(a, b)))
+            }
             (Op::And, Value::Boolean(a), Value::Boolean(b)) => Ok(Value::Boolean(a && b)),
             (Op::Or, Value::Boolean(a), Value::Boolean(b)) => Ok(Value::Boolean(a || b)),
             (op @ (Op::Lt | Op::Gt | Op::Le | Op::Ge | Op::Eq | Op::Ne), a, b) => {

@@ -194,7 +194,7 @@ fn compact_node_issues_one_map_and_matches_the_scalarized_product_bitwise() {
         // Row k: d/dy[k] = y[k+1] + exp(y[k]), d/dy[k+1] = y[k].
         let at = |row: usize, column: usize| f64::from_bits(got[row * STATES + column]);
         for k in 0..3 {
-            assert_eq!(at(k, k), y[k + 1] + y[k].exp());
+            assert_eq!(at(k, k), y[k + 1] + rumoca_core::real_math::exp(y[k]));
             assert_eq!(at(k, k + 1), y[k]);
         }
         assert_eq!(at(3, 3), y[0]);

@@ -132,7 +132,7 @@ pub fn eval_real<C: AstScalarContext>(
                 OpBinary::Sub | OpBinary::SubElem => Some(lhs - rhs),
                 OpBinary::Mul | OpBinary::MulElem => Some(lhs * rhs),
                 OpBinary::Div | OpBinary::DivElem => (rhs != 0.0).then_some(lhs / rhs),
-                OpBinary::Exp | OpBinary::ExpElem => Some(lhs.powf(rhs)),
+                OpBinary::Exp | OpBinary::ExpElem => Some(rumoca_core::real_math::pow(lhs, rhs)),
                 _ => None,
             }
             .filter(|value| value.is_finite())

@@ -33,11 +33,11 @@ impl UnitBodyQuaternion {
         let factor = if speed == 0.0 {
             0.0
         } else {
-            angle.sin() / speed
+            rumoca_core::real_math::sin(angle) / speed
         };
         let [x, y, z] = updated_body_omega.map(|w| w * factor);
         let [a, b, c, d] = self.components;
-        let w = angle.cos();
+        let w = rumoca_core::real_math::cos(angle);
         let mut components = [
             a * w - b * x - c * y - d * z,
             a * x + b * w + c * z - d * y,
@@ -69,7 +69,9 @@ impl UnitBodyQuaternion {
     }
 }
 fn norm(values: &[f64]) -> f64 {
-    values.iter().fold(0.0, |n, v| n.hypot(*v))
+    values
+        .iter()
+        .fold(0.0, |n, v| rumoca_core::real_math::hypot(n, *v))
 }
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [

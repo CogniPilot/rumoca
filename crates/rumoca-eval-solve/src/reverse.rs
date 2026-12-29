@@ -819,26 +819,26 @@ fn unary_derivative(op: UnaryOp, x: f64) -> f64 {
             }
         }
         UnaryOp::Sqrt => guarded(0.5 / x.sqrt()),
-        UnaryOp::Sin => x.cos(),
-        UnaryOp::Cos => -x.sin(),
+        UnaryOp::Sin => rumoca_core::real_math::cos(x),
+        UnaryOp::Cos => -rumoca_core::real_math::sin(x),
         // Finite for every finite `x`; NaN at a non-finite `x`, as at the
         // forward sites, which apply it to aggregates without a guard.
         UnaryOp::Tan => {
-            let c = x.cos();
+            let c = rumoca_core::real_math::cos(x);
             1.0 / (c * c)
         }
         UnaryOp::Asin => guarded(1.0 / (1.0 - x * x).sqrt()),
         UnaryOp::Acos => guarded(-1.0 / (1.0 - x * x).sqrt()),
         UnaryOp::Atan => 1.0 / (1.0 + x * x),
-        UnaryOp::Sinh => x.cosh(),
-        UnaryOp::Cosh => x.sinh(),
+        UnaryOp::Sinh => rumoca_core::real_math::cosh(x),
+        UnaryOp::Cosh => rumoca_core::real_math::sinh(x),
         // The forward rules divide by `cosh²`; `1 - tanh²` would round to
         // zero long before `cosh` overflows.
         UnaryOp::Tanh => {
-            let c = x.cosh();
+            let c = rumoca_core::real_math::cosh(x);
             1.0 / (c * c)
         }
-        UnaryOp::Exp => x.exp(),
+        UnaryOp::Exp => rumoca_core::real_math::exp(x),
         UnaryOp::Log => guarded(1.0 / x),
         UnaryOp::Log10 => guarded(1.0 / (x * std::f64::consts::LN_10)),
         UnaryOp::Sign | UnaryOp::Floor | UnaryOp::Ceil | UnaryOp::Trunc | UnaryOp::Not => 0.0,
@@ -857,9 +857,9 @@ fn binary_partials(op: BinaryOp, lhs: f64, rhs: f64) -> (f64, f64) {
         BinaryOp::Div => (guarded(1.0 / rhs), guarded(-lhs / (rhs * rhs))),
         // pow(l, r): ∂/∂l = r·l^(r-1); ∂/∂r = l^r·ln(l) (only for l > 0).
         BinaryOp::Pow => {
-            let dl = guarded(rhs * lhs.powf(rhs - 1.0));
+            let dl = guarded(rhs * rumoca_core::real_math::pow(lhs, rhs - 1.0));
             let dr = if lhs > 0.0 {
-                guarded(lhs.powf(rhs) * lhs.ln())
+                guarded(rumoca_core::real_math::pow(lhs, rhs) * rumoca_core::real_math::log(lhs))
             } else {
                 0.0
             };

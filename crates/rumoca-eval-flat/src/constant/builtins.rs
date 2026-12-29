@@ -49,7 +49,7 @@ pub(super) fn eval_builtin_within(
         "ceil" => eval_ceil(args, span),
 
         // Math functions (two arguments)
-        "atan2" => eval_math_2(args, f64::atan2, span),
+        "atan2" => eval_math_2(args, rumoca_core::real_math::atan2, span),
         "min" => eval_min_max(args, true, span),
         "max" => eval_min_max(args, false, span),
         "mod" => eval_mod(args, span),

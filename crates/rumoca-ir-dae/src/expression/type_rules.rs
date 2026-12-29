@@ -193,7 +193,9 @@ fn static_numeric_value(storage: &Storage, expression: u32) -> Option<f64> {
                 BinaryOperator::Divide | BinaryOperator::ElementwiseDivide if rhs != 0.0 => {
                     lhs / rhs
                 }
-                BinaryOperator::Power | BinaryOperator::ElementwisePower => lhs.powf(rhs),
+                BinaryOperator::Power | BinaryOperator::ElementwisePower => {
+                    rumoca_core::real_math::pow(lhs, rhs)
+                }
                 _ => return None,
             }
         }
