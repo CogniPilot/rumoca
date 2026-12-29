@@ -214,25 +214,29 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
   protected
     Real half = 0.7071067811865476;
     Real A[3,3] = [half,0,1;half,half,0;0,half,0];
-    Boolean initialSupport[3,3] = [true,false,true;true,true,false;false,true,false];
     Real work[3,3], plain[3];
-    Boolean support[3,3], free[3], finite, accepted;
+    Boolean free[3], finite, accepted;
     Real large[2,3] = [1e17,0,0;0,1,-1];
     Real weighted[2,3] = [1e17,0,0;0,1e17,-1e17];
     Real tied[2,3] = [x,x,0;0,0,1];
+    Integer directions[3,3];
   algorithm
-    // Subtracting the first direction introduces a nonzero row, making
-    // the second direction relevant to a previously disjoint column.
-    (work,support) := B.against(A,initialSupport,{1,2,0},2,3);
+    // Rebuild the seed on a new matrix. Subtracting the first direction
+    // introduces row one into the second direction and row two into the third.
+    directions := [1,0,0;2,0,0;2,0,0];
+    (directions,work,finite,accepted) := B.extendBasis(A,ones(3),{-1,-1,-1},directions,1e-15);
+    ok := finite and accepted and directions[2,1] == 1 and directions[3,1] == 2
+       and directions[1,2] == 2 and directions[2,2] == 1 and directions[3,2] == 3;
     plain := {1.0,0.0,0.0};
     for pass in 1:2 loop
       for j in 1:2 loop
-        plain := C.subtractMultiple(plain,C.dotFrom(A[:,j],plain,1),A[:,j]);
+        plain := C.subtractMultiple(plain,C.dotFrom(work[:,j],plain,1),work[:,j]);
       end for;
     end for;
-    ok := plain[3] <> 0.0;
+    plain := C.normalized(plain,C.normFrom(plain,1));
+    ok := ok and plain[3] <> 0.0 and directions[2,3] == 1 and directions[3,3] == 3;
     for i in 1:3 loop
-      ok := ok and work[i,3] == plain[i] and support[i,3];
+      ok := ok and work[i,3] == plain[i];
     end for;
     (free,finite,accepted) := B.independent(tied,tied,ones(3),{1,1,1},false);
     ok := ok and finite and accepted and free[1] and not free[2] and not free[3];

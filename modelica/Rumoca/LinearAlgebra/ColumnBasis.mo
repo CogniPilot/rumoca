@@ -6,30 +6,45 @@ package ColumnBasis "Choose independent columns by reorthogonalization and pivot
   import S = Rumoca.LinearAlgebra.ColumnScaling;
   import QR = Rumoca.LinearAlgebra.ColumnQR;
 
-  function project "Subtract a unit direction where the two supports intersect"
+protected
+  function subtractProjection "Remove the component along one accepted unit direction"
     input Real A[:,:];
-    input Boolean occupied[size(A,1),size(A,2)];
     input Integer direction;
     input Integer column;
     output Real work[size(A,1),size(A,2)];
-    output Boolean support[size(A,1),size(A,2)];
-    output Boolean overlap;
   protected
     Real coefficient;
   algorithm
     work := A;
+    coefficient := C.dotFrom(work[:,direction],work[:,column],1);
+    for i in 1:size(A,1) loop
+      work[i,column] := T.eliminate(work[i,column],coefficient,work[i,direction]);
+    end for;
+  end subtractProjection;
+
+  function project "Subtract a unit direction where the two supports intersect"
+    input Real A[:,:];
+    input Boolean occupied[size(A,1),size(A,2)];
+    input Integer direction;
+    input Integer first;
+    input Integer last;
+    input Integer column;
+    output Real work[size(A,1),size(A,2)];
+    output Boolean support[size(A,1),size(A,2)];
+    output Boolean overlap;
+  algorithm
+    work := A;
     support := occupied;
     overlap := false;
-    for i in 1:size(A,1) loop
+    for i in max(1,first):min(size(A,1),last) loop
       if support[i,column] and support[i,direction] then
         overlap := true;
         break;
       end if;
     end for;
     if overlap then
-      coefficient := C.dotFrom(work[:,direction],work[:,column],1);
-      for i in 1:size(A,1) loop
-        work[i,column] := T.eliminate(work[i,column],coefficient,work[i,direction]);
+      work := subtractProjection(work,direction,column);
+      for i in max(1,first):min(size(A,1),last) loop
         support[i,column] := support[i,column] or support[i,direction];
       end for;
     end if;
@@ -38,7 +53,7 @@ package ColumnBasis "Choose independent columns by reorthogonalization and pivot
   function against "Two ordered Gram-Schmidt passes against the chosen prefix"
     input Real A[:,:];
     input Boolean occupied[size(A,1),size(A,2)];
-    input Integer order[size(A,2)];
+    input Integer order[3,size(A,2)] "Column and first and last occupied rows for each accepted direction";
     input Integer count;
     input Integer column;
     output Real work[size(A,1),size(A,2)];
@@ -47,8 +62,8 @@ package ColumnBasis "Choose independent columns by reorthogonalization and pivot
     work := A;
     support := occupied;
     for pass in 1:2 loop
-      for k in 1:min(count,size(order,1)) loop
-        (work,support) := project(work,support,order[k],column);
+      for k in 1:min(count,size(order,2)) loop
+        (work,support) := project(work,support,order[1,k],order[2,k],order[3,k],column);
       end for;
     end for;
   end against;
@@ -56,19 +71,23 @@ package ColumnBasis "Choose independent columns by reorthogonalization and pivot
   function append "Normalize a direction only when its remainder clears its own limit"
     input Real A[:,:];
     input Boolean occupied[size(A,1),size(A,2)];
-    input Integer order[size(A,2)];
+    input Integer seed[3,size(A,2)];
     input Integer count;
     input Integer column;
     input Real limit;
     output Real work[size(A,1),size(A,2)];
     output Boolean support[size(A,1),size(A,2)];
+    output Integer order[3,size(A,2)];
     output Boolean finite;
     output Boolean accepted;
   protected
     Real length;
+    Integer first = size(A,1);
+    Integer last = 0;
   algorithm
     work := A;
     support := occupied;
+    order := seed;
     (work,support) := against(work,support,order,count,column);
     length := C.normFrom(work[:,column],1);
     finite := T.finite(length);
@@ -76,7 +95,16 @@ package ColumnBasis "Choose independent columns by reorthogonalization and pivot
     if accepted then
       for i in 1:size(A,1) loop
         work[i,column] := T.normalize(work[i,column],length);
+        if support[i,column] then
+          first := min(first,i);
+          last := i;
+        end if;
       end for;
+      // Only accepted directions have fixed support. Record its bounds after
+      // earlier projections have added any new rows.
+      order[1,count+1] := column;
+      order[2,count+1] := first;
+      order[3,count+1] := last;
     end if;
   end append;
 
@@ -106,13 +134,13 @@ package ColumnBasis "Choose independent columns by reorthogonalization and pivot
   function chooseGroup "Use the largest residuals in one priority group"
     input Real A[:,:];
     input Boolean occupied[size(A,1),size(A,2)];
-    input Integer seed[size(A,2)];
+    input Integer seed[3,size(A,2)];
     input Real limits[size(A,2)];
     input Integer policy[size(A,2)];
     input Integer priority;
     output Real work[size(A,1),size(A,2)];
     output Boolean support[size(A,1),size(A,2)];
-    output Integer order[size(A,2)];
+    output Integer order[3,size(A,2)];
     output Boolean finite;
     output Integer count;
   protected
@@ -134,11 +162,11 @@ package ColumnBasis "Choose independent columns by reorthogonalization and pivot
       available[j] := policy[j] == priority;
     end for;
     for k in 1:n loop
-      if order[k] == 0 then
+      if order[1,k] == 0 then
         break;
       end if;
       count := count + 1;
-      available[order[k]] := false;
+      available[order[1,k]] := false;
     end for;
     for j in 1:n loop
       if available[j] then
@@ -156,18 +184,18 @@ package ColumnBasis "Choose independent columns by reorthogonalization and pivot
         break;
       end if;
       available[column] := false;
-      (work,support,finite,accepted) := append(work,support,order,count,column,limits[column]);
+      (work,support,order,finite,accepted) := append(work,support,order,count,column,limits[column]);
       if not finite then
         break;
       end if;
       if accepted then
         count := count + 1;
-        order[count] := column;
         for j in 1:n loop
           if available[j] then
-            (work,support,overlap) := project(work,support,column,j);
+            (work,support,overlap) := project(work,support,column,order[2,count],order[3,count],j);
             if overlap then
-              (work,support) := project(work,support,column,j);
+              // The first pass already took the union with this direction.
+              work := subtractProjection(work,column,j);
               lengths[j] := C.normFrom(work[:,j],1);
             end if;
           end if;
@@ -189,13 +217,14 @@ package ColumnBasis "Choose independent columns by reorthogonalization and pivot
     end for;
   end nextGroup;
 
+public
   function extendBasis "Rebuild the prefix, take required columns, then exhaust priority groups"
     input Real A[:,:];
     input Real shares[size(A,2)];
     input Integer policy[size(A,2)] "Negative required, zero excluded, positive priorities taken in ascending order";
-    input Integer seed[size(A,2)] "Previously chosen columns, padded on the right with zeros";
+    input Integer seed[3,size(A,2)] "Chosen columns in the first row, padded with zeros. Recompute all bounds";
     input Real epsilon;
-    output Integer order[size(A,2)];
+    output Integer order[3,size(A,2)] "Column number and first and last occupied rows in acceptance order";
     output Real work[size(A,1),size(A,2)];
     output Boolean finite;
     output Boolean accepted;
@@ -226,7 +255,7 @@ package ColumnBasis "Choose independent columns by reorthogonalization and pivot
     accepted := m <= n;
     count := 0;
     for k in 1:n loop
-      column := order[k];
+      column := order[1,k];
       if column == 0 or not accepted then
         break;
       end if;
@@ -238,7 +267,7 @@ package ColumnBasis "Choose independent columns by reorthogonalization and pivot
         accepted := false;
         break;
       end if;
-      (work,support,finite,accepted) := append(work,support,order,count,column,limits[column]);
+      (work,support,order,finite,accepted) := append(work,support,order,count,column,limits[column]);
       if accepted then
         count := count + 1;
         chosen[column] := true;
@@ -249,10 +278,9 @@ package ColumnBasis "Choose independent columns by reorthogonalization and pivot
         break;
       end if;
       if policy[j] < 0 and not chosen[j] then
-        (work,support,finite,accepted) := append(work,support,order,count,j,limits[j]);
+        (work,support,order,finite,accepted) := append(work,support,order,count,j,limits[j]);
         if accepted then
           count := count + 1;
-          order[count] := j;
         end if;
       end if;
     end for;
@@ -272,15 +300,15 @@ package ColumnBasis "Choose independent columns by reorthogonalization and pivot
   end extendBasis;
 
   function freeColumns "Columns outside the ordered prefix, in declaration order"
-    input Integer order[:];
-    output Boolean free[size(order,1)];
+    input Integer order[3,:];
+    output Boolean free[size(order,2)];
   algorithm
-    free := fill(true,size(order,1));
-    for k in 1:size(order,1) loop
-      if order[k] == 0 then
+    free := fill(true,size(order,2));
+    for k in 1:size(order,2) loop
+      if order[1,k] == 0 then
         break;
       end if;
-      free[order[k]] := false;
+      free[order[1,k]] := false;
     end for;
   end freeColumns;
 
@@ -334,11 +362,11 @@ package ColumnBasis "Choose independent columns by reorthogonalization and pivot
     output Boolean accepted;
   protected
     Real epsilon = 2.220446049250313e-16;
-    Integer order[size(A,2)];
+    Integer order[3,size(A,2)];
     Real unit[size(A,2)];
     Real work[size(A,1),size(A,2)];
   algorithm
-    order := fill(0,size(A,2));
+    order := fill(0,3,size(A,2));
     unit := fill(1.0,size(A,2));
     (order,work,finite,accepted) := extendBasis(A,unit,policy,order,epsilon);
     free := freeColumns(order);
