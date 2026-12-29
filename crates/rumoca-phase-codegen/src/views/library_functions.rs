@@ -183,6 +183,7 @@ enum ExtentOp {
     Add,
     Sub,
     Mul,
+    Div,
     Min,
 }
 

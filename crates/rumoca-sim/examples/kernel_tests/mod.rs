@@ -53,16 +53,16 @@ fn one_specialization_cannot_prove_two_independent_axes_equal() {
 #[test]
 fn derived_extents_bind_to_their_formal_input_and_use_checked_integer_arithmetic() {
     let source = "function expand
-        input Real a[:]; output Real y[2*(size(a,1)-1)+1];
-      algorithm y := fill(a[1],2*(size(a,1)-1)+1); end expand;
+        input Real a[:]; output Real y[2*(size(a,1)-1)+div(size(a,1),2)];
+      algorithm y := fill(a[1],size(y,1)); end expand;
       function transform
-        input Real a[:]; input Real b[:]; output Real z[2*(size(a,1)-1)+1];
+        input Real a[:]; input Real b[:]; output Real z[2*(size(a,1)-1)+div(size(a,1),2)];
       algorithm z := expand(a); end transform;
       model Probe input Real a[3], b[3]; Real z[5] = transform(a,b); end Probe;";
     let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
     let model = flat(source);
     let code = render_library_functions(&model, &[("transform", "test")], &[], template).unwrap();
-    for operation in ["checked_sub", "checked_mul", "checked_add"] {
+    for operation in ["checked_sub", "checked_mul", "checked_add", "checked_div"] {
         assert!(code.contains(operation), "missing {operation} in {code}");
     }
     refused(

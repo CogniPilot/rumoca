@@ -270,6 +270,11 @@ impl Scope<'_, '_> {
                 args,
                 ..
             } if args.len() == 2 => binary(ExtentOp::Min, &args[0], &args[1]),
+            Expr::BuiltinCall {
+                function: Builtin::Div,
+                args,
+                ..
+            } if args.len() == 2 => binary(ExtentOp::Div, &args[0], &args[1]),
             Expr::Binary { op, lhs, rhs, .. } => {
                 let op = match op {
                     OpBinary::Add => ExtentOp::Add,
