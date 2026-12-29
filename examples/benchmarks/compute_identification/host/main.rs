@@ -4,6 +4,7 @@
 //! Offline experiment driver built by cargo xtask compute.
 
 mod comparison;
+mod composition;
 mod contrast_batch;
 mod data;
 mod design;
@@ -21,6 +22,7 @@ mod probe;
 mod regression;
 mod residual_batch;
 mod scores;
+mod sensitivity;
 mod shortlist;
 #[cfg(test)]
 mod tests;
@@ -41,6 +43,16 @@ fn main() -> Result<()> {
         _ => return Err("expected validate or test".into()),
     };
     let diagnostics = args.next_if(|s| s == "--diagnostics").is_some();
+    let limit = if args.next_if(|s| s == "--map-shortlist").is_some() {
+        let n = args
+            .next()
+            .ok_or("missing shortlist size")?
+            .into_string()
+            .map_err(|_| "invalid shortlist size")?;
+        Some(n.parse::<usize>()?)
+    } else {
+        None
+    };
     let training = PathBuf::from(args.next().ok_or("expected acquisition")?);
     let device = Machine::read(&training)?;
     let first = model::cases(&device, &training, false)?;
@@ -51,6 +63,14 @@ fn main() -> Result<()> {
     if diagnostics {
         validation::run(&first)?;
         diagnostics::run(&device, &first)?;
+        sensitivity::validate(
+            &device,
+            &model,
+            &first,
+            data::Split::Validation,
+            "sensitivity.tsv",
+        )?;
+        composition::report(&device, &model, &first[0].layouts)?;
     }
     let mut report = scores::Report::start()?;
     let selected = report.scores(0, &model, &first)?;
@@ -63,12 +83,21 @@ fn main() -> Result<()> {
         layout.lanes, layout.threads
     )?;
     model.save(&mut out)?;
-    pricing::emit(&device, &model, selected, &first[0].layouts)?;
+    pricing::emit(&device, &model, selected, &first[0].layouts, limit)?;
     println!("Selected {selected:?} on validation. Fixed schedule: {layout:?}");
     let mut paired = File::create_new("paired.tsv")?;
     writeln!(paired, "{}", comparison::HEADER)?;
     if test {
         let cases = model::cases(&device, &training, true)?;
+        if diagnostics {
+            sensitivity::validate(
+                &device,
+                &model,
+                &cases,
+                data::Split::Test,
+                "sensitivity-test.tsv",
+            )?;
+        }
         report.scores(1, &model, &cases)?;
         comparison::paired(1, &model, &cases, &mut paired)?;
     }

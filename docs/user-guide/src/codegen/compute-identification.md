@@ -84,6 +84,39 @@ Recompute the table after changing the graph, batch width or device.
 Measure the resulting program and check its outputs before using the
 schedule. The probe does not time the full robot or its policy update.
 
+### Use timing sensitivities to narrow the search
+
+The default fit prices every candidate layout. To check whether a
+shortlist is useful on a new GPU, rerun the RowPipeline example
+in a fresh directory.
+
+```bash
+cargo xtask compute fit --input "$out/gpu" --output "$out/short" \
+  --compiler "$RUMOCA" --modelica "$graph" --worlds 64 \
+  --diagnostics --map-shortlist 3
+```
+
+For each eligible map this retains the baseline and proposes up to two
+other layouts. The proposals use a timing gradient evaluated at the
+baseline. The predictor then evaluates each retained layout at its own
+thread count, occupancy and tail length. The selected layout always
+has integer launch dimensions. A smaller list can miss a good layout
+near an occupancy change.
+
+* Compare `measured_ns / best_ns` by budget in `sensitivity.tsv`. With
+  `--test` the separate test workloads appear in `sensitivity-test.tsv`.
+  `search_ns` times ranking and scoring after the hardware descriptions
+  for all candidates are available.
+* In `map-sensitivity.tsv`, a negative `slope_ns` predicts a saving for
+  the whole composition. Compare it with `change_ns`, the change after
+  repricing all uses of the map and rescheduling. Both are estimates.
+* `map-weights.tsv` gives the estimated duration's sensitivity to each
+  fitted coefficient. The hybrid model exposes a separate residual head.
+
+These files cover the compiler's eligible pointwise maps and their
+single-stream compositions. A fixed layout requires no search. A raw
+timing table has no fitted gradient. Keep the full search for that case.
+
 ## Choose forward or reverse differentiation
 
 A loss gradient is a vector–Jacobian product (VJP) with a scalar seed of

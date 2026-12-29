@@ -178,6 +178,41 @@ estimate the cost of a switch.
   cost graph. Neither study establishes accuracy for contact dynamics on
   an RTX 3090.
 
+### Differentiate the fitted model and keep legal candidates
+
+The map experiment uses a local approximation to screen a finite set.
+Given a legal baseline and an alternative, compute the hardware descriptors
+for both, including the discrete effects of partial waves and occupancy
+limits. Dot the duration gradient at the baseline with the descriptor
+difference. The derivative is with respect to the continuous inputs to
+the timing model. It makes no smoothness assumption about CUDA's integer
+launch decisions. Retain the baseline and reprice every short-listed
+layout using the full predictor. Following the candidate search in
+[Felix](https://doi.org/10.1145/3620666.3651348), keep several proposals
+alive. In particular, keep each original layout index paired with its
+own cost through [sorting and feasibility filtering](https://github.com/uiuc-arc/felix/blob/4a0002258941f9c4ddcc8d0717badf27207f450c/python/tvm/felix/optim.py#L352-L381).
+
+The compiler emits derivatives of the Modelica feature and prediction
+functions. Rust connects their pullbacks to the resource schedule.
+For a composition, seed each invocation with the derivative of the
+makespan with respect to that invocation's price. Sum the seeds for
+a shared family before propagating through its predictor. For the hybrid
+include the path from the correction through the calibrated baseline.
+The reported slopes use unrounded durations. The rescheduled comparison
+rounds to nanoseconds and reruns the schedule with the changed family
+price. Ties can change the active path. Test the effects of a discrete
+choice by repricing the actual graph.
+
+On one RTX 3090 recording with 120 held-out pointwise workloads, screening
+to three of eleven choices matched the full parametric predictor's choice
+in 116 cases. The geometric mean measured slowdown relative to the best
+timed layout was 1.0152 versus 1.0150 for all eleven. For the hybrid the
+choices matched in 103 cases, with slowdowns of 1.0130 and 1.0132.
+These differences are too small to establish a model ranking. Report the
+time to build all hardware descriptions separately from screening. The
+forward and reverse checks in the generated host also compare with centered
+finite differences away from branch boundaries.
+
 ### What to test
 
 For a fixed order, seed each group's duration with its

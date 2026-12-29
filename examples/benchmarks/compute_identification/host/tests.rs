@@ -91,3 +91,106 @@ fn calibration_changes_the_basis_and_preserves_both_controls() {
     assert!(x[28] > 0.);
     assert_eq!(plain[28], 0.);
 }
+
+#[test]
+fn signed_feature_folds_obey_the_adjoint_identity() {
+    let probe = Probe::new(4096, 96, 128);
+    let projection = initialize_fit::apply(1.).unwrap().0.try_into().unwrap();
+    let dx = std::array::from_fn(|i| (i as f64).sin());
+    let du = std::array::from_fn(|i| (i as f64).cos());
+    let seed = std::array::from_fn(|i| (0.36 * i as f64).cos());
+    let issue = probe.get("issueNs");
+    let memory = probe.get("memoryNs");
+    let dependency = probe.get("dependencyNs");
+    let (_, _, _, shape_bar, _, _, _, _, proj_bar, _) = features::reverse::apply(
+        probe.slot("shape"),
+        issue,
+        memory,
+        dependency,
+        1000.,
+        &projection,
+        probe.slot("service"),
+        &[0.; 32],
+        &seed,
+        0.,
+    )
+    .unwrap();
+    let (_, _, _, tangent, _, _) = features::forward::apply(
+        probe.slot("shape"),
+        &dx,
+        issue,
+        0.,
+        memory,
+        0.,
+        dependency,
+        0.,
+        1000.,
+        0.,
+        &projection,
+        &du,
+        probe.slot("service"),
+        &[0.; 11],
+    )
+    .unwrap();
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    let lhs = dot(&seed, &tangent);
+    let rhs = dot(&shape_bar, &dx) + dot(&proj_bar, &du);
+    assert!(lhs.abs() > 1e-8);
+    assert!((lhs - rhs).abs() < 1e-11);
+}
+
+#[test]
+fn composed_cost_pullback_matches_independent_perturbations() {
+    use super::{
+        model::{Method, Predictors, Service},
+        regression::Fit,
+        sensitivity::Derivative,
+    };
+
+    let fit = Fit {
+        weights: std::array::from_fn(|i| (i as f64).cos() * 0.05),
+    };
+    let model = Predictors {
+        analytic: fit.clone(),
+        neural: fit.clone(),
+        hybrid: fit,
+        fixed: 0,
+    };
+    let projection = initialize_fit::apply(1.).unwrap().0.try_into().unwrap();
+    let point = Service {
+        shape: std::array::from_fn(|i| (i as f64).sin()),
+        time: [650., 200., 770., 1000.],
+        projection: &projection,
+        service: [
+            1750., 1900., 1200., 190., 250., 130., 90., 0.4, 0.5, 0.2, 1.,
+        ],
+        raw: 1800.,
+    };
+    let seed = -0.81;
+    for method in [Method::Parametric, Method::Neural, Method::Hybrid] {
+        let estimate = |p: &Service<'_>| model.estimate(method, &p.basis().unwrap()).unwrap();
+        let pb = Derivative::at(&model, method, &point, seed).unwrap();
+        assert_eq!(pb.value.to_bits(), estimate(&point).to_bits());
+        for i in 0..27 {
+            let offset = |step: f64| {
+                let mut p = point.clone();
+                let x = p
+                    .shape
+                    .iter_mut()
+                    .chain(&mut p.time)
+                    .chain(&mut p.service)
+                    .nth(i)
+                    .unwrap();
+                *x += step * x.abs().max(1.);
+                p
+            };
+            let h = 1e-5;
+            let fd = seed * (estimate(&offset(h)) - estimate(&offset(-h))) / (2. * h);
+            let adjoint = pb.toward(&point, &offset(1.)).unwrap();
+            assert!(
+                (fd - adjoint).abs() < 1e-6 * adjoint.abs().max(1.),
+                "{method:?} {i}: {fd} {adjoint}"
+            );
+        }
+    }
+}
