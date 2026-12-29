@@ -27,6 +27,18 @@ fn column_major_storage_and_row_input_have_the_same_coordinates() {
 }
 
 #[test]
+fn column_procedures_refuse_inconsistent_shapes_before_writing() {
+    let mut data = [3.0; 6];
+    let mut diagonal = [1.0; 3];
+    assert!(arrays::array_qr_pivots(3, 2, &mut data, &mut diagonal).is_none());
+    assert!(arrays::array_qr_pivots(usize::MAX, 2, &mut data, &mut diagonal).is_none());
+    assert!(arrays::array_dot_from(3, &diagonal, &data, 1).is_none());
+    assert!(arrays::array_multiply(3, 2, &data, &[2.0], &mut diagonal).is_none());
+    assert_eq!(data, [3.0; 6]);
+    assert_eq!(diagonal, [1.0; 3]);
+}
+
+#[test]
 fn generated_column_lu_refuses_bad_lengths_and_out_of_bounds_pivots() {
     assert_eq!(arrays::array_factor(usize::MAX, &mut [], &mut []), None);
     assert_eq!(arrays::array_factor(2, &mut [0.; 3], &mut [0; 2]), None);

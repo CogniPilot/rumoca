@@ -81,6 +81,8 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/package.mo",
         "LinearAlgebra/LU2.mo",
         "LinearAlgebra/ColumnLU.mo",
+        "LinearAlgebra/ColumnOperations.mo",
+        "LinearAlgebra/ColumnQR.mo",
         "LinearAlgebra/Transformations.mo",
         "LinearAlgebra/factorDense.mo",
         "LinearAlgebra/solveFactoredDense.mo",
@@ -362,7 +364,6 @@ const TRANSFORMATIONS: &[Entry<'static>] = &[
     ),
     ("normalize", 2, 1, "{T.normalize(x[1],x[2])}"),
     ("accumulate", 3, 1, "{T.accumulate(x[1],x[2],x[3])}"),
-    ("finish_dot", 8, 1, "{T.finishDot(x)}"),
     ("extend_norm", 2, 1, "{T.extendNorm(x[1],x[2])}"),
     (
         "gram_step",
@@ -378,9 +379,6 @@ const TRANSFORMATIONS: &[Entry<'static>] = &[
         "T.jacobiRotation(x[1],x[2],x[3],x[4])",
     ),
     ("rotate_pair", 4, 2, "T.rotatePair({x[1],x[2]},{x[3],x[4]})"),
-    ("householder", 2, 2, "T.householder(x[1],x[2])"),
-    ("reflector", 2, 2, "T.reflector(x[1],x[2])"),
-    ("reflect", 4, 1, "{T.reflect(x[1],x[2],{x[3],x[4]})}"),
     ("inverse_weight", 3, 1, "{T.inverseWeight(x[1],x[2],x[3])}"),
     ("eliminate", 3, 1, "{T.eliminate(x[1],x[2],x[3])}"),
 ];
@@ -440,6 +438,25 @@ fn arrays(compiler: &mut Session) -> String {
         &[
             ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
             ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
+            ("Rumoca.LinearAlgebra.ColumnOperations.dotFrom", "dot_from"),
+            (
+                "Rumoca.LinearAlgebra.ColumnOperations.normFrom",
+                "norm_from",
+            ),
+            ("Rumoca.LinearAlgebra.ColumnOperations.multiply", "multiply"),
+            (
+                "Rumoca.LinearAlgebra.ColumnOperations.normalized",
+                "normalized",
+            ),
+            (
+                "Rumoca.LinearAlgebra.ColumnOperations.subtractMultiple",
+                "subtract_multiple",
+            ),
+            (
+                "Rumoca.LinearAlgebra.ColumnQR.leadingPivot",
+                "leading_pivot",
+            ),
+            ("Rumoca.LinearAlgebra.ColumnQR.pivots", "qr_pivots"),
         ],
         template,
     )

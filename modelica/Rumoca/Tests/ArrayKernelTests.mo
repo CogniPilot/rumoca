@@ -21,7 +21,44 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
     end if;
   end checkPivotedLU;
 
+  function checkProducts
+    import C = Rumoca.LinearAlgebra.ColumnOperations;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real a[10] = {1e16,1.0,-1e16,1.0,-1e16,1.0,1e16,1.0,5.0,7.0};
+    Real b[10] = fill(1.0,10);
+    Real vector[3];
+  algorithm
+    vector := C.multiply([x,1; -1,0; 0,1],{3,1});
+    vector := C.subtractMultiple(vector,1.0,{1,-1,1});
+    vector := C.normalized(vector,x);
+    ok := C.dotFrom(a,b,1) == 16.0 and C.dotFrom(a,b,9) == 12.0
+       and C.dotFrom(a,b,11) == 0.0 and C.normFrom({x,3,4},2) == 5
+       and max(abs(vector-{3,-1,0})) < 1e-12;
+  end checkProducts;
+
+  function checkQR
+    import QR = Rumoca.LinearAlgebra.ColumnQR;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real A[4,3] = [x,0,0;0,0,-4;0,3,0;0,0,0];
+    Real B[2,3] = [0,1,0;-x,0,x];
+    Real tall[3], wide[2], work[4,3], other[2,3];
+  algorithm
+    (tall,work) := QR.pivots(A);
+    (wide,other) := QR.pivots(B);
+    ok := QR.pivotColumn(B,1) == 1 and QR.leadingPivot(A) == tall[1]
+       and max(abs(tall-{4,3,2})) < 1e-12 and max(abs(wide-{2,1})) < 1e-12;
+  end checkQR;
+
   parameter Real x = 2.0;
+  Boolean luOK = checkPivotedLU(x);
+  Boolean productsOK = checkProducts(x);
+  Boolean qrOK = checkQR(x);
 equation
-  assert(checkPivotedLU(x), "Tied pivots, repeated right-hand sides and a singular matrix");
+  assert(luOK, "Tied pivots, repeated right-hand sides and a singular matrix");
+  assert(productsOK, "Ordered dot products, empty tails and column updates");
+  assert(qrOK, "Tied pivot and diagonal magnitudes of tall and wide matrices");
 end ArrayKernelTests;

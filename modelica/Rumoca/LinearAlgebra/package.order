@@ -8,6 +8,8 @@ contractionResidual
 FusedProducts
 ColumnCholesky
 ColumnLU
+ColumnOperations
+ColumnQR
 LU2
 Transformations
 factorDense

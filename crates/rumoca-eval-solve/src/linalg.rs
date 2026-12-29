@@ -1,14 +1,14 @@
 //! Dense numerical workspaces shared by basis selection and linked projection.
 //! The model supplies shape, sparsity, rank policy and any scaling.
 
-// SPEC_0021: Exception - generated loops preserve the Modelica library's control flow.
-#[allow(clippy::excessive_nesting)]
+// SPEC_0021: Exception - generated statements retain Modelica control flow,
+// explicit assignments and fully parenthesized expression trees.
+#[allow(clippy::excessive_nesting, clippy::assign_op_pattern, clippy::double_parens)]
 #[rustfmt::skip]
 mod arrays;
 #[rustfmt::skip]
 mod kernels;
 mod lu;
-mod qr;
 mod svd;
 #[cfg(test)]
 mod tests;
@@ -16,7 +16,6 @@ mod tests;
 use std::ops::{Index, IndexMut};
 
 pub use lu::DenseLu;
-pub(crate) use qr::{leading_pivot, qr_pivots};
 pub use svd::ThinSvd;
 
 /// Column-major coefficients. The shape and storage length are fixed together.
@@ -113,13 +112,9 @@ impl DenseMatrix {
     }
 
     pub fn mul_vector(&self, vector: &[f64]) -> Vec<f64> {
-        assert_eq!(self.columns, vector.len());
         let mut result = vec![0.0; self.rows];
-        for (column, &factor) in vector.iter().enumerate() {
-            for (out, &coefficient) in result.iter_mut().zip(self.column(column)) {
-                *out = accumulate(*out, coefficient, factor);
-            }
-        }
+        arrays::array_multiply(self.rows, self.columns, &self.values, vector, &mut result)
+            .expect("matrix columns and vector length agree");
         result
     }
 
@@ -149,27 +144,29 @@ impl IndexMut<(usize, usize)> for DenseMatrix {
     }
 }
 
-/// Match the reduction order of the FMI chart conditioning kernel, including
-/// the trailing entries following the last complete group of eight.
+pub(crate) fn leading_pivot(matrix: &DenseMatrix) -> f64 {
+    arrays::array_leading_pivot(matrix.rows, matrix.columns, &matrix.values)
+        .expect("dense matrix has a checked shape")
+}
+
+pub(crate) fn qr_pivots(mut matrix: DenseMatrix) -> Vec<f64> {
+    let mut diagonal = vec![0.0; matrix.rows.min(matrix.columns)];
+    arrays::array_qr_pivots(
+        matrix.rows,
+        matrix.columns,
+        &mut matrix.values,
+        &mut diagonal,
+    )
+    .expect("QR workspace covers the diagonal of the matrix");
+    diagonal
+}
+
 pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    let (a, a_tail) = a.as_chunks::<8>();
-    let (b, b_tail) = b.as_chunks::<8>();
-    let mut sums = [0.0; 8];
-    for (a, b) in a.iter().zip(b) {
-        for i in 0..8 {
-            sums[i] = accumulate(sums[i], a[i], b[i]);
-        }
-    }
-    let [total] = kernels::finish_dot(sums);
-    a_tail
-        .iter()
-        .zip(b_tail)
-        .fold(total, |sum, (&a, &b)| accumulate(sum, a, b))
+    arrays::array_dot_from(a.len(), a, b, 1).expect("dot product columns have equal lengths")
 }
 
 pub(crate) fn norm(column: &[f64]) -> f64 {
-    dot(column, column).sqrt()
+    arrays::array_norm_from(column.len(), column, 1).expect("norm uses the full column")
 }
 
 #[inline]
@@ -190,9 +187,8 @@ pub fn normalize(value: f64, divisor: f64) -> f64 {
 }
 
 pub(crate) fn normalize_column(column: &mut [f64], divisor: f64) {
-    for value in column {
-        *value = normalize(*value, divisor);
-    }
+    arrays::array_normalized(column.len(), column, divisor)
+        .expect("normalization uses the full column")
 }
 
 #[inline]
@@ -225,8 +221,6 @@ pub fn eliminate(value: f64, factor: f64, pivot: f64) -> f64 {
 
 #[inline]
 pub(crate) fn subtract_multiple(target: &mut [f64], factor: f64, source: &[f64]) {
-    assert_eq!(target.len(), source.len());
-    for (value, &pivot) in target.iter_mut().zip(source) {
-        *value = eliminate(*value, factor, pivot);
-    }
+    arrays::array_subtract_multiple(target.len(), target, factor, source)
+        .expect("column update operands have equal lengths")
 }
