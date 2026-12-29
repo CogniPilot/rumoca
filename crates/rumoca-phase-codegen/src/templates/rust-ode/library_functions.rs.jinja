@@ -1,0 +1,150 @@
+{#- Standalone array functions. An array's length is checked once on entry.
+    Modelica indices are one-based. For a checked shape, the column-major
+    offset of a checked index tuple cannot overflow. -#}
+{%- macro scalar(t) -%}
+{{ {"Real":"f64", "Boolean":"bool", "Integer":"i64"}[t] }}
+{%- endmacro %}
+
+{%- macro name(f) -%}
+{% if f.export %}array_{{ f.export }}{% else %}operation_{{ f.index }}{% endif %}
+{%- endmacro %}
+
+{%- macro length(axis) -%}
+{% if axis.Fixed is defined %}{{ axis.Fixed }}usize{% else %}d{{ axis.Parameter }}{% endif %}
+{%- endmacro %}
+
+{%- macro count(shape) -%}
+{{ length(shape[0]) }}{% for axis in shape[1:] %}.checked_mul({{ length(axis) }})?{% endfor %}
+{%- endmacro %}
+
+{%- macro access(slot, indices, f, functions) -%}
+v{{ slot }}
+{%- if indices %}
+{%- set shape = f.slots[slot].shape -%}
+[{% for arg in indices %}{% if not loop.first %} + {% endif %}element({{ expr(arg, f, functions) }}, {{ length(shape[loop.index0]) }})?{% for axis in shape[:loop.index0] %} * {{ length(axis) }}{% endfor %}{% endfor %}]
+{%- endif %}
+{%- endmacro %}
+
+{%- macro binary(op, ty, f, functions) -%}
+{%- set lhs = expr(op.left, f, functions) -%}
+{%- set rhs = expr(op.right, f, functions) -%}
+{%- if ty == "Integer" -%}
+({{ lhs }}).checked_{{ {"Add":"add","Sub":"sub","Mul":"mul"}[op.operator] }}({{ rhs }})?
+{%- else -%}
+({{ lhs }} {{ {"Add":"+","Sub":"-","Mul":"*","Div":"/","Eq":"==","Neq":"!=","Lt":"<","Le":"<=","Gt":">","Ge":">=","And":"&&","Or":"||"}[op.operator] }} {{ rhs }})
+{%- endif -%}
+{%- endmacro %}
+
+{%- macro intrinsic(op, ty, f, functions) -%}
+{%- set x = expr(op.args[0], f, functions) -%}
+{%- if op.function == "Abs" and ty == "Integer" -%}({{ x }}).checked_abs()?
+{%- elif op.function in ["Abs", "Sqrt"] -%}({{ x }}).{{ op.function|lower }}()
+{%- elif op.function in ["Max", "Min"] -%}
+{%- set y = expr(op.args[1], f, functions) -%}
+{%- if ty == "Integer" -%}({{ x }}).{{ op.function|lower }}({{ y }})
+{%- else -%}{{ real_extremum_name(op.function|lower) }}({{ x }}, {{ y }})
+{%- endif -%}
+{%- else -%}{{ fail("unsupported-feature:library-function.intrinsic") }}
+{%- endif %}
+{%- endmacro %}
+
+{%- macro expr(v, f, functions) -%}
+{%- set op = v.op -%}
+{%- if op.kind == "Real" -%}f64::from_bits({{ op.bits }})
+{%- elif op.kind == "Integer" -%}{{ op.value }}i64
+{%- elif op.kind == "Boolean" -%}{{ op.value }}
+{%- elif op.kind == "Extent" -%}i64::try_from({{ length(op.axis) }}).ok()?
+{%- elif op.kind == "Read" -%}{{ access(op.slot, op.indices, f, functions) }}
+{%- elif op.kind == "Cast" -%}({{ expr(op.arg, f, functions) }} as f64)
+{%- elif op.kind == "Unary" -%}
+{%- if op.operator == "Minus" and v.scalar == "Integer" -%}({{ expr(op.arg, f, functions) }}).checked_neg()?
+{%- else -%}({{ {"Minus":"-","Plus":"","Not":"!"}[op.operator] }}{{ expr(op.arg, f, functions) }})
+{%- endif -%}
+{%- elif op.kind == "Binary" -%}{{ binary(op, v.scalar, f, functions) }}
+{%- elif op.kind == "Intrinsic" -%}{{ intrinsic(op, v.scalar, f, functions) }}
+{%- elif op.kind == "Select" -%}
+(if {{ expr(op.condition, f, functions) }} { {{ expr(op.yes, f, functions) }} } else { {{ expr(op.no, f, functions) }} })
+{%- elif op.kind == "Call" -%}
+{{ name(functions[op.index]) }}({% for arg in op.args %}{{ expr(arg, f, functions) }}{{ ", " if not loop.last else "" }}{% endfor %})?
+{%- else -%}{{ fail("unsupported-feature:library-function.operation") }}
+{%- endif %}
+{%- endmacro %}
+
+{%- macro steps(body, f, functions, indent="    ") -%}
+{%- for s in body %}
+{%- if s.kind == "Update" %}
+{{ indent }}{{ access(s.slot, s.indices, f, functions) }} = {{ expr(s.value, f, functions) }};
+{%- elif s.kind == "Fill" %}
+{%- for dim in s.extents %}
+{{ indent }}if usize::try_from({{ expr(dim, f, functions) }}).ok()? != {{ length(f.slots[s.slot].shape[loop.index0]) }} { return None; }
+{%- endfor %}
+{{ indent }}v{{ s.slot }}.fill({{ expr(s.value, f, functions) }});
+{%- elif s.kind == "For" %}
+{%- set start = expr(s.start, f, functions) %}
+{%- set end = expr(s.end, f, functions) %}
+{{ indent }}for v{{ s.binder }} in {% if s.descending %}({{ end }}..={{ start }}).rev(){% else %}{{ start }}..={{ end }}{% endif %} { {{- steps(s.body, f, functions, indent ~ "    ") }}
+{{ indent }}}
+{%- elif s.kind == "If" %}
+{{ indent }}{% for branch in s.branches %}{{ " else " if not loop.first else "" }}if {{ expr(branch.condition, f, functions) }} { {{- steps(branch.body, f, functions, indent ~ "    ") }}
+{{ indent }}}{% endfor %}{% if s.otherwise %} else { {{- steps(s.otherwise, f, functions, indent ~ "    ") }}
+{{ indent }}}{% endif %}
+{%- elif s.kind != "Reuse" %}{{ fail("unsupported-feature:library-function.statement") }}
+{%- endif %}
+{%- endfor %}
+{%- endmacro %}
+
+{%- macro argument(s) -%}
+v{{ s.storage }}: {% if s.shape %}&{% if s.reused or s.role == "Output" %}mut {% endif %}[{{ scalar(s.scalar) }}]{% else %}{{ scalar(s.scalar) }}{% endif %}
+{%- endmacro %}
+
+{%- macro result(f, types) -%}
+{%- set outputs = f.slots | selectattr("role","equalto","Output") | rejectattr("shape") | list %}
+{%- if outputs|length != 1 %}({% endif %}
+{%- for s in outputs %}{{ scalar(s.scalar) if types else "v" ~ s.storage }}{{ ", " if not loop.last else "" }}{% endfor %}
+{%- if outputs|length != 1 %}){% endif %}
+{%- endmacro %}
+
+{%- macro procedure(f, functions) -%}
+#[allow(unused_parens, unused_mut)]
+#[inline]
+{% if f.export %}pub(super) {% endif %}fn {{ name(f) }}(
+{%- for d in range(f.dimensions) %}
+    d{{ d }}: usize,
+{%- endfor %}
+{%- for s in f.slots %}
+{%- if s.role == "Input" or (s.role == "Output" and s.shape and s.storage == loop.index0) %}
+    {{ argument(s) }},
+{%- endif %}
+{%- endfor %}
+) -> Option<{{ result(f, true) }}> {
+{%- for s in f.slots %}
+{%- if s.role != "Binder" and s.storage == loop.index0 %}
+{%- if s.shape and s.role == "Local" %}
+    let mut v{{ s.storage }} = vec![{{ {"Real":"0.0_f64","Boolean":"false","Integer":"0i64"}[s.scalar] }}; {{ count(s.shape) }}];
+{%- elif s.shape %}
+    if v{{ s.storage }}.len() != {{ count(s.shape) }} { return None; }
+{%- elif s.role != "Input" %}
+    let mut v{{ s.storage }}: {{ scalar(s.scalar) }};
+{%- endif %}
+{%- endif %}
+{%- endfor %}
+{{- steps(f.body, f, functions) }}
+    Some({{ result(f, false) }})
+}
+{%- endmacro %}
+
+{%- macro procedures(functions) -%}
+{%- set printed %}
+{%- for f in functions %}
+{{ procedure(f, functions) }}
+
+{% endfor %}
+{%- endset %}
+{{ real_extremum_prelude("rust") }}
+#[inline]
+fn element(index: i64, extent: usize) -> Option<usize> {
+    let offset = usize::try_from(index).ok()?.checked_sub(1)?;
+    (offset < extent).then_some(offset)
+}
+{{ printed }}
+{%- endmacro %}

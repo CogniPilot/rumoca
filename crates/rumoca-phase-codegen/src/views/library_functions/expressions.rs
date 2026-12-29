@@ -1,0 +1,370 @@
+//! Typed scalar expressions and one-based indexing of rectangular values.
+
+use crate::CodegenError;
+use rumoca_core::{
+    BuiltinFunction as Builtin, Expression as Expr, Literal, OpBinary, OpUnary, Reference, Span,
+    Subscript,
+};
+use serde::Serialize;
+
+use super::{Axis, Checked, Role, Scalar, Scope, unsupported};
+
+#[derive(Serialize)]
+pub(super) struct Value {
+    pub(super) scalar: Scalar,
+    op: Operation,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind")]
+enum Operation {
+    Integer {
+        value: i64,
+    },
+    Real {
+        bits: u64,
+    },
+    Boolean {
+        value: bool,
+    },
+    Read {
+        slot: usize,
+        indices: Vec<Value>,
+    },
+    Extent {
+        axis: Axis,
+    },
+    Cast {
+        arg: Box<Value>,
+    },
+    Unary {
+        operator: OpUnary,
+        arg: Box<Value>,
+    },
+    Binary {
+        operator: OpBinary,
+        left: Box<Value>,
+        right: Box<Value>,
+    },
+    Select {
+        condition: Box<Value>,
+        yes: Box<Value>,
+        no: Box<Value>,
+    },
+    Intrinsic {
+        function: Builtin,
+        args: Vec<Value>,
+    },
+    Call {
+        index: usize,
+        args: Vec<Value>,
+    },
+}
+
+impl Value {
+    fn new(scalar: Scalar, op: Operation) -> Self {
+        Self { scalar, op }
+    }
+
+    fn literal(literal: &Literal, at: Span) -> Checked<Self> {
+        Ok(match *literal {
+            Literal::Integer(value) => Self::new(Scalar::Integer, Operation::Integer { value }),
+            Literal::Real(x) if x.is_finite() => {
+                Self::new(Scalar::Real, Operation::Real { bits: x.to_bits() })
+            }
+            Literal::Boolean(value) => Self::new(Scalar::Boolean, Operation::Boolean { value }),
+            _ => return Err(unsupported(at, "literal")),
+        })
+    }
+
+    pub(super) fn expect(self, scalar: Scalar, at: Span) -> Checked<Self> {
+        match (self.scalar, scalar) {
+            (Scalar::Integer, Scalar::Real) => Ok(Self::new(
+                scalar,
+                Operation::Cast {
+                    arg: Box::new(self),
+                },
+            )),
+            (a, b) if a == b => Ok(self),
+            _ => Err(unsupported(at, "scalar-conversion")),
+        }
+    }
+
+    fn common(&self, other: &Self, at: Span) -> Checked<Scalar> {
+        match (self.scalar, other.scalar) {
+            (a, b) if a == b => Ok(a),
+            (Scalar::Real, Scalar::Integer) | (Scalar::Integer, Scalar::Real) => Ok(Scalar::Real),
+            _ => Err(unsupported(at, "incompatible-operands")),
+        }
+    }
+
+    fn unary(self, operator: &OpUnary, at: Span) -> Checked<Self> {
+        match (operator, self.scalar) {
+            (OpUnary::Not, Scalar::Boolean)
+            | (OpUnary::Minus | OpUnary::Plus, Scalar::Real | Scalar::Integer) => Ok(Self::new(
+                self.scalar,
+                Operation::Unary {
+                    operator: operator.clone(),
+                    arg: Box::new(self),
+                },
+            )),
+            _ => Err(unsupported(at, "unary-operation")),
+        }
+    }
+
+    fn binary(self, operator: &OpBinary, rhs: Self, at: Span) -> Checked<Self> {
+        use OpBinary::{Add, And, Div, Eq, Ge, Gt, Le, Lt, Mul, Neq, Or, Sub};
+        let common = self.common(&rhs, at)?;
+        let numeric = common != Scalar::Boolean;
+        let (operand, result) = match operator {
+            Add | Sub | Mul if numeric => (common, common),
+            Div if numeric => (Scalar::Real, Scalar::Real),
+            Lt | Le | Gt | Ge if numeric => (common, Scalar::Boolean),
+            Eq | Neq => (common, Scalar::Boolean),
+            And | Or if !numeric => (Scalar::Boolean, Scalar::Boolean),
+            _ => return Err(unsupported(at, "binary-operation")),
+        };
+        Ok(Self::new(
+            result,
+            Operation::Binary {
+                operator: operator.clone(),
+                left: Box::new(self.expect(operand, at)?),
+                right: Box::new(rhs.expect(operand, at)?),
+            },
+        ))
+    }
+
+    fn select(condition: Self, yes: Self, no: Self, at: Span) -> Checked<Self> {
+        let result = yes.common(&no, at)?;
+        Ok(Self::new(
+            result,
+            Operation::Select {
+                condition: Box::new(condition.expect(Scalar::Boolean, at)?),
+                yes: Box::new(yes.expect(result, at)?),
+                no: Box::new(no.expect(result, at)?),
+            },
+        ))
+    }
+}
+
+impl Scope<'_, '_> {
+    pub(super) fn axis(&mut self, sub: &Subscript, role: Role, at: Span) -> Checked<Axis> {
+        let fixed = |n: i64| {
+            usize::try_from(n)
+                .map(Axis::Fixed)
+                .map_err(|_| unsupported(at, "negative-extent"))
+        };
+        match sub {
+            Subscript::Colon { .. } if role == Role::Input => {
+                let index = self.dimensions;
+                self.dimensions += 1;
+                Ok(Axis::Parameter(index))
+            }
+            Subscript::Index { value, .. } => fixed(*value),
+            Subscript::Expr { expr, .. } => match &**expr {
+                Expr::BuiltinCall {
+                    function: Builtin::Size,
+                    args,
+                    ..
+                } => self.size(args, at),
+                Expr::Literal {
+                    value: Literal::Integer(n),
+                    ..
+                } => fixed(*n),
+                _ => Err(unsupported(at, "extent-expression")),
+            },
+            _ => Err(unsupported(at, "unbound-extent")),
+        }
+    }
+
+    fn size(&self, args: &[Expr], at: Span) -> Checked<Axis> {
+        let [
+            Expr::VarRef {
+                name, subscripts, ..
+            },
+            Expr::Literal {
+                value: Literal::Integer(n),
+                ..
+            },
+        ] = args
+        else {
+            return Err(unsupported(at, "size-arguments"));
+        };
+        let axis = usize::try_from(*n).ok().and_then(|n| n.checked_sub(1));
+        let slot = self.reference(name, subscripts, at)?;
+        axis.and_then(|axis| self.slots[slot].shape.get(axis).copied())
+            .ok_or_else(|| unsupported(at, "size-axis"))
+    }
+
+    pub(super) fn reference(
+        &self,
+        name: &Reference,
+        subs: &[Subscript],
+        at: Span,
+    ) -> Checked<usize> {
+        if !subs.is_empty()
+            || !name
+                .component_ref()
+                .is_some_and(|r| matches!(r.parts(), [part] if part.subs.is_empty()))
+        {
+            return Err(unsupported(at, "whole-value"));
+        }
+        self.find(name.target_def_id(), at)
+    }
+
+    pub(super) fn indices(
+        &mut self,
+        id: usize,
+        subs: &[Subscript],
+        at: Span,
+    ) -> Checked<Vec<Value>> {
+        if self.slots[id].shape.len() != subs.len() {
+            return Err(unsupported(at, "index-rank"));
+        }
+        subs.iter()
+            .map(|sub| match sub {
+                Subscript::Index { value, .. } => Value::literal(&Literal::Integer(*value), at),
+                Subscript::Expr { expr, .. } => self.expr(expr)?.expect(Scalar::Integer, at),
+                _ => Err(unsupported(at, "index-slice")),
+            })
+            .collect()
+    }
+
+    fn load(&mut self, name: &Reference, subs: &[Subscript], at: Span) -> Checked<Value> {
+        let id = self.reference(name, &[], at)?;
+        let indices = self.indices(id, subs, at)?;
+        let slot = self.read(id, at)?;
+        Ok(Value::new(
+            slot.scalar,
+            Operation::Read {
+                slot: slot.storage,
+                indices,
+            },
+        ))
+    }
+
+    pub(super) fn expr(&mut self, expr: &Expr) -> Checked<Value> {
+        match expr {
+            Expr::Literal { value, span } => Value::literal(value, *span),
+            Expr::VarRef {
+                name,
+                subscripts,
+                span,
+            } => self.load(name, subscripts, *span),
+            Expr::Index {
+                base,
+                subscripts,
+                span,
+            } => {
+                let Expr::VarRef {
+                    name,
+                    subscripts: inner,
+                    ..
+                } = &**base
+                else {
+                    return Err(unsupported(*span, "index-base"));
+                };
+                self.reference(name, inner, *span)?;
+                self.load(name, subscripts, *span)
+            }
+            Expr::Unary { op, rhs, span } => self.expr(rhs)?.unary(op, *span),
+            Expr::Binary { op, lhs, rhs, span } => {
+                self.expr(lhs)?.binary(op, self.expr(rhs)?, *span)
+            }
+            Expr::If {
+                branches,
+                else_branch,
+                span,
+            } => {
+                let mut result = self.expr(else_branch)?;
+                for (test, yes) in branches.iter().rev() {
+                    result = Value::select(self.expr(test)?, self.expr(yes)?, result, *span)?;
+                }
+                Ok(result)
+            }
+            Expr::BuiltinCall {
+                function,
+                args,
+                span,
+            } => self.builtin(function, args, *span),
+            Expr::FunctionCall {
+                name,
+                args,
+                is_constructor: false,
+                span,
+            } => self.call(name, args, *span),
+            _ => Err(CodegenError::template(
+                "unsupported-feature:library-function.expression",
+            )),
+        }
+    }
+
+    fn builtin(&mut self, function: &Builtin, args: &[Expr], at: Span) -> Checked<Value> {
+        let (result, args) = match (function, args) {
+            (Builtin::Size, _) => {
+                return Ok(Value::new(
+                    Scalar::Integer,
+                    Operation::Extent {
+                        axis: self.size(args, at)?,
+                    },
+                ));
+            }
+            (Builtin::Abs, [x]) => {
+                let arg = self.expr(x)?;
+                if arg.scalar == Scalar::Boolean {
+                    return Err(unsupported(at, "numeric-argument"));
+                }
+                (arg.scalar, vec![arg])
+            }
+            (Builtin::Sqrt, [x]) => (Scalar::Real, vec![self.expr(x)?.expect(Scalar::Real, at)?]),
+            (Builtin::Min | Builtin::Max, [x, y]) => {
+                let (a, b) = (self.expr(x)?, self.expr(y)?);
+                let ty = a.common(&b, at)?;
+                if ty == Scalar::Boolean {
+                    return Err(unsupported(at, "numeric-arguments"));
+                }
+                (ty, vec![a.expect(ty, at)?, b.expect(ty, at)?])
+            }
+            _ => return Err(unsupported(at, "builtin")),
+        };
+        Ok(Value::new(
+            result,
+            Operation::Intrinsic {
+                function: *function,
+                args,
+            },
+        ))
+    }
+
+    fn call(&mut self, name: &Reference, args: &[Expr], at: Span) -> Checked<Value> {
+        let function = name
+            .resolved_function()
+            .and_then(|r| self.library.model.get_function_instance(r.instance_id))
+            .ok_or_else(|| unsupported(at, "unresolved-callee"))?;
+        let index = self.library.add(function, None)?;
+        let callee = &self.library.functions[index];
+        if callee.slots.iter().any(|s| !s.shape.is_empty()) {
+            return Err(unsupported(at, "array-call"));
+        }
+        let mut results = callee.slots.iter().filter(|s| s.role == Role::Output);
+        let result = results
+            .next()
+            .ok_or_else(|| unsupported(at, "no-result"))?
+            .scalar;
+        if results.next().is_some() || args.len() != function.inputs.len() {
+            return Err(unsupported(at, "call-arity"));
+        }
+        let inputs: Vec<_> = callee
+            .slots
+            .iter()
+            .filter(|s| s.role == Role::Input)
+            .map(|s| s.scalar)
+            .collect();
+        let args = args
+            .iter()
+            .zip(inputs)
+            .map(|(arg, input)| self.expr(arg)?.expect(input, at))
+            .collect::<Checked<_>>()?;
+        Ok(Value::new(result, Operation::Call { index, args }))
+    }
+}

@@ -88,6 +88,7 @@ pub use cuda_map_launch::{
     MassProduct,
 };
 pub use errors::CodegenError;
+pub use views::library_functions::render_library_functions;
 
 /// Built-in template sources.
 ///

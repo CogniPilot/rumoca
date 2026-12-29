@@ -54,3 +54,7 @@ template = "model_ode.rs.jinja"
 [[partials]]
 template = "typed_owners.rs.jinja"
 name = "rust-typed-owners.jinja"
+
+[[partials]]
+template = "library_functions.rs.jinja"
+name = "rust-library-functions.jinja"

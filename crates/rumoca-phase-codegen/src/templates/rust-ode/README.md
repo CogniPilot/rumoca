@@ -53,6 +53,29 @@ kernel.
   input outside its checked domain) is `SolveError::FunctionFault`, and a
   non-finite refresh or state derivative is `SolveError::NonFinite`.
 
+## Numerical library generation
+
+`cargo run -p rumoca-sim --example numerics_codegen -- --check` verifies the
+checked-in functions that the solver links. Fixed-size kernels share one
+translation unit per collection of Solve programs. The internal
+`library_functions.rs.jinja` partial also prints standalone pure functions
+with formal input extents. This keeps a single LU procedure for any matrix
+size. The assertion model in `Rumoca.Tests.ArrayKernelTests` supplies the
+reachable, resolved functions and exercises a concrete DAE and Solve lowering.
+The library export uses their checked structured Flat bodies before the call
+site specializes the dimensions. It accepts no model equations or events.
+
+Array arguments use caller-owned column-major slices. A first assignment
+of an input to an equal-shaped output transfers the storage, and subsequent
+reads of the original value are refused. Shape checks precede the body.
+Each one-based index is checked on its own axis. A shape, index or Integer
+arithmetic fault returns `None`. Callers must discard partial results.
+Numerical acceptance is a separate Modelica output.
+
+`cargo test -p rumoca-sim --example numerics_codegen` checks regeneration
+and rejection of unsupported library constructs. The `rumoca-eval-solve`
+`linalg::tests` exercise the compiled procedures and their buffer boundaries.
+
 ## Unsupported
 
 The module is not a simulator or FMI implementation. It rejects implicit
