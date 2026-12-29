@@ -38,7 +38,7 @@ WITH kernels AS (
         WHEN max(name = 'fit_statistics') THEN 'moving average and statistics'
         WHEN max(name = 'fit_returns') THEN 'returns'
         WHEN max(name IN ('carry_begin', 'carry_begin_history', 'carry_begin_window',
-                          'carry_begin_columns')) THEN 'sample starts'
+                          'carry_begin_columns', 'carry_begin_joint_frame')) THEN 'sample starts'
         WHEN max(name = 'target_apply') THEN 'action targets'
         ELSE 'unknown graph ' || graph
     END AS stage, sum(ns) AS ns, max(n) AS n

@@ -4,17 +4,13 @@
 //! Interleaved, isolated timing of the products present in a training
 //! graph. The probes do not read or mutate the policy or optimizer state.
 
-mod ffi;
-mod lt;
 mod oracle;
 
 use super::{
     Ptr, Result,
-    blas::{BF16, BYTES, Blas, COMPUTE_32F, Destroy, Handle, Init, Matrix, check, geometry},
+    blas::{Blas, Matrix, geometry::Geometry},
+    lt::{Api, Choice, Options},
 };
-use ffi::Api;
-use geometry::Geometry;
-use lt::{Choice, Options};
 use rumoca_exec_cuda::{CUstream, CudaDriver, CudaGraph, CudaGraphSection};
 use std::{collections::BTreeMap, fs::File, io::Write, path::Path};
 

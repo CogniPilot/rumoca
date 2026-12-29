@@ -8,9 +8,10 @@ mod optimizer;
 
 use super::{
     Ptr, Result,
-    blas::{Matrix, Storage},
+    blas::{Blas, Matrix, Storage},
     graph::{BLOCK, Plan},
     network::{Activation, Layer, Network},
+    region::{Bound, Search},
 };
 use crate::g1_plant::Pool;
 pub(crate) use optimizer::Optimizer;
@@ -548,6 +549,38 @@ impl Pass {
             )?;
         }
         Ok(())
+    }
+
+    /// Only the latest frozen input cotangent is eligible. At graph
+    /// construction the packed and product slabs are still uninitialized.
+    pub(crate) fn input_slice<'a>(
+        &self,
+        p: &mut Plan<'_>,
+        w: &Weights,
+        blas: &Blas,
+        search: &'a Search,
+        live: std::ops::Range<u32>,
+    ) -> Result<Bound<'a>> {
+        let l = w.network.layers[0];
+        let Some(([x, wt, y], 1)) = p.products().last() else {
+            return Err("missing actor input cotangent".into());
+        };
+        if x.data != self.packed
+            || wt.data != w.packed
+            || y.data != self.input_bar
+            || y.shape() != (self.rows, l.inputs)
+            || x.cols != l.outputs
+            || x.transposed
+            || !wt.transposed
+        {
+            return Err("expected the complete input pullback".into());
+        }
+        // The probe needs a scratch weight matrix. The product slab of
+        // rows * widest elements is reused after the probe by fit_slice.
+        if u64::from(l.weights()) > u64::from(self.rows) * u64::from(w.network.widest()) {
+            return Err("insufficient actor workspace for input slice verification".into());
+        }
+        search.bind(p, blas, self.product, live)
     }
 
     pub(crate) fn reverse(

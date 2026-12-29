@@ -21,11 +21,12 @@ enum Layout {
     Window,
     First,
     Columns,
+    JointFrame,
 }
 
-/// The draw distribution addresses the original FIFO. A compact row stores
-/// only the last observation, so the oldest sample still needs nine older
-/// rows. Those rows are private storage, never additional training samples.
+/// The original draw distribution needs nine older rows before its oldest
+/// sample. Each row retains one observation, or just gravity if the other
+/// channels can be reconstructed from the saved state and action.
 #[derive(Clone, Copy)]
 pub(super) struct Replay {
     capacity: u32,
@@ -51,13 +52,20 @@ impl Replay {
             (Some(264), Some(171), None, [false, false, false]) => Layout::Window,
             (Some(264), Some(171), None, [true, false, false]) => Layout::First,
             (Some(264), Some(171), Some(DYNAMIC_WORDS), [false, true, true]) => Layout::Columns,
+            (Some(174), Some(171), Some(DYNAMIC_WORDS), [false, true, true]) => Layout::JointFrame,
             _ => return Err("inconsistent carry state, history or observation bindings".into()),
         };
-        let (slots, words) = if layout == Layout::Full {
-            (capacity, STATE_WORDS + HISTORY_WORDS)
+        let slots = if layout == Layout::Full {
+            capacity
         } else {
-            (capacity + 9, STATE_WORDS + FRAME_WORDS)
+            capacity.checked_add(9).ok_or("history slot overflow")?
         };
+        let words = STATE_WORDS
+            + match layout {
+                Layout::Full => HISTORY_WORDS,
+                Layout::JointFrame => 3,
+                _ => FRAME_WORDS,
+            };
         Ok(Self {
             capacity,
             slots,
@@ -85,6 +93,7 @@ impl Replay {
             "carry_begin_history",
             "carry_begin_window",
             "carry_begin_columns",
+            "carry_begin_joint_frame",
         ] {
             if has(name)? != (name == replay.begin_kernel()) {
                 return Err(format!("inconsistent carry start binding {name}").into());
@@ -94,11 +103,11 @@ impl Replay {
     }
 
     pub(super) fn packed(self) -> bool {
-        self.layout == Layout::Columns
+        matches!(self.layout, Layout::Columns | Layout::JointFrame)
     }
 
     pub(super) fn collect_pre(self) -> bool {
-        matches!(self.layout, Layout::First | Layout::Columns)
+        self.layout == Layout::First || self.packed()
     }
 
     fn rolling(self) -> bool {
@@ -123,6 +132,7 @@ impl Replay {
             Layout::Recent => "carry_begin_history",
             Layout::Window | Layout::First => "carry_begin_window",
             Layout::Columns => "carry_begin_columns",
+            Layout::JointFrame => "carry_begin_joint_frame",
         }
     }
 
@@ -415,6 +425,7 @@ mod tests {
             Layout::Window => (Some(264), Some(171), None, [false; 3]),
             Layout::First => (Some(264), Some(171), None, [true, false, false]),
             Layout::Columns => (Some(264), Some(171), Some(183), [false, true, true]),
+            Layout::JointFrame => (Some(174), Some(171), Some(183), [false, true, true]),
         };
         Replay::new(capacity, args.0, args.1, args.2, args.3)
     }
@@ -427,15 +438,19 @@ mod tests {
             (Layout::Window, "carry_begin_window"),
             (Layout::First, "carry_begin_window"),
             (Layout::Columns, "carry_begin_columns"),
+            (Layout::JointFrame, "carry_begin_joint_frame"),
         ] {
             let replay = bound(layout, 1000)?;
             assert_eq!(replay.layout, layout);
             assert_eq!(replay.begin_kernel(), begin);
             assert_eq!(
                 replay.collect_pre(),
-                matches!(layout, Layout::First | Layout::Columns)
+                matches!(layout, Layout::First | Layout::Columns | Layout::JointFrame)
             );
-            assert_eq!(replay.packed(), layout == Layout::Columns);
+            assert_eq!(
+                replay.packed(),
+                matches!(layout, Layout::Columns | Layout::JointFrame)
+            );
         }
         for mask in 0..8 {
             let collect = [mask & 1 != 0, mask & 2 != 0, mask & 4 != 0];
@@ -446,6 +461,8 @@ mod tests {
             ] {
                 let replay = Replay::new(1000, Some(264), Some(171), words, collect);
                 assert_eq!(replay.is_ok(), expected);
+                let frame = Replay::new(1000, Some(174), Some(171), words, collect);
+                assert_eq!(frame.is_ok(), words == Some(183) && mask == 6);
             }
         }
         for (history, state) in [(None, 171), (Some(264), 1101), (Some(264), 0)] {
@@ -470,8 +487,33 @@ mod tests {
     }
 
     #[test]
+    fn joint_replay_keeps_state_and_gravity_only() -> Result<()> {
+        let frame = bound(Layout::JointFrame, 1000)?;
+        let old = bound(Layout::Columns, 1000)?;
+        assert_eq!(frame.slots, old.slots);
+        assert_eq!(frame.state_words(), old.state_words());
+        assert_eq!(frame.window_words(), old.window_words());
+        assert_eq!(frame.words, 174);
+        assert_eq!(old.words - frame.words, 90);
+        assert!(bound(Layout::JointFrame, u32::MAX).is_err());
+        for history in [171, 173, 175] {
+            assert!(
+                Replay::new(
+                    1000,
+                    Some(history),
+                    Some(171),
+                    Some(183),
+                    [false, true, true]
+                )
+                .is_err()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn alternating_histories_retain_each_lane_through_resets_and_clip_rewinds() -> Result<()> {
-        let layout = bound(Layout::Columns, 1000)?;
+        let layout = bound(Layout::JointFrame, 1000)?;
         let slots = layout.window_words() / HISTORY_WORDS;
         let lanes = 3;
         let mut rows = vec![[usize::MAX; 10]; slots * lanes];
@@ -550,7 +592,7 @@ mod tests {
     fn history_prefixes_survive_eviction_and_never_cross_a_reset() -> Result<()> {
         let worlds = 3;
         for capacity in [3, 8, 1000] {
-            let compact = bound(Layout::Columns, capacity)?;
+            let compact = bound(Layout::JointFrame, capacity)?;
             let expanded = bound(Layout::Full, capacity)?;
             let slots = compact.slots;
             let mut ring = vec![u32::MAX; (slots * worlds) as usize];

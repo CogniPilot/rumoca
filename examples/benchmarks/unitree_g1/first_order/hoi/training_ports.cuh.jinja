@@ -7,8 +7,8 @@ using CarryHalf = __nv_bfloat16;
 struct CarryState {
     float x[125], prev[29], loads[13], miss, frame, episode, discount;
 };
-struct CarryReplay : CarryState { float hist[93]; };
-static_assert(sizeof(CarryReplay)==264*sizeof(float));
+struct CarryReplay : CarryState { float gravity[3]; };
+static_assert(sizeof(CarryReplay)==174*sizeof(float));
 extern "C" {
 __device__ __constant__ unsigned carry_state_words = sizeof(CarryState)/sizeof(float);
 __device__ __constant__ unsigned carry_post_words = 183;
@@ -139,11 +139,11 @@ __device__ void carry_save(const CarryTape& d, unsigned row, const CarryState& s
     auto& dst=d.replay[row];
     carry_copy_state(dst,src);
     const float* sample=src.episode ? newest : d.initial+918*unsigned(src.frame);
-    for (unsigned j=threadIdx.x;j<93;j+=blockDim.x) dst.hist[j]=sample[j];
+    if (threadIdx.x<3) dst.gravity[threadIdx.x]=sample[61+threadIdx.x];
 }
 
 // mode 0 seeds the FIFO, 1 advances it, 2 samples the learner, 3 evaluates from the clip start.
-extern "C" __global__ void carry_begin_columns(
+extern "C" __global__ void carry_begin_joint_frame(
         const CarryTape* p, unsigned n, unsigned mode, unsigned slot, unsigned slots) {
     unsigned i=blockIdx.x;
     auto& d=*p;
@@ -159,10 +159,22 @@ extern "C" __global__ void carry_begin_columns(
         carry_copy_state(dst,src);
         float* hist=carry_window(d,n,0,i);
         // Clamp at the episode boundary, including resets inside a wrapped FIFO.
-        for (unsigned j=threadIdx.x;j<930;j+=blockDim.x) {
-            unsigned lag=min(9u-j/93,unsigned(src.episode));
+        unsigned j=threadIdx.x;
+        if (j<10 && src.episode) {
+            unsigned lag=min(9u-j,unsigned(src.episode));
             unsigned index=(row/n+slots-lag)%slots;
-            hist[j]=d.replay[index*n+row%n].hist[j%93];
+            const auto& prior=d.replay[index*n+row%n];
+            // The Modelica goal encoder shares its joint, rate and gyro
+            // expressions with observations. Gravity uses the normalized
+            // kinematic root, so retain that vector from the original pass.
+            float goal[68];
+            const void* in[]={prior.x}; void* out[]={goal};
+            if(RMC_HOI_GOAL(in,out,nullptr)) {atomicOr(d.error,2u);return;}
+            float* frame=hist+93*j;
+            for(int k=0;k<58;++k) frame[k]=goal[k];
+            for(int k=0;k<3;++k) frame[58+k]=goal[61+k];
+            for(int k=0;k<3;++k) frame[61+k]=prior.gravity[k];
+            for(int k=0;k<29;++k) frame[64+k]=prior.prev[k];
         }
     }
     auto* bar=reinterpret_cast<float*>(d.bar+i);

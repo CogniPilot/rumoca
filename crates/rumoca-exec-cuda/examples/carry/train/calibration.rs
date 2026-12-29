@@ -2,7 +2,7 @@
 // Copyright 2026 CogniPilot Foundation.
 
 //! Bind and measure a complete update outside the timed loop.
-use super::{Args, CudaDriver, H, MAX_WORLDS, Result, ReverseLaunch};
+use super::{Args, CudaDriver, GOALS, H, LIVE_GOALS, MAX_WORLDS, Result, ReverseLaunch, SliceId};
 use crate::{
     training_cost::{Measurement, SAMPLE},
     training_plan::ExecutionPlan,
@@ -22,6 +22,42 @@ fn check_deployment(recorded: &str, expected: &str) -> Result<()> {
         return Err("execution plan deployment mismatch".into());
     }
     Ok(())
+}
+
+impl SliceId {
+    fn record(self, schedule: &mut BTreeMap<String, u64>) {
+        schedule.insert("input_slice_width".into(), self.width.into());
+        schedule.insert("input_slice_lt".into(), self.version as u64);
+        for (i, v) in self.config.into_iter().enumerate() {
+            schedule.insert(format!("input_slice_config_{i}"), v.into());
+        }
+    }
+
+    fn read(choices: &mut BTreeMap<String, u64>) -> Result<Option<Self>> {
+        let Some(width) = choices.remove("input_slice_width") else {
+            return Ok(None);
+        };
+        let width = u32::try_from(width)?;
+        let version = usize::try_from(
+            choices
+                .remove("input_slice_lt")
+                .ok_or("missing input slice cuBLASLt version")?,
+        )?;
+        let mut config = [0u32; 9];
+        for (i, v) in config.iter_mut().enumerate() {
+            *v = u32::try_from(
+                choices
+                    .remove(&format!("input_slice_config_{i}"))
+                    .ok_or("incomplete input slice algorithm")?,
+            )?;
+        }
+        let id = Self {
+            width,
+            version,
+            config,
+        };
+        Ok(Some(id.validate(GOALS, LIVE_GOALS)?))
+    }
 }
 
 pub(super) struct Recording {
@@ -82,8 +118,12 @@ impl Recording {
         driver: &CudaDriver,
         args: &Args,
         warmed: Duration,
+        slice: Option<SliceId>,
     ) -> Result<()> {
         self.observe(driver)?;
+        if let Some(id) = slice {
+            id.record(&mut self.schedule);
+        }
         let measurement = Measurement {
             deployment: self.deployment.clone(),
             horizon: H,
@@ -108,6 +148,7 @@ struct Launch {
     limit: u32,
     serial_sampling: bool,
     cache_products: bool,
+    slice: Option<SliceId>,
 }
 
 impl Launch {
@@ -131,6 +172,7 @@ impl Launch {
             Some(1) => true,
             _ => return Err("invalid actor product cache setting".into()),
         };
+        let slice = SliceId::read(&mut choices)?;
         let span = choices.remove("span");
         let limit = choices.remove("max_blocks_per_sm");
         if plan.horizon != H as usize
@@ -152,6 +194,7 @@ impl Launch {
             limit,
             serial_sampling,
             cache_products,
+            slice,
         })
     }
 }
@@ -159,6 +202,7 @@ impl Launch {
 pub(super) struct Budget {
     meter: Meter,
     budget: usize,
+    pub(super) slice: Option<SliceId>,
 }
 
 impl Budget {
@@ -185,6 +229,7 @@ impl Budget {
         Ok(Some(Self {
             meter,
             budget: plan.budget_bytes,
+            slice: launch.slice,
         }))
     }
 
@@ -245,6 +290,41 @@ task_worlds_per_block = 16
         assert_eq!((launch.span, launch.limit), (Some(4), 6));
         p.selected.schedule.insert("span".into(), 0);
         assert!(Launch::checked(&p, "model").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn replay_uses_only_the_recorded_unsplit_descriptor() -> Result<()> {
+        let mut p: CarryPlan = toml::from_str(PLAN)?;
+        assert_eq!(Launch::checked(&p, "model")?.slice, None);
+        let id = SliceId {
+            width: 54,
+            version: 130000,
+            config: [23, 20, 1, 0, 0, 0, 15, 0, 0],
+        };
+        id.record(&mut p.selected.schedule);
+        assert_eq!(Launch::checked(&p, "model")?.slice, Some(id));
+        for key in ["width", "lt", "config_0", "config_8"] {
+            let field = format!("input_slice_{key}");
+            p.selected.schedule.remove(&field);
+            assert!(Launch::checked(&p, "model").is_err());
+            id.record(&mut p.selected.schedule);
+        }
+        for (key, value) in [
+            ("width", 50),
+            ("width", 55),
+            ("width", 786),
+            ("lt", 13000),
+            ("config_2", 2),
+            ("config_3", 2),
+            ("config_8", 65536),
+        ] {
+            p.selected
+                .schedule
+                .insert(format!("input_slice_{key}"), value);
+            assert!(Launch::checked(&p, "model").is_err());
+            id.record(&mut p.selected.schedule);
+        }
         Ok(())
     }
 

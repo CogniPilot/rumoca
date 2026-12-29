@@ -16,6 +16,7 @@ use crate::{
         graph::Plan,
         network::Network,
         normalized::{Optimizer, Pass, Weights},
+        region::{Search, SliceId},
     },
     g1_plant::{Interval, Pool, Scene, checkpoint::ReverseLaunch},
 };
@@ -32,6 +33,9 @@ const H: u32 = 64;
 // The longest flat unsigned learner row is the per-decision history.
 // The module-specific physics record byte stride is checked at allocation.
 const HISTORY: u32 = 957;
+// carry_shift reads only the observation between the motion clip and its contact labels.
+const GOALS: u32 = 10 * 68 + 51 + 5 * 11;
+const LIVE_GOALS: std::ops::Range<u32> = 10 * 68..GOALS - 5 * 11;
 const MAX_WORLDS: u32 = u32::MAX / H / HISTORY;
 
 #[derive(Parser)]
@@ -59,6 +63,8 @@ struct Args {
     physics_id: Option<String>,
     #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
     cache_products: bool,
+    #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
+    checked_input_slice: bool,
     #[arg(long, conflicts_with = "execution_plan")]
     serial_sampling: bool,
     #[arg(long, default_value_t = 32, value_parser=clap::value_parser!(u32).range(1..=32))]
@@ -98,6 +104,14 @@ struct Rng {
     spare: Option<f32>,
 }
 impl Rng {
+    fn seeded(seed: u32) -> Self {
+        let mut rng = Self {
+            state: 0x9e3779b97f4a7c15 ^ u64::from(seed),
+            spare: None,
+        };
+        rng.next();
+        rng
+    }
     fn next(&mut self) -> u32 {
         let x = self.state;
         self.state = x
@@ -147,6 +161,19 @@ fn validate_preview(args: &Args) -> Result<()> {
     Ok(())
 }
 
+fn initial_weights(pool: &mut Pool<'_>, rng: &mut Rng) -> Result<(Weights, Weights)> {
+    let actor = Weights::new(
+        pool,
+        Network::new(
+            &[GOALS, 2048, 1024, 512, 256, 32],
+            &[989, 2048, 1024, 512, 256, 29],
+        )?,
+        || rng.normal(),
+    )?;
+    let critic = Weights::new(pool, Network::value(&[918, 256, 128, 1])?, || rng.normal())?;
+    Ok((actor, critic))
+}
+
 pub(crate) fn run(
     driver: &CudaDriver,
     physics: CUmodule,
@@ -168,27 +195,21 @@ pub(crate) fn run(
         targets: driver.load_cubin(&args.targets)?,
     };
     let blas = Blas::open(driver, &args.cublas, true)?;
-    let mut rng = Rng {
-        state: 0x9e3779b97f4a7c15 ^ u64::from(args.seed),
-        spare: None,
-    };
-    rng.next();
+    let selected = budget.as_ref().and_then(|b| b.slice);
+    let search = Search::request(
+        &args.cublas,
+        selected,
+        args.checked_input_slice,
+        args.worlds,
+        GOALS,
+    )?;
+    let mut rng = Rng::seeded(args.seed);
     let n = args.worlds as usize;
     let mut pool = Pool::new(driver, n);
     let mut physics = Interval::for_scene(driver, physics, Scene::new(true), n, 4)?;
     let words = physics.bind_variable_checkpoint(launch)?;
     let t = Tape::new(&mut pool, &args, m)?;
-    let actor = Weights::new(
-        &mut pool,
-        Network::new(
-            &[786, 2048, 1024, 512, 256, 32],
-            &[989, 2048, 1024, 512, 256, 29],
-        )?,
-        || rng.normal(),
-    )?;
-    let critic = Weights::new(&mut pool, Network::value(&[918, 256, 128, 1])?, || {
-        rng.normal()
-    })?;
+    let (actor, critic) = initial_weights(&mut pool, &mut rng)?;
     let stats = super::starts::upload(&mut pool, &[[0f32; 918], [1f32; 918]].concat())?;
     let session = Session {
         driver,
@@ -207,7 +228,12 @@ pub(crate) fn run(
         t.replay.capacity()
     );
     let checkpoints = Checkpoints::new(&mut pool, words, physics.frames.len())?;
-    let rollout = session.capture(&mut pool, &checkpoints, args.cache_products)?;
+    let rollout = session.capture(
+        &mut pool,
+        &checkpoints,
+        args.cache_products,
+        search.as_ref(),
+    )?;
     let fit = if args.preview_checkpoint.is_some() {
         None
     } else {
@@ -238,7 +264,7 @@ pub(crate) fn run(
     let since_start = Instant::now();
     let warmed = session.learn(&args, &rollout, &fit, &mut rng, since_start)?;
     if let Some(recording) = &mut recording {
-        recording.finish(driver, &args, warmed)?;
+        recording.finish(driver, &args, warmed, rollout.slice)?;
     }
     if let Some(check) = &mut budget {
         check.verify(driver)?;

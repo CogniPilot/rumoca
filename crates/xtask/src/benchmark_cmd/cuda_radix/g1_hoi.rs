@@ -94,6 +94,9 @@ pub(crate) struct Train {
     /// Retain the actor's packed matrix products for the input pullback.
     #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
     cache_products: bool,
+    /// Probe and verify a smaller actor input pullback through the supplied cuBLAS library.
+    #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
+    checked_input_slice: bool,
     /// Generate replay indices and exploration noise just in time instead of during the previous fit.
     #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
     serial_sampling: bool,
@@ -185,6 +188,9 @@ fn configure_execution(a: &Train, command: &mut Command) -> Result<()> {
         .arg(a.task_worlds_per_block.to_string());
     if a.cache_products {
         command.arg("--cache-products");
+    }
+    if a.checked_input_slice {
+        command.arg("--checked-input-slice");
     }
     if a.serial_sampling {
         command.arg("--serial-sampling");

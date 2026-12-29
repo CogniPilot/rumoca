@@ -4,8 +4,8 @@
 //! Retain the solver checkpoints across decisions. The live Newton workspace
 //! is shared by all ticks of a world, including the reverse sweep.
 use super::{
-    A, Blas, Checkpoints, CudaDriver, CudaGraph, F, H, Modules, Pass, Plan, Pool, Ptr, Result,
-    Tape, U, Weights, enqueue,
+    A, Blas, Checkpoints, CudaDriver, CudaGraph, F, H, LIVE_GOALS, Modules, Pass, Plan, Pool, Ptr,
+    Result, Search, SliceId, Tape, U, Weights, enqueue,
 };
 use crate::{
     action_targets::graph::PROJECTION,
@@ -23,6 +23,7 @@ pub(super) struct Rollout<'a> {
     seed: CudaGraph<'a>,
     pull: CudaGraph<'a>,
     back: CudaGraph<'a>,
+    pub(super) slice: Option<SliceId>,
 }
 
 pub(super) struct Session<'a, 'd> {
@@ -58,6 +59,7 @@ impl<'a> Session<'a, '_> {
         pool: &mut Pool<'_>,
         checkpoints: &Checkpoints,
         cache_products: bool,
+        search: Option<&Search>,
     ) -> Result<Rollout<'a>> {
         let n = self.t.n;
         let saved = Checkpoint {
@@ -101,16 +103,24 @@ impl<'a> Session<'a, '_> {
         self.physics
             .append_pullback(&mut ops, Rule::Exact, Some(saved))?;
         let pull = self.physics.capture(&ops)?;
+        let forward = self.forward(&w, false)?;
+        let evaluate = self.forward(&w, true)?;
+        let record = self.record(&w)?;
+        let cost = w.cost.map(|cost| self.cost_pull(cost)).transpose()?;
+        let replay = self.replay(&w, cache_products)?;
+        let seed = self.seed(&w)?;
+        let (back, slice) = self.back(&w, search)?;
         Ok(Rollout {
-            forward: self.forward(&w, false)?,
-            evaluate: self.forward(&w, true)?,
+            forward,
+            evaluate,
             step,
-            record: self.record(&w)?,
-            cost: w.cost.map(|cost| self.cost_pull(cost)).transpose()?,
-            replay: self.replay(&w, cache_products)?,
-            seed: self.seed(&w)?,
+            record,
+            cost,
+            replay,
+            seed,
             pull,
-            back: self.back(&w)?,
+            back,
+            slice,
         })
     }
 
@@ -274,7 +284,7 @@ impl<'a> Session<'a, '_> {
         p.capture(self.blas)
     }
 
-    fn back(&self, w: &Work) -> Result<CudaGraph<'a>> {
+    fn back(&self, w: &Work, search: Option<&Search>) -> Result<(CudaGraph<'a>, Option<SliceId>)> {
         let n = self.t.n;
         let mut p = Plan::new(self.driver, self.m.task);
         p.map_worlds(
@@ -293,6 +303,12 @@ impl<'a> Session<'a, '_> {
         clip(&mut p, self.driver, self.m.targets, w, n, self.t.error)?;
         p.bind_module(self.m.fit);
         w.actor.reverse(&mut p, self.actor, None)?;
+        let bound = search
+            .map(|s| {
+                w.actor
+                    .input_slice(&mut p, self.actor, self.blas, s, LIVE_GOALS)
+            })
+            .transpose()?;
         p.bind_module(self.m.task);
         p.grid(
             "carry_shift",
@@ -300,11 +316,16 @@ impl<'a> Session<'a, '_> {
             vec![
                 A(self.t.ptr),
                 U(n),
-                A(w.actor.input_bar),
+                A(bound.as_ref().map_or(w.actor.input_bar, |b| b.input_bar)),
                 A(w.actor.history_bar),
             ],
         )?;
-        p.capture(self.blas)
+        let id = bound.as_ref().map(|b| b.id);
+        let graph = match bound {
+            Some(b) => b.capture(&p, self.blas)?,
+            None => p.capture(self.blas)?,
+        };
+        Ok((graph, id))
     }
 }
 

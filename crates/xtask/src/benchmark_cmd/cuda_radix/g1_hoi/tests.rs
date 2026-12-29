@@ -24,6 +24,7 @@ fn apply_one_source_of_launch_settings() {
     for conflict in [
         "--worlds 512",
         "--cache-products",
+        "--checked-input-slice",
         "--serial-sampling",
         "--checkpoint-span 1",
         "--task-worlds-per-block 16",
@@ -71,13 +72,18 @@ fn launch_controls_do_not_require_a_new_module() {
 }
 
 #[test]
-fn product_checkpointing_requires_an_explicit_request() {
-    for flags in ["", "--cache-products"] {
-        let mut cmd = Command::new("cargo");
-        configure_execution(&parse(flags).unwrap(), &mut cmd).unwrap();
-        assert_eq!(
-            cmd.get_args().any(|arg| arg == "--cache-products"),
-            !flags.is_empty()
+fn product_scheduling_requires_an_explicit_request() {
+    for flag in ["--cache-products", "--checked-input-slice"] {
+        for flags in ["", flag] {
+            let mut cmd = Command::new("cargo");
+            configure_execution(&parse(flags).unwrap(), &mut cmd).unwrap();
+            assert_eq!(cmd.get_args().any(|arg| arg == flag), !flags.is_empty());
+        }
+        assert!(
+            parse(&format!(
+                "--preview-worlds 1 --preview-checkpoint saved {flag}"
+            ))
+            .is_err()
         );
     }
 }
