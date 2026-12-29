@@ -26,6 +26,7 @@
 
 mod algorithm_join_determinism;
 mod bounded_step_loops;
+mod cat_receiver_equation_shape;
 mod discrete_array_history_ranges;
 mod extends_order;
 mod history_operator_checked;

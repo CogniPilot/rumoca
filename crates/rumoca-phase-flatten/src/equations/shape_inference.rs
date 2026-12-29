@@ -331,6 +331,14 @@ fn infer_array_builtin_shape(
     let Some(function) = rumoca_core::BuiltinFunction::from_name(&comp.parts[0].ident.text) else {
         return ExpressionShape::Other;
     };
+    // MLS §5.3: a user's own function of the same name is not the built-in
+    // and has no shape from these rules.
+    if ctx
+        .predefined_intrinsics
+        .shadowed(function, &comp.parts[0].ident.text, comp.target_def_id())
+    {
+        return ExpressionShape::Other;
+    }
     let shapes = args
         .iter()
         .map(|argument| infer_expression_shape(argument, prefix, ctx))
@@ -364,8 +372,52 @@ fn infer_array_builtin_shape(
         {
             ExpressionShape::Matrix(*rows, *columns)
         }
+        (rumoca_core::BuiltinFunction::Cat, [_, operands @ ..]) => {
+            literal_axis(&args[0]).map_or(ExpressionShape::Other, |axis| cat_shape(axis, operands))
+        }
         _ => ExpressionShape::Other,
     }
+}
+
+/// An integer literal `cat` axis, or `None`.
+fn literal_axis(expression: &ast::Expression) -> Option<i64> {
+    match expression {
+        ast::Expression::Terminal {
+            terminal_type: ast::TerminalType::UnsignedInteger,
+            token,
+            ..
+        } => token.text.parse().ok(),
+        _ => None,
+    }
+}
+
+/// MLS §10.4.2: `cat(k, A, B, ..)` sums the operands' extents along axis
+/// `k` and requires every other extent to agree. One operand of unknown
+/// shape leaves the result unknown, never a partial sum.
+fn cat_shape(axis: i64, operands: &[ExpressionShape]) -> ExpressionShape {
+    let Some((first, rest)) = operands.split_first() else {
+        return ExpressionShape::Other;
+    };
+    rest.iter()
+        .try_fold(*first, |shape, operand| match (axis, shape, *operand) {
+            (1, ExpressionShape::Vector(a), ExpressionShape::Vector(b)) => {
+                Some(ExpressionShape::Vector(a.checked_add(b)?))
+            }
+            (1, ExpressionShape::Matrix(r1, c), ExpressionShape::Matrix(r2, c2)) if c == c2 => {
+                Some(ExpressionShape::Matrix(r1.checked_add(r2)?, c))
+            }
+            (2, ExpressionShape::Matrix(r, c1), ExpressionShape::Matrix(r2, c2)) if r == r2 => {
+                Some(ExpressionShape::Matrix(r, c1.checked_add(c2)?))
+            }
+            _ => None,
+        })
+        .filter(|shape| {
+            matches!(
+                (axis, shape),
+                (1, ExpressionShape::Vector(_)) | (1 | 2, ExpressionShape::Matrix(_, _))
+            )
+        })
+        .unwrap_or(ExpressionShape::Other)
 }
 
 fn is_size_operator(comp: &ast::ComponentReference) -> bool {
