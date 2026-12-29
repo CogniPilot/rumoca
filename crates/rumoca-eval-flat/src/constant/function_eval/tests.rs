@@ -171,7 +171,7 @@ fn test_named_argument_binding() {
         span: Span::DUMMY,
     }];
 
-    let result = eval_function_with_call_args(
+    let result = evaluate_outputs(
         &func,
         vec![
             FunctionCallArg::positional(Value::Integer(1)),
@@ -186,7 +186,7 @@ fn test_named_argument_binding() {
         0,
         Span::DUMMY,
     )
-    .and_then(|result| result.present(Span::DUMMY))
+    .and_then(|result| result.into_value(Span::DUMMY))
     .unwrap();
 
     assert_eq!(result.as_integer(), Some(7));
@@ -1002,13 +1002,15 @@ fn unknown_vector_param(name: &str) -> rumoca_core::FunctionParam {
     rumoca_core::FunctionParam::new(name, "Real", effective_type, test_span())
 }
 
-/// What `call_function` gives back, as the value a caller computes with.
+/// Evaluate the first output as a function expression.
 fn call_value(
     name: &str,
     args: Vec<FunctionCallArg>,
     eval: &EvalState<'_>,
 ) -> Result<Value, EvalError> {
-    call_function(name, args, eval)?.present(eval.span)
+    call_resolved(&Reference::new(name), args, eval)?
+        .first(eval.span)?
+        .present(eval.span)
 }
 
 /// Evaluated values as positional call arguments.
@@ -1227,7 +1229,7 @@ fn omitted_input_defaults_follow_declaration_semantics() {
 
     // Named omission skipping the middle formal: f(a = 4, c = 7) -> 7, and
     // b's default still binds (readable, unused).
-    let result = eval_function_with_call_args(
+    let result = evaluate_outputs(
         &func,
         vec![
             FunctionCallArg {
@@ -1244,7 +1246,7 @@ fn omitted_input_defaults_follow_declaration_semantics() {
         0,
         Span::DUMMY,
     )
-    .and_then(|result| result.present(Span::DUMMY))
+    .and_then(|result| result.into_value(Span::DUMMY))
     .unwrap();
     assert_eq!(result.as_integer(), Some(7));
 

@@ -26,10 +26,13 @@ use super::{EvalEnvironment, EvalIndexMap};
 use std::borrow::Cow;
 
 mod declarations;
+mod foreign_reads;
 mod held;
 mod record_fields;
 mod slice_assignment;
 mod statement_calls;
+#[cfg(test)]
+mod tests;
 pub(crate) use held::Held;
 use held::Slot;
 use record_fields::{RecordField, record_layout};
@@ -430,21 +433,37 @@ impl FunctionEnv {
         Ok(true)
     }
 
-    /// Get the return value (single output or tuple of outputs). An output
-    /// nothing assigned is handed back as none; only a use of it is refused.
-    fn return_value(&self, span: Span) -> Result<Held, EvalError> {
-        let mut outputs = self
-            .outputs
+    fn results(&self, span: Span) -> Result<CallResults, EvalError> {
+        self.outputs
             .iter()
-            .map(|(name, slot)| self.complete_record(name, slot, span))
-            .collect::<Result<Vec<_>, _>>()?;
-        if outputs.len() == 1 {
-            outputs.pop().ok_or_else(|| {
-                EvalError::function_error("single-output function has no output slot", span)
-            })
+            .map(|(name, value)| self.complete_record(name, value, span))
+            .collect::<Result<_, _>>()
+            .map(CallResults)
+    }
+}
+
+/// Output positions follow the declaration. An array in any one position
+/// remains one result, including when its extent equals the receiver count.
+pub(super) struct CallResults(Vec<Held>);
+
+impl CallResults {
+    /// MLS §12.4.3: in an expression only the first output is selected.
+    pub(super) fn first(self, span: Span) -> Result<Held, EvalError> {
+        self.0.into_iter().next().ok_or_else(|| {
+            EvalError::function_error("a function expression requires an output", span)
+        })
+    }
+
+    /// Keep the complete result convention of the public interpreter API.
+    fn into_value(self, span: Span) -> Result<Value, EvalError> {
+        if self.0.len() == 1 {
+            self.first(span)?.present(span)
         } else {
-            // Multiple outputs -> tuple/array
-            Ok(Held::outputs(outputs))
+            self.0
+                .into_iter()
+                .map(|held| held.present(span))
+                .collect::<Result<_, _>>()
+                .map(Value::Array)
         }
     }
 }
@@ -461,7 +480,7 @@ pub fn eval_function(
     span: Span,
 ) -> Result<Value, EvalError> {
     let args = args.into_iter().map(FunctionCallArg::positional).collect();
-    eval_function_with_call_args(func, args, ctx, limits, depth, span)?.present(span)
+    evaluate_outputs(func, args, ctx, limits, depth, span)?.into_value(span)
 }
 
 /// The declared rank of the formal input an argument binds, if it names one.
@@ -550,14 +569,14 @@ fn element_call_arg(
 /// Evaluate a user-defined function with already evaluated positional/named
 /// arguments. What it gives back may hold an output or a record field
 /// nothing assigned; only a use of that is refused.
-pub(crate) fn eval_function_with_call_args(
+pub(super) fn evaluate_outputs(
     func: &Function,
     args: Vec<FunctionCallArg>,
     ctx: &dyn EvalEnvironment,
     limits: &EvalLimits,
     depth: usize,
     span: Span,
-) -> Result<Held, EvalError> {
+) -> Result<CallResults, EvalError> {
     if depth > limits.recursion_depth {
         return Err(EvalError::function_error(
             format!(
@@ -606,11 +625,12 @@ pub(crate) fn eval_function_with_call_args(
                     .enumerate()
                     .map(|(position, arg)| element_call_arg(func, position, arg, element))
                     .collect();
-                // An element of the result array needs a value.
-                eval_function_with_call_args(func, args, ctx, limits, depth, span)?.present(span)
+                evaluate_outputs(func, args, ctx, limits, depth, span)?
+                    .first(span)?
+                    .present(span)
             })
             .collect::<Result<Vec<_>, _>>()
-            .map(|elements| Held::Value(Value::Array(elements)));
+            .map(|values| CallResults(vec![Held::Value(Value::Array(values))]));
     }
     let eval = EvalState {
         ctx,
@@ -621,10 +641,10 @@ pub(crate) fn eval_function_with_call_args(
     let mut env = FunctionEnv::new_with_call_args(func, args, &eval)?;
     if let Some((read, resources)) = translation_read {
         foreign_reads::execute(func, read, resources, &mut env, &eval)?;
-        return env.return_value(span);
+        return env.results(span);
     }
     if func.is_constructor {
-        return record_constructor_value(func, &env, span);
+        return record_constructor_value(func, &env, span).map(|value| CallResults(vec![value]));
     }
     let mut iteration_count = 0;
     let mut state = StmtState {
@@ -646,7 +666,7 @@ pub(crate) fn eval_function_with_call_args(
         }
     }
 
-    env.return_value(span)
+    env.results(span)
 }
 
 /// The record a record-constructor call folds to.
@@ -740,6 +760,16 @@ fn eval_assignment(
         | Expression::FieldAccess { .. } => Slot::from(eval_held(value, env, eval)?),
         _ => Slot::Value(eval_value(value, env, eval)?),
     };
+    assign_value(comp, val, env, eval)?;
+    Ok(FlowControl::Continue)
+}
+
+fn assign_value(
+    comp: &ComponentReference,
+    val: Slot,
+    env: &mut FunctionEnv,
+    eval: &EvalState<'_>,
+) -> Result<(), EvalError> {
     // MLS 3.6 §10.5 "Indexing": "The array indexing operator `name[…]` is used
     // to access array elements for retrieval of their values or for updating
     // these values." So `y[i] := e` and `y[a:b] := e` update elements of `y`;
@@ -750,8 +780,7 @@ fn eval_assignment(
     if let Some((base_name, subscripts)) = parse_subscripted_assignment(comp) {
         // An element of an array is written with a value.
         let val = val.into_value(&base_name, eval.span)?;
-        assign_subscripted(env, &base_name, &subscripts, val, eval)?;
-        return Ok(FlowControl::Continue);
+        return assign_subscripted(env, &base_name, &subscripts, val, eval);
     }
     let name = component_ref_to_name(comp);
     let assigned = match comp.parts() {
@@ -763,7 +792,7 @@ fn eval_assignment(
         _ => env.set(&name, val, eval.span)?,
     };
     if assigned {
-        return Ok(FlowControl::Continue);
+        return Ok(());
     }
     Err(EvalError::function_error(
         format!("cannot assign to variable: {}", name),
@@ -822,78 +851,6 @@ fn eval_stmt_list(
         }
     }
     Ok(FlowControl::Continue)
-}
-
-/// Assign function outputs to variables.
-fn assign_fn_outputs(
-    outputs: &[Option<ComponentReference>],
-    result: Held,
-    env: &mut FunctionEnv,
-    eval: &EvalState<'_>,
-) -> Result<(), EvalError> {
-    match result {
-        Held::Outputs(held) if held.len() == outputs.len() => {
-            assign_multiple_outputs(outputs, held, env, eval)
-        }
-        Held::Value(Value::Array(arr)) if arr.len() == outputs.len() => {
-            let held = arr.into_iter().map(Held::Value).collect();
-            assign_multiple_outputs(outputs, held, env, eval)
-        }
-        result if outputs.len() == 1 => {
-            if let Some(output) = &outputs[0] {
-                assign_single_output(output, result, env, eval)
-            } else {
-                Ok(())
-            }
-        }
-        result => Err(EvalError::function_error(
-            format!(
-                "function output count mismatch: expected {}, got {:?}",
-                outputs.len(),
-                result
-            ),
-            eval.span,
-        )),
-    }
-}
-
-/// Assign multiple outputs, each handed on as it was given back.
-fn assign_multiple_outputs(
-    outputs: &[Option<ComponentReference>],
-    held: Vec<Held>,
-    env: &mut FunctionEnv,
-    eval: &EvalState<'_>,
-) -> Result<(), EvalError> {
-    for (output, val) in outputs.iter().zip(held) {
-        let Some(output) = output else {
-            continue;
-        };
-        let name = component_ref_to_name(output);
-        if !env.set(&name, val, eval.span)? {
-            return Err(EvalError::function_error(
-                format!("cannot assign to output variable: {}", name),
-                eval.span,
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Assign single output from result.
-fn assign_single_output(
-    output: &ComponentReference,
-    result: Held,
-    env: &mut FunctionEnv,
-    eval: &EvalState<'_>,
-) -> Result<(), EvalError> {
-    let name = component_ref_to_name(output);
-    if !env.set(&name, result, eval.span)? {
-        return Err(EvalError::function_error(
-            format!("cannot assign to output variable: {}", name),
-            eval.span,
-        ));
-    }
-    Ok(())
 }
 
 /// Evaluate a for loop.
@@ -1378,7 +1335,7 @@ fn eval_fn_call_expr(
         .iter()
         .map(|arg| eval_held(arg, env, eval).map(FunctionCallArg::positional))
         .collect::<Result<_, _>>()?;
-    call_resolved(name, call_args, eval)
+    call_resolved(name, call_args, eval)?.first(eval.span)
 }
 
 /// Evaluate an array expression.
@@ -1550,66 +1507,50 @@ fn eval_comprehension_recursive(
     Ok(Value::Array(results))
 }
 
-/// Call the function `call` names: the one instantiation resolved it to
-/// (MLS 3.7 §5.3) when there is one, otherwise by its name.
-fn call_resolved(
-    call: &rumoca_core::Reference,
-    args: Vec<FunctionCallArg>,
-    eval: &EvalState<'_>,
-) -> Result<Held, EvalError> {
-    if let Some(func) = eval.ctx.resolved_function(call) {
-        return eval_function_with_call_args(
-            func,
-            args,
-            eval.ctx,
-            eval.limits,
-            eval.depth + 1,
-            eval.span,
-        );
-    }
-    let name = call.as_str();
-    if call.resolved_function().is_some() && super::is_builtin(name) {
-        return Err(super::builtins::unheld_resolved_call(name, eval.span));
-    }
-    call_function(name, args, eval)
+pub(super) enum CallTarget<'a> {
+    User(&'a Function),
+    Builtin(&'a str),
 }
 
-/// Call a function (builtin or user-defined).
-fn call_function(
-    name: &str,
+/// MLS §5.3: both entry points honor the instance selected by resolution.
+pub(super) fn call_target<'a>(
+    call: &'a Reference,
+    ctx: &'a dyn EvalEnvironment,
+    span: Span,
+) -> Result<CallTarget<'a>, EvalError> {
+    if let Some(func) = ctx.resolved_function(call) {
+        return Ok(CallTarget::User(func));
+    }
+    let name = call.as_str();
+    if super::is_builtin(name) {
+        if call.resolved_function().is_some() {
+            return Err(super::builtins::unheld_resolved_call(name, span));
+        }
+        return Ok(CallTarget::Builtin(name));
+    }
+    ctx.get_function(name)
+        .map(CallTarget::User)
+        .ok_or_else(|| EvalError::not_constant(format!("unknown function: {name}"), span))
+}
+
+fn call_resolved(
+    call: &Reference,
     args: Vec<FunctionCallArg>,
     eval: &EvalState<'_>,
-) -> Result<Held, EvalError> {
-    if super::is_builtin(name) {
-        // A builtin computes with its arguments, so each needs a value.
-        let args = args
-            .into_iter()
-            .map(|arg| arg.value.present(eval.span))
-            .collect::<Result<Vec<_>, _>>()?;
-        return super::builtins::eval_builtin_within(
-            name,
-            &args,
-            eval.span,
-            eval.limits.max_iterations,
-        )
-        .map(Held::Value);
+) -> Result<CallResults, EvalError> {
+    match call_target(call, eval.ctx, eval.span)? {
+        CallTarget::User(func) => {
+            evaluate_outputs(func, args, eval.ctx, eval.limits, eval.depth + 1, eval.span)
+        }
+        CallTarget::Builtin(name) => {
+            let args = args
+                .into_iter()
+                .map(|arg| arg.value.present(eval.span))
+                .collect::<Result<Vec<_>, _>>()?;
+            super::builtins::eval_builtin_within(name, &args, eval.span, eval.limits.max_iterations)
+                .map(|value| CallResults(vec![Held::Value(value)]))
+        }
     }
-    if let Some(func) = eval.ctx.get_function(name) {
-        // Impure/external refusal lives in eval_function_with_call_args, the
-        // one entrance every call path shares.
-        return eval_function_with_call_args(
-            func,
-            args,
-            eval.ctx,
-            eval.limits,
-            eval.depth + 1,
-            eval.span,
-        );
-    }
-    Err(EvalError::not_constant(
-        format!("unknown function: {}", name),
-        eval.span,
-    ))
 }
 
 /// Evaluate a range expression to a vector of values.
@@ -1879,7 +1820,3 @@ fn apply_subscripts_flat(
         eval.span,
     )
 }
-
-mod foreign_reads;
-#[cfg(test)]
-mod tests;

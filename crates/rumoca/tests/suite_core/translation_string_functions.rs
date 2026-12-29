@@ -116,6 +116,58 @@ package Lib
     constant Real r = misdeclared("a", "b");
     Real y = r;
   end Misdeclared;
+  pure function octets
+    input String text;
+    output Integer bytes[:];
+  external "builtin" utf8Octets(text, bytes);
+  end octets;
+  function digit
+    input String text;
+    input Integer position=1;
+    output Integer next;
+    output Integer value;
+    output Integer byteCount;
+  protected
+    Integer bytes[:]=octets(text);
+  algorithm
+    next := position + 1;
+    value := bytes[position] - 48;
+    byteCount := size(bytes,1);
+  end digit;
+  function unpack
+    input String text;
+    input Integer count;
+    output Integer values[count];
+  protected
+    Integer next;
+  algorithm
+    for i in 1:count loop
+      (next,values[i]) := digit(text,2*i-1);
+      assert(next == 2*i,"wrong position");
+    end for;
+  end unpack;
+  function checkReceivers
+    input String text;
+    output Integer result;
+  protected
+    Integer pair[2];
+  algorithm
+    (pair[1],pair[2],pair[1]) := digit(text);
+    (,pair[2]) := digit(text,3);
+    result := 10*pair[1] + pair[2] + digit(text);
+  end checkReceivers;
+  model Position
+    parameter Integer after = digit("7",1);
+    Real y = after*time;
+  end Position;
+  model Digits
+    parameter Integer bits[3] = unpack("1 2 3",3);
+    Real y = (100*bits[1] + 10*bits[2] + bits[3])*time;
+  end Digits;
+  model Receivers
+    parameter Integer result = checkReceivers("7 9");
+    Real y = result*time;
+  end Receivers;
 end Lib;
 "#;
 
@@ -145,6 +197,21 @@ fn last_with_parameters(model: &str, variable: &str, param_overrides: Vec<(Strin
         .position(|name| name == variable)
         .unwrap_or_else(|| panic!("{variable} is recorded"));
     *result.data[column].last().expect("trace is nonempty")
+}
+
+#[test]
+fn an_expression_uses_the_first_output_of_a_translation_call() {
+    assert_eq!(last("Lib.Position", "y"), 2.0);
+}
+
+#[test]
+fn truncated_tuple_receivers_update_individual_array_elements() {
+    assert_eq!(last("Lib.Digits", "y"), 123.0);
+}
+
+#[test]
+fn omitted_and_repeated_receivers_keep_their_output_positions() {
+    assert_eq!(last("Lib.Receivers", "y"), 41.0);
 }
 
 #[test]
