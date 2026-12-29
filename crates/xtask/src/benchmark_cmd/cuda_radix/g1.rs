@@ -167,6 +167,7 @@ pub(super) fn sources(root: &Path, output: &Path, msl: &Path, full: bool) -> Res
             "MultiBodyLie/FusedKinematics.mo",
             "MultiBodyLie/RootFrame.mo",
             "MultiBodyLie/CapsuleManifold.mo",
+            "MultiBodyLie/BoxManifold.mo",
             "MultiBodyLie/CapsuleLoads.mo",
             "MultiBodyLie/ColumnCholesky.mo",
             "MultiBodyLie/Integration.mo",

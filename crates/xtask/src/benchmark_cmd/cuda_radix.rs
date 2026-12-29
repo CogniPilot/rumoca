@@ -14,6 +14,7 @@ pub(crate) mod binned;
 pub(crate) mod counter;
 pub(crate) mod free_prefix;
 mod g1;
+mod g1_carry;
 mod g1_deployment;
 mod g1_ppo;
 mod g1_pullback;
@@ -87,6 +88,9 @@ pub(crate) enum CudaCommand {
     /// Replay G1 Modelica forward dynamics against a pinned NablaEngine capture.
     #[command(name = "cuda-g1")]
     G1(g1::Args),
+    /// Check the coupled G1 and free box against a captured NablaPO interval.
+    #[command(name = "cuda-g1-carry")]
+    G1Carry(g1_carry::Args),
     /// Check device pullbacks against central differences of the same compiled dynamics operators.
     #[command(name = "cuda-g1-pullback")]
     G1Pullback(Box<g1_pullback::Args>),
@@ -117,6 +121,7 @@ impl CudaCommand {
             Self::Counter(args) => counter::run(root, args),
             Self::Binned(args) => binned::run(root, args),
             Self::G1(args) => g1::run(root, args),
+            Self::G1Carry(args) => g1_carry::run(root, args),
             Self::G1Pullback(args) => g1_pullback::run(root, args),
             Self::ActionTargets(args) => action_targets::run(root, args),
             Self::G1Ppo(args) => g1_ppo::run(root, args),

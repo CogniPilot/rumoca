@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+namespace rumoca_pyramid {
+// Each lane owns a fixed slot. An independent checker verifies absence as well
+// as each active witness, without reference-guided selection or compaction.
+extern "C" __global__ void box_witnesses(const float *q,const float *v,const float *u,
+                                         float *boxes,float *witnesses) {
+    constexpr int corners=8, slots=corners+2*geometries;
+    const int lane=threadIdx.x, world=blockIdx.x;
+    __shared__ Tree<RmcExchange> t;
+    __shared__ float box[10];
+    int parent,depth,height;
+    q+=world*({{ pair_inputs[0][0] }}+7);
+    v+=world*(n+6);
+    u+=world*{{ pair_inputs[3][0] }};
+    float *out=witnesses+world*slots*14;
+    poseSweep(t,q,v,u,parent,depth,height,lane,false);
+    if(height<0 || !locate(t,lane)) {if(!lane) boxes[10*world]=NAN; return;}
+    if(!lane) {
+        bool ok=true;
+        auto start=checked<16,RMC_PYRAMID_INITIALIZE,RMC_PYRAMID_INITIALIZE_PREDICATES>(
+            ok,q+{{ pair_inputs[0][0] }},v+n);
+        auto frame=apply<10,RMC_PYRAMID_BOXPOSE>(start.v);
+        #pragma unroll
+        for(int i=0;i<10;++i) boxes[10*world+i]=box[i]=ok?frame[i]:NAN;
+    }
+    __syncwarp();
+    if(lane<corners) {
+        const int64_t slot=lane;
+        auto point=apply<13,RMC_PYRAMID_FLOORWITNESS>(box,&slot);
+        #pragma unroll
+        for(int i=0;i<13;++i) out[14*lane+i]=point[i];
+        out[14*lane+13]=point[12]<0 ? 1+lane : 0;
+    }
+    for(int id=lane;id<geometries;id+=32) {
+        auto pair=apply<28,RMC_PYRAMID_CAPSULEPOINTS>(t.manifold.shapes[id+1].pose,box);
+        #pragma unroll
+        for(int i=0;i<28;++i) out[14*(corners+2*id)+i]=pair[i];
+    }
+}
+}

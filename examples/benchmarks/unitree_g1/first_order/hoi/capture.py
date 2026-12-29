@@ -13,6 +13,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from interval import record_dynamics
 from nablapo.eval.runner import RunEvaluator
 from nablapo.tasks.hoi import evaluate
 
@@ -23,7 +24,7 @@ TERMS = (
 )
 
 
-def capture(bind, sink):
+def capture(bind, sink, inputs):
     def batched(env, tables):
         ops = bind(env, tables)
         original, e = ops["reward"], ops["env"]
@@ -32,6 +33,10 @@ def capture(bind, sink):
 
         def reward(prev, state, action):
             total, terms = original(prev, state, action)
+            if inputs is not None:
+                ctrl = jax.vmap(e.ctrl_of)(action, prev.index)
+                values = (prev.qpos, prev.qvel, prev.warm, ctrl, state.qpos, state.qvel, state.warm)
+                jax.debug.callback(inputs, *(x[:4] for x in values), ordered=True)
             f, a = state.index, state.aux
             joint = state.qpos[:, 7:e.qa]
             touch = e.contact_features(state)["contact"]
@@ -57,7 +62,7 @@ def capture(bind, sink):
     return batched
 
 
-def main(run, update, binary):
+def main(run, update, binary, dynamics=None):
     actor = Path(run) / "ckpt" / f"actor_{int(update):06d}.npz"
     runner = RunEvaluator(run, "hoi_box_nominal")
     ev = runner.ev
@@ -65,6 +70,12 @@ def main(run, update, binary):
         raise ValueError("unexpected evaluator dimensions")
     rollout = ev.fn
     alive = []
+    frames = []
+
+    def save_frame(*values):
+        frames.append(tuple(np.array(x, copy=True) for x in values))
+
+    inputs = save_frame if dynamics else None
 
     def record(*args):
         out, ret = rollout(*args)
@@ -75,7 +86,7 @@ def main(run, update, binary):
         def stream(rows):
             process.stdin.write(np.asarray(rows, dtype="<f4").tobytes())
 
-        with patch.object(evaluate, "batched", capture(evaluate.batched, stream)), \
+        with patch.object(evaluate, "batched", capture(evaluate.batched, stream, inputs)), \
                 patch.object(ev, "fn", record):
             scores = runner.evaluate(actor)
             jax.effects_barrier()
@@ -86,6 +97,8 @@ def main(run, update, binary):
         process.stdin.close()
         if process.wait():
             raise RuntimeError("Modelica scoring comparison failed")
+    if dynamics:
+        record_dynamics(ev.env, frames, Path(dynamics), scores["provenance"])
 
 
 if __name__ == "__main__":

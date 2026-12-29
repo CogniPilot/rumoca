@@ -48,11 +48,11 @@ model G1Sensitivity "Implicit pullback of the G1 constrained tree at the accepte
   protected
     Real command, requested;
   algorithm
-    command := min(D.controlRange[i,2],max(D.controlRange[i,1],values[5]));
-    requested := Rumoca.MultiBodyLie.HingeSteps.pdDemand(D.kp[i],D.kd[i],
+    command := min(Scene.controlRange[i,2],max(Scene.controlRange[i,1],values[5]));
+    requested := Rumoca.MultiBodyLie.HingeSteps.pdDemand(Scene.kp[i],Scene.kd[i],
       values[3],values[4],command,true);
-    result[1] := fma(-D.stepSize*(D.kd[i]+D.damping[i]),values[2],values[1]);
-    result[2] := if abs(requested)>=D.effortLimit[i] then -D.kd[i] else 0.0;
+    result[1] := fma(-D.stepSize*(Scene.kd[i]+D.damping[i]),values[2],values[1]);
+    result[2] := if abs(requested)>=D.effortLimit[i] then -Scene.kd[i] else 0.0;
     annotation(Documentation(info="<html><p>From Q = M + h C, M y = bar(z) - h C y.
 The second output supplies the extra velocity derivative for the training
 variant that keeps actuator damping when torque saturates. The exact

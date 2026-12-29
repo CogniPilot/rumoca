@@ -37,6 +37,7 @@ pub(super) enum Program {
     Split,
     Tiles,
     Tree,
+    Carry,
     Adjoint,
 }
 
@@ -80,11 +81,19 @@ pub(super) fn stage(
         let templates = root.join(NEWTON_TEMPLATES);
         if args.program != Program::Split {
             let mut units = vec!["operators", "factor", "blocks", "solve"];
-            if args.program == Program::Adjoint {
-                let extra = fs::read_to_string(fixture.join("g1_sensitivity.cuh.jinja"))?;
+            if matches!(args.program, Program::Carry | Program::Adjoint) {
+                let header = if args.program == Program::Carry {
+                    "g1_box.cuh.jinja"
+                } else {
+                    "g1_sensitivity.cuh.jinja"
+                };
+                let extra = fs::read_to_string(fixture.join(header))?;
                 combined.insert_str(0, &extra);
             }
-            if matches!(args.program, Program::Tree | Program::Adjoint) {
+            if matches!(
+                args.program,
+                Program::Tree | Program::Carry | Program::Adjoint
+            ) {
                 combined.insert_str(0, "{% set project_primal_calls = true %}\n");
                 combined.push_str("\n{% set pair_compact_columns = true %}\n");
                 units.extend(["tree", "dynamics", "contacts", "assembly"]);
@@ -108,6 +117,9 @@ pub(super) fn stage(
                     "observations",
                 ],
             )?;
+        }
+        if args.program == Program::Carry {
+            append(&mut combined, &templates, &["box"])?;
         }
         fs::write(entry, combined)?;
     }

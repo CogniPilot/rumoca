@@ -71,6 +71,47 @@ A passing replay checks scoring on that trajectory. It cannot establish
 gradient parity, independently validate box dynamics or measure Rumoca
 training throughput. Keep this instrumented replay outside training timings.
 
+## Contact and interval checks
+
+Append `--capture-dynamics "$out/held"` to the actor replay above to record
+four evaluation lanes at all 656 transitions. This costs one evaluation
+and no additional training. Set `MSL` to the Modelica Standard Library
+source root. Run the native CUDA check with
+
+```sh
+cargo xtask verify cuda-g1-carry "$out/carry" "$out/held" \
+  --compiler "$RUMOCA" --msl "$MSL" --nvcc "$(command -v nvcc)"
+```
+
+The native command uses the Rumoca compiler, NVCC and the Rust CUDA driver.
+Use `--replay` in place of the build options to reuse a cubin. The default
+launch profile is for SM 86. Supply `--arch` and `--deployment` together on
+another target.
+
+The reference adapter first checks that the four 5 ms ticks reproduce the
+evaluation states bit for bit, including the warm start. It saves the
+inputs, first-tick contacts, pair table, and the one- and four-tick results
+with the same random terminal loss directions. File hashes, checkpoint,
+engine build and protocol are recorded in `capture.toml`. One sample is a
+single held action. The four lanes from a single actor are correlated.
+
+[The carry configuration](../../G1CarryData.mo) contains the physical
+parameters changed by the [source task's MJCF serialization](https://github.com/sailab-ai/NablaPO/blob/7519cca7154688844a46f1864e962f509298730f/src/nablapo/tasks/hoi/scene.py).
+This rounds capsule sizes and orientations, drive parameters and armatures
+to six significant digits before normalization and calculation of inverse
+weights. The original G1 training fixture retains its own values.
+[The nominal object](../../G1Carry.mo) has its own free joint, inertial
+offset, orientation and half extents.
+
+The first check evaluates all eight box corners and up to two witnesses
+for each of the 33 robot shapes. The GPU receives the simulated state and
+command. The host pairs the output with the reference by geometry ID and
+contact slot. Any extra or missing point or nonzero numerical difference
+in gap, position or normal fails. On the seed-0 final EMA replay below,
+all 4,466 box–floor and 5,948 robot–box contacts matched across 2,624
+samples. This geometric test alone makes no claim about training speed
+or the derivative of the coupled dynamics.
+
 ## RTX 3090 pilot, 28 December 2026
 
 The reference command above used one RTX 3090, NablaPO 0.1.1, the forest

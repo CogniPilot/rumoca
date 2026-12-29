@@ -33,6 +33,9 @@ pub(super) struct Run {
     /// Replay the final actor from a completed run. Supply the Rumoca CLI executable.
     #[arg(long, value_name = "RUMOCA")]
     pub(super) replay_with: Option<PathBuf>,
+    /// Save held control inputs and the per-tick dynamics and gradients of four evaluation lanes.
+    #[arg(long, requires = "replay_with", value_name = "DIR")]
+    capture_dynamics: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -122,12 +125,19 @@ impl Run {
                 .arg("-o")
                 .arg(&binary),
         )?;
-        checked(
-            cmd.arg(fixture.join("capture.py"))
-                .arg(out)
-                .arg(self.updates.to_string())
-                .arg(binary),
-        )
+        cmd.arg(fixture.join("capture.py"))
+            .arg(out)
+            .arg(self.updates.to_string())
+            .arg(binary);
+        if let Some(dest) = &self.capture_dynamics {
+            ensure!(
+                !dest.try_exists()?,
+                "expected a fresh dynamics capture directory"
+            );
+            cmd.env("PYTHONDONTWRITEBYTECODE", "1")
+                .arg(std::path::absolute(dest)?);
+        }
+        checked(&mut cmd)
     }
 
     pub(super) fn invoke(&self, mut cmd: Command, dir: &Path, out: &Path) -> Result<()> {
@@ -154,6 +164,8 @@ impl Run {
             cfg["task.family"] == "hoi"
                 && cfg["task.object_mass"] == 2.0
                 && cfg["task.solver_iterations"] == 5
+                && cfg["task.engine_clamp_kv"] == 1
+                && cfg["task.engine_normal"] == 0
                 && cfg["task.contact_starts.enabled"] == true
                 && cfg["task.success.object_pos"] == serde_json::json!([0.2])
                 && cfg["task.success.object_ori_deg"] == serde_json::json!([30.0])

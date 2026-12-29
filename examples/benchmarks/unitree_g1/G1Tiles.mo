@@ -4,6 +4,22 @@ model G1Tiles "G1 split deployment and independent point functions used by the t
   import Rig = RumPakStd.Entities.UnitreeG1.Data;
   import Stages = Rumoca.MultiBodyLie.PyramidSteps;
   extends G1Split;
+  partial package TreeData "Scene-specific physical parameters of the plant"
+    constant Real bodyInvWeight[30];
+    constant Real hingeInvWeight[29];
+    constant Real controlRange[29,2];
+    constant Real armature[29];
+    constant Real kp[29];
+    constant Real kd[29];
+    constant Real geomOrientation[33,4];
+    constant Real geomHalfLength[33];
+  end TreeData;
+  package TrainingData
+    extends TreeData(bodyInvWeight=Rig.bodyInvWeight,hingeInvWeight=Rig.hingeInvWeight,
+      controlRange=Rig.controlRange,armature=Rig.armature,kp=Rig.kp,kd=Rig.kd,
+      geomOrientation=Rig.geomOrientation,geomHalfLength=Rig.geomHalfLength);
+  end TrainingData;
+  replaceable package Scene = TrainingData constrainedby TreeData;
   function diagonal = Stages.pivot(redeclare function inverseRoot = DeviceRounding.inverseRoot);
 
   function implicitParameters
@@ -12,7 +28,7 @@ model G1Tiles "G1 split deployment and independent point functions used by the t
     input Real diagonalIn;
     output Real result[7];
   algorithm
-    result[1] := fma(Rig.stepSize,Rig.damping[i]+Rig.kd[i],diagonalIn);
+    result[1] := fma(Rig.stepSize,Rig.damping[i]+Scene.kd[i],diagonalIn);
     result[2:7] := {Rig.stepSize,1/(35*Rig.meanInertia),1e-8,10,40,1e30};
   end implicitParameters;
 

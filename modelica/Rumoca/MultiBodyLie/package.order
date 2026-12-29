@@ -31,4 +31,5 @@ UnilateralNewton
 FusedKinematics
 RootFrame
 CapsuleManifold
+BoxManifold
 CapsuleLoads
