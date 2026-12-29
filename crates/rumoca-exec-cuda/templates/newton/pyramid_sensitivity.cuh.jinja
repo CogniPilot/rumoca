@@ -105,7 +105,7 @@ constexpr int inlineHits=maxHits<8 ? maxHits : 8;
 #endif
 static_assert(inlineHits>=1 && inlineHits<=maxHits);
 struct alignas(16) SavedStep {
-    float h[packed],q[packed];
+    float h[packed],q[RootBlocks::savedWords];
     Step z;
     float step;
     unsigned limits,limitMask;
@@ -152,7 +152,13 @@ struct alignas(16) SavedStep {
     }
 };
 extern "C" {
-__device__ __constant__ unsigned {{ model_name }}_checkpoint_layout[]={5,sizeof(SavedStep)};
+__device__ __constant__ unsigned {{ model_name }}_checkpoint_layout[]={
+#if defined(RMC_PACK_ROOT_Q)
+    6,sizeof(SavedStep),treeDofs,RootBlocks::extra,inlineHits
+#else
+    5,sizeof(SavedStep)
+#endif
+};
 }
 // Publish one borrowed device pointer to a captured graph. Each launch
 // rebinds it on its own stream, ordered against the preceding submission.

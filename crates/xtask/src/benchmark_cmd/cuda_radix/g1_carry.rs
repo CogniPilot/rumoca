@@ -50,6 +50,9 @@ pub(crate) struct Args {
     #[arg(long, requires = "pullback", conflicts_with_all = ["retain_contacts", "replay"],
         value_parser = clap::value_parser!(u32).range(1..=64))]
     contact_cache: Option<u32>,
+    /// Store the implicit factor by independent free roots. Keep the contact Hessian whole.
+    #[arg(long, requires = "pullback", conflicts_with = "replay")]
+    pack_root_q: bool,
     /// Probe the saved physics step at fixed warm starts with symmetric perturbations.
     #[arg(long, requires = "pullback", conflicts_with = "compile_only")]
     finite_difference: bool,
@@ -237,6 +240,7 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
                 "--cubin",
             ])
             .args(args.retain_contacts.then_some("-DRMC_RETAIN_CONTACTS=1"))
+            .args(args.pack_root_q.then_some("-DRMC_PACK_ROOT_Q=1"))
             .args(
                 args.contact_cache
                     .map(|n| format!("-DRMC_CONTACT_CACHE={n}")),
@@ -413,6 +417,18 @@ mod tests {
         let base = "test out ref";
         Cli::try_parse_from(base.split_whitespace().chain(flags.split_whitespace()))
             .map(|cli| cli.run)
+    }
+
+    #[test]
+    fn root_packing_is_an_independent_pullback_build_choice() -> Result<(), clap::Error> {
+        let build = "--compiler rumoca --msl msl --pullback";
+        assert!(!parse(build)?.pack_root_q);
+        for mode in ["", "--contact-cache 7", "--retain-contacts"] {
+            assert!(parse(&format!("{build} --pack-root-q {mode}"))?.pack_root_q);
+        }
+        assert!(parse("--compiler rumoca --msl msl --pack-root-q").is_err());
+        assert!(parse("--replay --pullback --pack-root-q").is_err());
+        Ok(())
     }
 
     #[test]

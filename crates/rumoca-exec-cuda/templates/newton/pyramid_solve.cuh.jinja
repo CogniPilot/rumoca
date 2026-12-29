@@ -228,6 +228,53 @@ __device__ __forceinline__ bool move(Layout<E>& s,const E& e,float alpha,int lan
 }
 
 {% if (tree_adjoint|default(false) or tree_box|default(false)) %}
+// Free roots have separate inertia blocks. Damping changes only the
+// diagonal, so the implicit Q factor can omit the rectangle below the
+// first triangle. Contact rows can couple roots, so H stays complete.
+struct RootBlocks {
+    static constexpr int firstWords=treeDofs*(treeDofs+1)/2;
+    static constexpr int extra=n-treeDofs;
+    static constexpr int lastWords=extra*(extra+1)/2;
+#if defined(RMC_PACK_ROOT_Q)
+    static_assert(roots==2 && extra==6 && lastWords<=32);
+    static constexpr int savedWords=firstWords+lastWords;
+    static_assert(savedWords+treeDofs*extra==packed);
+#else
+    static constexpr int savedWords=packed;
+#endif
+
+    // Enumerate the second triangle in the same row order on both passes.
+    static constexpr __device__ int fullIndex(int slot) {
+        int index=firstWords+slot;
+        #pragma unroll
+        for(int row=0;row<extra;++row)
+            if(slot>=lower(row,0)) index+=treeDofs;
+        return index;
+    }
+
+    template<int width>
+    static __device__ __forceinline__ bool save(float (&dst)[width],const float* src,int lane) {
+        static_assert(width==packed || width==savedWords);
+        constexpr int flat=width==packed ? packed : firstWords;
+        #pragma unroll
+        for(int k=lane;k<flat;k+=32) dst[k]=src[k];
+        if constexpr(width!=packed) {
+            if(lane<lastWords) dst[firstWords+lane]=src[fullIndex(lane)];
+            // Fail the whole step if reconstruction would change any bit,
+            // including a signed zero. No tolerance or threshold is valid.
+            unsigned bad=0;
+            #pragma unroll
+            for(int i=treeDofs;i<n;++i) {
+                #pragma unroll
+                for(int j=lane;j<treeDofs;j+=32)
+                    bad|=__float_as_uint(src[lower(i,j)]);
+            }
+            return !__any_sync(mask,bad!=0);
+        }
+        return true;
+    }
+};
+
 // The active row test belongs to the accepted Newton residual. Recomputing
 // J a - r after convergence may select the other branch near zero.
 template<int rows,int groups>
@@ -354,7 +401,7 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
     __syncwarp();
     solve<Layout<E>,false>(lane);
 {% if (tree_adjoint|default(false) or tree_box|default(false)) %}
-    if(tape) for(int j=lane;j<packed;j+=32) tape->q[j]=s.factor[j];
+    if(tape && !RootBlocks::save(tape->q,s.factor,lane)) return 1;
 {% endif %}
 {% if tree_box|default(false) %}
     bool freeValid=true;

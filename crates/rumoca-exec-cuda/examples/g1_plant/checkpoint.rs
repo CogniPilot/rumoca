@@ -7,9 +7,14 @@
 use super::{Interval, Observation, Ptr, Result, Scene, Span};
 
 const CHECKPOINT_ABI: u32 = 5;
+const ROOT_BLOCK_ABI: u32 = 6;
 const CONTACTS: usize = 64;
 const CACHED_CONTACTS: usize = 8;
 pub(crate) const TICK_WORDS: usize = Scene::ROBOT.tick_words();
+
+const fn triangle(n: usize) -> usize {
+    n * (n + 1) / 2
+}
 
 impl Scene {
     // Two factors, step output, dt, limit count and mask, and the contact
@@ -19,7 +24,11 @@ impl Scene {
     }
 
     const fn words_for(self, retained: usize) -> usize {
-        let factors = self.velocity() * (self.velocity() + 1);
+        self.record_words(retained, triangle(self.velocity()))
+    }
+
+    const fn record_words(self, retained: usize, q_words: usize) -> usize {
+        let factors = triangle(self.velocity()) + q_words;
         (factors + self.output() + 3 + 2 * CONTACTS + 13 * retained).next_multiple_of(4)
     }
 }
@@ -35,7 +44,35 @@ pub(crate) struct Checkpoint {
     pub(crate) status: Ptr,
 }
 
+// Different witness counts can give the two Q layouts the same stride.
+// Require an exact root partition and witness prefix in the packed ABI.
+fn root_checkpoint_words(scene: Scene, bytes: &[u8]) -> Result<usize> {
+    let tree = Scene::ROBOT.velocity();
+    let extra = scene.velocity() - tree;
+    if scene.roots() != 2 {
+        return Err("root-block checkpoint needs a second free root".into());
+    }
+    for retained in 1..=CONTACTS {
+        let words = scene.record_words(retained, triangle(tree) + triangle(extra));
+        let expected = [
+            ROOT_BLOCK_ABI,
+            4 * words as u32,
+            tree as u32,
+            extra as u32,
+            retained as u32,
+        ]
+        .map(u32::to_le_bytes);
+        if bytes == expected.as_flattened() {
+            return Ok(words);
+        }
+    }
+    Err("incompatible root-block checkpoint ABI".into())
+}
+
 pub(crate) fn checkpoint_words(scene: Scene, bytes: &[u8]) -> Result<usize> {
+    if bytes.len() == 20 {
+        return root_checkpoint_words(scene, bytes);
+    }
     // The inline prefix changes the aligned stride, while every variant
     // reserves the complete ticket table for uncached witnesses.
     for retained in 1..=CONTACTS {
@@ -52,7 +89,7 @@ pub(crate) fn checkpoint_words(scene: Scene, bytes: &[u8]) -> Result<usize> {
 }
 
 fn validate_layout(scene: Scene, bytes: &[u8]) -> Result<()> {
-    if checkpoint_words(scene, bytes)? != scene.tick_words() {
+    if bytes.len() != 8 || checkpoint_words(scene, bytes)? != scene.tick_words() {
         return Err("checkpoint width requires variable-width storage".into());
     }
     Ok(())
@@ -103,14 +140,14 @@ impl Interval<'_> {
         Ok(layout)
     }
 
-    fn header(&self) -> Result<[u8; 8]> {
+    fn header(&self) -> Result<Vec<u8>> {
         let driver = self.pool.driver();
         let (address, len) =
             driver.module_global(self.module, &self.scene.symbol("checkpoint_layout"))?;
-        let mut raw = [0u8; 8];
-        if len != raw.len() {
+        if !matches!(len, 8 | 20) {
             return Err("invalid physics checkpoint header".into());
         }
+        let mut raw = vec![0u8; len];
         driver.copy_bytes_d2h(&mut raw, address)?;
         Ok(raw)
     }
@@ -210,6 +247,34 @@ mod tests {
                     retained == super::CACHED_CONTACTS
                 );
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn root_blocks_preserve_h_and_identify_each_witness_prefix() -> Result<()> {
+        let scene = Scene::new(true);
+        for retained in 1..=super::CONTACTS {
+            let words = (861 + 630 + 21 + 170 + 3 + 128 + 13 * retained).next_multiple_of(4);
+            let header = [6, 4 * words as u32, 35, 6, retained as u32].map(u32::to_le_bytes);
+            let bytes = header.as_flattened();
+            assert_eq!(super::checkpoint_words(scene, bytes)?, words);
+            assert!(super::checkpoint_words(Scene::ROBOT, bytes).is_err());
+            assert!(validate_layout(scene, bytes).is_err());
+        }
+        // 64 retained witnesses with root blocks occupy exactly as much
+        // as 48 with a full Q. Neither version nor length is optional.
+        let words = scene.words_for(48);
+        let header = [6, 4 * words as u32, 35, 6, 64].map(u32::to_le_bytes);
+        assert_eq!(
+            super::checkpoint_words(scene, header.as_flattened())?,
+            words
+        );
+        assert!(super::checkpoint_words(scene, &header.as_flattened()[..8]).is_err());
+        for index in 0..header.len() {
+            let mut bad = header;
+            bad[index][0] ^= 1;
+            assert!(super::checkpoint_words(scene, bad.as_flattened()).is_err());
         }
         Ok(())
     }
