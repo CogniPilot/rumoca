@@ -4,6 +4,7 @@ mode = "auto"
 paired_tangents = true
 
 [cuda_maps]
+clamped_rsqrt = true
 min_points = 16
 inline_copy_bytes = 512
 scalarize_extent = 6

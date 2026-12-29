@@ -222,6 +222,15 @@ you need one target to serve both, then verify on separate inputs.
 
 ### Select where contact data lives
 
+The optional `clamped_rsqrt = true` in `[cuda_maps]` specializes a
+single-precision native reciprocal square root after a scalar maximum.
+A positive, normal constant must be one of the maximum's operands. This
+guarantees a positive normal input or positive infinity even when the
+other operand is NaN. The result is normal or positive zero, so flushing
+subnormals on that instruction cannot change a value. Checks, additional
+operations in a wrapper and unknown bounds keep the usual lowering.
+The option leaves the rest of the graph's floating-point behavior intact.
+
 A cooperative producer can set `prefetch_pairs = true` in
 `[cuda_maps.pair]` when the graph provides an ordered scene table.
 The compiler checks every row before packing two 8-bit shape indices and

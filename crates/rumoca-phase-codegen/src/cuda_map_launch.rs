@@ -6,7 +6,7 @@ mod pullback;
 mod scene;
 pub(crate) use pair::triangle_tiles;
 pub(crate) use panels::mass_panels;
-pub(crate) use scene::packed_pairs;
+pub(crate) use scene::scene_table;
 
 pub use pair::{BucketOrder, CudaPairLaunch, MassProduct};
 pub use pullback::{CudaPullback, CudaPullbackTiming};
@@ -47,6 +47,9 @@ pub struct CudaMapLaunch {
     /// Specialize small square temporaries, their indexed vectors, and
     /// one-based folds at this exact extent. Zero preserves dynamic access.
     pub scalarize_extent: u32,
+    /// Select the normal-input reciprocal square root only after a proven
+    /// positive normal clamp in the same scalar Binary32 program.
+    pub clamped_rsqrt: bool,
     /// Costs for the same model, target, device and deployment batch.
     pub timings: Vec<CudaMapTiming>,
     /// Two independent batch regions ordered by an intermediate count.
@@ -84,6 +87,7 @@ impl Default for CudaMapLaunch {
             inline_copy_bytes: 0,
             copy_unroll: 1,
             scalarize_extent: 0,
+            clamped_rsqrt: false,
             timings: Vec::new(),
             pair: None,
             pullback: CudaPullback::default(),

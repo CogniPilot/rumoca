@@ -4,6 +4,7 @@
 use super::{PureCallFamilies, identity, profile, solve, span};
 use crate::CudaMapLaunch;
 use minijinja::context;
+use rumoca_core::native_body::{NativeBody, PtxArithmetic};
 
 const EMIT: &str = r#"{% from "fmi-typed-functions.jinja" import functions %}
 {{ functions(typed_pure_calls, device=device) }}"#;
@@ -89,5 +90,85 @@ fn launch_rejects_trivial_or_unbounded_expansion() {
             launch.validate().is_ok(),
             extent == 0 || (2..=8).contains(&extent)
         );
+    }
+}
+
+fn clamped_program(floor: f32, guarded: bool) -> solve::SolvePureCallTable {
+    let profile = solve::SolveArithmeticProfile::construct(
+        solve::SolveRealFormat::Binary32,
+        solve::SolveIntegerDomain::FULL,
+    );
+    let ty = solve::SolveValueType::scalar(solve::SolveScalarType::real(profile));
+    let at = span(1);
+    solve::SolvePureCallTable::construct(profile, |table| {
+        let callee = table.add_owner(
+            identity(1),
+            vec![ty.clone()],
+            vec![solve::SolvePureCallOutput::result(ty.clone())],
+            at,
+            |b, inputs, outputs| {
+                let x = b.load(inputs[0], at)?;
+                let value = b.native(
+                    NativeBody::Ptx(PtxArithmetic::ReciprocalSquareRoot),
+                    &[x],
+                    at,
+                )?[0];
+                let result = if guarded {
+                    b.unary(solve::SolveUnaryOperator::Negate, value, at)?
+                } else {
+                    value
+                };
+                b.store(outputs[0], result, at)
+            },
+        )?;
+        table.add_owner(
+            identity(2),
+            vec![ty.clone()],
+            vec![solve::SolvePureCallOutput::result(ty)],
+            at,
+            |b, inputs, outputs| {
+                let x = b.load(inputs[0], at)?;
+                let limit = b.constant(solve::SolveValue::real(profile, f64::from(floor)), at)?;
+                let normal = b.binary(solve::SolveBinaryOperator::Max, limit, x, at)?;
+                let y = b.call(callee, &[normal], at)?[0];
+                b.store(outputs[0], y, at)
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap()
+}
+
+#[test]
+fn only_normal_clamps_on_the_native_rsqrt_lower() {
+    assert!(!CudaMapLaunch::default().clamped_rsqrt);
+    let mut env = crate::codegen::create_environment();
+    env.add_template("clamp", EMIT).unwrap();
+    let template = env.get_template("clamp").unwrap();
+    for bound in [
+        0.,
+        -0.,
+        -1.,
+        f32::from_bits(1),
+        f32::MIN_POSITIVE,
+        1e-30,
+        f32::MAX,
+        f32::INFINITY,
+        f32::NAN,
+    ] {
+        for (enabled, guarded) in [(false, false), (true, false), (true, true)] {
+            let table = clamped_program(bound, guarded);
+            let mut families = PureCallFamilies::new(&table).unwrap();
+            if enabled {
+                families.specialize_clamped_rsqrt(&table);
+            }
+            let source = template
+                .render(context! {typed_pure_calls => families.owners_value(), device => true})
+                .unwrap();
+            let eligible = enabled && !guarded && bound.is_normal() && bound.is_sign_positive();
+            assert_eq!(source.contains("rsqrt.approx.ftz.f32"), eligible);
+            assert_eq!(source.contains(" = fmaxf("), eligible);
+            assert!(source.contains(" = rsqrtf("));
+        }
     }
 }

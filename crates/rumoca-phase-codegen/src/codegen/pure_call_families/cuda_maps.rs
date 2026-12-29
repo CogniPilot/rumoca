@@ -5,7 +5,8 @@ use std::{
     sync::Arc,
 };
 
-use rumoca_ir_solve as solve;
+use rumoca_core::native_body::{NativeBody, PtxArithmetic};
+use rumoca_ir_solve::{self as solve, SolveOperation as Op};
 use rumoca_pass_schedule::{Group, schedule};
 use rumoca_phase_solve::map_workers::{
     SolveMapCompletion, SolveMapInput, SolveMapStage, prepare_map_stages,
@@ -46,7 +47,112 @@ struct Invocation {
     inputs: Vec<SolveMapInput>,
 }
 
+// No call or effect may be elided other than this scalar native operation.
+// In particular, a wrapper with a domain check or an assertion is ineligible.
+fn scalar_rsqrt(owner: &solve::SolvePureCallOwner) -> bool {
+    let [input, native, output] = owner.body().operations() else {
+        return false;
+    };
+    let Op::Load { destination, slot } = input.operation() else {
+        return false;
+    };
+    let Op::Native {
+        body: NativeBody::Ptx(PtxArithmetic::ReciprocalSquareRoot),
+        operands,
+        destinations,
+    } = native.operation()
+    else {
+        return false;
+    };
+    let Op::Store { slot: to, source } = output.operation() else {
+        return false;
+    };
+    owner.inputs().len() == 1
+        && owner.outputs().len() == 1
+        && owner.body().slots()[slot.index()].storage() == solve::SolveStorageClass::Input
+        && owner.body().slots()[to.index()].storage() == solve::SolveStorageClass::Output
+        && operands.as_ref() == std::slice::from_ref(destination)
+        && destinations.as_ref() == std::slice::from_ref(source)
+}
+
+// Match adjacent scalar max and native call. A short backwards walk admits
+// a literal separated from the max by an input projection without searching
+// an unbounded body. Only the actual SSA inputs can justify the bound.
+fn clamped_rsqrt(
+    body: &solve::TypedProgram,
+    call: usize,
+    table: &solve::SolvePureCallTable,
+) -> bool {
+    let ops = body.operations();
+    let Op::Call {
+        owner,
+        arguments,
+        destinations,
+        ..
+    } = ops[call].operation()
+    else {
+        return false;
+    };
+    let Op::Binary {
+        operator: solve::SolveBinaryOperator::Max,
+        destination,
+        lhs,
+        rhs,
+    } = ops[call - 1].operation()
+    else {
+        return false;
+    };
+    if arguments.as_ref() != std::slice::from_ref(destination)
+        || destinations.len() != 1
+        || !scalar_rsqrt(&table.owners()[owner.index() as usize])
+    {
+        return false;
+    }
+    ops[..call - 1].iter().rev().take(8).any(|op| {
+        let Op::Constant { destination, value } = op.operation() else {
+            return false;
+        };
+        let solve::SolveValueKind::Real32(bits) = value.kind() else {
+            return false;
+        };
+        let x = f32::from_bits(bits);
+        (destination == lhs || destination == rhs) && x.is_normal() && x.is_sign_positive()
+    })
+}
+
+// Use the body belonging to the actual emitted representative. A family
+// alias or a pruned variant cannot establish a fact about this body.
+fn mark_clamped_rsqrt(owner: &mut Json, table: &solve::SolvePureCallTable) {
+    let Some(id) = owner["id"].as_u64().and_then(|id| usize::try_from(id).ok()) else {
+        return;
+    };
+    let Some(source) = table.owners().get(id) else {
+        return;
+    };
+    if owner.get("symbol").is_some() {
+        return;
+    }
+    let body = source.body();
+    let ops = &mut owner["body"]["operations"];
+    for call in 1..body.operations().len() {
+        if !clamped_rsqrt(body, call, table)
+            || ops[call]["omitted"] == true
+            || ops[call - 1]["omitted"] == true
+        {
+            continue;
+        }
+        ops[call - 1]["operation"]["cuda_positive_max"] = Json::Bool(true);
+        ops[call]["operation"]["cuda_normal_rsqrt"] = Json::Bool(true);
+    }
+}
+
 impl PureCallFamilies {
+    pub(super) fn specialize_clamped_rsqrt(&mut self, table: &solve::SolvePureCallTable) {
+        for owner in Arc::make_mut(&mut self.owners) {
+            mark_clamped_rsqrt(owner, table);
+        }
+    }
+
     fn prepare_packed_sweeps(&mut self, scratch_bytes: u32) {
         if scratch_bytes == 0 {
             return;
@@ -85,6 +191,9 @@ impl PureCallFamilies {
         launch: &CudaMapLaunch,
     ) -> Result<(), CodegenError> {
         self.configure_cuda_launch(launch)?;
+        if launch.clamped_rsqrt {
+            self.specialize_clamped_rsqrt(table);
+        }
         if launch.min_points == 0 {
             return Ok(());
         }

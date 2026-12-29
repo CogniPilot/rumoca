@@ -249,6 +249,13 @@ if (!r{{ op.condition }}[0]) {
 {{ arithmetic({"operation": "constant", "destination": destination, "value": inactive_assertion_message(program.register_types[destination].scalar)}, program) -}}
 {% endfor -%}
 }
+{% elif device and device != "host_unit" and op.cuda_positive_max|default(false) -%}
+r{{ op.destination }}[0] = fmaxf(r{{ op.lhs }}[0],r{{ op.rhs }}[0]);
+{% elif device and device != "host_unit" and op.cuda_normal_rsqrt|default(false) -%}
+{# A positive normal lower bound excludes NaN, both zeros and subnormals.
+   The reciprocal square root has normal magnitude or is +0 for +infinity.
+   Thus no value can flush. This is the normal branch of rsqrtf. -#}
+asm("rsqrt.approx.ftz.f32 %0, %1;" : "=f"(r{{ op.destinations[0] }}[0]) : "f"(r{{ op.arguments[0] }}[0]));
 {% elif op.operation == "native" -%}
 {{ native_operation(op, program) -}}
 {% elif op.operation in ["constant", "unary", "binary", "broadcast_binary", "compare", "convert"] -%}
