@@ -9,7 +9,9 @@ mod tests;
 use super::{
     CallPrecision, checked, compile_with_roots, g1_carry, g1_deployment, prepare_resident_target,
 };
-use crate::benchmark_cmd::{g1_motion, host_operator::Program, microduck_cuda::hash};
+use crate::benchmark_cmd::{
+    cuda_builds::ModuleBuild, g1_motion, host_operator::Program, microduck_cuda::hash,
+};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
@@ -47,6 +49,8 @@ pub(crate) struct Args {
     arch: String,
     #[arg(long, default_value = "nvcc")]
     nvcc: PathBuf,
+    #[command(flatten)]
+    build: ModuleBuild,
 }
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
@@ -318,7 +322,7 @@ fn motion(root: &Path, args: &Args) -> Result<()> {
     Ok(())
 }
 
-fn screen(root: &Path, args: &Args, physics: &Path) -> Result<()> {
+fn compile_task(root: &Path, args: &Args, task: &Path) -> Result<()> {
     let fixture = root.join("examples/benchmarks/unitree_g1");
     let target = args.output.join("target");
     let binding = "g1_carry_task.cuh";
@@ -351,14 +355,19 @@ fn screen(root: &Path, args: &Args, physics: &Path) -> Result<()> {
         "G1CarryTask",
         &sources.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
     )?;
-    let task = args.output.join("task.cubin");
     checked(
-        Command::new(&args.nvcc)
-            .args(["-x", "cu", "-arch", &args.arch, "--fmad=false", "--cubin"])
+        args.build
+            .cubin(&args.nvcc, &args.arch)
             .arg(args.output.join("generated").join(binding))
             .arg("-o")
-            .arg(&task),
-    )?;
+            .arg(task),
+    )
+}
+
+fn screen(root: &Path, args: &Args, physics: &Path) -> Result<()> {
+    let task = args.output.join("task.cubin");
+    args.build
+        .run(&args.nvcc, || compile_task(root, args, &task))?;
     checked(
         Command::new("cargo")
             .args([

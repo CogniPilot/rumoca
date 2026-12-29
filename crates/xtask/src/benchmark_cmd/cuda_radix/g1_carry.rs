@@ -7,7 +7,7 @@ use super::{
     g1_deployment::{self, Policy, Program},
     prepare_resident_target, resident_sources,
 };
-use crate::benchmark_cmd::microduck_cuda::hash;
+use crate::benchmark_cmd::{cuda_builds::ModuleBuild, microduck_cuda::hash};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
@@ -32,11 +32,13 @@ pub(crate) struct Args {
     msl: Option<PathBuf>,
     #[arg(long, default_value = "nvcc")]
     nvcc: PathBuf,
+    #[command(flatten)]
+    build: ModuleBuild,
     #[arg(long, default_value = "sm_86")]
     arch: String,
     #[arg(long)]
     deployment: Option<PathBuf>,
-    #[arg(long, conflicts_with_all = ["compiler","deployment","compile_only"])]
+    #[arg(long, conflicts_with_all = ["compiler","deployment","compile_only","build_cache","split_compile"])]
     replay: bool,
     #[arg(long)]
     compile_only: bool,
@@ -190,6 +192,11 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
 }
 
 fn compile_step(root: &Path, args: &Args, cubin: &Path, ticks: Option<u32>) -> Result<()> {
+    args.build
+        .run(&args.nvcc, || build_step(root, args, cubin, ticks))
+}
+
+fn build_step(root: &Path, args: &Args, cubin: &Path, ticks: Option<u32>) -> Result<()> {
     let fixture = root.join("examples/benchmarks/unitree_g1");
     let policy = fixture.join(if args.pullback {
         "deployments/rtx3090-carry.toml"
@@ -244,16 +251,9 @@ fn compile_step(root: &Path, args: &Args, cubin: &Path, ticks: Option<u32>) -> R
     )?;
     let generated = start.elapsed().as_secs_f64();
     checked(
-        Command::new(&args.nvcc)
-            .args([
-                "-x",
-                "cu",
-                "-arch",
-                &args.arch,
-                "--fmad=false",
-                "-Xptxas=-v",
-                "--cubin",
-            ])
+        args.build
+            .cubin(&args.nvcc, &args.arch)
+            .arg("-Xptxas=-v")
             .args(args.retain_contacts.then_some("-DRMC_RETAIN_CONTACTS=1"))
             .args(args.pack_root_q.then_some("-DRMC_PACK_ROOT_Q=1"))
             .args(
@@ -348,8 +348,8 @@ fn compile_guards(root: &Path, args: &Args, out: &Path, cubin: &Path) -> Result<
         &roots.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
     )?;
     checked(
-        Command::new(&args.nvcc)
-            .args(["-x", "cu", "-arch", &args.arch, "--fmad=false", "--cubin"])
+        args.build
+            .cubin(&args.nvcc, &args.arch)
             .arg(out.join("generated").join(BINDING))
             .arg("-o")
             .arg(cubin),
@@ -415,7 +415,8 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     if !args.replay {
         compile(root, args, &cubin)?;
         if args.time_guards {
-            compile_guards(root, args, &guards, &module)?;
+            args.build
+                .run(&args.nvcc, || compile_guards(root, args, &guards, &module))?;
         }
     }
     let mut options = Vec::new();
