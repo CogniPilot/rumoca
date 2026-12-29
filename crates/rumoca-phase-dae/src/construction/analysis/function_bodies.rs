@@ -1728,13 +1728,34 @@ fn resolve_multi_output_definitions(
             definitions.require_readable(expression, context, span)?;
         }
         if plan.is_whole() {
-            definitions.define_whole(plan.target());
+            define_whole_assignment(plan, span, context, definitions)?;
         } else {
             let seed =
                 definitions.write_elements(plan.target(), plan.subscripts(), context, span)?;
             plan.seed = plan.seed.take().or(seed);
         }
     }
+    Ok(())
+}
+
+/// A fold's initial slot is dead when a whole assignment reaches every
+/// permitted read. Allocate it for branch writes as well as direct writes.
+/// This storage never grants definedness. Reads are proved on their own
+/// paths before this assignment becomes a source definition.
+fn define_whole_assignment(
+    assignment: &mut FunctionAssignmentPlan,
+    span: Span,
+    context: FunctionValidationContext<'_>,
+    definitions: &mut FunctionDefinitions,
+) -> Result<(), ToDaeError> {
+    if definitions.folds.is_active()
+        && !definitions.is_defined(assignment.target())
+        && !definitions.has_join_value(assignment.target())
+        && assignment.seed.is_none()
+    {
+        assignment.seed = Some(definitions.whole_loop_seed(assignment.target(), context, span)?);
+    }
+    definitions.define_whole(assignment.target());
     Ok(())
 }
 
@@ -1759,8 +1780,7 @@ fn resolve_function_assignment_definition(
             .extend(definitions.proven_assignment_reads(expression, context, span));
     }
     if assignment.is_whole() {
-        definitions.define_whole(&assignment.target);
-        return Ok(());
+        return define_whole_assignment(assignment, span, context, definitions);
     }
     assignment.base_reads = definitions.proven_carried_entry_reads(
         std::slice::from_ref(assignment.target()),

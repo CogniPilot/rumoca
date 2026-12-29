@@ -458,7 +458,9 @@ fn resolve_fold_statement(
         (
             rumoca_core::Statement::Assignment { value, span, .. },
             FunctionStatementPlan::Assignment(assignment),
-        ) => resolve_fold_assignment(value, *span, assignment, context, definitions)?,
+        ) => {
+            resolve_function_assignment_definition(value, *span, assignment, context, definitions)?
+        }
         (statement, plan @ FunctionStatementPlan::GeneratedBooleanAssignment { .. }) => {
             resolve_function_definition(statement, plan, context, definitions)?;
         }
@@ -529,9 +531,13 @@ fn resolve_fold_statement(
                 outputs,
                 argument_reads,
             },
-        ) => {
-            resolve_fold_multi_output(args, *span, (outputs, argument_reads), context, definitions)?
-        }
+        ) => resolve_multi_output_definitions(
+            args,
+            *span,
+            (outputs, argument_reads),
+            context,
+            definitions,
+        )?,
         (statement, _) => {
             return Err(unsupported_statement(
                 statement,
@@ -584,84 +590,6 @@ fn union_targets(targets: &mut Vec<VarName>, candidates: Vec<VarName>) {
             targets.push(target);
         }
     }
-}
-
-fn resolve_fold_assignment(
-    value: &Expression,
-    span: Span,
-    assignment: &mut FunctionAssignmentPlan,
-    context: FunctionValidationContext<'_>,
-    definitions: &mut FunctionDefinitions,
-) -> Result<(), ToDaeError> {
-    definitions.require_readable(value, context, span)?;
-    let mut proven_reads = definitions.proven_assignment_reads(value, context, span);
-    for expression in assignment
-        .subscripts()
-        .iter()
-        .filter_map(subscript_expression)
-    {
-        definitions.require_readable(expression, context, span)?;
-        proven_reads.extend(definitions.proven_assignment_reads(expression, context, span));
-    }
-    assignment.proven_reads = proven_reads;
-    if assignment.subscripts().is_empty() {
-        seed_undefined_whole_loop_value(assignment, context, definitions, span)?;
-        definitions.define_whole(assignment.target());
-        return Ok(());
-    }
-    assignment.base_reads = definitions.proven_carried_entry_reads(
-        std::slice::from_ref(assignment.target()),
-        context,
-        span,
-    );
-    let seed =
-        definitions.write_elements(assignment.target(), assignment.subscripts(), context, span)?;
-    assignment.seed = assignment.seed.take().or(seed);
-    Ok(())
-}
-
-/// A multiple-output call in a fold: a whole output the loop defines before
-/// any value exists is carried from a dead seed, as a whole assignment is.
-fn resolve_fold_multi_output(
-    arguments: &[Expression],
-    span: Span,
-    planned: (
-        &mut [Option<FunctionAssignmentPlan>],
-        &mut Vec<(VarName, Span)>,
-    ),
-    context: FunctionValidationContext<'_>,
-    definitions: &mut FunctionDefinitions,
-) -> Result<(), ToDaeError> {
-    let (outputs, argument_reads) = planned;
-    for output in outputs
-        .iter_mut()
-        .flatten()
-        .filter(|output| output.is_whole())
-    {
-        seed_undefined_whole_loop_value(output, context, definitions, span)?;
-    }
-    resolve_multi_output_definitions(
-        arguments,
-        span,
-        (outputs, argument_reads),
-        context,
-        definitions,
-    )
-}
-
-fn seed_undefined_whole_loop_value(
-    assignment: &mut FunctionAssignmentPlan,
-    context: FunctionValidationContext<'_>,
-    definitions: &FunctionDefinitions,
-    span: Span,
-) -> Result<(), ToDaeError> {
-    if !definitions.is_defined(assignment.target())
-        && !definitions.has_join_value(assignment.target())
-        && assignment.seed.is_none()
-    {
-        assignment.seed = Some(definitions.whole_loop_seed(assignment.target(), context, span)?);
-    }
-    Ok(())
 }
 
 /// The condition of a loop body whose statements are each selected by the

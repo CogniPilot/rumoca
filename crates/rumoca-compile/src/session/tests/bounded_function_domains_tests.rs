@@ -256,3 +256,73 @@ end Ordered;
     assert_eq!(evaluate(source, 0.25), 0.25);
     assert_eq!(evaluate(source, 4.0), 0.0);
 }
+
+#[test]
+fn nested_early_exits_define_guarded_scalar_scratch_before_use() {
+    let source = r#"
+function ordered
+  input Real u;
+  output Real y;
+protected
+  Integer n=5;
+  Integer capacity=4;
+  Integer available;
+  Integer position[5],index,pivot;
+  Integer candidates[5]={1,2,3,4,5};
+  Integer k, column, start;
+  Boolean ok;
+algorithm
+  ok := u>0;
+  y := 0;
+  position := fill(0,5);
+  for group in 1:div(n+3,4) loop
+    start := 4*(group-1)+1;
+    available := 0;
+    for lane in 1:4 loop
+      k := start+lane-1;
+      if k > n then
+        break;
+      end if;
+      column := candidates[k];
+      for offset in 1:min(column,5) loop
+        y := y + u;
+      end for;
+    end for;
+    for lane in 1:4 loop
+      k := start+lane-1;
+      if k > n or not ok then break; end if;
+      index := if u>1 then k else 0;
+      if not ok or index == 0 then break; end if;
+      pivot := candidates[index];
+      for i in 1:min(available,n) loop
+        y:=y-u;
+      end for;
+      if not ok then break; end if;
+      position[pivot] := k;
+      for offset in 1:min(candidates[k],capacity) loop
+        y:=y+position[pivot];
+      end for;
+    end for;
+  end for;
+  y:=y+position[5];
+end ordered;
+model Ordered
+  parameter Real u = 2;
+  Real y=ordered(u);
+end Ordered;
+"#;
+    // Active columns write positions and accumulate 1 + 4 + 9 + 16 + 20.
+    // An early exit leaves only the first pass through each group.
+    assert_eq!(evaluate(source, 2.0), 85.0);
+    assert_eq!(evaluate(source, 1.0), 15.0);
+    assert_eq!(evaluate(source, -1.0), -15.0);
+
+    let invalid = source.replace(
+        "pivot := candidates[index];",
+        "if u > 3 then pivot := candidates[index]; end if;",
+    );
+    assert!(
+        compile(&invalid).is_err(),
+        "a reachable first read needs a source assignment"
+    );
+}
