@@ -145,6 +145,21 @@ fn check_permutation(n: usize, shift: usize) {
 }
 
 #[test]
+fn abandoned_refills_leave_the_last_factorization_key_intact() {
+    let mut system = SparseLuSystem::new(1, [(0, 0)]).unwrap();
+    for value in [2.0, 0.0] {
+        system.fill(|_, _, _| value);
+        assert_eq!(system.refactor_if_changed(), value != 0.0);
+        let count = system.factorizations;
+        system.fill(|_, _, _| 3.0);
+        assert!(!system.solve_in_place(&mut [4.0]));
+        system.fill(|_, _, _| value);
+        assert_eq!(system.refactor_if_changed(), value != 0.0);
+        assert_eq!(system.factorizations, count);
+    }
+}
+
+#[test]
 fn changing_numeric_pivots_and_rejected_refills_cannot_reuse_stale_factors() {
     let mut system =
         SparseLuSystem::new(3, [(0, 0), (1, 0), (0, 1), (1, 1), (1, 2), (2, 2)]).unwrap();

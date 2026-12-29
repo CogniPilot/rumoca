@@ -28,7 +28,7 @@ pub struct SparseLuSystem {
     coordinates: Box<[(usize, usize)]>,
     values: Box<[f64]>,
     factors: Factors,
-    factor_values: Box<[u64]>,
+    factor_values: Box<[f64]>,
     factorizations: u64,
     /// True when the last attempt, successful or rejected, has these exact inputs.
     current: bool,
@@ -133,7 +133,7 @@ impl SparseLuSystem {
         Some(Self {
             dimension,
             values: vec![0.; coordinates.len()].into_boxed_slice(),
-            factor_values: vec![0; coordinates.len()].into_boxed_slice(),
+            factor_values: vec![0.; coordinates.len()].into_boxed_slice(),
             coordinates: coordinates.into_boxed_slice(),
             factors,
             factorizations: 0,
@@ -166,7 +166,7 @@ impl SparseLuSystem {
         let mut same = self.factorizations != 0;
         for (index, &(row, column)) in self.coordinates.iter().enumerate() {
             let coefficient = value(index, row, column);
-            same &= coefficient.to_bits() == self.factor_values[index];
+            same &= coefficient.to_bits() == self.factor_values[index].to_bits();
             self.values[index] = coefficient;
         }
         self.current = same;
@@ -182,9 +182,9 @@ impl SparseLuSystem {
         self.factorizations = self.factorizations.saturating_add(1);
         self.factors
             .refactor(self.dimension, &self.coordinates, &self.values);
-        for (cached, value) in self.factor_values.iter_mut().zip(&self.values) {
-            *cached = value.to_bits();
-        }
+        // A fill overwrites every slot. Retain this exact input as the cache
+        // key and use the previous key's allocation for the next fill.
+        std::mem::swap(&mut self.factor_values, &mut self.values);
         self.current = true;
         let succeeded = self.factors.usable();
         #[cfg(rumoca_qualification)]
@@ -198,7 +198,7 @@ impl SparseLuSystem {
             Factors::Band(factor) => factor.storage().as_ptr() as usize,
             Factors::Sparse(factor) => factor.workspace_address(),
             Factors::Dense(Some(factor)) => std::ptr::from_ref(factor.as_ref()) as usize,
-            _ => self.values.as_ptr() as usize,
+            _ => self.values.as_ptr().min(self.factor_values.as_ptr()) as usize,
         }
     }
 
