@@ -82,6 +82,12 @@ The generated host tests also run offline with the same Rust toolchain.
 )
 ```
 
+## Replay compiled kernels offline
+
+For different builds of the same stage, see [compiled stage timing](footprint/README.md).
+This separate experiment compares a measured anchor, a Modelica instruction
+count estimate and a learned correction on held-out schedules.
+
 ## RTX 3090 map results
 
 Three acquisitions used 82 SMs, 32 lanes per warp, driver 595.71.05,

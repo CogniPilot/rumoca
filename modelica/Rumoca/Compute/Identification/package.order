@@ -35,6 +35,10 @@ StageRegisters
 encodeStageService
 encodeStageContrast
 StageContrast
+transferStageFootprint
+StageFootprint
+encodeStageLocalTraffic
+StageLocalTraffic
 attributeGraphTime
 StageAttribution
 encodeStageDuration

@@ -1,0 +1,6 @@
+device	compiler	precision	problem	stage	exposure	variant	split	blocks	threads	launches	resident	registers	shared_bytes	slots	fp32	int32	shared	local	global	control	special	fixed_ns	elapsed_ns
+card	compiler	fp32	grid	stage	fixed	base	anchor	4096	32	64	8	128	8192	100	40	20	8	2	20	8	2	50	150
+card	compiler	fp32	grid	stage	fixed	mix	fit	4096	32	64	8	128	8192	100	20	40	8	2	20	8	2	50	175
+card	compiler	fp32	grid	stage	fixed	smaller	holdout	4096	32	64	8	128	8192	50	20	10	4	1	10	4	1	50	105
+card	compiler	fp32	grid	stage	fixed	larger	holdout	4096	32	64	8	128	8192	200	40	80	16	4	40	16	4	50	300
+card	compiler	fp32	grid	stage	fixed	candidate	forecast	4096	32	64	7	160	8192	100	40	20	8	2	20	8	2	50	-

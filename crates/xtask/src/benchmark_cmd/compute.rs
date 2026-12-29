@@ -4,6 +4,7 @@
 //! Run the same Modelica system identification workloads on a deployment device.
 
 mod fit;
+mod footprint;
 mod launches;
 mod machine;
 mod plans;
@@ -43,6 +44,8 @@ enum Action {
     MeasureSequence(sequence::Args),
     /// Time schedule selection on previously recorded GPU trials.
     ReplaySearch(tune::replay::Args),
+    /// Check matched compiled-stage estimates against reserved measurements.
+    ReplayFootprint(footprint::Args),
     /// Replay all placements of a binary64 graph using measured CPU, GPU and link costs.
     VerifyPlacement(machine::Verify),
 }
@@ -242,6 +245,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         Action::Schedule(config) => schedule::run(root, config),
         Action::MeasureSequence(config) => sequence::run(config),
         Action::ReplaySearch(config) => tune::replay::run(root, config),
+        Action::ReplayFootprint(config) => footprint::run(root, config),
         Action::VerifyPlacement(config) => machine::verify(root, config),
     }
 }

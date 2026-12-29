@@ -1,0 +1,9 @@
+device	compiler	precision	problem	stage	exposure	variant	split	blocks	threads	launches	resident	registers	shared_bytes	slots	fp32	int32	shared	local	global	control	special	fixed_ns	elapsed_ns	loads	load_bytes	spill_stores	spill_loads	loop_loads
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-4096	G1Carry_saved_gradient	sass1-split	local_nvcc	fit	4096	32	256	8	255	10736	16352	8598	1729	501	595	187	1955	245	0	147333624.500000	222	1226	56	124	76
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-4096	G1Carry_saved_gradient	sass1-split	localroute_nvcc	fit	4096	32	256	8	255	11504	16368	8598	1766	513	562	187	1958	245	0	137850456.750000	199	1134	16	32	56
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-4096	G1Carry_saved_gradient	sass1-split	overlay12_nvcc	fit	4096	32	256	8	255	10064	16320	8598	1727	499	595	187	1955	245	0	153995873.750000	222	1226	56	124	76
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-4096	G1Carry_saved_gradient	sass1-split	point_nvcc	holdout	4096	32	256	8	255	11504	16256	8604	1748	519	514	187	1956	245	0	137056458.333000	173	938	8	8	41
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-4096	G1Carry_saved_gradient	sass1-split	route_nvcc	fit	4096	32	256	8	255	11504	16472	8598	1750	586	572	187	1963	245	0	143143991.250000	197	1106	60	20	56
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-4096	G1Carry_saved_gradient	sass1-split	shfl_nvcc	fit	4096	32	256	8	255	10736	16640	8598	1787	539	598	187	2004	245	0	150531212.000000	216	1182	88	96	74
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-4096	G1Carry_saved_gradient	sass1-split	split_nvcc	anchor	4096	32	256	8	255	10736	16464	8598	1738	574	605	187	1960	245	0	151012310.500000	220	1198	100	112	76
+rtx3090-sm86	nvcc-13.4.92	f32-no-fma	g1-4096	G1Carry_saved_gradient	sass1-split	triple_nvcc	holdout	4096	32	256	8	255	11504	16264	8604	1756	519	514	187	1956	245	0	134704343.833000	173	938	8	8	41
