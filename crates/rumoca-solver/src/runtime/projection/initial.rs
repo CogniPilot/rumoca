@@ -697,9 +697,14 @@ fn project_initial_singleton_assignment<M: AlgebraicProjectionModel>(
     else {
         return Ok(None);
     };
-    let previous = y[*y_index];
-    y[*y_index] = value;
-    let after = ctx.model.eval_initial_residual_row(*row, y, ctx.p, ctx.t)?;
+    let mut trial = BlockTrial::new(y, ctx.y_indices, "initial")?;
+    let previous = trial.origin()[0];
+    trial.set(0, value);
+    let after = at_trial(
+        ctx.model
+            .eval_initial_residual_row(*row, trial.state(), ctx.p, ctx.t),
+    )?
+    .flatten();
     if let Some(after) = after.filter(|after| {
         singleton_assignment_improves(SingletonAssignmentStep {
             before,
@@ -709,12 +714,12 @@ fn project_initial_singleton_assignment<M: AlgebraicProjectionModel>(
             variable_tol,
         })
     }) {
+        trial.commit();
         return Ok(Some(ProjectionBlockUpdate {
             changed: changed || (previous - value).abs() > variable_tol,
             settled: after.abs() <= row_tol,
         }));
     }
-    y[*y_index] = previous;
     Ok(None)
 }
 
@@ -736,18 +741,18 @@ fn project_initial_full_residual_singleton_assignment<M: AlgebraicProjectionMode
     if !value.is_finite() {
         return Ok(None);
     }
-    let previous = y[*y_index];
-    y[*y_index] = value;
+    let mut trial = BlockTrial::new(y, ctx.y_indices, "initial")?;
+    let previous = trial.origin()[0];
+    trial.set(0, value);
     let mut residual_after = vec![0.0; ctx.model.initial_residual_len()];
     let evaluated = at_trial(ctx.model.eval_initial_residual(
-        y,
+        trial.state(),
         ctx.p,
         ctx.t,
         Some(ctx.rows),
         &mut residual_after,
     ))?;
     if evaluated.is_none() {
-        y[*y_index] = previous;
         return Ok(None);
     }
     let after = initial_residual_at(
@@ -758,12 +763,12 @@ fn project_initial_full_residual_singleton_assignment<M: AlgebraicProjectionMode
     let row_tol = scaled_tolerance(ctx.tol, ctx.row_scales[0]);
     let variable_tol = scaled_tolerance(ctx.tol, ctx.variable_scales[0]);
     if after.is_finite() && after.abs() + row_tol < before.abs() {
+        trial.commit();
         return Ok(Some(ProjectionBlockUpdate {
             changed: changed || (previous - value).abs() > variable_tol,
             settled: after.abs() <= row_tol,
         }));
     }
-    y[*y_index] = previous;
     Ok(None)
 }
 
@@ -795,46 +800,38 @@ fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
     descent: &[f64],
     shifted: bool,
 ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
-    let snapshot = y.to_vec();
+    let mut trial = BlockTrial::new(y, ctx.y_indices, "initial")?;
     let before = scaled_residual_norm(residual, descent);
     let mut alpha = 1.0;
     for _ in 0..12 {
-        y.copy_from_slice(&snapshot);
         let mut changed = false;
-        for (y_idx, value) in ctx.y_indices.iter().copied().zip(delta.iter().copied()) {
+        for (column, &value) in delta.iter().enumerate() {
             let step = alpha * value;
             if !step.is_finite() {
-                y.copy_from_slice(&snapshot);
                 return Ok(ProjectionBlockUpdate {
                     changed: false,
                     settled: false,
                 });
             }
-            let Some(slot) = y.get_mut(y_idx) else {
-                y.copy_from_slice(&snapshot);
-                return Err(RuntimeSolveError::solve_ir(format!(
-                    "initial projection references y index {y_idx}, but the model has only {} variables",
-                    snapshot.len()
-                )));
-            };
-            let candidate = *slot + step;
-            changed |= candidate != *slot;
-            *slot = candidate;
+            let origin = trial.origin()[column];
+            let candidate = origin + step;
+            changed |= candidate != origin;
+            trial.set(column, candidate);
         }
         if !changed {
-            y.copy_from_slice(&snapshot);
             return Ok(ProjectionBlockUpdate {
                 changed: false,
                 settled: false,
             });
         }
-        let trial = at_trial(initial_block_residual(ctx.model, y, ctx.p, ctx.t, ctx.rows))?;
-        if let Some(after) = trial {
+        let evaluated = initial_block_residual(ctx.model, trial.state(), ctx.p, ctx.t, ctx.rows);
+        if let Some(after) = at_trial(evaluated)? {
             let settled = scaled_residual_converged(&after, ctx.row_scales, ctx.tol);
             // The transient may initially increase a derivative as another
             // state starts moving. Only a finite trial can advance it.
             let advance = shifted && after.iter().all(|value| value.is_finite());
             if settled || advance || scaled_residual_norm(&after, descent) < before {
+                trial.commit();
                 return Ok(ProjectionBlockUpdate {
                     changed: true,
                     settled,
@@ -843,7 +840,6 @@ fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
         }
         alpha *= 0.5;
     }
-    y.copy_from_slice(&snapshot);
     Ok(ProjectionBlockUpdate {
         changed: false,
         settled: false,
@@ -856,7 +852,7 @@ fn relax_initial_block_from_row_targets<M: AlgebraicProjectionModel>(
     residual: &[f64],
     jacobian: &BlockJacobian,
 ) -> Result<bool, RuntimeSolveError> {
-    let snapshot = y.to_vec();
+    let mut trial = BlockTrial::new(y, ctx.y_indices, "initial")?;
     let mut updated_rows = Vec::new();
     let mut used_columns = HashSet::new();
     for (row_pos, row) in ctx.rows.iter().copied().enumerate() {
@@ -881,7 +877,7 @@ fn relax_initial_block_from_row_targets<M: AlgebraicProjectionModel>(
         if !delta.is_finite() || delta.abs() <= variable_tol {
             continue;
         }
-        y[ctx.y_indices[column]] += delta;
+        trial.set(column, trial.origin()[column] + delta);
         updated_rows.push((row, residual_value.abs()));
     }
 
@@ -891,14 +887,13 @@ fn relax_initial_block_from_row_targets<M: AlgebraicProjectionModel>(
 
     let mut residual_after = vec![0.0; ctx.model.initial_residual_len()];
     let evaluated = at_trial(ctx.model.eval_initial_residual(
-        y,
+        trial.state(),
         ctx.p,
         ctx.t,
         Some(ctx.rows),
         &mut residual_after,
     ))?;
     if evaluated.is_none() {
-        y.copy_from_slice(&snapshot);
         return Ok(false);
     }
     let target_rows_improved = updated_rows.iter().all(|(row, before)| {
@@ -912,11 +907,9 @@ fn relax_initial_block_from_row_targets<M: AlgebraicProjectionModel>(
             .is_some_and(|after| after.is_finite() && after.abs() + row_tol < *before)
     });
     if target_rows_improved {
-        Ok(true)
-    } else {
-        y.copy_from_slice(&snapshot);
-        Ok(false)
+        trial.commit();
     }
+    Ok(target_rows_improved)
 }
 
 /// An evaluation at a trial point of a line search. A trial where a value

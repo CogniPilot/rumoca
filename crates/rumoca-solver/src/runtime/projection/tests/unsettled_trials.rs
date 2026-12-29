@@ -19,8 +19,10 @@ enum Failure {
 
 /// The cubic row alone, shaped to reach one of the two one-row trial sites
 /// first.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum OneRowSite {
+    /// The row evaluator can validate the proposed assignment directly.
+    DirectAssignment,
     /// The full-residual singleton assignment, offered `x = -1` as its target
     /// value.
     SingletonAssignment,
@@ -157,7 +159,26 @@ impl AlgebraicProjectionModel for UnsettledBelowZero {
         _p: &[f64],
         _t: f64,
     ) -> Result<Option<f64>, RuntimeSolveError> {
-        Ok(matches!(self.site, Some(OneRowSite::SingletonAssignment)).then_some(-1.0))
+        Ok(matches!(
+            self.site,
+            Some(OneRowSite::SingletonAssignment | OneRowSite::DirectAssignment)
+        )
+        .then_some(-1.0))
+    }
+
+    fn eval_initial_residual_row(
+        &self,
+        _row: usize,
+        y: &[f64],
+        p: &[f64],
+        t: f64,
+    ) -> Result<Option<f64>, RuntimeSolveError> {
+        if !matches!(self.site, Some(OneRowSite::DirectAssignment)) {
+            return Ok(None);
+        }
+        let mut out = [0.0];
+        self.eval_residual(y, p, t, &mut out)?;
+        Ok(Some(out[0]))
     }
 }
 
@@ -187,6 +208,28 @@ fn another_error_at_a_trial_still_stands() {
 }
 
 #[test]
+fn failed_initial_trials_restore_the_block_before_propagating_the_error() {
+    for site in [
+        None,
+        Some(OneRowSite::DirectAssignment),
+        Some(OneRowSite::SingletonAssignment),
+        Some(OneRowSite::Relaxation),
+    ] {
+        let model = UnsettledBelowZero {
+            failure: Failure::Other,
+            site,
+        };
+        let block = &model.algebraic_projection_plan().blocks.scalar_blocks()[0];
+        let start = [1.5, 1.5, -0.0, f64::from_bits(0x7ff8_0000_0000_0001)];
+        let mut y = start;
+        let error = project_initial_block(&model, &mut y, &[], 0.0, (0, block), None, 1.0e-12)
+            .expect_err("a trial evaluation fault must propagate");
+        assert!(matches!(error, RuntimeSolveError::SolveIr { .. }));
+        assert_eq!(y.map(f64::to_bits), start.map(f64::to_bits), "{site:?}");
+    }
+}
+
+#[test]
 fn an_unsettled_accepted_iterate_is_still_an_error() {
     let (result, _) = project(&UnsettledBelowZero::two_rows(Failure::Unsettled), -0.5);
     let error = result.expect_err("the start itself cannot be settled");
@@ -201,7 +244,11 @@ fn an_unsettled_accepted_iterate_is_still_an_error() {
 /// the rejected value, the next evaluation would fail at a non-trial point.
 #[test]
 fn a_one_row_site_restores_its_unknown_after_an_unsettled_trial() {
-    for site in [OneRowSite::SingletonAssignment, OneRowSite::Relaxation] {
+    for site in [
+        OneRowSite::DirectAssignment,
+        OneRowSite::SingletonAssignment,
+        OneRowSite::Relaxation,
+    ] {
         let (result, y) = project(&UnsettledBelowZero::one_row(site), 1.5);
         result.unwrap_or_else(|error| panic!("{error:?}"));
         assert!((y[0] - 1.0).abs() < 1.0e-9, "{y:?}");

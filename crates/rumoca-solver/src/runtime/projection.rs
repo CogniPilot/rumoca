@@ -33,8 +33,8 @@ use super::fallbacks::ProjectionFallback;
 use super::solve_ops::RuntimeSolveError;
 pub(crate) use block_jacobian::BlockJacobian;
 use block_step::{
-    algebraic_step_at_resolution, block_values, block_values_changed, next_scaled_backtrack,
-    restore_block_values,
+    BlockTrial, algebraic_step_at_resolution, block_values, block_values_changed,
+    next_scaled_backtrack, restore_block_values,
 };
 use converged_correction::ConvergedCorrection;
 #[cfg(test)]
