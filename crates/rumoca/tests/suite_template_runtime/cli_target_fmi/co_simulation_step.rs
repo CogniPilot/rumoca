@@ -820,10 +820,7 @@ fn check_pre_at_instant(trigger: &str) {
     let model = "PreAtTick";
     let compiled = rumoca::Compiler::new()
         .model(model)
-        .compile_str(
-            &PRE_AT_TICK_MODEL.replace("@TRIGGER@", trigger),
-            "PreAtTick.mo",
-        )
+        .compile_str(&pre_at_tick_model(trigger), "PreAtTick.mo")
         .unwrap();
     let output = work.path().join("out");
     rumoca::compile_packaged_target(&compiled, model, "fmi3", output.clone())
@@ -852,19 +849,24 @@ fn check_pre_at_instant(trigger: &str) {
     run_fmi_driver(&root, &driver, model);
 }
 
-const PRE_AT_TICK_MODEL: &str = r#"
+/// Reads both sides of a relation that switches at 0.5 whenever `trigger` does.
+fn pre_at_tick_model(trigger: &str) -> String {
+    format!(
+        r#"
 model PreAtTick
   Real rising = if time >= 0.5 then 1 else 0;
   Real falling = if time < 0.5 then 1 else 0;
   discrete Real held(start = 0, fixed = true);
   discrete Real released(start = 1, fixed = true);
 equation
-  when @TRIGGER@ then
+  when {trigger} then
     held = pre(rising);
     released = pre(falling);
   end when;
 end PreAtTick;
-"#;
+"#
+    )
+}
 
 const PRE_AT_TICK_DRIVER: &str = r#"
 #define FMI3_FUNCTION_PREFIX @IDENTIFIER@_
