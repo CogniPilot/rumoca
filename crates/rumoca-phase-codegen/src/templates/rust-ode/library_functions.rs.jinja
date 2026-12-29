@@ -158,21 +158,19 @@ v{{ slot }}.as_mut_slice()
 {%- for slot in call.buffers %}{{ buffer(slot, f) }}{{ ", " if not loop.last else "" }}{% endfor %})?;
 {%- endmacro %}
 
-{#- A positive literal or a checked addition of a positive constant always
-    has a predecessor. Start there and keep the upper bound as the exclusive
-    end. The last iteration can bind i64::MAX. A general range may start at
-    i64::MIN, so it keeps both inclusive endpoints. -#}
+{#- Use the half-open range of predecessors only when the lower endpoint
+    has one. The binder still denotes the original Modelica index. -#}
 {%- macro iteration(s, f, functions, indent) -%}
 {%- set low = s.end if s.descending else s.start -%}
 {%- set high = s.start if s.descending else s.end -%}
 {%- set first = expr(low, f, functions) -%}
 {%- set last = expr(high, f, functions) -%}
-{%- if low.op.kind == "Integer" and low.op.value > 0 %}
+{%- if s.low_has_predecessor %}
+{%- if low.op.kind == "Integer" %}
 {%- set offset = (low.op.value - 1) ~ "i64" %}
-{%- elif low.op.kind == "Binary" and low.op.operator == "Add" and low.op.right.op.kind == "Integer" and low.op.right.op.value > 0 %}
+{%- else %}
 {%- set offset = "(" ~ first ~ ").checked_sub(1i64)?" %}
 {%- endif %}
-{%- if offset is defined %}
 {{ indent }}for offset in {% if s.descending %}({{ offset }}..{{ last }}).rev(){% else %}{{ offset }}..{{ last }}{% endif %} {
 {{ indent }}    let v{{ s.binder }} = offset + 1i64;
 {%- else %}

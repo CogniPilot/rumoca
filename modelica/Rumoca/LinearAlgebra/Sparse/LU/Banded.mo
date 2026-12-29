@@ -16,7 +16,6 @@ package Banded "Partial pivoting in compact storage for narrow CSC patterns"
     Integer n = size(permutation,1);
     Integer position[size(permutation,1)];
     Integer j;
-    Integer p;
     Integer swap;
     Boolean reverseOrder;
   algorithm
@@ -30,8 +29,7 @@ package Banded "Partial pivoting in compact storage for narrow CSC patterns"
     end for;
     for k in 1:n loop
       j := order[k];
-      for offset in 1:min(colPtr[j+1]-colPtr[j],size(rowIdx,1)) loop
-        p := colPtr[j]+offset-1;
+      for p in max(1,colPtr[j]):min(colPtr[j+1]-1,size(rowIdx,1)) loop
         slot[p] := position[rowIdx[p]]-k;
         below := max(below,slot[p]);
         above := max(above,-slot[p]);
@@ -54,8 +52,7 @@ package Banded "Partial pivoting in compact storage for narrow CSC patterns"
     height := 2*below+above+1;
     for k in 1:n loop
       j := order[k];
-      for offset in 1:min(colPtr[j+1]-colPtr[j],size(rowIdx,1)) loop
-        p := colPtr[j]+offset-1;
+      for p in max(1,colPtr[j]):min(colPtr[j+1]-1,size(rowIdx,1)) loop
         slot[p] := (k-1)*height+below+above+1+(if reverseOrder then -slot[p] else slot[p]);
       end for;
     end for;

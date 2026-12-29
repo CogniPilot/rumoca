@@ -76,6 +76,32 @@ pub(super) enum Operation {
 }
 
 impl Value {
+    /// A unit-stride range can be represented by a half-open range of
+    /// predecessors even if its last index is i64::MAX. The lower endpoint
+    /// must then exclude i64::MIN on every successful evaluation.
+    pub(super) fn has_predecessor(&self) -> bool {
+        match &self.op {
+            Operation::Integer { value } => *value != i64::MIN,
+            Operation::Extent { .. } => true,
+            Operation::Binary {
+                operator: OpBinary::Add,
+                left,
+                right,
+            } => [left, right]
+                .iter()
+                .any(|term| matches!(term.op, Operation::Integer { value } if value > 0)),
+            Operation::Intrinsic {
+                function: Builtin::Max,
+                args,
+            } => args.iter().any(Self::has_predecessor),
+            Operation::Intrinsic {
+                function: Builtin::Min,
+                args,
+            } => args.iter().all(Self::has_predecessor),
+            _ => false,
+        }
+    }
+
     fn new(scalar: Scalar, op: Operation) -> Self {
         Self {
             scalar,

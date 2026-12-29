@@ -91,7 +91,6 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     Real factors[4];
     Real updated[4];
     Boolean needed;
-    Integer slot;
     Integer row;
   algorithm
     panel := data;
@@ -104,8 +103,7 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
       end if;
     end for;
     if needed then
-      for offset in 1:min(past-first,size(rows,1)) loop
-        slot := first + offset - 1;
+      for slot in max(1,first):min(past-1,size(rows,1)) loop
         row := rows[slot];
         updated := updatePanel(panel[:,row],factors,entries[slot]);
         for lane in 1:4 loop
@@ -155,7 +153,6 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     output Integer reachEnd;
   protected
     Boolean through;
-    Integer slot;
     Integer row;
     Real value;
   algorithm
@@ -163,8 +160,7 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     entries := sourceEntries;
     through := false;
     reachEnd := past;
-    for offset in 1:min(past-first,size(rows,1)) loop
-      slot := first + offset - 1;
+    for slot in max(1,first):min(past-1,size(rows,1)) loop
       row := rows[slot];
       if row == pivot then
         through := true;
@@ -177,8 +173,7 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     end for;
     if through then
       reachEnd := first;
-      for offset in 1:min(past-first,size(rows,1)) loop
-        slot := first + offset - 1;
+      for slot in max(1,first):min(past-1,size(rows,1)) loop
         row := rows[slot];
         if position[row] <> 0 then
           value := entries[slot];
@@ -257,7 +252,6 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     Integer column;
     Integer row;
     Integer k;
-    Integer slot;
     Integer next;
     Integer pivot;
     Integer index;
@@ -302,8 +296,7 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
           break;
         end if;
         column := order[k];
-        for offset in 1:min(colPtr[column+1]-colPtr[column],size(rowIdx,1)) loop
-          slot := colPtr[column]+offset-1;
+        for slot in max(1,colPtr[column]):min(colPtr[column+1]-1,size(rowIdx,1)) loop
           row := rowIdx[slot];
           if visited[row] <> start then
             (visited,candidates,reached,stack,panel,available,complete) := visit(
@@ -386,8 +379,8 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
         position[pivot] := k;
         first[k+1] := next;
         reachEnd[k] := next;
-        for offset in 1:min(lower[k]-first[k],capacity) loop
-          prior := position[rows[first[k]+offset-1]];
+        for slot in max(1,first[k]):min(lower[k]-1,capacity) loop
+          prior := position[rows[slot]];
           if reachEnd[prior] == first[prior+1] then
             (rows,entries,last) := prune(rows,entries,lower[prior],first[prior+1],
               pivot,position,panel,lane);
@@ -411,15 +404,13 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     input Real rhs[size(pivots,1)];
     output Real work[size(pivots,1)];
   protected
-    Integer slot;
     Integer row;
     Integer pivot;
   algorithm
     work := rhs;
     for k in 1:size(pivots,1) loop
       pivot := pivots[k];
-      for offset in 1:min(first[k+1]-lower[k],size(entries,1)) loop
-        slot := lower[k]+offset-1;
+      for slot in max(1,lower[k]):min(first[k+1]-1,size(entries,1)) loop
         row := rows[slot];
         work[row] := T.eliminate(work[row],work[pivot],entries[slot]);
       end for;
@@ -427,8 +418,7 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     for k in size(pivots,1):-1:1 loop
       pivot := pivots[k];
       work[pivot] := T.normalize(work[pivot],diagonal[k]);
-      for offset in 1:min(lower[k]-first[k],size(entries,1)) loop
-        slot := first[k]+offset-1;
+      for slot in max(1,first[k]):min(lower[k]-1,size(entries,1)) loop
         row := rows[slot];
         work[row] := T.eliminate(work[row],work[pivot],entries[slot]);
       end for;

@@ -72,6 +72,28 @@ fn derived_extents_bind_to_their_formal_input_and_use_checked_integer_arithmetic
 }
 
 #[test]
+fn half_open_ranges_require_a_proven_predecessor_of_the_lower_bound() {
+    let model = flat(
+        "function transform
+           input Integer start; input Integer stop; output Integer result;
+         algorithm
+           result := 0;
+           for i in max(start,1):stop loop result := i; end for;
+           for i in stop:-1:max(1,start) loop result := i; end for;
+           for i in start:stop loop result := i; end for;
+           for i in stop:-1:min(1,start) loop result := i; end for;
+         end transform;
+         model Probe
+           input Integer x; Integer result = transform(x,3);
+         end Probe;",
+    );
+    let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    let code = render_library_functions(&model, &[("transform", "test")], &[], template).unwrap();
+    assert_eq!(code.matches("for offset in ").count(), 2, "{code}");
+    assert_eq!(code.matches("..=").count(), 2, "{code}");
+}
+
+#[test]
 fn a_non_contiguous_row_cannot_be_passed_as_a_whole_column() {
     let model = flat(
         "function first

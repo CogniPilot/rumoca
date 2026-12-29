@@ -33,6 +33,7 @@ pub(super) enum Step {
         start: Value,
         end: Value,
         descending: bool,
+        low_has_predecessor: bool,
         body: Vec<Self>,
     },
     If {
@@ -240,6 +241,8 @@ impl Scope<'_, '_> {
         let start = self.expr(start)?.expect(Scalar::Integer, at)?;
         let end = self.expr(end)?.expect(Scalar::Integer, at)?;
         let descending = direction(step.as_deref(), at)?;
+        let low = if descending { &end } else { &start };
+        let low_has_predecessor = low.has_predecessor();
         let binder = self.bind(Some(id), Scalar::Integer, Role::Binder, at)?;
         let incoming = self.assigned.clone();
         self.assigned.insert(binder);
@@ -251,6 +254,7 @@ impl Scope<'_, '_> {
             start,
             end,
             descending,
+            low_has_predecessor,
             body,
         })
     }
