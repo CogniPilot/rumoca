@@ -1,0 +1,150 @@
+
+struct OceanCamera {
+    projection: mat4x4<f32>,
+    inverse_projection: mat4x4<f32>,
+    eye_and_tide: vec4<f32>,
+    sun_and_blend: vec4<f32>,
+    swell: vec4<f32>,
+    swell_center: vec2<f32>,
+    incident_ready: f32,
+    wave_time: f32,
+    bed_bounds: vec4<f32>,
+    wind: vec4<f32>,
+    short_modes: array<vec4<f32>, 12>,
+    clouds: vec4<f32>,
+    mirror_projection: mat4x4<f32>,
+    reflection_enabled: vec4<f32>,
+    wave_drift: vec4<f32>,
+    vessel: vec4<f32>,
+    wave_modes: vec4<f32>,
+    stern_region: vec4<f32>,
+    moonlight: f32,
+    eye_height: f32,
+    bow_origin: vec2<f32>,
+};
+{% if not layoutOnly %}
+{{ gpu.SeaSample }}
+
+fn decode_spectrum(values: vec4f) -> f32 {
+    return earthSpectrum(values.r,values.g,values.b,values.a,water_camera.wave_drift.w).x;
+}
+
+fn vessel_waves(point: vec2<f32>) -> f32 {
+    let period = water_camera.wave_drift.z;
+    if (period <= 0.0) { return 0.0; }
+    let uv = (point - water_camera.wave_drift.xy) / period + 0.5 / 64.0;
+    let full = decode_spectrum(textureSampleLevel(spectrum, incident_sampler, uv, 0.0));
+    let delta = point - water_camera.vessel.xy;
+    let sampling = earthVesselPatch(delta.x,delta.y,water_camera.vessel.z,water_camera.vessel.w,period,water_camera.wave_modes.z);
+    var low = full;
+    if (water_camera.wave_modes.x > 0.0) {
+        low = decode_spectrum(textureSampleLevel(base_spectrum, incident_sampler, uv, 0.0));
+        if (water_camera.wave_modes.y > 0.0) { low = 0.0; }
+        low = mix(full,low,sampling.x);
+    }
+    if sampling.w > 0.0 {
+        let uv_bow = sampling.yz + water_camera.bow_origin;
+        let packed = textureSampleLevel(bow, seabed_sampler, uv_bow / vec2<f32>(textureDimensions(bow)), 0.0);
+        low += decode_spectrum(packed);
+    }
+    return low;
+}
+
+fn placed_surface() -> bool {
+    return water.tide.y > 0.;
+}
+
+fn wave_height(point: vec2<f32>) -> f32 {
+    if placed_surface() {
+        return surface_at(point,water_camera.eye_and_tide.xy,grid_cell(point)).x - water.tide.x;
+    }
+    let encoded = textureSampleLevel(incident, incident_sampler, point / 64.0 + vec2<f32>(0.5 / 32.0), 0.0);
+    let value = earthSpectrum(encoded.r,encoded.g,encoded.b,encoded.a,water_camera.sun_and_blend.w);
+    let swell = water_camera.swell;
+    return earthHarborWave(point.x,point.y,water_camera.incident_ready,value.x,swell.x,swell.y,
+        water_camera.swell_center.x,water_camera.swell_center.y,swell.z,swell.w,vessel_waves(point)).x;
+}
+
+fn water_depth(point: vec2<f32>, surface: f32) -> f32 {
+    let uv = (point - water_camera.bed_bounds.xy) / max(vec2<f32>(1.0), water_camera.bed_bounds.zw);
+    if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) { return earthBed(surface,0.,0.).x; }
+    let texels = vec2<f32>(textureDimensions(seabed));
+    let sampled = textureSampleLevel(seabed, seabed_sampler, (uv * (texels - 1.0) + 0.5) / texels, 0.0);
+    return earthBed(surface,sampled.r,1.).x;
+}
+
+fn short_sea(point: vec2<f32>, distance: f32) -> vec3<f32> {
+    let weight = earthShortWeight(distance,water_camera.wind.z).x;
+    if weight <= 0.0 { return vec3f(0.); }
+    var sum = vec3f(0.);
+    for (var i=0u; i<12u; i++) {
+        let mode = water_camera.short_modes[i];
+        sum += earthShortMode(point.x,point.y,water_camera.wind.x,water_camera.wind.y,mode.x,mode.y,mode.z,mode.w).xyz;
+    }
+    return weight*sum;
+}
+
+struct WaterSample {
+    geometry: vec4<f32>,
+    point: vec2<f32>,
+    bubbles: vec4f,
+};
+
+fn wave_at(point: vec2<f32>, distance: f32, fade: f32) -> vec3<f32> {
+    let detail = short_sea(point, distance);
+    return earthWaveGradient(wave_height(point),
+        wave_height(point+vec2f(1.,0.)),wave_height(point-vec2f(1.,0.)),
+        wave_height(point+vec2f(0.,1.)),wave_height(point-vec2f(0.,1.)),
+        fade,detail.x,detail.y,detail.z).xyz;
+}
+
+fn water_ray_origin(eye: vec3<f32>, ray: vec3<f32>, near_range: f32) -> vec4<f32> {
+    if placed_surface() {
+        let entry = eye + near_range * ray;
+        let level = surface_at(entry.xy, eye.xy, grid_cell(entry.xy)).x;
+        return vec4f(entry, max(0.0,level-entry.z));
+    }
+    let center_height = water_camera.eye_height;
+    if (abs(center_height) > near_range + 0.10) {
+        return vec4<f32>(eye, max(0.0, -center_height));
+    }
+    let point = eye + near_range * ray;
+    let entry = wave_height(point.xy) + short_sea(point.xy, near_range).x;
+    let center = wave_height(eye.xy) + short_sea(eye.xy, 0.0).x;
+    return vec4<f32>(point, max(0.0, entry - center - center_height - near_range * ray.z));
+}
+
+fn sample_water(eye: vec3<f32>, ray: vec3<f32>, eye_depth: f32, footprint: mat2x3f) -> WaterSample {
+    let tide = water_camera.eye_and_tide.w;
+    let crossing = earthSeaIntersection(eye_depth,eye.z,tide,ray.z);
+    if crossing.w == 0. { return WaterSample(vec4f(0.),eye.xy,vec4f(0.)); }
+    let distance = crossing.x;
+    let fade = crossing.z;
+    let estimate = eye.xy + distance * ray.xy;
+    if placed_surface() {
+        // Use the placed simulation's ENU grid directly, including its own
+        // spacing and swell. The open Ocean spectrum has a different layout.
+        let first = wave_height(estimate);
+        let point = eye.xy + max(0.01,distance-crossing.y*first)*ray.xy;
+        let sea = wave_at(point,distance,1.);
+        let dx = distance * (footprint[0].xy + ray.xy * (crossing.y*footprint[0].z));
+        let dy = distance * (footprint[1].xy + ray.xy * (crossing.y*footprint[1].z));
+        let pixel = max(length(dx),length(dy));
+        let released = release_at(point,pixel);
+        let height = tide + sea.x + released.x;
+        let wind = water.conditions.xy;
+        let facets = earthWaterFacets(point.x,point.y,water.conditions.w,wind.x,wind.y,
+            distance,dx.x,dx.y,dy.x,dy.y).xy;
+        var bubbles = vec4f(0.);
+        if released.w > 0. && eye_depth == 0. {
+            bubbles = foam_at(point, water.conditions.w, released.w, pixel, water_camera.sun_and_blend.z, -ray.z);
+        }
+        let slopes = sea.yz + released.yz + facets;
+        return WaterSample(vec4f(height-tide,slopes,water_depth(point,height)),point,bubbles);
+    }
+    let first = fade * wave_height(estimate);
+    let point = eye.xy + max(0.01, distance - crossing.y*first) * ray.xy;
+    let wave = wave_at(point, distance, fade);
+    return WaterSample(vec4<f32>(wave, water_depth(point, tide + wave.x)), point, vec4f(0.));
+}
+{% endif %}

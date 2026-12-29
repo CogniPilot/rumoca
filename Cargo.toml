@@ -10,6 +10,8 @@ resolver = "2"
 # Third-party source stays outside first-party workspace test/lint policy.
 exclude = ["infra/fuzz", ".claude/worktrees"]
 members = [
+    "crates/rumoca-adapter-threejs",
+    "crates/rumoca-lab-codegen",
     "crates/rumoca",
     "crates/rumoca-worker",
     "crates/rumoca-allocator",

@@ -12,7 +12,7 @@ model FloatingEntity "Articulated entity with a body-local collider table"
     final contactCapacity=capacity,contactPoint=points,
     contactBody=cat(1,rig.selfColliders.body,fill(1,capacity-rig.selfColliders.shapes)),
     contactNormal=fill({0,0,1},capacity),contactGap=gaps,activeContacts=rig.selfColliders.shapes,
-    gravity={0,0,-world.g},windENU=world.air(position[1:3],time,worldData));
+    gravity={0,0,-world.g},windENU=world.air(position[1:3],time,world.data));
   output Integer count "Active terrain contact witnesses";
   output Real minimumGap(unit="m");
 protected
@@ -22,7 +22,7 @@ protected
 
 equation
   sites[1,:]=position[1:3];
-  terrain=world.terrain(position[1:3],time,worldData);
+  terrain=world.terrain(position[1:3],time,world.data);
   for i in 1:rig.selfColliders.shapes loop
     if rig.selfColliders.packedVertexCount>0 then
       (points[i,:],gaps[i])=Rumoca.Collision.MeshPlane.roundedHullWitness(

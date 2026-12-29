@@ -10,8 +10,8 @@ The asphalt, curbs, road markings, buildings, room images, tree guards, and stre
 
 Character Studio's City view applies parallax to the pack's window images. A shader traces from the pane to the virtual walls, ceiling, floor, or back of the room and samples the image at that depth. The window material varies the room brightness and reflects more sky at grazing angles. The tree shader bends the upper trunks and foliage while keeping the roots planted. [Interior Mapping paper](https://www.proun-game.com/Oogst3D/CODING/InteriorMapping/InteriorMapping.pdf)
 
-The signal masts, streetlights, and signs are assembled in
-`street-fixtures.mjs`. The City GLB includes warm, downward-facing street
+[Fixtures.mo](../Fixtures.mo) defines the signal masts, streetlights, signs and fire escape. The glTF adapters assemble the street hardware in
+[`street-fixtures.mjs`](../../../../../../packages/lab/authoring/Worlds/City/street-fixtures.mjs). The City GLB includes warm, downward-facing street
 lamps using glTF punctual lights. City keeps them off during the day.
 Coastal Drive enables them at dusk through its world manifest. Each world
 instantiates `RumPakStd.Systems.TrafficLights` for the central junction and
@@ -20,13 +20,15 @@ publishes the live signal aspects to its viewer. [glTF punctual lights](https://
 
 ## Rebuild the scene
 
-Run these commands in this directory with Node.js 22 or newer and DejaVu Sans available through Fontconfig. Set `standard` and `nature` to the extracted City and Nature Standard archives.
+Run these commands from the repository root with Node.js 22 or newer and DejaVu Sans available through Fontconfig. The assembler runs `rumoca-lab-codegen --authoring-only` to compile the Modelica dimensions and fixtures. It uses Cargo when the executable is absent from `PATH`. Set `standard` and `nature` to the extracted City and Nature Standard archives.
 
 ```sh
 tools_dir=$(mktemp -d)
+city_resources=modelica/packs/RumPakStd/Worlds/City/Resources
 npm install --prefix "$tools_dir" @gltf-transform/core@4.5.1 @gltf-transform/extensions@4.5.1 \
   @gltf-transform/functions@4.5.1 sharp@0.35.6 three@0.160.1
-NODE_PATH="$tools_dir/node_modules" node assemble.mjs "$standard/Exports/glTF (Godot)" Visualization/City.glb \
+NODE_PATH="$tools_dir/node_modules" node packages/lab/authoring/Worlds/City/assemble.mjs \
+  "$standard/Exports/glTF (Godot)" "$city_resources/Visualization/City.glb" \
   --nature "$nature/glTF"
 ```
 
@@ -41,13 +43,14 @@ Pass `--source "$source/Exports/glTF (Godot)"` to use the Downtown City MegaKit 
 | --- | --- |
 | Downtown City MegaKit Source | `dd2918cf57b214a224a14ef14aefd2a551e1df60dc84504eacfd92b19edb0504` |
 
-To regenerate the default signal timeline, set `rumoca_library` to this repository's `modelica` directory and `msl` to a Modelica Standard Library directory. The trace builder checks two complete cycles before writing the phase table.
+To regenerate the default signal timeline, set `msl` to a Modelica Standard Library directory and use Python 3.11 or newer. The trace builder checks two complete cycles before writing the phase table.
 
 ```sh
-rumoca sim "$rumoca_library/packs/RumPakStd/Systems/TrafficLights.mo" --model RumPakStd.Systems.TrafficLights \
-  --source-root "$rumoca_library" --source-root "$msl" \
+rumoca sim modelica/packs/RumPakStd/Systems/TrafficLights.mo --model RumPakStd.Systems.TrafficLights \
+  --source-root modelica/packs --source-root modelica --source-root "$msl" \
   --t-end 120 --dt 0.25 -o "$tools_dir/signal-cycle.csv"
-node build-signal-cycle.mjs "$tools_dir/signal-cycle.csv" Visualization/signal-cycle.json
+python3 infra/modelica_models/tools/build_signal_cycle.py "$tools_dir/signal-cycle.csv" \
+  "$city_resources/Visualization/signal-cycle.json"
 ```
 ## City wind study
 

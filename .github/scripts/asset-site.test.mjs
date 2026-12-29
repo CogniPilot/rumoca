@@ -164,6 +164,9 @@ test('an optional pack can be removed from the base and restored beside it', asy
     'modelica/packs/RumPakStd/Worlds/Indianapolis/World.mo',
     'modelica/packs/RumPakCities/Worlds/Indianapolis/World.mo',
   ];
+  const source = index => reference.slice(0,-5)+'/'+sourcePaths[index];
+  const documentation = sourcePaths.map(path=>({path,description:'Modelica help'}));
+  const optionalDocs = 'library/documentation/RumPakCities.Worlds.Indianapolis.json';
   const catalog = [
     {id: standardModel, model: 'RumPakStd.' + standardModel},
     {id: citiesModel, model: citiesModel},
@@ -172,6 +175,14 @@ test('an optional pack can be removed from the base and restored beside it', asy
     const original = {
       'library/catalog.json': JSON.stringify(catalog),
       [reference]: JSON.stringify(sourcePaths),
+      [source(0)]: 'package Rumoca end Rumoca;',
+      [source(1)]: 'model World end World;',
+      [source(2)]: 'model World end World;',
+      [source(3)]: 'model World end World;',
+      'library/documentation/index.json': JSON.stringify(documentation),
+      'library/documentation/catalog.json': '[{"model":"Rumoca.Simulation.Systems"}]',
+      'library/main-reference/index.json': JSON.stringify(documentation),
+      [optionalDocs]: JSON.stringify(documentation.slice(-1)),
       [`library/models/${standardModel}/model.json`]: '{}',
       [sampleTile]: 'mesh',
       'sim/indianapolis.html': 'Indianapolis',
@@ -185,7 +196,13 @@ test('an optional pack can be removed from the base and restored beside it', asy
     assert.equal(split.code, 0, split.text);
     assert.deepEqual(JSON.parse(readFileSync(join(site, 'library/catalog.json'))), catalog.slice(0, 1));
     assert.deepEqual(JSON.parse(readFileSync(join(site, reference))), sourcePaths.slice(0, 2));
-    for (const path of [sampleTile, 'sim/indianapolis.html', 'sim/runtime/indianapolis/manifest.json']) {
+    for (const directory of ['documentation','main-reference']) {
+      assert.deepEqual(JSON.parse(readFileSync(join(site,'library',directory,'index.json'))),documentation.slice(0,2));
+    }
+    for (const path of [source(0),source(1),'library/documentation/catalog.json']) {
+      assert.equal(readFileSync(join(site,path),'utf8'),original[path]);
+    }
+    for (const path of [source(2),source(3),optionalDocs,sampleTile,'sim/indianapolis.html','sim/runtime/indianapolis/manifest.json']) {
       assert.throws(() => readFileSync(join(site, path)), {code: 'ENOENT'});
     }
     const {cpSync} = await import('node:fs');

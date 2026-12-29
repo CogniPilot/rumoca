@@ -9,6 +9,7 @@ package Core "The domain-neutral ECS core: identity, Rendered, Commanded, a bare
 
   partial connector PartialComponent "Marker: one half of an ECS Component's connector pair; the connector's own name says which Component"
     constant Integer version "Changes when the members change";
+    annotation(__rumoca(ECS="component"));
   end PartialComponent;
 
   connector RenderedPort "Entity side of the Rendered Component: what the world draws"
@@ -19,6 +20,7 @@ package Core "The domain-neutral ECS core: identity, Rendered, Commanded, a bare
     output Pose pose "Root pose";
     output Integer nLinks(min=0) "Active link-pose rows (the rest are masked)";
     output Real linkPose[maxLinks,7] "Per-link pose rows {r1,r2,r3,qw,qx,qy,qz}";
+    annotation(Documentation(info="<html><p>The entity publishes its root pose and mesh identifier in the world display frame. A renderer uses the first <code>nLinks</code> rows of <code>linkPose</code> for articulated parts. Each row holds a position followed by a scalar-first quaternion.</p></html>"));
   end RenderedPort;
 
   connector RenderedSlot "System side of the Rendered Component"
@@ -29,18 +31,27 @@ package Core "The domain-neutral ECS core: identity, Rendered, Commanded, a bare
     input Pose pose;
     input Integer nLinks(min=0);
     input Real linkPose[maxLinks,7];
+    annotation(Documentation(info="<html>
+<p>Use one slot per entity in the render system. Match <code>maxLinks</code> to the port capacity and read only the first <code>nLinks</code> rows. The root pose and each active link pose are expressed in the world display frame.</p>
+<p>Connect to <a href=\"modelica://Rumoca.Simulation.Core.RenderedPort\">RenderedPort</a>.</p>
+</html>"));
   end RenderedSlot;
 
   connector CommandedPort "Source side of the Commanded Component: a controller, a bridge or the GUI"
     extends PartialComponent(version=1);
     parameter Integer n(min=0)=0 "Number of commands";
     output Real u[n] "Commands, in the order and units the entity documents";
+    annotation(Documentation(info="<html><p>Connect a controller or GUI to the entity’s command slot. Set <code>n</code> to the number of command channels and supply <code>u</code> in the order and units documented by the receiving entity.</p></html>"));
   end CommandedPort;
 
   connector CommandedSlot "Entity side of the Commanded Component"
     extends PartialComponent(version=1);
     parameter Integer n(min=0)=0 "Number of commands";
     input Real u[n];
+    annotation(Documentation(info="<html>
+<p>The receiving entity declares the order and units of the <code>n</code> commands in <code>u</code>. Connect one source with the same number of channels, such as a controller or the interactive GUI.</p>
+<p>Connect to <a href=\"modelica://Rumoca.Simulation.Core.CommandedPort\">CommandedPort</a>.</p>
+</html>"));
   end CommandedSlot;
 
   partial model Entity "Anything placed in a world: a stable id and what the world draws"
@@ -50,6 +61,7 @@ package Core "The domain-neutral ECS core: identity, Rendered, Commanded, a bare
   equation
     rendered.id = id;
     rendered.meshId = meshId;
+    annotation(__rumoca(ECS="entity"));
   end Entity;
 
   package Fields "Field function interfaces: a value at a position and time, given the world's data"
@@ -70,6 +82,12 @@ package Core "The domain-neutral ECS core: identity, Rendered, Commanded, a bare
       input Real data[:] "The world's parameters and state, in the world's own layout";
       output Real value;
     end ScalarField;
+    partial function ScalarSamples "One scalar per site at a shared time"
+      input Real points[:,3] "Positions in the world's coordinates";
+      input Real t(unit="s");
+      input Real data[:];
+      output Real values[size(points,1)];
+    end ScalarSamples;
   end Fields;
 
   model World "The bare world: the data its fields read, and nothing physical"

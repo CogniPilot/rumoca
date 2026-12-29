@@ -24,9 +24,18 @@ protected
         northOffsets[i,g]:=offset(mod(row+i-1,n)*period/n,cy[g],period);
       end for;
     end for;
-    cells:={gustCell(eastOffsets[i,:],northOffsets[j,:],0,speed,direction,c,s,meanShift,
-      width,lengths,turn,gain,0,0,0) for i in 1:2, j in 1:2};
-    wind:=Rumoca.Marine.Environment.sampleWind(cells,x-col,y-row,2);
+    for j in 1:2 loop
+      for i in 1:2 loop
+        cells[j,i,:]:=gustCell(eastOffsets[i,:],northOffsets[j,:],0,speed,direction,c,s,
+          meanShift,width,lengths,turn,gain,0,0,0);
+      end for;
+    end for;
+    // The four neighbours already include the wrap at the tile seam.
+    for axis in 1:2 loop
+      wind[axis]:=windCellValue(cells[1,1,axis],cells[1,2,axis],
+        cells[2,1,axis],cells[2,2,axis],x-col,y-row);
+    end for;
+    wind[3]:=0;
   end probe;
 equation
   when sample(0,dt) then

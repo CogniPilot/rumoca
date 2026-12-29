@@ -156,6 +156,14 @@ fn visit_program_degrees(
         #[cfg(test)]
         grouped_tests::record_operation();
         match operation {
+            LinearOp::TensorLoad {
+                input: TensorInputKind::Y,
+                input_start,
+                dst_start,
+                count,
+                lanes: 1,
+                ..
+            } => registers.load_y(*dst_start, *input_start, *count, targets)?,
             LinearOp::StoreOutput { src } => {
                 selected.read(&registers, *src, 1, 1)?;
             }
@@ -281,25 +289,10 @@ fn operation_degree(
             }
         }
         LinearOp::TensorLoad {
-            input,
-            input_start,
-            count,
+            input: TensorInputKind::P,
             lanes: 1,
             ..
-        } => match input {
-            TensorInputKind::P => Degree::Independent,
-            TensorInputKind::Y => {
-                if targets
-                    .range(input_start..input_start.checked_add(count)?)
-                    .next()
-                    .is_some()
-                {
-                    Degree::Affine
-                } else {
-                    Degree::Independent
-                }
-            }
-        },
+        } => Degree::Independent,
         LinearOp::TensorFill {
             value_start,
             lanes: 1,

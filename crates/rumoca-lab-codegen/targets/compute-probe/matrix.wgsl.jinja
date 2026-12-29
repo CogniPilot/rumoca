@@ -1,0 +1,42 @@
+{% if precision == 16 %}enable f16;
+{% endif %}
+// Two packed row-major matrices, with storage and accumulation in the tested
+// precision. Widen only the final result for the common readback validator.
+alias Scalar = f{{ precision }};
+struct Matrix {
+    side: u32,
+}
+@group(0) @binding(0) var<uniform> matrix: Matrix;
+@group(0) @binding(1) var<storage, read> data: array<Scalar>;
+@group(0) @binding(2) var<storage, read_write> product: array<f32>;
+override threads: u32 = 8u;
+
+@compute @workgroup_size(threads, threads)
+fn matmul_direct(@builtin(global_invocation_id) id: vec3u) {
+    let n = matrix.side;
+    var sum = Scalar(0);
+    for (var k = 0u; k < n; k++) {
+        sum += data[id.y * n + k] * data[n * n + k * n + id.x];
+    }
+    product[id.y * n + id.x] = f32(sum);
+}
+
+var<workgroup> left: array<Scalar, 256>;
+var<workgroup> right: array<Scalar, 256>;
+
+@compute @workgroup_size(threads, threads)
+fn matmul_tiled(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_id) pos: vec3u) {
+    let n = matrix.side;
+    let row = pos.y * threads;
+    var sum = Scalar(0);
+    for (var tile = 0u; tile < n; tile += threads) {
+        left[row + pos.x] = data[id.y * n + tile + pos.x];
+        right[row + pos.x] = data[n * n + (tile + pos.y) * n + id.x];
+        workgroupBarrier();
+        for (var k = 0u; k < threads; k++) {
+            sum += left[row + k] * right[k * threads + pos.x];
+        }
+        workgroupBarrier();
+    }
+    product[id.y * n + id.x] = f32(sum);
+}

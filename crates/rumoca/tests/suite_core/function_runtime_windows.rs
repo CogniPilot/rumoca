@@ -109,3 +109,55 @@ fn a_moving_block_is_a_checked_window_view() {
         assert!(evaluate(tile).is_err(), "tile {tile} faults");
     }
 }
+
+#[test]
+fn a_zero_row_projection_faults_only_if_its_branch_runs() {
+    // MLS 3.7 §§10.5 and 11.2.6. The call interface carries no cells
+    // for a zero-row matrix. A reached projection still needs its shape.
+    let source = r#"
+function relative
+  input Real offsets[:, 3];
+  input Real velocity[3];
+  input Integer support;
+  output Real v[3];
+algorithm
+  v := velocity;
+  if support > 0 then
+    v := v - offsets[support, :];
+  end if;
+  annotation(Inline=false);
+end relative;
+
+model EmptySupports
+  input Integer chosen = 0;
+  Real result[3] = relative(zeros(0, 3), {time, 1, 2}, chosen);
+end EmptySupports;
+"#;
+    let model = Compiler::new()
+        .model("EmptySupports")
+        .compile_str(source, "EmptySupports.mo")
+        .unwrap();
+    let lowered =
+        rumoca_phase_solve::lower_solve_model(&model.dae, &Default::default(), |_| {}).unwrap();
+    let table = &lowered.model().pure_calls;
+    let [call] = table.owners() else {
+        panic!("expected the relative velocity function")
+    };
+    let [v, k] = call.inputs() else {
+        panic!("empty argument must remain leafless")
+    };
+    let velocity = TypedValue::construct(
+        v.clone(),
+        [3.0_f64, 2., 1.]
+            .map(|x| SolveValueKind::Real64(x.to_bits()))
+            .to_vec(),
+    )
+    .unwrap();
+    let evaluate = |index| {
+        let support =
+            TypedValue::construct(k.clone(), vec![SolveValueKind::Integer(index)]).unwrap();
+        eval_pure_call_checked(table, call.id(), &[velocity.clone(), support])
+    };
+    assert_eq!(evaluate(0).unwrap()[0].elements(), velocity.elements());
+    assert!(evaluate(1).is_err(), "a reached read has no possible row");
+}

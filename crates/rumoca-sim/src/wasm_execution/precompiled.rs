@@ -2,7 +2,8 @@
 //! Loading never falls through to emitting a missing or foreign kernel.
 use rumoca_exec_wasm::{
     CompiledExactAssignmentWasm, CompiledPrivateProgramWasm, CompiledRetainedEventWasm,
-    PrecompiledExactAssignments, PrecompiledPrivatePrograms, PrecompiledRetainedEvent,
+    PrecompiledEventTransaction, PrecompiledExactAssignments, PrecompiledPrivatePrograms,
+    PrecompiledRetainedEvent,
 };
 use rumoca_ir_solve::{
     ComputeBlock, ContinuousRefreshOwners, ExactRefreshAssignmentSchedule, PreparedKernelSource,
@@ -18,15 +19,18 @@ pub(crate) struct CorePrograms {
     exact: Vec<PrecompiledExactAssignments>,
     issued: Vec<PrecompiledExactAssignments>,
     observations: Vec<PrecompiledRetainedEvent>,
+    transactions: Vec<PrecompiledEventTransaction>,
     derivatives: Vec<rumoca_exec_wasm::PrecompiledFmiDerivativeOperation>,
     uncompiled: Vec<String>,
 }
 
 pub(crate) struct LoadedPrograms {
+    on_initialize: RefCell<Option<Box<dyn FnOnce()>>>,
     private: RefCell<VecDeque<PrecompiledPrivatePrograms>>,
     exact: RefCell<VecDeque<PrecompiledExactAssignments>>,
     issued: RefCell<VecDeque<PrecompiledExactAssignments>>,
     observations: RefCell<VecDeque<PrecompiledRetainedEvent>>,
+    transactions: RefCell<VecDeque<PrecompiledEventTransaction>>,
     derivatives: RefCell<VecDeque<rumoca_exec_wasm::PrecompiledFmiDerivativeOperation>>,
     errors: RefCell<Vec<String>>,
 }
@@ -43,6 +47,14 @@ thread_local! {
 
 pub(crate) fn active() -> Option<ProgramMode> {
     ACTIVE.with(|slot| slot.borrow().clone())
+}
+
+pub(crate) fn initializing() {
+    if let Some(ProgramMode::Load(programs)) = active()
+        && let Some(report) = programs.on_initialize.take()
+    {
+        report();
+    }
 }
 
 pub(crate) struct ProgramScope {
@@ -66,15 +78,20 @@ impl ProgramScope {
             CorePrograms::default(),
         ))))
     }
-    pub(crate) fn load(programs: CorePrograms) -> Result<Self, String> {
+    pub(crate) fn load(
+        programs: CorePrograms,
+        on_initialize: impl FnOnce() + 'static,
+    ) -> Result<Self, String> {
         if !programs.uncompiled.is_empty() {
             return Err("precompiled product has uncompiled kernel kinds".into());
         }
         Self::begin(ProgramMode::Load(Rc::new(LoadedPrograms {
+            on_initialize: RefCell::new(Some(Box::new(on_initialize))),
             private: RefCell::new(programs.private.into()),
             exact: RefCell::new(programs.exact.into()),
             issued: RefCell::new(programs.issued.into()),
             observations: RefCell::new(programs.observations.into()),
+            transactions: RefCell::new(programs.transactions.into()),
             derivatives: RefCell::new(programs.derivatives.into()),
             errors: RefCell::new(Vec::new()),
         })))
@@ -107,6 +124,7 @@ impl ProgramScope {
             || !programs.exact.borrow().is_empty()
             || !programs.issued.borrow().is_empty()
             || !programs.observations.borrow().is_empty()
+            || !programs.transactions.borrow().is_empty()
             || !programs.derivatives.borrow().is_empty()
         {
             return Err("precompiled kernel inventory has unconsumed entries".into());
@@ -137,6 +155,33 @@ impl ProgramMode {
             Self::Load(input) => {
                 input.errors.borrow_mut().push(kind.into());
                 true
+            }
+        }
+    }
+
+    pub(super) fn transaction(
+        &self,
+        key: &PreparedKernelSource,
+        calls: &SolvePureCallTable,
+        program: &rumoca_ir_solve::EventTransactionProgram,
+    ) -> Result<rumoca_exec_wasm::PreparedTypedCallWasm, String> {
+        match self {
+            Self::Capture(output) => {
+                let (entry, wire) = PrecompiledEventTransaction::capture(key, calls, program)
+                    .map_err(|error| error.to_string())
+                    .inspect_err(|_| {
+                        self.unsupported("event transaction compilation refused");
+                    })?;
+                output.borrow_mut().transactions.push(wire);
+                Ok(entry)
+            }
+            Self::Load(input) => {
+                let wire = input.transactions.borrow_mut().pop_front();
+                wire.ok_or_else(|| {
+                    "precompiled transaction inventory exhausted; compilation disabled".to_owned()
+                })
+                .and_then(|wire| wire.bind(key, calls, program).map_err(|e| e.to_string()))
+                .inspect_err(|err| input.errors.borrow_mut().push(err.clone()))
             }
         }
     }
@@ -230,23 +275,22 @@ impl ProgramMode {
         &self,
         source: &ComputeBlock,
         owners: &ContinuousRefreshOwners,
-        schedule: &ExactRefreshAssignmentSchedule,
+        schedules: &[ExactRefreshAssignmentSchedule],
         layout: &VarLayout,
         calls: &SolvePureCallTable,
-    ) -> Option<Result<CompiledExactAssignmentWasm, String>> {
+    ) -> Option<Result<Vec<CompiledExactAssignmentWasm>, String>> {
         let Self::Load(programs) = self else {
             return None;
         };
-        let wire = programs.exact.borrow_mut().pop_front();
-        let result = wire
-            .ok_or_else(|| {
-                "precompiled assignment inventory is exhausted; compilation is disabled".to_owned()
-            })
-            .and_then(|program| {
-                program
-                    .bind(source, owners, schedule, layout, calls)
-                    .map_err(|error| error.to_string())
-            });
+        let wire: Vec<_> = {
+            let mut queue = programs.exact.borrow_mut();
+            let count = schedules.len().min(queue.len());
+            queue.drain(..count).collect()
+        };
+        let result = PrecompiledExactAssignments::bind_batch(
+            &wire, source, owners, schedules, layout, calls,
+        )
+        .map_err(|error| error.to_string());
         if let Err(error) = &result {
             programs.errors.borrow_mut().push(error.clone());
         }

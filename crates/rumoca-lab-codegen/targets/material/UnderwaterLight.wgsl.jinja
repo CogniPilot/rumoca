@@ -1,0 +1,17 @@
+{{ gpu.UnderwaterLight }}
+
+fn water_optics(speed: f32, slope: f32, cosine: f32) -> vec2f {
+    return earthOceanReflection(speed, slope, cosine).xy;
+}
+
+fn water_sun_beam(eye: vec3f, ray: vec3f, range: f32, sun: vec3f,
+    tide: f32, time: f32, steps: u32) -> vec3f {
+    let path = earthUnderwaterRay(sun.x, sun.y, sun.z, range, f32(steps));
+    if (path.w == 0.0) { return vec3f(0.0); }
+    var light = 0.0;
+    for (var i = 0u; i < steps; i++) {
+        light += earthUnderwaterSample(eye.x, eye.y, eye.z, ray.x, ray.y, ray.z, tide, time,
+            path.x, path.y, path.z, path.w, f32(i)).x;
+    }
+    return earthUnderwaterBeam(ray.x, ray.y, ray.z, path.x, path.y, path.z, sun.z, light).rgb;
+}

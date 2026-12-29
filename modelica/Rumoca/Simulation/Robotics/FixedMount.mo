@@ -5,8 +5,9 @@ partial model FixedMount "Place a mounted entity at an ENU station without a veh
   parameter Integer id(min=1)=1;
   parameter Integer meshId(min=0)=0;
   extends FixedPose(positionENU=spawn.positionENU,heading=spawn.heading);
-  Device device(final id=id,final meshId=meshId);
   Core.RenderedPort rendered;
+protected
+  Device device(final id=id,final meshId=meshId);
 equation
   device.mount.id=0;
   device.mount.meshId=0;

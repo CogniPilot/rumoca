@@ -19,6 +19,7 @@ mod compile_summary;
 mod debug_tracing;
 mod exclusions;
 mod failure_reports;
+mod hardware;
 mod interactive;
 mod model_resolution;
 mod point_inspection;
@@ -66,6 +67,7 @@ use miette::{LabeledSpan, MietteDiagnostic, NamedSource, Report, Severity};
 pub use crate::fmt_cli::FmtArgs;
 pub use crate::sim_bench::SimBenchArgs;
 use crate::{CompilationResult, Compiler, CompilerError, DaeCompilationResult, TemplateIr};
+pub use hardware::HardwareArgs;
 pub use interactive::PrepareArgs;
 use rumoca_compile::codegen::targets::TargetStage;
 use rumoca_compile::parsing::StoredDefinition;
@@ -484,7 +486,7 @@ impl EmitTarget {
 }
 
 // clap enforces "MODELICA_FILE or --config" natively (so the error carries the
-// `try --help` hint), bare `rumoca sim` prints help, and the check/init/bench
+// `try --help` hint), bare `rumoca sim` prints help, and the
 // subcommands are exempt from the requirement.
 #[derive(Args, Debug)]
 #[command(
@@ -500,6 +502,15 @@ pub struct SimCommandArgs {
     /// with --config.
     #[arg(name = "MODELICA_FILE")]
     pub model_file: Option<String>,
+
+    /// Compare warmed direct CPU derivative evaluations against a saved hardware
+    /// profile.
+    #[arg(long="profile",value_name="PATH", conflicts_with_all=["config","inspect","serve_stdio"])]
+    pub hardware_profile: Option<PathBuf>,
+
+    /// Path to the calibration host rumoca-lab (defaults to the installed host).
+    #[arg(long="lab",value_name="PATH", conflicts_with_all=["config","inspect","serve_stdio"])]
+    pub hardware_lab: Option<PathBuf>,
 
     /// Run a rumoca-scenario.toml scenario (`rumoca-scenario.toml` /
     /// `rumoca-scenario.<profile>.toml`) instead of a direct sim. Create one with
@@ -707,6 +718,8 @@ pub enum SimSubcommand {
     Init,
     /// Benchmark compile, preparation, and hot simulation throughput
     Bench(sim_bench::SimBenchArgs),
+    /// Measure host hardware with the installed Rumoca Lab calibration probes
+    Hardware(HardwareArgs),
 }
 
 // Accept the scenario as a positional (matching `sim` / `sim bench`, which take
@@ -1422,6 +1435,7 @@ fn run_sim(args: SimCommandArgs) -> Result<()> {
         Some(SimSubcommand::Prepare(args)) => interactive::prepare(args),
         Some(SimSubcommand::Serve { image }) => interactive::open(&image),
         Some(SimSubcommand::Bench(bench_args)) => sim_bench::run_sim_bench(bench_args),
+        Some(SimSubcommand::Hardware(args)) => hardware::run(args),
         #[cfg(not(feature = "scheduled-sim"))]
         Some(_) => bail!(
             "this rumoca binary was built without scheduled scheduled simulation support; \
@@ -1464,10 +1478,16 @@ fn run_direct_simulation(args: SimCommandArgs) -> Result<()> {
             args.atol,
             args.rtol,
         );
+        if let Some(step) = result.rumoca_solver_fixed_step
+            && (args.solver.is_none() || opts.solver_mode == SimSolverMode::FixedStep)
+        {
+            opts.solver_mode = SimSolverMode::FixedStep;
+            opts.backend_options = Some(rumoca_sim::fixed_step_backend_options(step, 4));
+        }
         opts.initial_inputs = args.initial_inputs.clone();
         return serve_stdio_session(result.dae.as_ref(), opts);
     }
-    run_simulation(SimulationRun {
+    let run = SimulationRun {
         dae: result.dae.as_ref(),
         model: &model,
         window: sim_window(&args, &result),
@@ -1478,7 +1498,8 @@ fn run_direct_simulation(args: SimCommandArgs) -> Result<()> {
         solver_label: solver.as_label(),
         output: args.output.as_deref(),
         workspace_root: workspace_root.as_deref(),
-    })
+    };
+    hardware::direct(run, args.hardware_profile, args.hardware_lab)
 }
 
 fn inspect_at_spec(at: Option<&str>) -> &str {

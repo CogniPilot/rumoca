@@ -1,0 +1,40 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set algebraic = solve_blocks.continuous.algebraic_assignments %}
+{%- set ports = solve.layout.bindings %}
+{%- set inputs = {
+    "forward":"point.x", "left":"point.y", "up":"point.z", "footprint":"length(fwidth(point.yz))",
+    "reflectedX":"reflection.x", "reflectedY":"reflection.y", "baseR":"base.r", "baseG":"base.g", "baseB":"base.b",
+    "lateral":"signals.x", "vertical":"signals.y", "height":"signals.z", "instance":"signals.w", "timeSeconds":"viewClock"
+} %}
+{%- if not algebraic or solve.layout.p_scalars != inputs|length %}
+{{ fail("Display material inputs do not match the vertex and fragment bindings") }}
+{%- endif %}
+// Generated from {{ model_name }}. Rebuild with cargo lab-codegen.
+const declarations='varying vec3 visorPosition; flat varying vec4 faceInput;\n';
+const display = `
+uniform float viewClock;
+vec3 displayLight(vec3 point, vec4 signals, vec3 reflection, vec3 base) {
+  float p[{{ solve.layout.p_scalars }}];
+  float y[{{ solve.layout.y_scalars }}];
+{%- for name,source in inputs | dictsort %}
+  p[{{ ports[name].P.index }}] = {{ source }};
+{%- endfor %}
+{%- set cfg = {"time": "viewClock", "y": "y[{}]", "p": "p[{}]"} %}
+{%- for program in algebraic.scalar_plan.programs %}
+{%- set ops = algebraic.fallback_programs[loop.index0] %}
+{%- for target in program.output_indices %}
+  y[{{ target }}] = {{ render_solve_row_output_wgsl(ops, loop.index0, cfg) | replace("rumoca_real_min(", "min(") | replace("rumoca_real_max(", "max(") }};
+{%- endfor %}
+{%- endfor %}
+  return vec3(y[{{ ports.red.Y.index }}],y[{{ ports.green.Y.index }}],y[{{ ports.blue.Y.index }}]);
+}
+`;
+
+export function bindDisplay(shader, clock) {
+  shader.uniforms.viewClock=clock;
+  shader.vertexShader=declarations+'attribute vec4 instanceSignals;\n'+shader.vertexShader.replace(
+    '#include <begin_vertex>', '#include <begin_vertex>\nvisorPosition=position; faceInput=instanceSignals;');
+  shader.fragmentShader=declarations+display+shader.fragmentShader.replace('#include <opaque_fragment>',`
+    outgoingLight=displayLight(visorPosition, faceInput, reflect(-normalize(vViewPosition),normal), outgoingLight);
+    #include <opaque_fragment>`);
+}

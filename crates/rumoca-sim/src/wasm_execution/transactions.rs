@@ -20,13 +20,17 @@ impl WasmEventTransaction {
     ) -> Result<Self, String> {
         let compiled = PreparedTypedCallWasm::compile_event_transaction(calls, program)
             .map_err(|error| error.to_string())?;
+        Ok(Self::from_entry(compiled))
+    }
+
+    pub(super) fn from_entry(compiled: PreparedTypedCallWasm) -> Self {
         let layout = compiled.artifact().layout();
         let cells = RefCell::new((
             vec![0; (layout.input_bytes / 8) as usize],
             vec![0; (layout.output_bytes / 8) as usize],
             vec![0; (layout.scratch_bytes / 8) as usize],
         ));
-        Ok(Self { compiled, cells })
+        Self { compiled, cells }
     }
 }
 

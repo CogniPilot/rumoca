@@ -21,6 +21,10 @@ equation
     assert(abs(speedError) < 0.05, "Pilot speed differs by over 5 cm/s");
     assert(abs(reference.stateOfCharge-interactive.stateOfCharge) < 0.0001,
       "Interactive battery draw differs by over 0.01% of capacity");
+    assert(abs(reference.batteryVoltage-interactive.batteryVoltage) < 0.05,
+      "Terminal voltage differs by more than half a display increment");
+    assert(abs(reference.baseStationRssi-interactive.baseStationRssi) < 0.3,
+      "The link estimate differs by more than the 3 cm flight tolerance permits");
     assert(interactive.system.bladeAngle[1]>Airframe.parkedAngles[1] and
       interactive.system.bladeAngle[2]<Airframe.parkedAngles[2] and
       interactive.system.bladeAngle[3]>Airframe.parkedAngles[3] and

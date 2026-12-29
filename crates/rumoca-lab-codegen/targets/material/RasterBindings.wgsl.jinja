@@ -1,0 +1,300 @@
+{{ underwaterLight }}
+{{ gpu.PrintRegion }}
+{{ gpu.RasterMaterial }}
+{{ viewportPasses }}
+struct Frame {
+    view_projection: mat4x4<f32>,
+    up: vec4<f32>,
+    sun_and_tide: vec4<f32>,
+    eye_and_depth: vec4<f32>,
+    lamps: array<Lamp, 2>,
+    optics: vec4<f32>,
+    sun_projection: mat4x4<f32>,
+    day_lighting: vec4<f32>,
+    local_lamps: array<LocalLamp, 4>,
+    beacon_origin: vec4<f32>,
+    beacon_axis: vec4<f32>,
+    rain: vec4<f32>,
+    moonlight: vec4<f32>,
+    beams: array<vec4f,12>,
+    eye_tail: vec4f,
+};
+struct Lamp {
+    position_and_power: vec4<f32>,
+    axis_and_cone: vec4<f32>,
+};
+struct LocalLamp {
+    position_and_intensity: vec4<f32>,
+    color_and_range: vec4<f32>,
+    direction_and_cone: vec4<f32>,
+};
+struct Object {
+    world: mat4x4<f32>,
+    normal_transform: mat3x3<f32>,
+    tint: vec4<f32>,
+    emission: f32,
+    alpha_cutoff: f32,
+    vertex_color_weight: f32,
+    terrain: f32,
+    print_uv: vec4<f32>,
+    woven_fabric: f32,
+    shadow_receiver: f32,
+    bump_scale: f32,
+    surface_side: f32,
+    normal_scale: vec2<f32>,
+    winding: f32,
+    metallic: f32,
+    radiance: vec4f,
+    translation_tail: vec4f,
+};
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var<storage, read> objects: array<Object>;
+@group(0) @binding(2) var shadow_map: texture_depth_2d;
+@group(0) @binding(3) var shadow_sampler: sampler_comparison;
+@group(1) @binding(0) var image: texture_2d<f32>;
+@group(1) @binding(1) var image_sampler: sampler;
+@group(1) @binding(2) var relief_image: texture_2d<f32>;
+@group(1) @binding(3) var print_image: texture_2d<f32>;
+@group(1) @binding(4) var normal_image: texture_2d<f32>;
+
+struct SurfaceVertex {
+    @builtin(position) position: vec4<f32>,
+    @location(0) normal: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) height: f32,
+    @location(3) @interpolate(flat) object_index: u32,
+    @location(4) vertex_color: vec3<f32>,
+    @location(5) world_position: vec3<f32>,
+};
+
+@vertex fn vertex(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) vertex_color: vec3<f32>,
+    @builtin(instance_index) object_index: u32,
+) -> SurfaceVertex {
+    let object = objects[object_index];
+    let origin = object.world[3];
+    let eye = frame.eye_and_depth;
+    let tail = object.translation_tail;
+    let local = object.world * vec4f(position,0.);
+    let point = earthRasterPosition(origin.x,origin.y,origin.z,tail.x,tail.y,tail.z,eye.x,eye.y,eye.z,
+        frame.eye_tail.x,frame.eye_tail.y,frame.eye_tail.z,local.x,local.y,local.z,frame.up.x,frame.up.y,frame.up.z);
+    let clip = frame.view_projection * vec4f(point.viewX,point.viewY,point.viewZ,1.);
+    return SurfaceVertex(clip,object.normal_transform * normal,uv,point.height,object_index,
+        vertex_color,vec3f(point.worldX,point.worldY,point.worldZ));
+}
+
+fn shade_surface(color: vec3<f32>, normal_up: f32, facing: f32, object: Object,
+    shore_elevation: f32, water_path: f32, object_depth: f32, water_light: f32, lamp_light: f32,
+    point: vec2<f32>, fabric: vec2<f32>, ink: vec4<f32>) -> vec3<f32> {
+    var p: array<f32, rumoca_p_count>;
+    p[rumoca_p_red] = color.r;
+    p[rumoca_p_green] = color.g;
+    p[rumoca_p_blue] = color.b;
+    p[rumoca_p_normalUp] = normal_up;
+    p[rumoca_p_facing] = facing;
+    p[rumoca_p_emission] = object.emission;
+    p[rumoca_p_sandWeight] = object.terrain;
+    p[rumoca_p_shoreElevation] = shore_elevation;
+    p[rumoca_p_waterPath] = water_path;
+    p[rumoca_p_objectDepth] = object_depth;
+    p[rumoca_p_waterLight] = water_light;
+    p[rumoca_p_lampLight] = lamp_light;
+    p[rumoca_p_east] = point.x;
+    p[rumoca_p_north] = point.y;
+    p[rumoca_p_waveTime] = frame.optics.x;
+    p[rumoca_p_fabricOpacity] = fabric.x;
+    p[rumoca_p_fabricHeight] = fabric.y;
+    p[rumoca_p_printRed] = ink.r;
+    p[rumoca_p_printGreen] = ink.g;
+    p[rumoca_p_printBlue] = ink.b;
+    p[rumoca_p_printCoverage] = ink.a;
+    let y = rumoca_evaluate(p, 0.0);
+    return vec3<f32>(y[rumoca_y_outRed], y[rumoca_y_outGreen], y[rumoca_y_outBlue]);
+}
+
+fn sample_print(uv: vec2f, dx: vec2f, dy: vec2f, region: vec4f, front: f32) -> vec4f {
+    let p = earthPrintRegion(uv.x,uv.y,dx.x,dx.y,dy.x,dy.y,region.x,region.y,region.z,region.w,front);
+    if p.visible == 0. { return vec4f(0.); }
+    return textureSampleGrad(print_image,image_sampler,vec2f(p.printU,p.printV),
+        vec2f(p.duX,p.dvX),vec2f(p.duY,p.dvY));
+}
+
+fn exposed_sun(point: vec3f, facing: f32) -> f32 {
+    let clip = frame.sun_projection * vec4f(point,1.);
+    let s = earthShadowFootprint(clip.x,clip.y,clip.z,frame.optics.y);
+    if s.weight == 0. { return facing; }
+    return earthSunExposure(facing,s.weight,
+        textureSampleCompareLevel(shadow_map,shadow_sampler,vec2f(s.right,s.upper),s.depth),
+        textureSampleCompareLevel(shadow_map,shadow_sampler,vec2f(s.left,s.upper),s.depth),
+        textureSampleCompareLevel(shadow_map,shadow_sampler,vec2f(s.right,s.lower),s.depth),
+        textureSampleCompareLevel(shadow_map,shadow_sampler,vec2f(s.left,s.lower),s.depth)).x;
+}
+
+fn terrain_sample(p: vec3f, dx: vec3f, dy: vec3f, n: vec3f, c: vec3f, weight: f32) -> earthTerrainSampleResult {
+    let t = earthTerrainCoordinates(p.x,p.y,1.);
+    let a = earthTerrainCoordinates(dx.x,dx.y,0.);
+    let b = earthTerrainCoordinates(dy.x,dy.y,0.);
+    let ux = vec2f(a.fineU,a.fineV);
+    let uy = vec2f(b.fineU,b.fineV);
+    let coarse = textureSampleGrad(image,image_sampler,vec2f(t.coarseU,t.coarseV),
+        vec2f(a.coarseU,a.coarseV),vec2f(b.coarseU,b.coarseV));
+    let fine = textureSampleGrad(image,image_sampler,vec2f(t.fineU,t.fineV),ux,uy);
+    return earthTerrainSample(p.x,p.y,c.r,c.g,c.b,weight,n.x,n.y,n.z,
+        coarse.r,coarse.g,coarse.b,fine.r,fine.g,fine.b,
+        textureSampleGrad(relief_image,image_sampler,vec2f(t.uLeft,t.fineV),ux,uy).r,
+        textureSampleGrad(relief_image,image_sampler,vec2f(t.uRight,t.fineV),ux,uy).r,
+        textureSampleGrad(relief_image,image_sampler,vec2f(t.fineU,t.vDown),ux,uy).r,
+        textureSampleGrad(relief_image,image_sampler,vec2f(t.fineU,t.vUp),ux,uy).r);
+}
+
+fn sample_normal(n: vec3f, uv: vec2f, ux: vec2f, uy: vec2f, dx: vec3f, dy: vec3f,
+                 layer: f32, scale: vec2f, bump: f32) -> vec3f {
+    var t: vec3f;
+    if layer == 2. {
+        t = textureSampleGrad(normal_image,image_sampler,uv,ux,uy).rgb;
+    } else {
+        t = vec3f(textureSampleGrad(relief_image,image_sampler,uv,ux,uy).r,
+            textureSampleGrad(relief_image,image_sampler,uv+ux,ux,uy).r,
+            textureSampleGrad(relief_image,image_sampler,uv+uy,ux,uy).r);
+    }
+    return earthReliefNormal(n.x,n.y,n.z,dx.x,dx.y,dx.z,dy.x,dy.y,dy.z,ux.x,ux.y,uy.x,uy.y,
+        layer,scale.x,scale.y,bump,t.x,t.y,t.z).xyz;
+}
+
+fn sample_lamps(p: vec3f, n: vec3f) -> vec4f {
+    var light = vec4f(0.);
+    for (var i = 0u; i < 4u; i++) {
+        let lamp = frame.local_lamps[i];
+        let origin = lamp.position_and_intensity;
+        if earthLampEnabled(origin.w).x == 0. { continue; }
+        let axis = lamp.direction_and_cone;
+        let color = lamp.color_and_range;
+        light = earthRasterIrradiance(p.x,p.y,p.z,origin.x,origin.y,origin.z,axis.x,axis.y,axis.z,
+            n.x,n.y,n.z,origin.w,axis.w,color.w,0.,color.r,color.g,color.b,light.r,light.g,light.b,light.w);
+    }
+    for (var i = 0u; i < 2u; i++) {
+        let lamp = frame.lamps[i];
+        let origin = lamp.position_and_power;
+        if earthLampEnabled(origin.w).x == 0. { continue; }
+        let axis = lamp.axis_and_cone;
+        light = earthRasterIrradiance(p.x,p.y,p.z,origin.x,origin.y,origin.z,axis.x,axis.y,axis.z,
+            n.x,n.y,n.z,origin.w,axis.w,0.,1.,0.,0.,0.,light.r,light.g,light.b,light.w);
+    }
+    return light;
+}
+
+fn sample_beams(p: vec3f, n: vec3f, sun_up: f32, base: vec3f, emission: vec3f) -> vec3f {
+    var light = emission;
+    for (var i = 0u; i < u32(frame.moonlight.w); i++) {
+        let origin = frame.beams[3*i];
+        let axis = frame.beams[3*i+1];
+        let tint = frame.beams[3*i+2];
+        light = earthRasterBeam(p.x,p.y,p.z,origin.x,origin.y,origin.z,axis.x,axis.y,axis.z,
+            n.x,n.y,n.z,origin.w,axis.w,tint.w,sun_up,tint.r,tint.g,tint.b,base.r,base.g,base.b,light.r,light.g,light.b).rgb;
+    }
+    return light;
+}
+
+@fragment fn fragment(in: SurfaceVertex, @builtin(front_facing) raster_front: bool) -> @location(0) vec4f {
+    let object = objects[in.object_index];
+    let p = in.world_position;
+    let ux = dpdx(in.uv);
+    let uy = dpdy(in.uv);
+    let dx = dpdx(p);
+    let dy = dpdy(p);
+    let face = earthFaceOrientation(select(0.,1.,raster_front),object.winding,object.surface_side,
+        in.normal.x,in.normal.y,in.normal.z,p.x,p.y,p.z,frame.optics.z);
+    if face.visible == 0. { discard; }
+    let c = in.vertex_color;
+    let t = textureSampleGrad(image,image_sampler,in.uv,ux,uy);
+    let tint = object.tint;
+    let scale = object.normal_scale;
+    let color = earthRasterColor(t.r,t.g,t.b,t.a,tint.r,tint.g,tint.b,tint.a,c.r,c.g,c.b,
+        object.vertex_color_weight,object.terrain,scale.x,scale.y,object.bump_scale);
+    var base = vec4f(color.red,color.green,color.blue,color.alpha);
+    var n = vec3f(face.normalX,face.normalY,face.normalZ);
+    if color.layer == 3. {
+        let ground = terrain_sample(p,dx,dy,n,c,object.vertex_color_weight);
+        n = vec3f(ground.normalX,ground.normalY,ground.normalZ);
+        base = vec4f(ground.red,ground.green,ground.blue,1.);
+    } else if color.layer != 0. {
+        n = sample_normal(n,in.uv,ux,uy,dx,dy,color.layer,scale,object.bump_scale);
+    }
+    let eye = frame.eye_and_depth;
+    let sun = frame.sun_and_tide;
+    let up = frame.up;
+    let ray = earthViewSegment(p.x,p.y,p.z,eye.x,eye.y,eye.z,eye.w,in.height,sun.w,up.w,frame.optics.w,
+        up.x,up.y,up.z,sun.x,sun.y,sun.z,n.x,n.y,n.z,frame.moonlight.x,base.a,object.alpha_cutoff,
+        object.emission,object.shadow_receiver,frame.optics.y);
+    if ray.visible == 0. { discard; }
+    if ray.unlit != 0. { return vec4f(earthDisplayTransfer(base.r,base.g,base.b).rgb,base.a); }
+    var fabric = vec2f(0.);
+    if object.woven_fabric > 0. {
+        fabric = vec2f(base.a,textureSampleGrad(relief_image,image_sampler,in.uv,ux,uy).r);
+    }
+    let ink = sample_print(in.uv,ux,uy,object.print_uv,face.front);
+    var facing = ray.facing;
+    if ray.useShadow != 0. {
+        facing = exposed_sun(vec3f(face.shadowX,face.shadowY,face.shadowZ),ray.facing);
+    }
+    let lamps = sample_lamps(p,n);
+    let day = frame.day_lighting;
+    let gain = earthRasterIllumination(facing,ray.normalUp,frame.moonlight.x,day.w,day.r,day.g,day.b,
+        lamps.r,lamps.g,lamps.b,object.emission,lamps.w);
+    let view = vec3f(ray.viewX,ray.viewY,ray.viewZ);
+    var shaft = vec3f(0.);
+    if ray.shaft != 0. {
+        shaft = water_sun_beam(eye.xyz,view,ray.path,sun.xyz,sun.w,frame.optics.x,u32(frame.beacon_axis.w));
+    }
+    let lit = shade_surface(base.rgb,ray.normalUp,facing,object,ray.shore,ray.path,ray.depth,
+        ray.fill,gain.w,p.xy,fabric,ink);
+    let glow = sample_beams(p,n,ray.sunUp,base.rgb,object.radiance.rgb);
+    let exposure = earthRasterExposure(lit.r,lit.g,lit.b,gain.r,gain.g,gain.b,
+        shaft.r,shaft.g,shaft.b,object.radiance.w,ray.path,glow.r,glow.g,glow.b);
+    if exposure.w == 0. { return vec4f(exposure.rgb,base.a); }
+    var intensity = vec4f(earthRasterLinear(exposure.r,exposure.g,exposure.b).rgb,base.a);
+    if exposure.w == 2. {
+        intensity = surface_finish(base.rgb,intensity.rgb,base.a,object.metallic,object.radiance.w,
+            view,n,face.front>0.,facing,vec3f(ray.lightX,ray.lightY,ray.lightZ),up.xyz);
+    }
+    return earthRasterRadiance(intensity.r,intensity.g,intensity.b,intensity.a,glow.r,glow.g,glow.b);
+}
+
+struct BeaconVertex {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) position: vec2<f32>,
+};
+
+@vertex fn beacon_vertex(@builtin(vertex_index) vertex: u32) -> BeaconVertex {
+    let eye = frame.eye_and_depth;
+    let pos = frame.beacon_origin;
+    let axis = frame.beacon_axis;
+    let p = earthBeaconPoint(f32(vertex >> 1u),f32(vertex & 1u),pos.x,pos.y,pos.z,
+        eye.x,eye.y,eye.z,axis.x,axis.y,axis.z);
+    let clip = frame.view_projection * vec4f(p.viewX,p.viewY,p.viewZ,1.);
+    return BeaconVertex(clip,vec2f(p.axial,p.side));
+}
+
+@fragment fn beacon_fragment(in: BeaconVertex) -> @location(0) vec4f {
+    return earthBeaconHaze(in.position.x,in.position.y,frame.beacon_origin.w);
+}
+
+struct RainVertex {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) opacity: f32,
+};
+
+@vertex fn rain_vertex(@location(0) seed: vec3<f32>, @builtin(vertex_index) index: u32) -> RainVertex {
+    let eye = frame.eye_and_depth;
+    let rain = frame.rain;
+    let p = earthPrecipitationPoint(seed.x,seed.y,seed.z,f32(index & 1u),frame.moonlight.y,
+        frame.moonlight.z,eye.x,eye.y,eye.z,rain.x,rain.y,rain.z,rain.w,frame.optics.x,frame.sun_and_tide.w);
+    return RainVertex(frame.view_projection * vec4f(p.xyz,1.),p.w);
+}
+
+@fragment fn rain_fragment(in: RainVertex) -> @location(0) vec4f {
+    return earthPrecipitationColor(in.opacity);
+}

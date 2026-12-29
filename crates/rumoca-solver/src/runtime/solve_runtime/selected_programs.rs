@@ -218,28 +218,30 @@ pub(super) fn compute_expression(
     compute: &solve::ComputeBlock,
     source: &solve::ScalarProgramBlock,
 ) -> Result<Rc<CompleteExpression>, EvalSolveError> {
-    let whole = compute_whole(backend, label, compute, source)?;
+    let whole = match compact_expression(backend, label, compute, source)? {
+        Some(code) => code,
+        None => required_compiled(
+            label,
+            source.program_spans(),
+            backend.compile_expression(source),
+        )?,
+    };
     expression_entries(backend, label, source, whole, Unbound::Family)
 }
 
-/// The whole object of a retained ComputeBlock: its compact lowering, or the
-/// required lowering of its scalar view when the backend declines the compact
-/// one.
-fn compute_whole(
+/// A backend may decline the compact form. An admitted compile error
+/// remains an error even when a scalar view is available.
+fn compact_expression(
     backend: &dyn SolveExecutionBackend,
     label: &str,
     compute: &solve::ComputeBlock,
     source: &solve::ScalarProgramBlock,
-) -> Result<Rc<dyn CompiledSolveExpression>, EvalSolveError> {
-    match backend.compile_compute_expression(compute) {
-        Ok(Some(code)) => Ok(code),
-        Ok(None) => required_compiled(
-            label,
-            source.program_spans(),
-            backend.compile_expression(source),
-        ),
-        Err(error) => required_compiled(label, source.program_spans(), Err(error)),
-    }
+) -> Result<Option<Rc<dyn CompiledSolveExpression>>, EvalSolveError> {
+    required_compiled(
+        label,
+        source.program_spans(),
+        backend.compile_compute_expression(compute),
+    )
 }
 
 /// [`compute_expression`] for an owner that only ever evaluates the whole
@@ -251,8 +253,10 @@ pub(super) fn compute_whole_expression(
     compute: &solve::ComputeBlock,
     source: &solve::ScalarProgramBlock,
 ) -> Result<Rc<CompleteExpression>, EvalSolveError> {
-    let whole = compute_whole(backend, label, compute, source)?;
-    Ok(CompleteExpression::whole_only(source, whole))
+    match compact_expression(backend, label, compute, source)? {
+        Some(code) => Ok(CompleteExpression::whole_only(source, code)),
+        None => whole_expression(backend, label, source),
+    }
 }
 
 /// [`expression`] for an owner that only ever evaluates the whole object.
@@ -261,6 +265,17 @@ pub(super) fn whole_expression(
     label: &str,
     source: &solve::ScalarProgramBlock,
 ) -> Result<Rc<CompleteExpression>, EvalSolveError> {
+    // These programs all read the same coordinate. A packed backend can
+    // execute them in order with one boundary crossing per derivative stage.
+    if source.programs().len() > 1
+        && let Some(batch) = required_compiled(
+            label,
+            source.program_spans(),
+            backend.compile_expression_batch(source.clone()),
+        )?
+    {
+        return Ok(CompleteExpression::whole_only(source, batch));
+    }
     let whole = required_compiled(
         label,
         source.program_spans(),

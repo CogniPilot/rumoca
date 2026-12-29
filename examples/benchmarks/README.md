@@ -5,6 +5,10 @@ This directory contains reproducible comparison scripts for the example models.
 See [robot training and physics comparisons](robot-comparisons.md) for
 the MuJoCo Warp and NablaEngine baselines, timing rules and remaining checks.
 
+The [F-16 flight surrogate](f16_surrogate/README.md) compares a fitted
+vehicle with the full Modelica model and measures a rendered four-aircraft
+match separately from native solver throughput.
+
 ## Benchmark commands and environments
 
 Use a Cargo xtask command to run repository benchmarks and report timings and

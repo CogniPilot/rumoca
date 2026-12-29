@@ -1,12 +1,10 @@
 within RumPakStd.Worlds.Empty;
 model World "Flat ground, still air, and no scene objects"
-  extends Rumoca.Simulation.Robotics.EarthWorld(
-    redeclare function air = stillAir,
+  extends Rumoca.Simulation.Robotics.LandWorld(
+    site=RumPakStd.EarthSites.plain,
     redeclare function terrain = ground,
     redeclare function surface = ground,
     final nObstacles = 0);
-
-  function stillAir = Rumoca.Simulation.Core.Fields.Still;
 
   function ground
     extends Rumoca.Simulation.Core.Fields.ScalarField;

@@ -1,0 +1,38 @@
+{{ gpu.OceanVapor }}
+{{ gpu.SkyField }}
+
+fn vapor_noise(point: vec3f) -> f32 {
+    let size = vec3f(textureDimensions(vapor));
+    let address = earthVaporLookup(point.x,point.y,point.z,size.x,size.y,size.z);
+    return textureSampleLevel(vapor,incident_sampler,address.xyz,0.).r;
+}
+
+fn sample_ocean_sky(ray: vec3f, footprint: f32, clouds: bool) -> vec3f {
+    let sun = water_camera.sun_and_blend.xyz;
+    var p: array<f32, sky_p_count>;
+    p[sky_p_rayEast] = ray.x;
+    p[sky_p_rayNorth] = ray.y;
+    p[sky_p_rayUp] = ray.z;
+    p[sky_p_sunEast] = sun.x;
+    p[sky_p_sunNorth] = sun.y;
+    p[sky_p_sunUp] = sun.z;
+    p[sky_p_moonlight] = water_camera.moonlight;
+    p[sky_p_footprint] = footprint;
+    let y = sky_evaluate(p,0.);
+    let address = earthSkyLookup(ray.x,ray.y,ray.z,sun.z,water_camera.clouds.w);
+    let noise = vapor_noise(vec3f(address.cellX,address.cellY,address.cellZ));
+    var cloud = vec4f(0.,0.,0.,1.);
+    if clouds && address.sampleCloud > 0. {
+        cloud = textureSampleLevel(cloud_map,cloud_sampler,vec2f(address.u,address.v),0.);
+    }
+    return earthSkyComposite(y[sky_y_red],y[sky_y_green],y[sky_y_blue],noise,
+        address.brightness,cloud.r,cloud.g,cloud.b,cloud.a).rgb;
+}
+
+fn clear_sky(ray: vec3f, footprint: f32) -> vec3f {
+    return sample_ocean_sky(ray,footprint,false);
+}
+
+fn cloudy_sky(ray: vec3f, footprint: f32) -> vec3f {
+    return sample_ocean_sky(ray,footprint,true);
+}

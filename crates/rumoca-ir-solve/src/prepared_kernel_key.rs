@@ -6,14 +6,23 @@ use crate::{
 };
 use std::io::Write;
 
-fn serialized_digest(source: &impl serde::Serialize) -> Result<String, String> {
-    let mut writer = std::io::BufWriter::new(blake3::Hasher::new());
+fn append_digest(
+    hasher: &mut blake3::Hasher,
+    source: &impl serde::Serialize,
+) -> Result<(), String> {
+    let mut writer = std::io::BufWriter::new(hasher);
     bincode::serialize_into(&mut writer, source).map_err(|error| error.to_string())?;
-    writer.flush().map_err(|error| error.to_string())?;
-    Ok(writer.get_ref().finalize().to_hex().to_string())
+    writer.flush().map_err(|error| error.to_string())
+}
+
+fn serialized_digest(source: &impl serde::Serialize) -> Result<String, String> {
+    let mut hasher = blake3::Hasher::new();
+    append_digest(&mut hasher, source)?;
+    Ok(hasher.finalize().to_hex().to_string())
 }
 
 /// Issued only from immutable checked source. A digest alone grants no entry authority.
+#[derive(Debug)]
 pub struct PreparedKernelSource {
     context: String,
 }
@@ -46,7 +55,28 @@ impl PreparedKernelSource {
         owners: &ContinuousRefreshOwners,
         schedule: &ExactRefreshAssignmentSchedule,
     ) -> Result<String, String> {
-        self.key(&("exact-schedule-v2", source, owners, schedule.key_identity()))
+        self.assignment_keys(source, owners)?(schedule)
+    }
+
+    /// Share the immutable prefix within one checked set of schedules. Bincode
+    /// concatenates tuple fields without a length. The last field stays private
+    /// to each schedule and the complete key matches the single-row encoding.
+    pub fn assignment_keys(
+        &self,
+        source: &ComputeBlock,
+        owners: &ContinuousRefreshOwners,
+    ) -> Result<impl Fn(&ExactRefreshAssignmentSchedule) -> Result<String, String> + use<>, String>
+    {
+        let mut prefix = blake3::Hasher::new();
+        append_digest(
+            &mut prefix,
+            &(&self.context, ("exact-schedule-v2", source, owners)),
+        )?;
+        Ok(move |schedule: &ExactRefreshAssignmentSchedule| {
+            let mut complete = prefix.clone();
+            append_digest(&mut complete, &schedule.key_identity())?;
+            Ok(complete.finalize().to_hex().to_string())
+        })
     }
 
     /// Issued ordered assignment rows: their programs, slot targets, function
@@ -75,6 +105,14 @@ impl PreparedKernelSource {
             operation.parameter_keys(),
             kinematic,
         ))
+    }
+
+    /// The issued call, its complete input and target mapping, clocks and assertions.
+    pub fn event_transaction(
+        &self,
+        source: &crate::EventTransactionProgram,
+    ) -> Result<String, String> {
+        self.key(&("event-transaction-v1", source))
     }
 
     pub fn retained_event(&self, source: &crate::RetainedEventProgram) -> Result<String, String> {

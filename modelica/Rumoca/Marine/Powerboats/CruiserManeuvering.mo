@@ -1,6 +1,7 @@
 within Rumoca.Marine.Powerboats;
 model CruiserManeuvering "Independent gear and shaft commands, stern crossflow and running tabs"
   parameter Real aheadLimit=2900,asternLimit=1100,shaftPower=261000;
+  parameter Real shaftTimeConstant(min=.01,unit="s")=.85;
   parameter Real tabArea=.105,tabY=.97,tabX=-3.74,tabZ=-.12 "Estimated geometry per flap, SI";
   parameter Real tabSpan=.375,tabDeadrise=21 "Span [m] and hinge inclination [deg]";
   final parameter Real tabChord=tabArea/tabSpan;
@@ -39,7 +40,7 @@ equation
   resistance=((1-planing)*(157*abs(surge)+270)+planing*((30.7+.825*max(0,surge-15.2))*abs(surge)+38))*surge;
   demand=noEvent(if twist>0 then .5*(astern+forward)/aheadLimit else throttle);
   for i in 1:2 loop
-    der(shafts[i])=(enabled*requested[i]-shafts[i])/(.85-.46*twist);
+    der(shafts[i])=(enabled*requested[i]-shafts[i])/(shaftTimeConstant*(1-.46/.85*twist));
   end for;
   steer=helm*(1-twist);
   // Opposite steering adds a lateral component at the transom. Feedback

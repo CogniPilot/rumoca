@@ -2,6 +2,7 @@
   "schema": 1,
   "variants": [
     "RumPakStd.Entities.Actor.Walker",
+    "RumPakStd.Entities.AgibotA3Ultra.P1System",
     "RumPakStd.Entities.BoschMicFusion9000.System",
     "RumPakStd.Entities.BostonWhaler190.System",
     "RumPakStd.Entities.Cubs2.Kinematic",

@@ -108,3 +108,57 @@ end CurrentAlias;
         );
     });
 }
+
+#[test]
+fn sampled_component_array_tracks_each_guarded_targets_own_dependencies() {
+    let source = r#"
+model Cell
+  parameter Real threshold;
+  discrete Boolean active(start=false, fixed=true);
+  discrete Integer x(start=0, fixed=true), y(start=0, fixed=true), z(start=0, fixed=true);
+equation
+  when sample(0.1,0.1) then
+    active = time > threshold;
+    x = if active then pre(x)+1 else pre(x);
+    y = if active then pre(y)+2 else pre(y);
+    z = x+y;
+  end when;
+end Cell;
+
+model CurrentAlias
+  Cell cells[2](threshold={0.15,0.35});
+  output Integer first = cells[1].z;
+  output Integer second = cells[2].z;
+end CurrentAlias;
+"#;
+    check_trace(source, |sample, state| {
+        let count = sample / 2;
+        for (name, skipped) in [("first", 1), ("second", 3)] {
+            let expected = f64::from(3 * (count - skipped).max(0));
+            assert_eq!(state.values[name], expected, "{name} at sample {sample}");
+        }
+    });
+}
+
+#[test]
+fn sampled_conditional_comprehension_keeps_its_slice_in_the_active_row() {
+    let source = r#"
+model CurrentAlias
+  input Real site[2]={3,4};
+  input Real rows[3,3]=[12,3,4;1,3,4;1,1,9];
+  discrete Real held[3](each start=0,each fixed=true);
+  output Real first=held[1], second=held[2], third=held[3];
+equation
+  when sample(.1,.1) then
+    held = {if rows[i,1]>10 then rows[i,1]
+      elseif rows[i,1]>.5 and (site-rows[i,2:3])*(site-rows[i,2:3])<25
+      then pre(held[i])+1 else 0 for i in 1:3};
+  end when;
+end CurrentAlias;
+"#;
+    check_trace(source, |sample, state| {
+        assert_eq!(state.values["first"], if sample >= 2 { 12.0 } else { 0.0 });
+        assert_eq!(state.values["second"], f64::from(sample / 2));
+        assert_eq!(state.values["third"], 0.0);
+    });
+}

@@ -2,9 +2,9 @@ within RumPakStd.Entities.F16;
 model LandingGear "Three-wheel spring, damper and tire contact in the airport frame"
   import Quat=Rumoca.LieGroups.SO3.Quat;
   parameter Real stiffness[3](each unit="N/m")={150000,280000,280000};
-  parameter Real damping[3](each unit="N.s/m")={34000,44000,44000};
+  parameter Real damping[3](each unit="N.s/m")={52000,48000,48000};
   parameter Real radius[3](each unit="m")=Rig.wheelRadii;
-  parameter Real strutTravel[3](each unit="m")={0.19,0.21,0.21} "Simplified compression limits";
+  parameter Real strutTravel[3](each unit="m")=Rig.strutTravel "Simplified compression limits";
   parameter Real centres[3,3](each unit="m")=Rig.pivots[Rig.firstWheelLink:Rig.firstWheelLink+2,:]
     "Extended tire centres in body forward-left-up coordinates";
   input Real position[3](each unit="m") "Centre of gravity in ENU";
@@ -43,7 +43,8 @@ protected
   Real steeringDemand=min(1,max(-1,steer/(8*radiansPerDegree)));
   Real steeringServo(start=0,fixed=true);
   Real verticalTravel=max(0.25,rotation[3,3]);
-  Real strutForce[3];
+  Real strutForce[3](each unit="N");
+  Real bump[3](each unit="m") "Progressive spring near the end of travel";
 
 equation
   for i in 1:3 loop
@@ -53,8 +54,9 @@ equation
     compression[i]=noEvent(if extension>0.95 then min(strutTravel[i],penetration[i]/verticalTravel) else 0);
     contactArm[i,:]=relativeCentre[i,:]-{0,0,radius[i]-compression[i]*verticalTravel};
     wheelVelocity[i,:]=velocityENU+cross(spinENU,contactArm[i,:]);
+    bump[i]=max(0,penetration[i]-0.7*strutTravel[i]*verticalTravel);
     strutForce[i]=noEvent(if extension>0.95 and penetration[i]>0 then
-      max(0,stiffness[i]*(penetration[i]+3*max(0,penetration[i]-strutTravel[i]*verticalTravel))
+      max(0,stiffness[i]*(penetration[i]+6*bump[i]^2/strutTravel[i])
         -damping[i]*min(1,penetration[i]/0.012)*wheelVelocity[i,3]) else 0);
     der(absorbedEnergy[i])=noEvent(max(0,strutForce[i]-4*stiffness[i]*strutTravel[i])*
       max(0,-wheelVelocity[i,3])*integrity[i]);

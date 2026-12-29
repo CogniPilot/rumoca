@@ -11,6 +11,7 @@ mod form;
 mod known;
 mod layout;
 mod link;
+pub(crate) mod literals;
 mod math;
 mod matrix;
 mod numbers;
@@ -20,8 +21,12 @@ mod promote;
 pub(crate) mod retained_event;
 mod runtime;
 #[cfg(feature = "precompiled-programs")]
+mod transaction;
+#[cfg(feature = "precompiled-programs")]
 pub use retained_event::PrecompiledRetainedEvent;
 pub use retained_event::{CompiledRetainedEventWasm, EmittedRetainedEventWasm};
+#[cfg(feature = "precompiled-programs")]
+pub use transaction::PrecompiledEventTransaction;
 mod scalars;
 mod tensor;
 mod value_assertions;
@@ -193,6 +198,29 @@ fn compile_entry(
     site: &solve::SolvePureCallSite,
     mode: link::AssertionMode,
 ) -> Result<CompiledTypedCallWasm, TypedCallCompileError> {
+    let (linked, layout) = entry_layout(table, site, mode)?;
+    let (module_bytes, faults) = emit::compile(table, &linked, site.owner())?;
+    Ok(CompiledTypedCallWasm {
+        module_bytes,
+        layout,
+        faults,
+        math_imports: entry_imports(&linked),
+    })
+}
+
+fn entry_imports(linked: &link::LinkedOwners) -> Vec<&'static str> {
+    linked
+        .math_imports
+        .iter()
+        .map(|import| import.symbol())
+        .collect()
+}
+
+fn entry_layout(
+    table: &solve::SolvePureCallTable,
+    site: &solve::SolvePureCallSite,
+    mode: link::AssertionMode,
+) -> Result<(link::LinkedOwners, TypedCallLayout), TypedCallCompileError> {
     if !table.matches_site(site) {
         return Err(TypedCallCompileError::SiteMismatch);
     }
@@ -211,15 +239,5 @@ fn compile_entry(
         inputs: owner.inputs().to_vec(),
         outputs: owner.outputs().to_vec(),
     };
-    let (module_bytes, faults) = emit::compile(table, &linked, owner.id())?;
-    Ok(CompiledTypedCallWasm {
-        module_bytes,
-        layout,
-        faults,
-        math_imports: linked
-            .math_imports
-            .iter()
-            .map(|import| import.symbol())
-            .collect(),
-    })
+    Ok((linked, layout))
 }

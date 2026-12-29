@@ -1,10 +1,10 @@
 //! Where each element of a reshaped or assembled value comes from: an
 //! element of an operand, an exact value, or nothing known.
 
-use super::super::SolveRegisterId;
+use super::super::{SolveRegisterId, SolveValueType, promoted_concatenate_dimensions};
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Source {
+pub(in crate::typed_program::program) enum Source {
     Element(SolveRegisterId, usize),
     Exact(f64),
     Unknown,
@@ -56,17 +56,25 @@ pub(super) fn aggregate(parts: impl IntoIterator<Item = (SolveRegisterId, usize)
         .collect()
 }
 
-/// `parts` are `(register, extent along axis)`.
-pub(super) fn concatenate(
-    dimensions: &[u32],
+pub(in crate::typed_program::program) fn concatenate(
+    types: &[SolveValueType],
+    destination: SolveRegisterId,
     axis: usize,
-    parts: &[(SolveRegisterId, usize)],
+    operands: &[SolveRegisterId],
 ) -> Option<Vec<Source>> {
+    let dimensions = types[destination.index()].dimensions();
+    let parts: Vec<_> = operands
+        .iter()
+        .map(|&id| {
+            let promoted = promoted_concatenate_dimensions(&types[id.index()], dimensions.len());
+            (id, promoted[axis] as usize)
+        })
+        .collect();
     let inner = product(dimensions.get(axis + 1..)?);
     let outer = product(dimensions.get(..axis)?);
     let mut sources = Vec::with_capacity(product(dimensions));
     for block in 0..outer {
-        for &(operand, extent) in parts {
+        for &(operand, extent) in &parts {
             let width = extent * inner;
             sources
                 .extend((0..width).map(|offset| Source::Element(operand, block * width + offset)));

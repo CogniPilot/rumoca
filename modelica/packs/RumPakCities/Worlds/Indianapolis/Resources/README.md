@@ -53,7 +53,7 @@ entrance and exit loop remain future work.
    position. Inspect the GLBs on each side of a tile boundary and through a
    near/far transition.
 4. Record the routes in the
-   [crossing check](../../../../../../packages/sim/check-indianapolis-crossing.mjs)
+   [crossing check](../../../../../../packages/lab/check-indianapolis-crossing.mjs)
    so the compiled simulator checks both levels on future builds.
 
 The first aerial ground tile uses CC0 orthoimagery from the Indiana Geographic

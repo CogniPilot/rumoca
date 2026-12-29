@@ -32,8 +32,8 @@ pub mod algorithm_block {
 }
 
 pub use rumoca_solver::{
-    BackendOptions, BackendOptionsError, DataSeries, HotpathStatsSnapshot, InputBreakpoint,
-    InputSchedule, NumericalBackend, ObjectiveGradient, ProjectionFallback,
+    BackendOptions, BackendOptionsError, DataSeries, DerivativeRhsTiming, HotpathStatsSnapshot,
+    InputBreakpoint, InputSchedule, NumericalBackend, ObjectiveGradient, ProjectionFallback,
     ProjectionFallbackCounts, ProjectionFallbackReport, ProjectionSite, RepeatedStartSolves,
     RunningKind, RunningTerm, RuntimeProgressSnapshot, RuntimeStopSchedule, RuntimeTraceContext,
     SimBackend, SimExecutionEngine, SimExecutionPolicy, SimExecutionReceipt, SimNativeDecline,
@@ -41,12 +41,13 @@ pub use rumoca_solver::{
     SimulationRequestSummary, SimulationRunMetrics, SolverDeadlineGuard, TerminalTerm,
     TimeoutBudget, TimeoutExceeded, TrajectoryObjective, build_simulation_metrics_value,
     build_simulation_payload, fmi_me::MeWorkCounts, fmi_me::take_native_declines,
-    is_solver_timeout_panic, panic_on_expired_solver_deadline, projection_fallbacks,
-    projection_fallbacks_value, reset_projection_fallbacks, reset_step_counts, run_timeout_result,
-    run_timeout_step, run_timeout_step_result, runtime_progress_snapshot,
-    shared_value_proof_failures, step_counts, stop_time_reached_with_tol,
-    take_repeated_start_solves, time_advanced_with_tol, time_match_with_tol, trace_runtime_done,
-    trace_runtime_progress, trace_runtime_start, trace_runtime_step_fail, trace_runtime_timeout,
+    is_solver_timeout_panic, measure_derivative_rhs, panic_on_expired_solver_deadline,
+    projection_fallbacks, projection_fallbacks_value, reset_projection_fallbacks,
+    reset_step_counts, run_timeout_result, run_timeout_step, run_timeout_step_result,
+    runtime_progress_snapshot, shared_value_proof_failures, step_counts,
+    stop_time_reached_with_tol, take_repeated_start_solves, time_advanced_with_tol,
+    time_match_with_tol, trace_runtime_done, trace_runtime_progress, trace_runtime_start,
+    trace_runtime_step_fail, trace_runtime_timeout,
 };
 
 macro_rules! scheduled_executor_items {

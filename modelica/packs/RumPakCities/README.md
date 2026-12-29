@@ -8,7 +8,7 @@ To stage the source packages for local compilation, run this from the
 repository root. The standard pack supplies the Defender 110.
 
 ```bash
-node modelica/packs/assemble-library.mjs target/cities-library --builtin modelica/packs/RumPakCities/source-pack.json
+node infra/modelica_models/assemble-library.mjs target/cities-library --builtin modelica/packs/RumPakCities/source-pack.json
 ```
 
 Set your Modelica tool's library path to the assembled directory and open

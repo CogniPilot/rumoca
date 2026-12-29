@@ -65,11 +65,12 @@ pub(crate) enum MathImport {
     Log10,
     Pow,
     Atan2,
+    Fma,
 }
 
 impl MathImport {
     /// The complete math ABI of every emitted module, in declaration order.
-    pub(crate) const ALL: [Self; 15] = [
+    pub(crate) const ALL: [Self; 16] = [
         Self::Abs,
         Self::Sin,
         Self::Cos,
@@ -85,6 +86,7 @@ impl MathImport {
         Self::Log10,
         Self::Pow,
         Self::Atan2,
+        Self::Fma,
     ];
 
     #[cfg(feature = "component-build")]
@@ -111,11 +113,16 @@ impl MathImport {
             Self::Log10 => "log10",
             Self::Pow => "pow",
             Self::Atan2 => "atan2",
+            Self::Fma => "fma",
         }
     }
 
-    pub(crate) fn is_binary(self) -> bool {
-        matches!(self, Self::Pow | Self::Atan2)
+    pub(crate) fn arity(self) -> usize {
+        match self {
+            Self::Fma => 3,
+            Self::Atan2 | Self::Pow => 2,
+            _ => 1,
+        }
     }
 }
 
@@ -162,6 +169,7 @@ struct TypeIds {
     eval_type: u32,
     unary_type: u32,
     binary_type: u32,
+    ternary_type: u32,
 }
 
 fn add_type_section(module: &mut Module) -> TypeIds {
@@ -183,11 +191,14 @@ fn add_type_section(module: &mut Module) -> TypeIds {
     types
         .ty()
         .function([ValType::F64, ValType::F64], [ValType::F64]);
+    let ternary_type = types.len();
+    types.ty().function([ValType::F64; 3], [ValType::F64]);
     module.section(&types);
     TypeIds {
         eval_type,
         unary_type,
         binary_type,
+        ternary_type,
     }
 }
 
@@ -210,10 +221,10 @@ fn add_import_section(
     );
     let mut function_indices = BTreeMap::new();
     for import in imports {
-        let type_id = if import.is_binary() {
-            type_ids.binary_type
-        } else {
-            type_ids.unary_type
+        let type_id = match import.arity() {
+            3 => type_ids.ternary_type,
+            2 => type_ids.binary_type,
+            _ => type_ids.unary_type,
         };
         let function_index = function_indices.len() as u32;
         import_section.import("env", import.symbol(), EntityType::Function(type_id));

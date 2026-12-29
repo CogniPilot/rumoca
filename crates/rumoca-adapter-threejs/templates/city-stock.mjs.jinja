@@ -1,0 +1,74 @@
+export const CitySkyVertex=`
+  varying vec3 direction;
+  void main() {
+    direction=position;
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+  }`;
+
+export const CitySkyFragment=`
+  varying vec3 direction;
+  {{ Sky }}
+  void main() {
+    vec3 d=normalize(direction);
+    gl_FragColor=vec4(citySky(d.x,d.y,d.z).rgb,1.);
+    #include <colorspace_fragment>
+  }`;
+
+export function bindCityTree(shader,uniforms) {
+  Object.assign(shader.uniforms,uniforms);
+  shader.vertexShader=`
+    uniform float cityWindTime,cityLeafFlutter;
+    uniform vec2 cityTreeHeight;
+    {{ Tree }}
+  `+shader.vertexShader.replace('#include <begin_vertex>',`
+    #include <begin_vertex>
+    vec2 localX=normalize(modelMatrix[0].xz),localZ=normalize(modelMatrix[2].xz);
+    transformed.xz+=cityTree(cityWindTime,cityTreeHeight.x,cityTreeHeight.y,cityLeafFlutter,
+      position.x,position.y,modelMatrix[3].x,modelMatrix[3].z,localX.x,localX.y,localZ.x,localZ.y).xy;`);
+}
+
+const paneChannels=`
+  varying vec2 paneUv;
+  varying vec3 paneView,paneWorld;
+`;
+
+export const CityWindowVertex=paneChannels+`
+  #include <fog_pars_vertex>
+  void main() {
+    vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+    paneUv=uv;
+    paneView=mvPosition.xyz;
+    paneWorld=(modelMatrix*vec4(position,1.)).xyz;
+    gl_Position=projectionMatrix*mvPosition;
+    #include <fog_vertex>
+  }`;
+
+export const CityWindowFragment=paneChannels+`
+  uniform sampler2D roomMap;
+  #include <fog_pars_fragment>
+  {{ Pane }}
+  {{ Room }}
+  {{ Corner }}
+  {{ Glass }}
+  void main() {
+    vec2 du=dFdx(paneUv),dv=dFdy(paneUv);
+    vec3 dx=dFdx(paneView),dy=dFdy(paneView);
+    cityPaneResult pane=cityPane(du.x,du.y,dv.x,dv.y,dx.x,dx.y,dx.z,dy.x,dy.y,dy.z);
+    vec3 u=vec3(pane.rightX,pane.rightY,pane.rightZ)/pane.width;
+    vec3 v=vec3(pane.upX,pane.upY,pane.upZ)/pane.height;
+    vec3 look=normalize(paneView),facing=cross(u,v);
+    float incidence=dot(look,facing/max(length(facing),1e-7));
+    vec4 windowHit=cityRoom(paneUv.x,paneUv.y,dot(look,u),dot(look,v),incidence,pane.width,pane.height);
+    vec3 room=texture2D(roomMap,windowHit.xy).rgb;
+    vec3 wx=dFdx(paneWorld),wy=dFdy(paneWorld);
+    vec3 origin=paneWorld-vec3(
+      {% for axis in ['x','y','z'] %}
+      cityCorner(du.x,du.y,dv.x,dv.y,windowHit.z,windowHit.w,pane.orientation,pane.area,
+        wx.{{ axis }},wy.{{ axis }}).x{% if not loop.last %},{% endif %}
+      {% endfor %}
+    );
+    gl_FragColor=vec4(cityGlass(origin.x,origin.y,origin.z,incidence,look.y,room.r,room.g,room.b).rgb,1.);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    #include <fog_fragment>
+  }`;

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::Degree;
 
@@ -32,6 +32,29 @@ impl Registers {
             return Some(Degree::Independent);
         }
         self.read(start, (count - 1).checked_mul(stride)?.checked_add(1)?)
+    }
+
+    /// Adjacent storage may contain a coefficient matrix followed by the
+    /// unknowns it multiplies. Preserve those boundaries even in one load.
+    pub(super) fn load_y(
+        &mut self,
+        dst: u32,
+        input: usize,
+        count: usize,
+        targets: &BTreeSet<usize>,
+    ) -> Option<()> {
+        let end = input.checked_add(count)?;
+        self.write(dst, count, Degree::Independent)?;
+        let mut hits = targets.range(input..end).copied().peekable();
+        while let Some(first) = hits.next() {
+            let mut stop = first + 1;
+            while hits.next_if_eq(&stop).is_some() {
+                stop += 1;
+            }
+            let start = dst.checked_add(u32::try_from(first - input).ok()?)?;
+            self.write(start, stop - first, Degree::Affine)?;
+        }
+        Some(())
     }
 
     pub(super) fn write(&mut self, start: u32, count: usize, degree: Degree) -> Option<()> {

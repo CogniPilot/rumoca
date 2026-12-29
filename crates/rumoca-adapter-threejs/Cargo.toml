@@ -1,0 +1,15 @@
+[package]
+name = "rumoca-adapter-threejs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Build-time bindings for Modelica rendering functions in Three.js"
+
+[dependencies]
+anyhow.workspace = true
+minijinja.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

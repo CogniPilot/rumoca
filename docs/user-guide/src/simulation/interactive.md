@@ -1,5 +1,8 @@
 # Interactive Simulation
 
+For the optional Lab survey and `rumoca sim hardware`, see
+[Choose hardware settings](./hardware.md).
+
 Interactive simulation is regular `task = "simulate"` with live inputs enabled.
 The scenario still owns the model, solver, and output/viewer panels; `[sim]`
 chooses the clock policy, `[input]` maps devices into local state, and

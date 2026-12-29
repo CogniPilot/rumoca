@@ -1,0 +1,184 @@
+// The built-in glTF vertex stage owns skinning, morphs, instancing and UV transforms.
+uniform vec3 diffuse,emissive;
+uniform float opacity,roughness,metalness;
+varying vec3 vViewPosition;
+#include <common>
+#include <color_pars_fragment>
+#include <uv_pars_fragment>
+#include <map_pars_fragment>
+#include <alphamap_pars_fragment>
+#include <alphatest_pars_fragment>
+#include <alphahash_pars_fragment>
+#include <emissivemap_pars_fragment>
+#include <normal_pars_fragment>
+#include <bumpmap_pars_fragment>
+#include <normalmap_pars_fragment>
+#include <roughnessmap_pars_fragment>
+#include <metalnessmap_pars_fragment>
+#include <logdepthbuf_pars_fragment>
+#include <clipping_planes_pars_fragment>
+#ifdef LAB_SURFACE_PRINT
+uniform sampler2D surfacePrint;
+uniform vec4 surfacePrintUv;
+{{ PrintRegion }}
+#endif
+#ifdef LAB_SURFACE_COATING
+uniform bool hasSky;
+uniform sampler2D skyMap;
+{{ DomeAddress }}
+{{ EarthSky }}
+{{ SurfaceFinish }}
+#endif
+#ifdef LAB_SURFACE_PAVEMENT
+{{ PavementGrain }}
+#ifndef USE_MAP
+{{ PavementFissures }}
+{{ PavementTint }}
+#endif
+#elif defined(LAB_SURFACE_GRASS)
+{{ GrassTint }}
+#elif defined(LAB_SURFACE_CROWN)
+{{ CrownTint }}
+#endif
+#ifdef LAB_SURFACE_AIRFRAME
+uniform sampler2D airMask;
+uniform mat4 airProjection;
+uniform float airHeight;
+{{ AirframeTint }}
+#endif
+#ifdef LAB_SURFACE_OCEAN
+#include <lights_pars_begin>
+#else
+uniform vec3 sourceENU;
+uniform float viewTime,waterLevel,opticalRange;
+uniform bool hasWater;
+#endif
+#ifdef LAB_SURFACE_BEAMS
+uniform vec4 lampData[12];
+uniform int lampCount;
+{{ RasterBeam }}
+vec3 lampSample(vec3 point,vec3 n) {
+  vec3 lux=vec3(0.);
+  for (int i=0;i<4;++i) {
+    if(i>=lampCount)break;
+    vec4 origin=lampData[i*3],axis=lampData[i*3+1],tint=lampData[i*3+2];
+    lux=earthRasterBeam(point.x,point.y,point.z,origin.x,origin.y,origin.z,axis.x,axis.y,axis.z,
+      n.x,n.y,n.z,origin.w,axis.w,tint.w,sourceENU.z,tint.r,tint.g,tint.b,1.,1.,1.,lux.r,lux.g,lux.b).rgb;
+  }
+  return lux;
+}
+#endif
+{{ SurfacePath }}
+{{ Surface }}
+{{ SurfaceEmission }}
+void main(){
+  #include <clipping_planes_fragment>
+  vec4 diffuseColor=vec4(diffuse,opacity);
+  vec3 totalEmissiveRadiance=emissive;
+  #include <logdepthbuf_fragment>
+  #include <map_fragment>
+  #include <color_fragment>
+  #include <alphamap_fragment>
+  #include <alphatest_fragment>
+  #include <alphahash_fragment>
+  #include <roughnessmap_fragment>
+  #include <metalnessmap_fragment>
+  #include <normal_fragment_begin>
+  #include <normal_fragment_maps>
+  #include <emissivemap_fragment>
+  vec3 world=cameraPosition+(vec4(-vViewPosition,0.)*viewMatrix).xyz;
+  vec3 n=inverseTransformDirection(normal,viewMatrix);
+  float distance_m=length(vViewPosition);
+  #if defined(LAB_SURFACE_PAVEMENT) || defined(LAB_SURFACE_GRASS)
+    float pixel=max(length(dFdx(world.xz)),length(dFdy(world.xz)));
+  #endif
+  #ifdef LAB_SURFACE_PAVEMENT
+    vec2 surfaceGrain=earthPavementGrain(world.x,world.z,pixel).xy;
+    #ifdef USE_MAP
+      diffuseColor.rgb*=surfaceGrain.y;
+    #else
+      vec2 seams=earthPavementFissures(world.x,world.z).xy;
+      diffuseColor.rgb*=earthPavementTint(world.x,world.z,pixel,surfaceGrain.x,
+        seams.x,seams.y,fwidth(seams.x),fwidth(seams.y)).x;
+    #endif
+  #elif defined(LAB_SURFACE_GRASS)
+    #ifdef USE_MAP
+      float baked=1.;
+    #else
+      float baked=0.;
+    #endif
+    diffuseColor.rgb*=earthGrassTint(world.x,world.z,pixel,distance_m,baked).rgb;
+  #elif defined(LAB_SURFACE_CROWN)
+    vec4 canopy=earthCrownTint(world.x,world.z,world.y,dot(normalize(vViewPosition),normal));
+    if(canopy.a==0.)discard;
+    diffuseColor.rgb*=canopy.rgb;
+  #endif
+  vec4 ink=vec4(0.);
+  #ifdef LAB_SURFACE_PRINT
+    vec2 du=dFdx(vUv),dv=dFdy(vUv);
+    earthPrintRegionResult region=earthPrintRegion(vUv.x,vUv.y,du.x,du.y,dv.x,dv.y,
+      surfacePrintUv.x,surfacePrintUv.y,surfacePrintUv.z,surfacePrintUv.w,gl_FrontFacing ? 1. : 0.);
+    if(region.visible>0.){
+      ink=textureGrad(surfacePrint,vec2(region.printU,region.printV),
+        vec2(region.duX,region.dvX),vec2(region.duY,region.dvY));
+    }
+  #endif
+  vec2 fabric=vec2(0.,1.);
+  #if defined(LAB_SURFACE_WOVEN) && defined(USE_BUMPMAP)
+    fabric=vec2(diffuseColor.a,texture2D(bumpMap,vBumpMapUv).r);
+  #endif
+  #ifdef LAB_SURFACE_OCEAN
+    #if NUM_DIR_LIGHTS > 0
+      vec3 sourceENU=inverseTransformDirection(directionalLights[0].direction,viewMatrix);
+    #else
+      vec3 sourceENU=vec3(0.,0.,1.);
+    #endif
+    vec3 normalENU=n;
+    vec3 relative=world;
+    float viewTime=0.;
+    vec4 path=vec4(0.,0.,1.,0.);
+  #else
+    vec3 normalENU=vec3(n.x,-n.z,n.y);
+    vec3 relative=vec3(world.x,-world.z,hasWater ? world.y-waterLevel : 0.);
+    vec4 path=earthSurfacePath(cameraPosition.y,hasWater ? cameraPosition.y-waterLevel : 0.,
+      relative.z,distance_m,sourceENU.z,opticalRange);
+  #endif
+  vec3 rgb=diffuseColor.rgb*path.z;
+  float facing=dot(normalENU,sourceENU);
+  vec3 lit=earthSurface(rgb.r,rgb.g,rgb.b,normalENU.z,facing,0.,0.,relative.z,path.x,path.y,path.z,
+    0.,relative.x,relative.y,viewTime,fabric.x,fabric.y,ink.r,ink.g,ink.b,ink.a).rgb;
+  #ifdef LAB_SURFACE_COATING
+    vec3 eye=normalize((vec4(vViewPosition,0.)*viewMatrix).xyz);
+    vec3 reflected=reflect(-eye,n);
+    vec3 d=vec3(reflected.x,-reflected.z,reflected.y);
+    vec2 uvSky=earthDomeAddress(d.x,d.y,d.z).xy;
+    float cosine=dot(d,sourceENU);
+    vec3 sky=hasSky ? textureLod(skyMap,uvSky,0.).rgb : earthEarthSky(d.z,sourceENU.z,cosine,-cosine,0.).rgb;
+    vec4 finish=earthSurfaceFinish(rgb.r,rgb.g,rgb.b,lit.r,lit.g,lit.b,sky.r,sky.g,sky.b,
+      metalnessFactor,roughnessFactor,diffuseColor.a,(gl_FrontFacing ? 1. : -1.)*abs(dot(n,eye)),facing,
+      d.z,cosine,sourceENU.z);
+    lit=finish.rgb;
+    diffuseColor.a=finish.a;
+  #endif
+  vec3 lamp=vec3(0.);
+  #ifdef LAB_SURFACE_BEAMS
+    lamp=lampSample(world,n);
+  #endif
+  vec3 glow=totalEmissiveRadiance;
+  vec3 outgoingLight=earthSurfaceEmission(lit.r,lit.g,lit.b,diffuseColor.r,diffuseColor.g,diffuseColor.b,
+    glow.r,glow.g,glow.b,lamp.r,lamp.g,lamp.b,path.x,path.z,path.w).rgb;
+  #ifdef LAB_SURFACE_AIRFRAME
+    vec2 uvShadow=(airProjection*vec4(world,1.)).xy*.5+.5;
+    if(all(lessThan(abs(uvShadow-.5),vec2(.5)))){
+      vec2 r=vec2(.00084,0.);
+      outgoingLight*=earthAirframeTint(texture2D(airMask,uvShadow+r.xy).r,texture2D(airMask,uvShadow-r.xy).r,
+        texture2D(airMask,uvShadow+r.yx).r,texture2D(airMask,uvShadow-r.yx).r,sourceENU.z,airHeight).rgb;
+    }
+  #endif
+  #ifdef OPAQUE
+    diffuseColor.a=1.;
+  #endif
+  gl_FragColor=vec4(outgoingLight,diffuseColor.a);
+  #include <colorspace_fragment>
+  #include <premultiplied_alpha_fragment>
+}

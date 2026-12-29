@@ -1,13 +1,62 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const ci = readFileSync(join(repo, '.github/workflows/ci.yml'), 'utf8');
+const scenes = [
+  ['Entities/Rdd2/Resources/Visualization/rdd2.glb', 'Entities.Rdd2.Plant', 'RDD2_Airframe'],
+  ['Entities/SeaRaySundancer320/Resources/Visualization/sundancer-320.glb', 'Entities.SeaRaySundancer320.Plant', 'Steering_wheel_pivot'],
+  ['Entities/Hobie16/Resources/Visualization/hobie-rigged.glb', 'Entities.Hobie16.Plant', 'CrewCentre'],
+  ['Entities/PilothouseSloop/Resources/Visualization/PilothouseSloop.glb', 'Entities.PilothouseSloop.Plant', 'Rudder'],
+  ['Entities/BoschMicFusion9000/Resources/Visualization/BoschMicFusion9000.glb', 'Entities.BoschMicFusion9000.Plant', 'Mount'],
+  ['Worlds/PurdueAirport/Resources/Visualization/PurdueAirport.glb', 'Worlds.PurdueAirport.World', '10/28 surveyed asphalt'],
+  ['Entities/Cubs2/Resources/Visualization/Cubs2.glb', 'Entities.Cubs2.Plant', 'Airframe'],
+  ['Entities/Resources/Visualization/Buoy/Buoy.glb', 'Entities.Buoy', 'Buoy'],
+  ['Entities/F16/Resources/Visualization/F16.glb', 'Entities.F16.F16', 'MainGearDoorLeft'],
+  ['Entities/F16/Resources/Visualization/F16-game.glb', 'Entities.F16.F16', 'Pylon'],
+];
+
+const standardCharts = [
+  ['AucklandTwistedWindTunnel', 'chart.png'],
+  ['City', 'chart.png'],
+  ['Farm', 'chart.png'],
+  ['IihrWaveBasin', 'chart.png'],
+  ['McAllisterPark', 'chart.png'],
+  ['Ocean', 'chart.png'],
+  ['PurdueAirport', 'chart.jpg'],
+];
+
+function verifyChart(path) {
+  const data = readFileSync(path);
+  if (path.endsWith('.jpg')) {
+    assert.equal(data.readUInt16BE(0), 0xffd8, path);
+    assert.equal(data.readUInt16BE(data.length - 2), 0xffd9, path);
+  } else {
+    assert.equal(data.toString('hex', 0, 8), '89504e470d0a1a0a', path);
+    assert.ok(data.readUInt32BE(16) > 0 && data.readUInt32BE(20) > 0, path);
+    assert.equal(data.toString('ascii', data.length - 8, data.length - 4), 'IEND', path);
+  }
+}
+
+function verifyScene(data, root) {
+  assert.equal(data.toString('ascii', 0, 4), 'glTF');
+  assert.equal(data.readUInt32LE(8), data.length);
+  const scene = JSON.parse(data.toString('utf8', 20, 20 + data.readUInt32LE(12)));
+  assert.ok(scene.scenes[0].nodes.some(node => scene.nodes[node].name === root), root);
+  assert.ok(scene.meshes.length > 0);
+}
+
+test('Modelica libraries contain no JavaScript sources or templates', () => {
+  const files = readdirSync(join(repo, 'modelica'), {recursive: true});
+  assert.deepEqual(files.filter(name => /\.[cm]?jsx?(?:\.jinja2?)?$/i.test(name)), []);
+});
 
 test('the core and Standard Pack release zips each install independently', () => {
   const out = mkdtempSync(join(tmpdir(), 'rumoca-library-'));
@@ -24,8 +73,31 @@ test('the core and Standard Pack release zips each install independently', () =>
     assert.ok(readFileSync(join(core, 'Rumoca/FFT/package.mo')).length > 0);
     const standard = join(bundle, 'RumPakStd');
     const source = join(repo, 'modelica/packs/RumPakStd');
+    for (const [path, , root] of scenes) {
+      verifyScene(readFileSync(join(standard, path)), root);
+    }
+    for (const [world, file] of standardCharts) {
+      verifyChart(join(standard, 'Worlds', world, 'Resources/Visualization', file));
+    }
+    for (const file of ['Entities/F16/Resources/Audio/chaff.wav', 'Resources/Audio/Effects/impact.wav']) {
+      assert.equal(readFileSync(join(standard, file)).toString('ascii', 0, 4), 'RIFF');
+    }
+    for (const file of ['Entities/F16/Resources/Audio/engine-start.opus',
+      'Entities/F16/Resources/Audio/com2-af-bella.opus', 'Entities/F16/Resources/Audio/alert-chaff.opus',
+      'Resources/Audio/Effects/alert-stall.opus']) {
+      assert.equal(readFileSync(join(standard, file)).toString('ascii', 0, 4), 'OggS');
+    }
+    const sky = join(standard, 'Resources/Astronomy');
+    const digest = file => createHash('sha256').update(readFileSync(join(sky, file))).digest('hex');
+    const catalog = readFileSync(join(standard, 'Astronomy/Hipparcos.mo'), 'utf8');
+    assert.ok(catalog.includes(digest('hipparcos.bin')));
+    assert.ok(!readdirSync(sky).some(file=>file.endsWith('.tdat.gz') || file.endsWith('.csv')));
+    assert.equal(digest('hipparcos.bin'), '25b386588ae26afb470a45ad98298f350f5fd6127f6886450e31793337d6eb78');
+    const atlas = readFileSync(join(sky, 'starmap.png'));
+    assert.equal(atlas.toString('ascii', 1, 4), 'PNG');
+    assert.deepEqual([atlas.readUInt32BE(16), atlas.readUInt32BE(20), atlas[24], atlas[25]], [192, 96, 8, 2]);
     for (const name of ['Worlds/Empty/World.mo', 'Worlds/CoastalDrive/Drive.mo',
-      'Entities/Defender110/Drive.mo', 'Resources/Audio/index.json',
+      'Entities/Defender110/Drive.mo', 'Entities/Hobie16/Resources/Weights.mat', 'Resources/Audio/index.json',
       'Resources/Wrecks/yatush/dive.glb', 'Tests/CityWall.mo']) {
       assert.deepEqual(readFileSync(join(standard, name)), readFileSync(join(source, name)));
     }
@@ -41,7 +113,7 @@ test('the core and Standard Pack release zips each install independently', () =>
 
 test('the assembler refuses an incompatible core version and colliding namespaces', () => {
   const out = mkdtempSync(join(tmpdir(), 'rumoca-pack-validation-'));
-  const script = join(repo, 'modelica/packs/assemble-library.mjs');
+  const script = join(repo, 'infra/modelica_models/assemble-library.mjs');
   try {
     const pack = join(out, 'RumPakStd');
     mkdirSync(pack);
@@ -62,7 +134,7 @@ test('the core assembles without optional content and the checkout has no aliase
   try {
     const assembled = join(out, 'modelica');
     const core = join(repo, 'modelica/Rumoca');
-    execFileSync(process.execPath, [join(repo, 'modelica/packs/assemble-library.mjs'), assembled]);
+    execFileSync(process.execPath, [join(repo, 'infra/modelica_models/assemble-library.mjs'), assembled]);
     for (const name of ['Worlds', 'Entities', 'Marine/Resources/Wrecks']) {
       assert.throws(() => readFileSync(join(core, name)), {code: 'ENOENT'});
       assert.throws(() => readFileSync(join(assembled, 'Rumoca', name)), {code: 'ENOENT'});
@@ -87,6 +159,19 @@ test('the model browser links the release zip of the workspace version and holds
     execFileSync(process.execPath, [join(repo, 'packages/model-browser/build.mjs'), out, '--catalog-only']);
     const files = readdirSync(out, { recursive: true });
     assert.deepEqual(files.filter(file => file.endsWith('.zip')), []);
+    for (const [path, directory, root] of scenes) {
+      const archive = join(out, 'models', directory, path.split('/').at(-1) + '.gz');
+      verifyScene(gunzipSync(readFileSync(archive)), root);
+    }
+    const charts = standardCharts.map(([world, file]) => [`Worlds.${world}.World`, file]);
+    charts.push(['RumPakCities.Worlds.Indianapolis.World', 'chart.jpg']);
+    const catalog = JSON.parse(readFileSync(join(out, 'catalog.json'), 'utf8'));
+    for (const [id, file] of charts) {
+      const world = catalog.find(item => item.id === id);
+      const chart = world?.resources.find(resource => resource.name === file);
+      assert.equal(chart?.url, `models/${id}/${file}`, id);
+      verifyChart(join(out, chart.url));
+    }
     const version = /^\[workspace\.package\]\nversion = "([^"]+)"/m.exec(readFileSync(join(repo, 'Cargo.toml'), 'utf8'))[1];
     assert.deepEqual(JSON.parse(readFileSync(join(out, 'release.json'), 'utf8')), {
       version,
@@ -96,18 +181,44 @@ test('the model browser links the release zip of the workspace version and holds
     // The release job attaches a file of exactly that name to the release of that tag.
     const deploy = ci.slice(ci.indexOf('\n  deploy:\n'));
     assert.match(deploy, /package-library\.mjs "\$\{tag#v\}" release-assets/);
-    const page = readFileSync(join(out, 'catalog.mjs'), 'utf8');
-    assert.match(page, /\$\("download"\)\.href=release\.archive;\$\("download"\)\.textContent='Download library '\+release\.version;/);
+    assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /src="library-shell\.mjs"/);
+    const shell = readFileSync(join(out, 'library-shell.mjs'), 'utf8');
+    assert.ok(shell.includes("[['download',release.archive],['standard',release.standardArchive]]"));
+    assert.match(shell, /link\.href=url;/);
+    assert.ok(shell.includes("if (id==='download') link.textContent=widgets[id].label+' '+release.version;"));
+    assert.match(shell, /link\.hidden=false;/);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
 });
 
-test('the model browser catalogs every standard entity folder that declares a system', () => {
+test('the model browser documents all public entries and pairs every ECS component', async () => {
+  const {documentGroup,documentedClass} = await import('../../packages/model-browser/reference-sources.mjs');
   const out = mkdtempSync(join(tmpdir(), 'rumoca-model-browser-systems-'));
   try {
     execFileSync(process.execPath, [join(repo, 'packages/model-browser/build.mjs'), out, '--catalog-only']);
-    const catalog = new Set(JSON.parse(readFileSync(join(out, 'catalog.json'), 'utf8')).map(item => item.id));
+    const read = file => JSON.parse(readFileSync(join(out,file),'utf8'));
+    const pack = read('catalog.json');
+    const core = read('documentation/catalog.json');
+    const history = JSON.parse(readFileSync(join(repo,'modelica/packs/component-interfaces.json'),'utf8'));
+    assert.deepEqual(core.filter(item=>item.kind==='Components').map(item=>item.id).sort(),
+      Object.keys(history).sort());
+    assert.ok(core.some(item=>item.id==='Rumoca.Simulation.Systems.Render'));
+    const groups = new Map();
+    for (const item of [...pack,...core]) {
+      const name = documentGroup(item.model);
+      if (!groups.has(name)) groups.set(name,new Map(read('documentation/'+name+'.json').map(e=>[e.id,e])));
+      const classes = groups.get(name);
+      const entry = classes.get(item.model);
+      assert.ok(entry,item.model);
+      assert.match(documentedClass(classes,entry).info??'',/<html>.*<p[ >]/is,item.model);
+      if (item.kind!=='Components') continue;
+      assert.equal(classes.get(item.slot)?.kind,'Connector',item.slot);
+      assert.match(classes.get(item.slot).info??'',/<html>.*<p[ >]/is,item.slot);
+      for (const field of item.fields) assert.ok(field.description,item.id+'.'+field.name);
+      assert.deepEqual(Object.fromEntries(item.fields.map(f=>[f.name,f.type])),history[item.id][item.version]);
+    }
+    const catalog = new Set(pack.map(item => item.id));
     const entities = join(repo, 'modelica/packs/RumPakStd/Entities');
     const declared = readdirSync(entities, { withFileTypes: true }).filter(folder => folder.isDirectory()
       && readdirSync(join(entities, folder.name)).some(file => file.endsWith('.mo')
@@ -132,6 +243,8 @@ test('the model browser publishes the library recordings as files, byte for byte
     const audio = join(repo, 'modelica/packs/RumPakStd/Resources/Audio');
     const files = readdirSync(audio, { recursive: true }).filter(file => !lstatSync(join(audio, file)).isDirectory());
     assert.ok(files.some(file => file.endsWith('.mp3')));
+    assert.ok(files.includes('Effects/gear-lock.wav'));
+    assert.equal(readFileSync(join(out, 'models/Entities.F16.F16/audio/lock.wav')).toString('ascii', 0, 4), 'RIFF');
     assert.ok(!lstatSync(join(out, 'audio')).isSymbolicLink());
     for (const file of files) {
       const published = join(out, 'audio', file);
@@ -140,6 +253,49 @@ test('the model browser publishes the library recordings as files, byte for byte
     }
   } finally {
     rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('local documentation follows class ownership, public fields and Modelica string expressions', async () => {
+  const {buildPreviewReference, referenceEntries} = await import('../../packages/model-browser/reference-build.mjs');
+  const work = mkdtempSync(join(tmpdir(), 'rumoca-reference-'));
+  try {
+    const out = join(work,'library');
+    const path = 'modelica/Rumoca/package.mo';
+    const source = String.raw`within;
+package Rumoca "Library"
+  // Documentation(info="not documentation")
+  record Header "Nested header"
+    parameter Real gain = 1 "Scale";
+    Real values[2] "Measurements";
+  protected
+    Real hidden;
+    annotation(Documentation(info="<html><p>Nested \"text\" α</p></html>"));
+  end Header;
+protected
+  model Hidden end Hidden;
+  annotation(Documentation(info="<html><p>Parent " + "only</p></html>",revisions="<b>Updated</b>"));
+end Rumoca;
+`;
+    execFileSync('git',['init','-q',work]);
+    mkdirSync(join(work,'modelica/Rumoca'),{recursive:true});
+    writeFileSync(join(work,path),source);
+    buildPreviewReference({repo:work,out,browserSource:join(repo,'packages/model-browser')});
+    const classes = referenceEntries(work);
+    assert.deepEqual([...classes.keys()],['Rumoca','Rumoca.Header']);
+    assert.equal(classes.get('Rumoca').info,'<html><p>Parent only</p></html>');
+    assert.equal(classes.get('Rumoca').revisions,'<b>Updated</b>');
+    const nested = classes.get('Rumoca.Header');
+    assert.equal(nested.info,'<html><p>Nested "text" α</p></html>');
+    assert.deepEqual(nested.members.map(({name,role,type})=>[name,role,type]),[
+      ['gain','parameter','Real'],['values','field','Real[]'],
+    ]);
+    const [version] = JSON.parse(readFileSync(join(out,'versions.json'),'utf8'));
+    const [header] = JSON.parse(readFileSync(join(out,version.documentation,'Rumoca.Header.json'),'utf8'));
+    assert.deepEqual(header,nested);
+    assert.equal(readFileSync(join(out,'ref',version.revision,path),'utf8'),source);
+  } finally {
+    rmSync(work,{recursive:true,force:true});
   }
 });
 

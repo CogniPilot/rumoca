@@ -21,7 +21,7 @@ const WORKSPACE_CONFIG_FILE: &str = "rumoca-workspace.toml";
 /// guide's sources hold no copy of them.
 const USER_GUIDE_AUDIO: &[(&str, &str)] = &[
     (
-        "modelica/packs/RumPakStd/Resources/Audio/Effects/mild-wind.ogg",
+        "modelica/packs/RumPakStd/Resources/Audio/Effects/mild-wind.opus",
         "docs/user-guide/book/assets/balloon/wind.ogg",
     ),
     (

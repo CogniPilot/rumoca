@@ -3,6 +3,40 @@
 
 use super::*;
 
+#[derive(Clone, Default)]
+pub(super) struct Selection {
+    entries: Vec<Option<VisibleValuePlanEntry>>,
+    rows: Vec<usize>,
+}
+
+impl Selection {
+    fn build<N: AsRef<str>>(
+        names: &[N],
+        index: &FxHashMap<String, usize>,
+        plan: &VisibleValuePlan,
+    ) -> Result<Self, RuntimeSolveError> {
+        let mut next = Self::default();
+        reserve_runtime_vec_capacity(&mut next.entries, names.len(), "selected entries")?;
+        for name in names {
+            let name = name.as_ref();
+            let Some(&output) = index.get(name) else {
+                next.entries.push(None);
+                continue;
+            };
+            let entry = plan.entries.get(output).copied().ok_or_else(|| {
+                visible_value_index_error(name, output, plan.entries.len(), "visible value plan")
+            })?;
+            if let VisibleValuePlanEntry::Expression { source_row } = entry {
+                next.rows.push(source_row);
+            }
+            next.entries.push(Some(entry));
+        }
+        next.rows.sort_unstable();
+        next.rows.dedup();
+        Ok(next)
+    }
+}
+
 impl ScalarExecutionView<'_> {
     /// The visible values `names` select into `selected`, in request order
     /// with repeats; `None` for a name that is no visible output. Returns how
@@ -33,52 +67,34 @@ impl ScalarExecutionView<'_> {
             }));
             return Ok(values.len());
         };
-        // Request positions still waiting for the value of a source row.
-        let mut pending = Vec::new();
-        for (position, name) in names.iter().enumerate() {
-            let name = name.as_ref();
-            let Some(&output) = index.get(name) else {
-                selected.push(None);
-                continue;
-            };
-            let entry = plan.entries.get(output).ok_or_else(|| {
-                visible_value_index_error(name, output, plan.entries.len(), "visible value plan")
-            })?;
-            selected.push(match *entry {
-                VisibleValuePlanEntry::Direct(source) => {
-                    Some(direct_visible_value(source, y, params, t)?)
+        let mut cache = self.scalar.visible_selection.borrow_mut();
+        let selection = cache.resolve(names, || Selection::build(names, index, plan))?;
+        for entry in &selection.entries {
+            selected.push(match entry {
+                Some(VisibleValuePlanEntry::Direct(source)) => {
+                    Some(direct_visible_value(*source, y, params, t)?)
                 }
-                VisibleValuePlanEntry::Expression { source_row } => {
-                    pending.push((position, source_row));
-                    None
-                }
+                _ => None,
             });
         }
+        if selection.rows.is_empty() {
+            return Ok(plan.entries.len());
+        }
         resize_runtime_values(&mut values, plan.entries.len(), 0.0, "visible values")?;
-        self.fill_selected_expressions(&pending, RowEvalPoint { y, p: params, t }, &mut values)?;
-        for (position, source_row) in pending {
-            let value = values
-                .get(source_row)
-                .copied()
-                .ok_or_else(|| plans::visible_plan_output_index_error(source_row, values.len()))?;
-            selected[position] = Some(value);
+        self.eval_visible_expression_rows(
+            &selection.rows,
+            RowEvalPoint { y, p: params, t },
+            &mut values,
+        )?;
+        for (target, entry) in selected.iter_mut().zip(&selection.entries) {
+            let Some(VisibleValuePlanEntry::Expression { source_row }) = *entry else {
+                continue;
+            };
+            *target =
+                Some(*values.get(source_row).ok_or_else(|| {
+                    plans::visible_plan_output_index_error(source_row, values.len())
+                })?);
         }
         Ok(plan.entries.len())
-    }
-
-    /// Evaluate each pending source row once, in the full read's row order.
-    fn fill_selected_expressions(
-        &self,
-        pending: &[(usize, usize)],
-        point: RowEvalPoint<'_>,
-        values: &mut [f64],
-    ) -> Result<(), RuntimeSolveError> {
-        if pending.is_empty() {
-            return Ok(());
-        }
-        let mut rows: Vec<usize> = pending.iter().map(|&(_, row)| row).collect();
-        rows.sort_unstable();
-        rows.dedup();
-        self.eval_visible_expression_rows(&rows, point, values)
     }
 }

@@ -157,8 +157,6 @@ impl EquationScan<'_> {
                 self.check_connect_subscripts(rhs);
                 self.check_connect_sources(lhs, rhs);
                 self.check_connect_outer_pair(lhs, rhs);
-                self.check_connect_protected(lhs);
-                self.check_connect_protected(rhs);
             }
             Equation::FunctionCall { comp, args, .. } => {
                 if comp.parts.len() == 2 && comp.parts[0].ident.text.as_ref() == "Connections" {
@@ -381,31 +379,6 @@ impl EquationScan<'_> {
                     ..ctx
                 },
             );
-        }
-    }
-
-    /// MLS §9.2 / CONN-016: a protected connector of a sub-component cannot
-    /// be connected from outside.
-    fn check_connect_protected(&mut self, comp: &ComponentReference) {
-        if comp.parts.len() < 2 {
-            return;
-        }
-        let Some(target) = resolve_component_reference_target(self.class, comp, self.def) else {
-            return;
-        };
-        if target.component.is_protected {
-            self.diags.push(semantic_error(
-                ER113_CONNECT_PROTECTED_CONNECTOR,
-                format!(
-                    "cannot connect to protected connector '{}' from outside its class (MLS §9.2)",
-                    reference_text(comp)
-                ),
-                label_from_token(
-                    target.token,
-                    "restrictions/connect_protected",
-                    "protected connectors are only connectable inside their declaring class",
-                ),
-            ));
         }
     }
 

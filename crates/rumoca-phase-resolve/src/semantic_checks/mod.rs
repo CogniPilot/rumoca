@@ -15,6 +15,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 mod annotations;
 mod builtin_calls;
 mod clocks;
+pub mod ecs;
 mod enclosing_references;
 mod expr;
 mod external_objects;
@@ -25,6 +26,7 @@ mod restrictions;
 mod state_machines;
 mod streams;
 mod type_roots;
+mod visibility;
 use annotations::*;
 use builtin_calls::*;
 use clocks::*;
@@ -227,6 +229,7 @@ pub fn check_all_semantics(def: &StoredDefinition, _source_map: &SourceMap) -> V
 pub fn check_resolved_semantics(tree: &ast::ClassTree) -> Vec<Diagnostic> {
     let mut diagnostics = run_external_object_checks(tree);
     diagnostics.extend(run_enclosing_reference_checks(tree));
+    diagnostics.extend(ecs::check(tree));
     diagnostics
 }
 
@@ -298,7 +301,6 @@ impl ast::Visitor for SemanticClassCheckVisitor<'_> {
         for eq in &class.equations {
             check_equation(eq, self.ctx, self.diags);
             check_der_on_discrete_eq(eq, &discrete_vars, self.diags);
-            check_protected_access_eq(eq, class, self.def, self.diags);
             check_connect_requires_connectors_eq(eq, class, self.def, self.diags);
             check_end_outside_subscript_eq(eq, self.diags);
             check_expr_type_issues_eq(eq, class, self.def, &real_vars, self.diags);

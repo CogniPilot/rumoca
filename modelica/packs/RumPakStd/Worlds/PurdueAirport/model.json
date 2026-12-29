@@ -1,8 +1,25 @@
 {
+  "traffic": [
+    {"id":"circuit","name":"F-16 · Mach 1 circuit","controller":"RumPakStd.Entities.F16.CircuitPilot","entity":"F16","model":"Entities.F16.F16","spawn":"runway10","runway":"10","observer":"tower",
+     "match":{"spawn":["runway10","ils10","clouds","west-lead","west-wing","east-lead","east-wing"],
+       "seats":[[1,"west-lead","pi"],[1,"west-wing","nmpc"],[2,"east-lead","mppi"],[2,"east-wing","rl"]]},
+     "controllers":[{"value":"pi","label":"PI"},{"value":"nmpc","label":"NMPC"},{"value":"mppi","label":"MPPI"},{"value":"rl","label":"RL · flight tracking","weights":[[0.018517942598,0.10093022737,0.017124010783,0.032441712822,-0.0040071431143,0.040564236529,0.018336957241,-0.058329580547,0],[-0.059768123827,0.046426818031,0.15377308856,-0.038001944504,0.017936391294,0.11730602168,-0.058607442265,0.025659772382,0],[-0.054102665674,0.091729957179,0.06121702089,0.011576296867,0.13930748536,0.027934084927,-0.053008822025,0.15434209066,0]]}]}
+  ],
   "scenarios": {"F16":"Flight"},
+  "fidelities": {
+    "F16": [
+      {"id":"surrogate","label":"Surrogate","detail":"Reduced flight dynamics, 25 Hz integration and 5 Hz auxiliary sampling. All-surrogate teams exchange steering and damage inputs every four ticks.","scenario":"SurrogateFlight","rk4Step":0.04,"spawns":["apron","runway10","ils10","clouds","west-lead","west-wing","east-lead","east-wing"]}
+    ]
+  },
   "spawnPoints": [
-    {"id":"runway10","label":"Runway 10","positionENU":[-957.30255,116.91811,-2.38825],"heading":1.729531647,"surfaceOffset":0.04,"suggest":[{"any":["Aircraft","Fixed wing"]}]},
-    {"id":"apron","label":"Airport apron","positionENU":[450,200,-2.305],"suggest":[{"any":["Ground vehicle","Character","Humanoid"]}]}
+    {"id":"runway10","label":"Runway 10","positionENU":[-957.30255,116.91811,-1.80848],"heading":1.729531647,"surfaceOffset":0.04,"suggest":[{"any":["Aircraft","Fixed wing"]}]},
+    {"id":"ils10","label":"ILS 10 final · 3 NM","positionENU":[-6468.13811,999.10428,305.53],"heading":1.729531647,"scenarioParameters":{"Flight":{"approachStart":1},"SurrogateFlight":{"approachStart":1}},"suggest":[{"any":["Fixed wing","Aircraft"]}]},
+    {"id":"clouds","label":"Above clouds","positionENU":[-6468.13811,999.10428,3200],"heading":1.729531647,"scenarioParameters":{"Flight":{"cloudStart":1},"SurrogateFlight":{"cloudStart":1}},"suggest":[{"any":["Fixed wing","Aircraft"]}]},
+    {"id":"west-lead","label":"West · lead","positionENU":[-2100,195,725],"heading":1.66,"scenarioParameters":{"Flight":{"cloudStart":1},"SurrogateFlight":{"cloudStart":1}},"suggest":[{"any":["Fixed wing","Aircraft"]}]},
+    {"id":"west-wing","label":"West · wing","positionENU":[-2580,-85,815],"heading":1.55,"scenarioParameters":{"Flight":{"cloudStart":1},"SurrogateFlight":{"cloudStart":1}},"suggest":[{"any":["Fixed wing","Aircraft"]}]},
+    {"id":"east-lead","label":"East · lead","positionENU":[2250,-185,730],"heading":4.8,"scenarioParameters":{"Flight":{"cloudStart":1},"SurrogateFlight":{"cloudStart":1}},"suggest":[{"any":["Fixed wing","Aircraft"]}]},
+    {"id":"east-wing","label":"East · wing","positionENU":[2830,120,820],"heading":4.69,"scenarioParameters":{"Flight":{"cloudStart":1},"SurrogateFlight":{"cloudStart":1}},"suggest":[{"any":["Fixed wing","Aircraft"]}]},
+    {"id":"apron","label":"Airport apron","positionENU":[450,200,-1.875],"suggest":[{"any":["Ground vehicle","Character","Humanoid"]}]}
   ],
   "name": "Purdue University Airport",
   "tags": ["Airport", "Outdoor"],
@@ -11,6 +28,8 @@
     {"text": "Buildings, water and mapped trees © OpenStreetMap contributors", "url": "https://www.openstreetmap.org/copyright"}
   ],
   "cameras": [
+    {"id":"tower","label":"Tower tracking","mode":"firstPerson","anchor":"world","frame":"world","target":"subject","showBody":true,"lockPosition":true,"forward":[-0.97,-0.243,-0.014],"up":[0,0,1],"offset":[398.88,259.08,18.25],"fovDegrees":46,"near":0.18,"framingHeight":80},
+    {"id":"balcony","label":"Tower balcony","mode":"firstPerson","anchor":"world","frame":"world","target":"","showBody":true,"lockPosition":true,"forward":[-0.97,-0.243,-0.014],"up":[0,0,1],"offset":[398.88,259.08,18.25],"fovDegrees":56,"near":0.18},
     {
       "id": "aerial",
       "label": "Airport overview",

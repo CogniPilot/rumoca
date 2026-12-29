@@ -6,6 +6,11 @@ Sonic
 SonicActuators
 Plant
 System
+P1System
+walkingFrames
+Walker
+Walk
+Controls
 SensorSuite
 VelocityTask
 VelocityTrainingPlant
@@ -13,3 +18,4 @@ InstrumentedSystem
 Dock
 PosePreview
 Visor
+ServoAudio

@@ -6,7 +6,7 @@ model Regatta "The race course System: committee, marks and racers, on the Ocean
     redeclare discrete Real wakeTile[64,64],
     redeclare discrete Real hullWaveTile[64,64],
     redeclare discrete Real backgroundTile[32,32]);
-  outer RumPakStd.Worlds.Ocean.World world;
+  outer RumPakStd.Worlds.Ocean.FleetWater world;
   discrete Real courseWind[buoyCapacity+1,3](each start=0,each fixed=true);
   parameter Real bowSites[2,3]=zeros(2,3);
   function launchSites "Intersect the three central hull sections with the loaded waterline"
@@ -58,7 +58,7 @@ equation
     incident={tide+elevationAt(backgroundTile,impacts.points[i,1],impacts.points[i,2],64)
         +stationChop(windSea,windSeaBearing,impacts.points[i,1],impacts.points[i,2],
           swellHeight,swellK,swellBearing,world.swell[2]+impacts.points[i,1:2]*world.swell[3:4])
-        +localWaveElevation(wakeTile,hullWaveTile,impacts.points[i,1:2],{driftEast,driftNorth},{east,north},64)
+        +Rumoca.Marine.Environment.localWaveElevation(wakeTile,hullWaveTile,impacts.points[i,1:2],{driftEast,driftNorth},{east,north},64)
         +swellHeight*sin(world.swell[2]+impacts.points[i,1:2]*world.swell[3:4]) for i in 1:siteCount};
   end when;
   when sample(0,world.wind.dt) then

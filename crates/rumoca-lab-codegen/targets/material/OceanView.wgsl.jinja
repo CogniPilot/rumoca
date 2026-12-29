@@ -1,0 +1,214 @@
+{{ environment }}
+{{ oceanClearSky }}
+{{ underwaterLight }}
+{{ waveField }}
+{{ skyField }}
+{{ gpu.SeaLight }}
+@group(0) @binding(0) var<uniform> water_camera: OceanCamera;
+@group(0) @binding(1) var incident: texture_2d<f32>;
+@group(0) @binding(2) var incident_sampler: sampler;
+@group(0) @binding(3) var seabed: texture_2d<f32>;
+@group(0) @binding(4) var seabed_sampler: sampler;
+@group(0) @binding(5) var vapor: texture_3d<f32>;
+@group(0) @binding(6) var reflected_scene: texture_2d<f32>;
+@group(0) @binding(7) var transmitted_scene: texture_2d<f32>;
+@group(0) @binding(8) var transmitted_depth: texture_depth_2d;
+@group(0) @binding(9) var spectrum: texture_2d<f32>;
+@group(0) @binding(10) var base_spectrum: texture_2d<f32>;
+@group(0) @binding(11) var stern: texture_2d<f32>;
+@group(0) @binding(12) var bow: texture_2d<f32>;
+@group(0) @binding(13) var cloud_map: texture_2d<f32>;
+@group(0) @binding(14) var cloud_sampler: sampler;
+@group(0) @binding(15) var<uniform> water: Water;
+
+struct ViewRay {
+    @builtin(position) position: vec4<f32>,
+    @location(0) clip_xy: vec2<f32>,
+};
+
+@vertex fn fullscreen(@builtin(vertex_index) vertex: u32) -> ViewRay {
+    let corner = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0))[vertex];
+    return ViewRay(vec4<f32>(corner, 1.0, 1.0), corner);
+}
+
+struct EnvironmentPixel {
+    @location(0) color: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+};
+
+fn shade_environment(eye: vec3<f32>, ray: vec3<f32>, water: WaterSample, eye_depth: f32) -> vec4<f32> {
+    var p: array<f32, environment_p_count>;
+    for (var axis = 0; axis < 3; axis++) {
+        p[environment_p_eye + axis] = eye[axis];
+        p[environment_p_ray + axis] = ray[axis];
+        p[environment_p_sun + axis] = water_camera.sun_and_blend[axis];
+    }
+    for (var lane = 0; lane < 4; lane++) {
+        p[environment_p_water + lane] = water.geometry[lane];
+    }
+    p[environment_p_surfacePoint] = water.point.x;
+    p[environment_p_surfacePoint + 1] = water.point.y;
+    p[environment_p_waveTime] = water_camera.wave_time;
+    p[environment_p_tide] = water_camera.eye_and_tide.w;
+    p[environment_p_eyeDepth] = eye_depth;
+    let y = environment_evaluate(p, 0.0);
+    return vec4<f32>(y[environment_y_rgb], y[environment_y_rgb + 1], y[environment_y_rgb + 2], y[environment_y_distance]);
+}
+
+fn wind_facets(point: vec2<f32>, footprint: f32, range: f32) -> vec2<f32> {
+    let wind = water_camera.wind;
+    let band = earthFacetBand(point.x,point.y,wind.x,wind.y,wind.z,water_camera.wave_time,footprint,range);
+    return earthFacetSlope(band.fine,band.coarse,
+        vapor_noise(vec3f(band.fineX,band.fineY,band.fineZ)),
+        vapor_noise(vec3f(band.crossX,band.crossY,band.crossZ)),
+        vapor_noise(vec3f(band.longX,band.longY,band.longZ)),
+        vapor_noise(vec3f(band.shortX,band.shortY,band.shortZ)),
+        wind.x,wind.y).xy;
+}
+
+fn coastal_water(color: vec3<f32>, water: WaterSample, fresnel: f32, range: f32) -> vec3<f32> {
+    let depth = water.geometry.w;
+    let point = water.point;
+    let probe = earthShoalSamples(point.x,point.y,depth,water_camera.wave_time);
+    if (probe.visible <= 0.) { return color; }
+    let grain = vapor_noise(vec3f(probe.grainX,probe.grainY,probe.grainZ));
+    let shelf = vapor_noise(vec3f(probe.shelfX,probe.shelfY,probe.shelfZ));
+    let wash = vapor_noise(vec3f(probe.washX,probe.washY,probe.washZ));
+    return earthShallows(color.r,color.g,color.b,depth,fresnel,range,water_camera.sun_and_blend.z,grain,shelf,wash).rgb;
+}
+
+fn water_reflection(point: vec2f, ray: vec3f, reflected: vec3f, range: f32, weight: f32) -> vec4f {
+    let probe = earthMirrorProbe(point.x,point.y,water_camera.eye_and_tide.w,ray.x,ray.y,ray.z,
+        reflected.x,reflected.y,reflected.z,range,weight,water_camera.reflection_enabled.x);
+    if (probe.w <= 0.) { return vec4f(0.); }
+    let clip = water_camera.mirror_projection * vec4f(probe.xyz,1.);
+    let mirror = earthMirrorPixel(clip.x,clip.y,clip.w,weight);
+    if (mirror.z <= 0.) { return vec4f(0.); }
+    return textureSampleLevel(reflected_scene,seabed_sampler,mirror.xy,0.) * mirror.z;
+}
+
+fn water_foam(point: vec2<f32>, slope: vec2<f32>, height: f32) -> f32 {
+    var field = 0.;
+    var bubbles = 0.;
+    let bounds = water_camera.stern_region;
+    if bounds.z > 0. {
+        let drift = water_camera.wave_drift.xy;
+        let sternSample = earthSternCoordinates(point.x,point.y,drift.x,drift.y,water_camera.wave_time,
+            bounds.x,bounds.y,bounds.z,bounds.w);
+        let uv = vec2f(sternSample.u,sternSample.v);
+        if all(uv>vec2f(0.)) && all(uv<vec2f(1.)) {
+            field = textureSampleLevel(stern,seabed_sampler,uv,0.).r;
+            bubbles = vapor_noise(vec3f(sternSample.bubbleX,sternSample.bubbleY,sternSample.bubbleZ));
+        }
+    }
+    let wind = water_camera.wind;
+    let crest = earthCrestSample(point.x,point.y,water_camera.wave_time,slope.x,slope.y,wind.x,wind.y);
+    var flecks = 0.;
+    if water_camera.wave_modes.w > 0. {
+        flecks = vapor_noise(crest.xyz);
+    }
+    return earthCrestCoverage(field,bubbles,wind.z,crest.w,height,flecks).x;
+}
+
+struct TransmittedHit {
+    color: vec4<f32>,
+    path: f32,
+};
+
+fn refracted_sample(uv: vec2<f32>, surface: vec3<f32>, ray: vec3<f32>, side: f32) -> TransmittedHit {
+    if (any(uv <= vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0))) {
+        return TransmittedHit(vec4<f32>(0.0), 0.0);
+    }
+    let size = vec2<f32>(textureDimensions(transmitted_depth));
+    let pixel = vec2<i32>(uv * size);
+    let z = textureLoad(transmitted_depth, pixel, 0);
+    if (z <= 0.0) { return TransmittedHit(vec4<f32>(0.0), 0.0); }
+    let center = (vec2<f32>(pixel) + 0.5) / size;
+    let clip = water_camera.inverse_projection * vec4<f32>(center * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0),
+        z, 1.0);
+    let hit = clip.xyz / clip.w;
+    let path = earthTransmissionHit(hit.x,hit.y,hit.z,surface.x,surface.y,surface.z,ray.x,ray.y,ray.z,side).x;
+    if (path <= 0.0) {
+        return TransmittedHit(vec4<f32>(0.0), 0.0);
+    }
+    // Resolve color and depth from the same texel at hull and shoreline edges.
+    return TransmittedHit(textureLoad(transmitted_scene, pixel, 0), path);
+}
+
+fn water_transmission(uv: vec2f, surface: vec3f, ray: vec3f, n: vec4f, eye_depth: f32) -> vec4f {
+    if (water_camera.reflection_enabled.y == 0.0) { return vec4<f32>(0.0); }
+    let bent = earthBentRay(ray.x,ray.y,ray.z,n.x,n.y,n.z,n.w,eye_depth);
+    if (bent.visible <= 0.) { return vec4f(0.); }
+    let straight = refracted_sample(uv, surface, ray, bent.side);
+    let probe = earthTransmissionProbe(surface.x,surface.y,surface.z,bent.east,bent.north,bent.up,
+        straight.color.a,straight.path,water_depth(surface.xy,surface.z));
+    let clip = water_camera.projection * vec4f(probe.xyz,1.);
+    let size = vec2f(textureDimensions(transmitted_scene));
+    let uv4 = earthTransmissionFootprint(clip.x,clip.y,clip.w,size.x,size.y);
+    let a = refracted_sample(uv4.xy,surface,ray,bent.side).color;
+    let b = refracted_sample(uv4.zy,surface,ray,bent.side).color;
+    let c = refracted_sample(uv4.xw,surface,ray,bent.side).color;
+    let d = refracted_sample(uv4.zw,surface,ray,bent.side).color;
+    let s = straight.color;
+    return earthRefraction(bent.eta,bent.incident,bent.transmitted,probe.w,eye_depth,
+        a.r,a.g,a.b,a.a,b.r,b.g,b.b,b.a,c.r,c.g,c.b,c.a,d.r,d.g,d.b,d.a,s.r,s.g,s.b,s.a);
+}
+
+@fragment fn environment(in: ViewRay) -> EnvironmentPixel {
+    let camera_eye = water_camera.eye_and_tide.xyz;
+    let far = water_camera.inverse_projection * vec4<f32>(in.clip_xy, 0.0, 1.0);
+    let near = water_camera.inverse_projection * vec4<f32>(in.clip_xy, 1.0, 1.0);
+    let ray = normalize(far.xyz / far.w - camera_eye);
+    let start = water_ray_origin(camera_eye, ray, distance(camera_eye, near.xyz / near.w));
+    let eye = start.xyz;
+    let pixel = mat2x3f(dpdx(ray),dpdy(ray));
+    let footprint = max(length(pixel[0]), length(pixel[1]));
+    var water = sample_water(eye, ray, start.w, pixel);
+    let view = earthFacetFootprint(eye.x,eye.y,water.point.x,water.point.y,ray.z,footprint,start.w,
+        select(0.,1.,placed_surface()),water_camera.clouds.w,water_camera.reflection_enabled.x);
+    if (view.sampleFacets > 0.) {
+        let facets = wind_facets(water.point,view.width,view.range_m);
+        water.geometry = vec4<f32>(water.geometry.x, water.geometry.yz + facets, water.geometry.w);
+    }
+    let sample = shade_environment(eye, ray, water, start.w);
+    if (sample.a <= 0.0) {
+        if (start.w > 0.0) {
+            let shaft = water_sun_beam(eye, ray, view.shaftRange, water_camera.sun_and_blend.xyz, water_camera.eye_and_tide.w,
+                water_camera.wave_time, u32(water_camera.reflection_enabled.z));
+            return EnvironmentPixel(vec4<f32>(sample.rgb + shaft, 1.0), 0.0);
+        }
+        return EnvironmentPixel(vec4<f32>(cloudy_sky(ray, footprint), 1.0), 0.0);
+    }
+    let clip = water_camera.projection * vec4<f32>(eye + sample.a * ray, 1.0);
+    var color = sample.rgb;
+    let slope = water.geometry.yz;
+    let n = earthSeaNormal(slope.x,slope.y,ray.x,ray.y,ray.z);
+    if (view.reflectLight > 0.) {
+        let sun = water_camera.sun_and_blend.xyz;
+        let direction = earthSeaReflection(ray.x,ray.y,ray.z,n.x,n.y,n.z,n.w,slope.x,slope.y,sun.x,sun.y,sun.z);
+        let reflected = vec3f(direction.east,direction.north,direction.up);
+        let optics = water_optics(water_camera.reflection_enabled.w,direction.steepness,n.w);
+        let fresnel = optics.x;
+        color = coastal_water(color, water, fresnel, sample.a);
+        let mirror_ray = vec3f(reflected.xy,direction.skyUp);
+        let unlit_sky = shade_environment(eye, mirror_ray, water, 0.0).rgb;
+        let sky = cloudy_sky(reflected, footprint);
+        let mirrored = water_reflection(water.point,ray,reflected,sample.a,optics.y);
+        let horizon = clear_sky(vec3f(direction.horizonE,direction.horizonN,0.),footprint);
+        color = earthRadiance(color.r,color.g,color.b,unlit_sky.r,unlit_sky.g,unlit_sky.b,
+            sky.r,sky.g,sky.b,mirrored.r,mirrored.g,mirrored.b,mirrored.a,fresnel,sun.z,
+            water_camera.moonlight,direction.moonCos,sample.a,horizon.r,horizon.g,horizon.b).rgb;
+    }
+    var foam = 0.;
+    if start.w == 0. { foam = water_foam(water.point,water.geometry.yz,water.geometry.x); }
+    let sample_uv = 0.5 + in.clip_xy * vec2<f32>(0.5, -0.5);
+    let transmission = water_transmission(sample_uv, eye + sample.a * ray, ray, n, start.w);
+    let bubbles = water.bubbles;
+    color = earthVisibleWater(color.r,color.g,color.b,water_camera.sun_and_blend.z,foam,
+        transmission.r,transmission.g,transmission.b,transmission.a,bubbles.r,bubbles.g,bubbles.b,bubbles.a).rgb;
+    if (start.w > 0.0) {
+        color += water_sun_beam(eye, ray, sample.a, water_camera.sun_and_blend.xyz,
+            water_camera.eye_and_tide.w, water_camera.wave_time, u32(water_camera.reflection_enabled.z));
+    }
+    return EnvironmentPixel(vec4<f32>(color, 1.0), clamp(clip.z / clip.w, 0.0, 1.0));
+}

@@ -254,15 +254,7 @@ impl FmiEventIndicatorInventory {
         if static_assertions::validate(model).is_ok() {
             return Self::resolved(model, Vec::new());
         }
-        let layout = &model.problem.solve_layout;
-        let inputs =
-            layout.parameter_count..layout.parameter_count + layout.input_scalar_names().len();
-        let static_y = model
-            .problem
-            .continuous
-            .refresh_owners
-            .root()
-            .input_free_static_targets(&model.problem.continuous.implicit_rhs, &inputs);
+        let (search, static_y) = crate::RootSearchPlan::derive_with_static_targets(&model.problem);
         let scheduled = model
             .problem
             .events
@@ -274,7 +266,7 @@ impl FmiEventIndicatorInventory {
         // every executor evaluates during integration (ME-EVENT-005).
         let roots = &model.problem.events.root_conditions;
         let mut sources = Vec::new();
-        for ordinal in crate::RootSearchPlan::derive(&model.problem).searched() {
+        for ordinal in search.searched() {
             let index = roots
                 .output_indices()
                 .get(ordinal)

@@ -1,0 +1,14 @@
+{
+  {%- for name, var in flat.variables | items if name[-6:] == ".world" %}
+  {%- set prefix = name[:-5] %}
+  {{ var.binding.Literal.value.String | tojson }}: {
+    "groundLights": {{ flat.variables[prefix ~ "groundLights"].binding.Literal.value.String | tojson }},
+    "timeZone": {{ flat.variables[prefix ~ "timeZone"].binding.Literal.value.String | tojson }},
+    {%- for field in ["latitude", "longitude", "east", "north", "cover", "cloudBase", "cloudTop", "visibility"] %}
+    {%- set value = flat.variables[prefix ~ field].binding %}
+    "{{ field }}": {% if value.Unary is defined and value.Unary.op == "Minus" %}-{{ value.Unary.rhs.Literal.value.Real }}{% else %}{{ value.Literal.value.Real }}{% endif %},
+    {%- endfor %}
+    "orbitalZoom": {{ flat.variables[prefix ~ "orbitalZoom"].binding.Literal.value.Boolean | tojson }}
+  }{{ "," if not loop.last }}
+  {%- endfor %}
+}

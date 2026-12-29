@@ -20,6 +20,52 @@ protected
     ok:=max(abs(values-{-2,300,0,1}))==0;
   end checkHeader;
 
+  function checkGLB "Follow an instanced mesh, a skin and a material through the same JSON index"
+    import G=Rumoca.IO.GLB;
+    input Integer metadata[:];
+    output Boolean ok;
+  protected
+    Integer pad=mod(4-mod(size(metadata,1),4),4),n=size(metadata,1)+pad;
+    Integer bytes[:]=cat(1,{103,108,84,70,2,0,0,0,mod(n+40,256),div(n+40,256),0,0,
+      mod(n,256),div(n,256),0,0,74,83,79,78},metadata,fill(32,pad),{12,0,0,0,66,73,78,0,255,0,128,64,0,0,0,0,137,80,78,71});
+    G.AssetDocument doc=G.parse(bytes);
+    G.Catalog catalog=G.catalogInfo(doc.json);
+    G.Scene scene=G.sceneInfo(doc.json,G.entry(doc,"scenes",catalog.scene));
+    G.Node node=G.nodeInfo(doc.json,G.entry(doc,"nodes",scene.nodes[1]));
+    G.Skin skin=G.skinInfo(doc.json,G.entry(doc,"skins",node.skin));
+    G.Mesh mesh=G.meshInfo(doc.json,G.entry(doc,"meshes",node.mesh));
+    G.Primitive triangle=G.primitiveInfo(doc.json,J.item(doc.json,mesh.primitives,1));
+    G.Material paint=G.materialInfo(doc.json,G.entry(doc,"materials",triangle.material));
+    G.TextureInfo tex=G.textureInfo(doc.json,paint.baseColorTexture);
+    G.Texture source=G.textureSourceInfo(doc.json,G.entry(doc,"textures",tex.index));
+    Integer image[:]=G.readImage(bytes,doc,source.source);
+    Real color[:,:]=G.readAccessor(bytes,doc,G.attribute(doc,1,1,"COLOR_0"));
+  algorithm
+    assert(node.name=="Test" and node.children[1]==2 and not node.hasMatrix and node.rotation[4]==1,
+      "Invalid GLB hierarchy or TRS defaults");
+    assert(node.translation[1]==-1.25 and node.translation[3]==20 and node.scale[2]==1,"Invalid GLB coordinates");
+    assert(G.refField(doc.json,node.instances,"TRANSLATION","accessors")==1 and skin.joints[1]==2,
+      "Invalid GLB instances or joints");
+    assert(triangle.mode==4 and triangle.indices==0 and paint.doubleSided and paint.unlit and paint.alphaMode=="MASK",
+      "Invalid GLB primitive or material");
+    assert(tex.offset[1]==0.25 and tex.scale[2]==1 and tex.transformCoord==1 and paint.emissiveStrength==2,
+      "Invalid GLB texture transform or emission");
+    assert(size(image,1)==4 and image[1]==137 and image[4]==71,"Invalid GLB image view");
+    ok:=size(color,1)==1 and abs(color[1,3]-128/255)<1e-9;
+  end checkGLB;
+  constant Boolean validGLB=checkGLB(B.asciiOctets(
+    "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"+
+    "\"nodes\":[{\"name\":\"Test\",\"children\":[1],\"translation\":[-1.25,0,2e1],\"mesh\":0,\"skin\":0,"+
+    "\"extensions\":{\"EXT_mesh_gpu_instancing\":{\"attributes\":{\"TRANSLATION\":0}}}},{}],\"skins\":[{\"joints\":[1]}],"+
+    "\"meshes\":[{\"primitives\":[{\"attributes\":{\"COLOR_0\":0},\"material\":0}]}],"+
+    "\"materials\":[{\"alphaMode\":\"MASK\",\"doubleSided\":true,\"extensions\":{\"KHR_materials_unlit\":{},"+
+    "\"KHR_materials_emissive_strength\":{\"emissiveStrength\":2}},\"pbrMetallicRoughness\":{\"baseColorTexture\":"+
+    "{\"index\":0,\"texCoord\":1,\"extensions\":{\"KHR_texture_transform\":{\"offset\":[0.25,0]}}}}}],"+
+    "\"textures\":[{\"source\":0}],\"images\":[{\"mimeType\":\"image/png\",\"bufferView\":1}],"+
+    "\"accessors\":[{\"bufferView\":0,\"componentType\":5121,\"count\":1,\"type\":\"VEC4\",\"normalized\":true}],"+
+    "\"buffers\":[{\"byteLength\":12}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":8,\"byteStride\":8},"+
+    "{\"buffer\":0,\"byteOffset\":8,\"byteLength\":4}]}"));
+
   function checkJSON
     input Integer bytes[:];
     output Boolean ok;
@@ -51,6 +97,7 @@ protected
     166,139,241,240,189,16,133,68,72,129,52,200,132,108,200,133,8,36,
     64,50,164,66,198,7};
 initial algorithm
+  assert(validGLB,"GLB accessor normalization");
   assert(validJSON,"JSON integer or fallback");
   assert(validHeader,"Incorrect NumPy integer payload");
   assert(max(abs(inflate({1,4,0,251,255,0,13,10,255},4)-{0,13,10,255}))==0,"Stored binary octets changed");

@@ -15,7 +15,7 @@ infra/modelica_models/check_with_rumoca.sh /path/to/rumoca /path/to/ModelicaStan
 
 See [Testing and Quality Gates](../contributing/testing.md) for the
 full check inventory. For individual assertions in OpenModelica, run
-`node modelica/packs/assemble-library.mjs /tmp/rumoca-library --builtin`, then load
+`node infra/modelica_models/assemble-library.mjs /tmp/rumoca-library --builtin`, then load
 `/tmp/rumoca-library/Rumoca/package.mo` and select the matching class under
 `Rumoca.Tests`. Mission assumptions and interpretation live in the
 Modelica help for `RumPakStd.Entities.Cubs2` and

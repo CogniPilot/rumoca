@@ -1,0 +1,77 @@
+{%- macro number(value) -%}
+  {%- if value.Unary is defined and value.Unary.op == "Minus" -%}
+    -{{ number(value.Unary.rhs) }}
+  {%- else -%}
+    {{ value.Literal.value.Integer | default(value.Literal.value.Real) }}
+  {%- endif -%}
+{%- endmacro -%}
+{
+  {%- if flat.variables.lightEntity is defined %}
+  "lighting": {
+    {%- for field in ["lightEntity","lightLabel","lightKey","beamColor"] %}
+    "{{ field }}": {{ flat.variables[field].binding.Literal.value.String | tojson }},
+    {%- endfor %}
+    {%- for field in ["lightModes","lightMaterials"] %}
+    "{{ field }}": [
+      {%- for row in flat.variables[field].binding.Array.elements %}
+      [{{ row.Array.elements[0].Literal.value.String | tojson }}, {{ row.Array.elements[1].Literal.value.String | tojson }}]{{ "," if not loop.last }}
+      {%- endfor %}
+    ],
+    {%- endfor %}
+    "beamOrigins": [
+      {%- for origin in flat.variables.beamOrigins.binding.Array.elements %}
+      {{ origin.Literal.value.String | tojson }}{{ "," if not loop.last }}
+      {%- endfor %}
+    ]
+  },
+  {%- endif %}
+  "controls": [
+    {%- for name, var in flat.variables | items if name[-8:] == ".gesture" %}
+    {%- set prefix = name[:-7] %}
+    {
+      "name": {{ name[:-8] | tojson }},
+      {%- for field in ["id","label","key","alternate","negativeKey","negativeAlternate","gesture","activeLabel","latch","lowLabel","highLabel"] %}
+      "{{ field }}": {{ flat.variables[prefix ~ field].binding.Literal.value.String | tojson }},
+      {%- endfor %}
+      "limit": {{ number(flat.variables[prefix ~ "limit"].binding) }},
+      "gain": {{ number(flat.variables[prefix ~ "gain"].binding) }},
+      "neutral": {{ number(flat.variables[prefix ~ "neutral"].binding) }}
+    }{{ "," if not loop.last }}
+    {%- endfor %}
+  ],
+  "readouts": {
+    {%- for name, var in flat.variables | items if name[-11:] == ".outputName" %}
+    {%- set prefix = name[:-10] %}
+    {{ var.binding.Literal.value.String | tojson }}: {
+      "label": {{ flat.variables[prefix ~ "label"].binding.Literal.value.String | tojson }},
+      "unit": {{ flat.variables[prefix ~ "displayUnit"].binding.Literal.value.String | tojson }},
+      "precision": {{ number(flat.variables[prefix ~ "precision"].binding) }},
+      "factor": {{ number(flat.variables[prefix ~ "factor"].binding) }}
+    }{{ "," if not loop.last }}
+    {%- endfor %}
+  },
+  "audio": [
+    {%- for name, var in flat.variables | items if name[-5:] == ".clip" %}
+    {%- set prefix = name[:-4] %}
+    {
+      "output": {{ flat.variables[prefix ~ "drive"].binding.Literal.value.String | tojson }},
+      {%- for field in ["clip","mode","gate","muteAfter","cabinOpen"] %}
+      "{{ field }}": {{ flat.variables[prefix ~ field].binding.Literal.value.String | tojson }},
+      {%- endfor %}
+      {%- for field in ["propagate","voice"] %}
+      "{{ field }}": {{ flat.variables[prefix ~ field].binding.Literal.value.Boolean | tojson }},
+      {%- endfor %}
+      {%- for field in ["referenceDistance","maxDistance","attack","bandpass","cabinRadius","cabinGain","cabinCutoff"] %}
+      "{{ field }}": {{ number(flat.variables[prefix ~ field].binding) }},
+      {%- endfor %}
+      "curve": [
+        {%- set curve = flat.variables[prefix ~ "curve"].binding %}
+        {%- set rows = curve.Array.elements if curve.Array.elements[0].Array is defined else [curve] %}
+        {%- for row in rows %}
+        [{{ number(row.Array.elements[0]) }}, {{ number(row.Array.elements[1]) }}, {{ number(row.Array.elements[2]) }}]{{ "," if not loop.last }}
+        {%- endfor %}
+      ]
+    }{{ "," if not loop.last }}
+    {%- endfor %}
+  ]
+}

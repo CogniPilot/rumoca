@@ -1,7 +1,7 @@
 within Rumoca.GeneralRelativity.Examples;
 model CislunarOrbitScene "Cislunar orbit with the Three.js scene stream: Earth, the Moon at t = 0 and the sampled trajectory"
   extends GeneralRelativity.Examples.CislunarOrbit;
-  parameter String sceneFile = "cislunar_scene.ndjson" "Scene file name for Visualization/threejs/index.html";
+  parameter String sceneFile = "cislunar_scene.ndjson" "Scene file name for examples/general_relativity/threejs/index.html";
   parameter String sceneDirectory = "" "Output folder; empty uses GR_SCENE_DIR, else ~/Documents/Visualization, else the working directory";
   parameter Real sampleInterval = 1800.0 "Seconds between scene samples";
 initial algorithm
@@ -22,7 +22,7 @@ algorithm
 <a href=\"modelica://Rumoca.GeneralRelativity.Examples.CislunarOrbit\">CislunarOrbit</a>. The file goes to <code>~/Documents/Visualization</code> by default; see
 <a href=\"modelica://Rumoca.GeneralRelativity.Visualization.scenePath\">scenePath</a>
 for how to choose another folder. Open it with
-<code>GeneralRelativity/Visualization/threejs/index.html</code>. The writers use
+<code>examples/general_relativity/threejs/index.html</code>. The writers use
 <code>Modelica.Utilities.Streams</code>, so this model requires an OpenModelica build whose
 <code>ModelicaExternalC</code> library links; the physics model does not.</p>
 </html>"));

@@ -1,75 +1,47 @@
-import {describeAst, parseSource, sourceFor, sourceIndex} from './reference-sources.mjs';
+import {classUrl, describeAst, documentationGroup, documentedClass, parseSource, safeDocumentation, sourceFor, sourceIndex} from './reference-sources.mjs';
 
 const $ = id => document.getElementById(id);
 const elt = (tag,text) => Object.assign(document.createElement(tag), {textContent: text ?? ''});
 const query = new URLSearchParams(location.search);
 const selectedVersion = query.get('version') || 'main';
-const classUrl = (id,version = selectedVersion) => 'reference.html?' + new URLSearchParams({version,class:id});
 const sourceRoot = 'https://github.com/CogniPilot/rumoca/blob/';
 const rawRoot = 'https://raw.githubusercontent.com/CogniPilot/rumoca/';
-const sourceUrl = (base,path) => base + revision + '/' + path.split('/').map(encodeURIComponent).join('/');
-const tags = new Set([
-  'A','B','BLOCKQUOTE','BR','CAPTION','CODE','DD','DIV','DL','DT','EM',
-  'H1','H2','H3','H4','H5','H6','HR','I','IMG','LI','OL','P','PRE','SPAN',
-  'STRONG','SUB','SUP','TABLE','TBODY','TD','TH','THEAD','TR','UL',
-]);
-const discard = new Set(['STYLE','SCRIPT','IFRAME','OBJECT','SVG','TEMPLATE']);
-let classes, revision, children;
+function sourceUrl(base,path) {
+  const root = local || (directory && base === rawRoot) ? './ref/' : base;
+  return root + revision + '/' + path.split('/').map(encodeURIComponent).join('/');
+}
+let classes, revision, children, local, directory;
 
 function classLink(id, label = id) {
   const link = elt('a',label);
-  link.href = classUrl(id);
+  link.href = classUrl(id,selectedVersion);
   return link;
 }
 
-function documentationUrl(value) {
-  if (value?.startsWith('modelica://')) {
-    const target = value.slice('modelica://'.length);
-    const [id, anchor] = target.split('#', 2);
-    if (!id.includes('/') && sourceFor(classes,id)) return classUrl(id) + (anchor ? '#' + encodeURIComponent(anchor) : '');
-    if (/^\w+\/(?:[\w.-]+\/)*[\w.-]+$/.test(id) && !id.split('/').some(part => part === '..' || part === '.')) {
-      const slash = id.indexOf('/');
-      const packageClass = classes.get(id.slice(0,slash));
-      if (packageClass?.path.endsWith('/package.mo')) {
-        return sourceUrl(rawRoot,packageClass.path.replace(/package\.mo$/,'') + id.slice(slash+1));
-      }
-    }
-    return null;
-  }
-  if (/^(https?:\/\/|mailto:|#)/i.test(value ?? '')) return value;
-  return null;
+async function readSource(path) {
+  const response = await fetch(sourceUrl(rawRoot,path));
+  if (!response.ok) throw Error('The Modelica source file could not be loaded.');
+  return response.text();
 }
 
-function safeDocumentation(html) {
-  const template = elt('template');
-  template.innerHTML = html;
-  function copy(nodes, destination) {
-    for (const node of nodes) {
-      if (node.nodeType === Node.TEXT_NODE) {
-        destination.append(document.createTextNode(node.textContent));
-      } else if (node.nodeType === Node.ELEMENT_NODE && !discard.has(node.tagName)) {
-        const child = tags.has(node.tagName) ? elt(node.localName) : destination;
-        if (child !== destination) {
-          if (node.id) child.id = node.id;
-          if (node.tagName === 'A') {
-            const href = documentationUrl(node.getAttribute('href'));
-            if (href) child.href = href;
-          }
-          if (node.tagName === 'IMG') {
-            const src = documentationUrl(node.getAttribute('src'));
-            if (src) child.src = src;
-            child.alt = node.getAttribute('alt') ?? '';
-            child.loading = 'lazy';
-          }
-          destination.append(child);
-        }
-        copy(node.childNodes,child);
-      }
+function sourceDisclosure({path,line,endLine}, text) {
+  const details = $('class-source');
+  $('source-file').href = sourceUrl(sourceRoot,path) + (local ? '' : '#L' + line);
+  details.hidden = false;
+  details.addEventListener('toggle',async () => {
+    if (!details.open || text === null) return;
+    const code = $('source-text');
+    code.textContent = 'Loading source…';
+    try {
+      text ??= readSource(path);
+      const source = await text;
+      code.textContent = source.split('\n').slice(line-1,endLine).join('\n');
+      text = null;
+    } catch (error) {
+      text = undefined;
+      code.textContent = error.message;
     }
-  }
-  const content = document.createDocumentFragment();
-  copy(template.content.childNodes,content);
-  return content;
+  });
 }
 
 function sectionTable(container, heading, labels, rows) {
@@ -89,8 +61,8 @@ function sectionTable(container, heading, labels, rows) {
   container.append(elt('h2',heading),table);
 }
 
-function showClass(entry) {
-  const { id, partial, kind, description, path, line, info, revisions, members } = entry;
+function showClass(entry, text) {
+  const { id, partial, kind, description, revisions, members } = entry;
   document.title = id + ' · Rumoca Library Reference';
   const lineage = [];
   for (let current = entry; current; current = classes.get(current.parent)) lineage.unshift(current);
@@ -101,21 +73,35 @@ function showClass(entry) {
     if (part === entry) item.setAttribute('aria-current','page');
     breadcrumbs.append(item);
   }
+  $('class-path').hidden = lineage.length < 2;
   $('class-path').replaceChildren(breadcrumbs);
+  for (const link of $('doc-packages').children) {
+    if (link.textContent === lineage[0].id) link.setAttribute('aria-current', 'true');
+  }
   $('class-kind').textContent = (partial ? 'Partial ' : '') + kind.toLowerCase();
   $('class-name').textContent = id.split('.').at(-1);
   $('class-description').textContent = description;
-  $('class-source').href = sourceUrl(sourceRoot,path) + '#L' + line;
-  $('class-source').hidden = false;
-  if (info) $('class-documentation').append(safeDocumentation(info));
-  if (revisions) $('class-documentation').append(elt('h2','Revisions'),safeDocumentation(revisions));
+  sourceDisclosure(entry,text);
+  const doc = documentedClass(classes,entry);
+  const options = {classes,version:selectedVersion,resources:doc.resources};
+  if (doc !== entry) {
+    const heading = elt('h2','About ');
+    heading.append(classLink(doc.id,doc.id.split('.').at(-1)));
+    $('class-documentation').append(heading);
+  }
+  if (!directory) options.resource = path => sourceUrl(rawRoot,path);
+  if (doc.info) $('class-documentation').append(safeDocumentation(doc.info,options));
+  if (revisions) $('class-documentation').append(elt('h2','Revisions'),safeDocumentation(revisions,options));
   sectionTable($('class-members'),'Interface',['Name','Role','Type','Description'],
     members.map(member => [elt('code',member.name),member.role,member.type,member.description]));
   sectionTable($('class-children'),'Classes',['Name','Kind','Description'],
     (children.get(id) ?? []).map(child => [classLink(child.id,child.id.split('.').at(-1)),
       child.kind.toLowerCase(),child.description]));
   $('reference-status').textContent = '';
-  if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
+  if (location.hash) {
+    const id = decodeURIComponent(location.hash.slice(1));
+    document.getElementById(id.startsWith('doc-') ? id : 'doc-'+id)?.scrollIntoView();
+  }
 }
 
 function showMatches() {
@@ -160,7 +146,7 @@ function indexChildren() {
 
 function selectVersion(versions) {
   const select = $('doc-version');
-  select.replaceChildren(...versions.map(({name}) => new Option(name,name)));
+  select.replaceChildren(...versions.map(({name,local}) => new Option(local?'Local preview':name,name)));
   select.disabled = false;
   select.addEventListener('change',() => {
     location.href = classUrl(query.get('class') || 'Rumoca',select.value);
@@ -173,22 +159,32 @@ function selectVersion(versions) {
 
 async function loadClass(id) {
   const source = sourceFor(classes,id);
-  if (!source) throw Error('Class '+id+' is unavailable in '+selectedVersion+'.');
-  $('class-source').href = sourceUrl(sourceRoot,source.path);
-  $('class-source').hidden = false;
-  const response = await fetch(sourceUrl(rawRoot,source.path));
-  if (!response.ok) throw Error('The source file for '+id+' could not be loaded.');
-  const ast = await parseSource(await response.text(),source.path);
-  for (const [name,entry] of describeAst(ast,source.path)) classes.set(name,entry);
+  if (!source || directory && source.id !== id) throw Error('Class '+id+' is unavailable in '+selectedVersion+'.');
+  let text;
+  if (directory) {
+    const entries = await documentationGroup(id,directory);
+    for (const [name,entry] of entries) if (classes.has(name)) classes.set(name,entry);
+  } else {
+    // Historical tags expose only a Git file list. Parse the selected file in the browser.
+    text = await readSource(source.path);
+    const ast = await parseSource(text,source.path);
+    for (const [name,entry] of describeAst(ast,source.path)) classes.set(name,entry);
+  }
   indexChildren();
   const entry = classes.get(id);
   if (!entry?.line) throw Error('Class '+id+' is unavailable in '+selectedVersion+'.');
-  showClass(entry);
+  showClass(entry,text);
 }
 
 try {
-  ({revision} = selectVersion(await fetchJson('versions.json')));
-  classes = sourceIndex(await fetchJson('ref/'+revision+'.json'));
+  ({revision,local,documentation:directory} = selectVersion(await fetchJson('versions.json')));
+  const paths = await fetchJson('ref/'+revision+'.json');
+  if (directory) {
+    // The base deployment may omit optional packs from its published source list.
+    const published = new Set(paths);
+    const index = await fetchJson(directory+'/index.json');
+    classes = new Map(index.filter(entry => published.has(entry.path)).map(entry => [entry.id,entry]));
+  } else classes = sourceIndex(paths);
   $('doc-packages').append(...[...classes.values()].filter(entry => !entry.parent)
     .map(entry => classLink(entry.id)));
   await loadClass(query.get('class') || 'Rumoca');

@@ -21,6 +21,8 @@ encodeTransferFeatures
 TransferFeatures
 fitTransferLink
 FitLink
+workloadBasis
+WorkloadFeatures
 interpolateCacheTime
 CacheCurve
 ResourceGrid

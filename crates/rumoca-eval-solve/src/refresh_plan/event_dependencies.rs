@@ -104,6 +104,20 @@ pub(super) fn event_consumer_dependencies(
 ) -> Result<CompactYDependencySet, EvalSolveError> {
     let mut reads = EventConsumerReads::default();
     extend_event_consumer_reads(&mut reads, problem, state_count, clock_owner)?;
+    if clock_owner.is_none() {
+        // Both entry and event iteration sample the algebraic sources of
+        // pre(). They must be settled even without a direct equation read.
+        for binding in &problem.solve_layout.pre_param_bindings {
+            if let solve::PreParamSource::Y { index } = binding.source
+                && index >= state_count
+            {
+                reads
+                    .y
+                    .insert(index)
+                    .map_err(|e| compact_dependency_error(e, None))?;
+            }
+        }
+    }
     Ok(reads.y)
 }
 

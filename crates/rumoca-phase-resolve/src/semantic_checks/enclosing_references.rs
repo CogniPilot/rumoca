@@ -9,12 +9,9 @@ use std::ops::ControlFlow;
 const ER130_NON_CONSTANT_ENCLOSING_REFERENCE: &str = "ER130";
 
 pub(super) fn run_enclosing_reference_checks(tree: &ast::ClassTree) -> Vec<Diagnostic> {
-    let mut non_constant_components = HashSet::new();
-    collect_non_constant_components(&tree.definitions, &mut non_constant_components);
-
     let mut visitor = EnclosingReferenceVisitor {
         tree,
-        non_constant_components,
+        visibility: visibility::Visibility::new(tree),
         enclosing_members: HashMap::new(),
         current_scope: None,
         current_class_is_short: false,
@@ -24,34 +21,9 @@ pub(super) fn run_enclosing_reference_checks(tree: &ast::ClassTree) -> Vec<Diagn
     visitor.diagnostics
 }
 
-fn collect_non_constant_components(
-    definition: &StoredDefinition,
-    non_constant_components: &mut HashSet<DefId>,
-) {
-    for class in definition.classes.values() {
-        collect_class_non_constant_components(class, non_constant_components);
-    }
-}
-
-fn collect_class_non_constant_components(
-    class: &ClassDef,
-    non_constant_components: &mut HashSet<DefId>,
-) {
-    for component in class.components.values() {
-        if !matches!(component.variability, Variability::Constant(_))
-            && let Some(def_id) = component.def_id
-        {
-            non_constant_components.insert(def_id);
-        }
-    }
-    for nested in class.classes.values() {
-        collect_class_non_constant_components(nested, non_constant_components);
-    }
-}
-
 struct EnclosingReferenceVisitor<'a> {
     tree: &'a ast::ClassTree,
-    non_constant_components: HashSet<DefId>,
+    visibility: visibility::Visibility,
     enclosing_members: HashMap<ScopeId, HashSet<DefId>>,
     current_scope: Option<ScopeId>,
     current_class_is_short: bool,
@@ -77,7 +49,7 @@ impl EnclosingReferenceVisitor<'_> {
     }
 }
 
-fn index_class_members(tree: &ast::ClassTree, scope: ScopeId) -> HashSet<DefId> {
+pub(super) fn index_class_members(tree: &ast::ClassTree, scope: ScopeId) -> HashSet<DefId> {
     if !tree.scope_to_class.contains_key(&scope) {
         return HashSet::new();
     }
@@ -139,11 +111,29 @@ impl Visitor for EnclosingReferenceVisitor<'_> {
         self.visit_expression(expression)
     }
 
+    fn enter_expression(&mut self, expr: &Expression) -> ControlFlow<()> {
+        if let Some(diag) = self.visibility.check_field(expr) {
+            self.diagnostics.push(diag);
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn visit_component_reference_ctx(
+        &mut self,
+        reference: &ComponentReference,
+        context: ast::ComponentReferenceContext,
+    ) -> ControlFlow<()> {
+        if let Some(diag) = self.visibility.check_path(reference, context) {
+            self.diagnostics.push(diag);
+        }
+        self.visit_component_reference(reference)
+    }
+
     fn visit_component_reference(&mut self, reference: &ComponentReference) -> ControlFlow<()> {
         let Some(target) = reference.root_def_id() else {
             return walk_component_reference_default(self, reference);
         };
-        if !self.non_constant_components.contains(&target) {
+        if !self.visibility.non_constant.contains(&target) {
             return walk_component_reference_default(self, reference);
         }
         let Some(current_scope) = self.current_scope else {

@@ -8,6 +8,7 @@ pub(super) struct Ready {
     pub calls: CallProgramPlan,
     pub imports: Vec<MathImport>,
     pub bodies: std::rc::Rc<[Function]>,
+    pub literals: std::rc::Rc<[u8]>,
     pub faults: Vec<TypedCallFault>,
     pub scratch_report: crate::ScratchReport,
     pub observations: Vec<crate::typed_call::retained_event::InvocationStorage>,
@@ -18,6 +19,10 @@ pub(super) struct Ready {
 }
 
 impl Ready {
+    pub(super) fn add_code(&self, module: &mut Module, code: &CodeSection) {
+        crate::typed_call::literals::add_code(module, code, &self.literals);
+    }
+
     pub(super) fn new(
         source: &solve::ComputeBlock,
         owners: &solve::ContinuousRefreshOwners,
@@ -176,6 +181,7 @@ impl Ready {
             calls,
             imports: MathImport::ALL.to_vec(),
             bodies: std::rc::Rc::clone(&linked.bodies),
+            literals: std::rc::Rc::clone(&linked.literals),
             faults: linked.faults.clone(),
             scratch_report,
             observations: Vec::new(),
@@ -221,8 +227,9 @@ impl Ready {
         helpers
             .relocate(&imports)
             .map_err(|error| error.to_string())?;
+        let mut literals = Vec::new();
         let (bodies, faults) = helpers
-            .bodies(table, crate::outline::FUNCTION_BYTES)
+            .compile_bodies(table, crate::outline::FUNCTION_BYTES, Some(&mut literals))
             .map_err(|error| error.to_string())?;
         // A checked forced arena allocates source registers even for scalar-only tuples;
         // this is storage planning, never a synthetic tensor source operation.
@@ -277,6 +284,7 @@ impl Ready {
             scratch_report,
             imports,
             bodies: bodies.into(),
+            literals: literals.into(),
             faults,
             observations,
             seed_offset,
@@ -394,13 +402,14 @@ fn checked_interface(
 pub(crate) struct LinkedSites {
     helpers: ProgramHelpers,
     bodies: std::rc::Rc<[Function]>,
+    literals: std::rc::Rc<[u8]>,
     faults: Vec<TypedCallFault>,
 }
 
 impl LinkedSites {
     /// Bytes of the helper bodies a module of these call sites carries.
     pub(super) fn helper_bytes(&self) -> usize {
-        self.bodies.iter().map(Function::byte_len).sum()
+        self.bodies.iter().map(Function::byte_len).sum::<usize>() + self.literals.len()
     }
 }
 
@@ -455,12 +464,14 @@ fn link_sites(
     helpers
         .relocate(&MathImport::ALL)
         .map_err(|error| error.to_string())?;
+    let mut literals = Vec::new();
     let (bodies, faults) = helpers
-        .bodies(table, crate::outline::FUNCTION_BYTES)
+        .compile_bodies(table, crate::outline::FUNCTION_BYTES, Some(&mut literals))
         .map_err(|error| error.to_string())?;
     Ok(LinkedSites {
         helpers,
         bodies: bodies.into(),
+        literals: literals.into(),
         faults,
     })
 }

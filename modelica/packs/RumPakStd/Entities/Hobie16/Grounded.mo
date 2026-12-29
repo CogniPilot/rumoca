@@ -11,8 +11,7 @@ model Grounded "Hobie 16 with dry contact and a wind-driven rig"
   output Real sailAngle[2](each unit="rad",each start=0,each fixed=true)
     "Main and jib rotation from their authored rest position";
 protected
-  constant Real pivot[2,3]=[0.381,0,0.97; 2.174,0,0.93]
-    "Mast and forestay pivots in the rigged GLB";
+  constant Real pivot[2,3]=Rig.pivot;
   constant Real axis[2,3]=[-0.1117,0,0.9937; -0.4320,0,0.9019]
     "Upward rake of the mast and forestay";
   constant Real response[2]={0.65,0.43};
@@ -24,7 +23,7 @@ initial equation
 equation
   rendered.nLinks = 2;
   for i in 1:2 loop
-    air[i,:] = transpose(R)*(world.air(p+R*pivot[i,:],time,worldData)-v_w);
+    air[i,:] = transpose(R)*(world.air(p+R*pivot[i,:],time,world.data)-v_w);
     der(sailAngle[i]) = (-limit[i]*tanh(air[i,2]/4)-sailAngle[i])/response[i];
     localRotation[i,:] = cat(1,{cos(sailAngle[i]/2)},axis[i,:]*sin(sailAngle[i]/2));
     rendered.linkPose[i,:] = cat(1,p+R*pivot[i,:],Quat.product(rendered.pose.q,Quat.normalize(localRotation[i,:])));

@@ -18,6 +18,7 @@ pub(super) const CELL: MemArg = MemArg {
 
 pub(super) struct Emitter<'a> {
     pub code: Vec<I<'static>>,
+    pub literals: Option<super::literals::Pool>,
     /// The whole allocation of each address push whose range the code may
     /// reach beyond one cell.
     pub spans: Vec<super::promote::Extent>,
@@ -124,12 +125,14 @@ pub(super) struct Outlining {
     pub budget: usize,
     /// Function index of the first continuation this helper may issue.
     pub first_part: u32,
+    pub literal_offset: Option<u32>,
 }
 
 /// One internal helper: its callable entry plus the continuations it calls.
 pub(super) struct HelperBody {
     pub entry: Function,
     pub parts: Vec<Function>,
+    pub literals: Vec<u8>,
     pub faults: Vec<TypedCallFault>,
 }
 
@@ -205,6 +208,7 @@ fn compile_helper_with(
     (_facts, outlining): (CallProgramFacts, Outlining),
 ) -> Result<HelperBody, TypedCallCompileError> {
     let mut emitter = Emitter::new(owner, unit, linked, plan, fault_offset)?;
+    emitter.literals = outlining.literal_offset.map(super::literals::Pool::new);
     let header = locals_header(emitter.local_total, emitter.cell_locals);
     let mut outliner = Outliner::new(header.clone(), outlining.budget);
     let prologue = emitter.encode(|e| {
@@ -228,6 +232,10 @@ fn compile_helper_with(
         return Ok(HelperBody {
             entry: inline,
             parts: Vec::new(),
+            literals: emitter
+                .literals
+                .map(super::literals::Pool::finish)
+                .unwrap_or_default(),
             faults: emitter.faults,
         });
     }
@@ -242,6 +250,10 @@ fn compile_helper_with(
     Ok(HelperBody {
         entry,
         parts,
+        literals: emitter
+            .literals
+            .map(super::literals::Pool::finish)
+            .unwrap_or_default(),
         faults: emitter.faults,
     })
 }
@@ -292,6 +304,7 @@ impl<'a> Emitter<'a> {
         Ok(Self {
             code: Vec::new(),
             spans: Vec::new(),
+            literals: None,
             owner,
             unit,
             plan,
@@ -488,13 +501,14 @@ fn module(bodies: Vec<Function>, exported: u32, math_imports: &[MathImport]) -> 
     types.ty().function([ValType::I32; 3], [ValType::I32]);
     types.ty().function([ValType::F64], [ValType::F64]);
     types.ty().function([ValType::F64; 2], [ValType::F64]);
+    types.ty().function([ValType::F64; 3], [ValType::F64]);
     module.section(&types);
     let mut imports = ImportSection::new();
     for import in math_imports {
         imports.import(
             "env",
             import.symbol(),
-            EntityType::Function(if import.is_binary() { 2 } else { 1 }),
+            EntityType::Function(import.arity() as u32),
         );
     }
     imports.import(
@@ -747,7 +761,7 @@ impl<'a> Emitter<'a> {
         op.visit_output_registers(|register| {
             unused |= matches!(self.home(register), Home::Unused | Home::Immediate { .. });
         });
-        if unused {
+        if unused || self.initialize_literal(op)? {
             return Ok(());
         }
         if let Some(value) = self.fold_known(op) {
@@ -796,24 +810,24 @@ impl<'a> Emitter<'a> {
                 self.dynamic_operation(index, spanned);
                 Ok(())
             }
-            O::Constant { destination, value } => {
-                let bits = match value.kind() {
-                    solve::SolveValueKind::Real64(bits) => bits as i64,
-                    solve::SolveValueKind::Integer(value) => value,
-                    solve::SolveValueKind::Boolean(value) => i64::from(value),
-                    solve::SolveValueKind::Real32(_) => {
-                        return Err(TypedCallCompileError::UnsupportedArithmetic);
-                    }
+            O::Native {
+                body: rumoca_core::native_body::NativeBody::FusedMultiplyAdd,
+                operands,
+                destinations,
+            } => {
+                let ([a, b, c], [destination]) = (operands.as_ref(), destinations.as_ref()) else {
+                    return Err(self.unsupported(index, "fma signature", spanned.provenance()));
                 };
-                if !matches!(self.home(*destination), Home::Immediate { .. }) {
-                    self.begin_result(*destination);
-                    self.push_constant(bits, self.is_real(*destination));
-                    self.end_result(*destination);
-                }
-                if !self.is_real(*destination) {
-                    self.known[destination.index()] = Some(bits);
-                }
+                self.begin_result(*destination);
+                self.push_scalar(*a);
+                self.push_scalar(*b);
+                self.push_scalar(*c);
+                self.push(I::Call(self.linked.math_indices[&MathImport::Fma]));
+                self.end_result(*destination);
                 Ok(())
+            }
+            O::Constant { destination, value } => {
+                self.constant_operation(*destination, value.kind())
             }
             O::Select {
                 destination,
@@ -830,6 +844,31 @@ impl<'a> Emitter<'a> {
             }
             _ => self.data_operation(index, spanned),
         }
+    }
+
+    fn constant_operation(
+        &mut self,
+        destination: solve::SolveRegisterId,
+        value: solve::SolveValueKind,
+    ) -> Result<(), TypedCallCompileError> {
+        let bits = match value {
+            solve::SolveValueKind::Real64(bits) => bits as i64,
+            solve::SolveValueKind::Integer(value) => value,
+            solve::SolveValueKind::Boolean(value) => i64::from(value),
+            solve::SolveValueKind::Real32(_) => {
+                return Err(TypedCallCompileError::UnsupportedArithmetic);
+            }
+        };
+        let real = self.is_real(destination);
+        if !matches!(self.home(destination), Home::Immediate { .. }) {
+            self.begin_result(destination);
+            self.push_constant(bits, real);
+            self.end_result(destination);
+        }
+        if !real {
+            self.known[destination.index()] = Some(bits);
+        }
+        Ok(())
     }
 
     fn data_operation(
@@ -1110,7 +1149,7 @@ impl Emitter<'_> {
                 .linked
                 .math_indices
                 .iter()
-                .map(|(import, index)| (*index, if import.is_binary() { 2 } else { 1 }))
+                .map(|(import, index)| (*index, import.arity()))
                 .collect(),
         })
     }

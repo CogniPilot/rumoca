@@ -23,12 +23,7 @@ impl PrecompiledRetainedEvent {
         &self,
         source: solve::RetainedEventProgram,
     ) -> Result<CompiledRetainedEventWasm, WasmCompileError> {
-        let key = solve::PreparedKernelSource::new(
-            &source.source().model().problem.layout,
-            source.table(),
-        )
-        .and_then(|key| key.retained_event(&source))
-        .map_err(WasmCompileError::Input)?;
+        let key = source.prepared_key().map_err(WasmCompileError::Input)?;
         let bytes = self.artifact.scratch_bytes();
         if self.version != 1
             || self.source_key != key

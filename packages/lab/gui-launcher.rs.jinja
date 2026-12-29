@@ -1,0 +1,138 @@
+// Generated from Rumoca.GUI.Launcher by Rumoca.
+use super::{Binding, Role, Widget};
+use crate::renderer::RenderMode;
+
+pub(crate) fn discoverable(kind: &str, tags: &[String], library_only: bool) -> bool {
+    let has = |tag: &str| tags.iter().any(|value| value == tag);
+{%- for name, var in flat.variables | items if name[-11:] == ".catalogTag" %}
+{%- set prefix = name[:-10] %}
+{%- set kind = flat.variables[prefix ~ "forKind"].binding.Literal.value.String %}
+{%- set packaged = flat.variables[prefix ~ "packageOnly"].binding.Literal.value.Boolean %}
+{%- set required = flat.variables[prefix ~ "required"].binding.Literal.value.Boolean %}
+    if {% if kind %}kind == {{ kind | tojson }} && ({% endif %}
+    {%- if packaged %}library_only || {% endif -%}
+    {% if required %}!{% endif %}has({{ var.binding.Literal.value.String | tojson }}){% if kind %}){% endif %} {
+        return false;
+    }
+{%- endfor %}
+    true
+}
+
+pub(crate) mod placement {
+    {%- for id in ["none","entity","suggested","allEntities","otherEntities","world","spawn","preview","disconnected","missing"] %}
+    pub(crate) const {{ id | upper }}: &str = {{ flat.variables["placement." ~ id].binding.Literal.value.String | pprint }};
+    {%- endfor %}
+}
+
+pub(super) const RENDERERS: &[(RenderMode, &str)] = &[
+{%- for name, var in flat.variables | items if name[-6:] == ".value" %}
+{%- if flat.variables[name[:-5] ~ "native"].binding.Literal.value.Boolean %}
+    (RenderMode::{{ name[:-6] | capitalize }}, {{ flat.variables[name[:-5] ~ "label"].binding.Literal.value.String | tojson }}),
+{%- endif %}
+{%- endfor %}
+];
+
+pub(super) const LAUNCHER: &[Widget] = &[
+{%- for name, var in flat.variables | items if name[-3:] == ".id" %}
+{%- set prefix = name[:-2] %}
+    Widget {
+        binding: Binding::{{ var.binding.Literal.value.String | capitalize }},
+        role: Role::{{ flat.variables[prefix ~ "role"].binding.Literal.value.String | capitalize }},
+        row: {{ flat.variables[prefix ~ "row"].binding.Literal.value.Integer }},
+        label: {{ flat.variables[prefix ~ "label"].binding.Literal.value.String | tojson }},
+        active: {{ flat.variables[prefix ~ "activeLabel"].binding.Literal.value.String | tojson }},
+        key: {{ flat.variables[prefix ~ "key"].binding.Literal.value.String | tojson }},
+        href: {{ flat.variables[prefix ~ "href"].binding.Literal.value.String | tojson | replace("\\u0026", "&") }},
+    },
+{%- endfor %}
+];
+
+{%- macro number(value) -%}
+    {%- if value.Unary is defined and value.Unary.op == "Minus" -%}
+        -{{ number(value.Unary.rhs) }}
+    {%- else -%}
+        {{ value.Literal.value.Integer | default(value.Literal.value.Real) }}
+    {%- endif -%}
+{%- endmacro %}
+{%- set labels = [
+    "title", "cpu", "gpu", "timings", "close", "measuring", "unavailable", "retry",
+    "reset", "automatic", "processor", "graphics", "device", "threads", "saved", "unsaved",
+    "host", "total", "cores", "system", "features", "adapters", "details", "previous", "next",
+    "active", "driver", "limits", "memory", "intro", "note", "measured", "failed", "units",
+    "source", "lighting", "day", "night", "target", "recommended", "apply", "cancel",
+    "warming", "testing", "optimize", "reference", "fps", "quality", "frames", "pace", "p95",
+    "budget", "build", "precompiled", "optimized", "compile", "sequential", "stride", "chase",
+    "map", "operations", "measurements", "run", "calibration", "transfers", "kernels", "upload",
+    "readback", "size", "layout", "lanes", "steps", "checked", "how", "help", "ready", "quick",
+    "matmul", "tile", "precision", "jitter", "exported", "validation", "graph", "planning", "coverage",
+    "slice", "transfer", "estimate", "workloads", "recalibrate", "observed", "expected", "deploy"
+] %}
+{%- set fields = {
+    "test_scene":"testScene", "no_target":"noTarget", "local_count":"localCount",
+    "first_run":"firstRun", "native_explain":"nativeExplain", "working_set":"workingSet",
+    "memory_time":"memoryTime", "ready_tip":"readyTip", "cpu_title":"cpuTitle", "gpu_title":"gpuTitle",
+    "export_profile":"exportProfile", "ordered_sum":"orderedSum",
+    "atomic_reduction":"atomicReduction", "tree_reduction":"treeReduction",
+    "native_plan":"nativePlan", "model_info":"modelInfo", "held_out":"heldOut",
+    "measured_count":"measuredCount", "model_fit":"modelFit", "warning_label":"warningLabel"
+} %}
+pub(crate) struct HardwareSetup {
+    {%- for name in labels %}
+    pub {{ name }}: &'static str,
+    {%- endfor %}
+    {%- for field in fields %}
+    pub {{ field }}: &'static str,
+    {%- endfor %}
+    pub targets: [u32; 3],
+    pub target_hz: u32,
+    pub warmup: f64,
+    pub duration: f64,
+    pub transition: f64,
+    pub day_sun: f32,
+    pub cutoff_sun: f32,
+    pub samples: usize,
+    pub view: [f32; 25],
+}
+
+pub(crate) const HARDWARE: HardwareSetup = HardwareSetup {
+    {%- for name in labels %}
+    {{ name }}: {{ flat.variables["hardwareText." ~ name].binding.Literal.value.String | pprint }},
+    {%- endfor %}
+    {%- for field, name in fields | items %}
+    {{ field }}: {{ flat.variables["hardwareText." ~ name].binding.Literal.value.String | pprint }},
+    {%- endfor %}
+    targets: [{% for t in flat.variables["hardwareText.targets"].binding.Array.elements %}{{ number(t) }}, {% endfor %}],
+    target_hz: {{ flat.variables["hardwareText.targetHz"].binding.Literal.value.Integer }},
+    warmup: {{ number(flat.variables["hardwareText.warmup"].binding) }}_f64,
+    duration: {{ number(flat.variables["hardwareText.duration"].binding) }}_f64,
+    transition: {{ number(flat.variables["hardwareText.transition"].binding) }}_f64,
+    day_sun: {{ number(flat.variables["hardwareText.daySun"].binding) }}_f32,
+    cutoff_sun: {{ number(flat.variables["hardwareText.cutoffSun"].binding) }}_f32,
+    samples: {{ flat.variables["hardwareText.samples"].binding.Literal.value.Integer }},
+    view: [
+        {%- for value in flat.variables["hardwareText.view"].binding.Array.elements %}
+        {{ number(value) }}_f32,
+        {%- endfor %}
+    ],
+};
+
+pub(crate) mod wardrobe {
+    pub const BODY_NODE: &str = {{ flat.variables["wardrobe.bodyNode"].binding.Literal.value.String | pprint }};
+    {%- for id in ["title", "spawn", "back", "outfit", "color", "hair", "skin"] %}
+    pub const {{ id | upper }}: &str = {{ flat.variables["wardrobe." ~ id].binding.Literal.value.String | pprint }};
+    {%- endfor %}
+    {%- for key, id in {"SHIRTS":"shirts", "HAIR_MESHES":"hairMeshes", "SHIRT_LABELS":"shirtLabels", "HAIR_LABELS":"hairLabels", "COLOR_LABELS":"colorLabels", "SKIN_LABELS":"skinLabels"} | items %}
+    pub const {{ key }}: &[&str] = &[
+        {%- for value in flat.variables["wardrobe." ~ id].binding.Array.elements %}
+        {{ value.Literal.value.String | pprint }},
+        {%- endfor %}
+    ];
+    {%- endfor %}
+    {%- for key, id in {"SHIRT_COLORS":"shirtColors", "SKIN_COLORS":"skinColors"} | items %}
+    pub const {{ key }}: &[u32] = &[
+        {%- for value in flat.variables["wardrobe." ~ id].binding.Array.elements %}
+        {{ number(value) }},
+        {%- endfor %}
+    ];
+    {%- endfor %}
+}

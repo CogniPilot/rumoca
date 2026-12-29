@@ -1,6 +1,6 @@
 # Moving Company · AgiBot A3 Ultra training plan
 
-28 December 2026 · Pre-training design · Rumoca Sim
+28 December 2026 · Pre-training design · Rumoca Lab
 
 ## What counts as a result
 

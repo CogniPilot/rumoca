@@ -1,5 +1,6 @@
 Flight
 Layout
+Course
 World
 CartonGeometry
 Carton
@@ -9,3 +10,5 @@ Checks
 Ascent
 PanelContact
 ReplayAudio
+ReplayAudioFrame
+ReplayRig

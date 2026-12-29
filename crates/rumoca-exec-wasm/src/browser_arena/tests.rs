@@ -114,8 +114,24 @@ fn instance_lifetime_memory_does_not_qualify_as_scratch() {
 
     let mut initialized = fixture(false, false, 1);
     let mut data = DataSection::new();
-    data.passive([1]);
+    data.active(1, &wasm_encoder::ConstExpr::i32_const(0), [1]);
     initialized.push(data.id());
     data.encode(&mut initialized);
     assert!(link_arena(&initialized).unwrap().is_none());
+}
+
+#[test]
+fn passive_literal_tables_keep_their_bytes_and_share_scratch() {
+    let mut module = fixture(false, false, 1);
+    let mut data = DataSection::new();
+    data.passive([9, 1, 4]);
+    module.push(data.id());
+    data.encode(&mut module);
+    let linked = link_arena(&module).unwrap().unwrap();
+    wasmparser::Validator::new()
+        .validate_all(&linked.bytes)
+        .unwrap();
+    assert_eq!(linked.pages, 1);
+    assert_eq!(code(&linked.bytes), code(&module));
+    assert!(linked.bytes.ends_with(&[9, 1, 4]));
 }

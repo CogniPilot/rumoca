@@ -1,5 +1,6 @@
 within RumPakStd.Entities.Rdd2;
 model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
+  extends Rumoca.Simulation.Robotics.Body;
   import dronePartCount = RumPakStd.Entities.Rdd2.Airframe.partCount;
   model LaunchAircraft "Release a carried airframe into unconstrained rigid-body flight"
     // The start state reaches the protected dynamics through this extends clause, the one
@@ -108,18 +109,8 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   parameter Real waterDragArea=.075,bodyHeight=.16;
   input Real motorCut,waterLevel,currentENU[3];
   output Real immersed;
-  Real waterSlip[3],waterLoad[3];
   input Real droneTraffic[4,14]=zeros(4,14) "Active, ENU position, WXYZ quaternion, ENU linear and angular velocity";
   discrete output Real droneContactWrench[6](each start=0,each fixed=true) "Drone contact force and moment in ENU";
-  LaunchAircraft aircraft(initialGroundClearance_m=initialAltitude-Airframe.skidDrop-bedHeight,groundAltitude=bedHeight,
-    startQuaternion=airborneStartQuaternion,startBodyVelocity=transpose(initialRotation)*airborneStartVelocity,
-    startBodyRate=transpose(initialRotation)*airborneStartAngularVelocity,
-    release=spoolTime>=spoolDuration,releasePosition=carrierPosition-{activeOrigin[1],activeOrigin[2],0},
-    releaseVelocity=transpose(carrierAttitude)*carrierVelocity,releaseQuaternion=carrierQuaternion,
-    releaseRate=transpose(carrierAttitude)*deckState[10:12],
-    windWorld=windENU+rotorWakeWind,exposedFraction=1-immersed,
-    fluidForceWorld=waterLoad+landingWrench[1:3]+droneContactWrench[1:3]+(1-immersed)*rotorWakeWrench[1:3],
-    contactMomentWorld=landingWrench[4:6]+droneContactWrench[4:6]+(1-immersed)*rotorWakeWrench[4:6]);
 
   input Real deckEnabled,deckState[12];
   parameter Boolean carrierLaunch=false "Initialize on the committee launch";
@@ -132,28 +123,13 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   final parameter Real initialAltitude=if islandLaunch then islandPad[3]+Airframe.skidDrop else airborneStartAltitude;
   final parameter Real initialRotation[3,3]=Rumoca.LieGroups.SO3.Quat.to_DCM(airborneStartQuaternion);
   constant Real spoolDuration(unit="s")=.075 "Six motor spin-up time constants";
-  Real spoolTime(unit="s",start=if carrierLaunch then 0 else -1,fixed=true);
-  Boolean launchRequested;
   output Real onCarrier=if noEvent(spoolTime>=0 and spoolTime<spoolDuration) then 1.0 else 0.0;
-  Real carrierFrame[3,3],carrierAttitude[3,3],carrierArm[3],carrierPosition[3],carrierVelocity[3];
-  Real deckQuaternion[4],carrierQuaternion[4],carrierWeight[3],deckLocal[3],deckRelativeVelocity[3];
   final parameter Real padRest[3]=Rumoca.Marine.Sailing.Shore.committeePadCenter+{0,0,-min(droneContactParts[6:9,:,3])};
-  Real deckTouchTime(start=0,fixed=true),dockedOffset[3](start=padRest,each fixed=true),dockedYaw(start=0,fixed=true);
-  Real velocityENU[3];
-  Real roofWrench[12],roofFootShearRate[4,2];
-  Real roofFootShear[4,2](each start=0,each fixed=true)
-    "Tangential deflection of the four landing feet in the moving roof frame [m]";
-  Real islandPadWrench[12];
-  Real islandFootShear[4,2](each start=0,each fixed=true)
-    "Elastic tangential deflection of each foot on the island pad [m]";
-  Real islandFootShearRate[4,2];
   input Real sailDeckEnabled,sailDeckState[12],isCatamaran;
   input Real vesselDecks[4,14]=zeros(4,14) "Active, surface kind, ENU deck pose and twist";
   input Real autoLand=0,landingCue[6]=zeros(6) "Visual lock, east/north offset, height above pad, east/north pad velocity";
   input Real landingRange[2]=zeros(2) "Valid solid laser return and body height above the return [m]";
   output Integer landingState "0 manual, 1 searching, 2 aligning, 3 descending, 4 landed";
-  Boolean landing,locked,aligned,landingHeightReached;
-  Real landingDwell(start=0,fixed=true),landingError,descendingSpeed;
   output Real vesselDeckWrenches[4,12] "Contact on aircraft then each vessel, in ENU";
   discrete output Real terrainWrench[6](each start=0,each fixed=true)
     "Sampled static island contact on aircraft, including terrain, boardwalk and trees, in ENU";
@@ -162,18 +138,13 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
     "Four upper corners in box order, then the downward thickness of each world solid";
   input Real islandTrunks[40,7]=zeros(40,7)
     "World-space capsule endpoints and radius for each palm trunk section";
-  Real landingWrench[6],minimumVesselHeight[4],nearbySand;
   output Real sailWrench[12] "Contact on aircraft then sailboat in ENU";
-  discrete Real committeeImpact[12](each start=0,each fixed=true);
   output Real deckWrench[12] "World force and torque on drone then launch";
   final parameter Real droneContactParts[dronePartCount,8,3]=Airframe.contactParts(aircraft.rotorGeometry.positionBodyFlu_m,propellerRadius);
   final parameter Real droneContactRadius=sqrt(max({sum(droneContactParts[part,i,:].^2) for part in 1:dronePartCount, i in 1:8}));
   final parameter Real droneContactLower[3]={min(droneContactParts[:,:,axis]) for axis in 1:3};
   final parameter Real droneContactUpper[3]={max(droneContactParts[:,:,axis]) for axis in 1:3};
   final parameter Integer droneContactFaces[12,3]=Rumoca.Marine.Sailing.Shore.boxFaces();
-
-
-
 
   import Geometry = .Rumoca.Collision;
 
@@ -843,29 +814,20 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   input Real stationUp=5 "Autonomous waypoint altitude in ENU metres";
   input Real raceNavigation=0 "Use the faster waypoint profile during race autopilot";
   input Real flightMode(start=0) "Manual modes: 0 position hold, 1 auto level, 2 acro";
-  Boolean positionHold,acro;
   parameter Real maxBodyRate=4.2,maxYawRate=2.2 "Manual rate limits [rad/s]";
   final parameter Real maxThrust=4*aircraft.thrustCoefficient_N_s2*aircraft.omegaMax^2;
   final parameter Real hoverFraction=aircraft.vehicleMass_kg*9.80665/maxThrust;
-  Real throttle(start=hoverFraction,fixed=true) "Manual collective fraction; R/F adjust and release retains";
-  Real gyroQ[4](start=airborneStartQuaternion,each fixed=true),rotation[3,3],bodyRate[3];
   output Real position[3],quaternion[4],rotorSpeed[4];
   output Real rotorAngle[4](each start=0,each fixed=true);
   final parameter Real launchPosition[3]={activeOrigin[1],activeOrigin[2],initialAltitude};
-  Real target[3](start=launchPosition,each fixed=true),
-    yawTarget(start=atan2(initialRotation[2,1],initialRotation[1,1]),fixed=true);
-  Real attitude[3];
   input Real gpsDropout(start=0) "Suppress simulated GNSS fixes when greater than .5";
-  Real gps[3],gpsVelocity[3];
   final parameter Real navigationStep=.02 "Inertial prediction interval [s]";
   final parameter Real navigationPrior[8]={0,0,.04,0,0,.01,0,.01};
   final parameter Real estimatorStart[37]=cat(1,{launchPosition[1],airborneStartVelocity[1]},navigationPrior[2:8],
     {launchPosition[2],airborneStartVelocity[2]},navigationPrior[2:8],{launchPosition[3],airborneStartVelocity[3]},
     navigationPrior[2:8],launchPosition,airborneStartVelocity,{0,0,64,0});
-  discrete Real estimator[37](start=estimatorStart,each fixed=true);
   output Real estimatedPosition[3],estimatedVelocity[3];
   output Real positionCovariance[3],velocityCovariance[3] "Marginal variances in East, North, Up order";
-  Real rotorForce;
   // Calibrated nominal RDD2 drag parameters for dry flight.
   parameter Real navigationLinearDrag[3]={.12,.12,.18};
   parameter Real navigationQuadraticDrag[3]=.5*1.225*{.06,.08,.12};
@@ -877,6 +839,44 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   parameter Real raceBraking=2.5 "Deceleration used to plan the waypoint approach [m/s2]";
   parameter Real raceAcceleration=3 "Horizontal velocity setpoint slew limit [m/s2]";
   parameter Real raceCollectiveLimit=.8 "Fraction of maximum thrust available before reserving attitude authority";
+
+protected
+  Real waterSlip[3],waterLoad[3];
+  LaunchAircraft aircraft(initialGroundClearance_m=initialAltitude-Airframe.skidDrop-bedHeight,groundAltitude=bedHeight,
+    startQuaternion=airborneStartQuaternion,startBodyVelocity=transpose(initialRotation)*airborneStartVelocity,
+    startBodyRate=transpose(initialRotation)*airborneStartAngularVelocity,
+    release=spoolTime>=spoolDuration,releasePosition=carrierPosition-{activeOrigin[1],activeOrigin[2],0},
+    releaseVelocity=transpose(carrierAttitude)*carrierVelocity,releaseQuaternion=carrierQuaternion,
+    releaseRate=transpose(carrierAttitude)*deckState[10:12],
+    windWorld=windENU+rotorWakeWind,exposedFraction=1-immersed,
+    fluidForceWorld=waterLoad+landingWrench[1:3]+droneContactWrench[1:3]+(1-immersed)*rotorWakeWrench[1:3],
+    contactMomentWorld=landingWrench[4:6]+droneContactWrench[4:6]+(1-immersed)*rotorWakeWrench[4:6]);
+  Real spoolTime(unit="s",start=if carrierLaunch then 0 else -1,fixed=true);
+  Boolean launchRequested;
+  Real carrierFrame[3,3],carrierAttitude[3,3],carrierArm[3],carrierPosition[3],carrierVelocity[3];
+  Real deckQuaternion[4],carrierQuaternion[4],carrierWeight[3],deckLocal[3],deckRelativeVelocity[3];
+  Real deckTouchTime(start=0,fixed=true),dockedOffset[3](start=padRest,each fixed=true),dockedYaw(start=0,fixed=true);
+  Real velocityENU[3];
+  Real roofWrench[12],roofFootShearRate[4,2];
+  Real roofFootShear[4,2](each start=0,each fixed=true)
+    "Tangential deflection of the four landing feet in the moving roof frame [m]";
+  Real islandPadWrench[12];
+  Real islandFootShear[4,2](each start=0,each fixed=true)
+    "Elastic tangential deflection of each foot on the island pad [m]";
+  Real islandFootShearRate[4,2];
+  Boolean landing,locked,aligned,landingHeightReached;
+  Real landingDwell(start=0,fixed=true),landingError,descendingSpeed;
+  Real landingWrench[6],minimumVesselHeight[4],nearbySand;
+  discrete Real committeeImpact[12](each start=0,each fixed=true);
+  Boolean positionHold,acro;
+  Real throttle(start=hoverFraction,fixed=true) "Manual collective fraction; R/F adjust and release retains";
+  Real gyroQ[4](start=airborneStartQuaternion,each fixed=true),rotation[3,3],bodyRate[3];
+  Real target[3](start=launchPosition,each fixed=true),
+    yawTarget(start=atan2(initialRotation[2,1],initialRotation[1,1]),fixed=true);
+  Real attitude[3];
+  Real gps[3],gpsVelocity[3];
+  discrete Real estimator[37](start=estimatorStart,each fixed=true);
+  Real rotorForce;
   Boolean racing;
   Real raceError[2],raceDistance,raceBearing,raceSpeedScale,raceVelocity[2];
   Real raceCommand[2](each start=0,each fixed=true),raceCommandRate[2];
@@ -885,8 +885,10 @@ model Rdd2Survey "CogniPilot RDD2 hovering over the wreck survey area"
   Real forwardAcceleration,leftAcceleration,upAcceleration;
   Real minimumTargetHeight;
   Real desired[3],acceleration[3],rollTarget,pitchTarget,collective,holdCollective,contactUnload,torque[3],motorThrust[4];
-
 equation
+  rendered.pose.r=position;
+  rendered.pose.q=Rumoca.LieGroups.SO3.Quat.normalize(quaternion);
+  rendered.nLinks=0;
   nearbySand=if noEvent(max(abs(position[1:2]-islandPad[1:2])-Rumoca.Marine.Sailing.Shore.landingRoofHalf)<0) then islandPad[3]
     else Rumoca.Marine.Sailing.Shore.seabed(position[1],position[2]);
   // Spool up on the pad. All motion above it belongs to the free airframe,

@@ -40,12 +40,13 @@ the fields its systems need. City supplies road and sidewalk heights and
 static obstacles. Ocean supplies wind and sea state, which the regatta system
 samples at boats, marks, and the jetty.
 
-Ocean's static island geometry comes from the Modelica terrain field.
-`Worlds.Ocean.IslandSurface` samples it on the collision grid.
-The browser uses those samples and the same triangle diagonals for
-rendering, charting, and contact diagnostics. Regenerate the viewer's
-survey with `packages/sim/export-island-surface.mjs` when the terrain changes,
-and rebuild the affected simulation FMUs from the same library revision.
+Ocean uses `Rumoca.Marine.Harbor.BedGrid` for harbor soundings and
+`RumPakStd.Worlds.Ocean.IslandSurface` for the island terrain and boulders.
+The browser uses these samples and the same triangle diagonals for rendering,
+charting, and contact diagnostics. The wave poses come from
+`RumPakStd.Worlds.Ocean.ShoreBreaker`. After changing a surface, run
+`cargo lab-codegen` to refresh the browser data and rebuild the affected FMUs
+from the same library revision.
 
 Modelica uses explicit `connect` equations to select which components a system
 receives. The compiler knows the sizes of these connections when it builds a
@@ -101,19 +102,35 @@ For the Linux example and FMU build instructions, see the
 chapter. After building the sample FMU, run it from the repository root.
 
 ```bash
-cargo run --locked --manifest-path crates/rumoca-bevy/Cargo.toml \
-  --features native-fmi --bin rumoca-bevy-world -- \
+cargo run --locked --manifest-path crates/rumoca-lab-bevy/Cargo.toml \
+  --features native-fmi --bin rumoca-lab-bevy-world -- \
   path/to/BevyWorld-native.fmu drive 1.25
 ```
 
 At 0.2 simulated seconds, the moving marker reaches `(0.25, 2, -1)` in Bevy
 coordinates. The fixed marker stays at `(3, 2, -1)`.
 
+## Author shared visuals
+
+Define instruments and panels in `Rumoca.GUI` or the entity’s flight deck.
+Put material and camera calculations in `Rumoca.Rendering` or the owning
+pack. For example, `Rumoca.Rendering.CruiserFinish` computes glass and
+deck colors, and `RumPakStd.Entities.AgibotA3Ultra.Visor` computes the
+robot’s display in head coordinates. The graphics adapters supply the
+mesh attributes, textures and camera frame.
+
+Run `cargo lab-codegen` after editing the models. The generator creates
+the browser modules and GPU programs locally. Run `cargo lab-codegen --check`
+to validate the projections, detect embedded renderer code in Modelica,
+and check for build outputs in Git. Run
+`node packages/lab/check-viewer-provenance.mjs` to verify the imported viewer
+sources and reject inline shader programs in browser adapters.
+
 ## Choose a renderer
 
 | Renderer | What it does today |
 | --- | --- |
-| Three.js | Draws the interactive browser scenes in Rumoca Sim. The viewer resolves scene assets and applies the published poses to meshes. Camera controls, audio playback, and browser input live in the host. |
+| Three.js | Draws the interactive browser scenes in Rumoca Lab. The viewer resolves scene assets and applies the published poses to meshes. Camera controls, audio playback, and browser input live in the host. |
 | Bevy | Draws a native desktop scene. The FMI sample shows the root poses as markers, and the AgiBot City sample binds an articulated rig to the walking runner. |
 | Modelica (WebGPU) | Uses a Rumoca-generated fragment shader to shade live meshes. Ocean uses it for AgiBot, the boardwalk, and island meshes. The preview also uses the host to load assets and draw Ocean water, sky, and other effects. |
 
@@ -136,6 +153,11 @@ independently.
 
 ### Preview render methods
 
+The Lab session loads the Three.js library and its WebGL materials when you
+select Three.js. Modelica raster, Modelica ray tracing and Bevy can start
+without either download. Camera controls, lighting inputs and the simulation
+frame stay shared when you change the renderer.
+
 The Ocean preview exposes **Rendering method** when **Modelica (WebGPU)**
 is selected and the preview server has a compiled ray shader. **Rasterization**
 is the default. The ray-tracing preview uses the visible scene triangles for
@@ -148,13 +170,44 @@ resolution. Medium and Low trace at 70% and 45% of that size on each axis.
 
 Compile `Rumoca.Rendering.RayTriangle` with the callable WGSL target and give
 the generated file to `serve-ocean-preview.mjs --modelica-ray-shader`.
-Stage the callable `Rumoca.Rendering.OceanCausticRay` output as
-`modelica-render/caustics.wgsl` under the server's preview data directory.
+The generated ray shader includes the solar refraction and focusing equations
+from `Rumoca.Rendering.RayCaustics`.
 For the Empty World and Defender preview, compile
 `Rumoca.Rendering.ViewportVertex` with the same target and pass
 `--modelica-vertex-shader`. Selecting Modelica there loads the real Defender
 asset and renders the ECS poses without loading Three.js. Changing the
 renderer on that preview reloads the page.
+
+### Run a renderer independently
+
+`Rumoca.Rendering.Software.Frame` renders an articulated body and a ground
+plane from a committed ECS frame. Export a standalone FMI 3 source FMU from
+the repository root with
+
+```bash
+src=modelica/Rumoca/Rendering/Software.mo
+rumoca compile "$src" --source-root "$src" \
+  --model Rumoca.Rendering.Software.Frame --target fmi3 --output target/frame
+```
+
+Set the `linkPose`, `radius`, `color` and `planeHeight` inputs together.
+Each link pose contains east, north and up in meters followed by the
+scalar-first quaternion. A zero radius hides a link. For Co-Simulation,
+advance once per frame and read `rgb[height,width,3]` in linear light.
+The default image is 40 × 30 pixels with seven links. The
+`Rumoca.Rendering.Examples.Frame` scene feeds the same image function
+directly from the Render system.
+
+For the interactive Lab renderer, build the WebGPU shaders independently with
+
+```bash
+cargo lab-codegen --renderer-only --output target/renderer
+```
+
+The WGSL files are in `target/renderer/packages/lab/generated/shaders/`.
+This build skips the Three.js stages, browser scripts, audio and asset
+generation. Lab still binds the camera, mesh and texture buffers and submits
+the GPU passes. The software FMU covers the reference scene only.
 
 The offline `Rumoca.Rendering.Examples.PathFrame` model publishes a linear RGB
 array and lets callers choose the sample count and bounce limit. Its sphere
@@ -164,15 +217,20 @@ smooth coverage model for fitting an ellipsoid from orthographic masks.
 `Examples.OccludingPanel` publishes box-filtered RGB and its derivative as a
 straight foreground boundary moves across the image.
 
-The shader target in `Rumoca.Rendering.Resources/Targets/wgsl-function`
-exports the checked stateless computation and named slots. Compile
-`Rumoca.Rendering.Surface`, `Rumoca.Rendering.OceanEnvironment` and
-`Rumoca.Rendering.OceanReflection` with that target. Pass the WGSL files
-to the preview server with `--modelica-shader`, `--modelica-ocean-shader` and
-`--modelica-water-optics`, respectively.
-Stage the callable `Rumoca.Rendering.OceanSky` output as
-`modelica-render/sky.wgsl` under the same preview data directory. Both
-Modelica rendering methods use it for the sun disk and clear sky.
+Edit a material in `modelica/Rumoca/Rendering` and run `cargo lab-codegen`.
+For example, changing `ReflectedSurface.mo` updates sky reflections in the
+WebGPU raster and ray passes and the native Bevy raster pass. Rumoca lowers
+the equations to Solve IR. The `wgsl-function` and `material-plan` targets in
+`crates/rumoca-lab-codegen/targets` emit the checked assignments as WGSL
+functions. The rendering templates bind those functions to vertex inputs,
+buffers, texture samples and draw entry points. Three.js uses its own WebGL
+bindings in `crates/rumoca-adapter-threejs/templates`.
+
+Pass `packages/lab/generated/shaders/surface.wgsl`
+and `packages/lab/generated/shaders/OceanView.wgsl` to the preview server
+with `--modelica-shader` and `--modelica-ocean-shader`, respectively.
+Both rendering methods use `Rumoca.Rendering.OceanSky` for the sun disk and
+clear sky and `Rumoca.Rendering.OceanReflection` for reflection weights.
 
 The library also includes small image formation examples in
 `Rumoca.Rendering`. These use primitive geometry and Modelica equations to

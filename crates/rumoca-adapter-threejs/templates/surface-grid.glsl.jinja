@@ -1,0 +1,110 @@
+{% if stage=="meshMorph" %}
+{{ TileVertex }}
+attribute vec2 waterLevel;
+vec2 waterVertex(vec2 point,vec2 center){
+  return earthTileVertex(point.x,point.y,center.x,center.y,waterLevel.x,waterLevel.y).xy;
+}
+{% elif stage=="foam" %}
+{{ LaceGrain }}
+{{ LaceNetwork }}
+{{ LaceCoverage }}
+{{ BreakerResidue }}
+float lace(vec2 point,float strength){
+  vec2 uv=earthLaceGrain(point.x,point.y).xy;
+  vec4 grain=texture2D(foamTexture,uv);
+  vec2 address=earthLaceNetwork(uv.x,uv.y,grain.g,grain.b).xy;
+  return earthLaceCoverage(grain.b,texture2D(swimmerFoam,address).r,strength).x;
+}
+float breakers(float depth,float crest,float windSpeed,vec2 point){
+  vec2 p=point-swellCenter;
+  vec3 wash=earthBreakerResidue(p.x,p.y,depth,windSpeed,swell.x,swell.y,swell.z,swell.w).xyz;
+  return lace(swellCenter+wash.xy,wash.z);
+}
+{% elif stage=="waveLight" %}
+{{ RefractedEntry }}
+uniform sampler2D whitecapMap;
+uniform vec3 whitecapBounds;
+uniform vec4 swell;
+uniform vec2 swellCenter;
+vec2 lightEntry(vec2 entry,float depthBelow){
+  vec2 uv=foamPatchUV(entry-whitecapBounds.xy);
+  vec2 slopes=textureLod(whitecapMap,uv,1.).ba;
+  vec2 p=entry-swellCenter;
+  return swellCenter+earthRefractedEntry(p.x,p.y,depthBelow,swell.x,swell.y,swell.z,swell.w,
+    uv.x,uv.y,whitecapBounds.z,slopes.x,slopes.y).xy;
+}
+{% elif stage=="facetNoise" or stage=="ripples" %}
+{{ FacetSeed }}
+{{ FacetLattice }}
+{{ FacetBlend }}
+vec2 facetSeed(vec2 cell){
+  return earthFacetSeed(cell.x,cell.y).xy;
+}
+vec2 facetNoise(vec2 p){
+  earthFacetLatticeResult cell=earthFacetLattice(p.x,p.y);
+  vec2 a=facetSeed(vec2(cell.ax,cell.ay));
+  vec2 b=facetSeed(vec2(cell.bx,cell.by));
+  vec2 c=facetSeed(vec2(cell.cx,cell.cy));
+  return earthFacetBlend(a.x,a.y,b.x,b.y,c.x,c.y,cell.wa,cell.wb,cell.wc).xy;
+}
+{% if stage=="ripples" %}
+{{ RippleAdvection }}
+{{ RippleWarp }}
+{{ RippleOctave }}
+{{ RippleSample }}
+{{ RippleSlope }}
+vec2 windFacets(vec2 p,float speed){
+  vec4 frame=earthRippleAdvection(p.x,p.y,referenceWind,tm);
+  vec2 dx=dFdx(frame.xy),dy=dFdy(frame.xy);
+  vec2 warp=facetNoise(frame.zw);
+  vec4 start=earthRippleWarp(frame.x,frame.y,warp.x,warp.y,dx.x,dx.y,dy.x,dy.y);
+  vec2 q=start.xy,slope=vec2(0.);
+  float scale=start.w,weight=1.;
+  for(int i=0;i<4;i++){
+    earthRippleOctaveResult band=earthRippleOctave(q.x,q.y,scale,weight,start.z);
+    if(band.gain>0.){
+      vec2 value=facetNoise(vec2(band.u,band.v));
+      slope=earthRippleSample(slope.x,slope.y,value.x,value.y,band.gain).xy;
+    }
+    q=vec2(band.nextX,band.nextY);
+    scale=band.nextScale;
+    weight=band.nextWeight;
+  }
+  return earthRippleSlope(slope.x,slope.y,speed).xy;
+}
+{% endif %}
+{% elif stage=="waterOpticsGLSL" %}
+{{ Dielectric }}
+{{ SunGlint }}
+#define waterIOR (earthDielectric(1.,1.).y)
+float dielectricFresnel(float cosine,float eta){
+  return earthDielectric(cosine,eta).x;
+}
+float sunReflection(vec3 n,vec3 eye,float slopeVariance){
+  return earthSunGlint(n.x,n.y,n.z,eye.x,eye.y,eye.z,sunDir.x,sunDir.y,sunDir.z,slopeVariance).x;
+}
+{% elif stage=="sunShadow" %}
+varying float directSun;
+#if OCEAN_DETAIL >= 2
+#include <packing>
+uniform sampler2D harborDepth;
+uniform mat4 harborLight;
+uniform float shadowTexel;
+{{ HarborFootprint }}
+{{ HarborSample }}
+{{ HarborCompare }}
+{{ HarborVisibility }}
+float sunVisibility(vec3 point){
+  vec3 q=(harborLight*vec4(point,1.)).xyz;
+  vec3 tap=earthHarborFootprint(q.x,q.y,q.z,shadowTexel).xyz;
+  if(tap.y<=0.)return 1.;
+  float total=0.;
+  for(int i=-1;i<=1;++i)for(int j=-1;j<=1;++j){
+    vec2 uv=earthHarborSample(q.x,q.y,tap.z,float(i),float(j)).xy;
+    float blocker=unpackRGBAToDepth(texture2D(harborDepth,uv));
+    total+=earthHarborCompare(tap.x,blocker).x;
+  }
+  return earthHarborVisibility(tap.y,total).x;
+}
+#endif
+{% endif %}

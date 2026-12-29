@@ -57,6 +57,21 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     end for;
   end HalfTurnResidue;
 
+  model CenteredBody "A moving mass at the origin gives the same acceleration as a one-body tree"
+    import Body = Rumoca.MultiBodyLie.ArticulatedBody;
+    constant Real tensor[3,3]=[1.17,.03,-.21;.03,1.58,.11;-.21,.11,1.23];
+    parameter Real factor[2,6]=Body.centralInertia(tensor);
+    Real mass=2.1-.3*time;
+    Real speed[6]={-.7,time,.19,.4,-.5,sin(time)};
+    Real effort[6]={.23,-.3,.45,-.6,.5,.8};
+    Real gravity[3]={-.3,.1,-9.79};
+    Real direct[6]=Body.centeredAcceleration(speed,mass,factor,gravity,effort);
+    Real tree[6]=Body.acceleration({0},zeros(0,3),zeros(0,3,3),zeros(0,3),zeros(0),
+      speed,{Rumoca.MultiBodyLie.Math.spatialInertia(mass,zeros(3),tensor)},zeros(0),gravity,effort);
+  equation
+    assert(max(abs(direct-tree))<1e-12,"The centered solve must retain the fully coupled inertia tensor");
+  end CenteredBody;
+
   model FloatingTree "Math.floatingTreeDynamics agrees with the articulated-body components"
     parameter Real g(unit = "m/s2")=9.80665;
     parameter Real n[3]={0.2,-1,0.3};
@@ -554,6 +569,7 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     FreeFall none(gravityType=MultiBodyLie.Types.GravityTypes.NoGravity);
     HalfTurnResidue residue;
     FloatingTree tree;
+    CenteredBody centered;
     SparseTreeInertia sparseInertia;
     DampedFloatingStep floatingStep;
     GroundSphere sphere;

@@ -31,15 +31,21 @@ fn joint_mount_torque_controller_and_ideal_imu_are_imported() -> Result<()> {
     assert_eq!(pkg.report.command_joints, ["elbow"]);
     assert_eq!(pkg.report.sensor_channels.len(), 2);
     assert_eq!(pkg.report.sensor_channels[1].first, 4);
+    let (ports, internal) = pkg
+        .source
+        .split_once("  protected\n")
+        .expect("robot internals");
     for expected in [
         "imuCount=1",
         "imuOffset={{0.25,0.0,0.05}}",
-        "SampledJointDrive",
-        "kp=12.0,ki=0.5,kd=0.7",
-        "command[1]={0.3}",
+        "input Real command[1]={0.3}",
+        "output Real sensorData[6]",
     ] {
-        assert!(pkg.source.contains(expected), "missing {expected}");
+        assert!(ports.contains(expected), "missing {expected}");
     }
+    assert!(internal.contains("Robotics.SampledJointDrive drive1("));
+    assert!(internal.contains("kp=12.0,ki=0.5,kd=0.7"));
+    assert!(internal.contains("Robotics.TreeSensors sensors("));
     Ok(())
 }
 

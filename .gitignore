@@ -43,9 +43,10 @@ msl
 !packages/rumoca-web/viz/*.html
 !packages/model-browser/reference.html
 # The simulation viewer's pages and markup are source.
-!packages/sim/*.html
-!packages/sim/viewer/**/*.html
-!modelica/GeneralRelativity/Visualization/threejs/index.html
+!packages/lab/*.html
+!packages/lab/viewer/**/*.html
+!packages/lab/authoring/Entities/Actor/Preview/pedestrian.html
+!examples/general_relativity/threejs/index.html
 .rumoca
 !examples/.rumoca/
 !examples/.rumoca/**
@@ -77,7 +78,8 @@ crates/*/proptest-regressions/
 
 # rustc internal-compiler-error dumps (written on a crash, never source)
 rustc-ice-*.txt
-packages/sim/node_modules
+packages/lab/node_modules
+packages/lab/authoring/speech/node_modules
 packages/asset-site/node_modules
 packages/asset-site/dist
 packages/asset-site/dist.manifest.json
@@ -85,3 +87,76 @@ packages/asset-site/dist.manifest.json
 # Local notebook builds and products cached by the compiler
 .jupyterlite.doit.db*
 .rumoca-products/
+
+# Host builds compile Modelica into Cargo OUT_DIR or local web assets.
+/crates/rumoca-lab/src/**/generated/
+/crates/rumoca-lab/src/**/generated.rs
+/crates/rumoca-lab-bevy/src/desktop/launch/menu/generated.rs
+/crates/rumoca-lab-bevy/src/beam_sample.rs
+/modelica/Rumoca/Rendering/Resources/Generated/
+/packages/lab/generated/shaders/
+/packages/lab/generated/pilot-dialog.json
+/packages/lab/authoring/generated/
+/packages/lab/viewer/generated/
+/packages/lab/viewer/ground-lights/*.bin
+/packages/lab/viewer/index.html
+/packages/lab/viewer/gui-actions.mjs
+/packages/lab/viewer/gui-charts.mjs
+/packages/lab/viewer/gui-*-deck.mjs
+/packages/lab/viewer/gui-launcher.mjs
+/packages/lab/viewer/vehicle-beams.json
+/packages/lab/viewer/vehicle-volumes.json
+/packages/lab/viewer/earth-sites.json
+/packages/lab/viewer/level-of-detail.mjs
+/packages/lab/viewer/agibot-visor.mjs
+/packages/lab/viewer/carry/replay-audio.mjs
+/packages/model-browser/gui-browser.mjs
+
+# Standard Pack meshes built from editable scenes and procedural sources.
+/modelica/packs/RumPakStd/Entities/Hobie16/Resources/Visualization/hobie-rigged.glb
+/modelica/packs/RumPakStd/Entities/PilothouseSloop/Resources/Visualization/PilothouseSloop.glb
+/modelica/packs/RumPakStd/Entities/BoschMicFusion9000/Resources/Visualization/BoschMicFusion9000.glb
+/modelica/packs/RumPakStd/Entities/RealSenseD415/Resources/Visualization/RealSenseD415.glb
+/modelica/packs/RumPakStd/Entities/RealSenseD435/Resources/Visualization/RealSenseD435.glb
+/modelica/packs/RumPakStd/Entities/RealSenseD457/Resources/Visualization/RealSenseD457.glb
+/modelica/packs/RumPakStd/Entities/LivoxMid360/Resources/Visualization/LivoxMid360.glb
+/modelica/packs/RumPakStd/Worlds/AucklandTwistedWindTunnel/Resources/Visualization/AucklandTwistedWindTunnel.glb
+/modelica/packs/RumPakStd/Worlds/IihrWaveBasin/Resources/Visualization/IihrWaveBasin.glb
+/modelica/packs/RumPakStd/Worlds/PurdueAirport/Resources/Visualization/PurdueAirport.glb
+/modelica/packs/*/Worlds/*/Resources/Visualization/chart.png
+/modelica/packs/*/Worlds/*/Resources/Visualization/chart.jpg
+/modelica/packs/RumPakStd/Entities/AgibotA3Ultra/Resources/Visualization/A3Walking.glb
+/modelica/packs/RumPakStd/Entities/Cubs2/Resources/Visualization/Cubs2.glb
+/modelica/packs/RumPakStd/Entities/Rdd2/Resources/Visualization/rdd2.glb
+/modelica/packs/RumPakStd/Entities/SeaRaySundancer320/Resources/Visualization/sundancer-320.glb
+/modelica/packs/RumPakStd/Entities/Resources/Visualization/Buoy/Buoy.glb
+/modelica/packs/RumPakStd/Entities/F16/Resources/Visualization/F16.glb
+/modelica/packs/RumPakStd/Entities/F16/Resources/Visualization/F16-game.glb
+
+# Sky assets packed from the Hipparcos measurements and NASA atlas.
+/modelica/packs/RumPakStd/Resources/Astronomy/hipparcos.bin
+/modelica/packs/RumPakStd/Resources/Astronomy/starmap.png
+
+# Pack waveforms and editable airframe copies are built locally.
+/modelica/packs/RumPakStd/Entities/F16/Resources/Audio/com2-*.opus
+/modelica/packs/RumPakStd/Entities/F16/Resources/Audio/alert-*.opus
+/modelica/packs/RumPakStd/Entities/F16/Resources/Audio/engine-*.opus
+/modelica/packs/RumPakStd/Resources/Audio/Effects/alert-*.opus
+/modelica/packs/RumPakStd/Entities/F16/Resources/Audio/cabin-hit.wav
+/modelica/packs/RumPakStd/Entities/F16/Resources/Audio/cabin-launch.wav
+/modelica/packs/RumPakStd/Entities/F16/Resources/Audio/tracking.wav
+/modelica/packs/RumPakStd/Entities/F16/Resources/Audio/lock.wav
+/modelica/packs/RumPakStd/Entities/F16/Resources/Audio/incoming.wav
+/modelica/packs/RumPakStd/Entities/F16/Resources/Audio/chaff.wav
+/modelica/packs/RumPakStd/Entities/F16/Resources/Audio/flares.wav
+/modelica/packs/RumPakStd/Resources/Audio/Effects/gear-pump.wav
+/modelica/packs/RumPakStd/Resources/Audio/Effects/gear-lock.wav
+/modelica/packs/RumPakStd/Resources/Audio/Effects/impact.wav
+/modelica/packs/RumPakStd/Resources/Audio/Effects/shoe-step.wav
+/modelica/packs/RumPakStd/Resources/Audio/Effects/robot-step.wav
+/modelica/packs/RumPakStd/Resources/Audio/Effects/multirotor.wav
+/modelica/packs/RumPakStd/Resources/Audio/Effects/propeller.wav
+/modelica/packs/RumPakStd/Resources/Audio/Effects/servo.wav
+/modelica/packs/RumPakStd/Resources/Audio/Effects/swim-flow.wav
+/modelica/packs/RumPakStd/Resources/Audio/Effects/thruster.wav
+/modelica/packs/RumPakStd/Entities/F16/Resources/Source/F16.blend

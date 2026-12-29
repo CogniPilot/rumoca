@@ -1,0 +1,7 @@
+{
+  "name": "Rumoca Lab",
+  "short_name": "Rumoca Lab",
+  "start_url": "./",
+  "display": "standalone",
+  "icons": [{"src": "./favicon.svg?rumoca", "sizes": "any", "type": "image/svg+xml"}]
+}

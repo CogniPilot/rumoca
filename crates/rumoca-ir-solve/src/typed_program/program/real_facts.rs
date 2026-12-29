@@ -427,7 +427,6 @@ impl<'p> Walk<'p> {
     /// The element sources of a reshaping or assembling operation.
     fn sources(&self, operation: &SolveOperation) -> Option<(SolveRegisterId, Vec<Source>)> {
         use SolveOperation as O;
-        let parts = |operands: &[SolveRegisterId], axis| self.parts(operands, axis);
         let (destination, sources) = match operation {
             O::Transpose {
                 destination,
@@ -452,19 +451,18 @@ impl<'p> Walk<'p> {
             O::ConstructAggregate {
                 destination,
                 elements,
-            } => (*destination, shape::aggregate(parts(elements, None))),
+            } => (
+                *destination,
+                shape::aggregate(elements.iter().map(|&id| (id, self.count(id)))),
+            ),
             O::Concatenate {
                 destination,
                 axis,
                 operands,
-            } => {
-                let axis = *axis as usize;
-                let parts = parts(operands, Some(axis));
-                (
-                    *destination,
-                    shape::concatenate(self.dimensions(*destination), axis, &parts)?,
-                )
-            }
+            } => (
+                *destination,
+                shape::concatenate(self.types, *destination, *axis as usize, operands)?,
+            ),
             O::ProjectElement {
                 destination,
                 aggregate,
@@ -508,22 +506,6 @@ impl<'p> Walk<'p> {
             _ => return None,
         };
         Some((destination, sources))
-    }
-
-    /// Each operand with its extent along `axis`, or its element count.
-    fn parts(
-        &self,
-        operands: &[SolveRegisterId],
-        axis: Option<usize>,
-    ) -> Vec<(SolveRegisterId, usize)> {
-        let extent = |operand: SolveRegisterId| match axis {
-            Some(axis) => self.dimensions(operand).get(axis).copied().unwrap_or(1) as usize,
-            None => self.count(operand),
-        };
-        operands
-            .iter()
-            .map(|&operand| (operand, extent(operand)))
-            .collect()
     }
 
     fn source(&self, source: Option<&Source>) -> SolveRealFact {

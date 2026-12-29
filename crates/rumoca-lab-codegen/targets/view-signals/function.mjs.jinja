@@ -1,0 +1,30 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{%- set algebraic = solve_blocks.continuous.algebraic_assignments %}
+{%- if not algebraic or algebraic.scalar_plan.programs | length == 0 %}
+{{ fail("Presentation signals require scalar algebraic feedthrough") }}
+{%- endif %}
+// Generated from {{ model_name }}. Rebuild with cargo lab-codegen.
+const {min,max,sqrt,abs,sin,cos,exp,atan2,floor} = Math;
+const select=(a,b,useB)=>useB?b:a;
+export function evaluate(inputs) {
+  const p=[], y=[];
+{%- for name,slot in solve.layout.bindings | dictsort %}
+{%- if slot.P is defined %}
+  p[{{ slot.P.index }}] = inputs["{{ name }}"];
+{%- endif %}
+{%- endfor %}
+{%- set cfg = {"time": "inputs.clockSeconds", "y": "y[{}]", "p": "p[{}]"} %}
+{%- for program in algebraic.scalar_plan.programs %}
+{%- set ops = algebraic.fallback_programs[loop.index0] %}
+{%- for target in program.output_indices %}
+  y[{{ target }}] = {{ render_solve_row_output_wgsl(ops, loop.index0, cfg) | replace("rumoca_real_min(", "min(") | replace("rumoca_real_max(", "max(") }};
+{%- endfor %}
+{%- endfor %}
+  return {
+{%- for name,slot in solve.layout.bindings | dictsort %}
+{%- if slot.Y is defined %}
+    "{{ name }}": y[{{ slot.Y.index }}],
+{%- endif %}
+{%- endfor %}
+  };
+}

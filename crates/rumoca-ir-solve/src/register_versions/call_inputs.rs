@@ -108,6 +108,33 @@ struct Candidate {
 }
 
 impl Candidate {
+    // Adjacent inputs can share one compact load. The register version
+    // proof below still has to establish the producer of the entire slice.
+    fn staged(
+        staged: &BTreeMap<u32, (usize, BorrowedCallInput)>,
+        call: usize,
+        register: u32,
+        count: usize,
+    ) -> Option<Self> {
+        let (&base, &(load, input)) = staged.range(..=register).next_back()?;
+        let offset = (register - base) as usize;
+        if count == 0 || offset.checked_add(count)? > input.count {
+            return None;
+        }
+        let start = input.start.checked_add(offset)?;
+        start.checked_add(count)?;
+        Some(Self {
+            call,
+            load,
+            register: register as usize,
+            input: BorrowedCallInput {
+                source: input.source,
+                start,
+                count,
+            },
+        })
+    }
+
     fn is_current(self, versions: &RegisterVersionProgram) -> bool {
         let range = self.register..self.register + self.input.count;
         versions.operations()[self.call]
@@ -133,20 +160,13 @@ fn candidates(program: &[LinearOp], matrices: bool) -> BTreeMap<usize, Vec<Optio
                     .iter()
                     .zip(site.inputs())
                     .map(|(&register, ty)| {
-                        let &(load, input) = staged.get(&register)?;
                         let distinct = input_starts
                             .iter()
                             .filter(|&&start| start == register)
                             .count()
                             == 1;
-                        (distinct && input.count == ty.scalar_count() as usize).then_some(
-                            Candidate {
-                                call: index,
-                                load,
-                                register: register as usize,
-                                input,
-                            },
-                        )
+                        Candidate::staged(&staged, index, register, ty.scalar_count() as usize)
+                            .filter(|_| distinct)
                     })
                     .collect();
                 if args.iter().any(Option::is_some) {
@@ -166,15 +186,8 @@ fn candidates(program: &[LinearOp], matrices: bool) -> BTreeMap<usize, Vec<Optio
                     (*lhs_start, rows.checked_mul(*inner)),
                     (*rhs_start, inner.checked_mul(*columns)),
                 ];
-                let args = operands.map(|(register, count)| {
-                    let &(load, input) = staged.get(&register)?;
-                    (Some(input.count) == count).then_some(Candidate {
-                        call: index,
-                        load,
-                        register: register as usize,
-                        input,
-                    })
-                });
+                let args = operands
+                    .map(|(register, count)| Candidate::staged(&staged, index, register, count?));
                 if args.iter().all(Option::is_some) {
                     result.insert(index, Vec::from(args));
                 }
@@ -315,6 +328,86 @@ mod tests {
             assert!(plan.arguments(2).is_none());
             assert!(!plan.skips(0));
         }
+    }
+
+    #[test]
+    fn a_compacted_load_supplies_both_matrix_slices_until_another_reader_needs_it() {
+        let mut program = vec![
+            load(4, 3072),
+            LinearOp::MatrixMultiply {
+                dst_start: 3076,
+                lhs_start: 4,
+                rhs_start: 2052,
+                rows: 2,
+                inner: 1024,
+                columns: 1,
+                lanes: 1,
+            },
+            LinearOp::StoreOutputRange {
+                start: 3076,
+                count: 2,
+                stride: 1,
+            },
+        ];
+        let plan = BorrowedCallInputs::derive_matrices(&program);
+        assert!(plan.skips(0));
+        assert_eq!(
+            plan.arguments(1).unwrap(),
+            [
+                Some(BorrowedCallInput {
+                    source: TensorInputKind::P,
+                    start: 12,
+                    count: 2048,
+                }),
+                Some(BorrowedCallInput {
+                    source: TensorInputKind::P,
+                    start: 2060,
+                    count: 1024,
+                }),
+            ]
+        );
+        program.push(LinearOp::StoreOutput { src: 2052 });
+        let plan = BorrowedCallInputs::derive_matrices(&program);
+        assert!(!plan.skips(0));
+        assert!(plan.arguments(1).is_none());
+    }
+
+    #[test]
+    fn a_call_borrows_only_the_uninterrupted_live_slice_of_a_larger_load() {
+        let mut program = fixture();
+        program[0] = LinearOp::TensorLoad {
+            input: TensorInputKind::Y,
+            input_start: 19,
+            dst_start: 0,
+            count: 5,
+            seed_start: None,
+            lanes: 1,
+        };
+        let LinearOp::PureCall {
+            input_starts,
+            dst_start,
+            ..
+        } = &mut program[1]
+        else {
+            unreachable!()
+        };
+        input_starts[0] = 2;
+        *dst_start = 5;
+        program[2] = LinearOp::StoreOutput { src: 5 };
+        let plan = BorrowedCallInputs::derive(&program);
+        assert!(plan.skips(0));
+        assert_eq!(
+            plan.arguments(1).unwrap(),
+            [Some(BorrowedCallInput {
+                source: TensorInputKind::Y,
+                start: 21,
+                count: 3,
+            })]
+        );
+        program.insert(1, LinearOp::LoadY { dst: 3, index: 7 });
+        let plan = BorrowedCallInputs::derive(&program);
+        assert!(!plan.skips(0));
+        assert!(plan.arguments(2).is_none());
     }
 
     #[test]

@@ -1,5 +1,6 @@
 seaDensity
 SpectralSea
+windCellValue
 sampleWind
 WindAdvection
 MarineWind
@@ -7,6 +8,7 @@ WindProbe
 HullWindage
 MooringLoads
 HullWake
+hullSource
 WakeSpectrum
 WaterColumn
 BowWavePatch
@@ -14,9 +16,14 @@ SwimmerWake
 SurfaceSpray
 WaveImpacts
 Current
+periodicAxis
 elevationAt
+packedElevation
+nearHullElevation
+localWaveElevation
 SurfaceHullWake
 Seawater
 CurrentCondition
 HarborWater
+SpectralSurface
 seaHeight

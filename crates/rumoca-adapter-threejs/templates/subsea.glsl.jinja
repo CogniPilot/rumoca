@@ -1,0 +1,59 @@
+{% if stage=="bind" %}
+export function bindSubseaWindow(shader) {
+  shader.fragmentShader=SubseaWindow+shader.fragmentShader.replace('#include <opaque_fragment>',SubseaWindowOutput);
+}
+{% elif stage=="SubseaWindow" %}
+{{ WindowAlpha }}
+{% elif stage=="SubseaWindowOutput" %}
+diffuseColor.a=evWindowAlpha(diffuseColor.a,dot(normal,normalize(vViewPosition))).x;
+#include <opaque_fragment>
+{% elif stage=="BubbleVertexStage" or stage=="SiltVertexStage" %}
+uniform float ambientLight,pixels;
+uniform vec2 beam[2];
+uniform vec3 lampPosition[2],lampDirection[2];
+varying float brightness;
+{{ ParticleLamp }}
+float lamp(int i,vec3 point){
+  vec3 p=lampPosition[i],d=lampDirection[i];
+  return evParticleLamp(point.x,point.y,point.z,p.x,p.y,p.z,d.x,d.y,d.z,beam[i].x,beam[i].y).x;
+}
+{% if stage=="BubbleVertexStage" %}
+attribute float strength;
+uniform float viewportHeight;
+{{ BubblePoint }}
+void main(){
+  vec4 eye=modelViewMatrix*vec4(position,1.);
+  vec3 p=(modelMatrix*vec4(position,1.)).xyz;
+  vec2 point=evBubblePoint(strength,eye.z,pixels,viewportHeight,projectionMatrix[1][1],
+    ambientLight,lamp(0,p),lamp(1,p)).xy;
+  gl_Position=projectionMatrix*eye;
+  gl_PointSize=point.x;
+  brightness=point.y;
+}
+{% else %}
+attribute float grain;
+uniform float surface,time;
+{{ SiltPoint }}
+void main(){
+  vec2 point=evSiltPoint(grain,position.x,position.y,position.z,cameraPosition.x,cameraPosition.y,
+    cameraPosition.z,surface,time,pixels,ambientLight,lamp(0,position),lamp(1,position)).xy;
+  gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
+  gl_PointSize=point.x;
+  brightness=point.y;
+}
+{% endif %}
+{% elif stage=="BubbleFragmentStage" %}
+varying float brightness;
+{{ BubblePixel }}
+void main(){
+  vec4 color=evBubblePixel(gl_PointCoord.x,gl_PointCoord.y,brightness);
+  if(color.a<=0.)discard;
+  gl_FragColor=color;
+}
+{% elif stage=="SiltFragmentStage" %}
+varying float brightness;
+{{ SiltPixel }}
+void main(){
+  gl_FragColor=evSiltPixel(gl_PointCoord.x,gl_PointCoord.y,brightness);
+}
+{% endif %}

@@ -174,6 +174,7 @@ fn define_math(linker: &mut Linker<()>, module: &Module) {
         }
         match name {
             "pow" => linker.func_wrap("env", name, |x: f64, y: f64| x.powf(y)),
+            "fma" => linker.func_wrap("env", name, f64::mul_add),
             "atan2" => linker.func_wrap("env", name, |y: f64, x: f64| y.atan2(x)),
             _ => {
                 let unary: fn(f64) -> f64 = match name {

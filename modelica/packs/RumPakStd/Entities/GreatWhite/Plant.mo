@@ -217,7 +217,7 @@ equation
   (tailX,tailY)=Rumoca.Marine.Hydrodynamics.oscillatingFoilForce(tailAlong,lateral,x[8],tailArea,tailWet);
   tailThrust=tailX;
   der(x[6])=x[7];
-  hingeLoad=peduncleTorque+tailDX*tailX+tailDY*tailY+sternDX*sternFx+sternDY*sternFy-580*x[6]-95*x[7]
+  hingeLoad=ground[6]+peduncleTorque+tailDX*tailX+tailDY*tailY+sternDX*sternFx+sternDY*sternFy-580*x[6]-95*x[7]
     -recruit*30000*(max(0,x[6]-.87)-max(0,-.87-x[6]))
     +.5*lockedInertia[6]*x[9]^2-.5*lockedInertia[8]*x[7]^2;
   der(x[7])=(effectiveYaw*hingeLoad-lockedInertia[4]*yawLoad)/determinant;

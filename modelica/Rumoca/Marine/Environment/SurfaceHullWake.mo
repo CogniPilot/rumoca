@@ -1,5 +1,6 @@
 within Rumoca.Marine.Environment;
 model SurfaceHullWake "Shared bow pressure, spray sources, and stern foam outside a vessel plant"
+  constant Real interval(unit="s")=.1 "Time between two adjacent trail samples";
   parameter Real stations[7],halfBeam[7];
   input Real speed[2],strips[12,3],pose[6],drift[2],sternArea,sternDraft,diskInduction,surfaceAccess,omitWake;
   discrete output Real sources[14,6](each start=0,each fixed=true),velocity[2](each start=0,each fixed=true);
@@ -22,14 +23,14 @@ model SurfaceHullWake "Shared bow pressure, spray sources, and stern foam outsid
     for i in 2:44 loop
       oldWidth:=previous[i-1,4];
       // Lateral diffusion broadens the band as bubbles are lost to degassing.
-      width:=sqrt(oldWidth^2+2*.24*.1);
-      coverage:=previous[i-1,3]*exp(-.1/2.3)*oldWidth/width;
+      width:=sqrt(oldWidth^2+2*.24*interval);
+      coverage:=previous[i-1,3]*exp(-interval/2.3)*oldWidth/width;
       trail[i,:]:={previous[i-1,1],previous[i-1,2],coverage,width};
     end for;
   end aeratedWake;
 
 equation
-  when sample(0,.1) then
+  when sample(0,interval) then
     velocity=if omitWake<.5 then speed else zeros(2);
     frame={pose[1],pose[2],cos(pose[6]),sin(pose[6])};
     sources=if omitWake<.5 then BowWavePatch.hullSources(velocity,BowWavePatch.localStrips(strips,frame),

@@ -4,23 +4,14 @@
 //! Use two trusted fit.cubins built by `cargo xtask verify cuda-action-targets`
 //! with `--stage regression` and matching Modelica operators. The reference
 //! only needs the original saved-slope and input replay entries.
-//! Run with both environment variables set using
-//! `cargo test -p rumoca-exec-cuda --example g1_adjoint normalized_kernels_match_original_bits -- --ignored`.
+//! Run `g1_adjoint reference.cubin --compare-normalized candidate.cubin`.
 
 use super::{A, BLOCK, Pool, Ptr, Result, U, channel_chains};
 use crate::g1_sensitivity::cycle::verify_layout;
 use rumoca_exec_cuda::{CUmodule, CUstream, CudaDriver};
-use std::{env, path::Path};
+use std::{ffi::OsString, path::Path};
 
 const STATE: usize = 24;
-
-fn load(driver: &CudaDriver, variable: &str) -> Result<CUmodule> {
-    let path =
-        env::var_os(variable).ok_or_else(|| format!("set {variable} to a trusted fit.cubin"))?;
-    let module = driver.load_cubin(Path::new(&path))?;
-    verify_layout(driver, module, "rmc_policy_layout", &[7, 2, STATE])?;
-    Ok(module)
-}
 
 // Include cancellation, negative zero and large finite mixed-sign channels.
 fn bits(index: u32, salt: u32) -> u16 {
@@ -174,31 +165,35 @@ fn run(
     Ok(out)
 }
 
-#[test]
-#[ignore = "requires CUDA and RUMOCA_FIT_REFERENCE and RUMOCA_FIT_CANDIDATE cubins"]
-fn normalized_kernels_match_original_bits() -> Result<()> {
-    let driver = CudaDriver::new()?;
-    driver.in_context(|| {
-        let reference = load(&driver, "RUMOCA_FIT_REFERENCE")?;
-        let candidate = load(&driver, "RUMOCA_FIT_CANDIDATE")?;
-        if !driver.has_function(candidate, "fit_hidden_product_chains")? {
-            return Err("candidate module lacks normalized product replay".into());
-        }
-        let widths = [
-            1, 17, 127, 128, 129, 255, 256, 257, 511, 512, 513, 786, 918, 957, 1023, 1024, 1025,
-            2047, 2048,
-        ];
-        let boundary = [(24, 128), (24, 256), (4096, 128), (4096, 256)];
-        let mut bytes = 0;
-        for (rows, width) in widths.into_iter().map(|w| (517, w)).chain(boundary) {
-            bytes += compare(&driver, reference, candidate, rows, width)?;
-        }
-        println!(
-            "{} shapes, {bytes} exact bytes",
-            widths.len() + boundary.len()
-        );
-        Ok(())
-    })
+pub(crate) fn check(
+    driver: &CudaDriver,
+    reference: CUmodule,
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<()> {
+    let path = args.next().ok_or("missing candidate fit.cubin")?;
+    if args.next().is_some() {
+        return Err("expected one candidate fit.cubin".into());
+    }
+    verify_layout(driver, reference, "rmc_policy_layout", &[7, 2, STATE])?;
+    let candidate = driver.load_cubin(Path::new(&path))?;
+    verify_layout(driver, candidate, "rmc_policy_layout", &[7, 2, STATE])?;
+    if !driver.has_function(candidate, "fit_hidden_product_chains")? {
+        return Err("candidate module lacks normalized product replay".into());
+    }
+    let widths = [
+        1, 17, 127, 128, 129, 255, 256, 257, 511, 512, 513, 786, 918, 957, 1023, 1024, 1025, 2047,
+        2048,
+    ];
+    let boundary = [(24, 128), (24, 256), (4096, 128), (4096, 256)];
+    let mut bytes = 0;
+    for (rows, width) in widths.into_iter().map(|w| (517, w)).chain(boundary) {
+        bytes += compare(driver, reference, candidate, rows, width)?;
+    }
+    println!(
+        "{} shapes, {bytes} exact bytes",
+        widths.len() + boundary.len()
+    );
+    Ok(())
 }
 
 fn compare(

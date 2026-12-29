@@ -6,7 +6,7 @@ From the repository root with Node 22 or later, start the development server.
 
 ```sh
 preview=$(mktemp -d)
-node packages/sim/serve-ocean-preview.mjs "$preview" "$preview" --port 4520
+node packages/lab/serve-ocean-preview.mjs "$preview" "$preview" --port 4520
 ```
 
 Open [Group](http://127.0.0.1:4520/sim/moving-company.html?view=group) to
@@ -48,18 +48,18 @@ the stairs, and changes the tread from 200 to 320 mm. It retains the
 course=modelica/packs/RumPakStd/Worlds/MovingCompany
 cargo run --locked --profile msl-fast -p rumoca-import-mjcf --example stair_flight -- \
   "$course/Resources/Source/stairs.xml" 0.32 | diff - "$course/Flight.mo"
-node --test packages/sim/test/moving-company.test.mjs
+node --test packages/lab/test/moving-company.test.mjs
 ```
 
 To rebuild the articulated viewer model from a matching ECS scene and
 rest-pose export, point `PREVIEW` at the directory containing `scene.json`
 and `poses.json` and `P1` at the vendor's `a3_ultra_p1d0` directory.
 See the [AgiBot geometry notice](../../../Entities/AgibotA3Ultra/Resources/Visualization/NOTICE.md).
-Install the build dependencies in `packages/sim` first.
+Install the build dependencies in `packages/lab` first.
 
 ```sh
 rig=modelica/packs/RumPakStd/Entities/AgibotA3Ultra/Resources/Visualization
-node packages/sim/build-training-rig.mjs "$PREVIEW" "$P1" "$rig/A3Training.glb"
+node packages/lab/build-training-rig.mjs "$PREVIEW" "$P1" "$rig/A3Training.glb"
 ```
 
 ## Physics checks
@@ -254,5 +254,5 @@ at 0.5 ms. The last row at a repeated event time supplies the pose.
 awk -F, 'NR==1 || ($1*200-int($1*200+.5))^2 < 1e-12' contact-trace.csv > lift.csv
 ```
 
-Replace `packages/sim/viewer/worlds/moving-company/lift.csv` with that file
-and run `node --test packages/sim/test/moving-company.test.mjs` from the root.
+Replace `packages/lab/viewer/worlds/moving-company/lift.csv` with that file
+and run `node --test packages/lab/test/moving-company.test.mjs` from the root.

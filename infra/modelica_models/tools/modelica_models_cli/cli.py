@@ -22,6 +22,8 @@ from .common import (
 from .structure import check as check_structure
 
 
+TOOLS = Path(__file__).resolve().parents[1]
+
 EXPORTS = {
     "cubs2-controller": (
         "Entities/Cubs2/OuterLoop.mo",
@@ -65,10 +67,10 @@ EXPORTS = {
 # them rather than in the fast compiler-and-assertions job, and it runs first
 # because it is the shorter of the two.
 QUALIFICATIONS = {
-    "cubs2": ("Entities/Cubs2/Test/run_qualification.py",),
+    "cubs2": ("qualification/run_qualification.py",),
     "rdd2": (
-        "Entities/Rdd2/Test/run_manual_flight.py",
-        "Entities/Rdd2/Test/run_waypoint_qualification.py",
+        "qualification/run_manual_flight.py",
+        "qualification/run_waypoint_qualification.py",
     ),
 }
 
@@ -76,7 +78,7 @@ QUALIFICATIONS = {
 def script(root: Path, relative: str, arguments: Sequence[str]) -> None:
     interpreter = os.environ.get("MODELICA_MODELS_PYTHON") or sys.executable
     run(
-        [interpreter, package_roots(root)[1] / relative, *arguments],
+        [interpreter, TOOLS / relative, *arguments],
         root,
         environment=repository_environment(root),
     )
@@ -167,7 +169,7 @@ def mission_report(root: Path, mode: str, arguments: Sequence[str]) -> None:
     run(
         [
             interpreter,
-            package_roots(root)[1] / "Entities/Rdd2/Test/run_mission_plot.py",
+            TOOLS / "qualification/run_mission_plot.py",
             *arguments,
             "--mode",
             mode,
@@ -241,7 +243,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             check_structure(core)
             check_structure(standard)
         elif options.command == "test":
-            script(root, "tools/ci.py", [options.suite, *forwarded])
+            script(root, "ci.py", [options.suite, *forwarded])
         elif options.command == "qualify":
             qualify(root, options.vehicle, forwarded)
         elif options.command == "export":
@@ -249,7 +251,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         elif options.command == "mission-report":
             mission_report(root, options.mode, forwarded)
         elif options.command == "trajectory-compare":
-            script(root, "tools/trajectory_compare.py", forwarded)
+            script(root, "trajectory_compare.py", forwarded)
         elif options.command == "rumoca-version":
             if forwarded:
                 raise ToolError("rumoca-version accepts no additional arguments")

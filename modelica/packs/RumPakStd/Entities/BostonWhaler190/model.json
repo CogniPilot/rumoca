@@ -1,8 +1,10 @@
 {
   "sessionModel": "Cruise",
+  "sessionRk4Step": 0.02,
   "name": "Boston Whaler 190",
   "preview": {"scene":"boston-whaler-190.glb","distance":12,"groundLift":0.83},
   "tags": [
-    "Powerboat"
+    "Powerboat",
+    "Controllable"
   ]
 }

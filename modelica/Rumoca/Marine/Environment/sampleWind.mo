@@ -14,7 +14,7 @@ algorithm
   i:=min(n,integer(floor(x))+1);j:=min(n,integer(floor(y))+1);
   k:=mod(i,n)+1;l:=mod(j,n)+1;a:=x-i+1;b:=y-j+1;
   for axis in 1:2 loop
-    wind[axis]:=(1-b)*((1-a)*grid[j,i,axis]+a*grid[j,k,axis])+b*((1-a)*grid[l,i,axis]+a*grid[l,k,axis]);
+    wind[axis]:=windCellValue(grid[j,i,axis],grid[j,k,axis],grid[l,i,axis],grid[l,k,axis],a,b);
   end for;
   wind[3]:=0;
 end sampleWind;

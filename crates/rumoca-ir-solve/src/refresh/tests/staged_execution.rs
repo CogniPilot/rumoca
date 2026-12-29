@@ -418,6 +418,38 @@ fn a_history_copy_keeps_the_projection_only_while_the_refresh_reads_no_history()
 }
 
 #[test]
+fn event_scope_requires_coverage_of_each_history_source_and_loses_it_with_delays() {
+    let component = algebraic_component_with_history(0);
+    let model = component.runtime_view().model();
+    let structural = &model.artifacts.continuous.structural;
+    let mut problem = model.problem.clone();
+    let full = problem.continuous.refresh_owners.algebraic().clone();
+    let event = RefreshPlan {
+        rows: vec![grouped_row(0, 0, 1)],
+        causal_seed_rows: selection(1, [0]),
+        dynamic_causal_seed_rows: selection(1, [0]),
+        causal_solution_certified: true,
+        ..RefreshPlan::default()
+    };
+    problem.continuous.refresh_owners = ContinuousRefreshOwners::checked_for_source(
+        &problem.continuous.implicit_rhs,
+        full,
+        RefreshPlan::default(),
+        RefreshPlan::default(),
+        event,
+        RefreshPlan::default(),
+        vec![],
+    )
+    .unwrap();
+    assert!(problem.event_covers_history(structural));
+    let mut omitted = problem.clone();
+    omitted.solve_layout.pre_param_bindings[0].source = crate::PreParamSource::Y { index: 1 };
+    assert!(!omitted.event_covers_history(structural));
+    problem.events.delays.value_parameter_indices.push(0);
+    assert!(!problem.event_covers_history(structural));
+}
+
+#[test]
 fn disjoint_public_observations_keep_the_direct_algebraic_refresh() {
     let component = algebraic_component_with_history(0);
     let model = component.runtime_view().model();

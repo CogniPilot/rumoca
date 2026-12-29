@@ -69,13 +69,29 @@ fn replaceable_function_modifier_args(
         };
         if base_def_id != selection.implementation
             && !(selection.implementation == selection.exposure
-                && ext.modifications.iter().any(|modifier| modifier.redeclare))
+                && ext.modifications.iter().any(|modifier| {
+                    modifier.redeclare
+                        || crate::functions::deferred_members::inherited_body_value(
+                            ctx.class_index,
+                            ext.base_def_id,
+                            modifier,
+                        )
+                        .is_some()
+                }))
         {
             continue;
         }
         // A redeclared class selects a member in the inherited body (MLS §7.3).
         // Only value modifications can supply actual call arguments.
-        for modifier in ext.modifications.iter().filter(|m| !m.redeclare) {
+        for modifier in ext.modifications.iter().filter(|m| {
+            !m.redeclare
+                && crate::functions::deferred_members::inherited_body_value(
+                    ctx.class_index,
+                    ext.base_def_id,
+                    m,
+                )
+                .is_none()
+        }) {
             if let Some(arg) =
                 replaceable_function_modifier_arg(&modifier.expr, receiver_scope, ctx)
             {

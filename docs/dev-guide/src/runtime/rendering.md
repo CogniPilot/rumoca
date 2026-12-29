@@ -1,6 +1,6 @@
 # Rendering and differentiable vision
 
-Rumoca's renderer should turn the same model and world into interactive views, calibrated sensor buffers, and image derivatives for estimation or training. `Rumoca.Rendering` contains image formation models. `Simulation.Core.RenderedPort` transports entity identity, asset references, and ENU body poses. `MultiBodyLie` supplies the body frames, visual attachments, collision geometry, and spatial inertia. The Three.js adapter lives in `packages/sim/viewer/threejs_renderer`. A different renderer should consume the same scene without inspecting the model's name or its world.
+Rumoca's renderer should turn the same model and world into interactive views, calibrated sensor buffers, and image derivatives for estimation or training. `Rumoca.Rendering` contains image formation models. `Simulation.Core.RenderedPort` transports entity identity, asset references, and ENU body poses. `MultiBodyLie` supplies the body frames, visual attachments, collision geometry, and spatial inertia. The Three.js adapter lives in `packages/lab/viewer/threejs_renderer`. A different renderer should consume the same scene without inspecting the model's name or its world.
 
 ## Rendering in the ECS
 
@@ -41,3 +41,28 @@ Profile whole executions with the placement held fixed. Record execution and tra
 ## Current implementation
 
 The first Modelica proof draws primitives from the ECS poses and produces an RGB buffer. The CPU frame exposes pixels as simulation outputs, which limits the useful frame size. The GPU pixel model is stateless. The existing WGSL value-function backend renders its checked Solve assignment schedule as a callable shader function. An image dispatch uses the reported input and output slots to pass scene values and pixel indices and write the result. The same dispatch pattern works at different resolutions with the same shader. Production rasterization, GPU-resident sensor buffers, and visibility derivatives each require their own implementation and verification.
+
+## Binary glTF scene ingestion
+
+`Rumoca.IO.GLB` reads glTF 2.0 scenes, node transforms, meshes, materials, skin joints and inverse bind matrices. Modelica uses one-based references and zero for an absent reference. Lab projects the Modelica field paths, reference targets, defaults and accessor layouts at build time. Its native and WebAssembly `SceneAsset` interfaces preserve the zero-based glTF indices. They decode strided and normalized accessors on demand. Image references stay as URIs or encoded bytes for the host codec.
+
+### Read benchmark
+
+The comparison uses the Rust `gltf` crate 1.4.1 with validation and support for custom attributes such as the actor's `_ANCHOR`. From `crates/rumoca-lab`, run
+
+```sh
+cargo test --lib --release --locked --no-default-features --features scene,chart-tools \
+  scene::assets::benchmark -- --include-ignored --nocapture --test-threads 1
+```
+
+Each reader starts with the same in-memory GLB bytes, parses and validates metadata, retains an owned binary payload and materializes positions, normals, UV set zero, color set zero and triangle indices where present. The test first compares scene counts and all decoded values. Colors allow one `f32` epsilon for integer normalization. File I/O, texture decoding, scene instantiation and drawing are outside the timed region.
+
+The following run used Rust 1.100.0 in release mode on a Ryzen 9 5950X. Each entry is the median time per read across nine batches, alternating which reader runs first. The inputs are the original files under `modelica/packs/RumPakStd` and the Indianapolis tile under `modelica/packs/RumPakCities`. The benchmark source lists the exact paths.
+
+| Input | Vertices | Reads per batch | Lab (ms) | gltf (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| hobie-rigged.glb | 80,064 | 2 | 3.536 | 4.216 |
+| Momentum/Person.glb | 27,061 | 2 | 3.500 | 3.378 |
+| indy--1--1-far.glb | 3,188 | 32 | 0.402 | 0.264 |
+| Humpback.glb, normalized 8-bit colors | 4,123 | 27 | 0.253 | 0.299 |
+| PilothouseSloop.glb, normalized 16-bit colors | 2,488 | 11 | 0.545 | 0.343 |

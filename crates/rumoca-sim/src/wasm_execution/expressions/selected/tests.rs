@@ -148,6 +148,31 @@ fn numeric_batch_preserves_tuples_and_the_first_checked_fault() {
 }
 
 #[test]
+fn numeric_batch_scatters_interleaved_stores_only_after_success() {
+    let source = source(false);
+    let block = ScalarProgramBlock::with_output_indices(
+        source.programs().to_vec(),
+        source.program_spans().to_vec(),
+        vec![3, 0, 2],
+    )
+    .unwrap();
+    let backend = crate::wasm_execution::batch::ModuleBatch::new(
+        VarLayout::from_parts(Default::default(), 1, 0),
+        Rc::new(SolvePureCallTable::default()),
+    );
+    let code = compile_numeric_batch(block, &backend).unwrap().unwrap();
+    backend.finish();
+    let mut out = [19.0; 4];
+    code.call(&[2.0], &[], 0.0, &[], &mut out).unwrap_err();
+    assert_eq!(out, [19.0; 4]);
+    code.call(&[1.0], &[], 0.0, &[], &mut out).unwrap();
+    assert_eq!(
+        out.map(f64::to_bits),
+        [-0.0, 0.0, 7.0, 3.0].map(f64::to_bits)
+    );
+}
+
+#[test]
 fn selected_directional_entry_retains_seed_contract_and_exact_source() {
     let source = source(true);
     let code = crate::wasm_execution::jacobians::WasmJacobian::compile(

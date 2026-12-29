@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assembleLibrary, builtinSourcePacks } from '../../modelica/packs/assemble-library.mjs';
+import { generateViews } from '../../packages/lab/build-weather-runtime.mjs';
+import { assembleLibrary, builtinSourcePacks } from './assemble-library.mjs';
 
 const [version, directory, option] = process.argv.slice(2);
 if (!directory || !/^[\w.-]+$/.test(version) || (option && option !== '--standard'))
@@ -25,6 +26,9 @@ try {
     await writeFile(path, released);
   }
   if (standard) {
+    generateViews(scratch, {packAssets: true});
+    generateViews(scratch, {meshesOnly: true});
+    await cp(join(scratch, 'modelica/packs/RumPakStd'), join(packageRoot, 'RumPakStd'), {recursive: true});
     const manifest = join(packageRoot, 'RumPakStd/source-pack.json');
     const pack = JSON.parse(await readFile(manifest, 'utf8'));
     await writeFile(manifest, JSON.stringify({...pack, requiresRumoca: version}, null, 2) + '\n');

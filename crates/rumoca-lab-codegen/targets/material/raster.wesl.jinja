@@ -1,0 +1,76 @@
+import bevy_pbr::render::{
+    forward_io::{VertexOutput, FragmentOutput},
+    pbr_fragment::pbr_input_from_standard_material,
+    pbr_functions::{alpha_discard, main_pass_post_lighting_processing},
+    pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
+    mesh_view_bindings as bindings,
+    mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
+    shadows::fetch_directional_shadow,
+};
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> medium: vec4f;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var<storage, read> lamps: array<vec4f, 13>;
+
+fn lamp_sample(point: vec3f, normal: vec3f, sun_up: f32) -> vec3f {
+    var lux = vec3f(0.0);
+    for (var i = 0u; i < u32(lamps[0].x); i++) {
+        let origin = lamps[1u + i * 3u];
+        let axis = lamps[2u + i * 3u];
+        let tint = lamps[3u + i * 3u];
+        lux = earthRasterBeam(point.x, point.y, point.z, origin.x, origin.y, origin.z,
+            axis.x, axis.y, axis.z, normal.x, normal.y, normal.z, origin.w, axis.w,
+            tint.w, sun_up, tint.r, tint.g, tint.b, 1.0, 1.0, 1.0,lux.r,lux.g,lux.b).rgb;
+    }
+    return lux;
+}
+
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
+    let info = pbr_input_from_standard_material(in, front);
+    let base = alpha_discard(info.material.flags, info.material.alpha_cutoff, info.material.base_color);
+    var out: FragmentOutput;
+    var color = base;
+    if ((info.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u) {
+        var facing = 0.0;
+        var sun_up = 1.0;
+        var source = vec3f(0., 1., 0.);
+        if (bindings::lights.n_directional_lights > 0u) {
+            let sun = bindings::lights.directional_lights[0];
+            source = sun.direction_to_light;
+            facing = dot(info.N, source);
+            sun_up = sun.direction_to_light.y;
+            if ((sun.flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
+                let view_z = (bindings::view.view_from_world * info.world_position).z;
+                facing *= fetch_directional_shadow(0u, info.world_position, info.world_normal, view_z, info.frag_coord.xy);
+            }
+        }
+        let point = info.world_position.xyz;
+        let offset = bindings::view.world_position - point;
+        let height = select(1.0, point.y - medium.x, medium.y > 0.0);
+        let eye = select(1.0, bindings::view.world_position.y - medium.x, medium.y > 0.0);
+        let path = earthWaterPath(eye, height, length(offset), sun_up);
+        let rgb = base.rgb * path.z;
+        var lit = earthSurface(rgb.r, rgb.g, rgb.b, info.N.y, facing, 0.0, 0.0,
+            height, path.x, path.y, path.z, 0.0, point.x, -point.z, bindings::globals.time,
+            0.0, 1.0, 0.0, 0.0, 0.0, 0.0);
+        var opacity = base.a;
+        let rough = info.material.perceptual_roughness;
+        let metal = info.material.metallic;
+        if earthReflection(metal, rough, 1.0 - base.a).x > 0.0 {
+            let finish = surface_finish(rgb, lit.rgb, base.a, metal, rough,
+                -normalize(offset), info.N, front, facing, source, vec3f(0., 1., 0.));
+            lit = finish;
+            opacity = finish.a;
+        }
+        let glow = info.material.emissive.rgb;
+        let lamp = lamp_sample(point, info.N, sun_up);
+        let pixel = earthSurfaceEmission(lit.r, lit.g, lit.b, base.r, base.g, base.b,
+            glow.r, glow.g, glow.b, lamp.r, lamp.g, lamp.b, path.x, path.z, select(0.0, path.w, medium.y > 0.0));
+        color = vec4f(pixel.rgb, opacity);
+    }
+    out.color = main_pass_post_lighting_processing(info, color);
+    return out;
+}
+
+{{ materials }}

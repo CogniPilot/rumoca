@@ -2,12 +2,14 @@ within Rumoca.Marine.Environment;
 model BowWavePatch "Near-hull Bernoulli elevation from a slender-body source distribution"
   constant Integer n=32;
   constant Integer foamColumns=42,foamRows=57;
-  constant Real pi=Modelica.Constants.pi;
-  parameter Real length=8;
+  constant Real pi=(2*asin(1.0));
+  constant Real standardLength=8,planingLength=12 "Local displacement field span for open and cabin hulls";
+  constant Real foamX=-.20,foamY=-2.80,foamStep=.10;
+  parameter Real length=standardLength;
   parameter Real breakingBows(min=0,max=1)=0 "Enable breaking bow shoulders, foam and spray";
   parameter Real singleBow(min=0,max=1)=0 "Combine port and starboard source halves into one stem";
-  final parameter Real foamOrigin[2]={-.20,-2.80} "Forward and port coordinates of the first foam sample [m]";
-  final parameter Real foamSpacing=.10 "Distance between foam samples on both axes [m]";
+  final parameter Real foamOrigin[2]={foamX,foamY} "Forward and port coordinates of the first foam sample [m]";
+  final parameter Real foamSpacing=foamStep "Distance between foam samples on both axes [m]";
   input Real relativeSpeed[2] "Water-relative hull velocity in the forward/port axes [m/s]";
   input Real sources[14,6] "Modelica line sources used by the vehicle hydrodynamics";
   output Real height[n,n] "Short-range linear Bernoulli head in the local axes";

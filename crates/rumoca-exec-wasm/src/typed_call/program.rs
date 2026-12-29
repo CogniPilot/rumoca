@@ -228,6 +228,15 @@ impl ProgramHelpers {
         table: &solve::SolvePureCallTable,
         budget: usize,
     ) -> Result<(Vec<Function>, Vec<TypedCallFault>), TypedCallCompileError> {
+        self.compile_bodies(table, budget, None)
+    }
+
+    pub(crate) fn compile_bodies(
+        &self,
+        table: &solve::SolvePureCallTable,
+        budget: usize,
+        mut literals: Option<&mut Vec<u8>>,
+    ) -> Result<(Vec<Function>, Vec<TypedCallFault>), TypedCallCompileError> {
         let mut bodies = Vec::new();
         let mut faults = Vec::new();
         let mut over_budget = OverBudget::default();
@@ -244,24 +253,34 @@ impl ProgramHelpers {
         {
             let owner = &table.owners()[linked.unit_owner[unit] as usize];
             // Statuses 1 and 2 belong to the whole-program ABI and input conversion.
+            let literal_offset = literals
+                .as_ref()
+                .map(|data| u32::try_from(data.len()).map_err(|_| TypedCallCompileError::SizeLimit))
+                .transpose()?;
             let outlining = emit::Outlining {
                 budget,
+                literal_offset,
                 first_part: u32::try_from(parts.len())
                     .ok()
                     .and_then(|n| first_free.checked_add(n))
                     .ok_or(TypedCallCompileError::SizeLimit)?,
             };
-            match emit::compile_helper((owner, unit), linked, faults.len() + 2, facts, outlining) {
-                Ok(mut helper) => {
-                    bodies.push(helper.entry);
-                    parts.append(&mut helper.parts);
-                    faults.append(&mut helper.faults);
-                }
+            let compiled =
+                emit::compile_helper((owner, unit), linked, faults.len() + 2, facts, outlining);
+            let mut helper = match compiled {
+                Ok(helper) => helper,
                 Err(error @ TypedCallCompileError::FunctionBudgetExceeded { .. }) => {
                     over_budget.record(error);
+                    continue;
                 }
                 Err(error) => return Err(error),
+            };
+            if let Some(bytes) = &mut literals {
+                bytes.append(&mut helper.literals);
             }
+            bodies.push(helper.entry);
+            parts.append(&mut helper.parts);
+            faults.append(&mut helper.faults);
         }
         over_budget.into_result()?;
         bodies.append(&mut parts);

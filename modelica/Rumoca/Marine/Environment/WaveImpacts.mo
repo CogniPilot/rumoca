@@ -1,15 +1,20 @@
 within Rumoca.Marine.Environment;
 package WaveImpacts "Relative water entry at fixed or moving surfaces"
-  connector Port
+  connector Port "Water entry at a fixed or moving contact point"
     extends Rumoca.Simulation.Core.PartialComponent(version=1);
     output Real point[3] "World contact site [m]";
-    output Real enabled;
+    output Real enabled "Enable water entry detection at this site for values of 0.5 or higher";
+    annotation(Documentation(info="<html><p>Register a contact point in world coordinates. While the site is enabled, the wave impact system compares its height with the local sea surface to detect water entry. Each site keeps its own history.</p></html>"));
   end Port;
 
-  connector Slot
+  connector Slot "Wave impact system input for a single contact point"
     extends Rumoca.Simulation.Core.PartialComponent(version=1);
     input Real point[3];
     input Real enabled;
+    annotation(Documentation(info="<html>
+<p>The wave impact system reads one world contact point and its enable signal per slot. Pair the point with the local water level at the same index. Disabling the site clears its crossing history.</p>
+<p>Connect to <a href=\"modelica://Rumoca.Marine.Environment.WaveImpacts.Port\">Port</a>.</p>
+</html>"));
   end Slot;
 
   model Sites "Attach contact sites to a body frame or directly to the world frame"

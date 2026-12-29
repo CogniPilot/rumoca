@@ -1,0 +1,402 @@
+{{ kernels }}
+// GPU resource layout and ray traversal for Rumoca.Rendering's material functions.
+// Positions and directions use metres and the host frame until converted to ENU.
+struct EarthLamp {
+    origin_range: vec4f,
+    direction_cutoff: vec4f,
+    light_inner: vec4f,
+}
+struct EarthVolume {
+    world_to_body: mat4x4f,
+    flow: vec4f,
+    surface: vec4f,
+}
+struct EarthFrame {
+    eye_time: vec4f,
+    sunlight: vec4f,
+    moon_phase: vec4f,
+    layers: vec4f,
+    limits: vec4f,
+    options: vec4f,
+    weather: vec4f,
+    travel: vec4f,
+    axes: array<vec4f, 3>,
+    bodies: array<vec4f, 7>,
+    lamps: array<EarthLamp, 4>,
+    volumes: array<EarthVolume, 5>,
+    precipitation: vec4f,
+    lightning: vec4f,
+    extra: vec4f,
+    viewport: vec4f,
+    // The first five active boxes fit in the base frame. Larger formations
+    // append two more per other aircraft, without shifting existing fields.
+    fleet_volumes: array<EarthVolume, 14>,
+    // Two camera lights can coexist with all four body-mounted emitters.
+    extra_lamps: array<EarthLamp, 2>,
+}
+@group({{ group }}) @binding({{ first + 0 }}) var<uniform> earth_frame: EarthFrame;
+@group({{ group }}) @binding({{ first + 1 }}) var earth_field: texture_3d<f32>;
+@group({{ group }}) @binding({{ first + 2 }}) var earth_repeat: sampler;
+@group({{ group }}) @binding({{ first + 3 }}) var earth_light: texture_2d<f32>;
+@group({{ group }}) @binding({{ first + 4 }}) var earth_latitude: sampler;
+@group({{ group }}) @binding({{ first + 5 }}) var earth_stars: texture_2d<u32>;
+@group({{ group }}) @binding({{ first + 6 }}) var earth_lamp_tiles: texture_2d<u32>;
+
+fn earth_enu(d: vec3f) -> vec3f {
+    return select(d, vec3f(d.x, -d.z, d.y), earth_frame.options.x > 0.5);
+}
+fn star_record(index: u32) -> vec4f {
+    let width = textureDimensions(earth_stars).x;
+    return bitcast<vec4f>(textureLoad(earth_stars, vec2u(index % width, index / width), 0));
+}
+fn star_footprint(d: vec3f, f: evStarFrameResult) -> vec2f {
+    return evStarFootprint(d.x,d.y,d.z,f.ux,f.uy,f.uz,f.vx,f.vy,f.vz).xy;
+}
+fn star_light(r2: f32, light: vec4f, hip: f32, elevation: f32) -> vec3f {
+    return evStarRadiance(r2,light.r,light.g,light.b,light.a,hip,earth_frame.eye_time.w,elevation,
+        earth_frame.sunlight.z,earth_frame.limits.z,earth_frame.limits.w).rgb;
+}
+fn star_field(d: vec3f, du: vec3f, dv: vec3f) -> vec3f {
+    let rotation = mat3x3f(earth_frame.axes[0].xyz,earth_frame.axes[1].xyz,earth_frame.axes[2].xyz);
+    let ray = normalize(rotation*d);
+    let sky = evStarMap(ray.x,ray.y,ray.z,d.z,earth_frame.sunlight.z);
+    if sky.visible == 0.0 { return vec3f(0.0); }
+    let dx = rotation*du;
+    let dy = rotation*dv;
+    let frame = evStarFrame(ray.x,ray.y,ray.z,dx.x,dx.y,dx.z,dy.x,dy.y,dy.z);
+    var stars = vec3f(0.0);
+    if earth_frame.options.y > 0.5 {
+        let bucket = vec2u(star_record(u32(evStarCell(ray.x,ray.y,ray.z).x)).xy);
+        for (var i = 0u; i < bucket.y; i += 4u) {
+            let entries = vec4u(star_record(bucket.x + i/4u));
+            for (var j = 0u; j < 4u && i+j < bucket.y; j++) {
+                let pos = star_record(entries[j]);
+                let tap = star_footprint(ray-pos.xyz,frame);
+                if tap.y > 0.0 {
+                    stars += star_light(tap.x,star_record(entries[j]+1u),pos.w,d.z);
+                }
+            }
+        }
+    }
+    for (var k = 0u; k < 7u; k++) {
+        let body = earth_frame.bodies[k];
+        if body.w <= 0.0 { continue; }
+        let tap = star_footprint(rotation*(d-body.xyz),frame);
+        if tap.y > 0.0 {
+            let color = evPlanetHue(f32(k),body.w);
+            stars += star_light(tap.x,vec4f(color.rgb,body.w),0.0,d.z);
+        }
+    }
+    var diffuse = vec3f(0.0);
+    if earth_frame.options.z > 0.5 {
+        diffuse = textureSampleLevel(earth_light,earth_latitude,vec2f(sky.u,sky.v),0.0).rgb;
+    }
+    return evStarColor(stars.r,stars.g,stars.b,diffuse.r,diffuse.g,diffuse.b,
+        sky.diffuse,sky.direct,sky.extinction).rgb;
+}
+
+fn earth_vapor(p: vec3f, octave: f32) -> f32 {
+    let uv = evNoiseSite(p.x,p.y,p.z,octave);
+    return textureSampleLevel(earth_field,earth_repeat,uv.xyz,0.0).r;
+}
+fn earth_noise(p: vec3f) -> f32 { return earth_vapor(p,0.0); }
+fn earth_sky(d: vec3f, du: vec3f, dv: vec3f) -> vec3f {
+    let sun = earth_frame.sunlight.xyz;
+    let moon = earth_frame.moon_phase.xyz * earth_frame.moon_phase.w;
+    let alignment = evSkyAlignment(d.x,d.y,d.z,sun.x,sun.y,sun.z,moon.x,moon.y,moon.z);
+    let cover = earth_frame.layers.z;
+    let site = evVeilPoint(d.x,d.y,d.z,earth_frame.travel.x,earth_frame.travel.y,cover,alignment.w);
+    var lunar = 0.0;
+    var field = vec4f(0.0);
+    if site.w > 0.0 {
+        let q = site.xyz;
+        lunar = earth_vapor(d,10.0);
+        field = vec4f(earth_noise(q),earth_vapor(q,11.0),earth_vapor(q,12.0),earth_vapor(q,6.0));
+    }
+    let sky = evSkyRadiance(d.z,sun.z,alignment.x,alignment.y,alignment.z,alignment.w,cover,
+        lunar,field.x,field.y,field.z,field.w);
+    let stars = star_field(d,du,dv);
+    return evDomeStars(sky.r,sky.g,sky.b,sky.a,stars.r,stars.g,stars.b).rgb;
+}
+
+fn earth_slabs() -> vec4f { return evSlabs(earth_frame.limits.x,earth_frame.limits.y); }
+fn earth_band(z: f32) -> vec4f {
+    let s = earth_slabs();
+    return evCloudBand(z,s.x,s.y,s.z,s.w,earth_frame.layers.x,earth_frame.layers.y);
+}
+
+fn earth_density(p: vec3f, shadow: f32, stride: f32, bands: vec4f) -> f32 {
+    let band = earth_band(p.z);
+    if band.w == 0.0 { return 0.0; }
+    var q = earthCloudCoordinate(p.x,p.y,band.x,earth_frame.travel.x,earth_frame.travel.y,band.z).xyz;
+    let primary = earth_noise(q);
+    let eddy = earth_vapor(q,1.0);
+    q = evWarp(q.x,q.y,q.z,eddy,0.0).xyz;
+    var edge = 0.0;
+    if bands.z > 0.0 { edge = earth_vapor(q.zxy,2.0); }
+    let mass = evVaporMix(primary,eddy,edge,0.0,bands.x,bands.y,bands.z,0.0,0.0).x;
+    let storm = earth_frame.layers.w;
+    let coarse = earthCloudDensity(band.x,band.y,storm,mass,0.0);
+    if evErode(mass,coarse.y,shadow,bands.w).x == 0.0 { return coarse.w; }
+    q = evCurl(q.x,q.y,q.z,earth_vapor(q.yzx,3.0),earth_vapor(q.zxy,4.0),earth_vapor(q,5.0)).xyz;
+    let swirl = earth_vapor(q.yzx,6.0);
+    q = evWarp(q.x,q.y,q.z,swirl,1.0).xyz;
+    let w = earthCloudErosion(stride,earth_frame.options.w).xyz;
+    var n = vec3f(0.0);
+    if w.x > 0.0 { n.x = earth_vapor(q,7.0); }
+    if w.y > 0.0 { n.y = earth_vapor(q.yzx,8.0); }
+    if w.z > 0.0 { n.z = earth_vapor(q.zxy,9.0); }
+    let fine = evVaporMix(swirl,n.x,n.y,n.z,bands.w,w.x,w.y,w.z,1.0).x;
+    return earthCloudDensity(band.x,band.y,storm,mass,fine).w;
+}
+
+fn earth_cloud_light() -> vec3f {
+    let m = earth_frame.moon_phase;
+    let s = earth_frame.sunlight.xyz;
+    return evKeyLight(s.x,s.y,s.z,m.x,m.y,m.z,m.z*m.w).xyz;
+}
+
+fn earth_cloud_ray_depth(p: vec3f, key: vec3f, quality: f32) -> f32 {
+    var depth = 0.0;
+    for (var i = 0u; i < EV_DIRECT_CAPACITY; i++) {
+        let tap = earthCloudProbe(f32(i),quality);
+        if f32(i) >= tap.w { break; }
+        let shade = evLightTap(f32(i),quality,0.0).w;
+        depth += tap.y*earth_density(p+key*tap.x,shade,tap.z,earthCloudSpectrum(tap.z));
+    }
+    return depth;
+}
+
+fn earth_cloud_sky_depth(p: vec3f, quality: f32) -> f32 {
+    var depth = 0.0;
+    for (var i = 0u; i < EV_SKY_CAPACITY; i++) {
+        let tap = evLightTap(f32(i),quality,1.0);
+        depth += tap.y*earth_density(p+vec3f(0.0,0.0,tap.x),tap.w,tap.z,earthCloudSpectrum(tap.z));
+    }
+    return depth;
+}
+
+fn earth_clouds(d: vec3f, range_m: f32, pixel: vec2f) -> vec4f {
+    let layers = earth_frame.layers;
+    let eye = earth_enu(earth_frame.eye_time.xyz)*0.001;
+    let s = earth_slabs();
+    let span = evSpan(s.x,s.y,s.z,s.w,layers.x,layers.y,eye.z,d.z,range_m*0.001);
+    let march = evCloudMarch(earth_frame.options.w,span.x,span.y);
+    if march.x == 0.0 { return vec4f(0.0); }
+    let quality = march.y;
+    var cursor = span.x;
+    let sun = earth_cloud_light();
+    let phase = evJitter(pixel.x,pixel.y).x;
+    var light = vec4f(0.0);
+    for (var i = 0u; i < EV_CLOUD_STEPS; i++) {
+        if evCloudStep(cursor,span.y,light.a).x == 0.0 { break; }
+        let segment = earthCloudInterval(span.x,span.y,cursor,quality);
+        cursor = segment.x;
+        let p = eye+d*evSampleDepth(segment.y,segment.z,phase).x;
+        let mass = earth_density(p,0.0,segment.w,earthCloudSpectrum(segment.w));
+        if evCloudLighting(mass).x == 0.0 { continue; }
+        let shade = earth_cloud_ray_depth(p,sun,quality);
+        var sky = shade;
+        if march.z > 0.0 { sky = earth_cloud_sky_depth(p,quality); }
+        let cell = earthCloudSegment(earth_band(p.z).x,p.z,segment.y,segment.z,
+            earth_frame.weather.x*0.001,mass,shade,sky,earth_frame.sunlight.z,dot(sun,d),
+            layers.w,earth_frame.moon_phase.z*earth_frame.moon_phase.w,quality);
+        light = evOver(light.r,light.g,light.b,light.a,cell.r,cell.g,cell.b,cell.a,1.0);
+    }
+    return light;
+}
+
+fn earth_deck_depth(p: vec3f, dir: vec3f, slab: vec2f, count: f32) -> f32 {
+    var depth = 0.0;
+    for (var i = 0u; f32(i) < count; i++) {
+        let tap = evDeckTap(slab.x,slab.y,p.z,dir.z,count,f32(i));
+        depth += tap.x*earth_density(p+dir*tap.z,1.0,tap.x,earthCloudSpectrum(tap.y));
+    }
+    return depth;
+}
+
+fn earth_deck_column(p: vec3f, dir: vec3f, count: f32) -> f32 {
+    let slab = earth_slabs();
+    var depth = 0.0;
+    if earth_frame.layers.x > 0.0 { depth += earth_deck_depth(p,dir,slab.xy,count); }
+    if earth_frame.layers.y > 0.0 { depth += earth_deck_depth(p,dir,slab.zw,count); }
+    return depth;
+}
+
+fn earth_shadow_key(p: vec3f) -> vec4f {
+    let sun = earth_frame.sunlight.xyz;
+    let tap = evShadowProbe(p.x,p.y,p.z,sun.x,sun.y,sun.z,earth_frame.options.w);
+    return vec4f(sun.xy,tap.up,tap.count);
+}
+
+fn earth_cloud_receiver(point_m: vec3f) -> f32 {
+    let sun = earth_frame.sunlight.xyz;
+    if sun.z <= 0.0 || point_m.z >= earth_frame.limits.x { return 1.0; }
+    let key = earth_shadow_key(point_m);
+    let beam = earth_deck_column(point_m*0.001,key.xyz,key.w);
+    let ambient = earth_deck_column(point_m*0.001,vec3f(0.0,0.0,1.0),3.0);
+    return earthCloudTransmission(beam,ambient,sun.z,earth_frame.layers.w).z;
+}
+
+fn earth_cloud_air(eye: vec3f, d: vec3f, limit_m: f32, pixel: vec2f) -> vec4f {
+    let sun = earth_frame.sunlight.xyz;
+    let shaft = evShaft(earth_slabs().x,eye.z*0.001,d.z,limit_m*0.001,earth_frame.options.w,sun.z);
+    if shaft.x <= 0.0 { return vec4f(0.0); }
+    let key = earth_shadow_key(eye);
+    let phase = evJitter(pixel.x,pixel.y).x;
+    var beam = 0.0;
+    for (var i = 0u; i < 5u; i++) {
+        let tap = evRayTap(f32(i),phase,shaft.x,5.0);
+        let path = earth_deck_column(eye*0.001+d*tap.x,key.xyz,3.0);
+        beam += tap.y*earthCloudTransmission(path,0.0,sun.z,earth_frame.layers.w).x;
+    }
+    return shaft.y*earthCloudShaft(beam,shaft.x,earth_frame.weather.x*0.001,
+        sun.z,dot(d,sun),earth_frame.layers.w);
+}
+
+fn earth_lamp(i: u32) -> EarthLamp {
+    if i < 4u { return earth_frame.lamps[i]; }
+    return earth_frame.extra_lamps[i-4u];
+}
+
+fn earth_lamps(point: vec3f, normal: vec3f) -> vec3f {
+    var light = vec3f(0.0);
+    for (var i = 0u; i < u32(earth_frame.travel.z); i++) {
+        let lamp = earth_lamp(i);
+        let origin = lamp.origin_range;
+        let axis = lamp.direction_cutoff;
+        let tint = lamp.light_inner;
+        light = earthRasterBeam(point.x,point.y,point.z,origin.x,origin.y,origin.z,axis.x,axis.y,axis.z,
+            normal.x,normal.y,normal.z,origin.w,axis.w,tint.w,earth_frame.sunlight.z,
+            tint.r,tint.g,tint.b,1.,1.,1.,light.r,light.g,light.b).rgb;
+    }
+    return light;
+}
+
+fn earth_glare(dir: vec3f, dx: vec3f, dy: vec3f, limit: f32) -> vec3f {
+    var result = vec3f(0.0);
+    for (var i = 0u; i < u32(earth_frame.travel.z); i++) {
+        let lamp = earth_lamp(i);
+        let origin = lamp.origin_range;
+        let axis = lamp.direction_cutoff;
+        let eye = earth_frame.eye_time;
+        let gate = evGlareGate(origin.x,origin.y,origin.z,eye.x,eye.y,eye.z,
+            axis.x,axis.y,axis.z,axis.w,origin.w,dir.x,dir.y,dir.z,limit);
+        if gate.enabled == 0.0 { continue; }
+        let rgb = lamp.light_inner.rgb;
+        let tint = evLampColor(rgb.r,rgb.g,rgb.b,1.0);
+        result += earthLampGlare(gate.distance_m,gate.axisCos,axis.w,earth_frame.sunlight.z,
+            gate.deltaX,gate.deltaY,gate.deltaZ,dx.x,dx.y,dx.z,dy.x,dy.y,dy.z,tint.r,tint.g,tint.b).rgb;
+    }
+    return result;
+}
+
+fn earth_flow(tap: evFlowTapResult, sight_radius: f32, mode: evFlowModeResult,
+    flow: vec4f, water: f32, sun: vec3f, lobe: f32, height: f32) -> vec4f {
+    let p = vec3f(tap.sampleX,tap.sampleY,tap.sampleZ);
+    let kind = flow.x;
+    let age = flow.z;
+    let puff = earth_noise(earthField(p.x,p.y,p.z,age,kind).xyz);
+    var curl = 0.0;
+    if mode.needsEddy > 0.0 {
+        curl = earth_noise(earthEddy(p.x,p.y,p.z,age,kind,puff).xyz);
+    }
+    let q = earthLocalSample(p.x,p.y,p.z,kind,puff,curl,sun.y,sun.z);
+    if mode.burner > 0.0 { return earthBurnerSample(q.axial,q.radial,puff,curl,flow.y); }
+    if mode.exhaust > 0.0 {
+        return earthExhaustSample(q.axial,q.radial,q.turbulence,flow.y,tap.axial,tap.radial,sight_radius);
+    }
+    if mode.impact > 0.0 {
+        return earthImpactSample(q.roundRadius,q.plumeRadius,q.rise,tap.aboveFloor,puff,curl,age,water,flow.y);
+    }
+    return earthCondensationSample(q.axial,p.y,p.z,q.turbulence,flow.y,mode.wing,
+        height,earth_frame.sunlight.z,lobe,earth_frame.layers.w,q.lightSide,earth_frame.moon_phase.z*earth_frame.moon_phase.w);
+}
+
+fn earth_volume(vol: EarthVolume, world_dir: vec3f, range_m: f32) -> vec4f {
+    let eye = vol.surface.yzw;
+    let gradient = (vol.world_to_body*vec4f(world_dir,0.0)).xyz;
+    let ray = normalize(gradient);
+    let span = earthInterval(eye.x,eye.y,eye.z,ray.x,ray.y,ray.z,
+        range_m*length(gradient),vol.flow.x,vol.flow.w);
+    if span.z <= 0.0 { return vec4f(0.0); }
+    let sun = earth_cloud_light();
+    let host = select(sun,vec3f(sun.x,sun.z,-sun.y),earth_frame.options.x>0.5);
+    let local = normalize((vol.world_to_body*vec4f(host,0.0)).xyz);
+    let view = evVolumeRay(dot(host,world_dir),earth_enu(earth_frame.eye_time.xyz).z,
+        earth_enu(world_dir).z,span.x,span.y,length(gradient));
+    var light = vec4f(0.0);
+    let mode = evFlowMode(vol.flow.x,-1.0);
+    let plan = evSegmentPlan(span.x,span.z,mode.instance,0.0,1.0);
+    for (var i = 0; i < i32(plan.z) && light.a < plan.w; i++) {
+        let tap = evFlowTap(plan.x,span.z,f32(i),eye.x,eye.y,eye.z,ray.x,ray.y,ray.z,vol.flow.w);
+        let sample = earth_flow(tap,span.w,mode,vol.flow,vol.surface.x,local,view.x,view.y);
+        light += earthAccumulate(light.a,span.z,sample.r,sample.g,sample.b,sample.a);
+    }
+    return light;
+}
+
+// The 512-wide integer texture stores linked lists of packed lamps per 16-pixel tile.
+fn earth_lamp_record(index: u32) -> vec4u {
+    return textureLoad(earth_lamp_tiles,vec2u(index%512u,index/512u),0);
+}
+
+fn earth_ground_lights(pixel: vec2f, distance_m: f32) -> vec3f {
+    if earth_frame.viewport.z == 0.0 { return vec3f(0.0); }
+    let tile = vec2u(pixel)/16u;
+    let stride = (u32(earth_frame.viewport.x)+15u)/16u;
+    var i = earth_lamp_record(tile.x+tile.y*stride).x;
+    var result = vec3f(0.0);
+    for (var k = 0; k < 256 && i != 0u; k++) {
+        let lamp = earth_lamp_record(i);
+        i = lamp.w & 0x00ffffffu;
+        let sample = evLightFootprint(pixel.x,pixel.y,f32(lamp.x & 65535u),f32(lamp.x >> 16u),
+            f32(lamp.w >> 24u),bitcast<f32>(lamp.y),distance_m);
+        if sample.y == 0.0 { continue; }
+        let rgb = vec3f(vec3u(lamp.z,lamp.z >> 10u,lamp.z >> 20u) & vec3u(1023u));
+        result += evLampRadiance(rgb.r,rgb.g,rgb.b,earthLampPixel(sample.x,1.0).x).rgb;
+    }
+    return result;
+}
+
+fn earth_over(fg: vec4f, bg: vec4f) -> vec4f {
+    return evOver(fg.r,fg.g,fg.b,fg.a,bg.r,bg.g,bg.b,bg.a,0.0);
+}
+
+fn earth_optics(d: vec3f, pixel: vec2f) -> vec3f {
+    let viewport = earth_frame.viewport;
+    if viewport.w <= 0.0 { return vec3f(0.0); }
+    let source = earth_frame.lightning.zw;
+    let lens = evLensPoint(pixel.x,pixel.y,viewport.x,viewport.y,viewport.w,source.x,source.y);
+    let sun = earth_frame.sunlight.xyz;
+    return earthSolarOptics(distance(d,sun),lens.x,lens.y,lens.z,lens.w,sun.z,viewport.w,source.x,source.y).rgb;
+}
+
+fn earth_view(dir: vec3f, dx: vec3f, dy: vec3f, distance_m: f32, pixel: vec2f) -> vec4f {
+    let d = earth_enu(dir);
+    let view = evSightLine(distance_m,earth_frame.layers.x,earth_frame.layers.y);
+    let eye = earth_enu(earth_frame.eye_time.xyz);
+    let path = earthWaterPath(0.0,0.0,view.x,earth_frame.sunlight.z);
+    let mist = earthScenePixel(0.0,0.0,0.0,0.0,0.0,0.0,0.0,path.z,1.0).rgb;
+    let aerial = earthAerialPerspective(eye.z,d.z,view.x,earth_frame.weather.x);
+    var sky = vec3f(0.0);
+    if view.y > 0.0 { sky = earth_sky(d,earth_enu(dx),earth_enu(dy))+earth_optics(d,pixel); }
+    var transmission = 1.0;
+    if view.w > 0.0 { transmission = earth_cloud_receiver(eye+d*view.x); }
+    let base = evAerialColor(sky.r,sky.g,sky.b,mist.r,mist.g,mist.b,view.y,
+        aerial.x,path.w,aerial.y,transmission);
+    let glow = earth_ground_lights(pixel,view.x)+earth_glare(dir,dx,dy,view.x);
+    var light = evGlow(base.r,base.g,base.b,base.a,glow.r,glow.g,glow.b);
+    if view.z > 0.0 {
+        light = earth_over(earth_clouds(d,view.x,pixel),light);
+        light = earth_over(earth_cloud_air(eye,d,view.x,pixel),light);
+    }
+    let count = u32(earth_frame.travel.w);
+    for (var i = 0u; i < min(count,5u); i++) {
+        light = earth_over(earth_volume(earth_frame.volumes[i],dir,view.x),light);
+    }
+    for (var i = 5u; i < count; i++) {
+        light = earth_over(earth_volume(earth_frame.fleet_volumes[i-5u],dir,view.x),light);
+    }
+    return light;
+}

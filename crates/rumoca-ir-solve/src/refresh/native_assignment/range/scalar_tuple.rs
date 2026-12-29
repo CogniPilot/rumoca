@@ -68,6 +68,26 @@ fn definition<'a>(
     }
 }
 
+fn is_target_load(
+    prefix: ProgramPrefix<'_>,
+    register: Reg,
+    position: usize,
+    target: usize,
+) -> bool {
+    matches!(
+        prefix.operation(position),
+        Some(
+            LinearOp::LoadY { .. }
+                | LinearOp::TensorLoad {
+                    input: TensorInputKind::Y,
+                    seed_start: None,
+                    lanes: 1,
+                    ..
+                }
+        )
+    ) && crate::refresh::assignment_shape::target_load_index(prefix, register) == Some(target)
+}
+
 fn isolated(
     prefix: ProgramPrefix<'_>,
     output: Reg,
@@ -76,9 +96,7 @@ fn isolated(
 ) -> Checked<Option<Reg>> {
     let (prefix, register, position) = definition(prefix, output)?;
     // Folding y - (+0) leaves just the owned target load.
-    if matches!(prefix.operation(position), Some(LinearOp::LoadY { dst, index })
-        if *dst == register && *index == target)
-    {
+    if is_target_load(prefix, register, position, target) {
         return Ok(None);
     }
     let Some(LinearOp::Binary {
@@ -100,8 +118,7 @@ fn isolated(
         ))?;
     for (load, value) in [(*lhs, *rhs), (*rhs, *lhs)] {
         let (source, load, position) = definition(before, load)?;
-        if matches!(source.operation(position), Some(LinearOp::LoadY { dst, index })
-            if *dst == load && *index == target)
+        if is_target_load(source, load, position, target)
             && !dependencies.depends_on(before, value, 1, 1)?
         {
             return Ok(Some(value));

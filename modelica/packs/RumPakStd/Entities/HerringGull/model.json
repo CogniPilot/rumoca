@@ -1,7 +1,9 @@
 {
+  "sessionModel": "Flight",
   "name": "Herring Gull",
   "preview": {"scene":"HerringGull.glb","distance":2.25,"height":0,"lift":0.15},
   "tags": [
-    "Bird"
+    "Bird",
+    "Controllable"
   ]
 }

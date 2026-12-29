@@ -1,0 +1,120 @@
+export function bindReefCoral(shader) {
+  const channels='varying vec3 coralPosition,coralNormal;\n';
+  shader.vertexShader=channels+shader.vertexShader.replace('#include <begin_vertex>',`
+    #include <begin_vertex>
+    coralPosition=position;
+    coralNormal=normal;`);
+  shader.fragmentShader=channels+`
+    {{ ReefColony }}
+    {{ ReefCalix }}
+    {{ ReefPolyp }}
+    float reefCup(vec2 uv) {
+      return reefCalix(uv.x,uv.y,fwidth(uv.x),fwidth(uv.y)).x;
+    }
+  `+shader.fragmentShader.replace('#include <color_fragment>',`
+    #include <color_fragment>
+    vec3 colony=reefColony(coralPosition.x,coralPosition.y,coralPosition.z).xyz;
+    diffuseColor.rgb*=reefPolyp(coralNormal.x,coralNormal.y,coralNormal.z,
+      reefCup(colony.yz),reefCup(colony.xz),reefCup(colony.xy)).x;`);
+}
+
+export function bindReefLeaf(shader) {
+  shader.fragmentShader=`{{ ReefLeaf }}\n`+shader.fragmentShader.replace('#include <opaque_fragment>',`
+    #if NUM_DIR_LIGHTS > 0
+      vec3 leafSun=directionalLights[0].color;
+      outgoingLight+=reefLeaf(dot(normal,directionalLights[0].direction),
+        diffuseColor.r,diffuseColor.g,diffuseColor.b,leafSun.r,leafSun.g,leafSun.b).rgb;
+    #endif
+    #include <opaque_fragment>`);
+}
+
+export const ReefFlameVertex=`
+  uniform vec2 lean;
+  varying vec2 flameUv;
+  {{ ReefFlamePosition }}
+  void main() {
+    flameUv=uv;
+    vec3 root=(modelMatrix*vec4(0.,0.,0.,1.)).xyz;
+    vec2 eye=cameraPosition.xy-root.xy;
+    vec3 offset=reefFlamePosition(eye.x,eye.y,lean.x,lean.y,position.x,uv.y).xyz;
+    gl_Position=projectionMatrix*viewMatrix*vec4(root+offset,1.);
+  }`;
+
+export const ReefFlameFragment=`
+  uniform float time,phase;
+  varying vec2 flameUv;
+  {{ ReefFlameColor }}
+  void main() {
+    gl_FragColor=reefFlameColor(flameUv.x,flameUv.y,time,phase);
+    if(gl_FragColor.a==0.)discard;
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`;
+
+export function bindWreckSediment(shader,sediment) {
+  shader.uniforms.wreckSedimentAlbedo={value:sediment.albedo};
+  shader.uniforms.wreckSedimentRelief={value:sediment.relief};
+  shader.uniforms.wreckSedimentTile={value:sediment.tileMeters};
+  const channels='varying float wreckBedClearance; varying vec3 wreckWorld;\n';
+  shader.vertexShader=channels+'attribute float bedClearance;\n'+shader.vertexShader
+    .replace('#include <project_vertex>',`#include <project_vertex>
+      wreckWorld=(modelMatrix*vec4(transformed,1.)).xyz;
+      wreckBedClearance=bedClearance;`);
+  shader.fragmentShader=channels+`
+    uniform sampler2D wreckSedimentAlbedo,wreckSedimentRelief;
+    uniform float wreckSedimentTile;
+    {{ ReefSediment }}
+    {{ ReefWreckTint }}
+    {{ ReefWreckGrain }}
+    {{ ReefWreckSlope }}
+  `+shader.fragmentShader.replace('#include <map_fragment>',`
+    #include <map_fragment>
+    vec3 wreckFace=cross(dFdx(wreckWorld),dFdy(wreckWorld));
+    vec3 wreck=reefSediment(wreckWorld.x,wreckWorld.y,wreckSedimentTile,wreckBedClearance,
+      wreckFace.x,wreckFace.y,gl_FrontFacing?wreckFace.z:0.).xyz;
+    vec3 wreckSand=texture2D(wreckSedimentAlbedo,wreck.xy).rgb;
+    diffuseColor.rgb=reefWreckTint(diffuseColor.r,diffuseColor.g,diffuseColor.b,
+      wreckSand.r,wreckSand.g,wreckSand.b,wreck.z).rgb;`)
+    .replace('#include <roughnessmap_fragment>',`
+      #include <roughnessmap_fragment>
+      vec2 wreckGrain=texture2D(wreckSedimentRelief,wreck.xy).rg;
+      vec2 wreckRelief=reefWreckGrain(roughnessFactor,wreckGrain.r,wreckGrain.g,wreck.z).xy;
+      roughnessFactor=wreckRelief.x;`)
+    .replace('#include <normal_fragment_maps>',`
+      #include <normal_fragment_maps>
+      vec3 wreckDx=dFdx(-vViewPosition),wreckDy=dFdy(-vViewPosition);
+      vec3 wreckTx=cross(wreckDy,normal),wreckTy=cross(normal,wreckDx);
+      vec2 tilt=reefWreckSlope(dot(wreckDx,wreckTx),wreck.z,dFdx(wreckRelief.y),dFdy(wreckRelief.y)).xy;
+      if(wreck.z>0.)normal=normalize(normal-(wreckTx*tilt.x+wreckTy*tilt.y));`);
+}
+
+export const pierWater=`
+  uniform float dockLevel;
+  {{ ReefPierDeck }}
+  {{ ReefPierPiles }}
+  {{ ReefPierCrest }}
+  {{ ReefFender }}
+  float pierTop(vec2 p) {
+    return reefPierDeck(p.x,p.y,0.,dockLevel).x;
+  }
+  float pierSpan(vec2 p) {
+    return reefPierDeck(p.x,p.y,0.,dockLevel).y;
+  }
+  bool insidePier(vec3 p) {
+    return reefPierDeck(p.x,p.y,p.z,dockLevel).z>0.;
+  }
+  float pierHeight(vec3 p,float level,float heading,float clock) {
+    vec4 deck=reefPierDeck(p.x,p.y,p.z,dockLevel);
+    if(deck.w==0.)return p.z;
+    vec2 d=reefPierPiles(p.x,p.y).xy;
+    return reefPierCrest(p.z,level,heading,clock,deck.x,deck.y,d.x,d.y).x;
+  }
+  float fenderTransmission(vec3 p,vec3 eye) {
+    float path=0.;
+    for(int i=0;i<7;i++){
+      vec3 ray=reefFender(p.x,p.y,p.z,dockLevel,eye.x,eye.y,eye.z,path).xyz;
+      if(ray.z>0.)return ray.x;
+      path=ray.y;
+    }
+    return 0.;
+  }`;

@@ -72,6 +72,10 @@ const VERIFICATION_BATTERIES: &[(&str, &str)] = &[
         "device pullbacks against independent differences of the same operators",
     ),
     (
+        "crates/rumoca-exec-cuda/examples/contact_timing.rs",
+        "check the sampled speed pullback against paired primal runs on the same discrete tape",
+    ),
+    (
         "crates/rumoca-exec-cuda/examples/g1_adjoint.rs",
         "the constrained step's device pullback against independent primal differences",
     ),

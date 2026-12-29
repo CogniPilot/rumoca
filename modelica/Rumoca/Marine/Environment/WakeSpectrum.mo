@@ -49,23 +49,6 @@ model WakeSpectrum "World-referenced periodic gravity-wave field with a moving d
     end for;
   end sampleSections;
 
-  function hullSource
-    input Real x,y,bearing,heel,pitch,xs[7],sep,vol[2,6];
-    output Real strips[12,3];
-  protected
-    Real along,across;
-    Integer r;
-  algorithm
-    strips:=zeros(12,3);
-    for hull in 1:2 loop
-      across:=(3-2*hull)*sep*cos(heel);
-      for panel in 1:6 loop
-        r:=(hull-1)*6+panel;
-        along:=.5*(xs[panel]+xs[panel+1])*cos(pitch)+(3-2*hull)*sep*sin(heel)*sin(pitch);
-        strips[r,:]:={x+along*cos(bearing)-across*sin(bearing),y+along*sin(bearing)+across*cos(bearing),vol[hull,panel]};
-      end for;
-    end for;
-  end hullSource;
 
   function peerForcing "Deposit the change in displaced volume on the periodic grid, then transform all peers together"
     input Real peers[4,38],old[4,38],driftE,driftN,oldDrift[4,2],east,north,L;

@@ -22,6 +22,7 @@ package Examples "Scenarios: a world, entities and the connects between them"
   model Drifter "An entity that drifts with the world's water at its own position"
     extends Robotics.Body;
     outer Robotics.EarthWorld world;
+  protected
     Real r[3](each start=0, each fixed=true);
   equation
     der(r) = world.water(r, time, world.data);
@@ -128,6 +129,7 @@ package Examples "Scenarios: a world, entities and the connects between them"
     parameter Modelica.Units.SI.Mass mass = 1;
     parameter Real stiffness(unit="N/m") = 1e4;
     Robotics.CollidablePort collidable;
+  protected
     Modelica.Units.SI.Position r[3](start=r0, each fixed=true);
     Modelica.Units.SI.Velocity v[3](start=v0, each fixed=true);
   equation

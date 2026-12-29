@@ -236,7 +236,7 @@ impl State {
                 .get(*index as usize)
                 .and_then(|ty| self.types.get(*ty as usize))
                 .ok_or_else(|| format!("fixed guest math ABI symbol {symbol} has no type"))?;
-            let inputs = if import.is_binary() { 2 } else { 1 };
+            let inputs = import.arity();
             if ty.params() != vec![ValType::F64; inputs] || ty.results() != [ValType::F64] {
                 return Err(format!(
                     "fixed guest math ABI symbol {symbol} differs from the emitted signature"
@@ -357,14 +357,22 @@ mod tests {
             [wasm_encoder::ValType::F64; 2],
             [wasm_encoder::ValType::F64],
         );
+        types.ty().function(
+            [wasm_encoder::ValType::F64; 3],
+            [wasm_encoder::ValType::F64],
+        );
         module.section(&types);
         let mut functions = FunctionSection::new();
         let mut exports = ExportSection::new();
         let mut code = CodeSection::new();
         for (index, import) in MathImport::ALL.into_iter().enumerate() {
             let symbol = import.symbol();
-            let binary = import.is_binary() != (wrong == Some(symbol));
-            functions.function(u32::from(binary));
+            let ty = (import.arity() - 1) as u32;
+            functions.function(if wrong == Some(symbol) {
+                (ty + 1) % 3
+            } else {
+                ty
+            });
             if omit != Some(symbol) {
                 exports.export(symbol, ExportKind::Func, index as u32);
             }
@@ -380,6 +388,7 @@ mod tests {
     }
 
     fn math_state(bytes: &[u8]) -> State {
+        wasmparser::Validator::new().validate_all(bytes).unwrap();
         let mut state = State::default();
         for payload in Parser::new(0).parse_all(bytes) {
             state.read(payload.unwrap()).unwrap();
@@ -396,13 +405,15 @@ mod tests {
             .check_math_abi()
             .unwrap_err();
         assert_eq!(missing, "fixed guest does not export math ABI symbol atan2");
-        let wrong = math_state(&math_module(None, Some("sin")))
-            .check_math_abi()
-            .unwrap_err();
-        assert_eq!(
-            wrong,
-            "fixed guest math ABI symbol sin differs from the emitted signature"
-        );
+        for symbol in ["sin", "atan2", "fma"] {
+            let wrong = math_state(&math_module(None, Some(symbol)))
+                .check_math_abi()
+                .unwrap_err();
+            assert_eq!(
+                wrong,
+                format!("fixed guest math ABI symbol {symbol} differs from the emitted signature")
+            );
+        }
     }
 
     #[test]

@@ -832,6 +832,9 @@ impl SolveMeKernel {
             .take()
             .expect("all fallible checks precede source transfer");
         Self::trace_root_plan(&runtime, &root_location, &indicator_plan);
+        let scoped_event_history = reduced_charts.is_none() && Self::event_covers_history(&runtime);
+        #[cfg(feature = "native-wasm")]
+        let scoped_event_history = scoped_event_history && native_transport.is_none();
         Ok(Self {
             #[cfg(feature = "native-wasm")]
             native_transport,
@@ -848,6 +851,7 @@ impl SolveMeKernel {
             delay_params_scratch: RefCell::new(params.clone()),
             delay_solver_y_scratch: RefCell::new(initial_y.clone()),
             runtime,
+            scoped_event_history,
             indicator_plan,
             root_location,
             instance_brand: Rc::new(()),
@@ -881,13 +885,20 @@ impl SolveMeKernel {
             derivative_cache: RefCell::new(None),
             root_cache: RefCell::new(None),
             continuous_linearization_cache: RefCell::new(None),
-            initial_observations: Vec::new(),
+            initial_observations: Rc::default(),
             max_step_duration_value_reference,
             last_projection_changed: false,
             termination: None,
             visible_report: OnceCell::new(),
             settled_initialization_y: None,
         })
+    }
+
+    fn event_covers_history(runtime: &SolveRuntime) -> bool {
+        let model = runtime.model();
+        model
+            .problem
+            .event_covers_history(&model.artifacts.continuous.structural)
     }
 
     fn trace_root_plan(
@@ -1073,7 +1084,10 @@ impl SolveMeKernel {
     ) -> Result<(), MeError> {
         #[cfg(feature = "native-wasm")]
         if self.native_transport.is_some() {
-            return self.native_state_derivatives(time, parameters, derivatives);
+            use crate::runtime::derivative_timing::{Block, timed};
+            return timed(Block::Fused, || {
+                self.native_state_derivatives(time, parameters, derivatives)
+            });
         }
         self.with_callback_solver_y(time, |guess, settled| {
             if let Some(settled) = settled {
@@ -1511,6 +1525,7 @@ impl SolveMeKernel {
             &self.parameter_observations,
             self.parameter_observation_stamp(),
         )?;
+        let mut before = Vec::new();
         let outcome = execution.apply_projected_event_update(
             ProjectedEventUpdateInput {
                 y: &mut solver_y,
@@ -1523,15 +1538,16 @@ impl SolveMeKernel {
                 row_filter,
                 root_relation_overrides: &mut root_overrides,
             },
-            move |y, p| project_event_algebraics(&projection_runtime, y, p, event_time, policy),
+            move |y, p| {
+                project_event_algebraics(&projection_runtime, &mut before, y, p, event_time, policy)
+            },
         )?;
-        // Event iteration uses its scoped closure; the commit certifies the
-        // full post-event geometry shared by root and visible-value consumers.
+        // Settle the post-event relation and assignment consumers after
+        // history advances. A public observation certifies its own closure.
         self.commit_event_runtime_state(event_time, history_time, solver_y, &mut root_overrides)?;
         self.record_event_action_outcome(outcome, event_time)?;
-        // `commit_event_runtime_state` leaves a checked post-event
-        // linearization in the retained solver vector. Event actions do not
-        // mutate model storage, so only callback-result caches are stale here;
+        // Only a full commit stamps the retained solver vector. Event actions
+        // do not mutate storage, so only callback-result caches are stale here;
         // discarding the linearization would force Continuous-Time Mode to
         // solve the identical coordinate again.
         self.clear_callback_value_caches();
@@ -1558,12 +1574,14 @@ impl SolveMeKernel {
             Some(event_time),
             self.tolerance,
         );
-        // A root query and the committed relation side must share the same
-        // certified full geometry, even when no pre-history slot changed.
+        // A root query and the committed relation side must agree even when
+        // the history copy did not change a value.
         self.canonicalize_committed_event_view(event_time, &mut solver_y, root_overrides)?;
         self.copy_states_from_solver_y(&solver_y);
         self.invalidate_continuous_linearization();
-        self.cache_algebraic_coordinate(event_time, &self.states, &self.params, &solver_y);
+        if !self.scoped_event_history {
+            self.cache_algebraic_coordinate(event_time, &self.states, &self.params, &solver_y);
+        }
         *self.solver_y_guess.borrow_mut() = solver_y;
         self.commit_delay_point_recorded_at(history_time, true)?;
         Ok(())
@@ -1595,7 +1613,24 @@ impl SolveMeKernel {
             event_time,
             policy.settle,
             root_relation_overrides,
-            &mut |y, p| project_algebraics(runtime, y, p, event_time, policy),
+            &mut |y, p| {
+                if !self.scoped_event_history {
+                    return project_algebraics(runtime, y, p, event_time, policy);
+                }
+                policy
+                    .manifold
+                    .apply(runtime, y, p, event_time, policy.tolerance)?;
+                runtime.refresh_event_history(
+                    event_time,
+                    y,
+                    p,
+                    ALGEBRAIC_REFRESH_TOL,
+                    UPDATE_MAX_ITERS,
+                )?;
+                // The committed pass bases convergence on its post-commit
+                // assignments and relation changes, never the projection flag.
+                Ok(false)
+            },
         )?;
         Ok(())
     }
@@ -1788,7 +1823,7 @@ impl SolveMeKernel {
             .observations
             .iter()
             .map(|observation| self.refresh_initial_observation(observation))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Rc<[_]>, _>>()?;
         self.record_event_action_outcome(outcome.action, event_time)?;
         self.initial_event_pending = false;
         let right_limit = (outcome.final_t > event_time).then_some(outcome.final_t);

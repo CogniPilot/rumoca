@@ -2,7 +2,7 @@ within Rumoca.GeneralRelativity.Examples;
 model CosmicExpansion "Time evolution of a Lambda-CDM universe on the FLRW metric: the Friedmann equation integrated in cosmic time, horizons, galaxies and light rays; writes the viewer's expanding-universe scene"
   import Cosmo = Rumoca.GeneralRelativity.Cosmology;
   parameter Cosmo.Parameters par "Lambda-CDM parameters (Planck 2018 by default)";
-  parameter String sceneFile = "cosmic_expansion.ndjson" "Scene file name for Visualization/threejs/index.html";
+  parameter String sceneFile = "cosmic_expansion.ndjson" "Scene file name for examples/general_relativity/threejs/index.html";
   parameter String sceneDirectory = "" "Output folder; empty uses GR_SCENE_DIR, else ~/Documents/Visualization, else the working directory";
   parameter Real galaxyRedshifts[4] = {0.5, 1.0, 2.0, 5.0} "Galaxies whose light reaches us today from these redshifts";
   parameter Real galaxyAngles[4] = {20.0, 110.0, 200.0, 290.0} "Their directions in the plane, degrees";

@@ -149,15 +149,19 @@ package PyramidalContact "Constraint rows for point contacts between articulated
   algorithm
     assert(dimension == 1 or dimension == 3 or dimension == 4 or dimension == 6, "Invalid point-contact dimension");
     jacobian := zeros(10, size(linear, 2));
-    normal := basis[1, :] * linear;
+    for j in 1:size(linear, 2) loop
+      normal[j] := basis[1, :] * linear[:, j];
+    end for;
     if dimension == 1 then
       jacobian[1, :] := normal;
       rowCount := 1;
     else
       rowCount := 2 * (dimension - 1);
       for direction in 1:dimension - 1 loop
-        tangent := if direction <= 2 then basis[direction + 1, :] * linear
-          else basis[direction - 2, :] * angular;
+        for j in 1:size(linear, 2) loop
+          tangent[j] := if direction <= 2 then basis[direction + 1, :] * linear[:, j]
+            else basis[direction - 2, :] * angular[:, j];
+        end for;
         jacobian[2 * direction - 1, :] := normal + friction[direction] * tangent;
         jacobian[2 * direction, :] := normal - friction[direction] * tangent;
       end for;

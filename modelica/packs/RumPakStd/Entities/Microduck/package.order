@@ -25,6 +25,8 @@ PolicyInterface
 WalkingSignals
 airLoad
 System
+Look
+Controls
 ObstacleContact
 SelfContact
 SkateWheels

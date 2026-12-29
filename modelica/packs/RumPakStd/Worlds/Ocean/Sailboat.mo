@@ -1,7 +1,8 @@
 within RumPakStd.Worlds.Ocean;
 model Sailboat "A Hobie 16 or pilothouse sloop in the Ocean world: its hull-water sampling, bow wave, wildlife contact and race tactics"
+  extends Rumoca.Simulation.Robotics.Body;
   extends Rumoca.Marine.Sailing.Sailboat(seaClockOffset=world.seaClockOffset,
-    obstacleWrench=dockWrench,
+    obstacleWrench=dockWrench+island.wrench,
     contacts(wildlifeLength=if hobie then 5.04 else 2.32,wildlifeHalfWidth=if hobie then .18 else .33,
       wildlifeSpacing=halfSpacing,wildlifeDraft=if hobie then .25 else .28,wildlifeMass=totalMass,
       animals=animals,animalTraffic=animalTraffic,animalJoints=animalJoints),
@@ -49,13 +50,10 @@ model Sailboat "A Hobie 16 or pilothouse sloop in the Ocean world: its hull-wate
     wakeEast=world.waves.waveLoad[1],
     wakeNorth=world.waves.waveLoad[2],
     wakeYaw=world.waves.waveLoad[3]);
-  outer RumPakStd.Worlds.Ocean.World world;
+  outer RumPakStd.Worlds.Ocean.FleetWater world;
   parameter Boolean hobie=true "Choose the hull configuration at translation";
   Rumoca.Simulation.Robotics.ShellPort collider;
   output Real dockWrench[6]=collider.wrench "Contact force and moment in ENU";
-  final parameter Real dockHulls[if hobie then 2 else 0,96,3]=
-    {{{contacts.pontoonContactVertices[j,k]+(if k==2 then (3-2*i)*halfSpacing else 0)
-    for k in 1:3} for j in 1:96} for i in 1:(if hobie then 2 else 0)};
   input Real omitWake(start=0) "Leave this hull's wake out of the shared sea";
   input Real finishAllowed=1 "The race lets this boat finish";
   input Real raceMarks[3,2] "Pin end and the two marks of the course, ENU [m]";
@@ -63,8 +61,8 @@ model Sailboat "A Hobie 16 or pilothouse sloop in the Ocean world: its hull-wate
   input Real animalJoints[10,4]=zeros(10,4);
   input Real animalTraffic[10,9](each start=0);
   input Real animals[2,6](each start=0);
-  Real fleetTraffic[10,9],penaltyTarget[2],tacticalUpwind;
-  Real clearingPenalty,penaltyTurning;
+  output Real penaltyTarget[2];
+  output Real clearingPenalty,penaltyTurning;
   output Real animalWrench[6]=contacts.animalWrench;
   discrete output Real bowProfile[4,25,4](each start=0,each fixed=true);
   discrete output Real bowSources[14,6](each start=0,each fixed=true) "Bound near-hull flow from immersed cross sections";
@@ -74,11 +72,6 @@ model Sailboat "A Hobie 16 or pilothouse sloop in the Ocean world: its hull-wate
     "Tide, background sea, swimmer and peer wakes at each buoyancy strip [m]";
   discrete output Real hydroSurfaceProbes[2,hydroPanelCount,3](each start=0,each fixed=true)
     "East, north and complete elevation of the native hull probes at the sample instant [m]";
-  discrete Real hydroSurfaceSamples[2,hydroPanelCount](each start=0,each fixed=true);
-  discrete Real priorHydroSamples[2,hydroPanelCount](each start=0,each fixed=true);
-  discrete Real priorSections[2,6](each start=0,each fixed=true),sectionStamp(start=0,fixed=true);
-  Real stripAlong[2,6],stripAcross[2];
-  Real hydroAlong[2,hydroPanelCount];
   function sampleHydroSurface
     input Real along[:,:],across[2],east,north,heading,driftE,driftN,wakePeriod,tide;
     input Real windGrid[32,32],wakeGrid[64,64],swimmer[15],oldSurface[2,6],stations[7],nativeX[size(along,2)];
@@ -96,13 +89,27 @@ model Sailboat "A Hobie 16 or pilothouse sloop in the Ocean world: its hull-wate
         sampled[hull,panel]:=if refine then tide
           +Rumoca.Marine.Environment.elevationAt(wakeGrid,x-driftE,y-driftN,wakePeriod)
           +Rumoca.Marine.Environment.seaHeight(windGrid,x,y)
-          +Rumoca.Marine.Sailing.Sailboat.samplePanelWater({swimmer[(hull-1)*6+i] for i in 1:6},stations,nativeX[panel])
+          +Rumoca.Marine.Sailing.samplePanelWater({swimmer[(hull-1)*6+i] for i in 1:6},stations,nativeX[panel])
           else oldSurface[hull,min(6,panel)];
         probes[hull,panel,:]:={x,y,sampled[hull,panel]+swellAmplitude*sin(x*swellWave[1]+y*swellWave[2]+swellPhase)};
       end for;
     end for;
   end sampleHydroSurface;
+protected
+  Harbor.PontoonContacts island(final enabled=hobie,halfSpacing=halfSpacing,contactPeriod=contacts.contactPeriod,
+    east=east,north=north,heave=heave,heading=heading,rotation=rotation,
+    surge=surge,sway=sway,vertical=vertical,spin=spin,rigCollision=rigCollision);
+  Real fleetTraffic[10,9],tacticalUpwind;
+  discrete Real hydroSurfaceSamples[2,hydroPanelCount](each start=0,each fixed=true);
+  discrete Real priorHydroSamples[2,hydroPanelCount](each start=0,each fixed=true);
+  discrete Real priorSections[2,6](each start=0,each fixed=true),sectionStamp(start=0,fixed=true);
+  Real stripAlong[2,6],stripAcross[2];
+  Real hydroAlong[2,hydroPanelCount];
 equation
+  rendered.pose.r=collider.position;
+  rendered.pose.q=Rumoca.LieGroups.SO3.Quat.from_DCM(collider.rotation);
+  rendered.nLinks=0;
+  rendered.linkPose=zeros(rendered.maxLinks,7);
   collider.position={east,north,heave};
   collider.rotation=Rumoca.Marine.Sailing.RigContact.bodyRotation(heading,heel,pitch);
   collider.velocity={ve,vn,vertical};

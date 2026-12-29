@@ -1,7 +1,7 @@
 within RumPakStd;
 package Worlds "Composed simulation environments"
   extends Modelica.Icons.Package;
-  annotation(Documentation(info="<html>
+  annotation(__rumoca(ECS="worlds"), Documentation(info="<html>
 <p>Start with a world and one entity adapter. Compile this model to inspect the fields and the entity pose without a viewer.</p>
 <pre>
 model Placement

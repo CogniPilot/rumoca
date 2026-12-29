@@ -7,7 +7,7 @@ shapes are separate. Rebuild the glTF from a locally served Ocean site after
 changing the scenery. Set `OCEAN_URL` to its `sim/ocean.html` page.
 
 ```sh
-node packages/sim/bake-bevy-ocean.mjs "$OCEAN_URL" \
+node packages/lab/bake-bevy-ocean.mjs "$OCEAN_URL" \
   modelica/packs/RumPakStd/Worlds/Ocean/Resources/Visualization \
   "$(command -v chromium)" harbor race-start
 ```

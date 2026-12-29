@@ -1,0 +1,136 @@
+within Rumoca.Rendering;
+package IslandFinish "Harbor reef, shoreline vegetation, torch flame and wreck sediment"
+  model ReefColony "Resolve the calices in local branch coordinates"
+    input Real x,y,z;
+    output Real u,v,w;
+  equation
+    u=84*x;
+    v=84*y;
+    w=84*z;
+  end ReefColony;
+
+  model ReefCalix "Staggered cups with a raised lip, fading below pixel resolution"
+    input Real u,v,du,dv;
+    output Real contrast;
+  protected
+    Real row,column,i,x,y,r;
+    SurfaceDetail.Ramp rim(value=abs(r-.26),lower=.03,upper=.12);
+    SurfaceDetail.Ramp cup(value=r,lower=.08,upper=.22);
+    SurfaceDetail.Ramp blur(value=max(du,dv),lower=.18,upper=.60);
+  equation
+    row=v+.14*sin(.77*u);
+    i=noEvent(floor(row));
+    column=u+.5*(i-2*noEvent(floor(.5*i)));
+    x=column-noEvent(floor(column))-.5;
+    y=row-i-.5;
+    r=sqrt(x*x+y*y);
+    contrast=(.19*(1-rim.fraction)-.32*(1-cup.fraction))*(1-blur.fraction);
+  end ReefCalix;
+
+  model ReefPolyp "Blend the three projections over curved coral"
+    input Real nx,ny,nz,yz,xz,xy;
+    output Real gain;
+  protected
+    Real x,y,z;
+  equation
+    x=abs(nx)^4;
+    y=abs(ny)^4;
+    z=abs(nz)^4;
+    gain=1+(x*yz+y*xz+z*xy)/max(.001,x+y+z);
+  end ReefPolyp;
+
+  model ReefLeaf "Diffuse light transmitted through the thin leaf"
+    input Real incidence,red,green,blue,sunR,sunG,sunB;
+    output Real r,g,b;
+  protected
+    Real gain;
+  equation
+    gain=.095*max(0,-incidence);
+    r=gain*red*sunR;
+    g=gain*green*sunG;
+    b=gain*blue*sunB;
+  end ReefLeaf;
+
+  model ReefFlamePosition "Face the viewer and bend the tip with the wind"
+    input Real eyeX,eyeY,leanX,leanY,x,h;
+    output Real east,north,up;
+  protected
+    Real d,inv;
+  equation
+    d=sqrt(eyeX*eyeX+eyeY*eyeY);
+    inv=1/max(.001,d);
+    east=x*noEvent(if d>.001 then eyeY*inv else 1)+leanX*h*h;
+    north=x*noEvent(if d>.001 then -eyeX*inv else 0)+leanY*h*h;
+    up=.18*h;
+  end ReefFlamePosition;
+
+  model ReefFlameColor "Blue base and luminous core with two oscillating length scales"
+    input Real u,v,seconds,phase;
+    output Real red,green,blue,alpha;
+  protected
+    Real t,h,center,width,edge,opacity,heat;
+    SurfaceDetail.Ramp rim(value=edge,lower=.74,upper=1.18);
+    SurfaceDetail.Ramp startFade(value=h,lower=0,upper=.036);
+    SurfaceDetail.Ramp tipFade(value=h,lower=.90,upper=1.01);
+    SurfaceDetail.Ramp mantle(value=edge,lower=.22,upper=.86);
+    SurfaceDetail.Ramp ignition(value=h,lower=.04,upper=.25);
+    SurfaceDetail.Ramp cooling(value=h,lower=.63,upper=.99);
+    SurfaceDetail.Ramp base(value=h,lower=0,upper=.07);
+  equation
+    t=seconds+phase;
+    h=v/(.87+.088*sin(14*t)+.038*sin(33*t+.4));
+    center=.5+.054*h*sin(11*t-3*h)+.062*h*h*sin(17*t-5*h);
+    width=.032*max(0,1-h)+.21*max(0,sin(3.14159*min(1,max(0,h))))^.85*(1-.54*h);
+    edge=abs(u-center)/max(.003,width);
+    opacity=(1-rim.fraction)*startFade.fraction*(1-tipFade.fraction);
+    heat=(1-mantle.fraction)*ignition.fraction*(1-cooling.fraction);
+    red=.23*(1-base.fraction)+(1.35+2.15*heat)*base.fraction;
+    green=.11*(1-base.fraction)+(.09+2.66*heat)*base.fraction;
+    blue=.36*(1-base.fraction)+(.005+1.345*heat)*base.fraction;
+    alpha=noEvent(if opacity<.008 then 0 else .95*opacity);
+  end ReefFlameColor;
+
+  model ReefSediment "Prefer upward-facing wreck surfaces close to the seabed"
+    input Real x,y,tile,clearance,nx,ny,nz;
+    output Real u,v,dust;
+  protected
+    SurfaceDetail.Ramp slope(value=nz/max(1e-10,sqrt(nx*nx+ny*ny+nz*nz)),lower=.55,upper=.88);
+    SurfaceDetail.Ramp above(value=clearance,lower=.45,upper=1.35);
+  equation
+    u=x/tile;
+    v=y/tile;
+    dust=slope.fraction*(1-above.fraction);
+  end ReefSediment;
+
+  model ReefWreckTint "Tint sand from the underlying photographic light level"
+    input Real r,g,b,sandR,sandG,sandB,dust;
+    output Real red,green,blue;
+  protected
+    Real light,mass;
+  equation
+    light=.72+.5*sqrt(max(0,.2126*r+.7152*g+.0722*b));
+    mass=.48*dust;
+    red=r*(1-mass)+mass*sandR*light;
+    green=g*(1-mass)+mass*sandG*light;
+    blue=b*(1-mass)+mass*sandB*light;
+  end ReefWreckTint;
+
+  model ReefWreckGrain "Millimetre relief and microfacet roughness"
+    input Real roughness,grain,grainRoughness,dust;
+    output Real surface,height;
+  equation
+    surface=roughness*(1-.7*dust)+grainRoughness*.7*dust;
+    height=.0035*grain;
+  end ReefWreckGrain;
+
+  model ReefWreckSlope "Project the sand height gradient into a signed surface frame"
+    input Real area,dust,dx,dy;
+    output Real along,across;
+  protected
+    Real scale;
+  equation
+    scale=noEvent(if area>0 then dust elseif area<0 then -dust else 0)/max(abs(area),1e-12);
+    along=scale*dx;
+    across=scale*dy;
+  end ReefWreckSlope;
+end IslandFinish;

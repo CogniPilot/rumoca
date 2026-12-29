@@ -1,0 +1,44 @@
+{{ environment }}
+{{ underwaterLight }}
+{{ oceanClearSky }}
+{{ waveField }}
+{{ skyField }}
+
+@group(1) @binding(0) var<uniform> water_camera: OceanCamera;
+@group(1) @binding(1) var incident: texture_2d<f32>;
+@group(1) @binding(2) var incident_sampler: sampler;
+@group(1) @binding(3) var seabed: texture_2d<f32>;
+@group(1) @binding(4) var seabed_sampler: sampler;
+@group(1) @binding(5) var vapor: texture_3d<f32>;
+@group(1) @binding(6) var cloud_map: texture_2d<f32>;
+@group(1) @binding(7) var cloud_sampler: sampler;
+@group(1) @binding(9) var spectrum: texture_2d<f32>;
+@group(1) @binding(10) var base_spectrum: texture_2d<f32>;
+@group(1) @binding(12) var bow: texture_2d<f32>;
+@group(1) @binding(15) var<uniform> water: Water;
+
+fn ocean_sample(eye: vec3<f32>, ray: vec3<f32>, water: WaterSample, eye_depth: f32) -> array<f32, environment_y_count> {
+    var p: array<f32, environment_p_count>;
+    for (var axis = 0; axis < 3; axis++) {
+        p[environment_p_eye + axis] = eye[axis];
+        p[environment_p_ray + axis] = ray[axis];
+        p[environment_p_sun + axis] = water_camera.sun_and_blend[axis];
+    }
+    for (var axis = 0; axis < 4; axis++) {
+        p[environment_p_water + axis] = water.geometry[axis];
+    }
+    p[environment_p_surfacePoint] = water.point.x;
+    p[environment_p_surfacePoint + 1] = water.point.y;
+    p[environment_p_waveTime] = water_camera.wave_time;
+    p[environment_p_tide] = water_camera.eye_and_tide.w;
+    p[environment_p_eyeDepth] = eye_depth;
+    return environment_evaluate(p, 0.0);
+}
+
+fn water_color(base: vec3<f32>, point: vec3<f32>, normal: vec3<f32>, direct_light: f32,
+    path: f32, depth: f32) -> vec3<f32> {
+    let fill = earthUnderwaterFill(water_camera.sun_and_blend.z,
+        water_camera.wind.w, water_camera.moonlight).x;
+    return earthSurface(base.r, base.g, base.b, normal.z, 0., 0., 0., -depth, path, depth, fill,
+        direct_light, point.x, point.y, water_camera.wave_time, 0., 0., 0., 0., 0., 0.).rgb;
+}

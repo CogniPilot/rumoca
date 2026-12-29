@@ -133,7 +133,7 @@ impl Contract {
                 }
                 let owner = MathImport::from_symbol(import.name)
                     .ok_or("native model math import has no emitter owner")?;
-                let inputs = if owner.is_binary() { 2 } else { 1 };
+                let inputs = owner.arity();
                 let ty = self
                     .types
                     .get(index as usize)

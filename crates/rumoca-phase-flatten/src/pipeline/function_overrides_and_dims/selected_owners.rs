@@ -190,7 +190,7 @@ impl SelectedOwners {
         index: &ClassDefIndex<'_>,
         function: &ClassDef,
     ) -> Option<DefId> {
-        if !function_alias_requires_exact_selection(function) {
+        if !function_alias_requires_exact_selection(index, function) {
             return None;
         }
         let [base] = function.extends.as_slice() else {

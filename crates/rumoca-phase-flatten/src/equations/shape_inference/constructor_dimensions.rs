@@ -1,4 +1,4 @@
-//! Exact dimensions of MLS §10.3.3 array constructors. Preserve every axis;
+//! Exact dimensions of MLS §§10.3.3 and 10.4.2 array constructors. Preserve every axis;
 //! equation cardinality and the Flat tensor domain must use the same shape.
 
 use super::{
@@ -37,8 +37,28 @@ pub(super) fn infer_constructor_dims(
             let mut dims = constructor_extents(extents, prefix, ctx)?;
             // fill repeats the whole value. Its axes follow the new axes,
             // even when one of the new extents is zero (MLS §§10.3.3, 10.7).
-            dims.extend(fill_value_dims(value, prefix, ctx)?);
+            dims.extend(operand_dims(value, prefix, ctx)?);
             Some(dims)
+        }
+        (BuiltinFunction::Cat, [axis, first, rest @ ..]) => {
+            let axis = usize::try_from(constructor_extent(axis, prefix, ctx)?)
+                .ok()?
+                .checked_sub(1)?;
+            let mut result = operand_dims(first, prefix, ctx)?;
+            result.get(axis)?;
+            for operand in rest {
+                let dims = operand_dims(operand, prefix, ctx)?;
+                if dims.len() != result.len()
+                    || dims
+                        .iter()
+                        .enumerate()
+                        .any(|(i, &n)| i != axis && n != result[i])
+                {
+                    return None;
+                }
+                result[axis] = result[axis].checked_add(dims[axis])?;
+            }
+            Some(result)
         }
         _ => None,
     }
@@ -64,7 +84,7 @@ fn constructor_extents(
         .collect()
 }
 
-fn fill_value_dims(
+fn operand_dims(
     expression: &ast::Expression,
     prefix: &ast::QualifiedName,
     ctx: &Context,

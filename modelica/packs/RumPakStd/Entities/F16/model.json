@@ -1,31 +1,222 @@
 {
+  "matchAsset": "F16-game.glb",
+  "damageParts": [
+    {"origin":[-1.55,3.4,0.10],"emitter":[-1.66,1.42,0.18],"nodes":["Blended_wing_Left","Tip_rail_Left","Navigation_lens_Left","LeadingEdgeLeft","FlaperonLeft"]},
+    {"origin":[-1.55,-3.4,0.10],"emitter":[-1.66,-1.42,0.18],"nodes":["Blended_wing_Right","Tip_rail_Right","Navigation_lens_Right","LeadingEdgeRight","FlaperonRight"]},
+    {"origin":[-5.7,2.1,-0.1],"emitter":[-5.69,1.12,0.06],"nodes":["StabilatorLeft"]},
+    {"origin":[-5.7,-2.1,-0.1],"emitter":[-5.69,-1.12,0.06],"nodes":["StabilatorRight"]},
+    {"origin":[-5.4,0,1.1],"emitter":[-5.4,0,0.76],"restRoll":1.5707963,"nodes":["Swept_fixed_fin","Vertical_tail_cap","Fin_static_wick","Fin_static_wick001","TailStrobe","Rudder"]},
+    {"origin":[-6.10,0,0.08]},
+    {"origin":[-1.51,0,-0.60]}
+  ],
+  "matchRadio": "RumPakStd.Entities.F16.PilotDialog",
+  "matchAudio": [
+    {"cue":1,"clip":"audio/tracking.wav","volume":0.31},
+    {"cue":2,"clip":"audio/lock.wav","volume":0.28},
+    {"cue":3,"clip":"audio/incoming.wav","volume":0.43,"priority":true},
+    {"events":["chaff"],"clip":"audio/chaff.wav","referenceDistance":53,"maxDistance":480,"volume":0.96},
+    {"events":["flares"],"clip":"audio/flares.wav","referenceDistance":66,"maxDistance":620,"volume":1},
+    {"events":["flares"],"clip":"audio/alert-flare.opus","volume":0.9,"listener":true,"priority":true,"speech":true,"delay":0.25},
+    {"events":["chaff"],"clip":"audio/alert-chaff.opus","volume":0.9,"listener":true,"priority":true,"speech":true,"delay":0.25},
+    {"events":["cabinHit"],"clip":"audio/cabin-hit.wav","volume":1,"listener":true,"priority":true},
+    {"events":["cabinLaunch"],"clip":"audio/cabin-launch.wav","volume":0.96,"listener":true},
+    {"events":["cannon"],"clip":"audio/cannon.opus","repeat":0.68,"referenceDistance":96,"maxDistance":1600,"volume":0.86},
+    {"events":["launch"],"clip":"audio/launch.opus","referenceDistance":125,"maxDistance":2700,"volume":0.94},
+    {"events":["spark","detach"],"clip":"audio/burst.opus","referenceDistance":87,"maxDistance":1600,"volume":0.80},
+    {"events":["out","fuel","burst"],"clip":"audio/boom.opus","referenceDistance":210,"maxDistance":4000,"volume":0.97}
+  ],
+  "notice": "Game-quality, low-fidelity model for game purposes only. Unsuitable for flight training, operational planning, weapons evaluation, or real-world use.",
   "sessionModel": "Flight",
+  "sessionRk4Step": 0.02,
+  "sessionFidelities": [
+    {"id":"medium","label":"Medium","detail":"Full flight dynamics with a 25 ms maximum integration step.","rk4Step":0.025},
+    {"id":"low","label":"Low","detail":"Full flight dynamics with a 40 ms maximum integration step.","rk4Step":0.04},
+    {"id":"surrogate","label":"Surrogate","detail":"Reduced flight dynamics, 25 Hz integration and 5 Hz auxiliary sampling.","rk4Step":0.04,"parameters":{"useSurrogate":true}}
+  ],
   "preview": {"distance":27,"lift":2.17,"height":1.05},
   "name": "F-16",
   "entry": "F16",
-  "tags": ["Aircraft", "Vehicle"],
+  "tags": ["Aircraft", "Vehicle", "Controllable"],
   "audio": [
     {
-      "clip": "audio/engine-loop.opus",
+      "clip": "audio/engine-start.opus",
+      "cabinRadius": 3, "cabinOpen": "canopyOpening", "cabinGain": 0.77, "cabinCutoff": 3550,
+      "output": "jetIntensity",
+      "mode": "rising",
+      "muteAfter": "crashTime",
+      "referenceDistance": 30,
+      "maxDistance": 460,
+      "curve": [[0, 1, 0.53]]
+    },
+    {
+      "clip": "audio/engine-idle.opus",
+      "cabinRadius": 3, "cabinOpen": "canopyOpening", "cabinGain": 0.87, "cabinCutoff": 3400,
+      "attack": 14.5,
       "output": "exhaustPower",
+      "gate": "jetIntensity",
+      "muteAfter": "crashTime",
       "referenceDistance": 28,
       "maxDistance": 420,
-      "curve": [[0, 0.47, 0.14], [0.2, 0.62, 0.25], [0.5, 0.84, 0.55], [1, 1.12, 0.92]]
+      "curve": [[0, 1, 0.245], [0.08, 1.08, 0.27], [0.24, 1.28, 0.19], [0.5, 1.48, 0.05], [1, 1.5, 0.025]]
     },
     {
-      "clip": "audio/engine-loop.opus",
+      "clip": "audio/engine-dry.opus",
+      "cabinRadius": 3, "cabinOpen": "canopyOpening", "cabinGain": 0.34, "cabinCutoff": 1320,
+      "output": "exhaustPower",
+      "gate": "jetIntensity",
+      "muteAfter": "crashTime",
+      "referenceDistance": 38,
+      "maxDistance": 780,
+      "curve": [[0, 0.66, 0.018], [0.14, 0.78, 0.16], [0.35, 0.91, 0.45], [0.5, 1, 0.68], [1, 1.015, 0.26]]
+    },
+    {
+      "clip": "audio/engine-burner.opus",
+      "cabinRadius": 3, "cabinOpen": "canopyOpening", "cabinGain": 0.3, "cabinCutoff": 1060,
+      "output": "afterburner",
+      "gate": "jetIntensity",
+      "muteAfter": "crashTime",
+      "referenceDistance": 56,
+      "maxDistance": 1050,
+      "curve": [[0, 0.93, 0], [0.16, 0.965, 0.22], [0.6, 0.985, 0.56], [1, 1, 0.91]]
+    },
+    {
+      "clip": "audio/engine-burner.opus",
+      "cabinRadius": 3, "cabinOpen": "canopyOpening", "cabinGain": 0.59, "cabinCutoff": 0,
       "output": "jetIntensity",
+      "bandpass": 95,
+      "muteAfter": "crashTime",
       "referenceDistance": 24,
-      "maxDistance": 115,
-      "curve": [[0, 0.32, 0], [0.1, 0.33, 0.055], [0.45, 0.38, 0.31], [1, 0.48, 0.76]]
+      "maxDistance": 135,
+      "curve": [[0, 0.52, 0], [0.1, 0.58, 0.045], [0.45, 0.64, 0.41], [1, 0.7, 0.92]]
     },
     {
-      "clip": "audio/airspeed.opus",
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/airspeed.opus",
       "output": "airspeed",
+      "muteAfter": "crashTime",
       "referenceDistance": 35,
       "maxDistance": 170,
       "curve": [[0, 0.65, 0], [35, 0.75, 0.06], [120, 1, 0.22], [230, 1.2, 0.39], [420, 1.5, 0.63]]
+    },
+    {
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/gear-pump.wav",
+      "output": "gearMotion",
+      "muteAfter": "crashTime",
+      "referenceDistance": 13,
+      "maxDistance": 90,
+      "curve": [[0, 0.65, 0], [0.2, 0.74, 0.09], [1, 1, 0.31]]
+    },
+    {
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/gear-lock.wav",
+      "output": "gearLocked",
+      "mode": "rising",
+      "muteAfter": "crashTime",
+      "referenceDistance": 15,
+      "maxDistance": 100,
+      "curve": [[0, 1, 0.73]]
+    },
+    {
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/impact.wav",
+      "output": "crashTime",
+      "mode": "once",
+      "muteAfter": "ditchTime",
+      "referenceDistance": 75,
+      "maxDistance": 950,
+      "curve": [[0, 1, 0.94]]
+    },
+    {
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/alert-flight-control.opus",
+      "output": "jetIntensity",
+      "mode": "rising",
+      "voice": true,
+      "muteAfter": "crashTime",
+      "curve": [[0, 1, 0.8]]
+    },
+    {
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/alert-low-fuel.opus",
+      "output": "lowFuelAlert",
+      "mode": "rising",
+      "voice": true,
+      "muteAfter": "crashTime",
+      "curve": [[0, 1, 0.8]]
+    },
+    {
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/alert-autopilot-off.opus",
+      "output": "holdOffAlert",
+      "mode": "rising",
+      "voice": true,
+      "muteAfter": "crashTime",
+      "curve": [[0, 1, 0.8]]
+    },
+    {
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/alert-altitude.opus",
+      "output": "altitudeAlert",
+      "mode": "rising",
+      "voice": true,
+      "muteAfter": "crashTime",
+      "curve": [[0, 1, 0.8]]
+    },
+    {
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/alert-airspeed.opus",
+      "output": "airSpeedAlert",
+      "mode": "rising",
+      "voice": true,
+      "muteAfter": "crashTime",
+      "curve": [[0, 1, 0.8]]
+    },
+    {
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/alert-over-speed.opus",
+      "output": "overSpeedAlert",
+      "mode": "rising",
+      "voice": true,
+      "muteAfter": "crashTime",
+      "curve": [[0, 1, 0.8]]
+    },
+    {
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/alert-caution.opus",
+      "output": "engineOutAlert",
+      "mode": "rising",
+      "voice": true,
+      "muteAfter": "crashTime",
+      "curve": [[0, 1, 0.8]]
+    },
+    {
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/alert-gear.opus",
+      "output": "gearAlert",
+      "mode": "rising",
+      "voice": true,
+      "muteAfter": "crashTime",
+      "curve": [[0, 1, 0.8]]
+    },
+    {
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/alert-terrain.opus",
+      "output": "terrainAlert",
+      "mode": "rising",
+      "voice": true,
+      "muteAfter": "crashTime",
+      "curve": [[0, 1, 0.8]]
+    },
+    {
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/alert-stall.opus",
+      "output": "stallAlert",
+      "mode": "rising",
+      "voice": true,
+      "muteAfter": "crashTime",
+      "curve": [[0, 1, 0.8]]
+    },
+    {
+      "clip": "modelica://RumPakStd/Resources/Audio/Effects/alert-pull-up.opus",
+      "output": "pullUpAlert",
+      "mode": "rising",
+      "voice": true,
+      "muteAfter": "crashTime",
+      "curve": [[0, 1, 0.8]]
     }
+  ],
+  "credits": [
+    {"text":"F-16 startup and idle · ikbenraar (CC0)","url":"https://freesound.org/people/ikbenraar/sounds/322178/"},
+    {"text":"F-16 taxi · Sandermotions (CC0)","url":"https://freesound.org/people/Sandermotions/sounds/276295/"},
+    {"text":"F-16 takeoff · Sandermotions (CC0)","url":"https://freesound.org/people/Sandermotions/sounds/275990/"},
+    {"text":"F-16 takeoff pair · Sandermotions (CC0)","url":"https://freesound.org/people/Sandermotions/sounds/276296/"}
   ],
   "cameras": [
     {
@@ -48,7 +239,7 @@
       "frame": "root",
       "forward": [0.99503719, 0, -0.09950372],
       "up": [0.09950372, 0, 0.99503719],
-      "offset": [1.93, 0, 1.205],
+      "offset": [2.557, 0, 1.1965],
       "near": 0.025,
       "lockPosition": true,
       "showBody": true,
@@ -63,7 +254,10 @@
       "StabilatorLeft", "StabilatorRight", "Rudder", "NoseGear",
       "MainGearLeft", "MainGearRight", "NoseGearDoor", "MainGearDoorLeft", "MainGearDoorRight", "Canopy",
       "AirspeedNeedle", "AltitudeNeedle", "AttitudeSphere", "HeadingRose", "PowerNeedle",
-      "NoseWheel", "MainWheelLeft", "MainWheelRight", "SpeedBrakeUpper", "SpeedBrakeLower"
+      "NoseWheel", "MainWheelLeft", "MainWheelRight", "SpeedBrakeUpper", "SpeedBrakeLower", "Sidestick", "ThrottleLever", "Turbine", "Fan",
+      "SpeedBrakeUpperRight", "SpeedBrakeLowerRight",
+      "NoseBrace", "MainBraceLeft", "MainBraceRight", "NoseRam", "MainRamLeft", "MainRamRight",
+      "IncidencePointer", "ClimbPointer"
     ]
   }
 }

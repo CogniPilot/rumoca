@@ -2,6 +2,27 @@ use super::*;
 use crate::SimSolverMode;
 
 #[test]
+fn borrowed_reader_requires_exactly_one_complete_runtime() {
+    let mut payload = rmp_serde::to_vec(&vec!["hello", "world"]).unwrap();
+    let decode = |data: &[u8]| decode_runtime::<Vec<String>>(data);
+    assert_eq!(decode(&payload).unwrap(), ["hello", "world"]);
+    for end in 0..payload.len() {
+        assert!(decode(&payload[..end]).is_err());
+    }
+    for marker in 0..=u8::MAX {
+        payload.push(marker);
+        assert!(
+            decode(&payload)
+                .unwrap_err()
+                .to_string()
+                .contains("trailing runtime bytes"),
+            "trailing marker {marker:#x}"
+        );
+        payload.pop();
+    }
+}
+
+#[test]
 fn only_the_explicit_derivative_only_profiles_are_admitted() {
     for mode in [SimSolverMode::RkLike, SimSolverMode::FixedStep] {
         assert!(admits_solver_profile(mode), "{mode:?}");

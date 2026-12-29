@@ -59,20 +59,18 @@ package Quadrotor "Motor lag, landing contact and quadrotor motion in body FLU"
     Real thrustCoefficient;
     Real spin[4];
     Real effectiveness[4,4] "Total thrust and FLU moments per rotor newton";
-    Real legs[4,3];
     Response response;
   end Setup;
 
-  function motionRate "Position, velocity, attitude, body rate, motor speeds and shaft angles"
+  function motionRate "Free position, velocity, attitude, body rate, motor speeds and shaft rates before contact"
     input Real state[21];
     input Real targetSpeed[4];
     input Real wind[3];
-    input Real elevation;
     input Setup setup;
     output Real rate[21];
   protected
     Real velocity[3], attitude[4], omega[3], rotation[3,3], loads[4];
-    Real force[3], torque[3], offset[3], depth, foot[3], contact[3];
+    Real force[3], torque[3];
     Real up, down;
   algorithm
     velocity := state[4:6];
@@ -84,17 +82,6 @@ package Quadrotor "Motor lag, landing contact and quadrotor motion in body FLU"
       setup.response.dragArea, setup.response.airDensity, setup.response.linearDrag);
     torque := loads[2:4] + 4 * setup.response.referenceArea * setup.arm
       * setup.response.damping .* omega;
-    for i in 1:4 loop
-      offset := setup.legs[i,:];
-      depth := elevation - (state[3] + rotation[3,:]*offset);
-      if depth > 0 then
-        foot := rotation * (velocity + cross(omega, offset));
-        contact := transpose(rotation) * footForce(depth, foot, setup.response.stiffness,
-          setup.response.normalDamping, setup.response.tangentDamping);
-        force := force + contact;
-        torque := torque + cross(offset, contact);
-      end if;
-    end for;
     rate[1:3] := rotation * velocity;
     rate[4:6] := force/setup.mass + transpose(rotation)*{0,0,-setup.gravity}
       - cross(omega, velocity);

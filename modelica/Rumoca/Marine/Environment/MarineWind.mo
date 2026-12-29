@@ -25,8 +25,12 @@ model MarineWind "Advected gusts, directional shifts and short-wave response on 
     end for;
     rise:=1-exp(-dt/1.4);
     fall:=1-exp(-dt/3.5);
-    tile:={gustCell(eastOffsets[i,:],northOffsets[j,:],prev[j,i,3],speed,direction,c,s,
-      meanShift,width,lengths,turn,gain,t,rise,fall) for i in 1:n, j in 1:n};
+    for j in 1:n loop
+      for i in 1:n loop
+        tile[j,i,:]:=gustCell(eastOffsets[i,:],northOffsets[j,:],prev[j,i,3],speed,direction,c,s,
+          meanShift,width,lengths,turn,gain,t,rise,fall);
+      end for;
+    end for;
   end fieldStep;
   function sampleWind = Rumoca.Marine.Environment.sampleWind;
 equation

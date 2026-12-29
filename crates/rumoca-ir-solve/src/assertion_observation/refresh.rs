@@ -224,27 +224,12 @@ fn direct_argument(
         .filter(|piece| piece.selection() == (start, 1));
     let first = pieces.clone().next()?;
     if first.registers() == range {
-        match operations[first.producer()] {
-            LinearOp::LoadP { index, .. } if count == 1 => {
-                return Some(Argument::Parameters {
-                    start: index,
-                    count,
-                });
-            }
-            LinearOp::TensorLoad {
-                input: TensorInputKind::P,
-                input_start,
-                count: width,
-                lanes: 1,
-                seed_start: None,
-                ..
-            } if width == count => {
-                return Some(Argument::Parameters {
-                    start: input_start,
-                    count,
-                });
-            }
-            _ => {}
+        let parameter = match operations[first.producer()] {
+            LinearOp::LoadP { index, .. } if count == 1 => Some(index),
+            _ => first.tensor_parameter_start(operations),
+        };
+        if let Some(start) = parameter {
+            return Some(Argument::Parameters { start, count });
         }
     }
     // Each element must already be an explicit literal definition. Never
@@ -266,6 +251,47 @@ fn direct_argument(
 mod tests {
     use super::*;
     use crate::BinaryOp;
+
+    #[test]
+    fn adjacent_arguments_keep_distinct_parameters_in_one_load() {
+        let mut row = vec![
+            LinearOp::TensorLoad {
+                dst_start: 2,
+                input: TensorInputKind::P,
+                input_start: 17,
+                count: 4,
+                lanes: 1,
+                seed_start: None,
+            },
+            LinearOp::TensorBinary {
+                dst_start: 6,
+                op: BinaryOp::Add,
+                lhs_start: 2,
+                rhs_start: 4,
+                count: 2,
+                lhs_stride: 1,
+                rhs_stride: 1,
+                lanes: 1,
+            },
+        ];
+        let proof = RegisterVersionProgram::derive(&row).unwrap();
+        let first = Some(Argument::Parameters {
+            start: 17,
+            count: 2,
+        });
+        assert_eq!(direct_argument(&row, &proof, 1, 2, 2), first);
+        assert_eq!(
+            direct_argument(&row, &proof, 1, 4, 2),
+            Some(Argument::Parameters {
+                start: 19,
+                count: 2
+            })
+        );
+        row.insert(1, LinearOp::LoadP { dst: 5, index: 42 });
+        let proof = RegisterVersionProgram::derive(&row).unwrap();
+        assert_eq!(direct_argument(&row, &proof, 2, 2, 2), first);
+        assert!(direct_argument(&row, &proof, 2, 4, 2).is_none());
+    }
 
     #[test]
     fn literal_tensor_argument_uses_every_latest_definition_in_order() {

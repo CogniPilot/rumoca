@@ -201,18 +201,11 @@ pub(crate) fn ensure_memory_capacity(
 fn define_math(linker: &mut Linker<()>) -> Result<(), WasmCompileError> {
     for import in MathImport::ALL {
         let name = import.symbol();
-        if matches!(import, MathImport::Pow | MathImport::Atan2) {
-            linker
-                .func_wrap("env", name, move |x: f64, y: f64| {
-                    crate::math_abi::evaluate(import, x, y)
-                })
-                .map(|_| ())
-        } else {
-            linker
-                .func_wrap("env", name, move |x: f64| {
-                    crate::math_abi::evaluate(import, x, 0.0)
-                })
-                .map(|_| ())
+        let math = move |x, y, z| crate::math_abi::evaluate(import, x, y, z);
+        match import.arity() {
+            3 => linker.func_wrap("env", name, math),
+            2 => linker.func_wrap("env", name, move |x: f64, y: f64| math(x, y, 0.0)),
+            _ => linker.func_wrap("env", name, move |x: f64| math(x, 0.0, 0.0)),
         }
         .map_err(|e| backend("math import set failed", e))?;
     }

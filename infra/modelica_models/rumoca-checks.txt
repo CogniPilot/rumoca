@@ -21,6 +21,7 @@ sim RumPakStd.Tests.ReinforcementLearningTests.FirstOrderGradient 0.01
 sim RumPakStd.Tests.ReinforcementLearningTests.ActionTargetCheck 0.01
 sim RumPakStd.Tests.UnitreeG1Tests.DrivenFlight 0.0
 sim RumPakStd.Tests.UnitreeG1Tests.Grounded 0.02
+sim RumPakStd.Tests.UnitreeG1Tests.WalkingCollision 1.3
 sim Rumoca.Tests.LieGroupTests.SO2 0.0
 sim Rumoca.Tests.LieGroupTests.SE2 0.0
 sim Rumoca.Tests.CovarianceRootTests 0.0

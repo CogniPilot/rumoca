@@ -1,19 +1,43 @@
 """Render runway pavement and FAA marking patterns on the surveyed footprint."""
 from itertools import product
-from math import hypot, pi
+from math import ceil, hypot, pi
 
 from mesh import MeshBatch, frame, material, matrix
+import pavement as tarmac
 
-# Runway block numeral strokes in runway-facing coordinates. The thresholds
-# and stripe groups are set out in metres using FAA AC 150/5340-1M.
+# FAA AC 150/5340-1M, figure A-6. Coordinates in feet from the lower left.
+# Inner contours cut through to the actual runway material.
+FT = 0.3048
 NUMERALS = {
-    "0": [(0.10, 0.0), (0.10, 1.0), (0.90, 1.0), (0.90, 0.0), (0.10, 0.0)],
-    "1": [(0.27, 0.77), (0.55, 1.0), (0.55, 0.0)],
-    "2": [(0.08, 0.79), (0.08, 1.0), (0.92, 1.0), (0.92, 0.56), (0.08, 0.43), (0.08, 0.0), (0.92, 0.0)],
-    "3": [(0.08, 1.0), (0.92, 1.0), (0.92, 0.0), (0.08, 0.0), None, (0.28, 0.50), (0.91, 0.50)],
-    "5": [(0.92, 1.0), (0.08, 1.0), (0.08, 0.53), (0.92, 0.53), (0.92, 0.0), (0.08, 0.0)],
-    "8": [(0.10, 0.0), (0.10, 1.0), (0.90, 1.0), (0.90, 0.0), (0.10, 0.0), None, (0.11, 0.50), (0.89, 0.50)],
+    "0": [[(0, 0), (20, 0), (20, 60), (0, 60)],
+          [(5, 10), (15, 10), (15, 50), (5, 50)]],
+    "1": [[(2, 0), (7, 0), (7, 60), (2, 60), (0, 58), (0, 50), (2, 50)]],
+    "2": [[(0, 0), (20, 0), (20, 10), (5, 10), (5, 17), (20, 40),
+           (20, 60), (0, 60), (0, 44), (5, 44), (5, 50), (15, 50), (15, 41), (0, 18)]],
+    "3": [[(0, 0), (20, 0), (20, 29), (12, 36), (20, 43), (20, 60),
+           (0, 60), (0, 50), (15, 50), (15, 46), (3, 36), (15, 26), (15, 10), (0, 10)]],
+    "5": [[(0, 0), (20, 0), (20, 38), (5, 38), (5, 50), (20, 50),
+           (20, 60), (0, 60), (0, 28), (15, 28), (15, 10), (0, 10)]],
+    "8": [[(0, 0), (20, 0), (20, 30.5), (16.5, 34), (20, 37.5), (20, 60),
+           (0, 60), (0, 37.5), (3.5, 34), (0, 30.5)],
+          [(5, 10), (15, 10), (15, 29), (5, 29)],
+          [(5, 39), (15, 39), (15, 50), (5, 50)]],
 }
+
+
+def paint_bands(outlines):
+    """Split an outline with holes into disjoint convex pieces for terrain clipping."""
+    levels = sorted({y for ring in outlines for _, y in ring})
+    edges = [(a, b) for ring in outlines for a, b in zip(ring, ring[1:] + ring[:1])]
+    for low, high in zip(levels, levels[1:]):
+        crossings = []
+        for (x, y), (u, v) in edges:
+            if min(y, v) <= low and high <= max(y, v):
+                slope = (u - x) / (v - y)
+                crossings.append((x + (low - y) * slope, x + (high - y) * slope))
+        crossings.sort(key=sum)
+        for left, right in zip(crossings[::2], crossings[1::2], strict=True):
+            yield [(left[0], low), (right[0], low), (right[1], high), (left[1], high)]
 
 
 class Markings:
@@ -39,23 +63,40 @@ class Markings:
 
 
 def designate(ink, label, x_origin):
-    centers = [0] if len(label) == 1 else [3.45, -3.45]
-    for digit, across in zip(label, centers, strict=True):
-        points = [None if point is None else (x_origin + point[1] * 15.0, across - (point[0] - 0.5) * 5.2)
-                  for point in NUMERALS[digit]]
-        for a, b in zip(points, points[1:]):
-            if a is not None and b is not None:
-                ink.line(a, b, 1.13)
+    widths = [max(x for x, _ in NUMERALS[digit][0]) for digit in label]
+    gap = 15
+    across = (sum(widths) + gap * (len(label) - 1)) / 2
+    for digit, width in zip(label, widths, strict=True):
+        for band in paint_bands(NUMERALS[digit]):
+            ink.polygon([(x_origin + h * FT, (across - x) * FT) for x, h in band])
+        across -= width + gap
+
+
+def centerline(ink, start, end, width):
+    # Match the two threshold ends, absorbing any shortfall near the midpoint.
+    length = (end - start) / FT
+    count = ceil((length + 80) / 200 - 1e-6)
+    shortfall = count * 200 - 80 - length
+    half = ceil(shortfall / 80)
+    reduction = shortfall / (2 * half + 1)
+    cursor = start
+    for i in range(2 * count - 1):
+        span = 120 if i % 2 == 0 else 80
+        if abs(i - count + 1) <= half:
+            span -= reduction
+        if i % 2 == 0:
+            ink.box(cursor, cursor + span * FT, 0, width)
+        cursor += span * FT
 
 
 def threshold(ink, label, displacement, width, precision):
     if precision:
         for j in range(12):
-            across = (j - 5.5) * 3.05
+            across = ((j - 5.5) * 10 + (2.5 if j >= 6 else -2.5)) * FT
             ink.box(6.096, 51.816, across, 1.8288)
         for side in (-1, 1):
             ink.box(304.8, 350.52, side * 11.43, 6.10)
-            for along, stripes in [(152.4, 3), (457.2, 2), (609.6, 1), (762.0, 1)]:
+            for along, stripes in [(152.4, 3), (457.2, 2), (609.6, 1)]:
                 for offset in range(stripes):
                     ink.box(along, along + 22.86, side * (10.66 + 2.42 * offset), 1.83)
     if displacement:
@@ -67,10 +108,11 @@ def threshold(ink, label, displacement, width, precision):
             ink.line(tip, (-aft - 5.8, 1.5), 0.5)
             ink.line(tip, (-aft - 5.8, -1.5), 0.5)
             ink.line((-aft - 5.8, 0), (-aft - 14, 0), 0.5)
-    designate(ink, label, 61.0 if precision else 21.0)
+    designate(ink, label, (210 if precision else 20) * FT)
 
 
 def make_runways(ground):
+    aggregate = tarmac.stock()
     runways = matrix("Layout", "runways")
     displacements = matrix("Layout", "thresholdDisplacement")
     batches = []
@@ -79,10 +121,9 @@ def make_runways(ground):
     ):
         x, y, heading, length, width = row
         runway_id = "/".join(labels)
-        asphalt = MeshBatch(runway_id + " surveyed asphalt", material(
-            "Grooved asphalt 10/28" if precision else "Asphalt 05/23",
-            (0.285, 0.293, 0.288) if precision else (0.329, 0.338, 0.333),
-            0.90 if precision else 0.86))
+        period = tarmac.PERIOD
+        asphalt = MeshBatch(runway_id + " surveyed asphalt", tarmac.finish(precision, aggregate),
+                            (0, 0, period, period) if precision else (period, 0, 0, period))
         white = MeshBatch(runway_id + " white paint", material("Weathered white " + runway_id, (0.84, 0.85, 0.81)))
         yellow = MeshBatch(runway_id + " yellow paint", material("Safety yellow " + runway_id, (0.84, 0.56, 0.075)))
         lift = 0.040 if precision else 0.015
@@ -92,9 +133,9 @@ def make_runways(ground):
         if precision:
             for side in (-1, 1):
                 ink.box(0, length, side * (width / 2 - 0.46), 0.9144)
-        start, end = (82, 82) if precision else (41 + displaced[0], 41 + displaced[1])
-        for along in range(round(start), round(length - end - 37), 61):
-            ink.box(along, along + 36.576, 0, 0.9144 if precision else 0.4572)
+        inset = (310 if precision else 120) * FT
+        centerline(ink, displaced[0] + inset, length - displaced[1] - inset,
+                   (3 if precision else 1.5) * FT)
         for i, label in enumerate(labels):
             direction = heading + i * pi
             threshold_distance = displaced[i] if i == 0 else length - displaced[i]

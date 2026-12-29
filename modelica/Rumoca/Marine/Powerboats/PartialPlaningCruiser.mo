@@ -36,6 +36,8 @@ partial model PartialPlaningCruiser "Strip buoyancy, fuel mass, resistance and s
     "Port and starboard wave elevation relative to meanSeaLevel at the section locations";
   input Real driveWaterElevation[2](each unit="m")=zeros(2)
     "Wave elevation relative to meanSeaLevel at the drive sampling points";
+  input Real payloadMass(unit="kg")=0 "Additional load relative to the design displacement";
+  input Real payloadCenter[3](each unit="m")=zeros(3) "Application point of the carried load, in hull axes";
   input Real externalWrench[6]=zeros(6) "ENU force and moment about the hull origin";
 
   output Real boatPose[6] "East, north, up, roll, pitch, heading; pitch is positive bow-down";
@@ -48,6 +50,8 @@ partial model PartialPlaningCruiser "Strip buoyancy, fuel mass, resistance and s
   output Real engineRunning;
   output Real planingFraction "Surge-resistance blend into the planing regime";
   output Real sectionPointsENU[2,6,3];
+  output Real sectionVolume[2,6](each unit="m3") "Displaced volume of each half strip";
+  output Real sectionLift[2,6](each unit="N") "Signed lift relative to design displacement";
   output Real drivePointsENU[2,3] "World positions at which the two drive water elevations are sampled";
   output Real propellerWetFraction;
   output Real velocityENU[3](each unit="m/s");
@@ -69,10 +73,10 @@ protected
   Real roll(start=0,fixed=true),pitch(start=0,fixed=true),heading(start=initialHeading,fixed=true);
   Real surge(start=0,fixed=true),sway(start=0,fixed=true),heave(start=0,fixed=true);
   Real rollRate(start=0,fixed=true),pitchRate(start=0,fixed=true),yawRate(start=0,fixed=true);
-  Real shaftRPM(start=0,fixed=true);
+  Real lateralForce(unit="N") "Signed lateral resistance at the centre of pressure";
   Real heelPitch[3,3],yawRotation[3,3],waterRelativeBody[3];
-  Real driveForce[3],driveMoment[3],forceHeading[3],momentHeading[3],fuelMoment[3];
-  Real sectionLift[2,6],fuelMassChange,effectiveThrottle,quadraticDrag,linearDrag;
+  Real driveForce[3],driveMoment[3],forceHeading[3],momentHeading[3],massMoment[3];
+  Real fuelMassChange,quadraticDrag,linearDrag;
 
   function immersedVolume "V-section displacement below the chine and linear topsides above it"
     input Real referenceVolume,waterplane,immersion;
@@ -111,31 +115,34 @@ equation
         east+cos(heading)*stripX[j]*cos(pitch)-sin(heading)*(3-2*h)*stripOffset*cos(roll),
         north+sin(heading)*stripX[j]*cos(pitch)+cos(heading)*(3-2*h)*stripOffset*cos(roll),
         up-(stripX[j]-floatX)*sin(pitch)+(3-2*h)*stripOffset*sin(roll)*cos(pitch)};
-      sectionLift[h,j]=waterDensity*gravity*(immersedVolume(nominalVolumes[j],stripArea[j],
-        meanSeaLevel+sectionWaterElevation[h,j]-sectionPointsENU[h,j,3])-nominalVolumes[j]);
+      sectionVolume[h,j]=immersedVolume(nominalVolumes[j],stripArea[j],
+        meanSeaLevel+sectionWaterElevation[h,j]-sectionPointsENU[h,j,3]);
+      sectionLift[h,j]=waterDensity*gravity*(sectionVolume[h,j]-nominalVolumes[j]);
     end for;
   end for;
 
   fuelMass=powerplant.fuelMass;
   fuelMassChange=fuelMass-fuelCapacity*fuelDensity/1000;
-  mass=referenceMass+fuelMassChange;
-  fuelMoment=cross(heelPitch*fuelCenter,{0,0,-gravity*fuelMassChange});
-  effectiveThrottle=powerplant.engineRunning*powerplant.throttle;
-  der(shaftRPM)=((if effectiveThrottle>=0 then shaftRpmAhead else shaftRpmAstern)*effectiveThrottle-shaftRPM)/shaftTimeConstant;
+  mass=referenceMass+fuelMassChange+payloadMass;
+  massMoment=cross(heelPitch*fuelCenter,{0,0,-gravity*fuelMassChange})
+    +cross(heelPitch*payloadCenter,{0,0,-gravity*payloadMass});
   forceHeading=driveForce+transpose(yawRotation)*externalWrench[1:3];
-  momentHeading=driveMoment+transpose(yawRotation)*externalWrench[4:6]+fuelMoment;
+  momentHeading=driveMoment+transpose(yawRotation)*externalWrench[4:6]+massMoment;
   planingFraction=noEvent(max(0,min(1,(surge-planingOnset)/(planingSpeed-planingOnset))));
   quadraticDrag=quadraticDragDisplacement*(1-planingFraction)+quadraticDragPlaning*planingFraction;
   linearDrag=linearDragDisplacement*(1-planingFraction)+linearDragPlaning*planingFraction;
 
   der(surge)=sway*yawRate+(forceHeading[1]-quadraticDrag*surge*abs(surge)-linearDrag*surge)/mass;
-  der(sway)=-surge*yawRate+forceHeading[2]/mass-(1.5+.45*abs(sway))*sway;
-  der(heave)=(sum(sectionLift)+forceHeading[3]-gravity*fuelMassChange-16500*heave)/(mass+addedHeaveMass);
+  der(sway)=-surge*yawRate+(forceHeading[2]+lateralForce)/mass;
+  der(heave)=(sum(sectionLift)+forceHeading[3]-gravity*(fuelMassChange+payloadMass)-16500*heave)/(mass+addedHeaveMass);
   der(rollRate)=(.68*stripOffset*sum(sectionLift[1,:]-sectionLift[2,:])+momentHeading[1]
-    -7400*rollRate-1950*surge*yawRate)/(rollInertia+fuelMassChange*(fuelCenter[2]^2+fuelCenter[3]^2));
+    -7400*rollRate-1950*surge*yawRate)/(rollInertia+fuelMassChange*(fuelCenter[2]^2+fuelCenter[3]^2)
+      +payloadMass*(payloadCenter[2]^2+payloadCenter[3]^2));
   der(pitchRate)=(-sum((stripX[j]-floatX)*(sectionLift[1,j]+sectionLift[2,j]) for j in 1:6)+momentHeading[2]-47000*pitchRate)
-    /(pitchInertia+fuelMassChange*(fuelCenter[1]^2+fuelCenter[3]^2));
-  der(yawRate)=-yawRate/.9+momentHeading[3]/(yawInertia+fuelMassChange*(fuelCenter[1]^2+fuelCenter[2]^2));
+    /(pitchInertia+fuelMassChange*(fuelCenter[1]^2+fuelCenter[3]^2)
+      +payloadMass*(payloadCenter[1]^2+payloadCenter[3]^2));
+  der(yawRate)=-yawRate/.9+momentHeading[3]/(yawInertia+fuelMassChange*(fuelCenter[1]^2+fuelCenter[2]^2)
+      +payloadMass*(payloadCenter[1]^2+payloadCenter[2]^2));
   boatPose={east,north,up,roll,pitch,heading};
   fuelState=powerplant.fuelState;
   engineIdleTime=powerplant.idleTime;

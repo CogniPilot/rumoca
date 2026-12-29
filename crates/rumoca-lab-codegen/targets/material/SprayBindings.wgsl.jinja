@@ -1,0 +1,62 @@
+{{ gpu.VesselSpray }}
+// The CPU supplies release records in ENU metres. Both particle systems use
+// the same view and reversed-depth projection as opaque geometry.
+struct SprayCamera {
+    view: mat4x4f,
+    projection: mat4x4f,
+    eye_storm: vec4f,
+    sun_time: vec4f,
+    viewport: vec4f,
+}
+@group(0) @binding(0) var<uniform> spray: SprayCamera;
+@group(0) @binding(1) var<uniform> water: Water;
+
+struct Drop {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) alpha: f32,
+    @location(2) tint: vec3f,
+    @location(3) parcel: vec3f,
+}
+
+@vertex fn vertex(@builtin(vertex_index) index: u32, @location(0) origin: vec4f,
+    @location(1) launch: vec4f, @location(2) surface: vec2f) -> Drop {
+    let corners = array(vec2f(-1,0),vec2f(1,0),vec2f(-1,1),vec2f(-1,1),vec2f(1,0),vec2f(1,1));
+    let uv = corners[index];
+    let eye = spray.eye_storm;
+    let sun = spray.sun_time;
+    let m = spray.view;
+    let drop = earthParcelVertex(uv.x,uv.y,origin.x,origin.y,origin.z,origin.w,launch.x,launch.y,launch.z,
+        launch.w,surface.x,surface.y,sun.w,spray.viewport.y,spray.viewport.x,spray.projection[1][1],
+        eye.x,eye.y,eye.z,sun.x,sun.y,sun.z,eye.w,
+        m[0].x,m[0].y,m[0].z,m[1].x,m[1].y,m[1].z,m[2].x,m[2].y,m[2].z,m[3].x,m[3].y,m[3].z);
+    let clip = spray.projection * vec4f(drop.right,drop.up,drop.depth,1.0);
+    return Drop(select(vec4f(2,2,2,1),clip,drop.visible>0.0),uv,drop.alpha,
+        vec3f(drop.red,drop.green,drop.blue),vec3f(launch.xy,drop.mist));
+}
+
+fn display_drop(pixel: vec4f) -> vec4f {
+    return vec4f(earthLayerColor(pixel.r,pixel.g,pixel.b,1.0,1.0).rgb,pixel.a);
+}
+
+@fragment fn fragment(in: Drop) -> @location(0) vec4f {
+    let r = earthSprayRadius(in.uv.x,in.uv.y).x;
+    return display_drop(earthParcelPixel(in.uv.x,in.uv.y,in.alpha,in.parcel.x,in.parcel.y,in.parcel.z,
+        in.tint.r,in.tint.g,in.tint.b,r,fwidth(r),spray.viewport.y));
+}
+
+@vertex fn stem_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) id: u32) -> Drop {
+    if earthWaterEmitter(water.motion.w,water.basis.z,water.basis.w).x == 0.0 {
+        return Drop(vec4f(0,0,2,1),vec2f(0),0.0,vec3f(0),vec3f(0));
+    }
+    let corners = array(vec2f(-1,-1),vec2f(1,-1),vec2f(1,1),vec2f(-1,-1),vec2f(1,1),vec2f(-1,1));
+    let uv = corners[index];
+    let drop = spray_point(id,spray.eye_storm.xy);
+    let p = spray.view * vec4f(drop.en,drop.height,1.0);
+    let clip = spray.projection * vec4f(p.xy+uv*drop.radius,p.zw);
+    return Drop(clip,uv,drop.visibility,vec3f(0.0),vec3f(0.0));
+}
+
+@fragment fn stem_fragment(in: Drop) -> @location(0) vec4f {
+    return display_drop(earthWaterSprayPixel(in.uv.x,in.uv.y,in.alpha,water.sun.z));
+}

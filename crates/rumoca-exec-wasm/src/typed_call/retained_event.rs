@@ -135,12 +135,7 @@ impl CompiledRetainedEventWasm {
         )?;
         let scratch = RefCell::new(vec![0; artifact.scratch_bytes() as usize / 8]);
         #[cfg(feature = "precompiled-programs")]
-        let source_key = {
-            let layout = &source.source().model().problem.layout;
-            solve::PreparedKernelSource::new(layout, source.table())
-                .and_then(|key| key.retained_event(&source))
-                .map_err(WasmCompileError::Input)?
-        };
+        let source_key = source.prepared_key().map_err(WasmCompileError::Input)?;
         Ok(Self {
             source,
             artifact: Rc::new(artifact.into()),

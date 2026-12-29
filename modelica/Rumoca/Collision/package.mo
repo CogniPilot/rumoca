@@ -266,6 +266,37 @@ Interacting contacts and friction require a coupled solve.</p>
       armB = centreB + transpose(TB) * q);
   end sphereBox;
 
+  function surfacePoint "Deepest witness of a sphere against a height sample and solid box rows"
+    input Real origin[3], arm[3], radius, ground;
+    input Real boxes[:,7] "ENU centre, half extents and yaw. A zero extent disables a row";
+    input Boolean checkBoxes=true;
+    input Real velocities[size(boxes,1),3]=zeros(size(boxes,1),3) "Support motion in world axes";
+    output ContactPoint contact;
+    output Integer support "Zero for terrain, otherwise the row of the selected box";
+    output Real supportVelocity[3] "Velocity at the selected support, zero on terrain";
+  protected
+    Real box[7], half[3];
+    ContactPoint candidate;
+  algorithm
+    support:=0;
+    supportVelocity:=zeros(3);
+    contact:=planeSphere({0,0,ground},{0,0,1},origin,arm,radius);
+    if checkBoxes then
+      for i in 1:size(boxes,1) loop
+        box:=boxes[i,:];
+        half:=yawBoxHalfBounds(box)+fill(radius,3);
+        if min(box[4:6])>0 and max(abs(origin+arm-box[1:3])-half)<=0 then
+          candidate:=sphereBox(origin,arm,radius,box[1:3],zeros(3),yawBoxRotation(box),box[4:6]);
+          if candidate.gap<contact.gap then
+            contact:=candidate;
+            support:=i;
+            supportVelocity:=velocities[i,:];
+          end if;
+        end if;
+      end for;
+    end if;
+  end surfacePoint;
+
   function capsuleCapsule "Contact point of a capsule (shape a) with a capsule (shape b): the nearest points of their segments"
     input Real originA[3](each unit = "m") "Origin of the frame that owns a, world frame";
     input Real centreA[3](each unit = "m") "Middle of a's segment relative to that origin, resolved in the world frame";
@@ -691,6 +722,19 @@ moved back along the normal by the gap. Inside the blend the witness moves with 
   algorithm
     half := {abs(cos(row[7]))*row[4]+abs(sin(row[7]))*row[5], abs(sin(row[7]))*row[4]+abs(cos(row[7]))*row[5], row[6]};
   end yawBoxHalfBounds;
+
+  function enclosingBoxCandidate "Whether a sphere overlaps the axis-aligned bounds of any enabled support"
+    input Real position[3],boxes[:,7],radius;
+    output Boolean possible;
+  algorithm
+    possible:=false;
+    for i in 1:size(boxes,1) loop
+      if min(boxes[i,4:6])>0 and max(abs(boxes[i,1:3]-position)-yawBoxHalfBounds(boxes[i,:]))<=radius then
+        possible:=true;
+        return;
+      end if;
+    end for;
+  end enclosingBoxCandidate;
 
   function yawBoxSeparation "Plan-view overlap of two box rows by separating axes, with the push that frees box a"
     input Real a[7] "Moving box row: centre, half extents, yaw [rad]";
@@ -1670,6 +1714,7 @@ public
     input Integer i "The first shape in every pair in this row";
     input Real centre[size(kind,1),3],worldToShape[size(kind,1),3,3],radius[size(kind,1)],staticRadius[size(staticKind,1)];
     input Real incomingForce[size(origin,1),3],incomingTorque[size(origin,1),3],incomingPairs;
+    input Real supportVelocity[size(staticKind,1),3] "Velocity of each fixed or prescribed support";
     output Real force[size(origin,1),3],torque[size(origin,1),3] "World-frame forces and torques about each origin";
     output Real evaluatedPairs "Number of mask-eligible shape pairs surviving the broad phase, a diagnostic that creates no events";
   protected
@@ -1699,7 +1744,7 @@ public
         pair:=pairMaterial(materialRow(material[i],k,d,mu,eps,v_eps),materialRow(staticMaterial[j],k,d,mu,eps,v_eps));
         (fa,ta,fb,tb,evaluated):=boundedPairWrenches(kind[i],staticKind[j],origin[a,:],staticR[j,:],centre[i,:],zeros(3),
           worldToShape[i,:,:],staticT[j,:,:],dimensions[i,:],staticSize[j,:],radius[i],staticRadius[j],
-          velocity[a,:],zeros(3),angularVelocity[a,:],zeros(3),pair);
+          velocity[a,:],supportVelocity[j,:],angularVelocity[a,:],zeros(3),pair);
         force[a,:]:=force[a,:]+fa;torque[a,:]:=torque[a,:]+ta;
         evaluatedPairs:=evaluatedPairs+(if evaluated then 1 else 0);
       end if;
@@ -1720,6 +1765,7 @@ public
     input Real k[:],d[size(k,1)],mu[size(k,1)],eps[size(k,1)],v_eps[size(k,1)];
     input Boolean collides[:,:] "Symmetric shape group mask";
     input Boolean bodyPairs[:,:] "Empty or one symmetric row per owner";
+    input Real supportVelocity[size(staticKind,1),3]=zeros(size(staticKind,1),3) "Linear velocity of each fixed or prescribed support in world axes";
     output Real force[size(origin,1),3],torque[size(origin,1),3] "World-frame forces and torques about each origin";
     output Real evaluatedPairs "Number of mask-eligible shape pairs surviving the broad phase, a diagnostic that creates no events";
   protected
@@ -1750,7 +1796,7 @@ public
       (force,torque,evaluatedPairs):=accumulateShape(origin,velocity,angularVelocity,
         kind,owner,dimensions,material,group,staticKind,staticR,staticT,staticSize,
         staticMaterial,staticGroup,k,d,mu,eps,v_eps,collides,bodyPairs,i,
-        centre,worldToShape,radius,staticRadius,force,torque,evaluatedPairs);
+        centre,worldToShape,radius,staticRadius,force,torque,evaluatedPairs,supportVelocity);
     end for;
   end worldWrenches;
 

@@ -203,7 +203,8 @@ impl DerivativePrimal {
         context: RowEvalContext<'_>,
         out: &mut [f64],
     ) -> Result<(), RuntimeSolveError> {
-        match self {
+        use crate::runtime::derivative_timing::{Block, timed};
+        timed(Block::Rhs, || match self {
             Self::Compact(owner) => selected_programs::call_whole_staged(
                 owner.output_count,
                 &owner.scratch,
@@ -228,7 +229,7 @@ impl DerivativePrimal {
                 },
             ),
             Self::Scalar(owner) => owner.eval(point, context, out),
-        }
+        })
     }
 
     pub(in crate::runtime::solve_runtime) fn reference(&self) -> Option<ReferenceEvaluation<'_>> {

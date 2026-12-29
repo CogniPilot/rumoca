@@ -1,9 +1,9 @@
 within Rumoca;
 package Astronomy "Ephemerides, celestial reference frames and observer coordinates"
-  extends Modelica.Icons.Package;
+  constant Real pi = 2*asin(1.0);
 
   constant Real J2000 = 2451545.0 "Julian date of the J2000.0 epoch";
-  constant Real arcsecond = Modelica.Constants.pi/648000;
+  constant Real arcsecond = Rumoca.Astronomy.pi/648000;
 
   function earthTime "UT1 and TT days from J2000 for an ordinary UTC timestamp"
     input Real utcUnixSeconds "UTC seconds since 1970-01-01, excluding leap seconds";
@@ -20,7 +20,7 @@ package Astronomy "Ephemerides, celestial reference frames and observer coordina
     input Real ut1Days "UT1 days from J2000.0";
     output Real angle(unit="rad");
   algorithm
-    angle := 2*Modelica.Constants.pi*mod(mod(ut1Days,1) + 0.7790572732640 +
+    angle := 2*Rumoca.Astronomy.pi*mod(mod(ut1Days,1) + 0.7790572732640 +
       0.00273781191135448*ut1Days,1);
   end earthRotationAngle;
 
@@ -33,7 +33,7 @@ package Astronomy "Ephemerides, celestial reference frames and observer coordina
     Real precession = 0.014506+t*(4612.156534+t*(1.3915817+t*(-0.00000044
       +t*(-0.000029956-t*0.0000000368))));
   algorithm
-    angle := mod(earthRotationAngle(ut1Days) + arcsecond*precession,2*Modelica.Constants.pi);
+    angle := mod(earthRotationAngle(ut1Days) + arcsecond*precession,2*Rumoca.Astronomy.pi);
   end greenwichMeanSiderealTime;
 
   function meanEquatorOfDate "IAU 2006 frame bias and precession from GCRS to the mean equator of date"
@@ -113,8 +113,8 @@ package Astronomy "Ephemerides, celestial reference frames and observer coordina
     radial := sqrt(direction[1]^2 + direction[2]^2);
     assert(radial > 0 or direction[3] <> 0, "A celestial direction must be nonzero");
     ra := if radial == 0 then 0 else atan2(direction[2], direction[1]);
-    uv := {mod(0.5-ra/(2*Modelica.Constants.pi),1),
-      0.5-atan2(direction[3],radial)/Modelica.Constants.pi};
+    uv := {mod(0.5-ra/(2*Rumoca.Astronomy.pi),1),
+      0.5-atan2(direction[3],radial)/Rumoca.Astronomy.pi};
   end chartCoordinates;
 
 protected

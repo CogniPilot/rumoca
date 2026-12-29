@@ -332,3 +332,51 @@ fn a_refused_family_leaves_the_refusal_to_the_program_that_cannot_be_lowered() {
         "construction stops at the refused program"
     );
 }
+
+#[test]
+fn a_dense_whole_evaluation_can_use_one_ordered_batch_when_compact_is_absent() {
+    struct Batches {
+        admit: bool,
+        singles: Cell<usize>,
+        batches: Cell<usize>,
+    }
+
+    impl SolveExecutionBackend for Batches {
+        fn compile_expression(
+            &self,
+            source: &solve::ScalarProgramBlock,
+        ) -> Result<Rc<dyn CompiledSolveExpression>, crate::CompileRefusal> {
+            self.singles.set(self.singles.get() + 1);
+            super::super::test_kernels::expression(source).map_err(Into::into)
+        }
+
+        fn compile_expression_batch(
+            &self,
+            source: solve::ScalarProgramBlock,
+        ) -> Result<Option<Rc<dyn CompiledSolveExpression>>, crate::CompileRefusal> {
+            self.batches.set(self.batches.get() + 1);
+            assert_eq!(source.programs().len(), ROWS);
+            if self.admit {
+                Ok(Some(super::super::test_kernels::expression(&source)?))
+            } else {
+                Ok(None)
+            }
+        }
+    }
+
+    let source = primal();
+    let compute = solve::ComputeBlock::from_scalar_program_block(source.clone());
+    for admit in [true, false] {
+        let backend = Batches {
+            admit,
+            singles: Cell::new(0),
+            batches: Cell::new(0),
+        };
+        let code = compute_whole_expression(&backend, "whole", &compute, &source).unwrap();
+        let mut whole = [f64::NAN; ROWS];
+        code.call(&Y, &[], 0.0, &[], &mut whole).unwrap();
+        assert_eq!(whole, Y);
+        assert_eq!(backend.batches.get(), 1);
+        assert_eq!(backend.singles.get(), usize::from(!admit));
+    }
+}

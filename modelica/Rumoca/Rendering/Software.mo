@@ -59,7 +59,7 @@ package Software "Reference image formation kernels"
           rgb:=(0.23+0.77*max(0,normal*light))*color[i,:];
         end if;
       end if;
-      if parent[i] > 0 and radius[i] > 0 then
+      if parent[i] > 0 and parent[i] <= size(linkPose,1) and radius[i] > 0 then
         axis:=linkPose[parent[i],1:3]-linkPose[i,1:3];
         length:=sqrt(axis*axis);
         if length > 1e-6 then
@@ -82,4 +82,55 @@ package Software "Reference image formation kernels"
       end if;
     end for;
   end pixel;
+
+  function image "Evaluate the camera once per frame"
+    input Integer width(min=1);
+    input Integer height(min=1);
+    input Integer parent[:];
+    input Real ray[3];
+    input Real up[3];
+    input Real eye[3];
+    input Real linkPose[size(parent,1),7];
+    input Real radius[size(parent,1)];
+    input Real color[size(parent,1),3];
+    input Real planeHeight;
+    output Real rgb[height,width,3];
+  algorithm
+    for row in 1:height loop
+      for col in 1:width loop
+        rgb[row,col,:]:=pixel(
+          eye+{0,(col-(width+1)/2)*1.9/width,0}+up*((height+1)/2-row)*1.55/height,
+          ray,linkPose,radius,color,planeHeight,parent);
+      end for;
+    end for;
+  end image;
+
+  partial model Camera "Orthographic reference camera in world ENU coordinates"
+    parameter Integer width(min=1)=40 annotation(Evaluate=true);
+    parameter Integer height(min=1)=30 annotation(Evaluate=true);
+    parameter Real ray[3]={-0.96,0,-0.28} "Unit viewing direction in ENU";
+    parameter Real up[3]={-0.28,0,0.96} "Image up direction in ENU";
+    parameter Real eye[3](each unit="m")={2.88,0,1.45} "Center of the image plane in ENU, in meters";
+  end Camera;
+
+  model Frame "Linear RGB image of one articulated entity and a ground plane"
+    extends Camera;
+    parameter Integer nLinks(min=1)=7 annotation(Evaluate=true);
+    parameter Integer parent[nLinks](each min=0,each max=nLinks)=fill(0,nLinks)
+      "One-based parent link, or zero for an unconnected sphere" annotation(Evaluate=false);
+    input Real linkPose[nLinks,7] "Render.linkPose rows {east,north,up,qw,qx,qy,qz} with position in meters";
+    input Real radius[nLinks](each unit="m",each min=0) "Sphere radii in meters, zero for inactive links";
+    input Real color[nLinks,3] "Linear RGB albedo per link";
+    input Real planeHeight(unit="m") "Ground elevation in ENU, in meters";
+    output Real rgb[height,width,3] "Linear RGB, ordered top to bottom and left to right";
+  equation
+    rgb=image(width,height,parent,ray,up,eye,linkPose,radius,color,planeHeight);
+    annotation(Documentation(info="<html>
+<p>Supply a single entity’s link poses, radii and colors and the ground plane elevation.
+Set <code>width</code>, <code>height</code> and <code>nLinks</code> before translation.
+Set <code>parent</code> to draw a segment from a link to its parent, or leave it at zero for separate spheres.</p>
+<p>The output is a linear RGB array, with three adjacent channels per pixel. See
+<a href=\"modelica://Rumoca.Rendering.Examples.Frame\">Examples.Frame</a> for the same image calculation using the ECS Render system.</p>
+</html>"));
+  end Frame;
 end Software;

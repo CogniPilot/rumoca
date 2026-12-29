@@ -1,0 +1,37 @@
+[package]
+name = "rumoca-lab-codegen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Build-time Modelica projections for Rumoca Lab"
+
+[features]
+default = ["charts", "recordings"]
+recordings = ["dep:sha2"]
+charts = ["dep:gltf", "dep:image"]
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+exr = { version = "1.74", default-features = false }
+flate2.workspace = true
+glam.workspace = true
+gltf = { workspace = true, features = ["extensions", "KHR_texture_transform"], optional = true }
+hound = "3.5"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
+minijinja.workspace = true
+png = "0.18"
+rumoca.workspace = true
+rumoca-adapter-threejs = { path = "../rumoca-adapter-threejs" }
+rumoca-compile.workspace = true
+rumoca-core.workspace = true
+rumoca-ir-flat.workspace = true
+rumoca-sim.workspace = true
+rumoca-solver.workspace = true
+serde_json.workspace = true
+sha2 = { workspace = true, optional = true }
+tempfile.workspace = true
+
+[lints]
+workspace = true

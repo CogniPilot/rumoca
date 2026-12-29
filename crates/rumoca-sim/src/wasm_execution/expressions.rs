@@ -365,14 +365,10 @@ impl rumoca_solver::SolveExecutionBackend for WasmExecutionBackend {
         schedule: &rumoca_ir_solve::ExactRefreshAssignmentSchedule,
     ) -> Result<Rc<dyn rumoca_solver::CompiledSolveAssignmentSchedule>, String> {
         #[cfg(all(feature = "precompiled-runtime", target_arch = "wasm32"))]
-        let compiled = assignments::WasmAssignments::compile_product(
-            source,
-            owners,
-            schedule,
-            self.layout(),
-            &self.calls,
-            self.batch.mode(),
-        );
+        return self
+            .compile_assignment_schedules(source, owners, std::slice::from_ref(schedule))?
+            .pop()
+            .ok_or_else(|| "missing compiled assignment schedule".into());
         #[cfg(not(all(feature = "precompiled-runtime", target_arch = "wasm32")))]
         let compiled = assignments::WasmAssignments::compile(
             source,
@@ -381,7 +377,25 @@ impl rumoca_solver::SolveExecutionBackend for WasmExecutionBackend {
             self.layout(),
             &self.calls,
         );
+        #[cfg(not(all(feature = "precompiled-runtime", target_arch = "wasm32")))]
         compiled.map(|compiled| Rc::new(compiled) as Rc<_>)
+    }
+
+    #[cfg(all(feature = "precompiled-runtime", target_arch = "wasm32"))]
+    fn compile_assignment_schedules(
+        &self,
+        source: &rumoca_ir_solve::ComputeBlock,
+        owners: &rumoca_ir_solve::ContinuousRefreshOwners,
+        schedules: &[rumoca_ir_solve::ExactRefreshAssignmentSchedule],
+    ) -> Result<Vec<Rc<dyn rumoca_solver::CompiledSolveAssignmentSchedule>>, String> {
+        assignments::WasmAssignments::compile_products(
+            source,
+            owners,
+            schedules,
+            self.layout(),
+            &self.calls,
+            self.batch.mode(),
+        )
     }
     fn compile_issued_assignment_rows(
         &self,
@@ -404,15 +418,11 @@ impl rumoca_solver::SolveExecutionBackend for WasmExecutionBackend {
         program: &rumoca_ir_solve::EventTransactionProgram,
     ) -> Result<Rc<dyn rumoca_solver::CompiledSolveEventTransaction>, String> {
         #[cfg(all(feature = "precompiled-runtime", target_arch = "wasm32"))]
-        if self
-            .batch
-            .mode()
-            .is_some_and(|mode| mode.unsupported("event transaction"))
-        {
-            return Err(
-                "precompiled product has no event-transaction kernel; compilation is disabled"
-                    .into(),
-            );
+        if let Some(mode) = self.batch.mode() {
+            let entry = mode.transaction(self.batch.source()?, &self.calls, program)?;
+            return Ok(Rc::new(
+                super::transactions::WasmEventTransaction::from_entry(entry),
+            ));
         }
         super::transactions::WasmEventTransaction::compile(program, &self.calls)
             .map(|compiled| Rc::new(compiled) as Rc<_>)

@@ -31,144 +31,111 @@ impl Query<'_> {
     }
 }
 
-enum Pending<'a> {
-    Enter(Query<'a>),
-    Finish(Query<'a>, Vec<Query<'a>>, DependencyState),
+/// A parent keeps the remaining queries in source order. Accumulate a
+/// child's result immediately so siblings need no second pass or lookup.
+struct Walk<'a> {
+    remaining: std::vec::IntoIter<Query<'a>>,
+    dependencies: DependencyState,
+}
+
+impl<'a> Walk<'a> {
+    fn new(children: Vec<Query<'a>>, base: DependencyState) -> Self {
+        Self {
+            remaining: children.into_iter(),
+            dependencies: base,
+        }
+    }
+
+    fn include(&mut self, child: DependencyState) {
+        self.dependencies =
+            std::mem::replace(&mut self.dependencies, DependencyState::Empty).union(child);
+    }
 }
 
 pub(super) fn project(roots: Vec<Query<'_>>) -> Option<DependencyState> {
     let mut results = BTreeMap::new();
-    let mut pending: Vec<_> = roots.iter().copied().map(Pending::Enter).collect();
-    while let Some(next) = pending.pop() {
-        match next {
-            Pending::Enter(query) if results.contains_key(&query.key()) => {}
-            Pending::Enter(query) => {
-                match query.cell().and_then(|cell| query.family.projected(cell)) {
-                    Some(state) => {
-                        results.insert(query.key(), state);
-                    }
-                    None => enter(query, &mut pending, &mut results)?,
-                }
+    let mut parents: Vec<(Query<'_>, Walk<'_>)> = Vec::new();
+    let mut walk = Walk::new(roots, DependencyState::Empty);
+    loop {
+        if let Some(query) = walk.remaining.next() {
+            if query.selection.count == 0 || query.family.empty {
+                continue;
             }
-            Pending::Finish(query, children, base) => {
-                let state = base.union(union_results(&children, &results)?);
-                if let Some(cell) = query.cell() {
-                    query.family.retain_projected(cell, &state);
-                }
-                results.insert(query.key(), state);
+            if let FamilyKind::Uniform(state) = &query.family.kind {
+                walk.include(state.clone());
+                continue;
             }
-        }
-    }
-    union_results(&roots, &results)
-}
-
-fn union_results(
-    queries: &[Query<'_>],
-    results: &BTreeMap<(usize, Selection), DependencyState>,
-) -> Option<DependencyState> {
-    queries
-        .iter()
-        .try_fold(DependencyState::Empty, |state, query| {
-            Some(state.union(results.get(&query.key())?.clone()))
-        })
-}
-
-fn enter<'a>(
-    query: Query<'a>,
-    pending: &mut Vec<Pending<'a>>,
-    results: &mut BTreeMap<(usize, Selection), DependencyState>,
-) -> Option<()> {
-    if query.selection.count == 0 || query.family.empty {
-        results.insert(query.key(), DependencyState::Empty);
-        return Some(());
-    }
-    match &query.family.kind {
-        FamilyKind::Uniform(state) => {
+            if let Some(state) = results
+                .get(&query.key())
+                .cloned()
+                .or_else(|| query.cell().and_then(|index| query.family.projected(index)))
+            {
+                walk.include(state);
+                continue;
+            }
+            let child = expand(query)?;
+            // A load has no children or guards to revisit. Carry its checked
+            // result straight to the parent, without a stack or memo entry.
+            if matches!(query.family.kind, FamilyKind::Load { .. }) {
+                walk.include(child.dependencies);
+                continue;
+            }
+            parents.push((query, walk));
+            walk = child;
+        } else {
+            let Some((query, mut parent)) = parents.pop() else {
+                return Some(walk.dependencies);
+            };
+            let state = walk.dependencies;
+            if let Some(cell) = query.cell() {
+                query.family.retain_projected(cell, &state);
+            }
             results.insert(query.key(), state.clone());
+            parent.include(state);
+            walk = parent;
         }
+    }
+}
+
+fn expand(query: Query<'_>) -> Option<Walk<'_>> {
+    let selection = query.selection;
+    let children = match &query.family.kind {
+        FamilyKind::Uniform(state) => return Some(Walk::new(Vec::new(), state.clone())),
         FamilyKind::Load {
             lanes,
             primal,
             tangent,
         } => {
-            results.insert(
-                query.key(),
-                load(query.selection, *lanes, *primal, *tangent)?,
-            );
+            return Some(Walk::new(
+                Vec::new(),
+                load(selection, *lanes, *primal, *tangent)?,
+            ));
         }
-        FamilyKind::Union { lanes, terms } => {
-            schedule(
-                query,
-                union_children(query.selection, *lanes, terms)?,
-                DependencyState::Empty,
-                pending,
-            );
-        }
+        FamilyKind::Union { lanes, terms } => union_children(selection, *lanes, terms)?,
         FamilyKind::Transpose {
             source,
             rows,
             columns,
             value_width,
-        } => {
-            schedule(
-                query,
-                transpose_children(query.selection, source, *rows, *columns, *value_width)?,
-                DependencyState::Empty,
-                pending,
-            );
-        }
-        FamilyKind::Product { shape, lhs, rhs } => {
-            schedule(
-                query,
-                product_children(query.selection, shape, lhs, rhs)?,
-                DependencyState::Empty,
-                pending,
-            );
-        }
+        } => transpose_children(selection, source, *rows, *columns, *value_width)?,
+        FamilyKind::Product { shape, lhs, rhs } => product_children(selection, shape, lhs, rhs)?,
         FamilyKind::Concatenate { inputs, count } => {
-            schedule(
-                query,
-                concatenate_children(query.selection, inputs, *count)?,
-                DependencyState::Empty,
-                pending,
-            );
+            concatenate_children(selection, inputs, *count)?
         }
         FamilyKind::Overlay { source, extra } => {
-            schedule(
-                query,
-                source.requests(query.selection)?,
-                extra.clone(),
-                pending,
-            );
+            return Some(Walk::new(source.requests(selection)?, extra.clone()));
         }
         FamilyKind::Patch {
             projection,
             base,
             patch,
-        } => {
-            schedule(
-                query,
-                patch_children(query.selection, projection, base.as_ref(), patch.as_ref())?,
-                DependencyState::Empty,
-                pending,
-            );
-        }
+        } => patch_children(selection, projection, base.as_ref(), patch.as_ref())?,
         FamilyKind::Call { inputs, .. } => {
-            let (children, base) = call_children(query.selection, inputs)?;
-            schedule(query, children, base, pending);
+            let (children, base) = call_children(selection, inputs)?;
+            return Some(Walk::new(children, base));
         }
-    }
-    Some(())
-}
-
-fn schedule<'a>(
-    query: Query<'a>,
-    children: Vec<Query<'a>>,
-    base: DependencyState,
-    pending: &mut Vec<Pending<'a>>,
-) {
-    pending.push(Pending::Finish(query, children.clone(), base));
-    pending.extend(children.into_iter().rev().map(Pending::Enter));
+    };
+    Some(Walk::new(children, DependencyState::Empty))
 }
 
 fn union_children(selection: Selection, lanes: usize, terms: &[Term]) -> Option<Vec<Query<'_>>> {
@@ -378,7 +345,7 @@ fn projected_call_children<'a>(
     Some(children)
 }
 
-fn load(
+pub(super) fn load(
     selection: Selection,
     lanes: usize,
     primal: Option<usize>,

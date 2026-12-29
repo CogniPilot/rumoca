@@ -79,7 +79,7 @@ arena_intervals() {
 
 compile() {
   local library="$bench/library"
-  node modelica/packs/assemble-library.mjs "$library" --builtin
+  node infra/modelica_models/assemble-library.mjs "$library" --builtin
   if boardwalk; then
     node --test "$fixture/ocean-boardwalk-gate.test.mjs"
     local msl="$bench/msl" world="$library/RumPakStd/Worlds/Ocean"

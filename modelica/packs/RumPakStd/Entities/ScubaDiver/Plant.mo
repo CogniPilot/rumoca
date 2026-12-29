@@ -179,7 +179,6 @@ model Plant "Neutrally trimmed recreational diver swimming in a current"
     end for;
   end selfLoads;
 
-  constant Boolean collisionEnabled=true "Resolve self, obstacle and seabed contact";
   parameter Real selfContactStiffness=18000 "Compliant body and gear contact stiffness (N/m)";
   output Real selfContactTorque[10] "Internal contact moments (N m)";
   output Real selfContactLateralTorque[4] "Internal reaction at hip sweep and blade cant joints (N m)";
@@ -211,15 +210,10 @@ model Plant "Neutrally trimmed recreational diver swimming in a current"
     "Autonomous patrol start east, north, height, heading and simulation time";
   input Real pilot[5]=zeros(5) "Occupied, turn, pitch, fin effort, bank";
   input Real currentVelocity[3]=zeros(3),waterLevel=0,bedHeight=-13.7,sprint=0;
-  input Real bedSlope[2]=zeros(2) "East and north gradients of supporting sand";
   input Real avoidance[3]=zeros(3) "Velocity correction from nearby swimmers and craft";
-  input Real contact[4]=zeros(4) "Wreck/ground contact normal ENU and predicted intrusion, metres";
-  input Real contactLink=1 "Link carrying an external mesh hit, 1..15";
-  input Real meshCollision=0 "Posed triangle collision active";
-  input Real meshSelfContact[9]=zeros(9) "Two link IDs, B-to-A normal ENU, depth m, root-relative point ENU";
-  input Real contactMomentArm[3]=zeros(3) "ENU vector from body origin to applied obstacle force (m)";
-  input Real contactRelativeVelocity[3]=zeros(3) "Contact point articulation/rotation velocity minus moving obstacle velocity (ENU, m/s); excludes diver translation";
-  input Real contactWitness[9]=zeros(9) "Enabled, link-local point (m), initial obstacle plane offset (m), obstacle velocity ENU (m/s), sample clock (s)";
+  input Real support[9,3]=zeros(9,3) "ENU force on each environmental contact probe";
+  input Real footLoad[2]=zeros(2) "Normal loads from the two ankle probes";
+  output Real probePosition[9,3],probeVelocity[9,3] "Torso, head, tank, ankles, blades and palms in ENU";
   output Real state[16](start=initialState,each fixed=true)
     "ENU position and velocity, heading, pitch, roll and angular rates, kick phase, effort, time and breath phase";
   output Real activity[6] "Kick frequency, breathing phase, idle, immersed, grounded gait blend, pitch trim radians";
@@ -277,7 +271,7 @@ protected
   constant Real aN2[16]={1.1696,1,.8618,.7562,.62,.5043,.441,.4,.375,.35,.3295,.3065,.2835,.261,.248,.2327};
   constant Real bN2[16]={.5578,.6514,.7222,.7825,.8126,.8434,.8693,.891,.9092,.9222,.9319,.9403,.9477,.9544,.9602,.9653};
   constant Real barPerMetre=1025*9.80665/100000,gradientLimit=.85;
-  discrete Real tree[392](each start=0,each fixed=true);
+  discrete Real tree[391](each start=0,each fixed=true);
   Real treeQ[14],treeSpeed[14],treeShaft[14],treeRig[3,3],rootForce[3],rootMoment[3];
   Real torchGrip,torchRaise,unoccupiedTarget[10],neutralDemand;
   Real vestFill,vestDump,vestLift,inflateCommand,vestWet,selectedValve,volumeError;
@@ -317,22 +311,22 @@ protected
   constant Real bladeArea=.060,bladeArm=.27,normalCd=1.15,skinCd=.012,rho=1025;
   Real rigFlow[4,3],rigForce[4,3],rigPosition[4,3],rigMotion[4,3],rigOmega[3];
   Real bladeWet[2],palmWet[2],surfaceNormalInRig[3],bladeNormal[2,3],bladeSlip[2,3];
-  Real localForce[4,3],groundForce[2,3],footVelocity[2,3],normal[3],normalV[2],penetration[2];
-  Real footLever[2,3],footLocal[2,3],footMotion[2,3],slip[2,3],contactForce,gravity;
+  Real localForce[4,3],groundForce[2,3],footVelocity[2,3],fluidForce[4,3];
+  Real upperArm[3,3],upperMoment[3];
+  Real footLever[2,3],footLocal[2,3],footMotion[2,3],gravity;
   Real relativeWorld[3],wet;
-  Real yDot,pDot,rDot,headingRate,mouthHeight,supportMoment[3],totalNormal,torsoReaction,headingGoal(start=initialState[7],fixed=true),strokeDrive[2],balance[3],filteredRate[3](each start=0,each fixed=true);
+  Real yDot,pDot,rDot,headingRate,mouthHeight,supportMoment[3],totalNormal,headingGoal(start=initialState[7],fixed=true),strokeDrive[2],balance[3],filteredRate[3](each start=0,each fixed=true);
 equation
   // Resolve internal contacts at 200 Hz; reuse their moments between contact samples.
   when sample(0,.005) then
-    selfResult=if collisionEnabled and meshCollision<=.5 then selfLoads(jointAngles,jointRates,lateralAngles,lateralRates,axialAngles,axialRates,selfContactStiffness) else zeros(22);
+    selfResult=selfLoads(jointAngles,jointRates,lateralAngles,lateralRates,axialAngles,axialRates,selfContactStiffness);
   end when;
   // All joints and the six floating coordinates share one CRBA/RNEA solve.
   // Hold acceleration across the 5 ms contact/control sample; positions and
   // speeds remain continuous integrator states between these sample events.
   when sample(0,.005) then
     tree=DiverTree.forwardDynamics(state[1:3],basis,treeRig,state[4:6],omega,treeQ,treeSpeed,treeShaft,axialAngles,axialRates,axialShaft,
-      rootMoment,rootForce,currentVelocity,waterLevel,.001*vestLitres,.001*neutralVestLitres,standing,
-      contact,contactMomentArm,contactRelativeVelocity,contactLink,meshSelfContact,contactWitness,state[15],collisionEnabled);
+      rootMoment,rootForce,currentVelocity,waterLevel,.001*vestLitres,.001*neutralVestLitres,standing);
   end when;
   // Swimming uses the free torso pose. Only the ground gait has a prescribed mount.
   treeRig=Rumoca.MultiBodyLie.Math.axisRotation({0,-1,0},1.5707963267948966*upright);
@@ -359,9 +353,9 @@ equation
   course=routeTangent+.65*routeError/max(1,sqrt(sum(routeError[i]^2 for i in 1:2))/1.5)
     -currentVelocity[1:2]+avoidance[1:2];
   turn=if pilot[1]>.5 then pilot[2] else max(-1,min(1,2*atan2(sin(atan2(course[2],course[1]+1e-8)-state[7]),cos(atan2(course[2],course[1]+1e-8)-state[7]))));
-  cruiseZ=if collisionEnabled then max(bedHeight+1.25,min(waterLevel-.85,patrolOrigin[3])) else min(waterLevel-.85,patrolOrigin[3]);
+  cruiseZ=max(bedHeight+1.25,min(waterLevel-.85,patrolOrigin[3]));
   climb=if pilot[1]>.5 then 0 else max(-.40,min(.40,.56*(cruiseZ-state[3])+avoidance[3]));
-  standing=if collisionEnabled then max(0,min(1,(1.50-(waterLevel-bedHeight))/.85))*max(0,min(1,(1.40-(state[3]-bedHeight))/.30)) else 0;
+  standing=max(0,min(1,(1.50-(waterLevel-bedHeight))/.85))*max(0,min(1,(1.40-(state[3]-bedHeight))/.30));
   der(stanceProgress)=(standing-stanceProgress)/.7;
   upright=standing*stanceProgress;
   glideWeight=(1-standing)*(if policyMode>.5 then min(1,max(0,glideAssist)) else if pilot[1]>.5 then
@@ -418,7 +412,15 @@ equation
      +.36*submergedFraction(waterlineDepth+.54*axialUp,axialUp,.51,.12);
   // Jacket bladder wraps the upper torso, aft of the centre of mass.
   vestWet=submergedFraction(waterlineDepth-.055*axialUp-.13*dorsalUp,axialUp,.275,.125);
-  normal={-bedSlope[1],-bedSlope[2],1}/sqrt(1+bedSlope[1]^2+bedSlope[2]^2);
+  upperArm[1,:]=zeros(3);
+  upperArm[2,:]=treeRig*{.55,0,.03};
+  upperArm[3,:]=treeRig*{.05,0,.24};
+  for i in 1:3 loop
+    probePosition[i,:]=state[1:3]+basis*upperArm[i,:];
+    probeVelocity[i,:]=state[4:6]+basis*cross(omega,upperArm[i,:]);
+  end for;
+  upperMoment=cross(upperArm[2,:],transpose(basis)*support[2,:])
+    +cross(upperArm[3,:],transpose(basis)*support[3,:]);
   // Both legs turn together. Yaw feedback controls stroke size while the
   // sign of the command selects which leg performs the forward frog kick.
   helicopter=(1-standing)*min(1,abs(turn)/.06);
@@ -515,11 +517,10 @@ equation
     footLever[k,:]=basis*treeRig*footLocal[k,:];
     footPosition[k,:]=state[1:3]+footLever[k,:];
     footVelocity[k,:]=state[4:6]+basis*treeRig*(footMotion[k,:]+cross(rigOmega,footLocal[k,:]));
-    penetration[k]=bedHeight-state[3]-footLever[k,3]+bedSlope[1]*footLever[k,1]+bedSlope[2]*footLever[k,2]+.06;
-    normalV[k]=sum(footVelocity[k,j]*normal[j] for j in 1:3);
-    footContact[k]=if collisionEnabled and penetration[k]>0 then max(0,13000*penetration[k]-630*normalV[k]) else 0;
-    slip[k,:]=footVelocity[k,:]-normalV[k]*normal;
-    groundForce[k,:]=footContact[k]*normal-min(850,.72*footContact[k]/sqrt(.0001+sum(slip[k,j]^2 for j in 1:3)))*slip[k,:];
+    probePosition[k+3,:]=footPosition[k,:];
+    probeVelocity[k+3,:]=footVelocity[k,:];
+    footContact[k]=footLoad[k];
+    groundForce[k,:]=support[k+3,:];
     rigPosition[k,:]=footLocal[k,:]+bladeArm*(1-standing)*chord[k,:];
     rigMotion[k,:]=footMotion[k,:]+bladeArm*(1-standing)*cross(soleOmega[k,:]+lateralRates[2*k]*cantAxis[k,:],chord[k,:]);
     // Palm centre on the fifteen-body tree; these are its exact shoulder
@@ -546,7 +547,7 @@ equation
     finSpeed[k]=sum(rigFlow[k,j]*bladeNormal[k,j] for j in 1:3);
     bladeSlip[k,:]=rigFlow[k,:]-finSpeed[k]*bladeNormal[k,:];
     stroke[k]=-.5*rho*bladeArea*normalCd*(1-standing)*bladeWet[k]*abs(finSpeed[k])*finSpeed[k];
-    rigForce[k,:]=stroke[k]*bladeNormal[k,:]-.5*rho*bladeArea*skinCd*(1-standing)*bladeWet[k]*
+    fluidForce[k,:]=stroke[k]*bladeNormal[k,:]-.5*rho*bladeArea*skinCd*(1-standing)*bladeWet[k]*
       sqrt(sum(bladeSlip[k,j]^2 for j in 1:3))*bladeSlip[k,:];
     // The cupped hand rotates with its forearm; projected normal drag opposes
     // water-relative motion. Palm area 0.016 m2, normal Cd 1.15, tangent Cd .07.
@@ -560,7 +561,7 @@ equation
     handSpeed[k]=handNormal[k,:]*rigFlow[k+2,:];
     handSlip[k,:]=rigFlow[k+2,:]-handSpeed[k]*handNormal[k,:];
     paddle[k]=-.5*rho*.016*(if k==2 then 1-.75*torchGrip else 1)*1.15*palmWet[k]*handSpeed[k]*abs(handSpeed[k]);
-    rigForce[k+2,:]=paddle[k]*handNormal[k,:]-.5*rho*.016*.07*palmWet[k]*sqrt(handSlip[k,:]*handSlip[k,:])*handSlip[k,:];
+    fluidForce[k+2,:]=paddle[k]*handNormal[k,:]-.5*rho*.016*.07*palmWet[k]*sqrt(handSlip[k,:]*handSlip[k,:])*handSlip[k,:];
     // J-transpose transmits the blade-center force through all three joints.
     // The foot-ground load acts at the ankle and has no blade lever.
     legLoad[k,:]=rigForce[k,:]+transpose(treeRig)*transpose(basis)*groundForce[k,:];
@@ -584,20 +585,20 @@ equation
     der(axialAngles[2*k-1])=axialRates[2*k-1];der(axialAngles[2*k])=axialRates[2*k];
     der(axialRates[2*k-1])=tree[387+2*k-1];der(axialRates[2*k])=tree[387+2*k];
   end for;
-  finFluidPower=sum(cantDrag[k]*cantSpeed[k] for k in 1:2)+sum(sum(rigForce[k,j]*rigFlow[k,j] for j in 1:3) for k in 1:2);
+  finFluidPower=sum(cantDrag[k]*cantSpeed[k] for k in 1:2)+sum(sum(fluidForce[k,j]*rigFlow[k,j] for j in 1:3) for k in 1:2);
   finMoment=treeRig*(cantDrag[1]*cantAxis[1,:]+cantDrag[2]*cantAxis[2,:]+cross(rigPosition[1,:],rigForce[1,:])+cross(rigPosition[2,:],rigForce[2,:]));
   mechanicalPower=sum(max(0,jointTorque[i]*jointRates[i]) for i in 1:10)+sum(max(0,lateralTorque[i]*lateralRates[i])+max(0,axialTorque[i]*axialRates[i]) for i in 1:4);
   rigOmega=transpose(treeRig)*omega;
   for k in 1:4 loop
     positionBody[k,:]=treeRig*rigPosition[k,:];
     jointVelocity[k,:]=treeRig*rigMotion[k,:];rigFlow[k,:]=transpose(treeRig)*waterFlow[k,:];
+    probePosition[k+5,:]=state[1:3]+basis*positionBody[k,:];
+    probeVelocity[k+5,:]=state[4:6]+basis*(cross(omega,positionBody[k,:])+jointVelocity[k,:]);
+    rigForce[k,:]=fluidForce[k,:]+transpose(treeRig)*transpose(basis)*support[k+5,:];
     localForce[k,:]=treeRig*rigForce[k,:];
     waterFlow[k,:]=relative+cross(omega,positionBody[k,:])+jointVelocity[k,:];
     limbForces[k,:]=basis*localForce[k,:];
   end for;
-  contactForce=if not collisionEnabled then 0 else if contactWitness[1]>.5 then tree[392] else if contact[4]>0 then max(0,3600*contact[4]-650*sum(contact[i]*(state[i+3]+contactRelativeVelocity[i]) for i in 1:3)) else 0;
-  // Body immersion: full neutral displacement below trim depth; loss of buoyancy above it.
-  torsoReaction=if collisionEnabled and bedHeight+.25>state[3] then max(0,14000*(bedHeight+.25-state[3])-900*sum(state[j+3]*normal[j] for j in 1:3)) else 0;
   // An isothermal flexible bladder displaces more water as pressure falls.
   // The inflator transfers gas from the cylinder; the dump and relief vent to sea.
   vestLitres=min(vestCapacity,max(0,vestGas/ambient));
@@ -627,7 +628,7 @@ equation
   der(vestGas)=vestFill-vestDump;
   vestLift=.001*rho*9.80665*(vestWet*vestLitres-wet*neutralVestLitres);
   gravity=mass*9.80665*(wet-1)+vestLift;
-  rootForce=transpose(basis)*(torsoReaction*normal+groundForce[1,:]+groundForce[2,:])
+  rootForce=transpose(basis)*(support[1,:]+support[2,:]+support[3,:]+groundForce[1,:]+groundForce[2,:])
     +localForce[1,:]+localForce[2,:]+localForce[3,:]+localForce[4,:];
   // Buoyancy acts dorsally to the centre of mass. When planted, limited
   // shifts of sole pressure inside the support polygon resist overturning.
@@ -637,7 +638,7 @@ equation
   balance={max(-.23*totalNormal,min(.23*totalNormal,if policyMode>.5 then .23*totalNormal*soleAction[1] else -supportMoment[1]-2600*sin(state[9])-230*omega[1])),
       max(-.39*totalNormal,min(.39*totalNormal,if policyMode>.5 then .39*totalNormal*soleAction[2] else -supportMoment[2]+3200*sin(state[8])-260*omega[2])),
       -min(.11*totalNormal,38*abs(omega[3]))*sign(omega[3])};
-  rootMoment=balance+finMoment+treeRig*(pronationDrag[1]*forearmAxis[1,:]+pronationDrag[2]*forearmAxis[2,:])+cross(positionBody[3,:],localForce[3,:])+cross(positionBody[4,:],localForce[4,:])+supportMoment;
+  rootMoment=upperMoment+balance+finMoment+treeRig*(pronationDrag[1]*forearmAxis[1,:]+pronationDrag[2]*forearmAxis[2,:])+cross(positionBody[3,:],localForce[3,:])+cross(positionBody[4,:],localForce[4,:])+supportMoment;
   // Element-wise in a loop: state is differentiated element by element below, and rumoca
   // refuses a range-sliced derivative of a partly differentiated array (EF004).
   for i in 1:3 loop

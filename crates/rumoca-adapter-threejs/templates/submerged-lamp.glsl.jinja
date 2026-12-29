@@ -1,0 +1,109 @@
+varying vec2 p;
+{% if vertex %}
+void main(){
+  p=uv;
+  gl_Position=vec4(position.xy,0.,1.);
+}
+{% else %}
+uniform sampler2D image,depth,shadowDepth;
+uniform mat4 inverseProjection,eyeToLamp[5],lampProjection[5];
+uniform vec4 beam[5];
+uniform vec3 lampColor[5];
+uniform float strength[5],frame;
+uniform int steps,lampCount,glowCount,shaftSteps;
+uniform mat4 eyeToHull[5],eyeToWorld,wreckProjection;
+uniform vec3 waterRay;
+uniform sampler2D wreckFlux,wreckDepth;
+uniform vec2 causticShift;
+uniform float sunStrength,seaLevel;
+#include <ocean_light_field>
+{{ LampClip }}
+{{ LampSight }}
+{{ LampSunVisible }}
+{{ LampSunPath }}
+{{ LampSunSample }}
+{{ LampPoint }}
+{{ LampFluxSite }}
+{{ BedShadow }}
+{{ LampAtlas }}
+{{ LampRefract }}
+{{ LampShaft }}
+{{ LampShaftColor }}
+{{ LampEnvelope }}
+{{ LampIntegral }}
+{{ LampHullColor }}
+{{ LampFrustum }}
+{{ LampQuadrature }}
+{{ LampAbscissa }}
+{{ LampScatter }}
+{{ LampExposure }}
+
+vec3 sunbeams(vec3 sight,float distanceToHit){
+  vec3 eye=eyeToWorld[3].xyz,ray=mat3(eyeToWorld)*sight;
+  vec2 path=earthLampSunPath(distanceToHit,ray.z,seaLevel,eye.z,float(shaftSteps),gl_FragCoord.x,gl_FragCoord.y).xy;
+  float scatter=0.;
+  for(int i=0;i<14;i++){
+    if(i>=shaftSteps)break;
+    vec4 q=earthLampSunSample(eye.x,eye.y,eye.z,ray.x,ray.y,ray.z,path.x,path.y,float(i));
+    vec3 hit=earthLampRefract(q.x,q.y,q.z,seaLevel,waterRay.x,waterRay.y,waterRay.z).xyz;
+    vec3 clip=(wreckProjection*vec4(q.xyz,1.)).xyz;
+    vec4 shadow=earthBedShadow(clip.x,clip.y,clip.z);
+    float blocker=shadow.w>0.?texture2D(wreckDepth,shadow.xy).r:shadow.z;
+    vec2 entry=lightEntry(hit.xy,hit.z);
+    vec3 site=earthLampFluxSite(entry.x,entry.y,causticShift.x,causticShift.y).xyz;
+    float flux=textureLod(wreckFlux,site.xy,site.z).r;
+    scatter+=earthLampShaft(q.w,hit.z,flux,shadow.z,blocker).x;
+  }
+  return earthLampShaftColor(ray.x,ray.y,ray.z,waterRay.x,waterRay.y,waterRay.z,sunStrength,path.x,scatter).rgb;
+}
+
+vec3 scatterLights(vec3 rgb){
+  vec3 clip=earthLampClip(p.x,p.y,texture2D(depth,p).r).xyz;
+  vec4 surface=inverseProjection*vec4(clip,1.);
+  vec4 viewRay=earthLampSight(surface.x,surface.y,surface.z,surface.w);
+  vec3 sight=viewRay.xyz;
+  float visibleDistance=viewRay.w;
+  if(earthLampSunVisible(float(shaftSteps),sunStrength).x>0.)rgb+=sunbeams(sight,visibleDistance);
+  for(int i=0;i<5;i++){
+    if(i>=glowCount)break;
+    vec3 d=mat3(eyeToHull[i])*sight,o=eyeToHull[i][3].xyz;
+    vec2 span=earthLampEnvelope(o.x,o.y,o.z,d.x,d.y,d.z,visibleDistance).xy;
+    if(span.y<=span.x)continue;
+    float glow=0.;
+{% for side in sides %}
+{% for row in lobes %}
+    glow+=earthLampIntegral(o.x,o.y,o.z,d.x,d.y,d.z,span.x,span.y,{{ row|join(",") }},{{ side[0] }}).x;
+{% endfor %}
+{% endfor %}
+    rgb+=earthLampHullColor(glow,frame).rgb;
+  }
+  for(int slot=0;slot<5;slot++){
+    if(slot>=lampCount)break;
+    vec4 cone=beam[slot];
+    vec3 d=mat3(eyeToLamp[slot])*sight,o=eyeToLamp[slot][3].xyz;
+    vec2 span=earthLampFrustum(o.x,o.y,o.z,d.x,d.y,d.z,visibleDistance,cone.x,cone.y).xy;
+    if(span.y<=span.x)continue;
+    vec4 path=earthLampQuadrature(o.x,o.y,o.z,d.x,d.y,d.z,span.x,span.y);
+    for(int i=0;i<16;i++){
+      if(i>=steps)break;
+      vec2 samplePoint=earthLampAbscissa(path.x,path.y,path.z,path.w,float(i),float(steps)).xy;
+      vec3 q=earthLampPoint(o.x,o.y,o.z,d.x,d.y,d.z,samplePoint.x).xyz;
+      vec4 projected=lampProjection[slot]*vec4(q,1.);
+      vec3 shadow=earthLampAtlas(projected.x,projected.y,projected.z,projected.w,float(slot)).xyz;
+      float blocker=texture2D(shadowDepth,shadow.xy).r;
+      vec3 c=lampColor[slot];
+      rgb+=earthLampScatter(q.x,q.y,q.z,d.x,d.y,d.z,cone.z,cone.w,cone.y,strength[slot],
+        shadow.z,blocker,samplePoint.x,samplePoint.y,c.r,c.g,c.b).rgb;
+    }
+  }
+  return rgb;
+}
+void main(){
+  vec3 rgb=texture2D(image,p).rgb;
+  if(lampCount>0||glowCount>0||shaftSteps>0)rgb=scatterLights(rgb);
+  if(frame>=0.)rgb=earthLampExposure(gl_FragCoord.x,gl_FragCoord.y,frame,rgb.r,rgb.g,rgb.b).rgb;
+  gl_FragColor=vec4(rgb,1.);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+{% endif %}

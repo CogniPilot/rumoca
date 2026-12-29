@@ -130,6 +130,24 @@ impl Plan {
         })
     }
 
+    pub(super) fn verify_schedule(
+        owners: &ContinuousRefreshOwners,
+        schedule: &ExactRefreshAssignmentSchedule,
+    ) -> Result<(), String> {
+        let original = owners
+            .exact_assignment_schedule(schedule.sequence_id())
+            .ok_or("WASM exact assignment sequence is not issued by these owners")?;
+        if original.program_ids() != schedule.program_ids()
+            || !original.chunks().eq(schedule.chunks())
+        {
+            return Err(
+                "WASM exact assignment sequence differs from its issued program order or chunks"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     pub(crate) fn new(
         source: &ComputeBlock,
         owners: &ContinuousRefreshOwners,
@@ -142,14 +160,7 @@ impl Plan {
         source
             .validate_shape_contract("WASM exact assignment source")
             .map_err(|error| error.to_string())?;
-        let original = owners
-            .exact_assignment_schedule(schedule.sequence_id())
-            .ok_or("WASM exact assignment sequence is not issued by these owners")?;
-        if original.program_ids() != schedule.program_ids() {
-            return Err(
-                "WASM exact assignment sequence differs from its issued program order".into(),
-            );
-        }
+        Self::verify_schedule(owners, schedule)?;
         let mut programs = Vec::new();
         programs
             .try_reserve_exact(schedule.program_ids().len())

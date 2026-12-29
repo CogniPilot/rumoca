@@ -1,7 +1,10 @@
 {
+  "sessionModel": "Swim",
+  "sessionRk4Step": 0.02,
   "preview": {"scene":"Humpback.glb","distance":17,"groundLift":1.675,"height":0},
   "name": "Humpback whale",
   "tags": [
-    "Marine animal"
+    "Marine animal",
+    "Controllable"
   ]
 }

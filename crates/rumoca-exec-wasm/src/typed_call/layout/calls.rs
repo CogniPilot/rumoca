@@ -229,6 +229,22 @@ impl FramePlan {
 }
 
 impl FramePlan {
+    /// A placement hint can provide a buffer even when a child may return
+    /// a reference to a temporary in this frame. Only a proven forward can
+    /// publish the child's address beyond the lifetime of this frame.
+    pub(in crate::typed_call) fn forwards_result(
+        &self,
+        register: solve::SolveRegisterId,
+        slot: usize,
+    ) -> bool {
+        self.register_hints
+            .get(&register.index())
+            .is_some_and(|(ordinal, _)| {
+                self.output_slots.get(*ordinal) == Some(&slot)
+                    && self.forwards.contains_key(ordinal)
+            })
+    }
+
     /// Record which inputs each by-reference output may name in its result
     /// cell: the input it returns unchanged, or what its hinted reference
     /// result may name. Every other value is built in the caller's buffer.

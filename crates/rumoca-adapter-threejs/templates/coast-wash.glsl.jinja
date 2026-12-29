@@ -1,0 +1,82 @@
+{% if stage=="washVertex" or stage=="washFragment" %}
+uniform vec2 beachCenter;
+varying vec4 sheet,travel;
+varying vec2 uvFoam;
+varying vec3 sheetPoint;
+{% else %}
+varying vec2 flow,cover;
+{% endif %}
+{% if stage=="washFragment" or stage=="rockFragment" %}
+uniform sampler2D foamTexture,swimmerFoam;
+uniform vec3 sunDir;
+uniform float storm,under;
+{% endif %}
+{% if stage=="washVertex" %}
+attribute vec4 shore;
+{{ kernels.SheetDirection }}
+{{ kernels.SheetMotion }}
+{{ kernels.SheetVertex }}
+void main(){
+  vec2 normal=transect(shore.xy-beachCenter).zw;
+  coastSheetDirectionResult ray=coastSheetDirection(shore.x,shore.y,beachCenter.x,beachCenter.y,normal.x,normal.y);
+  vec4 packet=shorePacket(shore.xy,vec2(ray.nx,ray.ny));
+  coastSheetMotionResult wave=coastSheetMotion(packet.x,packet.w,packet.y,harborGain(shore.xy),
+    shoreAmplitude(),ray.span,boreDuration(ray.span),ray.dirX,ray.dirY,ray.nx,ray.ny,shore.w,shore.z);
+  coastSheetVertexResult film=coastSheetVertex(position.x,position.y,position.z,
+    heightAt(position.xy),shortWaveHeight(position.xy),tide,shore.z,shore.w,ray.dirX,ray.dirY,tm,
+    wave.front,wave.fade,wave.climb,wave.rangeM,wave.film);
+  sheetPoint=vec3(position.xy,film.up);
+  sheet=vec4(wave.edge,film.visible,wave.back,wave.power);
+  travel=vec4(shore.z,film.depth,film.highMark,film.remaining);
+  uvFoam=vec2(film.u,film.v);
+  gl_Position=projectionMatrix*viewMatrix*vec4(sheetPoint,1.);
+}
+{% elif stage=="washFragment" %}
+uniform sampler2D skyMap;
+{{ kernels.SheetGrain }}
+{{ kernels.SheetCoverage }}
+{{ kernels.SheetDrain }}
+{{ kernels.SheetCover }}
+{{ kernels.SheetSky }}
+{{ kernels.SheetPixel }}
+void main(){
+  vec3 coarse=coastSheetGrain(uvFoam.x,uvFoam.y,travel.x,travel.z,travel.w,sheet.y).xyz;
+  if(coarse.z<=0.)discard;
+  vec2 grain=texture2D(foamTexture,coarse.xy,3.).rb;
+  vec2 uv=coastSheetCoverage(coarse.x,coarse.y,grain.x,grain.y).xy;
+  float coverage=texture2D(swimmerFoam,uv,3.).r;
+  coastSheetDrainResult drain=coastSheetDrain(sheetPoint.x,sheetPoint.y,beachCenter.x,beachCenter.y,
+    uvFoam.x,uvFoam.y,grain.x,grain.y,coverage,travel.x,sheet.z);
+  float cells=texture2D(swimmerFoam,vec2(drain.u,drain.v)).r;
+  float lace=texture2D(swimmerFoam,vec2(drain.s,drain.t)).r;
+  vec4 layer=coastSheetCover(sheet.x,sheet.z,sheet.w,travel.y,travel.z,coverage,cells,lace);
+  vec4 ray=coastSheetSky(sheetPoint.x,sheetPoint.y,sheetPoint.z,cameraPosition.x,cameraPosition.y,
+    cameraPosition.z,drain.nx,drain.ny,grain.x,grain.y,sunDir.x,sunDir.y,sunDir.z,layer.y);
+  vec3 sky=textureLod(skyMap,ray.xy,3.).rgb;
+  gl_FragColor=coastSheetPixel(layer.x,layer.y,layer.z,layer.w,ray.z,ray.w,
+    sky.r,sky.g,sky.b,sunDir.z,storm,coarse.z,under);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+{% elif stage=="rockVertex" %}
+attribute vec2 froth;
+{{ kernels.RockVertex }}
+void main(){
+  vec3 rock=coastRockVertex(position.x,position.y,heightAt(position.xy),shortWaveHeight(position.xy),
+    swell.z,swell.w,tm,froth.x,froth.y).xyz;
+  flow=rock.yz;
+  cover=froth;
+  gl_Position=projectionMatrix*viewMatrix*vec4(position.xy,rock.x,1.);
+}
+{% elif stage=="rockFragment" %}
+{{ kernels.RockGrain }}
+{{ kernels.RockPixel }}
+void main(){
+  vec2 grain=texture2D(foamTexture,flow).rb;
+  vec4 taps=coastRockGrain(flow.x,flow.y,grain.x,grain.y);
+  gl_FragColor=coastRockPixel(cover.x,cover.y,grain.x,texture2D(swimmerFoam,taps.xy).r,
+    texture2D(swimmerFoam,taps.zw).r,sunDir.z,storm,under);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+{% endif %}

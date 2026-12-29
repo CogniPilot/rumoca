@@ -5,23 +5,22 @@ model Flight "F-16 over Purdue University Airport with shared render poses"
     redeclare model Environment=World,
     final nPlacedObstacles=16,
     heading=Modelica.Constants.pi/2-startHeading,
-    positionENU={startEast,startNorth,Terrain.elevation(startEast,startNorth)},
-    startHeight=3200*cloudStart+(1-cloudStart)*(approachStart*(thresholdHeight+thresholdCrossingHeight-startDistance*tan(approachAngle))+
+    final startGroundHeight=Terrain.elevation(startEast,startNorth),
+    positionENU={startEast,startNorth,if cloudStart>0.5 then 3200 else startGroundHeight},
+    startHeight=positionENU[3]*cloudStart+(1-cloudStart)*(approachStart*(thresholdHeight+thresholdCrossingHeight-startDistance*tan(approachAngle))+
       (1-approachStart)*(positionENU[3]+F16.Rig.parkedHeight)),
     throttle=0.125*approachStart+0.55*cloudStart,
     engineCutoffCommand=0,brakeCommand=0,
     grassContact={Terrain.grassFraction(aircraft.wheelContactPosition[i,:]) for i in 1:3},
     aircraft(
-      final useTerrainBatch=true,
-      terrainSamples=Terrain.elevations(cat(1,{aircraft.positionENU},aircraft.wheelContactPosition,aircraft.probePosition)),
       gearStart=1-cloudStart,flapStart=1-cloudStart,
-      plant(initialState=F16.Dynamics.launchState({positionENU[1],positionENU[2],Layout.elevation+startHeight},
+      initialState=F16.Dynamics.launchState({positionENU[1],positionENU[2],Layout.elevation+startHeight},
         heading,startAirspeed,0.08*approachStart+0.04*cloudStart,
         (0.08-approachAngle)*approachStart+0.04*cloudStart,
-        0.125*approachStart+0.55*cloudStart,F16.radiansPerDegree))));
+        0.125*approachStart+0.55*cloudStart,F16.radiansPerDegree)));
 
   parameter Real approachStart(min=0,max=1)=0 "Begin on the Runway 10 final approach";
-  parameter Real cloudStart(min=0,max=1)=0 "Start above the cloud layer";
+  parameter Real cloudStart(min=0,max=1)=0 "Start airborne at the selected ENU height, clean configuration";
   final parameter Real thresholdHeight(unit="m")=Terrain.elevation(Layout.runways[1,1],Layout.runways[1,2]);
   final parameter Real approachAngle(unit="rad")=3*F16.radiansPerDegree;
   final parameter Real thresholdCrossingHeight(unit="m")=53*F16.metresPerFoot;
@@ -38,6 +37,7 @@ model Flight "F-16 over Purdue University Airport with shared render poses"
   output Real localizerVisible(unit="1")=ils.localizerVisible;
   output Real glideSlopeVisible(unit="1")=ils.glideSlopeVisible;
   output Real runwayDistance(unit="m")=ils.distance;
+  output Real launchParked=if startAirspeed>0 then 0 else 1;
   output Real launchThrottle(unit="1")=0.125*approachStart+0.55*cloudStart;
   output Real towerCall=tower.call;
   output Real towerTransmission=tower.transmission;

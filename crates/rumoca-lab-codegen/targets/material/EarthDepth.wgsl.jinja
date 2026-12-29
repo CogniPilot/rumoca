@@ -1,0 +1,24 @@
+{{ view }}
+
+struct EarthLens {
+    camera: mat4x4f,
+    projection_inverse: mat4x4f,
+    distance: vec4f,
+}
+@group(1) @binding(0) var<uniform> lens: EarthLens;
+@group(1) @binding(1) var scene_depth: texture_depth_{% if msaa %}multisampled_{% endif %}2d;
+
+@vertex fn earth_triangle(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4f(uv*2.0-1.0,0.0,1.0);
+}
+
+@fragment fn earth_pixel(@builtin(position) pixel: vec4f{% if msaa %}, @builtin(sample_index) sample: u32{% endif %}) -> @location(0) vec4f {
+    let screen = earthScreenPoint(pixel.x, pixel.y, earth_frame.viewport.x, earth_frame.viewport.y).xy;
+    let camera_ray = normalize((lens.projection_inverse * vec4f(screen,1.0,1.0)).xyz);
+    let dir = normalize((lens.camera * vec4f(camera_ray,0.0)).xyz);
+    let depth = textureLoad(scene_depth,vec2i(pixel.xy),{% if msaa %}i32(sample){% else %}0{% endif %});
+    let limit = earthDepthRange(depth,lens.distance.x,lens.distance.y,-camera_ray.z).x;
+    let layer = earth_view(dir, dpdx(dir), dpdy(dir), limit, pixel.xy);
+    return earthLayerColor(layer.r,layer.g,layer.b,layer.a,1.0);
+}

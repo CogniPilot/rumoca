@@ -1,9 +1,18 @@
 {
   "sessionModel": "Flight",
-  "preview": {"exampleAsset":"airplane.glb","scale":0.0474138,"distance":0.91,"lift":0.0561,"height":0.03,"yaw":3.14159265},
+  "preview": {"distance":0.99,"lift":0.081,"height":0.012},
+  "visualization": {
+    "glb": "Cubs2.glb",
+    "body": "Airframe",
+    "links": [
+      "LeftAileron", "RightAileron", "Elevator", "Rudder", "Propeller",
+      "LeftWheel", "RightWheel", "Tailwheel"
+    ]
+  },
   "name": "Sport Cub S2",
   "scenarioAdapters": ["System", "Kinematic"],
   "tags": [
-    "Fixed wing"
+    "Fixed wing",
+    "Controllable"
   ]
 }

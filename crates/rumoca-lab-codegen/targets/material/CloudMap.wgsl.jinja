@@ -1,0 +1,51 @@
+{{ oceanCamera }}
+{{ gpu.OceanVapor }}
+{{ gpu.CloudMap }}
+
+@group(0) @binding(0) var<uniform> water_camera: OceanCamera;
+@group(0) @binding(1) var vapor: texture_3d<f32>;
+@group(0) @binding(2) var incident_sampler: sampler;
+
+fn vapor_noise(x: f32, y: f32, z: f32) -> f32 {
+    let size = vec3f(textureDimensions(vapor));
+    let address = earthVaporLookup(x,y,z,size.x,size.y,size.z);
+    return textureSampleLevel(vapor,incident_sampler,address.xyz,0.).r;
+}
+
+fn cloud_density(x: f32, y: f32, z: f32, h: f32) -> vec4f {
+    let p = earthCloudOctaves(x,y,z,h);
+    return earthCloudDensity(vapor_noise(p.aX,p.aY,p.aZ),vapor_noise(p.bX,p.bY,p.bZ),
+        vapor_noise(p.cX,p.cY,p.cZ),h,water_camera.clouds.z);
+}
+
+struct CloudPixel {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+}
+@vertex fn vertex(@builtin(vertex_index) index: u32) -> CloudPixel {
+    let clip = array(vec2f(-1.,-1.), vec2f(3.,-1.), vec2f(-1.,3.))[index];
+    let uv = array(vec2f(0.,1.), vec2f(2.,1.), vec2f(0.,-1.))[index];
+    return CloudPixel(vec4f(clip,0.,1.),uv);
+}
+
+@fragment fn pixel(in: CloudPixel) -> @location(0) vec4f {
+    let clouds = water_camera.clouds;
+    let sun = water_camera.sun_and_blend.xyz;
+    let ray = earthCloudDirection(in.uv.x,in.uv.y,clouds.w);
+    var accum = vec4f(0.,0.,0.,1.);
+    if ray.steps == 0. { return accum; }
+    let jitter = vapor_noise(ray.noiseX,ray.noiseY,ray.noiseZ);
+    let beam = earthCloudInterval(ray.east,ray.north,ray.up,sun.x,sun.y,sun.z,ray.steps,jitter);
+    for (var i = 0u; i < u32(ray.steps); i++) {
+        let p = earthCloudSample(ray.east,ray.north,sun.x,sun.y,sun.z,clouds.x,clouds.y,
+            beam.mu,beam.base,beam.top,beam.lower,beam.spacing,beam.offset,f32(i));
+        let density = cloud_density(p.x,p.y,p.z,p.height);
+        if density.y == 0. { continue; }
+        let shade = cloud_density(p.shadeX,p.shadeY,p.shadeZ,p.shadeHeight);
+        let step = earthCloudTransfer(accum.r,accum.g,accum.b,accum.a,p.height,density.x,shade.x,
+            beam.daylight,beam.forward,beam.dusk,water_camera.moonlight,clouds.z,beam.spacing);
+        accum = vec4f(step.red,step.green,step.blue,step.transmission);
+        if step.opaque > 0. { break; }
+    }
+    return earthCloudResolve(accum.r,accum.g,accum.b,accum.a,beam.visibility);
+}

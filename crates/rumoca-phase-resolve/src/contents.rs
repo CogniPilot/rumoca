@@ -827,7 +827,7 @@ impl Resolver {
 /// Parentheses and array indexing do not change which declaration a path-shaped
 /// primary denotes (MLS §3.7.3), so both are traversed. Every other expression
 /// form denotes a value with no declaration of its own.
-fn base_declaration_identity(base: &Expression) -> Option<DefId> {
+pub(super) fn base_declaration_identity(base: &Expression) -> Option<DefId> {
     let mut current = base;
     loop {
         match current {

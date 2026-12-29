@@ -1,5 +1,15 @@
 within RumPakStd.Entities;
 block CameraExposure "Pinhole exposure stamped and latched on the simulation clock"
+  record Frame "Snapshot of the most recent exposure"
+    Integer frameNumber;
+    Real exposureTime(unit="s");
+    Real nextExposureTime(unit="s");
+    Real exposurePosition[3](each unit="m");
+    Real exposureBasis[3,3];
+    Real exposureIntrinsics[4];
+  end Frame;
+  output Frame frame=Frame(frameNumber,exposureTime,nextExposureTime,
+    exposurePosition,exposureBasis,exposureIntrinsics);
   parameter Integer frameRate(min=1)=30 "Frames per second";
   parameter Integer width(min=1)=120;
   parameter Integer height(min=1)=120;

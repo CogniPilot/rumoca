@@ -334,3 +334,28 @@ fn solver_names_fall_back_to_a_placeholder_for_unnamed_slots() {
     assert_eq!(view.solver_name(1), "z");
     assert_eq!(view.solver_name(9), "<unnamed>");
 }
+
+#[test]
+fn event_action_selection_follows_row_identities_and_rechecks_current_values() {
+    let mut model = warm_start_test_model();
+    let events = &mut model.problem.events;
+    let mut assertion = warning_model().problem.events.actions.remove(0);
+    assertion.kind = solve::SolveEventActionKind::Assert;
+    events.actions = vec![assertion.clone(), assertion];
+    events.action_conditions = spanned_block(
+        vec![direct_y_visible_value_row(0), direct_y_visible_value_row(1)],
+        "dispatch_action_selection.mo",
+    );
+    let runtime = SolveRuntime::new_fixture(&model).expect("prepare assertions");
+    let view = runtime.scalar_execution().expect("scalar runtime");
+    let broken = |slot: usize, y: [f64; 2]| {
+        let read = slot..slot + 1;
+        view.assertion_broken_within(std::slice::from_ref(&read), (&y, &model.parameters, 1.))
+            .expect("evaluate selected assertion")
+            .is_some()
+    };
+    assert!(broken(0, [1., 0.]));
+    assert!(!broken(1, [1., 0.]));
+    assert!(broken(1, [0., 1.]));
+    assert!(!broken(0, [0., 1.]));
+}

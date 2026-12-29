@@ -318,47 +318,8 @@ impl Structure {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct State {
-    bits: Vec<u64>,
-    live: bool,
-}
-
-impl State {
-    fn dead(words: usize) -> Self {
-        Self {
-            bits: vec![0; words],
-            live: false,
-        }
-    }
-
-    fn merge(&mut self, other: &Self) {
-        if !other.live {
-            return;
-        }
-        if !self.live {
-            *self = other.clone();
-            return;
-        }
-        for (mine, theirs) in self.bits.iter_mut().zip(&other.bits) {
-            *mine |= theirs;
-        }
-    }
-
-    fn set(&mut self, bit: usize) {
-        self.bits[bit / 64] |= 1 << (bit % 64);
-    }
-
-    fn clear_range(&mut self, (low, high): (usize, usize)) {
-        for bit in low..high {
-            self.bits[bit / 64] &= !(1 << (bit % 64));
-        }
-    }
-
-    fn contains(&self, bit: usize) -> bool {
-        self.bits[bit / 64] >> (bit % 64) & 1 == 1
-    }
-}
+mod state;
+use state::State;
 
 struct Dsu(Vec<usize>);
 
@@ -389,6 +350,8 @@ struct Walk<'a> {
     accesses: &'a [Access],
     /// Access indices sorted by instruction.
     order: Vec<usize>,
+    /// First unvisited access in instruction order. Only a loop backedge rewinds it.
+    cursor: usize,
     /// The definition number range of the cell of each access.
     ranges: Vec<(usize, usize)>,
     /// The definition number of each access, if it defines.
@@ -409,10 +372,7 @@ pub(super) struct Webs {
 
 fn solve(accesses: &[Access], code: &[I<'static>], structure: &Structure, locals: u32) -> Webs {
     let mut walk = Walk::new(code, structure, accesses);
-    let mut state = State {
-        bits: vec![0; walk.words],
-        live: true,
-    };
+    let mut state = State::entry(walk.words);
     walk.run(0, code.len().saturating_sub(1), &mut state);
     walk.finish(locals)
 }
@@ -442,6 +402,7 @@ impl<'a> Walk<'a> {
             structure,
             accesses,
             order,
+            cursor: 0,
             ranges,
             def_no,
             def_access,
@@ -453,8 +414,7 @@ impl<'a> Walk<'a> {
 
     /// Link the use `index` to the definitions of its cell that reach it.
     fn link(&mut self, index: usize, state: &State) {
-        let (low, high) = self.ranges[index];
-        for bit in (low..high).filter(|bit| state.contains(*bit)) {
+        for bit in state.reaching(self.ranges[index]) {
             self.dsu.union(index, self.def_access[bit]);
         }
     }
@@ -465,12 +425,15 @@ impl<'a> Walk<'a> {
         if !state.live {
             return;
         }
-        let start = self
-            .order
-            .partition_point(|index| self.accesses[*index].at < at);
-        let end = self
-            .order
-            .partition_point(|index| self.accesses[*index].at <= at);
+        // Branch-only instructions and skipped dead blocks can have intervening accesses.
+        while self.cursor < self.order.len() && self.accesses[self.order[self.cursor]].at < at {
+            self.cursor += 1;
+        }
+        let start = self.cursor;
+        while self.cursor < self.order.len() && self.accesses[self.order[self.cursor]].at == at {
+            self.cursor += 1;
+        }
+        let end = self.cursor;
         for position in start..end {
             let index = self.order[position];
             if self.accesses[index].uses {
@@ -508,7 +471,7 @@ impl<'a> Walk<'a> {
                 I::Block(_) => {
                     let finish = self.structure.end_of[at];
                     self.labels.push(Label {
-                        pending: State::dead(self.words),
+                        pending: State::default(),
                     });
                     self.run(at + 1, finish, state);
                     let label = self.labels.pop().expect("label pushed above");
@@ -549,9 +512,11 @@ impl<'a> Walk<'a> {
             return finish + 1;
         }
         let mut header = state.clone();
+        let cursor = self.cursor;
         loop {
+            self.cursor = cursor;
             self.labels.push(Label {
-                pending: State::dead(self.words),
+                pending: State::default(),
             });
             let mut inside = header.clone();
             self.run(at + 1, finish, &mut inside);
@@ -571,7 +536,7 @@ impl<'a> Walk<'a> {
         let finish = self.structure.end_of[at];
         let otherwise = self.structure.else_of[at];
         self.labels.push(Label {
-            pending: State::dead(self.words),
+            pending: State::default(),
         });
         let mut then_state = state.clone();
         self.run(at + 1, otherwise.unwrap_or(finish), &mut then_state);

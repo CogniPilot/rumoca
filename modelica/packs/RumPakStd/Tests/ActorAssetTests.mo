@@ -6,7 +6,7 @@ model ActorAssetTests "Compare the MHR rest pose in NPZ with the dressed GLB and
     output Integer count;
   protected
     String path=resources+"/Visualization/Momentum/Person.glb";
-    Rumoca.IO.GLB.Document doc=Rumoca.IO.GLB.metadata(path);
+    Rumoca.IO.GLB.AssetDocument doc=Rumoca.IO.GLB.metadata(path);
     Real rest[:,3]=RumPakStd.Entities.Actor.Momentum.restPositions(resources+"/Momentum/body.npz");
     Real points[:,:]=Rumoca.IO.GLB.readFileAccessor(path,doc,Rumoca.IO.GLB.attribute(doc,1,1,"POSITION"));
     Real weights[:,:]=Rumoca.IO.GLB.readFileAccessor(path,doc,Rumoca.IO.GLB.attribute(doc,1,1,"WEIGHTS_0"));

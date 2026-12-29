@@ -1,6 +1,6 @@
 # Empty World
 
-Choose **Empty World** and **Defender 110** in Rumoca Sim to drive on level
+Choose **Empty World** and **Defender 110** in Rumoca Lab to drive on level
 ground with a metre grid. The Modelica world supplies a flat surface at zero
 elevation, still air, and Earth gravity. It has no buildings, terrain
 features, or static obstacles.

@@ -1,5 +1,5 @@
 within Rumoca.Marine.Sailing;
-package SailingTactics "Fleet course decisions for the Hobie 16"
+package SailingTactics "Fleet course decisions for sailing craft"
   function wrap
     input Real angle;
     output Real bounded;
@@ -39,7 +39,7 @@ package SailingTactics "Fleet course decisions for the Hobie 16"
     output Real course;
   protected
     Real request,bearings[15],h,off,s,v[2],rel[2],dv[2],at,gap,room,cost,best,err;
-    Real initialGap,after,shadow,across,weight;
+    Real initialGap,after,shadow,across,weight,turnScale;
     Boolean yield;
   algorithm
     request:=atan2(goal[2]-own[2],goal[1]-own[1]);
@@ -54,9 +54,12 @@ package SailingTactics "Fleet course decisions for the Hobie 16"
       v:=s*{cos(h),sin(h)};
       // Velocity made good to the target, turn cost, and a modest penalty for
       // changing tack unless a lift or the approach to the mark pays for it.
-      cost:=s*cos(request-h)-.48*err-.32*abs(wrap(h-prior))
-        -(if sin(h-upwind)*sin(heading-upwind)<0 and abs(off)<1.6 then .60 else 0)
-        -(if sin(upwind-h)>.12 and abs(off)<1.6 then .11 else 0);
+      // A fixed penalty in m/s can make a tack impossible for a slow boat
+      // even with the target directly behind it. Use a fraction of boat speed.
+      turnScale:=min(1,max(.18,abs(speed)/2.7));
+      cost:=s*cos(request-h)-turnScale*(.48*err+.32*abs(wrap(h-prior))
+        +(if sin(h-upwind)*sin(heading-upwind)<0 and abs(off)<1.6 then .60 else 0)
+        +(if sin(upwind-h)>.12 and abs(off)<1.6 then .11 else 0));
       for i in 1:size(traffic,1) loop
         if traffic[i,1]>.5 then
           rel:=traffic[i,2:3]-own;
@@ -74,13 +77,13 @@ package SailingTactics "Fleet course decisions for the Hobie 16"
               cost:=cost-weight*((room-gap)/room)^2*(1-at/16);
             end if;
             // When ducking a starboard boat, prefer a pass astern of it.
-            if yield and at>0 and gap<room+2 then
+            if traffic[i,9]<2.5 and yield and at>0 and gap<room+2 then
               after:=(rel+at*dv)*{cos(traffic[i,4]),sin(traffic[i,4])};
               if after<0 then cost:=cost-1.1*(1-at/14);end if;
             end if;
             shadow:=rel*{cos(upwind),sin(upwind)};
             across:=abs(rel*{-sin(upwind),cos(upwind)});
-            if shadow>1 and shadow<28 and across<3+.19*shadow then
+            if traffic[i,9]<1.5 and shadow>1 and shadow<28 and across<3+.19*shadow then
               cost:=cost-.85*(1-shadow/28)*max(0,cos(h-upwind));
             end if;
           end if;

@@ -424,8 +424,7 @@ struct ExpressionLowerer<'builder, 'program, 'dae> {
     /// leaf: its reads go through them, checked or forwarded.
     parameter_states:
         HashMap<dae::FunctionParameterId<'dae>, Vec<solve::ProgramAssignedState<'program>>>,
-    /// The own assertion slot of each checked read of a parameter that may
-    /// arrive absent (#686).
+    /// Assertion slots settled on the path that performs each checked read.
     checked_reads: std::sync::Arc<HashMap<dae::ExprId<'dae>, usize>>,
     /// Result definitions whose record assembles a carried field: the owner
     /// stores their other fields after the body, never the whole record.
@@ -951,8 +950,9 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             {
                 return false;
             }
-            // A checked parameter read settles its own slot.
-            dae::ExpressionOperation::AssignedParameter { checked: true, .. } => {
+            // A checked read settles its own slot.
+            dae::ExpressionOperation::AssignedParameter { checked: true, .. }
+            | dae::ExpressionOperation::Index { .. } => {
                 pending.extend(self.checked_reads.get(&id).copied().filter(is_open));
             }
             dae::ExpressionOperation::Call { owner, .. } => {
@@ -1295,6 +1295,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                     LoweredValue::empty(node.value_type_id())
                 } else if let Some(value) = self.guarded_region_index(expression, node, at)? {
                     value
+                } else if let Some(&slot) = self.checked_reads.get(&expression) {
+                    self.empty_index(slot, node.value_type_id(), base, subscripts, at)?
                 } else {
                     self.index(node.value_type_id(), base, subscripts, at)?
                 }

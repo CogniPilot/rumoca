@@ -830,7 +830,9 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
                 })?;
             }
         }
-        Ok(solve::prune_dead_constants(self.finish_operations()?))
+        let mut operations = solve::prune_dead_constants(self.finish_operations()?);
+        contiguous_ranges::compact_aggregate_loads(&mut operations);
+        Ok(operations)
     }
 
     pub(super) fn clocked_program(
@@ -1201,9 +1203,8 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
             {
                 return self.pack_lazy_conditional_value(expression, operands, span);
             }
-            // One selected arm for every receiver of a multi-output row (#1017).
             dae::ExpressionOperation::Conditional(operands)
-                if multi_output_conditional::is_multi_output_conditional(self.view, expression) =>
+                if self.select_packed_arm(expression, operands) =>
             {
                 let width = scalar_count(self.view, expression);
                 return self.selected_arm_conditional(

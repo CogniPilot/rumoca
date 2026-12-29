@@ -28,26 +28,55 @@ struct BoundProgram {
 
 struct NumericProgram(BoundProgram);
 
+/// One guest invocation returns the complete tuple in store order, even
+/// for a block that scatters several programs into interleaved rows.
+struct NumericBatch {
+    source: ScalarProgramBlock,
+    layout: Rc<VarLayout>,
+    code: Program,
+}
+
+impl CompiledSolveExpression for NumericBatch {
+    fn call(
+        &self,
+        y: &[f64],
+        p: &[f64],
+        t: f64,
+        tables: &[rumoca_core::ExternalTableData],
+        out: &mut [f64],
+    ) -> Result<(), RuntimeSolveError> {
+        if out.len() != self.source.output_count() {
+            return Err("WASM batch output length differs from the original block".into());
+        }
+        let inputs = JacobianEvalInputs { y, p, t, seed: &[] };
+        let values = invoke(&self.code, &self.layout, inputs, tables, false)?;
+        // Publish only after every program has succeeded, including any
+        // checked calls in the final program.
+        if self.source.uses_local_contiguous_output_indices() {
+            out.copy_from_slice(&values[..out.len()]);
+        } else {
+            out.fill(0.0);
+            super::scatter(out, self.source.output_indices(), &values);
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn compile_numeric_batch(
     block: ScalarProgramBlock,
     batch: &super::super::batch::ModuleBatch,
 ) -> Result<Option<Rc<dyn CompiledSolveExpression>>, rumoca_solver::CompileRefusal> {
-    if !block.uses_local_contiguous_output_indices() {
-        return Err("WASM numeric batch requires packed output placement".into());
-    }
-    let outputs = block.output_count();
     let entry = batch
         .request_numeric_batch(block.clone())
         .map_err(|message| {
             rumoca_solver::CompileRefusal::new(message, block.first_source_span())
         })?;
     Ok(entry.map(|entry| {
-        Rc::new(NumericProgram(BoundProgram {
-            _source: block,
+        Rc::new(NumericBatch {
+            source: block,
             layout: Rc::clone(batch.layout()),
-            code: Rc::new((entry, batch.scratch())),
-            outputs,
-        })) as Rc<_>
+            code: (entry, batch.scratch()),
+        }) as Rc<_>
     }))
 }
 

@@ -57,7 +57,8 @@ model FeedingGround "Kinematic bait schools and body-mounted fish finder"
       inside[i]:=if abs(f)<(if isWhale>.5 then .94 else .32) and
         (l/width)^2+((u+.66*gape)/gape)^2<1 then 1 else 0;
       r:=sqrt(f*f+l*l+u*u);b:=atan2(l,f);e:=atan2(u,sqrt(f*f+l*l));
-      echoes[i,:]:={r,b,e,if f>0 and r>=.2 and r<=15 and abs(b)<.7854 and abs(e)<.3491 then
+      echoes[i,:]:={r,b,e,if f>0 and r>=.2 and r<=FishView.maxRange and
+        abs(b)<FishView.azimuth and abs(e)<FishView.elevation then
         (.65+.35*abs(sin(fish[i,4]-p[4]-b)))/(1+.014*r*r) else 0};
     end for;
   end scan;

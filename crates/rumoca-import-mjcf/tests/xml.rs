@@ -183,5 +183,13 @@ fn ordered_measurements_share_their_site_after_pivot_relocation() -> Result<()> 
     assert_eq!((&*c[1].name, c[1].first, c[1].width), ("force", 4, 3));
     assert!(pkg.source.contains("imuCount=1"));
     assert!(pkg.source.contains("imuOffset={{0.25,0.0,0.05}}"));
+    let (ports, internal) = pkg
+        .source
+        .split_once("  protected\n")
+        .expect("robot internals");
+    assert!(ports.contains("input Real command[1]"));
+    assert!(ports.contains("output Real sensorData[6]"));
+    assert!(internal.contains("Robotics.JointDrive drive1("));
+    assert!(internal.contains("Robotics.TreeSensors sensors("));
     Ok(())
 }

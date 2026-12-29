@@ -28,32 +28,45 @@ impl WasmAssignments {
     }
 
     #[cfg(all(feature = "precompiled-runtime", target_arch = "wasm32"))]
-    pub(super) fn compile_product(
+    pub(super) fn compile_products(
         source: &rumoca_ir_solve::ComputeBlock,
         owners: &rumoca_ir_solve::ContinuousRefreshOwners,
-        schedule: &rumoca_ir_solve::ExactRefreshAssignmentSchedule,
+        schedules: &[rumoca_ir_solve::ExactRefreshAssignmentSchedule],
         layout: &VarLayout,
         calls: &rumoca_ir_solve::SolvePureCallTable,
         mode: Option<&super::precompiled::ProgramMode>,
-    ) -> Result<Self, String> {
-        if let Some(result) =
-            mode.and_then(|mode| mode.exact(source, owners, schedule, layout, calls))
+    ) -> Result<Vec<std::rc::Rc<dyn rumoca_solver::CompiledSolveAssignmentSchedule>>, String> {
+        let programs = if let Some(result) =
+            mode.and_then(|mode| mode.exact(source, owners, schedules, layout, calls))
         {
-            return Self::from_compiled(result?, InputExtent::of(layout));
-        }
-        let compiled = rumoca_exec_wasm::compile_exact_assignment_schedule_wasm(
-            source, owners, schedule, layout, calls,
-        )
-        .map_err(|error| {
-            if let Some(mode) = mode {
-                mode.unsupported("assignment compilation refused");
-            }
-            error.to_string()
-        })?;
-        if let Some(mode) = mode {
-            mode.record_exact(&compiled);
-        }
-        Self::from_compiled(compiled, InputExtent::of(layout))
+            result?
+        } else {
+            schedules
+                .iter()
+                .map(|schedule| {
+                    let compiled = rumoca_exec_wasm::compile_exact_assignment_schedule_wasm(
+                        source, owners, schedule, layout, calls,
+                    )
+                    .map_err(|error| {
+                        if let Some(mode) = mode {
+                            mode.unsupported("assignment compilation refused");
+                        }
+                        error.to_string()
+                    })?;
+                    if let Some(mode) = mode {
+                        mode.record_exact(&compiled);
+                    }
+                    Ok::<_, String>(compiled)
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        programs
+            .into_iter()
+            .map(|compiled| {
+                Self::from_compiled(compiled, InputExtent::of(layout))
+                    .map(|code| std::rc::Rc::new(code) as _)
+            })
+            .collect()
     }
 
     /// Issued ordered rows as one schedule call over their issued slots.

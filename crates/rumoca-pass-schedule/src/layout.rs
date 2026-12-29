@@ -16,10 +16,14 @@
 //! so a failed budget returns no recommendation. Keep the original deployment
 //! in that case. Concurrent resources require a separate schedule evaluation.
 
+mod backwards;
+#[cfg(test)]
+mod backwards_tests;
 mod marginal;
 #[cfg(test)]
 mod tests;
 
+pub use backwards::plan_backwards;
 pub use marginal::{ResidentAnalysis, ResidentCost, analyze_resident};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -67,6 +71,10 @@ pub enum LayoutError {
         expected: usize,
         found: usize,
     },
+    WrongOutputCount {
+        expected: usize,
+        found: usize,
+    },
     WrongAllocationCount {
         region: usize,
         expected: usize,
@@ -97,6 +105,9 @@ impl fmt::Display for LayoutError {
             }
             Self::WrongChoiceCount { expected, found } => {
                 write!(f, "expected {expected} region choices, found {found}")
+            }
+            Self::WrongOutputCount { expected, found } => {
+                write!(f, "expected {expected} result destinations, found {found}")
             }
             Self::WrongAllocationCount {
                 region,

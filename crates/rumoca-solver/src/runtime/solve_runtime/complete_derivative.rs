@@ -18,14 +18,17 @@ impl ScalarExecutionView<'_> {
                     )));
                 }
             };
-            operation.call(
-                y,
-                parameters,
-                time,
-                self.model.external_tables.as_slice(),
-                output,
-                cache.operation_view(),
-            )
+            use crate::runtime::derivative_timing::{Block, timed};
+            timed(Block::Fused, || {
+                operation.call(
+                    y,
+                    parameters,
+                    time,
+                    self.model.external_tables.as_slice(),
+                    output,
+                    cache.operation_view(),
+                )
+            })
         };
         if result.as_ref().err().is_none_or(|failure| {
             failure

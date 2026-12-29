@@ -1,7 +1,7 @@
 within Rumoca.GeneralRelativity.Examples;
 model EarthJ2OrbitScene "Earth J2 orbit with the Three.js scene stream: Earth sphere, equatorial tidal-magnitude slice and the sampled orbit"
   extends GeneralRelativity.Examples.EarthJ2Orbit;
-  parameter String sceneFile = "earth_scene.ndjson" "Scene file name for Visualization/threejs/index.html";
+  parameter String sceneFile = "earth_scene.ndjson" "Scene file name for examples/general_relativity/threejs/index.html";
   parameter String sceneDirectory = "" "Output folder; empty uses GR_SCENE_DIR, else ~/Documents/Visualization, else the working directory";
   parameter Real sampleInterval = 60.0 "Seconds between scene samples";
   final parameter Real sliceCoordinate[40] = {-3.0 * R + 6.0 * R * (i - 1) / 39.0 for i in 1:40} "Even count so no sample sits on the singular origin";
@@ -25,7 +25,7 @@ algorithm
 <a href=\"modelica://Rumoca.GeneralRelativity.Examples.EarthJ2Orbit\">EarthJ2Orbit</a>. The file goes to <code>~/Documents/Visualization</code> by default; see
 <a href=\"modelica://Rumoca.GeneralRelativity.Visualization.scenePath\">scenePath</a>
 for how to choose another folder. Open it with
-<code>GeneralRelativity/Visualization/threejs/index.html</code>. The writers use
+<code>examples/general_relativity/threejs/index.html</code>. The writers use
 <code>Modelica.Utilities.Streams</code>, so this model requires an OpenModelica build whose
 <code>ModelicaExternalC</code> library links; the physics model does not.</p>
 </html>"));

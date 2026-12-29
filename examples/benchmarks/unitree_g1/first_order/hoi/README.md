@@ -886,17 +886,14 @@ cargo xtask verify cuda-action-targets "$out" --stage regression \
 ```
 
 In the candidate checkout set `old` and `new` to those two absolute
-directories. The device test checks 23 shapes including partial warps,
+directories. The device comparison checks 23 shapes including partial warps,
 unaligned widths, signed zeros and cancellation. It compares the actual
 output bytes with two different initial memory patterns. It covers
 individual operators. Check the weights and training traces separately.
 
 ```sh
-RUMOCA_FIT_REFERENCE="$old/fit.cubin" RUMOCA_FIT_CANDIDATE="$new/fit.cubin" \
-  cargo test --locked --profile msl-fast -p rumoca-exec-cuda \
-  --example g1_adjoint -- --ignored --exact \
-  actor_regression::normalized::device::normalized_kernels_match_original_bits \
-  --nocapture
+cargo run --locked --profile msl-fast -p rumoca-exec-cuda --example g1_adjoint -- \
+  "$old/fit.cubin" --compare-normalized "$new/fit.cubin"
 ```
 
 ### Cost of the dense networks

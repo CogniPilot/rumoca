@@ -8,14 +8,14 @@ model System "World-coupled G1 entity with a constrained MultiBodyLie plant"
   input Real footFriction = -1 "Negative selects the authored sole material";
   input Real torsoOffset[3](each unit="m") = zeros(3);
   parameter Real initialVelocity[35] = zeros(35);
+  output Integer count, pairId[64], endpoint[64];
+protected
   ArticulatedPlant plant(
     initialPosition=cat(1,spawn.positionENU+Data.home[1:3],spawn.orientation,Data.home[8:36]),
     initialVelocity=initialVelocity,target=target,gravity={0,0,-world.g},torsoOffset=torsoOffset,
     activeContacts=count,contactBody=pairs[:,2],contactOtherBody=pairs[:,1],
     contactDimension=dimension,contactPoint=point,contactNormal=basis[:,1,:],
     contactTangent1=basis[:,2,:],contactTangent2=basis[:,3,:],contactGap=gap,contactFriction=friction);
-  output Integer count, pairId[64], endpoint[64];
-protected
   Integer pairs[64,2], dimension[64];
   Real point[64,3], basis[64,3,3], gap[64], friction[64];
 
@@ -41,7 +41,7 @@ equation
   when sample(Data.stepSize,Data.stepSize) then
     (count,pairId,endpoint,gap,pairs,dimension,point,basis,friction) =
       sampleScene(pre(plant.linkPosition),pre(plant.linkOrientation),
-        world.terrain({pre(plant.position[i]) for i in 1:3},time,worldData),footFriction);
+        world.terrain({pre(plant.position[i]) for i in 1:3},time,world.data),footFriction);
   end when;
   rendered.pose.q = plant.linkOrientation[1,:];
   rendered.linkPose = cat(2,plant.linkPosition,plant.linkOrientation);

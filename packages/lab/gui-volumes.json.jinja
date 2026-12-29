@@ -1,0 +1,16 @@
+[
+  {%- for name, var in flat.variables | items if name[-7:] == ".entity" %}
+  {%- set prefix = name[:-6] %}
+  {
+    {%- for field in ["entity", "drive", "stopAt", "lengthDrive", "spreadDrive"] %}
+    "{{ field }}": {{ flat.variables[prefix ~ field].binding.Literal.value.String | tojson }},
+    {%- endfor %}
+    "kind": {{ flat.variables[prefix ~ "kind"].binding.Literal.value.Integer }},
+    "fleet": {{ flat.variables[prefix ~ "fleet"].binding.Literal.value.Boolean | tojson }},
+    {%- for field in ["gain", "minEyeDistance", "forward", "left", "up", "anchor", "length", "height", "width", "lengthGain", "spreadLimit", "spreadGain"] %}
+    {%- set value = flat.variables[prefix ~ field].binding %}
+    "{{ field }}": {% if value.Unary is defined and value.Unary.op == "Minus" %}-{{ value.Unary.rhs.Literal.value.Real }}{% else %}{{ value.Literal.value.Real }}{% endif %}{{ "," if not loop.last }}
+    {%- endfor %}
+  }{{ "," if not loop.last }}
+  {%- endfor %}
+]

@@ -76,6 +76,11 @@ impl ModuleBatch {
         self.mode.as_ref()
     }
 
+    #[cfg(all(feature = "precompiled-runtime", target_arch = "wasm32"))]
+    pub(super) fn source(&self) -> Result<&rumoca_ir_solve::PreparedKernelSource, String> {
+        self.source.as_ref().map_err(Clone::clone)
+    }
+
     pub(super) fn request(
         &self,
         block: ScalarProgramBlock,

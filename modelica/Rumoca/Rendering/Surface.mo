@@ -26,6 +26,9 @@ model Surface "One rasterized surface sample with linear color and directional l
   output Real outGreen;
   output Real outBlue;
 protected
+  Real linearRed;
+  Real linearGreen;
+  Real linearBlue;
   Real illumination;
   Real dryBand;
   Real sandLight;
@@ -69,7 +72,10 @@ equation
   waterColor[1] = 0.002*waterLight;
   waterColor[2] = 0.112*waterLight;
   waterColor[3] = 0.162*waterLight;
-  outRed = min(1,max(0,materialRed*ambient*transmission[1]+waterColor[1]*(1-transmission[1])))^(1/2.2);
-  outGreen = min(1,max(0,materialGreen*ambient*transmission[2]+waterColor[2]*(1-transmission[2])))^(1/2.2);
-  outBlue = min(1,max(0,materialBlue*ambient*transmission[3]+waterColor[3]*(1-transmission[3])))^(1/2.2);
+  linearRed = min(1,max(0,materialRed*ambient*transmission[1]+waterColor[1]*(1-transmission[1])));
+  outRed = linearRed^(1/2.2);
+  linearGreen = min(1,max(0,materialGreen*ambient*transmission[2]+waterColor[2]*(1-transmission[2])));
+  outGreen = linearGreen^(1/2.2);
+  linearBlue = min(1,max(0,materialBlue*ambient*transmission[3]+waterColor[3]*(1-transmission[3])));
+  outBlue = linearBlue^(1/2.2);
 end Surface;

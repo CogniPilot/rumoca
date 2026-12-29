@@ -53,6 +53,9 @@ pub enum SessionCommand {
     SetInputs { inputs: Vec<(String, f64)> },
     /// Advance by a relative time step in seconds.
     Step { dt: f64 },
+    /// The same relative step with isolated derivative evaluation timings.
+    /// Available when the initial hello advertises `measure_step`.
+    MeasureStep { dt: f64 },
     /// Advance to an absolute time in seconds.
     AdvanceTo { time: f64 },
     /// Read one variable.
@@ -86,6 +89,15 @@ pub enum SessionEvent {
     Hello {
         protocol_version: u32,
         engine: SimExecutionReceipt,
+        /// Additive capability. Existing protocol-v1 servers omit this field.
+        #[serde(default)]
+        measure_step: bool,
+    },
+    /// Returned only for an explicitly measured step. Fused stage times are
+    /// separate from standalone derivative evaluations.
+    StepTiming {
+        time: f64,
+        derivative_rhs: crate::DerivativeRhsTiming,
     },
     /// The command took effect; `time` is the session time afterwards.
     Ok { time: f64 },
@@ -156,14 +168,18 @@ impl SimulationSession {
     ///
     /// Total: every command, valid or not, yields exactly one event.
     pub fn apply(&mut self, command: SessionCommand) -> SessionEvent {
+        self.apply_command(&command)
+    }
+
+    fn apply_command(&mut self, command: &SessionCommand) -> SessionEvent {
         self.dispatch(command).unwrap_or_else(|event| event)
     }
 
-    fn dispatch(&mut self, command: SessionCommand) -> Result<SessionEvent, SessionEvent> {
+    fn dispatch(&mut self, command: &SessionCommand) -> Result<SessionEvent, SessionEvent> {
         let fault = |error: SimulationDiagnosticError| SessionEvent::fault(&error);
         match command {
             SessionCommand::Hello { protocol_version } => {
-                if protocol_version != SESSION_PROTOCOL_VERSION {
+                if *protocol_version != SESSION_PROTOCOL_VERSION {
                     return Err(SessionEvent::error(
                         EX010_SESSION_PROTOCOL_VERSION,
                         format!(
@@ -175,7 +191,7 @@ impl SimulationSession {
                 Ok(self.hello())
             }
             SessionCommand::SetInput { name, value } => {
-                self.set_input(&name, value).map_err(fault)?;
+                self.set_input(name, *value).map_err(fault)?;
                 Ok(self.ok())
             }
             SessionCommand::SetInputs { inputs } => {
@@ -187,21 +203,28 @@ impl SimulationSession {
                 Ok(self.ok())
             }
             SessionCommand::Step { dt } => {
-                let dt = nonnegative_time("dt", dt)?;
-                self.ensure_end_time(self.time() + dt);
-                self.step(dt).map_err(fault)?;
+                self.relative_step(*dt)?;
                 Ok(self.ok())
             }
+            SessionCommand::MeasureStep { dt } => {
+                let (advanced, derivative_rhs) =
+                    crate::measure_derivative_rhs(|| self.relative_step(*dt));
+                advanced?;
+                Ok(SessionEvent::StepTiming {
+                    time: self.time(),
+                    derivative_rhs,
+                })
+            }
             SessionCommand::AdvanceTo { time } => {
-                let time = finite_time("time", time)?;
+                let time = finite_time("time", *time)?;
                 self.ensure_end_time(time);
                 self.advance_to(time).map_err(fault)?;
                 Ok(self.ok())
             }
             SessionCommand::Get { name } => {
-                let value = self.get(&name).map_err(fault)?;
+                let value = self.get(name).map_err(fault)?;
                 Ok(SessionEvent::Value {
-                    name,
+                    name: name.clone(),
                     time: self.time(),
                     value,
                 })
@@ -215,7 +238,7 @@ impl SimulationSession {
             }
             SessionCommand::Values { names } => {
                 let time = self.time();
-                let values = self.selected_values(&names).map_err(fault)?;
+                let values = self.selected_values(names).map_err(fault)?;
                 Ok(SessionEvent::Values { time, values })
             }
             SessionCommand::Reset { time } => {
@@ -233,11 +256,19 @@ impl SimulationSession {
         }
     }
 
+    fn relative_step(&mut self, dt: f64) -> Result<(), SessionEvent> {
+        let dt = nonnegative_time("dt", dt)?;
+        self.ensure_end_time(self.time() + dt);
+        self.step(dt).map_err(|e| SessionEvent::fault(&e))?;
+        Ok(())
+    }
+
     /// The `hello` event of this session.
     pub(crate) fn hello(&self) -> SessionEvent {
         SessionEvent::Hello {
             protocol_version: SESSION_PROTOCOL_VERSION,
             engine: self.execution_receipt(),
+            measure_step: true,
         }
     }
 
@@ -289,21 +320,20 @@ fn serve_with_line_limit(
     output: &mut impl Write,
     max_line_bytes: usize,
 ) -> io::Result<SessionServeExit> {
+    let mut output = io::BufWriter::new(output);
+    let mut observation: Option<(String, SessionCommand)> = None;
     let hello = session.hello();
-    if let Some(exit) = write_event(output, &hello)? {
+    if let Some(exit) = write_event(&mut output, &hello)? {
         return Ok(exit);
     }
     let mut buffer = Vec::new();
     while let Some(line) = next_command_line(&mut input, &mut buffer, max_line_bytes)? {
         let event = match line {
             Ok(line) if line.trim().is_empty() => continue,
-            Ok(line) => match serde_json::from_str::<SessionCommand>(&line) {
-                Ok(command) => session.apply(command),
-                Err(error) => malformed(format!("invalid session command: {error}")),
-            },
+            Ok(line) => apply_line(session, line, &mut observation),
             Err(reason) => malformed(reason),
         };
-        if let Some(exit) = write_event(output, &event)? {
+        if let Some(exit) = write_event(&mut output, &event)? {
             return Ok(exit);
         }
         match event {
@@ -317,6 +347,27 @@ fn serve_with_line_limit(
     Ok(SessionServeExit::ParentDisconnected)
 }
 
+// Panels repeatedly request the same ordered names. Cache the parsed request
+// while sampling the current values on every call.
+fn apply_line(
+    session: &mut SimulationSession,
+    line: &str,
+    observation: &mut Option<(String, SessionCommand)>,
+) -> SessionEvent {
+    if let Some((_, cmd)) = observation.as_ref().filter(|(text, _)| text == line) {
+        return session.apply_command(cmd);
+    }
+    match serde_json::from_str::<SessionCommand>(line) {
+        Ok(cmd @ SessionCommand::Values { .. }) => {
+            let event = session.apply_command(&cmd);
+            *observation = Some((line.to_owned(), cmd));
+            event
+        }
+        Ok(cmd) => session.apply(cmd),
+        Err(error) => malformed(format!("invalid session command: {error}")),
+    }
+}
+
 fn malformed(message: String) -> SessionEvent {
     SessionEvent::error(EX011_SESSION_MALFORMED_COMMAND, message)
 }
@@ -326,11 +377,11 @@ fn malformed(message: String) -> SessionEvent {
 /// `Ok(None)` is the end of the stream. An over-long or non-UTF-8 line is
 /// consumed whole and reported as `Err(reason)`, so the stream stays aligned on
 /// line boundaries and the session continues.
-fn next_command_line(
+fn next_command_line<'a>(
     input: &mut impl BufRead,
-    buffer: &mut Vec<u8>,
+    buffer: &'a mut Vec<u8>,
     max_line_bytes: usize,
-) -> io::Result<Option<Result<String, String>>> {
+) -> io::Result<Option<Result<&'a str, String>>> {
     buffer.clear();
     let limit = u64::try_from(max_line_bytes)
         .unwrap_or(u64::MAX)
@@ -345,9 +396,9 @@ fn next_command_line(
             "session command line exceeds {max_line_bytes} bytes"
         ))));
     }
-    Ok(Some(String::from_utf8(std::mem::take(buffer)).map_err(
-        |error| format!("session command line is not valid UTF-8: {error}"),
-    )))
+    Ok(Some(std::str::from_utf8(buffer).map_err(|error| {
+        format!("session command line is not valid UTF-8: {error}")
+    })))
 }
 
 fn discard_rest_of_line(input: &mut impl BufRead) -> io::Result<()> {

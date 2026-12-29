@@ -1,88 +1,151 @@
 [
   {
     "title": "Tiki Bar Mixer",
-    "file": "Music/tiki-bar-mixer.mp3",
+    "file": "Music/tiki-bar-mixer.opus",
     "artist": "Kevin MacLeod",
     "license": "CC-BY-4.0",
     "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2000006",
-    "changes": "Unmodified recording",
-    "uri": "modelica://RumPakStd/Resources/Audio/Music/tiki-bar-mixer.mp3"
+    "changes": "Opus stereo at 48 kHz and 80 kb/s, gain -1.7 dB",
+    "uri": "modelica://RumPakStd/Resources/Audio/Music/tiki-bar-mixer.opus",
+    "genre": "Tropical",
+    "sourceSha256": "9d5fc06a1cc784c9cf35c5dc5059e5d54b2a192bfecf897c5f41ade14bdc2512"
   },
   {
     "title": "Moonlight Beach",
-    "file": "Music/moonlight-beach.mp3",
+    "file": "Music/moonlight-beach.opus",
     "artist": "Kevin MacLeod",
     "license": "CC-BY-4.0",
     "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2000005",
-    "changes": "Unmodified recording",
-    "uri": "modelica://RumPakStd/Resources/Audio/Music/moonlight-beach.mp3"
+    "changes": "Opus stereo at 48 kHz and 80 kb/s, gain -2 dB",
+    "uri": "modelica://RumPakStd/Resources/Audio/Music/moonlight-beach.opus",
+    "genre": "Tropical",
+    "sourceSha256": "efff941bd7226cf050fb0c67c84ce910368f83bf2c12ffa512abbdffee87826d"
   },
   {
     "title": "Thief in the Night",
-    "file": "Music/thief-in-the-night.mp3",
+    "file": "Music/thief-in-the-night.opus",
     "artist": "Kevin MacLeod",
     "license": "CC-BY-4.0",
     "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1600019",
-    "changes": "Unmodified recording",
-    "uri": "modelica://RumPakStd/Resources/Audio/Music/thief-in-the-night.mp3"
+    "changes": "Opus stereo at 48 kHz and 80 kb/s, gain -1.2 dB",
+    "uri": "modelica://RumPakStd/Resources/Audio/Music/thief-in-the-night.opus",
+    "genre": "Reggae",
+    "sourceSha256": "95953927dd2c50159734ba675de66e7060adaab60288415ea6b31cf971178563"
   },
   {
     "title": "Maccary Bay",
-    "file": "Music/maccary-bay.mp3",
+    "file": "Music/maccary-bay.opus",
     "artist": "Kevin MacLeod, guitar by Brett VanDonsel",
     "license": "CC-BY-4.0",
     "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1500019",
-    "changes": "Unmodified recording",
-    "uri": "modelica://RumPakStd/Resources/Audio/Music/maccary-bay.mp3"
+    "changes": "Opus stereo at 48 kHz and 80 kb/s, gain -1.2 dB",
+    "uri": "modelica://RumPakStd/Resources/Audio/Music/maccary-bay.opus",
+    "genre": "Reggae",
+    "sourceSha256": "a9370ec56a66baf4af23f8998b673a1e8dcfa7ca5b67f3d74b4ff6ed5e96af99"
   },
   {
     "title": "Mandeville",
-    "file": "Music/mandeville.mp3",
+    "file": "Music/mandeville.opus",
     "artist": "Kevin MacLeod",
     "license": "CC-BY-4.0",
     "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100809",
-    "changes": "Unmodified recording",
-    "uri": "modelica://RumPakStd/Resources/Audio/Music/mandeville.mp3"
+    "changes": "Opus stereo at 48 kHz and 80 kb/s, gain -2.4 dB",
+    "uri": "modelica://RumPakStd/Resources/Audio/Music/mandeville.opus",
+    "genre": "Reggae",
+    "sourceSha256": "12ab9c5d515da7b7d6c8f437281b369cdee4da9a53d7fbda9847a5936c4dc515"
   },
   {
     "title": "Secret of Tiki Island",
-    "file": "Music/secret-of-tiki-island.mp3",
+    "file": "Music/secret-of-tiki-island.opus",
     "artist": "Kevin MacLeod and Bryan Teoh",
     "license": "CC-BY-4.0",
     "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1600037",
-    "changes": "Unmodified recording",
-    "uri": "modelica://RumPakStd/Resources/Audio/Music/secret-of-tiki-island.mp3"
+    "changes": "Opus stereo at 48 kHz and 80 kb/s, gain -2.5 dB",
+    "uri": "modelica://RumPakStd/Resources/Audio/Music/secret-of-tiki-island.opus",
+    "genre": "Tropical",
+    "sourceSha256": "1f460eb0be101ae931ce6cb2cc387d34a9ae55686f56240e95768ea19f631170"
   },
   {
     "title": "Vibing Over Venus",
-    "file": "Music/vibing-over-venus.mp3",
+    "file": "Music/vibing-over-venus.opus",
     "artist": "Kevin MacLeod",
     "license": "CC-BY-4.0",
     "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2300005",
-    "changes": "Unmodified recording",
-    "uri": "modelica://RumPakStd/Resources/Audio/Music/vibing-over-venus.mp3"
+    "changes": "Opus stereo at 48 kHz and 80 kb/s, gain 2 dB",
+    "uri": "modelica://RumPakStd/Resources/Audio/Music/vibing-over-venus.opus",
+    "genre": "Jazz",
+    "sourceSha256": "48a4ceca61ec6e93a3634ddb4db31a45e9c2c36fd22716bde4badf6821593c6a"
   },
   {
     "title": "Wholesome",
-    "file": "Music/wholesome.mp3",
+    "file": "Music/wholesome.opus",
     "artist": "Kevin MacLeod",
     "license": "CC-BY-4.0",
     "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1900022",
-    "changes": "Unmodified recording",
-    "uri": "modelica://RumPakStd/Resources/Audio/Music/wholesome.mp3"
+    "changes": "Opus stereo at 48 kHz and 80 kb/s, gain -0.5 dB",
+    "uri": "modelica://RumPakStd/Resources/Audio/Music/wholesome.opus",
+    "genre": "Easy listening",
+    "sourceSha256": "9eadc79a1a2cb68cd63be1432ebf8f8ae3387cb9d2e85f9b8dbc74ba5a96b231"
   },
   {
     "title": "Spanish Ladies",
-    "file": "Music/spanish-ladies-radio.mp3",
-    "artist": "Ocean Web contributors",
+    "file": "Music/spanish-ladies-radio.opus",
+    "artist": "Traditional",
     "license": "Apache-2.0",
     "source": "https://github.com/CogniPilot/ocean_web",
-    "changes": "Original piano performance of the traditional melody collected by Ralph Vaughan Williams, Journal of the Folk-Song Society 2(8), 1905, p. 179.",
-    "uri": "modelica://RumPakStd/Resources/Audio/Music/spanish-ladies-radio.mp3"
+    "changes": "Piano recording for the simulator. The tune follows the version sung by Mr. Leatherday and collected by Ralph Vaughan Williams, Journal of the Folk-Song Society 2(8), 1905, p. 179. Opus stereo at 48 kHz and 80 kb/s, gain 2.3 dB",
+    "uri": "modelica://RumPakStd/Resources/Audio/Music/spanish-ladies-radio.opus",
+    "genre": "Folk",
+    "sourceSha256": "b4ff07ba085f2569a7259f091479192233a7e22fd21a4cd5452f4802e588ffd8"
+  },
+  {
+    "title": "Eighties Action",
+    "file": "Music/eighties-action.opus",
+    "artist": "Kevin MacLeod",
+    "license": "CC-BY-4.0",
+    "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100243",
+    "changes": "Opus stereo at 48 kHz and 80 kb/s, gain -2.1 dB",
+    "uri": "modelica://RumPakStd/Resources/Audio/Music/eighties-action.opus",
+    "genre": "Rock",
+    "sourceSha256": "ae418a7f7e1b4ed77b0b3edb9ae416b34936777fd262e4c30cfe7483a8da45dd"
+  },
+  {
+    "title": "Feral Angel Waltz",
+    "file": "Music/feral-angel-waltz.opus",
+    "artist": "Kevin MacLeod featuring Alexander Nakarada",
+    "license": "CC-BY-4.0",
+    "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2100010",
+    "changes": "Opus stereo at 48 kHz and 80 kb/s, gain 4.6 dB",
+    "uri": "modelica://RumPakStd/Resources/Audio/Music/feral-angel-waltz.opus",
+    "genre": "Rock",
+    "sourceSha256": "0a9b18031cab10b1a006fe46016fe439af6d80836bd0ebbf574ec0e4aaee2e11"
+  },
+  {
+    "title": "Sugar Plum Dark Mix",
+    "file": "Music/sugar-plum-dark-mix.opus",
+    "artist": "Kevin MacLeod",
+    "license": "CC-BY-4.0",
+    "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100623",
+    "changes": "Opus stereo at 48 kHz and 80 kb/s, gain -0.6 dB",
+    "uri": "modelica://RumPakStd/Resources/Audio/Music/sugar-plum-dark-mix.opus",
+    "genre": "Classical",
+    "sourceSha256": "e95a537e8994bbdb38797cf81e5a8ef93cfe103bea4325ade76b24393bd800ca"
+  },
+  {
+    "title": "Pirate Theme",
+    "file": "Music/Pirate1_Theme1.opus",
+    "artist": "Olivier Bérubé",
+    "license": "Used with attribution",
+    "source": "https://github.com/CogniPilot/ocean_web",
+    "changes": "Opus stereo at 48 kHz and 80 kb/s, gain 5.9 dB",
+    "genre": "Orchestral",
+    "uri": "modelica://RumPakStd/Resources/Audio/Music/Pirate1_Theme1.opus",
+    "sourceSha256": "3e0a8d5b54f36646e714e78bdc472098b76cb4247cc154314037c3bfb54ec7d9"
   },
   {
     "title": "Rain and thunder",
     "file": "Effects/dark-rainy-night.mp3",
+    "tags": ["Weather", "Ambience"],
     "artist": "kindland",
     "license": "CC0-1.0",
     "source": "https://opengameart.org/content/rain-and-thunders",
@@ -92,6 +155,7 @@
   {
     "title": "Underwater rumble",
     "file": "Effects/underwater-rumble.flac",
+    "tags": ["Underwater", "Ambience"],
     "artist": "gmason",
     "license": "CC0-1.0",
     "source": "https://opengameart.org/content/underwater-or-space-engine-rumble",
@@ -100,34 +164,38 @@
   },
   {
     "title": "Hull lapping",
-    "file": "Effects/hull-lapping.mp3",
+    "file": "Effects/hull-lapping.opus",
+    "tags": ["Marine", "Water"],
     "artist": "transitking",
     "license": "CC0-1.0",
     "source": "https://freesound.org/people/transitking/sounds/11505/",
-    "changes": "Four excerpts mixed to mono, crossfaded and encoded",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/hull-lapping.mp3"
+    "changes": "Four excerpts mixed to mono, crossfaded and encoded as Ogg Opus",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/hull-lapping.opus"
   },
   {
     "title": "Hull wash",
-    "file": "Effects/hull-wash.mp3",
+    "file": "Effects/hull-wash.opus",
+    "tags": ["Marine", "Water"],
     "artist": "kurt (kurtisevan)",
     "license": "CC-BY-3.0",
     "source": "https://opengameart.org/content/stream-sounds",
-    "changes": "Cropped, crossfaded, filtered, mixed to mono and encoded",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/hull-wash.mp3"
+    "changes": "Cropped, crossfaded, filtered, mixed to mono and encoded as Ogg Opus",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/hull-wash.opus"
   },
   {
     "title": "Hull rush",
-    "file": "Effects/hull-rush.mp3",
+    "file": "Effects/hull-rush.opus",
+    "tags": ["Marine", "Water"],
     "artist": "kurt (kurtisevan)",
     "license": "CC-BY-3.0",
     "source": "https://opengameart.org/content/stream-sounds",
-    "changes": "Cropped, crossfaded, filtered, mixed to mono and encoded",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/hull-rush.mp3"
+    "changes": "Cropped, crossfaded, filtered, mixed to mono and encoded as Ogg Opus",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/hull-rush.opus"
   },
   {
     "title": "Fire Loop (balloon burner)",
     "file": "Effects/balloon-burner.ogg",
+    "tags": ["Aircraft", "Burner"],
     "artist": "qubodup",
     "license": "CC-BY-3.0",
     "source": "https://opengameart.org/content/fire-loop",
@@ -136,16 +204,18 @@
   },
   {
     "title": "Mild Wind Background Noise",
-    "file": "Effects/mild-wind.ogg",
+    "file": "Effects/mild-wind.opus",
+    "tags": ["Weather", "Wind"],
     "artist": "Bashar from Skirmish.io",
     "license": "CC0-1.0",
     "source": "https://opengameart.org/content/mild-wind-background-noise",
-    "changes": "Crossfaded for looping and encoded as Ogg Vorbis",
-    "uri": "modelica://RumPakStd/Resources/Audio/Effects/mild-wind.ogg"
+    "changes": "Crossfaded for looping and encoded as Ogg Opus",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/mild-wind.opus"
   },
   {
     "title": "Magic Smite",
     "file": "Effects/magic-smite.mp3",
+    "tags": ["Impact"],
     "artist": "spookymodem",
     "license": "CC-BY-3.0",
     "source": "https://opengameart.org/content/magic-smite",
@@ -155,6 +225,7 @@
   {
     "title": "Beach Ocean Waves",
     "file": "Effects/beach-ocean-waves.opus",
+    "tags": ["Marine", "Ambience", "Water"],
     "artist": "jasinski",
     "license": "CC0-1.0",
     "source": "https://opengameart.org/content/beach-ocean-waves",
@@ -164,10 +235,251 @@
   {
     "title": "Pump",
     "file": "Effects/bilge-pump.opus",
+    "tags": ["Marine", "Pump"],
     "artist": "MidFag",
     "license": "CC-BY-3.0",
     "source": "https://opengameart.org/content/pump",
     "changes": "WAV encoded as Opus with a crossfade during playback",
     "uri": "modelica://RumPakStd/Resources/Audio/Effects/bilge-pump.opus"
+  },
+  {
+    "title": "Airspeed",
+    "file": "Effects/airspeed.opus",
+    "tags": ["Aircraft", "Wind"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://github.com/CogniPilot/rumoca/tree/main/modelica/packs/RumPakStd/Resources/Audio",
+    "changes": "Original synthesized wind loop",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/airspeed.opus"
+  },
+  {
+    "title": "Ground impact",
+    "file": "Effects/impact.wav",
+    "tags": ["Impact"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca-lab-codegen/src/audio/impact.rs",
+    "changes": "Synthesized pressure pulse, filtered noise and reflections",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/impact.wav"
+  },
+  {
+    "title": "Hydraulic gear pump",
+    "file": "Effects/gear-pump.wav",
+    "tags": ["Aircraft", "Pump"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca-lab-codegen/src/audio/gear.rs",
+    "changes": "Synthesized motor harmonics and filtered fluid noise",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/gear-pump.wav"
+  },
+  {
+    "title": "Walking footfall",
+    "file": "Effects/shoe-step.wav",
+    "tags": ["Footsteps"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/MotionSample.mo",
+    "changes": "Heel strike, shoe scuff and toe contact",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/shoe-step.wav"
+  },
+  {
+    "title": "Humanoid footfall",
+    "file": "Effects/robot-step.wav",
+    "tags": ["Robot", "Footsteps"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/MotionSample.mo",
+    "changes": "Sole impact and drive resonance",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/robot-step.wav"
+  },
+  {
+    "title": "Electric quadrotor",
+    "file": "Effects/multirotor.wav",
+    "tags": ["Aircraft", "Motor"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/MotionSample.mo",
+    "changes": "Four propellers with distinct blade passing frequencies",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/multirotor.wav"
+  },
+  {
+    "title": "Electric model aircraft",
+    "file": "Effects/propeller.wav",
+    "tags": ["Aircraft", "Motor"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/MotionSample.mo",
+    "changes": "Two-bladed propeller, motor harmonics and turbulent air",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/propeller.wav"
+  },
+  {
+    "title": "Head servo",
+    "file": "Effects/servo.wav",
+    "tags": ["Robot", "Motor"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/MotionSample.mo",
+    "changes": "Motor harmonics and gear train modulation",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/servo.wav"
+  },
+  {
+    "title": "Underwater flow",
+    "file": "Effects/swim-flow.wav",
+    "tags": ["Underwater", "Water"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/MotionSample.mo",
+    "changes": "Water movement around a moving body",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/swim-flow.wav"
+  },
+  {
+    "title": "Electric thruster",
+    "file": "Effects/thruster.wav",
+    "tags": ["Underwater", "Motor"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://github.com/CogniPilot/rumoca/blob/main/modelica/packs/RumPakStd/MotionSample.mo",
+    "changes": "Ducted motor and underwater flow",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/thruster.wav"
+  },
+  {
+    "title": "Gear locks",
+    "file": "Effects/gear-lock.wav",
+    "tags": ["Aircraft", "Mechanism"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca-lab-codegen/src/audio/gear.rs",
+    "changes": "Synthesized latch transients and mechanical resonance",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/gear-lock.wav"
+  },
+  {
+    "title": "Alert · Terrain",
+    "file": "Effects/alert-terrain.opus",
+    "tags": ["Aircraft", "Alert", "Voice"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://huggingface.co/hexgrad/Kokoro-82M",
+    "changes": "Kokoro af_bella, original phrasing, voice EQ and compression",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/alert-terrain.opus"
+  },
+  {
+    "title": "Alert · Pull up",
+    "file": "Effects/alert-pull-up.opus",
+    "tags": ["Aircraft", "Alert", "Voice"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://huggingface.co/hexgrad/Kokoro-82M",
+    "changes": "Kokoro af_bella, original phrasing, voice EQ and compression",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/alert-pull-up.opus"
+  },
+  {
+    "title": "Alert · Altitude",
+    "file": "Effects/alert-altitude.opus",
+    "tags": ["Aircraft", "Alert", "Voice"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://huggingface.co/hexgrad/Kokoro-82M",
+    "changes": "Kokoro af_bella, original phrasing, voice EQ and compression",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/alert-altitude.opus"
+  },
+  {
+    "title": "Alert · Caution",
+    "file": "Effects/alert-caution.opus",
+    "tags": ["Aircraft", "Alert", "Voice"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://huggingface.co/hexgrad/Kokoro-82M",
+    "changes": "Kokoro af_bella, original phrasing, voice EQ and compression",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/alert-caution.opus"
+  },
+  {
+    "title": "Alert · Check gear",
+    "file": "Effects/alert-gear.opus",
+    "tags": ["Aircraft", "Alert", "Voice"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://huggingface.co/hexgrad/Kokoro-82M",
+    "changes": "Kokoro af_bella, original phrasing, voice EQ and compression",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/alert-gear.opus"
+  },
+  {
+    "title": "Alert · Stall",
+    "file": "Effects/alert-stall.opus",
+    "tags": ["Aircraft", "Alert", "Voice"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://huggingface.co/hexgrad/Kokoro-82M",
+    "changes": "Kokoro af_bella, original phrasing, voice EQ and compression",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/alert-stall.opus"
+  },
+  {
+    "title": "Alert · Check airspeed",
+    "file": "Effects/alert-airspeed.opus",
+    "tags": ["Aircraft", "Alert", "Voice"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://huggingface.co/hexgrad/Kokoro-82M",
+    "changes": "Kokoro af_bella, original phrasing, voice EQ and compression",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/alert-airspeed.opus"
+  },
+  {
+    "title": "Alert · Over speed",
+    "file": "Effects/alert-over-speed.opus",
+    "tags": ["Aircraft", "Alert", "Voice"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://huggingface.co/hexgrad/Kokoro-82M",
+    "changes": "Kokoro af_bella, original phrasing, voice EQ and compression",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/alert-over-speed.opus"
+  },
+  {
+    "title": "Alert · Fuel low",
+    "file": "Effects/alert-low-fuel.opus",
+    "tags": ["Aircraft", "Alert", "Voice"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://huggingface.co/hexgrad/Kokoro-82M",
+    "changes": "Kokoro af_bella, original phrasing, voice EQ and compression",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/alert-low-fuel.opus"
+  },
+  {
+    "title": "Alert · Autopilot off",
+    "file": "Effects/alert-autopilot-off.opus",
+    "tags": ["Aircraft", "Alert", "Voice"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://huggingface.co/hexgrad/Kokoro-82M",
+    "changes": "Kokoro af_bella, original phrasing, voice EQ and compression",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/alert-autopilot-off.opus"
+  },
+  {
+    "title": "Alert · Flight control",
+    "file": "Effects/alert-flight-control.opus",
+    "tags": ["Aircraft", "Alert", "Voice"],
+    "artist": "Rumoca contributors",
+    "license": "Apache-2.0",
+    "source": "https://huggingface.co/hexgrad/Kokoro-82M",
+    "changes": "Kokoro af_bella, original phrasing, voice EQ and compression",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/alert-flight-control.opus"
+  },
+  {
+    "title": "Inboard running",
+    "file": "Effects/inboard-loop.opus",
+    "tags": ["Marine", "Engine"],
+    "artist": "Iwan “qubodup” Gabovitch",
+    "license": "CC-BY-3.0",
+    "source": "https://opengameart.org/content/car-engine-loop-96khz-4s",
+    "changes": "Car Engine Loop 96kHz, 4s. Mono, filtered, level adjusted, crossfaded and encoded as Ogg Opus",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/inboard-loop.opus"
+  },
+  {
+    "title": "Inboard starter",
+    "file": "Effects/inboard-starter.opus",
+    "tags": ["Marine", "Engine"],
+    "artist": "looneybits",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/car-engine-start-up-02",
+    "changes": "Car engine Start Up 02. Mono excerpt encoded as Ogg Opus",
+    "uri": "modelica://RumPakStd/Resources/Audio/Effects/inboard-starter.opus"
   }
 ]

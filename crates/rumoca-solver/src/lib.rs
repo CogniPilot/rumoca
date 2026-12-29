@@ -44,6 +44,8 @@ pub use report_payload::{
 #[cfg(not(kani))]
 pub(crate) use rumoca_core::real_math;
 #[cfg(not(kani))]
+pub use runtime::derivative_timing::{DerivativeRhsTiming, measure_derivative_rhs};
+#[cfg(not(kani))]
 pub use runtime::eval_at::{EvalAtReport, EvalAtSlot};
 #[cfg(not(kani))]
 pub use runtime::event_newton::{CoupledEventNewtonModel, solve_coupled_event_newton};

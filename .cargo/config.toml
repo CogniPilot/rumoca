@@ -7,10 +7,9 @@ PYO3_PYTHON = "/usr/bin/python3"
 # Default MSL cache directory at workspace root for all Cargo invocations.
 RUMOCA_MSL_CACHE_DIR = "target/msl"
 
-# One build folder for every Cargo run in this repository. The crates that are
-# their own workspace (rumoca-view, rumoca-lab, rumoca-bevy)
-# would otherwise build into crates/<name>/target, inside the tree the source
-# gates scan, where a dependency's generated file then counts as ours.
+# Share one build folder with the Lab and Bevy workspaces. Otherwise Cargo
+# writes dependency build output under crates/<name>/target where source
+# checks could mistake it for checked-in code.
 # CARGO_TARGET_DIR and --target-dir still override this.
 [build]
 target-dir = "target"
@@ -27,7 +26,7 @@ xtask = "run --package xtask --bin xtask --"
 # release binary instead. Args after `rumoca` go straight to the binary, so
 # build flags like `--release` cannot be passed through this alias.
 rumoca = "run --package rumoca --bin rumoca --"
-sim = "run --locked --manifest-path crates/rumoca-view/Cargo.toml --bin rumoca-sim --"
-lab = "run --locked --manifest-path crates/rumoca-lab/Cargo.toml --"
-sim-bevy = "run --locked --manifest-path crates/rumoca-bevy/Cargo.toml --features desktop --bin rumoca-bevy --"
-sim-gui = "run --package rumoca --example sim_gui --"
+lab = "run --locked --manifest-path crates/rumoca-lab/Cargo.toml --bin rumoca-lab --"
+lab-bevy = "run --locked --manifest-path crates/rumoca-lab-bevy/Cargo.toml --features desktop --bin rumoca-lab-bevy --"
+sim-ecs = "run --package rumoca --example sim_ecs"
+lab-codegen = "run --package rumoca-lab-codegen --"

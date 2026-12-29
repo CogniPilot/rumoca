@@ -65,7 +65,6 @@ package Cuda "Warp solver and Euler benchmark with NVIDIA Binary32 arithmetic"
     nextPosition := Integration.advancePosition(position, nextVelocity, jointType, positionStart, velocityStart, stepSize);
   end euler;
 
-protected
   pure function inverseSquareRoot "Approximate reciprocal square root of a Cholesky pivot"
     input Real pivot;
     output Real inverseRoot;
@@ -93,10 +92,12 @@ protected
     external "C" difference = rumoca_ptx_sub_div_approx_ftz_f32(base, numerator, denominator);
   end subtractQuotient;
 
+protected
   package DeviceFactorization "Bind the Warp pivot operation"
     extends Cholesky(redeclare function inverseSquareRoot = Cuda.inverseSquareRoot);
   end DeviceFactorization;
 
+public
   function solveCudaHessian "Apply the device factorization and ordered substitutions"
     extends Cholesky.solveInterface;
   protected

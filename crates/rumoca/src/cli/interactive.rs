@@ -71,8 +71,9 @@ fn batch(args: PrepareArgs) -> Result<Vec<Pending>> {
 
 fn image(model: crate::DaeCompilationResult, path: PathBuf) -> Result<Pending> {
     let model = simulation_input(model);
-    let bytes = SimulationSession::prepare_image(&model.dae)
-        .map_err(|error| simulation_failure_error(error, Some(model.dae.source_map())))?;
+    let bytes =
+        SimulationSession::prepare_interactive_image(&model.dae, model.rumoca_solver_fixed_step)
+            .map_err(|error| simulation_failure_error(error, Some(model.dae.source_map())))?;
     let dir = super::parent_dir_or_current(&path);
     std::fs::create_dir_all(dir)?;
     let mut file = tempfile::NamedTempFile::new_in(dir)?;

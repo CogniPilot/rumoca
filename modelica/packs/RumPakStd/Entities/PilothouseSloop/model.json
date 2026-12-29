@@ -1,7 +1,14 @@
 {
+  "sessionModel": "Sail",
+  "sessionFidelities": [
+    {"id":"medium","label":"Medium","detail":"Sail and hull dynamics with a fixed 5 ms integration step.","rk4Step":0.005},
+    {"id":"low","label":"Low","detail":"Sail and hull dynamics with a fixed 10 ms integration step.","rk4Step":0.01}
+  ],
   "name": "Pilothouse Sloop",
-  "preview": {"distance":6.2,"scene":"PilothouseSloop.glb","height":1.25,"groundLift":0.845},
+  "visualization": {"links":["WindMain","WindJib","Rudder"]},
+  "preview": {"yaw":0,"distance":6.2,"scene":"PilothouseSloop.glb","height":1.25,"groundLift":0.845},
   "tags": [
-    "Sailboat"
+    "Sailboat",
+    "Controllable"
   ]
 }

@@ -46,7 +46,6 @@ model Plant "Flap-gliding herring gull with paired wing strips and a trimming ta
     constant Real hingeAxis[8,3]=[1,0,0;1,0,0;-1,0,0;-1,0,0;0,1,0;0,1,0;0,-1,0;1,0,0];
     Real mount[8,3,3],products[4,3],inertia[3,3];
     Real spatialMass[9,6,6],tail[7],properties[7,7];
-    Real H[14,14],bias[14];
   algorithm
     properties:=dryLinks(mass,pitchInertia);
     products:=wingCrossMoments();
@@ -68,7 +67,7 @@ model Plant "Flap-gliding herring gull with paired wing strips and a trimming ta
     spatialMass[8,:,:]:=zeros(6,6);
     tail:=fanProperties(spread);
     spatialMass[9,:,:]:=Rumoca.MultiBodyLie.Math.spatialInertia(tail[1],tail[2:4],diagonal(tail[5:7]));
-    (H,bias,accel):=Rumoca.MultiBodyLie.Math.floatingTreeDynamics(parent,jointOrigin,
+    accel:=Rumoca.MultiBodyLie.ArticulatedBody.acceleration(parent,jointOrigin,
       mount,hingeAxis,q,speed,spatialMass,
       {.0011,.00038,.0011,.00038,.00010+.00085*footWet[1],.00010+.00085*footWet[2],.00060,.00040},zeros(3),effort);
   end jointDynamics;
@@ -180,9 +179,12 @@ model Plant "Flap-gliding herring gull with paired wing strips and a trimming ta
   parameter Real beatFrequency=3.13,rollInertia=.027,pitchInertia=.0057;
   parameter Real maxMusclePower=35 "Combined positive shaft work limit [W]";
   input Real wind[2],seaLevel,offset,glideOnly;
+  input Real support[6]=zeros(6) "Environmental force ENU and moment about the body origin in FLU";
+  input Real wingSupport[4]=zeros(4) "Contact moments at the two shoulder and wrist joints";
   input Real gust[2]=zeros(2) "Local wind minus the mean, ENU [m/s]";
   input Real windGradient[4]=zeros(4) "dEast/dE, dEast/dN, dNorth/dE, dNorth/dN [1/s]";
   parameter Real startSide=0 "Initial port velocity over ground [m/s]";
+  output Real yawRate "Angular rate about world up";
   output Real lateralSpeed(start=startSide,fixed=true) "Horizontal port velocity over ground [m/s]";
   input Real waterCurrent[2]=zeros(2),surfaceVerticalSpeed=0;
   input Real waterSlope[2]=zeros(2) "Local elevation gradients east and north";
@@ -234,7 +236,7 @@ protected
   // Hydrostatic small-angle stiffness = density * g * waterplane second moment.
   // Elliptical waterplane semi-axes at steady swimming draft, in metres.
   parameter Real waterLength=.175,waterBeam=.080;
-  Real wetRoll,wetPitch,wetYaw,yawRate;
+  Real wetRoll,wetPitch,wetYaw;
   discrete Real waterMode(start=startWaterMode,fixed=true);
   Real takeoffRequested;
   Real waterCoupling,paddleTurn,portPaddle,starboardPaddle;
@@ -302,7 +304,7 @@ equation
   wetRoll=atan(-waterSlope[1]*courseN+waterSlope[2]*courseE);
   wetPitch=.23+atan(waterSlope[1]*courseE+waterSlope[2]*courseN);
   wetYaw=paddleState[1];
-  der(paddleState[1])=(footLoads[1,6]+footLoads[2,6]-.028*wetYaw-.012*wetYaw*abs(wetYaw))/.026;
+  der(paddleState[1])=(support[6]+footLoads[1,6]+footLoads[2,6]-.028*wetYaw-.012*wetYaw*abs(wetYaw))/.026;
 
   zTarget=seaLevel+9+2*offset;
   when sample(0,.1) then
@@ -423,7 +425,9 @@ equation
     -footLoads[1,5]-footLoads[2,5]+wingExposed*moments[2]+wet*(1025*9.81*.7854*waterBeam*waterLength^3*sin(wetPitch-pitch)-.32*pitchRate);
   when sample(0,.005) then
     accel=jointDynamics(mass,pitchInertia,cat(1,joints[1:6],{tailTrim,tailCant}),cat(1,{-rollRate,-pitchRate,yawRate,0,0,0},joints[7:12],{tailPitchRate,tailCantRate}),
-    cat(1,{-desiredRollMoment,-desiredPitchMoment,desiredYawMoment,forward+launchForward+waterThrust,footLoads[1,2]+footLoads[2,2],lift+buoyancy+wingLift+footLoads[1,3]+footLoads[2,3]},shaftTorque+hingeLoad+limitTorque,tailMuscles+{tailPitchLoad,tailCantLoad}),{footLoads[1,8],footLoads[2,8]},tailFan,shoulderSweep,wristSweep,differential);
+    cat(1,{-desiredRollMoment,-desiredPitchMoment,desiredYawMoment}+support[4:6],
+    {forward+launchForward+waterThrust,footLoads[1,2]+footLoads[2,2],lift+buoyancy+wingLift+footLoads[1,3]+footLoads[2,3]}+support[1:3],
+    shaftTorque+hingeLoad+limitTorque+cat(1,wingSupport,zeros(2)),tailMuscles+{tailPitchLoad,tailCantLoad}),{footLoads[1,8],footLoads[2,8]},tailFan,shoulderSweep,wristSweep,differential);
   end when;
   scale=1; power=min(maxMusclePower,actuatorWork);
   tailForward=airForward+tailGeometry[2]*((windGradient[1]*courseE+windGradient[2]*courseN)*courseE
@@ -464,11 +468,11 @@ equation
   der(airYaw)=(1-waterCoupling)*accel[3]+waterCoupling*(wetYaw-airYaw)/.08;
   yawRate=(1-waterCoupling)*airYaw+waterCoupling*wetYaw;
   der(x[4])=yawRate;
-  der(x[5])=(wingExposed*forward+launchForward+waterThrust-waterCoupling*waterDrag)/mass
+  der(x[5])=(support[1]*courseE+support[2]*courseN+wingExposed*forward+launchForward+waterThrust-waterCoupling*waterDrag)/mass
     +lateralSpeed*yawRate;
-  der(lateralSpeed)=((1-waterCoupling)*(sum(loads[73:84])+bodySideForce+tailSideForce)
+  der(lateralSpeed)=(support[2]*courseE-support[1]*courseN+(1-waterCoupling)*(sum(loads[73:84])+bodySideForce+tailSideForce)
     +footLoads[1,2]+footLoads[2,2]+waterCoupling*(-1.8*waterLateral+bodySideForce))/mass-groundSpeed*yawRate;
-  der(x[6])=(wingExposed*lift+buoyancy+wingLift+footLoads[1,3]+footLoads[2,3])/mass-9.81;
+  der(x[6])=(support[3]+wingExposed*lift+buoyancy+wingLift+footLoads[1,3]+footLoads[2,3])/mass-9.81;
   wings={.5*(joints[1]+joints[3]),.5*(joints[2]+joints[4]),.50*sweep,bank};
   memory={bank,rollRate,pitch,pitchRate,differential,tailTrim,flapping};
   surfaceMotion={wet,airSpeed,waterSpeed,waterMode,waterCoupling*footCommand[1],waterCoupling*footCommand[2]};

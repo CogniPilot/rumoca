@@ -8,11 +8,11 @@ The receiver distinguishes a visible direct path, a reflected-only measurement, 
 
 ## Reference example
 
-The example uses all 32 archived GPS broadcast records at 12:00:00 GPS time on 2025-01-01. Two records are marked unhealthy. Regenerate it from the decompressed navigation file with Node.js 22 or newer. The timestamp argument is in GPS calendar time.
+The example uses all 32 archived GPS broadcast records at 12:00:00 GPS time on 2025-01-01. Two records are marked unhealthy. Run the following command from the repository root with Python 3.11 or newer and the decompressed navigation file. The timestamp argument is in GPS calendar time.
 
 ```sh
-node Resources/prepare-gps-example.mjs BRDC00WRD_S_20250010000_01D_MN.rnx \
-  2025-01-01T12:00:00 900 Examples/ReferenceNavigation.mo
+python3 infra/modelica_models/tools/prepare_gps_example.py BRDC00WRD_S_20250010000_01D_MN.rnx \
+  2025-01-01T12:00:00 900 modelica/Rumoca/GNSS/Examples/ReferenceNavigation.mo
 ```
 
 The command writes the navigation records and the receiver's named satellite channels. The snapshot selects broadcast records whose validity covers the requested scenario duration. For a different epoch, provide a navigation file covering that time.

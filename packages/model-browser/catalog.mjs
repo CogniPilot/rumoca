@@ -1,14 +1,31 @@
 import {mountTraining} from './training.mjs';
+import {discoverable, displayTags} from './gui-launcher.mjs';
+import {browserWidgets as gui, browserChoices} from './gui-browser.mjs';
+import {buildConfiguration,groupNames,typeOf} from './configure.mjs';
+import {classUrl,mountDocumentation} from './reference-sources.mjs';
+
 const $ = id => document.getElementById(id);
 const dialog = document.querySelector('dialog');
-const element = (tag,text,cls) => Object.assign(document.createElement(tag),{textContent:text || '',className:cls || ''});
-let items = [], kind;
-const kinds = ['Entities','Worlds','Systems'];
-function appendTitle(parent,item,tag) {
-  if(item.tags.length)parent.append(element('span',item.tags.join(' · '),'type'));
-  parent.append(element(tag,item.name));
-  if(item.description && item.description!==item.name)parent.append(element('p',item.description));
+const element = (tag,text='',className='') => Object.assign(document.createElement(tag),{textContent:text,className});
+const address = new URL(location.href);
+const inSim = address.searchParams.get('sim')==='1';
+const tabs = Object.values(gui).filter(w=>w.role==='tab');
+const rows = Object.values(gui).sort((a,b)=>a.row-b.row);
+const controls = {};
+let items = [], tab, category='', config;
+function thumbnail(item) {
+  const thumb=element('span','','thumb');
+  thumb.classList.toggle('landscape',item.kind==='Worlds');
+  if (item.thumbnail) {
+    const image=element('img');
+    image.alt='';
+    image.src=item.thumbnail;
+    image.loading='lazy';
+    thumb.append(image);
+  } else thumb.append(element('code',item.key));
+  return thumb;
 }
+
 // A 3D model is published only gzip-compressed, as x.glb.gz (build.mjs): its
 // link fetches that and saves the unpacked x.glb. Opened any other way, it is
 // the x.glb.gz.
@@ -24,51 +41,222 @@ function modelLink(a,name,url) {
     setTimeout(() => URL.revokeObjectURL(save.href), 60000);
   });
 }
-function details(item) {
-  const body = $('details');
-  body.replaceChildren();
-  appendTitle(body,item,'h2');
-  body.append(element('code',item.model));
-  const links = element('ul');
-  const credits = item.credits ? [['Scene sources and licenses',item.credits]] : [];
-  const reference = model => 'reference.html?class='+encodeURIComponent(model);
-  for (const [label,url] of [['Modelica documentation',reference(item.model)],['Browse source',item.repository],['View '+item.source.split('/').pop(),item.source],...item.variants.map(v=>[v.model,reference(v.model)]),...item.components.map(c=>[c.name,c.url]),...item.resources.map(r=>[r.name,r.url]),...credits]) {
-    const a = element('a',label);
-    if (url.endsWith('.glb')) modelLink(a,label,url); else a.href = url;
-    const li = element('li'); li.append(a); links.append(li);
+
+function disclosure(label, entries) {
+  const section=element('details');
+  const list=element('ul');
+  const included=new Set();
+  for(const [name,url] of entries) {
+    if (!url || included.has(url)) continue;
+    included.add(url);
+    const a=element('a',name);
+    if (url.endsWith('.glb')) modelLink(a,name,url);
+    else a.href=url;
+    const li=element('li');
+    li.append(a);
+    list.append(li);
   }
-  body.append(links); dialog.showModal();
+  section.append(element('summary',label),list);
+  return section;
+}
+
+function resources(item) {
+  const source=disclosure(gui.related.label,[
+    [gui.repository.label,item.repository],
+    [item.source?.split('/').pop(),item.source],
+    ...item.variants.map(v=>[v.model,classUrl(v.model)]),
+    ...[...item.components,...item.resources].sort((a,b)=>a.name.localeCompare(b.name)).map(r=>[r.name,r.url]),
+  ]);
+  const credits=disclosure(gui.modelCredits.label,[
+    ...(item.notices??[]).map(n=>[n.name,n.url]),[gui.modelCredits.label,item.credits],
+    [gui.notices.label,gui.notices.href],[gui.license.label,gui.license.href],
+  ]);
+  return [source,credits];
+}
+
+function documentation(item) {
+  const section=element('section','','wide reference model-documentation');
+  const header=element('header');
+  header.append(element('h3',gui.documentation.label));
+  function link(label,id) {
+    header.append(Object.assign(element('a',label),{href:classUrl(id),title:id}));
+  }
+  link(item.slot?gui.port.label:gui.docs.label,item.model);
+  if (item.slot) link(gui.slot.label,item.slot);
+  const article=element('article');
+  const summary=element('p',item.description);
+  section.append(header,summary,article);
+  void mountDocumentation(article,item.model).then(()=>{summary.hidden=!article.hidden;});
+  if (item.fields) {
+    const table=element('table');
+    const columns=table.createTHead().insertRow();
+    for (const field of [gui.member,gui.signature,gui.fieldDescription]) columns.append(element('th',field.label));
+    const body=table.createTBody();
+    for (const {name,type,description} of item.fields) {
+      const row=body.insertRow();
+      row.insertCell().append(element('code',name));
+      row.insertCell().append(element('code',type));
+      row.insertCell().textContent=description??'';
+    }
+    section.append(table);
+  }
+  return section;
+}
+
+function details(item) {
+  const body=$('details');
+  const title=element('h2',item.name);
+  title.id='detailTitle';
+  const identity=element('div','','identity');
+  identity.append(element('span',displayTags(item).join(' · ')||item.kind,'type'),title);
+  body.replaceChildren(identity);
+  if (item.thumbnail) body.append(thumbnail(item));
+  config?.mount(body,item);
+  body.append(documentation(item));
+  const footer=element('div','','related');
+  footer.append(element('code',item.model),...resources(item));
+  body.append(footer);
+  dialog.showModal();
+  dialog.scrollTop=0;
   void mountTraining(body,item);
 }
-function render(){
-  const search = $('search').value.trim().toLowerCase();
-  const tag = $('tag').value;
-  const filtered = items.filter(i=>i.kind===kind && (!tag || i.tags.includes(tag)) &&
-    [i.name,i.model,i.description,...i.tags,...i.components.map(c=>c.name)].some(s=>s.toLowerCase().includes(search)));
-  $('cards').replaceChildren();
-  $('count').textContent = filtered.length ? filtered.length + (filtered.length===1?' model':' models') : 'No matching models.';
-  for(const i of filtered){
-    const button = element('button','','card'), thumb = element('span','','thumb'), copy = element('span','','copy');
-    if(i.thumbnail){const image=element('img');image.src=i.thumbnail;image.alt='';image.loading='lazy';thumb.append(image);}
-    else thumb.append(element('code',i.model.split('.').slice(-2).join('.')));
-    appendTitle(copy,i,'strong');
-    button.append(thumb,copy);button.addEventListener('click',()=>details(i));$('cards').append(button);
+
+function card(item) {
+  const button=element('button','','card');
+  button.dataset.model=item.id;
+  button.setAttribute('aria-haspopup','dialog');
+  const copy=element('span','','copy');
+  const state=config?.capability(item);
+  const line=element('span','','card-type');
+  line.append(element('span',displayTags(item).join(' · ' )||item.kind,'type'));
+  if (state) line.append(element('span',gui[state].label,'capability '+state));
+  copy.append(line,element('strong',item.name));
+  if (item.description && item.description!==item.name) copy.append(element('span',item.description,'description'));
+  if (item.thumbnail) button.append(thumbnail(item));
+  if (item.version) line.append(element('span','v'+item.version,'type'));
+  button.append(copy);
+  button.onclick=()=>details(item);
+  return button;
+}
+
+function compare(a,b) {
+  const sort=controls.sort.value;
+  if (sort==='type') {
+    const delta=typeOf(a).localeCompare(typeOf(b));
+    if (delta) return delta;
+  }
+  if (sort==='recommended') {
+    const priority = item => ({active:3,passive:2,preview:1}[config?.capability(item)]??0);
+    const delta=priority(b)-priority(a);
+    if (delta) return delta;
+  }
+  return a.name.localeCompare(b.name,undefined,{numeric:true});
+}
+
+function render() {
+  const queries=controls.search.value.trim().toLowerCase().split(/\s+/);
+  const tag=controls.tag.value;
+  const filtered=items.filter(item=>{
+    if(item.kind!==tab.choiceSource || (tag && !item.tags.includes(tag))) return false;
+    if(category && typeOf(item)!==category) return false;
+    if(controls.ready.checked && config?.capability(item)!=='active') return false;
+    const text=[item.name,item.model,item.description,item.slot,typeOf(item),...displayTags(item),
+      ...item.components.map(c=>c.name),...(item.fields??[]).map(f=>f.name)].join(' ').toLowerCase();
+    return queries.every(query=>text.includes(query));
+  }).sort(compare);
+  $('cards').replaceChildren(...filtered.map(card));
+  const count=filtered.length;
+  $('count').textContent = count ? count+' '+(count===1?gui.count.label:gui.count.activeLabel) : gui.cards.activeLabel;
+  for (const b of $('types').children) b.setAttribute('aria-pressed',String(b.value===category));
+  controls.clearFilters.hidden=!(tag || category || queries[0] || controls.ready.checked);
+}
+
+function filters() {
+  const tools=$('tools');
+  for (const w of rows.filter(w=>w.section!=='libraryNav' && w.section!=='sounds')) {
+    const {id,role,label,activeLabel}=w;
+    if (!['search','selector','toggle','button'].includes(role) || id==='closeDetails' || id==='clearEntity') continue;
+    const parent=role==='button'?element('button',label):element('label',label);
+    const control=role==='button'?parent:element(role==='selector'?'select':'input');
+    controls[id]=control;
+    control.id=id;
+    if (role==='search') {
+      control.type='search';
+      control.placeholder=activeLabel;
+    }
+    if (role==='toggle') control.type='checkbox';
+    if (role==='selector' && w.choiceSource!=='tags') {
+      for (const c of browserChoices.filter(c=>c.owner===w.choiceSource)) control.add(new Option(c.label,c.value));
+      control.value=w.initialValue;
+    }
+    if (role==='button') control.onclick=reset;
+    else {
+      control.oninput=render;
+      if (role==='toggle') parent.prepend(control);
+      else parent.append(control);
+    }
+    if (w.requiresService==='placement') parent.hidden=true;
+    (w.row===gui.count.row ? document.querySelector('.results') : tools).append(parent);
+  }
+  const types=$('types');
+  types.setAttribute('aria-label',gui.types.label);
+  const categories=new Set(items.filter(item=>item.kind==='Entities').map(typeOf));
+  for (const name of ['',...new Set(groupNames.values())]) {
+    if(name&&!categories.has(name)) continue;
+    const button=element('button',name||gui.types.activeLabel);
+    button.value=name;
+    button.onclick=()=>{category=name;render();};
+    types.append(button);
   }
 }
-function tab(){
-  kind = kinds.find(name=>location.hash==='#'+name.toLowerCase()) ?? 'Entities';
-  for(const name of kinds){const a=$(name.toLowerCase());if(kind===name)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');}
-  $('heading').textContent=kind;
-  const tags = new Set(items.filter(i=>i.kind===kind).flatMap(i=>i.tags));
-  $('tag').replaceChildren(new Option('All tags',''),...Array.from(tags).sort().map(tag=>new Option(tag,tag)));
+function reset() {
+  category='';
+  controls.search.value=controls.tag.value='';
+  controls.ready.checked=false;
   render();
 }
-try {
-  const response = await fetch('./catalog.json');
-  if(!response.ok) throw Error(response.status);
-  items=await response.json();tab();
-  const release=await (await fetch("./release.json")).json();
-  $("download").href=release.archive;$("download").textContent='Download library '+release.version;$("download").hidden=false;
-  $("download-standard").href=release.standardArchive;$("download-standard").hidden=false;
-  $('search').addEventListener('input',render);$('tag').addEventListener('change',render);window.addEventListener('hashchange',tab);
-}catch{ $('count').textContent='The catalog could not be loaded. Reload the page to try again.'; }
+
+function selectTab() {
+  if (dialog.open) dialog.close();
+  tab=tabs.find(t=>location.hash==='#'+t.id)??tabs[0];
+  for(const t of tabs) {
+    if(t===tab) $(t.id).setAttribute('aria-current','page');
+    else $(t.id).removeAttribute('aria-current');
+  }
+  $('heading').textContent=tab.label;
+  $('types').hidden=tab.id!==gui.types.section;
+  controls.ready.parentElement.hidden=!config||tab.requiresService==='reference';
+  const tags=new Set(items.filter(i=>i.kind===tab.choiceSource).flatMap(displayTags));
+  controls.tag.replaceChildren(new Option(gui.tag.activeLabel,''),...[...tags].sort().map(t=>new Option(t,t)));
+  reset();
+}
+
+async function init() {
+  document.title=$('browserTitle').textContent=inSim?gui.launch.label:gui.title.label+' · Rumoca';
+  $('closeDetails').textContent=gui.closeDetails.label;
+  $('closeDetails').setAttribute('aria-label',gui.details.activeLabel);
+  $('browser').querySelector('section').setAttribute('aria-label',gui.cards.label);
+  const response=await fetch('./catalog.json');
+  if (!response.ok) throw Error('The catalog could not be loaded.');
+  items=(await response.json()).filter(discoverable);
+  const core=await fetch('./documentation/catalog.json');
+  if (core.ok) items.push(...await core.json());
+  filters();
+  if (inSim) controls.sort.value='recommended';
+  try {
+    const sim=await import('../sim/launch-catalog.mjs');
+    config=buildConfiguration(sim,await sim.loadPlacements(items),address);
+    config.shortcuts($('shortcuts'));
+  } catch(error) {
+    // A stand-alone library can serve documentation without the simulation host.
+    if (inSim) $('shortcuts').textContent=error.message;
+  }
+  const model=address.searchParams.get('model');
+  const selected=items.find(item=>item.id===model || item.model===model);
+  const owner=selected && tabs.find(t=>t.choiceSource===selected.kind);
+  if (owner) history.replaceState(null,'','#'+owner.id);
+  selectTab();
+  window.addEventListener('hashchange',selectTab);
+  if (selected) details(selected);
+}
+init().catch(error=>{ $('count').textContent=error.message;console.error(error); });

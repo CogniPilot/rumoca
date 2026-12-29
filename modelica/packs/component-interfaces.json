@@ -1,0 +1,59 @@
+{
+  "Rumoca.Marine.Environment.WaveImpacts.Port": {
+    "1": {
+      "enabled": "output Real",
+      "point": "output Real[3]"
+    }
+  },
+  "Rumoca.Simulation.Core.CommandedPort": {
+    "1": {
+      "n": "parameter Integer min=0 = 0",
+      "u": "output Real[n]"
+    }
+  },
+  "Rumoca.Simulation.Core.RenderedPort": {
+    "2": {
+      "id": "output Integer",
+      "linkPose": "output Real[maxLinks,7]",
+      "maxLinks": "parameter Integer min=0 = 0",
+      "meshId": "output Integer",
+      "nLinks": "output Integer min=0",
+      "pose": "output Rumoca.Simulation.Core.Pose",
+      "pose.q": "Real[4]",
+      "pose.r": "Real[3]"
+    }
+  },
+  "Rumoca.Simulation.Robotics.CollidablePort": {
+    "1": {
+      "contacts": "input Real[maxContacts,7]",
+      "maxContacts": "parameter Integer min=0 = 0",
+      "nContacts": "input Integer min=0",
+      "sphere": "output Real[4]"
+    }
+  },
+  "Rumoca.Simulation.Robotics.ObstacleBoxesPort": {
+    "3": {
+      "boxes": "output Real[nBoxes,7]",
+      "nBoxes": "parameter Integer min=0 = 0",
+      "velocities": "output Real[nBoxes,3]"
+    }
+  },
+  "Rumoca.Simulation.Robotics.SensedPort": {
+    "1": {
+      "nTruth": "parameter Integer min=0 = 0",
+      "pose": "output Rumoca.Simulation.Core.Pose",
+      "pose.q": "Real[4]",
+      "pose.r": "Real[3]",
+      "truth": "input Real[nTruth]"
+    }
+  },
+  "Rumoca.Simulation.Robotics.ShellPort": {
+    "1": {
+      "position": "output Real[3] unit=\"m\"",
+      "rotation": "output Real[3,3]",
+      "spin": "output Real[3] unit=\"rad/s\"",
+      "velocity": "output Real[3] unit=\"m/s\"",
+      "wrench": "input Real[6]"
+    }
+  }
+}

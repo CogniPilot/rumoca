@@ -25,4 +25,5 @@ pub(crate) fn bind<T: 'static>(linker: &mut Linker<T>) {
             .unwrap();
     }
     linker.func_wrap("env", "atan2", real_math::atan2).unwrap();
+    linker.func_wrap("env", "fma", real_math::fma).unwrap();
 }

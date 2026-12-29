@@ -274,7 +274,7 @@ fn private_entries_module(
             seed_offset: *seed_offset,
         });
     }
-    module.section(&code);
+    ready.add_code(&mut module, &code);
     let artifact = CompiledNativeCallProgramWasm {
         bytes: module.finish(),
         capacity_policy: crate::CheckedNativeWasmCapacityPolicy::default(),
@@ -334,7 +334,7 @@ fn emit_module(
         code.function(body);
     }
     code.function(&emitted.function);
-    module.section(&code);
+    ready.add_code(&mut module, &code);
     Ok(CompiledNativeCallProgramWasm {
         bytes: module.finish(),
         capacity_policy: crate::CheckedNativeWasmCapacityPolicy::default(),
@@ -478,7 +478,7 @@ fn emit_chunked_module(
         code.function(body);
     }
     code.function(&entry);
-    module.section(&code);
+    ready.add_code(&mut module, &code);
     Ok(CompiledNativeCallProgramWasm {
         bytes: module.finish(),
         capacity_policy: crate::CheckedNativeWasmCapacityPolicy::default(),

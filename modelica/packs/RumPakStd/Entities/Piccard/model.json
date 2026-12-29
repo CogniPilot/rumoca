@@ -1,6 +1,9 @@
 {
+  "sessionModel": "Dive",
+  "sessionRk4Step": 0.02,
   "preview": {"scene":"Piccard.glb","distance":1.48,"height":0.05,"lift":0.1},
   "tags": [
-    "Submarine"
+    "Submarine",
+    "Controllable"
   ]
 }

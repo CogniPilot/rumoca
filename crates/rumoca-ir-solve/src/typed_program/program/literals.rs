@@ -1,8 +1,8 @@
 //! Exact SSA literal values shared by layout proofs and constant storage.
 use std::sync::Arc;
 
-use super::real_facts::shape::row_major_offset;
-use super::{SolveOperation, TypedProgram};
+use super::real_facts::shape::{self, Source, row_major_offset};
+use super::{SolveOperation, SolveRegisterId, TypedProgram};
 use crate::{
     SolveBinaryOperator, SolveConversionOperator, SolveRealFormat, SolveScalarType, SolveValueKind,
     fold_scalar_binary,
@@ -88,12 +88,55 @@ fn aggregate_literal(
 impl TypedProgram {
     pub(super) fn literals_before(&self, before: usize) -> Vec<Option<Literal>> {
         let mut literals = vec![None; self.register_types().len()];
-        // Bound additional element work across all derived tables in the body.
+        // Explicit references can pay for copying a concatenation. They must
+        // not increase the work allowed for arithmetic or integer widening.
         let mut remaining = before.saturating_mul(4);
+        let mut concat_remaining = remaining;
         for issued in self.operations().iter().take(before) {
-            self.record_literal(issued.operation(), &mut literals, &mut remaining);
+            self.record_literal(
+                issued.operation(),
+                &mut literals,
+                &mut remaining,
+                &mut concat_remaining,
+            );
         }
         literals
+    }
+
+    fn concatenated_literals(
+        &self,
+        literals: &[Option<Literal>],
+        destination: SolveRegisterId,
+        axis: u32,
+        operands: &[SolveRegisterId],
+        remaining: &mut usize,
+    ) -> Option<Literal> {
+        let types = self.register_types();
+        let count = types[destination.index()].scalar_count() as usize;
+        if count == 0
+            || count > *remaining
+            || operands.iter().any(|id| {
+                literals[id.index()]
+                    .as_ref()
+                    .and_then(Literal::as_slice)
+                    .is_none()
+            })
+        {
+            return None;
+        }
+        *remaining -= count;
+        let sources = shape::concatenate(types, destination, axis as usize, operands)?;
+        let cells = sources.into_iter().map(|source| {
+            let Source::Element(id, offset) = source else {
+                return None;
+            };
+            literals[id.index()]
+                .as_ref()?
+                .as_slice()?
+                .get(offset)
+                .copied()
+        });
+        Some(Literal::Table(cells.collect::<Option<_>>()?))
     }
 
     fn record_literal(
@@ -101,6 +144,7 @@ impl TypedProgram {
         operation: &SolveOperation,
         literals: &mut [Option<Literal>],
         remaining: &mut usize,
+        concat_remaining: &mut usize,
     ) {
         match operation {
             SolveOperation::Constant { destination, value } if finite_literal(value.kind()) => {
@@ -120,11 +164,35 @@ impl TypedProgram {
             SolveOperation::ConstructAggregate {
                 destination,
                 elements,
-            } => record_aggregate(
-                literals,
-                destination.index(),
-                elements.iter().map(|id| id.index()),
-            ),
+            } => {
+                // Explicit cells also occupy space in the program, even when
+                // a repeated scalar needs just one constant register.
+                *concat_remaining = concat_remaining.saturating_add(elements.len());
+                record_aggregate(
+                    literals,
+                    destination.index(),
+                    elements.iter().map(|id| id.index()),
+                );
+            }
+            SolveOperation::Concatenate {
+                destination,
+                axis,
+                operands,
+            } => {
+                // Count the operand list just as for an aggregate. A matrix
+                // of explicit rows may store each cell once in its row and
+                // once in the result. Repeating one row N times still only
+                // contributes N references, regardless of the row width.
+                *concat_remaining =
+                    concat_remaining.saturating_add(operands.len().saturating_mul(2));
+                literals[destination.index()] = self.concatenated_literals(
+                    literals,
+                    *destination,
+                    *axis,
+                    operands,
+                    concat_remaining,
+                );
+            }
             SolveOperation::Fill { destination, value } => {
                 if let Some(Literal::Scalar(SolveValueKind::Integer(n))) = literals[value.index()] {
                     literals[destination.index()] = Some(Literal::IntegerFill(n));

@@ -1,5 +1,8 @@
 # Running Simulations
 
+For the optional Lab survey and `rumoca sim hardware`, see
+[Choose hardware settings](./hardware.md).
+
 Rumoca offers two ways to run a simulation. They share the same compiler and
 runtime; the difference is where the configuration lives.
 

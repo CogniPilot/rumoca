@@ -1,6 +1,8 @@
 #[cfg(not(kani))]
 pub mod delay;
 #[cfg(not(kani))]
+pub(crate) mod derivative_timing;
+#[cfg(not(kani))]
 pub mod eval_at;
 pub(crate) mod event_history;
 #[cfg(not(kani))]

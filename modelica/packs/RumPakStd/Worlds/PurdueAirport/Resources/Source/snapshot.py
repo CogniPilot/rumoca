@@ -33,6 +33,22 @@ def image(target, server, bounds, size, raster, **params):
           adjustAspectRatio="false", **params)
 
 
+def flight_charts(folder):
+    """Request the published overview levels, including transparent gaps over open water."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for file, half, pixels, fmt in (("lafayette.jpg", 72000, 3072, "jpg"),
+                                    ("midwest.png", 320000, 1536, "png32")):
+        # The statewide overviews combine vintages. A single year filter can return empty tiles.
+        target = folder / file
+        image(target, USDA, (-half, -half, half, half), f"{pixels},{pixels}", fmt,
+              bandIds="0,1,2", compressionQuality=88)
+        with Image.open(target) as overview:
+            if overview.size != (pixels, pixels) or not overview.getbbox():
+                raise ValueError(f"Invalid NAIP chart image at {target}")
+            if fmt == "png32" and "A" not in overview.getbands():
+                raise ValueError(f"Missing water mask in {file}")
+
+
 def region_image(folder, visual):
     target = folder / "region.jpg"
     if target.exists():
@@ -120,5 +136,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="Directory for the FAA and image snapshots")
     parser.add_argument("--include-osm", action="store_true", help="Fetch a new OpenStreetMap snapshot when no local snapshot exists")
+    parser.add_argument("--charts-only", action="store_true",
+                        help="Retrieve the broader moving-map images into the specified directory")
     args = parser.parse_args()
-    capture(args.output, args.include_osm)
+    if args.charts_only:
+        flight_charts(args.output)
+    else:
+        capture(args.output, args.include_osm)

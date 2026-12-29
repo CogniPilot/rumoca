@@ -327,12 +327,14 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     };
     let compiler = capture(Command::new(&omc).arg("--version"))?;
     println!("OpenModelica CPU {}", compiler.trim());
-    let log = capture(
-        Command::new(&omc)
-            .current_dir(&dir)
-            .env("RUMOCA_ROOT", &root)
-            .arg(root.join("examples/benchmarks/contact_sensitivity/build.mos")),
+    let script =
+        fs::read_to_string(root.join("examples/benchmarks/contact_sensitivity/build.mos"))?;
+    let workspace = serde_json::to_string(&root)?;
+    fs::write(
+        dir.join("build.mos"),
+        format!("root := {workspace};\n{script}"),
     )?;
+    let log = capture(Command::new(&omc).current_dir(&dir).arg("build.mos"))?;
     fs::write(dir.join("build.log"), format!("{compiler}\n{log}"))?;
     ensure!(
         dir.join("ContactTiming")

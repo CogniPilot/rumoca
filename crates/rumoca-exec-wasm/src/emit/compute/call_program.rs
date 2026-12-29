@@ -279,10 +279,12 @@ pub(super) fn add_types(module: &mut Module) -> TypeIds {
         ],
         [ValType::I32],
     );
+    types.ty().function([ValType::F64; 3], [ValType::F64]);
     module.section(&types);
     TypeIds {
         eval_type: 4,
         unary_type: 1,
         binary_type: 2,
+        ternary_type: 5,
     }
 }

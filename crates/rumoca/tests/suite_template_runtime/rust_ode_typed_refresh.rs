@@ -17,10 +17,11 @@ package TypedRefresh
     output Real at;
   protected
     Real v[4];
+    constant Integer offset[4] = {-10, -5, 0, 5};
   algorithm
     v := w;
     for i in 1:min(n, 4) loop
-      v[i] := v[i] * a + i;
+      v[i] := v[i] * a + offset[i];
     end for;
     s := sum(v) + div(7 * n, 3) + mod(-n, 3) + rem(-n, 4);
     at := v[n];
@@ -652,4 +653,62 @@ fn rust_ode_static_slices_are_bit_identical_to_c_ode() {
         module.matches("[offset]; }").count() >= 4,
         "each slice prints as a copy from its origin:\n{module}"
     );
+}
+
+#[test]
+fn rust_ode_concatenates_at_the_selected_tensor_axis() {
+    let source = r#"
+package Join
+  function combine
+    input Real a[2,2];
+    input Real b[2,4];
+    output Real c[2,6];
+  algorithm
+    c := cat(2, a, b);
+  end combine;
+  model Test
+    input Real a[2,2], b[2,4];
+    output Real c[2,6];
+    Real x(start=0, fixed=true);
+  equation
+    der(x) = c[1,1] - x;
+    c = combine(a, b);
+  end Test;
+end Join;
+"#;
+    let files = render_source(source, "Join.mo", "rust-ode", "Join.Test").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let module = files.iter().find(|f| f.path.ends_with(".rs")).unwrap();
+    std::fs::write(root.join("generated.rs"), &module.content).unwrap();
+    std::fs::write(
+        root.join("main.rs"),
+        r#"
+mod generated;
+use generated::*;
+fn main() {
+    let mut p = DEFAULT_P;
+    let a = p_slot("a").unwrap();
+    let b = p_slot("b").unwrap();
+    p[a..a+4].copy_from_slice(&[1.,2.,7.,8.]);
+    p[b..b+8].copy_from_slice(&[3.,4.,5.,6.,9.,10.,11.,12.]);
+    let mut y = [0.; Y_LEN];
+    refresh_algebraics(0., &mut y, &p).unwrap();
+    let c = y_slot("c").unwrap();
+    assert_eq!(&y[c..c+12], &[1.,2.,3.,4.,5.,6.,7.,8.,9.,10.,11.,12.]);
+}
+"#,
+    )
+    .unwrap();
+    let exe = root
+        .join("joined")
+        .with_extension(std::env::consts::EXE_EXTENSION);
+    run(
+        Command::new("rustc")
+            .arg(root.join("main.rs"))
+            .arg("-o")
+            .arg(&exe),
+        "compile",
+    );
+    run(&mut Command::new(exe), "run");
 }

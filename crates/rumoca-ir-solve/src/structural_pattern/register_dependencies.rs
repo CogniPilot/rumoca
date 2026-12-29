@@ -406,16 +406,26 @@ impl Family {
     }
 
     fn state(&self, index: usize) -> Option<Cow<'_, DependencyState>> {
+        if self.empty {
+            return Some(Cow::Borrowed(&DependencyState::Empty));
+        }
+        let selection = Selection {
+            start: index,
+            count: 1,
+            stride: 0,
+        };
         match &self.kind {
             FamilyKind::Uniform(state) => Some(Cow::Borrowed(state)),
-            _ => Some(Cow::Owned(projection::project(vec![projection::Query {
+            FamilyKind::Load {
+                lanes,
+                primal,
+                tangent,
+            } => projection::load(selection, *lanes, *primal, *tangent).map(Cow::Owned),
+            _ => projection::project(vec![projection::Query {
                 family: self,
-                selection: Selection {
-                    start: index,
-                    count: 1,
-                    stride: 0,
-                },
-            }])?)),
+                selection,
+            }])
+            .map(Cow::Owned),
         }
     }
 }

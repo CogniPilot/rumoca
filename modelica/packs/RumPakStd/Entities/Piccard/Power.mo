@@ -8,6 +8,7 @@ model Power "Six-cell pack supplying a regulated 16 V thruster and equipment bus
   parameter Real unloadedFraction(min=0,max=1)=.1 "Assumed fraction of bollard current for a rotor spinning in air";
   input Real motorThrust[6](each unit="N") "Signed thrust equivalent at the current rotor speed in fully submerged water";
   input Real immersion[6] "Fraction of each propeller disk submerged";
+  input Real accessoryPower(unit="W")=0;
   input Real pumpPower(unit="W")=0;
   input Real busConnected=1 "Zero when the propulsion and hotel power bus is isolated";
   output Real motorCurrent[6](each unit="A") "Individual currents on the 16 V side of the converter";
@@ -45,7 +46,7 @@ equation
     motorCurrent[i]=if powered then bollardCurrent(motorThrust[i])*
       (unloadedFraction+(1-unloadedFraction)*min(1,max(0,immersion[i]))) else 0;
   end for;
-  requestedPower=if powered then 16*sum(motorCurrent)+hotelPower+max(0,pumpPower) else 0;
+  requestedPower=if powered then 16*sum(motorCurrent)+hotelPower+max(0,pumpPower)+max(0,accessoryPower) else 0;
   terminalPower=requestedPower/converterEfficiency;
   // Stable smaller root of P=I*(V_oc-I*R), including the ideal R=0 case.
   packCurrent=2*terminalPower/(openVoltage+sqrt(max(0,openVoltage^2-4*resistance*terminalPower)));

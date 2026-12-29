@@ -32,6 +32,31 @@ fn issued_exact_artifact_roundtrip_keeps_native_bits_and_refuses_foreign_binding
         wire.bind(source, owners, schedule, layout, &model.pure_calls)
     };
     let replay = bind(&decoded, source).unwrap();
+    let schedules = [schedule.clone(), schedule.clone()];
+    let batch = |programs: &[PrecompiledExactAssignments]| {
+        PrecompiledExactAssignments::bind_batch(
+            programs,
+            source,
+            owners,
+            &schedules,
+            layout,
+            &model.pure_calls,
+        )
+    };
+    let pair = batch(&[wire.clone(), decoded.clone()]).unwrap();
+    assert_eq!(pair.len(), 2);
+    assert!(
+        pair.iter()
+            .all(|program| program.module_bytes() == original.module_bytes())
+    );
+    assert!(batch(std::slice::from_ref(&wire)).is_err());
+    let mut bad_second = decoded.clone();
+    bad_second.source_key.clear();
+    assert!(batch(&[wire.clone(), bad_second]).is_err());
+    let mut corrupt = serde_json::to_value(&wire).unwrap();
+    corrupt["payload"]["bytes"][0] = serde_json::json!(255);
+    let corrupt = serde_json::from_value(corrupt).unwrap();
+    assert!(batch(&[wire.clone(), corrupt]).is_err());
     assert_eq!(original.module_bytes(), replay.module_bytes());
     let mut results = Vec::new();
     for code in [&original, &replay] {

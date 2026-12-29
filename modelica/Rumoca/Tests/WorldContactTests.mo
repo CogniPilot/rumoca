@@ -117,6 +117,123 @@ package WorldContactTests "Collision world assembly, masks, broad phase and appl
     assert(time<.025 or joint.phi<-.025,"The contact moment did not turn the joint");
   end ArticulatedLink;
 
+  model MovingSupport "The prescribed box enters the rigid and sampled queries exactly once"
+    inner Simulation.Robotics.UniformWorld world(floorHeight=-1,collision(nMoving=1,moving(boxes=lift.boxes,velocities=lift.velocities),nBodies=1,nShapes=1,
+      k={1e4},d={.5},size={{.1,0,0}}));
+    Simulation.Robotics.ObstacleBoxesPort lift(nBoxes=1);
+    Simulation.Robotics.ShellPort sphere;
+    Simulation.Systems.ShellContacts shell(sites=[0,0,-.1,100],
+      frame(position=sphere.position,rotation=identity(3),velocity=zeros(3),spin=zeros(3)));
+  equation
+    connect(sphere,world.contactFrames[1]);
+    sphere.position={0,0,.19};
+    sphere.rotation=identity(3);
+    sphere.velocity=zeros(3);
+    sphere.spin=zeros(3);
+    lift.boxes=[0,0,0,1,1,.1,0];
+    lift.velocities=[0,0,1];
+    assert(abs(world.collision.evaluatedPairs-1)<1e-9,"Expected one moving support");
+    assert(abs(sphere.wrench[3]-150)<.01,"Damping must use the support velocity");
+    assert(shell.frame.wrench[3]>28,"A rising support must raise the shell force");
+  end MovingSupport;
+
+  model SupportSweep "Continuous and sampled loads from a translating, rotated support"
+    inner Rumoca.Simulation.Robotics.UniformWorld world(floorHeight=-1,
+      collision(nMoving=1,moving(boxes=lift.boxes,velocities=lift.velocities)));
+    Rumoca.Simulation.Robotics.ObstacleBoxesPort lift(nBoxes=1);
+    parameter Real points[3,3]=[-.1,-.1,0;.1,-.1,0;0,.1,0];
+    parameter Real period=1/60;
+    Real x(start=-3,fixed=true);
+    Rumoca.Simulation.Systems.ShellContacts hulls[2](
+      each sites=[0,0,0,1],each meshes={points},each faces=[1,2,3],each terrainEnabled=false,
+      contactStep={0,period},
+      each frame(position={0,0,.08},rotation=identity(3),velocity=zeros(3),spin=zeros(3)));
+    output Real instantaneous=hulls[1].frame.wrench[3],sampled=hulls[2].frame.wrench[3];
+  equation
+    der(x)=6;
+    lift.boxes=[x,0,0,.55,.20,.1,.3];
+    lift.velocities=[6,0,0];
+    when sample(0,period) then
+      assert(abs(instantaneous-sampled)<.01,"A sampled hit must match the continuous load at release");
+      assert(abs(x)>.05 or sampled>50,"A centered collision cannot be culled");
+      assert(abs(x)<1 or abs(sampled)<1e-10,"A separated support must release the shell");
+    end when;
+    annotation(__rumoca(Solver(FixedStep=0.008333333333333333)), experiment(Solver="fixed-step",StopTime=1,Interval=0.008333333333333333));
+  end SupportSweep;
+
+  model ProbeBroadPhase "The same probes pass over terrain and a moving support"
+    Real progress(start=0, fixed=true);
+    constant Real normal[3]={0.6,0,0.8};
+    Simulation.Systems.SurfaceContacts probes(nProbes=2,nObstacles=1,lookAhead=.03,
+      position={progress,0,.25},offsets=[0,0,-.05;0,0,.15],radii={.12,.16},enclosure=.4,
+      terrain={.08,0},terrainNormals={normal,{0,0,1}},
+      boxes=[0,0,.09,.45,.4,.045,0],boxVelocity=[0,0,.1]);
+  equation
+    der(progress)=1;
+    when time>=.1 then
+      assert(abs(probes.witnesses[1,1]+.055)<1e-10 and
+        abs(probes.supportVelocity[1,3]-.1)<1e-10,
+        "An overlapping moving box must supply the closest point and velocity");
+    end when;
+    when time>=2 then
+      assert(abs(probes.witnesses[1,1])<1e-10 and abs(probes.witnesses[2,1]-.24)<1e-10 and
+        max(abs(probes.witnesses[1,2:4]-normal))<1e-10 and
+        max(abs(probes.witnesses[1,5:7]-({0,0,-.05}-.12*normal)))<1e-10 and
+        max(abs(probes.supportVelocity))<1e-10,
+        "After culling the box both probes must use the unpadded terrain witnesses");
+    end when;
+    annotation(experiment(StopTime=2.2,Interval=.02));
+  end ProbeBroadPhase;
+
+  model MovingWheels "The same sphere rides a moving deck or rests on a stationary plane"
+    Real height=.19+.002*sin(10*time);
+    Real climb=.02*cos(10*time);
+    Simulation.Systems.CoupledSurfaceContacts deck(nProbes=1,nObstacles=1,
+      position={3*time,0,height+.5*time},offsets=zeros(1,3),radii={.1},enclosure=.1,terrain={-3},
+      boxes=[3*time,0,.5*time,1,1,.1,0],boxVelocity=[3,0,.5],axle=[0,1,0],
+      rotation=identity(3),inertia=identity(6),speed={0,0,0,3,0,.5+climb},freeAcceleration=zeros(6));
+    Simulation.Systems.CoupledSurfaceContacts plane(nProbes=1,
+      position={0,0,height},offsets=zeros(1,3),radii={.1},enclosure=.1,terrain={.1},
+      boxes=zeros(0,7),axle=[0,1,0],rotation=identity(3),inertia=identity(6),
+      speed={0,0,0,0,0,climb},freeAcceleration=zeros(6));
+  equation
+    assert(abs(deck.normalLoad[1]-deck.acceleration[6])<1e-6,
+      "Unit mass vertical acceleration must equal the sum of its normal multipliers");
+    assert(abs(deck.rollingSpeed[1])<1e-9,"Wheels at rest on deck must not spin");
+    assert(plane.normalLoad[1]>0 and abs(deck.normalLoad[1]-plane.normalLoad[1])<1e-7,
+      "A uniform support translation changed the normal load from "+String(plane.normalLoad[1])+" to "+String(deck.normalLoad[1]));
+  end MovingWheels;
+
+  model PartialSupport "A single skid hits the lip of a translating platform between terrain queries"
+    constant Real arms[2,3]=[-.3,0,0;.3,0,0];
+    constant Real radii[2]={.05,.05};
+    constant Real bodyVelocity[3]={2,0,.5};
+    constant Real delay=.01;
+    Real atExchange[3]={0,0,.17};
+    Real now[3]=atExchange+delay*bodyVelocity-{0,0,.022};
+    Simulation.Systems.SurfaceContacts predicted(nProbes=2, nObstacles=1,lookAhead=.03,
+      position=atExchange,offsets=arms,radii=radii,enclosure=.35,terrain={-1,-1},
+      boxes=[.3,0,0,.1,.1,.1,0],boxVelocity={bodyVelocity});
+    Simulation.Systems.CoupledSurfaceContacts actual(nProbes=2,nObstacles=1,
+      position=now,offsets=arms,radii=radii,enclosure=.35,terrain={-1,-1},
+      boxes=[.32,0,.005,.1,.1,.1,0],boxVelocity={bodyVelocity},rotation=identity(3),inertia=identity(6),
+      speed=cat(1,zeros(3),bodyVelocity),freeAcceleration={0,0,0,0,0,-9.81},step=.000625);
+    Real planes[2,7], acceleration[6];
+  equation
+    for i in 1:2 loop
+      planes[i,:]=cat(1,{(atExchange+arms[i,:])*predicted.witnesses[i,2:4]-predicted.witnesses[i,1]},
+        predicted.witnesses[i,2:4],predicted.supportVelocity[i,:]);
+    end for;
+    acceleration=Simulation.Systems.CoupledSurfaceContacts.sampled(planes,arms,radii,now,identity(3),
+      identity(6),cat(1,zeros(3),bodyVelocity),{0,0,0,0,0,-9.81},delay,.000625);
+    assert(abs(predicted.witnesses[2,1]-.02)<1e-9 and predicted.witnesses[1,1]>1,
+      "Search padding must find the approaching foot without inventing penetration");
+    assert(abs(actual.normalLoad[1])<1e-9 and actual.normalLoad[2]>0 and acceleration[2]<0,
+      "Only the overhanging skid must be free and the supported skid must induce pitch");
+    assert(max(abs(acceleration-actual.acceleration))<1e-7,
+      "The sampled moving contact differs from the direct world query");
+  end PartialSupport;
+
   model EcsMobility "A parked body receives loads, a prescribed frame only supplies motion"
     import Motion=Rumoca.Simulation.Robotics.Motion;
     inner Rumoca.Simulation.Robotics.UniformWorld world(
@@ -174,8 +291,55 @@ package WorldContactTests "Collision world assembly, masks, broad phase and appl
     end if;
   end DeclaredScene;
 
+  model Survey
+    extends Simulation.Robotics.EarthWorld(
+      nData=1,collision(terrainUsesData=false),redeclare function terrain=height);
+    function height
+      extends Simulation.Core.Fields.ScalarField;
+    algorithm
+      assert(size(data,1)==0,"Survey is independent of the weather snapshot");
+      value:=r[1]+2*r[2];
+    end height;
+  equation
+    data={focus[3]+time};
+  end Survey;
+
+  model IndependentTerrain "An actor following the ground sets the focus of a dynamic world"
+    inner Survey world(focus={time,2,ground.height[1]});
+    Simulation.Systems.Collision.TerrainQuery ground(nSites=1,sites=[time,2,0]);
+  equation
+    assert(abs(ground.height[1]-4-time)<1e-9,"Ground height at a moving focus");
+  end IndependentTerrain;
+
+  model FieldFloor "Height-only terrain, wind and water sample one shared field"
+    model Stations
+      extends Simulation.Robotics.WindWaterSystem(final nSites=2,
+        sites=[1,2,3;4,5,6],rendered(pose(q={1,0,0,0})));
+      output Real drift[2,3]=water;
+      output Real wind[2,3]=air;
+    end Stations;
+    inner Simulation.Robotics.UniformWorld world(floorHeight=-4,
+      waterHeight=-2,currentENU={.4,0,0},weatherWind={time,2,0});
+    Stations vessel;
+    Real swell[2]=world.surfaceSamples([1,2,3;4,5,6],time,world.data);
+    Simulation.Systems.Collision.TerrainQuery ground(nSites=2,sites=[1,2,3;4,5,6]);
+    Simulation.Systems.ShellContacts hull(sites=[0,0,0,.5;.1,0,-.01,.5],
+      frame(position={0,0,-4},rotation=identity(3),velocity=zeros(3),spin=zeros(3)));
+  equation
+    assert(max(abs(swell-vessel.surface))<1e-9,"Patch must use the same free surface");
+    assert(max(abs(ground.height+fill(4,2)))<1e-9,"Floor must use the field provider");
+    assert(abs(hull.terrainGap+.01)<1e-9 and hull.frame.wrench[3]>0,"The lower site must meet the floor");
+    assert(abs(vessel.drift[1,1]-.4)<1e-9 and abs(vessel.surface[2]+2)<1e-9 and
+      abs(vessel.wind[2,1]-time)<1e-9,"All stations must read the current world field");
+  end FieldFloor;
+
   model Suite
+    IndependentTerrain focus;
+    FieldFloor field;
     EcsMobility mobility;
+    MovingSupport lift;
+    MovingWheels wheels;
+    PartialSupport lip;
     PairTables pairs;
     SmoothingMargin margin;
     CapsuleBoxPair capsuleBox;

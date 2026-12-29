@@ -178,6 +178,7 @@ pub struct SolveMeKernel {
     /// swaps this pointer to `reduced_chart_runtimes[active_chart]` when the
     /// completed-step detector requests a basis change.
     runtime: Rc<ActiveRuntime>,
+    scoped_event_history: bool,
     #[cfg(feature = "native-wasm")]
     native_transport: Option<RefCell<rumoca_exec_wasm::NativeTransport>>,
     /// The runtime-executable image of every reduced state selection chart, and
@@ -259,7 +260,7 @@ pub struct SolveMeKernel {
     root_cache: RefCell<Option<CachedRootConditions>>,
     continuous_linearization_cache: RefCell<Option<CachedContinuousLinearization>>,
 
-    initial_observations: Vec<MeObservation>,
+    initial_observations: Rc<[MeObservation]>,
     max_step_duration_value_reference: Option<u32>,
     last_projection_changed: bool,
     termination: Option<SimTermination>,
@@ -306,7 +307,7 @@ pub(crate) struct MeKernelSnapshot {
     derivative_cache: Option<CachedDerivative>,
     root_cache: Option<CachedRootConditions>,
     continuous_linearization_cache: Option<CachedContinuousLinearization>,
-    initial_observations: Vec<MeObservation>,
+    initial_observations: Rc<[MeObservation]>,
     last_projection_changed: bool,
     termination: Option<SimTermination>,
     settled_initialization_y: Option<Vec<f64>>,
@@ -1352,7 +1353,7 @@ impl SolveMeKernel {
                 derivative_cache: self.derivative_cache.borrow().clone(),
                 root_cache: self.root_cache.borrow().clone(),
                 continuous_linearization_cache: self.snapshot_settled_coordinate(),
-                initial_observations: snapshot_values(&self.initial_observations)?,
+                initial_observations: Rc::clone(&self.initial_observations),
                 last_projection_changed: self.last_projection_changed,
                 termination: self.termination.clone(),
                 settled_initialization_y: self
@@ -1473,7 +1474,7 @@ impl SolveMeKernel {
         self.pending_event_stop = None;
         self.advance_state_to_event_right_limit = false;
         self.state_time_coincidence = StateTimeCoincidence::None;
-        self.initial_observations.clear();
+        self.initial_observations = Rc::default();
         self.clear_runtime_caches();
         self.runtime.reset_delay_history();
         self.commit_delay_point()
@@ -1729,12 +1730,14 @@ fn project_algebraics(
 
 fn project_event_algebraics(
     runtime: &SolveRuntime,
+    before: &mut Vec<f64>,
     y: &mut [f64],
     p: &[f64],
     t: f64,
     policy: MeAlgebraicProjectionPolicy,
 ) -> Result<bool, crate::runtime::solve_ops::RuntimeSolveError> {
-    let before = y.to_vec();
+    before.clear();
+    before.extend_from_slice(y);
     policy.manifold.apply(runtime, y, p, t, policy.tolerance)?;
     runtime.refresh_event_dependency_slots_certified(
         t,
@@ -1743,7 +1746,7 @@ fn project_event_algebraics(
         policy.settle.tol,
         policy.settle.max_iters,
     )?;
-    Ok(runtime_values_changed(&before, y, policy.tolerance))
+    Ok(runtime_values_changed(before, y, policy.tolerance))
 }
 
 /// SPEC_0038 "Unsupported lifecycle capability fails before execution".

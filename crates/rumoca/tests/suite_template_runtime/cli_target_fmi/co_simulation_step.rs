@@ -940,10 +940,11 @@ fn check_example_continuation(model: &str) {
         )
         .unwrap_or_else(|error| panic!("compile {model}: {error:?}"));
     let work = tempdir().expect("ECS replay work directory");
+    // EarthWorld includes site names and the local time zone in its parameters.
     let target = custom_target(
         work.path(),
         "",
-        "[fmi_deployment]\ninterfaces = \"co-simulation\"\nvariable_kinds = [\"Real\", \"Integer\", \"Enumeration\", \"Boolean\"]\nfmu_state = true\nserialize_fmu_state = true\n",
+        "[fmi_deployment]\ninterfaces = \"co-simulation\"\nvariable_kinds = [\"Real\", \"Integer\", \"Enumeration\", \"Boolean\", \"String\"]\nfmu_state = true\nserialize_fmu_state = true\n",
     );
     let published = rumoca::compile_packaged_target(
         &compiled,

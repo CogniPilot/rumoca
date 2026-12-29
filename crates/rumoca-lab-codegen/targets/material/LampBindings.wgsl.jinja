@@ -1,0 +1,64 @@
+{{ gpu.SurveyProjection }}
+// Bin the immutable 20-byte ground survey into the same linked tile format
+// as the native LampGrid. Optics and circuit timing come from LampProfile.mo.
+struct SurveyView {
+    clip: mat4x4f,
+    eye_time: vec4f,
+    sun_visibility_size: vec4f,
+    scale: vec4f,
+}
+@group(0) @binding(0) var<uniform> survey: SurveyView;
+@group(0) @binding(1) var<storage,read> records: array<u32>;
+@group(0) @binding(2) var<storage,read_write> heads: array<atomic<u32>>;
+@group(0) @binding(3) var tiles: texture_storage_2d<rgba32uint,write>;
+
+fn survey_coord(i: u32) -> vec2u {
+    return vec2u(i % 512u, i / 512u);
+}
+
+@compute @workgroup_size(64)
+fn project_survey(@builtin(global_invocation_id) id: vec3u) {
+    let i = id.x * 5u;
+    if i + 4u >= arrayLength(&records) { return; }
+    let p = bitcast<vec3f>(vec3u(records[i], records[i+1u], records[i+2u]));
+    let clip = survey.clip * vec4f(p, 1.0);
+    let field = survey.sun_visibility_size;
+    let point = earthSurveyPoint(clip.x,clip.y,clip.w,field.z,field.w);
+    if point.z == 0.0 { return; }
+    let color = records[i+3u];
+    let spec = records[i+4u];
+    let eye = survey.eye_time;
+    let axis = unpack4x8snorm(spec).xy;
+    let tint = unpack4x8unorm(color).rgb;
+    let lamp = earthSurveyLight(p.x,p.y,p.z,eye.x,eye.y,eye.z,axis.x,axis.y,eye.w,
+        field.x,field.y,f32(spec >> 16u),f32(bitcast<i32>(color) >> 24u),survey.scale.x,
+        tint.r,tint.g,tint.b);
+    if lamp.visible == 0.0 { return; }
+    let bounds = earthSurveyFootprint(point.x,point.y,lamp.radius,field.z,field.w);
+    let rgb = u32(lamp.red) | (u32(lamp.green) << 10u) | (u32(lamp.blue) << 20u);
+    let xy = u32(bounds.centerX) | (u32(bounds.centerY) << 16u);
+    let record = vec3u(xy, bitcast<u32>(lamp.rangeM), rgb);
+    let diameter = u32(bounds.radiusCode) << 24u;
+    let stride = (u32(field.z) + 15u) / 16u;
+    let start = vec2u(u32(bounds.minX),u32(bounds.minY));
+    let end = vec2u(u32(bounds.maxX),u32(bounds.maxY));
+    let span = end + 1u - start;
+    let directory = arrayLength(&heads) - 1u;
+    var slot = directory + atomicAdd(&heads[directory], span.x * span.y);
+    for (var y = start.y; y <= end.y; y++) {
+        for (var x = start.x; x <= end.x; x++) {
+            if slot >= 512u * textureDimensions(tiles).y { return; }
+            let prev = atomicExchange(&heads[y*stride+x], slot);
+            textureStore(tiles, survey_coord(slot), vec4u(record, diameter | prev));
+            slot++;
+        }
+    }
+}
+
+// Dispatch boundary makes all linked texels visible before the directory.
+@compute @workgroup_size(64)
+fn publish_survey(@builtin(global_invocation_id) id: vec3u) {
+    if id.x + 1u < arrayLength(&heads) {
+        textureStore(tiles, survey_coord(id.x), vec4u(atomicLoad(&heads[id.x]), 0u, 0u, 0u));
+    }
+}

@@ -1,10 +1,10 @@
-# Rumoca Sim, Rumoca Lab and the Modelica GUI
+# Rumoca Lab and the Modelica GUI
 
 **Proposed design for review.** The [current implementation](#where-we-are) is smaller than this design.
 
-Build one interactive simulation viewer. **Rumoca Sim** opens a prepared scenario or attaches to a running session. **Rumoca Lab** embeds that same viewer alongside a Modelica editor, compiler and debugger. A model author describes the human interface once in `Rumoca.GUI`. A shared Rust implementation turns the description and current observations into an interactive overlay on desktop and web.
+Build one interactive simulation viewer. **Rumoca Lab** opens a prepared scenario or attaches to a running session. Its viewport, instruments and controls can also be embedded in VS Code and notebooks. A model author describes the human interface once in `Rumoca.GUI`. A shared Rust implementation turns the description and current observations into an interactive overlay on desktop and web.
 
-A contributor should be able to add a vehicle instrument by changing a Modelica pack, run it in Lab, and send someone a simulation they can open without installing Lab. Someone controlling the same model from a notebook should be able to open just the viewport and instrument.
+A contributor should be able to add a vehicle instrument in a Modelica pack, test it in VS Code or JupyterLab, and share a prepared simulation that opens directly in Lab. A notebook can embed just the viewport and instrument.
 
 See [Add a vehicle readout](entity-controls.md) for a working example, panel generation and a native versus Wasm check.
 
@@ -12,15 +12,15 @@ See [Add a vehicle readout](entity-controls.md) for a working example, panel gen
 
 | Use case | What loads | Who advances simulated time |
 | --- | --- | --- |
-| Run a prepared world in Rumoca Sim | Launcher, viewer and selected runtime | Local simulation session |
-| Edit and run a model in Rumoca Lab | Editor, compiler services and the Sim viewer | Lab's run session |
+| Run a prepared world in Rumoca Lab | Launcher, viewer and selected runtime | Local simulation session |
+| Edit and run a model in VS Code or JupyterLab | Existing authoring tools, compiler services and the Lab viewport | The session launched by the editor or notebook |
 | Inspect a notebook, JupyterLite or VS Code session | Embedded viewport and selected panels | Calling process or worker, unless it explicitly delegates |
 | Inspect a recording | Viewer and recorded snapshots | Replay cursor |
 | Join a running world | Viewer, asset references and transport | Authority specified by the session |
 
-The default Sim launcher offers a world, entity, spawn point, training and advanced settings. Suggestions rank entities by spawn tags. A missing capability explains which systems will be disconnected. A user may still inspect the placement. Sim should tell the difference between viewing a mesh and running a working system.
+The default Lab launcher offers a world, entity, spawn point, training and advanced settings. Suggestions rank entities by spawn tags. A missing capability explains which systems will be disconnected. A user may still inspect the placement. Lab should tell the difference between viewing a mesh and running a working system.
 
-Lab adds project navigation, source editing, diagnostics with source locations, model inspection, run configuration and comparison of runs. Build the next session in the background. Keep the last good run available if a build fails. On a successful rebuild, make replacement explicit, invalidate old bindings and release held controls. Reuse existing compiler, language server and editor services. A text editor with completion, undo and IME support is its own application surface. It need not be expressed as hundreds of simulation widgets.
+VS Code and JupyterLab own project navigation, source editing, diagnostics and experiment configuration. When an author rebuilds a scenario, keep the last good run available if the build fails. On a successful rebuild, make replacement explicit, invalidate old bindings and release held controls.
 
 ## Ownership and dependency direction
 
@@ -31,20 +31,21 @@ Modelica packs    Rumoca.GUI    component and system declarations
                 |                  |
       execution artifact      presentation description + assets
                 |                  |
-          session owner <----> rumoca-view <---- native window / web canvas
+          session owner <----> rumoca-lab <---- native window / web canvas
                 |                  |
-           rumoca-sim         Rumoca Sim or a Lab, notebook or editor pane
+           rumoca-sim         Rumoca Lab, notebook or editor pane
 ```
 
 | Package | Responsibility | Excluded from the lightweight path |
 | --- | --- | --- |
 | `Rumoca.GUI` in Modelica | Describe controls, layout intent, themes, actions and observation bindings | Platform APIs and numerical state for layout |
 | `rumoca-sim` | Keep the existing Rust simulation facade, prepared models, solver and scheduled execution APIs | No GUI dependency required for headless runs |
-| `rumoca-view` | Host-independent session client, common layout, interaction and painting. Optional desktop, browser and local-runner features | An attached viewer needs no compiler, local solver, editor or game engine |
-| `rumoca-lab` | Editor, compiler integration, projects, debugging and the embedded viewer | Lab depends on the viewer in one direction |
-| `rumoca-bevy` | Optional engine integrations | No application dependency on this plugin |
+| `rumoca-lab` | Host-independent session client, common layout, interaction and painting. Optional desktop, browser and local-runner features | An attached viewer needs no compiler, local solver, editor or game engine |
+| `rumoca-lab-codegen` | Build-time Modelica compilation and projection of UI, materials and pack resources | Consumers can run prepared artifacts without linking the generator |
+| `rumoca-adapter-bevy` | Project accepted snapshots into an existing Bevy ECS world | The default adapter requires no Lab, window or renderer |
+| `rumoca-lab-bevy` | Lab application using the Bevy adapter, desktop rendering and audio | Downstream engines can use the adapter directly |
 
-Use **Rumoca Sim** as the product name and keep `/sim/` as the browser entry. Retain `rumoca-sim` as the existing library. Put the small standalone executable in the viewer package. Keep the generic session interfaces usable with desktop, browser and graphics features disabled. Start with modules and feature gates. A further crate boundary needs a concrete consumer and a measurable dependency benefit. Run `cargo sim` for the player, `cargo lab` for the workbench and `cargo sim-bevy` for the engine example. The host packages have independent manifests so the compiler workspace stays free of window and engine dependencies.
+Run `cargo lab` for the native player or `cargo lab-bevy` for the Bevy host. The browser uses `/sim/` and the sources in `packages/lab`. Both native hosts use the generator as a build dependency. `cargo lab-codegen` prepares the browser projections. The host and adapter manifests have separate dependency locks so a compiler build stays free of window and engine dependencies. See [Embedding in LunCo](lunco-integration.md) for the headless path.
 
 ## Human control is part of the simulation contract
 
@@ -88,7 +89,7 @@ The current record uses strings for roles and references. Evolve closed vocabula
 ### Build once, display many times
 
 1. Instantiate the scenario and its declared interface. Check duplicate IDs, layout cycles, conflicting action sources, initial values, ranges, direction, shape, units, frame and required services. Report errors at the declaration and target.
-2. Derive one versioned read-only description from checked Modelica metadata and the actual exported ports. Keep source identity available for Lab diagnostics. Description-only declarations add no state variables or event indicators to physics.
+2. Derive one versioned read-only description from checked Modelica metadata and the actual exported ports. Keep source identity available for editor diagnostics. Description-only declarations add no state variables or event indicators to physics.
 3. Use MiniJinja to serialize that view or generate thin bindings. Templates have no responsibility for layout decisions, policies, expression evaluation or physics. Share one serialized description across native and Wasm.
 4. At attachment, check schema and capability compatibility. Refuse a missing required action with a useful diagnostic. Give optional actions an explicit fallback or disabled reason. Untrusted pack text remains data.
 5. Rebuild a description and reload the viewer for a styling edit. Recompile the physical model only when executable semantics or its interface change.
@@ -127,7 +128,7 @@ For multiplayer, attach to a room through the same interface as a local session.
 
 ## Restoring the Ocean interface
 
-Measure migration by user tasks. A tab with the right label proves navigation only. The legacy [Ocean page](../../../../packages/sim/viewer/index.html) contains dynamic content, hidden controls and custom canvases. Counting IDs gives a useful inventory, but no reliable completion percentage.
+Use the [Ocean interface checklist](ocean-gui-checklist.md) to measure migration by user tasks. A tab with the right label proves navigation only. The legacy [Ocean page](../../../../packages/lab/viewer/index.html) contains dynamic content, hidden controls and custom canvases. Counting IDs gives a useful inventory, but no reliable completion percentage.
 
 | Task | Required behavior and evidence |
 | --- | --- |
@@ -165,14 +166,14 @@ This is a design review of relevant research, standards and working toolkits. It
 
 ## Where we are
 
-The [Modelica library](../../../../modelica/Rumoca/GUI/package.mo) declares the default controls, launcher and display options. The [action template](../../../../packages/sim/gui-actions.rs.jinja) generates Rust widgets for View and Bevy. A [second template](../../../../packages/sim/gui-actions.mjs.jinja) serves the existing browser controls. The [display template](../../../../packages/sim/gui-dialog.rs.jinja) generates typed fields, themes, labels, rows, shortcuts and defaults. Native and Wasm share the Rust layout and input handlers. The display dialog supports three palettes, text size, a frame counter and CPU or GPU choice. The editor, more general typed bindings, Ocean parity, accessibility and performance each need their own verification.
+The [Modelica library](../../../../modelica/Rumoca/GUI/package.mo) declares the default controls, launcher and display options. The [action template](../../../../packages/lab/gui-actions.rs.jinja) generates Rust widgets for both Lab hosts. A [second template](../../../../packages/lab/gui-actions.mjs.jinja) serves the existing browser controls. The [display template](../../../../packages/lab/gui-dialog.rs.jinja) generates typed fields, themes, labels, rows, shortcuts and defaults. Native and Wasm share the Rust layout and input handlers. The display dialog supports three palettes, text size, a frame counter and CPU or GPU choice. The editor, more general typed bindings, Ocean parity, accessibility and performance each need their own verification.
 
 ### Checking the display layout
 
 Run `cargo xtask verify gui` on Linux, Windows or macOS. The underlying command works without a window server.
 
 ```sh
-cargo test --locked --manifest-path crates/rumoca-view/Cargo.toml --no-default-features --features window --lib
+cargo test --locked --manifest-path crates/rumoca-lab/Cargo.toml --no-default-features --features window --lib
 ```
 
 The tests render the actual form with the bundled fonts, resize a live context through eight viewport sizes at five densities and check that action hit areas remain visible at every declared text size. The CPU renderer writes four previews to `target/gui-layout/`. The operating system test matrix publishes those previews for visual review. These checks cover layout and rasterization. Window events, WebGPU, mobile browser chrome and touch input still need live browser or device checks.

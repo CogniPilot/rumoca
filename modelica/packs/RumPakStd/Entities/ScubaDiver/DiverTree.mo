@@ -17,17 +17,14 @@ package DiverTree "Free torso and bilateral limbs of the fitted diver"
     axes[:,2]:=mount[:,2];
     axes[:,3]:=mount*{drop,0,reach}/sqrt(reach^2+drop^2);
   end bladeAxes;
-  function forwardDynamics "World loads projected through a eighteen-joint floating tree"
+  function forwardDynamics "World loads projected through an eighteen-joint floating tree"
     input Real origin[3],rotation[3,3],rig[3,3] "Root position, root-to-world and trim-to-root rotations";
     input Real velocity[3],omega[3] "World translational and root-frame angular velocity";
     input Real q[14],qd[14],shaftEffort[14] "Each side: hip sweep, hip flexion, knee, ankle flexion, fin cant, shoulder, elbow";
     input Real axialQ[4],axialSpeed[4],axialShaft[4] "Hip axial rotation and forearm pronation on each side";
     input Real rootMoment[3],rootForce[3] "Fin, ground support and active paddle wrench in root coordinates";
     input Real current[3],level,vestVolume,neutralVolume,standing;
-    input Real hit[4],arm[3],hitVelocity[3],hitLink;
-    input Real selfHit[9],witness[9],clockTime;
-    input Boolean collisionEnabled=true;
-    output Real result[392] "Base and joint accelerations; site fluid loads, link weights, axial accelerations and contact reaction magnitude";
+    output Real result[391] "Base and joint accelerations, site fluid loads, link weights and axial accelerations";
   protected
     constant Integer parent[19]={0,1,2,3,4,5,6,1,8,9,1,11,12,13,14,15,1,17,18};
     // Preserve external link IDs in contacts, inertia metadata and diagnostics.
@@ -46,13 +43,12 @@ package DiverTree "Free torso and bilateral limbs of the fitted diver"
     Real qTree[18],vTree[18],tauTree[18],offset[18,3],mount[18,3,3],axis[18,3],worldAxis[19,3],moi[19,6,6];
     Real p[19,3],R[19,3,3],v[19,3],w[19,3],com[19,3],inertia[3,3];
     Real dw[19,3],df[19,3],comWorld[3],siteLocal[14,3],part[15],siteR[3,3],armWorld[3],centre[3];
-    Real load[24],matrix[24,24],bias[24],acc[24],speed[24],outboard[3,3];
-    Real normalJac[24],unitAccel[24],gap,normalSpeed,inverseMass,reaction,planeOffset;
-    Real r[3],deltaV[3],upForce[3],force[3],vol[14],wet[19],wetMass[19],added,signSide;
+    Real load[24],acc[24],speed[24],outboard[3,3];
+    Real r[3],upForce[3],vol[14],wet[19],wetMass[19],added,signSide;
     Integer a,b,j;
   algorithm
     qTree:=zeros(18);vTree:=zeros(18);tauTree:=zeros(18);
-    result:=zeros(392);R:=zeros(19,3,3);p:=zeros(19,3);v:=zeros(19,3);w:=zeros(19,3);
+    result:=zeros(391);R:=zeros(19,3,3);p:=zeros(19,3);v:=zeros(19,3);w:=zeros(19,3);
     siteLocal:=zeros(14,3);worldAxis:=zeros(19,3);vol:=zeros(14);moi:=zeros(19,6,6);
     offset:=zeros(18,3);axis:=zeros(18,3);com:=zeros(19,3);dw:=zeros(19,3);df:=zeros(19,3);
     for i in 1:18 loop mount[i,:,:]:=identity(3);end for;
@@ -128,21 +124,6 @@ package DiverTree "Free torso and bilateral limbs of the fitted diver"
       if i==1 then inertia:=rig*inertia*transpose(rig);end if;
       moi[b,:,:]:=Rumoca.MultiBodyLie.Math.spatialInertia(mass[i]+added,com[b,:],inertia);
     end for;
-    if collisionEnabled and hit[4]>0 and witness[1]<.5 then
-      b:=physical[max(1,min(15,integer(hitLink)))];
-      centre:=origin+arm;r:=centre-p[b,:];
-      deltaV:=velocity+hitVelocity;
-      force:=max(0,3600*hit[4]-650*(hit[1:3]*deltaV))*hit[1:3];
-      df[b,:]:=df[b,:]+force;dw[b,:]:=dw[b,:]+cross(r,force);
-    end if;
-    if collisionEnabled and selfHit[6]>0 then
-      a:=physical[max(1,min(15,integer(selfHit[1])))];b:=physical[max(1,min(15,integer(selfHit[2])))];
-      centre:=origin+selfHit[7:9];
-      deltaV:=v[a,:]+cross(w[a,:],centre-p[a,:])-v[b,:]-cross(w[b,:],centre-p[b,:]);
-      force:=max(0,3600*selfHit[6]-65*(selfHit[3:5]*deltaV))*selfHit[3:5];
-      df[a,:]:=df[a,:]+force;df[b,:]:=df[b,:]-force;
-      dw[a,:]:=dw[a,:]+cross(centre-p[a,:],force);dw[b,:]:=dw[b,:]-cross(centre-p[b,:],force);
-    end if;
     load:=cat(1,rootMoment,rootForce,tauTree);
     for i in 19:-1:2 loop
       a:=parent[i];load[i+5]:=load[i+5]+worldAxis[i,:]*dw[i,:];
@@ -151,39 +132,7 @@ package DiverTree "Free torso and bilateral limbs of the fitted diver"
     load[1:3]:=load[1:3]+transpose(rotation)*dw[1,:];load[4:6]:=load[4:6]+transpose(rotation)*df[1,:];
     result[35:37]:=rotation*load[4:6];result[38:40]:=load[1:3];
     speed:=cat(1,omega,transpose(rotation)*velocity,vTree);
-    (matrix,bias,acc):=Rumoca.MultiBodyLie.Math.floatingTreeDynamics(parent,offset,mount,axis,qTree,speed,moi,armature,zeros(3),load);
-    if collisionEnabled and hit[4]>0 and witness[1]>.5 then
-      // The swept mesh nominates a point before impact. Re-evaluate it on
-      // the actual link each 5 ms, including motion of the opposing surface.
-      b:=physical[max(1,min(15,integer(hitLink)))];
-      r:=R[b,:,:]*witness[2:4];centre:=p[b,:]+r;
-      deltaV:=v[b,:]+cross(w[b,:],r)-witness[6:8];
-      normalSpeed:=hit[1:3]*deltaV;
-      planeOffset:=witness[5]+max(0,clockTime-witness[9])*(hit[1:3]*witness[6:8]);
-      gap:=hit[1:3]*centre-planeOffset;
-      if gap<0 or gap+.005*normalSpeed<0 then
-        normalJac:=zeros(24);
-        normalJac[1:3]:=transpose(rotation)*cross(centre-origin,hit[1:3]);
-        normalJac[4:6]:=transpose(rotation)*hit[1:3];
-        j:=b;
-        for ancestor in 1:18 loop
-          if j>1 then
-            normalJac[j+5]:=worldAxis[j,:]*cross(centre-p[j,:],hit[1:3]);
-            j:=parent[j];
-          end if;
-        end for;
-        unitAccel:=Rumoca.LinearAlgebra.SymmetricMatrix.solveDenseVector(matrix,normalJac);
-        inverseMass:=normalJac*unitAccel;
-        // Backward-Euler normal compliance at the held acceleration step.
-        // J M^-1 J' gives a grazing flipper its own effective contact mass.
-        reaction:=max(0,(-3600*gap-(650+.005*3600)*normalSpeed)/
-          (1+.005*(650+.005*3600)*inverseMass));
-        acc:=acc+reaction*unitAccel;
-        result[35:37]:=result[35:37]+reaction*hit[1:3];
-        result[38:40]:=result[38:40]+reaction*normalJac[1:3];
-        result[392]:=reaction;
-      end if;
-    end if;
+    acc:=Rumoca.MultiBodyLie.ArticulatedBody.acceleration(parent,offset,mount,axis,qTree,speed,moi,armature,zeros(3),load);
     result[1:3]:=acc[1:3];result[4:6]:=rotation*(acc[4:6]+cross(omega,speed[4:6]));
     for i in 1:14 loop result[6+i]:=acc[6+jointIndex[i]];end for;
     for i in 1:4 loop result[387+i]:=acc[6+axialIndex[i]];end for;

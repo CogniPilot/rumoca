@@ -8,6 +8,6 @@ model Flight "Fly the Sport Cub with normalized pilot commands"
   input Real pitch(min=-1,max=1)=0 "Positive pitches up";
   input Real yaw(min=-1,max=1)=0 "Positive turns left";
   input Real throttle(min=0,max=1)=0;
-  output Real airspeed(unit="m/s")=system.plant.airspeed;
-  output Real height(unit="m")=system.plant.position[3]-system.terrain[1];
+  output Real airspeed(unit="m/s")=system.airspeed;
+  output Real height(unit="m")=system.height;
 end Flight;

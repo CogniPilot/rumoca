@@ -58,6 +58,11 @@ impl RootSearchPlan {
     /// A block whose programs do not write consecutive outputs is searched
     /// whole: no row can be attributed to an output without that layout.
     pub fn derive(problem: &SolveProblem) -> Self {
+        Self::derive_with_static_targets(problem).0
+    }
+
+    /// FMI also classifies deadline indicators with these same fixed targets.
+    pub(crate) fn derive_with_static_targets(problem: &SolveProblem) -> (Self, IndexIntervals) {
         let roots = &problem.events.root_conditions;
         let layout = &problem.solve_layout;
         let inputs =
@@ -71,9 +76,12 @@ impl RootSearchPlan {
             .input_free_static_targets(&problem.continuous.implicit_rhs, &inputs);
         let roles = classify_block(roots, &static_y, &inputs)
             .unwrap_or_else(|| vec![RootSearchRole::Search; roots.output_count()]);
-        Self {
-            roles: roles.into_boxed_slice(),
-        }
+        (
+            Self {
+                roles: roles.into_boxed_slice(),
+            },
+            static_y,
+        )
     }
 
     pub fn roles(&self) -> &[RootSearchRole] {

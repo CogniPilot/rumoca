@@ -8,12 +8,8 @@ model PanelSailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed f
   parameter Real battenRelaxation(unit="s")=.075 "Effective bending relaxation time of fiberglass and pocket";
   parameter Real leechRelaxation(unit="s")=.025 "Effective transverse damping time of a loaded leech";
   parameter Real battenLinearMass(unit="kg/m")=.045;
-  // Pocket ends measured from the Hobie sail plan. The main leech fractions
-  // account for the lower clew in the simulated foot cut.
-  final parameter Real battenLuff[8]=if battenCount==4 then
-    {.12,.33,.51,.70,0,0,0,0} else {.09,.20,.30,.40,.50,.61,.72,.86};
-  final parameter Real battenLeech[8]=if battenCount==4 then
-    {.19,.38,.55,.73,0,0,0,0} else {.160,.263,.357,.455,.557,.666,.774,.886};
+  final parameter Real battenLuff[8]=if battenCount==4 then SailPlan.jibLuff else SailPlan.mainLuff;
+  final parameter Real battenLeech[8]=if battenCount==4 then SailPlan.jibLeech else SailPlan.mainLeech;
   function rowFractions "Luff or leech coordinates of the simulated cloth rows"
     input Integer count,rowCount;
     input Real battens[8];
@@ -74,7 +70,7 @@ model PanelSailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed f
     input Boolean tracked;
     output Real girth;
   protected
-    constant Real stations[6]={1,.945,.855,.746,.53,.015};
+    constant Real stations[6]=SailPlan.mainGirth;
     Integer lower;
     Real t;
   algorithm
@@ -83,7 +79,7 @@ model PanelSailMembrane "Three-dimensional tensioned sailcloth in a boom-fixed f
       t:=5*fraction+1-lower;
       girth:=(1-t)*stations[lower]+t*stations[lower+1];
     else
-      girth:=1-.985*fraction;
+      girth:=1-SailPlan.jibTaper*fraction;
     end if;
   end sectionGirth;
   final parameter Real nativeSpan[rows,cols]={(1-(c-1)/(cols-1))*rowLuff[r]+

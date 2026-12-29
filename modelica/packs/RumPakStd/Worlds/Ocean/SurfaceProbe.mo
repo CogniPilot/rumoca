@@ -1,6 +1,6 @@
 within RumPakStd.Worlds.Ocean;
 model SurfaceProbe "The sea's elevation at points an entity gives: wind waves and wakes sampled every 0.1 s and blended, plus swell"
-  outer RumPakStd.Worlds.Ocean.World world;
+  outer RumPakStd.Worlds.Ocean.FleetWater world;
   parameter Integer n(min=1)=1 "Number of points";
   input Real position[n,2] "East and north of each point [m]";
   output Real elevation[n] "Sea elevation at each point, tide excluded [m]";
