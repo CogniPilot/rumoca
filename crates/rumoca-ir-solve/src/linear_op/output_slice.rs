@@ -210,16 +210,39 @@ fn sweep(op: &LinearOp, live: &mut BTreeSet<Reg>) -> Option<Option<Kept>> {
     Some(kept)
 }
 
-/// The destination range of an elementwise copy (a scalar fill, a
-/// transpose or a concatenation) and the source ranges it reads.
-fn copy_shape(op: &LinearOp) -> Option<(Reg, usize, Vec<(Reg, usize)>)> {
+/// The registers an elementwise copy (a scalar fill, a transpose or a
+/// concatenation) writes and reads.
+struct CopyShape {
+    /// The first destination register.
+    dst: Reg,
+    /// The number of destination elements.
+    count: usize,
+    /// Each source range read, as its first register and element count.
+    reads: Vec<(Reg, usize)>,
+}
+
+impl CopyShape {
+    /// Whether a source range meets the destination range.
+    fn reads_destination(&self) -> bool {
+        self.reads
+            .iter()
+            .any(|&(src, src_count)| overlaps(self.dst, self.count, src, src_count, 1))
+    }
+}
+
+/// The shape of an elementwise copy, or `None` for any other operation.
+fn copy_shape(op: &LinearOp) -> Option<CopyShape> {
     match op {
         LinearOp::TensorFill {
             dst_start,
             value_start,
             count,
             lanes: 1,
-        } => Some((*dst_start, *count, vec![(*value_start, 1)])),
+        } => Some(CopyShape {
+            dst: *dst_start,
+            count: *count,
+            reads: vec![(*value_start, 1)],
+        }),
         LinearOp::TensorTranspose {
             dst_start,
             src_start,
@@ -229,7 +252,11 @@ fn copy_shape(op: &LinearOp) -> Option<(Reg, usize, Vec<(Reg, usize)>)> {
             lanes: 1,
         } => {
             let count = rows.checked_mul(*columns)?.checked_mul(*element_width)?;
-            Some((*dst_start, count, vec![(*src_start, count)]))
+            Some(CopyShape {
+                dst: *dst_start,
+                count,
+                reads: vec![(*src_start, count)],
+            })
         }
         LinearOp::TensorConcatenate {
             dst_start,
@@ -245,7 +272,11 @@ fn copy_shape(op: &LinearOp) -> Option<(Reg, usize, Vec<(Reg, usize)>)> {
                 .iter()
                 .map(|source| Some((source.start, extent(&source.dimensions)?)))
                 .collect::<Option<Vec<_>>>()?;
-            Some((*dst_start, extent(dimensions)?, reads))
+            Some(CopyShape {
+                dst: *dst_start,
+                count: extent(dimensions)?,
+                reads,
+            })
         }
         _ => None,
     }
@@ -312,15 +343,12 @@ fn concatenation_source(
 }
 
 fn sweep_copy(op: &LinearOp, live: &mut BTreeSet<Reg>) -> Option<Option<Kept>> {
-    let (dst, count, reads) = copy_shape(op)?;
-    let elements = live_elements(live, dst, count)?;
+    let shape = copy_shape(op)?;
+    let elements = live_elements(live, shape.dst, shape.count)?;
     if elements.is_empty() {
         return Some(None);
     }
-    if reads
-        .iter()
-        .any(|&(src, src_count)| overlaps(dst, count, src, src_count, 1))
-    {
+    if shape.reads_destination() {
         return None;
     }
     for &k in &elements {
@@ -424,14 +452,14 @@ fn narrow(op: &LinearOp, elements: &[usize], out: &mut Vec<LinearOp>) -> Option<
         LinearOp::TensorFill { .. }
         | LinearOp::TensorTranspose { .. }
         | LinearOp::TensorConcatenate { .. } => {
-            let (dst_start, count, _) = copy_shape(op)?;
+            let CopyShape { dst, count, .. } = copy_shape(op)?;
             if elements.len() == count {
                 out.push(op.clone());
                 return Some(());
             }
             for &k in elements {
                 out.push(LinearOp::Move {
-                    dst: register(dst_start, k)?,
+                    dst: register(dst, k)?,
                     src: copy_source(op, k)?,
                 });
             }
