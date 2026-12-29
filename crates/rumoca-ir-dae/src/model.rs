@@ -210,7 +210,8 @@ pub(crate) use construction_checks::{
 /// 61 carries the binary scale of each exact periodic sample interval.
 /// 62 preserves the target of a directed discrete Real when-assignment.
 /// 63 distinguishes logical operands from explicit conditional arms.
-pub const DAE_SCHEMA_VERSION: u16 = 63;
+/// 64 carries the complete native table inventory and its time coordinates.
+pub const DAE_SCHEMA_VERSION: u16 = 64;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;
@@ -795,7 +796,6 @@ pub struct Dae {
     /// the constructor fold produced, keyed by the opaque integer id each handle
     /// parameter binds to. The solver interpolates these with its native table
     /// operators instead of calling foreign C code.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     external_tables: Vec<ExternalTableData>,
     /// Set when the root class is declared `partial` (MLS §4.6). The class
     /// compiles and is classified, but it is not a simulation model, so Solve

@@ -490,6 +490,7 @@ fn table_fixtures() -> Vec<Value> {
                     columns: vec![3],
                     smoothness,
                     extrapolation,
+                    axis: rumoca_core::TableAxis::Abscissa,
                 };
                 let row = vec![
                     Op::Const {

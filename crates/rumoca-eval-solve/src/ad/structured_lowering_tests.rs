@@ -541,6 +541,7 @@ fn slope_tangent_uses_the_active_interval_and_rejects_a_third_derivative() {
         columns: vec![2],
         smoothness: 2,
         extrapolation: 2,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     let rows = |quantity| {
         vec![vec![
@@ -580,6 +581,7 @@ fn table_lookup_tangent_is_the_slope_times_the_input_tangent() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     let context = |seed| crate::RowEvalContext {
         seed,

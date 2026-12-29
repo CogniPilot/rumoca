@@ -2,8 +2,8 @@
 
 use rumoca_sim::{SimOptions, SimResult, simulate_dae_with_diagnostics};
 
-fn simulate(table: &str, model: &str) -> SimResult {
-    let source = format!(
+fn source(table: &str, model: &str) -> String {
+    format!(
         r#"
 package Test
   class Timed
@@ -47,11 +47,22 @@ package Test
   end Probe;
 end Test;
 "#,
-    );
-    let compiled = rumoca::Compiler::new()
+    )
+}
+
+fn compile(source: &str) -> rumoca::CompilationResult {
+    rumoca::Compiler::new()
         .model("Test.Probe")
-        .compile_str(&source, "native_time_tables.mo")
-        .expect("the native time table constructor binds its handle");
+        .compile_str(source, "native_time_tables.mo")
+        .expect("the native time table constructor binds its handle")
+}
+
+pub(super) fn compile_table(table: &str, model: &str) -> rumoca::CompilationResult {
+    compile(&source(table, model))
+}
+
+fn simulate(table: &str, model: &str) -> SimResult {
+    let compiled = compile_table(table, model);
     simulate_dae_with_diagnostics(
         &compiled.dae,
         &SimOptions {
@@ -93,4 +104,101 @@ fn final_jump_persists_past_the_last_knot() {
     for (t, expected) in [(0.75, 1.0), (1.0, 0.0), (1.25, 0.0), (3.0, 0.0)] {
         assert_eq!(sample(&sim, "u", t), expected, "value at {t}");
     }
+}
+
+#[test]
+fn start_gates_absolute_time_and_shift_offsets_the_interpolation() {
+    let sim = simulate(
+        "[0, 0; 1, 1; 3, 3], 0.5, {2}, 1, 1, 1",
+        "Real y = readValue(handle, 1, time, 10, 10);",
+    );
+    for (t, expected) in [(0.25, 0.0), (0.5, 0.0), (1.5, 0.5), (2.0, 1.0)] {
+        assert_eq!(sample(&sim, "y", t), expected, "value at {t}");
+    }
+}
+
+#[test]
+fn the_event_clock_starts_at_activation_then_follows_shifted_knots() {
+    let sim = simulate("[0, 3; 1, 4; 3, 5], 0.5, {2}, 1, 1, 1", SCHEDULED);
+    for (time, value, next) in [
+        (0.25, 0.0, 0.5),
+        (0.5, 3.0, 1.0),
+        (1.5, 3.5, 2.0),
+        (2.25, 4.125, 4.0),
+    ] {
+        assert_eq!(sample(&sim, "u", time), value, "value at {time}");
+        assert_eq!(sample(&sim, "next", time), next, "event at {time}");
+    }
+}
+
+#[test]
+fn both_wires_retain_the_clock_of_a_shifted_time_table() {
+    use rumoca_eval_solve::model_wire::{deserialize_solve_model, solve_model_wire};
+
+    let compiled = compile_table(
+        "[0, 3; 1, 4; 3, 5], 0.5, {2}, 1, 1, -0.25",
+        "Real y = readValue(handle, 1, time, 10, 10);",
+    );
+    let axis = rumoca_core::TableAxis::Time {
+        start: 0.5,
+        shift: -0.25,
+    };
+    let json = serde_json::to_string(&compiled.dae).unwrap();
+    let mut missing: serde_json::Value = serde_json::from_str(&json).unwrap();
+    missing["external_tables"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("axis");
+    assert!(serde_json::from_value::<rumoca_ir_dae::Dae>(missing).is_err());
+    let dae: rumoca_ir_dae::Dae = serde_json::from_str(&json).unwrap();
+    assert_eq!(dae.external_tables()[0].axis, axis);
+
+    let model = rumoca_sim::lower_dae_for_simulation(&dae, &SimOptions::default()).unwrap();
+    let wire = serde_json::to_string(&solve_model_wire(&model).unwrap()).unwrap();
+    let replay = deserialize_solve_model(&mut serde_json::Deserializer::from_str(&wire)).unwrap();
+    assert_eq!(replay.external_tables.as_slice()[0].axis, axis);
+}
+
+#[test]
+fn the_constructor_abi_determines_both_time_roles() {
+    let renamed = source(
+        "[0, 3; 1, 4], 0.5, {2}, 1, 1, 3",
+        "Real y = readValue(handle, 1, time, 10, 10);",
+    )
+    .replace("startTime", "activation")
+    .replace("shiftTime", "origin");
+    let axis = |text| compile(text).dae.external_tables()[0].axis;
+    assert_eq!(
+        axis(&renamed),
+        rumoca_core::TableAxis::Time {
+            start: 0.5,
+            shift: 3.0
+        }
+    );
+
+    let legacy = renamed
+        .replace("CombiTimeTable_init3(", "CombiTimeTable_init(")
+        .replace(", origin, 1, false, \",\", 0);", ");");
+    assert_eq!(
+        axis(&legacy),
+        rumoca_core::TableAxis::Time {
+            start: 0.5,
+            shift: 0.5
+        }
+    );
+}
+
+#[test]
+fn a_time_constructor_cannot_take_the_plain_1d_operand_layout() {
+    let malformed = source(
+        "[0, 3; 1, 4], 0.5, {2}, 1, 1, 3",
+        "Real y = readValue(handle, 1, time, 10, 10);",
+    )
+    .replace("size(table, 2), startTime,", "size(table, 2),")
+    .replace(", shiftTime, 1, false, \",\", 0);", ");");
+    let error = rumoca::Compiler::new()
+        .model("Test.Probe")
+        .compile_str(&malformed, "missing_time_operands.mo")
+        .expect_err("the columns array cannot serve as startTime");
+    assert!(error.to_string().contains("startTime"), "{error}");
 }

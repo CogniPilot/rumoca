@@ -220,6 +220,7 @@ fn time_table() -> (f64, Vec<rumoca_core::ExternalTableData>) {
             columns: vec![2],
             smoothness: 1,
             extrapolation: 1,
+            axis: rumoca_core::TableAxis::Abscissa,
         }],
     )
 }
@@ -545,6 +546,7 @@ fn eval_row_hydrates_serialized_external_table_data() {
                 columns: vec![2],
                 smoothness: 3,
                 extrapolation: 1,
+                axis: rumoca_core::TableAxis::Abscissa,
             },
         ]),
         ..Default::default()
@@ -647,6 +649,7 @@ fn combi_table_1d_linear_segments_matches_omc_reference_values() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     for (abscissa, expected) in [
         (0.0, 0.0),
@@ -677,6 +680,7 @@ fn combi_time_table_constant_segments_reports_knot_time_events_and_values() {
         columns: vec![2],
         smoothness: 3,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     for (time, expected) in [(0.0, 1.0), (0.5, 1.0), (1.0, 2.0), (1.5, 2.0)] {
         let event = table_next_event(&tables, time);
@@ -765,6 +769,7 @@ fn eval_row_uses_context_external_tables() {
         columns: vec![2],
         smoothness: 3,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
 
     let row = vec![
@@ -926,6 +931,7 @@ fn eval_row_table_lookup_invalid_table_column_metadata_is_error_not_clamped() {
         columns: vec![3],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     let row = vec![
         LinearOp::Const {

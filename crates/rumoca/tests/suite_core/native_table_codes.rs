@@ -265,53 +265,27 @@ fn only_matching_native_interpolation_interfaces_share_a_first_derivative() {
 /// The native lookup reads the time, and the event scheduler reads the
 /// cursors. Force both roles through an initial equation and a later knot.
 fn timed_mode(abscissa: &str) -> Result<rumoca_sim::SimResult, String> {
-    let source = table_model(ORDINALS, "3", "1")
-        .replace("CombiTable1D", "CombiTimeTable")
-        .replace("function value", "pure function value")
-        .replace(
-            "input Real u;",
-            "input Real u; input Real next; input Real previous;",
-        )
-        .replace(
-            "getValue(handle, column, u)",
-            "getValue(handle, column, u, next, previous)",
-        )
-        .replace(
-            "  model M",
+    let model = super::native_time_tables::compile_table(
+        "[0, 0; 1, 1; 2, 4; 3, 9], 0, {2}, 3, 1, 0",
+        &format!(
             r#"
-  pure function knot
-    input Table handle;
-    input Real u;
-    output Real next;
-    external "C" next = ModelicaStandardTables_CombiTimeTable_nextTimeEvent(handle, u);
-  end knot;
-  model M"#,
-        )
-        .replace(
-            "Real y = value(t, 1, time);",
-            &format!(
-                r#"
     type Mode = enumeration(Low, High);
     Mode mode(fixed = false);
     discrete Real cursor(start=0, fixed=true);
-    Real y = value(t, 1, {abscissa}, cursor, pre(cursor));
+    Real y = readValue(handle, 1, {abscissa}, cursor, pre(cursor));
     Real x(start=0, fixed=true);
   initial equation
     mode = if y < 0.5 then Mode.Low else Mode.High;
   equation
     der(x) = if mode == Mode.Low then 1 else -1;
     when {{initial(), time >= pre(cursor)}} then
-      cursor = knot(t, time);
+      cursor = nextEvent(handle, time);
     end when;
     when time >= 1.5 then
       mode = Mode.High;
     end when;"#
-            ),
-        );
-    let model = Compiler::new()
-        .model("P.M")
-        .compile_str(&source, "timed_mode.mo")
-        .expect("a well-typed time table");
+        ),
+    );
     rumoca_sim::simulate_dae_with_diagnostics(
         &model.dae,
         &rumoca_sim::SimOptions {

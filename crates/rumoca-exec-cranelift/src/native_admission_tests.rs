@@ -38,6 +38,7 @@ fn native_table_transaction_data() -> [ExternalTableData; 1] {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }]
 }
 

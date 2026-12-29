@@ -26,3 +26,20 @@ pub(super) fn read_text<'de, D: Deserializer<'de>>(
             serde::de::Error::custom(format!("{what} `{text}` is not a decimal 64-bit number"))
         })
 }
+
+/// The native table handle is a plain u64 in binary formats.
+pub(super) fn serialize<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+    if serializer.is_human_readable() {
+        write_text(*value, serializer)
+    } else {
+        serializer.serialize_u64(*value)
+    }
+}
+
+pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    if deserializer.is_human_readable() {
+        read_text(deserializer, "table id")
+    } else {
+        u64::deserialize(deserializer)
+    }
+}

@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 /// The model schema is distinct from `SOLVE_SCHEMA_VERSION`, which versions
 /// the nested canonical `SolveProblem`. 6 embeds a pure-call table whose
 /// independent invocations write no body (Solve schema 105).
-pub const SOLVE_MODEL_SCHEMA_VERSION: u16 = 6;
+/// 7 carries the activation and shift of each native time table.
+pub const SOLVE_MODEL_SCHEMA_VERSION: u16 = 7;
 
 /// Borrowed canonical construction inputs for one solver model.
 ///

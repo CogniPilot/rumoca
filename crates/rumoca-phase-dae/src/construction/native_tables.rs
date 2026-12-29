@@ -19,7 +19,7 @@ mod derivatives;
 
 pub(super) use derivatives::link_lookup_derivatives;
 
-use rumoca_core::{DefId, Expression, ExternalTableData, Reference, Span, VarName};
+use rumoca_core::{DefId, Expression, ExternalTableData, Reference, Span, TableAxis, VarName};
 use rumoca_eval_flat::constant::{EvalContext, Value, eval_expr};
 use rumoca_ir_dae::NativeTableOperator;
 use rumoca_ir_flat as flat;
@@ -205,6 +205,7 @@ fn build_one_table(
         columns: call.columns()?,
         smoothness: call.enum_code("smoothness", SMOOTHNESS)?,
         extrapolation: call.enum_code("extrapolation", EXTRAPOLATION)?,
+        axis: call.axis()?,
     })
 }
 
@@ -332,6 +333,58 @@ impl ConstructorCall<'_> {
                 "the native table constructor argument `{parameter}` is not parameter-constant"
             ))
         })
+    }
+
+    /// MLS §12.9.8. The external constructor fixes the interpretation of the
+    /// first column. The old init ABI uses the activation time for both roles.
+    fn axis(&self) -> Result<TableAxis, ToDaeError> {
+        let external = self.constructor.external.as_ref().ok_or_else(|| {
+            self.reject("the native table constructor has no external declaration")
+        })?;
+        let Some(version) = external
+            .function_name
+            .as_deref()
+            .and_then(|symbol| symbol.strip_prefix(COMBI_TIME_TABLE_PREFIX))
+        else {
+            return Ok(TableAxis::Abscissa);
+        };
+        let start = self.time_input(external.args.get(5), "startTime")?;
+        let shift = match version {
+            "init" => start,
+            "init2" | "init3" => self.time_input(external.args.get(10), "shiftTime")?,
+            _ => return Err(self.reject("unknown native time table constructor ABI")),
+        };
+        Ok(TableAxis::Time { start, shift })
+    }
+
+    /// Read the ABI operand from its formal declaration or a constant literal.
+    /// The Modelica wrapper may name or order its inputs differently.
+    fn time_input(&self, argument: Option<&Expression>, role: &str) -> Result<f64, ToDaeError> {
+        let invalid = || {
+            self.reject(&format!(
+                "native time table `{role}` requires a finite parameter-constant input or literal"
+            ))
+        };
+        let argument = argument.ok_or_else(invalid)?;
+        let expression = if matches!(argument, Expression::Literal { .. }) {
+            argument
+        } else {
+            let id = super::function_shapes::whole_value_reference(argument)
+                .and_then(Reference::target_def_id)
+                .ok_or_else(invalid)?;
+            let formal = self
+                .constructor
+                .inputs
+                .iter()
+                .find(|input| input.def_id == Some(id))
+                .ok_or_else(invalid)?;
+            self.argument(&formal.name).ok_or_else(invalid)?
+        };
+        eval_expr(expression, self.constants)
+            .ok()
+            .and_then(|value| value.to_real())
+            .filter(|time| time.is_finite())
+            .ok_or_else(invalid)
     }
 
     fn reject_file_table(&self) -> Result<(), ToDaeError> {
@@ -478,6 +531,7 @@ mod tests {
             columns: vec![2],
             smoothness: 1,
             extrapolation: 1,
+            axis: rumoca_core::TableAxis::Abscissa,
         }
     }
 

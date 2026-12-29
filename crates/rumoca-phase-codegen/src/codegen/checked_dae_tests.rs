@@ -36,6 +36,7 @@ fn dae_template_retains_loaded_external_table_descriptors() {
         columns: vec![3, 2],
         smoothness: 1,
         extrapolation: 2,
+        axis: rumoca_core::TableAxis::Abscissa,
     };
     let model = empty_checked_dae().with_external_tables(vec![table]);
     let projected = dae_template_json(&model).expect("table descriptors project");

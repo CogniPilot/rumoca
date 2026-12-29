@@ -105,7 +105,9 @@ impl ShapeEnvironment {
     }
 }
 
-pub(super) fn whole_value_reference(expression: &Expression) -> Option<&rumoca_core::Reference> {
+pub(in crate::construction) fn whole_value_reference(
+    expression: &Expression,
+) -> Option<&rumoca_core::Reference> {
     let Expression::VarRef {
         name, subscripts, ..
     } = expression

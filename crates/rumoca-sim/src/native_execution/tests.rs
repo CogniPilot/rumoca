@@ -76,6 +76,7 @@ fn native_table_with_pure_call_preserves_valid_interpolation() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     for input in [0.0, 0.5, 1.0] {
         let p = [input, 42.0, 1.0];
@@ -148,6 +149,7 @@ fn native_table_mirror_preserves_values_and_source_fault_category() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     let p = [0.5, 42.0, 1.0];
     let mut expected = [0.0];

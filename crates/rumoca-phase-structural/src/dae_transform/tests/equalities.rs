@@ -1379,6 +1379,7 @@ fn structural_reconstruction_preserves_retained_table_resources() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 2,
+        axis: rumoca_core::TableAxis::Abscissa,
     }]);
     let prepared = prepare_for_solve(&model).expect("alias chain rebuilds");
     let transformed = match prepared {

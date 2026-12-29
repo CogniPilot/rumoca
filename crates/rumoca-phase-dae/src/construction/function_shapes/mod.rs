@@ -38,8 +38,8 @@ pub(in crate::construction) use integer_bounds::{
 };
 use rumoca_core::{DefId, ExtentConstraint, FunctionInstanceId, InstanceId};
 use rumoca_eval_flat::constant::{DeferredParameterSource, EvalEnvironment};
-pub(super) use runtime_record_fields::FunctionValueShape;
 use runtime_record_fields::call_result_shape;
+pub(super) use runtime_record_fields::{FunctionValueShape, whole_value_reference};
 pub(super) use shape_integer::evaluate_shape_integer;
 pub(in crate::construction) use specialization_key::{KeyedArgumentReads, non_evaluable_parameter};
 pub(super) use tuple_extents::TupleExtentCheck;
