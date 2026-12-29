@@ -42,8 +42,9 @@ pub struct CudaPairLaunch {
     /// Peel leading pivots when at most this many rows exceed one warp.
     /// Zero keeps all excess rows in the trailing block.
     pub max_peeled_rows: u32,
-    /// Maximum rows owned by one lane per triangular tile. Zero uses
-    /// the fixed strided assignment. Both orders preserve each cell's fold.
+    /// Maximum rows owned by one lane per triangular tile. For systems
+    /// wider than a warp, tiling also folds adjacent equal supports in the
+    /// transpose product. Zero keeps fixed strides and fixed vector owners.
     pub triangle_rows: u32,
     pub mass_product: MassProduct,
     /// Number of contact groups to retain in shared memory for repeated
@@ -252,6 +253,61 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(plan.validate().is_ok(), jacobian_groups <= 32);
+        }
+    }
+
+    fn trace_transpose_warp(trace: &mut [Vec<(usize, u32)>], batch: usize, groups: &[u64]) {
+        let mut starts = 1_u32;
+        for (i, pair) in groups.windows(2).enumerate() {
+            if pair[0] != pair[1] {
+                starts |= 2 << i;
+            }
+        }
+        while starts != 0 {
+            let begin = starts.trailing_zeros() as usize;
+            starts &= starts - 1;
+            let end = groups.len().min(starts.trailing_zeros() as usize);
+            let mut bits = groups[begin];
+            assert!(bits.count_ones() <= 32);
+            for lane in 0..bits.count_ones() {
+                let column = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                trace[column].extend((begin..end).map(|g| (batch * 32 + g, lane)));
+            }
+        }
+    }
+
+    // Trace (contact group, compact column) rather than a rounded sum.
+    // Equal traces prove every operand and its order, including runs
+    // split by a warp boundary and columns absent from intervening groups.
+    fn check_ordered_transpose(masks: &[u64]) {
+        let mut trace = vec![Vec::new(); 41];
+        for (batch, groups) in masks.chunks(32).enumerate() {
+            trace_transpose_warp(&mut trace, batch, groups);
+        }
+        for (column, actual) in trace.iter().enumerate() {
+            let bit = 1_u64 << column;
+            let expected = masks.iter().enumerate().filter_map(|(group, bits)| {
+                (bits & bit != 0).then_some((group, (bits & (bit - 1)).count_ones()))
+            });
+            assert!(expected.eq(actual.iter().copied()), "column {column}");
+        }
+    }
+
+    #[test]
+    fn tiled_transpose_preserves_the_ordered_fold_per_column() {
+        for packed in 0..512 {
+            check_ordered_transpose(&[packed & 7, (packed >> 3) & 7, packed >> 6]);
+        }
+        let full = u64::from(u32::MAX) << 9;
+        let columns = [full, 1 << 40, 0, (1 << 40) | 1, full];
+        for repeat in [1, 2, 3, 7, 31, 32, 33] {
+            let groups: Vec<_> = (0..93)
+                .map(|i| columns[(i / repeat) % columns.len()])
+                .collect();
+            for length in [0, 1, 31, 32, 33, 63, 64, 65, 93] {
+                check_ordered_transpose(&groups[..length]);
+            }
         }
     }
 
