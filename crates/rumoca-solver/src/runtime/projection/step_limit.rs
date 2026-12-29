@@ -7,7 +7,7 @@
 //! line-search counterpart the projection also uses, and section 7.2 is why the
 //! bound is relative to each unknown's own magnitude.
 
-use super::scaling::kernels;
+use crate::numerics::scaling as kernels;
 
 /// Per-iteration bound on how far one unknown may move, as a fraction of its own
 /// magnitude, in the branch-preserving algebraic projection.

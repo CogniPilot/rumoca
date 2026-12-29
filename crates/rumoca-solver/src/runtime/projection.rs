@@ -31,6 +31,7 @@ use rumoca_ir_solve as solve;
 
 use super::fallbacks::ProjectionFallback;
 use super::solve_ops::RuntimeSolveError;
+use crate::numerics::scaled_tolerance;
 pub(crate) use block_jacobian::BlockJacobian;
 #[cfg(test)]
 use block_step::algebraic_step_at_resolution;
@@ -52,7 +53,7 @@ use scaling::{
     OriginRowScales, algebraic_block_measures, algebraic_block_scales, algebraic_plan_row_scales,
     fallback_targets, initial_block_coordinate_scales, initial_block_row_scales,
     initial_residual_scales, model_variable_scale, origin_bounded_residual_converged,
-    scaled_residual_converged, scaled_tolerance,
+    scaled_residual_converged,
 };
 pub(crate) use scaling::{ScaledNewtonSystem, scaled_newton_delta, scaled_newton_delta_with_cache};
 pub(super) use scaling::{jacobian_row_scales, scaled_residual_norm, valid_variable_scale};

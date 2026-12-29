@@ -34,13 +34,14 @@ use rumoca_ir_solve as solve;
 use super::block_step::{TrialMotion, halve, propose_from_saved, trial_coordinate};
 use super::converged_correction::ConvergedCorrection;
 use super::scaling::{
-    ScaledNewtonSystem, jacobian_row_scales, kernels, model_variable_scale, scaled_newton_delta,
+    ScaledNewtonSystem, jacobian_row_scales, model_variable_scale, scaled_newton_delta,
     scaled_residual_converged, scaled_residual_norm,
 };
 use super::{
     ImplicitProjectionModel, KernelAnswer, KernelRequest, ProjectionBlockUpdate, RuntimeSolveError,
     TornBlock, implicit_selected_jacobian_v_rows,
 };
+use crate::numerics::scaling as kernels;
 
 use rumoca_eval_solve::projection_policy::{
     TORN_BACKTRACK_STEPS, TORN_OUTER_MAX_ITERS, TORN_SUFFICIENT_DECREASE,

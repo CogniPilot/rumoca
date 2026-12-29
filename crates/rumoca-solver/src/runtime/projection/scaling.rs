@@ -7,13 +7,10 @@
 //! Equations", SIAM 1996, section 7.2 and the scaled stopping criteria of
 //! section 7.2.1.
 
-// SPEC_0021: Exception - generated operations preserve the Modelica grouping.
-#[allow(clippy::double_parens)]
-#[rustfmt::skip]
-pub(super) mod kernels;
 #[cfg(test)]
 mod origin_bounded_tests;
 
+use crate::numerics::scaling as kernels;
 use rumoca_eval_solve::linalg::DenseMatrix;
 use rumoca_eval_solve::tensor_policy::{LinearSolveKernel, select_linear_solve_kernel};
 use rumoca_ir_solve as solve;
@@ -44,10 +41,6 @@ pub(in crate::runtime) fn scaled_residual_norm(residual: &[f64], scales: &[f64])
         Some((norm, true)) => norm,
         _ => f64::INFINITY,
     }
-}
-
-pub(super) fn scaled_tolerance(tol: f64, scale: f64) -> f64 {
-    kernels::array_tolerance(tol, scale).expect("scalar tolerance")
 }
 
 pub(in crate::runtime) fn valid_variable_scale(scale: f64) -> f64 {

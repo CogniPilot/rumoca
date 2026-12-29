@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+within Rumoca.Tests;
+model RootLocationTests "Continuous extension scan and bounded Illinois refinement"
+  import R = Rumoca.DifferentialEquations.RootLocation;
+  import F = Rumoca.DifferentialEquations.FixedStep;
+  Real schedule, fraction, candidate, light, normal, reduced;
+  Real count, point, bound, least, following;
+  Integer budget;
+  Boolean interior, intervalOK, possible, distinct, agrees;
+equation
+  (schedule,budget) = R.bracket(0,1,0.125,1);
+  fraction = R.crossing(-1,3,1,1);
+  (least,following) = R.earlier(0.125,2,fraction,true);
+  (candidate,interior) = R.trial(0,1,0.125,2,0.25);
+  (light,normal,reduced) = R.narrow(1,1,2,true,true);
+  (count,intervalOK,possible) = R.grid(0,1,0.3);
+  (point,distinct) = R.samplePoint(0,1,0.3,2,4,0.25);
+  (bound,agrees) = R.agreement(2,0,0.125,0.01,0.125);
+  assert(R.resolution(1,0.125,1,0.001) == 0.125 and
+    R.tolerance(F.intervalRoundoff(1,0.01,100),0.01) > 0, "Use the experiment scale");
+  assert(R.located(0,0.125,R.slidingGap(0.5,0.25)), "Check the sliding streak");
+  assert(R.coincides(1,1,0) and R.located(0,0.125,0.125), "Include the exact boundary");
+  assert(schedule == 2 and budget == 4, "Allow one evaluation beyond bisection");
+  assert(fraction == 0.25 and least == 0.125 and following == 0.25, "Prefer the resolved chord");
+  assert(interior and candidate == 0.25 and R.followsChord(0,1,0.25,-1,3,0), "Locate a linear crossing");
+  assert(light == 0.5 and normal == 1 and reduced == 1, "Halve the weight of the held end");
+  assert(R.window(0.25,0.125,0.3125) == 0.3125, "Cap the simultaneous event window");
+  assert(count == 4 and intervalOK and possible and point == 0.5 and distinct, "Respect the largest scan gap");
+  assert(bound == 0.25 and agrees, "Respect the state nominal");
+end RootLocationTests;

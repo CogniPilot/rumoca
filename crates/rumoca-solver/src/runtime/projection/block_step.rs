@@ -2,7 +2,7 @@
 //! step-size rules of its backtracking line search.
 
 use super::RuntimeSolveError;
-use super::scaling::kernels;
+use crate::numerics::scaling as kernels;
 
 /// A complete, finite point is available for evaluation only after a move.
 pub(super) enum TrialMotion<'a> {

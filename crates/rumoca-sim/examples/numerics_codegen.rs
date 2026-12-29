@@ -118,6 +118,7 @@ fn session(root: &Path) -> Session {
         "DifferentialEquations/MethodSelection.mo",
         "DifferentialEquations/PseudoTransient.mo",
         "DifferentialEquations/Continuation.mo",
+        "DifferentialEquations/RootLocation.mo",
         "Tests/package.mo",
         "Tests/ArrayKernelTests.mo",
         "Tests/DormandPrinceTests.mo",
@@ -125,6 +126,7 @@ fn session(root: &Path) -> Session {
         "Tests/BDFTests.mo",
         "Tests/BDFStartupTests.mo",
         "Tests/ContinuationTests.mo",
+        "Tests/RootLocationTests.mo",
         "Tests/AffineEliminationTests.mo",
         "Tests/NewtonScalingTests.mo",
         "Tests/GMRESTests.mo",
@@ -618,7 +620,82 @@ fn checked_array_root(compiler: &mut Session, model: &str) -> rumoca_compile::co
     compiled.flat
 }
 
+fn update_root_location(compiler: &mut Session, root: &Path, write: bool) {
+    let model = checked_array_root(compiler, "Rumoca.Tests.RootLocationTests");
+    for (path, entries) in [
+        (
+            "crates/rumoca-ir-solve/src/fmi/root_location/kernels.rs",
+            &[
+                (
+                    "Rumoca.DifferentialEquations.FixedStep.intervalRoundoff",
+                    "roundoff",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.resolution",
+                    "resolution",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.tolerance",
+                    "tolerance",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.coincides",
+                    "coincides",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.slidingGap",
+                    "sliding_gap",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.bracket",
+                    "bracket",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.located",
+                    "located",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.crossing",
+                    "crossing",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.followsChord",
+                    "follows_chord",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.earlier",
+                    "earlier",
+                ),
+                ("Rumoca.DifferentialEquations.RootLocation.trial", "trial"),
+                ("Rumoca.DifferentialEquations.RootLocation.narrow", "narrow"),
+                ("Rumoca.DifferentialEquations.RootLocation.window", "window"),
+            ][..],
+        ),
+        (
+            "crates/rumoca-solver/src/numerics/root_scan.rs",
+            &[
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.coincides",
+                    "coincides",
+                ),
+                ("Rumoca.DifferentialEquations.RootLocation.grid", "grid"),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.samplePoint",
+                    "sample_point",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.agreement",
+                    "agreement",
+                ),
+            ][..],
+        ),
+    ] {
+        update(&root.join(path), &array_module(&model, entries, &[]), write);
+    }
+}
+
 fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
+    update_root_location(compiler, root, write);
     let dense = checked_array_root(compiler, "Rumoca.Tests.ArrayKernelTests");
     for (path, entries) in [
         (
@@ -701,7 +778,7 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
         ),
         (
             "Rumoca.Tests.NewtonScalingTests",
-            "crates/rumoca-solver/src/runtime/projection/scaling/kernels.rs",
+            "crates/rumoca-solver/src/numerics/scaling.rs",
             NEWTON_SCALING,
             &[],
         ),

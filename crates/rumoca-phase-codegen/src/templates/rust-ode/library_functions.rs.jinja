@@ -85,7 +85,7 @@ v{{ slot }}
 {%- macro intrinsic(op, ty, f, functions) -%}
 {%- set x = expr(op.args[0], f, functions) -%}
 {%- if op.function == "Abs" and ty == "Integer" -%}({{ x }}).checked_abs()?
-{%- elif op.function in ["Abs", "Sqrt", "Floor"] -%}({{ x }}).{{ op.function|lower }}()
+{%- elif op.function in ["Abs", "Sqrt", "Floor", "Ceil"] -%}({{ x }}).{{ op.function|lower }}()
 {%- elif op.function == "Log" -%}({{ x }}).ln()
 {%- elif op.function == "Div" -%}{{ integer_binary(op.function, x, expr(op.args[1], f, functions)) }}
 {%- elif op.function in ["Max", "Min"] -%}

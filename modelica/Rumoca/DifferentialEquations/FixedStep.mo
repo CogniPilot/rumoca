@@ -8,9 +8,17 @@ package FixedStep "Fixed time grids and first-order updates"
     input Real duration;
     output Real resolution;
   algorithm
-    resolution := max(100.0*2.220446049250313e-16*(abs(timePoint)+abs(duration)),
-      2.2250738585072014e-308);
+    resolution := intervalRoundoff(timePoint,duration,100);
   end roundoff;
+
+  function intervalRoundoff "Resolution of a time interval in the plan's rounding units"
+    input Real t;
+    input Real duration;
+    input Real units;
+    output Real margin;
+  algorithm
+    margin := max(units*2.220446049250313e-16*(abs(t)+abs(duration)),2.2250738585072014e-308);
+  end intervalRoundoff;
 
   function bounds "Closed sampling interval including the time resolution"
     input Real first;

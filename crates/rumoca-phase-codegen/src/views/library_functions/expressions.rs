@@ -469,7 +469,7 @@ impl Scope<'_, '_> {
                 }
                 (arg.scalar, vec![arg])
             }
-            (Builtin::Sqrt | Builtin::Log | Builtin::Floor, [x]) => {
+            (Builtin::Sqrt | Builtin::Log | Builtin::Floor | Builtin::Ceil, [x]) => {
                 (Scalar::Real, vec![self.expr(x)?.expect(Scalar::Real, at)?])
             }
             (Builtin::Div, [x, y]) => (

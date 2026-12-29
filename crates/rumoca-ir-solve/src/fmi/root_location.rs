@@ -6,6 +6,10 @@
 //! method, refinement budget, or tie-break.
 
 mod bracket;
+// SPEC_0021: Exception - keep the arithmetic and operator grouping emitted from Modelica.
+#[allow(clippy::double_parens,clippy::assign_op_pattern)]
+#[rustfmt::skip]
+mod kernels;
 mod sliding;
 
 pub use bracket::RootBracket;
@@ -102,29 +106,28 @@ impl RootLocationPlan {
     /// The adjacent-sample bound for an experiment of `experiment_width`.
     #[must_use]
     pub fn scan_resolution(&self, experiment_width: f64) -> f64 {
-        let width = experiment_width.abs();
-        if width.is_finite() && width > 0.0 {
-            (width * self.scan_fraction)
-                .max(f64::MIN_POSITIVE)
-                .min(self.maximum_scan_resolution.unwrap_or(f64::INFINITY))
-        } else {
-            self.fallback_scan_resolution
-        }
+        kernels::array_resolution(
+            experiment_width,
+            self.scan_fraction,
+            self.maximum_scan_resolution.unwrap_or(f64::INFINITY),
+            self.fallback_scan_resolution,
+        )
+        .expect("scalar scan spacing")
     }
 
     /// The roundoff of an accepted interval starting at `current_time` and
     /// lasting `duration`.
     #[must_use]
     pub fn interval_roundoff(&self, current_time: f64, duration: f64) -> f64 {
-        (self.roundoff_epsilons * f64::EPSILON * (current_time.abs() + duration.abs()))
-            .max(f64::MIN_POSITIVE)
+        kernels::array_roundoff(current_time, duration, self.roundoff_epsilons)
+            .expect("scalar roundoff")
     }
 
     /// The location tolerance: the host's roundoff at the start of a scan
     /// interval, never wider than the scan resolution itself.
     #[must_use]
     pub fn location_tolerance(&self, roundoff: f64, scan_resolution: f64) -> f64 {
-        roundoff.min(scan_resolution)
+        kernels::array_tolerance(roundoff, scan_resolution).expect("scalar location tolerance")
     }
 
     /// Whether a root located at `root_time`, in the accepted interval that
@@ -142,7 +145,12 @@ impl RootLocationPlan {
         interval_start: f64,
         duration: f64,
     ) -> bool {
-        (event_time - root_time).abs() <= self.interval_roundoff(interval_start, duration)
+        kernels::array_coincides(
+            root_time,
+            event_time,
+            self.interval_roundoff(interval_start, duration),
+        )
+        .expect("scalar event coordinates")
     }
 
     /// Open the refinement of a domain change observed between `low` (no
@@ -186,7 +194,8 @@ impl RootLocationPlan {
     /// continues its sliding streak, for a scan of `scan_resolution`.
     #[must_use]
     pub fn sliding_gap(&self, scan_resolution: f64) -> f64 {
-        self.sliding_gap_fraction * scan_resolution
+        kernels::array_sliding_gap(self.sliding_gap_fraction, scan_resolution)
+            .expect("scalar sliding gap")
     }
 }
 

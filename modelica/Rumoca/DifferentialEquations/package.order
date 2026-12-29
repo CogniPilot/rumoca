@@ -32,6 +32,7 @@ ExponentialStart
 MethodSelection
 PseudoTransient
 Continuation
+RootLocation
 Rosenbrock2
 implicitFactoredStage
 AdditiveRungeKutta

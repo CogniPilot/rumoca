@@ -19,6 +19,7 @@ DifferenceGridTests
 BDFTests
 BDFStartupTests
 ContinuationTests
+RootLocationTests
 BodyOrientationTests
 DifferentialEquationTests
 PackedLinearAlgebraTests

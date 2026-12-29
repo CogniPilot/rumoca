@@ -24,15 +24,16 @@
 //! the policy, the application, the root-search types, and the scan capability
 //! host-private with no unchecked constructor.
 
+use crate::numerics::root_scan;
 use rumoca_ir_solve::fmi::{RootBracket, RootLocationPlan, SlidingModes};
 
 use super::{
-    integrator::{MeAcceptedStep, MeContinuousPoint, MeStepProposal, accepted_step_roundoff},
+    integrator::{MeAcceptedStep, MeContinuousPoint, MeStepProposal},
     session::{MeSessionError, try_copied, try_filled},
 };
 
 #[cfg(test)]
-use super::integrator::{MeAdvanceRequest, MeStepCandidate};
+use super::integrator::{MeAdvanceRequest, MeStepCandidate, accepted_step_roundoff};
 
 /// FMI 3.0.2's asymmetric event-indicator domains.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,9 +75,10 @@ impl RootLocationTolerance {
     pub(super) fn for_interval(self, plan: &RootLocationPlan, low: f64, high: f64) -> f64 {
         match self {
             Self::Explicit(value) => value,
-            Self::IntervalRoundoff { ceiling } => {
-                plan.location_tolerance(plan.interval_roundoff(low, high - low), ceiling)
-            }
+            Self::IntervalRoundoff { ceiling } => plan.location_tolerance(
+                plan.interval_roundoff(low, crate::fixed_step::duration(low, high)),
+                ceiling,
+            ),
         }
     }
 }
@@ -178,17 +180,6 @@ impl MeRootSearchPolicy {
         &self.nominals
     }
 
-    /// The componentwise state-consistency bound SPEC_0044 §6 fixes:
-    /// `max(abs_tol, rel_tol * max(nominal_i, |x0_i|, |x1_i|))`.
-    ///
-    /// `index` is always inside the proven nominal width, because the policy
-    /// only compares vectors it has already width-checked.
-    fn state_consistency_bound(&self, nominal: f64, x0: f64, x1: f64) -> f64 {
-        let scale = nominal.max(x0.abs()).max(x1.abs());
-        self.state_abs_tolerance
-            .max(self.state_rel_tolerance * scale)
-    }
-
     /// Replace the nominal vector after Event Mode reported changed nominals.
     pub(super) fn with_nominals(&self, nominals: Vec<f64>) -> Result<Self, MeSessionError> {
         let state_count = self.nominals.len();
@@ -232,8 +223,15 @@ impl MeRootSearchPolicy {
                     reason: format!("{label} sampler returned a non-finite state {index}"),
                 });
             }
-            let bound = self.state_consistency_bound(nominal, expected, actual);
-            if (expected - actual).abs() > bound {
+            let (bound, agrees) = root_scan::array_agreement(
+                nominal,
+                expected,
+                actual,
+                self.state_abs_tolerance,
+                self.state_rel_tolerance,
+            )
+            .expect("scalar state agreement");
+            if !agrees {
                 return Err(MeSessionError::Contract {
                     reason: format!(
                         "{label} sampler state {index} is {actual}, but the checked point carries \
@@ -458,8 +456,9 @@ struct ScanGrid {
 
 impl ScanGrid {
     fn new(start: f64, end: f64, resolution: f64) -> Result<Self, MeSessionError> {
-        let width = end - start;
-        if width <= 0.0 || !width.is_finite() {
+        let (requested, valid, representable) =
+            root_scan::array_grid(start, end, resolution).expect("scalar event scan");
+        if !valid {
             return Err(MeSessionError::Contract {
                 reason: format!("a scan grid needs a positive width, got [{start}, {end}]"),
             });
@@ -469,31 +468,12 @@ impl ScanGrid {
             end,
             resolution,
         };
-        let requested = (width / resolution).ceil();
-        // The exact condition, from the counter type: `steps` is indexed as a
-        // `u64` and every index is also used as an `f64` fraction, so the count
-        // must be an integer both types represent exactly. That is `2^53`, the
-        // largest integer with an exact `f64` image — not an approximation of
-        // `u64::MAX`.
-        if !requested.is_finite() || !(1.0..=EXACT_INTEGER_LIMIT).contains(&requested) {
+        if !representable {
             return Err(unrepresentable());
         }
-        // SPEC_0021: Exception - conversion bounds are established by the adjacent invariant.
+        // SPEC_0021: Exception - grid certifies an integral count between 1 and 2^53.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let steps = (requested as u64).max(1);
-        // Every adjacent sampled interval must actually be representable at the
-        // promised width; if the local ULP swallows it, that is a typed
-        // resource failure, never a coarser scan.
-        // SPEC_0021: Exception - conversion bounds are established by the adjacent invariant.
-        #[allow(clippy::cast_precision_loss)]
-        let sub_width = width / (steps as f64);
-        if sub_width <= 0.0
-            || sub_width > resolution + accepted_step_roundoff(start, sub_width)
-            || start + sub_width <= start
-            || end - sub_width >= end
-        {
-            return Err(unrepresentable());
-        }
+        let steps = requested as u64;
         Ok(Self {
             start,
             end,
@@ -514,16 +494,16 @@ impl ScanGrid {
         }
         // SPEC_0021: Exception - conversion bounds are established by the adjacent invariant.
         #[allow(clippy::cast_precision_loss)]
-        let fraction = (step as f64) / (self.steps as f64);
-        let coordinate = self.start + (self.end - self.start) * fraction;
-        // The adjacent width is compared under the same solver-neutral roundoff
-        // policy the accepted-step contract uses, so exact arithmetic on a
-        // representable grid is never mistaken for a weakened resolution.
-        let gap = coordinate - previous;
-        if coordinate <= previous
-            || coordinate >= self.end
-            || gap > self.resolution + accepted_step_roundoff(previous, gap)
-        {
+        let (coordinate, valid) = root_scan::array_sample_point(
+            self.start,
+            self.end,
+            self.resolution,
+            step as f64,
+            self.steps as f64,
+            previous,
+        )
+        .expect("scalar scan coordinate");
+        if !valid {
             return Err(MeSessionError::RootScanUnrepresentable {
                 start: self.start,
                 end: self.end,
@@ -918,12 +898,6 @@ fn refine_earliest<T: RootScanTarget>(
         ),
     })
 }
-
-/// `2^53`: the largest integer whose `f64` image is exact, hence the largest
-/// scan-step count the host can both index as a `u64` and divide as an `f64`
-/// without losing a coordinate. A request beyond it is a typed resource
-/// failure, never a coarser scan.
-const EXACT_INTEGER_LIMIT: f64 = 9_007_199_254_740_992.0;
 
 #[cfg(test)]
 mod tests {

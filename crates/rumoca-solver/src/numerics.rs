@@ -21,3 +21,19 @@ pub(crate) mod difference_grid;
 #[allow(clippy::double_parens, clippy::assign_op_pattern, clippy::too_many_arguments)]
 #[rustfmt::skip]
 pub(crate) mod gmres;
+// SPEC_0021: Exception - preserve Modelica expression grouping in generated code.
+#[allow(clippy::double_parens)]
+#[rustfmt::skip]
+pub(crate) mod root_scan;
+// SPEC_0021: Exception - generated operations preserve the Modelica grouping.
+#[allow(clippy::double_parens)]
+#[rustfmt::skip]
+pub(crate) mod scaling;
+
+pub(crate) fn scaled_tolerance(tol: f64, scale: f64) -> f64 {
+    scaling::array_tolerance(tol, scale).expect("scalar tolerance")
+}
+
+pub(crate) fn coincides(first: f64, second: f64, margin: f64) -> bool {
+    root_scan::array_coincides(first, second, margin).expect("scalar time comparison")
+}
