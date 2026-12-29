@@ -3,8 +3,9 @@
 
 //! Check the G1 and its second free body against recorded contact-start intervals.
 use super::{
-    checked, compile_with_roots, g1,
+    CallPrecision, checked, compile_with_roots, g1,
     g1_deployment::{self, Policy, Program},
+    prepare_resident_target, resident_sources,
 };
 use crate::benchmark_cmd::microduck_cuda::hash;
 use anyhow::{Context, Result, ensure};
@@ -45,9 +46,16 @@ pub(crate) struct Args {
     /// Save all contact witnesses to trade checkpoint memory for less rematerialization.
     #[arg(long, requires = "pullback", conflicts_with = "replay")]
     retain_contacts: bool,
+    /// Cache this many witnesses per tick (default 8). Rebuild overflow in solver order.
+    #[arg(long, requires = "pullback", conflicts_with_all = ["retain_contacts", "replay"],
+        value_parser = clap::value_parser!(u32).range(1..=64))]
+    contact_cache: Option<u32>,
     /// Probe the saved physics step at fixed warm starts with symmetric perturbations.
     #[arg(long, requires = "pullback", conflicts_with = "compile_only")]
     finite_difference: bool,
+    /// Measure foot–floor guard costs on the verified poses without changing solver steps.
+    #[arg(long, conflicts_with = "agibot")]
+    time_guards: bool,
 }
 
 const PAIRS: &str = "4c598ca8244f196a2ea1368eac6be0e1b2c8f7b52deb8a57796a192db9a85195";
@@ -229,6 +237,10 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
                 "--cubin",
             ])
             .args(args.retain_contacts.then_some("-DRMC_RETAIN_CONTACTS=1"))
+            .args(
+                args.contact_cache
+                    .map(|n| format!("-DRMC_CONTACT_CACHE={n}")),
+            )
             .arg(args.output.join("generated").join(binding))
             .arg("-o")
             .arg(cubin),
@@ -238,6 +250,54 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
         start.elapsed().as_secs_f64()
     );
     Ok(())
+}
+
+fn compile_guards(root: &Path, args: &Args, out: &Path, cubin: &Path) -> Result<()> {
+    const BINDING: &str = "g1_floor_guards.cuh";
+    fs::create_dir(out)?;
+    let msl = args.msl.as_deref().context("missing MSL root")?;
+    let (fixture, roots) = sources(root, out, msl, None)?;
+    if roots.first() == Some(&out.join("sources/Rumoca")) {
+        resident_sources::subset(
+            &root.join("modelica/Rumoca"),
+            &roots[0],
+            &[
+                "DifferentialEquations/package.mo",
+                "DifferentialEquations/DenseOutput.mo",
+                "DifferentialEquations/EventSensitivity.mo",
+            ],
+        )?;
+    }
+    let target = out.join("target");
+    prepare_resident_target(
+        root,
+        &fixture,
+        &target,
+        CallPrecision::Binary32Wide,
+        BINDING,
+        &[],
+    )?;
+    let entry = target.join(format!("{BINDING}.jinja"));
+    let body = fs::read_to_string(&entry)?;
+    let ports = fs::read_to_string(fixture.join("first_order/hoi/floor_ports.cuh.jinja"))?;
+    fs::write(
+        entry,
+        format!("{{% set project_primal_calls = true %}}\n{body}\n{ports}"),
+    )?;
+    compile_with_roots(
+        args.compiler.as_deref().context("missing compiler")?,
+        out,
+        &fixture,
+        "G1FootGuards",
+        &roots.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
+    )?;
+    checked(
+        Command::new(&args.nvcc)
+            .args(["-x", "cu", "-arch", &args.arch, "--fmad=false", "--cubin"])
+            .arg(out.join("generated").join(BINDING))
+            .arg("-o")
+            .arg(cubin),
+    )
 }
 
 pub(super) fn check_task(dir: &Path) -> Result<()> {
@@ -287,12 +347,28 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
         );
     }
     ensure!(
-        !args.pullback || args.compile_only || metadata.order == "ordered" || compare_orders,
-        "pullback verification requires a matching ordered capture"
+        !(args.pullback || args.time_guards)
+            || args.compile_only
+            || metadata.order == "ordered"
+            || compare_orders,
+        "pullback and floor timing require a matching ordered capture"
     );
     let cubin = args.output.join("carry.cubin");
+    let guards = args.output.join("guards");
+    let module = guards.join("floor.cubin");
     if !args.replay {
         compile(root, args, &cubin)?;
+        if args.time_guards {
+            compile_guards(root, args, &guards, &module)?;
+        }
+    }
+    let mut options = Vec::new();
+    if args.time_guards {
+        ensure!(
+            module.is_file(),
+            "build the carry module with --time-guards before replay"
+        );
+        options.extend([Path::new("--time-guards"), module.as_path()]);
     }
     if args.compile_only {
         return Ok(());
@@ -316,7 +392,44 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
             .arg(&args.reference)
             .args((metadata.order == "ordered").then_some("--ordered"))
             .args(compare_orders.then_some("--compare-orders"))
+            .args(options)
             .args(args.pullback.then_some("--pullback"))
             .args(args.finite_difference.then_some("--finite-difference")),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Args;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        run: Args,
+    }
+
+    fn parse(flags: &str) -> Result<Args, clap::Error> {
+        let base = "test out ref";
+        Cli::try_parse_from(base.split_whitespace().chain(flags.split_whitespace()))
+            .map(|cli| cli.run)
+    }
+
+    #[test]
+    fn contact_cache_is_a_bounded_pullback_build_choice() -> Result<(), clap::Error> {
+        let build = "--compiler rumoca --msl msl --pullback";
+        assert_eq!(parse(build)?.contact_cache, None);
+        assert!(parse(&format!("{build} --retain-contacts"))?.retain_contacts);
+        for n in [1, 8, 24, 32, 64] {
+            let args = parse(&format!("{build} --contact-cache {n}"))?;
+            assert_eq!(args.contact_cache, Some(n));
+            assert!(!args.retain_contacts);
+        }
+        for extra in ["0", "65", "32 --retain-contacts"] {
+            assert!(parse(&format!("{build} --contact-cache {extra}")).is_err());
+        }
+        assert!(parse("--compiler rumoca --msl msl --contact-cache 32").is_err());
+        assert!(parse("--replay --pullback --contact-cache 32").is_err());
+        Ok(())
+    }
 }

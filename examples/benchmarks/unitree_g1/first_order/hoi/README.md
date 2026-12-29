@@ -526,6 +526,56 @@ the first 17 non-timing rows of the full run. This short check does not
 cover eviction. The replay unit test exercises resets and multiple wraps
 with 3, 8 and 1,000 logical slots.
 
+### End-to-end carry measurements
+
+The following training runs used the same task, seed 0, horizon 64, 600
+updates and one collector per learner. Training time includes the reverse
+sweep, actor and critic fitting, logging and final weight exports. The
+frozen reference is the 2,048-learner run above. Independent scoring used
+the reference evaluator on all six saved averaged actors.
+
+| Implementation | Learners | Training s | Learner steps/s | Successes at 500 | Successes at 600 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| NablaPO on NablaEngine | 2,048 | 809.369 | 97,166 | 255 | 255 |
+| Compact replay with cached products | 2,048 | 704.415 | 111,643 | 255 | 254 |
+| Batched reward gradient and narrower actor pullback | 2,048 | 619.214 | 127,005 | 255 | 254 |
+| Wider deployment before narrowing the actor pullback | 3,840 | 1,052.281 | 140,130 | 215 | 251 |
+
+The narrower pass keeps only the latent columns required by the decoder
+during fitting. The regression still consumes the entire primal input for
+the weight derivative. A frozen policy can retain bfloat16 hidden products
+and binary32 row moments or recompute them. Temporary optimizer storage can
+reuse expired physics checkpoints. Generate fresh modules before testing
+these choices. To reproduce the schedule used for the 619.214 s run, use
+
+```sh
+train_carry "$out/learner-2048" 2048 --checkpoint-span 2 --cache-products
+```
+
+At 2,048 learners, this run completed 78,643,200 transitions at **1.307×**
+the reference rate. The averaged actor at update 500 was written at
+513.134 s. Its final full-clip return at update 600 was 0.96243. All six
+checkpoints, final actor, averaged actor, critic and non-timing metrics were
+byte-identical to the 769.435 s native run. This agreement is between
+Rumoca implementations. The engines do not follow identical learning
+trajectories.
+
+Increasing the batch changes the number of examples seen per update.
+The 3,840-learner run completed 147,456,000 transitions. It reached
+256/256 successes at update 300 and then dropped to 217 and 215 before
+recovering to 251. This is evidence for capacity and throughput, with
+no guarantee of faster or more stable learning. Each number is a single
+run on a shared workstation. Repeat across seeds and alternate engines
+on an idle system before drawing population-level conclusions.
+
+A subsequent Nsight Systems capture of four warm updates with 2,048
+learners attributed 235.4 ms to physics forward and recording, 137.2 ms
+to physics reverse, 229.8 ms to actor fitting, and 43.5 ms to critic
+fitting per update. The actor forward and reverse stages including action
+projection cost 152.9 ms. Task forward, task reverse and the batched reward
+pullback cost 160.3 ms together. Kernel sums exclude setup, idle gaps and
+host work. The full trainer clock above includes the time between kernels.
+
 ### Scheduling diagnostics
 
 Two warmed updates per node-level Nsight Systems trace gave the following
@@ -584,15 +634,53 @@ layout for each workload, using the geometric mean.
 
 | Estimator | Mean absolute percentage error | 95th percentile error | Time above fastest |
 | --- | ---: | ---: | ---: |
-| Parametric | 8.35–8.65% | 29.49–29.58% | 2.60–2.78% |
+| Parametric | 5.27–5.49% | 16.00–17.01% | 1.16–1.28% |
 | Neural | 34.56–34.81% | 83.91–84.59% | 10.70–10.82% |
-| Hybrid | 8.13–8.35% | 27.96–28.43% | 2.05–2.19% |
+| Hybrid | 5.17–5.39% | 15.67–16.51% | 1.13–1.23% |
 
+The updated resource model accounts for multiple strided teams in one
+warp. In [paired tests](../../../compute_identification/protocol.md) the
+hybrid's advantage over the revised parametric model was inconclusive.
 The probes cover regular maps. They do not validate predictions for
 arbitrary Solve IR graphs. The complete carry schedule uses direct
 update timings for each candidate and interpolates across world counts
 when requested. Measure the full graph again after changing the workload
 or hardware.
+
+## Timing foot contact candidates
+
+To measure foot guards without modifying the benchmark trajectory, add
+`--time-guards` to the `cuda-g1-carry --pullback` build. With that build
+available, replay the ordered capture with
+
+```sh
+cargo xtask verify cuda-g1-carry "$out/adjoint" "$out/held" \
+  --replay --pullback --time-guards
+```
+
+[G1FootGuards.mo](../../G1FootGuards.mo) uses the saved poses at 0, 5, 10,
+15 and 20 ms to reconstruct both endpoint heights and vertical velocities
+of 14 foot capsules. Each window has 73,472 endpoint intervals across
+2,624 actions. The diagnostic times a sign test, a Hermite crossing search
+and a search preceded by a Bernstein hull exclusion. The latter two must
+agree on candidates and regular crossings. A separate binary64 check
+evaluates the residual at each reported time.
+
+On the RTX 3090 the median across 41 measurements for the 20 ms window
+was 4.90 µs for signs, 9.22 µs for crossing search and 9.47 µs with the
+exclusion. Reconstructing each endpoint batch from a pose took another
+102–104 µs. The exclusion skipped 70,384 searches. There were 2,962
+candidate intervals including 78 with matching endpoint signs. Five
+candidates were not regular. Across all five windows the largest residual
+was below 0.1 µm.
+
+Comparing the long cubic with the union of the four short sign tests gave
+2,948 positive in both, 74 only in the short tests and 14 only in the
+long cubic. The poses can already include a contact response. This
+retrospective test cannot supply the incoming flow needed for the event
+time derivative. Keep the four physics ticks for the comparison.
+The [isolated contact example](../../../contact_sensitivity) checks
+event-time derivatives separately against an analytical solution.
 
 ## Follow-up work
 

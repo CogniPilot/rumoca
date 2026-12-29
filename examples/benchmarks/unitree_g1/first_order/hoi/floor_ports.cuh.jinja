@@ -1,0 +1,32 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+extern "C" __global__ void floor_endpoints(const float* x, float* gaps, int* status, unsigned n) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const void* inputs[] = {x+i*84};
+    void* outputs[] = {gaps+i*56};
+    status[i] = RMC_GUARD_ENDS(inputs, outputs, nullptr);
+}
+
+extern "C" __global__ void floor_sampled(const float* points, const float* h, float* events, int* status, unsigned n) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const void* inputs[] = {points+2*i, points+2*(n+i), h};
+    void* outputs[] = {events+4*i};
+    status[i] = RMC_GUARD_SAMPLED(inputs, outputs, nullptr);
+    events[4*i+3] = 0;
+}
+
+{% for mode, name, stride in [("CROSSING","crossings",4), ("SCREENED","screened",5)] %}
+extern "C" __global__ void floor_{{ name }}(const float* points, const float* h, float* events, int* status, unsigned n) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const void* inputs[] = {points+2*i, points+2*(n+i), h};
+    bool valid[RMC_GUARD_{{ mode }}_PREDICATES] = {};
+    void* outputs[RMC_GUARD_{{ mode }}_PREDICATES+1] = {events+{{ stride }}*i};
+    for(int j=0;j<RMC_GUARD_{{ mode }}_PREDICATES;++j) outputs[j+1] = valid+j;
+    int rc = RMC_GUARD_{{ mode }}(inputs, outputs, nullptr);
+    for(int j=0;j<RMC_GUARD_{{ mode }}_PREDICATES;++j) rc |= !valid[j];
+    status[i] = rc;
+}
+{% endfor %}

@@ -4,6 +4,7 @@
 //! Compare every possible box slot, including those missing in the reference.
 
 mod carry_interval;
+mod guards;
 pub(super) mod starts;
 pub(super) mod train;
 
@@ -34,6 +35,8 @@ struct Args {
     pullback: bool,
     #[arg(long, requires = "pullback")]
     finite_difference: bool,
+    #[arg(long)]
+    time_guards: Option<PathBuf>,
 }
 
 fn status(driver: &CudaDriver, status: CUdeviceptr, n: usize) -> Result<()> {
@@ -354,7 +357,10 @@ pub(super) fn run(
     } else {
         args.reference.clone()
     };
-    carry_interval::forward::verify(driver, module, &reference, &dir)?;
+    let states = carry_interval::forward::verify(driver, module, &reference, &dir)?;
+    if let Some(path) = &args.time_guards {
+        guards::run(driver, path, &reference, &states)?;
+    }
     if args.pullback {
         carry_interval::gradient::verify(driver, module, &reference, &dir, args.finite_difference)?;
     }

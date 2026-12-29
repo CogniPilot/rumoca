@@ -21,6 +21,9 @@ pub(super) struct Run {
     /// Directory containing the OmniRetarget clip distributed with robot-object.zip.
     #[arg(long)]
     clips: PathBuf,
+    /// BPTT windows per update. Count only learner transitions in throughput.
+    #[arg(long, default_value_t = 2048, value_parser = clap::value_parser!(u32).range(1..))]
+    learners: u32,
     /// Parallel collector lanes. The published setting is 4096.
     #[arg(long, default_value_t = 4096, value_parser = clap::value_parser!(u32).range(1..))]
     collectors: u32,
@@ -195,6 +198,7 @@ impl Run {
         .arg("--set")
         .arg(format!("run.seed={}", self.seed))
         .arg(format!("run.updates={}", self.updates))
+        .arg(format!("learner.num_envs={}", self.learners))
         .arg(format!("learner.collector.envs={}", self.collectors));
         checked(&mut cmd)
     }
@@ -215,12 +219,16 @@ impl Run {
                 && cfg["eval.protocol"] == PROTOCOL
                 && cfg["eval.actor"] == "ema"
                 && cfg["eval.every"] == 100
-                && cfg["learner.num_envs"] == 2048
+                && cfg["learner.num_envs"] == self.learners
+                && cfg["learner.collector.replay_steps"] == 1000
+                && cfg["learner.targets.steps"] == 8
+                && cfg["learner.targets.batch"] == 16384
+                && cfg["learner.targets.windows"] == 1
                 && cfg["learner.window.horizon"] == 64
                 && cfg["learner.collector.envs"] == self.collectors
                 && cfg["run.seed"] == self.seed
                 && cfg["run.updates"] == self.updates,
-            "unexpected carry recipe, seed or collector width"
+            "unexpected carry recipe, seed, learner or collector width"
         );
         let raw = fs::read_to_string(out.join("run.jsonl"))?;
         let metadata: serde_json::Value = serde_json::from_str(&raw)?;
@@ -251,7 +259,7 @@ impl Run {
             "update\ttrain_s\teval_s\tsuccess\tno_fall\tmean_pos_m\tmean_max_deg\tlearner_steps_per_s"
         );
         for (k, s) in eval.results {
-            let rate = f64::from(k) * 2048.0 * 64.0 / s.wall_s;
+            let rate = learner_rate(k, self.learners, s.wall_s);
             println!(
                 "{k}\t{:.3}\t{:.1}\t{:.6}\t{:.6}\t{:.6}\t{:.3}\t{rate:.1}",
                 s.wall_s, s.seconds, s.success, s.no_fall, s.object_err, s.ori_max_deg
@@ -261,9 +269,19 @@ impl Run {
     }
 }
 
+fn learner_rate(update: u32, learners: u32, seconds: f64) -> f64 {
+    f64::from(update) * f64::from(learners) * 64.0 / seconds
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn learner_throughput_tracks_requested_width() {
+        assert_eq!(learner_rate(600, 2048, 768.0), 102400.0);
+        assert_eq!(learner_rate(600, 3072, 768.0), 153600.0);
+    }
 
     #[test]
     fn report_checks_all_milestones_before_printing_a_rate() {
