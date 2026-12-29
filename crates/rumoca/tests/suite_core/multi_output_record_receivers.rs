@@ -70,17 +70,31 @@ fn a_whole_record_receives_a_record_valued_result() {
     assert_eq!(y, 6.0);
 }
 
+/// The type check refuses the receiver by its own type mismatch (ET002), at
+/// the multi-result equation of `Mismatched`.
 #[test]
 fn a_record_of_another_type_cannot_receive_the_result() {
     let error = Compiler::new()
         .model("Mismatched")
         .compile_str(RECORD_RECEIVER, "Mismatched.mo")
         .expect_err("the receiving record has another type than the result");
+    let rendered = format!("{error:?}");
+    assert!(rendered.contains("ET002"), "{rendered}");
     assert!(
-        error
-            .to_string()
-            .contains("distinct resolved type identities"),
-        "{error}"
+        rendered.contains("type mismatch: expected `P.Pose`, found `P.State`"),
+        "{rendered}"
+    );
+    let mismatched = RECORD_RECEIVER
+        .find("model Mismatched")
+        .expect("the Mismatched model");
+    let equation = mismatched
+        + RECORD_RECEIVER[mismatched..]
+            .find("(next, accepted, score) = P.F(u);")
+            .expect("the equation of Mismatched");
+    let line = RECORD_RECEIVER[..equation].lines().count();
+    assert!(
+        rendered.contains(&format!("Mismatched.mo:{line}:")),
+        "the refusal points at the equation on line {line}: {rendered}"
     );
 }
 
