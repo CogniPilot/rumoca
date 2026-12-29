@@ -1,0 +1,25 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation. #}
+{%- set tree_box = true %}
+{%- set emit_pair_kernels = true %}
+{%- set extra_tree_signatures = (extra_tree_signatures|default([])) + [
+  ("LOADRATE", ["real","real","real","real"], [[4],[3],[21],[6]], "real", [6], true),
+  ("SCENEMATERIAL", ["integer","boolean","real"], [[],[],[]], "real", [2], false),
+  ("BOXPOSE", ["real"], [[7]], "real", [12], false),
+  ("BOXCORNER", ["real","integer"], [[10],[]], "real", [13], false),
+  ("CAPSULEPOINTS", ["real","real"], [[8],[10]], "real", [28], false),
+] %}
+{%- if tree_adjoint|default(false) %}
+{%- set extra_tree_signatures = extra_tree_signatures + [
+  ("LOADCOVECTOR", ["real","real","real"], [[4],[21],[9]], "real", [6], true),
+  ("LOADROOT", ["real","real","real","real","real","real","real"], [[34],[34],[4],[3],[6],[6],[6]], "real", [13], true),
+  ("CORNERLOAD", ["real","integer","real"], [[10],[],[13]], "real", [6], false),
+  ("PLACEMENT", ["real"], [[10]], "real", [15], false),
+  ("CAPSULESURFACES", ["real","real"], [[8],[15]], "real", [14], false),
+  ("POSEDIRECTION", ["real","real","integer"], [[8],[15],[]], "real", [23], false),
+  ("SURFACESEED", ["real","real"], [[13],[13]], "real", [7], false),
+  ("SURFACEWORK", ["real","real"], [[7],[7]], "real", [1], false),
+] %}
+{%- set directional_operators = ["CAPSULESURFACES"] %}
+{%- set reverse_operators = reverse_operators + directional_operators %}
+{%- endif %}

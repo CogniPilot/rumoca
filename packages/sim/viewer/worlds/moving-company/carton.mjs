@@ -52,10 +52,10 @@ const printing = `
   }
 `;
 
-function board({kraft,print}) {
+export function board({kraft,print,rows=boxes.length,environment=null}) {
   const mat=new T.MeshPhysicalMaterial({map:kraft,bumpMap:kraft,bumpScale:.00028,
-    roughness:.89,metalness:0,clearcoat:1,clearcoatRoughness:.15,envMapIntensity:.85});
-  mat.defines.PANEL_ROWS=boxes.length.toFixed(1);
+    roughness:.89,metalness:0,clearcoat:1,clearcoatRoughness:.10,envMap:environment,envMapIntensity:.85});
+  mat.defines.PANEL_ROWS=rows.toFixed(1);
   mat.onBeforeCompile=shader=>{
     shader.uniforms.printMap={value:print};
     shader.vertexShader=vary+'attribute float panelIndex; attribute vec4 cartonSpec;\n'+
@@ -63,7 +63,16 @@ function board({kraft,print}) {
     shader.fragmentShader=vary+'uniform sampler2D printMap;\n'+shader.fragmentShader
       .replace('#include <map_fragment>','#include <map_fragment>\n'+printing)
       .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-        roughnessFactor = mix(.89 + .08*diffuseColor.g, .16+.025*weave, tape);`)
+        roughnessFactor = mix(.89 + .08*diffuseColor.g, .18+.03*weave*inkScale, tape);`)
+      .replace('#include <clearcoat_normal_fragment_maps>',`#include <clearcoat_normal_fragment_maps>
+        // Packing film bridges the lid split and wrinkles across the seam.
+        // Filter out ripples when the tape becomes subpixel.
+        float ripple = sin(180.*sheet.y+sin(242.*across));
+        float ridge = exp(-abs(across)*310.);
+        float film = (.00015*ripple+.000035*weave-.00042*ridge)*inkScale;
+        vec2 slope=vec2(dFdx(film),dFdy(film))/max(vec2(.000001),vec2(length(dFdx(sheet)),length(dFdy(sheet))));
+        clearcoatNormal = perturbNormalArb(-vViewPosition,clearcoatNormal,slope,faceDirection);
+        normal=normalize(mix(normal,clearcoatNormal,tape*.82));`)
       .replace('#include <lights_physical_fragment>',`#include <lights_physical_fragment>
         material.clearcoat *= tape;`);
   };

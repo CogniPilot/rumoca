@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+namespace rumoca_pyramid {
+// Each lane owns a fixed slot. An independent checker verifies absence as well
+// as each active witness, without reference-guided selection or compaction.
+extern "C" __global__ void box_witnesses(const float *q,const float *v,const float *u,
+                                         float *boxes,float *witnesses) {
+    constexpr int corners=8, slots=corners+2*geometries;
+    const int lane=threadIdx.x, world=blockIdx.x;
+    __shared__ Tree<RmcExchange> t;
+    __shared__ float box[10];
+    int parent,depth,height;
+    q+=world*positionCount;
+    v+=world*n;
+    u+=world*{{ pair_inputs[3][0] }};
+    float *out=witnesses+world*slots*14;
+    poseSweep(t,q,v,u,parent,depth,height,lane,false);
+    if(height<0 || !locate(t,lane)) {if(!lane) boxes[10*world]=NAN; return;}
+    if(!lane) {
+        auto frame=apply<12,RMC_PYRAMID_BOXPOSE>(t.pose[bodies]);
+        #pragma unroll
+        for(int i=0;i<10;++i) boxes[10*world+i]=box[i]=frame[i];
+    }
+    __syncwarp();
+    if(lane<corners) {
+        const int64_t slot=lane;
+        auto point=apply<13,RMC_PYRAMID_BOXCORNER>(box,&slot);
+        #pragma unroll
+        for(int i=0;i<13;++i) out[14*lane+i]=point[i];
+        out[14*lane+13]=point[12]<0 ? 1+lane : 0;
+    }
+    for(int id=lane;id<geometries;id+=32) {
+        auto pair=apply<28,RMC_PYRAMID_CAPSULEPOINTS>(t.manifold.shapes[id+1].pose,box);
+        #pragma unroll
+        for(int i=0;i<28;++i) out[14*(corners+2*id)+i]=pair[i];
+    }
+}
+
+extern "C" __global__ void scene_contacts(const float *q,const float *v,const float *u,float *rows) {
+    const int lane=threadIdx.x, world=blockIdx.x;
+    __shared__ Tree<RmcExchange> t;
+    int parent,depth,height;
+    q+=world*positionCount;
+    v+=world*n;
+    u+=world*{{ pair_inputs[3][0] }};
+    rows+=world*(1+9*Tree<RmcExchange>::contacts);
+    if(!lane) rows[0]=-1;
+    poseSweep(t,q,v,u,parent,depth,height,lane,true);
+    if(height<0 || !locate(t,lane)) return;
+    if(!lane) locateBox(t.manifold,t.pose[bodies]);
+    __syncwarp();
+    const int ncon=scanPairs(t.manifold,lane,true);
+    if(!lane) rows[0]=ncon;
+    for(int i=lane;i<ncon;i+=32) {
+        const auto& h=t.manifold.points[i];
+        auto *row=rows+1+i*9;
+        row[0]=(h.pair>>16)-1;
+        row[1]=h.endpoint;
+        row[2]=h.geometry[12];
+        #pragma unroll
+        for(int k=0;k<6;++k) row[3+k]=h.geometry[k];
+    }
+}
+
+{% if tree_adjoint|default(false) %}
+// The final Newton residual determines the active edges. Return their
+// individual normal loads for the task to combine. Zero denotes padding
+// and -1 denotes the plane. One warp owns an entire world's contact table.
+extern "C" __global__ void {{ model_name }}_box_loads(
+        const RmcExchange* records, float* rows, const int* status) {
+    const auto& e=records[blockIdx.x];
+    if(status[blockIdx.x]) return;
+    for(int i=threadIdx.x;i<maxHits;i+=32) {
+        float *row=rows+5*(maxHits*blockIdx.x+i);
+        const int g=limitCount(e)+i;
+        const unsigned pair=i<hitCount(e) ? e.witness[g].pair : 0;
+        const bool box=((pair>>8)&255u)==boxId;
+        const int shape=pair&255u;
+        row[0]=box ? (shape ? shape : -1) : 0;
+        #pragma unroll
+        for(int k=0;k<4;++k) {
+            float value=0;
+            if(box && k<e.slot5[g]) {
+                const int r=e.tape.start[g]+k;
+                value=point<RMC_PYRAMID_PENALTY,3>(e.slot7[r],e.tape.residual[r],0.f)[1];
+            }
+            row[k+1]=value;
+        }
+    }
+}
+{% endif %}
+
+// Out-of-band probe of the two factorizations needed by the adjoint.
+// The replay compares these before looking at the resulting gradients.
+extern "C" __global__ void scene_factors(const RmcExchange* records,float* out) {
+    constexpr int capacity=Layout<RmcExchange>::capacity;
+    constexpr int width=2*packed+n+capacity;
+    const auto& e=records[blockIdx.x];
+    auto* dst=out+blockIdx.x*width;
+    for(int j=threadIdx.x;j<packed;j+=32) {
+        dst[j]=e.tape.q[j];
+        dst[packed+n+j]=e.tape.h[j];
+    }
+    for(int j=threadIdx.x;j<n;j+=32) dst[packed+j]=e.advanced[j];
+    for(int j=threadIdx.x;j<capacity;j+=32) dst[2*packed+n+j]=j<e.slot10[0] && e.tape.residual[j]<0;
+}
+}

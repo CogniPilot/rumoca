@@ -246,3 +246,198 @@ end TwoFunctionShapes;
         assert!(calls.references.iter().any(|call| call.as_str() == name));
     }
 }
+
+const CLASS_PACKAGE_READS: &str = r#"
+model Base
+  partial package Parameters
+    constant Integer steps;
+  end Parameters;
+  package Original
+    extends Parameters(steps=10);
+  end Original;
+  replaceable package Config = Original constrainedby Parameters;
+  function iterations
+    input Integer extra;
+    output Integer count;
+  algorithm
+    count := Config.steps + extra;
+  end iterations;
+  input Integer k = 0;
+  output Integer n;
+equation
+  n = iterations(k);
+end Base;
+
+package Selected
+  extends Base.Parameters(steps=5);
+end Selected;
+
+model Middle
+  extends Base;
+end Middle;
+
+model Derived
+  extends Middle(redeclare package Config=Selected);
+end Derived;
+
+model Pair
+  Middle first;
+  Middle second(redeclare package Config=Selected);
+  Derived third;
+end Pair;
+"#;
+
+fn selected_count(model: &flat::Model, reference: &rumoca_core::Reference) -> i64 {
+    use rumoca_core::{Expression, Literal, Statement};
+    let call = reference.resolved_function().expect("resolved function");
+    let function = model
+        .get_function_instance(call.instance_id)
+        .expect("reachable function");
+    assert_eq!(reference.var_name(), &function.name);
+    let [
+        Statement::Assignment {
+            value: Expression::Binary { lhs, .. },
+            ..
+        },
+        ..,
+    ] = function.body.as_slice()
+    else {
+        panic!("expected one addition: {:?}", function.body)
+    };
+    let Expression::Literal {
+        value: Literal::Integer(value),
+        ..
+    } = lhs.as_ref()
+    else {
+        panic!("unfolded read {lhs:?}")
+    };
+    *value
+}
+
+#[test]
+fn inherited_function_reads_the_redeclared_package_constants() {
+    let model = Fixture::prepare(CLASS_PACKAGE_READS, "<inherited-settings>", "Derived")
+        .flatten()
+        .expect("flatten derived model");
+    let mut calls = CallReferences::default();
+    for equation in &model.equations {
+        calls.visit_expression(&equation.residual);
+    }
+    assert_eq!(calls.references.len(), 1);
+    assert_eq!(selected_count(&model, &calls.references[0]), 5);
+}
+
+#[test]
+fn component_functions_use_only_their_own_package_selection() {
+    let model = Fixture::prepare(CLASS_PACKAGE_READS, "<component-settings>", "Pair")
+        .flatten()
+        .expect("flatten component settings");
+    let mut calls = CallReferences::default();
+    for equation in &model.equations {
+        calls.visit_expression(&equation.residual);
+    }
+    let mut counts: Vec<_> = calls
+        .references
+        .iter()
+        .map(|reference| selected_count(&model, reference))
+        .collect();
+    counts.sort_unstable();
+    assert_eq!(counts, [5, 5, 10]);
+    let selected: Vec<_> = calls
+        .references
+        .iter()
+        .filter(|r| selected_count(&model, r) == 5)
+        .map(|r| r.resolved_function().unwrap().instance_id)
+        .collect();
+    assert_eq!(
+        selected[0], selected[1],
+        "identical selections share a specialization"
+    );
+}
+
+#[test]
+fn helper_inherits_only_its_callers_package_slot() {
+    let source = CLASS_PACKAGE_READS
+        .replace(
+            "  input Integer k",
+            r#"
+  function wrapper
+    input Integer arg;
+    output Integer n;
+  algorithm
+    n := iterations(arg) + Base.iterations(arg);
+  end wrapper;
+  input Integer k"#,
+        )
+        .replace("n = iterations(k);", "n = wrapper(k);");
+    let model = Fixture::prepare(&source, "<helper-settings>", "Derived")
+        .flatten()
+        .expect("flatten helper");
+    let mut calls = CallReferences::default();
+    for equation in &model.equations {
+        calls.visit_expression(&equation.residual);
+    }
+    let outer = model
+        .get_function_instance(calls.references[0].resolved_function().unwrap().instance_id)
+        .unwrap();
+    let [rumoca_core::Statement::Assignment { value, .. }] = outer.body.as_slice() else {
+        panic!("missing wrapper")
+    };
+    let mut inner = CallReferences::default();
+    inner.visit_expression(value);
+    assert_eq!(inner.references.len(), 2);
+    assert_eq!(selected_count(&model, &inner.references[0]), 5);
+    assert_eq!(selected_count(&model, &inner.references[1]), 10);
+}
+
+#[test]
+fn explicit_default_is_unaffected_by_a_package_redeclaration() {
+    let source = CLASS_PACKAGE_READS.replace("n = iterations(k);", "n = Base.iterations(k);");
+    let model = Fixture::prepare(&source, "<explicit-settings>", "Derived")
+        .flatten()
+        .expect("flatten explicit call");
+    let mut calls = CallReferences::default();
+    for equation in &model.equations {
+        calls.visit_expression(&equation.residual);
+    }
+    assert_eq!(selected_count(&model, &calls.references[0]), 10);
+}
+
+#[test]
+fn algorithm_tuple_call_selects_the_derived_package() {
+    let source = CLASS_PACKAGE_READS
+        .replace("output Integer count;", "output Integer count, other;")
+        .replace(" + extra;", " + extra;\n    other := extra;")
+        .replace(
+            "  output Integer n;\nequation\n  n = iterations(k);",
+            "  output Integer n, m;\nalgorithm\n  (n, m) := iterations(k);",
+        );
+    let model = Fixture::prepare(&source, "<algorithm-settings>", "Derived")
+        .flatten()
+        .expect("flatten tuple assignment");
+    let [rumoca_core::Statement::FunctionCall { comp, .. }] =
+        model.algorithms[0].statements.as_slice()
+    else {
+        panic!("expected tuple assignment");
+    };
+    assert_eq!(selected_count(&model, comp), 5);
+}
+
+#[test]
+fn clocked_function_reads_the_redeclared_package_constants() {
+    let source = CLASS_PACKAGE_READS.replace(
+        "  n = iterations(k);",
+        "  when Clock(0.01) then\n    n = iterations(sample(k));\n  end when;",
+    );
+    let model = Fixture::prepare(&source, "<clocked-settings>", "Derived")
+        .flatten()
+        .expect("flatten clocked model");
+    let mut calls = CallReferences::default();
+    let flat::WhenEquation::Assign { value, .. } = &model.when_chains[0].first().equations[0]
+    else {
+        panic!("expected clocked assignment")
+    };
+    calls.visit_expression(value);
+    assert_eq!(calls.references.len(), 1);
+    assert_eq!(selected_count(&model, &calls.references[0]), 5);
+}

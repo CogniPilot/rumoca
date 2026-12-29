@@ -14,7 +14,9 @@ pub(crate) mod binned;
 pub(crate) mod counter;
 pub(crate) mod free_prefix;
 mod g1;
+mod g1_carry;
 mod g1_deployment;
+mod g1_hoi;
 mod g1_ppo;
 mod g1_pullback;
 mod machine_code;
@@ -87,6 +89,15 @@ pub(crate) enum CudaCommand {
     /// Replay G1 Modelica forward dynamics against a pinned NablaEngine capture.
     #[command(name = "cuda-g1")]
     G1(g1::Args),
+    /// Check the coupled G1 and free box against a captured NablaPO interval.
+    #[command(name = "cuda-g1-carry", visible_alias = "cuda-carry-physics")]
+    G1Carry(g1_carry::Args),
+    /// Prepare the native G1 pick-up and carry task from the original motion clip.
+    #[command(name = "cuda-g1-hoi", visible_alias = "cuda-carry-prepare")]
+    G1Hoi(g1_hoi::Args),
+    /// Train a new G1 carry policy from the screened native clip.
+    #[command(name = "cuda-g1-train", visible_alias = "cuda-carry-train")]
+    G1Train(g1_hoi::Train),
     /// Check device pullbacks against central differences of the same compiled dynamics operators.
     #[command(name = "cuda-g1-pullback")]
     G1Pullback(Box<g1_pullback::Args>),
@@ -117,6 +128,9 @@ impl CudaCommand {
             Self::Counter(args) => counter::run(root, args),
             Self::Binned(args) => binned::run(root, args),
             Self::G1(args) => g1::run(root, args),
+            Self::G1Carry(args) => g1_carry::run(root, args),
+            Self::G1Hoi(args) => g1_hoi::run(root, args),
+            Self::G1Train(args) => g1_hoi::train(args),
             Self::G1Pullback(args) => g1_pullback::run(root, args),
             Self::ActionTargets(args) => action_targets::run(root, args),
             Self::G1Ppo(args) => g1_ppo::run(root, args),
@@ -395,7 +409,12 @@ fn operator_target(
     let bindings = fs::read_to_string(&entry)?;
     let shared = root.join(NEWTON_TEMPLATES);
     let reduction = fs::read_to_string(shared.join("ordered_reduction.cuh.jinja"))?;
-    let adapter = fs::read_to_string(shared.join(ports))?;
+    let mut adapter = fs::read_to_string(shared.join(ports))?;
+    if ports == "regression_ports.cuh.jinja" {
+        adapter.push_str(&fs::read_to_string(
+            shared.join("normalized_ports.cuh.jinja"),
+        )?);
+    }
     fs::write(entry, format!("{bindings}\n{reduction}\n{adapter}"))?;
     let manifest = target.join("target.toml");
     let mut table: Table = fs::read_to_string(&manifest)?.parse()?;

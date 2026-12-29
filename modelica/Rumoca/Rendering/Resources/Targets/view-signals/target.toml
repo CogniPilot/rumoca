@@ -1,0 +1,16 @@
+version = 1
+name = "view-signals"
+description = "Scalar feedthrough equations for replay and interactive presentation"
+ir = "solve"
+reads = ["solve"]
+execution_mode = "jit"
+deployment_class = "cpu"
+readiness_level = 0
+
+[capabilities]
+exact_algebraic_assignments = true
+scalar_fallback = true
+
+[[files]]
+path = "{{ model_name }}.mjs"
+template = "function.mjs.jinja"

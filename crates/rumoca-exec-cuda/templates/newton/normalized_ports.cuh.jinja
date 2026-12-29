@@ -1,0 +1,188 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation.
+   Row reductions surround the same Modelica operators for actor and critic. #}
+__device__ __forceinline__ void fit_reduce_pair(float a, float b, float* pair) {
+    float x = rmc_block_sum(a);
+    __syncthreads();
+    float y = rmc_block_sum(b);
+    if (!threadIdx.x) { pair[0] = x; pair[1] = y; }
+    __syncthreads();
+}
+
+extern "C" __global__ void fit_hidden(
+    const Packed* product, const float* bias, Packed* next, float* slope, float* z,
+    float* saved, unsigned width, FitState* state) {
+    unsigned row=blockIdx.x, off=row*width;
+    __shared__ float sums[2], stats[3];
+    float a=0, b=0;
+    for (unsigned j=threadIdx.x;j<width;j+=blockDim.x) {
+        float x=__bfloat162float(product[off+j])+bias[j];
+        a+=x;
+        b+=x*x;
+    }
+    fit_reduce_pair(a,b,sums);
+    if (!threadIdx.x) {
+        int64_t n=width;
+        float eps=1.e-5f;
+        const void* in[]={sums,&n,&eps};
+        void* out[]={stats};
+        if (RMC_FIT_MOMENTS(in,out,nullptr)) atomicOr(&state->error,1u);
+        for (int k=0;k<3;++k) saved[3*row+k]=stats[k];
+    }
+    __syncthreads();
+    for (unsigned j=threadIdx.x;j<width;j+=blockDim.x) {
+        unsigned i=off+j;
+        float channel[]={__bfloat162float(product[i])+bias[j],bias[width+j],bias[2*width+j]};
+        float y[3];
+        const void* in[]={channel,stats};
+        void* out[]={y};
+        if (RMC_FIT_SILU(in,out,nullptr) || !isfinite(y[0])) atomicOr(&state->error,2u);
+        next[i]=__float2bfloat16(y[0]);
+        z[i]=y[1];
+        slope[i]=y[2];
+    }
+}
+
+// The linear output seed is FP32, whereas hidden cotangents are GEMM results.
+// Keep the unrounded bias and affine parameter derivatives for the column reduction.
+extern "C" __global__ void fit_hidden_pull(
+    const void* seed, const float* slope, const float* z, const float* stats, const float* bias,
+    Packed* packed, float* dx, float* dy, unsigned width, unsigned stride, unsigned kind,
+    FitState* state) {
+    unsigned row=blockIdx.x, off=row*width;
+    __shared__ float sums[2];
+    float a=0, b=0;
+    for (unsigned j=threadIdx.x;j<width;j+=blockDim.x) {
+        unsigned i=off+j;
+        float g=kind ? __bfloat162float(static_cast<const Packed*>(seed)[row*stride+j])*slope[i]
+                     : static_cast<const float*>(seed)[i];
+        if (kind==1) {
+            dy[i]=g;
+            g*=bias[width+j];
+            a+=g;
+            b+=g*z[i];
+        }
+        dx[i]=g;
+    }
+    if (kind==1) fit_reduce_pair(a,b,sums);
+    for (unsigned j=threadIdx.x;j<width;j+=blockDim.x) {
+        unsigned i=off+j;
+        if (kind==1) {
+            int64_t n=width;
+            float g=dx[i];
+            const void* in[]={&g,z+i,stats+3*row,sums,&n};
+            void* out[]={dx+i};
+            if (RMC_FIT_CENTER(in,out,nullptr)) atomicOr(&state->error,4u);
+        }
+        packed[i]=__float2bfloat16(dx[i]);
+    }
+}
+
+// Warp lanes load adjacent channels. Reduce across row tiles in a second
+// pass so even the narrow output map uses the full grid.
+extern "C" __global__ void fit_channel_pull(
+    const float* dx, const float* dy, const float* z, float* partial,
+    unsigned rows, unsigned width, unsigned kind) {
+    const unsigned warp=threadIdx.x/32, lane=threadIdx.x%32;
+    const unsigned j=blockIdx.x*32+lane;
+    const unsigned channels=kind==1 ? 3 : 1;
+    float sums[3]={};
+    if (j<width) for (unsigned r=blockIdx.y*8+warp;r<rows;r+=8*gridDim.y) {
+        unsigned i=r*width+j;
+        sums[0]+=dx[i];
+        if (kind==1) { sums[1]+=dy[i]*z[i]; sums[2]+=dy[i]; }
+    }
+    __shared__ float block[3][8][32];
+    for (unsigned k=0;k<channels;++k) block[k][warp][lane]=sums[k];
+    __syncthreads();
+    if (warp<channels && j<width) {
+        float v=0;
+        for (unsigned w=0;w<8;++w) v+=block[warp][w][lane];
+        partial[(blockIdx.y*channels+warp)*width+j]=v;
+    }
+}
+extern "C" __global__ void fit_channel_sum(
+    const float* partial, float* grad, unsigned columns, unsigned tiles) {
+    unsigned j=blockIdx.x*blockDim.x+threadIdx.x;
+    if (j>=columns) return;
+    float sum=0;
+    for (unsigned k=0;k<tiles;++k) sum+=partial[k*columns+j];
+    grad[j]=sum;
+}
+
+extern "C" __global__ void fit_slice(
+    const Packed* x, Packed* y, unsigned size, unsigned width, unsigned offset, unsigned extract) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=size) return;
+    unsigned j=i+(i/width+1)*offset;
+    if (extract) y[i]=x[j]; else y[j]=x[i];
+}
+
+// The two look-ahead corrections are shared across all matrices of one update.
+extern "C" __global__ void fit_lookahead(
+    const unsigned* step, float* next, FitState* state) {
+    if (threadIdx.x) return;
+    int64_t t=int64_t(*step)+2;
+    float b1=0.9f, b2=0.95f;
+    const void* in[]={&t,&b1,&b2};
+    void* out[]={next};
+    if (RMC_FIT_CORRECTIONS(in,out,nullptr)) state->error|=8u;
+}
+
+extern "C" __global__ void fit_momentum(
+    const float* grad, float* params, float* m, float* v, float* direction,
+    unsigned n, unsigned matrix, const float* rate, const float* next,
+    float multiplier, unsigned hidden, FitState* state) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=n) return;
+    float g, norm=1.f, limit=0.1f;
+    const void* raw[]={grad+i,&state->squares,&norm,&limit};
+    void* clipped[]={&g};
+    if (RMC_FIT_CLIP(raw,clipped,nullptr)) atomicOr(&state->error,16u);
+    if (i<matrix && hidden) {
+        float beta=0.95f, corr[]={state->correction[1],next[1]}, y[2];
+        const void* in[]={m+i,&g,&beta,corr};
+        void* out[]={y};
+        if (RMC_FIT_MOMENTUM(in,out,nullptr)) atomicOr(&state->error,32u);
+        m[i]=y[0];
+        direction[i]=y[1];
+    } else {
+        float coord[]={params[i],g,m[i],v[i]};
+        float hyper[]={*rate*(i<matrix ? multiplier : 1.f),0.9f,0.95f,1.e-8f};
+        float corr[]={state->correction[0],state->correction[1],next[0]}, y[3];
+        const void* in[]={coord,hyper,corr};
+        void* out[]={y};
+        if (RMC_FIT_NESTEROV(in,out,nullptr) || !isfinite(y[0])) atomicOr(&state->error,64u);
+        params[i]=y[0]; m[i]=y[1]; v[i]=y[2];
+    }
+}
+
+extern "C" __global__ void fit_frobenius(const float* partial, unsigned tiles, float* result) {
+    float x=0;
+    for (unsigned i=threadIdx.x;i<tiles;i+=blockDim.x) x+=partial[i];
+    x=rmc_block_sum(x);
+    if (!threadIdx.x) *result=x;
+}
+
+extern "C" __global__ void fit_polynomial(
+    const float* a, const float* b, float* y, unsigned n, unsigned op,
+    const float* rate, float mult, FitState* state) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=n) return;
+    int64_t mode=op;
+    float c[]={op==3 ? mult*(*rate) : 3.4445f,-4.775f,2.0315f};
+    float x=a[i];
+    const void* in[]={&mode,&x,b+(op==0 ? 0 : i),c};
+    void* out[]={y+i};
+    if (RMC_FIT_ORTHO(in,out,nullptr) || !isfinite(y[i])) atomicOr(&state->error,128u);
+}
+
+extern "C" __global__ void fit_select(const unsigned* draws, unsigned* ids, const float* schedule,
+        float* rates, unsigned count, unsigned steps, const unsigned* step, float head) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    unsigned s=(*step)%steps;
+    if (i<count) ids[i]=draws[s*count+i];
+    if (!i) {rates[0]=schedule[s]; rates[1]=schedule[s]*head;}
+}
+
+extern "C" __global__ void fit_tick(unsigned* step) { if (!threadIdx.x) ++(*step); }

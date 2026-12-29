@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
-  import D = RumPakStd.Entities.UnitreeG1.Data;
+  import D = HingeRig;
   import C = RumPakStd.Entities.UnitreeG1.Contacts;
   import K = Rumoca.MultiBodyLie.FusedKinematics;
   import H = Rumoca.MultiBodyLie.HingeSteps;
@@ -41,11 +41,15 @@ model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
   protected
     Real center[3];
   algorithm
-    center := D.center[i,:];
-    if i == 16 then
-      center := center+offset;
+    if size(Scene.freeBodies,1) > 0 and i > size(D.bodyMass,1) then
+      data := Scene.freeBodies[i-size(D.bodyMass,1),:];
+    else
+      center := D.center[i,:];
+      if i == 16 then
+        center := center+offset;
+      end if;
+      data := cat(1,{D.bodyMass[i]},center,D.principal[i,:],D.inertiaOrientation[i,:]);
     end if;
-    data := cat(1,{D.bodyMass[i]},center,D.principal[i,:],D.inertiaOrientation[i,:]);
   end bodyData;
 
   function jointLaw "Actuator, hinge limit and inertia parameters of one joint"
@@ -56,11 +60,11 @@ model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
   protected
     Real command, demanded, effort, limit[2];
   algorithm
-    command := min(D.controlRange[i,2],max(D.controlRange[i,1],qv[3]));
-    demanded := H.pdDemand(D.kp[i],D.kd[i],qv[1],qv[2],command,affine);
+    command := min(Scene.controlRange[i,2],max(Scene.controlRange[i,1],qv[3]));
+    demanded := H.pdDemand(Scene.kp[i],Scene.kd[i],qv[1],qv[2],command,affine);
     effort := min(D.effortLimit[i],max(-D.effortLimit[i],demanded))-D.damping[i]*qv[2];
     limit := H.limit(qv[1],D.jointRange[i,:]);
-    data := {effort,D.armature[i],limit[1],limit[2],D.hingeInvWeight[i],D.bodyInvWeight[i+1]};
+    data := {effort,Scene.armature[i],limit[1],limit[2],Scene.hingeInvWeight[i],Scene.bodyInvWeight[i+1]};
   end jointLaw;
 
   function jointData
@@ -68,7 +72,7 @@ model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
     input Real qv[3];
     output Real data[6];
   algorithm
-    data := jointLaw(i,qv,false);
+    data := jointLaw(i,qv,Scene.affineDrive);
   end jointData;
 
   function baseAxes
@@ -97,8 +101,8 @@ model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
     input Integer i;
     output Real shape[11];
   algorithm
-    shape := cat(1,{1.0*D.body[i]},D.geomCenter[i,:],D.geomOrientation[i,:],
-      {D.geomHalfLength[i],D.radius[i],D.bodyInvWeight[D.body[i]]});
+    shape := cat(1,{1.0*D.body[i]},D.geomCenter[i,:],Scene.geomOrientation[i,:],
+      {Scene.geomHalfLength[i],D.radius[i],Scene.bodyInvWeight[D.body[i]]});
   end geomData;
 
   function pairData

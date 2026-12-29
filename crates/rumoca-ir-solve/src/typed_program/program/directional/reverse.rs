@@ -997,6 +997,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                     primal,
                     &value_type,
                     provenance,
+                    false,
                 )?;
                 match contribution {
                     Some(contribution) => {
@@ -1289,6 +1290,7 @@ impl<'primal, 'program> ReverseBuilder<'primal, 'program> {
                 primal,
                 &value_type,
                 provenance,
+                false,
             )?;
             if let Some(contribution) = contribution {
                 let contribution = self.zero_guard(contribution, cotangent, provenance)?;

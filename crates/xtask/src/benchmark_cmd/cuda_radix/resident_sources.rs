@@ -252,6 +252,15 @@ pub(in crate::benchmark_cmd) fn local_entry(
             | "G1NewtonCheck.mo"
             | "G1ContactCheck.mo",
         ) => &["DeviceRounding.mo"],
+        Some("G1Carry.mo" | "G1CarryTask.mo") => &[
+            "G1Sensitivity.mo",
+            "G1Tree.mo",
+            "G1Tiles.mo",
+            "G1Split.mo",
+            "DeviceRounding.mo",
+            "G1CarryData.mo",
+            "CarryPayload.mo",
+        ],
         Some("G1Sensitivity.mo") => &["G1Tree.mo", "G1Tiles.mo", "G1Split.mo", "DeviceRounding.mo"],
         Some("G1Tree.mo") => &["G1Tiles.mo", "G1Split.mo", "DeviceRounding.mo"],
         Some("G1Tiles.mo") => &["G1Split.mo", "DeviceRounding.mo"],
@@ -269,12 +278,37 @@ pub(in crate::benchmark_cmd) fn local_entry(
     fs::create_dir(&local)?;
     copy(fixture, &local, Path::new(file))?;
     subset(fixture, &local, siblings)?;
+    if file == "G1Tiles.mo" || siblings.contains(&"G1Tiles.mo") {
+        subset(fixture, &local, &["HingeRig.mo"])?;
+    }
+    if fixture.join("A3CarryPlant.mo").is_file() {
+        subset(fixture, &local, &["A3CarryPlant.mo"])?;
+    } else if siblings.contains(&"G1CarryData.mo") {
+        subset(fixture, &local, &["G1Joystick.mo"])?;
+    }
     Ok(local.join(file))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_carry_entries_include_the_g1_neutral_pose() -> Result<()> {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/benchmarks/unitree_g1");
+        for model in ["G1Carry.mo", "G1CarryTask.mo"] {
+            let output = tempfile::tempdir()?;
+            let entry = local_entry(&fixture.join(model), output.path(), None)?;
+            for dependency in ["HingeRig.mo", "G1CarryData.mo", "G1Joystick.mo"] {
+                assert_eq!(
+                    fs::read(entry.with_file_name(dependency))?,
+                    fs::read(fixture.join(dependency))?
+                );
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn isolated_entry_preserves_siblings_required_by_each_model() -> Result<()> {

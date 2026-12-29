@@ -1223,8 +1223,9 @@ impl ScalarExecutionView<'_> {
 
     /// A located side seeds event iteration; it cannot constrain a relation
     /// whose inputs subsequently move to the opposite side (MLS Appendix B).
-    /// Keep the selection at an exact zero and carry released selections out
-    /// to post-commit canonicalization so they cannot be reintroduced there.
+    /// In particular, a reinit can land exactly on a strict boundary. Match
+    /// the side the component reports there. Only a Previous root has no
+    /// prescribed side at zero and must keep the selection.
     fn release_reversed_relation_overrides<F>(
         &self,
         roots: &[f64],
@@ -1241,9 +1242,16 @@ impl ScalarExecutionView<'_> {
         }
         let before = overrides.len();
         overrides.retain(|(index, selected)| {
-            !include(*index)
-                || roots[*index] == 0.0
-                || relation_memory_value_from_root(roots[*index]) == *selected
+            if !include(*index) {
+                return true;
+            }
+            let root = roots[*index];
+            // Delay indicators follow the typed roots and have no zero domain.
+            let domains = &self.model.problem.events.root_zero_domains;
+            let side = domains.get(*index).map_or(root, |&domain| {
+                crate::runtime::solve_ops::orient_typed_root_zero(root, domain)
+            });
+            side == 0.0 || relation_memory_value_from_root(side) == *selected
         });
         Ok(overrides.len() != before)
     }

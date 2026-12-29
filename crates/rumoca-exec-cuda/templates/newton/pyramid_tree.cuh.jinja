@@ -3,9 +3,34 @@
 // Adapted from the split forward schedule in NablaEngine, Copyright 2026 The NablaEngine Authors.
 // https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py
 namespace rumoca_pyramid {
-constexpr int bodies=n-5;
+constexpr int bodies=treeDofs-5;
+constexpr int allBodies=bodies+roots-1;
+static_assert(allBodies<=32);
+__device__ __forceinline__ int ownerBody(int column) {
+    if constexpr(roots>1) if(column>=treeDofs) return bodies;
+    return max(0,column-5);
+}
+__device__ __forceinline__ int originBody(int column) {
+    return column>=treeDofs ? bodies : 0;
+}
 constexpr int geometries={{ tree_geometries }};
+{% if tree_box|default(false) %}
+constexpr int boxId=geometries+1;
+constexpr int pairs={{ tree_pairs }}+boxId;
+static_assert(boxId<=255);
+{% if "sceneTable" not in solve.layout.shapes or solve.layout.shapes["sceneTable"] != [tree_pairs+tree_geometries+1,3] %}
+{{ fail("A free box requires an ordered sceneTable with one additional pair per robot shape and the floor") }}
+{% endif %}
+{% set begin = solve.layout.bindings["sceneTable"].P.index %}
+{% set values = solve_blocks.lanes.starts.p[begin:begin+3*(tree_pairs+tree_geometries+1)] %}
+__device__ __constant__ ushort3 sceneTable[pairs]={
+{% for row in values|batch(3) %}
+    { {{ row[0]|int }}, {{ row[1]|int }}, {{ row[2]|int }} },
+{% endfor %}
+};
+{% else %}
 constexpr int pairs={{ tree_pairs }};
+{% endif %}
 constexpr int drain={{ pair_launch.queue_batches }}*32;
 static_assert(bodies<=32 && pairs<=32767 && geometries<=255);
 
@@ -21,20 +46,6 @@ __device__ __forceinline__ Vector<count> apply(Args... args) {
     return result;
 }
 
-template<int count, auto owner, int predicates, class... Args>
-__device__ __forceinline__ Vector<count> checked(bool& valid,Args... args) {
-    const void* inputs[] = {args...};
-    Vector<count> result;
-    bool checks[predicates+1] = {};
-    void* outputs[1+predicates] = {result.v};
-    #pragma unroll
-    for (int i=0;i<predicates;++i) outputs[1+i]=&checks[i];
-    valid &= !owner(inputs,outputs,nullptr);
-    #pragma unroll
-    for (int i=0;i<predicates;++i) valid &= checks[i];
-    return result;
-}
-
 struct Shape {
     float pose[9];
     float inverseWeight;
@@ -43,14 +54,14 @@ struct Shape {
 struct Hit {
     float geometry[13];
     unsigned pair;
-{% if tree_adjoint|default(false) %}
+{% if tree_adjoint|default(false) or tree_box|default(false) %}
     unsigned endpoint;
 {% endif %}
 };
 struct Joints {
-    unsigned children[bodies];
-    float motion[bodies][9];
-    float composite[bodies][16];
+    unsigned children[allBodies];
+    float motion[allBodies][9];
+    float composite[allBodies][16];
 };
 struct Smooth {
     float factor[packed],rhs[n];
@@ -58,7 +69,12 @@ struct Smooth {
 };
 template<int contacts>
 struct Manifold {
+{% if tree_box|default(false) %}
+    Shape shapes[geometries+2];
+    float box[10];
+{% else %}
     Shape shapes[geometries+1];
+{% endif %}
     // A new warp can append 32 tickets while drain-1 are still pending.
     // If no complete drain fits, reserve the proven upper bound instead.
     unsigned active[drain && drain+32<pairs ? drain+32 : pairs];
@@ -69,8 +85,8 @@ template<class E>
 struct Tree {
     static constexpr int contacts=Layout<E>::blocks-(bodies-1);
     static_assert(contacts>0);
-    float pose[bodies][7],column[n][6];
-    unsigned ancestry[bodies+1];
+    float pose[allBodies][7],column[n][6];
+    unsigned ancestry[allBodies+1];
     union {
         Joints sweep;
         Smooth system;
@@ -87,7 +103,9 @@ __device__ __forceinline__ int prefix(unsigned set,int lane) {
 
 __device__ __forceinline__ unsigned long long contactSupport(unsigned left,unsigned right) {
     const unsigned path=left^right;
-    return (static_cast<unsigned long long>(path>>1)<<6)|((path&1)?63:0);
+    unsigned long long support=(static_cast<unsigned long long>(path>>1)<<6)|((path&1)?63:0);
+    if constexpr(roots>1) if(path&(1u<<bodies)) support|=63ull<<treeDofs;
+    return support;
 }
 
 __device__ __forceinline__ unsigned ancestorMask(int parent,int& depth,int& height,int lane) {
@@ -113,7 +131,7 @@ __device__ __forceinline__ Vector<6> poseSweep(Tree<E>& t,const float* q,const f
     Vector<6> motor={};
     if (lane>0 && lane<bodies) {
         const float drive[]={q[6+lane],v[5+lane],u[lane-1]};
-{% if tree_adjoint|default(false) %}
+{% if tree_adjoint|default(false) and not tree_box|default(false) %}
         motor=apply<6,RMC_PYRAMID_JOINTLAW>(&index,drive,&affine);
 {% else %}
         motor=apply<6,RMC_PYRAMID_JOINTDATA>(&index,drive);
@@ -126,27 +144,33 @@ __device__ __forceinline__ Vector<6> poseSweep(Tree<E>& t,const float* q,const f
         return motor;
     }
     unsigned ancestry=ancestorMask(parent,depth,height,lane);
-    if(lane < bodies) {
+    if(lane < allBodies) {
+        if(lane>=bodies) {
+            ancestry=1u<<lane;
+            depth=0;
+        }
         t.ancestry[1+lane]=ancestry;
         t.sweep.children[lane]=0;
     }
     bool ok=true;
-    if(!lane) {
-        t.ancestry[0]=0;
-        auto start=checked<16,RMC_PYRAMID_INITIALIZE,RMC_PYRAMID_INITIALIZE_PREDICATES>(ok,q,v);
+    if(!lane) t.ancestry[0]=0;
+    if(!lane || (roots>1 && lane==bodies)) {
+        const int column=lane ? treeDofs : 0;
+        const int position=lane ? treeDofs+1 : 0;
+        auto start=checked<16,RMC_PYRAMID_INITIALIZE,RMC_PYRAMID_INITIALIZE_PREDICATES>(ok,q+position,v+column);
         #pragma unroll
-        for(int j=0;j<7;++j) t.pose[0][j]=start[j];
+        for(int j=0;j<7;++j) t.pose[lane][j]=start[j];
         #pragma unroll
-        for(int j=0;j<9;++j) t.sweep.motion[0][j]=start[j+7];
+        for(int j=0;j<9;++j) t.sweep.motion[lane][j]=start[j+7];
         auto basis=apply<9,RMC_PYRAMID_BASEAXES>(start.v+3);
         #pragma unroll
         for(int i=0;i<3;++i) {
             #pragma unroll
             for(int j=0;j<3;++j) {
-                t.column[i][j]=0;
-                t.column[i][j+3]=i==j ? 1.0f : 0.0f;
-                t.column[3+i][j]=basis[3*i+j];
-                t.column[3+i][j+3]=0;
+                t.column[column+i][j]=0;
+                t.column[column+i][j+3]=i==j ? 1.0f : 0.0f;
+                t.column[column+3+i][j]=basis[3*i+j];
+                t.column[column+3+i][j+3]=0;
             }
         }
     }

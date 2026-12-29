@@ -202,7 +202,7 @@ __device__ __forceinline__ bool move(Layout<E>& s,const E& e,float alpha,int lan
     return reuse;
 }
 
-{% if tree_adjoint|default(false) %}
+{% if (tree_adjoint|default(false) or tree_box|default(false)) %}
 // The active row test belongs to the accepted Newton residual. Recomputing
 // J a - r after convergence may select the other branch near zero.
 template<int rows,int groups>
@@ -218,7 +218,7 @@ struct Factors {
 };
 {% endif %}
 template<class E>
-__device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane{% if tree_adjoint|default(false) %},bool& stable{% endif %}) {
+__device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane{% if (tree_adjoint|default(false) or tree_box|default(false)) %},bool& stable{% endif %}) {
     float cost=start(plan,s,e,warm,lane);
     gradient(s,e,lane);
     const int maxIterations=static_cast<int>(s.parameters[n-3]);
@@ -242,7 +242,7 @@ __device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E
 {% endif %}
         float trial;
         reuse=move<{{ "true" if pair_launch.fuse_update_fold else "false" }}>(s,e,alpha,lane,trial);
-{% if tree_adjoint|default(false) %}
+{% if (tree_adjoint|default(false) or tree_box|default(false)) %}
         stable=reuse;
 {% endif %}
         const float norm=gradient(s,e,lane);
@@ -288,8 +288,8 @@ __device__ __forceinline__ bool configure(Layout<E>& s,const E& e,int lane) {
     return __all_sync(mask,ok);
 }
 
-template<class E{% if tree_adjoint|default(false) %},class Record=typename E::Tape{% endif %}>
-__device__ __forceinline__ int advance(const E& e,const float* q,const float* v,const float* warm,float* result{% if tree_adjoint|default(false) %},float* advanced=nullptr,Record* tape=nullptr{% endif %}) {
+template<class E{% if (tree_adjoint|default(false) or tree_box|default(false)) %},class Record=typename E::Tape{% endif %}>
+__device__ __forceinline__ int advance(const E& e,const float* q,const float* v,const float* warm,float* result{% if (tree_adjoint|default(false) or tree_box|default(false)) %},float* advanced=nullptr,Record* tape=nullptr{% endif %}) {
     auto& s=blockStorage<Layout<E>>();
     const int lane=threadIdx.x & 31;
     if(!configure(s,e,lane)) return 1;
@@ -299,7 +299,7 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
 {% if cached_panels %}
     plan.load(s,lane);
 {% endif %}
-{% if tree_adjoint|default(false) %}
+{% if (tree_adjoint|default(false) or tree_box|default(false)) %}
     bool stable=false;
     int steps=minimize(plan,s,e,warm,lane,stable);
 {% else %}
@@ -308,7 +308,7 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
 {% if pair_launch.uniform_control %}
     if(steps<0) return 1;
 {% endif %}
-{% if tree_adjoint|default(false) %}
+{% if (tree_adjoint|default(false) or tree_box|default(false)) %}
     if(tape) {
         if(!stable) {
             plan.restore(s,lane);
@@ -328,35 +328,61 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
     for(int i=lane+6;i<n;i+=32) s.factor[lower(i,i)]=s.parameters[i-6];
     __syncwarp();
     solve<Layout<E>,false>(lane);
-{% if tree_adjoint|default(false) %}
+{% if (tree_adjoint|default(false) or tree_box|default(false)) %}
     if(tape) for(int j=lane;j<packed;j+=32) tape->q[j]=s.factor[j];
+{% endif %}
+{% if tree_box|default(false) %}
+    bool freeValid=true;
+    if(!lane) {
+        float triangle[21];
+        #pragma unroll
+        for(int i=0;i<6;++i) {
+            #pragma unroll
+            for(int j=0;j<=i;++j) triangle[lower(i,j)]=e.slot0[lower(treeDofs+i,treeDofs+j)];
+        }
+        const auto freeRate=checked<6,RMC_PYRAMID_LOADRATE,RMC_PYRAMID_LOADRATE_PREDICATES>(
+            freeValid,q+treeDofs+4,v+treeDofs+3,triangle,s.momentum+treeDofs);
+        #pragma unroll
+        for(int i=0;i<6;++i) s.direction[treeDofs+i]=freeRate[i];
+    }
+    if(!__all_sync(mask,freeValid)) return 1;
+    __syncwarp();
 {% endif %}
     const float dt=s.parameters[n-6];
     for(int i=lane;i<n;i+=32) {
-{% if tree_adjoint|default(false) %}
+{% if (tree_adjoint|default(false) or tree_box|default(false)) %}
         if(advanced) advanced[i]=s.direction[i];
 {% endif %}
         const float next=inc(dt,s.direction[i],v[i]);
         s.direction[i]=next;
-        result[n+1+i]=next;
-        result[2*n+1+i]=s.x[i];
-        if(i>=6) result[i+1]=inc(dt,next,q[i+1]);
+        result[positionCount+i]=next;
+        result[positionCount+n+i]=s.x[i];
+        if(i>=6 && i<treeDofs) result[i+1]=inc(dt,next,q[i+1]);
     }
     __syncwarp();
     int error=0;
-    if(lane==0) {
-        const void* in[]={q,s.direction};
+    if(lane<roots) {
+        const int column=lane ? treeDofs : 0;
+        const int position=lane ? treeDofs+1 : 0;
+        const void* in[]={q+position,s.direction+column};
         bool assertions[RMC_PYRAMID_BASE_PREDICATES+1]={};
-        void* out[1+RMC_PYRAMID_BASE_PREDICATES]={result};
+        void* out[1+RMC_PYRAMID_BASE_PREDICATES]={result+position};
         #pragma unroll
         for(int i=0;i<RMC_PYRAMID_BASE_PREDICATES;++i) out[1+i]=&assertions[i];
         error=RMC_PYRAMID_BASE(in,out,nullptr);
         #pragma unroll
         for(int i=0;i<RMC_PYRAMID_BASE_PREDICATES;++i) error|=!assertions[i];
-        result[3*n+1]=steps;
-        result[3*n+2]=s.groups-s.limits;
-        result[3*n+3]=s.rows;
     }
+    if(lane==0) {
+        constexpr int stats=positionCount+2*n;
+        result[stats]=steps;
+        result[stats+1]=s.groups-s.limits;
+        result[stats+2]=s.rows;
+{% if tree_box|default(false) %}
+        result[stats+3]=s.limits;
+{% endif %}
+    }
+    if constexpr(roots>1) return __any_sync(mask,error);
     return error;
 }
 }

@@ -28,12 +28,22 @@ struct alignas(16) Packed {
     Counts slot9;
     Rows slot10;
     Limits slot11;
-{% if tree_adjoint|default(false) %}
+{% if (tree_adjoint|default(false) or tree_box|default(false)) %}
     using Tape=Factors<sizeof(W)/sizeof(float),groups>;
     Tape tape;
     Hit witness[groups];
+{% if tree_box|default(false) %}
+    float advanced[n];
+    unsigned char worldBody[groups];
+{% endif %}
 {% endif %}
 };
+{% if tree_box|default(false) %}
+template<class E>
+__device__ __forceinline__ int advanceRecorded(E& e,const float* q,const float* v,const float* warm,float* result) {
+    return advance(e,q,v,warm,result,e.advanced,&e.tape);
+}
+{% endif %}
 // The warp reports one cause before a bad world can affect a batch loss.
 enum AssemblyError {
     InvalidPose=11,InvalidLimits,InvalidGeometry,InvalidManifold,
@@ -79,7 +89,13 @@ __device__ __forceinline__ bool issueContact(Tree<E>& t,E& e,const Hit& h,const 
     auto bits=contactSupport(left,t.ancestry[b.body]);
     if(__popcll(bits)>width) return false;
     e.support[g]=bits;
-{% if tree_adjoint|default(false) %}
+{% if tree_box|default(false) %}
+    // Zero is the fixed world. Keep its other endpoint across the stage
+    // boundary since a forest can have several independent floating bases.
+    static_assert(allBodies<=255);
+    e.worldBody[g]=(a.body==0 || b.body==0) ? a.body+b.body : 0;
+{% endif %}
+{% if (tree_adjoint|default(false) or tree_box|default(false)) %}
     e.witness[g]=h;
 {% endif %}
     e.slot5[g]=pyramid ? 4 : 1;
@@ -121,8 +137,8 @@ __device__ __forceinline__ bool issueContact(Tree<E>& t,E& e,const Hit& h,const 
             if(!bits) break;
 {% endif %}
             bits&=bits-1;
-            const float sign=(left&(1u<<max(0,i-5))) ? -1.0f : 1.0f;
-            const auto j=apply<3,RMC_PYRAMID_JACOBIAN>(t.column[i],t.pose[0],h.geometry,h.geometry+3,&sign);
+            const float sign=(left&(1u<<ownerBody(i))) ? -1.0f : 1.0f;
+            const auto j=apply<3,RMC_PYRAMID_JACOBIAN>(t.column[i],t.pose[originBody(i)],h.geometry,h.geometry+3,&sign);
             #pragma unroll
             for(int d=0;d<3;++d) {
 {% if packet > 1 %}
@@ -183,7 +199,14 @@ __device__ __forceinline__ int constraints(Tree<E>& t,E& e,const float* v,const 
         float mu=0;
         if(c<contacts) {
             const int64_t index=t.manifold.points[c].pair>>16;
+{% if tree_box|default(false) %}
+            const auto pair=sceneTable[index-1];
+            const int64_t source=pair.z;
+            const bool plane=pair.x==0;
+            const auto data=apply<2,RMC_PYRAMID_SCENEMATERIAL>(&source,&plane,friction);
+{% else %}
             const auto data=apply<2,RMC_PYRAMID_CONTACTDATA>(&index,friction);
+{% endif %}
             pyramid=data[0]==3;
             if(pyramid) mu=data[1];
             else valid &= data[0]==1;
@@ -215,7 +238,13 @@ __device__ __forceinline__ int assemble(E& e,const float* q,const float* v,const
     const int limits=issueLimits(e,motor,v,lane);
     if(limits<0) return InvalidLimits;
     if(!locate(t,lane)) return InvalidGeometry;
+{% if tree_box|default(false) %}
+    if(!lane) locateBox(t.manifold,t.pose[bodies]);
+    __syncwarp();
+    const int contacts=scanPairs(t.manifold,lane,true);
+{% else %}
     const int contacts=scanPairs(t.manifold,lane,walking);
+{% endif %}
     if(contacts<0) return InvalidManifold;
     return constraints(t,e,v,friction,limits,contacts,lane);
 }

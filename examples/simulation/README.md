@@ -9,6 +9,7 @@ cargo run -p rumoca --release -- sim -c examples/simulation/rumoca-scenario.ball
 Scenarios:
 
 - `rumoca-scenario.ball.toml`: bouncing ball with a browser results view.
+- `rumoca-scenario.bouncing_ball.toml` plots the ball and its four initial-condition sensitivities.
 - `rumoca-scenario.neural_latent_oscillator.toml`: larger latent Neural ODE with learned decoder.
 - `rumoca-scenario.neural_ode_backprop.toml`: native backpropagation training demonstration.
 - `rumoca-scenario.neural_ode_tensor.toml`: tensor-shaped spiral Neural ODE with matrix-vector layers.

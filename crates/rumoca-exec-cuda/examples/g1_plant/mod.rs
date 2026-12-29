@@ -7,6 +7,7 @@
 //! across several ticks inside one warp.
 pub(crate) mod checkpoint;
 mod pullback;
+mod shape;
 
 use checkpoint::Checkpoint;
 use pullback::Span;
@@ -14,19 +15,20 @@ use rumoca_exec_cuda::{
     CUdeviceptr as Ptr, CUfunction, CUmodule, CudaDriver, CudaGraph, CudaKernelArgument as Arg,
     CudaKernelStage,
 };
+pub(crate) use shape::Scene;
 
 use std::{cell::RefCell, error::Error};
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn Error>>;
-pub(crate) const NQ: usize = 36;
-pub(crate) const NV: usize = 35;
+pub(crate) const NQ: usize = Scene::ROBOT.position();
+pub(crate) const NV: usize = Scene::ROBOT.velocity();
 pub(crate) const NU: usize = 29;
 pub(crate) const BODY_ROWS: usize = NU + 2;
-pub(crate) const OBSERVATION: usize = NQ + 16 * BODY_ROWS;
+pub(crate) const OBSERVATION: usize = Scene::ROBOT.observation();
 pub(crate) const STATE: usize = NQ + NV;
-pub(crate) const DIFF: usize = STATE + NU;
-pub(crate) const INPUT: usize = DIFF + NV + 4;
-pub(crate) const OUTPUT: usize = STATE + NV + 3 + NV;
+pub(crate) const DIFF: usize = Scene::ROBOT.gradient();
+pub(crate) const INPUT: usize = Scene::ROBOT.input();
+pub(crate) const OUTPUT: usize = Scene::ROBOT.output();
 
 #[derive(Clone, Copy)]
 pub(crate) enum Rule {
@@ -41,8 +43,14 @@ struct Layout {
 }
 
 impl Layout {
-    fn load(driver: &CudaDriver, module: CUmodule, worlds: usize, ticks: usize) -> Result<Self> {
-        let (address, len) = driver.module_global(module, "G1Split_interval_layout")?;
+    fn load(
+        driver: &CudaDriver,
+        module: CUmodule,
+        scene: Scene,
+        worlds: usize,
+        ticks: usize,
+    ) -> Result<Self> {
+        let (address, len) = driver.module_global(module, &scene.symbol("interval_layout"))?;
         if !len.is_multiple_of(4) || !(10..=10 + 3 * pullback::MAX_ROWS).contains(&(len / 4)) {
             return Err("invalid sensitivity layout header".into());
         }
@@ -57,11 +65,11 @@ impl Layout {
         if words[..6]
             != [
                 4,
-                INPUT * 4,
-                OUTPUT * 4,
-                STATE * 4,
-                DIFF * 4,
-                OBSERVATION * 4,
+                scene.input() * 4,
+                scene.output() * 4,
+                scene.state() * 4,
+                scene.gradient() * 4,
+                scene.observation() * 4,
             ]
             || words[6..8]
                 .iter()
@@ -136,6 +144,7 @@ pub(crate) struct Observation {
 pub(crate) struct Interval<'d> {
     pub(crate) pool: Pool<'d>,
     module: CUmodule,
+    scene: Scene,
     pub(crate) frames: Vec<Frame>,
     pub(crate) seed: Ptr,
     pub(crate) tail: Ptr,
@@ -173,25 +182,36 @@ impl<'d> Interval<'d> {
         n: usize,
         ticks: usize,
     ) -> Result<Self> {
+        Self::for_scene(driver, module, Scene::ROBOT, n, ticks)
+    }
+
+    pub(crate) fn for_scene(
+        driver: &'d CudaDriver,
+        module: CUmodule,
+        scene: Scene,
+        n: usize,
+        ticks: usize,
+    ) -> Result<Self> {
         if !(1..=1 << 20).contains(&n) || !(1..=1024).contains(&ticks) {
             return Err("invalid interval shape".into());
         }
-        let layout = Layout::load(driver, module, n, ticks)?;
+        let layout = Layout::load(driver, module, scene, n, ticks)?;
         let mut pool = Pool::new(driver, n);
-        let seed = pool.rows(4 * STATE)?;
+        let seed = pool.rows(4 * scene.state())?;
         let status = pool.rows(4)?;
         let dual = pool.rows(layout.dual)?;
         let mut frames = Vec::with_capacity(ticks);
         for _ in 0..ticks {
             frames.push(Frame {
-                x: pool.rows(4 * INPUT)?,
-                z: pool.rows(4 * OUTPUT)?,
-                gradient: pool.rows(4 * DIFF)?,
+                x: pool.rows(4 * scene.input())?,
+                z: pool.rows(4 * scene.output())?,
+                gradient: pool.rows(4 * scene.gradient())?,
             });
         }
         Ok(Self {
             pool,
             module,
+            scene,
             frames,
             seed,
             observation: None,
@@ -206,11 +226,11 @@ impl<'d> Interval<'d> {
     }
 
     pub(crate) fn with_motion(&mut self) -> Result<Ptr> {
-        let cotangent = self.pool.rows(4 * OBSERVATION)?;
+        let cotangent = self.pool.rows(4 * self.scene.observation())?;
         self.observation = Some(Observation {
-            value: self.pool.rows(4 * OBSERVATION)?,
+            value: self.pool.rows(4 * self.scene.observation())?,
             cotangent,
-            combined: self.pool.rows(4 * STATE)?,
+            combined: self.pool.rows(4 * self.scene.state())?,
         });
         Ok(cotangent)
     }
@@ -250,7 +270,7 @@ impl<'d> Interval<'d> {
         checkpoint: Option<Checkpoint>,
     ) -> Result<()> {
         let status = checkpoint.map_or(self.status, |c| c.status);
-        let observation = checkpoint.map(|c| c.observation).or(self.observation);
+        let observation = checkpoint.and_then(|c| c.observation).or(self.observation);
         for i in 0..self.frames.len() {
             let Frame { x, z, .. } = self.frame(i, checkpoint);
             let system = self.exchange(i, checkpoint.map(|c| c.slot))?;
@@ -281,6 +301,22 @@ impl<'d> Interval<'d> {
         Ok(())
     }
 
+    /// Export the active contact rows while the last substep is still live.
+    pub(crate) fn append_box_loads(
+        &self,
+        launches: &mut Vec<Launch>,
+        rows: Ptr,
+        checkpoint: Option<Checkpoint>,
+    ) -> Result<()> {
+        if self.scene.roots() != 2 {
+            return Err("box contacts require a free payload".into());
+        }
+        let end = self.exchange(self.frames.len() - 1, checkpoint.map(|c| c.slot))?;
+        let status = checkpoint.map_or(self.status, |c| c.status);
+        launches.push(Launch::new("box_loads", &[end, rows, status]));
+        Ok(())
+    }
+
     pub(crate) fn append_pullback(
         &self,
         launches: &mut Vec<Launch>,
@@ -289,7 +325,7 @@ impl<'d> Interval<'d> {
     ) -> Result<()> {
         let initial = self.frame(0, checkpoint).x;
         let status = checkpoint.map_or(self.status, |c| c.status);
-        let observation = checkpoint.map(|c| c.observation).or(self.observation);
+        let observation = checkpoint.and_then(|c| c.observation).or(self.observation);
         let checkpoint = checkpoint.map(|c| c.slot);
         let mut seed = self.seed;
         if let Some(o) = observation {
@@ -370,7 +406,7 @@ impl<'d> Interval<'d> {
         let (function, blocks) = match op.task {
             Some(module) => (driver.get_function(module, op.name)?, rows.div_ceil(32)),
             None => (
-                driver.get_function(self.module, &format!("G1Split_{}", op.name))?,
+                driver.get_function(self.module, &self.scene.symbol(op.name))?,
                 rows,
             ),
         };

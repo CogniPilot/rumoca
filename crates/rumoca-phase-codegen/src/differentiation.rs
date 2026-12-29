@@ -63,6 +63,9 @@ impl Costs {
 #[serde(default, deny_unknown_fields)]
 pub struct Policy {
     pub mode: Mode,
+    /// Contract product-rule terms together before the sum in forward sweeps.
+    /// Select this explicitly because it changes floating-point rounding.
+    pub paired_tangents: bool,
     pub max_workspace_bytes: Option<u64>,
     pub costs: Vec<Costs>,
 }

@@ -20,6 +20,8 @@ const EXAMPLES: &[(&str, &str, Option<DemoLibrary>)] = &[
     ("ACA02.mo", "ACA02", Some(DemoLibrary::Rumoca)),
     ("ACA05.mo", "ACA05", None),
     ("Ball.mo", "Ball", None),
+    ("BouncingBall.mo", "BouncingBall.Sensitivities", None),
+    ("BouncingBall.mo", "BouncingBall.Comparison", None),
     ("CantileverBuckling.mo", "CantileverBuckling", None),
     ("Circuit.mo", "Circuit.Test", None),
     ("FmiTensorDecay.mo", "FmiTensorDecay", None),
@@ -106,8 +108,8 @@ fn every_tracked_shared_model_demo_compiles_with_its_authored_defaults() {
         actual, expected,
         "new files require explicit demo expectations"
     );
-    assert_eq!(expected.len(), 18);
-    assert_eq!(EXAMPLES.len(), 20);
+    assert_eq!(expected.len(), 19);
+    assert_eq!(EXAMPLES.len(), 22);
     let mut failures = Vec::new();
     for &(_, name, _) in EXAMPLES {
         match compile(name) {
@@ -199,6 +201,68 @@ fn actual_decay_examples_follow_independent_scalar_and_tensor_exponentials() {
     let (tensor, options) = simulate("FmiTensorDecay", 0.1);
     assert_curve(&tensor, &options, "x[1]", |time| (-0.5 * time).exp());
     assert_curve(&tensor, &options, "x[2]", |time| (-time).exp());
+}
+
+// From rest, the speed at ground level on arc n is e^n w and the total
+// impulse per unit mass is b_n w. Differentiate velocity and energy on that
+// arc independently of the event-time update. Either side of a jump can
+// occur at the same time, so the recorded count selects the arc.
+fn verify_bouncing_ball(result: &SimResult) {
+    let column = |name: &str| {
+        let index = result.names.iter().position(|x| x == name).unwrap();
+        &result.data[index]
+    };
+    let g = 9.81_f64;
+    let e = 0.8_f64;
+    let w = (2.0 * g * 5.0).sqrt();
+    let mut count = 0;
+    for (i, &t) in result.times.iter().enumerate() {
+        let n = column("impacts")[i] as i32;
+        let scale = e.powi(n);
+        let b = (1.0 + e) * (1.0 - scale) / (1.0 - e);
+        let v = b * w - g * t;
+        let close = |name: &str, actual: f64, expected: f64| {
+            assert!(
+                (actual - expected).abs() < 1e-8,
+                "{name} at {t} on arc {n}: {actual}, expected {expected}"
+            );
+        };
+        if n != count {
+            assert_eq!(n, count + 1);
+            close("impact time", t, (b - scale) * w / g);
+            count = n;
+        }
+        for (name, value) in [
+            ("h", ((scale * w).powi(2) - v * v) / (2.0 * g)),
+            ("v", v),
+            ("dh_dh0", scale * scale - v * b / w),
+            ("dv_dh0", b * g / w),
+            ("dh_dv0", -v / g),
+            ("dv_dv0", 1.0),
+            ("dT_dh0", if n == 0 { 0.0 } else { (b - scale) / w }),
+            ("dT_dv0", if n == 0 { 0.0 } else { 1.0 / g }),
+        ] {
+            close(name, column(name)[i], value);
+        }
+    }
+    assert_eq!(count, 7);
+}
+
+#[test]
+fn bouncing_ball_sensitivities_follow_all_seven_impacts() {
+    let (standalone, _) = simulate("BouncingBall.Sensitivities", 7.0);
+    verify_bouncing_ball(&standalone);
+    let (comparison, _) = simulate("BouncingBall.Comparison", 7.0);
+    verify_bouncing_ball(&comparison);
+    assert_eq!(value_after(&comparison, "higher.impacts", 7.0), 6.0);
+    assert_eq!(value_after(&comparison, "faster.impacts", 7.0), 7.0);
+    // At equal impact counts the finite change in launch speed changes
+    // the accumulated impulse through the first impact speed sqrt(w² + Δv²).
+    let delta = 0.1_f64;
+    let w = (2.0 * 9.81_f64 * 5.0).sqrt();
+    let impulse = 1.8 * (1.0 - 0.8_f64.powi(7)) / 0.2;
+    let slope = 1.0 + impulse * delta / (w.hypot(delta) + w);
+    assert!((value_after(&comparison, "fd_v_v0", 7.0) - slope).abs() < 1e-8);
 }
 
 #[test]

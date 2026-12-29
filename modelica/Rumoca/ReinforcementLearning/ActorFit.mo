@@ -92,6 +92,60 @@ package ActorFit "Mirrored action regression for a deterministic policy"
     end if;
   end clip;
 
+  function layerStats "One-pass layer normalization, including the variance clamp"
+    input Real sums[2] "Sum and sum of squares";
+    input Integer width;
+    input Real epsilon;
+    output Real stats[3] "Mean, inverse standard deviation and variance derivative mask";
+  protected
+    Real mu, v;
+  algorithm
+    mu := sums[1]/width;
+    v := sums[2]/width - mu*mu;
+    stats := {mu,1/sqrt(max(v,0)+epsilon),if v > 0 then 1.0 else if v < 0 then 0.0 else 0.5};
+  end layerStats;
+
+  function normalizedSilu "SiLU after channel gain and shift"
+    input Real channel[3] "Preactivation, gain and shift";
+    input Real stats[3];
+    output Real result[3] "Value, normalized channel and SiLU slope";
+  protected
+    Real z, h, s;
+  algorithm
+    z := (channel[1]-stats[1])*stats[2];
+    h := channel[2]*z + channel[3];
+    s := 1/(1+exp(-h));
+    result := {h*s,z,s*(1+h*(1-s))};
+  end normalizedSilu;
+
+  function layerPull "Transpose of layer normalization for one channel"
+    input Real cotangent;
+    input Real normalized;
+    input Real stats[3];
+    input Real sums[2] "Sum of cotangents and their inner product with normalized channels";
+    input Integer width;
+    output Real result;
+  algorithm
+    result := stats[2]*(cotangent-(sums[1]+stats[3]*normalized*sums[2])/width);
+  end layerPull;
+
+  function orthogonalize "Scalar maps around Muon's Newton-Schulz matrix products"
+    input Integer phase;
+    input Real a, b;
+    input Real coefficients[3];
+    output Real y;
+  algorithm
+    if phase == 0 then
+      y := a/(sqrt(b)+1e-8);
+    elseif phase == 1 then
+      y := coefficients[2]*a+coefficients[3]*b;
+    elseif phase == 2 then
+      y := coefficients[1]*a+b;
+    else
+      y := a-coefficients[1]*b;
+    end if;
+  end orthogonalize;
+
   annotation(Documentation(info="<html><p>Use with ActionTargets for first-order
 policy optimization. A batch contains a regression mask and a separate
 symmetry mask. Reflect observations and map the resulting actions back

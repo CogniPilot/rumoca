@@ -27,9 +27,17 @@ package ColumnCholesky "Cholesky with successive fused column updates and recipr
     solution := rhs;
     for j in n:-1:1 loop
       value := solution[j];
-      for k in max(first,j)+1:n loop
-        value := fma(-factor[k,j],solution[k],value);
-      end for;
+      // The wide factorization completes trailing columns in descending
+      // order. A solve that reuses the factor visits them in ascending order.
+      if not reuseOrder and n >= 36 and n <= 48 then
+        for k in n:-1:max(first,j)+1 loop
+          value := fma(-factor[k,j],solution[k],value);
+        end for;
+      else
+        for k in max(first,j)+1:n loop
+          value := fma(-factor[k,j],solution[k],value);
+        end for;
+      end if;
       if reuseOrder then
         // Reuse visits blocks from the bottom up, but columns inside each
         // block from left to right. The two orders round differently.

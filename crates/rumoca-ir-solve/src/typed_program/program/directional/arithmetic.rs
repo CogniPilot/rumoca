@@ -5,6 +5,7 @@ use super::*;
 pub(super) struct DirectionalArithmetic<'builder, 'program> {
     pub(super) builder: &'builder mut TypedProgramBuilder<'program>,
     structural: bool,
+    paired: bool,
 }
 
 impl<'builder, 'program> DirectionalArithmetic<'builder, 'program> {
@@ -12,13 +13,20 @@ impl<'builder, 'program> DirectionalArithmetic<'builder, 'program> {
         Self {
             builder,
             structural: false,
+            paired: false,
         }
+    }
+
+    pub(super) fn with_pairing(mut self, paired: bool) -> Self {
+        self.paired = paired;
+        self
     }
 
     pub(super) fn structural(builder: &'builder mut TypedProgramBuilder<'program>) -> Self {
         Self {
             builder,
             structural: true,
+            paired: false,
         }
     }
 }
@@ -270,7 +278,23 @@ impl<'program> DirectionalArithmetic<'_, 'program> {
                 let partial =
                     self.builder
                         .binary(SolveBinaryOperator::Divide, half, primal, provenance)?;
-                self.scale_by_finite_partial(tangent, partial, zero, provenance)?
+                if self.paired {
+                    let numerator = self.builder.binary(
+                        SolveBinaryOperator::Multiply,
+                        half,
+                        tangent,
+                        provenance,
+                    )?;
+                    let quotient = self.builder.binary(
+                        SolveBinaryOperator::Divide,
+                        numerator,
+                        primal,
+                        provenance,
+                    )?;
+                    self.if_finite(partial, quotient, zero, zero, provenance)?
+                } else {
+                    self.scale_by_finite_partial(tangent, partial, zero, provenance)?
+                }
             }
         };
         Ok(Directional {
@@ -375,6 +399,12 @@ impl<'program> DirectionalArithmetic<'_, 'program> {
                 let right = self.present_term(rhs.tangent, rhs_tangent);
                 self.combine_terms([left, right], operator, zero, provenance)?
             }
+            SolveBinaryOperator::Multiply if self.paired => paired::product(
+                self.builder,
+                [lhs.primal, lhs_tangent],
+                [rhs.primal, rhs_tangent],
+                provenance,
+            )?,
             SolveBinaryOperator::Multiply => {
                 let first = self
                     .present_term(lhs.tangent, lhs_tangent)
@@ -449,6 +479,7 @@ impl<'program> DirectionalArithmetic<'_, 'program> {
         (value_type, zero): (&SolveValueType, ProgramRegister<'program>),
         provenance: Span,
     ) -> Result<ProgramRegister<'program>, SolveProgramConstructionError> {
+        let mut partials = None;
         let left = if !self.structural || lhs.tangent.is_some() {
             let one = self.constant_like(value_type, 1.0, provenance)?;
             let partial =
@@ -471,11 +502,33 @@ impl<'program> DirectionalArithmetic<'_, 'program> {
             let partial =
                 self.builder
                     .binary(SolveBinaryOperator::Divide, negated, square, provenance)?;
+            partials = Some((square, partial));
             Some(self.scale_by_finite_partial(rhs_tangent, partial, zero, provenance)?)
         } else {
             None
         };
-        self.combine_terms([left, right], SolveBinaryOperator::Add, zero, provenance)
+        let separate =
+            self.combine_terms([left, right], SolveBinaryOperator::Add, zero, provenance)?;
+        let Some((square, partial)) = partials.filter(|_| self.paired) else {
+            return Ok(separate);
+        };
+        // (da*b - a*db) / b². Preserve the existing partial-by-partial
+        // convention if b² or a partial falls outside the Real format.
+        let negated = self
+            .builder
+            .unary(SolveUnaryOperator::Negate, rhs_tangent, provenance)?;
+        let top = paired::product(
+            self.builder,
+            [lhs.primal, lhs_tangent],
+            [rhs.primal, negated],
+            provenance,
+        )?;
+        let result = self
+            .builder
+            .binary(SolveBinaryOperator::Divide, top, square, provenance)?;
+        let safe = self.if_finite(result, result, separate, zero, provenance)?;
+        let safe = self.if_finite(square, safe, separate, zero, provenance)?;
+        self.if_finite(partial, safe, separate, zero, provenance)
     }
 
     /// `atan2(l, r)` under the kink rule of `rumoca_eval_solve::reverse`:
@@ -655,12 +708,23 @@ impl<'program> DirectionalArithmetic<'_, 'program> {
         zero: ProgramRegister<'program>,
         provenance: Span,
     ) -> Result<ProgramRegister<'program>, SolveProgramConstructionError> {
+        self.if_finite(value, value, zero, zero, provenance)
+    }
+
+    fn if_finite(
+        &mut self,
+        value: ProgramRegister<'program>,
+        matched: ProgramRegister<'program>,
+        fallback: ProgramRegister<'program>,
+        zero: ProgramRegister<'program>,
+        provenance: Span,
+    ) -> Result<ProgramRegister<'program>, SolveProgramConstructionError> {
         let difference =
             self.builder
                 .binary(SolveBinaryOperator::Subtract, value, value, provenance)?;
         let finite =
             self.builder
                 .compare(SolveCompareOperator::Equal, difference, zero, provenance)?;
-        self.builder.select(finite, value, zero, provenance)
+        self.builder.select(finite, matched, fallback, provenance)
     }
 }

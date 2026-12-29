@@ -1,3 +1,4 @@
+import {mountTraining} from './training.mjs';
 const $ = id => document.getElementById(id);
 const dialog = document.querySelector('dialog');
 const element = (tag,text,cls) => Object.assign(document.createElement(tag),{textContent:text || '',className:cls || ''});
@@ -37,6 +38,7 @@ function details(item) {
     const li = element('li'); li.append(a); links.append(li);
   }
   body.append(links); dialog.showModal();
+  void mountTraining(body,item);
 }
 function render(){
   const search = $('search').value.trim().toLowerCase();

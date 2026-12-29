@@ -1,0 +1,7 @@
+# Keep the large observation and distance pullbacks in separate device functions.
+# Verify the applied actions in the observation row after changing this policy.
+[cuda_maps]
+min_points = 0
+
+[cuda_maps.pair]
+inline_calls = false

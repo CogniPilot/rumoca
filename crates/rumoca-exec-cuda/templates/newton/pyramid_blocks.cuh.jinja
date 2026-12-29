@@ -306,9 +306,17 @@ __device__ __forceinline__ void hessian(Layout<E>& s,const E& e,int lane) {
         for(int base=s.limits;sharedDecision(base<s.groups);base+=32) {
             if(!pass || sharedDecision(s.groups-s.limits>32)) partials<true>(s,e,lane,base);
             const int g=base+lane;
+{% if tree_box|default(false) %}
+            // Forest order (NablaEngine forest_engine.step): group world
+            // contacts by moving body, then accumulate body pairs singly.
+            const unsigned body=g<s.groups ? e.worldBody[g] : 0;
+            const bool live=g<s.groups && s.sums[lane][0]>0 && (body!=0)==(pass==0);
+            const unsigned matches=pass ? (1u<<lane) : __match_any_sync(mask,body);
+{% else %}
             const auto bits = g<s.groups ? s.maskAt(e,g) : 0ull;
             const bool live = g<s.groups && s.sums[lane][0]>0 && (bits&1ull)==1-pass;
             const unsigned matches = pass ? (1u<<lane) : __match_any_sync(mask,bits);
+{% endif %}
             unsigned pending=__ballot_sync(mask,live);
             while(sharedDecision(pending!=0)) {
                 const unsigned next=__shfl_sync(mask,matches,__ffs(pending)-1);

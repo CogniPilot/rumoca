@@ -897,7 +897,8 @@ fn ev_relation_refresh(
     let roots = ev_roots(time, y, p)?;
     let mut changed = events.overrides.retain(|root, value| {
         let include = !algebraic_only || ROOT_ALGEBRAIC[root];
-        !include || roots[root] == 0.0 || ev_memory_value(roots[root]) == value
+        let side = ev_orient_root(roots[root], ROOT_ZERO[root]);
+        !include || side == 0.0 || ev_memory_value(side) == value
     });
     for root in 0..N_ROOTS {
         let Some(memory) = ROOT_MEMORY[root] else {
@@ -926,7 +927,8 @@ fn ev_frozen_relation_refresh(
     }
     let roots = ev_roots(time, y, p)?;
     let mut changed = events.overrides.retain(|root, value| {
-        !FROZEN_REFRESH_ROOTS.contains(&root) || roots[root] == 0.0 || ev_memory_value(roots[root]) == value
+        let side = ev_orient_root(roots[root], ROOT_ZERO[root]);
+        !FROZEN_REFRESH_ROOTS.contains(&root) || side == 0.0 || ev_memory_value(side) == value
     });
     for &root in FROZEN_REFRESH_ROOTS {
         let Some(memory) = ROOT_MEMORY[root] else {

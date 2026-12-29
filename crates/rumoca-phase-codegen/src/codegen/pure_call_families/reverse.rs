@@ -63,7 +63,13 @@ fn product_entry(
                 let mut entry = entry_json(owner, &forward, budget)?;
                 entry["ad_mode"] = "forward".into();
                 entry["ad_sweeps"] = plan.sweeps.into();
-                entry["directions"] = Json::Array(directions(table, id, budget, &mut entry)?);
+                entry["directions"] = Json::Array(directions(
+                    table,
+                    id,
+                    budget,
+                    &mut entry,
+                    choice.paired_tangents(),
+                )?);
                 return Ok(Value::from_serialize(entry));
             }
             // A directional site alone does not prove a complete pullback
@@ -110,6 +116,7 @@ fn directions(
     root: u32,
     budget: u64,
     product: &mut Json,
+    paired: bool,
 ) -> Result<Vec<Json>, CodegenError> {
     let mut pending = BTreeSet::new();
     let mut linked = BTreeMap::new();
@@ -131,8 +138,18 @@ fn directions(
         let tangent = owner
             .directional()
             .ok_or_else(|| CodegenError::template("missing checked directional callee"))?;
-        prepare_typed_body(tangent.body(), budget)?;
-        let mut entry = owner_entry_json(owner, true, tangent.body())?;
+        let scheduled;
+        let body = if paired {
+            scheduled = table
+                .paired_directional_body(owner.id())
+                .map_err(|error| CodegenError::template(error.to_string()))?
+                .ok_or_else(|| CodegenError::template("missing checked paired directional body"))?;
+            &scheduled
+        } else {
+            tangent.body()
+        };
+        prepare_typed_body(body, budget)?;
+        let mut entry = owner_entry_json(owner, true, body)?;
         entry["typed_only"] = true.into();
         rename_calls(&mut entry, &mut |callee| {
             if callee >= index {

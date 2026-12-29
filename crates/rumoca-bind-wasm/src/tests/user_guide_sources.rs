@@ -259,7 +259,7 @@ fn user_guide_scenarios_match_browser_roster() {
         .iter()
         .filter_map(GuideFence::scenario_path)
         .collect();
-    assert_eq!(scenarios.len(), 24);
+    assert_eq!(scenarios.len(), 25);
     let issued: Vec<PathBuf> =
         serde_json::from_str(
             &std::fs::read_to_string(repository_root().join(
@@ -275,7 +275,7 @@ fn user_guide_scenarios_match_browser_roster() {
         .filter(|path| path.starts_with("examples"))
         .cloned()
         .collect();
-    assert_eq!(actual.len(), 18);
+    assert_eq!(actual.len(), 19);
     assert_eq!(
         scenarios
             .iter()
@@ -305,12 +305,12 @@ fn user_guide_fence_inventory_preserves_every_embedded_source() {
     let fences = guide_fences();
     assert_eq!(
         fences.len(),
-        61,
+        63,
         "review changes to embedded examples explicitly"
     );
     assert_eq!(
         fences.iter().filter(|f| f.model_name().is_some()).count(),
-        24
+        25
     );
     assert_eq!(fences.iter().filter(|f| f.has_flag("fragment")).count(), 13);
     let contexts: std::collections::BTreeSet<_> = fences

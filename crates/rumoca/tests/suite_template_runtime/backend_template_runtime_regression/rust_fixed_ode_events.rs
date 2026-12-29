@@ -387,6 +387,22 @@ fn bounces(rows: &[Row]) -> usize {
         .count()
 }
 
+/// A strict crossing becomes false at the exact height restored by reinit.
+/// Each subsequent impact must see a fresh edge, even with no other events.
+#[test]
+fn rust_fixed_ode_events_rearm_strict_crossings_after_reinit() {
+    let source = BALL.replace("h <= 0 then", "h < 0 then\n    reinit(h, 0);");
+    let result = compiled("Ball", &source);
+    let run = ball_run("Bracketed", 0.01, 200);
+    let rows = simulate_generated(&result, &run).expect("the ball runs");
+    let (h, v, impacts) = ball_exact(2.0);
+    assert!(impacts > 1);
+    assert_eq!(bounces(&rows), impacts);
+    let last = rows.last().expect("rows");
+    assert!((last.values[0] - h).abs() < 1e-9);
+    assert!((last.values[1] - v).abs() < 1e-9);
+}
+
 /// RK4 and its Hermite interpolant are exact for the ball's quadratic flight,
 /// so a bracketed impact is exact to roundoff and so is every later state;
 /// a step-end impact is late by up to a step.

@@ -4,9 +4,9 @@
 //! Fixed-clip control for the G1 pick-up and carry benchmark.
 
 use super::checked;
+use crate::benchmark_cmd::g1_motion::{self, CLIP, INPUT_SHA};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -14,8 +14,6 @@ use std::{
     process::Command,
 };
 
-const CLIP: &str = "sub12_largebox_036_original";
-const INPUT_SHA: &str = "e025219a51f8b468cd1f21470cbc737fbde59b656296f192a8e8741a581655ed";
 const PROTOCOL: &str = "hoi_box_nominal";
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
@@ -30,6 +28,18 @@ pub(super) struct Run {
     updates: u32,
     #[arg(long, default_value_t = 0)]
     seed: u32,
+    /// Replay the final actor from a completed run. Supply the Rumoca CLI executable.
+    #[arg(long, value_name = "RUMOCA")]
+    pub(super) replay_with: Option<PathBuf>,
+    /// Compare native flat EMA weights with the same upstream full-clip evaluator.
+    #[arg(long, num_args=1.., conflicts_with="replay_with", value_name="EMA_F32")]
+    pub(super) score_native: Vec<PathBuf>,
+    /// Save held control inputs and the per-tick dynamics and gradients of four evaluation lanes.
+    #[arg(long, requires = "replay_with", value_name = "DIR")]
+    capture_dynamics: Option<PathBuf>,
+    /// Also run the same held inputs through NablaEngine’s sorted box-contact deployment.
+    #[arg(long, requires = "capture_dynamics")]
+    also_ordered: bool,
 }
 
 #[derive(Deserialize)]
@@ -77,27 +87,115 @@ impl Evaluation {
 }
 
 impl Run {
-    pub(super) fn invoke(&self, mut cmd: Command, dir: &Path, out: &Path) -> Result<()> {
+    fn prepare(&self, cmd: &mut Command, dir: &Path) -> Result<()> {
         let clips = self.clips.canonicalize()?;
-        let clip = fs::read(clips.join(format!("{CLIP}.npz")))?;
-        ensure!(
-            format!("{:x}", Sha256::digest(clip)) == INPUT_SHA,
-            "wrong OmniRetarget clip"
-        );
+        g1_motion::open(&clips)?;
         cmd.env("PYTHONPATH", dir.join("src"))
             .env("OMNIRETARGET_DIR", clips)
             .env("DK_ENGINE", "forest")
-            .args([
-                "-m",
-                "nablapo.cli.train",
-                "configs/demos/hoi_box.toml",
-                "--out",
-            ])
+            .env("DK_DEFER_BOX", "0");
+        Ok(())
+    }
+
+    pub(super) fn score(&self, mut cmd: Command, dir: &Path, out: &Path) -> Result<()> {
+        self.report(out)?;
+        self.prepare(&mut cmd, dir)?;
+        cmd.env("PYTHONDONTWRITEBYTECODE", "1")
+            .arg(
+                crate::repo_root()
+                    .join("examples/benchmarks/unitree_g1/first_order/hoi/score_native.py"),
+            )
+            .arg(out);
+        for path in &self.score_native {
+            cmd.arg(path.canonicalize()?);
+        }
+        checked(&mut cmd)
+    }
+
+    pub(super) fn replay(
+        &self,
+        mut cmd: Command,
+        dir: &Path,
+        out: &Path,
+        compiler: &Path,
+    ) -> Result<()> {
+        self.report(out)?;
+        self.prepare(&mut cmd, dir)?;
+        let fixture = crate::repo_root().join("examples/benchmarks/unitree_g1/first_order/hoi");
+        let temp = tempfile::tempdir()?;
+        let build = temp.path();
+        checked(
+            Command::new(compiler.canonicalize()?)
+                .arg("compile")
+                .arg(fixture.join("BoxCarry.mo"))
+                .args(["--model", "BoxCarry", "--target", "rust-ode", "--output"])
+                .arg(build),
+        )?;
+        fs::rename(build.join("BoxCarry_ode.rs"), build.join("model.rs"))?;
+        fs::copy(fixture.join("compare.rs"), build.join("compare.rs"))?;
+        let binary = build.join("compare");
+        checked(
+            Command::new("rustc")
+                .args(["--edition=2024", "-O"])
+                .arg(build.join("compare.rs"))
+                .arg("-o")
+                .arg(&binary),
+        )?;
+        cmd.arg(fixture.join("capture.py"))
             .arg(out)
-            .arg("--set")
-            .arg(format!("run.seed={}", self.seed))
-            .arg(format!("run.updates={}", self.updates))
-            .arg(format!("learner.collector.envs={}", self.collectors));
+            .arg(self.updates.to_string())
+            .arg(binary);
+        if let Some(dest) = &self.capture_dynamics {
+            ensure!(
+                !dest.try_exists()?,
+                "expected a fresh dynamics capture directory"
+            );
+            cmd.env("PYTHONDONTWRITEBYTECODE", "1")
+                .arg(std::path::absolute(dest)?);
+        }
+        checked(&mut cmd)?;
+        if let Some(dest) = self.capture_dynamics.as_ref().filter(|_| self.also_ordered) {
+            let mut second = Command::new(cmd.get_program());
+            self.prepare(&mut second, dir)?;
+            second
+                .current_dir(dir)
+                .envs(
+                    cmd.get_envs()
+                        .filter_map(|(key, value)| value.map(|v| (key, v))),
+                )
+                .env("DK_DEFER_BOX", "1")
+                .arg(fixture.join("interval.py"))
+                .arg(dest.canonicalize()?);
+            checked(&mut second)?;
+            let mut task = Command::new(cmd.get_program());
+            self.prepare(&mut task, dir)?;
+            task.current_dir(dir)
+                .envs(
+                    second
+                        .get_envs()
+                        .filter_map(|(key, value)| value.map(|v| (key, v))),
+                )
+                .arg(fixture.join("task_reference.py"))
+                .arg(out.canonicalize()?)
+                .arg(dest.canonicalize()?.join("ordered"));
+            checked(&mut task)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn invoke(&self, mut cmd: Command, dir: &Path, out: &Path) -> Result<()> {
+        self.prepare(&mut cmd, dir)?;
+        cmd.args([
+            "-m",
+            "nablapo.cli.train",
+            "configs/demos/hoi_box.toml",
+            "--out",
+        ])
+        .arg(out)
+        .arg("--set")
+        .arg(format!("run.seed={}", self.seed))
+        .arg(format!("run.updates={}", self.updates))
+        .arg(format!("learner.collector.envs={}", self.collectors));
         checked(&mut cmd)
     }
 
@@ -109,6 +207,8 @@ impl Run {
             cfg["task.family"] == "hoi"
                 && cfg["task.object_mass"] == 2.0
                 && cfg["task.solver_iterations"] == 5
+                && cfg["task.engine_clamp_kv"] == 1
+                && cfg["task.engine_normal"] == 0
                 && cfg["task.contact_starts.enabled"] == true
                 && cfg["task.success.object_pos"] == serde_json::json!([0.2])
                 && cfg["task.success.object_ori_deg"] == serde_json::json!([30.0])
