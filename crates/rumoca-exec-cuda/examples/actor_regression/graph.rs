@@ -100,8 +100,22 @@ impl<'d> Plan<'d> {
         grid: [u32; 3],
         arguments: Vec<CudaKernelArgument>,
     ) -> Result<()> {
+        self.grid_shared(name, grid, 0, arguments)
+    }
+
+    pub(super) fn supports(&self, name: &str) -> Result<bool> {
+        Ok(self.driver.has_function(self.module, name)?)
+    }
+
+    pub(super) fn grid_shared(
+        &mut self,
+        name: &str,
+        grid: [u32; 3],
+        shared_bytes: u32,
+        arguments: Vec<CudaKernelArgument>,
+    ) -> Result<()> {
         let function = self.driver.get_function(self.module, name)?;
-        self.kernel(function, grid, [BLOCK, 1, 1], 0, arguments);
+        self.kernel(function, grid, [BLOCK, 1, 1], shared_bytes, arguments);
         Ok(())
     }
 

@@ -51,6 +51,8 @@ struct Args {
     execution_id: Option<String>,
     #[arg(long, requires = "execution_id")]
     physics_id: Option<String>,
+    #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
+    cache_products: bool,
     #[arg(long, conflicts_with = "execution_plan")]
     serial_sampling: bool,
     #[arg(long, default_value_t = 32, value_parser=clap::value_parser!(u32).range(1..=32))]
@@ -164,7 +166,7 @@ pub(crate) fn run(
     let mut pool = Pool::new(driver, n);
     let mut physics = Interval::for_scene(driver, physics, Scene::new(true), n, 4)?;
     let words = physics.bind_variable_checkpoint(launch)?;
-    let t = Tape::new(&mut pool, &args)?;
+    let t = Tape::new(&mut pool, &args, m)?;
     let actor = Weights::new(
         &mut pool,
         Network::new(
@@ -191,9 +193,9 @@ pub(crate) fn run(
         "Native carry, {n} worlds x {H}, {} actor parameters, {} critic parameters, {} replay slots",
         actor.len(),
         critic.len(),
-        t.capacity
+        t.replay.capacity()
     );
-    let rollout = session.capture(&mut pool, words)?;
+    let rollout = session.capture(&mut pool, words, args.cache_products)?;
     let fit = if args.preview_checkpoint.is_some() {
         None
     } else {

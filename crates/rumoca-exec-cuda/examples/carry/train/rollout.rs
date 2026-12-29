@@ -51,7 +51,12 @@ struct Work {
 }
 
 impl<'a> Session<'a, '_> {
-    pub(super) fn capture(&self, pool: &mut Pool<'_>, words: usize) -> Result<Rollout<'a>> {
+    pub(super) fn capture(
+        &self,
+        pool: &mut Pool<'_>,
+        words: usize,
+        cache_products: bool,
+    ) -> Result<Rollout<'a>> {
         let n = self.t.n;
         let stride = u32::try_from(4 * words * 4 * n as usize)?;
         let saved = Checkpoint {
@@ -61,11 +66,15 @@ impl<'a> Session<'a, '_> {
             observation: None,
             status: self.physics.status,
         };
+        let mut actor = Pass::new(pool, self.actor, n)?;
+        if cache_products {
+            actor.cache_products(pool, self.actor, self.t.clock, H)?;
+        }
         let w = Work {
             saved,
             stride,
             base: pool.bytes(stride as usize * H as usize)?,
-            actor: Pass::new(pool, self.actor, n)?,
+            actor,
             critic: Pass::new(pool, self.critic, n)?,
             forces: pool.rows(320 * 4)?,
             obs: pool.rows(918 * 4)?,
@@ -123,7 +132,7 @@ impl<'a> Session<'a, '_> {
             vec![A(self.t.ptr), U(n), A(w.actor.input), A(w.actor.history)],
         )?;
         p.bind_module(self.m.fit);
-        w.actor.forward(&mut p, self.actor, avg)?;
+        w.actor.predict(&mut p, self.actor, avg)?;
         p.bind_module(self.m.task);
         p.grid(
             "carry_slot",
@@ -162,7 +171,7 @@ impl<'a> Session<'a, '_> {
         p.grid(
             "carry_record",
             [n, 1, 1],
-            vec![A(self.t.ptr), U(n), U(self.t.capacity)],
+            vec![A(self.t.ptr), U(n), U(self.t.replay.slots())],
         )?;
         self.tick(&mut p, false)?;
         p.capture(self.blas)

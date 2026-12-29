@@ -87,6 +87,9 @@ pub(crate) struct Train {
     /// Apply the world count and launch choices from compute schedule. Supply its selected physics module.
     #[arg(long, conflicts_with_all = ["record_execution", "initial_policy", "preview_checkpoint", "worlds", "checkpoint_span", "checkpoint_blocks_per_sm", "task_worlds_per_block"])]
     execution_plan: Option<PathBuf>,
+    /// Retain the actor's packed matrix products for the input pullback.
+    #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
+    cache_products: bool,
     /// Generate replay indices and exploration noise just in time instead of during the previous fit.
     #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
     serial_sampling: bool,
@@ -176,6 +179,9 @@ fn configure_execution(a: &Train, command: &mut Command) -> Result<()> {
     command
         .arg("--task-worlds-per-block")
         .arg(a.task_worlds_per_block.to_string());
+    if a.cache_products {
+        command.arg("--cache-products");
+    }
     if a.serial_sampling {
         command.arg("--serial-sampling");
     }

@@ -9,7 +9,21 @@ __device__ __forceinline__ void fit_reduce_pair(float a, float b, float* pair) {
     __syncthreads();
 }
 
-extern "C" __global__ void fit_hidden(
+// Matrix outputs already have Packed storage. Checkpoint their exact bits
+// so reverse replay can use the same activation operators without a GEMM.
+extern "C" __global__ void fit_product_checkpoint(
+    Packed* product, Packed* tape, const unsigned* clock, unsigned steps,
+    unsigned count, unsigned restore, FitState* state) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=count) return;
+    unsigned tick=*clock;
+    if (tick>=steps) { atomicOr(&state->error,1u); return; }
+    Packed* row=tape+size_t(tick)*count;
+    if (restore) product[i]=row[i];
+    else row[i]=product[i];
+}
+
+__device__ __forceinline__ void fit_hidden_row(
     const Packed* product, const float* bias, Packed* next, float* slope, float* z,
     float* saved, unsigned width, FitState* state) {
     unsigned row=blockIdx.x, off=row*width;
@@ -27,7 +41,7 @@ extern "C" __global__ void fit_hidden(
         const void* in[]={sums,&n,&eps};
         void* out[]={stats};
         if (RMC_FIT_MOMENTS(in,out,nullptr)) atomicOr(&state->error,1u);
-        for (int k=0;k<3;++k) saved[3*row+k]=stats[k];
+        if (saved) for (int k=0;k<3;++k) saved[3*row+k]=stats[k];
     }
     __syncthreads();
     for (unsigned j=threadIdx.x;j<width;j+=blockDim.x) {
@@ -38,44 +52,73 @@ extern "C" __global__ void fit_hidden(
         void* out[]={y};
         if (RMC_FIT_SILU(in,out,nullptr) || !isfinite(y[0])) atomicOr(&state->error,2u);
         next[i]=__float2bfloat16(y[0]);
-        z[i]=y[1];
-        slope[i]=y[2];
+        if (saved) {
+            z[i]=y[1];
+            slope[i]=y[2];
+        }
     }
+}
+
+extern "C" __global__ void fit_hidden(
+    const Packed* product, const float* bias, Packed* next, float* slope, float* z,
+    float* saved, unsigned width, FitState* state) {
+    fit_hidden_row(product,bias,next,slope,z,saved,width,state);
+}
+
+extern "C" __global__ void fit_hidden_predict(
+    const Packed* product, const float* bias, Packed* next, unsigned width, FitState* state) {
+    fit_hidden_row(product,bias,next,nullptr,nullptr,nullptr,width,state);
 }
 
 // The linear output seed is FP32, whereas hidden cotangents are GEMM results.
 // Keep the unrounded bias and affine parameter derivatives for the column reduction.
-extern "C" __global__ void fit_hidden_pull(
+__device__ __forceinline__ void fit_pull_row(
     const void* seed, const float* slope, const float* z, const float* stats, const float* bias,
     Packed* packed, float* dx, float* dy, unsigned width, unsigned stride, unsigned kind,
     FitState* state) {
     unsigned row=blockIdx.x, off=row*width;
     __shared__ float sums[2];
     float a=0, b=0;
+    float* row_dx=dy ? dx+off : dx;
     for (unsigned j=threadIdx.x;j<width;j+=blockDim.x) {
         unsigned i=off+j;
         float g=kind ? __bfloat162float(static_cast<const Packed*>(seed)[row*stride+j])*slope[i]
                      : static_cast<const float*>(seed)[i];
         if (kind==1) {
-            dy[i]=g;
+            if (dy) dy[i]=g;
             g*=bias[width+j];
             a+=g;
             b+=g*z[i];
         }
-        dx[i]=g;
+        row_dx[j]=g;
     }
     if (kind==1) fit_reduce_pair(a,b,sums);
     for (unsigned j=threadIdx.x;j<width;j+=blockDim.x) {
         unsigned i=off+j;
         if (kind==1) {
             int64_t n=width;
-            float g=dx[i];
+            float g=row_dx[j];
             const void* in[]={&g,z+i,stats+3*row,sums,&n};
-            void* out[]={dx+i};
+            void* out[]={row_dx+j};
             if (RMC_FIT_CENTER(in,out,nullptr)) atomicOr(&state->error,4u);
         }
-        packed[i]=__float2bfloat16(dx[i]);
+        packed[i]=__float2bfloat16(row_dx[j]);
     }
+}
+
+extern "C" __global__ void fit_hidden_pull(
+    const void* seed, const float* slope, const float* z, const float* stats, const float* bias,
+    Packed* packed, float* dx, float* dy, unsigned width, unsigned stride, unsigned kind,
+    FitState* state) {
+    fit_pull_row(seed,slope,z,stats,bias,packed,dx,dy,width,stride,kind,state);
+}
+
+// The input VJP never reads parameter gradients. Only this block needs its row.
+extern "C" __global__ void fit_hidden_input(
+    const void* seed, const float* slope, const float* z, const float* stats, const float* bias,
+    Packed* packed, unsigned width, unsigned stride, FitState* state) {
+    extern __shared__ float scratch[];
+    fit_pull_row(seed,slope,z,stats,bias,packed,scratch,nullptr,width,stride,1,state);
 }
 
 // Warp lanes load adjacent channels. Reduce across row tiles in a second

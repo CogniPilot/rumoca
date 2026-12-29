@@ -4,9 +4,15 @@
    Contact flags and force reports have no derivative in the transition. #}
 #include <cuda_bf16.h>
 using CarryHalf = __nv_bfloat16;
-struct CarryState {
-    float x[125], prev[29], loads[13], hist[930], miss, frame, episode, discount;
+template<unsigned Frames> struct CarryRow {
+    float x[125], prev[29], loads[13], hist[93*Frames], miss, frame, episode, discount;
 };
+using CarryState = CarryRow<10>;
+using CarryReplay = CarryRow<1>;
+static_assert(sizeof(CarryReplay)==264*sizeof(float));
+extern "C" {
+__device__ __constant__ unsigned carry_history_words = sizeof(CarryReplay)/sizeof(float);
+}
 struct CarryControl { float action[29], motor[58]; };
 struct CarryBar { float state[84], applied[29], history[957], goal[51]; };
 static_assert(sizeof(CarryState)==1101*sizeof(float));
@@ -16,7 +22,8 @@ static_assert(sizeof(CarryBar)==1121*sizeof(float));
 struct CarryTape {
     const float *motion, *labels, *goals;
     float *links, *scale;
-    CarryState *states, *replay;
+    CarryState* states;
+    CarryReplay* replay;
     CarryControl* commands;
     CarryBar* bar;
     float *pre, *post, *policy, *metrics, *gradient, *noise;
@@ -101,20 +108,52 @@ __device__ void carry_reset(const CarryTape& d, CarryState& s, unsigned f) {
     s.frame=f; s.miss=0; s.episode=0; s.discount=1;
 }
 
-// mode 0 seeds the FIFO, 1 advances it, 2 samples the learner, 3 evaluates from the clip start.
-extern "C" __global__ void carry_begin(const CarryTape* p, unsigned n, unsigned mode, unsigned slot) {
-    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
-    if (i>=n) return;
-    auto& d=*p;
-    if (!i) { d.clock[0]=0; d.clock[1]=mode; d.clock[2]=slot; }
-    if (mode==0 || mode==3) {
-        carry_reset(d,d.states[i],mode==0 ? d.draws[i] : 0);
-        if (!mode) d.replay[i]=d.states[i];
-    } else {
-        d.states[i]=d.replay[mode==1 ? slot*n+i : d.draws[i]];
-        d.states[i].discount=1;
+// Adjacent collector rows share nine of ten history frames. Each entry
+// owns the newest one. At reset the first observation fills all ten slots.
+template<unsigned D, unsigned S>
+__device__ void carry_copy_state(CarryRow<D>& dst, const CarryRow<S>& src) {
+    for (unsigned j=threadIdx.x;j<125;j+=blockDim.x) dst.x[j]=src.x[j];
+    if (threadIdx.x<29) dst.prev[threadIdx.x]=src.prev[threadIdx.x];
+    if (threadIdx.x<13) dst.loads[threadIdx.x]=src.loads[threadIdx.x];
+    if (!threadIdx.x) {
+        dst.miss=src.miss;
+        dst.frame=src.frame;
+        dst.episode=src.episode;
+        dst.discount=1;
     }
-    d.bar[i]={};
+}
+
+__device__ void carry_save(const CarryTape& d, unsigned row, const CarryState& src) {
+    auto& dst=d.replay[row];
+    carry_copy_state(dst,src);
+    const float* sample=src.episode ? src.hist+837 : d.initial+918*unsigned(src.frame);
+    for (unsigned j=threadIdx.x;j<93;j+=blockDim.x) dst.hist[j]=sample[j];
+}
+
+// mode 0 seeds the FIFO, 1 advances it, 2 samples the learner, 3 evaluates from the clip start.
+extern "C" __global__ void carry_begin_history(
+        const CarryTape* p, unsigned n, unsigned mode, unsigned slot, unsigned slots) {
+    unsigned i=blockIdx.x;
+    auto& d=*p;
+    if (!i && !threadIdx.x) { d.clock[0]=0; d.clock[1]=mode; d.clock[2]=slot; }
+    auto& dst=d.states[i];
+    if (mode==0 || mode==3) {
+        if (!threadIdx.x) carry_reset(d,dst,mode==0 ? d.draws[i] : 0);
+        __syncthreads();
+        if (!mode) carry_save(d,i,dst);
+    } else {
+        const unsigned row=mode==1 ? slot*n+i : d.draws[i];
+        const auto& src=d.replay[row];
+        carry_copy_state(dst,src);
+        // Clamp at the episode boundary, including resets inside a wrapped FIFO.
+        for (unsigned j=threadIdx.x;j<930;j+=blockDim.x) {
+            unsigned lag=min(9u-j/93,unsigned(src.episode));
+            unsigned index=(row/n+slots-lag)%slots;
+            dst.hist[j]=d.replay[index*n+row%n].hist[j%93];
+        }
+    }
+    auto* bar=reinterpret_cast<float*>(d.bar+i);
+    for (unsigned j=threadIdx.x;j<1121;j+=blockDim.x) bar[j]=0;
 }
 
 extern "C" __global__ void carry_tick(const CarryTape* d, unsigned reverse) {
@@ -277,9 +316,7 @@ extern "C" __global__ void carry_record(const CarryTape* p, unsigned n, unsigned
     __syncthreads();
     if (d.clock[1]==1) {
         unsigned slot=(d.clock[2]+*d.clock+1)%capacity;
-        auto* dst=reinterpret_cast<float*>(d.replay+slot*n+i);
-        auto* src=reinterpret_cast<const float*>(&next);
-        for (unsigned j=threadIdx.x;j<1101;j+=blockDim.x) dst[j]=src[j];
+        carry_save(d,slot*n+i,next);
     }
 }
 

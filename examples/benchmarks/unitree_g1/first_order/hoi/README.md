@@ -488,6 +488,44 @@ The short paired probes isolate the change in sampling more closely than
 the difference between two full training runs. A second cold build took
 9.588 s to generate CUDA and 81.422 s through NVCC.
 
+### Sparse pullbacks and activation storage
+
+A subsequent 2,048-world run used the same 600 updates, seed, one-tick
+schedule and overlapped sampling. The compiler retained sparse updates
+through inlined gathers. The actor skipped unused activation writes during
+prediction and used per-block scratch for the input gradient. The run
+reached update 400 in 469.026 s and update 500 in 588.316 s. Training
+through final exports took **710.062 s** (110,755 learner steps/s,
+1.140× the 809.369 s NablaEngine run). The sum of the update timers
+was 709.091 s. All 600 non-timing rows, final actor, critic and EMA weights
+and all six checkpoint files matched the preceding 769.435 s run byte for
+byte. The same single-seed and host-load caveats apply.
+
+That measurement used the original replay storage and recomputed actor
+products. Newly generated task modules store one 93-value observation per
+row and reconstruct ten frames when drawing a sample. Nine extra rows
+preserve the oldest history across eviction. They are never sampled as
+extra transitions. At 2,048 worlds and 1,000 logical slots, replay storage
+falls from 1,000 × 1,101 to 1,009 × 264 floats per world, saving 6.37 GiB.
+Earlier task modules still select the original layout.
+
+With a newly generated regression module, also measure the cost of keeping
+the actor's packed matrix products until the reverse pass. This option
+spends additional device memory to skip matrix multiplications while the
+weights are fixed. Include both candidates in the scheduler input.
+
+```bash
+train_carry "$out/prices/recompute-2048" 2048 --probe-updates 5 \
+  --record-execution --checkpoint-span 1
+train_carry "$out/prices/products-2048" 2048 --probe-updates 5 \
+  --record-execution --checkpoint-span 1 --cache-products
+```
+
+A 17-update check with compact replay and cached products agreed with
+the first 17 non-timing rows of the full run. This short check does not
+cover eviction. The replay unit test exercises resets and multiple wraps
+with 3, 8 and 1,000 logical slots.
+
 ### Scheduling diagnostics
 
 Two warmed updates per node-level Nsight Systems trace gave the following

@@ -9,10 +9,50 @@ use super::{
 use crate::carry::{floats, starts::upload};
 use std::fs;
 
+/// The draw distribution addresses the original FIFO. A compact row stores
+/// only the last observation, so the oldest sample still needs nine older
+/// rows. Those rows are private storage, never additional training samples.
+#[derive(Clone, Copy)]
+pub(super) struct Replay {
+    capacity: u32,
+    slots: u32,
+    words: usize,
+}
+
+impl Replay {
+    fn new(capacity: u32, history_words: Option<u32>) -> Result<Self> {
+        let (slots, words) = match history_words {
+            None => (capacity, 1101),
+            Some(264) => (capacity + 9, 264),
+            Some(_) => return Err("unexpected replay history layout".into()),
+        };
+        Ok(Self {
+            capacity,
+            slots,
+            words,
+        })
+    }
+
+    /// Convert a logical draw to the latest occurrence of its slot. The
+    /// world index is independent of wraparound in either ring.
+    fn address(self, latest: u32, worlds: u32, draw: u32) -> u32 {
+        let age = (latest + self.capacity - draw / worlds) % self.capacity;
+        ((latest - age) % self.slots) * worlds + draw % worlds
+    }
+
+    pub(super) fn slots(self) -> u32 {
+        self.slots
+    }
+
+    pub(super) fn capacity(self) -> u32 {
+        self.capacity
+    }
+}
+
 pub(super) struct Tape {
     pub n: u32,
     pub task_block: u32,
-    pub capacity: u32,
+    pub replay: Replay,
     pub ptr: Ptr,
     pub scale: Ptr,
     pub history: Ptr,
@@ -32,7 +72,7 @@ pub(super) struct Tape {
 }
 
 impl Tape {
-    pub(super) fn new(pool: &mut Pool<'_>, args: &Args) -> Result<Self> {
+    pub(super) fn new(pool: &mut Pool<'_>, args: &Args, modules: Modules) -> Result<Self> {
         let n = args.worlds;
         let capacity = (1 + (5 * args.updates) / 2).min(1000);
         let mask = fs::read(args.task.join("valid.u8"))?;
@@ -56,7 +96,11 @@ impl Tape {
         let links = pool.bytes(4 * 657 * 390)?;
         let scale = pool.bytes(4 * 29)?;
         let states = pool.rows(4 * 1101 * (H + 1) as usize)?;
-        let replay = pool.rows(4 * 1101 * capacity as usize)?;
+        let words = pool
+            .driver()
+            .optional_global_u32(modules.task, "carry_history_words")?;
+        let layout = Replay::new(capacity, words)?;
+        let replay = pool.rows(4 * layout.words * layout.slots as usize)?;
         let commands = pool.rows(4 * 87 * H as usize)?;
         let bar = pool.rows(4 * 1121)?;
         let mut slab = |bytes: usize| pool.rows(bytes * H as usize);
@@ -87,7 +131,7 @@ impl Tape {
             cache,
             states,
             clock,
-            capacity,
+            replay: layout,
             ptr,
             scale,
             history,
@@ -130,27 +174,43 @@ impl Tape {
     }
 
     pub(super) fn window(&self, it: u32, prefetch: bool, rng: &mut Rng) -> Window {
-        Window::new(self.n, &self.valid, self.capacity, it, prefetch, rng)
+        Window::new(self.n, &self.valid, self.replay.capacity, it, prefetch, rng)
     }
 
-    fn submit(&self, driver: &CudaDriver, m: Modules, slot: u32, draws: Draws) -> Result<()> {
+    fn submit(&self, driver: &CudaDriver, m: Modules, latest: u32, mut draws: Draws) -> Result<()> {
         let n = self.n;
         let mode = draws.mode;
+        let layout = self.replay;
+        let compact = layout.slots != layout.capacity;
+        if compact && mode == 2 && latest >= layout.capacity {
+            for index in &mut draws.indices[..n as usize] {
+                *index = layout
+                    .address(latest, n, u32::from_le_bytes(*index))
+                    .to_le_bytes();
+            }
+        }
         driver.copy_bytes_h2d(self.draws, draws.indices.as_flattened())?;
         if !draws.noise.is_empty() {
             driver.copy_h2d(self.noise, &draws.noise)?;
         }
-        let kernel = driver.get_function(m.task, "carry_begin")?;
+        let mut args = vec![A(self.ptr), U(n), U(mode), U(latest % layout.slots)];
+        let (name, blocks) = if compact {
+            args.push(U(layout.slots));
+            ("carry_begin_history", n)
+        } else {
+            ("carry_begin", n.div_ceil(128))
+        };
+        let kernel = driver.get_function(m.task, name)?;
         // SAFETY: draws refer to populated replay rows or pre-screened starts.
         // The driver takes a snapshot of scalar parameters. Tape storage lives through synchronization.
         unsafe {
             driver.enqueue_arguments(
                 kernel,
-                [n.div_ceil(128), 1, 1],
+                [blocks, 1, 1],
                 [128, 1, 1],
                 rumoca_exec_cuda::CUstream::null(),
-                &[A(self.ptr), U(n), U(mode), U(slot)],
-                "carry_begin",
+                &args,
+                name,
             )?;
         }
         Ok(())
@@ -210,8 +270,8 @@ impl Window {
         let collector = Draws::new(n, valid, 1, 0, rng);
         let learner = prefetch.then(|| Draws::new(n, valid, 2, filled, rng));
         Self {
-            start: before % capacity,
-            end: after % capacity,
+            start: before,
+            end: after,
             steps: after - before,
             filled,
             collector,
@@ -241,6 +301,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn history_prefixes_survive_eviction_and_never_cross_a_reset() -> Result<()> {
+        let worlds = 3;
+        for capacity in [3, 8, 1000] {
+            let compact = Replay::new(capacity, Some(264))?;
+            let expanded = Replay::new(capacity, None)?;
+            let slots = compact.slots;
+            let mut ring = vec![u32::MAX; (slots * worlds) as usize];
+            for tick in 0..3 * slots {
+                for w in 0..worlds {
+                    ring[((tick % slots) * worlds + w) as usize] = tick * worlds + w;
+                }
+                // Check the oldest sample (all nine predecessors are still
+                // live), the most recent and an interior sample in each lane.
+                let oldest = (tick + 1).saturating_sub(capacity);
+                for source in [oldest, (oldest + tick) / 2, tick] {
+                    for w in 0..worlds {
+                        let draw = source % capacity * worlds + w;
+                        assert_eq!(expanded.address(tick, worlds, draw), draw);
+                        let row = compact.address(tick, worlds, draw);
+                        let reset = source - source % (7 + 5 * w);
+                        for prior in 0..10 {
+                            let lag = prior.min(source - reset);
+                            let slot = (row / worlds + slots - lag) % slots;
+                            let value = ring[(slot * worlds + row % worlds) as usize];
+                            assert_eq!(value, source.saturating_sub(prior).max(reset) * worlds + w);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(Replay::new(1000, Some(263)).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn scheduled_draws_match_incremental_replay_through_wraparound() {
         let valid = [2, 5, 13, 21];
         for (capacity, updates) in [(3, 1), (8, 5), (1000, 600)] {
@@ -257,11 +352,11 @@ mod tests {
             for it in 0..updates {
                 let window = Window::new(3, &valid, capacity, it, true, &mut ahead);
                 let k = 2 + it % 2;
-                assert_eq!((window.start, window.steps), (slot, k));
+                assert_eq!((window.start % capacity, window.steps), (slot, k));
                 let c = Draws::new(3, &valid, 1, filled, &mut serial);
                 slot = (slot + k) % capacity;
                 filled = capacity.min(filled + k);
-                assert_eq!((window.end, window.filled), (slot, filled));
+                assert_eq!((window.end % capacity, window.filled), (slot, filled));
                 let l = Draws::new(3, &valid, 2, filled, &mut serial);
                 for (prefetched, expected) in [(window.collector, c), (window.learner.unwrap(), l)]
                 {

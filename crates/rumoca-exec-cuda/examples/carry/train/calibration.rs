@@ -36,6 +36,9 @@ impl Recording {
             "task_worlds_per_block".into(),
             args.task_worlds_per_block.into(),
         );
+        if args.cache_products {
+            schedule.insert("cache_products".into(), 1);
+        }
         if !args.serial_sampling {
             schedule.insert("prefetch_samples".into(), 1);
         }
@@ -86,6 +89,7 @@ struct Launch {
     span: Option<u32>,
     limit: u32,
     serial_sampling: bool,
+    cache_products: bool,
 }
 
 impl Launch {
@@ -103,6 +107,11 @@ impl Launch {
             None => true,
             Some(1) => false,
             _ => return Err("invalid carry prefetch setting".into()),
+        };
+        let cache_products = match choices.remove("cache_products") {
+            None => false,
+            Some(1) => true,
+            _ => return Err("invalid actor product cache setting".into()),
         };
         let span = choices.remove("span");
         let limit = choices.remove("max_blocks_per_sm");
@@ -124,6 +133,7 @@ impl Launch {
             span,
             limit,
             serial_sampling,
+            cache_products,
         })
     }
 }
@@ -147,6 +157,7 @@ impl Budget {
         meter.observe(driver, plan.required_bytes()?, plan.budget_bytes)?;
         args.worlds = launch.worlds;
         args.serial_sampling = launch.serial_sampling;
+        args.cache_products = launch.cache_products;
         args.task_worlds_per_block = launch.block;
         args.checkpoint_span = launch.span;
         args.checkpoint_blocks_per_sm = launch.limit;
@@ -192,6 +203,11 @@ task_worlds_per_block = 16
         assert_eq!((launch.worlds, launch.block, launch.span), (1536, 16, None));
         assert!(Launch::checked(&p, "different").is_err());
         assert!(launch.serial_sampling);
+        assert!(!launch.cache_products);
+        p.selected.schedule.insert("cache_products".into(), 2);
+        assert!(Launch::checked(&p, "model").is_err());
+        p.selected.schedule.insert("cache_products".into(), 1);
+        assert!(Launch::checked(&p, "model")?.cache_products);
         p.selected.schedule.insert("prefetch_samples".into(), 2);
         assert!(Launch::checked(&p, "model").is_err());
         p.selected.schedule.insert("prefetch_samples".into(), 1);
