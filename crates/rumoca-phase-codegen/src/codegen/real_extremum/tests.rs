@@ -171,6 +171,33 @@ fn the_c_helpers_are_declared_only_for_a_problem_that_applies_min_or_max() {
     }
 }
 
+#[test]
+fn solve_collection_shares_definitions_across_independent_units() {
+    use crate::codegen::SolveTemplateRenderer;
+
+    let unit = |op, name| {
+        let renderer = SolveTemplateRenderer::new(&Default::default(), &Default::default(), name)
+            .expect("empty checked unit");
+        (op, renderer)
+    };
+    let entries = [unit("min", "a"), unit("max", "b"), unit("min", "c")];
+    let render = |entries: &[_]| {
+        SolveTemplateRenderer::render_collection(
+            "{% for unit in solve_units %}{{ unit.model_name }}:{{ real_extremum_name(unit.artifact) }}
+{% endfor %}{{ real_extremum_prelude('rust') }}",
+            entries,
+        )
+        .unwrap()
+    };
+    let text = render(&entries);
+    for (entry, minimum) in [("a", true), ("b", false), ("c", true)] {
+        let helper = helper_name(minimum);
+        assert!(text.contains(&format!("{entry}:{helper}")));
+        assert_eq!(text.matches(&format!("fn {helper}(")).count(), 1);
+    }
+    assert!(!render(&entries[..1]).contains(helper_name(false)));
+}
+
 /// A call is recorded in the render that prints it, and only there.
 #[test]
 fn a_render_defines_the_helpers_it_named() {

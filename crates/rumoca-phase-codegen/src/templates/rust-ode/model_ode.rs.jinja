@@ -167,26 +167,31 @@
 {%- endif %}
 {%- endmacro %}
 
-{%- if scalar_kernel is defined %}
+{%- if solve_units is defined %}
 {#- The fixed-shape entry point for an autonomous numerical function. Its
     arguments occupy a single state vector, and its return cells are the
     leading derivative rows. Both paths print the same checked scalar plan. -#}
-{%- set rhs = solve_blocks.continuous.derivative_rhs_scalar or solve_blocks.continuous.derivative_rhs %}
-{%- if solve.layout.y_scalars != scalar_kernel.width or solve.layout.p_scalars or rhs.output_count != scalar_kernel.width %}
+{%- set printed_body %}
+{%- for unit in solve_units %}
+{%- set scalar_kernel = unit.artifact %}
+{%- set width = [scalar_kernel.inputs, scalar_kernel.outputs]|max %}
+{%- set rhs = unit.solve_blocks.continuous.derivative_rhs_scalar or unit.solve_blocks.continuous.derivative_rhs %}
+{%- if unit.solve.layout.y_scalars != width or unit.solve.layout.p_scalars or rhs.output_count != width %}
 {{ fail("unsupported-feature:rust-ode.kernel-layout") }}
 {%- endif %}
 #[inline]
 pub(super) {% if not scalar_kernel.inputs %}const {% endif %}fn {{ scalar_kernel.name }}({% if scalar_kernel.inputs %}y: [f64; {{ scalar_kernel.inputs }}]{% endif %}) -> [f64; {{ scalar_kernel.outputs }}] {
-{% set printed_body %}    let mut __out = [0.0; {{ scalar_kernel.width }}];
+    let mut __out = [0.0; {{ width }}];
 {%- for program in rhs.scalar_plan.programs %}
 {%- for op in program.ops %}
 {{ scalar_op(op) }}
 {%- endfor %}
 {%- endfor %}
     [{% for i in range(scalar_kernel.outputs) %}__out[{{ i }}]{{ ", " if not loop.last else "" }}{% endfor %}]
-{%- endset %}{{ real_extremum_prelude("rust")|indent(4,true) }}
-{{ printed_body }}
 }
+{%- endfor %}
+{%- endset %}{{ real_extremum_prelude("rust") }}
+{{ printed_body }}
 {%- else %}
 #![allow(dead_code, non_snake_case)]
 

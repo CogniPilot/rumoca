@@ -1,12 +1,19 @@
 // Generated from Rumoca.DifferentialEquations by numerics_codegen.
 
+#[allow(dead_code, unused_parens)]
+#[inline]
+fn rumoca_real_min(a: f64, b: f64) -> f64 {
+    (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a < b)) { a } else { b }) })
+}
+
+#[allow(dead_code, unused_parens)]
+#[inline]
+fn rumoca_real_max(a: f64, b: f64) -> f64 {
+    (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a > b)) { a } else { b }) })
+}
+
 #[inline]
 pub(super) fn start_defect(y: [f64; 6]) -> [f64; 1] {
-    #[allow(dead_code, unused_parens)]
-    #[inline]
-    fn rumoca_real_max(a: f64, b: f64) -> f64 {
-        (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a > b)) { a } else { b }) })
-    }
     let mut __out = [0.0; 6];
     let __r0: f64 = y[0];
     let __r1: f64 = y[1];
@@ -59,16 +66,6 @@ pub(super) fn start_defect(y: [f64; 6]) -> [f64; 1] {
 
 #[inline]
 pub(super) fn embedded_factor(y: [f64; 1]) -> [f64; 1] {
-    #[allow(dead_code, unused_parens)]
-    #[inline]
-    fn rumoca_real_min(a: f64, b: f64) -> f64 {
-        (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a < b)) { a } else { b }) })
-    }
-    #[allow(dead_code, unused_parens)]
-    #[inline]
-    fn rumoca_real_max(a: f64, b: f64) -> f64 {
-        (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a > b)) { a } else { b }) })
-    }
     let mut __out = [0.0; 1];
     let __r1: f64 = y[0];
     let __r3: f64 = 0.0;
@@ -90,16 +87,6 @@ pub(super) fn embedded_factor(y: [f64; 1]) -> [f64; 1] {
 
 #[inline]
 pub(super) fn start_factor(y: [f64; 1]) -> [f64; 1] {
-    #[allow(dead_code, unused_parens)]
-    #[inline]
-    fn rumoca_real_min(a: f64, b: f64) -> f64 {
-        (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a < b)) { a } else { b }) })
-    }
-    #[allow(dead_code, unused_parens)]
-    #[inline]
-    fn rumoca_real_max(a: f64, b: f64) -> f64 {
-        (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a > b)) { a } else { b }) })
-    }
     let mut __out = [0.0; 1];
     let __r1: f64 = y[0];
     let __r3: f64 = 0.0;

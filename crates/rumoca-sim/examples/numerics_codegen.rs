@@ -9,20 +9,22 @@ use rumoca_compile::{
     codegen::{SolveTemplateRenderer, templates::builtin_template_source},
 };
 
+#[derive(serde::Serialize)]
 struct Kernel<'a> {
     name: &'a str,
     inputs: usize,
     outputs: usize,
+    #[serde(skip)]
     expression: &'a str,
 }
 
 impl Kernel<'_> {
-    fn render(&self, compiler: &mut Session) -> String {
+    fn compile(&self, compiler: &mut Session) -> SolveTemplateRenderer {
         let Self {
-            name,
             inputs,
             outputs,
             expression,
+            ..
         } = *self;
         let width = inputs.max(outputs);
         let pad = width - outputs;
@@ -62,13 +64,8 @@ impl Kernel<'_> {
             "",
         )
         .unwrap();
-        let rust = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
-        let options = format!(
-            "{{% set scalar_kernel = {{'name':'{name}', 'inputs': {inputs}, 'outputs': {outputs}, 'width': {width}}} %}}"
-        );
+        renderer.require_scalar_derivative_programs().unwrap();
         renderer
-            .render_with_name(&(options + rust), "Kernel")
-            .unwrap_or_else(|e| panic!("{name}: {e}"))
     }
 }
 
@@ -398,7 +395,7 @@ const LU2: &[Entry<'static>] = &[
 ];
 
 fn generate(compiler: &mut Session, package: &str, entries: &[Entry<'_>]) -> String {
-    let mut output = format!("// Generated from {package} by numerics_codegen.\n");
+    let mut units = Vec::new();
     for &(name, inputs, outputs, expression) in entries {
         let kernel = Kernel {
             name,
@@ -406,11 +403,18 @@ fn generate(compiler: &mut Session, package: &str, entries: &[Entry<'_>]) -> Str
             outputs,
             expression,
         };
-        let printed = kernel.render(compiler);
-        writeln!(output).unwrap();
-        for line in printed.trim().lines().filter(|s| !s.trim().is_empty()) {
-            writeln!(output, "{}", line.trim_end()).unwrap();
+        let renderer = kernel.compile(compiler);
+        units.push((kernel, renderer));
+    }
+    let rust = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    let printed = SolveTemplateRenderer::render_collection(rust, &units)
+        .unwrap_or_else(|e| panic!("{package}: {e}"));
+    let mut output = format!("// Generated from {package} by numerics_codegen.\n\n");
+    for line in printed.trim().lines().filter(|s| !s.trim().is_empty()) {
+        if output.ends_with("}\n") {
+            writeln!(output).unwrap();
         }
+        writeln!(output, "{}", line.trim_end()).unwrap();
     }
     output
 }

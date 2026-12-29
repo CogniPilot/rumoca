@@ -1,5 +1,17 @@
 // Generated from Rumoca.DifferentialEquations.MethodSelection by numerics_codegen.
 
+#[allow(dead_code, unused_parens)]
+#[inline]
+fn rumoca_real_min(a: f64, b: f64) -> f64 {
+    (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a < b)) { a } else { b }) })
+}
+
+#[allow(dead_code, unused_parens)]
+#[inline]
+fn rumoca_real_max(a: f64, b: f64) -> f64 {
+    (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a > b)) { a } else { b }) })
+}
+
 #[inline]
 pub(super) fn initial_margin(y: [f64; 2]) -> [f64; 1] {
     let mut __out = [0.0; 2];
@@ -19,16 +31,6 @@ pub(super) fn initial_margin(y: [f64; 2]) -> [f64; 1] {
 
 #[inline]
 pub(super) fn restart_step(y: [f64; 3]) -> [f64; 1] {
-    #[allow(dead_code, unused_parens)]
-    #[inline]
-    fn rumoca_real_min(a: f64, b: f64) -> f64 {
-        (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a < b)) { a } else { b }) })
-    }
-    #[allow(dead_code, unused_parens)]
-    #[inline]
-    fn rumoca_real_max(a: f64, b: f64) -> f64 {
-        (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a > b)) { a } else { b }) })
-    }
     let mut __out = [0.0; 3];
     let __r0: f64 = y[0];
     let __r1: f64 = y[1];
@@ -54,16 +56,20 @@ pub(super) fn restart_step(y: [f64; 3]) -> [f64; 1] {
     let __r0: f64 = __captures[0];
     __condition[0] = __r0;
             }
+
             if __condition[0] != 0.0 {
                 __taken = true;
     let __r0: f64 = __captures[1];
     __result[0] = __r0;
             }
+
         }
+
         if !__taken {
     let __r0: f64 = y[0];
     __result[0] = __r0;
         }
+
         __result
     };
     let __r14: f64 = __result_14[0];
