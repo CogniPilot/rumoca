@@ -763,9 +763,15 @@ fn project_initial_full_residual_singleton_assignment<M: AlgebraicProjectionMode
     )?;
     let row_tol = scaled_tolerance(ctx.tol, ctx.row_scales[0]);
     let variable_tol = scaled_tolerance(ctx.tol, ctx.variable_scales[0]);
-    if let Some(mut update) =
-        singleton_assignment(*before, after, previous, value, row_tol, variable_tol, false)
-    {
+    if let Some(mut update) = singleton_assignment(
+        *before,
+        after,
+        previous,
+        value,
+        row_tol,
+        variable_tol,
+        false,
+    ) {
         trial.commit();
         update.changed |= changed;
         return Ok(Some(update));

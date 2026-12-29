@@ -15,6 +15,7 @@ MathUtilitiesTests
 DenseOutputTests
 DormandPrinceTests
 FixedStepTests
+TimeGridTests
 DifferenceGridTests
 BDFTests
 BDFStartupTests

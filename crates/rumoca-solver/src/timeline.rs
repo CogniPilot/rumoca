@@ -1,4 +1,8 @@
+use rumoca_eval_solve::linalg::{accumulate, scale_entry};
 use rumoca_ir_solve as solve;
+
+use crate::fixed_step::duration;
+use crate::numerics::{coincides, time_grid};
 
 const MAX_OUTPUT_TIME_COUNT: usize = 10_000_000;
 
@@ -39,11 +43,12 @@ pub fn try_build_output_times(
         return Err(OutputTimelineError::InvalidInterval);
     }
 
-    let quotient = (t_end - t_start) / dt;
-    if !quotient.is_finite() || quotient > MAX_OUTPUT_TIME_COUNT as f64 {
+    let intervals =
+        time_grid::array_preceding_tick(t_end, t_start, dt).expect("scalar grid interval count");
+    if !intervals.is_finite() || intervals >= MAX_OUTPUT_TIME_COUNT as f64 {
         return Err(OutputTimelineError::TooManySamples);
     }
-    let grid_count = (quotient.floor() as usize)
+    let grid_count = (intervals as usize)
         .checked_add(1)
         .ok_or(OutputTimelineError::TooManySamples)?;
     // Reserve one slot for an exact endpoint when the arithmetic grid does not
@@ -61,7 +66,7 @@ pub fn try_build_output_times(
         )
         .map_err(|_| OutputTimelineError::TooManySamples)?;
     for k in 0..grid_count {
-        let t_raw = t_start + (k as f64) * dt;
+        let t_raw = accumulate(t_start, k as f64, dt);
         if times
             .last()
             .is_some_and(|previous| t_raw <= *previous && t_raw != t_end)
@@ -93,20 +98,27 @@ pub fn try_build_output_times(
 }
 
 fn output_time_match_with_ulp(left: f64, right: f64) -> bool {
+    time_within_ulps(left, right, 1.0)
+}
+
+pub(crate) fn time_within_ulps(left: f64, right: f64, units: f64) -> bool {
     if left == right {
         return true;
+    }
+    if !left.is_finite() || !right.is_finite() {
+        return false;
     }
     let ulp = [left, right]
         .into_iter()
         .flat_map(|value| {
             [
-                (value.next_up() - value).abs(),
-                (value - value.next_down()).abs(),
+                duration(value, value.next_up()),
+                duration(value.next_down(), value),
             ]
         })
         .filter(|spacing| spacing.is_finite())
         .fold(0.0, f64::max);
-    ulp > 0.0 && (left - right).abs() <= ulp
+    ulp > 0.0 && coincides(right, left, scale_entry(units, ulp))
 }
 
 pub fn sample_time_match_with_tol(a: f64, b: f64) -> bool {
@@ -115,14 +127,14 @@ pub fn sample_time_match_with_tol(a: f64, b: f64) -> bool {
     if !a.is_finite() || !b.is_finite() {
         return a == b;
     }
-    (a - b).abs() <= sample_time_tolerance(a, b)
+    coincides(b, a, sample_time_tolerance(a, b))
 }
 
 pub(crate) fn sample_time_tolerance(a: f64, b: f64) -> f64 {
     // Keep the root locator's absolute allowance, bounded near zero so
     // matching cannot discard more than half the significand bits.
-    let scale = a.abs().max(b.abs());
-    (rumoca_core::SCHEDULE_TIME_RELATIVE_TOLERANCE * (1.0 + scale)).min(f64::EPSILON.sqrt() * scale)
+    time_grid::array_sample_tolerance(a, b, rumoca_core::SCHEDULE_TIME_RELATIVE_TOLERANCE)
+        .expect("scalar schedule tolerance")
 }
 
 #[derive(Debug, Clone)]
@@ -201,7 +213,7 @@ fn next_schedule_event_time(
     {
         return None;
     }
-    let mut tick = ((current_t - phase) / period).floor().max(0.0);
+    let mut tick = time_grid::array_preceding_tick(current_t, phase, period)?;
     for _ in 0..4 {
         let event_t = schedule_tick_time(schedule, tick);
         if event_time_in_window(event_t, current_t, target_t)
@@ -213,10 +225,7 @@ fn next_schedule_event_time(
             return None;
         }
         let tolerance = sample_time_tolerance(event_t, current_t);
-        let first_distinct_time = current_t + tolerance;
-        let next_tick = (((first_distinct_time - phase) / period).floor() + 1.0)
-            .max(tick + 1.0)
-            .max(0.0);
+        let next_tick = time_grid::array_next_tick(current_t, phase, period, tick, tolerance)?;
         if !next_tick.is_finite() || next_tick <= tick {
             return None;
         }
@@ -231,7 +240,7 @@ fn next_schedule_event_time(
 /// time. Evaluating the tick in exact integer arithmetic and rounding once
 /// keeps a long-horizon grid on the analytic instants.
 pub fn schedule_tick_time(schedule: &solve::PeriodicEventSchedule, tick: f64) -> f64 {
-    let fallback = schedule.phase_seconds() + tick * schedule.period_seconds();
+    let fallback = accumulate(schedule.phase_seconds(), tick, schedule.period_seconds());
     if tick != tick.trunc()
         || !tick.is_finite()
         || tick >= i128::MAX as f64
@@ -277,7 +286,7 @@ pub(crate) fn periodic_tick_time_at(
     if !period.is_finite() || !phase.is_finite() || period <= 0.0 || !t.is_finite() {
         return None;
     }
-    let tick = ((t - phase) / period).round();
+    let tick = time_grid::array_nearest_tick(t, phase, period)?;
     if !tick.is_finite() || tick < 0.0 {
         return None;
     }
@@ -327,38 +336,12 @@ pub fn merge_evaluation_times(output_times: &[f64], injected_times: &[f64]) -> V
     merged
 }
 
-fn next_representable_time(t_event: f64) -> f64 {
-    if !t_event.is_finite() {
-        return t_event;
-    }
-    if t_event == 0.0 {
-        return f64::from_bits(1);
-    }
-    let bits = t_event.to_bits();
-    if t_event > 0.0 {
-        f64::from_bits(bits + 1)
-    } else {
-        f64::from_bits(bits - 1)
-    }
-}
-
-fn previous_representable_time(t_event: f64) -> f64 {
-    if !t_event.is_finite() {
-        return t_event;
-    }
-    if t_event == 0.0 {
-        return -f64::from_bits(1);
-    }
-    let bits = t_event.to_bits();
-    if t_event > 0.0 {
-        f64::from_bits(bits - 1)
-    } else {
-        f64::from_bits(bits + 1)
-    }
-}
-
 pub fn event_left_limit_time(t_event: f64) -> f64 {
-    previous_representable_time(t_event)
+    if t_event.is_finite() {
+        t_event.next_down()
+    } else {
+        t_event
+    }
 }
 
 /// Return an evaluation time that is semantically before an event boundary.
@@ -371,17 +354,9 @@ pub fn event_left_probe_time(t_event: f64, tolerance: f64) -> f64 {
     if !t_event.is_finite() {
         return t_event;
     }
-    let adjacent = previous_representable_time(t_event);
+    let adjacent = t_event.next_down();
     let resolution = event_boundary_probe_resolution(t_event, tolerance);
-    if resolution == 0.0 {
-        return adjacent;
-    }
-    let candidate = t_event - 2.0 * resolution;
-    if candidate.is_finite() && candidate < t_event {
-        adjacent.min(candidate)
-    } else {
-        adjacent
-    }
+    time_grid::array_left_probe(t_event, adjacent, resolution).expect("scalar event probe")
 }
 
 /// Return the representable coordinate immediately after an event instant.
@@ -394,7 +369,7 @@ pub fn event_right_limit_time(t_event: f64) -> f64 {
     if !t_event.is_finite() {
         return t_event;
     }
-    next_representable_time(t_event)
+    t_event.next_up()
 }
 
 /// Return the event right-limit coordinate without crossing the host horizon.
@@ -412,12 +387,8 @@ pub fn bounded_event_right_limit_time(t_event: f64, horizon: f64) -> f64 {
 const EVENT_BOUNDARY_PROBE_RELATIVE_RESOLUTION: f64 = 1.0e-9;
 
 fn event_boundary_probe_resolution(t_event: f64, tolerance: f64) -> f64 {
-    let requested = tolerance.abs();
-    let clock_resolution = EVENT_BOUNDARY_PROBE_RELATIVE_RESOLUTION * (1.0 + t_event.abs());
-    if !requested.is_finite() || !clock_resolution.is_finite() {
-        return 0.0;
-    }
-    requested.max(clock_resolution)
+    time_grid::array_probe_resolution(t_event, tolerance, EVENT_BOUNDARY_PROBE_RELATIVE_RESOLUTION)
+        .expect("scalar probe resolution")
 }
 
 pub fn merge_output_times_with_event_observations(

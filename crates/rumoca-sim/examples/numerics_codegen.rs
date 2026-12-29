@@ -102,6 +102,7 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/Sparse/LU/shiftedEntry.mo",
         "DifferentialEquations/package.mo",
         "DifferentialEquations/FixedStep.mo",
+        "DifferentialEquations/TimeGrid.mo",
         "DifferentialEquations/FixedStepMethods.mo",
         "DifferentialEquations/RightHandSide.mo",
         "DifferentialEquations/AcceptedStep.mo",
@@ -128,6 +129,7 @@ fn session(root: &Path) -> Session {
         "Tests/BDFStartupTests.mo",
         "Tests/ContinuationTests.mo",
         "Tests/RootLocationTests.mo",
+        "Tests/TimeGridTests.mo",
         "Tests/TrajectoryTests.mo",
         "Tests/AffineEliminationTests.mo",
         "Tests/NewtonScalingTests.mo",
@@ -467,6 +469,37 @@ const AFFINE: &[(&str, &str)] = &[
     ("Rumoca.LinearAlgebra.Sparse.Affine.schur", "schur"),
 ];
 
+const TIME_GRID: &[(&str, &str)] = &[
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.sampleTolerance",
+        "sample_tolerance",
+    ),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.precedingTick",
+        "preceding_tick",
+    ),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.nextTick",
+        "next_tick",
+    ),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.nearestTick",
+        "nearest_tick",
+    ),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.probeResolution",
+        "probe_resolution",
+    ),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.leftProbe",
+        "left_probe",
+    ),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.eventStepCap",
+        "event_step_cap",
+    ),
+];
+
 const NEWTON_SCALING: &[(&str, &str)] = &[
     (
         "Rumoca.LinearAlgebra.NewtonScaling.assignmentLimits",
@@ -775,6 +808,12 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
         update(&root.join(path), &source, write);
     }
     for (model, path, entries, workspaces) in [
+        (
+            "Rumoca.Tests.TimeGridTests",
+            "crates/rumoca-solver/src/numerics/time_grid.rs",
+            TIME_GRID,
+            &[][..],
+        ),
         (
             "Rumoca.Tests.ContinuationTests",
             "crates/rumoca-solver/src/numerics/continuation.rs",

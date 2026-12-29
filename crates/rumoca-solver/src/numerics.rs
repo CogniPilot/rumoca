@@ -29,6 +29,10 @@ pub(crate) mod root_scan;
 #[allow(clippy::double_parens)]
 #[rustfmt::skip]
 pub(crate) mod scaling;
+// SPEC_0021: Exception - generated expressions preserve Modelica operator grouping.
+#[allow(clippy::double_parens)]
+#[rustfmt::skip]
+pub(crate) mod time_grid;
 // SPEC_0021: Exception - retain the grouping in the generated Modelica expressions.
 #[allow(clippy::double_parens, clippy::assign_op_pattern)]
 #[rustfmt::skip]

@@ -6,7 +6,7 @@ use rumoca_ir_solve as solve;
 use super::solve_runtime::{CompiledSolveExpression, SolveExecutionBackend};
 use crate::RuntimeSolveError;
 use crate::fixed_step::duration;
-use crate::numerics::{coincides, trajectory};
+use crate::numerics::trajectory;
 use rumoca_eval_solve::linalg::scale_entry;
 use rumoca_eval_solve::{EvalSolveError, PreparedScalarProgramBlock, RowEvalContext};
 
@@ -978,24 +978,7 @@ fn prune_history(channel: &mut DelayChannelHistory, time: f64) {
 }
 
 fn delay_time_matches(left: f64, right: f64) -> bool {
-    if left == right {
-        return true;
-    }
-    if !left.is_finite() || !right.is_finite() {
-        return false;
-    }
-    let ulp = local_time_ulp(left).max(local_time_ulp(right));
-    ulp > 0.0 && coincides(right, left, scale_entry(2.0, ulp))
-}
-
-fn local_time_ulp(value: f64) -> f64 {
-    [
-        duration(value, value.next_up()),
-        duration(value.next_down(), value),
-    ]
-    .into_iter()
-    .filter(|spacing| spacing.is_finite())
-    .fold(0.0, f64::max)
+    crate::timeline::time_within_ulps(left, right, 2.0)
 }
 
 #[cfg(test)]

@@ -1,3 +1,5 @@
+use crate::numerics::time_grid;
+
 pub fn stop_time_reached_with_tol(t: f64, t_end: f64) -> bool {
     t >= t_end || time_match_with_tol(t, t_end)
 }
@@ -11,12 +13,7 @@ pub fn time_advanced_with_tol(previous_t: f64, current_t: f64) -> bool {
 }
 
 pub fn event_solver_step_cap(dt: Option<f64>) -> f64 {
-    let cap = dt.unwrap_or(1e-3).abs();
-    if cap.is_finite() {
-        cap.clamp(1e-9, 1e-3)
-    } else {
-        1e-3
-    }
+    time_grid::array_event_step_cap(dt.unwrap_or(f64::INFINITY)).expect("scalar event step cap")
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ embeddedStepFactor
 adaptiveEmbeddedStep
 RK4
 FixedStep
+TimeGrid
 FixedStepMethods
 BodyOrientation
 DenseOutput
