@@ -50,6 +50,13 @@ package Transformations "Elementary transformations for matrix factorizations"
     scaled := value*weight;
   end scaleEntry;
 
+  function finite "True for finite binary64 entries, including subnormal values"
+    input Real value;
+    output Boolean valid;
+  algorithm
+    valid := abs(value) <= 1.7976931348623157e308;
+  end finite;
+
   function preferPivot "Prefer a nonzero entry with greater magnitude, breaking ties on the diagonal"
     input Real candidate;
     input Real current;

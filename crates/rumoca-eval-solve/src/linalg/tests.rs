@@ -27,6 +27,20 @@ fn column_major_storage_and_row_input_have_the_same_coordinates() {
 }
 
 #[test]
+fn generated_column_lu_refuses_bad_lengths_and_out_of_bounds_pivots() {
+    assert_eq!(arrays::array_factor(usize::MAX, &mut [], &mut []), None);
+    assert_eq!(arrays::array_factor(2, &mut [0.; 3], &mut [0; 2]), None);
+    for invalid in [i64::MIN, -1, 0, 2, i64::MAX] {
+        assert_eq!(arrays::array_solve(1, &[1.], &[invalid], &mut [1.]), None);
+    }
+    let mut empty = DenseMatrix::zeros(0, 0).lu();
+    assert!(empty.solve_mut(&mut []));
+    assert!(!empty.refactor(&[1.]));
+    assert!(!empty.solve_mut(&mut []));
+    assert!(empty.refactor(&[]));
+}
+
+#[test]
 fn pivoted_lu_replaces_a_rejected_factor_without_reusing_it() {
     let matrix = DenseMatrix::from_row_slice(3, 3, &[0., 2., 0., 0., 0., 3., 1., 4., 2.]);
     let mut factor = matrix.clone().lu();

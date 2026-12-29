@@ -10,6 +10,7 @@ Use matrix products and solves instead of forming explicit inverses.</p>
 <tr><td>General square system</td><td><a href=\"modelica://Rumoca.LinearAlgebra.solve\">solve</a></td></tr>
 <tr><td>Products with specified rounding order</td><td><a href=\"modelica://Rumoca.LinearAlgebra.FusedProducts\">FusedProducts</a></td></tr>
 <tr><td>Fused Cholesky and repeated triangular solves</td><td><a href=\"modelica://Rumoca.LinearAlgebra.ColumnCholesky\">ColumnCholesky</a></td></tr>
+<tr><td>Column-wise partial pivoting and repeated vector solves</td><td><a href=\"modelica://Rumoca.LinearAlgebra.ColumnLU\">ColumnLU</a></td></tr>
 <tr><td>Positive-definite system with different diagonal scales</td><td><a href=\"modelica://Rumoca.LinearAlgebra.SymmetricMatrix.solveEquilibrated\">SymmetricMatrix.solveEquilibrated</a></td></tr>
 <tr><td>Independent rows of a positive semidefinite matrix</td><td><a href=\"modelica://Rumoca.LinearAlgebra.SymmetricMatrix.independentRows\">SymmetricMatrix.independentRows</a></td></tr>
 <tr><td>Symmetric system on a parent-ordered tree</td><td><a href=\"modelica://Rumoca.LinearAlgebra.Sparse.TreeLDL\">Sparse.TreeLDL</a></td></tr>

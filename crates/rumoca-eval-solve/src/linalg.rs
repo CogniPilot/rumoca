@@ -1,6 +1,10 @@
 //! Dense numerical workspaces shared by basis selection and linked projection.
 //! The model supplies shape, sparsity, rank policy and any scaling.
 
+// SPEC_0021: Exception - generated loops preserve the Modelica library's control flow.
+#[allow(clippy::excessive_nesting)]
+#[rustfmt::skip]
+mod arrays;
 #[rustfmt::skip]
 mod kernels;
 mod lu;

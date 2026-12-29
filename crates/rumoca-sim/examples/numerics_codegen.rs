@@ -1,12 +1,17 @@
-//! Regenerate the numerical kernels through the normal Modelica → Solve → Rust
-//! pipeline. The compiler itself can then build from a source distribution
-//! without running a second copy of the compiler during Cargo builds.
+//! Regenerate numerical kernels from Modelica. Scalar entries use checked Solve
+//! programs. Standalone array functions keep their formal extents, and the test
+//! model exercises a concrete specialization through DAE and Solve.
+
+#[cfg(test)]
+mod kernel_tests;
 
 use std::{fmt::Write, fs, path::Path};
 
 use rumoca_compile::{
     Session,
-    codegen::{SolveTemplateRenderer, templates::builtin_template_source},
+    codegen::{
+        SolveTemplateRenderer, render_library_functions, templates::builtin_template_source,
+    },
 };
 
 #[derive(serde::Serialize)]
@@ -75,6 +80,7 @@ fn session(root: &Path) -> Session {
         "package.mo",
         "LinearAlgebra/package.mo",
         "LinearAlgebra/LU2.mo",
+        "LinearAlgebra/ColumnLU.mo",
         "LinearAlgebra/Transformations.mo",
         "LinearAlgebra/factorDense.mo",
         "LinearAlgebra/solveFactoredDense.mo",
@@ -90,6 +96,8 @@ fn session(root: &Path) -> Session {
         "DifferentialEquations/ExponentialStart.mo",
         "DifferentialEquations/MethodSelection.mo",
         "DifferentialEquations/PseudoTransient.mo",
+        "Tests/package.mo",
+        "Tests/ArrayKernelTests.mo",
     ] {
         compiler
             .add_document(
@@ -353,7 +361,6 @@ const TRANSFORMATIONS: &[Entry<'static>] = &[
         "{if noEvent(T.preferPivot(x[1],x[2],x[3] > 0)) then 1.0 else 0.0}",
     ),
     ("normalize", 2, 1, "{T.normalize(x[1],x[2])}"),
-    ("multiplier", 2, 1, "{T.multiplier(x[1],x[2])}"),
     ("accumulate", 3, 1, "{T.accumulate(x[1],x[2],x[3])}"),
     ("finish_dot", 8, 1, "{T.finishDot(x)}"),
     ("extend_norm", 2, 1, "{T.extendNorm(x[1],x[2])}"),
@@ -419,9 +426,39 @@ fn generate(compiler: &mut Session, package: &str, entries: &[Entry<'_>]) -> Str
     output
 }
 
+fn arrays(compiler: &mut Session) -> String {
+    // The ordinary Modelica test is also the reachability root. Its concrete
+    // sizes exercise a specialization. The exported library keeps the formal
+    // array dimensions of those same resolved functions.
+    let compiled = compiler
+        .compile_model("Rumoca.Tests.ArrayKernelTests")
+        .expect("check array procedures");
+    rumoca_sim::lower_solve_package(&compiled.dae).expect("lower array checks");
+    let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    let printed = render_library_functions(
+        &compiled.flat,
+        &[
+            ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
+            ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
+        ],
+        template,
+    )
+    .expect("export library functions");
+    let mut output =
+        String::from("// Generated from Rumoca.LinearAlgebra by numerics_codegen.\n\n");
+    for line in printed.trim().lines() {
+        if !line.trim().is_empty() || !output.ends_with("\n\n") {
+            writeln!(output, "{}", line.trim_end()).unwrap();
+        }
+    }
+    output
+}
+
 fn regenerate(write: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut compiler = session(&root);
+    let path = root.join("crates/rumoca-eval-solve/src/linalg/arrays.rs");
+    update(&path, &arrays(&mut compiler), write);
     for (path, package, entries) in [
         (
             "crates/rumoca-solver/src/fixed_step/kernels.rs",

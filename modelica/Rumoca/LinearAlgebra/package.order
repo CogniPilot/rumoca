@@ -7,6 +7,7 @@ quadraticFormDerivative
 contractionResidual
 FusedProducts
 ColumnCholesky
+ColumnLU
 LU2
 Transformations
 factorDense
