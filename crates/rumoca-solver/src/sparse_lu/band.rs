@@ -14,34 +14,31 @@ pub(super) struct BandFactors {
 }
 
 impl BandFactors {
-    /// Keep the panel path if a full band would cost more than the row and
-    /// value buffers of the first sparse capacity doubling, or a dense matrix.
-    pub(super) fn try_new(pattern: Pattern) -> Result<Self, Pattern> {
+    pub(super) fn try_new(mut pattern: Pattern) -> Result<Self, Pattern> {
         let n = pattern.order.len();
         let nnz = pattern.rows.len();
-        let mut order = pattern.order.clone();
+        let limit = pattern.band_height_limit();
         let mut slots = vec![0; nnz];
-        let Some((below, above, height)) = panels::array_band_layout(
+        let (below, above, height) = panels::array_band_layout(
             (pattern.starts.len(), nnz, n),
             &pattern.starts,
             &pattern.rows,
-            &mut order,
+            &mut pattern.order,
+            limit,
             &mut slots,
-        ) else {
-            return Err(pattern);
-        };
-        let height = height as usize;
-        let len = height.saturating_mul(n);
-        if height > n || len > nnz.saturating_mul(4) {
+        )
+        .expect("checked square CSC pattern and permutation");
+        if height == 0 {
             return Err(pattern);
         }
+        let height = height as usize;
         Ok(Self {
-            order,
+            order: pattern.order,
             slots,
             below,
             above,
             height,
-            packed: vec![0.0; len],
+            packed: vec![0.0; height * n],
             pivots: vec![0; n],
             valid: false,
         })

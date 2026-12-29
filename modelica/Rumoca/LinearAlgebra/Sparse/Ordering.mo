@@ -231,15 +231,59 @@ package Ordering "Structural ordering of square compressed-column matrices"
     end for;
   end consecutiveEnvelope;
 
+  function foldFits "A compact symmetric permutation for periodically coupled bands"
+    import Rumoca.LinearAlgebra.Sparse.LU.Banded.storageHeight;
+    input Integer colPtr[:];
+    input Integer rowIdx[:];
+    input Integer heightLimit;
+    output Boolean fits;
+  protected
+    Integer n = size(colPtr,1)-1;
+    Integer distance;
+    Integer below;
+    Integer above;
+    Integer radius = div(heightLimit-1,6);
+  algorithm
+    // In the order 1,n,2,n-1,... adjacent vertices of the cycle are
+    // at most two positions apart. A circular radius r thus requires
+    // at most 2r subdiagonals, 2r superdiagonals and 2r rows of fill.
+    fits := radius > 0;
+    below := 0;
+    above := 0;
+    for j in 1:n loop
+      if not fits then
+        break;
+      end if;
+      for k in max(1,colPtr[j]):min(colPtr[j+1]-1,size(rowIdx,1)) loop
+        distance := rowIdx[k]-j;
+        if min(abs(distance),n-abs(distance)) > radius then
+          fits := false;
+          break;
+        end if;
+        below := max(below,distance);
+        above := max(above,-distance);
+      end for;
+    end for;
+    fits := fits and storageHeight(below,above) > heightLimit;
+  end foldFits;
+
   function reduceProfile "Order a checked square CSC pattern without expanding a minimum envelope"
     input Integer colPtr[:];
     input Integer rowIdx[:];
+    input Integer heightLimit = 0 "Positive to allow folding into a compact pivoted band";
     output Integer order[size(colPtr,1)-1];
+  protected
+    Integer n = size(colPtr,1)-1;
   algorithm
     if consecutiveEnvelope(colPtr,rowIdx) then
-      order := fill(0,size(colPtr,1)-1);
-      for j in 1:size(colPtr,1)-1 loop
+      order := fill(0,n);
+      for j in 1:n loop
         order[j] := j;
+      end for;
+    elseif foldFits(colPtr,rowIdx,heightLimit) then
+      order := fill(0,n);
+      for j in 1:n loop
+        order[j] := if 2*div(j,2) == j then n+1-div(j,2) else div(j,2)+1;
       end for;
     else
       order := graphOrder(colPtr,rowIdx);

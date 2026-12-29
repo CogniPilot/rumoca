@@ -3,15 +3,24 @@ within Rumoca.LinearAlgebra.Sparse.LU;
 package Banded "Partial pivoting in compact storage for narrow CSC patterns"
   import T = Rumoca.LinearAlgebra.Transformations;
 
+  function storageHeight "Packed height after orienting the narrow side below the diagonal"
+    input Integer below;
+    input Integer above;
+    output Integer height;
+  algorithm
+    height := below+above+min(below,above)+1;
+  end storageHeight;
+
   function layout "Band bounds and packed slots after a symmetric permutation"
     input Integer colPtr[:];
     input Integer rowIdx[:];
     input Integer permutation[:] "Permutation of a checked square CSC pattern";
+    input Integer heightLimit = 3*size(permutation,1);
     output Integer order[size(permutation,1)];
     output Integer slot[size(rowIdx,1)];
     output Integer below;
     output Integer above;
-    output Integer height;
+    output Integer height "Zero for an over-budget band. The order then stays unchanged";
   protected
     Integer n = size(permutation,1);
     Integer position[size(permutation,1)];
@@ -24,6 +33,7 @@ package Banded "Partial pivoting in compact storage for narrow CSC patterns"
     slot := fill(0,size(rowIdx,1));
     below := 0;
     above := 0;
+    height := 1;
     for k in 1:n loop
       position[order[k]] := k;
     end for;
@@ -34,11 +44,16 @@ package Banded "Partial pivoting in compact storage for narrow CSC patterns"
         below := max(below,slot[p]);
         above := max(above,-slot[p]);
       end for;
+      height := storageHeight(below,above);
+      if height > heightLimit then
+        height := 0;
+        break;
+      end if;
     end for;
     // Reversing both axes exchanges the two bandwidths. Minimize the
     // additional rows reserved for pivoting. A triangular system then
     // requires only back substitution, with no elimination roundoff.
-    reverseOrder := below > above;
+    reverseOrder := height > 0 and below > above;
     if reverseOrder then
       swap := below;
       below := above;
@@ -49,13 +64,14 @@ package Banded "Partial pivoting in compact storage for narrow CSC patterns"
         order[n+1-k] := swap;
       end for;
     end if;
-    height := 2*below+above+1;
-    for k in 1:n loop
-      j := order[k];
-      for p in max(1,colPtr[j]):min(colPtr[j+1]-1,size(rowIdx,1)) loop
-        slot[p] := (k-1)*height+below+above+1+(if reverseOrder then -slot[p] else slot[p]);
+    if height > 0 then
+      for k in 1:n loop
+        j := order[k];
+        for p in max(1,colPtr[j]):min(colPtr[j+1]-1,size(rowIdx,1)) loop
+          slot[p] := (k-1)*height+below+above+1+(if reverseOrder then -slot[p] else slot[p]);
+        end for;
       end for;
-    end for;
+    end if;
   end layout;
 
   function factor "Retain the multipliers in the row order at each pivot"

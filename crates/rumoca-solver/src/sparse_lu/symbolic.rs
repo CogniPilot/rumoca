@@ -22,13 +22,26 @@ impl Pattern {
             rows.push(row as i64 + 1);
         }
         starts[previous + 1..].fill(rows.len() as i64 + 1);
-        let mut order = vec![0; n];
-        panels::array_reduce_profile((starts.len(), rows.len()), &starts, &rows, &mut order)
-            .expect("checked square CSC indices and one vertex per column");
-        Self {
+        let mut pattern = Self {
             starts,
             rows,
-            order,
-        }
+            order: vec![0; n],
+        };
+        panels::array_reduce_profile(
+            (n + 1, coordinates.len()),
+            &pattern.starts,
+            &pattern.rows,
+            pattern.band_height_limit(),
+            &mut pattern.order,
+        )
+        .expect("checked square CSC indices and one vertex per column");
+        pattern
+    }
+
+    /// A packed band may use at most a dense matrix or the row and value
+    /// buffers of the first sparse capacity doubling, whichever is smaller.
+    pub(super) fn band_height_limit(&self) -> i64 {
+        let n = self.order.len();
+        n.min(self.rows.len().saturating_mul(4) / n) as i64
     }
 }

@@ -123,6 +123,41 @@ model SparseKernelTests "Compressed LU with fill, exact cancellation and two pan
     end if;
   end checkTriangular;
 
+  function checkFold "A cyclic nearest-neighbor stencil and two storage limits"
+    import B = Rumoca.LinearAlgebra.Sparse.LU.Banded;
+    import O = Rumoca.LinearAlgebra.Sparse.Ordering;
+    input Integer limit;
+    output Boolean ok;
+  protected
+    Integer ptr[9] = {1,3,5,7,9,11,13,15,17};
+    Integer rows[16] = {2,8,1,3,2,4,3,5,4,6,5,7,6,8,1,7};
+    Integer order[8], planned[8], slots[16], below, above, height;
+    Integer column, pivots[8];
+    Real packed[7,8], solution[8];
+    Real values[16] = {2,-1,-1,2,-1,2,-1,2,-1,2,-1,2,-1,2,2,-1};
+    Boolean accepted;
+  algorithm
+    order := O.reduceProfile(ptr,rows,limit);
+    (planned,slots,below,above,height) := B.layout(ptr,rows,order,limit);
+    ok := below == 2 and above == 2 and height == 7
+      and sum(abs(planned-{1,8,2,7,3,6,4,5})) == 0;
+    if ok then
+      packed := zeros(7,8);
+      for p in 1:16 loop
+        column := div(slots[p]-1,7)+1;
+        packed[slots[p]-7*(column-1),column] := values[p];
+      end for;
+      (packed,pivots,accepted) := B.factor(packed,below,above);
+      ok := accepted;
+      if accepted then
+        (solution,accepted) := B.solve(packed,below,pivots,planned,{14,-1,0,1,2,3,4,13});
+        ok := accepted and max(abs(solution-{1,2,3,4,5,6,7,8})) < 1e-12;
+      end if;
+    end if;
+    (planned,slots,below,above,height) := B.layout(ptr,rows,order,limit-1);
+    ok := ok and height == 0 and sum(abs(planned-order)) == 0;
+  end checkFold;
+
   function checkOrdering "An isolated vertex, an asymmetric star and an optimal chain"
     import O = Rumoca.LinearAlgebra.Sparse.Ordering;
     input Integer leaf;
@@ -143,10 +178,12 @@ model SparseKernelTests "Compressed LU with fill, exact cancellation and two pan
   Boolean bandOK = checkBand(x);
   Boolean triangularOK = checkTriangular(1e20*x);
   Boolean orderingOK = checkOrdering(4);
+  Boolean foldOK = checkFold(7);
 equation
   assert(sparseOK, "Panel cancellation, repeated solves, insufficient storage and singularity");
   assert(resumeOK, "Sparse LU must resume after the complete prefix with its pivot map intact");
   assert(bandOK, "Band factors must retain row exchanges, extra upper fill and the original ordering");
   assert(triangularOK, "Orient triangular inputs for direct substitution");
   assert(orderingOK, "Degree ties, repeated edges, disconnected components and minimum profile");
+  assert(foldOK, "Folding must respect the band storage limit and preserve the order on rejection");
 end SparseKernelTests;
