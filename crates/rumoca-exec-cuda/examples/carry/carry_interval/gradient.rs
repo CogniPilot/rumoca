@@ -17,7 +17,7 @@ const DIFF: usize = SCENE.gradient();
 const SAMPLE: usize = SCENE.input();
 const WARM_END: usize = SCENE.state() + SCENE.velocity();
 
-fn inputs(data: &Capture) -> (Vec<f32>, Vec<f32>) {
+pub(in super::super) fn inputs(data: &Capture) -> (Vec<f32>, Vec<f32>) {
     let mut initial = Vec::with_capacity(N * SAMPLE);
     let mut seed = Vec::with_capacity(N * SCENE.state());
     for row in data.inputs.as_chunks::<INPUT>().0 {

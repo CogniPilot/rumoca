@@ -3,7 +3,7 @@
 
 //! Check the G1 and its second free body against recorded contact-start intervals.
 use super::{
-    CallPrecision, checked, compile_with_roots, g1,
+    CallPrecision, checked, compile_entry, compile_with_roots, g1,
     g1_deployment::{self, Policy, Program},
     prepare_resident_target, resident_sources,
 };
@@ -59,6 +59,9 @@ pub(crate) struct Args {
     /// Measure foot–floor guard costs on the verified poses without changing solver steps.
     #[arg(long, conflicts_with = "agibot")]
     time_guards: bool,
+    /// Compare 10, 5, 2.5 and 1.25 ms physics and foot guards over a held command.
+    #[arg(long, requires_all = ["time_guards","pullback"])]
+    step_study: bool,
 }
 
 const PAIRS: &str = "4c598ca8244f196a2ea1368eac6be0e1b2c8f7b52deb8a57796a192db9a85195";
@@ -183,6 +186,10 @@ pub(super) fn sources(
 }
 
 fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
+    compile_step(root, args, cubin, None)
+}
+
+fn compile_step(root: &Path, args: &Args, cubin: &Path, ticks: Option<u32>) -> Result<()> {
     let fixture = root.join("examples/benchmarks/unitree_g1");
     let policy = fixture.join(if args.pullback {
         "deployments/rtx3090-carry.toml"
@@ -220,10 +227,18 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
         msl,
         args.agibot.then_some(args.reference.as_path()),
     )?;
-    compile_with_roots(
+    let entry = resident_sources::local_entry(
+        &fixture.join("G1Carry.mo"),
+        &args.output,
+        sources.first().map(PathBuf::as_path),
+    )?;
+    if let Some(count) = ticks {
+        stage_rig(&args.output, &entry, count)?;
+    }
+    compile_entry(
         args.compiler.as_deref().context("missing compiler")?,
         &args.output,
-        &fixture,
+        &entry,
         "G1Carry",
         &sources.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
     )?;
@@ -253,6 +268,43 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
         "Carry Modelica to CUDA {generated:.3} s, through cubin {:.3} s",
         start.elapsed().as_secs_f64()
     );
+    Ok(())
+}
+
+// Only the local alias changes. Full library mode returns the original
+// entry and must never write a sibling of that file.
+fn stage_rig(out: &Path, entry: &Path, ticks: u32) -> Result<()> {
+    let local = out.join("local");
+    ensure!(
+        entry == local.join("G1Carry.mo"),
+        "step study needs staged Modelica sources"
+    );
+    ensure!(matches!(ticks, 2 | 8 | 16), "invalid step refinement");
+    let dt = 0.02 / f64::from(ticks);
+    fs::write(
+        local.join("HingeRig.mo"),
+        format!("package HingeRig = RumPakStd.Entities.UnitreeG1.Data(stepSize = {dt});\n"),
+    )?;
+    Ok(())
+}
+
+fn study_modules(root: &Path, args: &Args, study: &Path) -> Result<()> {
+    if !args.replay {
+        fs::create_dir(study)?;
+    }
+    for ticks in [2, 8, 16] {
+        let mut trial = args.clone();
+        trial.output = study.join(format!("{ticks}-ticks"));
+        let cubin = trial.output.join("carry.cubin");
+        if !args.replay {
+            compile_step(root, &trial, &cubin, Some(ticks))?;
+        }
+        ensure!(
+            cubin.is_file(),
+            "missing {}. Build with --step-study first",
+            cubin.display()
+        );
+    }
     Ok(())
 }
 
@@ -367,6 +419,11 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
         }
     }
     let mut options = Vec::new();
+    let study = args.output.join("step-study");
+    if args.step_study {
+        study_modules(root, args, &study)?;
+        options.extend([Path::new("--step-study"), study.as_path()]);
+    }
     if args.time_guards {
         ensure!(
             module.is_file(),
@@ -417,6 +474,30 @@ mod tests {
         let base = "test out ref";
         Cli::try_parse_from(base.split_whitespace().chain(flags.split_whitespace()))
             .map(|cli| cli.run)
+    }
+
+    #[test]
+    fn step_study_uses_only_local_rig_modifications() -> anyhow::Result<()> {
+        let out = tempfile::tempdir()?;
+        let local = out.path().join("local");
+        std::fs::create_dir(&local)?;
+        let entry = local.join("G1Carry.mo");
+        let original = out.path().join("HingeRig.mo");
+        std::fs::write(&original, "untouched")?;
+        assert!(super::stage_rig(out.path(), &out.path().join("G1Carry.mo"), 2).is_err());
+        assert!(super::stage_rig(out.path(), &entry, 0).is_err());
+        for (count, dt) in [(2, "0.01"), (8, "0.0025"), (16, "0.00125")] {
+            super::stage_rig(out.path(), &entry, count)?;
+            assert_eq!(
+                std::fs::read_to_string(local.join("HingeRig.mo"))?,
+                format!("package HingeRig = RumPakStd.Entities.UnitreeG1.Data(stepSize = {dt});\n")
+            );
+        }
+        assert_eq!(std::fs::read_to_string(original)?, "untouched");
+        assert!(parse("--replay --step-study").is_err());
+        assert!(parse("--replay --time-guards --step-study").is_err());
+        assert!(parse("--replay --time-guards --pullback --step-study")?.step_study);
+        Ok(())
     }
 
     #[test]

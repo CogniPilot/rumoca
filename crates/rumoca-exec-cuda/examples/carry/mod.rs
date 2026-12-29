@@ -5,6 +5,7 @@
 
 mod carry_interval;
 mod guards;
+mod refinement;
 pub(super) mod starts;
 pub(super) mod train;
 
@@ -37,6 +38,8 @@ struct Args {
     finite_difference: bool,
     #[arg(long)]
     time_guards: Option<PathBuf>,
+    #[arg(long, requires_all = ["time_guards", "pullback"])]
+    step_study: Option<PathBuf>,
 }
 
 fn status(driver: &CudaDriver, status: CUdeviceptr, n: usize) -> Result<()> {
@@ -363,6 +366,9 @@ pub(super) fn run(
     }
     if args.pullback {
         carry_interval::gradient::verify(driver, module, &reference, &dir, args.finite_difference)?;
+    }
+    if let (Some(study), Some(floor)) = (&args.step_study, &args.time_guards) {
+        refinement::run(driver, module, &reference, &dir, study, floor)?;
     }
     Ok(())
 }

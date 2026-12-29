@@ -682,6 +682,62 @@ time derivative. Keep the four physics ticks for the comparison.
 The [isolated contact example](../../../contact_sensitivity) checks
 event-time derivatives separately against an analytical solution.
 
+### Distinguish step error from crossing time error
+
+Use a new build directory. The following command compiles four copies of
+the same Modelica dynamics with different step sizes. The optional replay
+runs the check again without rebuilding the modules.
+
+```sh
+cargo xtask verify cuda-g1-carry "$out/rates" "$out/held" \
+  --compiler "$RUMOCA" --msl "$MSL" --nvcc "$(command -v nvcc)" \
+  --pullback --retain-contacts --time-guards --step-study
+cargo xtask verify cuda-g1-carry "$out/rates" "$out/held" \
+  --replay --pullback --time-guards --step-study
+```
+
+Each of the 2,624 actions starts from the same state at all rates. It
+holds the command for 20 ms and propagates the same terminal cotangent.
+The check reconstructs the hinge position updates with the requested
+tick duration and compares the four-tick state and pullback bit for bit
+with the ordered capture. The 16-tick result is a **numerical reference**.
+Finite steps, compliant contacts and changes of solver branch can all
+affect it.
+
+| Physics tick | Ticks per action | Forward and reverse per batch | Box position error, p95 | Box velocity error, RMS | Command VJP relative L2 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10 ms | 2 | 2.80 ms | 0.898 mm | 0.0373 m/s | 10.52% |
+| 5 ms | 4 | 5.47 ms | 0.368 mm | 0.0121 m/s | 4.80% |
+| 2.5 ms | 8 | 11.36 ms | 0.124 mm | 0.0053 m/s | 1.90% |
+| 1.25 ms | 16 | 21.49 ms | Reference | Reference | Reference |
+
+Times are medians over 41 interleaved CUDA graph measurements on one
+RTX 3090. They exclude guard extraction and training. The last column
+uses the norm of the differences across all command components and
+actions divided by the norm of the corresponding reference gradient.
+
+The `same path` check keeps the 1.25 ms poses fixed and subsamples the
+foot guards. The timing reference is linear interpolation in the first
+fine interval with a sign change. At a 5 ms check period, 2,978 endpoint
+intervals contained a sampled transition. Of these, 45 had matching signs
+at the two ends. Hermite interpolation recovered 25 of those, missed 20
+and reported 18 additional candidates. For 2,933 transitions detected
+by both methods, the 95th percentile absolute time difference was 4.77 ms
+when using the end of the interval and 0.145 ms using the first root.
+Across the recovered and common candidates, 118 estimates lay outside
+the first fine bracket. The summed median costs of four sign checks and
+four screened searches were 18.46 µs and 27.39 µs respectively with
+endpoint data already present.
+
+The `screen` check instead integrates each trajectory at its own rate.
+Of 1,314 actions with no candidate in the four-tick replay, 62 had a
+sampled sign change in the 16-tick replay. Even among the 1,326 actions
+with no sampled foot transition at the finest resolution the command
+gradient error rose from 4.32% at 5 ms to 9.72% at 10 ms.
+Contact timing alone is insufficient
+to choose a safe larger step. These checks leave the training integrator
+and the reverse equations unchanged.
+
 ## Follow-up work
 
 - [ ] Add an optional event-aware contact integrator alongside the fixed-tick

@@ -3,6 +3,8 @@
 
 //! Time floor guard evaluation on the same verified five poses per interval.
 //! These are retrospective Hermite estimates, never used to advance the plant.
+pub(super) mod screen;
+
 use super::{Capture, INPUT, N, Path, Result, starts::upload, status};
 use crate::g1_plant::Pool;
 use rumoca_exec_cuda::{
@@ -39,7 +41,10 @@ fn graph<'a>(
     Ok(unsafe { driver.build_kernel_graph(&[stage])? })
 }
 
-fn measure<const M: usize>(driver: &CudaDriver, graphs: &[CudaGraph<'_>; M]) -> Result<[u128; M]> {
+pub(super) fn measure<const M: usize>(
+    driver: &CudaDriver,
+    graphs: &[CudaGraph<'_>; M],
+) -> Result<[u128; M]> {
     let mut timer = driver.graph_timer()?;
     let mut samples = [[0u128; SAMPLES]; M];
     for round in 0..WARMUP + SAMPLES {
@@ -58,13 +63,17 @@ fn measure<const M: usize>(driver: &CudaDriver, graphs: &[CudaGraph<'_>; M]) -> 
     }))
 }
 
-fn endpoints(
+pub(super) fn endpoints(
     driver: &CudaDriver,
     module: CUmodule,
     data: &Capture,
-    states: &[Vec<f32>; TICKS],
+    states: &[Vec<f32>],
+    width: usize,
 ) -> Result<Vec<f32>> {
-    let mut points = Vec::with_capacity(2 * LANES * (TICKS + 1));
+    if width < 84 || states.iter().any(|x| x.len() != width * N) {
+        return Err("invalid guard pose matrix".into());
+    }
+    let mut points = Vec::with_capacity(2 * LANES * (states.len() + 1));
     let mut pool = Pool::new(driver, N);
     let x = pool.rows(84 * 4)?;
     let out = pool.rows(2 * POINTS * 4)?;
@@ -76,11 +85,11 @@ fn endpoints(
         &[x, out, flags],
         N,
     )?];
-    for tick in 0..=TICKS {
+    for tick in 0..=states.len() {
         let (source, stride) = if tick == 0 {
             (&data.inputs, INPUT)
         } else {
-            (&states[tick - 1], 129)
+            (&states[tick - 1], width)
         };
         let poses: Vec<_> = source
             .chunks_exact(stride)
@@ -273,7 +282,7 @@ pub(super) fn run(
     states: &[Vec<f32>; TICKS],
 ) -> Result<()> {
     let module = driver.load_cubin(path)?;
-    let points = endpoints(driver, module, data, states)?;
+    let points = endpoints(driver, module, data, states, 129)?;
     let (rows, _) = points.as_chunks::<{ 2 * LANES }>();
     let long = window(driver, module, &rows[0], &rows[4], 0.020)?;
     long.report(0)?;
