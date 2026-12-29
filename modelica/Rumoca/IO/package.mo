@@ -5,6 +5,7 @@ package IO "Byte transport, line and token readers, structured data readers and 
     "Byte transport used by readers and writers";
   annotation(Documentation(info="<html><p>Use <code>Rumoca.IO(redeclare package FileIO = MyFiles)</code> to select a host's byte transport. The default adapter uses the C standard library. <a href=\"modelica://Rumoca.IO.MAT.encodeRealMatrix\">MAT.encodeRealMatrix</a> needs no file access.</p>
 <p>File offsets are zero-based. Buffer functions use one-based Modelica indices and accept arrays supplied by another host. <a href=\"modelica://Rumoca.IO.Text\">Text</a> locates lines and scans tokens directly in these arrays.</p>
+<p>To scan just one line, pass <code>first</code> and <code>endIndex=first+length-1</code> from <code>Text.lineRange</code>. The last index is inclusive. An empty line ends immediately before its start. Scanner results use positions in the original buffer, and a failed scan leaves the start position unchanged.</p>
 <p>NumPy reads scalar numeric arrays and fixed-width Unicode strings. ZIP reads named members of single-disk archives with 32-bit central-directory sizes, stored or DEFLATE compression, and ASCII member names. It does not verify member CRCs.</p>
 <p>GLB.metadata and GLB.readFileAccessor read metadata and individual dense embedded accessors from binary glTF 2.0. Supported layouts are SCALAR, VEC2, VEC3, VEC4 and MAT4. Sparse accessors, external buffers, image decoding and compressed mesh extensions are outside this reader.</p></html>"));
 end IO;

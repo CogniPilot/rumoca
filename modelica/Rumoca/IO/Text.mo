@@ -30,10 +30,11 @@ package Text "Read lines and tokens at one-based positions in an octet buffer"
   function skipWhiteSpace "Skip ASCII space and the five whitespace control characters"
     input Integer bytes[:];
     input Integer startIndex(min=1)=1;
+    input Integer endIndex(min=0)=size(bytes,1) "Last octet in the scan";
     output Integer nextIndex=startIndex;
   algorithm
-    assert(startIndex>=1 and startIndex-1<=size(bytes,1),"Invalid text position");
-    for i in startIndex:size(bytes,1) loop
+    assert(startIndex>=1 and startIndex-1<=endIndex and endIndex<=size(bytes,1),"Invalid text position");
+    for i in startIndex:endIndex loop
       if bytes[i]<>32 and (bytes[i]<9 or bytes[i]>13) then
         break;
       end if;
@@ -44,16 +45,18 @@ package Text "Read lines and tokens at one-based positions in an octet buffer"
   function scanIdentifier "Locate a simple identifier starting with an ASCII letter"
     input Integer bytes[:];
     input Integer startIndex(min=1)=1;
+    input Integer endIndex(min=0)=size(bytes,1);
     output Integer nextIndex=startIndex;
     output Integer first=startIndex;
     output Integer length=0;
   protected
-    Integer pos=skipWhiteSpace(bytes,startIndex);
+    Integer pos=skipWhiteSpace(bytes,startIndex,endIndex);
   algorithm
-    if not isLetter(at(bytes,pos)) then return; end if;
+    if not isLetter(at(bytes,pos,endIndex)) then return; end if;
+    assert(pos>=1 and pos<=endIndex and endIndex<=size(bytes,1),"Invalid identifier position");
     first:=pos;
     nextIndex:=pos+1;
-    for i in pos+1:size(bytes,1) loop
+    for i in pos+1:endIndex loop
       if not (isLetter(bytes[i]) or isDigit(bytes[i]) or bytes[i]==95) then
         break;
       end if;
@@ -65,14 +68,16 @@ package Text "Read lines and tokens at one-based positions in an octet buffer"
   function scanString "Locate the contents of a nonempty quoted string, preserving escapes"
     input Integer bytes[:];
     input Integer startIndex(min=1)=1;
+    input Integer endIndex(min=0)=size(bytes,1);
     output Integer nextIndex=startIndex;
     output Integer first=startIndex;
     output Integer length=0;
   protected
-    Integer pos=skipWhiteSpace(bytes,startIndex);
+    Integer pos=skipWhiteSpace(bytes,startIndex,endIndex);
   algorithm
-    if at(bytes,pos)<>34 then return; end if;
-    for i in pos+1:size(bytes,1) loop
+    if at(bytes,pos,endIndex)<>34 then return; end if;
+    assert(pos>=1 and pos<=endIndex and endIndex<=size(bytes,1),"Invalid string position");
+    for i in pos+1:endIndex loop
       if bytes[i]==0 then return; end if;
       if bytes[i]==34 and bytes[i-1]<>92 then
         if i>pos+1 then
@@ -108,11 +113,12 @@ package Text "Read lines and tokens at one-based positions in an octet buffer"
     input Integer bytes[:];
     input Integer startIndex(min=1)=1;
     input Boolean unsigned=false;
+    input Integer endIndex(min=0)=size(bytes,1);
     output Integer nextIndex=startIndex;
     output Integer number=0;
   protected
-    Integer token=skipWhiteSpace(bytes,startIndex);
-    Integer sign=at(bytes,token);
+    Integer token=skipWhiteSpace(bytes,startIndex,endIndex);
+    Integer sign=at(bytes,token,endIndex);
     Integer first=token;
     Integer finish,suffix,magnitude;
     Boolean valid;
@@ -121,8 +127,8 @@ package Text "Read lines and tokens at one-based positions in an octet buffer"
       if unsigned then return; end if;
       first:=token+1;
     end if;
-    finish:=pastDigits(bytes,first);
-    suffix:=at(bytes,finish);
+    finish:=pastDigits(bytes,first,endIndex);
+    suffix:=at(bytes,finish,endIndex);
     if finish-token>=tokenLimit or suffix==46 or isExponent(suffix) then return; end if;
     (magnitude,valid):=natural(bytes,first,finish-1);
     if valid then
@@ -135,23 +141,24 @@ package Text "Read lines and tokens at one-based positions in an octet buffer"
     input Integer bytes[:];
     input Integer startIndex(min=1)=1;
     input Boolean unsigned=false;
+    input Integer endIndex(min=0)=size(bytes,1);
     output Integer nextIndex=startIndex;
     output Real number=0.0;
   protected
-    Integer token=skipWhiteSpace(bytes,startIndex);
-    Integer sign=at(bytes,token);
+    Integer token=skipWhiteSpace(bytes,startIndex,endIndex);
+    Integer sign=at(bytes,token,endIndex);
     Integer first=token+(if isSign(sign) then 1 else 0);
     Integer point,finish,pos,exponent=0;
     Boolean valid;
     Real magnitude;
   algorithm
     if unsigned and isSign(sign) then return; end if;
-    point:=pastDigits(bytes,first);
-    finish:=if at(bytes,point)==46 then pastDigits(bytes,point+1) else point;
+    point:=pastDigits(bytes,first,endIndex);
+    finish:=if at(bytes,point,endIndex)==46 then pastDigits(bytes,point+1,endIndex) else point;
     if point==first and finish<=point+1 then return; end if;
     pos:=finish;
-    if isExponent(at(bytes,pos)) then
-      (pos,exponent):=scanExponent(bytes,pos+1);
+    if isExponent(at(bytes,pos,endIndex)) then
+      (pos,exponent):=scanExponent(bytes,pos+1,endIndex);
       if pos==0 then return; end if;
     end if;
     if pos-token>=tokenLimit then return; end if;
@@ -167,10 +174,10 @@ protected
 
   function at "Return a sentinel after the last octet"
     input Integer bytes[:];
-    input Integer i;
+    input Integer i,endIndex;
     output Integer code;
   algorithm
-    code:=if i<=size(bytes,1) then bytes[i] else -1;
+    code:=if i>=1 and i<=endIndex and i<=size(bytes,1) then bytes[i] else -1;
   end at;
 
   function isLetter
@@ -203,27 +210,27 @@ protected
 
   function pastDigits
     input Integer bytes[:];
-    input Integer first;
+    input Integer first,endIndex;
     output Integer pos=first;
   algorithm
-    assert(first>=1 and first-1<=size(bytes,1),"Invalid digit position");
-    for i in first:size(bytes,1) loop
+    assert(first>=1 and first-1<=endIndex and endIndex<=size(bytes,1),"Invalid digit position");
+    for i in first:endIndex loop
       if not isDigit(bytes[i]) then break; end if;
       pos:=i+1;
     end for;
   end pastDigits;
 
   function scanExponent "Return position zero if the exponent has no digits"
-    input Integer bytes[:],startIndex;
+    input Integer bytes[:],startIndex,endIndex;
     output Integer pos;
     output Integer exponent=0;
   protected
-    Integer sign=at(bytes,startIndex);
+    Integer sign=at(bytes,startIndex,endIndex);
     Integer first=startIndex+(if isSign(sign) then 1 else 0);
   algorithm
-    assert(first>=1 and first-1<=size(bytes,1),"Invalid exponent position");
+    assert(first>=1 and first-1<=endIndex and endIndex<=size(bytes,1),"Invalid exponent position");
     pos:=0;
-    for i in first:size(bytes,1) loop
+    for i in first:endIndex loop
       if not isDigit(bytes[i]) then break; end if;
       // With fewer than 100 digits, larger powers have the same range outcome.
       exponent:=min(1000,10*exponent+bytes[i]-48);

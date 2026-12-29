@@ -27,6 +27,21 @@ model DecimalTests "Decimal tokens and nearest-even binary64 rounding"
     ok:=next==1 and value==0.0;
   end fails;
 
+  function checkExponentEnd
+    input Integer bytes[:];
+    output Boolean ok;
+  protected
+    Integer next;
+    Real value;
+  algorithm
+    (next,value):=T.scanReal(bytes,2,endIndex=4);
+    assert(next==5 and value==1.5,"Exponent started outside the range");
+    (next,value):=T.scanReal(bytes,2,endIndex=6);
+    assert(next==2 and value==0.0,"Incomplete exponent consumed a digit");
+    (next,value):=T.scanReal(bytes,2,endIndex=7);
+    ok:=next==8 and value==150.0;
+  end checkExponentEnd;
+
   Integer nextIndex;
   Real number;
 protected
@@ -53,6 +68,7 @@ equation
   (nextIndex,number)=T.scanReal(delimited,2);
 initial algorithm
   assert(nextIndex==10 and abs(number+125.0)<1e-15,"Delimiter or start index");
+  assert(checkExponentEnd({44,49,46,53,69,43,50,49}),"Exponent crossed the boundary");
   assert(exact(tenth,0.1) and exact(leadingPoint,0.5) and exact(trailingPoint,7.0),"Fractional syntax");
   assert(exact(negativePower,0.05) and exact(positivePower,1e22),"Signed exponents");
   assert(fails(noExponent) and fails(noMantissa) and fails(justPoint) and fails(signedToken,true),"Invalid token advanced");
