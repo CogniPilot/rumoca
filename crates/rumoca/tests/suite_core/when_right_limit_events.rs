@@ -5,7 +5,7 @@
 //! keeps `t_start = 0` in both models.
 
 use rumoca::Compiler;
-use rumoca_sim::{SimOptions, simulate_dae_with_diagnostics};
+use rumoca_sim::{SimOptions, SimResult, simulate_dae_with_diagnostics};
 
 const SOURCE: &str = r#"
 model RightLimit
@@ -106,22 +106,31 @@ end PreAtJump;
         )
         .unwrap_or_else(|error| panic!("PreAtJump simulates on {mode:?}: {error}"));
         for (name, expected) in [("before", 0.5), ("after", -1.0)] {
-            let index = result
-                .names
-                .iter()
-                .position(|s| s == name)
-                .expect("recorded");
-            let values = &result.data[index];
-            assert_eq!(values.first(), Some(&0.0));
-            for (&time, &value) in result.times.iter().zip(values) {
-                if time > 0.5 {
-                    assert!(
-                        (value - expected).abs() <= f64::EPSILON,
-                        "{mode:?}: {name} at {time} was {value}"
-                    );
-                }
-            }
-            assert!(result.times.last().is_some_and(|&time| time > 0.5));
+            assert_value_after_the_jump(&result, name, expected, mode);
         }
     }
+}
+
+fn assert_value_after_the_jump(
+    result: &SimResult,
+    name: &str,
+    expected: f64,
+    mode: rumoca_sim::SimSolverMode,
+) {
+    let index = result
+        .names
+        .iter()
+        .position(|s| s == name)
+        .expect("recorded");
+    let values = &result.data[index];
+    assert_eq!(values.first(), Some(&0.0));
+    for (&time, &value) in result.times.iter().zip(values) {
+        if time > 0.5 {
+            assert!(
+                (value - expected).abs() <= f64::EPSILON,
+                "{mode:?}: {name} at {time} was {value}"
+            );
+        }
+    }
+    assert!(result.times.last().is_some_and(|&time| time > 0.5));
 }
