@@ -534,6 +534,8 @@ self.onmessage = async (event) => {
                 solver: args.solver || 'auto',
                 sourceRootCacheUrl: args.sourceRootCacheUrl || '',
                 parameterOverrides: args.parameterOverrides || {},
+                atol: args.atol,
+                rtol: args.rtol,
             }));
         } else if (action === 'prepare_gpu') {
             result = await prepareGpuSimulationWithRuntime({
@@ -3593,7 +3595,20 @@ self.onmessage = async (event) => {
                 widget.setStatus('Interactive simulation running');
                 return;
             }
+            // The scenario's authored atol/rtol; unset ones stay unset, so the
+            // experiment annotation's tolerance, else the default, applies.
+            const tolerances = {};
+            for (const name of ['atol', 'rtol']) {
+                const value = scenarioConfig?.sim?.[name];
+                if (value !== undefined && value !== null) tolerances[name] = value;
+            }
             if (!gpuCheck.disabled && gpuCheck.checked) {
+                if (Object.keys(tolerances).length > 0) {
+                    throw new Error(
+                        'The GPU path takes no atol/rtol, and this scenario sets them; '
+                        + 'uncheck GPU to simulate on the CPU (WASM) path.'
+                    );
+                }
                 const gpu = await loadGpuDriver();
                 if (!gpu || typeof gpu.probeGpu !== 'function') {
                     throw new Error(
@@ -3677,6 +3692,7 @@ self.onmessage = async (event) => {
                     solver,
                     sourceRootCacheUrl,
                     parameterOverrides: widget.scenarioParameterOverrides(),
+                    ...tolerances,
                 });
                 throwIfAborted(signal);
                 await renderRunResult(result);
@@ -3686,7 +3702,7 @@ self.onmessage = async (event) => {
             // falling back to runtime defaults. `solver` is "" (auto/annotation)
             // or "rk-like". Runs in a worker so the page stays live.
             const args = { source, model, tEnd, dt, solver, sourceRootCacheUrl,
-                parameterOverrides: widget.scenarioParameterOverrides() };
+                parameterOverrides: widget.scenarioParameterOverrides(), ...tolerances };
             const raw = await runHeavy('simulate', args, async () => {
                 setPhase('Compiling & simulating', null);
                 const runtime = await loadRuntimeDriver();
@@ -3700,6 +3716,7 @@ self.onmessage = async (event) => {
                     solver,
                     sourceRootCacheUrl,
                     parameterOverrides: widget.scenarioParameterOverrides(),
+                    ...tolerances,
                 }));
             }, signal);
             throwIfAborted(signal);

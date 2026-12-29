@@ -4,6 +4,7 @@ import {
     renderDaeTextWithRuntime,
     renderGalecFilesWithRuntime,
     simulateModelWithRuntime,
+    simulationTolerances,
 } from './rumoca_runtime.js';
 
 // Web Worker for Rumoca WASM with rayon threading support
@@ -89,6 +90,7 @@ let scenario_set_scenario_config;
 let scenario_default_scenario_config;
 let simulate_model = null;
 let simulate_model_with_workspace_sources = null;
+let simulate_model_with_workspace_sources_selected = null;
 let lower_model_to_solve_json = null;
 let model_parameter_metadata = null;
 let model_parameter_metadata_with_workspace_sources = null;
@@ -155,6 +157,7 @@ async function loadWasmModule() {
         simulate_model = mod.simulate_model;
     }
     simulate_model_with_workspace_sources = mod.simulate_model_with_workspace_sources;
+    simulate_model_with_workspace_sources_selected = mod.simulate_model_with_workspace_sources_selected;
     if (typeof mod.lower_model_to_solve_json === 'function') {
         lower_model_to_solve_json = mod.lower_model_to_solve_json;
     }
@@ -440,6 +443,8 @@ self.onmessage = async (e) => {
                             const parameterOverrides = payload.parameterOverrides && typeof payload.parameterOverrides === 'object'
                                 ? payload.parameterOverrides
                                 : {};
+                            // The scenario's authored atol/rtol; unset ones are left out.
+                            const tolerances = simulationTolerances({ atol: payload.atol, rtol: payload.rtol });
                             if (useWorkspaceSources && solver === 'bdf') {
                                 syncWorkspaceSources(payload.workspaceSources);
                                 result = JSON.stringify(await simulateModelWithRuntime({
@@ -452,20 +457,34 @@ self.onmessage = async (e) => {
                                     solver,
                                     sourceRootCacheUrl: payload.sourceRootCacheUrl || '',
                                     parameterOverrides,
+                                    ...tolerances,
                                 }));
                             } else if (useWorkspaceSources) {
-                                if (typeof simulate_model_with_workspace_sources !== 'function') {
-                                    throw new Error('Workspace-source simulation not available in this WASM build.');
+                                if (Object.keys(tolerances).length > 0) {
+                                    if (typeof simulate_model_with_workspace_sources_selected !== 'function') {
+                                        throw new Error('Workspace-source simulation with atol/rtol is not available in this WASM build.');
+                                    }
+                                    result = simulate_model_with_workspace_sources_selected(
+                                        payload.source || '',
+                                        payload.modelName || 'Model',
+                                        payload.workspaceSources,
+                                        JSON.stringify({ t_end: payload.tEnd || 1.0, dt: payload.dt || 0, solver, ...tolerances }),
+                                        jsonArg(parameterOverrides, '{}'),
+                                    );
+                                } else {
+                                    if (typeof simulate_model_with_workspace_sources !== 'function') {
+                                        throw new Error('Workspace-source simulation not available in this WASM build.');
+                                    }
+                                    result = simulate_model_with_workspace_sources(
+                                        payload.source || '',
+                                        payload.modelName || 'Model',
+                                        payload.workspaceSources,
+                                        payload.tEnd || 1.0,
+                                        payload.dt || 0,
+                                        solver,
+                                        jsonArg(parameterOverrides, '{}'),
+                                    );
                                 }
-                                result = simulate_model_with_workspace_sources(
-                                    payload.source || '',
-                                    payload.modelName || 'Model',
-                                    payload.workspaceSources,
-                                    payload.tEnd || 1.0,
-                                    payload.dt || 0,
-                                    solver,
-                                    jsonArg(parameterOverrides, '{}'),
-                                );
                             } else {
                                 result = JSON.stringify(await simulateModelWithRuntime({
                                     wasm: wasmRuntimeModule,
@@ -477,6 +496,7 @@ self.onmessage = async (e) => {
                                     solver,
                                     sourceRootCacheUrl: payload.sourceRootCacheUrl || '',
                                     parameterOverrides,
+                                    ...tolerances,
                                 }));
                             }
                         }

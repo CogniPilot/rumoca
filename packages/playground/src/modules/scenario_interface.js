@@ -263,6 +263,12 @@ export function createScenarioInterface({ workspaceFs, runtimeBridge = null, onW
             tEnd: Number(effective?.tEnd) || 1.0,
             dt: Number(effective?.dt) || 0,
         };
+        // Authored tolerances only; unset ones leave the model's own to the compiler.
+        for (const name of ['atol', 'rtol']) {
+            if (effective?.[name] !== undefined && effective?.[name] !== null) {
+                requestPayload[name] = effective[name];
+            }
+        }
         if (Object.keys(parameterOverrides).length > 0) {
             requestPayload.parameterOverrides = parameterOverrides;
         }

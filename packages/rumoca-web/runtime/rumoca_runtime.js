@@ -142,6 +142,19 @@ export async function prepareGpuSimulationWithRuntime({ wasm, source, modelName,
   return wasm.prepare_gpu_simulation(source, modelName);
 }
 
+// The authored `atol`/`rtol` of a scenario, without the unset ones. Unset
+// (`undefined`/`null`) leaves the experiment annotation's tolerance, else the
+// default, to the compiler.
+export function simulationTolerances({ atol, rtol } = {}) {
+  const tolerances = {};
+  for (const [name, value] of [['atol', atol], ['rtol', rtol]]) {
+    if (value !== undefined && value !== null) {
+      tolerances[name] = value;
+    }
+  }
+  return tolerances;
+}
+
 export async function simulateModelWithRuntime({
   wasm,
   pkgBase,
@@ -152,12 +165,26 @@ export async function simulateModelWithRuntime({
   solver = 'auto',
   sourceRootCacheUrl = '',
   parameterOverrides = {},
+  atol,
+  rtol,
 }) {
   await ensureParsedSourceRootCache(wasm, sourceRootCacheUrl);
   const normalizedSolver = normalizeSimulationSolver(solver);
   const parameterOverridesJson = JSON.stringify(parameterOverrides || {});
+  const tolerances = simulationTolerances({ atol, rtol });
+  const authoredTolerances = Object.keys(tolerances).length > 0;
   if (normalizedSolver === 'bdf') {
+    if (authoredTolerances) {
+      throw new Error('The BDF addon takes no atol/rtol; this scenario sets them, so it cannot run with solver = "bdf" in the browser');
+    }
     return simulateWithBdf(wasm, pkgBase, source, modelName, tEnd, dt, parameterOverridesJson);
+  }
+  if (authoredTolerances) {
+    if (typeof wasm.simulate_model_with_options !== 'function') {
+      throw new Error('simulate_model_with_options missing in this WASM build; the scenario sets atol/rtol');
+    }
+    const options = JSON.stringify({ t_end: tEnd, dt, solver: normalizedSolver, ...tolerances });
+    return JSON.parse(wasm.simulate_model_with_options(source, modelName, options, parameterOverridesJson));
   }
   if (typeof wasm.simulate_model !== 'function') {
     throw new Error('simulate_model missing in this WASM build');

@@ -218,16 +218,17 @@ try {
         }
         // Explicit output intervals get a short three-interval runtime check.
         // Otherwise retain the authored/annotation horizon and default interval.
-        if (["atol", "rtol", "t_start"].some((key) => config.sim?.[key] !== undefined)) {
-          throw new Error("canonical batch browser API does not admit these authored settings");
+        if (config.sim?.t_start !== undefined) {
+          throw new Error("canonical batch browser API does not admit an authored t_start");
         }
         const dt = config.sim?.dt ?? 0;
         const tEnd = dt > 0 ? Math.min(config.sim?.t_end ?? 3 * dt, 3 * dt) : config.sim?.t_end ?? 0;
+        const tolerances = runtime.simulationTolerances(config.sim);
         const result = await runtime.simulateModelWithRuntime({ wasm, pkgBase, source,
           modelName: config.model.name, sourceRootCacheUrl, parameterOverrides: config.parameters ?? {},
-          solver: config.sim?.solver ?? "auto", dt, tEnd });
+          solver: config.sim?.solver ?? "auto", dt, tEnd, ...tolerances });
         const payload = result.payload ?? result;
-        return { ...common, kind: "batch", requestedHorizon: tEnd, requestedDt: dt, payload };
+        return { ...common, kind: "batch", requestedHorizon: tEnd, requestedDt: dt, requestedTolerances: tolerances, payload };
       }, { path, boosterMission });
       pendingReceipt.catch(() => {});
       if (boosterMission) {
@@ -262,6 +263,9 @@ try {
         assert(close(allData[0].at(-1), requested.t_end), "trace completes requested horizon");
         if (receipt.requestedHorizon > 0) assert(close(requested.t_end, receipt.requestedHorizon));
         if (receipt.requestedDt > 0) assert(close(requested.dt, receipt.requestedDt));
+        for (const [name, value] of Object.entries(receipt.requestedTolerances)) {
+          assert.equal(requested[name], value, `authored ${name} reaches the run`);
+        }
         assert(requested.dt === null || (Number.isFinite(requested.dt) && requested.dt > 0), "valid issued output interval");
         if (requested.dt > 0) {
           assert(Math.ceil(requested.t_end / requested.dt) <= allData[0].length, "complete grid size");
@@ -314,7 +318,7 @@ try {
   }
   assert.equal(failures.length, 0, failures.join("\n"));
   assert.equal(receipts.filter((cell) => cell.kind === "codegen").length, 2);
-  assert.equal(receipts.filter((cell) => cell.kind !== "codegen").length, 16);
+  assert.equal(receipts.filter((cell) => cell.kind !== "codegen").length, 17);
   // Census: the guide serves a closure for exactly the scenarios its pages run
   // that name source roots, and each was checked above.
   const manifest = JSON.parse(await readFile("docs/user-guide/book/repo-examples/source-roots/manifest.json", "utf8"));
