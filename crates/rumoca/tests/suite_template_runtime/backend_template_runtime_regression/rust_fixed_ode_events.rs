@@ -1005,3 +1005,24 @@ end PreAtJump;
     assert_eq!(last.values[0], -1.0);
     assert!((last.values[1] - 0.5).abs() <= f64::EPSILON, "{last:?}");
 }
+
+/// A named relation is first settled during initialization. Only its
+/// subsequent rise activates the ordinary when (MLS 3.7 §8.6).
+#[test]
+fn rust_fixed_ode_events_do_not_fire_a_named_root_at_initialization() {
+    let source = r#"
+model NamedRoot
+  Boolean high = (time - 0.25)*(time - 0.75) > 0;
+  Integer n(start = 0, fixed = true);
+equation
+  when high then
+    n = pre(n) + 1;
+  end when;
+end NamedRoot;
+"#;
+    let result = compiled("NamedRoot", source);
+    let run = run("NamedRoot", &["high", "n"], "Bracketed", 0.1, 10);
+    let rows = simulate_generated(&result, &run).expect("the model runs");
+    assert_eq!(rows.first().expect("initial row").values, [1.0, 0.0]);
+    assert_eq!(rows.last().expect("final row").values, [1.0, 1.0]);
+}

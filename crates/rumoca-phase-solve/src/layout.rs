@@ -412,9 +412,14 @@ fn append_runtime_flags(
     first_index: usize,
     has_buffered_relations: bool,
 ) -> Result<RuntimeFlags, LowerError> {
+    // MLS §8.6: ordinary when edges need the initialization phase even
+    // without an initial() expression or any continuously monitored root.
     let has_initial = has_buffered_relations
         || view.conditions().any(|(_, condition)| {
-            matches!(condition.operation(), dae::ConditionOperation::Initial)
+            !matches!(
+                condition.operation(),
+                dae::ConditionOperation::Always | dae::ConditionOperation::Clock(_)
+            )
         });
     let after_initial = first_index
         .checked_add(usize::from(has_initial))

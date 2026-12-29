@@ -44,6 +44,7 @@ fn admitted_with_calls(ops: &[LinearOp], calls: &crate::SolvePureCallTable) -> b
         in_sample: false,
         flag: 7,
         memory: &[8],
+        conditions: &[9],
         calls,
         seed_offset: 0,
         total: 0,
@@ -63,7 +64,21 @@ fn admitted_with_calls(ops: &[LinearOp], calls: &crate::SolvePureCallTable) -> b
 }
 
 #[test]
-fn only_relation_wrappers_own_allowed_mode_reads() {
+fn only_the_generated_edge_hold_can_choose_a_condition_memory_by_mode() {
+    let held = vec![
+        LinearOp::Const { dst: 0, value: 1.0 },
+        LinearOp::StoreOutput { src: 0 },
+    ];
+    assert!(admitted(&[conditional(load(7), held.clone(), load(9))]));
+    assert!(!admitted(&[conditional(load(7), held.clone(), load(8))]));
+    assert!(!admitted(&[conditional(load(7), relation(), load(9))]));
+    let mut unheld = held;
+    unheld[0] = LinearOp::Const { dst: 0, value: 0.0 };
+    assert!(!admitted(&[conditional(load(7), unheld, load(9))]));
+}
+
+#[test]
+fn only_checked_relation_wrappers_read_the_mode_over_relation_memory() {
     let wrapper = conditional(load(7), relation(), load(8));
     assert!(admitted(std::slice::from_ref(&wrapper)));
     let mut tangent_guard = load(7);
@@ -161,6 +176,7 @@ fn compact_parameter_strides_cannot_hide_a_mode_read() {
             in_sample: false,
             flag: 7,
             memory: &[8],
+            conditions: &[9],
             calls: &crate::SolvePureCallTable::default(),
             seed_offset: 0,
             total: 0,
