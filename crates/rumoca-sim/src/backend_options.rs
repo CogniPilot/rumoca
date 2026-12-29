@@ -67,7 +67,7 @@ pub(crate) enum ValidatedOptions {
     #[cfg(feature = "solver-rk45")]
     Rk45(rumoca_solver::fmi_me::embedded::Rk45Options),
     #[cfg(feature = "solver-velimplicit")]
-    VelImplicit(rumoca_solver_velimplicit::VelImplicitConfig),
+    VelImplicit(rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig),
     #[cfg(feature = "solver-rk45")]
     FixedStep(rumoca_solver::fixed_step::FixedStepConfig),
 }
@@ -81,7 +81,7 @@ pub(crate) enum OptionsIdentity {
     #[cfg(feature = "solver-rk45")]
     Rk45(rumoca_solver::fmi_me::embedded::Rk45Options),
     #[cfg(feature = "solver-velimplicit")]
-    VelImplicit(rumoca_solver_velimplicit::VelImplicitOptionsKey),
+    VelImplicit(rumoca_solver::fixed_step::linearly_implicit::VelImplicitOptionsKey),
     #[cfg(feature = "solver-rk45")]
     FixedStep(rumoca_solver::fixed_step::FixedStepOptionsKey),
 }
@@ -152,7 +152,7 @@ fn concrete<T: Copy + 'static>(payload: &BackendOptions) -> Result<T, BackendOpt
 
 #[cfg(feature = "solver-velimplicit")]
 fn validate_velimplicit(payload: &BackendOptions) -> Result<ValidatedOptions, BackendOptionsError> {
-    let value: rumoca_solver_velimplicit::VelImplicitConfig = concrete(payload)?;
+    let value: rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig = concrete(payload)?;
     value.validate_request().map(ValidatedOptions::VelImplicit)
 }
 
@@ -273,19 +273,19 @@ mod tests {
             solver_mode: SimSolverMode::VelImplicit,
             ..Default::default()
         };
-        let original = rumoca_solver_velimplicit::VelImplicitConfig::default();
+        let original = rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig::default();
         let mut keys = Vec::new();
         for value in [
             original,
-            rumoca_solver_velimplicit::VelImplicitConfig {
+            rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig {
                 step: f64::from_bits(original.step.to_bits() + 1),
                 ..original
             },
-            rumoca_solver_velimplicit::VelImplicitConfig {
+            rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig {
                 jacobian_reuse: original.jacobian_reuse + 1,
                 ..original
             },
-            rumoca_solver_velimplicit::VelImplicitConfig {
+            rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig {
                 sparse_lu: !original.sparse_lu,
                 ..original
             },
@@ -305,7 +305,10 @@ mod tests {
         for step in [0.0, -0.0, -1.0, f64::INFINITY, f64::NAN] {
             opts.backend_options = Some(BackendOptions::new(
                 NumericalBackend::VelImplicit,
-                rumoca_solver_velimplicit::VelImplicitConfig { step, ..original },
+                rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig {
+                    step,
+                    ..original
+                },
             ));
             assert!(matches!(
                 validate(&opts),
@@ -314,7 +317,7 @@ mod tests {
         }
         opts.backend_options = Some(BackendOptions::new(
             NumericalBackend::VelImplicit,
-            rumoca_solver_velimplicit::VelImplicitConfig {
+            rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig {
                 jacobian_reuse: 0,
                 ..original
             },
@@ -426,7 +429,8 @@ mod tests {
     #[cfg(feature = "solver-velimplicit")]
     #[test]
     fn captured_configuration_is_the_same_immutable_value_for_key_and_factory() {
-        let mut original = rumoca_solver_velimplicit::VelImplicitConfig::default();
+        let mut original =
+            rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig::default();
         let captured = original;
         let payload = BackendOptions::new(NumericalBackend::VelImplicit, original);
         let opts = SimOptions {

@@ -4546,8 +4546,6 @@ dependencies = [
  "rumoca-phase-structural",
  "rumoca-solver",
  "rumoca-solver-bdf",
- "rumoca-solver-semiimplicit",
- "rumoca-solver-velimplicit",
  "rumoca-transport-udp",
  "rumoca-transport-websocket",
  "rumoca-transport-zenoh",
@@ -4589,21 +4587,6 @@ name = "rumoca-solver-bdf"
 version = "0.11.1"
 dependencies = [
  "rumoca-core",
- "rumoca-solver",
-]
-
-[[package]]
-name = "rumoca-solver-semiimplicit"
-version = "0.11.1"
-dependencies = [
- "rumoca-core",
- "rumoca-solver",
-]
-
-[[package]]
-name = "rumoca-solver-velimplicit"
-version = "0.11.1"
-dependencies = [
  "rumoca-solver",
 ]
 

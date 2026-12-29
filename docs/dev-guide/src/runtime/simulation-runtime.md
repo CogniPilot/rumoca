@@ -49,7 +49,7 @@ value. The concrete configuration belongs to the selected backend crate:
 |---|---|---|
 | `Bdf` | `Bdf` | `rumoca_solver_bdf::BdfOptions` |
 | `RkLike` | `Rk45` | `rumoca_solver::fmi_me::embedded::Rk45Options` |
-| `VelImplicit` | `VelImplicit` | `rumoca_solver_velimplicit::VelImplicitConfig` |
+| `VelImplicit` | `VelImplicit` | `rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig` |
 | `FixedStep` | `FixedStep` | `rumoca_solver::fixed_step::FixedStepConfig` |
 
 ### Adding an explicit fixed-step method

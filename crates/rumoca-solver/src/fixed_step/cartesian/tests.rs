@@ -1,5 +1,5 @@
 use super::*;
-use rumoca_solver::fmi_me::ode_driver::{ContinuousOde, OdeDriveError, OdeRun, integrate_ode};
+use crate::fmi_me::ode_driver::{ContinuousOde, OdeDriveError, OdeRun, integrate_ode};
 use std::rc::Rc;
 
 fn setup() -> MeNumericalSetup {

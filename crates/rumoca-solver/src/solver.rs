@@ -11,7 +11,7 @@ pub enum SimSolverMode {
     Bdf,
     RkLike,
     /// Opt-in fixed-step linearly implicit Euler with a reused Jacobian
-    /// (MuJoCo-style; `rumoca-solver-velimplicit`, 1 ms step, Jacobian reuse 200).
+    /// (1 ms step, Jacobian reuse 200).
     VelImplicit,
     /// Explicit Runge-Kutta with a fixed step of 1 ms and classical fourth
     /// order by default.

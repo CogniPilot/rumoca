@@ -15,7 +15,7 @@
 //! `jacobian_reuse` steps; it is refreshed after every initialize and
 //! truncate/reset (events, reinit), so a step never crosses a structural change
 //! with a stale matrix. With a structural
-//! pattern, `I - h J` is factored by `rumoca_solver`'s pattern-keyed sparse LU
+//! pattern, `I - h J` is factored by the pattern-keyed sparse LU
 //! on the pattern plus the diagonal, its symbolic analysis computed once per
 //! initialize; without a pattern, or when that structure is rejected, the dense
 //! LU is used. Either refuses a singular `I - h J` the same way.
@@ -31,14 +31,19 @@
 //! Problems", 2nd rev. ed., Springer 1996, section IV.7 (W-methods, which allow
 //! an approximate, reused Jacobian at first order).
 
-use rumoca_solver::fmi_me::{
+mod options;
+#[cfg(test)]
+mod sparse_tests;
+
+use crate::fmi_me::{
     MeAdvanceRequest, MeContinuousPoint, MeDerivativeHandle, MeIntegrationError,
     MeIntegratorBackend, MeNumericalFailure, MeNumericalSetup, MeStepCandidate,
     accepted_interval_contains,
 };
+pub use options::VelImplicitOptionsKey;
 
-use rumoca_solver::fixed_step;
-use rumoca_solver::sparse_lu::{DenseIterationLu, SparseIterationLu};
+use crate::fixed_step;
+use crate::sparse_lu::{DenseIterationLu, SparseIterationLu};
 
 const METHOD: &str = "velimplicit";
 
@@ -158,7 +163,7 @@ impl VelImplicitIntegrator {
     fn colour_columns(&mut self) -> Result<(), MeIntegrationError> {
         self.colours = match self.pattern.as_deref() {
             Some(pattern) => {
-                rumoca_solver::fmi_me::integrator::jacobian_column_groups(self.width, pattern)?
+                crate::fmi_me::integrator::jacobian_column_groups(self.width, pattern)?
             }
             None => (0..self.width).map(|column| vec![column]).collect(),
         };

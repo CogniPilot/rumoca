@@ -15,6 +15,10 @@
 
 use std::cell::{Cell, RefCell};
 
+use rumoca_solver::fixed_step::linearly_implicit::{
+    IterationMatrixSolver, VelImplicitConfig, last_iteration_matrix_solver,
+    model_exchange_integrator,
+};
 use rumoca_solver::{
     SimExecutionPolicy,
     fmi_me::{
@@ -22,10 +26,6 @@ use rumoca_solver::{
         MeIntegratorBackend, MeStepCandidate, driver::batch_output_cursor,
         session::MeRetainedComponent,
     },
-};
-use rumoca_solver_velimplicit::{
-    IterationMatrixSolver, VelImplicitConfig, last_iteration_matrix_solver,
-    model_exchange_integrator,
 };
 
 use super::{SimOptions, SimSolverMode, compile};

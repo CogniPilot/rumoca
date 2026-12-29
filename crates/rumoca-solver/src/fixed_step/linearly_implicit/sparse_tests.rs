@@ -1,4 +1,4 @@
-use rumoca_solver::sparse_lu::{DenseIterationLu, SparseIterationLu};
+use crate::sparse_lu::{DenseIterationLu, SparseIterationLu};
 
 /// A banded pattern with two columns lacking their diagonal.
 fn pattern() -> Vec<Vec<usize>> {

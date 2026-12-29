@@ -39,8 +39,8 @@ fn test_numerical_plugin_reaches_the_model_only_through_the_fmi_me_contract() {
         ]
         .map(str::to_owned),
     );
-    for path in super::solver_backend_boundary::explicit_driver_files(&root) {
-        let source = fs::read_to_string(&path).expect("read explicit driver");
+    for path in super::solver_backend_boundary::numerical_driver_files(&root) {
+        let source = fs::read_to_string(&path).expect("read numerical driver");
         for surface in &banned {
             if source.contains(surface) {
                 offenders.push(format!("{}: names `{surface}`", path.display()));

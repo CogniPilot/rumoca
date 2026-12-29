@@ -8786,8 +8786,6 @@ Used by:
 - [rumoca-sim 0.11.1](https://github.com/CogniPilot/rumoca)
 - [rumoca-solver 0.11.1](https://github.com/CogniPilot/rumoca)
 - [rumoca-solver-bdf 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-solver-semiimplicit 0.11.1](https://github.com/CogniPilot/rumoca)
-- [rumoca-solver-velimplicit 0.11.1](https://github.com/CogniPilot/rumoca)
 - [rumoca-tool-build-info 0.11.1](https://github.com/CogniPilot/rumoca)
 - [rumoca-tool-fmt 0.11.1](https://github.com/CogniPilot/rumoca)
 - [rumoca-tool-lint 0.11.1](https://github.com/CogniPilot/rumoca)

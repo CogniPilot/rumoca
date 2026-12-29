@@ -1,8 +1,10 @@
 //! Fixed-grid operations shared by the numerical plugins.
 
+pub mod cartesian;
 mod driver;
 #[rustfmt::skip]
 mod kernels;
+pub mod linearly_implicit;
 
 pub use driver::{FixedStepConfig, FixedStepOptionsKey, FixedStepScheme, fixed_step_integrator};
 

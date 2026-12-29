@@ -1220,7 +1220,13 @@ instead of raw Ok(None) fallback returns: {optional_empty:#?}"
 #[test]
 fn test_explicit_methods_are_generated_from_modelica_without_a_plugin_crate() {
     let root = workspace_root();
-    assert!(!root.join("crates/rumoca-solver-rk45/Cargo.toml").exists());
+    for retired in ["rk45", "semiimplicit", "velimplicit"] {
+        assert!(
+            !root
+                .join(format!("crates/rumoca-solver-{retired}/Cargo.toml"))
+                .exists()
+        );
+    }
     let solver = root.join("crates/rumoca-solver");
     let manifest = fs::read_to_string(solver.join("Cargo.toml")).expect("read solver manifest");
     assert!(!manifest_declares_production_dependency(

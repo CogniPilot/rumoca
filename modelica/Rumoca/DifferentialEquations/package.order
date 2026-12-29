@@ -7,6 +7,7 @@ adaptiveEmbeddedStep
 RK4
 FixedStep
 FixedStepMethods
+BodyOrientation
 DenseOutput
 DormandPrince
 BogackiShampine

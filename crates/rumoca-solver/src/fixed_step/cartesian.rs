@@ -2,14 +2,12 @@
 //! remain in the common host. This profile does not implement implicit damping.
 
 mod observation;
-mod quaternion;
 #[cfg(test)]
 mod tests;
 pub use observation::{CartesianWorkCounts, CartesianWorkObserver};
-pub use quaternion::UnitBodyQuaternion;
 
-use rumoca_solver::fixed_step;
-use rumoca_solver::fmi_me::{
+use crate::fixed_step;
+use crate::fmi_me::{
     MeAdvanceRequest, MeCartesianPartition, MeContinuousPoint, MeDerivativeHandle,
     MeIntegrationError, MeIntegratorBackend, MeNumericalFailure, MeNumericalSetup, MeStepCandidate,
     accepted_interval_contains,

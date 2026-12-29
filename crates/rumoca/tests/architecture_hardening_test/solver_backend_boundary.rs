@@ -2,19 +2,20 @@
 
 use super::*;
 
-pub(super) const BACKENDS: [&str; 3] = [
-    "rumoca-solver-bdf",
-    "rumoca-solver-semiimplicit",
-    "rumoca-solver-velimplicit",
-];
+pub(super) const BACKENDS: [&str; 1] = ["rumoca-solver-bdf"];
 
 pub(super) fn solver_crates() -> impl Iterator<Item = &'static str> {
     std::iter::once("rumoca-solver").chain(BACKENDS)
 }
 
-pub(super) fn explicit_driver_files(root: &Path) -> Vec<std::path::PathBuf> {
+pub(super) fn numerical_driver_files(root: &Path) -> Vec<std::path::PathBuf> {
     let mut files = Vec::new();
-    for stem in ["fmi_me/embedded", "fixed_step/driver"] {
+    for stem in [
+        "fmi_me/embedded",
+        "fixed_step/driver",
+        "fixed_step/cartesian",
+        "fixed_step/linearly_implicit",
+    ] {
         let module = root.join("crates/rumoca-solver/src").join(stem);
         files.push(module.with_extension("rs"));
         collect_rs_files(&module, &mut files);
@@ -23,7 +24,7 @@ pub(super) fn explicit_driver_files(root: &Path) -> Vec<std::path::PathBuf> {
 }
 
 pub(super) fn backend_files(root: &Path) -> Vec<std::path::PathBuf> {
-    let mut files = explicit_driver_files(root);
+    let mut files = numerical_driver_files(root);
     for name in BACKENDS {
         collect_rs_files(&root.join("crates").join(name).join("src"), &mut files);
     }

@@ -20,7 +20,7 @@ tracing = ["rumoca-phase-solve/tracing"]
 wasm-solvers = ["solver-bdf", "solver-rk45"]
 solver-bdf = ["dep:rumoca-solver-bdf"]
 solver-rk45 = ["rumoca-solver-bdf?/automatic"]
-solver-velimplicit = ["solver-rk45", "dep:rumoca-solver-velimplicit"]
+solver-velimplicit = ["solver-rk45"]
 # HTML simulation report renderer. Pure-Rust deps (web + compile);
 # cross-compiles cleanly. Independent of scheduled loop execution so
 # non-lockstep CLIs can still emit HTML reports from `simulate`.
@@ -60,7 +60,6 @@ quick-xml = { workspace = true, optional = true }
 rumoca-eval-solve = { workspace = true, features = ["wire-replay"] }
 rumoca-solver = { workspace = true }
 rumoca-solver-bdf = { workspace = true, optional = true }
-rumoca-solver-velimplicit = { workspace = true, optional = true }
 serde = { workspace = true }
 toml = { workspace = true }
 serde_json = { workspace = true, features = ["unbounded_depth"] }
@@ -68,7 +67,6 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-rumoca-solver-semiimplicit = { workspace = true }
 proptest = { workspace = true }
 rumoca-compile = { workspace = true }
 rumoca-solver = { workspace = true, features = ["native-wasm", "input-write-audit"] }

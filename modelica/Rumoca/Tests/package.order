@@ -14,6 +14,7 @@ MathUtilitiesTests
 DenseOutputTests
 DormandPrinceTests
 FixedStepTests
+BodyOrientationTests
 DifferentialEquationTests
 PackedLinearAlgebraTests
 SparseLinearAlgebraTests

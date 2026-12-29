@@ -80,7 +80,7 @@ fn velimplicit_integrator(
 ) -> Result<Box<dyn rumoca_solver::fmi_me::MeIntegratorBackend + 'static>, SimError> {
     let config = match options {
         crate::backend_options::ValidatedOptions::Defaults => {
-            rumoca_solver_velimplicit::VelImplicitConfig::default()
+            rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig::default()
         }
         crate::backend_options::ValidatedOptions::VelImplicit(config) => config,
         _ => {
@@ -93,9 +93,7 @@ fn velimplicit_integrator(
     if let Some(observation) = observation {
         observation.unavailable();
     }
-    Ok(rumoca_solver_velimplicit::model_exchange_integrator(
-        setup, config,
-    ))
+    Ok(rumoca_solver::fixed_step::linearly_implicit::model_exchange_integrator(setup, config))
 }
 
 const FIXED_STEP_INSTANCE_NAME: &str = "fixed-step";
