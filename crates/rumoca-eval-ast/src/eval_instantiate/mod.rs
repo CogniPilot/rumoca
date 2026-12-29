@@ -22,7 +22,7 @@ mod class_lookup;
 mod component_params;
 mod enum_literal;
 mod function_eval;
-mod indexed_integer;
+mod indexed_binding;
 mod record_integers;
 mod scoped_condition;
 #[cfg(test)]
@@ -904,7 +904,7 @@ impl AstScalarContext for InstantiateScalarAdapter<'_> {
             }
             ast::Expression::ArrayIndex {
                 base, subscripts, ..
-            } => indexed_integer::eval_array_index(base, subscripts, self, depth),
+            } => indexed_binding::INTEGER.array_index(base, subscripts, self, depth),
             _ => None,
         }
     }
@@ -938,9 +938,18 @@ impl AstScalarContext for InstantiateScalarAdapter<'_> {
     }
 
     fn lookup_boolean(&self, expr: &ast::Expression, _scope: &str, depth: usize) -> Option<bool> {
-        let ast::Expression::ComponentReference(reference) = expr else {
-            return None;
+        let reference = match expr {
+            ast::Expression::ArrayIndex {
+                base, subscripts, ..
+            } => {
+                return indexed_binding::BOOLEAN.array_index(base, subscripts, self, depth);
+            }
+            ast::Expression::ComponentReference(reference) => reference,
+            _ => return None,
         };
+        if reference.parts.iter().any(|part| part.subs.is_some()) {
+            return indexed_binding::BOOLEAN.reference(reference, self, depth);
+        }
         self.local_bools
             .and_then(|values| lookup_local_scalar(reference, values))
             .or_else(|| {
@@ -1197,7 +1206,7 @@ fn eval_integer_component_ref(
     local_ints: Option<&FxHashMap<String, i64>>,
 ) -> Option<i64> {
     if comp_ref.parts.iter().any(|part| part.subs.is_some()) {
-        return indexed_integer::eval_reference(
+        return indexed_binding::INTEGER.reference(
             comp_ref,
             &InstantiateScalarAdapter {
                 env,

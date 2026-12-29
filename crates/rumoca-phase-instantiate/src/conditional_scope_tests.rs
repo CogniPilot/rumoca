@@ -16,13 +16,17 @@ use rumoca_phase_parse::parse_to_ast;
 use rumoca_phase_resolve::resolve;
 
 fn instantiate(source: &str, model: &str) -> ast::InstanceOverlay {
+    instantiate_result(source, model).expect("instantiation should succeed")
+}
+
+fn instantiate_result(source: &str, model: &str) -> crate::InstantiateResult<ast::InstanceOverlay> {
     let file_name = "<conditional_scope_test>";
     let stored = parse_to_ast(source, file_name).expect("parse should succeed");
     let mut tree = ast::ClassTree::from_parsed(stored);
     tree.source_map.add(file_name, source);
     let resolved = resolve(ast::ParsedTree::new(tree)).expect("resolve should succeed");
     let tree = resolved.into_inner();
-    instantiate_model(&tree, model).expect("instantiation should succeed")
+    instantiate_model(&tree, model)
 }
 
 fn disabled_paths(overlay: &ast::InstanceOverlay) -> Vec<String> {
@@ -261,17 +265,152 @@ fn condition_with_no_declared_value_is_rejected() {
     end Plant;
     ";
 
-    let file_name = "<conditional_scope_test>";
-    let stored = parse_to_ast(source, file_name).expect("parse should succeed");
-    let mut tree = ast::ClassTree::from_parsed(stored);
-    tree.source_map.add(file_name, source);
-    let resolved = resolve(ast::ParsedTree::new(tree)).expect("resolve should succeed");
-    let tree = resolved.into_inner();
-
-    let error = instantiate_model(&tree, "Plant").expect_err("undecidable condition must fail");
+    let error = instantiate_result(source, "Plant").expect_err("undecidable condition must fail");
 
     assert!(
         error.to_string().contains("cage"),
         "error must name the undecided component: {error}"
     );
+}
+
+fn fixed_value(overlay: &ast::InstanceOverlay, path: &str) -> Option<Vec<bool>> {
+    overlay
+        .components
+        .values()
+        .find(|data| data.qualified_name.to_flat_string() == path)
+        .expect("fixture component")
+        .fixed
+        .clone()
+}
+
+#[test]
+fn indexed_boolean_fixed_on_a_local_declaration_selects_one_element() {
+    let source = r"
+    model Bank
+        parameter Boolean locks[3] = {true,false,true};
+        parameter Integer k = 1;
+        Real x(start=1, fixed=locks[k + 1]);
+        Real y(start=2, fixed=locks[3]);
+    end Bank;";
+    let overlay = instantiate(source, "Bank");
+    assert_eq!(fixed_value(&overlay, "x"), Some(vec![false]));
+    assert_eq!(fixed_value(&overlay, "y"), Some(vec![true]));
+}
+
+#[test]
+fn indexed_boolean_fixed_uses_the_enclosing_modifier_instance() {
+    let source = r"
+    model Cell
+        parameter Boolean locks[2] = {false,false};
+        Real x(start=1, fixed=false);
+    end Cell;
+    model Bank
+        parameter Boolean locks[2] = {true,false};
+        Cell first(x(fixed=locks[1]));
+        Cell second(x(fixed=locks[2]));
+    end Bank;
+    model Root
+        Bank a;
+        Bank b(locks={false,true});
+    end Root;";
+    let overlay = instantiate(source, "Root");
+    for (path, value) in [
+        ("a.first.x", true),
+        ("a.second.x", false),
+        ("b.first.x", false),
+        ("b.second.x", true),
+    ] {
+        assert_eq!(fixed_value(&overlay, path), Some(vec![value]), "{path}");
+    }
+}
+
+#[test]
+fn indexed_boolean_fixed_cannot_borrow_a_child_binding_for_an_unbound_parent() {
+    let source = r"
+    model Cell
+        parameter Boolean locks[2] = {true,true};
+        Real x(start=1);
+    end Cell;
+    model Bank
+        parameter Boolean locks[2];
+        Cell cell(x(fixed=locks[1]));
+    end Bank;";
+    let error = instantiate_result(source, "Bank").expect_err("the parent binding is missing");
+    assert!(matches!(
+        *error,
+        crate::InstantiateError::UnsupportedFixedAttribute { .. }
+    ));
+}
+
+#[test]
+fn indexed_boolean_fixed_projects_package_values_in_their_own_scope() {
+    let source = r"
+    package Settings
+        constant Boolean locked = true;
+        constant Boolean choices[2,2] = {{false,false},{locked,false}};
+    end Settings;
+    model Bank
+        import S = Settings;
+        parameter Boolean locked = false;
+        Real x(start=1, fixed=S.choices[2,1]);
+        Real y(start=2, fixed=not S.choices[1,2]);
+    end Bank;";
+    let overlay = instantiate(source, "Bank");
+    assert_eq!(fixed_value(&overlay, "x"), Some(vec![true]));
+    assert_eq!(fixed_value(&overlay, "y"), Some(vec![true]));
+}
+
+#[test]
+fn indexed_boolean_guards_use_the_same_selection_as_fixed() {
+    let source = r"
+    model Cell
+        Real x;
+    equation
+        x = 0;
+    end Cell;
+    model Bank
+        parameter Boolean locks[2] = {true,false};
+        Cell first if locks[1];
+        Cell second if locks[2];
+    end Bank;";
+    let overlay = instantiate(source, "Bank");
+    assert_eq!(disabled_paths(&overlay), ["second"]);
+    assert!(
+        component_paths(&overlay)
+            .iter()
+            .any(|name| name == "first.x")
+    );
+}
+
+#[test]
+fn indexed_boolean_fixed_requires_a_structural_source() {
+    let source = r"
+    model Bank
+        Boolean varying[2] = {true,time > 1};
+        Real x(start=1, fixed=varying[1]);
+    end Bank;";
+    let error = instantiate_result(source, "Bank").expect_err("non-parameter source");
+    assert!(matches!(
+        *error,
+        crate::InstantiateError::UnsupportedFixedAttribute { .. }
+    ));
+}
+
+#[test]
+fn indexed_boolean_fixed_rejects_invalid_indices_even_on_uniform_arrays() {
+    for index in ["0", "3", "unknown"] {
+        let source = format!(
+            r"
+        model Bank
+            parameter Boolean locks[2] = {{true,true}};
+            parameter Integer unknown;
+            Real x(start=1, fixed=locks[{index}]);
+        end Bank;"
+        );
+        let error = instantiate_result(&source, "Bank").expect_err("invalid selection must fail");
+        assert!(matches!(
+            *error,
+            crate::InstantiateError::UnsupportedFixedAttribute { .. }
+        ));
+    }
 }
