@@ -31,24 +31,9 @@ pub(super) struct Method {
     startup: Startup,
     /// Left edge of the available history after resolving a rapid transient.
     rapid_origin: Option<f64>,
-    growth: Growth,
+    safety: f64,
+    fixed_margin: bool,
     previous_error: f64,
-}
-
-/// Where to apply the starter's safety margin when proposing the next grid.
-/// Neither policy changes the error used for step acceptance.
-#[derive(Clone, Copy)]
-enum Growth {
-    Spacing(f64),
-    Error(f64),
-}
-
-impl Growth {
-    fn safety(self) -> f64 {
-        match self {
-            Self::Spacing(safety) | Self::Error(safety) => safety,
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -58,12 +43,10 @@ pub(super) struct Proposal {
 }
 
 impl Proposal {
-    fn from_grid(grid: Option<(i64, f64)>) -> Result<Self, MeIntegrationError> {
-        grid.and_then(|(degree, h)| {
-            Some(Self {
-                order: Order::from_degree(degree)?,
-                h,
-            })
+    fn from_grid(grid: Option<(i64, f64, bool)>) -> Result<(Self, bool), MeIntegrationError> {
+        grid.and_then(|(degree, h, flag)| {
+            let order = Order::from_degree(degree)?;
+            Some((Self { order, h }, flag))
         })
         .ok_or_else(|| numerical(EXHAUSTED, "invalid BDF controller proposal"))
     }
@@ -110,7 +93,8 @@ impl Method {
             next,
             startup: Startup::Probe(None),
             rapid_origin: None,
-            growth: Growth::Spacing(1.0),
+            safety: 1.0,
+            fixed_margin: false,
             previous_error: 0.0,
             history: History::new(width),
             table: Differences::new(width),
@@ -148,25 +132,22 @@ impl Method {
             }
             let can_refresh = self.newton.can_refresh();
             let result = self.attempt(calls, step);
-            let accepted = result
-                .as_ref()
-                .ok()
-                .and_then(|&(error, accepted)| accepted.then_some(error));
-            // Past an implicit pole a growing mode can be damped below
-            // the absolute tolerance and pass both local error tests.
-            let limit = accepted.and_then(|_| self.newton.growth_limit(&self.history));
-            if let Some(h) = limit
-                && step.h > kernels::growth_boundary([time, h])[0]
+            let limit = match result {
+                Ok((_, true)) => self.newton.growth_limit(&self.history),
+                _ => None,
+            };
+            if let Some(bound) = limit
+                && let (true, width) = controller::array_check_growth(time, step.h, next.h, bound)
+                    .expect("scalar BDF growth check")
             {
                 calls.counts.rejected_steps += 1;
-                [next.h] = kernels::minimum([next.h, h]);
+                next.h = width;
                 self.newton.invalidate();
                 continue;
             }
-            if let Some(error) = accepted {
+            if let Ok((error, true)) = result {
                 let state = try_copy(self.newton.state(), "BDF accepted endpoint")?;
-                self.history.accept(step, &mut self.table);
-                self.set_next_step(step, error, limit)?;
+                self.accept(step, error, limit)?;
                 calls.counts.steps += 1;
                 return Ok(MeStepCandidate::new(
                     step.end,
@@ -175,36 +156,29 @@ impl Method {
                 ));
             }
             calls.counts.rejected_steps += 1;
-            match result {
-                Ok((error, _)) => {
-                    let ratio = kernels::rejection_factor([
-                        error,
-                        step.order.index() as f64,
-                        f64::from(attempt != 0),
-                    ])[0];
-                    next.h = crate::fixed_step::right_hand_side(ratio, step.h);
-                }
+            let error = match result {
+                Ok((error, _)) => error,
                 Err(Failure::Refused) => return Err(MeIntegrationError::DerivativeRefused),
-                Err(error) => {
+                Err(failure) => {
                     failures += 1;
-                    last = Some(error);
-                    let stale =
-                        can_refresh && matches!(error, Failure::Convergence | Failure::Singular);
-                    next = Proposal::from_grid(controller::array_retry(
-                        step.order.index() as i64,
-                        step.h,
-                        failures,
-                        stale,
-                    ))?;
+                    last = Some(failure);
+                    0.0
                 }
-            }
-            if quadratic {
-                next.order = Order::First;
-                [next.h] = kernels::minimum([next.h, self.next.h]);
-            } else {
-                // A failure on an ordinary grid ends the fixed error margin.
-                self.growth = Growth::Spacing(self.growth.safety());
-            }
+            };
+            let stale =
+                can_refresh && matches!(result, Err(Failure::Convergence | Failure::Singular));
+            (next, self.fixed_margin) = Proposal::from_grid(controller::array_rejected_grid(
+                step.order.index() as i64,
+                step.h,
+                error,
+                attempt != 0,
+                result.is_err(),
+                failures,
+                stale,
+                quadratic,
+                self.next.h,
+                self.fixed_margin,
+            ))?;
             if failures >= failure_limit {
                 break;
             }
@@ -293,51 +267,40 @@ impl Method {
         valid.then_some(defect)
     }
 
-    fn set_next_step(
+    fn accept(
         &mut self,
         step: Step,
         error: f64,
         limit: Option<f64>,
     ) -> Result<(), MeIntegrationError> {
-        self.next = self.propose(step, error)?;
-        self.previous_error = error;
-        if let Some(h) = limit
-            && self.next.h > h
-        {
-            self.next.h = h;
-            // Recheck growth before it constrains another proposal.
-            self.newton.invalidate();
-        }
-        Ok(())
-    }
-
-    fn propose(&self, step: Step, error: f64) -> Result<Proposal, MeIntegrationError> {
-        let order = step.order;
-        if self.history.regular_steps <= order.index() {
-            return Ok(Proposal { order, h: step.h });
-        }
-        let estimate = |degree| self.history.estimate(&self.settings, degree);
-        let lower = order.lower().map_or(0.0, estimate);
-        let same = if order.lower().is_some() {
-            estimate(order)
-        } else {
-            0.0
-        };
-        let higher = order.higher().map_or(0.0, estimate);
-        Proposal::from_grid(controller::array_next_step(
-            order.index() as i64,
+        // The candidate polynomial is still private until the controller
+        // returns a valid order for the next trial.
+        let (next, refresh) = Proposal::from_grid(controller::array_accepted_grid(
+            self.settings.atol.len(),
+            self.table.columns(),
+            &self.settings.atol,
+            self.settings.rtol,
+            Order::error_weights(),
+            step.order.index() as i64,
+            self.history.regular_steps_after(step),
             step.h,
             self.previous_error,
             error,
-            lower,
-            same,
-            higher,
-            self.growth.safety(),
-            matches!(self.growth, Growth::Error(_)),
-            self.history.time,
+            self.safety,
+            self.fixed_margin,
+            step.end,
             self.rapid_origin.is_some(),
             self.rapid_origin.unwrap_or_default(),
-        ))
+            limit.is_some(),
+            limit.unwrap_or_default(),
+        ))?;
+        self.history.accept(step, &mut self.table);
+        self.next = next;
+        self.previous_error = error;
+        if refresh {
+            self.newton.invalidate();
+        }
+        Ok(())
     }
 }
 

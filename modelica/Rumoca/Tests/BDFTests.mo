@@ -2,6 +2,36 @@
 within Rumoca.Tests;
 model BDFTests "Adaptive BDF controller and implicit iteration decisions"
   import C = Rumoca.DifferentialEquations.BDF;
+  function checkGrids "Exercise the controller across changes of grid and trial kind"
+    import C = Rumoca.DifferentialEquations.BDF;
+    input Real h;
+    output Boolean ok;
+  protected
+    Integer degree;
+    Real width;
+    Boolean flag;
+  algorithm
+    (degree,width,flag) := C.rejectedGrid(2,h,2,false,false,0,false,true,h/4,true);
+    ok := degree == 1 and width == h/4 and flag;
+    (degree,width,flag) := C.rejectedGrid(3,h,0,true,true,2,true,false,h,true);
+    ok := ok and degree == 3 and width == h and not flag;
+    (degree,width,flag) := C.rejectedGrid(4,h,1.01,true,false,0,false,false,h,true);
+    ok := ok and degree == 4 and width == h/2 and not flag;
+    (flag,width) := C.checkGrowth(0,h,h/4,h/2);
+    ok := ok and flag and width == h/4;
+    (flag,width) := C.checkGrowth(0,h,h,h);
+    ok := ok and not flag and width == h;
+    (degree,width,flag) := C.acceptedGrid(zeros(8,1),{1},1,ones(5),
+      1,1,h,0,0,1,false,0,false,0,false,0);
+    ok := ok and degree == 1 and width == h and not flag;
+    (degree,width,flag) := C.acceptedGrid(zeros(8,1),{1},1,ones(5),
+      1,2,h,0.5,0.5,1,false,0,false,0,true,2*h);
+    ok := ok and degree == 2 and width == 2*h and flag;
+    (degree,width,flag) := C.acceptedGrid(zeros(8,1),{1},1,ones(5),
+      5,6,h,0,0,1,false,0,false,0,false,0);
+    ok := ok and degree == 5 and width == 5*h and not flag;
+  end checkGrids;
+
   function checkSeries
     import C = Rumoca.DifferentialEquations.BDF;
     input Real h;
@@ -26,6 +56,7 @@ model BDFTests "Adaptive BDF controller and implicit iteration decisions"
       and C.historyNorm(history,{1,1},1,1,0.5) == 0.5;
   end checkSeries;
   Boolean seriesOK = checkSeries(0.125);
+  Boolean gridsOK = checkGrids(0.125);
   parameter Real h = 0.125;
   Integer trials, failures, iterations, backtracks, depth;
   Integer retryOrder, order;
@@ -36,6 +67,7 @@ model BDFTests "Adaptive BDF controller and implicit iteration decisions"
   Boolean independent, passed;
 equation
   assert(seriesOK, "A decaying mode must preserve its complementary coordinate");
+  assert(gridsOK, "Respect the available polynomial degree and the trial's growth limit");
   (q,u,weights,independent) = C.recordSecant(zeros(2,1),zeros(2,1),{0,0},{1,1},
     0.01,{2,0},{0,0},{0,0},{4,0});
   direction = C.direction(q,u,weights,{1,2});

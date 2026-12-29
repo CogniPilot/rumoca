@@ -69,6 +69,47 @@ package BDF "Adaptive implicit integration on a uniform backward-difference hist
     width := if stale then h else B.retry(h);
   end retry;
 
+  function rejectedGrid "Retry a failed solve or a failed accuracy test on the last accepted history"
+    input Integer degree;
+    input Real h;
+    input Real error;
+    input Boolean repeated;
+    input Boolean failedSolve;
+    input Integer failures;
+    input Boolean stale;
+    input Boolean quadratic "The rejected polynomial used the initial rate as an extra constraint";
+    input Real initialWidth;
+    input Boolean fixedMargin;
+    output Integer order;
+    output Real width;
+    output Boolean retainMargin;
+  algorithm
+    if failedSolve then
+      (order,width) := retry(degree,h,failures,stale);
+    else
+      order := degree;
+      width := h*B.rejectionFactor(error,degree,repeated);
+    end if;
+    // A rejected starter leaves only its first difference available.
+    if quadratic then
+      order := 1;
+      width := min(width,initialWidth);
+    end if;
+    retainMargin := quadratic and fixedMargin;
+  end rejectedGrid;
+
+  function checkGrowth "Resolve an expanding mode before an implicit pole can hide its growth"
+    input Real t;
+    input Real h;
+    input Real proposed;
+    input Real limit;
+    output Boolean repeatStep;
+    output Real width;
+  algorithm
+    repeatStep := h > B.growthBoundary(t,limit);
+    width := if repeatStep then min(proposed,limit) else proposed;
+  end checkGrowth;
+
   function edge "Right edge of one Gershgorin disc of the frozen Jacobian"
     input Real partialEdge;
     input Real value;
@@ -169,6 +210,54 @@ package BDF "Adaptive implicit integration on a uniform backward-difference hist
     end for;
     norm := B.rootMeanSquare(squares,size(history,2));
   end historyNorm;
+
+  function acceptedGrid "Adapt only after the accepted history supports neighboring orders"
+    input Real history[8,:];
+    input Real atol[size(history,2)];
+    input Real rtol;
+    input Real coefficients[5] "Error weights of the selected differentiation formula";
+    input Integer degree(min=1,max=5);
+    input Integer regularSteps;
+    input Real h;
+    input Real previous;
+    input Real error;
+    input Real safety;
+    input Boolean fixedMargin;
+    input Real t;
+    input Boolean restarted;
+    input Real origin;
+    input Boolean limited;
+    input Real limit;
+    output Integer order;
+    output Real width;
+    output Boolean refresh;
+  protected
+    Real lower;
+    Real same;
+    Real higher;
+  algorithm
+    order := degree;
+    width := h;
+    if regularSteps > degree then
+      lower := 0;
+      same := 0;
+      higher := 0;
+      if degree > 1 then
+        lower := historyNorm(history,atol,rtol,degree-1,coefficients[degree-1]);
+        same := historyNorm(history,atol,rtol,degree,coefficients[degree]);
+      end if;
+      if degree < size(coefficients,1) then
+        higher := historyNorm(history,atol,rtol,degree+1,coefficients[degree+1]);
+      end if;
+      (order,width) := nextStep(degree,h,previous,error,lower,same,higher,safety,
+        fixedMargin,t,restarted,origin);
+    end if;
+    // Reassess an expanding mode before it constrains another proposal.
+    refresh := limited and width > limit;
+    if refresh then
+      width := limit;
+    end if;
+  end acceptedGrid;
 
   function correctionNorm "Weighted RMS of a Newton correction or local truncation estimate"
     input Real state[:];

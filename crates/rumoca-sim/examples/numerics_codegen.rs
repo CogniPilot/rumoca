@@ -153,17 +153,10 @@ fn session(root: &Path) -> Session {
 type Entry<'a> = (&'a str, usize, usize, &'a str);
 
 const BACKWARD_DIFFERENCES: &[Entry<'static>] = &[
-    (
-        "rejection_factor",
-        3,
-        1,
-        "{B.rejectionFactor(x[1],x[2],noEvent(x[3]>0))}",
-    ),
     ("proposal", 3, 3, "B.proposal(x[1],x[2],x[3])"),
     ("step_floor", 2, 1, "{B.stepFloor(x[1],x[2])}"),
     ("start_limit", 3, 1, "{B.startLimit(x[1],x[2],x[3])}"),
     ("midpoint_time", 2, 1, "{B.midpointTime(x[1],x[2])}"),
-    ("growth_boundary", 2, 1, "{B.growthBoundary(x[1],x[2])}"),
     ("shift", 2, 1, "{B.shift(x[1],x[2])}"),
     ("maximum", 2, 1, "{max(x[1],x[2])}"),
     ("minimum", 2, 1, "{min(x[1],x[2])}"),
@@ -578,12 +571,18 @@ const BDF: &[(&str, &str)] = &[
         "Rumoca.DifferentialEquations.BDF.convergence",
         "convergence",
     ),
-    ("Rumoca.DifferentialEquations.BDF.retry", "retry"),
     (
-        "Rumoca.DifferentialEquations.BDF.historyNorm",
-        "history_norm",
+        "Rumoca.DifferentialEquations.BDF.rejectedGrid",
+        "rejected_grid",
     ),
-    ("Rumoca.DifferentialEquations.BDF.nextStep", "next_step"),
+    (
+        "Rumoca.DifferentialEquations.BDF.checkGrowth",
+        "check_growth",
+    ),
+    (
+        "Rumoca.DifferentialEquations.BDF.acceptedGrid",
+        "accepted_grid",
+    ),
     (
         "Rumoca.DifferentialEquations.BDF.correctionNorm",
         "correction_norm",

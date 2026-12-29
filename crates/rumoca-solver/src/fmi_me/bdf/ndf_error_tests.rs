@@ -212,20 +212,18 @@ fn native_bdf_rejects_nonfinite_midpoint_without_poisoning_history() {
 
 #[test]
 fn coefficients_are_for_orders_one_through_five() {
-    let mut order = Order::First;
     for (i, kappa) in [-0.185, -1.0 / 9.0, -0.0823, -0.0415, 0.0]
         .into_iter()
         .enumerate()
     {
         let k = i + 1;
+        let order = Order::from_degree(k as i64).unwrap();
         let harmonic = (1..=k).map(|j| 1.0 / j as f64).sum::<f64>();
         assert!((order.alpha() - (1.0 - kappa) * harmonic).abs() < 1e-14);
         assert!((order.coefficient() - kappa * harmonic - 1.0 / (k as f64 + 1.0)).abs() < 1e-14);
-        if k < 5 {
-            order = order.higher().unwrap();
-        }
     }
-    assert!(order.higher().is_none());
+    assert!(Order::from_degree(0).is_none());
+    assert!(Order::from_degree(6).is_none());
 }
 
 /// On a stiff tracking equation the midpoint defect can dominate the NDF

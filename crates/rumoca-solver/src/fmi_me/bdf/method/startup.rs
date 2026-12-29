@@ -3,8 +3,8 @@
 
 use super::super::decay::{self, Grid, Handoff, Probe};
 use super::{
-    Equations, Failure, Growth, MeIntegrationError, MeNumericalFailure, MeStepCandidate, Method,
-    Order, Proposal, Source, Step, Trial, kernels, numerical, try_copy,
+    Equations, Failure, MeIntegrationError, MeNumericalFailure, MeStepCandidate, Method, Order,
+    Proposal, Source, Step, Trial, kernels, numerical, try_copy,
 };
 use crate::numerics::bdf_startup;
 
@@ -89,7 +89,8 @@ impl Method {
             .startup_jacobian()
             .and_then(|matrix| decay::jacobian_norm(matrix, &self.settings, &mut self.sample_rate));
         self.startup = Startup::Probe(norm);
-        self.growth = Growth::Spacing(1.0);
+        self.safety = 1.0;
+        self.fixed_margin = false;
         self.next = Proposal {
             h,
             order: Order::First,
@@ -213,11 +214,8 @@ impl Method {
             Some(tangent) => rates.quadratic_grid(tangent, spacing, &mut self.sample_rate)?,
             None => (spacing, false),
         };
-        self.growth = if fixed_margin {
-            Growth::Error(safety)
-        } else {
-            Growth::Spacing(safety)
-        };
+        self.safety = safety;
+        self.fixed_margin = fixed_margin;
         [self.next.h] = kernels::minimum([bounded, width]);
         self.quadratic_trial(h, width, floor, stop)
     }

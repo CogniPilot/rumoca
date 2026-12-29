@@ -3,8 +3,8 @@
 
 use super::equations::{Failure, Trial};
 use super::{
-    MeIntegrationError, MeNumericalFailure, Settings, accepted_interval_contains, decay::Series,
-    kernels, numerical,
+    MeIntegrationError, MeNumericalFailure, accepted_interval_contains, decay::Series, kernels,
+    numerical,
 };
 use crate::numerics::difference_grid as grid;
 
@@ -58,12 +58,8 @@ impl Order {
         Self::ALL.get(index).copied()
     }
 
-    pub(super) fn lower(self) -> Option<Self> {
-        Some(Self::ALL[self.index().checked_sub(2)?])
-    }
-
-    pub(super) fn higher(self) -> Option<Self> {
-        Self::ALL.get(self.index()).copied()
+    pub(super) fn error_weights() -> [f64; WEIGHTS.len()] {
+        WEIGHTS.map(|values| values[2])
     }
 
     pub(super) fn alpha(self) -> f64 {
@@ -101,7 +97,7 @@ enum Extension {
 
 pub(super) struct History {
     pub(super) time: f64,
-    pub(super) regular_steps: usize,
+    pub(super) regular_steps: i64,
     step_size: f64,
     accepted: Option<Extension>,
     series: Series,
@@ -188,14 +184,18 @@ impl History {
         Ok(())
     }
 
-    pub(super) fn accept(&mut self, step: Step, trial: &mut Differences) {
+    pub(super) fn regular_steps_after(&self, step: Step) -> i64 {
         let same = matches!(self.accepted, Some(Extension::Differences(last))
             if last.h == step.h && last.order == step.order);
-        self.regular_steps = if same {
+        if same {
             self.regular_steps.saturating_add(1)
         } else {
             1
-        };
+        }
+    }
+
+    pub(super) fn accept(&mut self, step: Step, trial: &mut Differences) {
+        self.regular_steps = self.regular_steps_after(step);
         self.left_time = self.time;
         for (left, row) in self.left.iter_mut().zip(&self.rows) {
             *left = row[0];
@@ -220,18 +220,6 @@ impl History {
         self.restart(end, values, rates, next_h);
         std::mem::swap(&mut self.series, series);
         self.accepted = Some(Extension::Series);
-    }
-
-    pub(super) fn estimate(&self, settings: &Settings, order: Order) -> f64 {
-        super::controller::array_history_norm(
-            self.rows.len(),
-            self.columns(),
-            &settings.atol,
-            settings.rtol,
-            order.index() as i64,
-            order.coefficient(),
-        )
-        .unwrap_or(f64::NAN)
     }
 
     pub(super) fn sample(&self, time: f64, states: &mut [f64]) -> Result<(), MeIntegrationError> {
@@ -285,6 +273,10 @@ fn predict(row: Row, order: i64) -> Option<[f64; 2]> {
 }
 
 impl Differences {
+    pub(super) fn columns(&self) -> &[f64] {
+        self.rows.as_flattened()
+    }
+
     pub(super) fn new(width: usize) -> Self {
         Self {
             prediction: vec![0.0; width],
