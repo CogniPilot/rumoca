@@ -92,15 +92,13 @@ fn seeded_condition_memory_snapshot(
 }
 
 fn trace_values_match(left: &[f64], right: &[f64], tol: f64) -> bool {
+    let tol = crate::numerics::root_scan::array_initial_tolerance(tol)
+        .expect("scalar initial trace tolerance");
     left.len() == right.len()
         && left
             .iter()
             .zip(right)
-            .all(|(left, right)| trace_value_matches(*left, *right, tol))
-}
-
-fn trace_value_matches(left: f64, right: f64, tol: f64) -> bool {
-    !crate::runtime_value_changed(left, right, tol.max(1.0e-12))
+            .all(|(left, right)| !crate::runtime_value_changed(*left, *right, tol))
 }
 
 impl ScalarExecutionView<'_> {

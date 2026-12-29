@@ -223,36 +223,28 @@ impl SolveMeKernel {
             if *indicator != 0.0 {
                 continue;
             }
-            *indicator = match entry.zero_side() {
-                IndicatorZeroSide::Positive => f64::EPSILON,
-                IndicatorZeroSide::NonPositive => -f64::EPSILON,
-                IndicatorZeroSide::Frozen => self.frozen_indicator_zero(position, params),
+            let positive = match entry.zero_side() {
+                IndicatorZeroSide::Positive => true,
+                IndicatorZeroSide::NonPositive => false,
+                IndicatorZeroSide::Frozen => !self.frozen_nonpositive(position, params),
             };
+            *indicator = crate::numerics::oriented_zero(positive);
         }
     }
 
     /// The side the previous completed point froze one indicator on.
-    fn frozen_indicator_zero(&self, position: usize, params: &[f64]) -> f64 {
+    fn frozen_nonpositive(&self, position: usize, params: &[f64]) -> bool {
         if let Some(ScalarSlot::P { index, .. }) =
             self.indicator_plan.relation_memory_target(position)
             && let Some(memory) = params.get(index)
         {
-            return if *memory > 0.5 {
-                -f64::EPSILON
-            } else {
-                f64::EPSILON
-            };
+            return *memory > 0.5;
         }
-        if self
+        !self
             .frozen_indicator_positive
             .get(position)
             .copied()
             .unwrap_or(false)
-        {
-            f64::EPSILON
-        } else {
-            -f64::EPSILON
-        }
     }
 
     fn evaluate_root_conditions(

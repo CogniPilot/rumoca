@@ -624,12 +624,14 @@ pub(super) fn trace_initial_projection_block<M: AlgebraicProjectionModel>(
         return;
     };
     let singular_values = decomposition.singular_values();
-    let largest = singular_values.iter().copied().fold(0.0_f64, f64::max);
-    let rank_threshold = tolerance.max(f64::EPSILON * largest * rows.len() as f64);
-    let numerical_rank = singular_values
-        .iter()
-        .filter(|value| value.is_finite() && **value > rank_threshold)
-        .count();
+    let (rank_threshold, rank) = scaling_math::array_diagnostic_rank(
+        singular_values.len(),
+        singular_values,
+        rows.len() as f64,
+        tolerance,
+    )
+    .expect("singular value extent");
+    let numerical_rank = usize::try_from(rank).expect("rank bounded by singular value count");
     tracing::debug!(
         target: "rumoca_solver::projection",
         rows = ?rows,
@@ -933,11 +935,7 @@ fn initial_block_residual<M: AlgebraicProjectionModel>(
 }
 
 pub(super) fn residual_sort_key(value: f64) -> f64 {
-    if value.is_finite() {
-        value.abs()
-    } else {
-        f64::INFINITY
-    }
+    residual_norm(std::slice::from_ref(&value))
 }
 
 pub(super) fn residual_converged(residual: &[f64], tol: f64) -> bool {
@@ -947,18 +945,10 @@ pub(super) fn residual_converged(residual: &[f64], tol: f64) -> bool {
 }
 
 pub(super) fn residual_norm(residual: &[f64]) -> f64 {
-    residual
-        .iter()
-        .copied()
-        .map(f64::abs)
-        .try_fold(0.0, |acc, value| {
-            if value.is_finite() {
-                Some(f64::max(acc, value))
-            } else {
-                None
-            }
-        })
-        .unwrap_or(f64::INFINITY)
+    match scaling_math::array_infinity_norm(residual.len(), residual) {
+        Some((largest, true)) => largest,
+        _ => f64::INFINITY,
+    }
 }
 
 pub(super) fn initial_projection_target_column(

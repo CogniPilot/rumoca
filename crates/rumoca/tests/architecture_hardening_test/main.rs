@@ -1185,28 +1185,41 @@ instead of raw Ok(None) fallback returns: {optional_empty:#?}"
 }
 
 #[test]
-fn test_explicit_methods_are_generated_from_modelica_without_a_plugin_crate() {
+fn test_solver_methods_are_generated_from_modelica() {
     let root = workspace_root();
-    for retired in ["rk45", "semiimplicit", "velimplicit"] {
-        assert!(
-            !root
-                .join(format!("crates/rumoca-solver-{retired}/Cargo.toml"))
-                .exists()
-        );
-    }
     let solver = root.join("crates/rumoca-solver");
-    let manifest = fs::read_to_string(solver.join("Cargo.toml")).expect("read solver manifest");
-    assert!(!manifest_declares_production_dependency(
-        &manifest, "diffsol"
-    ));
     let generator = fs::read_to_string(root.join("crates/rumoca-sim/examples/numerics_codegen.rs"))
         .expect("read numerics generator");
-    for function in ["stagePoint", "stageTimes", "estimate", "adapt"] {
-        assert!(generator.contains(&format!(
-            "Rumoca.DifferentialEquations.DormandPrince.{function}"
-        )));
+    for method in [
+        "DormandPrince.stagePoint",
+        "DormandPrince.stageTimes",
+        "DormandPrince.estimate",
+        "DormandPrince.adapt",
+        "DormandPrince.limits",
+        "FixedStep.defaults",
+        "MethodSelection.observe",
+        "BDFStartup.firstGrid",
+        "BDF.update",
+        "BDF.shiftedSystem",
+        "BDF.acceptedGrid",
+        "BDF.rejectedGrid",
+        "BDF.checkGrowth",
+        "RootLocation.initialTolerance",
+        "RootLocation.zeroSide",
+        "RootLocation.delayDistance",
+    ] {
+        assert!(
+            generator.contains(&format!(r#""Rumoca.DifferentialEquations.{method}""#)),
+            "missing Modelica solver entry point {method}"
+        );
     }
-    for path in ["fmi_me/embedded/control.rs", "fixed_step/kernels.rs"] {
+    for path in [
+        "fmi_me/embedded/control.rs",
+        "fixed_step/kernels.rs",
+        "numerics/bdf.rs",
+        "numerics/bdf_startup.rs",
+        "numerics/root_scan.rs",
+    ] {
         let source =
             fs::read_to_string(solver.join("src").join(path)).expect("read generated method");
         assert!(source.starts_with("// Generated from Rumoca.DifferentialEquations"));

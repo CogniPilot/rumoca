@@ -657,7 +657,7 @@ impl MeSimulationSession<'_, '_> {
         }
         let now = self.time();
         let roundoff = accepted_step_roundoff(now, 0.0);
-        if duration(now, yield_time) < -roundoff {
+        if duration(yield_time, now) > roundoff {
             return Err(MeSessionError::Contract {
                 reason: format!(
                     "advance_to({yield_time}) would move the session backward from t={now}"
@@ -738,7 +738,7 @@ impl MeSimulationSession<'_, '_> {
         self.host.budget.check()?;
         let roundoff = accepted_step_roundoff(observed_time, 0.0);
         if let Some(observation) = cursor.peek()
-            && duration(observed_time, observation) < -roundoff
+            && duration(observation, observed_time) > roundoff
         {
             return Err(MeSessionError::Contract {
                 reason: format!(
@@ -990,7 +990,7 @@ impl MeSimulationSession<'_, '_> {
         let roundoff = accepted_step_roundoff(now, 0.0);
 
         if let Some(event) = self.host.next_event_time {
-            if duration(now, event) < -roundoff {
+            if duration(event, now) > roundoff {
                 return Err(MeSessionError::Contract {
                     reason: format!("the cached next event {event} lies behind t={now}"),
                 });
@@ -1002,7 +1002,7 @@ impl MeSimulationSession<'_, '_> {
         }
 
         if let Some(observation) = cursor.peek() {
-            if duration(now, observation) < -roundoff {
+            if duration(observation, now) > roundoff {
                 return Err(MeSessionError::Contract {
                     reason: format!(
                         "the output schedule still requests t={observation} behind t={now}"

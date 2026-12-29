@@ -38,6 +38,10 @@ pub(crate) mod time_grid;
 #[rustfmt::skip]
 pub(crate) mod trajectory;
 
+pub(crate) fn oriented_zero(positive: bool) -> f64 {
+    root_scan::array_zero_side(positive).expect("scalar root orientation")
+}
+
 pub(crate) fn scaled_tolerance(tol: f64, scale: f64) -> f64 {
     scaling::array_tolerance(tol, scale).expect("scalar tolerance")
 }

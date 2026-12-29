@@ -9,7 +9,8 @@ model NewtonScalingTests "Scaled Newton corrections, stopping tests and row cert
     Real scales[3] = {a,0,-2};
     Real residual[3] = {2*a,-2,1};
     Real rhs[3], delta[3], norm, largest, weighted, rounding;
-    Boolean valid, derived, accepted, significant;
+    Boolean valid, derived, accepted, significant, negligible;
+    Integer rank;
   algorithm
     ok := S.effective(a) == a and S.effective(0) == 1 and S.effective(-1) == 1;
     ok := ok and S.coordinate(a,-3,1) == 3 and S.coordinate(-1,0,4) == 4;
@@ -35,6 +36,14 @@ model NewtonScalingTests "Scaled Newton corrections, stopping tests and row cert
     ok := ok and not accepted and not significant;
     (norm,valid) := S.residualNorm(residual,scales);
     ok := ok and valid and norm == 2;
+    (norm,valid) := S.infinityNorm({-a,1,0});
+    ok := ok and valid and norm == a;
+    (negligible,significant) := S.classifyEntry(1e-12);
+    ok := ok and negligible and not significant;
+    (negligible,significant) := S.classifyEntry(-a);
+    ok := ok and not negligible and significant;
+    (norm,rank) := S.diagnosticRank({a,0.1,0.01},3,0.1);
+    ok := ok and norm == 0.1 and rank == 1;
     rhs := S.scaleResidual(residual,scales);
     delta := S.unscale(rhs,scales);
     ok := ok and max(abs(rhs-{-2.0,2.0,-1.0})) == 0 and max(abs(delta+residual)) == 0;

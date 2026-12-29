@@ -514,6 +514,18 @@ const TIME_GRID: &[(&str, &str)] = &[
 
 const NEWTON_SCALING: &[(&str, &str)] = &[
     (
+        "Rumoca.LinearAlgebra.NewtonScaling.infinityNorm",
+        "infinity_norm",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.classifyEntry",
+        "classify_entry",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.diagnosticRank",
+        "diagnostic_rank",
+    ),
+    (
         "Rumoca.LinearAlgebra.NewtonScaling.probePoint",
         "probe_point",
     ),
@@ -761,6 +773,18 @@ fn update_root_location(compiler: &mut Session, root: &Path, write: bool) {
         (
             "crates/rumoca-solver/src/numerics/root_scan.rs",
             &[
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.initialTolerance",
+                    "initial_tolerance",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.zeroSide",
+                    "zero_side",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.delayDistance",
+                    "delay_distance",
+                ),
                 (
                     "Rumoca.DifferentialEquations.RootLocation.eventOrder",
                     "event_order",

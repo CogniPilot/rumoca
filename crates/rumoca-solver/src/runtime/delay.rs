@@ -6,8 +6,7 @@ use rumoca_ir_solve as solve;
 use super::solve_runtime::{CompiledSolveExpression, SolveExecutionBackend};
 use crate::RuntimeSolveError;
 use crate::fixed_step::duration;
-use crate::numerics::trajectory;
-use rumoca_eval_solve::linalg::scale_entry;
+use crate::numerics::{root_scan, trajectory};
 use rumoca_eval_solve::{EvalSolveError, PreparedScalarProgramBlock, RowEvalContext};
 
 #[derive(Clone)]
@@ -933,10 +932,12 @@ fn discrete_delay_root(channel: &DelayChannelHistory, query_time: f64) -> f64 {
         .map_or(f64::INFINITY, |&source_time| {
             duration(query_time, source_time)
         });
-    scale_entry(
+    root_scan::array_delay_distance(
+        left_distance,
+        right_distance,
         delay_root_interval_sign(channel, next),
-        left_distance.min(right_distance),
     )
+    .expect("scalar delay indicator")
 }
 
 fn delay_root_interval_sign(channel: &DelayChannelHistory, interval: usize) -> f64 {

@@ -61,6 +61,29 @@ package RootLocation "Scan a continuous extension and refine a bracketed domain 
     significant := abs(oldValue-newValue) > abs(tol)*max(1,max(abs(oldValue),abs(newValue)));
   end changed;
 
+  function initialTolerance "Minimum relative resolution of an initial event trace"
+    input Real tolerance;
+    output Real limit;
+  algorithm
+    limit := max(tolerance,1.0e-12);
+  end initialTolerance;
+
+  function zeroSide "Nonzero indicator on the side selected for an exact root"
+    input Boolean positive;
+    output Real value;
+  algorithm
+    value := if positive then 2.220446049250313e-16 else -2.220446049250313e-16;
+  end zeroSide;
+
+  function delayDistance "Signed distance from a delayed query to its nearest discontinuity"
+    input Real left;
+    input Real right;
+    input Real orientation;
+    output Real value;
+  algorithm
+    value := orientation*min(left,right);
+  end delayDistance;
+
   function transition "Classify a signed crossing with the host's signed-zero convention"
     input Real oldValue;
     input Real newValue;

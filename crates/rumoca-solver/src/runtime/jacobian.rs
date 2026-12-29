@@ -31,10 +31,10 @@ fn write_column_value(matrix: &mut [Vec<f64>], col: usize, value: f64) {
     }
 }
 
-/// Magnitude below which a Jacobian entry is treated as a structural zero. A
-/// state a derivative truly does not depend on yields an exact `0` from the AD
-/// JVP, so this only needs to absorb round-off.
-const STRUCTURAL_ZERO: f64 = 1.0e-12;
+/// Return both flags because unordered entries belong to neither class.
+fn classify_entry(value: f64) -> (bool, bool) {
+    crate::numerics::scaling::array_classify_entry(value).expect("scalar Jacobian entry")
+}
 
 /// Dense state-Jacobian evaluated at a point, with named rows/columns.
 #[derive(Debug, Clone)]
@@ -68,11 +68,7 @@ impl JacobianReport {
         }
         // `matrix` is a dense square `dim x dim`, so every `row[col]` is in range.
         (0..self.dim())
-            .filter(|&col| {
-                self.matrix
-                    .iter()
-                    .all(|row| row[col].abs() <= STRUCTURAL_ZERO)
-            })
+            .filter(|&col| self.matrix.iter().all(|row| classify_entry(row[col]).0))
             .collect()
     }
 
@@ -83,7 +79,7 @@ impl JacobianReport {
             return Vec::new();
         }
         (0..self.dim())
-            .filter(|&i| self.matrix[i][i].abs() <= STRUCTURAL_ZERO)
+            .filter(|&i| classify_entry(self.matrix[i][i]).0)
             .collect()
     }
 
@@ -94,7 +90,7 @@ impl JacobianReport {
                 .iter()
                 .copied()
                 .enumerate()
-                .filter(|(_, value)| value.abs() > STRUCTURAL_ZERO)
+                .filter(|(_, value)| classify_entry(*value).1)
                 .map(move |(col, value)| (row, col, value))
         })
     }
@@ -618,7 +614,7 @@ impl ParameterJacobianReport {
                 .iter()
                 .copied()
                 .enumerate()
-                .filter(|(_, value)| value.abs() > STRUCTURAL_ZERO)
+                .filter(|(_, value)| classify_entry(*value).1)
                 .map(move |(col, value)| (row, col, value))
         })
     }
@@ -666,6 +662,14 @@ fn zero_jacobian_matrix(n: usize) -> Result<Vec<Vec<f64>>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jacobian_classification_preserves_unordered_entries() {
+        assert_eq!(classify_entry(-0.0), (true, false));
+        assert_eq!(classify_entry(-1.0e-12), (true, false));
+        assert_eq!(classify_entry(f64::NAN), (false, false));
+        assert_eq!(classify_entry(f64::INFINITY), (false, true));
+    }
 
     #[test]
     fn jacobian_matrix_rejects_impossible_dimension() {

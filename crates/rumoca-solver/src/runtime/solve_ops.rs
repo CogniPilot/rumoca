@@ -576,8 +576,8 @@ pub(crate) fn orient_typed_root_zero(root: f64, zero_domain: solve::RootZeroDoma
         return root;
     }
     match zero_domain {
-        solve::RootZeroDomain::Positive => f64::EPSILON,
-        solve::RootZeroDomain::NonPositive => -f64::EPSILON,
+        solve::RootZeroDomain::Positive => crate::numerics::oriented_zero(true),
+        solve::RootZeroDomain::NonPositive => crate::numerics::oriented_zero(false),
         solve::RootZeroDomain::Previous => root,
     }
 }

@@ -130,6 +130,54 @@ public
     end for;
   end residualNorm;
 
+  function infinityNorm "Largest unscaled residual magnitude, refusing nonfinite components"
+    input Real values[:];
+    output Real largest;
+    output Boolean valid;
+  algorithm
+    largest := 0;
+    valid := true;
+    for i in 1:size(values,1) loop
+      if not T.finite(values[i]) then
+        valid := false;
+        break;
+      end if;
+      largest := max(largest,abs(values[i]));
+    end for;
+  end infinityNorm;
+
+  function classifyEntry "Report Jacobian roundoff separately from failed derivative evaluations"
+    input Real value;
+    output Boolean negligible;
+    output Boolean significant;
+  protected
+    Real cutoff = 1.0e-12;
+  algorithm
+    negligible := abs(value) <= cutoff;
+    significant := abs(value) > cutoff;
+  end classifyEntry;
+
+  function diagnosticRank "Numerical rank of an initial Jacobian at the requested tolerance"
+    input Real singularValues[:];
+    input Real rows;
+    input Real tolerance;
+    output Real threshold;
+    output Integer rank;
+  protected
+    Real largest = 0;
+  algorithm
+    for i in 1:size(singularValues,1) loop
+      largest := max(largest,singularValues[i]);
+    end for;
+    threshold := max(tolerance,2.220446049250313e-16*largest*rows);
+    rank := 0;
+    for i in 1:size(singularValues,1) loop
+      if T.finite(singularValues[i]) and singularValues[i] > threshold then
+        rank := rank+1;
+      end if;
+    end for;
+  end diagnosticRank;
+
   function condition "Scale one Jacobian entry, applying the variable scale first"
     input Real coefficient;
     input Real columnScale;

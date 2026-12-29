@@ -11,6 +11,12 @@ equation
   (crossed,postRoot) = R.transition(-1,0,0.01,false);
   assert(crossed and postRoot == 1, "Reaching the root enters the opposite side");
   assert(R.changed(0,0.1,0.01) and not R.changed(10,10.01,0.01), "Scale finite value changes");
+  assert(R.initialTolerance(0) == 1e-12 and R.initialTolerance(0.5) == 0.5,
+    "Retain an explicit tolerance above the initial event resolution");
+  assert(R.zeroSide(true) > 0 and R.zeroSide(false) == -R.zeroSide(true),
+    "Expose opposite domains for an exact zero");
+  assert(R.delayDistance(0.5,0.25,-1) == -0.25 and R.delayDistance(0.125,1,1) == 0.125,
+    "Select the nearer discontinuity and retain the interval orientation");
   assert(R.eventOrder(1,1-1e-13,0) and not R.eventOrder(1,0.5,0.1), "Bound event time inversions");
   (schedule,budget) = R.bracket(0,1,0.125,1);
   fraction = R.crossing(-1,3,1,1);

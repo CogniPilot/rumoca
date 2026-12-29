@@ -51,7 +51,7 @@ impl DeferredCrossing {
         let start = self.step.previous().time();
         let end = self.step.accepted().time();
         let roundoff = accepted_step_roundoff(end, fixed_step::duration(start, end));
-        fixed_step::duration(start, time) > -roundoff && fixed_step::duration(time, end) > roundoff
+        fixed_step::duration(time, start) < roundoff && fixed_step::duration(time, end) > roundoff
     }
 }
 
