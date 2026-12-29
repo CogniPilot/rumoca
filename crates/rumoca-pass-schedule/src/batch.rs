@@ -36,6 +36,10 @@ pub enum Source {
     Measured {
         runs: usize,
     },
+    /// Fixed shape and launch. Only the layout changed.
+    Layout {
+        evaluations: usize,
+    },
     Interpolated {
         lower: u32,
         upper: u32,
@@ -119,6 +123,7 @@ impl Samples {
 #[derive(Debug)]
 struct Curve {
     points: BTreeMap<u32, Estimate>,
+    layouts: BTreeMap<u32, Estimate>,
     allowance_bytes: Option<u64>,
     paired: Option<shared::Variant>,
 }
@@ -143,6 +148,7 @@ impl Curve {
             .collect();
         Self {
             points,
+            layouts: BTreeMap::new(),
             allowance_bytes: memory_error(&sizes),
             paired: None,
         }
@@ -181,7 +187,42 @@ impl<K: Ord> Profile<K> {
         self.0.keys()
     }
 
-    /// Measured points take precedence. Bracket an unseen count with
+    /// Supply a complete time and allocation predicted by a layout search
+    /// for one exact shape. It cannot become a calibration or interpolation
+    /// anchor. A measured cost at this point always takes precedence.
+    pub fn project_layout(
+        &mut self,
+        trial: Trial<K>,
+        allowance_bytes: u64,
+        evaluations: usize,
+    ) -> Result<(), &'static str> {
+        if trial.worlds == 0
+            || trial.elapsed_ns == 0
+            || trial.resident_bytes == 0
+            || evaluations == 0
+        {
+            return Err("expected a complete positive layout forecast");
+        }
+        let curve = self
+            .0
+            .entry(trial.schedule)
+            .or_insert_with(|| Curve::fit(BTreeMap::new()));
+        if curve.layouts.contains_key(&trial.worlds) {
+            return Err("duplicate layout forecast");
+        }
+        curve.layouts.insert(
+            trial.worlds,
+            Estimate {
+                elapsed_ns: trial.elapsed_ns,
+                resident_bytes: trial.resident_bytes,
+                allowance_bytes,
+                source: Source::Layout { evaluations },
+            },
+        );
+        Ok(())
+    }
+
+    /// Measured points and explicit layout forecasts take precedence. Bracket an unseen count with
     /// observations of the same implementation. A fixed overhead plus
     /// per-world work is locally affine in elapsed time. An explicitly
     /// paired variant can extend coverage inside their combined range.
@@ -189,8 +230,8 @@ impl<K: Ord> Profile<K> {
         let curve = self.0.get(key)?;
         let points = &curve.points;
         let n = worlds.get();
-        if let Some(measured) = points.get(&n) {
-            return Some(*measured);
+        if let Some(point) = points.get(&n).or_else(|| curve.layouts.get(&n)) {
+            return Some(*point);
         }
         let (Some((&lower, a)), Some((&upper, b))) =
             (points.range(..n).next_back(), points.range(n..).next())

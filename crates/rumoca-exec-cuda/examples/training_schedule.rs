@@ -5,6 +5,7 @@
 //! This example only reads profiles. Device execution is separate.
 
 mod training_cost;
+mod training_layout;
 
 use clap::Parser;
 use rumoca_pass_schedule::batch::{Choice, Estimate, Objective, Profile, Source, Trial};
@@ -47,6 +48,10 @@ struct Request {
     cache_bytes_per_world: Option<NonZeroU64>,
     #[arg(long)]
     validate: Option<PathBuf>,
+    #[arg(long, conflicts_with = "measured_only")]
+    activation_costs: Vec<PathBuf>,
+    #[arg(long, default_value_t = 100_000)]
+    layout_budget: usize,
 }
 
 struct Experiment {
@@ -73,7 +78,11 @@ impl Experiment {
         let extended: Vec<_> = self
             .model
             .schedules()
-            .filter(|k| k.get("cache_products") == Some(&1))
+            .filter(|k| {
+                k.get("cache_products") == Some(&1)
+                    && !k.contains_key("recompute_low")
+                    && !k.contains_key("recompute_high")
+            })
             .cloned()
             .collect();
         let mut count = 0;
@@ -181,7 +190,7 @@ impl Search {
                 let status = match price {
                     None => "unpriced",
                     Some(Estimate {
-                        source: Source::Interpolated { .. } | Source::Paired { .. },
+                        source: Source::Interpolated { .. } | Source::Paired { .. } | Source::Layout { .. },
                         ..
                     }) if self.measured_only => "unmeasured",
                     Some(p) if p.resident_bytes > self.budget => "over_budget",
@@ -219,6 +228,7 @@ struct Cost {
     resident_bytes: u64,
     allowance_bytes: u64,
     measured_runs: usize,
+    layout_evaluations: Option<usize>,
     interpolated_between: Option<[u32; 2]>,
     paired: Option<Paired>,
 }
@@ -236,6 +246,7 @@ impl From<Estimate> for Cost {
     fn from(value: Estimate) -> Self {
         let (measured_runs, interpolated_between, paired) = match value.source {
             Source::Measured { runs } => (runs, None, None),
+            Source::Layout { .. } => (0, None, None),
             Source::Interpolated { lower, upper } => (0, Some([lower, upper]), None),
             Source::Paired {
                 lower,
@@ -264,6 +275,11 @@ impl From<Estimate> for Cost {
             resident_bytes: value.resident_bytes,
             allowance_bytes: value.allowance_bytes,
             measured_runs,
+            layout_evaluations: if let Source::Layout { evaluations } = value.source {
+                Some(evaluations)
+            } else {
+                None
+            },
             interpolated_between,
             paired,
         }
@@ -390,6 +406,8 @@ struct Report<'a> {
     budget_bytes: u64,
     selected: Winner,
     candidates: Vec<Candidate<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    activation_choices: Vec<training_layout::Forecast>,
     validation: Option<Validation>,
 }
 
@@ -405,6 +423,13 @@ fn main() -> Result<()> {
         fit.pair_caches(req.fixed_update_ns, req.cache_bytes_per_world)?;
     }
     let search = Search::new(&req, &fit)?;
+    let mut activation_choices = Vec::new();
+    for path in &req.activation_costs {
+        if let Some(forecast) = training_layout::offer(&mut fit, &search, path, req.layout_budget)?
+        {
+            activation_choices.push(forecast);
+        }
+    }
     let selected = Winner::new(&search.select(&fit)?, fit.horizon);
     let validation = req
         .validate
@@ -419,6 +444,7 @@ fn main() -> Result<()> {
         budget_bytes: search.budget,
         selected,
         candidates: search.table(&fit),
+        activation_choices,
         validation,
     };
     let text = toml::to_string(&report)?;

@@ -46,6 +46,12 @@ pub(super) struct Args {
     /// Score a frozen prediction against a separate directory of complete runs.
     #[arg(long)]
     validate: Option<PathBuf>,
+    /// Price checkpoint choices for an exact measured deployment. Repeat for other launches.
+    #[arg(long, conflicts_with = "measured_only", value_name = "PRICES.toml")]
+    activation_costs: Vec<PathBuf>,
+    /// Maximum transitions per graph. No partial solution is returned when exhausted.
+    #[arg(long, requires = "activation_costs")]
+    layout_budget: Option<usize>,
 }
 
 pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
@@ -90,6 +96,12 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     }
     if let Some(validation) = &args.validate {
         cmd.arg("--validate").arg(validation);
+    }
+    for path in &args.activation_costs {
+        cmd.arg("--activation-costs").arg(path);
+    }
+    if let Some(budget) = args.layout_budget {
+        cmd.arg("--layout-budget").arg(budget.to_string());
     }
     run_status(cmd)
 }

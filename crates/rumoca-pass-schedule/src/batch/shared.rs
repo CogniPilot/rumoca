@@ -51,6 +51,9 @@ impl<K: Ord> Profile<K> {
         let (Some(a), Some(b)) = (self.0.get(base), self.0.get(extended)) else {
             return Ok(false);
         };
+        if a.points.is_empty() || b.points.is_empty() {
+            return Ok(false);
+        }
         if a.paired.is_some() || b.paired.is_some() {
             return Err("schedule already paired");
         }

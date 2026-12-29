@@ -235,3 +235,30 @@ fn measured_spreads_are_reserved_and_missing_keys_cannot_supply_a_delta() {
     assert!(e.fits(85));
     assert!(!p.pair(&2, &3, None, None).unwrap());
 }
+
+#[test]
+fn layout_predictions_are_local_and_never_become_measurements() {
+    let mut model = Profile::fit([run(0, 4, 12, 8), run(0, 8, 24, 16)]).unwrap();
+    model.project_layout(run(0, 4, 1, 2), 0, 3).unwrap();
+    model.project_layout(run(1, 4, 8, 7), 2, 14).unwrap();
+    model.project_layout(run(1, 8, 19, 15), 2, 9).unwrap();
+    assert!(model.project_layout(run(1, 4, 8, 7), 2, 14).is_err());
+    assert!(model.project_layout(run(1, 5, 8, 7), 0, 0).is_err());
+    assert_eq!(model.estimate(&0, n(4)).unwrap().elapsed_ns, 12);
+    assert_eq!(model.estimate(&1, n(6)), None);
+    let select = |b| {
+        model
+            .select(Objective::Fixed(n(4)), [(n(4), &0), (n(4), &1)], b)
+            .unwrap()
+    };
+    assert_eq!(*select(8).schedule, 0);
+    assert_eq!(
+        select(9).estimate.source,
+        Source::Layout { evaluations: 14 }
+    );
+    assert!(
+        !model
+            .pair(&0, &1, NonZeroU64::new(1), NonZeroU64::new(2))
+            .unwrap()
+    );
+}
