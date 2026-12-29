@@ -29,11 +29,13 @@ struct Assignment {
 /// One shortest-path search's working state, kept across searches. Between
 /// searches every distance is `i64::MAX` and every predecessor `None`: a
 /// search resets only the nodes it reached.
+#[derive(Default)]
 struct Search {
     distance: Vec<i64>,
     previous: Vec<Option<(usize, usize)>>,
     reached: Vec<usize>,
     queue: BinaryHeap<Reverse<(i64, usize)>>,
+    tight_terminals: Vec<(usize, usize)>,
 }
 
 pub(super) fn maximum_weight_matching(
@@ -54,8 +56,7 @@ pub(super) fn maximum_weight_matching(
         search: Search {
             distance: vec![i64::MAX; nodes],
             previous: vec![None; nodes],
-            reached: Vec::new(),
-            queue: BinaryHeap::new(),
+            ..Search::default()
         },
     };
     let maximum = rows
@@ -84,10 +85,14 @@ pub(super) fn maximum_weight_matching(
     let mut matched = 0;
     while matched < limit {
         matched += graph.augment_direct()?;
-        if matched == limit || !graph.augment()? {
+        if matched == limit {
             break;
         }
-        matched += 1;
+        let gained = graph.augment()?;
+        if gained == 0 {
+            break;
+        }
+        matched += gained;
     }
     Ok((0..rows.len())
         .map(|row| {
@@ -100,6 +105,10 @@ pub(super) fn maximum_weight_matching(
 }
 
 impl Search {
+    fn predecessor(&self, node: usize) -> Result<(usize, usize), &'static str> {
+        self.previous[node].ok_or("broken assignment augmenting path")
+    }
+
     /// Record a shorter distance to `node`, reached over edge `from`.
     fn lower(&mut self, node: usize, distance: i64, from: (usize, usize)) {
         if self.distance[node] == i64::MAX {
@@ -182,36 +191,29 @@ impl Assignment {
             .ok_or("invalid reduced assignment cost")
     }
 
-    /// One augmentation along a shortest source-to-sink path in reduced
-    /// costs. The search stops when the sink's distance is final: the sink
+    /// Augment along shortest source-to-sink paths in reduced costs.
+    /// The search stops when the sink's distance is final. The sink
     /// has the largest node index, so it leaves the queue after every node
     /// at its distance, and the path to it is settled. Each node's potential
     /// then rises by its distance, or by the sink's where the node was not
     /// settled below it, which keeps every available edge's reduced cost
     /// non-negative.
-    fn augment(&mut self) -> Result<bool, &'static str> {
+    fn augment(&mut self) -> Result<usize, &'static str> {
         #[cfg(test)]
         SEARCHES.with(|count| count.set(count.get() + 1));
-        let mut search = std::mem::replace(
-            &mut self.search,
-            Search {
-                distance: Vec::new(),
-                previous: Vec::new(),
-                reached: Vec::new(),
-                queue: BinaryHeap::new(),
-            },
-        );
+        let mut search = std::mem::take(&mut self.search);
         let augmented = self.augment_within(&mut search);
         for node in search.reached.drain(..) {
             search.distance[node] = i64::MAX;
             search.previous[node] = None;
         }
         search.queue.clear();
+        search.tight_terminals.clear();
         self.search = search;
         augmented
     }
 
-    fn augment_within(&mut self, search: &mut Search) -> Result<bool, &'static str> {
+    fn augment_within(&mut self, search: &mut Search) -> Result<usize, &'static str> {
         search.distance[self.source] = 0;
         search.reached.push(self.source);
         search.queue.push(Reverse((0, self.source)));
@@ -226,21 +228,57 @@ impl Assignment {
         }
         let reach = search.distance[self.sink];
         if reach == i64::MAX {
-            return Ok(false);
+            return Ok(0);
+        }
+        if reach == 0 {
+            return self.augment_tight(search);
         }
         for (potential, distance) in self.potentials.iter_mut().zip(&search.distance) {
             *potential = potential
                 .checked_add(reach.min(*distance))
                 .ok_or("assignment potential overflow")?;
         }
-        let mut node = self.sink;
+        self.reverse_path(search, self.sink)?;
+        Ok(1)
+    }
+
+    /// All zero-distance terminals settle before the sink. Their predecessor
+    /// paths form a tree. Consume the disjoint prefix in settlement order.
+    /// Reversing a path adds only arcs back to earlier settled nodes, so it
+    /// cannot bring a later terminal ahead of an untouched path. No new
+    /// direct match is possible because no row or column becomes free and
+    /// potentials are unchanged. At the first shared edge, search again.
+    fn augment_tight(&mut self, search: &Search) -> Result<usize, &'static str> {
+        let mut gained = 0;
+        for &(column, terminal) in &search.tight_terminals {
+            if !self.path_available(search, column)? {
+                break;
+            }
+            self.reverse_edge(column, terminal);
+            self.reverse_path(search, column)?;
+            gained += 1;
+        }
+        Ok(gained)
+    }
+
+    fn path_available(&self, search: &Search, mut node: usize) -> Result<bool, &'static str> {
         while node != self.source {
-            let (parent, index) =
-                search.previous[node].ok_or("broken assignment augmenting path")?;
-            self.reverse_edge(parent, index);
+            let (parent, index) = search.predecessor(node)?;
+            if !self.edges[parent][index].available {
+                return Ok(false);
+            }
             node = parent;
         }
         Ok(true)
+    }
+
+    fn reverse_path(&mut self, search: &Search, mut node: usize) -> Result<(), &'static str> {
+        while node != self.source {
+            let (parent, index) = search.predecessor(node)?;
+            self.reverse_edge(parent, index);
+            node = parent;
+        }
+        Ok(())
     }
 
     fn relax_neighbors(
@@ -258,6 +296,9 @@ impl Assignment {
             let candidate = cost
                 .checked_add(reduced)
                 .ok_or("assignment distance overflow")?;
+            if edge.target == self.sink && candidate == 0 {
+                search.tight_terminals.push((node, index));
+            }
             if candidate < search.distance[edge.target] {
                 search.lower(edge.target, candidate, (node, index));
             }
