@@ -25,7 +25,7 @@ Simulate `FourBar.Example` for the packaged world. To build your own
 [world](ecs-worlds.md), use `FourBar.System` as the platform type.
 The example follows the same pattern as other Rumoca robotics scenarios.
 
-```modelica
+```modelica,fragment,context-robot-scenario
 model MyTest
   extends Rumoca.Simulation.Robotics.Scenario(
     redeclare model PlatformType = FourBar.System);

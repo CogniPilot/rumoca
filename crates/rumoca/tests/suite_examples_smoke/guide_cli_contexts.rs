@@ -84,6 +84,9 @@ fn reviewed(entry: &Entry) -> bool {
                 | "tools/cli.md",
             "project-template-bash" | "executable-command-bash"
         ) | (
+            "simulation/importing-robots.md",
+            "project-template-bash" | "robot-import-bash"
+        ) | (
             "language/neural-odes.md",
             "executable-command-bash" | "executable-benchmark-bash"
         ) | (
@@ -101,7 +104,7 @@ fn reviewed(entry: &Entry) -> bool {
 
 #[test]
 fn bash_sources_have_valid_syntax() {
-    assert_eq!(entries("syntax").len(), 78);
+    assert_eq!(entries("syntax").len(), 87);
 }
 
 #[test]
@@ -119,6 +122,7 @@ fn cli_commands_use_declared_teaching_contexts() {
                 | "executable-tool-bash"
                 | "executable-benchmark-bash"
                 | "executable-rl-command-bash"
+                | "robot-import-bash"
         ));
         for argv in &entry.argv {
             let result = rumoca::cli::parse_args(argv.iter().cloned());
@@ -137,7 +141,7 @@ fn cli_commands_use_declared_teaching_contexts() {
     teaching_projects::execute(&entries);
     teaching_projects::first_model();
     teaching_projects::aca01(&entries);
-    eprintln!("78 reviewed bash spans; {parsed} original CLI argv parsed");
+    eprintln!("87 reviewed bash spans; {parsed} original CLI argv parsed");
 }
 
 fn execution_owner(entry: &Entry) -> &'static str {
@@ -156,6 +160,9 @@ fn execution_owner(entry: &Entry) -> &'static str {
             "actual HangingMass direct/scenario CLI and analytic trace"
         }
         ("fea/aca01.md", _) => "actual ACA01 scenario CLI and signed static outputs",
+        ("simulation/importing-robots.md", "robot-import-bash") => {
+            "CI robot-import verification: these importers on these fixtures, no CLI argv"
+        }
         ("codegen/compute-identification.md", _) => {
             "device calibration on the reader's CPU or GPU: xtask argv, no CLI argv to parse here"
         }

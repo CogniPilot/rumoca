@@ -150,3 +150,73 @@ fn user_guide_target_manifest_excerpts_parse_as_a_dae_target() {
         );
     }
 }
+
+/// The G1 tracking deployment the guide's pullback table comes from; it
+/// supplies the cooperative pair a pullback requires.
+const G1_TRACKING: &str = "examples/benchmarks/unitree_g1/deployments/rtx3090-tracking.toml";
+
+/// The deployment with its own pullback table replaced by `excerpt`.
+fn g1_tracking_with(excerpt: &str) -> String {
+    let deployment = std::fs::read_to_string(repository_root().join(G1_TRACKING)).unwrap();
+    let (before, rest) = deployment
+        .split_once("[cuda_maps.pullback]\n")
+        .expect("the deployment prices its pullback");
+    let pair = rest
+        .find("[cuda_maps.pair]\n")
+        .expect("the deployment's cooperative pair");
+    for row in excerpt.lines().filter(|line| line.contains("duration_ns")) {
+        assert!(
+            rest[..pair].contains(row.trim()),
+            "the guide's timing {row} is not a measurement of {G1_TRACKING}"
+        );
+    }
+    format!("{before}{excerpt}\n{}", &rest[pair..])
+}
+
+#[test]
+fn user_guide_target_policy_excerpts_parse_in_a_solve_target() {
+    use rumoca_compile::codegen::targets::parse_target_manifest;
+    let fences = toml_fences_with_profile("target-policy-toml");
+    assert_eq!(fences.len(), 3, "review new target policy excerpts");
+    let mut parsed = (0, 0);
+    for fence in fences {
+        let location = format!("{}:{}", fence.page.display(), fence.line);
+        let pullback = fence.source.starts_with("[cuda_maps.pullback]\n");
+        let policy = if pullback {
+            g1_tracking_with(&fence.source)
+        } else {
+            fence.source.clone()
+        };
+        let manifest = parse_target_manifest(&format!(
+            "version = 1\nir = \"solve\"\nreads = [\"solve\"]\nname = \"cuda-ode\"\n\
+             [[files]]\npath = \"kernel.cu\"\ntemplate = \"kernel.jinja\"\n\n{policy}"
+        ))
+        .unwrap_or_else(|error| panic!("{location}: {error:#}"));
+        if pullback {
+            let pullback = manifest.cuda_maps.expect("a CUDA map launch").pullback;
+            assert!(pullback.separate_contacts, "{location}");
+            assert_eq!(pullback.max_span, 4, "{location}");
+            assert_eq!(pullback.timings.len(), 4, "{location}");
+            parsed.1 += 1;
+            continue;
+        }
+        assert!(
+            fence.source.starts_with("[differentiation]\n"),
+            "{location}"
+        );
+        let policy = manifest.differentiation.expect("a differentiation policy");
+        if let [cost] = policy.costs.as_slice() {
+            assert_eq!(policy.max_workspace_bytes, Some(4096), "{location}");
+            assert_eq!(cost.family, 3, "{location}");
+            assert_eq!(cost.forward_bytes, Some(4608), "{location}");
+        } else {
+            assert!(policy.costs.is_empty(), "{location}");
+        }
+        parsed.0 += 1;
+    }
+    assert_eq!(
+        parsed,
+        (2, 1),
+        "two differentiation tables and one pullback"
+    );
+}

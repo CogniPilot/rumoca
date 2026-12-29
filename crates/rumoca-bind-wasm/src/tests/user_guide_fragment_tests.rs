@@ -431,3 +431,20 @@ fn user_guide_agibot_walk_needs_only_the_two_generated_classes() {
     }
     clear_source_root_cache().unwrap();
 }
+
+// A stand-in for the package the robot page has the reader import: its
+// `System` is the library's default Scenario platform. The imported
+// packages themselves are simulated by CI's robot-import verification.
+const ROBOT_IMPORT_STAND_IN: &str =
+    "package FourBar\n  model System = Rumoca.Simulation.Robotics.FieldProbe;\nend FourBar;\n";
+
+#[test]
+fn user_guide_robot_scenario_places_the_imported_system_in_a_world() {
+    let _guard = session_test_guard();
+    clear_source_root_cache().unwrap();
+    load_repository_modelica(&[MSL, "modelica/Rumoca"]);
+    let source = fragment("robot-scenario").source;
+    assert!(source.contains("redeclare model PlatformType = FourBar.System"));
+    compile_balanced(&format!("{ROBOT_IMPORT_STAND_IN}{source}"), "MyTest");
+    clear_source_root_cache().unwrap();
+}
