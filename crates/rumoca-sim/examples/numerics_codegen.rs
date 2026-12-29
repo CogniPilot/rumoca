@@ -81,6 +81,7 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/package.mo",
         "LinearAlgebra/LU2.mo",
         "LinearAlgebra/ColumnLU.mo",
+        "LinearAlgebra/reduceAugmented.mo",
         "LinearAlgebra/ColumnOperations.mo",
         "LinearAlgebra/ColumnQR.mo",
         "LinearAlgebra/ThinSVD.mo",
@@ -408,7 +409,35 @@ fn generate(compiler: &mut Session, package: &str, entries: &[Entry<'_>]) -> Str
     output
 }
 
-fn arrays(compiler: &mut Session) -> String {
+const LINEAR_ALGEBRA: &[(&str, &str)] = &[
+    ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
+    ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
+    ("Rumoca.LinearAlgebra.ColumnOperations.dotFrom", "dot_from"),
+    (
+        "Rumoca.LinearAlgebra.ColumnOperations.normFrom",
+        "norm_from",
+    ),
+    ("Rumoca.LinearAlgebra.ColumnOperations.multiply", "multiply"),
+    (
+        "Rumoca.LinearAlgebra.ColumnOperations.normalized",
+        "normalized",
+    ),
+    (
+        "Rumoca.LinearAlgebra.ColumnOperations.subtractMultiple",
+        "subtract_multiple",
+    ),
+    (
+        "Rumoca.LinearAlgebra.ColumnQR.leadingPivot",
+        "leading_pivot",
+    ),
+    ("Rumoca.LinearAlgebra.ColumnQR.pivots", "qr_pivots"),
+    ("Rumoca.LinearAlgebra.ThinSVD.factorTall", "factor_tall"),
+    ("Rumoca.LinearAlgebra.ThinSVD.solve", "solve_svd"),
+    ("Rumoca.LinearAlgebra.ThinSVD.weakest", "weakest"),
+    ("Rumoca.LinearAlgebra.ThinSVD.direction", "direction"),
+];
+
+fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
     // The ordinary Modelica test is also the reachability root. Its concrete
     // sizes exercise a specialization. The exported library keeps the formal
     // array dimensions of those same resolved functions.
@@ -416,39 +445,25 @@ fn arrays(compiler: &mut Session) -> String {
         .compile_model("Rumoca.Tests.ArrayKernelTests")
         .expect("check array procedures");
     rumoca_sim::lower_solve_package(&compiled.dae).expect("lower array checks");
+    for (path, entries) in [
+        (
+            "crates/rumoca-eval-solve/src/linalg/arrays.rs",
+            LINEAR_ALGEBRA,
+        ),
+        (
+            "crates/rumoca-core/src/linear_solve/augmented.rs",
+            &[("Rumoca.LinearAlgebra.reduceAugmented", "reduce_augmented")],
+        ),
+    ] {
+        let source = array_module(&compiled.flat, entries);
+        update(&root.join(path), &source, write);
+    }
+}
+
+fn array_module(model: &rumoca_compile::compile::FlatModel, entries: &[(&str, &str)]) -> String {
     let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
-    let printed = render_library_functions(
-        &compiled.flat,
-        &[
-            ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
-            ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
-            ("Rumoca.LinearAlgebra.ColumnOperations.dotFrom", "dot_from"),
-            (
-                "Rumoca.LinearAlgebra.ColumnOperations.normFrom",
-                "norm_from",
-            ),
-            ("Rumoca.LinearAlgebra.ColumnOperations.multiply", "multiply"),
-            (
-                "Rumoca.LinearAlgebra.ColumnOperations.normalized",
-                "normalized",
-            ),
-            (
-                "Rumoca.LinearAlgebra.ColumnOperations.subtractMultiple",
-                "subtract_multiple",
-            ),
-            (
-                "Rumoca.LinearAlgebra.ColumnQR.leadingPivot",
-                "leading_pivot",
-            ),
-            ("Rumoca.LinearAlgebra.ColumnQR.pivots", "qr_pivots"),
-            ("Rumoca.LinearAlgebra.ThinSVD.factorTall", "factor_tall"),
-            ("Rumoca.LinearAlgebra.ThinSVD.solve", "solve_svd"),
-            ("Rumoca.LinearAlgebra.ThinSVD.weakest", "weakest"),
-            ("Rumoca.LinearAlgebra.ThinSVD.direction", "direction"),
-        ],
-        template,
-    )
-    .expect("export library functions");
+    let printed =
+        render_library_functions(model, entries, template).expect("export library functions");
     let mut output =
         String::from("// Generated from Rumoca.LinearAlgebra by numerics_codegen.\n\n");
     for line in printed.trim().lines() {
@@ -462,8 +477,7 @@ fn arrays(compiler: &mut Session) -> String {
 fn regenerate(write: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut compiler = session(&root);
-    let path = root.join("crates/rumoca-eval-solve/src/linalg/arrays.rs");
-    update(&path, &arrays(&mut compiler), write);
+    update_array_modules(&mut compiler, &root, write);
     for (path, package, entries) in [
         (
             "crates/rumoca-solver/src/fixed_step/kernels.rs",
@@ -563,6 +577,7 @@ fn regenerate(write: bool) {
 
 fn update(file: &Path, expected: &str, write: bool) {
     if write {
+        fs::create_dir_all(file.parent().expect("generated file has a parent")).unwrap();
         fs::write(file, expected).unwrap();
     } else {
         assert_eq!(

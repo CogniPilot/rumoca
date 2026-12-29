@@ -1,5 +1,10 @@
 //! Shared dense elimination for source initialization and executable evaluation.
 
+// SPEC_0021: Exception - generated loops preserve the Modelica control flow.
+#[allow(clippy::excessive_nesting)]
+#[rustfmt::skip]
+mod augmented;
+
 #[derive(Debug)]
 pub enum LinearSolveAllocationError {
     Shape { size: usize },
@@ -57,64 +62,16 @@ impl AugmentedMatrix {
         self.values[index] = value;
     }
 
-    fn swap_rows(&mut self, lhs: usize, rhs: usize) {
-        for col in 0..=self.n {
-            let lhs_index = self.index(lhs, col);
-            let rhs_index = self.index(rhs, col);
-            self.values.swap(lhs_index, rhs_index);
-        }
-    }
-
     pub fn solution_component(&self, component: usize) -> f64 {
         self.get(component, self.n)
     }
 }
 
-/// Reduce the augmented matrix in place by Gaussian elimination with partial
-/// pivoting, returning `None` when the pivot column is numerically singular.
-///
-/// Golub and Van Loan, "Matrix Computations", 4th ed., algorithm 3.4.1.
+/// Each stored row is a column of the Modelica transposed augmented system.
+/// Only a successful reduction leaves a usable solution.
 pub fn gaussian_eliminate(matrix: &mut AugmentedMatrix) -> Option<()> {
-    let n = matrix.n;
-    for col in 0..n {
-        let pivot = (col..n).max_by(|&a, &b| {
-            matrix
-                .get(a, col)
-                .abs()
-                .total_cmp(&matrix.get(b, col).abs())
-        })?;
-        let pivot_value = matrix.get(pivot, col);
-        if pivot_value == 0.0 || !pivot_value.is_finite() {
-            return None;
-        }
-        matrix.swap_rows(col, pivot);
-        normalize_pivot_row(matrix, col);
-        eliminate_column(matrix, col);
-    }
-    (0..n)
-        .all(|component| matrix.solution_component(component).is_finite())
-        .then_some(())
-}
-
-fn normalize_pivot_row(matrix: &mut AugmentedMatrix, col: usize) {
-    let pivot = matrix.get(col, col);
-    for col_idx in col..=matrix.n {
-        let index = matrix.index(col, col_idx);
-        matrix.values[index] /= pivot;
-    }
-}
-
-fn eliminate_column(matrix: &mut AugmentedMatrix, col: usize) {
-    for row_idx in 0..matrix.n {
-        if row_idx == col {
-            continue;
-        }
-        let factor = matrix.get(row_idx, col);
-        for col_idx in col..=matrix.n {
-            let value_index = matrix.index(row_idx, col_idx);
-            matrix.values[value_index] -= factor * matrix.get(col, col_idx);
-        }
-    }
+    let shape = (matrix.stride(), matrix.n);
+    augmented::array_reduce_augmented(shape, &mut matrix.values)?.then_some(())
 }
 
 fn checked_augmented_matrix_len(n: usize) -> Result<usize, LinearSolveAllocationError> {

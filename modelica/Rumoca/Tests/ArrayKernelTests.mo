@@ -21,6 +21,20 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
     end if;
   end checkPivotedLU;
 
+  function checkRowReduction
+    import reduce = Rumoca.LinearAlgebra.reduceAugmented;
+    input Real a;
+    output Boolean ok;
+  protected
+    Real reduced[4,2], singular[3,2];
+    Boolean accepted, singularAccepted;
+  algorithm
+    (reduced,accepted) := reduce([a,-a;1,3;3,1;0,8]);
+    (singular,singularAccepted) := reduce([1,a;2,4;3,6]);
+    ok := accepted and not singularAccepted
+       and max(abs(reduced-[1,0;0,1;1,1;-1,2])) < 1e-12;
+  end checkRowReduction;
+
   function checkProducts
     import C = Rumoca.LinearAlgebra.ColumnOperations;
     input Real x;
@@ -78,11 +92,13 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
 
   parameter Real x = 2.0;
   Boolean luOK = checkPivotedLU(x);
+  Boolean reductionOK = checkRowReduction(x);
   Boolean productsOK = checkProducts(x);
   Boolean qrOK = checkQR(x);
   Boolean svdOK = checkSVD(x);
 equation
   assert(luOK, "Tied pivots, repeated right-hand sides and a singular matrix");
+  assert(reductionOK, "Pivoted row reduction with simultaneous right-hand sides");
   assert(productsOK, "Ordered dot products, empty tails and column updates");
   assert(qrOK, "Tied pivot and diagonal magnitudes of tall and wide matrices");
   assert(svdOK, "Least squares, minimum norm, strict cutoff and a missing direction");
