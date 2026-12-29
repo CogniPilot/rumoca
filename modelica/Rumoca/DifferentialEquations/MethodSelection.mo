@@ -65,6 +65,35 @@ package MethodSelection "Estimate explicit step costs from available linearizati
     fast := not T.finite(margin) or margin < 0;
   end fastRate;
 
+  function observe "Sample stiffness periodically and require persistent evidence before switching"
+    input Integer remaining(min=0) "Steps to skip before the next estimate";
+    input Integer consecutive(min=0);
+    input Real step;
+    input Real a[:];
+    input Real b[size(a,1)];
+    input Real da[size(a,1)];
+    input Real db[size(a,1)];
+    input Real scale[size(a,1)];
+    output Integer skip;
+    output Integer signals;
+    output Boolean switchToImplicit;
+  protected
+    Integer interval = 8;
+    Integer persistence = 3;
+  algorithm
+    if remaining > 0 then
+      skip := remaining-1;
+      signals := consecutive;
+    elseif fastRate(step,a,b,da,db,scale) then
+      skip := 0;
+      signals := min(consecutive+1,persistence);
+    else
+      skip := interval-1;
+      signals := 0;
+    end if;
+    switchToImplicit := signals >= persistence;
+  end observe;
+
   annotation (Documentation(info="<html>
 <p>The initial test leaves headroom for step growth. The nominal-scaled
 Jacobian infinity norm bounds the spectral radius at the initial point.

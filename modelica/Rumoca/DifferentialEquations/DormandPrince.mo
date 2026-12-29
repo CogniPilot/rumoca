@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.DifferentialEquations;
 package DormandPrince "Adaptive Dormand–Prince 5(4) integration"
+  function limits "Resolution, hidden-departure retry budget and order of the continuous extension"
+    output Real minimum;
+    output Integer retakes;
+    output Integer denseOrder;
+  algorithm
+    minimum := 1.0e-12;
+    retakes := 8;
+    denseOrder := 4;
+  end limits;
+
   function stageTimes "Abscissae for the stages following the initial derivative"
     input Real t;
     input Real h;

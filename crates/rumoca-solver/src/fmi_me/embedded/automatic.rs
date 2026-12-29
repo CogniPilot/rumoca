@@ -6,9 +6,6 @@ use super::{
     MeNumericalFailure, MeNumericalSetup, MeStepCandidate, MeWorkCounts, switching,
 };
 
-const CHECK_INTERVAL: u8 = 8;
-const PERSISTENCE: u8 = 3;
-
 /// The slope and Jacobian norm used to admit the explicit formula at
 /// the current point. Neither is retained as evidence for another start.
 pub struct ExplicitSeed<'a> {
@@ -92,17 +89,14 @@ impl ExplicitPhase {
     ) -> Result<MeStepCandidate, MeIntegrationError> {
         let (candidate, step) = self.method.advance(request, derivatives, counts)?;
         self.suggested_at = self.method.fsal_time;
-        if self.monitor.due() {
-            self.monitor.observe(self.method.fast_rate(step)?);
-        }
+        self.monitor.observe(&self.method, step)?;
         Ok(candidate)
     }
 
     /// Only offer a handoff for the exact endpoint the host accepted.
     #[must_use]
     pub fn handoff_rate(&self, point: &MeContinuousPoint) -> Option<&[f64]> {
-        (self.monitor.consecutive >= PERSISTENCE && self.method.ends_at(point))
-            .then(|| self.method.work.rates()[6])
+        (self.monitor.handoff && self.method.ends_at(point)).then(|| self.method.work.rates()[6])
     }
 
     /// Sample the last accepted explicit interval without evaluating the model.
@@ -122,45 +116,30 @@ impl ExplicitPhase {
     }
 }
 
-impl EmbeddedStep {
-    // Both final stages have c = 1. Their difference removes explicit time
-    // dependence from the rate estimate without a further component call.
-    fn fast_rate(&self, step: f64) -> Result<bool, MeIntegrationError> {
-        let rates = self.work.rates();
-        super::control::array_fast_rate(
-            self.work.endpoint.len(),
-            step,
-            &self.work.endpoint,
-            &self.work.stage,
-            rates[6],
-            rates[5],
-            &self.state_absolute_tolerances,
-        )
-        .ok_or_else(super::invalid_stage)
-    }
-}
-
 #[derive(Default)]
 struct Monitor {
-    remaining: u8,
-    consecutive: u8,
+    remaining: i64,
+    consecutive: i64,
+    handoff: bool,
 }
 
 impl Monitor {
-    fn due(&mut self) -> bool {
-        if self.remaining == 0 {
-            return true;
-        }
-        self.remaining -= 1;
-        false
-    }
-
-    fn observe(&mut self, fast: bool) {
-        if fast {
-            self.consecutive = self.consecutive.saturating_add(1);
-        } else {
-            self.consecutive = 0;
-            self.remaining = CHECK_INTERVAL - 1;
-        }
+    // Both final stages have c = 1. Their difference removes explicit time
+    // dependence from the rate estimate without a further component call.
+    fn observe(&mut self, method: &EmbeddedStep, step: f64) -> Result<(), MeIntegrationError> {
+        let rates = method.work.rates();
+        (self.remaining, self.consecutive, self.handoff) = super::control::array_observe(
+            method.work.endpoint.len(),
+            self.remaining,
+            self.consecutive,
+            step,
+            &method.work.endpoint,
+            &method.work.stage,
+            rates[6],
+            rates[5],
+            &method.state_absolute_tolerances,
+        )
+        .ok_or_else(super::invalid_stage)?;
+        Ok(())
     }
 }

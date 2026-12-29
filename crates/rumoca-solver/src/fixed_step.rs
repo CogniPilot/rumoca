@@ -9,6 +9,26 @@ pub mod linearly_implicit;
 pub(crate) use driver::ExplicitStages;
 pub use driver::{FixedStepConfig, FixedStepOptionsKey, FixedStepScheme, fixed_step_integrator};
 
+struct Defaults {
+    step: f64,
+    order: u32,
+    jacobian_reuse: u32,
+}
+
+fn defaults() -> Defaults {
+    let (step, order, reuse) =
+        crate::numerics::time_grid::array_defaults().expect("fixed-step defaults");
+    Defaults {
+        step,
+        order: u32::try_from(order).expect("valid explicit order"),
+        jacobian_reuse: u32::try_from(reuse).expect("valid Jacobian lifetime"),
+    }
+}
+
+pub(crate) fn initial_step() -> f64 {
+    defaults().step
+}
+
 pub(crate) fn grid_count(stop: f64, step: f64) -> usize {
     kernels::grid_count([stop, step])[0] as usize
 }

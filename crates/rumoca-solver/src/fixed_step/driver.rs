@@ -54,9 +54,10 @@ pub struct FixedStepConfig {
 
 impl Default for FixedStepConfig {
     fn default() -> Self {
+        let defaults = super::defaults();
         Self {
-            step: 1.0e-3,
-            order: 4,
+            step: defaults.step,
+            order: defaults.order,
             scheme: FixedStepScheme::Explicit,
         }
     }

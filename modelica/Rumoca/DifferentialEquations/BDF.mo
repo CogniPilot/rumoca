@@ -276,6 +276,45 @@ package BDF "Adaptive implicit integration on a uniform backward-difference hist
     norm := B.rootMeanSquare(squares,size(state,1));
   end correctionNorm;
 
+  function update "Apply one damped chord correction to all coordinates"
+    input Real prediction[:];
+    input Real previous[size(prediction,1)];
+    input Real direction[size(prediction,1)];
+    input Real damping;
+    output Real delta[size(prediction,1)];
+    output Real state[size(prediction,1)];
+  protected
+    Real pair[2];
+  algorithm
+    delta := fill(0.0,size(prediction,1));
+    state := fill(0.0,size(prediction,1));
+    for i in 1:size(prediction,1) loop
+      pair := B.correct(prediction[i],previous[i],direction[i],damping);
+      delta[i] := pair[1];
+      state[i] := pair[2];
+    end for;
+  end update;
+
+  function shiftedSystem "Preserve the unpreconditioned residual alongside the linear solve input"
+    input Real h;
+    input Real alpha;
+    input Real harmonic[:];
+    input Real delta[size(harmonic,1)];
+    input Real rate[size(harmonic,1)];
+    output Real residual[size(harmonic,1)];
+    output Real correction[size(harmonic,1)];
+    output Boolean valid;
+  algorithm
+    residual := rate;
+    correction := fill(0.0,size(harmonic,1));
+    valid := true;
+    for i in 1:size(harmonic,1) loop
+      residual[i] := B.residual(h,alpha,harmonic[i],delta[i],residual[i]);
+      correction[i] := residual[i];
+      valid := valid and T.finite(residual[i]);
+    end for;
+  end shiftedSystem;
+
   function midpoint "Check each state individually and the weighted excursion as a whole"
     input Real h;
     input Real state[:];

@@ -53,11 +53,13 @@ model DormandPrinceTests "Stage requests and adaptive control of an explicit ste
     input Real h;
     output Boolean ok;
   protected
-    Real next;
-    Boolean accepted;
+    Real next, minimum;
+    Boolean accepted, implicitPhase;
+    Integer budget, denseOrder, skip, signals;
   algorithm
-    (next,accepted) := DP.adapt(h,0,0,1e-12);
-    ok := accepted and next == 5*h;
+    (minimum,budget,denseOrder) := DP.limits();
+    (next,accepted) := DP.adapt(h,0,0,minimum);
+    ok := accepted and next == 5*h and budget == 8 and denseOrder == 4;
     (next,accepted) := DP.adapt(h,0,2,1e-12);
     ok := ok and not accepted and abs(next-0.45*h) < 1e-14;
     (next,accepted) := DP.propose(0,h/2,h,1e-12);
@@ -66,6 +68,12 @@ model DormandPrinceTests "Stage requests and adaptive control of an explicit ste
     ok := ok and accepted and next == h/2;
     ok := ok and MS.fastRate(h,{1},{0},{10},{0},{1})
        and not MS.fastRate(h,{1},{1},{1},{1},{1});
+    (skip,signals,implicitPhase) := MS.observe(0,2,h,{1},{1},{1},{1},{1});
+    ok := ok and skip == 7 and signals == 0 and not implicitPhase;
+    for i in 1:10 loop
+      (skip,signals,implicitPhase) := MS.observe(skip,signals,h,{1},{0},{10},{0},{1});
+      ok := ok and skip == max(0,7-i) and signals == max(0,i-7) and implicitPhase == (i == 10);
+    end for;
   end checkController;
 
   parameter Real h = 0.5;

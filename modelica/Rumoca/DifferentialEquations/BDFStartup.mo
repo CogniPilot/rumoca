@@ -21,6 +21,26 @@ package BDFStartup "Select and validate the initial history from a measured Eule
     h := max(h,B.stepFloor(startTime,initialWidth));
   end initialStep;
 
+  function firstGrid "Keep the linear retry inside the probe while forecasting a quadratic start"
+    input Real width;
+    input Real change;
+    input Real rtol;
+    input Real limit;
+    input Real minimum;
+    output Real suggested;
+    output Real safety;
+    output Real spacing;
+    output Real linear;
+  protected
+    Real grid[3];
+  algorithm
+    grid := B.startGrid(width,change,rtol,limit);
+    suggested := grid[1];
+    safety := grid[2];
+    spacing := grid[3];
+    linear := min(width,max(suggested,minimum));
+  end firstGrid;
+
   function probe "Measure curvature and decide if a frozen linearization could resolve a fast transient"
     input Real state[:];
     input Real rate[size(state,1)];

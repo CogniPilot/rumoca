@@ -3,6 +3,16 @@ within Rumoca.DifferentialEquations;
 package FixedStep "Fixed time grids and first-order updates"
   import T = Rumoca.LinearAlgebra.Transformations;
 
+  function defaults "Step without a caller hint, explicit order and lifetime of a velocity Jacobian"
+    output Real step;
+    output Integer order;
+    output Integer reuse;
+  algorithm
+    step := 1.0e-3;
+    order := 4;
+    reuse := 200;
+  end defaults;
+
   function roundoff "Shared Model Exchange resolution for an accepted interval"
     input Real timePoint;
     input Real duration;

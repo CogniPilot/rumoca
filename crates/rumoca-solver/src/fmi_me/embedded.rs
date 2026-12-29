@@ -30,11 +30,20 @@ use dense_output::Dopri5DenseOutput;
 pub struct Rk45Options;
 
 const METHOD: &str = "rk45";
-const MIN_STEP: f64 = 1.0e-12;
-/// How often one advance retakes a step a stage of which left the start's
-/// root domains while its end did not; past it the step is accepted as before.
-const MAX_DEPARTURE_RETAKES: u32 = 8;
-const CONTINUOUS_EXTENSION_ORDER: u32 = 4;
+struct Limits {
+    minimum: f64,
+    retakes: i64,
+    dense_order: u32,
+}
+
+fn limits() -> Limits {
+    let (minimum, retakes, order) = control::array_limits().expect("Dormand-Prince limits");
+    Limits {
+        minimum,
+        retakes,
+        dense_order: u32::try_from(order).expect("valid dense order"),
+    }
+}
 
 /// Run the embedded Modelica step through the host derivative callback.
 ///
@@ -124,7 +133,9 @@ fn invalid_stage() -> MeIntegrationError {
 impl EmbeddedStep {
     fn new(setup: &MeNumericalSetup) -> Self {
         let state_absolute_tolerances = setup.scaled_absolute_tolerances().collect();
-        let initial_step = setup.initial_step_hint().unwrap_or(1.0e-3);
+        let initial_step = setup
+            .initial_step_hint()
+            .unwrap_or_else(crate::fixed_step::initial_step);
         Self {
             observation: None,
             relative_tolerance: setup.relative_tolerance(),
@@ -212,8 +223,8 @@ impl EmbeddedStep {
     ) -> Result<f64, MeIntegrationError> {
         let now = request.current().time();
         let latest = request.latest_accepted_time();
-        let (step, advances) =
-            control::array_propose(now, latest, suggestion, MIN_STEP).ok_or_else(invalid_stage)?;
+        let (step, advances) = control::array_propose(now, latest, suggestion, limits().minimum)
+            .ok_or_else(invalid_stage)?;
         if !step.is_finite() || !advances {
             return Err(MeIntegrationError::StepSizeUnderflow {
                 method: METHOD,
@@ -230,7 +241,7 @@ impl EmbeddedStep {
         request: &MeAdvanceRequest,
         step: f64,
     ) -> Result<f64, MeIntegrationError> {
-        if step <= MIN_STEP {
+        if step <= limits().minimum {
             return Err(MeIntegrationError::StepSizeUnderflow {
                 method: METHOD,
                 from_time: request.current().time(),
@@ -273,14 +284,14 @@ impl EmbeddedStep {
         Ok(MeStepCandidate::new(
             accepted_time,
             endpoint,
-            CONTINUOUS_EXTENSION_ORDER,
+            limits().dense_order,
         ))
     }
 }
 
 impl MeIntegratorBackend for CallbackDriver {
     fn continuous_extension_order(&self) -> Option<u32> {
-        Some(CONTINUOUS_EXTENSION_ORDER)
+        Some(limits().dense_order)
     }
 
     fn initialize(
@@ -374,7 +385,7 @@ impl EmbeddedStep {
             // end shows the crossing. Retake it shorter, at most up to that
             // stage, until its end lies past the surface or no stage does.
             if error.accepted
-                && retakes < MAX_DEPARTURE_RETAKES
+                && retakes < limits().retakes
                 && let Some(abscissa) = departure
                 && let Some(retry) =
                     bounded_departure_retake(request.current().time(), step, abscissa)
@@ -393,7 +404,7 @@ impl EmbeddedStep {
             }
             counts.rejected_steps += 1;
             self.fsal_time = None;
-            if step <= MIN_STEP {
+            if step <= limits().minimum {
                 return Err(MeIntegrationError::StepSizeUnderflow {
                     method: METHOD,
                     from_time: request.current().time(),
@@ -471,8 +482,8 @@ struct TrialError {
 
 impl TrialError {
     fn adapt(step: f64, embedded: f64, jump: f64) -> Result<Self, MeIntegrationError> {
-        let (suggestion, accepted) =
-            control::array_adapt(step, embedded, jump, MIN_STEP).ok_or_else(invalid_stage)?;
+        let (suggestion, accepted) = control::array_adapt(step, embedded, jump, limits().minimum)
+            .ok_or_else(invalid_stage)?;
         Ok(Self {
             suggestion,
             accepted,
@@ -518,7 +529,7 @@ pub(crate) fn try_copied<T: Copy>(
 }
 
 fn bounded_departure_retake(time: f64, step: f64, abscissa: f64) -> Option<f64> {
-    let (retry, advances) = control::array_retake(time, step, abscissa, MIN_STEP)?;
+    let (retry, advances) = control::array_retake(time, step, abscissa, limits().minimum)?;
     advances.then_some(retry)
 }
 
@@ -581,15 +592,18 @@ mod tests {
 
     #[test]
     fn a_departure_retake_respects_the_minimum_step() {
-        assert_eq!(bounded_departure_retake(0.0, MIN_STEP, 0.2), None);
-        assert_eq!(bounded_departure_retake(1.0e5, 2.0 * MIN_STEP, 0.2), None);
+        assert_eq!(bounded_departure_retake(0.0, limits().minimum, 0.2), None);
         assert_eq!(
-            bounded_departure_retake(0.0, 2.0 * MIN_STEP, 0.2),
-            Some(MIN_STEP)
+            bounded_departure_retake(1.0e5, 2.0 * limits().minimum, 0.2),
+            None
         );
         assert_eq!(
-            bounded_departure_retake(0.0, 20.0 * MIN_STEP, 0.8),
-            Some(10.0 * MIN_STEP)
+            bounded_departure_retake(0.0, 2.0 * limits().minimum, 0.2),
+            Some(limits().minimum)
+        );
+        assert_eq!(
+            bounded_departure_retake(0.0, 20.0 * limits().minimum, 0.8),
+            Some(10.0 * limits().minimum)
         );
     }
 
@@ -608,7 +622,7 @@ mod tests {
         let old = 0.01;
         let adapted = TrialError::adapt(old, 2., 0.).unwrap().suggestion;
         assert!(adapted < old);
-        assert!(adapted >= MIN_STEP);
+        assert!(adapted >= limits().minimum);
     }
 
     #[test]

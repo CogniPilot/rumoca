@@ -56,6 +56,8 @@ model BDFTests "Adaptive BDF controller and implicit iteration decisions"
       and C.historyNorm(history,{1,1},1,1,0.5) == 0.5;
   end checkSeries;
   Boolean seriesOK = checkSeries(0.125);
+  Real delta[2], state[2], residual[2], correction[2];
+  Boolean finite;
   Boolean gridsOK = checkGrids(0.125);
   parameter Real h = 0.125;
   Integer trials, failures, iterations, backtracks, depth;
@@ -66,6 +68,12 @@ model BDFTests "Adaptive BDF controller and implicit iteration decisions"
   Real q[2,1], u[2,1], weights[2], direction[2], sampleValue, rate, error;
   Boolean independent, passed;
 equation
+  (delta,state) = C.update({1,2},{0.25,0},{-1,1},0.5);
+  (residual,correction,finite) = C.shiftedSystem(0.5,2,{0.5,1},{-0.25,0.5},{-1,4});
+  assert(delta[1] == -0.25 and delta[2] == 0.5 and state[1] == 0.75 and state[2] == 2.5,
+    "Apply the damped correction to the prediction");
+  assert(finite and residual[1] == -0.25
+    and residual[2] == 0 and max(abs(residual-correction)) == 0, "Preserve the shifted residual");
   assert(seriesOK, "A decaying mode must preserve its complementary coordinate");
   assert(gridsOK, "Respect the available polynomial degree and the trial's growth limit");
   (q,u,weights,independent) = C.recordSecant(zeros(2,1),zeros(2,1),{0,0},{1,1},

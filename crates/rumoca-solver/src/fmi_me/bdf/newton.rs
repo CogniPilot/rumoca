@@ -121,11 +121,23 @@ impl Iterate {
         }
     }
 
-    fn update(&mut self, from: &Self, prediction: &[f64], direction: &[f64], damping: f64) {
-        for (i, &predicted) in prediction.iter().enumerate() {
-            [self.delta[i], self.state[i]] =
-                kernels::correct([predicted, from.delta[i], direction[i], damping]);
-        }
+    fn update(
+        &mut self,
+        from: &Self,
+        prediction: &[f64],
+        direction: &[f64],
+        damping: f64,
+    ) -> Trial<()> {
+        controller::array_update(
+            prediction.len(),
+            prediction,
+            &from.delta,
+            direction,
+            damping,
+            &mut self.delta,
+            &mut self.state,
+        )
+        .ok_or(Failure::NonFinite)
     }
 
     fn measure(
@@ -135,23 +147,17 @@ impl Iterate {
         rhs: &mut [f64],
     ) -> Trial<()> {
         let Step { h, order, .. } = problem.step;
-        // The midpoint check needs the unpreconditioned residual. Keep it
-        // alongside the solve input as each component becomes available.
-        for (i, (value, slot)) in rhs.iter_mut().zip(&mut self.correction).enumerate() {
-            let [residual] = kernels::residual([
-                h,
-                order.alpha(),
-                problem.table.harmonic[i],
-                self.delta[i],
-                *value,
-            ]);
-            if !residual.is_finite() {
-                return Err(Failure::NonFinite);
-            }
-            *value = residual;
-            *slot = residual;
-        }
-        if !matrix.matrix.solve_in_place(&mut self.correction) {
+        let valid = controller::array_shifted_system(
+            rhs.len(),
+            h,
+            order.alpha(),
+            &problem.table.harmonic,
+            &self.delta,
+            rhs,
+            &mut self.correction,
+        )
+        .ok_or(Failure::NonFinite)?;
+        if !valid || !matrix.matrix.solve_in_place(&mut self.correction) {
             return Err(Failure::NonFinite);
         }
         // A non-finite correction always gives a non-finite scaled RMS.
@@ -319,7 +325,7 @@ impl Newton {
             controller::array_limits(self.rhs.len() as i64).expect("BDF work limits");
         for _ in 0..=backtracks {
             self.trial
-                .update(&self.current, &problem.table.prediction, direction, damping);
+                .update(&self.current, &problem.table.prediction, direction, damping)?;
             calls.rhs(problem.step.end, &self.trial.state, &mut self.rhs)?;
             self.trial
                 .measure(problem, &mut self.linear, &mut self.rhs)?;

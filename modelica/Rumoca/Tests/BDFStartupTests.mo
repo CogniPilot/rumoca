@@ -6,7 +6,11 @@ model BDFStartupTests "Startup decisions use a measured probe and a frozen Jacob
   Real sums[2], predicted[2], edges[2], isolated[2], overlapping[2];
   Boolean rapid, valid, fixedMargin;
   Integer coordinate, unresolved;
+  Real suggested, safety, quadratic, linear;
 equation
+  (suggested,safety,quadratic,linear) = S.firstGrid(0.125,1e6,1e-6,1,0.01);
+  assert(suggested < 0.01 and linear == 0.01 and safety == 1 and quadratic == 0,
+    "An unresolved probe permits only a first-order retry at the grid resolution");
   h = S.initialStep({1,0},{-1,0},{1,1},0,0.001);
   (change,rapid) = S.probe({0.875,0},{-0.875,0},{-1,0},{0.001,0.001},1e-6,0.125,2,false);
   (sums,norm,valid) = S.jacobianNorm({1,2},{1,2,1},{1,2,2},{-1,-3,2});

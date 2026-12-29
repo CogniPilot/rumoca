@@ -173,8 +173,9 @@ impl Method {
         let Some((width, change, rapid)) = self.euler_probe(calls, stop, limit)? else {
             return Ok(None);
         };
-        let [suggested, safety, spacing] =
-            kernels::start_grid([width, change, self.settings.rtol, limit]);
+        let (suggested, safety, spacing, linear) =
+            bdf_startup::array_first_grid(width, change, self.settings.rtol, limit, floor)
+                .expect("scalar BDF startup grid");
         let rates = Probe {
             h: width,
             settings: &self.settings,
@@ -209,14 +210,13 @@ impl Method {
                 return Ok(None);
             }
         }
-        let [bounded] = kernels::maximum([suggested, floor]);
         let (h, fixed_margin) = match tangent {
             Some(tangent) => rates.quadratic_grid(tangent, spacing, &mut self.sample_rate)?,
             None => (spacing, false),
         };
         self.safety = safety;
         self.fixed_margin = fixed_margin;
-        [self.next.h] = kernels::minimum([bounded, width]);
+        self.next.h = linear;
         self.quadratic_trial(h, width, floor, stop)
     }
 

@@ -125,7 +125,9 @@ impl Settings {
         let rtol = setup.relative_tolerance();
         Ok(Self {
             rtol,
-            initial: setup.initial_step_hint().unwrap_or(1.0e-3),
+            initial: setup
+                .initial_step_hint()
+                .unwrap_or_else(crate::fixed_step::initial_step),
             atol: scaled_absolute_tolerances(setup)?,
             newton_tolerance: kernels::newton_tolerance([rtol, f64::EPSILON])[0],
         })

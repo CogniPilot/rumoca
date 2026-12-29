@@ -158,8 +158,6 @@ const BACKWARD_DIFFERENCES: &[Entry<'static>] = &[
     ("start_limit", 3, 1, "{B.startLimit(x[1],x[2],x[3])}"),
     ("midpoint_time", 2, 1, "{B.midpointTime(x[1],x[2])}"),
     ("shift", 2, 1, "{B.shift(x[1],x[2])}"),
-    ("maximum", 2, 1, "{max(x[1],x[2])}"),
-    ("minimum", 2, 1, "{min(x[1],x[2])}"),
     ("retry", 1, 1, "{B.retry(x[1])}"),
     (
         "sample_coordinates",
@@ -167,10 +165,7 @@ const BACKWARD_DIFFERENCES: &[Entry<'static>] = &[
         2,
         "B.samplingCoordinates(x[1],x[2],x[3])",
     ),
-    ("residual", 5, 1, "{B.residual(x[1],x[2],x[3],x[4],x[5])}"),
-    ("correct", 4, 2, "B.correct(x[1],x[2],x[3],x[4])"),
     ("newton_tolerance", 2, 1, "{B.newtonTolerance(x[1],x[2])}"),
-    ("start_grid", 4, 3, "B.startGrid(x[1],x[2],x[3],x[4])"),
     (
         "starter_differences",
         4,
@@ -313,6 +308,10 @@ fn with_portable_functions(rust: String) -> String {
 
 const RK45: &[(&str, &str)] = &[
     (
+        "Rumoca.DifferentialEquations.DormandPrince.limits",
+        "limits",
+    ),
+    (
         "Rumoca.DifferentialEquations.DormandPrince.stageTimes",
         "stage_times",
     ),
@@ -338,8 +337,8 @@ const RK45: &[(&str, &str)] = &[
         "retake",
     ),
     (
-        "Rumoca.DifferentialEquations.MethodSelection.fastRate",
-        "fast_rate",
+        "Rumoca.DifferentialEquations.MethodSelection.observe",
+        "observe",
     ),
 ];
 
@@ -477,6 +476,10 @@ const AFFINE: &[(&str, &str)] = &[
 
 const TIME_GRID: &[(&str, &str)] = &[
     (
+        "Rumoca.DifferentialEquations.FixedStep.defaults",
+        "defaults",
+    ),
+    (
         "Rumoca.DifferentialEquations.TimeGrid.sampleTolerance",
         "sample_tolerance",
     ),
@@ -586,6 +589,11 @@ const NEWTON_SCALING: &[(&str, &str)] = &[
 ];
 
 const BDF: &[(&str, &str)] = &[
+    ("Rumoca.DifferentialEquations.BDF.update", "update"),
+    (
+        "Rumoca.DifferentialEquations.BDF.shiftedSystem",
+        "shifted_system",
+    ),
     ("Rumoca.DifferentialEquations.BDF.limits", "limits"),
     ("Rumoca.DifferentialEquations.BDF.chord", "chord"),
     (
@@ -632,6 +640,10 @@ const BDF: &[(&str, &str)] = &[
 ];
 
 const BDF_STARTUP: &[(&str, &str)] = &[
+    (
+        "Rumoca.DifferentialEquations.BDFStartup.firstGrid",
+        "first_grid",
+    ),
     (
         "Rumoca.DifferentialEquations.BDFStartup.initialStep",
         "initial_step",

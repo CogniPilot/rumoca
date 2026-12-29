@@ -82,9 +82,10 @@ pub struct VelImplicitConfig {
 
 impl Default for VelImplicitConfig {
     fn default() -> Self {
+        let defaults = super::defaults();
         Self {
-            step: 1.0e-3,
-            jacobian_reuse: 200,
+            step: defaults.step,
+            jacobian_reuse: defaults.jacobian_reuse,
             sparse_lu: true,
         }
     }

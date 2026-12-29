@@ -2,8 +2,13 @@
 within Rumoca.Tests;
 model TimeGridTests "Event windows, tick rounding and probe coordinates"
   import G = Rumoca.DifferentialEquations.TimeGrid;
+  import F = Rumoca.DifferentialEquations.FixedStep;
+  Real step;
+  Integer order, reuse;
   Real resolution = G.probeResolution(1,-0.125,1e-9);
 equation
+  (step,order,reuse) = F.defaults();
+  assert(step == 0.001 and order == 4 and reuse == 200, "Default integrator settings");
   assert(G.sampleTolerance(0,0,1e-12) == 0 and G.sampleTolerance(0,1,1e-12) == 2e-12,
     "Use the schedule's resolution away from zero");
   assert(G.precedingTick(1.25,0.5,0.5) == 1 and G.precedingTick(0,1,0.5) == 0,
