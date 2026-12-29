@@ -179,7 +179,7 @@ package ContactDynamics "Articulated physics driven by contact points and loads 
       inertiaFactored := false;
     end if;
     if not inertiaFactored then
-      freeAcceleration := Tree.solveSPD(mass,freeEffort);
+      freeAcceleration := Rumoca.LinearAlgebra.SymmetricMatrix.solveDenseVector(mass,freeEffort);
     end if;
     (acceleration,soleForce,converged,constraintEffort) := solveWith(point,normal,gap,body,contactCount,step,
       frictionCoefficient,bodyInverseWeight,jointDryFriction,jointInverseWeight,useJointLimits,

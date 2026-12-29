@@ -506,6 +506,47 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     end for;
   end GroundSphere;
 
+  model FreeBodyBias "The bias derivative of a free body against its rigid-body closed form"
+    import Free = Rumoca.MultiBodyLie.FreeBodyImplicit;
+    parameter Real mass=2.5, step=0.01;
+    parameter Real center[3]={0.02,-0.03,0.05};
+    parameter Real inertia[3,3]=[0.4,0.01,0;0.01,0.5,0.02;0,0.02,0.6];
+    parameter Real acceleration[3]={1,2,3}, linear[3]={-1,0.5,0.25}, angular[3]={2,-3,1};
+    Real omega[3]={0.3+time,-0.7,1.1};
+    Real columns[6,3]=Free.velocityColumns(identity(3),omega,mass,center,inertia);
+    Real load[6]=Free.gyroLoad(omega,mass,center,inertia,step,cat(1,acceleration,linear,angular));
+    Real centripetal[3]=cross(omega,cross(omega,center));
+    // The bias is quadratic in omega, so its derivative times omega is twice the bias.
+    Real linearError[3]=columns[1:3,:]*omega+2*centripetal;
+    Real angularError[3]=columns[4:6,:]*omega
+      -2*(cross(omega,inertia*omega)+mass*cross(center,centripetal));
+    // The derivative is linear in omega, so its gradient times omega is its own value.
+    Real gradientError=load[4:6]*omega-step*(mass*linear*(columns[1:3,:]*acceleration)
+      -angular*(columns[4:6,:]*acceleration));
+    Real rotationError[3]=load[1:3]-step*mass*cross(columns[1:3,:]*acceleration,linear);
+  equation
+    assert(max(abs(linearError))<1e-12 and max(abs(angularError))<1e-12,
+      "The velocity derivative must agree with the centripetal and gyroscopic bias");
+    assert(abs(gradientError)<1e-12 and max(abs(rotationError))<1e-12,
+      "The gyroscopic load must be the gradient of the bias derivative");
+  end FreeBodyBias;
+
+  model BoxPoseDirections "Rotating a box or a capsule turns its axes, and a corner force has its moment"
+    import Box = Rumoca.MultiBodyLie.BoxManifold;
+    parameter Real frame[15]={1,2,3,0.36,0.48,-0.8,-0.8,0.6,0,0.48,0.64,0.6,0.5,0.25,0.125};
+    Real capsule[8]={0.1,0.2,0.3,0.6+time,0.8,0,0.4,0.1};
+    Real capsuleTurn[23]=Box.poseDirection(capsule,frame,4);
+    Real boxTurn[23]=Box.poseDirection(capsule,frame,10);
+    Real force[3]={1+time,-2,3};
+    Real load[6]=Box.cornerLoad({0.1,0.2,0.3,1,0,0,0,0.5,0.25,0.125},1,cat(1,force,zeros(10)));
+    Real arm[3]=Box.cornerSigns(1).*{0.5,0.25,0.125};
+  equation
+    assert(max(abs(capsuleTurn[4:6]-{capsule[6],0,-capsule[4]}))<1e-14,"The capsule's shaft turns about y");
+    assert(max(abs(boxTurn[12:20]-{frame[6],0,-frame[4],frame[9],0,-frame[7],frame[12],0,-frame[10]}))<1e-14,
+      "Each box axis turns about y");
+    assert(max(abs(load[4:6]-cross(arm,load[1:3])))<1e-14,"The corner force must carry its moment");
+  end BoxPoseDirections;
+
   model Suite "Uniform, point and absent gravity; residue; tree dynamics; contact"
     FreeFall uniform;
     FreeFall uniformDown(n={0,0,-1});
@@ -525,6 +566,8 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     ArticulatedSpherical spherical;
     ArticulatedMixedMotion mixedMotion;
     TreeConstraintResponse treeConstraints;
+    FreeBodyBias freeBodyBias;
+    BoxPoseDirections boxPoseDirections;
     annotation(experiment(StartTime=0,StopTime=0.01,Interval=0.01,Tolerance=1e-8));
   end NumericalSuite;
 end MultiBodyLieTests;

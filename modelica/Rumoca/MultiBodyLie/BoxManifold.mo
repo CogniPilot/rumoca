@@ -10,7 +10,7 @@ package BoxManifold "Contact witnesses on oriented boxes"
   import K = Rumoca.MultiBodyLie.FusedKinematics;
   import M = Rumoca.MultiBodyLie.CapsuleManifold;
   import H = Rumoca.MultiBodyLie.HingeSteps;
-  import Rigid = Rumoca.MultiBodyLie.RootFrame;
+  import vectorProduct = Rumoca.LinearAlgebra.FusedProducts.vectorProduct;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
   import rotation = Rumoca.LieGroups.SO3.Quat.to_DCM;
 
@@ -81,7 +81,7 @@ package BoxManifold "Contact witnesses on oriented boxes"
     delta := K.rotate(box[4:7],cornerSigns(slot).*box[8:10]);
     load[1:3] := seed[1:3];
     load[3] := seed[3]+fma(-0.5,seed[3],seed[13]);
-    load[4:6] := Rigid.vectorProduct(delta,load[1:3]);
+    load[4:6] := vectorProduct(delta,load[1:3]);
   end cornerLoad;
 
   function inside "Inward normal of the nearest face, preferring the negative face on ties"
@@ -387,12 +387,12 @@ package BoxManifold "Contact witnesses on oriented boxes"
     if column<3 then
       direction[1:3] := axis;
     elseif column<6 then
-      direction[4:6] := Rigid.vectorProduct(axis,capsule[4:6]);
+      direction[4:6] := vectorProduct(axis,capsule[4:6]);
     elseif column<9 then
       direction[9:11] := axis;
     else
       for j in 1:3 loop
-        direction[9+3*j:11+3*j] := Rigid.vectorProduct(axis,frame[1+3*j:3+3*j]);
+        direction[9+3*j:11+3*j] := vectorProduct(axis,frame[1+3*j:3+3*j]);
       end for;
     end if;
   end poseDirection;

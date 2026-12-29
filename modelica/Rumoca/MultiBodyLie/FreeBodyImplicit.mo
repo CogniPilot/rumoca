@@ -4,7 +4,8 @@
 // Copyright 2026 The NablaEngine Authors, https://github.com/sailab-ai/NablaEngine
 within Rumoca.MultiBodyLie;
 package FreeBodyImplicit "Velocity derivative of the bias of a free body in mixed coordinates"
-  import R = Rumoca.MultiBodyLie.RootFrame;
+  import dot3 = Rumoca.LinearAlgebra.FusedProducts.dot3;
+  import vectorProduct = Rumoca.LinearAlgebra.FusedProducts.vectorProduct;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
 
   function crossMatrix
@@ -20,8 +21,8 @@ package FreeBodyImplicit "Velocity derivative of the bias of a free body in mixe
   protected
     Real ws, K[3,3], C[3,3], spin[3], crossTerm[3], transport[3,3], offset[3,3];
   algorithm
-    ws := R.dot3(omega,center);
-    offset := crossMatrix(R.vectorProduct(omega,center));
+    ws := dot3(omega,center);
+    offset := crossMatrix(vectorProduct(omega,center));
     for i in 1:3 loop
       for j in 1:3 loop
         if i == j then
@@ -39,17 +40,17 @@ package FreeBodyImplicit "Velocity derivative of the bias of a free body in mixe
     spin[2] := fma(inertia[2,2],omega[2],inertia[2,1]*omega[1])+inertia[2,3]*omega[3];
     spin[3] := fma(inertia[3,3],omega[3],inertia[3,1]*omega[1]+inertia[3,2]*omega[2]);
     for j in 1:3 loop
-      transport[:,j] := R.vectorProduct(omega,inertia[:,j]);
+      transport[:,j] := vectorProduct(omega,inertia[:,j]);
     end for;
     transport[1,2] := fma(-omega[3],inertia[2,2],omega[2]*inertia[3,2]);
     transport[2,2] := fma(-omega[1],inertia[3,2],omega[3]*inertia[1,2]);
     transport[2,3] := fma(-omega[1],inertia[3,3],omega[3]*inertia[1,3]);
     transport[3,1] := fma(-omega[2],inertia[1,1],omega[1]*inertia[2,1]);
     for j in 1:3 loop
-      crossTerm := R.vectorProduct(center,K[:,j]);
+      crossTerm := vectorProduct(center,K[:,j]);
       for i in 1:3 loop
         C[i,j] := fma(-mass,crossTerm[i],transport[i,j]);
-        columns[i,j] := R.dot3(rotation[i,:],K[:,j]);
+        columns[i,j] := dot3(rotation[i,:],K[:,j]);
       end for;
     end for;
     columns[4:6,:] := C-crossMatrix(spin);
@@ -103,15 +104,15 @@ package FreeBodyImplicit "Velocity derivative of the bias of a free body in mixe
     // Q0^(-1) rhs is the covector of the full nonsymmetric system.
     B := identity(3)+transpose(z[4:6,:]);
     for j in 1:3 loop
-      r[j] := seed[j+3]-R.dot3(z[1:3,j],seed[1:3]);
+      r[j] := seed[j+3]-dot3(z[1:3,j],seed[1:3]);
     end for;
-    cofactors[1,:] := R.vectorProduct(B[2,:],B[3,:]);
-    cofactors[2,:] := R.vectorProduct(B[3,:],B[1,:]);
-    cofactors[3,:] := R.vectorProduct(B[1,:],B[2,:]);
-    inverse := 1/R.dot3(B[1,:],cofactors[1,:]);
+    cofactors[1,:] := vectorProduct(B[2,:],B[3,:]);
+    cofactors[2,:] := vectorProduct(B[3,:],B[1,:]);
+    cofactors[3,:] := vectorProduct(B[1,:],B[2,:]);
+    inverse := 1/dot3(B[1,:],cofactors[1,:]);
     rhs[1:3] := seed[1:3];
     for i in 1:3 loop
-      rhs[i+3] := R.dot3(r,cofactors[:,i])*inverse;
+      rhs[i+3] := dot3(r,cofactors[:,i])*inverse;
     end for;
   end reducedCovector;
 
@@ -133,14 +134,14 @@ package FreeBodyImplicit "Velocity derivative of the bias of a free body in mixe
       columns := velocityColumns(identity(3),axis,mass,center,inertia);
       g := 0.0;
       for i in 1:3 loop
-        g := g+fma(-mass*u[i],R.dot3(columns[i,:],a),y[i]*R.dot3(columns[3+i,:],a));
+        g := g+fma(-mass*u[i],dot3(columns[i,:],a),y[i]*dot3(columns[3+i,:],a));
       end for;
       load[3+k] := -step*g;
     end for;
     columns := velocityColumns(identity(3),omega,mass,center,inertia);
     for i in 1:3 loop
-      ka[i] := R.dot3(columns[i,:],a);
+      ka[i] := dot3(columns[i,:],a);
     end for;
-    load[1:3] := step*mass*R.vectorProduct(ka,u);
+    load[1:3] := step*mass*vectorProduct(ka,u);
   end gyroLoad;
 end FreeBodyImplicit;
