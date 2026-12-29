@@ -3,6 +3,44 @@ use super::*;
 use rumoca_core::{IndexBinderProvenance, StructuredIndexBinder, StructuredIndexDomain};
 
 #[test]
+fn assembled_whole_reads_collapse_only_with_complete_output_coverage() {
+    let table = SolvePureCallTable::construct(profile(), |table| {
+        let output = SolvePureCallOutput::result(real_shape(vec![2, 2]));
+        table.add_owner(
+            identity(1190),
+            vec![real_shape(vec![2, 3])],
+            vec![output.clone(), output],
+            span(1190),
+            |builder, inputs, outputs| {
+                let input = builder.load(inputs[0], span(1191))?;
+                let sum = builder.reduce(crate::SolveReductionOperator::Sum, input, span(1192))?;
+                let x = builder.project_element(input, vec![1, 0], span(1193))?;
+                for (slot, second) in [(outputs[0], sum), (outputs[1], x)] {
+                    let cells = [sum, second, sum, sum];
+                    let value = builder.construct_aggregate(&cells, vec![2, 2], span(1194))?;
+                    builder.store(slot, value, span(1195))?;
+                }
+                Ok(())
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    for checked in [
+        table.clone(),
+        serde_json::from_value(serde_json::to_value(&table).unwrap()).unwrap(),
+    ] {
+        let site = checked.owners()[0].call_site();
+        let mut expected = vec![(0..6).collect(); 8];
+        expected[5] = BTreeSet::from([3]);
+        assert_eq!(output_coordinates(site.clone(), false), expected);
+        let full = &site.output_dependencies()[0];
+        assert_eq!(full.len(), 1);
+        assert!(full[0].is_whole_input());
+    }
+}
+
+#[test]
 fn coordinate_precision_aggregate_keeps_the_selected_component() {
     let table = SolvePureCallTable::construct(profile(), |table| {
         table.add_owner(

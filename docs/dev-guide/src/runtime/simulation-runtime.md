@@ -6,12 +6,12 @@ in the shared runtime layer, and solver backends are thin adapters.
 
 ## Layering
 
-| Crate | Role |
+| Crate or package | Role |
 |---|---|
 | `rumoca-sim` | Simulation orchestration over the compiled model |
 | `rumoca-solver` | Shared solver API, result types, report payloads |
-| `rumoca-solver-rk45` | Explicit Runge–Kutta-style backend (`rk-like`) |
-| `rumoca-solver-bdf` | Rumoca variable-order BDF/NDF integrator with a sparse analytic Jacobian |
+| `Rumoca.DifferentialEquations` | Explicit Runge–Kutta stages, BDF/NDF startup, nonlinear iteration, error control and history updates |
+| `rumoca_solver::fmi_me::bdf` | FMI callbacks, Jacobian assembly, factor reuse, trial buffers and accepted history |
 | `rumoca-input`, `rumoca-input-keyboard`, `rumoca-input-gamepad` | Interactive input devices |
 | `rumoca-signal-frame` | Signal payload types |
 | `rumoca-transport-udp`, `rumoca-transport-websocket` | External coupling and viewer transport |
@@ -47,10 +47,27 @@ value. The concrete configuration belongs to the selected backend crate:
 
 | `SimSolverMode` | `NumericalBackend` | Concrete configuration |
 |---|---|---|
-| `Bdf` | `Bdf` | `rumoca_solver_bdf::BdfOptions` |
-| `RkLike` | `Rk45` | `rumoca_solver_rk45::Rk45Options` |
-| `VelImplicit` | `VelImplicit` | `rumoca_solver_velimplicit::VelImplicitConfig` |
-| `FixedStep` | `FixedStep` | `rumoca_solver_rk45::FixedStepConfig` |
+| `Bdf` | `Bdf` | `rumoca_solver::fmi_me::bdf::BdfOptions` |
+| `RkLike` | `Rk45` | `rumoca_solver::fmi_me::embedded::Rk45Options` |
+| `VelImplicit` | `VelImplicit` | `rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig` |
+| `FixedStep` | `FixedStep` | `rumoca_solver::fixed_step::FixedStepConfig` |
+
+### Adding an explicit fixed-step method
+
+Add a `final parameter Method` to
+`modelica/Rumoca/DifferentialEquations/FixedStepMethods.mo`. The component name
+is the public method name. Give it a strictly lower triangular stage matrix
+and select at most one primary method for each order. Set `endStage` to the
+one-based index of the slope at the end of the interval, or use zero for
+linear interpolation. Include a numerical test in `Rumoca.Tests`.
+
+Run `cargo run -p rumoca-sim --example numerics_codegen -- --write` to
+regenerate the checked tables. The compiler evaluates the declarations.
+The same driver interprets every table. For example,
+`rumoca_sim::named_fixed_step_backend_options(0.001, "Midpoint")` selects
+explicit midpoint, while `fixed_step_backend_options(0.001, 2)` selects Heun.
+
+### Validating solver options
 
 Leave the payload absent to use the selected backend's defaults, including
 normal `Auto` selection. An explicit payload requires an explicit solver;

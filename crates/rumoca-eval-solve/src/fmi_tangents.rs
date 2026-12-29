@@ -23,13 +23,11 @@ use crate::{ad, to_scalar_program_block};
 /// Generated C mirrors this guard with the same projection-policy tolerance.
 #[must_use]
 pub fn consistency_row_converged(residual: f64, scale: f64) -> bool {
-    if !residual.is_finite() || !scale.is_finite() || scale < 0.0 {
-        return false;
-    }
-    if residual == 0.0 {
-        return true;
-    }
-    scale > 0.0 && residual.abs() <= crate::projection_policy::ALGEBRAIC_REFRESH_TOLERANCE * scale
+    crate::linalg::consistent_row(
+        residual,
+        scale,
+        crate::projection_policy::ALGEBRAIC_REFRESH_TOLERANCE,
+    )
 }
 
 /// Why this preparation did not issue a complete tangent plan.

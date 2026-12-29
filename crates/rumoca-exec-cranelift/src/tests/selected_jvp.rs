@@ -96,6 +96,7 @@ fn grouped_native_jvp_checks_extents_and_external_tables() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     compiled
         .call_program_outputs(1, inputs, &tables, &mut out)
@@ -191,6 +192,7 @@ fn selected_native_jvp_preserves_external_tables_and_sparse_full_output_placemen
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     assert!(
         compiled
@@ -250,6 +252,7 @@ fn native_jvp_outputs_at_coordinates_match_one_call_each_and_prevalidate() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     let (y, p, t, seed) = ([3.0], [2.0], 0.5, [4.0, -2.0]);
     let inputs = rumoca_eval_solve::JacobianEvalInputs {

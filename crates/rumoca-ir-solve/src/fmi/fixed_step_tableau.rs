@@ -26,6 +26,11 @@
 //! and G. Wanner, "Geometric Numerical Integration", 2nd ed., Springer 2006,
 //! section VI.3.
 
+#[rustfmt::skip]
+mod kernels;
+#[rustfmt::skip]
+mod methods;
+
 /// The value every weighted fold starts from: `-0.0`, the one identity of
 /// IEEE 754 addition (`-0.0 + x` is `x` for every `x`, signed zeros
 /// included), so the first term passes through the fold unchanged.
@@ -88,6 +93,8 @@ pub struct FixedStepTableau {
 pub enum FixedStepTableauRefusal {
     #[error("no fixed-step method has order {0}")]
     Order(u32),
+    #[error("unknown fixed-step method")]
+    Method,
     #[error("the kinematic state roles require a one-stage method, not order {0}")]
     Roles(u32),
     #[error("a fixed-step method needs at least one stage")]
@@ -122,44 +129,47 @@ struct Butcher {
     extension_order: u32,
 }
 
-const EULER: Butcher = Butcher {
-    abscissae: &[0.0],
-    rows: &[&[]],
-    weights: &[1.0],
-    end_stage: None,
-    extension_order: 1,
-};
+struct Definition {
+    name: &'static str,
+    order: u32,
+    primary: bool,
+    table: Butcher,
+}
 
-pub(super) const HEUN_PREDICTOR: [f64; 1] = [1.0];
-pub(super) const HEUN_UPDATE: [f64; 2] = [0.5, 0.5];
-
-const HEUN: Butcher = Butcher {
-    abscissae: &[0.0, 1.0],
-    rows: &[&[], &HEUN_PREDICTOR],
-    weights: &HEUN_UPDATE,
-    end_stage: Some(1),
-    extension_order: 2,
-};
-
-const CLASSICAL: Butcher = Butcher {
-    abscissae: &[0.0, 0.5, 0.5, 1.0],
-    rows: &[&[], &[0.5], &[0.0, 0.5], &[0.0, 0.0, 1.0]],
-    weights: &[1.0 / 6.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0],
-    end_stage: Some(3),
-    extension_order: 3,
-};
+// The fixed FMI export profile specifies Heun independently of the default
+// order selector. Its predictor and corrector use the exact same coefficients.
+pub(super) const HEUN_PREDICTOR: f64 = methods::HEUN.rows[1][0];
+pub(super) const HEUN_UPDATE: [f64; 2] = [methods::HEUN.weights[0], methods::HEUN.weights[1]];
 
 impl FixedStepTableau {
-    /// The table of the method of `order` (1 explicit Euler, 2 Heun, 4 the
-    /// classical method) under `roles`; the kinematic roles admit order 1
-    /// only, the partitioned Euler method.
+    /// The names and endpoint orders compiled from FixedStepMethods.
+    pub fn methods() -> impl Iterator<Item = (&'static str, u32)> {
+        methods::METHODS.iter().map(|m| (m.name, m.order))
+    }
+
+    /// A named explicit table and its declared order. Distinct methods
+    /// of one order need not use the same stages or continuous extension.
+    pub fn named(name: &str) -> Result<(u32, Self), FixedStepTableauRefusal> {
+        let method = methods::METHODS
+            .iter()
+            .find(|m| m.name == name)
+            .ok_or(FixedStepTableauRefusal::Method)?;
+        let table = Self::checked(
+            FixedStepStateRoles::Uniform,
+            method.table,
+            FIXED_STEP_FOLD_START,
+        )?;
+        Ok((method.order, table))
+    }
+
+    /// The primary method of `order` under `roles`. The partitioned
+    /// kinematic update requires a single stage.
     pub fn issue(order: u32, roles: FixedStepStateRoles) -> Result<Self, FixedStepTableauRefusal> {
-        let butcher = match order {
-            1 => EULER,
-            2 => HEUN,
-            4 => CLASSICAL,
-            _ => return Err(FixedStepTableauRefusal::Order(order)),
-        };
+        let butcher = methods::METHODS
+            .iter()
+            .find(|m| m.order == order && m.primary)
+            .ok_or(FixedStepTableauRefusal::Order(order))?
+            .table;
         if roles == FixedStepStateRoles::Kinematic && butcher.rows.len() != 1 {
             return Err(FixedStepTableauRefusal::Roles(order));
         }
@@ -274,14 +284,7 @@ impl FixedStepTableau {
     /// `start + c * step` otherwise.
     #[must_use]
     pub fn stage_time(&self, stage: usize, start: f64, step: f64, end: f64) -> f64 {
-        let abscissa = self.stages[stage].abscissa;
-        if abscissa == 0.0 {
-            start
-        } else if abscissa == 1.0 {
-            end
-        } else {
-            start + abscissa * step
-        }
+        kernels::stage_time([start, step, end, self.stages[stage].abscissa])[0]
     }
 
     /// The terms the endpoint folds, in fold order.
@@ -300,7 +303,7 @@ impl FixedStepTableau {
     /// slope of stage `j` at the entry being folded.
     pub fn fold(&self, terms: &[FixedStepTerm], mut slope: impl FnMut(usize) -> f64) -> f64 {
         terms.iter().fold(self.fold_start, |sum, term| {
-            sum + term.weight * slope(term.stage)
+            kernels::accumulate([sum, term.weight, slope(term.stage)])[0]
         })
     }
 
@@ -329,6 +332,7 @@ fn terms(row: &[f64]) -> Vec<FixedStepTerm> {
 
 #[cfg(test)]
 mod tests {
+    use super::methods::{CLASSICAL, EULER, HEUN};
     use super::*;
 
     type Refusal = FixedStepTableauRefusal;

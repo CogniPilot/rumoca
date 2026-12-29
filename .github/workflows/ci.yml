@@ -205,6 +205,25 @@ jobs:
             ${{ env.REPORT_DIR }}/summary.md
             ${{ env.REPORT_DIR }}/report.json
 
+      - name: Compare elementary functions with MPFR and Wasm
+        run: |
+          rustup target add wasm32-unknown-unknown
+          python3 -m venv "$RUNNER_TEMP/elementary"
+          source "$RUNNER_TEMP/elementary/bin/activate"
+          python3 -m pip install --only-binary=:all: gmpy2==2.2.1
+          cargo xtask verify solver-benchmark --elementary --rounds 7
+          cat target/bench/solvers/elementary/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain elementary accuracy, timings and mismatches
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: elementary-benchmark
+          if-no-files-found: warn
+          path: |
+            target/bench/solvers/elementary/summary.md
+            target/bench/solvers/elementary/results.json
+
   lint:
     if: github.event.action != 'closed'
     name: Lint

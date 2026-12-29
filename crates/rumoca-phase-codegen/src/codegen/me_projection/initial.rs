@@ -259,7 +259,7 @@ pub(super) fn initialization_value(
             pool => pool,
             unknown_count => unknown_count,
             row_targets => (0..rows).map(row_target).collect::<Vec<_>>(),
-            sizes => 2 * max_n + 8,
+            sizes => 2 * max_n + 8 + super::matching_slots(max_n).ok_or_else(|| refuse("initialization matching extent overflow"))?,
             tangent => tangent,
             settled => settled,
             single_rows => singletons.rows.into_plan(numbering)?,

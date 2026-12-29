@@ -438,6 +438,7 @@ static inline bool rmc_keep_allocate(ModelInstance* m) { (void)m; return true; }
     of a retained dense factor (a refresh kernel with a retaining affine
     block, ME-PROJ-001). -#}
 {%- macro projection_numerics(work, device=false, keep=false) %}{%- set q = device_qualifier(device) %}
+{%- import "fmi-step-math.jinja" as math %}
 #define RMC_DWORK {{ work.doubles }}
 #define RMC_SWORK {{ work.sizes }}
 typedef struct { bool changed; bool settled; } RmcUpdate;
@@ -465,25 +466,19 @@ RMC_UNUSED {{ q }} inline double* rmc_dalloc_raw(ModelInstance* m, size_t count)
 #define RMC_MARK size_t rmc_dmark = m->rmc_dtop, rmc_smark = m->rmc_stop
 #define RMC_RELEASE (m->rmc_dtop = rmc_dmark, m->rmc_stop = rmc_smark)
 
-/* scaling.rs: valid_variable_scale */
+{{ math.scaling(q) }}
 /* fmax for operands known not to be NaN, where it is the plain comparison. */
 {{ q }} inline double rmc_max(double a, double b) { return a > b ? a : b; }
-{{ q }} inline double rmc_valid_scale(double scale) { return (isfinite(scale) && scale > 0.0) ? scale : 1.0; }
-/* scaling.rs: scaled_tolerance */
-{{ q }} double rmc_scaled_tolerance(double tol, double scale) {
-    double scaled = fabs(tol) * rmc_valid_scale(scale);
-    return isfinite(scaled) ? rmc_max(scaled, DBL_MIN) : DBL_MAX;
-}
 /* scaling.rs: scaled_residual_converged / scaled_correction_converged */
 {{ q }} bool rmc_scaled_converged(double tol, const double* values, const double* scales, size_t n) {
-    for (size_t i = 0; i < n; ++i) if (!isfinite(values[i]) || fabs(values[i]) > rmc_scaled_tolerance(tol, scales[i])) return false;
+    for (size_t i = 0; i < n; ++i) if (!rmc_accepts(values[i], scales[i], tol)) return false;
     return true;
 }
 /* scaling.rs: scaled_residual_norm */
 {{ q }} double rmc_scaled_norm(const double* values, const double* scales, size_t n) {
     double norm = 0.0;
     for (size_t i = 0; i < n; ++i) {
-        double quotient = fabs(values[i]) / rmc_valid_scale(scales[i]);
+        double quotient = rmc_scaled_magnitude(values[i], scales[i]);
         if (!isfinite(quotient)) return INFINITY;
         norm = rmc_max(norm, quotient);
     }
@@ -495,40 +490,32 @@ RMC_UNUSED {{ q }} inline double* rmc_dalloc_raw(ModelInstance* m, size_t count)
 }
 
 {{ projection_lu_kernel(device=device) }}
-/* Rank-deficient least-squares fallback: one-sided Jacobi SVD, dropping
-   singular values at or below `eps` (nalgebra SVD::solve); -1 error */
-RMC_COLD {{ q }} int rmc_svd_solve(ModelInstance* m, const double* a, size_t n, const double* rhs, double eps, double* x) {
+{{ math.svd(q) }}
+/* The factors and scratch have the same shape for A and for a wide A
+   stored transposed. The FMU supplies column-major buffers to ThinSVD. */
+RMC_COLD {{ q }} int rmc_svd_solve_rect(ModelInstance* m, const double* a, size_t rows, size_t cols, const double* rhs, double eps, double* x) {
     RMC_MARK;
-    double* u = rmc_dalloc(m, n * n); double* v = rmc_dalloc(m, n * n);
-    if (!u || !v) { RMC_RELEASE; return rmc_exhausted(m); }
-    for (size_t i = 0; i < n * n; ++i) u[i] = a[i];
-    for (size_t i = 0; i < n; ++i) v[i * n + i] = 1.0;
-    for (int sweep = 0; sweep < 64; ++sweep) {
-        bool rotated = false;
-        for (size_t p = 0; p + 1 < n; ++p) for (size_t q = p + 1; q < n; ++q) {
-            double alpha = 0.0, beta = 0.0, gamma = 0.0;
-            for (size_t i = 0; i < n; ++i) { alpha += u[i * n + p] * u[i * n + p]; beta += u[i * n + q] * u[i * n + q]; gamma += u[i * n + p] * u[i * n + q]; }
-            if (fabs(gamma) <= DBL_EPSILON * sqrt(alpha * beta)) continue;
-            rotated = true;
-            double zeta = (beta - alpha) / (2.0 * gamma);
-            double t = (zeta >= 0.0 ? 1.0 : -1.0) / (fabs(zeta) + sqrt(1.0 + zeta * zeta));
-            double c = 1.0 / sqrt(1.0 + t * t), s = c * t;
-            for (size_t i = 0; i < n; ++i) {
-                double up = u[i * n + p], uq = u[i * n + q]; u[i * n + p] = c * up - s * uq; u[i * n + q] = s * up + c * uq;
-                double vp = v[i * n + p], vq = v[i * n + q]; v[i * n + p] = c * vp - s * vq; v[i * n + q] = s * vp + c * vq;
-            }
-        }
-        if (!rotated) break;
+    const size_t rank = rows < cols ? rows : cols;
+    const size_t height = rows < cols ? cols : rows;
+    double* u = rmc_dalloc_raw(m, rows * cols);
+    double* v = rmc_dalloc_raw(m, rank * rank);
+    double* singular = rmc_dalloc_raw(m, rank);
+    double* projection = rmc_dalloc_raw(m, rank);
+    size_t* blocks = rmc_salloc(m, rank);
+    if (!u || !v || !singular || !projection || !blocks) { RMC_RELEASE; return rmc_exhausted(m); }
+    if (rows < cols) {
+        for (size_t k = 0; k < rows * cols; ++k) u[k] = a[k];
+    } else {
+        for (size_t j = 0; j < cols; ++j) for (size_t i = 0; i < rows; ++i) u[j * rows + i] = a[i * cols + j];
     }
-    for (size_t i = 0; i < n; ++i) x[i] = 0.0;
-    for (size_t j = 0; j < n; ++j) {
-        double sigma2 = 0.0, projection = 0.0;
-        for (size_t i = 0; i < n; ++i) { sigma2 += u[i * n + j] * u[i * n + j]; projection += u[i * n + j] * rhs[i]; }
-        if (!(sqrt(sigma2) > eps)) continue;
-        double coefficient = projection / sigma2;
-        for (size_t i = 0; i < n; ++i) x[i] += coefficient * v[i * n + j];
-    }
-    RMC_RELEASE; return 0;
+    rmc_thin_solve_scratch scratch = { projection, rank, blocks, rank };
+    const bool solved = rmc_thin_factor(scratch, height, rank, u, DBL_EPSILON, v, singular)
+        && rmc_thin_solve(scratch, rows, rank, cols, rows < cols ? v : u, rows < cols ? u : v, singular, rhs, eps, x);
+    RMC_RELEASE;
+    return solved ? 0 : -1;
+}
+{{ q }} int rmc_svd_solve(ModelInstance* m, const double* a, size_t n, const double* rhs, double eps, double* x) {
+    return rmc_svd_solve_rect(m, a, n, n, rhs, eps, x);
 }
 
 /* One scaled dense Newton factorization, reused for every right-hand side
@@ -540,71 +527,29 @@ typedef struct { size_t n; double* scaled; double* lu; size_t* ipiv; const doubl
 /* Factor into `lu` and `ipiv` when given (a retained factor), else into the
    arena; -1 error. `scaled` and `lu` are written in full before any read. */
 {{ q }} int rmc_dense_factor_in(ModelInstance* m, const double* jac, size_t n, const double* rscale, const double* vscale, double* lu, size_t* ipiv, RmcDenseFactor* f) {
-    size_t* columns = NULL;
     f->n = n; f->rscale = rscale; f->vscale = vscale; f->lists = NULL;
-    f->scaled = rmc_dalloc_raw(m, n * n); f->lu = lu ? lu : rmc_dalloc_raw(m, n * n); f->ipiv = ipiv ? ipiv : rmc_salloc(m, n); columns = rmc_salloc(m, n);
-    if (!f->scaled || !f->lu || !f->ipiv || !columns) return rmc_exhausted(m);
+    f->scaled = rmc_dalloc_raw(m, n * n); f->lu = lu ? lu : rmc_dalloc_raw(m, n * n); f->ipiv = ipiv ? ipiv : rmc_salloc(m, n);
+    if (!f->scaled || !f->lu || !f->ipiv) return rmc_exhausted(m);
     for (size_t row = 0; row < n; ++row)
-        for (size_t col = 0; col < n; ++col) f->scaled[row * n + col] = jac[row * n + col] * rmc_valid_scale(vscale[col]) / rmc_valid_scale(rscale[row]);
+        for (size_t col = 0; col < n; ++col) f->scaled[row * n + col] = rmc_condition_entry(jac[row * n + col], vscale[col], rscale[row]);
     for (size_t i = 0; i < n * n; ++i) f->lu[i] = f->scaled[i];
-    rmc_lu(f->lu, n, f->ipiv, columns);
+    rmc_lu(f->lu, n, f->ipiv, m->rmc_s + m->rmc_stop, RMC_SWORK - m->rmc_stop);
     return 0;
 }
 {{ q }} int rmc_dense_factor(ModelInstance* m, const double* jac, size_t n, const double* rscale, const double* vscale, RmcDenseFactor* f) {
     return rmc_dense_factor_in(m, jac, n, rscale, vscale, NULL, NULL, f);
 }
 {%- if keep %}
-/* The rows of the nonzero entries of each column of a factored `lu`, in
-   ascending order: L's below the diagonal from lists[i] to lists[i + 1],
-   U's above it from lists[n + 1 + i] to lists[n + 2 + i], both offsets into
-   the row area at lists + 2 * (n + 1), which holds n * (n - 1) rows. */
+{{ math.lu_lists(q) }}
+/* Two triangular passes share a pointer array and the off-diagonal row slots. */
 {{ q }} void rmc_lu_lists(const double* lu, size_t n, size_t* lists) {
-    size_t* lower = lists; size_t* upper = lists + n + 1; size_t* rows = lists + 2 * (n + 1); size_t count = 0;
-    for (size_t i = 0; i < n; ++i) { lower[i] = count; for (size_t row = i + 1; row < n; ++row) if (lu[row * n + i] != 0.0) rows[count++] = row; }
-    lower[n] = count;
-    for (size_t i = 0; i < n; ++i) { upper[i] = count; for (size_t row = 0; row < i; ++row) if (lu[row * n + i] != 0.0) rows[count++] = row; }
-    upper[n] = count;
+    rmc_column_solve_listed_scratch scratch = { NULL, 0, NULL, 0 };
+    rmc_column_pattern(scratch, n, lu, lists, lists + 2 * n + 1);
 }
-/* An update of row r by an exactly zero factor entry adds a zero, which
-   leaves every value but -0.0 as it is and turns -0.0 into the sign of that
-   zero. The rows of `b` holding -0.0 sit in `zeros`; each takes the zero
-   entries of a column in [from, to) as rmc_lu_solve does, and leaves the
-   set once it holds anything else. A sum never makes a new -0.0, so the set
-   only shrinks; the count left is returned. */
-{{ q }} size_t rmc_lu_signed_zeros(const double* lu, size_t n, size_t col, size_t from, size_t to, double coeff, double* b, size_t* zeros, size_t count) {
-    size_t kept = 0;
-    for (size_t k = 0; k < count; ++k) {
-        size_t row = zeros[k];
-        if (row >= from && row < to && lu[row * n + col] == 0.0) b[row] += -coeff * lu[row * n + col];
-        if (b[row] == 0.0 && signbit(b[row])) zeros[kept++] = row;
-    }
-    return kept;
-}
-/* rmc_lu_solve over the listed entries, bit for bit: a zero factor entry
-   times a finite coefficient changes only a -0.0, which
-   rmc_lu_signed_zeros applies, and a non-finite coefficient takes the whole
-   column, as the dense loop does. The remaining arithmetic is
-   rmc_lu_solve's, in its order. `zeros` holds n rows. */
 {{ q }} bool rmc_lu_solve_lists(const double* lu, size_t n, const size_t* ipiv, const size_t* lists, double* b, size_t* zeros) {
-    const size_t* lower = lists; const size_t* upper = lists + n + 1; const size_t* rows = lists + 2 * (n + 1);
-    for (size_t i = 0; i < n; ++i) if (ipiv[i] != i) { double tmp = b[i]; b[i] = b[ipiv[i]]; b[ipiv[i]] = tmp; }
-    size_t count = 0;
-    for (size_t row = 0; row < n; ++row) if (b[row] == 0.0 && signbit(b[row])) zeros[count++] = row;
-    for (size_t i = 0; i < n; ++i) {
-        double coeff = b[i];
-        if (isfinite(coeff)) { for (size_t e = lower[i]; e < lower[i + 1]; ++e) b[rows[e]] += -coeff * lu[rows[e] * n + i]; }
-        else for (size_t row = i + 1; row < n; ++row) b[row] += -coeff * lu[row * n + i];
-        if (count) count = rmc_lu_signed_zeros(lu, n, i, isfinite(coeff) ? i + 1 : n, n, coeff, b, zeros, count);
-    }
-    for (size_t i = n; i-- > 0;) {
-        double diag = lu[i * n + i];
-        if (diag == 0.0) return false;
-        double coeff = b[i] / diag; b[i] = coeff;
-        if (isfinite(coeff)) { for (size_t e = upper[i]; e < upper[i + 1]; ++e) b[rows[e]] += -coeff * lu[rows[e] * n + i]; }
-        else for (size_t row = 0; row < i; ++row) b[row] += -coeff * lu[row * n + i];
-        if (count) count = rmc_lu_signed_zeros(lu, n, i, 0, isfinite(coeff) ? i : 0, coeff, b, zeros, count);
-    }
-    return true;
+    if (n && !ipiv[0]) return false;
+    rmc_column_solve_listed_scratch scratch = { NULL, 0, zeros, n };
+    return rmc_column_solve_listed(scratch, n, lu, ipiv, lists, lists + 2 * n + 1, b);
 }
 {%- endif %}
 /* scaling.rs: scaled_newton_delta over a prepared factor (dense LU, then the
@@ -614,7 +559,7 @@ typedef struct { size_t n; double* scaled; double* lu; size_t* ipiv; const doubl
     RMC_MARK; size_t n = f->n; int result = 1;
     double* rhs = rmc_dalloc(m, n); double* x = rmc_dalloc(m, n);
     if (!rhs || !x) { RMC_RELEASE; return rmc_exhausted(m); }
-    for (size_t row = 0; row < n; ++row) { rhs[row] = -residual[row] / rmc_valid_scale(f->rscale[row]); x[row] = rhs[row]; }
+    for (size_t row = 0; row < n; ++row) { rhs[row] = rmc_residual_entry(residual[row], rmc_valid_scale(f->rscale[row])); x[row] = rhs[row]; }
 {%- if keep %}
     size_t* zeros = f->lists ? rmc_salloc(m, n) : NULL;
     if (f->lists && !zeros) { RMC_RELEASE; return rmc_exhausted(m); }
@@ -624,7 +569,7 @@ typedef struct { size_t n; double* scaled; double* lu; size_t* ipiv; const doubl
 {%- else %}
     if (!rmc_lu_solve(f->lu, n, f->ipiv, x) && rmc_svd_solve(m, f->scaled, n, rhs, m->rmc_tol, x) != 0) result = -1;
 {%- endif %}
-    if (result == 1) for (size_t col = 0; col < n; ++col) delta[col] = x[col] * rmc_valid_scale(f->vscale[col]);
+    if (result == 1) for (size_t col = 0; col < n; ++col) delta[col] = rmc_correction_entry(x[col], rmc_valid_scale(f->vscale[col]));
     RMC_RELEASE; return result;
 }
 /* scaling.rs: scaled_newton_delta for a one-shot system; -1 error, 1 solved */
@@ -966,11 +911,6 @@ done:
 {{ q }} int rmc_block_scales(ModelInstance* m, const RmcBlock* b, const double* jac, double* rscale, double* vscale) {
     return rmc_block_scales_at(m, b, jac, m->y, rscale, vscale);
 }
-{{ q }} bool rmc_lu_invertible(const double* lu, size_t n) {
-    for (size_t i = 0; i < n; ++i) if (lu[i * n + i] == 0.0) return false;
-    return true;
-}
-
 /* One target isolation: its row's grouped isolator program, one slot. */
 {{ q }} int rmc_isolate(ModelInstance* m, size_t id, double* value) {
 {%- if me.table.isolators.programs|length > 0 %}
@@ -1176,11 +1116,15 @@ typedef struct { bool known; double value; } RmcKnownRow;
    until rmc_torn_newton advances and writes the next scales into it. */
 typedef struct { const double* jac; const double* vscale; double* correction; } RmcTornChord;
 {{ q }} bool rmc_torn_decrease(double before, double after, double alpha) {
-    return isfinite(before) && after <= (1.0 - RMC_TORN_DECREASE * alpha) * before;
+    return rmc_sufficient_decrease(before, after, alpha, RMC_TORN_DECREASE);
 }
 {{ q }} bool rmc_torn_stalled(const RmcBlock* b, const double* base, const double* delta, double alpha) {
     const size_t k = RMC_BS(b, k); const size_t* const tear = RMC_BP(b, tear_col);
-    for (size_t c = 0; c < k; ++c) if (base[tear[c]] + alpha * delta[c] != base[tear[c]]) return false;
+    for (size_t c = 0; c < k; ++c) {
+        double candidate; bool valid, changed;
+        rmc_newton_trial(base[tear[c]], alpha, delta[c], &candidate, &valid, &changed);
+        if (changed) return false;
+    }
     return true;
 }
 /* tearing.rs: line_search_step; -1 error, 0 rejected, 1 accepted */
@@ -1188,8 +1132,9 @@ typedef struct { const double* jac; const double* vscale; double* correction; } 
     const size_t b_k = RMC_BS(b, k); const size_t* const b_tear_col_pool = RMC_BP(b, tear_col); const size_t* const b_y_pool = RMC_BP(b, y);
     rmc_restore(m, b, base);
     for (size_t c = 0; c < b_k; ++c) {
-        double candidate = base[b_tear_col_pool[c]] + alpha * delta[c];
-        if (!isfinite(candidate)) return 0;
+        double candidate; bool valid, changed;
+        rmc_newton_trial(base[b_tear_col_pool[c]], alpha, delta[c], &candidate, &valid, &changed);
+        if (!valid) return 0;
         m->y[b_y_pool[b_tear_col_pool[c]]] = candidate;
     }
     int swept = rmc_torn_sweep(m, b, residual);
@@ -1207,7 +1152,7 @@ typedef struct { const double* jac; const double* vscale; double* correction; } 
 }
 /* converged_correction.rs: Correction::significant */
 {{ q }} bool rmc_correction_significant(double tol, const double* delta, const double* scales, size_t n) {
-    for (size_t i = 0; i < n; ++i) if (fabs(delta[i]) > RMC_CORRECTION_FLOOR * rmc_scaled_tolerance(tol, scales[i])) return true;
+    for (size_t i = 0; i < n; ++i) if (rmc_above_floor(delta[i], rmc_scaled_tolerance(tol, scales[i]), RMC_CORRECTION_FLOOR)) return true;
     return false;
 }
 /* tearing.rs: recovered_correction_converged */
@@ -1256,7 +1201,7 @@ typedef struct { const double* jac; const double* vscale; double* correction; } 
         int accepted = rmc_torn_trial(m, b, base, delta, alpha, rscale, before, next, chord);
         if (accepted < 0) { result = -1; break; }
         if (accepted == 1) { for (size_t i = 0; i < b_k; ++i) residual[i] = next[i]; result = 2; break; }
-        alpha *= 0.5;
+        alpha = rmc_halve(alpha);
     }
     if (result == 0) rmc_restore(m, b, base);
     RMC_RELEASE; return result;
@@ -1391,7 +1336,7 @@ typedef struct {
 /* TornSystem::update and refactor; -1 error, 0 rejected, 1 ready */
 {{ q }} int rmc_eliminate_prepare(ModelInstance* m, const RmcBlock* b, const double* jac, const double* rscale, const double* vscale, RmcElimination* e) {
     const size_t b_n = RMC_BS(b, n); const size_t b_elim_capacity = RMC_BS(b, elim_capacity); const size_t b_nnz = RMC_BS(b, nnz); const size_t b_nelim = RMC_BS(b, nelim); const size_t* const b_row_ptr_pool = RMC_BP(b, row_ptr); const size_t* const b_col_idx_pool = RMC_BP(b, col_idx); const size_t* const b_elim_row_pool = RMC_BP(b, elim_row); const size_t* const b_elim_col_pool = RMC_BP(b, elim_col);
-    size_t n = b_n, cap = b_elim_capacity; size_t* columns = NULL;
+    size_t n = b_n, cap = b_elim_capacity;
     /* values and reduced are written in full before any read; the recovery
        relation and the step and tear lists start at zero. An elimination an
        affine block retains (rmc_keep_elimination) arrives with its buffers. */
@@ -1402,8 +1347,7 @@ typedef struct {
         e->values = rmc_dalloc_raw(m, b_nnz + 1); e->recovery = rmc_dalloc(m, n * cap + 1); e->reduced = rmc_dalloc_raw(m, cap * cap + 1);
         e->ipiv = rmc_salloc(m, cap + 1); e->promoted = rmc_salloc(m, b_nelim + 1); e->residual = rmc_salloc(m, cap + 1); e->tear = rmc_salloc(m, cap + 1);
     }
-    columns = rmc_salloc(m, cap + 1);
-    if (!e->values || !e->recovery || !e->reduced || !e->ipiv || !columns || !e->promoted || !e->residual || !e->tear) return rmc_exhausted(m);
+    if (!e->values || !e->recovery || !e->reduced || !e->ipiv || !e->promoted || !e->residual || !e->tear) return rmc_exhausted(m);
     /* One accumulator per tear column: each column's sum takes the row
        entries in their pattern order, as one sum per column would. */
     double* valid = rmc_dalloc_raw(m, n); double* acc = rmc_dalloc_raw(m, cap + 1);
@@ -1449,8 +1393,7 @@ typedef struct {
         }
     }
     if (!finite || !rmc_all_finite(e->reduced, k * k)) return 0;
-    rmc_lu(e->reduced, k, e->ipiv, columns);
-    return rmc_lu_invertible(e->reduced, k) ? 1 : 0;
+    return rmc_lu(e->reduced, k, e->ipiv, m->rmc_s + m->rmc_stop, RMC_SWORK - m->rmc_stop) ? 1 : 0;
 }
 /* TornSystem::solve; -1 error, 0 no solution, 1 solved */
 {%- set unrolled = device and me.blocks|selectattr("elim_solve")|list|length > 0 %}
@@ -1475,7 +1418,7 @@ typedef struct {
 {%- for b in me.blocks %}{% if b.elim_solve %}{% set s = b.elim_solve %}{% set k = s.tears|length %}
 {{ q }} int rmc_eliminate_solve_{{ loop.index0 }}(const RmcElimination* e, const double* residual, const double* rscale, const double* vscale, double* delta) {
     const double* v = e->values; const double* recovery = e->recovery; double work[{{ s.n }}], rhs[{{ s.n }}], reduced_rhs[{{ k + 1 }}];
-    for (size_t i = 0; i < {{ s.n }}; ++i) { work[i] = 0.0; rhs[i] = -residual[i] / rmc_valid_scale(rscale[i]); }
+    for (size_t i = 0; i < {{ s.n }}; ++i) { work[i] = 0.0; rhs[i] = rmc_residual_entry(residual[i], rmc_valid_scale(rscale[i])); }
 {%- for step in s.steps %}
     { double value = rhs[{{ step.row }}];{% for entry in step.entries %} value = RMC_ELIM_SUB(value, v[{{ entry[0] }}], work[{{ entry[1] }}]);{% endfor %} work[{{ step.target }}] = value / {% if step.pivot is not none %}v[{{ step.pivot }}]{% else %}0.0{% endif %}; }
 {%- endfor %}
@@ -1490,7 +1433,7 @@ typedef struct {
     work[{{ tear }}] = reduced_rhs[{{ loop.index0 }}];
 {%- endfor %}
     if (!rmc_all_finite(work, {{ s.n }})) return 0;
-    for (size_t col = 0; col < {{ s.n }}; ++col) delta[col] = work[col] * rmc_valid_scale(vscale[col]);
+    for (size_t col = 0; col < {{ s.n }}; ++col) delta[col] = rmc_correction_entry(work[col], rmc_valid_scale(vscale[col]));
     return 1;
 }
 {%- endif %}{% endfor %}
@@ -1510,7 +1453,7 @@ typedef struct {
     RMC_MARK; size_t n = b_n, k = e->k, cap = b_elim_capacity; int result = 1;
     double* work = rmc_dalloc(m, n); double* rhs = rmc_dalloc_raw(m, n); double* reduced_rhs = rmc_dalloc_raw(m, k + 1);
     if (!work || !rhs || !reduced_rhs) { RMC_RELEASE; return rmc_exhausted(m); }
-    for (size_t row = 0; row < n; ++row) rhs[row] = -residual[row] / rmc_valid_scale(rscale[row]);
+    for (size_t row = 0; row < n; ++row) rhs[row] = rmc_residual_entry(residual[row], rmc_valid_scale(rscale[row]));
     for (size_t s = 0; s < b_nelim; ++s) {
         if (e->promoted[s]) continue;
         size_t row = b_elim_row_pool[s], target = b_elim_col_pool[s]; double value = rhs[row], pivot = 0.0;
@@ -1534,7 +1477,7 @@ typedef struct {
         }
         for (size_t c = 0; c < k; ++c) work[e->tear[c]] = reduced_rhs[c];
         if (!rmc_all_finite(work, n)) result = 0;
-        else for (size_t col = 0; col < n; ++col) delta[col] = work[col] * rmc_valid_scale(vscale[col]);
+        else for (size_t col = 0; col < n; ++col) delta[col] = rmc_correction_entry(work[col], rmc_valid_scale(vscale[col]));
     }
     RMC_RELEASE; return result;
 }
@@ -1649,7 +1592,7 @@ typedef struct {
     double* scaled = rmc_dalloc(m, n * n);
     if (!scaled) return NULL;
     for (size_t row = 0; row < n; ++row)
-        for (size_t p = row_ptr[row]; p < row_ptr[row + 1]; ++p) scaled[row * n + col_idx[p]] = s->jac[p] * rmc_valid_scale(s->vscale[col_idx[p]]) / rmc_valid_scale(s->rscale[row]);
+        for (size_t p = row_ptr[row]; p < row_ptr[row + 1]; ++p) scaled[row * n + col_idx[p]] = rmc_condition_entry(s->jac[p], s->vscale[col_idx[p]], s->rscale[row]);
     return scaled;
 }
 {%- endif %}
@@ -1940,33 +1883,34 @@ RMC_COLD {{ q }} int rmc_nudge(ModelInstance* m, const RmcBlock* b, const double
     /* step_limit.rs: StepLimit::initial_alpha */
     double alpha = 1.0;
     for (size_t i = 0; i < n; ++i) {
-        double bound = RMC_TRUST_FRACTION * fmax(fmax(fabs(m->y[b_y_pool[i]]), fabs(vscale[i])), DBL_MIN);
-        if (fabs(delta[i]) > bound) alpha = fmin(alpha, bound / fabs(delta[i]));
+        alpha = rmc_bound_fraction(alpha, m->y[b_y_pool[i]], delta[i], vscale[i], RMC_TRUST_FRACTION);
     }
-    alpha = (isfinite(alpha) && alpha > 0.0) ? fmin(alpha, 1.0) : 1.0;
+    alpha = rmc_checked_fraction(alpha);
     for (;;) {
         rmc_restore(m, b, snapshot);
         bool changed = false, at_resolution = true, finite = true;
         for (size_t i = 0; i < n; ++i) {
-            double step = alpha * delta[i], current = m->y[b_y_pool[i]];
-            double candidate = current + step;
-            if (!isfinite(step) || !isfinite(candidate)) { finite = false; break; }
-            changed = changed || candidate != current;
+            double candidate, current = m->y[b_y_pool[i]]; bool moved;
+            rmc_newton_trial(current, alpha, delta[i], &candidate, &finite, &moved);
+            if (!finite) break;
+            changed = changed || moved;
             at_resolution = at_resolution && (candidate == current || candidate == nextafter(current, {{ "HUGE_VAL" if device else "INFINITY" }}) || candidate == nextafter(current, {{ "-HUGE_VAL" if device else "-INFINITY" }}));
             m->y[b_y_pool[i]] = candidate;
         }
         if (!finite || !changed) break;
         if (rmc_rows(m, b, residual) != 0) { result = -1; break; }
         double after = rmc_scaled_norm(residual, rscale, n);
-        if (isfinite(after) && (after <= m->rmc_tol || (!at_resolution && after < before))) {
-            update->changed = true; update->settled = after <= m->rmc_tol;
+        bool accepted, settled;
+        rmc_newton_progress(before, after, m->rmc_tol, at_resolution, &accepted, &settled);
+        if (accepted) {
+            update->changed = true; update->settled = settled;
             RMC_RELEASE; return 0;
         }
         if (at_resolution) break;
         /* projection.rs: next_scaled_backtrack */
-        double next = alpha * 0.5; bool significant = false;
+        double next = rmc_halve(alpha); bool significant = false;
         if (!(next > 0.0 && next < alpha)) break;
-        for (size_t i = 0; i < n; ++i) if (fabs(next * delta[i]) > rmc_scaled_tolerance(m->rmc_tol, vscale[i])) significant = true;
+        for (size_t i = 0; i < n; ++i) if (rmc_above_floor(rmc_correction_entry(next, delta[i]), rmc_scaled_tolerance(m->rmc_tol, vscale[i]), 1.0)) significant = true;
         if (!significant) break;
         alpha = next;
     }
@@ -2420,42 +2364,6 @@ typedef struct { size_t m; size_t n; size_t rows; size_t y; } RmcManifoldBlock;
         rscale[row] = scale > 0.0 ? scale : 1.0;
     }
 }
-/* nalgebra SVD::solve of a wide system (m < n): one-sided Jacobi on the
-   transpose, A^T V = W with orthogonal columns of norms sigma, so the
-   minimum-norm solution is W diag(1/sigma^2) V^T rhs, dropping singular
-   values at or below `eps`. -1 error */
-RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t rows, size_t cols, const double* rhs, double eps, double* x) {
-    RMC_MARK;
-    double* w = rmc_dalloc(m, cols * rows); double* v = rmc_dalloc(m, rows * rows);
-    if (!w || !v) { RMC_RELEASE; return rmc_exhausted(m); }
-    for (size_t i = 0; i < cols; ++i) for (size_t j = 0; j < rows; ++j) w[i * rows + j] = a[j * cols + i];
-    for (size_t j = 0; j < rows; ++j) v[j * rows + j] = 1.0;
-    for (int sweep = 0; sweep < 64; ++sweep) {
-        bool rotated = false;
-        for (size_t p = 0; p + 1 < rows; ++p) for (size_t q = p + 1; q < rows; ++q) {
-            double alpha = 0.0, beta = 0.0, gamma = 0.0;
-            for (size_t i = 0; i < cols; ++i) { alpha += w[i * rows + p] * w[i * rows + p]; beta += w[i * rows + q] * w[i * rows + q]; gamma += w[i * rows + p] * w[i * rows + q]; }
-            if (fabs(gamma) <= DBL_EPSILON * sqrt(alpha * beta)) continue;
-            rotated = true;
-            double zeta = (beta - alpha) / (2.0 * gamma);
-            double t = (zeta >= 0.0 ? 1.0 : -1.0) / (fabs(zeta) + sqrt(1.0 + zeta * zeta));
-            double c = 1.0 / sqrt(1.0 + t * t), s = c * t;
-            for (size_t i = 0; i < cols; ++i) { double wp = w[i * rows + p], wq = w[i * rows + q]; w[i * rows + p] = c * wp - s * wq; w[i * rows + q] = s * wp + c * wq; }
-            for (size_t i = 0; i < rows; ++i) { double vp = v[i * rows + p], vq = v[i * rows + q]; v[i * rows + p] = c * vp - s * vq; v[i * rows + q] = s * vp + c * vq; }
-        }
-        if (!rotated) break;
-    }
-    for (size_t i = 0; i < cols; ++i) x[i] = 0.0;
-    for (size_t j = 0; j < rows; ++j) {
-        double sigma2 = 0.0, projection = 0.0;
-        for (size_t i = 0; i < cols; ++i) sigma2 += w[i * rows + j] * w[i * rows + j];
-        for (size_t i = 0; i < rows; ++i) projection += v[i * rows + j] * rhs[i];
-        if (!(sqrt(sigma2) > eps)) continue;
-        double coefficient = projection / sigma2;
-        for (size_t i = 0; i < cols; ++i) x[i] += coefficient * w[i * rows + j];
-    }
-    RMC_RELEASE; return 0;
-}
 /* scaling.rs: scaled_newton_delta of a manifold block: the square system
    through the dense LU and its SVD fallback, a wide one through its
    minimum-norm SVD solution, both with the rank tolerance `tol`. -1 error,
@@ -2470,11 +2378,11 @@ RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t
     double* scaled = rmc_dalloc(m, b->m * b->n); double* rhs = rmc_dalloc(m, b->m); double* x = rmc_dalloc(m, b->n);
     if (!scaled || !rhs || !x) { RMC_RELEASE; return rmc_exhausted(m); }
     for (size_t row = 0; row < b->m; ++row) {
-        rhs[row] = -residual[row] / rmc_valid_scale(rscale[row]);
-        for (size_t col = 0; col < b->n; ++col) scaled[row * b->n + col] = jac[row * b->n + col] * rmc_valid_scale(vscale[col]) / rmc_valid_scale(rscale[row]);
+        rhs[row] = rmc_residual_entry(residual[row], rmc_valid_scale(rscale[row]));
+        for (size_t col = 0; col < b->n; ++col) scaled[row * b->n + col] = rmc_condition_entry(jac[row * b->n + col], vscale[col], rscale[row]);
     }
-    if (rmc_mf_wide_solve(m, scaled, b->m, b->n, rhs, tol, x) != 0) result = -1;
-    if (result == 1) for (size_t col = 0; col < b->n; ++col) delta[col] = x[col] * rmc_valid_scale(vscale[col]);
+    if (rmc_svd_solve_rect(m, scaled, b->m, b->n, rhs, tol, x) != 0) result = -1;
+    if (result == 1) for (size_t col = 0; col < b->n; ++col) delta[col] = rmc_correction_entry(x[col], rmc_valid_scale(vscale[col]));
     RMC_RELEASE; return result;
 }
 /* projection.rs: algebraic_step_at_resolution */
@@ -2484,9 +2392,9 @@ RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t
 /* projection.rs: next_scaled_backtrack; false when no halved correction is
    larger than its variable's scaled tolerance */
 {{ q }} bool rmc_mf_backtrack(double* alpha, const double* delta, const double* vscale, size_t n, double tol) {
-    double next = *alpha * 0.5;
+    double next = rmc_halve(*alpha);
     if (!(next > 0.0 && next < *alpha)) return false;
-    for (size_t i = 0; i < n; ++i) if (fabs(next * delta[i]) > rmc_scaled_tolerance(tol, vscale[i])) { *alpha = next; return true; }
+    for (size_t i = 0; i < n; ++i) if (rmc_above_floor(rmc_correction_entry(next, delta[i]), rmc_scaled_tolerance(tol, vscale[i]), 1.0)) { *alpha = next; return true; }
     return false;
 }
 /* manifold.rs: evaluate_manifold_block: the complete residual `full`, the
@@ -2521,9 +2429,10 @@ RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t
         for (size_t i = 0; i < n; ++i) m->y[y[i]] = saved[i];
         bool changed = false, at_resolution = true, finite_step = true;
         for (size_t i = 0; i < n; ++i) {
-            double candidate = saved[i] + alpha * delta[i];
-            if (!isfinite(candidate)) { finite_step = false; break; }
-            changed = changed || candidate != saved[i];
+            double candidate; bool moved;
+            rmc_newton_trial(saved[i], alpha, delta[i], &candidate, &finite_step, &moved);
+            if (!finite_step) break;
+            changed = changed || moved;
             at_resolution = at_resolution && rmc_mf_at_resolution(saved[i], candidate);
             m->y[y[i]] = candidate;
         }
@@ -2531,8 +2440,10 @@ RMC_COLD {{ q }} int rmc_mf_wide_solve(ModelInstance* m, const double* a, size_t
             if (rmc_mf_residual(m, full) != 0) { result = -1; break; }
             for (size_t row = 0; row < mm; ++row) residual[row] = full[rows[row]];
             double after = rmc_scaled_norm(residual, rscale, mm);
-            if (isfinite(after) && (after <= fabs(tol) || (!at_resolution && after < before))) {
-                update->changed = true; update->settled = after <= fabs(tol);
+            bool accepted, settled;
+            rmc_newton_progress(before, after, tol, at_resolution, &accepted, &settled);
+            if (accepted) {
+                update->changed = true; update->settled = settled;
                 RMC_RELEASE; return 0;
             }
         }
@@ -3193,10 +3104,11 @@ typedef void (*RmcReportSink)(void* environment, const char* category, const cha
 {#- Reduced-chart switching (dynamic_chart.rs and chart_switch.rs): every
     chart's conditioning at an accepted step, the decision with its tie break
     and hysteresis, and the Event-Mode basis transfer. The conditioning is the
-    dense_basis.rs `dependent_conditioning` of the chart's slope matrix, with
-    nalgebra's column-pivoted QR reproduced operation for operation. -#}
+    ColumnQR and ColumnScaling of the chart's slope matrix. -#}
 {%- macro chart_kernel(solve, me, prefix, device=false) %}{%- set q = device_qualifier(device) %}
 {%- if me.switching %}
+{%- import "fmi-step-math.jinja" as math %}
+{{ math.charts(q) }}
 {%- if not device %}
 #include <stdio.h>
 {%- endif %}
@@ -3218,58 +3130,7 @@ typedef struct { size_t nrows; size_t ncols; size_t ndep; size_t dep; size_t nen
     { {{ c.nominals|join(", ") }} },
 {%- endfor %}
 };
-/* nalgebra blas.rs: dotx over one dynamic column, eight accumulators per full
-   chunk, then the tail in order; norm.rs: norm_squared adds it to zero. */
-{{ q }} double rmc_qr_dot(const double* a, const double* b, size_t n) {
-    double res = 0.0, acc0 = 0.0, acc1 = 0.0, acc2 = 0.0, acc3 = 0.0, acc4 = 0.0, acc5 = 0.0, acc6 = 0.0, acc7 = 0.0;
-    size_t i = 0;
-    while (n - i >= 8) {
-        acc0 += a[i] * b[i]; acc1 += a[i + 1] * b[i + 1]; acc2 += a[i + 2] * b[i + 2]; acc3 += a[i + 3] * b[i + 3];
-        acc4 += a[i + 4] * b[i + 4]; acc5 += a[i + 5] * b[i + 5]; acc6 += a[i + 6] * b[i + 6]; acc7 += a[i + 7] * b[i + 7];
-        i += 8;
-    }
-    res += acc0 + acc4; res += acc1 + acc5; res += acc2 + acc6; res += acc3 + acc7;
-    for (size_t k = i; k < n; ++k) res += a[k] * b[k];
-    return res;
-}
-{{ q }} double rmc_qr_norm_squared(const double* x, size_t n) { return 0.0 + rmc_qr_dot(x, x, n); }
-/* householder.rs: reflection_axis_mut, whose sign is simba's to_exp (zero
-   counts as positive). Returns the reflection norm; `nonzero` reports whether
-   `x` became the unit reflection axis. */
-{{ q }} double rmc_reflection_axis(double* x, size_t n, bool* nonzero) {
-    double sq = rmc_qr_norm_squared(x, n), norm = sqrt(sq);
-    double modulus = x[0] >= 0.0 ? x[0] : -x[0], sign = x[0] >= 0.0 ? 1.0 : -1.0;
-    double signed_norm = sign * norm, factor = (sq + modulus * norm) * 2.0;
-    x[0] += signed_norm;
-    *nonzero = factor != 0.0;
-    if (!*nonzero) return signed_norm;
-    double root = sqrt(factor);
-    for (size_t k = 0; k < n; ++k) x[k] = x[k] / root;
-    double unit = sqrt(rmc_qr_norm_squared(x, n));
-    for (size_t k = 0; k < n; ++k) x[k] = x[k] / unit;
-    return -signed_norm;
-}
-/* col_piv_qr.rs: ColPivQR::new on the column-major nrows x ncols `a`, with
-   householder.rs: clear_column_unchecked and reflection.rs:
-   reflect_with_sign; `diag` receives the moduli of R's diagonal. */
-{{ q }} void rmc_col_piv_qr(double* a, size_t nrows, size_t ncols, double* diag) {
-    size_t n = nrows < ncols ? nrows : ncols;
-    for (size_t i = 0; i < n; ++i) {
-        size_t pivot = i; double best = fabs(a[i * nrows + i]);
-        for (size_t j = i; j < ncols; ++j) for (size_t r = i; r < nrows; ++r) { double value = fabs(a[j * nrows + r]); if (value > best) { best = value; pivot = j; } }
-        if (pivot != i) for (size_t r = 0; r < nrows; ++r) { double swap = a[i * nrows + r]; a[i * nrows + r] = a[pivot * nrows + r]; a[pivot * nrows + r] = swap; }
-        double* axis = a + i * nrows + i; size_t len = nrows - i; bool nonzero = false;
-        double reflection = rmc_reflection_axis(axis, len, &nonzero);
-        diag[i] = fabs(reflection);
-        if (!nonzero) continue;
-        double sign = isnan(reflection) ? reflection : copysign(1.0, reflection);
-        for (size_t j = i + 1; j < ncols; ++j) {
-            double* column = a + j * nrows + i;
-            double factor = (rmc_qr_dot(axis, column, len) - 0.0) * (sign * -2.0);
-            for (size_t k = 0; k < len; ++k) column[k] = factor * axis[k] + sign * column[k];
-        }
-    }
-}
+{{ math.qr(q) }}
 /* refresh_projection.rs: reduced_chart_dependent_conditioning (the entries
    the implicit pattern does not prove zero, each a unit-seeded row Jacobian)
    and dense_basis.rs: DenseStageMatrix::new, which rejects a non-finite
@@ -3293,15 +3154,9 @@ typedef struct { size_t nrows; size_t ncols; size_t ndep; size_t dep; size_t nen
         a[entry[1] * nr + entry[0]] = out[entry[4]];
     }
     if (!rmc_all_finite(a, nr * nc)) { RMC_RELEASE; return -1; }
-    size_t pivot = 0; double best = fabs(a[0]);
-    for (size_t j = 0; j < nc; ++j) for (size_t r = 0; r < nr; ++r) { double value = fabs(a[j * nr + r]); if (value > best) { best = value; pivot = j; } }
-    double stage = sqrt(rmc_qr_norm_squared(a + pivot * nr, nr));
     for (size_t k = 0; k < nd; ++k) memcpy(block + k * nr, a + rmc_pool[c->dep + k] * nr, nr * sizeof(double));
-    rmc_col_piv_qr(block, nr, nd, diag);
-    double smallest = INFINITY;
-    for (size_t k = 0; k < npiv; ++k) smallest = fmin(smallest, diag[k]);
-    *sigma = stage > 0.0 && isfinite(smallest) ? smallest / stage : 0.0;
-    *threshold = (double)(nr > nc ? nr : nc) * DBL_EPSILON;
+    rmc_column_pivots(nr, nd, block, diag);
+    rmc_column_conditioning(nr, nc, npiv, a, diag, DBL_EPSILON, sigma, threshold);
     RMC_RELEASE;
     return 0;
 }
@@ -3332,20 +3187,20 @@ typedef struct { size_t nrows; size_t ncols; size_t ndep; size_t dep; size_t nen
     if (status != {{ prefix }}OK || m->rmc_fatal) goto fail;
     {{- "\n    {" if device }}
     size_t active = m->rmc_chart, target = RMC_NCHARTS;
-    double keep = RMC_CHART_SWITCH_KEEP * m->rmc_chart_reference;
+    double keep = rmc_chart_keep(m->rmc_chart_reference, RMC_CHART_SWITCH_KEEP);
     if (rmc_chart_sigma(m, &rmc_charts[active], &sigma[active], &threshold[active]) != 0) { if (!m->rmc_fatal) rmc_fault(m, RMC_FAULT_CHART_CONDITIONING, RMC_NO_SITE); goto fail; }
     double current = sigma[active];
-    double regular = threshold[active] * RMC_CHART_REGULAR_MULTIPLE;
-    if (!(current >= keep && current >= regular)) {
+    double regular; bool folded, retained;
+    rmc_chart_assess(current, threshold[active], keep, RMC_CHART_REGULAR_MULTIPLE, &regular, &folded, &retained);
+    if (!retained) {
         for (size_t c = 0; c < RMC_NCHARTS; ++c) {
             if (c != active && rmc_chart_sigma(m, &rmc_charts[c], &sigma[c], &threshold[c]) != 0) { if (!m->rmc_fatal) rmc_fault(m, RMC_FAULT_CHART_CONDITIONING, RMC_NO_SITE); goto fail; }
         }
-        if (current < regular) { rmc_fault(m, RMC_FAULT_CHART_FOLD, RMC_NO_SITE); goto fail; }
-        if (!(current >= keep)) {
-            for (size_t c = 0; c < RMC_NCHARTS; ++c) {
-                bool qualifies = c != active && sigma[c] > RMC_CHART_SWITCH_IMPROVEMENT * current && sigma[c] >= threshold[c] * RMC_CHART_REGULAR_MULTIPLE;
-                if (qualifies && (target == RMC_NCHARTS || sigma[c] > sigma[target])) target = c;
-            }
+        if (folded) { rmc_fault(m, RMC_FAULT_CHART_FOLD, RMC_NO_SITE); goto fail; }
+        for (size_t c = 0; c < RMC_NCHARTS; ++c) {
+            bool found = target != RMC_NCHARTS;
+            if (c != active && rmc_chart_prefer(current, sigma[c], threshold[c], RMC_CHART_REGULAR_MULTIPLE,
+                                                RMC_CHART_SWITCH_IMPROVEMENT, found, found ? sigma[target] : 0.0)) target = c;
         }
     }
     m->rmc_chart_pending = target < RMC_NCHARTS;
@@ -3572,7 +3427,7 @@ RMC_COLD {{ q }} int rmc_tan_rows(ModelInstance* m, const size_t* entries, size_
    at the settled point, one column per unknown from the block rows' full JVP
    (`unit` is all zero on entry and on return), into the block pattern `jac`
    and its partial-pivot LU. -1 error */
-RMC_COLD {{ q }} int rmc_tan_factor(ModelInstance* m, const RmcBlock* b, const size_t* rows, double* unit, double* out, double* column, double* jac, double* lu, size_t* ipiv, size_t* columns) {
+RMC_COLD {{ q }} int rmc_tan_factor(ModelInstance* m, const RmcBlock* b, const size_t* rows, double* unit, double* out, double* column, double* jac, double* lu, size_t* ipiv) {
     const size_t b_n = RMC_BS(b, n); const size_t* const b_y_pool = RMC_BP(b, y); const size_t* const b_row_ptr_pool = RMC_BP(b, row_ptr); const size_t* const b_col_idx_pool = RMC_BP(b, col_idx);
     size_t n = b_n;
     for (size_t col = 0; col < n; ++col) {
@@ -3584,20 +3439,20 @@ RMC_COLD {{ q }} int rmc_tan_factor(ModelInstance* m, const RmcBlock* b, const s
     }
     for (size_t row = 0; row < n; ++row)
         for (size_t e = b_row_ptr_pool[row]; e < b_row_ptr_pool[row + 1]; ++e) jac[e] = lu[row * n + b_col_idx_pool[e]];
-    rmc_lu(lu, n, ipiv, columns);
+    rmc_lu(lu, n, ipiv, m->rmc_s + m->rmc_stop, RMC_SWORK - m->rmc_stop);
     return 0;
 }
 /* seed_linearization.rs: refine_direction: the residual of the block's
    linearized rows at the current seed, `J x + base` (equal to nalgebra's
    product up to the sign of zero); zero when every entry vanishes, else one
    LU correction. -1 error */
-RMC_COLD {{ q }} int rmc_tan_refine(ModelInstance* m, size_t block, const size_t* rows, double* seed, double* inputs, double* unit, double* out, double* scratch, double* lu, size_t* ipiv, size_t* columns) {
+RMC_COLD {{ q }} int rmc_tan_refine(ModelInstance* m, size_t block, const size_t* rows, double* seed, double* inputs, double* unit, double* out, double* scratch, double* lu, size_t* ipiv) {
     const RmcBlock* b = rmc_block(block);
     const size_t b_n = RMC_BS(b, n); const size_t* const b_y_pool = RMC_BP(b, y); const size_t* const b_row_ptr_pool = RMC_BP(b, row_ptr); const size_t* const b_col_idx_pool = RMC_BP(b, col_idx);
     size_t n = b_n; double* base = scratch; double* jac = scratch + n; double* correction = scratch + n + n * n; double* column = correction + n;
     memcpy(inputs, seed, RMC_SEED_LEN * sizeof(double));
     for (size_t i = 0; i < n; ++i) inputs[b_y_pool[i]] = 0.0;
-    if (rmc_tan_rows(m, rows, n, 2, inputs, out, base) != 0 || rmc_tan_factor(m, b, rows, unit, out, column, jac, lu, ipiv, columns) != 0) return -1;
+    if (rmc_tan_rows(m, rows, n, 2, inputs, out, base) != 0 || rmc_tan_factor(m, b, rows, unit, out, column, jac, lu, ipiv) != 0) return -1;
     bool zero = true;
     for (size_t row = 0; row < n; ++row) {
         double acc = 0.0;
@@ -3625,13 +3480,13 @@ RMC_COLD {{ q }} int rmc_tan_refresh(ModelInstance* m, double* seed) {
     double* rscale = rmc_dalloc(m, RMC_TAN_ROWS + 1); double* residual = rmc_dalloc(m, RMC_TAN_ROWS + 1);
     double* out = rmc_dalloc(m, RMC_TAN_OUTPUTS + 1); double* inputs = rmc_dalloc(m, RMC_SEED_LEN);
     double* vscale = rmc_dalloc(m, n_max); double* scratch = rmc_dalloc(m, 3 * n_max + n_max * n_max + 1); double* unit = rmc_dalloc(m, RMC_SEED_LEN); double* column = rmc_dalloc(m, n_max); double* lu = rmc_dalloc(m, n_max * n_max);
-    size_t* ipiv = rmc_salloc(m, n_max); size_t* columns = rmc_salloc(m, n_max);
-    if (!rscale || !residual || !out || !inputs || !vscale || !scratch || !unit || !column || !lu || !ipiv || !columns) { RMC_RELEASE; return rmc_exhausted(m); }
+    size_t* ipiv = rmc_salloc(m, n_max);
+    if (!rscale || !residual || !out || !inputs || !vscale || !scratch || !unit || !column || !lu || !ipiv) { RMC_RELEASE; return rmc_exhausted(m); }
     for (size_t k = 0; k < RMC_TAN_BLOCKS; ++k) { const RmcBlock* b = rmc_block(blocks[k]); for (size_t i = 0; i < RMC_BS(b, n); ++i) seed[RMC_BP(b, y)[i]] = 0.0; }
     size_t offset = 0;
     for (size_t k = 0; k < RMC_TAN_BLOCKS && result == 0; ++k) {
         const RmcBlock* b = rmc_block(blocks[k]); size_t n = RMC_BS(b, n); double* rhs = scratch; double* jac = scratch + n;
-        if (rmc_tan_rows(m, rows + 2 * offset, n, 2, seed, out, rhs) != 0 || rmc_tan_factor(m, b, rows + 2 * offset, unit, out, column, jac, lu, ipiv, columns) != 0) { result = -1; break; }
+        if (rmc_tan_rows(m, rows + 2 * offset, n, 2, seed, out, rhs) != 0 || rmc_tan_factor(m, b, rows + 2 * offset, unit, out, column, jac, lu, ipiv) != 0) { result = -1; break; }
         for (size_t i = 0; i < n; ++i) rhs[i] = -rhs[i];
         if (!rmc_lu_solve(lu, n, ipiv, rhs)) { rmc_fault(m, RMC_FAULT_SENSITIVITY_SINGULAR, blocks[k]); result = -1; break; }
         for (size_t i = 0; i < n && result == 0; ++i) {
@@ -3648,7 +3503,7 @@ RMC_COLD {{ q }} int rmc_tan_refresh(ModelInstance* m, double* seed) {
         offset = 0;
         for (size_t k = 0; k < RMC_TAN_BLOCKS && result == 0; ++k) {
             const RmcBlock* b = rmc_block(blocks[k]);
-            if (rmc_tan_refine(m, blocks[k], rows + 2 * offset, seed, inputs, unit, out, scratch, lu, ipiv, columns) != 0) result = -1;
+            if (rmc_tan_refine(m, blocks[k], rows + 2 * offset, seed, inputs, unit, out, scratch, lu, ipiv) != 0) result = -1;
             else if (rmc_block_scales_at(m, b, scratch + RMC_BS(b, n), seed, rscale + offset, vscale) != 0) result = -1;
             offset += RMC_BS(b, n);
         }
@@ -3796,7 +3651,7 @@ RMC_COLD {{ q }} int rmc_init_accept(ModelInstance* m, const RmcInitBlock* b, co
         bool settled = false;
         if (rmc_init_trial(m, b, descent, rscale, &after, &settled) != 0) { result = -1; break; }
         if (settled || after < before) { update->changed = true; update->settled = settled; RMC_RELEASE; return 0; }
-        alpha *= 0.5;
+        alpha = rmc_halve(alpha);
     }
     for (size_t i = 0; i < n; ++i) *rmc_init_slot(m, rmc_init_pool[b->unknowns + i]) = snapshot[i];
     RMC_RELEASE; return result;

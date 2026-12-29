@@ -2,6 +2,48 @@
 
 use super::*;
 
+pub(super) fn standalone_backends(root: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(root.join("crates")).expect("read crates") {
+        let entry = entry.expect("read crate entry");
+        let name = entry.file_name().into_string().expect("crate name");
+        if name.starts_with("rumoca-solver-") && entry.path().join("Cargo.toml").is_file() {
+            names.push(name);
+        }
+    }
+    names.sort();
+    names
+}
+
+pub(super) fn solver_crates() -> impl Iterator<Item = String> {
+    std::iter::once(String::from("rumoca-solver")).chain(standalone_backends(&workspace_root()))
+}
+
+pub(super) fn numerical_driver_files(root: &Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for stem in [
+        "numerics",
+        "fmi_me/bdf",
+        "fmi_me/embedded",
+        "fixed_step/driver",
+        "fixed_step/cartesian",
+        "fixed_step/linearly_implicit",
+    ] {
+        let module = root.join("crates/rumoca-solver/src").join(stem);
+        files.push(module.with_extension("rs"));
+        collect_rs_files(&module, &mut files);
+    }
+    files
+}
+
+pub(super) fn backend_files(root: &Path) -> Vec<std::path::PathBuf> {
+    let mut files = numerical_driver_files(root);
+    for name in standalone_backends(root) {
+        collect_rs_files(&root.join("crates").join(name).join("src"), &mut files);
+    }
+    files
+}
+
 /// Concrete solver backends consume only `rumoca-solver`'s opaque FMI ME
 /// importer/host contract. Target encoders are banned from every dependency
 /// table. Backend tests exercise the ME interface directly; Solve IR and its
@@ -9,15 +51,10 @@ use super::*;
 #[test]
 fn concrete_solver_backends_consume_the_me_contract_only() {
     let root = workspace_root();
-    let offenders = [
-        "rumoca-solver-bdf",
-        "rumoca-solver-rk45",
-        "rumoca-solver-semiimplicit",
-        "rumoca-solver-velimplicit",
-    ]
-    .iter()
-    .flat_map(|crate_name| solver_backend_boundary_offenders(&root, crate_name))
-    .collect::<Vec<_>>();
+    let offenders = standalone_backends(&root)
+        .iter()
+        .flat_map(|crate_name| solver_backend_boundary_offenders(&root, crate_name))
+        .collect::<Vec<_>>();
 
     assert!(
         offenders.is_empty(),

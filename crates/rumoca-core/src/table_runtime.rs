@@ -2,7 +2,7 @@
 
 pub mod akima;
 
-use crate::ExternalTableData;
+use crate::{ExternalTableData, TableAxis};
 
 const NO_NEXT_TIME_EVENT: f64 = f64::MAX;
 const TIME_EVENT_EPS: f64 = 1.0e-12;
@@ -107,6 +107,16 @@ pub fn eval_table_bound_value_in(
 ) -> Result<f64, TableRuntimeError> {
     table_x_bounds(lookup_external_table(table_id, tables)?)
         .map(|(min, upper)| if max { upper } else { min })
+}
+
+impl TableLookupResult {
+    fn constant(value: f64) -> Self {
+        Self {
+            value,
+            slope: 0.0,
+            curvature: 0.0,
+        }
+    }
 }
 
 /// Quantity read from the active interval of an external table.
@@ -293,34 +303,56 @@ fn selected_table_column(
     })
 }
 
-fn extrapolated_x(mut x: f64, x_min: f64, x_max: f64, extrapolation: i64) -> (f64, bool, bool) {
-    if !x_min.is_finite() || !x_max.is_finite() || x_min > x_max {
-        return (x, false, true);
-    }
-    if x_min == x_max {
-        return (x_min, false, false);
-    }
-    if x >= x_min && x <= x_max {
-        return (x, false, true);
-    }
-    match extrapolation {
-        1 | 4 => (x.clamp(x_min, x_max), true, false),
-        2 => (x, true, true),
-        3 => {
-            let span = x_max - x_min;
-            if span > 0.0 {
-                let mut wrapped = (x - x_min) % span;
-                if wrapped < 0.0 {
-                    wrapped += span;
-                }
-                x = x_min + wrapped;
-            } else {
-                x = x_min;
-            }
-            (x, false, true)
+/// The event clock adds the period offset first, then the time shift.
+fn event_time(knot: f64, offset: f64, shift: f64) -> f64 {
+    knot + offset + shift
+}
+
+/// The rightmost row reached on the event clock and the local interpolation
+/// coordinate. Subtracting a shift can round an event below its knot or
+/// round its predecessor onto the knot. Neither can decide the active row.
+struct TablePosition {
+    row: usize,
+    x: f64,
+    outside: bool,
+}
+
+fn table_position(
+    table: &ExternalTableData,
+    input: f64,
+    shift: f64,
+    (first, last): (f64, f64),
+) -> Result<TablePosition, TableRuntimeError> {
+    let mut x = input - shift;
+    let mut query = input;
+    let mut outside = input < first + shift || input > last + shift;
+    let mut offset = 0.0;
+    if outside && table.extrapolation == 3 && last > first {
+        let period = last - first;
+        let distance = x - first;
+        let mut wrapped = distance % period;
+        if wrapped < 0.0 {
+            wrapped += period;
         }
-        _ => (x.clamp(x_min, x_max), true, false),
+        x = first + wrapped;
+        // Only timed tables have a scheduled instant in each period.
+        match table.axis {
+            TableAxis::Abscissa => query = x,
+            TableAxis::Time { .. } => offset = (distance / period).floor() * period,
+        }
+        outside = false;
     }
+
+    let at = |knot| event_time(knot, offset, shift);
+    let end = table
+        .data
+        .partition_point(|row| row.first().is_some_and(|&knot| at(knot) <= query));
+    let row = end.saturating_sub(1);
+    let knot = table_row_x(table, row)?;
+    if at(knot) == query {
+        x = knot;
+    }
+    Ok(TablePosition { row, x, outside })
 }
 
 fn eval_table_1d_lookup(
@@ -349,53 +381,29 @@ fn eval_table_1d_lookup(
         requested_output_col,
         data_col_count,
     )?;
-    let (x_min, x_max) = table_x_bounds(table)?;
-    let (x_real, out_of_range, preserve_slope) =
-        extrapolated_x(x, x_min, x_max, table.extrapolation);
-    if table.data.len() == 1 {
-        return Ok(TableLookupResult {
-            value: table_row_value(table, 0, output_col)?,
-            curvature: 0.0,
-            slope: 0.0,
-        });
+    let bounds = table_x_bounds(table)?;
+    let shift = match table.axis {
+        TableAxis::Time { start, .. } if x < start => return Ok(TableLookupResult::constant(0.0)),
+        TableAxis::Time { shift, .. } => shift,
+        TableAxis::Abscissa => 0.0,
+    };
+    let position = table_position(table, x, shift, bounds)?;
+    let last = table.data.len() - 1;
+    let held = || table_row_value(table, position.row, output_col).map(TableLookupResult::constant);
+    // A held exterior value is the outer limit. At the jump itself the
+    // rightmost repeated row is the value, even at the first or last knot.
+    if last == 0
+        || bounds.0 == bounds.1
+        || (position.outside && table.extrapolation != 2)
+        || (!position.outside && table.smoothness == 3)
+    {
+        return held();
     }
-
-    let last_idx = table.data.len() - 1;
-    // Every row at one abscissa is a step there (`BooleanTable` with one
-    // switching time gives `[t1, 0; t1, 1]`): before it the first row holds,
-    // from it on the last row, as the table's left and right limits.
-    if x_min == x_max {
-        let row = if x < x_min { 0 } else { last_idx };
-        return Ok(TableLookupResult {
-            value: table_row_value(table, row, output_col)?,
-            curvature: 0.0,
-            slope: 0.0,
-        });
-    }
-    let k = lookup_segment_index(table, x_real)?;
-    let next_idx = (k + 1).min(last_idx);
+    let k = position.row.min(last - 1);
     let x0 = table_row_x(table, k)?;
-    let x1 = table_row_x(table, next_idx)?;
-    let y0 = table_row_value(table, k, output_col)?;
-    let y1 = table_row_value(table, next_idx, output_col)?;
-
-    if table.smoothness == 3 && !out_of_range {
-        return Ok(TableLookupResult {
-            value: if x_real >= x_max {
-                table_row_value(table, last_idx, output_col)?
-            } else {
-                y0
-            },
-            curvature: 0.0,
-            slope: 0.0,
-        });
-    }
+    let x1 = table_row_x(table, k + 1)?;
     if (x1 - x0).abs() <= f64::EPSILON {
-        return Ok(TableLookupResult {
-            value: y0,
-            curvature: 0.0,
-            slope: 0.0,
-        });
+        return held();
     }
 
     // ContinuousDerivative smoothness (Akima cubic Hermite spline). The Akima
@@ -403,52 +411,29 @@ fn eval_table_1d_lookup(
     // secants; ModelicaStandardTables.c falls back to linear segments for a
     // two-row table, so a shorter table keeps the linear path below.
     if table.smoothness == 2 && table.data.len() >= 3 {
-        return akima::evaluate(table, output_col, x_real, k, out_of_range, preserve_slope);
+        return akima::evaluate(table, output_col, &position, k);
     }
 
+    let y0 = table_row_value(table, k, output_col)?;
+    let y1 = table_row_value(table, k + 1, output_col)?;
     let slope = (y1 - y0) / (x1 - x0);
     Ok(TableLookupResult {
-        value: y0 + (x_real - x0) * slope,
+        value: y0 + (position.x - x0) * slope,
         curvature: 0.0,
-        slope: if preserve_slope { slope } else { 0.0 },
+        slope,
     })
-}
-
-fn lookup_segment_index(
-    table: &ExternalTableData,
-    x_real: f64,
-) -> Result<usize, TableRuntimeError> {
-    let last_idx = table
-        .data
-        .len()
-        .checked_sub(1)
-        .ok_or(TableRuntimeError::InvalidDataShape {
-            table_id: table.id,
-            reason: "table data is empty",
-        })?;
-    let last_segment_idx = last_idx
-        .checked_sub(1)
-        .ok_or(TableRuntimeError::InvalidDataShape {
-            table_id: table.id,
-            reason: "table requires at least two rows for segment lookup",
-        })?;
-    if x_real <= table_row_x(table, 0)? {
-        return Ok(0);
-    }
-    if x_real >= table_row_x(table, last_idx)? {
-        return Ok(last_segment_idx);
-    }
-    let mut idx = 0usize;
-    while idx + 1 < table.data.len() && x_real >= table_row_x(table, idx + 1)? {
-        idx += 1;
-    }
-    Ok(idx.min(last_segment_idx))
 }
 
 fn eval_time_table_next_event(
     table: &ExternalTableData,
     time_in: f64,
 ) -> Result<f64, TableRuntimeError> {
+    let shift = match table.axis {
+        TableAxis::Time { start, .. } if time_in < start => return Ok(start),
+        TableAxis::Time { .. } if table.data.len() == 1 => return Ok(NO_NEXT_TIME_EVENT),
+        TableAxis::Time { shift, .. } => shift,
+        TableAxis::Abscissa => 0.0,
+    };
     let knots: Vec<f64> = table
         .data
         .iter()
@@ -460,13 +445,14 @@ fn eval_time_table_next_event(
     }
 
     if table.extrapolation == 3
-        && let Some(next) = next_periodic_time_event(table, &knots, time_in)?
+        && let Some(next) = next_periodic_time_event(table, &knots, time_in, shift)?
     {
         return Ok(next);
     }
 
     Ok(knots
         .into_iter()
+        .map(|x| event_time(x, 0.0, shift))
         .find(|x| *x > time_in + TIME_EVENT_EPS)
         .unwrap_or(NO_NEXT_TIME_EVENT))
 }
@@ -475,13 +461,14 @@ fn next_periodic_time_event(
     table: &ExternalTableData,
     knots: &[f64],
     time_in: f64,
+    shift: f64,
 ) -> Result<Option<f64>, TableRuntimeError> {
     let (x_min, x_max) = table_x_bounds(table)?;
     let span = x_max - x_min;
     if span <= TIME_EVENT_EPS {
         return Ok(None);
     }
-    let cycle = finite_floor_to_i64((time_in - x_min) / span, table.id, time_in)?;
+    let cycle = finite_floor_to_i64((time_in - shift - x_min) / span, table.id, time_in)?;
     let start = cycle
         .checked_sub(1)
         .ok_or(TableRuntimeError::PeriodicEventCycleOutOfRange {
@@ -496,8 +483,11 @@ fn next_periodic_time_event(
         })?;
     Ok((start..=end)
         .flat_map(|n| {
-            let shift = (n as f64) * span;
-            knots.iter().copied().map(move |x| x + shift)
+            let offset = (n as f64) * span;
+            knots
+                .iter()
+                .copied()
+                .map(move |x| event_time(x, offset, shift))
         })
         .filter(|candidate| *candidate > time_in + TIME_EVENT_EPS)
         .min_by(|a, b| a.total_cmp(b)))
@@ -556,6 +546,7 @@ mod tests {
             columns: vec![2],
             smoothness,
             extrapolation,
+            axis: crate::TableAxis::Abscissa,
         }]
     }
 
@@ -584,6 +575,68 @@ mod tests {
         assert_eq!(value_at(&table, 699.9), 0.0);
         assert_eq!(value_at(&table, 700.0), 1.0);
         assert_eq!(value_at(&table, 800.0), 1.0);
+    }
+
+    #[test]
+    fn repeated_endpoints_use_interior_segments_and_outer_limits() {
+        let knots = [(0.0, 2.0), (0.0, 4.0), (1.0, 6.0), (1.0, 3.0)];
+        for (smoothness, extrapolation, slope) in [
+            (1, HOLD_LAST_POINT, 2.0),
+            (1, LAST_TWO_POINTS, 2.0),
+            (CONSTANT_SEGMENTS, HOLD_LAST_POINT, 0.0),
+            (CONSTANT_SEGMENTS, LAST_TWO_POINTS, 0.0),
+        ] {
+            let tables = table_1d(&knots, smoothness, extrapolation);
+            for (x, expected) in [(-0.25, 2.0), (0.0, 4.0), (1.0, 3.0), (1.25, 3.0)] {
+                assert_eq!(value_at(&tables, x), expected, "x={x}");
+            }
+            assert_eq!(slope_at(&tables, -0.25), 0.0);
+            assert_eq!(slope_at(&tables, 0.0), slope);
+            assert_eq!(value_at(&tables, 0.5), 4.0 + slope * 0.5);
+            assert_eq!(slope_at(&tables, 1.0), 0.0);
+        }
+    }
+
+    #[test]
+    fn shifted_jump_occurs_at_the_scheduled_float() {
+        let knots = [(0.0, 0.0), (0.5, 0.0), (0.5, 1.0), (1.0, 1.0)];
+        for (shift, query) in [(0.2, 0.2), (-0.375, 0.0)] {
+            for extrapolation in [HOLD_LAST_POINT, LAST_TWO_POINTS, 3] {
+                let mut tables = table_1d(&knots, 1, extrapolation);
+                tables[0].axis = crate::TableAxis::Time { start: 0.0, shift };
+                let event =
+                    super::eval_time_table_next_event_value_in(1.0, query, &tables).unwrap();
+                assert_eq!(value_at(&tables, event.next_down()), 0.0);
+                assert_eq!(value_at(&tables, event), 1.0);
+                assert_eq!(value_at(&tables, event.next_up()), 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn activation_shift_and_period_are_independent() {
+        use super::{
+            eval_table_bound_value_in, eval_table_curvature, eval_time_table_next_event_value_in,
+        };
+
+        let mut tables = table_1d(&[(0.0, 2.0), (1.0, 4.0), (3.0, 8.0)], 1, 3);
+        tables[0].axis = crate::TableAxis::Time {
+            start: 0.5,
+            shift: -1.0,
+        };
+        let next = |t| eval_time_table_next_event_value_in(1.0, t, &tables).unwrap();
+        assert_eq!(next(-1.0), 0.5);
+        assert_eq!(next(0.5), 2.0);
+        assert_eq!(next(2.0), 3.0);
+        assert_eq!(next(5.0), 6.0);
+        assert_eq!(value_at(&tables, 0.25), 0.0);
+        assert_eq!(slope_at(&tables, 0.25), 0.0);
+        assert_eq!(eval_table_curvature(1.0, 1.0, 0.25, &tables).unwrap(), 0.0);
+        assert_eq!(value_at(&tables, 0.5), 5.0);
+        assert_eq!(slope_at(&tables, 0.5), 2.0);
+        assert_eq!(value_at(&tables, 3.5), 5.0);
+        assert_eq!(eval_table_bound_value_in(1.0, false, &tables).unwrap(), 0.0);
+        assert_eq!(eval_table_bound_value_in(1.0, true, &tables).unwrap(), 3.0);
     }
 
     #[test]

@@ -6,8 +6,10 @@
 //! for step, including chart switches (SPEC_0040 STRUCT-T07).
 
 use crate::SimTermination;
+use crate::fixed_step::{ExplicitStages, duration as remaining, endpoint, grid_count, grid_time};
 
 use super::integrator::reached_event_time;
+use super::session::{MeSessionError, update_discrete_states_to_completion};
 use super::{
     MeCompletedIntegratorStep, MeError, MeEventCause, MeEventEntry, MeInstanceConfig,
     MeModelArtifact, MeTime, SolveMeKernel,
@@ -39,6 +41,7 @@ pub struct FixedStepRun {
 
 struct FixedStepImporter {
     kernel: SolveMeKernel,
+    stages: ExplicitStages,
     states: Vec<f64>,
     time: f64,
     stop: f64,
@@ -56,6 +59,11 @@ pub fn fixed_step_rk4(
     step: f64,
     stop: f64,
 ) -> Result<FixedStepRun, MeError> {
+    if !(step.is_finite() && step > 0.0) {
+        return Err(MeError::Contract {
+            reason: "fixed step must be finite and positive".into(),
+        });
+    }
     let tolerance = rumoca_eval_solve::projection_policy::ALGEBRAIC_REFRESH_TOLERANCE;
     let config = MeInstanceConfig::new("fixed-step", tolerance, 0.0, stop)?.importer_driven();
     let mut kernel = SolveMeKernel::instantiate(artifact.source(), &config)?;
@@ -63,6 +71,11 @@ pub fn fixed_step_rk4(
     kernel.exit_initialization_mode()?;
     let mut importer = FixedStepImporter {
         kernel,
+        stages: ExplicitStages::named("Classical", artifact.continuous_state_count()).map_err(
+            |error| MeError::Contract {
+                reason: error.to_string(),
+            },
+        )?,
         states: vec![0.0; artifact.continuous_state_count()],
         time: 0.0,
         stop,
@@ -70,7 +83,7 @@ pub fn fixed_step_rk4(
         run: FixedStepRun::default(),
     };
     importer.settle_events()?;
-    let steps = (stop / step).round() as usize;
+    let steps = grid_count(stop, step);
     for index in 1..=steps {
         if importer.run.termination.is_some() {
             break;
@@ -78,7 +91,7 @@ pub fn fixed_step_rk4(
         let time = if index == steps {
             stop
         } else {
-            index as f64 * step
+            grid_time(index, step)
         };
         importer.advance_to_output(index, time, step)?;
     }
@@ -87,11 +100,11 @@ pub fn fixed_step_rk4(
 
 impl FixedStepImporter {
     fn advance_to_output(&mut self, index: usize, time: f64, step: f64) -> Result<(), MeError> {
-        let nominal_start = (index - 1) as f64 * step;
+        let nominal_start = grid_time(index - 1, step);
         let mut duration = if self.time.to_bits() == nominal_start.to_bits() {
             step
         } else {
-            time - self.time
+            remaining(self.time, time)
         };
         while let Some(event_time) = self
             .next_event_time
@@ -110,7 +123,7 @@ impl FixedStepImporter {
             duration = if reached_event_time(Some(event_time), time).is_some() {
                 0.0
             } else {
-                time - self.time
+                remaining(self.time, time)
             };
         }
         if duration > 0.0
@@ -129,7 +142,7 @@ impl FixedStepImporter {
     fn advance_to_scheduled_boundary(&mut self, event_time: f64) -> Result<(), MeError> {
         if event_time > self.time {
             self.complete_step(
-                event_time - self.time,
+                remaining(self.time, event_time),
                 MeTime::new(event_time, Some(event_time)),
             )?;
             return Ok(());
@@ -152,13 +165,20 @@ impl FixedStepImporter {
         duration: f64,
         end: MeTime,
     ) -> Result<MeCompletedIntegratorStep, MeError> {
-        advance_rk4(
-            &mut self.kernel,
-            &mut self.states,
+        let boundary = end.event_boundary;
+        let last = boundary.unwrap_or_else(|| endpoint(self.time, duration));
+        let candidate = self.stages.evaluate(
             self.time,
+            &self.states,
             duration,
-            end.event_boundary,
+            last,
+            |at, point, slope| {
+                self.kernel.set_time(MeTime::new(at, boundary))?;
+                self.kernel.set_continuous_states(point)?;
+                self.kernel.continuous_state_derivatives_into(slope)
+            },
         )?;
+        self.states.copy_from_slice(candidate);
         self.kernel.set_time(MeTime::at(end.time))?;
         self.kernel.set_continuous_states(&self.states)?;
         let completed = self.kernel.completed_integrator_step(true)?;
@@ -190,12 +210,15 @@ impl FixedStepImporter {
     }
 
     fn settle_events(&mut self) -> Result<(), MeError> {
-        let discrete = loop {
-            let discrete = self.kernel.update_discrete_states()?;
-            if discrete.terminate_simulation.is_some() || !discrete.discrete_states_need_update {
-                break discrete;
-            }
-        };
+        let discrete =
+            update_discrete_states_to_completion(&mut self.kernel, self.time).map_err(|error| {
+                match error {
+                    MeSessionError::Component(cause) => cause,
+                    other => MeError::Contract {
+                        reason: other.to_string(),
+                    },
+                }
+            })?;
         if let Some(termination) = discrete.terminate_simulation {
             self.kernel.get_continuous_states(&mut self.states)?;
             self.kernel.terminate()?;
@@ -212,37 +235,4 @@ impl FixedStepImporter {
         self.run.times.push(time);
         self.run.states.push(self.states.clone());
     }
-}
-
-/// One classical RK4 step of `states` from `start`, evaluated as a fixed-step
-/// importer does: set the time and states, then read the derivatives.
-fn advance_rk4(
-    kernel: &mut SolveMeKernel,
-    states: &mut [f64],
-    start: f64,
-    step: f64,
-    event_boundary: Option<f64>,
-) -> Result<(), MeError> {
-    let mut derivative = |time: f64, point: &[f64]| -> Result<Vec<f64>, MeError> {
-        kernel.set_time(MeTime::new(time, event_boundary))?;
-        kernel.set_continuous_states(point)?;
-        let mut out = vec![0.0; point.len()];
-        kernel.continuous_state_derivatives_into(&mut out)?;
-        Ok(out)
-    };
-    let along = |slope: &[f64], fraction: f64| -> Vec<f64> {
-        states
-            .iter()
-            .zip(slope)
-            .map(|(value, rate)| value + fraction * step * rate)
-            .collect()
-    };
-    let k1 = derivative(start, states)?;
-    let k2 = derivative(start + 0.5 * step, &along(&k1, 0.5))?;
-    let k3 = derivative(start + 0.5 * step, &along(&k2, 0.5))?;
-    let k4 = derivative(event_boundary.unwrap_or(start + step), &along(&k3, 1.0))?;
-    for (index, value) in states.iter_mut().enumerate() {
-        *value += step / 6.0 * (k1[index] + 2.0 * k2[index] + 2.0 * k3[index] + k4[index]);
-    }
-    Ok(())
 }

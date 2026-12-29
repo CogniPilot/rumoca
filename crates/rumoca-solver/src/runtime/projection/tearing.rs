@@ -28,18 +28,20 @@
 //! full-coordinate refinement to the block Newton solve, or decline and
 //! restore the incoming point.
 
-use rumoca_eval_solve::linalg::DenseMatrix;
+use rumoca_eval_solve::linalg::{DenseMatrix, residual_entry};
 use rumoca_ir_solve as solve;
 
-use super::converged_correction::Correction;
+use super::block_step::{TrialMotion, halve, propose_from_saved, trial_coordinate};
+use super::converged_correction::ConvergedCorrection;
 use super::scaling::{
-    ScaledNewtonSystem, jacobian_row_scales, model_variable_scale, scaled_correction_converged,
-    scaled_newton_delta, scaled_residual_converged, scaled_residual_norm,
+    ScaledNewtonSystem, jacobian_row_scales, model_variable_scale, scaled_newton_delta,
+    scaled_residual_converged, scaled_residual_norm,
 };
 use super::{
     ImplicitProjectionModel, KernelAnswer, KernelRequest, ProjectionBlockUpdate, RuntimeSolveError,
     TornBlock, implicit_selected_jacobian_v_rows,
 };
+use crate::numerics::scaling as kernels;
 
 use rumoca_eval_solve::projection_policy::{
     TORN_BACKTRACK_STEPS, TORN_OUTER_MAX_ITERS, TORN_SUFFICIENT_DECREASE,
@@ -274,32 +276,38 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
         return Ok(TornStep::Settled);
     }
     // A significant converged correction is applied (`converged_correction`).
-    let correction = Correction::new(delta.as_slice(), variable_scales, tol);
-    let keep = correction.significant();
-    if converged
-        && correction.converged()
-        && recovered_correction_converged(
+    if converged && let Some(correction) = ConvergedCorrection::check(&delta, variable_scales, tol)
+    {
+        let keep = correction.significant();
+        if recovered_correction_converged(
             model,
             &base,
             tearing,
             &jacobian.recovered,
             delta.as_slice(),
             tol,
-        )
-        && causal_correction_converged(model, y, (p, t), tearing, &step, previous_sweep_base, keep)?
-    {
-        return Ok(if keep {
-            TornStep::Corrected
-        } else {
-            TornStep::Settled
-        });
-    }
-    // Reconstructing a sensitive coordinate from a tear displaced by
-    // a few ulps can alternate between inaccurate values indefinitely.
-    // Correct the complete block at this point instead of repeating the
-    // same back-substitution or discarding the Newton progress.
-    if stepped && converged && correction.converged() && !keep && !step.stalled() {
-        return Ok(TornStep::Refine);
+        ) && causal_correction_converged(
+            model,
+            y,
+            (p, t),
+            tearing,
+            &step,
+            previous_sweep_base,
+            keep,
+        )? {
+            return Ok(if keep {
+                TornStep::Corrected
+            } else {
+                TornStep::Settled
+            });
+        }
+        // Reconstructing a sensitive coordinate from a tear displaced by
+        // a few ulps can alternate between inaccurate values indefinitely.
+        // Correct the complete block at this point instead of repeating the
+        // same back-substitution or discarding the Newton progress.
+        if stepped && !keep && !step.stalled() {
+            return Ok(TornStep::Refine);
+        }
     }
     match line_search(model, y, p, t, tearing, step)? {
         Some(next) => Ok(TornStep::Advanced(next, Some(row_scales), base)),
@@ -472,7 +480,7 @@ fn model_torn_tangent(
     for (column, &tear) in tearing.tear_y_indices.iter().enumerate() {
         seed[tear] = 1.0;
         for (index, (step, coefficient)) in steps.iter().zip(&coefficients).enumerate() {
-            let value = -tangent(&seed, step.row)? / coefficient;
+            let value = residual_entry(tangent(&seed, step.row)?, *coefficient);
             seed[step.y_index] = value;
             recovered[column * steps.len() + index] = value;
         }
@@ -544,7 +552,7 @@ fn line_search<M: ImplicitProjectionModel>(
         if let Some(residual) = line_search_step(model, y, p, t, tearing, &step)? {
             return Ok(Some(residual));
         }
-        step.alpha *= 0.5;
+        step.alpha = halve(step.alpha);
         crate::runtime::fallbacks::note_torn_step_halving();
     }
     step.base.restore(tearing, y);
@@ -564,15 +572,29 @@ struct LineSearchStep<'a> {
 }
 
 impl LineSearchStep<'_> {
+    /// Install the whole tear step from its saved origin or none of it.
+    fn apply_tears(
+        &self,
+        tearing: &solve::BlockTearing,
+        y: &mut [f64],
+    ) -> Result<bool, RuntimeSolveError> {
+        let origin = &self.base.values[..self.base.tears];
+        let motion =
+            propose_from_saved(y, &tearing.tear_y_indices, origin, self.alpha, self.delta)?;
+        Ok(!matches!(motion, TrialMotion::NonFinite { .. }))
+    }
+
     fn stalled(&self) -> bool {
         self.delta.iter().enumerate().all(|(tear, &delta)| {
             let current = self.base.tear(tear);
-            current + self.alpha * delta == current
+            let (_, _, changed) = trial_coordinate(current, self.alpha, delta);
+            !changed
         })
     }
 
     fn sufficient_decrease(&self, before: f64, after: f64) -> bool {
-        before.is_finite() && after <= (1.0 - TORN_SUFFICIENT_DECREASE * self.alpha) * before
+        kernels::array_sufficient_decrease(before, after, self.alpha, TORN_SUFFICIENT_DECREASE)
+            .expect("scalar decrease test")
     }
 
     /// Compare both residuals in the same coordinates, using the Jacobian
@@ -600,14 +622,11 @@ fn recovered_correction_converged<M: ImplicitProjectionModel>(
     delta: &[f64],
     tol: f64,
 ) -> bool {
-    tearing
-        .causal_steps
-        .iter()
-        .enumerate()
-        .all(|(row, causal)| {
-            let correction = jacobian.row(row).zip(delta).map(|(a, b)| a * b).sum();
-            let scale = model_variable_scale(model, causal.y_index, base.causal(row));
-            scaled_correction_converged(&[correction], &[scale], tol)
+    jacobian.nrows() == tearing.causal_steps.len()
+        && jacobian.row_products_satisfy(delta, |row, correction| {
+            let nominal = model.variable_scale_for_y_index(tearing.causal_steps[row].y_index);
+            kernels::array_accepts_correction(correction, nominal, base.causal(row), tol)
+                .expect("scalar recovered correction")
         })
 }
 
@@ -625,15 +644,7 @@ fn causal_correction_converged<M: ImplicitProjectionModel>(
     keep: bool,
 ) -> Result<bool, RuntimeSolveError> {
     if tearing.causal_steps.is_empty() {
-        if !keep {
-            return Ok(true);
-        }
-        for (tear, (&index, &direction)) in
-            tearing.tear_y_indices.iter().zip(step.delta).enumerate()
-        {
-            y[index] = step.base.tear(tear) + direction;
-        }
-        return Ok(true);
+        return Ok(!keep || step.apply_tears(tearing, y)?);
     }
     // The preceding sweep already evaluated this finite, converged residual.
     // Only tear and causal coordinates can differ between these two trials.
@@ -650,8 +661,9 @@ fn causal_correction_converged<M: ImplicitProjectionModel>(
             .enumerate()
             .all(|(row, causal)| {
                 let base = step.base.causal(row);
-                let scale = model_variable_scale(model, causal.y_index, base);
-                scaled_correction_converged(&[y[causal.y_index] - base], &[scale], step.tol)
+                let nominal = model.variable_scale_for_y_index(causal.y_index);
+                kernels::array_agrees_with_origin(y[causal.y_index], nominal, base, step.tol)
+                    .expect("scalar causal displacement")
             });
     if !(converged && keep) {
         step.base.restore(tearing, y);
@@ -671,18 +683,9 @@ fn line_search_step<M: ImplicitProjectionModel>(
     tearing: &solve::BlockTearing,
     step: &LineSearchStep<'_>,
 ) -> Result<Option<Vec<f64>>, RuntimeSolveError> {
-    step.base.restore(tearing, y);
-    for (tear, (&tear_index, &direction)) in tearing
-        .tear_y_indices
-        .iter()
-        .zip(step.delta.iter())
-        .enumerate()
-    {
-        let candidate = step.base.tear(tear) + step.alpha * direction;
-        if !candidate.is_finite() {
-            return Ok(None);
-        }
-        y[tear_index] = candidate;
+    step.base.restore_causal(tearing, y);
+    if !step.apply_tears(tearing, y)? {
+        return Ok(None);
     }
     let mut residual = Vec::with_capacity(tearing.residual_rows.len());
     if !model.torn_block_sweep(tearing, y, p, t, &mut residual)? || !all_finite(&residual) {
@@ -739,8 +742,8 @@ impl TornValues {
     fn matches_candidate(&self, step: &LineSearchStep<'_>) -> bool {
         step.delta.iter().enumerate().all(|(index, &delta)| {
             let current = step.base.tear(index);
-            let candidate = current + step.alpha * delta;
-            candidate.is_finite() && candidate.to_bits() == current.to_bits()
+            let (candidate, valid, _) = trial_coordinate(current, step.alpha, delta);
+            valid && candidate.to_bits() == current.to_bits()
         }) && self.values[self.tears..]
             .iter()
             .zip(&step.base.values[step.base.tears..])
@@ -751,6 +754,10 @@ impl TornValues {
         for (&index, &value) in tearing.tear_y_indices.iter().zip(&self.values) {
             y[index] = value;
         }
+        self.restore_causal(tearing, y);
+    }
+
+    fn restore_causal(&self, tearing: &solve::BlockTearing, y: &mut [f64]) {
         for (step, &value) in tearing.causal_steps.iter().zip(&self.values[self.tears..]) {
             y[step.y_index] = value;
         }

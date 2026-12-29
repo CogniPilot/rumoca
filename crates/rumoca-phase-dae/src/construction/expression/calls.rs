@@ -381,40 +381,43 @@ pub(super) fn lower_previous<'dae>(
             operator: "previous",
             span: provenance.span(),
         })?;
-    let clock =
-        symbols
-            .owner_clock
-            .ok_or(dae::DaeConstructionError::MissingPreviousClockOwner {
-                span: provenance.span(),
-            })?;
-    let coordinate = symbols
-        .coordinates
-        .get(name.var_name())
-        .copied()
-        .ok_or_else(|| dae::DaeConstructionError::InvalidVariableRole {
-            name: name.var_name().clone(),
-            span: provenance.span(),
-        })?;
-    let previous = construction.temporal(|temporal| match coordinate {
-        Coordinate::DiscreteReal(variable) => {
+    let base = previous_value(
+        construction,
+        symbols.coordinates,
+        symbols.owner_clock,
+        name.var_name(),
+        provenance,
+    )?;
+    lower_index(construction, symbols, binders, base, subscripts, provenance)
+}
+
+pub(in crate::construction) fn previous_value<'dae>(
+    construction: &mut dae::DaeConstruction<'dae>,
+    coordinates: &HashMap<VarName, Coordinate<'dae>>,
+    clock: Option<dae::ClockId<'dae>>,
+    name: &VarName,
+    provenance: dae::DaeProvenance,
+) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
+    let clock = clock.ok_or(dae::DaeConstructionError::MissingPreviousClockOwner {
+        span: provenance.span(),
+    })?;
+    let previous = construction.temporal(|temporal| match coordinates.get(name).copied() {
+        Some(Coordinate::DiscreteReal(variable)) => {
             temporal.previous_discrete_real(clock, variable, provenance)
         }
-        Coordinate::DiscreteValue(variable) => {
+        Some(Coordinate::DiscreteValue(variable)) => {
             temporal.previous_discrete_value(clock, variable, provenance)
         }
         _ => Err(dae::DaeConstructionError::InvalidVariableRole {
-            name: name.var_name().clone(),
+            name: name.clone(),
             span: provenance.span(),
         }),
     })?;
-    lower_coordinate_reference(
-        construction,
-        symbols,
-        binders,
-        dae::CoordinateInput::Previous(previous),
-        subscripts,
-        provenance,
-    )
+    construction.expressions(|expressions| {
+        expressions
+            .at(provenance)
+            .coordinate(dae::CoordinateInput::Previous(previous))
+    })
 }
 
 /// The sampled value of a clocked value sample, MLS §16.3.

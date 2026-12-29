@@ -99,6 +99,43 @@ fn independent_derivative_pairs_require_no_shortest_path_searches() {
 }
 
 #[test]
+fn disjoint_alternating_paths_share_one_search() {
+    const PAIRS: usize = 128;
+    let rows = (0..PAIRS)
+        .flat_map(|pair| {
+            let first = SignatureEntry {
+                column: 2 * pair,
+                order: 1,
+            };
+            let second = SignatureEntry {
+                column: 2 * pair + 1,
+                order: 1,
+            };
+            [vec![first, second], vec![first]]
+        })
+        .collect::<Vec<_>>();
+    super::assignment::SEARCHES.with(|count| count.set(0));
+    let matching = maximum_weight_matching(&rows, rows.len()).unwrap();
+    let expected = (0..rows.len()).map(|row| Some(row ^ 1)).collect::<Vec<_>>();
+    assert_eq!(matching, expected);
+    super::assignment::SEARCHES.with(|count| assert_eq!(count.get(), 1));
+}
+
+#[test]
+fn shared_predecessor_restarts_search_before_breaking_a_tie() {
+    // Columns 2 and 3 first settle via row 0. Once it takes column 2, row 1
+    // can take column 3. Skipping the shared path would give it column 4.
+    let rows = signature(&[
+        &[0, -1, 0, 0, -1],
+        &[-1, 0, -1, 0, 0],
+        &[0, -1, -1, -1, -1],
+        &[-1, 0, -1, -1, -1],
+    ]);
+    let matching = maximum_weight_matching(&rows, 5).unwrap();
+    assert_eq!(matching, [Some(2), Some(3), Some(0), Some(1)]);
+}
+
+#[test]
 fn weighted_augmentations_can_reassign_directly_matched_columns() {
     // Taking row 0's zero-cost column first must not strand row 1 or discard
     // the maximum-weight objective when an alternating path is required.

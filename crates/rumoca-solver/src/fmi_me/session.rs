@@ -40,6 +40,7 @@ use std::{
 use indexmap::IndexMap;
 
 use super::instance::MeKernelCell;
+pub(super) use host_state::update_discrete_states_to_completion;
 use host_state::{InitializationOutcome, MeHostState, run_fmi_initialization};
 
 pub use error::{MePluginArity, MeSessionError, MeSessionLoss};
@@ -65,6 +66,7 @@ use super::{
     trace::{MeTraceRecorder, TraceObservationRole},
 };
 use crate::{
+    fixed_step::duration,
     runtime::timeout::TimeoutBudget,
     solver::{SimResult, SimTermination, SimVariableMeta},
 };
@@ -656,7 +658,7 @@ impl MeSimulationSession<'_, '_> {
         }
         let now = self.time();
         let roundoff = accepted_step_roundoff(now, 0.0);
-        if yield_time - now < -roundoff {
+        if duration(yield_time, now) > roundoff {
             return Err(MeSessionError::Contract {
                 reason: format!(
                     "advance_to({yield_time}) would move the session backward from t={now}"
@@ -737,7 +739,7 @@ impl MeSimulationSession<'_, '_> {
         self.host.budget.check()?;
         let roundoff = accepted_step_roundoff(observed_time, 0.0);
         if let Some(observation) = cursor.peek()
-            && observation - observed_time < -roundoff
+            && duration(observation, observed_time) > roundoff
         {
             return Err(MeSessionError::Contract {
                 reason: format!(
@@ -760,7 +762,7 @@ impl MeSimulationSession<'_, '_> {
             self.sample_states(yield_time, &mut states)?;
             if cursor
                 .peek()
-                .is_some_and(|observation| observation - yield_time <= roundoff)
+                .is_some_and(|observation| duration(yield_time, observation) <= roundoff)
             {
                 self.host
                     .record_off_point(TraceObservationRole::Nominal, yield_time, &states)?;
@@ -989,26 +991,26 @@ impl MeSimulationSession<'_, '_> {
         let roundoff = accepted_step_roundoff(now, 0.0);
 
         if let Some(event) = self.host.next_event_time {
-            if event - now < -roundoff {
+            if duration(event, now) > roundoff {
                 return Err(MeSessionError::Contract {
                     reason: format!("the cached next event {event} lies behind t={now}"),
                 });
             }
-            if event - now <= roundoff {
+            if duration(now, event) <= roundoff {
                 self.process_event_boundary(MeEventCause::TimeEvent, event)?;
                 return Ok(LoopStep::Continue);
             }
         }
 
         if let Some(observation) = cursor.peek() {
-            if observation - now < -roundoff {
+            if duration(observation, now) > roundoff {
                 return Err(MeSessionError::Contract {
                     reason: format!(
                         "the output schedule still requests t={observation} behind t={now}"
                     ),
                 });
             }
-            if observation - now <= roundoff {
+            if duration(now, observation) <= roundoff {
                 self.materialize_reached_observation(now)?;
                 cursor.advance();
                 return Ok(LoopStep::Continue);
@@ -1016,7 +1018,7 @@ impl MeSimulationSession<'_, '_> {
         }
 
         if let Some(stop) = self.host.options.stop_time()
-            && stop - now <= roundoff
+            && duration(now, stop) <= roundoff
         {
             // A batch owns Terminate after the last observation. An importer
             // owns it after reading the final communication point.
@@ -1025,7 +1027,7 @@ impl MeSimulationSession<'_, '_> {
             }
             return Ok(LoopStep::Finished(MeAdvanceOutcome::ReachedStop));
         }
-        if yield_time - now <= roundoff {
+        if duration(now, yield_time) <= roundoff {
             return Ok(LoopStep::Finished(MeAdvanceOutcome::Yielded));
         }
         Ok(LoopStep::Advance)
@@ -1138,11 +1140,11 @@ impl MeSimulationSession<'_, '_> {
             .host
             .options
             .stop_time()
-            .filter(|stop| *stop - now > roundoff);
+            .filter(|stop| duration(now, *stop) > roundoff);
         if let Some(event) = self
             .host
             .next_event_time
-            .filter(|event| *event - now > roundoff)
+            .filter(|event| duration(now, *event) > roundoff)
         {
             hard_stop = Some(hard_stop.map_or(event, |stop| stop.min(event)));
         }
@@ -1150,7 +1152,7 @@ impl MeSimulationSession<'_, '_> {
         let latest = reachable_bound(now, hard_stop, yield_time, max_step_duration);
         let observation = cursor
             .peek()
-            .filter(|time| *time - now > roundoff && *time - latest <= roundoff);
+            .filter(|time| duration(now, *time) > roundoff && duration(latest, *time) <= roundoff);
         Ok(MeAdvanceRequest::new(
             self.host.checked_point()?,
             hard_stop,
@@ -1258,7 +1260,7 @@ impl MeSimulationSession<'_, '_> {
                 application.application().time(),
                 event_time,
                 start,
-                step.accepted().time() - start,
+                duration(start, step.accepted().time()),
             ))
     }
 

@@ -49,7 +49,12 @@ fn rk45_integrator(
         }
         .into());
     }
-    Ok(rumoca_solver_rk45::model_exchange_integrator_with_observation(setup, observation))
+    Ok(
+        rumoca_solver::fmi_me::embedded::model_exchange_integrator_with_observation(
+            setup,
+            observation,
+        ),
+    )
 }
 
 #[cfg(feature = "solver-velimplicit")]
@@ -75,7 +80,7 @@ fn velimplicit_integrator(
 ) -> Result<Box<dyn rumoca_solver::fmi_me::MeIntegratorBackend + 'static>, SimError> {
     let config = match options {
         crate::backend_options::ValidatedOptions::Defaults => {
-            rumoca_solver_velimplicit::VelImplicitConfig::default()
+            rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig::default()
         }
         crate::backend_options::ValidatedOptions::VelImplicit(config) => config,
         _ => {
@@ -88,9 +93,7 @@ fn velimplicit_integrator(
     if let Some(observation) = observation {
         observation.unavailable();
     }
-    Ok(rumoca_solver_velimplicit::model_exchange_integrator(
-        setup, config,
-    ))
+    Ok(rumoca_solver::fixed_step::linearly_implicit::model_exchange_integrator(setup, config))
 }
 
 const FIXED_STEP_INSTANCE_NAME: &str = "fixed-step";
@@ -113,7 +116,7 @@ fn fixed_step_integrator(
 ) -> Result<Box<dyn rumoca_solver::fmi_me::MeIntegratorBackend + 'static>, SimError> {
     let config = match options {
         crate::backend_options::ValidatedOptions::Defaults => {
-            rumoca_solver_rk45::FixedStepConfig::default()
+            rumoca_solver::fixed_step::FixedStepConfig::default()
         }
         crate::backend_options::ValidatedOptions::FixedStep(config) => config,
         _ => {
@@ -126,7 +129,9 @@ fn fixed_step_integrator(
     if let Some(observation) = observation {
         observation.unavailable();
     }
-    Ok(rumoca_solver_rk45::fixed_step_integrator(setup, config)?)
+    Ok(rumoca_solver::fixed_step::fixed_step_integrator(
+        setup, config,
+    )?)
 }
 
 pub use simulate as simulate_dae;

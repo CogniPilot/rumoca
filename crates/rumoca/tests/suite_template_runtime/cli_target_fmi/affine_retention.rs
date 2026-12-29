@@ -282,9 +282,9 @@ int main(void) {
         0.0, -2.0, 4.0, 1.5, 0.0,
         0.0, 0.0, 1.0, -3.0, 2.0,
         0.0, 0.0, 0.0, 0.5, 1.0 };
-    double lu[N * N]; size_t ipiv[N], columns[N], lists[2 * (N + 1) + N * (N - 1)], zeros[N];
+    double lu[N * N]; size_t ipiv[N], entries[N * N + 6 * N + 1], lists[2 * N + 1 + N * (N - 1)], zeros[N];
     for (size_t i = 0; i < N * N; ++i) lu[i] = a[i];
-    rmc_lu(lu, N, ipiv, columns);
+    if (!rmc_lu(lu, N, ipiv, entries, sizeof entries / sizeof *entries)) return 1;
     rmc_lu_lists(lu, N, lists);
     const double values[VALUES] = { -0.0, 0.0, -1.5, 2.0, INFINITY, NAN };
     unsigned cases = 1; for (size_t i = 0; i < N; ++i) cases *= VALUES;
@@ -302,6 +302,37 @@ int main(void) {
     let work = tempdir().expect("listed solve work directory");
     let output = run_driver(work.path(), &headers, &compiled, model, driver, &[]);
     assert_eq!(output.trim(), "0");
+}
+
+#[test]
+fn generated_matrix_procedures_share_the_projection_arena() {
+    let Some(headers) = fmi3_headers() else {
+        return;
+    };
+    let model = "RetainedConstantChain";
+    let compiled = compile(model, &chain(model, 12, "1.0"));
+    let driver = r#"#include "model.c"
+#include <stdio.h>
+int main(void) {
+    static ModelInstance m;
+    size_t pivot[2];
+    double lu[] = {DBL_MIN / 8,0,DBL_MIN / 16,1}, b[] = {DBL_MIN / 8,1};
+    if (!rmc_lu(lu, 2, pivot, m.rmc_s, RMC_SWORK) || !rmc_lu_solve(lu, 2, pivot, b)) return 1;
+    if (b[0] != 1 || b[1] != 1) return 2;
+    const double a[] = {1,1,1,1}, right[] = {2,2};
+    double x[3];
+    if (rmc_svd_solve(&m, a, 2, right, 1e-12, x)) return 3;
+    if (!(fabs(x[0]-1) < 1e-12 && fabs(x[1]-1) < 1e-12)) return 4;
+    const double wide[] = {1,0,1,0,1,0}, rhs[] = {4,3};
+    if (rmc_svd_solve_rect(&m, wide, 2, 3, rhs, 1e-12, x)) return 5;
+    if (!(fabs(x[0]-2) < 1e-12 && fabs(x[1]-3) < 1e-12 && fabs(x[2]-2) < 1e-12)) return 6;
+    if (m.rmc_dtop || m.rmc_stop) return 7;
+    puts("ok");
+}
+"#;
+    let work = tempdir().expect("projection arena work directory");
+    let output = run_driver(work.path(), &headers, &compiled, model, driver, &[]);
+    assert_eq!(output.trim(), "ok");
 }
 
 #[test]

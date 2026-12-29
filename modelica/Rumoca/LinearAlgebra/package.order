@@ -7,11 +7,14 @@ quadraticFormDerivative
 contractionResidual
 FusedProducts
 ColumnCholesky
+StructuralRank
 ColumnLU
 reduceAugmented
 ColumnOperations
+GMRES
 ColumnQR
 ColumnScaling
+NewtonScaling
 ColumnBasis
 ThinSVD
 LU2

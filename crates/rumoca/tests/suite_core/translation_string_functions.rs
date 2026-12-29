@@ -7,6 +7,7 @@
 //! constant bound to their result is the value the C source gives.
 
 use rumoca::Compiler;
+use rumoca_core::{Expression, Statement};
 use rumoca_sim::{SimOptions, simulate_dae};
 
 const PACKAGE: &str = r#"
@@ -211,6 +212,28 @@ package Lib
     first := firstBit(row);
     assert(first==Bit.On, "unexpected bit");
   end InitialBit;
+  model Packet
+    parameter String format;
+    parameter Integer value=5;
+    Integer bytes[2];
+  algorithm
+    when initial() then
+      bytes := if "v"+format == "v4" then {4,value} else {7,2*value};
+    end when;
+  end Packet;
+  model Packets
+    Packet first(format="4");
+    Packet second(format="7");
+    Real y=1000*first.bytes[1]+100*first.bytes[2]+10*second.bytes[1]+second.bytes[2];
+  end Packets;
+  model InitialFormat
+    parameter String format="4";
+    parameter Integer value=7;
+    parameter Integer tag(fixed=false);
+    Real y = tag*time;
+  initial algorithm
+    tag := if format == "4" then value else 0;
+  end InitialFormat;
 end Lib;
 "#;
 
@@ -278,6 +301,81 @@ fn decoded_array_elements_retain_their_declared_enumeration() {
 #[test]
 fn initial_algorithm_can_decode_a_fixed_string_into_an_enumeration() {
     assert_eq!(last("Lib.InitialBit", "y"), 7.0);
+}
+
+#[test]
+fn an_event_uses_each_instances_fixed_string_and_keeps_the_payload_tunable() {
+    assert_eq!(last("Lib.Packets", "y"), 4580.);
+    assert_eq!(
+        last_with_parameters(
+            "Lib.Packets",
+            "y",
+            vec![("first.value".into(), 2.), ("second.value".into(), 3.)],
+        ),
+        4276.
+    );
+}
+
+#[test]
+fn a_fixed_string_in_an_initial_algorithm_leaves_a_numeric_input_tunable() {
+    assert_eq!(last("Lib.InitialFormat", "y"), 7.);
+    assert_eq!(
+        last_with_parameters("Lib.InitialFormat", "y", vec![("value".into(), 2.)]),
+        2.
+    );
+}
+
+#[test]
+fn an_event_keeps_unproven_strings_and_translation_only_calls_symbolic() {
+    for (condition, is_call) in [
+        (r#"version == "4""#, false),
+        ("length(fixedName) == 1", true),
+    ] {
+        let source = format!(
+            r#"
+model Probe
+  pure function length
+    input String text;
+    output Integer count;
+    external "C" count = ModelicaStrings_length(text);
+  end length;
+  parameter String fixedName = "4";
+  parameter Boolean legacy = true;
+  parameter String version = if legacy then fixedName else "7";
+  Integer code;
+algorithm
+  when initial() then
+    code := if {condition} then 4 else 7;
+  end when;
+end Probe;
+"#
+        );
+        let mut session = rumoca_compile::Session::default();
+        session.add_document("Probe.mo", &source).unwrap();
+        let flat = session
+            .compile_model_flat_strict_reachable_uncached_with_recovery("Probe")
+            .unwrap();
+        let [Statement::When { blocks, .. }] = flat.algorithms[0].statements.as_slice() else {
+            panic!("the event remains an algorithm");
+        };
+        let Statement::Assignment {
+            value: Expression::If { branches, .. },
+            ..
+        } = &blocks[0].stmts[0]
+        else {
+            panic!("the event choice remains open for {condition}");
+        };
+        let Expression::Binary { lhs, .. } = &branches[0].0 else {
+            panic!("the comparison remains open for {condition}");
+        };
+        if is_call {
+            assert!(matches!(lhs.as_ref(), Expression::FunctionCall { .. }));
+        } else {
+            assert!(
+                matches!(lhs.as_ref(), Expression::VarRef { name, .. } if name.as_str() == "version")
+            );
+        }
+    }
 }
 
 #[test]

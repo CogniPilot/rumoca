@@ -249,7 +249,7 @@ impl DifferentiationFacts {
         expression: dae::ExprId<'dae>,
         context: &FunctionCallContext<'dae>,
     ) -> bool {
-        expression_is_zero_in(self, view, expression, context)
+        MaterializedAnchors::new(self).expression_is_zero(view, expression, context)
     }
 
     /// The facts of one algebraic.
@@ -337,72 +337,16 @@ impl<'facts> AlgebraicFacts<'facts> {
         view: dae::DaeView<'dae>,
         algebraic: dae::AlgebraicId<'dae>,
     ) -> Option<dae::ExprId<'dae>> {
-        self.facts
-            .equalities
-            .value_anchor_of(self.algebraic)
-            .and_then(|(anchor, _)| self.facts.equalities.payload_anchor_expression(anchor))
-            .and_then(|anchor| view.expression_id(anchor as usize))
-            .or_else(|| self.definition(view, algebraic))
+        #[cfg(test)]
+        ZERO_PROOFS.with(|count| count.set(count.get() + 1));
+        self.value_definition(view, algebraic)
+            .map(|(value, _)| value)
     }
 }
 
-/// Whether `expression` is exactly zero through the facts `facts` gives.
-pub(super) fn expression_is_zero_in<'dae, F: FactSlots + ?Sized>(
-    facts: &F,
-    view: dae::DaeView<'dae>,
-    expression: dae::ExprId<'dae>,
-    context: &FunctionCallContext<'dae>,
-) -> bool {
-    let scoped_context = context.scoped_to_expression(view, expression);
-    let context = &scoped_context;
-    if let Some(branch) = context.selected_branch(view, expression) {
-        return expression_is_zero_in(facts, view, branch, context);
-    }
-    if let Some(element) = projected_element(view, facts, expression) {
-        return expression_is_zero_in(facts, view, element, context);
-    }
-    if let Some((result, nested)) = context.call_result(view, expression) {
-        return expression_is_zero_in(facts, view, result, &nested);
-    }
-    let Some(node) = view.expression(expression) else {
-        return false;
-    };
-    match node.operation() {
-        dae::ExpressionOperation::Literal(
-            dae::DaeLiteral::Real(0.0) | dae::DaeLiteral::Integer(0),
-        )
-        | dae::ExpressionOperation::Builtin {
-            builtin: dae::PureBuiltin::Zeros,
-            ..
-        } => true,
-        dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(parameter)) => {
-            context
-                .parameter_argument(parameter)
-                .is_some_and(|argument| expression_is_zero_in(facts, view, argument, context))
-        }
-        dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(algebraic)) => facts
-            .algebraic(algebraic.index())
-            .zero_test_value(view, algebraic)
-            .is_some_and(|definition| expression_is_zero_in(facts, view, definition, context)),
-        dae::ExpressionOperation::Unary {
-            operator: dae::UnaryOperator::Plus | dae::UnaryOperator::Negate,
-            operand,
-        } => expression_is_zero_in(facts, view, operand, context),
-        dae::ExpressionOperation::Binary {
-            operator: dae::BinaryOperator::Multiply,
-            lhs,
-            rhs,
-        } => {
-            expression_is_zero_in(facts, view, lhs, context)
-                || expression_is_zero_in(facts, view, rhs, context)
-        }
-        dae::ExpressionOperation::Field { base, field } => context
-            .projected_field(view, base, field)
-            .is_some_and(|(projected, projected_context)| {
-                expression_is_zero_in(facts, view, projected, &projected_context)
-            }),
-        _ => false,
-    }
+#[cfg(test)]
+thread_local! {
+    pub(super) static ZERO_PROOFS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Fill every empty slot `proposed` proves; returns the ordinals filled.

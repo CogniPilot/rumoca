@@ -110,3 +110,36 @@ fn an_assertion_reading_outside_the_stopped_row_is_not_asked() {
         "an assertion reading outside the stopped row is not asked: {error}"
     );
 }
+
+/// The bounds of a Real parameter are inclusive and checked against its
+/// initialization solution, even if its start is outside them (MLS §4.9.1).
+#[test]
+fn unfixed_real_parameter_obeys_its_declared_limits() {
+    for (value, limit) in [
+        (-1, Some("p.min")),
+        (0, None),
+        (3, None),
+        (4, Some("p.max")),
+    ] {
+        let source = format!(
+            "model Limits
+               type Bounded = Real(min=0);
+               parameter Real ceiling=3;
+               parameter Bounded p(max=ceiling, start=-1, fixed=false);
+               Real y=p;
+             initial equation
+               p={value};
+             end Limits;"
+        );
+        let result = simulate("Limits", &source);
+        if let Some(limit) = limit {
+            let error = result.expect_err("parameter outside the declared limits");
+            assert!(
+                error.contains("Variable value out of limit") && error.contains(limit),
+                "{error}"
+            );
+        } else {
+            result.unwrap_or_else(|error| panic!("p={value} is admissible: {error}"));
+        }
+    }
+}

@@ -263,6 +263,7 @@ fn builtin_template_targets_render_or_are_explicit_readiness_zero_manifests() {
         coverage.support_partials,
         vec![
             "base-modelica:functions.jinja".to_string(),
+            "c-ode:library_functions.c.jinja".to_string(),
             "cuda-ode:cooperative_factor.cu.jinja".to_string(),
             "cuda-ode:device_support.cu.jinja".to_string(),
             "cuda-ode:map_dispatch.json.jinja".to_string(),
@@ -280,6 +281,7 @@ fn builtin_template_targets_render_or_are_explicit_readiness_zero_manifests() {
             "fmi3:scalar_events.jinja".to_string(),
             "fmi3:scalar_kernel.jinja".to_string(),
             "fmi3:state_serialization.jinja".to_string(),
+            "fmi3:step_math.jinja".to_string(),
             "fmi3:total_tangent.jinja".to_string(),
             "fmi3:typed_arithmetic.jinja".to_string(),
             "fmi3:typed_functions.jinja".to_string(),
@@ -944,6 +946,7 @@ fn shared_template_names_are_globally_unique_and_target_owned() {
         vec![
             "algorithm-code-manifest.jinja <- galec/manifest.xml.jinja".to_string(),
             "algorithm-code-source.jinja <- galec/model.alg.jinja".to_string(),
+            "c-library-functions.jinja <- c-ode/library_functions.c.jinja".to_string(),
             "cuda-cooperative-factor.cu.jinja <- cuda-ode/cooperative_factor.cu.jinja".to_string(),
             "cuda-device-support.cu.jinja <- cuda-ode/device_support.cu.jinja".to_string(),
             "cuda-map-dispatch.json.jinja <- cuda-ode/map_dispatch.json.jinja".to_string(),
@@ -962,6 +965,7 @@ fn shared_template_names_are_globally_unique_and_target_owned() {
             "fmi-rank-update.c.jinja <- fmi3/rank_update.c.jinja".to_string(),
             "fmi-scalar-events.jinja <- fmi3/scalar_events.jinja".to_string(),
             "fmi-state-serialization.jinja <- fmi3/state_serialization.jinja".to_string(),
+            "fmi-step-math.jinja <- fmi3/step_math.jinja".to_string(),
             "fmi-total-tangent.jinja <- fmi3/total_tangent.jinja".to_string(),
             "fmi-typed-arithmetic.jinja <- fmi3/typed_arithmetic.jinja".to_string(),
             "fmi-typed-functions.jinja <- fmi3/typed_functions.jinja".to_string(),

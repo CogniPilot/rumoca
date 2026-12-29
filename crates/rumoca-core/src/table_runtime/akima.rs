@@ -1,7 +1,7 @@
 //! Native Akima interpolation shared by table reads and nominal state selection.
 
 use super::{
-    ExternalTableData, TableLookupResult, TableRuntimeError, lookup_external_table,
+    ExternalTableData, TableLookupResult, TablePosition, TableRuntimeError, lookup_external_table,
     selected_table_column, table_col_index, table_row_value, table_row_x,
 };
 
@@ -18,17 +18,13 @@ impl Interval {
         (3.0 * c0 * v + 2.0 * c1) * v + c2
     }
 
-    fn evaluate(self, x: f64, preserve_slope: bool) -> TableLookupResult {
+    fn evaluate(self, x: f64) -> TableLookupResult {
         let [y, c2, c1, c0] = self.coefficients;
         let v = x - self.origin;
         TableLookupResult {
             value: y + ((c0 * v + c1) * v + c2) * v,
-            slope: if preserve_slope { self.slope(v) } else { 0.0 },
-            curvature: if preserve_slope {
-                6.0 * c0 * v + 2.0 * c1
-            } else {
-                0.0
-            },
+            slope: self.slope(v),
+            curvature: 6.0 * c0 * v + 2.0 * c1,
         }
     }
 
@@ -129,33 +125,29 @@ impl Column {
 /// returned slope is that cubic's analytic derivative so the solver Jacobian
 /// stays consistent with the value.
 ///
-/// Out-of-range abscissae follow the same rules as the C runtime: under
-/// `LastTwoPoints` the boundary tangent is continued (a line through the
-/// boundary knot with the Akima boundary slope), and under a holding mode the
-/// boundary knot value is held with a zero slope.
+/// The caller handles constant exterior values. Under `LastTwoPoints`
+/// continue the boundary tangent with the Akima boundary slope.
 pub(super) fn evaluate(
     table: &ExternalTableData,
     output_col: usize,
-    x: f64,
+    position: &TablePosition,
     segment: usize,
-    out_of_range: bool,
-    preserve_slope: bool,
 ) -> Result<TableLookupResult, TableRuntimeError> {
     let column = Column::read(table, output_col)?;
-    if out_of_range && preserve_slope {
-        let tangent = if x < column.xs[0] {
+    if position.outside {
+        let tangent = if position.row == 0 {
             column.left()
         } else {
             column.right()
         };
         let [y, slope, ..] = tangent.coefficients;
         return Ok(TableLookupResult {
-            value: y + slope * (x - tangent.origin),
+            value: y + slope * (position.x - tangent.origin),
             curvature: 0.0,
             slope,
         });
     }
-    Ok(column.segment(segment).evaluate(x, preserve_slope))
+    Ok(column.segment(segment).evaluate(position.x))
 }
 
 /// The Akima first-order derivative at every knot of one table column.

@@ -12,7 +12,7 @@ use std::cell::{OnceCell, RefCell};
 
 use super::sparse_newton::{TornDirections, admitted_elimination};
 use super::*;
-use rumoca_eval_solve::linalg::DenseLu;
+use rumoca_eval_solve::linalg::{DenseLu, add_entry, scale_entry};
 use rumoca_eval_solve::tensor_policy::{LinearSolveKernel, select_linear_solve_kernel};
 
 mod kernel;
@@ -436,7 +436,7 @@ impl<M: ImplicitProjectionModel> DirectionPoint<'_, M> {
             rhs.as_mut_slice(),
         )?;
         let linearization = model.algebraic_seed_linearization(block_index, block, y, args)?;
-        rhs.iter_mut().for_each(|v| *v = -*v);
+        rhs.iter_mut().for_each(|v| *v = scale_entry(-1.0, *v));
         if !linearization.solve_into(rhs, solution) {
             let failure = match (self.singular_mode)(block, args.parameters) {
                 Some((unknowns, mode)) => RuntimeSolveError::SingularActiveMode { unknowns, mode },
@@ -595,7 +595,7 @@ fn refine_direction<M: ImplicitProjectionModel>(
                 .iter_mut()
                 .zip(linearization.jacobian.mul_vector(&values))
             {
-                *value += update;
+                *value = add_entry(*value, update);
             }
             base
         }
@@ -617,7 +617,7 @@ fn refine_direction<M: ImplicitProjectionModel>(
                 )?;
                 inputs[index] = 0.0;
                 for (value, update) in base.iter_mut().zip(&column) {
-                    *value += update;
+                    *value = add_entry(*value, *update);
                 }
             }
             base
@@ -627,7 +627,9 @@ fn refine_direction<M: ImplicitProjectionModel>(
         return Ok(());
     }
     let mut correction = values;
-    residual.iter_mut().for_each(|entry| *entry = -*entry);
+    residual
+        .iter_mut()
+        .for_each(|entry| *entry = scale_entry(-1.0, *entry));
     if !linearization.solve_into(&residual, &mut correction) {
         return Err(RuntimeSolveError::DirectionalDerivativeUnavailable {
             reason: "algebraic projection sensitivity matrix is singular during refinement".into(),

@@ -31,24 +31,34 @@ use rumoca_ir_solve as solve;
 
 use super::fallbacks::ProjectionFallback;
 use super::solve_ops::RuntimeSolveError;
+use crate::numerics::{scaled_tolerance, scaling as scaling_math};
 pub(crate) use block_jacobian::BlockJacobian;
+#[cfg(test)]
+use block_step::algebraic_step_at_resolution;
 use block_step::{
-    algebraic_step_at_resolution, block_values, block_values_changed, next_scaled_backtrack,
-    restore_block_values,
+    BlockTrial, TrialMotion, block_values_changed, next_scaled_backtrack, restore_block_values,
 };
-use converged_correction::Correction;
+pub(super) use block_step::{halve, trial_coordinate, trial_progress};
+use converged_correction::ConvergedCorrection;
+#[cfg(test)]
+use initial::project_initial_block;
+use initial::*;
+pub(crate) use initial::{
+    InitialHomotopySystem, project_initial_variables_with_homotopy,
+    project_initial_variables_with_plan,
+};
 use initial_diagnostics::initial_projection_error;
 pub(crate) use initial_directions::{InitialDirections, InitialProductSink};
 use scaling::{
     OriginRowScales, algebraic_block_measures, algebraic_block_scales, algebraic_plan_row_scales,
     fallback_targets, initial_block_coordinate_scales, initial_block_row_scales,
-    initial_residual_scales, jacobian_row_scales, model_variable_scale,
-    origin_bounded_residual_converged, scaled_residual_converged, scaled_residual_norm,
-    scaled_tolerance,
+    initial_residual_scales, model_variable_scale, origin_bounded_residual_converged,
+    scaled_residual_converged,
 };
 pub(crate) use scaling::{ScaledNewtonSystem, scaled_newton_delta, scaled_newton_delta_with_cache};
+pub(super) use scaling::{jacobian_row_scales, scaled_residual_norm, valid_variable_scale};
 pub(crate) use scaling::{scaled_newton_delta_issued_torn, scaled_newton_delta_with_tearing};
-use singleton::{SingletonAssignmentStep, initial_row_target_name, singleton_assignment_improves};
+use singleton::{initial_row_target_name, singleton_assignment};
 pub(crate) use sparse_newton::SparseNewtonCache;
 use step_limit::StepLimit;
 
@@ -558,6 +568,12 @@ pub(crate) trait AlgebraicProjectionModel: ImplicitProjectionModel {
 
     fn steady_state_projection(&self) -> Option<&SteadyStateProjection> {
         None
+    }
+
+    /// Whether this block solves a parameter together with other unknowns
+    /// and thus takes its branch from their initialization guesses.
+    fn coupled_parameter_block(&self, _indices: &[usize]) -> bool {
+        false
     }
 
     /// Whether a successful block scale measurement may be used for the
@@ -1094,9 +1110,10 @@ fn project_algebraic_residual_block<M: ImplicitProjectionModel>(
             settled: false,
         });
     };
-    let correction = Correction::new(delta.as_slice(), &variable_scales, tol);
-    if residual_converged && correction.converged() {
-        return Ok(correction.apply(y, block, changed));
+    if residual_converged
+        && let Some(correction) = ConvergedCorrection::check(&delta, &variable_scales, tol)
+    {
+        return correction.apply(y, block, changed);
     }
 
     let update = accept_algebraic_block_delta(
@@ -1291,7 +1308,7 @@ fn try_seed_algebraic_target<M: ImplicitProjectionModel>(
             value,
             context.tolerance,
         );
-        after.is_finite() && after.abs() <= row_tol
+        after.is_finite() && scaling_math::array_within_limit(after, row_tol) == Some(true)
     });
     if accepted {
         return Ok(Some(previous != value));
@@ -1355,21 +1372,15 @@ fn project_algebraic_singleton_assignment<M: ImplicitProjectionModel>(
     if let Some(after) = after.filter(|after| after.is_finite()) {
         let (row_tol, variable_tol) =
             assignment_tolerances(model, *y_index, before, after, previous, value, tol);
-        if singleton_assignment_improves(SingletonAssignmentStep {
-            before,
-            after,
-            step: previous - value,
-            row_tol,
-            variable_tol,
-        }) {
+        if let Some(mut update) =
+            singleton_assignment(before, after, previous, value, row_tol, variable_tol, true)
+        {
             // An accepted exact assignment is semantic progress even when its
             // coordinate delta is below the solver tolerance. Downstream rows
             // may amplify that small coordinate, so suppressing `changed`
             // would let the outer sweep stop with a stale dependent value.
-            return Ok(Some(ProjectionBlockUpdate {
-                changed: previous != value,
-                settled: after.abs() <= row_tol,
-            }));
+            update.changed = previous != value;
+            return Ok(Some(update));
         }
     }
     y[*y_index] = previous;
@@ -1393,23 +1404,15 @@ fn assignment_tolerances<M: ImplicitProjectionModel + ?Sized>(
     value: f64,
     tol: f64,
 ) -> (f64, f64) {
-    let variable_scale = model_variable_scale(model, y_index, previous.abs().max(value.abs()));
-    let step = (previous - value).abs();
-    let residual_change = (before - after).abs();
-    let row_scale = if step.is_finite() && step > 0.0 && residual_change.is_finite() {
-        let scale = residual_change / step * variable_scale;
-        if scale.is_finite() && scale > 0.0 {
-            scale
-        } else {
-            variable_scale
-        }
-    } else {
-        variable_scale
-    };
-    (
-        scaled_tolerance(tol, row_scale),
-        scaled_tolerance(tol, variable_scale),
+    scaling_math::array_assignment_limits(
+        model.variable_scale_for_y_index(y_index),
+        previous,
+        value,
+        before,
+        after,
+        tol,
     )
+    .expect("scalar assignment scales")
 }
 
 struct AlgebraicBlockDeltaContext<'a, M> {
@@ -1440,75 +1443,37 @@ fn accept_algebraic_block_delta<M: ImplicitProjectionModel>(
         variable_scales,
         step_limit,
     } = context;
-    let snapshot = block_values(y, &block.y_indices);
     if !before.is_finite() {
         return Ok(ProjectionBlockUpdate {
             changed: false,
             settled: false,
         });
     }
-    let mut alpha = step_limit.initial_alpha(y, &block.y_indices, delta, variable_scales);
-    loop {
-        restore_block_values(y, &block.y_indices, &snapshot);
-        let mut changed = false;
-        let mut step_at_resolution = true;
-        for (y_idx, value) in block.y_indices.iter().copied().zip(delta.iter().copied()) {
-            let step = alpha * value;
-            if !step.is_finite() {
-                restore_block_values(y, &block.y_indices, &snapshot);
-                return Ok(ProjectionBlockUpdate {
-                    changed: false,
-                    settled: false,
-                });
-            }
-            let Some(slot) = y.get_mut(y_idx) else {
-                restore_block_values(y, &block.y_indices, &snapshot);
-                return Err(RuntimeSolveError::solve_ir(format!(
-                    "algebraic projection references y index {y_idx}, but the model has only {} variables",
-                    y.len()
-                )));
-            };
-            let candidate = *slot + step;
-            if !candidate.is_finite() {
-                restore_block_values(y, &block.y_indices, &snapshot);
-                return Ok(ProjectionBlockUpdate {
-                    changed: false,
-                    settled: false,
-                });
-            }
-            changed |= candidate != *slot;
-            step_at_resolution &= algebraic_step_at_resolution(*slot, candidate);
-            *slot = candidate;
-        }
-        if !changed {
-            restore_block_values(y, &block.y_indices, &snapshot);
-            return Ok(ProjectionBlockUpdate {
-                changed: false,
-                settled: false,
-            });
-        }
-        // A failed evaluation of the trial leaves the block as it was.
-        let after = match algebraic_selected_residual_norm(
+    let mut trial = BlockTrial::new(y, &block.y_indices, "algebraic")?;
+    let mut alpha = step_limit
+        .initial_alpha(trial.origin(), delta, variable_scales)
+        .ok_or_else(|| RuntimeSolveError::solve_ir("incompatible algebraic step dimensions"))?;
+    while let TrialMotion::Moved {
+        point,
+        at_resolution,
+    } = trial.propose(alpha, delta)?
+    {
+        let after = algebraic_selected_residual_norm(
             model,
-            y,
+            point,
             parameters,
             time,
             &block.rows,
             row_scales,
-        ) {
-            Ok(after) => after,
-            Err(error) => {
-                restore_block_values(y, &block.y_indices, &snapshot);
-                return Err(error);
-            }
-        };
-        if after.is_finite() && (after <= tolerance || (!step_at_resolution && after < before)) {
+        )?;
+        if after.is_finite() && (after <= tolerance || (!at_resolution && after < before)) {
+            trial.commit();
             return Ok(ProjectionBlockUpdate {
                 changed: true,
                 settled: after <= tolerance,
             });
         }
-        if step_at_resolution {
+        if at_resolution {
             break;
         }
         let Some(next_alpha) = next_scaled_backtrack(alpha, delta, variable_scales, tolerance)
@@ -1517,7 +1482,6 @@ fn accept_algebraic_block_delta<M: ImplicitProjectionModel>(
         };
         alpha = next_alpha;
     }
-    restore_block_values(y, &block.y_indices, &snapshot);
     Ok(ProjectionBlockUpdate {
         changed: false,
         settled: false,
@@ -1770,6 +1734,10 @@ impl<M: AlgebraicProjectionModel> AlgebraicProjectionModel
         self.model.eval_initial_residual(y, p, t, rows, out)
     }
 
+    fn coupled_parameter_block(&self, indices: &[usize]) -> bool {
+        indices.len() > 1 && indices.iter().any(|&index| index >= self.y_len)
+    }
+
     fn initial_scales_repeatable(&self) -> bool {
         self.model.initial_scales_repeatable()
     }
@@ -1850,14 +1818,6 @@ impl<M: AlgebraicProjectionModel> AlgebraicProjectionModel
     }
 }
 
-#[cfg(test)]
-use initial::project_initial_block;
-use initial::*;
-pub(crate) use initial::{
-    InitialHomotopySystem, project_initial_variables_with_homotopy,
-    project_initial_variables_with_plan,
-};
-
 /// The typed ES016 failure when an unsettled row belongs to a block that a
 /// `noEvent` relation switches on its own unknowns (SPEC_0044 ME-EVENT-008):
 /// that block's projection ended at a fold of the relation.
@@ -1875,7 +1835,7 @@ fn unlocalizable_fold(
         .iter()
         .zip(residual.iter().zip(row_scales))
         .filter(|(_, (value, scale))| {
-            !value.is_finite() || value.abs() > scaled_tolerance(args.tolerance, **scale)
+            scaling_math::array_accepts(**value, **scale, args.tolerance) != Some(true)
         })
         .map(|(row, _)| *row)
         .collect::<std::collections::BTreeSet<_>>();

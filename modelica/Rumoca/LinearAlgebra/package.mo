@@ -11,6 +11,7 @@ Use matrix products and solves instead of forming explicit inverses.</p>
 <tr><td>Products with specified rounding order</td><td><a href=\"modelica://Rumoca.LinearAlgebra.FusedProducts\">FusedProducts</a></td></tr>
 <tr><td>Fused Cholesky and repeated triangular solves</td><td><a href=\"modelica://Rumoca.LinearAlgebra.ColumnCholesky\">ColumnCholesky</a></td></tr>
 <tr><td>Column-wise partial pivoting and repeated vector solves</td><td><a href=\"modelica://Rumoca.LinearAlgebra.ColumnLU\">ColumnLU</a></td></tr>
+<tr><td>Check for a nonzero permutation of a square matrix</td><td><a href=\"modelica://Rumoca.LinearAlgebra.StructuralRank\">StructuralRank</a></td></tr>
 <tr><td>Row reduction of an augmented system</td><td><a href=\"modelica://Rumoca.LinearAlgebra.reduceAugmented\">reduceAugmented</a></td></tr>
 <tr><td>Column products and updates</td><td><a href=\"modelica://Rumoca.LinearAlgebra.ColumnOperations\">ColumnOperations</a></td></tr>
 <tr><td>Pivoted Householder rank tests</td><td><a href=\"modelica://Rumoca.LinearAlgebra.ColumnQR\">ColumnQR</a></td></tr>

@@ -1,6 +1,7 @@
 {#- Standalone array functions. An array's length is checked once on entry.
     Modelica indices are one-based. For a checked shape, the column-major
     offset of a checked index tuple cannot overflow. -#}
+{%- set indexing = namespace(element=false, column=false) -%}
 {%- macro scalar(t) -%}
 {{ {"Real":"f64", "Boolean":"bool", "Integer":"i64"}[t] }}
 {%- endmacro %}
@@ -9,10 +10,31 @@
 {% if f.export %}array_{{ f.export }}{% else %}operation_{{ f.index }}{% endif %}
 {%- endmacro %}
 
+{%- macro integer_binary(op, lhs, rhs) -%}
+({{ lhs }}).checked_{{ {"Add":"add","Sub":"sub","Mul":"mul","Div":"div"}[op] }}({{ rhs }})?
+{%- endmacro %}
+
+{#- Keep intermediate Integer expressions signed. Only the root of an
+    extent must be nonnegative and representable as a buffer length. -#}
+{%- macro signed_extent(axis) -%}
+{%- if axis.Fixed is defined %}{{ axis.Fixed }}i64
+{%- elif axis.Parameter is defined %}i64::try_from(d{{ axis.Parameter }}).ok()?
+{%- elif axis.Binary is defined -%}
+{%- set lhs = signed_extent(axis.Binary[1][0]) -%}
+{%- set rhs = signed_extent(axis.Binary[1][1]) -%}
+{%- if axis.Binary[0] == "Min" %}({{ lhs }}).min({{ rhs }})
+{%- else %}{{ integer_binary(axis.Binary[0], lhs, rhs) }}
+{%- endif %}
+{%- else %}{{ fail("unsupported-feature:library-function.extent") }}
+{%- endif %}
+{%- endmacro %}
+
 {%- macro length(axis) -%}
 {%- if axis.Fixed is defined %}{{ axis.Fixed }}usize
 {%- elif axis.Parameter is defined %}d{{ axis.Parameter }}
-{%- elif axis.Minimum is defined %}{{ length(axis.Minimum[0]) }}.min({{ length(axis.Minimum[1]) }})
+{%- elif axis.Binary is defined and axis.Binary[0] == "Min" and axis.Binary[1][0].Binary is not defined and axis.Binary[1][1].Binary is not defined -%}
+{{ length(axis.Binary[1][0]) }}.min({{ length(axis.Binary[1][1]) }})
+{%- elif axis.Binary is defined %}usize::try_from({{ signed_extent(axis) }}).ok()?
 {%- else %}{{ fail("unsupported-feature:library-function.extent") }}
 {%- endif %}
 {%- endmacro %}
@@ -21,11 +43,30 @@
 {{ length(shape[0]) }}{% for axis in shape[1:] %}.checked_mul({{ length(axis) }})?{% endfor %}
 {%- endmacro %}
 
+{#- Form a bounded column first. The checked product on entry proves the
+    range fits, and the row is now checked against the slice it indexes. -#}
+{%- macro column_range(shape, index, f, functions) -%}
+{%- set indexing.column = true -%}
+column({{ expr(index, f, functions) }}, {{ length(shape[0]) }}, {{ length(shape[1]) }})?
+{%- endmacro %}
+
 {%- macro access(slot, indices, f, functions) -%}
-v{{ slot }}
+{{ "*" if f.slots[slot].literal_table and not indices else "" }}v{{ slot }}
 {%- if indices %}
+{%- set indexing.element = true -%}
 {%- set shape = f.slots[slot].shape -%}
+{#- A scalar row parameter stays fixed as the column binder advances.
+    Use the checked linear offset for this strided access. A bounded
+    column remains useful when the row varies within the column. -#}
+{%- set across = indices|length == 2
+    and indices[0].op.kind == "Read" and not indices[0].op.indices
+    and f.slots[indices[0].op.slot].role == "Input"
+    and indices[1].op.kind == "Read" and f.slots[indices[1].op.slot].role == "Binder" -%}
+{%- if indices|length == 2 and not across -%}
+[{{ column_range(shape, indices[1], f, functions) }}][element({{ expr(indices[0], f, functions) }}, {{ length(shape[0]) }})?]
+{%- else -%}
 [{% for arg in indices %}{% if not loop.first %} + {% endif %}element({{ expr(arg, f, functions) }}, {{ length(shape[loop.index0]) }})?{% for axis in shape[:loop.index0] %} * {{ length(axis) }}{% endfor %}{% endfor %}]
+{%- endif %}
 {%- endif %}
 {%- endmacro %}
 
@@ -33,7 +74,7 @@ v{{ slot }}
 {%- set lhs = expr(op.left, f, functions) -%}
 {%- set rhs = expr(op.right, f, functions) -%}
 {%- if ty == "Integer" -%}
-({{ lhs }}).checked_{{ {"Add":"add","Sub":"sub","Mul":"mul"}[op.operator] }}({{ rhs }})?
+{{ integer_binary(op.operator, lhs, rhs) }}
 {%- elif op.operator == "Exp" -%}
 ({{ lhs }}).powf({{ rhs }})
 {%- else -%}
@@ -44,9 +85,17 @@ v{{ slot }}
 {%- macro intrinsic(op, ty, f, functions) -%}
 {%- set x = expr(op.args[0], f, functions) -%}
 {%- if op.function == "Abs" and ty == "Integer" -%}({{ x }}).checked_abs()?
-{%- elif op.function in ["Abs", "Sqrt", "Floor"] -%}({{ x }}).{{ op.function|lower }}()
+{%- elif op.function == "Integer" -%}
+{#- MLS §3.7.2 integer rounds towards minus infinity. An in-range cast truncates,
+    so only negative, non-integral arguments need the predecessor. The smallest
+    representable integer has no fractional part and cannot underflow here. -#}
+{ let x = {{ x }};
+if !(-9223372036854775808.0..9223372036854775808.0).contains(&x) { return None; }
+let n = x as i64;
+n - i64::from((n as f64) > x) }
+{%- elif op.function in ["Abs", "Sqrt", "Floor", "Ceil"] -%}({{ x }}).{{ op.function|lower }}()
 {%- elif op.function == "Log" -%}({{ x }}).ln()
-{%- elif op.function == "Div" -%}({{ x }}).checked_div({{ expr(op.args[1], f, functions) }})?
+{%- elif op.function == "Div" -%}{{ integer_binary(op.function, x, expr(op.args[1], f, functions)) }}
 {%- elif op.function in ["Max", "Min"] -%}
 {%- set y = expr(op.args[1], f, functions) -%}
 {%- if ty == "Integer" -%}({{ x }}).{{ op.function|lower }}({{ y }})
@@ -59,10 +108,8 @@ v{{ slot }}
 {%- macro column(v, f, functions) -%}
 {%- set s = f.slots[v.op.slot] -%}
 {%- set rows = length(s.shape[0]) -%}
-{%- set col = expr(v.op.index, f, functions) -%}
-{ let first = element({{ col }}, {{ length(s.shape[1]) }})? * {{ rows }};
-{%- set slice = "&v" ~ v.op.slot ~ "[first..first + " ~ rows ~ "]" -%}
-{% if s.shape[0].Fixed is defined %} <[{{ scalar(s.scalar) }}; {{ rows }}]>::try_from({{ slice }}).ok()?{% else %} {{ slice }}{% endif %} }
+{%- set slice = "&v" ~ v.op.slot ~ "[" ~ column_range(s.shape, v.op.index, f, functions) ~ "]" -%}
+{% if s.shape[0].Fixed is defined %}<[{{ scalar(s.scalar) }}; {{ rows }}]>::try_from({{ slice }}).ok()?{% else %}{{ slice }}{% endif %}
 {%- endmacro %}
 
 {%- macro actual_shape(axes) -%}
@@ -76,11 +123,23 @@ v{{ slot }}
 {%- set op = v.op -%}
 {%- if op.kind == "Real" -%}f64::from_bits({{ op.bits }})
 {%- elif op.kind == "Integer" -%}{{ op.value }}i64
+{%- elif op.kind == "PowerOfTwo" -%}
+{#- Binary64 powers of two occupy the exponent field or one subnormal bit.
+    Below the smallest subnormal even the halfway case rounds to zero. -#}
+{ let n = {{ expr(op.exponent, f, functions) }}; match n {
+    -1022..=1023 => f64::from_bits(((n + 1023) as u64) << 52),
+    -1074..=-1023 => f64::from_bits(1u64 << (n + 1074)),
+    ..=-1075 => 0.0,
+    _ => f64::INFINITY,
+} }
 {%- elif op.kind == "Boolean" -%}{{ op.value }}
 {%- elif op.kind == "Extent" -%}i64::try_from({{ length(op.axis) }}).ok()?
 {%- elif op.kind == "Read" -%}{{ access(op.slot, op.indices, f, functions) }}
 {%- if v.shape and f.slots[op.slot].role == "Local" and not f.slots[op.slot].by_value %}.as_slice(){% endif -%}
 {%- elif op.kind == "Column" -%}{{ column(v, f, functions) }}
+{%- elif op.kind == "Window" -%}
+{%- set slice -%}v{{ op.slot }}.get(usize::try_from({{ expr(op.first, f, functions) }}).ok()?.checked_sub(1)?..usize::try_from({{ expr(op.last, f, functions) }}).ok()?)?{%- endset -%}
+{% if v.shape[0].Fixed is defined %}<[{{ scalar(v.scalar) }}; {{ length(v.shape[0]) }}]>::try_from({{ slice }}).ok()?{% else %}{{ slice }}{% endif %}
 {%- elif op.kind == "Vector" -%}
 [{% for item in op.elements %}{{ expr(item, f, functions) }}{{ ", " if not loop.last else "" }}{% endfor %}]
 {%- elif op.kind == "Cast" -%}({{ expr(op.arg, f, functions) }} as f64)
@@ -127,12 +186,36 @@ v{{ slot }}.as_mut_slice()
 {%- for slot in call.buffers %}{{ buffer(slot, f) }}{{ ", " if not loop.last else "" }}{% endfor %})?;
 {%- endmacro %}
 
+{#- Use the half-open range of predecessors only when the lower endpoint
+    has one. The binder still denotes the original Modelica index. -#}
+{%- macro iteration(s, f, functions, indent) -%}
+{%- set low = s.end if s.descending else s.start -%}
+{%- set high = s.start if s.descending else s.end -%}
+{%- set first = expr(low, f, functions) -%}
+{%- set last = expr(high, f, functions) -%}
+{%- if s.low_has_predecessor %}
+{%- if low.op.kind == "Integer" %}
+{%- set offset = (low.op.value - 1) ~ "i64" %}
+{%- else %}
+{%- set offset = "(" ~ first ~ ").checked_sub(1i64)?" %}
+{%- endif %}
+{{ indent }}for offset in {% if s.descending %}({{ offset }}..{{ last }}).rev(){% else %}{{ offset }}..{{ last }}{% endif %} {
+{{ indent }}    let v{{ s.binder }} = offset + 1i64;
+{%- else %}
+{{ indent }}for v{{ s.binder }} in {% if s.descending %}({{ first }}..={{ last }}).rev(){% else %}{{ first }}..={{ last }}{% endif %} {
+{%- endif %}
+{%- endmacro %}
+
 {%- macro steps(body, f, functions, indent="    ") -%}
 {%- for s in body %}
 {%- if s.kind == "Invoke" %}
 {{- invoke(s.invocation, f, functions, indent) }}
+{%- elif s.kind == "Update" and f.slots[s.slot].literal_table %}
+{{ indent }}let v{{ s.slot }}: &'static {{ value_type(f.slots[s.slot]) }} = &const { {{ expr(s.value, f, functions) }} };
 {%- elif s.kind == "Update" %}
 {{ indent }}{{ access(s.slot, s.indices, f, functions) }} = {{ expr(s.value, f, functions) }};
+{%- elif s.kind == "Copy" %}
+{{ indent }}v{{ s.slot }}.copy_from_slice(v{{ s.source }});
 {%- elif s.kind == "Fill" %}
 {%- for dim in s.extents %}
 {{ indent }}if usize::try_from({{ expr(dim, f, functions) }}).ok()? != {{ length(f.slots[s.slot].shape[loop.index0]) }} { return None; }
@@ -145,9 +228,7 @@ v{{ slot }}.as_mut_slice()
 {%- elif s.kind == "Break" %}
 {{ indent }}break;
 {%- elif s.kind == "For" %}
-{%- set start = expr(s.start, f, functions) %}
-{%- set end = expr(s.end, f, functions) %}
-{{ indent }}for v{{ s.binder }} in {% if s.descending %}({{ end }}..={{ start }}).rev(){% else %}{{ start }}..={{ end }}{% endif %} { {{- steps(s.body, f, functions, indent ~ "    ") }}
+{{- iteration(s, f, functions, indent) }}{{ steps(s.body, f, functions, indent ~ "    ") }}
 {{ indent }}}
 {%- elif s.kind == "If" %}
 {{ indent }}{% for branch in s.branches %}{{ " else " if not loop.first else "" }}if {{ expr(branch.condition, f, functions) }} { {{- steps(branch.body, f, functions, indent ~ "    ") }}
@@ -214,7 +295,7 @@ pub(crate) struct {{ f.workspace }} {
 {%- endif %}
 {%- elif not s.by_value %}
     if v{{ s.storage }}.len() != {{ count(s.shape) }} { return None; }
-{%- elif s.role != "Input" %}
+{%- elif s.role != "Input" and not s.literal_table %}
     let mut v{{ s.storage }}: {{ value_type(s) }};
 {%- endif %}
 {%- endif %}
@@ -225,6 +306,8 @@ pub(crate) struct {{ f.workspace }} {
 {%- endmacro %}
 
 {%- macro procedures(functions) -%}
+{%- set indexing.element = false -%}
+{%- set indexing.column = false -%}
 {%- set printed %}
 {%- for f in functions %}
 {{ procedure(f, functions) }}
@@ -232,10 +315,20 @@ pub(crate) struct {{ f.workspace }} {
 {% endfor %}
 {%- endset %}
 {{ real_extremum_prelude("rust") }}
+{%- if indexing.element or indexing.column %}
 #[inline]
 fn element(index: i64, extent: usize) -> Option<usize> {
     let offset = usize::try_from(index).ok()?.checked_sub(1)?;
     (offset < extent).then_some(offset)
 }
+{%- endif %}
+{%- if indexing.column %}
+
+#[inline]
+fn column(index: i64, rows: usize, columns: usize) -> Option<std::ops::Range<usize>> {
+    let first = element(index, columns)? * rows;
+    Some(first..first + rows)
+}
+{%- endif %}
 {{ printed }}
 {%- endmacro %}

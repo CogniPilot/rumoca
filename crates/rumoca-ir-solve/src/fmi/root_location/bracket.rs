@@ -30,6 +30,8 @@
 //!
 //! [`RootRefinementMethod::IllinoisMinmax`]: super::RootRefinementMethod::IllinoisMinmax
 
+use super::kernels;
+
 /// Which end of a bracket the last evaluation moved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BracketEnd {
@@ -53,27 +55,17 @@ pub struct RootBracket {
     last_moved: Option<BracketEnd>,
 }
 
-/// Doublings that carry any positive finite tolerance past any finite width.
-const DOUBLING_LIMIT: usize = 2100;
-
 impl RootBracket {
     pub(super) fn open(low: f64, high: f64, tolerance: f64, slack: u32) -> Self {
-        let width = high - low;
-        let mut schedule = tolerance;
-        let mut halvings = 0_usize;
-        while halvings < DOUBLING_LIMIT && schedule < width {
-            schedule *= 2.0;
-            halvings += 1;
-        }
-        for _ in 0..slack {
-            schedule *= 2.0;
-        }
+        let (schedule, evaluations) =
+            kernels::array_bracket(low, high, tolerance, i64::from(slack))
+                .expect("scalar root bracket");
         Self {
             low,
             high,
             tolerance,
             schedule,
-            evaluation_bound: halvings + slack as usize,
+            evaluation_bound: usize::try_from(evaluations).expect("bounded refinement schedule"),
             low_weight: 1.0,
             high_weight: 1.0,
             last_moved: None,
@@ -100,7 +92,7 @@ impl RootBracket {
     /// Whether the bracket is no wider than the location tolerance.
     #[must_use]
     pub fn is_located(&self) -> bool {
-        self.high - self.low <= self.tolerance
+        kernels::array_located(self.low, self.high, self.tolerance).expect("scalar bracket width")
     }
 
     /// Where, as a fraction of the bracket from `low`, the Illinois-weighted
@@ -112,14 +104,8 @@ impl RootBracket {
     /// midpoint.
     #[must_use]
     pub fn crossing_fraction(&self, at_low: f64, at_high: f64) -> f64 {
-        let low = self.low_weight * at_low.abs();
-        let high = self.high_weight * at_high.abs();
-        let sum = low + high;
-        if sum > 0.0 && sum.is_finite() {
-            low / sum
-        } else {
-            0.5
-        }
+        kernels::array_crossing(at_low, at_high, self.low_weight, self.high_weight)
+            .expect("scalar secant fraction")
     }
 
     /// Whether an indicator moved at `trial` as the chord through its end
@@ -133,10 +119,8 @@ impl RootBracket {
     /// not choose the next trial.
     #[must_use]
     pub fn follows_chord(&self, trial: f64, at_low: f64, at_high: f64, value: f64) -> bool {
-        let fraction = (trial - self.low) / (self.high - self.low);
-        let change = at_high - at_low;
-        (value - at_low).abs() >= 0.25 * (fraction * change).abs()
-            && (value - at_high).abs() >= 0.25 * ((1.0 - fraction) * change).abs()
+        kernels::array_follows_chord(self.low, self.high, trial, at_low, at_high, value)
+            .expect("scalar chord test")
     }
 
     /// The crossing fraction the next trial is taken from, over the
@@ -152,16 +136,11 @@ impl RootBracket {
         let (mut least, mut least_following) = (1.0_f64, 2.0_f64);
         for (at_low, at_high, follows) in entered {
             let fraction = self.crossing_fraction(at_low, at_high);
-            least = least.min(fraction);
-            if follows {
-                least_following = least_following.min(fraction);
-            }
+            (least, least_following) =
+                kernels::array_earlier(least, least_following, fraction, follows)
+                    .expect("scalar crossing order");
         }
-        if least_following <= 1.0 {
-            least_following
-        } else {
-            least
-        }
+        kernels::array_preferred(least, least_following).expect("scalar crossing preference")
     }
 
     /// The next coordinate to evaluate, from the
@@ -175,26 +154,14 @@ impl RootBracket {
     /// the bracket: it is as narrow as `f64` allows.
     #[must_use]
     pub fn trial(&self, least_fraction: f64) -> Option<f64> {
-        let width = self.high - self.low;
-        let middle = self.low + 0.5 * width;
-        let secant = (self.low + width * least_fraction)
-            .max(self.low + 0.5 * self.tolerance)
-            .min(self.high - 0.5 * self.tolerance);
-        let radius = (0.5 * self.schedule - 0.5 * width).max(0.0);
-        let projected = if secant - middle > radius {
-            middle + radius
-        } else if middle - secant > radius {
-            middle - radius
-        } else {
-            secant
-        };
-        if self.low < projected && projected < self.high {
-            Some(projected)
-        } else if self.low < middle && middle < self.high {
-            Some(middle)
-        } else {
-            None
-        }
+        let (point, interior) = kernels::array_trial(
+            self.low,
+            self.high,
+            self.tolerance,
+            self.schedule,
+            least_fraction,
+        )?;
+        interior.then_some(point)
     }
 
     /// The end of the [`ToleranceWindow`](super::RootTieBreak::ToleranceWindow)
@@ -207,7 +174,7 @@ impl RootBracket {
     /// tolerance after the earliest crossing, on its far side.
     #[must_use]
     pub fn application_window(&self, upper: f64) -> f64 {
-        (self.low + self.tolerance).min(upper)
+        kernels::array_window(self.low, self.tolerance, upper).expect("scalar application window")
     }
 
     /// Narrow to the evaluation at `trial`: it becomes `high` when an indicator
@@ -217,21 +184,20 @@ impl RootBracket {
     pub fn narrow(&mut self, trial: f64, entered: bool) {
         let moved = if entered {
             self.high = trial;
-            self.high_weight = 1.0;
             BracketEnd::High
         } else {
             self.low = trial;
-            self.low_weight = 1.0;
             BracketEnd::Low
         };
-        if self.last_moved == Some(moved) {
-            match moved {
-                BracketEnd::High => self.low_weight *= 0.5,
-                BracketEnd::Low => self.high_weight *= 0.5,
-            }
-        }
+        (self.low_weight, self.high_weight, self.schedule) = kernels::array_narrow(
+            self.low_weight,
+            self.high_weight,
+            self.schedule,
+            entered,
+            self.last_moved == Some(moved),
+        )
+        .expect("scalar Illinois update");
         self.last_moved = Some(moved);
-        self.schedule *= 0.5;
     }
 }
 

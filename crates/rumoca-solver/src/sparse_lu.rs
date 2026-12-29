@@ -2,11 +2,12 @@
 //! linearly implicit integrators. The structure fixes the column order.
 //! Only the numerical pivots and fill can change at refactorization.
 
+mod band;
 mod factor;
 mod iteration;
 #[rustfmt::skip]
 mod lu2;
-// SPEC_0021: Exception - generated procedures preserve the source control flow, argument lists, and fully parenthesized Modelica expressions.
+// SPEC_0021: Exception - generated kernels retain Modelica signatures, control flow and expressions.
 #[allow(clippy::excessive_nesting, clippy::assign_op_pattern, clippy::double_parens,
         clippy::too_many_arguments, clippy::too_many_lines)]
 #[rustfmt::skip]
@@ -15,6 +16,7 @@ mod panels;
 mod sparse_tests;
 mod symbolic;
 
+use band::BandFactors;
 use factor::SparseFactors;
 pub use iteration::{DenseIterationLu, SparseIterationLu};
 use rumoca_eval_solve::linalg::{DenseLu, DenseMatrix};
@@ -26,7 +28,7 @@ pub struct SparseLuSystem {
     coordinates: Box<[(usize, usize)]>,
     values: Box<[f64]>,
     factors: Factors,
-    factor_values: Box<[u64]>,
+    factor_values: Box<[f64]>,
     factorizations: u64,
     /// True when the last attempt, successful or rejected, has these exact inputs.
     current: bool,
@@ -36,6 +38,7 @@ pub struct SparseLuSystem {
 enum Factors {
     Small(Option<SmallLu>),
     Dense(Option<Box<DenseLu>>),
+    Band(Box<BandFactors>),
     Sparse(Box<SparseFactors>),
 }
 
@@ -46,7 +49,10 @@ impl Factors {
         } else if n.checked_mul(n) == Some(coordinates.len()) {
             Self::Dense(None)
         } else {
-            Self::Sparse(Box::new(SparseFactors::new(n, coordinates)))
+            match BandFactors::try_new(symbolic::Pattern::new(n, coordinates)) {
+                Ok(band) => Self::Band(Box::new(band)),
+                Err(pattern) => Self::Sparse(Box::new(SparseFactors::new(pattern))),
+            }
         }
     }
 
@@ -54,6 +60,7 @@ impl Factors {
         match self {
             Self::Small(factor) => factor.is_some(),
             Self::Dense(factor) => factor.as_ref().is_some_and(|f| f.is_invertible()),
+            Self::Band(factor) => factor.usable(),
             Self::Sparse(factor) => factor.usable(),
         }
     }
@@ -68,6 +75,7 @@ impl Factors {
                 let matrix = DenseMatrix::from_column_major(n, n, values.to_vec());
                 *slot = Some(Box::new(matrix.lu()));
             }
+            Self::Band(factor) => factor.refactor(values),
             Self::Sparse(factor) => factor.refactor(values),
         }
     }
@@ -122,15 +130,19 @@ impl SparseLuSystem {
             return None;
         }
         let factors = Factors::new(dimension, &coordinates);
-        Some(Self {
+        Some(Self::with_factors(dimension, coordinates, factors))
+    }
+
+    fn with_factors(dimension: usize, coordinates: Vec<(usize, usize)>, factors: Factors) -> Self {
+        Self {
             dimension,
             values: vec![0.; coordinates.len()].into_boxed_slice(),
-            factor_values: vec![0; coordinates.len()].into_boxed_slice(),
+            factor_values: vec![0.; coordinates.len()].into_boxed_slice(),
             coordinates: coordinates.into_boxed_slice(),
             factors,
             factorizations: 0,
             current: false,
-        })
+        }
     }
 
     /// (row, column) of each stored value, in storage (column-major) order.
@@ -158,7 +170,7 @@ impl SparseLuSystem {
         let mut same = self.factorizations != 0;
         for (index, &(row, column)) in self.coordinates.iter().enumerate() {
             let coefficient = value(index, row, column);
-            same &= coefficient.to_bits() == self.factor_values[index];
+            same &= coefficient.to_bits() == self.factor_values[index].to_bits();
             self.values[index] = coefficient;
         }
         self.current = same;
@@ -174,9 +186,9 @@ impl SparseLuSystem {
         self.factorizations = self.factorizations.saturating_add(1);
         self.factors
             .refactor(self.dimension, &self.coordinates, &self.values);
-        for (cached, value) in self.factor_values.iter_mut().zip(&self.values) {
-            *cached = value.to_bits();
-        }
+        // A fill overwrites every slot. Retain this exact input as the cache
+        // key and use the previous key's allocation for the next fill.
+        std::mem::swap(&mut self.factor_values, &mut self.values);
         self.current = true;
         let succeeded = self.factors.usable();
         #[cfg(rumoca_qualification)]
@@ -187,9 +199,10 @@ impl SparseLuSystem {
     #[cfg(test)]
     pub(crate) fn workspace_address(&self) -> usize {
         match &self.factors {
+            Factors::Band(factor) => factor.storage().as_ptr() as usize,
             Factors::Sparse(factor) => factor.workspace_address(),
             Factors::Dense(Some(factor)) => std::ptr::from_ref(factor.as_ref()) as usize,
-            _ => self.values.as_ptr() as usize,
+            _ => self.values.as_ptr().min(self.factor_values.as_ptr()) as usize,
         }
     }
 
@@ -205,6 +218,7 @@ impl SparseLuSystem {
             }
             Factors::Small(None) | Factors::Dense(None) => false,
             Factors::Dense(Some(factor)) => factor.solve_mut(rhs),
+            Factors::Band(factor) => factor.solve_in_place(rhs),
             Factors::Sparse(factor) => factor.solve_in_place(rhs),
         }
     }

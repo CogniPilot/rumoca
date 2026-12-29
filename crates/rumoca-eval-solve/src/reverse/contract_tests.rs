@@ -159,6 +159,7 @@ fn akima_value_and_slope_pullbacks_follow_the_actual_interpolant() {
         columns: vec![2],
         smoothness: 2,
         extrapolation: 2,
+        axis: rumoca_core::TableAxis::Abscissa,
     };
     let tables = [table];
     let context = RowEvalContext {

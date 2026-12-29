@@ -4085,7 +4085,6 @@ dependencies = [
  "blake3",
  "indexmap 2.14.0",
  "js-sys",
- "libm",
  "miniz_oxide",
  "rumoca-compile",
  "rumoca-core",
@@ -4510,7 +4509,6 @@ dependencies = [
  "rumoca-ir-solve",
  "rumoca-sim",
  "rumoca-solver",
- "rumoca-solver-rk45",
  "thiserror 2.0.18",
  "wit-bindgen 0.43.0",
 ]
@@ -4546,10 +4544,6 @@ dependencies = [
  "rumoca-phase-solve",
  "rumoca-phase-structural",
  "rumoca-solver",
- "rumoca-solver-bdf",
- "rumoca-solver-rk45",
- "rumoca-solver-semiimplicit",
- "rumoca-solver-velimplicit",
  "rumoca-transport-udp",
  "rumoca-transport-websocket",
  "rumoca-transport-zenoh",
@@ -4584,38 +4578,6 @@ dependencies = [
  "thiserror 2.0.18",
  "tracing",
  "wasmi",
-]
-
-[[package]]
-name = "rumoca-solver-bdf"
-version = "0.11.1"
-dependencies = [
- "rumoca-core",
- "rumoca-solver",
- "rumoca-solver-rk45",
-]
-
-[[package]]
-name = "rumoca-solver-rk45"
-version = "0.11.1"
-dependencies = [
- "rumoca-core",
- "rumoca-solver",
-]
-
-[[package]]
-name = "rumoca-solver-semiimplicit"
-version = "0.11.1"
-dependencies = [
- "rumoca-core",
- "rumoca-solver",
-]
-
-[[package]]
-name = "rumoca-solver-velimplicit"
-version = "0.11.1"
-dependencies = [
- "rumoca-solver",
 ]
 
 [[package]]

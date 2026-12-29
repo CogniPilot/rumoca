@@ -15,28 +15,38 @@ use super::architecture_hardening_support::workspace_root;
 const ALLOWED_HOST_RUNTIME_SURFACES: [&str; 3] =
     ["TimeoutBudget", "TimeoutExceeded", "time_match_with_tol"];
 
-/// SPEC_0038 §Internal Solver Boundary: integrators reach the model only
-/// through the FMI 3 ME contract.
-///
-/// "MUST NOT inspect Solve rows, layouts, opcodes, events, or private runtime
-/// objects" is enforced here two ways, both compile-visible:
-///
-/// 1. `rumoca-solver-rk45` links `rumoca-ir-solve` / `rumoca-eval-solve` in no
-///    dependency table, so naming a Solve type from either production or test
-///    code is a compile error. Backend tests exercise the ME interface.
-/// 2. No production source in the crate names a private runtime object, even
-///    though several are re-exported from `rumoca-solver`'s root.
-///
-/// Both checks are written to survive the obvious ways around them: every
-/// `*dependencies*` table is scanned (not just the literal `[dependencies]`
-/// header), and test sources are recognized by `#[cfg(test)]` module-graph
-/// position rather than by being named `tests.rs`.
+/// The standalone backends must have no private IR dependency in any
+/// manifest table. Embedded drivers share a crate with the component, so
+/// their sources (including fixtures) must respect the same import boundary.
 #[test]
 fn test_numerical_plugin_reaches_the_model_only_through_the_fmi_me_contract() {
-    let offenders = ["rumoca-solver-rk45", "rumoca-solver-semiimplicit"]
+    let root = workspace_root();
+    let mut offenders = super::solver_backend_boundary::standalone_backends(&root)
         .iter()
-        .flat_map(|name| me_boundary_offenders(&workspace_root().join("crates").join(name)))
+        .flat_map(|name| me_boundary_offenders(&root.join("crates").join(name)))
         .collect::<Vec<_>>();
+    let mut banned = private_runtime_surfaces();
+    banned.extend(
+        [
+            "rumoca_ir_",
+            "rumoca_eval_",
+            "rumoca_exec_",
+            "rumoca_phase_",
+            "crate::runtime",
+            "fmi_me::kernel",
+            "fmi_me::instance",
+            "super::runtime",
+        ]
+        .map(str::to_owned),
+    );
+    for path in super::solver_backend_boundary::numerical_driver_files(&root) {
+        let source = fs::read_to_string(&path).expect("read numerical driver");
+        for surface in &banned {
+            if source.contains(surface) {
+                offenders.push(format!("{}: names `{surface}`", path.display()));
+            }
+        }
+    }
 
     assert!(
         offenders.is_empty(),

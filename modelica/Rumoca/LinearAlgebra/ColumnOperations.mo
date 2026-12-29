@@ -1,7 +1,69 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.LinearAlgebra;
-package ColumnOperations "Products and updates on contiguous columns"
+package ColumnOperations "Products and updates on column-major matrices"
   import T = Rumoca.LinearAlgebra.Transformations;
+
+  function orderedDot "Inner product in increasing index order, including the sign of a zero first term"
+    input Real a[:];
+    input Real b[size(a,1)];
+    output Real total;
+  algorithm
+    total := -0.0;
+    for i in 1:size(a,1) loop
+      total := T.accumulate(total,a[i],b[i]);
+    end for;
+  end orderedDot;
+
+  function orderedRowDot "Reduce one row in column order without materializing a row slice"
+    input Real A[:,:];
+    input Real v[size(A,2)];
+    input Integer row;
+    output Real total;
+  algorithm
+    total := -0.0;
+    for j in 1:size(A,2) loop
+      total := T.accumulate(total,A[row,j],v[j]);
+    end for;
+  end orderedRowDot;
+
+  function accumulateBlock "Update the eight partial sums using contiguous vectors"
+    input Real previous[8];
+    input Real a[8];
+    input Real b[8];
+    output Real sums[8];
+  algorithm
+    sums := previous;
+    for lane in 1:8 loop
+      sums[lane] := T.accumulate(sums[lane],a[lane],b[lane]);
+    end for;
+  end accumulateBlock;
+
+protected
+  function addColumnWindow "Add the same column contribution to eight independent products"
+    input Real previous[8];
+    input Real column[:];
+    input Integer first;
+    input Real weight;
+    output Real sums[8];
+  protected
+    Real weights[8];
+  algorithm
+    weights := fill(weight,8);
+    sums := accumulateBlock(previous,column[first:first+7],weights);
+  end addColumnWindow;
+
+public
+  function orderedRowBlock "Reduce eight adjacent rows, preserving column order within each row"
+    input Real A[:,:];
+    input Real v[size(A,2)];
+    input Integer first;
+    output Real totals[8];
+  algorithm
+    totals := fill(-0.0,8);
+    for j in 1:size(A,2) loop
+      totals := addColumnWindow(totals,A[:,j],first,v[j]);
+    end for;
+  end orderedRowBlock;
 
   function dotFrom "Inner product from first through the end, preserving the eight-lane reduction order"
     input Real a[:];
@@ -19,9 +81,7 @@ package ColumnOperations "Products and updates on contiguous columns"
       blocks := div(size(a,1) - first + 1, 8);
       for blockIndex in 1:blocks loop
         offset := first - 1 + (blockIndex - 1)*8;
-        for lane in 1:8 loop
-          sums[lane] := T.accumulate(sums[lane],a[offset+lane],b[offset+lane]);
-        end for;
+        sums := accumulateBlock(sums,a[offset+1:offset+8],b[offset+1:offset+8]);
       end for;
       value := T.finishDot(sums);
       for i in first + blocks*8:size(a,1) loop

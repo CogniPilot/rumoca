@@ -54,7 +54,9 @@ fn eval_values(
     }
     match expression {
         ast::Expression::Parenthesized { inner, .. } => eval_values(inner, env, scope, depth + 1),
-        ast::Expression::ComponentReference(reference) => {
+        ast::Expression::ComponentReference(reference)
+            if reference.parts.iter().all(|p| p.subs.is_none()) =>
+        {
             let (binding, binding_scope) = resolve_component_ref_expr(
                 reference,
                 env.mod_env,
@@ -90,7 +92,9 @@ fn eval_uniform(
     }
     let recurse = |expression| eval_uniform(expression, env, scope, depth + 1);
     match expression {
-        ast::Expression::ComponentReference(reference) => {
+        ast::Expression::ComponentReference(reference)
+            if reference.parts.iter().all(|p| p.subs.is_none()) =>
+        {
             let (binding, binding_scope) = resolve_component_ref_expr(
                 reference,
                 env.mod_env,

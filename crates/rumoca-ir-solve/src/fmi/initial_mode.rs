@@ -21,7 +21,7 @@ pub(super) fn validate(model: &SolveModel) -> Result<(), &'static str> {
 
 /// `validate` for a scalar target that renders a problem and its artifacts
 /// without a retained model: every read of the initialization-mode flag must
-/// sit in a checked relation region.
+/// sit in a checked relation, activation or sample region.
 pub fn admit_initial_mode(
     problem: &SolveProblem,
     artifacts: &SolveArtifacts,
@@ -47,6 +47,7 @@ fn admit(
         in_sample: false,
         flag,
         memory: &problem.solve_layout.relation_memory_parameter_indices,
+        conditions: &problem.events.condition_memory_parameter_indices,
         calls,
         seed_offset: problem.layout.y_scalars(),
         total: 0,
@@ -62,7 +63,7 @@ fn admit(
     }
     if reads.total != reads.guards {
         return Err(
-            "the C profile cannot execute mode reads outside checked relation or sampled assignment regions (including authored initial()) yet",
+            "the C profile cannot execute mode reads outside checked relation, activation or sampled assignment regions (including authored initial()) yet",
         );
     }
     Ok(())
@@ -74,6 +75,7 @@ struct ModeReads<'a> {
     in_sample: bool,
     flag: usize,
     memory: &'a [usize],
+    conditions: &'a [usize],
     calls: &'a crate::SolvePureCallTable,
     seed_offset: usize,
     total: usize,
@@ -160,9 +162,9 @@ impl SolveVisitor for ModeReads<'_> {
             && let [arm] = program.arms.as_ref()
             && mode_parameter(&arm.condition) == Some(self.flag)
             && parameter_seed(&arm.condition, self.seed_offset)
-            && memory_output(&program.fallback, self.seed_offset)
-                .is_some_and(|p| self.memory.contains(&p))
-            && comparison_output(&arm.result, self.calls)
+            && let Some(slot) = memory_output(&program.fallback, self.seed_offset)
+            && ((self.memory.contains(&slot) && comparison_output(&arm.result, self.calls))
+                || (self.conditions.contains(&slot) && held_activation(&arm.result)))
         {
             self.guards += 1;
         }
@@ -227,6 +229,34 @@ fn memory_output(ops: &[LinearOp], offset: usize) -> Option<usize> {
             Some(*index)
         }
         _ => None,
+    }
+}
+
+/// MLS §8.6: a generated activation guard selects true during initialization
+/// to prevent a rising edge, then reads its checked condition buffer. Only
+/// this constant, with a zero tangent when differentiated, is admissible.
+fn held_activation(ops: &[LinearOp]) -> bool {
+    match ops {
+        [
+            LinearOp::Const { dst, value },
+            LinearOp::StoreOutput { src },
+        ] => dst == src && value.to_bits() == 1.0_f64.to_bits(),
+        [
+            LinearOp::Const { dst, value },
+            LinearOp::Const {
+                dst: tangent,
+                value: derivative,
+            },
+            LinearOp::StoreOutput { src },
+            LinearOp::StoreOutput { src: seed },
+        ] => {
+            dst == src
+                && tangent == seed
+                && dst != tangent
+                && value.to_bits() == 1.0_f64.to_bits()
+                && derivative.to_bits() == 0
+        }
+        _ => false,
     }
 }
 

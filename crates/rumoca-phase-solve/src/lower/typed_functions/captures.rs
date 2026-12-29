@@ -21,6 +21,7 @@ struct EnvironmentRequirements<'dae> {
     expressions: HashSet<dae::ExprId<'dae>>,
     fold_parameters: HashSet<(dae::FunctionFoldId<'dae>, u32)>,
     binders: HashSet<(u32, u32)>,
+    needs_index_guard: bool,
     /// Parameters that may arrive absent, read in the region: their assigned
     /// states cross the region boundary as state captures (#686).
     assigned_parameters: HashSet<dae::FunctionParameterId<'dae>>,
@@ -163,6 +164,7 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             requirements.expressions.extend(branch.expressions);
             requirements.fold_parameters.extend(branch.fold_parameters);
             requirements.binders.extend(branch.binders);
+            requirements.needs_index_guard |= branch.needs_index_guard;
         }
         Ok(self.capture_environment(&requirements))
     }
@@ -245,8 +247,35 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 (*id, start..captures.len())
             })
             .collect();
-        // A parameter this scope holds no states for is left out: a read of
-        // it inside the region then fails construction, never reads a value.
+        let enclosing_assertions = self
+            .enclosing_assertions
+            .filter(|_| requirements.needs_index_guard)
+            .map(|guard| {
+                let slot = captures.len();
+                captures.push(guard);
+                slot
+            });
+        (
+            captures,
+            EnvironmentLayout {
+                enclosing_assertions,
+                model_coordinates,
+                parameters,
+                values,
+                expressions,
+                fold_parameters,
+                binders,
+                assigned_parameters: self.assigned_captures(requirements),
+            },
+        )
+    }
+
+    /// A parameter this scope holds no states for is left out. A read of
+    /// it inside the region then fails construction.
+    fn assigned_captures(
+        &self,
+        requirements: &EnvironmentRequirements<'dae>,
+    ) -> Vec<(dae::FunctionParameterId<'dae>, std::ops::Range<usize>)> {
         let mut assigned = self
             .parameter_states
             .iter()
@@ -254,26 +283,14 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
             .collect::<Vec<_>>();
         assigned.sort_by_key(|(id, _)| **id);
         let mut state_count = 0;
-        let assigned_parameters = assigned
+        assigned
             .into_iter()
             .map(|(id, states)| {
                 let start = state_count;
                 state_count += states.len();
                 (*id, start..state_count)
             })
-            .collect();
-        (
-            captures,
-            EnvironmentLayout {
-                model_coordinates,
-                parameters,
-                values,
-                expressions,
-                fold_parameters,
-                binders,
-                assigned_parameters,
-            },
-        )
+            .collect()
     }
 
     /// Whether this scope issued a value for `expression` that a region reads
@@ -375,6 +392,11 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 dae::ExpressionOperation::AssignedParameter { parameter, .. } => {
                     requirements.assigned_parameters.insert(parameter);
                     false
+                }
+                dae::ExpressionOperation::Index { .. } if self.enclosing_assertions.is_some() => {
+                    requirements.needs_index_guard |=
+                        super::assertion_statements::needs_index_guard(self.view, id, node);
+                    true
                 }
                 _ => true,
             }

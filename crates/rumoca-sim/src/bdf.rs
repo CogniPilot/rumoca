@@ -50,7 +50,7 @@ pub(crate) use numerical_observation::{
 // Native-backend composition for the BDF host goes through the ONE shared
 // sim-side admission gate,
 // [`crate::native_execution::admitted_native_execution_backend`], exactly as
-// on the rk-like path: `rumoca-solver-bdf` only ever receives the opaque
+// on the rk-like path: the BDF driver only receives the opaque
 // handle and can neither construct nor unwrap a backend of its own, and the
 // interpreter-policy / zero-state withholding rules cannot drift between the
 // two concrete paths.
@@ -64,14 +64,14 @@ fn configured_integrator<const AUTO: bool>(
     let config = match options {
         #[cfg(feature = "solver-rk45")]
         crate::backend_options::ValidatedOptions::Defaults if AUTO => {
-            return Ok(rumoca_solver_bdf::automatic_integrator(
+            return Ok(rumoca_solver::fmi_me::bdf::automatic_integrator(
                 setup,
                 observation,
                 work,
             ));
         }
         crate::backend_options::ValidatedOptions::Defaults => {
-            rumoca_solver_bdf::BdfOptions::default()
+            rumoca_solver::fmi_me::bdf::BdfOptions::default()
         }
         crate::backend_options::ValidatedOptions::Bdf(config) => config,
         #[cfg(feature = "solver-rk45")]
@@ -97,8 +97,12 @@ fn configured_integrator<const AUTO: bool>(
         }
     };
     match config.method {
-        rumoca_solver_bdf::BdfMethod::Bdf => Ok(
-            rumoca_solver_bdf::model_exchange_integrator_with_work_counts(setup, observation, work),
+        rumoca_solver::fmi_me::bdf::BdfMethod::Bdf => Ok(
+            rumoca_solver::fmi_me::bdf::model_exchange_integrator_with_work_counts(
+                setup,
+                observation,
+                work,
+            ),
         ),
     }
 }

@@ -1,6 +1,7 @@
 {
   "dae": {
-    "schema_version": 63,
+    "schema_version": 64,
+    "external_tables": [],
     "partial_root": null,
     "source_map": {
       "files": [

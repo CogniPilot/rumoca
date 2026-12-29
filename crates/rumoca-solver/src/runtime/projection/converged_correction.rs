@@ -18,55 +18,51 @@
 use rumoca_eval_solve::projection_policy::CONVERGED_CORRECTION_FLOOR;
 use rumoca_ir_solve as solve;
 
-use super::ProjectionBlockUpdate;
-use super::scaling::{scaled_correction_converged, scaled_tolerance};
+use super::scaling::converged_above_floor;
+use super::{BlockTrial, ProjectionBlockUpdate, RuntimeSolveError, TrialMotion};
 
-/// A block's Newton correction with the variable scales and tolerance that
-/// judge it.
-pub(super) struct Correction<'a> {
+/// Only a correction that meets tolerance in every coordinate can settle a block.
+pub(super) struct ConvergedCorrection<'a> {
     delta: &'a [f64],
-    scales: &'a [f64],
-    tol: f64,
+    significant: bool,
 }
 
-impl<'a> Correction<'a> {
-    pub(super) fn new(delta: &'a [f64], scales: &'a [f64], tol: f64) -> Self {
-        Self { delta, scales, tol }
-    }
-
-    /// Whether every coordinate of the correction meets tolerance.
-    pub(super) fn converged(&self) -> bool {
-        scaled_correction_converged(self.delta, self.scales, self.tol)
+impl<'a> ConvergedCorrection<'a> {
+    pub(super) fn check(delta: &'a [f64], scales: &[f64], tol: f64) -> Option<Self> {
+        let significant = converged_above_floor(delta, scales, tol, CONVERGED_CORRECTION_FLOOR)?;
+        Some(Self { delta, significant })
     }
 
     /// Whether a coordinate of the correction exceeds its floor.
     pub(super) fn significant(&self) -> bool {
-        self.delta.iter().zip(self.scales).any(|(&step, &scale)| {
-            step.abs() > CONVERGED_CORRECTION_FLOOR * scaled_tolerance(self.tol, scale)
-        })
+        self.significant
     }
 
     /// Settle `block`, adding the correction to its unknowns in `y` when it
     /// is significant; the block changed only when an earlier stage of this
     /// call moved it (`changed`).
     pub(super) fn apply(
-        &self,
+        self,
         y: &mut [f64],
         block: &solve::AlgebraicProjectionBlock,
         changed: bool,
-    ) -> ProjectionBlockUpdate {
-        let update = ProjectionBlockUpdate {
+    ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
+        if self.significant() {
+            let mut trial = BlockTrial::new(y, &block.y_indices, "algebraic")?;
+            if matches!(
+                trial.propose(1.0, self.delta)?,
+                TrialMotion::NonFinite { .. }
+            ) {
+                return Ok(ProjectionBlockUpdate {
+                    changed,
+                    settled: false,
+                });
+            }
+            trial.commit();
+        }
+        Ok(ProjectionBlockUpdate {
             changed,
             settled: true,
-        };
-        if !self.significant() {
-            return update;
-        }
-        for (&index, &step) in block.y_indices.iter().zip(self.delta) {
-            if let Some(slot) = y.get_mut(index) {
-                *slot += step;
-            }
-        }
-        update
+        })
     }
 }

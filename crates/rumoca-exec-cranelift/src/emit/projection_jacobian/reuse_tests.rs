@@ -458,6 +458,7 @@ fn projection_table_fault_reaches_native_batch_and_preserves_outputs() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     take_sin_calls();
     let mut output = [99.0; 4];

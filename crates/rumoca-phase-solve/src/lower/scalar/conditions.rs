@@ -714,9 +714,25 @@ impl<'layout, 'dae> ScalarCompiler<'layout, 'dae> {
         span: Span,
     ) -> Result<solve::Reg, LowerError> {
         let current = self.condition(trigger)?;
-        let previous = self.load_slot(solve::scalar_slot_p(trigger_memory), span)?;
-        let not_previous = self.unary(dae::UnaryOperator::Not, previous, span)?;
-        self.binary(dae::BinaryOperator::And, current, not_previous, span)
+        // MLS §8.6: a named Boolean may first become true as initialization
+        // settles. Its edge cannot activate an ordinary when on that pass.
+        // An explicit initial() element retains its edge, and a section that
+        // always runs or an issued clock owns its own activation.
+        let operation = self
+            .view
+            .condition(trigger)
+            .expect("checked condition identity resolves")
+            .operation();
+        let blocked = match operation {
+            dae::ConditionOperation::Always
+            | dae::ConditionOperation::Initial
+            | dae::ConditionOperation::Clock(_) => {
+                self.load_slot(solve::scalar_slot_p(trigger_memory), span)?
+            }
+            _ => self.when_edge_blocked(trigger_memory, span)?,
+        };
+        let enabled = self.unary(dae::UnaryOperator::Not, blocked, span)?;
+        self.binary(dae::BinaryOperator::And, current, enabled, span)
     }
 
     pub(super) fn condition(

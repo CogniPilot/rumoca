@@ -570,6 +570,7 @@ pub(super) enum FunctionLoopLowering {
     Fold {
         targets: Vec<VarName>,
         iteration_locals: Vec<VarName>,
+        dominated_locals: Vec<VarName>,
         selected_entry: Option<Box<SelectedLoopEntry>>,
         entry_reads: Vec<(VarName, Span)>,
         /// Dead initial values of carried targets the loop alone defines in
@@ -598,6 +599,9 @@ struct FunctionValidationContext<'scope> {
     /// The binders of the compact loops whose body is being resolved as one
     /// generic iteration: immutable within an iteration, but not settled.
     loop_binders: &'scope HashSet<VarName>,
+    /// Private scratch whose reads in this iteration all follow whole writes,
+    /// even when guard facts are ignored.
+    dominated_locals: &'scope [VarName],
     /// The Integer and Real values of the function, which value facts
     /// (`guard_facts`) may bound.
     scalars: &'scope guard_facts::ValueKinds,

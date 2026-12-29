@@ -175,6 +175,7 @@ fn table_fault_scopes_restore_outer_tables_and_pending_errors() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     with_active_external_tables(&tables, || {
         let mut value = 99.0;
@@ -214,6 +215,7 @@ fn table_fault_scope_restores_context_after_unwind() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     with_active_external_tables(&tables, || {
         let result = std::panic::catch_unwind(|| {

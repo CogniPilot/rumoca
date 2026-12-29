@@ -3,6 +3,95 @@ within Rumoca.DifferentialEquations;
 package FixedStep "Fixed time grids and first-order updates"
   import T = Rumoca.LinearAlgebra.Transformations;
 
+  function defaults "Step without a caller hint, explicit order and lifetime of a velocity Jacobian"
+    output Real step;
+    output Integer order;
+    output Integer reuse;
+  algorithm
+    step := 1.0e-3;
+    order := 4;
+    reuse := 200;
+  end defaults;
+
+  function roundoff "Shared Model Exchange resolution for an accepted interval"
+    input Real timePoint;
+    input Real duration;
+    output Real resolution;
+  algorithm
+    resolution := intervalRoundoff(timePoint,duration,100);
+  end roundoff;
+
+  function intervalRoundoff "Resolution of a time interval in the plan's rounding units"
+    input Real t;
+    input Real duration;
+    input Real units;
+    output Real margin;
+  algorithm
+    margin := max(units*2.220446049250313e-16*(abs(t)+abs(duration)),2.2250738585072014e-308);
+  end intervalRoundoff;
+
+  function bounds "Closed sampling interval including the time resolution"
+    input Real first;
+    input Real last;
+    output Real limits[2];
+  protected
+    Real margin;
+  algorithm
+    margin := roundoff(first,last-first);
+    limits := {first-margin,last+margin};
+  end bounds;
+
+  function gridCount "Nearest number of whole intervals from zero, rounding a half step up"
+    input Real stopTime;
+    input Real step;
+    output Real count;
+  protected
+    Real intervals = stopTime/step;
+    Real whole = floor(intervals);
+  algorithm
+    // Round the fractional part on its own. Adding a half before floor
+    // could round a representable value just below the tie up to the tie.
+    count := whole+floor(2*(intervals-whole));
+  end gridCount;
+
+  function gridTime "Coordinate on a uniform grid, independent of intervening events"
+    input Real index;
+    input Real step;
+    output Real t;
+  algorithm
+    t := index*step;
+  end gridTime;
+
+  function heunPredictor "Evaluate the first explicit stage of a two-stage rule"
+    input Real x;
+    input Real h;
+    input Real weight;
+    input Real rate;
+    output Real point;
+  algorithm
+    point := x+h*(weight*rate);
+  end heunPredictor;
+
+  function heunCorrector "Blend the rates from a two-stage explicit step"
+    input Real x;
+    input Real h;
+    input Real firstWeight;
+    input Real firstRate;
+    input Real lastWeight;
+    input Real lastRate;
+    output Real point;
+  algorithm
+    point := x+h*(firstWeight*firstRate+lastWeight*lastRate);
+  end heunCorrector;
+
+  function duration "Remaining time to a scheduled boundary"
+    input Real startTime;
+    input Real endTime;
+    output Real h;
+  algorithm
+    h := endTime-startTime;
+  end duration;
+
   function interval "Clip to the host bound and land exactly on the last coordinate"
     input Real startTime(unit="s");
     input Real latest(unit="s");
@@ -10,7 +99,7 @@ package FixedStep "Fixed time grids and first-order updates"
     input Real maximum(unit="s") = step;
     output Real bounds[2] "Duration and end coordinate";
   protected
-    Real remaining = latest - startTime;
+    Real remaining = duration(startTime,latest);
     Real h = min(step, maximum);
   algorithm
     bounds := if remaining <= h then {remaining, latest} else {h, startTime + h};
@@ -25,6 +114,39 @@ package FixedStep "Fixed time grids and first-order updates"
     theta := if endTime > startTime then
       min(1.0, max(0.0, (t - startTime)/(endTime - startTime))) else 1.0;
   end fraction;
+
+  function stageTime "Use the exact boundary coordinates for the first and last stages"
+    input Real t;
+    input Real h;
+    input Real last;
+    input Real abscissa;
+    output Real atTime;
+  algorithm
+    atTime := if abscissa == 0 then t else if abscissa == 1 then last else t+abscissa*h;
+  end stageTime;
+
+  function chord "Weighted endpoint form of a linear continuous extension"
+    input Real first;
+    input Real last;
+    input Real theta;
+    output Real value;
+  algorithm
+    value := (1-theta)*first+theta*last;
+  end chord;
+
+  function hermite "Cubic extension with the step used to evaluate the stage rates"
+    input Real first;
+    input Real last;
+    input Real startRate;
+    input Real endRate;
+    input Real h;
+    input Real theta;
+    output Real value;
+  protected
+    Real curvature = (1-2*theta)*(last-first)+(theta-1)*h*startRate+theta*h*endRate;
+  algorithm
+    value := chord(first,last,theta)+theta*(theta-1)*curvature;
+  end hermite;
 
   function linear "First-order continuous extension with exact endpoints"
     input Real first;

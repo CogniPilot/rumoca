@@ -248,7 +248,7 @@ fn capture_policy(policy: SimExecutionPolicy, failures: &mut Vec<String>) {
         .unwrap();
     let observations = RefCell::new(Vec::new());
     let plugin = RecordingIntegrator {
-        inner: rumoca_solver_rk45::model_exchange_integrator(setup),
+        inner: rumoca_solver::fmi_me::embedded::model_exchange_integrator(setup),
         observations: &observations,
         interval: Cell::new(None),
     };

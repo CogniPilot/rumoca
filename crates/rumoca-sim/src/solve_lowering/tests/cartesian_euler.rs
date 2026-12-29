@@ -14,7 +14,13 @@ fn run_counted(
     source: &str,
     end: f64,
     step: f64,
-) -> Result<(SimResult, rumoca_solver_semiimplicit::CartesianWorkCounts), String> {
+) -> Result<
+    (
+        SimResult,
+        rumoca_solver::fixed_step::cartesian::CartesianWorkCounts,
+    ),
+    String,
+> {
     run_core(source, end, step, true)
 }
 
@@ -23,7 +29,13 @@ fn run_core(
     end: f64,
     step: f64,
     observed: bool,
-) -> Result<(SimResult, rumoca_solver_semiimplicit::CartesianWorkCounts), String> {
+) -> Result<
+    (
+        SimResult,
+        rumoca_solver::fixed_step::cartesian::CartesianWorkCounts,
+    ),
+    String,
+> {
     let opts = SimOptions {
         execution_policy: SimExecutionPolicy::Interpreter,
         solver_mode: SimSolverMode::RkLike,
@@ -46,18 +58,18 @@ fn run_core(
     let host = retained.into_lease(options).unwrap();
     let setup = host.numerical_setup(Some(step)).unwrap();
     let (plugin, observer) = if observed {
-        rumoca_solver_semiimplicit::model_exchange_integrator_observed(setup, step)
+        rumoca_solver::fixed_step::cartesian::model_exchange_integrator_observed(setup, step)
             .map_err(|error| error.to_string())?
     } else {
         let plugin = if step == 0.005 {
-            rumoca_solver_semiimplicit::model_exchange_integrator(setup)
+            rumoca_solver::fixed_step::cartesian::model_exchange_integrator(setup)
         } else {
-            rumoca_solver_semiimplicit::model_exchange_integrator_with_step(setup, step)
+            rumoca_solver::fixed_step::cartesian::model_exchange_integrator_with_step(setup, step)
                 .map_err(|error| error.to_string())?
         };
         (
             plugin,
-            rumoca_solver_semiimplicit::CartesianWorkObserver::default(),
+            rumoca_solver::fixed_step::cartesian::CartesianWorkObserver::default(),
         )
     };
     let mut session = host

@@ -644,6 +644,22 @@ fn enum_canonicalization_matches_complete_path_segments() {
     );
 }
 
+fn enum_value(
+    expression: &rumoca_core::Expression,
+    booleans: &FxHashMap<String, bool>,
+    enumerations: &FxHashMap<String, String>,
+) -> Option<String> {
+    ParamEvaluator::new(&empty_param_context(
+        &FxHashMap::default(),
+        &FxHashMap::default(),
+        booleans,
+        enumerations,
+        &FxHashMap::default(),
+        &FxHashMap::default(),
+    ))
+    .eval_enum(expression)
+}
+
 #[test]
 fn enum_eval_preserves_nested_enumeration_type_path() {
     let mut known_enums = FxHashMap::default();
@@ -657,18 +673,12 @@ fn enum_eval_preserves_nested_enumeration_type_path() {
     // reference and a scope-qualified literal reached through a subscripted
     // component instance.
     assert_eq!(
-        try_eval_flat_expr_enum(
-            &var("initType"),
-            &FxHashMap::default(),
-            &FxHashMap::default(),
-            &known_enums,
-        ),
+        enum_value(&var("initType"), &FxHashMap::default(), &known_enums),
         Some("Modelica.Blocks.Types.Init.NoInit".to_string()),
     );
     assert_eq!(
-        try_eval_flat_expr_enum(
+        enum_value(
             &var("controllers[bus.index].Types.Init.NoInit"),
-            &FxHashMap::default(),
             &FxHashMap::default(),
             &known_enums,
         ),
@@ -1095,12 +1105,7 @@ fn eval_enum_if_resolves_selected_branch_with_known_bool_condition() {
         span: test_span(),
     };
 
-    let value = try_eval_flat_expr_enum(
-        &expr,
-        &FxHashMap::default(),
-        &known_bools,
-        &FxHashMap::default(),
-    );
+    let value = enum_value(&expr, &known_bools, &FxHashMap::default());
     assert_eq!(value, Some("Dynamics.SteadyState".to_string()));
 }
 
@@ -1112,12 +1117,7 @@ fn eval_enum_if_returns_common_value_when_condition_unknown() {
         span: test_span(),
     };
 
-    let value = try_eval_flat_expr_enum(
-        &expr,
-        &FxHashMap::default(),
-        &FxHashMap::default(),
-        &FxHashMap::default(),
-    );
+    let value = enum_value(&expr, &FxHashMap::default(), &FxHashMap::default());
     assert_eq!(value, Some("Dynamics.SteadyState".to_string()));
 }
 

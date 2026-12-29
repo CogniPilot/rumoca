@@ -5,21 +5,8 @@
 //! back decides whether a variable keeps its `0.0` seed, which is the
 //! difference between a converged initialization and a `NaN` cascade.
 
-use super::{AlgebraicProjectionModel, y_index_for_slot};
-
-/// One candidate singleton assignment, measured before and after the write.
-pub(super) struct SingletonAssignmentStep {
-    /// Row residual at the seed.
-    pub before: f64,
-    /// Row residual once the isolated value is written.
-    pub after: f64,
-    /// How far the write moves the unknown (`previous - value`).
-    pub step: f64,
-    /// Convergence tolerance for the residual, scaled to the row.
-    pub row_tol: f64,
-    /// Convergence tolerance for the unknown, scaled to the variable.
-    pub variable_tol: f64,
-}
+use super::{AlgebraicProjectionModel, ProjectionBlockUpdate, y_index_for_slot};
+use crate::numerics::scaling;
 
 /// Accept an isolated singleton assignment when it strictly reduces the row
 /// residual, or when it *settles* a row that was already within tolerance
@@ -38,16 +25,26 @@ pub(super) struct SingletonAssignmentStep {
 /// from the current one, and writing it would silently replace a legitimate
 /// initial condition. Such a jump has to be earned by an actual residual
 /// reduction.
-pub(super) fn singleton_assignment_improves(step: SingletonAssignmentStep) -> bool {
-    if !step.after.is_finite() {
-        return false;
-    }
-    if step.after.abs() + step.row_tol < step.before.abs() {
-        return true;
-    }
-    step.after.abs() <= step.row_tol
-        && step.after.abs() < step.before.abs()
-        && step.step.abs() <= step.variable_tol
+pub(super) fn singleton_assignment(
+    before: f64,
+    after: f64,
+    previous: f64,
+    candidate: f64,
+    row_tol: f64,
+    variable_tol: f64,
+    isolated: bool,
+) -> Option<ProjectionBlockUpdate> {
+    let (accepted, changed, settled) = scaling::array_assignment(
+        before,
+        after,
+        previous,
+        candidate,
+        row_tol,
+        variable_tol,
+        isolated,
+    )
+    .expect("scalar assignment");
+    accepted.then_some(ProjectionBlockUpdate { changed, settled })
 }
 
 /// Name of the variable an initialization residual row solves for, when the

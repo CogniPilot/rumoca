@@ -677,7 +677,7 @@ pub(super) fn me_refresh_view(
     let blocks = records.iter().map(BlockRecord::admission).collect();
     let keep = place_retained(&mut records, &table);
     let lane_max = records.iter().map(BlockRecord::lane_max).max().unwrap_or(0);
-    let (block_doubles, block_sizes) = block_workspace(&records, seed_len);
+    let (block_doubles, block_sizes) = block_workspace(&records, seed_len)?;
     let (init, init_doubles, init_admission) = initial::initialization_value(
         (problem, artifacts, numbering),
         (&mut table, &seed_blocks, seed_len),
@@ -764,13 +764,24 @@ fn scale_literals(component: &impl RefreshSource, solver_scalars: usize) -> Vec<
         .collect()
 }
 
-fn block_workspace(records: &[BlockRecord], seed_len: usize) -> (usize, usize) {
-    records
-        .iter()
-        .map(|record| record.workspace(seed_len))
-        .fold((1, 1), |(doubles, sizes), (d, s)| {
-            (doubles.max(d), sizes.max(s))
-        })
+/// Index slots for StructuralRank.packedMatching and its nested alternating
+/// path search. Each call borrows the free tail of the current arena.
+pub(super) fn matching_slots(n: usize) -> Option<usize> {
+    n.checked_mul(n)?
+        .checked_add(n.checked_mul(6)?)?
+        .checked_add(1)
+}
+
+fn block_workspace(
+    records: &[BlockRecord],
+    seed_len: usize,
+) -> Result<(usize, usize), CodegenError> {
+    records.iter().try_fold((1, 1), |(doubles, sizes), record| {
+        let (d, s) = record
+            .workspace(seed_len)
+            .ok_or_else(|| CodegenError::template("projection matching extent overflow"))?;
+        Ok((doubles.max(d), sizes.max(s)))
+    })
 }
 
 fn has_initialization_residual(problem: &solve::SolveProblem) -> bool {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Tests;
 model ArrayKernelTests "Exercise dimension-generic linear algebra through its ordinary Modelica API"
+  import T = Rumoca.LinearAlgebra.Transformations;
   function checkPivotedLU
     import LU = Rumoca.LinearAlgebra.ColumnLU;
     input Real a;
@@ -8,6 +9,7 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
   protected
     Real factors[3,3], singular[2,2];
     Integer pivots[3], unused[2];
+    Integer ptr[7], row[6];
     Boolean accepted, singularAccepted;
     Real x[3], y[3];
   algorithm
@@ -18,8 +20,32 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
       x := LU.solve(factors,pivots,{1,3,4});
       y := LU.solve(factors,pivots,{1,1,2});
       ok := max(abs(x-{1,-2,3})) < 1e-12 and max(abs(y-{0,2,-1})) < 1e-12;
+      (ptr,row) := LU.pattern(factors);
+      (y,accepted) := LU.solveListed(factors,pivots,ptr,row,{1,3,4});
+      ok := ok and accepted and max(abs(y-x)) == 0;
     end if;
   end checkPivotedLU;
+
+  function checkSupport "A rounded last pivot cannot repair a missing determinant term"
+    import LU = Rumoca.LinearAlgebra.ColumnLU;
+    import Rumoca.LinearAlgebra.factorDense;
+    import Rumoca.LinearAlgebra.reduceAugmented;
+    input Real a;
+    output Boolean ok;
+  protected
+    Real factors[3,3], reduced[4,3];
+    Integer pivots[3];
+    Boolean accepted;
+  algorithm
+    (factors,pivots,accepted) := LU.factor([5,1,3;3,0,0;1,0,0]);
+    ok := not accepted;
+    (factors,pivots,accepted) := factorDense([5,1,3;3,0,0;1,0,0],0);
+    ok := ok and not accepted;
+    (reduced,accepted) := reduceAugmented([5,3,1;1,0,0;3,0,0;1,2,3]);
+    ok := ok and not accepted;
+    (factors,pivots,accepted) := LU.factor([0,1,0;0,0,a*1e-200;1,0,0]);
+    ok := ok and accepted;
+  end checkSupport;
 
   function checkRowReduction
     import reduce = Rumoca.LinearAlgebra.reduceAugmented;
@@ -37,17 +63,30 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
 
   function checkProducts
     import C = Rumoca.LinearAlgebra.ColumnOperations;
+    import N = Rumoca.LinearAlgebra.NewtonScaling;
     input Real x;
     output Boolean ok;
   protected
     Real a[10] = {1e16,1.0,-1e16,1.0,-1e16,1.0,1e16,1.0,5.0,7.0};
     Real b[10] = fill(1.0,10);
+    Real matrix[2,3] = [x,1,-1;1e16,1,-1e16];
+    Real rows[10,3] = [99,99,99; 1e16,1,-1e16; x,1,0; 0,-x,1; 0,0,1;
+                        1,0,0; 0,1,0; -1,-1,0; 1,-1,x; 99,99,99];
+    Real products[8];
     Real vector[3];
   algorithm
     vector := C.multiply([x,1; -1,0; 0,1],{3,1});
     vector := C.subtractMultiple(vector,1.0,{1,-1,1});
     vector := C.normalized(vector,x);
+    products := C.orderedRowBlock(rows,{1,1,1},2);
     ok := C.dotFrom(a,b,1) == 16.0 and C.dotFrom(a,b,9) == 12.0
+       and C.orderedRowDot(matrix,{3,2,1},1) == 7.0
+       and C.orderedRowDot(matrix,{1,1,1},2) == 0.0
+       and max(abs(products-{0,3,-1,1,1,1,-2,2})) == 0.0
+       and N.residualEntry(3,-x) == 1.5
+       and N.consistentRow(0,0,0.25) and N.consistentRow(0.5,x,0.25)
+       and not N.consistentRow(0.25,0,0.25) and not N.consistentRow(0.25,0.5,0.25)
+       and C.orderedDot({1e16,1,-1e16},{1,1,1}) == 0
        and C.dotFrom(a,b,11) == 0.0 and C.normFrom({x,3,4},2) == 5
        and max(abs(vector-{3,-1,0})) < 1e-12;
   end checkProducts;
@@ -90,6 +129,62 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
        and max(abs(axis-{0,1,0})) < 1e-12;
   end checkSVD;
 
+  function checkProjectedSVD
+    import SVD = Rumoca.LinearAlgebra.ThinSVD;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real directions[3,2], row[1,2], s[2], step[3];
+    Boolean accepted, solved;
+  algorithm
+    // Factor the transpose and apply the same rotations to the residual row.
+    (directions,row,s,accepted) := SVD.factorWithRows([x,1;1,x;0,0],[0,3]);
+    (step,solved) := SVD.solveProjected(directions,s,row[1,:],0.0);
+    ok := accepted and solved and max(abs(step-{-1,2,0})) < 1e-12;
+    (directions,row,s,accepted) := SVD.factorWithRows([1,x;1,x;0,0],[2,4]);
+    (step,solved) := SVD.solveProjected(directions,s,row[1,:],1e-14);
+    ok := ok and accepted and solved and max(abs(step-{1,1,0})) < 1e-12;
+  end checkProjectedSVD;
+
+  function checkScaledSVD
+    import SVD = Rumoca.LinearAlgebra.ThinSVD;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real scale = 1e-305;
+    Real U[3,3], V[3,3], s[3], step[3], axis[3];
+    Boolean accepted, solved;
+  algorithm
+    // The first row vanishes. The minimum-norm solution is the sum of the other two.
+    (U,V,s,accepted) := SVD.factorTall(scale*[0,0,0; -3,0,-x; -3,x,0]);
+    (step,solved) := SVD.solve(U,V,s,{0,22*scale,22*scale},scale*0.01);
+    ok := accepted and solved and max(abs(step-{-6,2,-2})) < 1e-12;
+    (U,V,s,accepted) := SVD.factorTall(1e-120*[0,0,0; -3,0,-x; -3,x,0]);
+    axis := SVD.direction(U,SVD.weakest(s));
+    ok := ok and accepted and max(abs(axis-{1,0,0})) < 1e-12;
+    (U,V,s,accepted) := SVD.factorTall([0,0,0; -3,0,-x; -3,x,0]);
+    axis := SVD.direction(U,SVD.weakest(s));
+    ok := ok and accepted and max(abs(axis-{1,0,0})) < 1e-12;
+  end checkScaledSVD;
+
+  function checkBlockSVD
+    import SVD = Rumoca.LinearAlgebra.ThinSVD;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real A[4,4] = [1,0,0,0; 1,x,0,0; 0,1,1,0; 0,0,0,3];
+    Real U[4,4], V[4,4], s[4], step[4];
+    Integer last[4];
+    Boolean accepted, solved;
+  algorithm
+    // Rotating columns one and two introduces overlap with column three.
+    last := SVD.blockEnds(A);
+    (U,V,s,accepted) := SVD.factorTall(A);
+    (step,solved) := SVD.solve(U,V,s,{1,5,5,-3},0.0);
+    ok := accepted and solved and max(abs(last-{3,3,3,4})) == 0
+       and max(abs(step-{1,2,3,-1})) < 1e-12;
+  end checkBlockSVD;
+
   function checkScaling
     import S = Rumoca.LinearAlgebra.ColumnScaling;
     input Real x;
@@ -119,25 +214,29 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
   protected
     Real half = 0.7071067811865476;
     Real A[3,3] = [half,0,1;half,half,0;0,half,0];
-    Boolean initialSupport[3,3] = [true,false,true;true,true,false;false,true,false];
     Real work[3,3], plain[3];
-    Boolean support[3,3], free[3], finite, accepted;
+    Boolean free[3], finite, accepted;
     Real large[2,3] = [1e17,0,0;0,1,-1];
     Real weighted[2,3] = [1e17,0,0;0,1e17,-1e17];
     Real tied[2,3] = [x,x,0;0,0,1];
+    Integer directions[3,3];
   algorithm
-    // Subtracting the first direction introduces a nonzero row, making
-    // the second direction relevant to a previously disjoint column.
-    (work,support) := B.against(A,initialSupport,{1,2,0},2,3);
+    // Rebuild the seed on a new matrix. Subtracting the first direction
+    // introduces row one into the second direction and row two into the third.
+    directions := [1,0,0;2,0,0;2,0,0];
+    (directions,work,finite,accepted) := B.extendBasis(A,ones(3),{-1,-1,-1},directions,1e-15);
+    ok := finite and accepted and directions[2,1] == 1 and directions[3,1] == 2
+       and directions[1,2] == 2 and directions[2,2] == 1 and directions[3,2] == 3;
     plain := {1.0,0.0,0.0};
     for pass in 1:2 loop
       for j in 1:2 loop
-        plain := C.subtractMultiple(plain,C.dotFrom(A[:,j],plain,1),A[:,j]);
+        plain := C.subtractMultiple(plain,C.dotFrom(work[:,j],plain,1),work[:,j]);
       end for;
     end for;
-    ok := plain[3] <> 0.0;
+    plain := C.normalized(plain,C.normFrom(plain,1));
+    ok := ok and plain[3] <> 0.0 and directions[2,3] == 1 and directions[3,3] == 3;
     for i in 1:3 loop
-      ok := ok and work[i,3] == plain[i] and support[i,3];
+      ok := ok and work[i,3] == plain[i];
     end for;
     (free,finite,accepted) := B.independent(tied,tied,ones(3),{1,1,1},false);
     ok := ok and finite and accepted and free[1] and not free[2] and not free[3];
@@ -151,18 +250,28 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
 
   parameter Real x = 2.0;
   Boolean luOK = checkPivotedLU(x);
+  Boolean supportOK = checkSupport(x);
   Boolean reductionOK = checkRowReduction(x);
   Boolean productsOK = checkProducts(x);
   Boolean qrOK = checkQR(x);
   Boolean svdOK = checkSVD(x);
+  Boolean projectedOK = checkProjectedSVD(x);
+  Boolean scaledSvdOK = checkScaledSVD(x);
+  Boolean blockSvdOK = checkBlockSVD(x);
   Boolean scalingOK = checkScaling(x);
   Boolean basisOK = checkBasis(x);
 equation
+  assert(T.accumulate(T.scaleEntry(3,2),-0.5,4) == 4, "Combine two weighted entries");
+  assert(T.difference(T.addEntry(x,1),x) == 1, "Accumulate an entry and form its residual");
   assert(luOK, "Tied pivots, repeated right-hand sides and a singular matrix");
+  assert(supportOK, "Require distinct supporting rows without imposing a pivot magnitude cutoff");
   assert(reductionOK, "Pivoted row reduction with simultaneous right-hand sides");
   assert(productsOK, "Ordered dot products, empty tails and column updates");
   assert(qrOK, "Tied pivot and diagonal magnitudes of tall and wide matrices");
   assert(svdOK, "Least squares, minimum norm, strict cutoff and a missing direction");
+  assert(projectedOK, "One residual row recovers the minimum-norm step with and without rank loss");
+  assert(scaledSvdOK, "Uniform scaling preserves convergence and the minimum-norm solution");
+  assert(blockSvdOK, "Only skip Jacobi pairs in blocks with disjoint row support");
   assert(scalingOK, "Column scale, current rounding bounds and rank thresholds");
   assert(basisOK, "Support growth, tied columns, dependent directions and weighted retries");
 end ArrayKernelTests;

@@ -162,6 +162,65 @@ fn a_failed_dense_step_restores_its_coordinate() {
     assert_restored(&TrialFault::new(2, None, false, false), &[1.0, 0.0]);
 }
 
+#[test]
+fn an_accepted_correction_cannot_publish_an_overflowing_coordinate() {
+    let incoming = [1.0, f64::MAX];
+    let mut y = incoming;
+    let correction = ConvergedCorrection::check(&[1.0e-11, 1.0e296], &incoming, 1.0e-10)
+        .expect("both corrections meet their coordinate tolerances");
+    assert!(correction.significant());
+    let update = correction.apply(&mut y, &block(2, None), false).unwrap();
+    assert_eq!(y, incoming);
+    assert!(!update.settled);
+}
+
+#[test]
+fn dropped_trials_restore_every_saved_bit_for_small_and_large_blocks() {
+    let incoming = [1.0, -0.0, -7.0, 8.0, 3.0, f64::MIN_POSITIVE, 5.0, 0.0];
+    let indices = [1, 2, 0, 4, 5, 7, 6, 3];
+    for width in 0..=indices.len() {
+        let mut y = incoming;
+        {
+            let mut trial = BlockTrial::new(&mut y, &indices[..width], "algebraic").unwrap();
+            assert_eq!(trial.origin().len(), width);
+            let motion = trial.propose(1.0, &[9.0; 8][..width]).unwrap();
+            assert_eq!(matches!(motion, TrialMotion::Moved { .. }), width != 0);
+        }
+        assert_eq!(y.map(f64::to_bits), incoming.map(f64::to_bits));
+    }
+}
+
+#[test]
+fn retries_use_the_original_block_and_preserve_unrelated_bits() {
+    let incoming = [f64::MAX, f64::from_bits(0x7ff8_0000_0000_0011), -0.0];
+    let mut y = incoming;
+    let mut trial = BlockTrial::new(&mut y, &[2, 0], "algebraic").unwrap();
+    assert!(trial.propose(1.0, &[8.0]).is_err());
+    assert!(matches!(
+        trial.propose(1.0, &[8.0, 1.0e296]).unwrap(),
+        TrialMotion::NonFinite { .. }
+    ));
+    assert!(
+        trial
+            .state()
+            .iter()
+            .zip(incoming)
+            .all(|(a, b)| a.to_bits() == b.to_bits())
+    );
+    let delta = [8.0, -1.0e296];
+    let TrialMotion::Moved { point, .. } = trial.propose(1.0, &delta).unwrap() else {
+        panic!("expected a full step");
+    };
+    assert_eq!(point[2], 8.0);
+    let TrialMotion::Moved { point, .. } = trial.propose(0.25, &delta).unwrap() else {
+        panic!("expected a damped step");
+    };
+    assert_eq!(point[2], 2.0);
+    trial.commit();
+    assert_eq!(y[1].to_bits(), incoming[1].to_bits());
+    assert_eq!(y[2], 2.0);
+}
+
 /// The torn reduced Newton step over the single tear lands on it.
 #[test]
 fn a_failed_torn_step_restores_its_coordinate() {

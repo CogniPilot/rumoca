@@ -1,5 +1,9 @@
 use rumoca_eval_solve::linalg::DenseMatrix;
 
+use super::projection::{
+    BlockJacobian, ScaledNewtonSystem, halve, jacobian_row_scales, scaled_newton_delta,
+    scaled_residual_norm, trial_coordinate, trial_progress, valid_variable_scale,
+};
 use super::solve_ops::RuntimeSolveError;
 
 /// Backend-neutral residual interface for a discrete-frozen event solve.
@@ -63,17 +67,19 @@ fn solve_coupled_event_newton_inner<M: CoupledEventNewtonModel>(
     let max_iters = policy.iteration_cap();
     let count = unknowns.len();
     let variable_scales = (0..count)
-        .map(|index| valid_scale(model.variable_scale(index)))
+        .map(|index| valid_variable_scale(model.variable_scale(index)))
         .collect::<Vec<_>>();
     let fallback_scales = (0..count)
-        .map(|index| valid_scale(model.residual_scale(index)))
+        .map(|index| valid_variable_scale(model.residual_scale(index)))
         .collect::<Vec<_>>();
     let mut residual = vec![0.0; count];
-    for iteration in 0..max_iters {
+    let mut iteration = 0;
+    loop {
         eval_finite_residual(model, unknowns, &mut residual)?;
-        let jacobian = exact_jacobian(model, unknowns)?;
-        let row_scales = jacobian_row_scales(&jacobian, &variable_scales, &fallback_scales);
-        if scaled_residual_norm(&residual, &row_scales) <= tolerance {
+        let jacobian = BlockJacobian::dense(exact_jacobian(model, unknowns)?);
+        let row_scales = jacobian_row_scales(&jacobian, &variable_scales, &fallback_scales, None);
+        let before_norm = scaled_residual_norm(&residual, &row_scales);
+        if before_norm <= tolerance {
             tracing::debug!(
                 target: "rumoca_solver::event_newton",
                 iteration,
@@ -81,40 +87,36 @@ fn solve_coupled_event_newton_inner<M: CoupledEventNewtonModel>(
             );
             return Ok(());
         }
-        let delta = scaled_newton_delta(
-            &jacobian,
-            &residual,
-            &row_scales,
-            &variable_scales,
+        if iteration == max_iters {
+            return Err(coupled_event_error(&format!(
+                "iteration limit {max_iters} was reached with scaled residual norm {before_norm}"
+            )));
+        }
+        let delta = scaled_newton_delta(ScaledNewtonSystem {
+            jacobian: &jacobian,
+            residual: &residual,
+            row_scales: &row_scales,
+            variable_scales: &variable_scales,
             tolerance,
-        )
+            structure: None,
+            revision: None,
+        })
         .ok_or_else(|| coupled_event_error("Jacobian is singular"))?;
         if !accept_newton_delta(
             model,
             unknowns,
-            delta.as_slice(),
+            &delta,
             &row_scales,
+            before_norm,
             tolerance,
             policy.line_search_halvings(),
-        )? {
+        ) {
             return Err(coupled_event_error(
                 "line search could not reduce the residual",
             ));
         }
+        iteration += 1;
     }
-    eval_finite_residual(model, unknowns, &mut residual)?;
-    let jacobian = exact_jacobian(model, unknowns)?;
-    let row_scales = jacobian_row_scales(&jacobian, &variable_scales, &fallback_scales);
-    if scaled_residual_norm(&residual, &row_scales) <= tolerance {
-        return Ok(());
-    }
-    Err(coupled_event_error(&format!(
-        "iteration limit {max_iters} was reached with residual norm {}",
-        residual
-            .iter()
-            .map(|value| value.abs())
-            .fold(0.0_f64, f64::max)
-    )))
 }
 
 fn validate_newton_options(tolerance: f64) -> Result<(), RuntimeSolveError> {
@@ -160,108 +162,35 @@ fn exact_jacobian<M: CoupledEventNewtonModel>(
     Ok(jacobian)
 }
 
-fn jacobian_row_scales(
-    jacobian: &DenseMatrix,
-    variable_scales: &[f64],
-    fallback_scales: &[f64],
-) -> Vec<f64> {
-    (0..jacobian.nrows())
-        .map(|row| {
-            let derivative_scale = (0..jacobian.ncols()).fold(0.0_f64, |scale, column| {
-                let contribution = jacobian[(row, column)].abs() * variable_scales[column];
-                if contribution.is_finite() {
-                    scale.max(contribution)
-                } else {
-                    scale
-                }
-            });
-            if derivative_scale > 0.0 {
-                derivative_scale
-            } else {
-                fallback_scales[row]
-            }
-        })
-        .collect()
-}
-
-fn scaled_newton_delta(
-    jacobian: &DenseMatrix,
-    residual: &[f64],
-    row_scales: &[f64],
-    variable_scales: &[f64],
-    tolerance: f64,
-) -> Option<Vec<f64>> {
-    let mut scaled_jacobian = jacobian.clone();
-    for row in 0..scaled_jacobian.nrows() {
-        for column in 0..scaled_jacobian.ncols() {
-            scaled_jacobian[(row, column)] *= variable_scales[column] / row_scales[row];
-        }
-    }
-    let rhs = residual
-        .iter()
-        .zip(row_scales)
-        .map(|(value, scale)| -value / scale)
-        .collect::<Vec<_>>();
-    let scaled_delta = scaled_jacobian
-        .clone()
-        .lu()
-        .solve(&rhs)
-        .or_else(|| scaled_jacobian.least_squares(&rhs, tolerance))?;
-    Some(
-        scaled_delta
-            .iter()
-            .zip(variable_scales)
-            .map(|(value, scale)| value * scale)
-            .collect::<Vec<_>>(),
-    )
-}
-
 fn accept_newton_delta<M: CoupledEventNewtonModel>(
     model: &M,
     unknowns: &mut [f64],
     delta: &[f64],
     row_scales: &[f64],
+    before_norm: f64,
     tolerance: f64,
     line_search_halvings: usize,
-) -> Result<bool, RuntimeSolveError> {
-    let incoming = unknowns.to_vec();
-    let mut before_residual = vec![0.0; unknowns.len()];
-    eval_finite_residual(model, unknowns, &mut before_residual)?;
-    let before_norm = scaled_residual_norm(&before_residual, row_scales);
+) -> bool {
+    let mut candidate = vec![0.0; unknowns.len()];
     let mut trial_residual = vec![0.0; unknowns.len()];
     let mut fraction = 1.0;
     for _ in 0..line_search_halvings {
-        for ((slot, base), update) in unknowns.iter_mut().zip(&incoming).zip(delta) {
-            *slot = base + fraction * update;
+        let mut finite = true;
+        for ((slot, &base), &update) in candidate.iter_mut().zip(unknowns.iter()).zip(delta) {
+            let (value, valid, _) = trial_coordinate(base, fraction, update);
+            *slot = value;
+            finite &= valid;
         }
-        if eval_finite_residual(model, unknowns, &mut trial_residual).is_err() {
-            fraction *= 0.5;
-            continue;
+        if finite && eval_finite_residual(model, &candidate, &mut trial_residual).is_ok() {
+            let after_norm = scaled_residual_norm(&trial_residual, row_scales);
+            if trial_progress(before_norm, after_norm, tolerance, false).0 {
+                unknowns.copy_from_slice(&candidate);
+                return true;
+            }
         }
-        let after_norm = scaled_residual_norm(&trial_residual, row_scales);
-        if after_norm <= tolerance || after_norm < before_norm {
-            return Ok(true);
-        }
-        fraction *= 0.5;
+        fraction = halve(fraction);
     }
-    unknowns.copy_from_slice(&incoming);
-    Ok(false)
-}
-
-fn scaled_residual_norm(residual: &[f64], row_scales: &[f64]) -> f64 {
-    residual
-        .iter()
-        .zip(row_scales)
-        .map(|(value, scale)| value.abs() / valid_scale(*scale))
-        .fold(0.0_f64, f64::max)
-}
-
-fn valid_scale(value: f64) -> f64 {
-    if value.is_finite() && value > 0.0 {
-        value
-    } else {
-        1.0
-    }
+    false
 }
 
 fn coupled_event_error(reason: &str) -> RuntimeSolveError {
@@ -312,6 +241,34 @@ mod tests {
 
         assert!((unknowns[0] - 1.0).abs() < 1.0e-10);
         assert!((unknowns[1] - 1.0).abs() < 1.0e-10);
+    }
+
+    #[test]
+    fn a_subnormal_row_scale_does_not_require_its_reciprocal() {
+        struct Tiny;
+        impl CoupledEventNewtonModel for Tiny {
+            fn eval_residual(
+                &self,
+                state: &[f64],
+                residual: &mut [f64],
+            ) -> Result<(), RuntimeSolveError> {
+                residual[0] = (state[0] - 1.0) * 1e-310;
+                Ok(())
+            }
+
+            fn eval_jacobian_v(
+                &self,
+                _state: &[f64],
+                direction: &[f64],
+                out: &mut [f64],
+            ) -> Result<(), RuntimeSolveError> {
+                out[0] = 1e-310 * direction[0];
+                Ok(())
+            }
+        }
+        let mut state = [0.0];
+        solve_coupled_event_newton(&Tiny, &mut state, 1e-12, &policy(1)).unwrap();
+        assert_eq!(state, [1.0]);
     }
 
     struct SingularEventModel;

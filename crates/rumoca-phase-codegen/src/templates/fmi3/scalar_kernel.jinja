@@ -1253,6 +1253,15 @@ RMC_UNUSED static inline bool rmc_own_text(ModelInstance* dst, const ModelInstan
 {%- endmacro %}
 
 {%- macro cs_integrator_function(fmi, solve, me, prefix) %}
+{%- import "fmi-step-math.jinja" as math %}
+{{ math.add() }}
+{{ math.communication() }}
+{%- if cs_integrator(fmi) != "integrate_stateless" %}
+{{ math.substep() }}
+{%- endif %}
+{%- if fmi.scalar_events or cs_integrator(fmi) == "integrate_heun" %}
+{{ math.duration() }}
+{%- endif %}
 {%- if cs_integrator(fmi) == "integrate_stateless" %}
 /* Co-Simulation step rule (Solve IR CoSimulationStepPlan, Stateless): the
    component has no continuous state, so an interval between event boundaries
@@ -1260,7 +1269,7 @@ RMC_UNUSED static inline bool rmc_own_text(ModelInstance* dst, const ModelInstan
    there once. A non-finite value at the end is discarded like a substep that
    cannot complete; a failed assertion is an error. */
 static {{ prefix }}Status integrate_stateless(ModelInstance* m, double start, double step, bool update_history) {
-    m->time = start + step;
+    m->time = rmc_cs_add(start, step);
     m->rmc_nonfinite = false;
 {%- if fmi.static_event_refresh %}
     /* ME-NUM-011: the refresh reads no time, and the previous step ended
@@ -1274,7 +1283,7 @@ static {{ prefix }}Status integrate_stateless(ModelInstance* m, double start, do
 {%- else %}
     const {{ prefix }}Status settled = settle_assertion_event(m, update_history, false);
 {%- endif %}
-    if (settled == {{ prefix }}Error && m->rmc_nonfinite && !m->assertion_failed) {
+    if (settled == {{ prefix }}Error && rmc_cs_can_retry(m->rmc_nonfinite, m->assertion_failed)) {
         RMC_LOG(m, "Co-Simulation interval end is not finite");
         return {{ prefix }}Discard;
     }
@@ -1282,8 +1291,11 @@ static {{ prefix }}Status integrate_stateless(ModelInstance* m, double start, do
     return settled;
 }
 {%- elif cs_integrator(fmi) == "integrate_heun" %}
+{{ math.heun() }}
 {{- cs_integrator_heun(fmi, solve, me, prefix) }}
 {%- else %}
+{{ math.adaptive() }}
+{{ math.decision() }}
 {{- cs_integrator_adaptive(fmi, solve, prefix) }}
 {%- endif %}
 {%- endmacro %}
@@ -1331,7 +1343,7 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
     double k0[STATE_LEN];
     const size_t n = {{ solve.solve_layout.state_scalar_count }};
 #ifndef RMC_HEUN_PROBE_CHECKPOINT
-    const double end = start + step;
+    const double end = rmc_cs_add(start, step);
     unsigned long attempt = 0;
 #endif
     const double max_step = {{ plan.max_step_seconds }};
@@ -1344,19 +1356,21 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
             RMC_LOG(m, "Co-Simulation step exceeded its substep budget");
             return {{ prefix }}Discard;
         }
-        const double next = end - start <= max_step ? end : start + max_step;
-        const double h = next - start;
-        if (!(h > 0.0)) {
+        double bound, next;
+        bool clipped, advances;
+        rmc_cs_substep(start, end, max_step, &bound, &next, &clipped, &advances);
+        const double h = rmc_cs_duration(start, next);
+        if (!advances) {
             RMC_LOG(m, "Co-Simulation substep underflowed");
             return {{ prefix }}Discard;
         }
 #ifdef RMC_HEUN_PROBE_CHECKPOINT
-        double full_end = start + max_step;
+        double full_end = rmc_cs_add(start, max_step);
         bool last = probe && next == end;
         /* Check the extended interval's actual step choice, including the
            bits of its next time if the shorter interval clipped the step. */
         bool shared_last = last && next < probe->extended_end &&
-                           probe->extended_end - start > max_step &&
+                           rmc_cs_duration(start, probe->extended_end) > max_step &&
                            memcmp(&next, &full_end, sizeof next) == 0;
         if (last && !shared_last && attempt != 0) rmc_heun_save_probe(m, probe, start, attempt);
 #endif
@@ -1368,7 +1382,7 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
         for (size_t i = 0; i < n; ++i) {
             y0[i] = m->y[i];
             k0[i] = m->derivative[i];
-            m->y[i] = y0[i] + h * ({{ plan.predictor_weight }} * k0[i]);
+            m->y[i] = rmc_cs_predict(y0[i], h, {{ plan.predictor_weight }}, k0[i]);
             if (!isfinite(m->y[i])) {
                 RMC_LOG(m, "Fixed Co-Simulation predictor is not finite");
                 return {{ prefix }}Discard;
@@ -1378,10 +1392,11 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
         m->rmc_nonfinite = false;
         if (evaluate_derivatives(m) != {{ prefix }}OK) {
             RMC_LOG(m, "Co-Simulation predictor evaluation failed");
-            return m->rmc_nonfinite && !m->assertion_failed ? {{ prefix }}Discard : {{ prefix }}Error;
+            return rmc_cs_can_retry(m->rmc_nonfinite, m->assertion_failed) ? {{ prefix }}Discard : {{ prefix }}Error;
         }
         for (size_t i = 0; i < n; ++i) {
-            m->y[i] = y0[i] + h * ({{ plan.update_weights[0] }} * k0[i] + {{ plan.update_weights[1] }} * m->derivative[i]);
+            m->y[i] = rmc_cs_correct(y0[i], h, {{ plan.update_weights[0] }}, k0[i],
+                                     {{ plan.update_weights[1] }}, m->derivative[i]);
             if (!isfinite(m->y[i])) {
                 RMC_LOG(m, "Fixed Co-Simulation corrected state is not finite");
                 return {{ prefix }}Discard;
@@ -1406,12 +1421,12 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
 }
 #ifdef RMC_HEUN_PROBE_CHECKPOINT
 static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double step, bool update_history) {
-    return integrate_heun_to(m, start, start + step, update_history, 0, NULL);
+    return integrate_heun_to(m, start, rmc_cs_add(start, step), update_history, 0, NULL);
 }
 #endif
 {% endmacro %}
 
-{#- Adaptive tableau and controller of rumoca-solver-rk45, with the
+{#- Adaptive tableau and controller issued by Solve, with the
     controller constants read from the plan. -#}
 {%- macro cs_integrator_adaptive(fmi, solve, prefix) %}
 {%- set plan = fmi.co_simulation.controller %}
@@ -1450,9 +1465,9 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
     double k[{{ slopes }}][STATE_LEN];
     const size_t n = {{ solve.solve_layout.state_scalar_count }};
     const double tol = m->tolerance > 0.0 ? m->tolerance : {{ plan.default_tolerance }};
-    const double end = start + step;
+    const double end = rmc_cs_add(start, step);
     double t = start;
-    double h = m->rmc_cs_substep > 0.0 ? fmin(m->rmc_cs_substep, step) : step;
+    double h = rmc_cs_first(m->rmc_cs_substep, step);
     bool start_derivative = false;
     bool derivative_at_endpoint = false;
     /* Whether the latest attempt was rejected for a non-finite trial stage, so
@@ -1463,9 +1478,10 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
             RMC_LOG(m, retrying_nonfinite ? "Co-Simulation step exceeded its substep budget retrying a non-finite trial stage" : "Co-Simulation step exceeded its substep budget");
             return {{ prefix }}Discard;
         }
-        const bool last = h >= end - t;
-        if (last) h = end - t;
-        if (!(h > 0.0) || t + h == t) {
+        double next;
+        bool last, advances;
+        rmc_cs_substep(t, end, h, &h, &next, &last, &advances);
+        if (!advances) {
             RMC_LOG(m, retrying_nonfinite ? "Co-Simulation substep underflowed retrying a non-finite trial stage" : "Co-Simulation substep underflowed");
             return {{ prefix }}Discard;
         }
@@ -1480,10 +1496,10 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
         for (size_t s = 0; s < {{ stages }}; ++s) {
             for (size_t i = 0; i < n; ++i) {
                 double sum = 0.0;
-                for (size_t j = 0; j <= s; ++j) sum += a[s][j] * k[j][i];
-                m->y[i] = y0[i] + h * sum;
+                for (size_t j = 0; j <= s; ++j) sum = rmc_cs_accumulate(sum, a[s][j], k[j][i]);
+                m->y[i] = rmc_cs_endpoint(y0[i], h, sum);
             }
-            m->time = s >= {{ pair.first_end_stage }} && last ? end : t + c[s] * h;
+            m->time = rmc_cs_stage_time(t, h, end, c[s], s >= {{ pair.first_end_stage }}, last);
             m->rmc_nonfinite = false;
 {%- if fmi.retain_trial_static_refresh %}
             /* The initial stage already populated Solve IR's held-parameter
@@ -1492,35 +1508,30 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
 {%- else %}
             if (evaluate_derivatives(m) != {{ prefix }}OK) {
 {%- endif %}
-                if (!m->rmc_nonfinite || m->assertion_failed) { RMC_LOG(m, "Co-Simulation stage evaluation failed"); return {{ prefix }}Error; }
+                if (!rmc_cs_can_retry(m->rmc_nonfinite, m->assertion_failed)) { RMC_LOG(m, "Co-Simulation stage evaluation failed"); return {{ prefix }}Error; }
                 stage_rejected = true;
                 break;
             }
             for (size_t i = 0; i < n; ++i) k[s + 1][i] = m->derivative[i];
         }
         retrying_nonfinite = stage_rejected;
-        if (stage_rejected) {
-            for (size_t i = 0; i < n; ++i) m->y[i] = y0[i];
-            m->time = t;
-            h *= {{ plan.min_factor }};
-            continue;
-        }
         double error = 0.0;
-        for (size_t i = 0; i < n; ++i) {
+        if (!stage_rejected) for (size_t i = 0; i < n; ++i) {
             double estimate = 0.0;
-            for (size_t j = 0; j < {{ slopes }}; ++j) estimate += low[j] * k[j][i];
-            estimate = y0[i] + h * estimate;
-            double scale = tol + tol * fmax(fabs(y0[i]), fabs(m->y[i]));
-            double ratio = fabs(m->y[i] - estimate) / fmax(scale, DBL_MIN);
-            error = isfinite(ratio) ? fmax(error, ratio) : INFINITY;
+            for (size_t j = 0; j < {{ slopes }}; ++j) estimate = rmc_cs_accumulate(estimate, low[j], k[j][i]);
+            estimate = rmc_cs_endpoint(y0[i], h, estimate);
+            error = rmc_cs_error_norm(error, y0[i], m->y[i], estimate, tol);
+            if (!isfinite(error)) { error = INFINITY; break; }
         }
-        double factor = error > 0.0 ? fmin(fmax({{ plan.safety }} * pow(error, {{ plan.exponent }}), {{ plan.min_factor }}), {{ plan.max_factor }}) : {{ plan.max_factor }};
-        if (error <= 1.0) {
+        bool accepted, remember;
+        rmc_cs_finish_trial(t, next, h, last, stage_rejected, error, {{ plan.exponent }},
+                            {{ plan.safety }}, {{ plan.min_factor }}, {{ plan.max_factor }},
+                            &accepted, &t, &h, &remember);
+        if (accepted) {
             /* First same as last: the last stage is the derivative at the
                accepted state. */
             for (size_t i = 0; i < n; ++i) k[0][i] = k[{{ stages }}][i];
-            if (!last) m->rmc_cs_substep = h * factor;
-            t = last ? end : t + h;
+            if (remember) m->rmc_cs_substep = h;
             /* The final stage also reaches the endpoint when the accepted
                time rounds to end after the step clipping comparison. */
             derivative_at_endpoint = t == end;
@@ -1532,7 +1543,6 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
             for (size_t i = 0; i < n; ++i) m->y[i] = y0[i];
             m->time = t;
         }
-        h *= factor;
     }
     m->time = end;
     const {{ prefix }}Status settled = settle_assertion_event(m, update_history, derivative_at_endpoint);
@@ -1597,52 +1607,28 @@ static inline void rmc_restore_assertion_epoch(ModelInstance* m) {
 {% endfor %}
 {%- endmacro %}
 
-{#- The one partial-pivot LU arithmetic owner, shared by primal projection
-    and total sensitivities. No ModelInstance workspace or fallback policy. -#}
+{#- The FMI jacobians arrive in row order. A factor, its one-based pivot
+    indices and its optional sparsity pattern always use ColumnLU storage. -#}
 {%- macro projection_lu_kernel(device=false) %}
-/* nalgebra LU with partial pivoting on the row-major n x n matrix `a`. An
-   exactly zero multiplier or pivot-row entry contributes nothing to a finite
-   update, so those products are skipped; the arithmetic that remains is the
-   dense factorization's, in its order. */
-{{ device_qualifier(device) }} void rmc_lu(double* a, size_t n, size_t* ipiv, size_t* columns) {
-    for (size_t i = 0; i < n; ++i) {
-        size_t piv = i; double best = fabs(a[i * n + i]);
-        for (size_t row = i + 1; row < n; ++row) { double value = fabs(a[row * n + i]); if (value > best) { best = value; piv = row; } }
-        ipiv[i] = i;
-        double diag = a[piv * n + i];
-        if (diag == 0.0) continue;
-        if (piv != i) {
-            ipiv[i] = piv;
-            for (size_t col = 0; col < n; ++col) { double tmp = a[i * n + col]; a[i * n + col] = a[piv * n + col]; a[piv * n + col] = tmp; }
-        }
-        double inv = 1.0 / diag; size_t count = 0; bool finite_row = true;
-        for (size_t col = i + 1; col < n; ++col) {
-            double pivot = a[i * n + col];
-            if (pivot != 0.0) columns[count++] = col;
-            if (!isfinite(pivot)) finite_row = false;
-        }
-        for (size_t row = i + 1; row < n; ++row) {
-            double multiplier = a[row * n + i] * inv;
-            a[row * n + i] = multiplier;
-            if (multiplier == 0.0 && finite_row) continue;
-            if (!finite_row || !isfinite(multiplier)) {
-                for (size_t col = i + 1; col < n; ++col) a[row * n + col] += -a[i * n + col] * multiplier;
-                continue;
-            }
-            for (size_t c = 0; c < count; ++c) { size_t col = columns[c]; a[row * n + col] += -a[i * n + col] * multiplier; }
-        }
+{%- import "fmi-step-math.jinja" as math %}
+{{ math.lu(device_qualifier(device)) }}
+{{ device_qualifier(device) }} bool rmc_lu(double* a, size_t n, size_t* ipiv, size_t* indices, size_t count) {
+    for (size_t i = 0; i < n; ++i) for (size_t j = 0; j < i; ++j) {
+        const double tmp = a[i * n + j];
+        a[i * n + j] = a[j * n + i];
+        a[j * n + i] = tmp;
     }
+    rmc_column_solve_scratch scratch = { NULL, 0, indices, count };
+    const bool accepted = rmc_column_factor(scratch, n, a, ipiv);
+    /* A rejected factor must also fail after a cache hit. Zero is outside
+       the range of one-based pivot indices. */
+    if (!accepted && n) ipiv[0] = 0;
+    return accepted;
 }
-/* nalgebra LU::solve_mut */
 {{ device_qualifier(device) }} bool rmc_lu_solve(const double* lu, size_t n, const size_t* ipiv, double* b) {
-    for (size_t i = 0; i < n; ++i) if (ipiv[i] != i) { double tmp = b[i]; b[i] = b[ipiv[i]]; b[ipiv[i]] = tmp; }
-    for (size_t i = 0; i < n; ++i) { double coeff = b[i]; for (size_t row = i + 1; row < n; ++row) b[row] += -coeff * lu[row * n + i]; }
-    for (size_t i = n; i-- > 0;) {
-        double diag = lu[i * n + i];
-        if (diag == 0.0) return false;
-        double coeff = b[i] / diag; b[i] = coeff;
-        for (size_t row = 0; row < i; ++row) b[row] += -coeff * lu[row * n + i];
-    }
+    if (n && !ipiv[0]) return false;
+    rmc_column_solve_scratch scratch = { NULL, 0, NULL, 0 };
+    rmc_column_solve(scratch, n, lu, ipiv, b);
     return true;
 }
 {%- endmacro %}

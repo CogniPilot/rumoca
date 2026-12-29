@@ -26,5 +26,9 @@ serde = { workspace = true }
 bincode = { workspace = true }
 serde_json = { workspace = true }
 
+[[example]]
+name = "elementary-benchmark"
+path = "../../infra/benchmarks/solvers/elementary/main.rs"
+
 [lints]
 workspace = true

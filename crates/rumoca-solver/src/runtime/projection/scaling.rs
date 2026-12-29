@@ -7,6 +7,10 @@
 //! Equations", SIAM 1996, section 7.2 and the scaled stopping criteria of
 //! section 7.2.1.
 
+#[cfg(test)]
+mod origin_bounded_tests;
+
+use crate::numerics::scaling as kernels;
 use rumoca_eval_solve::linalg::DenseMatrix;
 use rumoca_eval_solve::tensor_policy::{LinearSolveKernel, select_linear_solve_kernel};
 use rumoca_ir_solve as solve;
@@ -16,54 +20,35 @@ use super::{
     SparseNewtonCache, algebraic_block_jacobian, initial_block_jacobian, y_index_for_slot,
 };
 
-pub(super) fn scaled_residual_converged(residual: &[f64], scales: &[f64], tol: f64) -> bool {
-    residual.len() == scales.len()
-        && residual
-            .iter()
-            .copied()
-            .zip(scales.iter().copied())
-            .all(|(value, scale)| value.is_finite() && value.abs() <= scaled_tolerance(tol, scale))
+pub(super) fn scaled_residual_converged(values: &[f64], scales: &[f64], tol: f64) -> bool {
+    converged_above_floor(values, scales, tol, 1.0).is_some()
 }
 
-pub(super) fn scaled_correction_converged(correction: &[f64], scales: &[f64], tol: f64) -> bool {
-    correction.len() == scales.len()
-        && correction
-            .iter()
-            .copied()
-            .zip(scales.iter().copied())
-            .all(|(value, scale)| value.is_finite() && value.abs() <= scaled_tolerance(tol, scale))
+/// Only a converged vector has a decision about applying its correction.
+pub(super) fn converged_above_floor(
+    values: &[f64],
+    scales: &[f64],
+    tol: f64,
+    floor_fraction: f64,
+) -> Option<bool> {
+    let (accepted, significant) =
+        kernels::array_assess(values.len(), values, scales, tol, floor_fraction)?;
+    accepted.then_some(significant)
 }
 
-pub(super) fn scaled_residual_norm(residual: &[f64], scales: &[f64]) -> f64 {
-    if residual.len() != scales.len() {
-        return f64::INFINITY;
-    }
-    residual
-        .iter()
-        .copied()
-        .zip(scales.iter().copied())
-        .map(|(value, scale)| value.abs() / valid_variable_scale(scale))
-        .try_fold(0.0, |acc, value| {
-            value.is_finite().then(|| f64::max(acc, value))
-        })
-        .unwrap_or(f64::INFINITY)
-}
-
-pub(super) fn scaled_tolerance(tol: f64, scale: f64) -> f64 {
-    let scaled = tol.abs() * valid_variable_scale(scale);
-    if scaled.is_finite() {
-        scaled.max(f64::MIN_POSITIVE)
-    } else {
-        f64::MAX
+pub(in crate::runtime) fn scaled_residual_norm(residual: &[f64], scales: &[f64]) -> f64 {
+    match kernels::array_residual_norm(residual.len(), residual, scales) {
+        Some((norm, true)) => norm,
+        _ => f64::INFINITY,
     }
 }
 
-pub(super) fn valid_variable_scale(scale: f64) -> f64 {
-    if scale.is_finite() && scale > 0.0 {
-        scale
-    } else {
-        1.0
-    }
+pub(in crate::runtime) fn valid_variable_scale(scale: f64) -> f64 {
+    kernels::array_effective(scale).expect("scalar scale")
+}
+
+pub(super) fn scaled_coefficient(value: f64, column_scale: f64, row_scale: f64) -> f64 {
+    kernels::array_condition(value, column_scale, row_scale).expect("scalar coefficient")
 }
 
 pub(super) fn model_variable_scale<M: ImplicitProjectionModel + ?Sized>(
@@ -263,7 +248,8 @@ pub(super) fn initial_block_row_scales<M: AlgebraicProjectionModel + ?Sized>(
             if let InitialScaleUse::Certification { tolerance } = purpose {
                 let rounding =
                     row_rounding_error(jacobian, offset, (y, &block.y_indices), structure);
-                cap = cap.max(rounding / tolerance.abs());
+                cap = kernels::array_certification_cap(cap, rounding, tolerance, newton[offset])
+                    .expect("scalar certification bound");
             }
             if cap < newton[offset] {
                 bounded.get_or_insert_with(|| newton.clone())[offset] = cap;
@@ -288,16 +274,14 @@ fn row_rounding_error(
         row,
         matching_pattern(jacobian, structure),
         &mut |column, value| {
-            let term = (value * y[unknowns[column]]).abs() * f64::EPSILON;
-            if term.is_finite() {
-                error += term;
-            }
+            error = kernels::array_rounding_error(error, value, y[unknowns[column]])
+                .expect("scalar rounding error");
         },
     );
     error
 }
 
-pub(super) fn jacobian_row_scales(
+pub(in crate::runtime) fn jacobian_row_scales(
     jacobian: &BlockJacobian,
     variable_scales: &[f64],
     fallback_scales: &[f64],
@@ -437,7 +421,7 @@ pub(crate) fn scaled_newton_delta_with_tearing(
     {
         return None;
     }
-    let rhs = scaled_newton_rhs(system.residual, system.row_scales);
+    let rhs = scaled_newton_rhs(system.residual, system.row_scales)?;
     let delta = cache.solve_torn_scaled(
         system.jacobian,
         &rhs,
@@ -445,7 +429,7 @@ pub(crate) fn scaled_newton_delta_with_tearing(
         layout,
         system.revision,
     )?;
-    Some(unscale_newton_delta(&delta, system.variable_scales))
+    unscale_newton_delta(delta, system.variable_scales)
 }
 
 /// [`scaled_newton_delta_with_tearing`] through the block's torn system
@@ -465,12 +449,10 @@ pub(crate) fn scaled_newton_delta_issued_torn(
     )
 }
 
-fn scaled_newton_rhs(residual: &[f64], row_scales: &[f64]) -> Vec<f64> {
-    residual
-        .iter()
-        .zip(row_scales)
-        .map(|(&value, &scale)| -value / valid_variable_scale(scale))
-        .collect::<Vec<_>>()
+fn scaled_newton_rhs(residual: &[f64], row_scales: &[f64]) -> Option<Vec<f64>> {
+    let mut rhs = vec![0.0; residual.len()];
+    kernels::array_scale_residual(rhs.len(), residual, row_scales, &mut rhs)?;
+    Some(rhs)
 }
 
 fn scaled_newton_delta_impl(
@@ -493,7 +475,7 @@ fn scaled_newton_delta_impl(
     {
         return None;
     }
-    let rhs = scaled_newton_rhs(residual, row_scales);
+    let rhs = scaled_newton_rhs(residual, row_scales)?;
     let sparse = structure.and_then(|pattern| {
         matches!(
             select_linear_solve_kernel(jacobian.nrows(), pattern).ok(),
@@ -512,7 +494,7 @@ fn scaled_newton_delta_impl(
         .flatten()
     });
     if let Some(scaled_delta) = sparse {
-        return Some(unscale_newton_delta(&scaled_delta, variable_scales));
+        return unscale_newton_delta(scaled_delta, variable_scales);
     }
     if let Some(cache) = cache {
         // The block cache keys its dense factorization on the exact Jacobian
@@ -525,7 +507,7 @@ fn scaled_newton_delta_impl(
             tolerance,
             allow_rank_deficient_fallback,
         )?;
-        return Some(unscale_newton_delta(&scaled_delta, variable_scales));
+        return unscale_newton_delta(scaled_delta, variable_scales);
     }
     let scaled_jacobian = scaled_jacobian(jacobian, row_scales, variable_scales);
     let direct = solve_square_newton_system(&scaled_jacobian, &rhs);
@@ -534,7 +516,7 @@ fn scaled_newton_delta_impl(
     } else {
         direct?
     };
-    Some(unscale_newton_delta(&scaled_delta, variable_scales))
+    unscale_newton_delta(scaled_delta, variable_scales)
 }
 
 fn solve_square_newton_system(matrix: &DenseMatrix, rhs: &[f64]) -> Option<Vec<f64>> {
@@ -550,18 +532,17 @@ pub(super) fn scaled_jacobian(
     variable_scales: &[f64],
 ) -> DenseMatrix {
     DenseMatrix::from_fn(jacobian.nrows(), jacobian.ncols(), |row, column| {
-        jacobian[(row, column)] * valid_variable_scale(variable_scales[column])
-            / valid_variable_scale(row_scales[row])
+        scaled_coefficient(
+            jacobian[(row, column)],
+            variable_scales[column],
+            row_scales[row],
+        )
     })
 }
 
-fn unscale_newton_delta(scaled_delta: &[f64], variable_scales: &[f64]) -> Vec<f64> {
-    scaled_delta
-        .iter()
-        .copied()
-        .zip(variable_scales.iter().copied())
-        .map(|(value, scale)| value * valid_variable_scale(scale))
-        .collect::<Vec<_>>()
+fn unscale_newton_delta(mut delta: Vec<f64>, variable_scales: &[f64]) -> Option<Vec<f64>> {
+    kernels::array_unscale(delta.len(), &mut delta, variable_scales)?;
+    Some(delta)
 }
 
 fn sparse_scaled_newton_delta(
@@ -627,12 +608,13 @@ pub(super) fn jacobian_row_scale(
 }
 
 /// One pass over a Jacobian row's entries that can be nonzero.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct RowMeasure {
     /// The largest finite `|J[row, column]| * scale(column)`; zero without one.
     contribution: f64,
     /// The largest finite `|J[row, column]|`; zero without one.
     magnitude: f64,
+    derived: bool,
 }
 
 impl RowMeasure {
@@ -651,38 +633,26 @@ impl RowMeasure {
         variable_scale: impl Fn(usize) -> f64,
         structure: Option<&solve::StructuralPattern>,
     ) -> Self {
-        let mut measure = Self {
-            contribution: 0.0,
-            magnitude: 0.0,
-        };
+        let mut measure = Self::default();
         jacobian.visit_row(
             row,
             matching_pattern(jacobian, structure),
-            &mut |column, value| {
-                let entry = Self::entry(value, variable_scale(column));
-                measure.magnitude = measure.magnitude.max(entry.magnitude);
-                measure.contribution = measure.contribution.max(entry.contribution);
-            },
+            &mut |column, value| measure.include(value, variable_scale(column)),
         );
         measure
     }
 
     /// The contribution of one stored coefficient at this direction's scale.
     pub(super) fn entry(coefficient: f64, scale: f64) -> Self {
-        let magnitude = coefficient.abs();
-        let contribution = magnitude * valid_variable_scale(scale);
-        Self {
-            magnitude: if magnitude.is_finite() {
-                magnitude
-            } else {
-                0.0
-            },
-            contribution: if contribution.is_finite() {
-                contribution
-            } else {
-                0.0
-            },
-        }
+        let mut measure = Self::default();
+        measure.include(coefficient, scale);
+        measure
+    }
+
+    fn include(&mut self, coefficient: f64, scale: f64) {
+        (self.magnitude, self.contribution, self.derived) =
+            kernels::array_measure(self.magnitude, self.contribution, coefficient, scale)
+                .expect("scalar row contribution");
     }
 
     /// The row's scale: its largest contribution, or `fallback` when none
@@ -698,7 +668,7 @@ impl RowMeasure {
     /// Whether the row's scale comes from a nonzero finite contribution
     /// rather than its fallback.
     pub(super) fn derived(self) -> bool {
-        self.contribution > 0.0
+        self.derived
     }
 
     /// Largest finite magnitude of the row over its structural entries
@@ -720,12 +690,7 @@ pub(super) struct OriginRowScales<'a> {
 
 /// [`model_variable_scale`] of a coordinate with declared scale `declared`.
 fn declared_variable_scale(declared: f64, current_value: f64) -> f64 {
-    let current_magnitude = if current_value.is_finite() {
-        current_value.abs()
-    } else {
-        0.0
-    };
-    valid_variable_scale(declared).max(current_magnitude)
+    kernels::array_coordinate(declared, current_value, 0.0).expect("scalar coordinate")
 }
 
 /// Whether `residual` converges under the row scales [`algebraic_block_scales`]
@@ -754,19 +719,25 @@ pub(super) fn origin_bounded_residual_converged<M: ImplicitProjectionModel>(
     let variable_scale = |column: usize| {
         declared_variable_scale(measures.variable_scales[column], y[origin.unknowns[column]])
     };
-    let largest = (0..origin.unknowns.len())
-        .map(variable_scale)
-        .fold(0.0_f64, f64::max);
+    let largest = origin
+        .unknowns
+        .iter()
+        .enumerate()
+        .fold(0.0, |held, (column, &index)| {
+            kernels::array_coordinate(measures.variable_scales[column], y[index], held)
+                .expect("scalar coordinate")
+        });
     // Only a row its origin scale does not bound forms its scale at `y`.
     for (row, &value) in residual.iter().enumerate() {
-        // A contribution only grows from the origin, so an origin scale formed
-        // from a nonzero contribution bounds the scale at `y` from below. A row
-        // on its fallback at the origin with a nonzero entry may form a
-        // smaller scale from contributions at `y` (an underflowed product), so
-        // only a row with no nonzero entry keeps its growing fallback.
-        let bounded = (measures.row_magnitudes[row] * largest).is_finite()
-            && (measures.row_derived[row] || measures.row_magnitudes[row] == 0.0);
-        if bounded && value.abs() <= scaled_tolerance(tol, measures.row_scales[row]) {
+        if kernels::array_origin_accepted(
+            measures.row_magnitudes[row],
+            largest,
+            measures.row_derived[row],
+            value,
+            measures.row_scales[row],
+            tol,
+        ) == Some(true)
+        {
             continue;
         }
         let measure = RowMeasure::at_scales(origin.jacobian, row, variable_scale, origin.structure);
@@ -780,12 +751,9 @@ pub(super) fn origin_bounded_residual_converged<M: ImplicitProjectionModel>(
                 .get(row)
                 .map_or(1.0, |_| variable_scale(row))
         };
-        if !(value.is_finite() && value.abs() <= scaled_tolerance(tol, scale)) {
+        if kernels::array_accepts(value, scale, tol) != Some(true) {
             return false;
         }
     }
     true
 }
-
-#[cfg(test)]
-mod origin_bounded_tests;

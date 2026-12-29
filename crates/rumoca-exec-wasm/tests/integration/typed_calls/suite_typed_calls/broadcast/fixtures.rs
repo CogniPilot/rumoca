@@ -1,4 +1,5 @@
 use super::*;
+use rumoca_core::real_math;
 
 pub(super) fn broadcast_table(
     p: solve::SolveArithmeticProfile,
@@ -62,8 +63,8 @@ pub(super) fn check_real(operator: solve::SolveBinaryOperator, lhs: f64, rhs: f6
         B::Divide => lhs / rhs,
         B::Min => lhs.min(rhs),
         B::Max => lhs.max(rhs),
-        B::Power => lhs.powf(rhs),
-        B::Atan2 => lhs.atan2(rhs),
+        B::Power => real_math::pow(lhs, rhs),
+        B::Atan2 => real_math::atan2(lhs, rhs),
         _ => unreachable!("Real fixture"),
     };
     let actual = f64::from_le_bytes(actual.try_into().unwrap());

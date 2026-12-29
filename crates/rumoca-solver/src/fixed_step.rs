@@ -1,7 +1,66 @@
 //! Fixed-grid operations shared by the numerical plugins.
 
+pub mod cartesian;
+mod driver;
 #[rustfmt::skip]
 mod kernels;
+pub mod linearly_implicit;
+
+pub(crate) use driver::ExplicitStages;
+pub use driver::{FixedStepConfig, FixedStepOptionsKey, FixedStepScheme, fixed_step_integrator};
+
+struct Defaults {
+    step: f64,
+    order: u32,
+    jacobian_reuse: u32,
+}
+
+fn defaults() -> Defaults {
+    let (step, order, reuse) =
+        crate::numerics::time_grid::array_defaults().expect("fixed-step defaults");
+    Defaults {
+        step,
+        order: u32::try_from(order).expect("valid explicit order"),
+        jacobian_reuse: u32::try_from(reuse).expect("valid Jacobian lifetime"),
+    }
+}
+
+pub(crate) fn initial_step() -> f64 {
+    defaults().step
+}
+
+pub(crate) fn grid_count(stop: f64, step: f64) -> usize {
+    kernels::grid_count([stop, step])[0] as usize
+}
+
+pub(crate) fn grid_time(index: usize, step: f64) -> f64 {
+    kernels::grid_time([index as f64, step])[0]
+}
+
+pub(crate) fn duration(start: f64, end: f64) -> f64 {
+    kernels::duration([start, end])[0]
+}
+
+#[inline]
+pub(crate) fn advance(value: f64, step: f64, slope: f64) -> f64 {
+    kernels::advance([value, step, slope])[0]
+}
+
+pub(crate) fn fraction(start: f64, end: f64, time: f64) -> f64 {
+    kernels::fraction([start, end, time])[0]
+}
+
+pub(crate) fn linear(start: f64, end: f64, theta: f64) -> f64 {
+    kernels::linear([start, end, theta])[0]
+}
+
+pub(crate) fn accepted_roundoff(time: f64, duration: f64) -> f64 {
+    kernels::roundoff([time, duration])[0]
+}
+
+pub(crate) fn sampling_bounds(start: f64, end: f64) -> [f64; 2] {
+    kernels::bounds([start, end])
+}
 
 /// Return a representable step and its end coordinate. A clipped step
 /// lands on the host's exact bound, including across a change of sign.
@@ -14,9 +73,9 @@ pub fn bounded_step(now: f64, latest: f64, max_step: Option<f64>, step: f64) -> 
 pub fn sample(interval: [f64; 2], time: f64, start: &[f64], end: &[f64], states: &mut [f64]) {
     assert_eq!(start.len(), states.len());
     assert_eq!(end.len(), states.len());
-    let [theta] = kernels::fraction([interval[0], interval[1], time]);
+    let theta = fraction(interval[0], interval[1], time);
     for ((out, &first), &last) in states.iter_mut().zip(start).zip(end) {
-        [*out] = kernels::linear([first, last, theta]);
+        *out = linear(first, last, theta);
     }
 }
 

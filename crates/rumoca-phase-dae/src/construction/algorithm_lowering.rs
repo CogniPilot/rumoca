@@ -7,9 +7,25 @@ pub(super) struct AlgorithmEnvironment<'scope, 'shape, 'dae> {
     pub(super) tensor_loops: Option<&'scope HashMap<Span, ModelEventTensorLoopPlan>>,
     pub(super) function_calls: Option<&'scope HashMap<Span, ModelEventFunctionCallPlan>>,
     pub(super) when_writes: Option<&'scope analysis::WhenWrites>,
+    /// Original section seeds, for guards evaluated again after the event settles.
+    pub(super) entry_values: Option<&'scope HashMap<VarName, dae::ExprId<'dae>>>,
     pub(super) transaction_steps: Option<&'scope RefCell<Vec<dae::ModelEventStep<'dae>>>>,
     /// See [`AlgorithmStatementContext::deferred_reals`].
     pub(super) deferred_reals: Option<&'scope RefCell<Vec<(VarName, dae::DaeProvenance)>>>,
+}
+
+impl<'scope, 'dae> AlgorithmEnvironment<'scope, '_, 'dae> {
+    fn sampled_entry(
+        self,
+        owner: AlgorithmOwner<'dae>,
+    ) -> Option<expression::SampledEntry<'scope, 'dae>> {
+        Some(expression::SampledEntry {
+            coordinates: self.coordinates,
+            clock: owner.activation().owner_clock?,
+            seeds: self.entry_values?,
+            writes: self.when_writes?.sampled()?,
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -240,7 +256,10 @@ fn lower_algorithm_plan<'dae>(
                 algorithm.span,
             )?;
             let transaction_steps = RefCell::new(Vec::new());
+            let entry_values = has_guarded_action(&algorithm.statements, function_calls, false)
+                .then(|| values.clone());
             let environment = AlgorithmEnvironment {
+                entry_values: entry_values.as_ref(),
                 tensor_loops: Some(tensor_loops),
                 function_calls: Some(function_calls),
                 transaction_steps: Some(&transaction_steps),
@@ -289,6 +308,36 @@ fn lower_algorithm_plan<'dae>(
         }
     }
     Ok(())
+}
+
+/// Only a model action beneath an `if` can re-evaluate a sequential guard
+/// after commit. Other algorithms need no additional retained history.
+fn has_guarded_action(
+    statements: &[rumoca_core::Statement],
+    calls: &HashMap<Span, ModelEventFunctionCallPlan>,
+    guarded: bool,
+) -> bool {
+    use rumoca_core::Statement;
+    statements.iter().any(|statement| match statement {
+        Statement::Assert { .. } => guarded,
+        Statement::FunctionCall { span, .. } => guarded && calls[span].terminal_print,
+        Statement::When { blocks, .. } => blocks
+            .iter()
+            .any(|block| has_guarded_action(&block.stmts, calls, guarded)),
+        Statement::If {
+            cond_blocks,
+            else_block,
+            ..
+        } => {
+            cond_blocks
+                .iter()
+                .any(|block| has_guarded_action(&block.stmts, calls, true))
+                || else_block
+                    .as_ref()
+                    .is_some_and(|block| has_guarded_action(block, calls, true))
+        }
+        _ => false,
+    })
 }
 
 fn seed_event_algorithm_values<'dae>(
@@ -624,6 +673,7 @@ fn algorithm_statement_context<'scope, 'shape, 'dae>(
         coordinates: environment.coordinates,
         functions: environment.functions,
         values,
+        sampled_entry: environment.sampled_entry(owner),
         parent: Some(owner.activation()),
         owner_span: owner.span,
         deferred_reals: environment.deferred_reals,
@@ -853,6 +903,7 @@ fn lower_algorithm_if<'dae>(
         values,
         AlgorithmIfJoin {
             environment,
+            sampled_entry: environment.sampled_entry(owner),
             incoming: &incoming,
             conditions: &condition_values,
             branches: &branch_values,
@@ -884,8 +935,10 @@ fn lower_algorithm_if_condition<'dae>(
     }
     // MLS §11.1.2: the branch activation and the value used to join its
     // assignments read the same definitions at entry to this statement.
+    let entry = environment.sampled_entry(owner);
     let symbols = LoweringSymbols {
-        values: Some(ScopedValues::Current(values)),
+        values: Some(ScopedValues::sequential(values, entry.as_ref())),
+        owner_clock: owner.activation().owner_clock,
         ..model
     };
     let value = lower_expression_scoped(construction, symbols, &HashMap::new(), expression, None)?;
@@ -906,6 +959,7 @@ fn lower_algorithm_if_condition<'dae>(
 
 struct AlgorithmIfJoin<'scope, 'shape, 'values, 'dae> {
     environment: AlgorithmEnvironment<'scope, 'shape, 'dae>,
+    sampled_entry: Option<expression::SampledEntry<'scope, 'dae>>,
     incoming: &'values HashMap<VarName, dae::ExprId<'dae>>,
     conditions: &'values [Option<dae::ExprId<'dae>>],
     branches: &'values [HashMap<VarName, dae::ExprId<'dae>>],
@@ -1010,8 +1064,13 @@ fn algorithm_ssa_value<'dae>(
     target: &VarName,
     provenance: dae::DaeProvenance,
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
-    if let Some(value) = branch.get(target).or_else(|| input.incoming.get(target)) {
-        return Ok(*value);
+    let value = branch.get(target).or_else(|| input.incoming.get(target));
+    let value = match &input.sampled_entry {
+        Some(entry) => entry.read(construction, target, value, provenance)?,
+        None => value.copied(),
+    };
+    if let Some(value) = value {
+        return Ok(value);
     }
     construction.expressions(|expressions| {
         expressions

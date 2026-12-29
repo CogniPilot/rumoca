@@ -24,6 +24,9 @@
 //! an explicit stack. The recursive forms could overflow the main thread stack
 //! on long alternating chains, which array-shaped models produce routinely.
 
+#[cfg(test)]
+mod tests;
+
 use crate::incidence::rows::IncidenceRows;
 
 /// A maximum matching of `eq_vars` (equation to variable) and its size, grown
@@ -171,8 +174,8 @@ pub(crate) fn maximum_matching_with_structured(
     };
     let equation_order = kuhn_equation_order(n_eq, &match_eq, preferred_vars, &seeded);
     let mut scratch = AugmentScratch::new(n_var);
-    for eq in equation_order {
-        scratch.begin_search();
+    for (index, eq) in equation_order.into_iter().enumerate() {
+        scratch.begin_search(index);
         augment(
             eq,
             &mut Matching {
@@ -271,25 +274,44 @@ impl AugmentFrame {
     }
 }
 
-/// Reusable buffers for the augmenting search: the explicit DFS stack and the
-/// epoch-stamped visited marks (cleared in O(1) per start equation).
+/// Epochs mark one search at a time. The last possible stamp is reserved
+/// for variables proved unreachable from any free end.
 struct AugmentScratch {
     stack: Vec<AugmentFrame>,
     visited_epoch: Vec<usize>,
     epoch: usize,
+    backtracked: Vec<usize>,
 }
 
 impl AugmentScratch {
     fn new(n_var: usize) -> Self {
         Self {
             stack: Vec::new(),
-            visited_epoch: vec![0usize; n_var],
+            visited_epoch: vec![0; n_var],
             epoch: 0,
+            backtracked: Vec::new(),
         }
     }
 
-    fn begin_search(&mut self) {
-        self.epoch = next_visit_epoch(self.epoch, &mut self.visited_epoch);
+    fn begin_search(&mut self, index: usize) {
+        // One search per entry of a Vec<usize>, so the stamp cannot
+        // reach usize::MAX. A successful branch may move again.
+        self.epoch = index + 1;
+        self.backtracked.clear();
+    }
+
+    /// Backtracking all the way to the unmatched root exhausts one of
+    /// its candidates. Every variable reached is matched and every edge
+    /// of its owner leads to another marked variable. No augmenting path
+    /// can leave that set, so no later augmentation can change its owners.
+    /// A partial backtrack lacks this proof: an ancestor may still move.
+    fn backtrack(&mut self, variable: usize, at_root: bool) {
+        self.backtracked.push(variable);
+        if at_root {
+            for retired in self.backtracked.drain(..) {
+                self.visited_epoch[retired] = usize::MAX;
+            }
+        }
     }
 }
 
@@ -462,15 +484,6 @@ fn unseeded_rows(n_eq: usize, seeded_ranges: &[std::ops::Range<usize>]) -> Vec<u
     }
     rows.extend(row..n_eq);
     rows
-}
-
-fn next_visit_epoch(current: usize, visited_epoch: &mut [usize]) -> usize {
-    if current == usize::MAX {
-        visited_epoch.fill(0);
-        1
-    } else {
-        current + 1
-    }
 }
 
 /// Lexicographically preserve causal targets without changing cardinality.
@@ -728,11 +741,16 @@ fn run_augment_search(
                 return true;
             }
             AugmentStep::Descend { variable, owner } => {
+                #[cfg(test)]
+                tests::DESCENTS.set(tests::DESCENTS.get() + 1);
                 frame.chosen = Some(variable);
                 stack.push(AugmentFrame::new(owner));
             }
             AugmentStep::Exhausted => {
                 stack.pop();
+                if let Some(variable) = matching.match_eq[top.eq] {
+                    scratch.backtrack(variable, stack.len() == 1);
+                }
             }
         }
     }
@@ -749,13 +767,13 @@ fn next_augment_step(
     let order = RowOrder::new(context, eq);
     while let Some(variable) = order.get(*cursor) {
         *cursor += 1;
-        if scratch.visited_epoch[variable] == scratch.epoch {
+        if scratch.visited_epoch[variable] >= scratch.epoch {
             continue;
         }
-        scratch.visited_epoch[variable] = scratch.epoch;
         let Some(owner) = matching.match_var[variable] else {
             return AugmentStep::Claim(variable);
         };
+        scratch.visited_epoch[variable] = scratch.epoch;
         return AugmentStep::Descend { variable, owner };
     }
     AugmentStep::Exhausted
@@ -770,57 +788,5 @@ fn commit_augment(stack: &[AugmentFrame], matching: &mut Matching<'_>) {
         };
         matching.match_eq[frame.eq] = Some(variable);
         matching.match_var[variable] = Some(frame.eq);
-    }
-}
-
-#[cfg(test)]
-mod growth_tests {
-    use super::*;
-    use std::collections::HashSet;
-
-    /// Every bipartite graph on four equations and four variables, grown
-    /// from an empty seed and from a greedy seed, reaches the size Kuhn's
-    /// search finds, with a matching that uses only row edges.
-    #[test]
-    fn grown_matchings_are_maximum_on_every_small_graph() {
-        for encoded in 0..1_u32 << 16 {
-            let sets: Vec<HashSet<usize>> = (0..4)
-                .map(|eq| {
-                    (0..4)
-                        .filter(|var| encoded >> (eq * 4 + var) & 1 == 1)
-                        .collect()
-                })
-                .collect();
-            let rows = IncidenceRows::from_sets(sets);
-            let (reference, _) = maximum_matching_with_structured(4, 4, &rows, &[], &[]);
-            let expected = reference.iter().flatten().count();
-            let mut taken = [false; 4];
-            let greedy = (0..4)
-                .map(|eq| {
-                    let var = rows.row(eq).iter().copied().find(|var| !taken[*var])?;
-                    taken[var] = true;
-                    Some(var)
-                })
-                .collect();
-            for seed in [vec![None; 4], greedy] {
-                let (matching, size) = grow_maximum_matching(4, &rows, seed);
-                assert_eq!(size, expected, "graph {encoded}");
-                assert_eq!(valid_matching_size(&rows, &matching), size);
-            }
-        }
-    }
-
-    /// The size of `matching`, asserting it pairs distinct variables through
-    /// row edges only.
-    fn valid_matching_size(rows: &IncidenceRows, matching: &[Option<usize>]) -> usize {
-        let mut used = HashSet::new();
-        for (eq, var) in matching
-            .iter()
-            .enumerate()
-            .filter_map(|(eq, var)| Some((eq, (*var)?)))
-        {
-            assert!(rows.row(eq).contains(&var) && used.insert(var));
-        }
-        used.len()
     }
 }

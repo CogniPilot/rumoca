@@ -34,6 +34,8 @@ for (size_t k = 0; k != {{ capacity }}; ++k) { {{ modes }}.last[k] = -INFINITY; 
     over the first `n` indicators; `changed[k]` marks an indicator whose
     domain differs from its relation memory. -#}
 {%- macro sliding_modes(plan) %}
+{%- import "fmi-step-math.jinja" as math %}
+{{ math.sliding() }}
 /* SlidingModes::begin_interval: the second interval since the latest state
    event ends every sliding mode. */
 static void rmc_slide_begin(struct RmcSlidingModes* s, size_t n) {
@@ -52,7 +54,7 @@ static bool rmc_slide_only(const struct RmcSlidingModes* s, const bool* changed,
 }
 /* RootLocationPlan::sliding_gap. */
 static double rmc_slide_gap(double scan) {
-    return {{ plan.sliding_gap_fraction }} * scan;
+    return rmc_cs_sliding_gap({{ plan.sliding_gap_fraction }}, scan);
 }
 /* SlidingModes::record_event with the plan's sliding_streak. */
 static void rmc_slide_record(struct RmcSlidingModes* s, const bool* changed, size_t n, double time, double gap) {
@@ -89,13 +91,7 @@ static void rmc_slide_record(struct RmcSlidingModes* s, const bool* changed, siz
     Declared after the instance type, before any program reads time. -#}
 {%- macro event_now(fmi) -%}
 {%- if fmi.scalar_events %}
-static inline double rmc_time_tolerance(double a, double b) {
-    double scale = fmax(fabs(a), fabs(b));
-    return fmin({{ fmi.scalar_events.time_events.match_tolerance }} * (1.0 + scale), sqrt(DBL_EPSILON) * scale);
-}
-static inline bool rmc_time_match(double a, double b) {
-    return a == b || (isfinite(a) && isfinite(b) && fabs(a - b) <= rmc_time_tolerance(a, b));
-}
+bool rmc_time_match(double a, double b);
 static inline double rmc_now(const ModelInstance* m) {
     return m->rmc_right_valid && rmc_time_match(m->time, m->rmc_anchor) ? m->rmc_right : m->time;
 }
@@ -255,17 +251,18 @@ static {{ prefix }}Status rmc_eval_roots(ModelInstance* m, double* roots) {
     return {{ prefix }}OK;
 }
 /* solve_ops.rs orient_typed_root_zero and relation_memory_value_from_root. */
+{%- import "fmi-step-math.jinja" as math %}
+{{ math.relations() }}
 static double rmc_orient_root(double root, signed char zero) {
-    if (root != 0.0) return root;
-    return zero > 0 ? DBL_EPSILON : (zero < 0 ? -DBL_EPSILON : root);
+    if (root != 0.0 || zero == 0) return root;
+    return rmc_cs_zero_side(zero > 0);
 }
 static double rmc_memory_value(double root) { return root < 0.0 ? 1.0 : 0.0; }
 /* solve_ops.rs runtime_value_changed. */
 static bool rmc_value_changed(double before, double after, double tol) {
     if (memcmp(&before, &after, sizeof(double)) == 0) return false;
     if (!isfinite(before) || !isfinite(after)) return true;
-    double scale = fmax(1.0, fmax(fabs(before), fabs(after)));
-    return fabs(before - after) > fabs(tol) * scale;
+    return rmc_cs_changed(before, after, tol);
 }
 static bool rmc_values_changed(const double* before, const double* after, size_t count, double tol) {
     const size_t block = 64;
@@ -289,6 +286,10 @@ static bool rmc_root_overridden(const ModelInstance* m, size_t root) {
 {%- set te = ev.time_events %}
 {%- set nclock = te.clocks|length %}
 {%- set ninstant = te.instants|length %}
+{{ math.clock() }}
+bool rmc_time_match(double a, double b) {
+    return rmc_cs_matches(a, b, {{ te.match_tolerance }});
+}
 /* Time events: the static instants and the periodic clock schedules the
    Solve problem owns (timeline.rs). A time event is announced to a Model
    Exchange importer and ends a Co-Simulation interval exactly. */
@@ -314,15 +315,15 @@ static bool rmc_time_in_window(double event, double current, double target) {
 }
 /* timeline.rs schedule_tick_time: the tick's exact ratio rounded once. */
 static double rmc_clock_tick_time(size_t clock, double tick) {
-    return (rmc_clock_phase_numerator[clock] + tick * rmc_clock_period_numerator[clock]) / rmc_clock_denominator[clock];
+    return rmc_cs_tick_time(rmc_clock_phase_numerator[clock], rmc_clock_period_numerator[clock], rmc_clock_denominator[clock], tick);
 }
 {%- if nclock > 0 %}
+{{ math.nearest() }}
 /* timeline.rs periodic_schedule_matches_time, retaining the matched ordinal. */
 static double rmc_matching_clock_tick(size_t clock, double t) {
     double period = rmc_clock_period[clock], phase = rmc_clock_phase[clock];
     if (!isfinite(period) || !isfinite(phase) || period <= 0.0 || !isfinite(t)) return -1.0;
-    double ticks = (t - phase) / period;
-    double tick = round(ticks);
+    double tick = rmc_cs_nearest_tick(t, phase, period);
     return tick >= 0.0 && isfinite(tick) && rmc_time_match(rmc_clock_tick_time(clock, tick), t) ? tick : -1.0;
 }
 {%- endif %}
@@ -337,15 +338,14 @@ typedef enum { RMC_NO_EVENT, RMC_EVENT, RMC_EVENT_UNRESOLVED } RmcNext;
 static RmcNext rmc_clock_next(size_t clock, double committed, double current, double target, double* event) {
     double period = rmc_clock_period[clock], phase = rmc_clock_phase[clock];
     if (!isfinite(period) || !isfinite(phase) || period <= 0.0 || !isfinite(current) || !isfinite(target)) return RMC_NO_EVENT;
-    double first = committed + 1.0;
-    if (first <= committed) return RMC_EVENT_UNRESOLVED;
-    double tick = fmax(floor((current - phase) / period), first);
+    double tick = rmc_cs_uncommitted_tick(current, phase, period, committed);
+    if (tick < 0.0) return RMC_EVENT_UNRESOLVED;
     for (int attempt = 0; attempt < 4; ++attempt) {
         double at = rmc_clock_tick_time(clock, tick);
         if (rmc_time_in_window(at, current, target) && !rmc_time_match(at, current)) { *event = at; return RMC_EVENT; }
         if (at > target && !rmc_time_match(at, target)) return RMC_NO_EVENT;
-        double first_distinct = current + rmc_time_tolerance(at, current);
-        double next = fmax(fmax(floor((first_distinct - phase) / period) + 1.0, tick + 1.0), 0.0);
+        double tolerance = rmc_cs_sample_tolerance(at, current, {{ te.match_tolerance }});
+        double next = rmc_cs_next_tick(current, phase, period, tick, tolerance);
         if (!isfinite(next) || next <= tick) return RMC_NO_EVENT;
         tick = next;
     }
@@ -385,17 +385,24 @@ static bool rmc_prepare_clock_lanes(ModelInstance* m, double* occurrences) {
 {%- endif %}
     return active;
 }
-/* Whether a clock whose issued pre mode takes the entry at the left limit
-   ticks at the current instant and has not run there yet, read without
-   writing its activation lane. */
-static bool rmc_entry_at_left_limit(const ModelInstance* m) {
+/* Communication times may differ from the scheduled instant by roundoff.
+   Use the same instant to choose both sides of a time relation. */
+static double rmc_static_instant(double t) {
+    for (size_t k = 0; k != RMC_TIME_INSTANTS; ++k)
+        if (rmc_time_match(rmc_time_instant[k], t)) return rmc_time_instant[k];
+    return NAN;
+}
+
+/* Take pre at the left limit of a time relation or a due clock,
+   preserving the importer's state at the instant (MLS §3.7.5, §16.5). */
+static double rmc_entry_instant(const ModelInstance* m) {
+    double instant = rmc_static_instant(m->time);
+    if (isfinite(instant)) return instant;
 {%- if nclock > 0 %}
     for (size_t k = 0; k != RMC_CLOCKS; ++k)
-        if (rmc_clock_entry_left[k] && rmc_matching_clock_tick(k, m->time) > m->rmc_clock_committed[k]) return true;
-{%- else %}
-    (void)m;
+        if (rmc_clock_entry_left[k] && rmc_matching_clock_tick(k, m->time) > m->rmc_clock_committed[k]) return m->time;
 {%- endif %}
-    return false;
+    return NAN;
 }
 /* solve_ops.rs write_observation_clock_activation_params: outside an event no
    clock ticks. */
@@ -416,7 +423,7 @@ static {{ prefix }}Status rmc_projected_indicators(ModelInstance* m, double* z) 
             signed char zero = rmc_root_zero[root];
             long memory = rmc_root_memory[root];
             bool frozen_positive = memory >= 0 ? m->p[memory] <= 0.5 : (m->rmc_domain_valid && m->rmc_domain[k]);
-            value = zero > 0 ? DBL_EPSILON : (zero < 0 ? -DBL_EPSILON : (frozen_positive ? DBL_EPSILON : -DBL_EPSILON));
+            value = rmc_cs_zero_side(zero == 0 ? frozen_positive : zero > 0);
         }
         z[k] = value;
     }
@@ -1403,10 +1410,7 @@ static {{ prefix }}Status rmc_events_initialize(ModelInstance* m, const double* 
    is observed at its right limit unless a clock ticks there (EventEntry wins
    the merge of the two owners' pre modes). */
 static bool rmc_observes_right_limit(double t, bool clock_active) {
-    if (!RMC_INSTANTS_FOLLOW_CURRENT || clock_active) return false;
-    bool instant = false;
-    for (size_t k = 0; k != RMC_TIME_INSTANTS; ++k) instant |= rmc_time_match(rmc_time_instant[k], t);
-    return instant;
+    return RMC_INSTANTS_FOLLOW_CURRENT && !clock_active && isfinite(rmc_static_instant(t));
 }
 {%- endif %}
 
@@ -1420,13 +1424,10 @@ static {{ prefix }}Status rmc_events_update_at(ModelInstance* m, bool* states_ch
     double states[STATE_LEN];
     if (states_changed) memcpy(states, m->y, sizeof(states));
     if (!m->rmc_entry_captured) {
-        if (!initial && rmc_entry_at_left_limit(m)) {
-            /* component.rs event_pre (EventEntry): a clock tick reads `pre`
-               at the instant's left limit, the previous representable time,
-               so a time expression that changes at the tick stays on its
-               pre-event branch (MLS §8.5, §16.5). The states are the entry's. */
+        double instant = initial ? NAN : rmc_entry_instant(m);
+        if (isfinite(instant)) {
             double at = m->time;
-            m->time = nextafter(at, -INFINITY);
+            m->time = nextafter(instant, -INFINITY);
 {%- if fmi.static_event_refresh %}
             /* ME-NUM-011: the caller's settle already holds the refresh, which
                reads no time; only the assertions observe the left limit. */
@@ -1504,10 +1505,11 @@ static RmcNext rmc_next_event(const ModelInstance* m, double* event) {
 }
 {%- endmacro %}
 
-{#- The refinement method of a RootLocationPlan (ME-EVENT-004): RootBracket of
-    rumoca-ir-solve fmi/root_location/bracket.rs, operation for operation, so a
-    bracket narrows through the same coordinates as in the linked runtime. -#}
+{#- The bracket owns the interval and movement history. Modelica computes
+    the same coordinates and weights as in the linked RootBracket. -#}
 {%- macro root_refinement(plan) %}
+{%- import "fmi-step-math.jinja" as math %}
+{{ math.roots() }}
 {%- if plan.refinement_method != "IllinoisMinmax" %}{{ fail("unsupported-feature:fmi.c.root-refinement " ~ plan.refinement_method) }}{% endif %}
 {%- if plan.tie_break != "ToleranceWindow" %}{{ fail("unsupported-feature:fmi.c.root-tie-break " ~ plan.tie_break) }}{% endif %}
 /* RootBracket: a domain change between `low` (no changed indicator has left
@@ -1518,50 +1520,41 @@ typedef struct {
 } RmcRootBracket;
 /* RootBracket::open. */
 static RmcRootBracket rmc_root_open(double low, double high, double tolerance) {
-    RmcRootBracket b = { low, high, tolerance, tolerance, 1.0, 1.0, 0 };
-    for (size_t k = 0; k < 2100 && b.schedule < high - low; ++k) b.schedule *= 2.0;
-    for (unsigned k = 0; k < {{ plan.minmax_slack }}u; ++k) b.schedule *= 2.0;
+    RmcRootBracket b = { low, high, tolerance, 0.0, 1.0, 1.0, 0 };
+    int64_t bound;
+    rmc_cs_bracket(low, high, tolerance, {{ plan.minmax_slack }}u, &b.schedule, &bound);
     return b;
 }
 /* RootBracket::is_located. */
 static bool rmc_root_located(const RmcRootBracket* b) {
-    return b->high - b->low <= b->tolerance;
+    return rmc_cs_located(b->low, b->high, b->tolerance);
 }
 /* RootBracket::crossing_fraction. */
 static double rmc_root_fraction(const RmcRootBracket* b, double at_low, double at_high) {
-    double low = b->low_weight * fabs(at_low), high = b->high_weight * fabs(at_high);
-    double sum = low + high;
-    return sum > 0.0 && isfinite(sum) ? low / sum : 0.5;
+    return rmc_cs_crossing(at_low, at_high, b->low_weight, b->high_weight);
 }
 /* RootBracket::follows_chord. */
 static bool rmc_root_follows(const RmcRootBracket* b, double trial, double at_low, double at_high, double value) {
-    double fraction = (trial - b->low) / (b->high - b->low);
-    double change = at_high - at_low;
-    return fabs(value - at_low) >= 0.25 * fabs(fraction * change)
-        && fabs(value - at_high) >= 0.25 * fabs((1.0 - fraction) * change);
+    return rmc_cs_follows_chord(b->low, b->high, trial, at_low, at_high, value);
 }
 /* RootBracket::trial. */
 static bool rmc_root_trial(const RmcRootBracket* b, double least, double* trial) {
-    double width = b->high - b->low;
-    double middle = b->low + 0.5 * width;
-    double secant = fmin(fmax(b->low + width * least, b->low + 0.5 * b->tolerance), b->high - 0.5 * b->tolerance);
-    double radius = fmax(0.5 * b->schedule - 0.5 * width, 0.0);
-    double projected = secant - middle > radius ? middle + radius : (middle - secant > radius ? middle - radius : secant);
-    if (b->low < projected && projected < b->high) { *trial = projected; return true; }
-    if (b->low < middle && middle < b->high) { *trial = middle; return true; }
-    return false;
+    bool interior;
+    rmc_cs_trial(b->low, b->high, b->tolerance, b->schedule, least, trial, &interior);
+    return interior;
 }
 /* RootBracket::application_window. */
 static double rmc_root_window(const RmcRootBracket* b, double upper) {
-    return fmin(b->low + b->tolerance, upper);
+    return rmc_cs_window(b->low, b->tolerance, upper);
 }
 /* RootBracket::narrow. */
 static void rmc_root_narrow(RmcRootBracket* b, double trial, bool entered) {
     int moved = entered ? 1 : -1;
-    if (entered) { b->high = trial; b->high_weight = 1.0; } else { b->low = trial; b->low_weight = 1.0; }
-    if (b->last_moved == moved) { if (entered) b->low_weight *= 0.5; else b->high_weight *= 0.5; }
+    rmc_cs_narrow(b->low_weight, b->high_weight, b->schedule, entered, b->last_moved == moved,
+                  &b->low_weight, &b->high_weight, &b->schedule);
+    if (entered) b->high = trial;
+    else b->low = trial;
     b->last_moved = moved;
-    b->schedule *= 0.5;
 }
 {%- endmacro %}
 
@@ -1582,20 +1575,15 @@ static void rmc_root_narrow(RmcRootBracket* b, double trial, bool entered) {
 {{- root_refinement(plan) }}
 /* RootLocationPlan::scan_resolution. */
 static double rmc_scan_resolution(double width) {
-    width = fabs(width);
-{%- if plan.maximum_scan_resolution is defined %}
-    return isfinite(width) && width > 0.0 ? fmin(fmax(width * {{ plan.scan_fraction }}, DBL_MIN), {{ plan.maximum_scan_resolution }}) : {{ plan.fallback_scan_resolution }};
-{%- else %}
-    return isfinite(width) && width > 0.0 ? fmax(width * {{ plan.scan_fraction }}, DBL_MIN) : {{ plan.fallback_scan_resolution }};
-{%- endif %}
+    return rmc_cs_resolution(width, {{ plan.scan_fraction }}, {{ plan.maximum_scan_resolution|default("INFINITY") }}, {{ plan.fallback_scan_resolution }});
 }
 /* RootLocationPlan::interval_roundoff. */
 static double rmc_interval_roundoff(double start, double duration) {
-    return fmax({{ plan.roundoff_epsilons }} * DBL_EPSILON * (fabs(start) + fabs(duration)), DBL_MIN);
+    return rmc_cs_roundoff(start, duration, {{ plan.roundoff_epsilons }});
 }
 /* RootLocationPlan::location_tolerance over interval_roundoff. */
 static double rmc_location_tolerance(double start, double scan) {
-    return fmin(rmc_interval_roundoff(start, scan), scan);
+    return rmc_cs_tolerance(rmc_interval_roundoff(start, scan), scan);
 }
 /* The indicators `z` at the current coordinate, and whether any has left the
    domain its relation memory holds. */
@@ -1634,11 +1622,8 @@ static double rmc_scan_now(const ModelInstance* m) {
 static {{ prefix }}Status rmc_cs_locate(ModelInstance* m, double t, double h, const double* y0, double* z_low, double* z_high, double* application) {
     double z[{{ [fmi.event_indicator_roots|length, 1]|max }}] = {0};
     bool changed = false;
-{%- if plan.minimum_refinement_tolerance is defined %}
-    RmcRootBracket bracket = rmc_root_open(0.0, h, fmin(fmax(rmc_interval_roundoff(t, h), {{ plan.minimum_refinement_tolerance }}), h));
-{%- else %}
-    RmcRootBracket bracket = rmc_root_open(0.0, h, rmc_location_tolerance(t, h));
-{%- endif %}
+    double tolerance = rmc_cs_refinement_tolerance(rmc_interval_roundoff(t, h), h, {{ plan.minimum_refinement_tolerance|default("0.0") }});
+    RmcRootBracket bracket = rmc_root_open(0.0, h, tolerance);
     bool exhausted = true;
     bool follows[{{ [fmi.event_indicator_roots|length, 1]|max }}];
     for (size_t k = 0; k != sizeof(follows) / sizeof(follows[0]); ++k) follows[k] = true;
@@ -1649,11 +1634,10 @@ static {{ prefix }}Status rmc_cs_locate(ModelInstance* m, double t, double h, co
         for (size_t k = 0; k != RMC_EVENT_INDICATORS; ++k) {
             if (m->rmc_domain[k] != (z_high[k] > 0.0)) {
                 double fraction = rmc_root_fraction(&bracket, z_low[k], z_high[k]);
-                least = fmin(least, fraction);
-                if (follows[k]) least_following = fmin(least_following, fraction);
+                rmc_cs_earlier(least, least_following, fraction, follows[k], &least, &least_following);
             }
         }
-        if (least_following <= 1.0) least = least_following;
+        least = rmc_cs_preferred(least, least_following);
         /* No representable coordinate strictly inside the bracket. */
         if (!rmc_root_trial(&bracket, least, &trial)) { exhausted = false; break; }
         memcpy(m->y, y0, sizeof(m->y));
@@ -1706,12 +1690,12 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
     rmc_slide_begin(&m->rmc_slide, RMC_EVENT_INDICATORS);
 #ifdef RMC_HEUN_PROBE_CHECKPOINT
 {{ event_scratch("probe_coordinate", scratch.probe) }}
-    double extended_end = ends_at_time_event ? t + (h + rmc_location_tolerance(t, h)) : t;
+    double extended_end = ends_at_time_event ? rmc_cs_add(t, rmc_cs_add(h, rmc_location_tolerance(t, h))) : t;
     RmcHeunProbe probe = { probe_coordinate, t, extended_end, 0 };
     /* A ready history lets both trajectories read identical parameters.
        Capture only while there is no pending binding or seed work. */
     bool capture = *history_ready && ends_at_time_event && m->rmc_domain_valid && rmc_heun_probe_clean(m);
-    {{ prefix }}Status integrated = integrate_heun_to(m, t, t + h, !*history_ready, 0, capture ? &probe : NULL);
+    {{ prefix }}Status integrated = integrate_heun_to(m, t, rmc_cs_add(t, h), !*history_ready, 0, capture ? &probe : NULL);
 #else
     {{ prefix }}Status integrated = {{ integrate }}(m, t, h, {{ "!*history_ready" if reuse_history else "true" }});
 #endif
@@ -1754,25 +1738,25 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
         /* TimeEventWindowProbe::EndpointTangent: the accepted endpoint advanced
            along its derivative over the window, then the settle a substep end
            runs (SPEC_0044 ME-EVENT-004). */
-        m->time = t + h;
+        m->time = rmc_cs_add(t, h);
         {{ prefix }}Status probed = evaluate_derivatives(m);
         if (probed == {{ prefix }}OK) {
             const double window = rmc_location_tolerance(t, h);
 {%- if solve.solve_layout.state_scalar_count > 0 %}
-            for (size_t i = 0; i < {{ solve.solve_layout.state_scalar_count }}; ++i) m->y[i] = settled[i] + window * m->derivative[i];
+            for (size_t i = 0; i < {{ solve.solve_layout.state_scalar_count }}; ++i) m->y[i] = rmc_cs_endpoint(settled[i], window, m->derivative[i]);
 {%- endif %}
-            m->time = t + (h + window);
+            m->time = rmc_cs_add(t, rmc_cs_add(h, window));
             probed = settle_assertion_event(m, {{ "false" if reuse_history else "true" }}, false);
         }
 {%- else %}
         memcpy(m->y, entry, sizeof(m->y));
-        {{ prefix }}Status probed = {{ integrate }}(m, t, h + rmc_location_tolerance(t, h), {{ "false" if reuse_history else "true" }});
+        {{ prefix }}Status probed = {{ integrate }}(m, t, rmc_cs_add(h, rmc_location_tolerance(t, h)), {{ "false" if reuse_history else "true" }});
 {%- endif %}
 #endif
         bool past_end = false;
         if (probed != {{ prefix }}OK || rmc_domains_changed(m, z, &past_end{% if share_endpoint %}, true{% endif %}) != {{ prefix }}OK) return {{ prefix }}Error;
         if (!past_end) { memcpy(m->y, settled, sizeof(m->y)); m->rmc_cs_substep = substep; }
-        m->time = t + h;
+        m->time = rmc_cs_add(t, h);
 {%- if skip_history and fmi.accepted_assertions %}
         /* The probe left parameter history alone. If we restored the saved
            endpoint, its settled values still authorize the assertion read. */
@@ -1794,7 +1778,7 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
        time event, the event's iteration handles it. */
     rmc_slide_changed(m, z_high, slide_changed);
     if (rmc_slide_only(&m->rmc_slide, slide_changed, RMC_EVENT_INDICATORS)) {
-        if (ends_at_time_event) { m->time = t + h; return {{ prefix }}OK; }
+        if (ends_at_time_event) { m->time = rmc_cs_add(t, h); return {{ prefix }}OK; }
         if (!m->rmc_slide_logged) { m->rmc_slide_logged = true; RMC_LOG_AT(m, "event", "a sliding mode's state events apply at the scan coordinate"); }
     } else {
         memcpy(m->y, y0, sizeof(m->y));
@@ -1805,7 +1789,7 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
            the interval's roundoff of the time event it ends at is not applied
            on its own; the interval ends at the event and the event's iteration
            handles it. */
-        if (ends_at_time_event && fabs(h - *advanced) <= rmc_interval_roundoff(t, h)) {
+        if (ends_at_time_event && rmc_cs_coincides(*advanced, h, rmc_interval_roundoff(t, h))) {
             memcpy(m->y, y0, sizeof(m->y));
             if ({{ integrate }}(m, t, h, {{ "false" if reuse_history else "true" }}) != {{ prefix }}OK) return {{ prefix }}Error;
             *advanced = h;
@@ -1813,7 +1797,7 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
         }
     }
     /* SlidingModes::record_event over the domains at the application point. */
-    m->time = t + *advanced;
+    m->time = rmc_cs_add(t, *advanced);
     if (rmc_event_indicators(m, z) != {{ prefix }}OK) return {{ prefix }}Error;
     rmc_slide_changed(m, z, slide_changed);
     rmc_slide_record(&m->rmc_slide, slide_changed, RMC_EVENT_INDICATORS, m->time, rmc_slide_gap(rmc_scan_now(m)));
@@ -1831,17 +1815,17 @@ static {{ prefix }}Status rmc_cs_interval(ModelInstance* m, double t, double h, 
    refinement to observe. Any other step returns untaken and runs the general
    path. */
 static {{ prefix }}Status rmc_clocked_tick(ModelInstance* m, double start, double step, bool* taken) {
-    double end = start + step, event = 0.0;
+    double end = rmc_cs_add(start, step), event = 0.0;
     *taken = false;
     if (m->rmc_initial_event || !m->rmc_refresh_held || m->parameters_dirty || m->assertion_failed ||
         !m->assertions_initialized || m->rmc_entry_captured || m->rmc_override_count != 0 ||
         rmc_discrete_inputs_changed(m)) return {{ prefix }}OK;
-    double h = end - start;
-    if (rmc_next_time_event(m, start, start + h, &event) != RMC_EVENT) return {{ prefix }}OK;
-    h = fmin(event, start + h) - start;
-    if (!(start + h > start)) return {{ prefix }}OK;
+    double h = rmc_cs_duration(start, end);
+    if (rmc_next_time_event(m, start, rmc_cs_add(start, h), &event) != RMC_EVENT) return {{ prefix }}OK;
+    h = rmc_cs_until_event(start, h, event);
+    if (!(rmc_cs_add(start, h) > start)) return {{ prefix }}OK;
     /* The general step's time after the interval the event ends. */
-    const double tick_at = h == end - start ? end : start + h;
+    const double tick_at = rmc_cs_advanced_time(start, end, h);
     /* The event must take its entry at the tick's left limit, and the tick
        becomes each due clock's committed one. */
     bool due = false;
@@ -1853,13 +1837,13 @@ static {{ prefix }}Status rmc_clocked_tick(ModelInstance* m, double start, doubl
         committed[k] = ticks ? tick : m->rmc_clock_committed[k];
     }
     if (!due) return {{ prefix }}OK;
-    const double rest = end - tick_at;
+    const double rest = rmc_cs_duration(tick_at, end);
     if (tick_at != end) {
         double kept[RMC_CLOCKS], later = 0.0;
         for (size_t k = 0; k != RMC_CLOCKS; ++k) { kept[k] = m->rmc_clock_committed[k]; m->rmc_clock_committed[k] = committed[k]; }
-        RmcNext next = rmc_next_time_event(m, tick_at, tick_at + rest, &later);
+        RmcNext next = rmc_next_time_event(m, tick_at, rmc_cs_add(tick_at, rest), &later);
         for (size_t k = 0; k != RMC_CLOCKS; ++k) m->rmc_clock_committed[k] = kept[k];
-        if (next != RMC_NO_EVENT || !(tick_at + rest > tick_at)) return {{ prefix }}OK;
+        if (next != RMC_NO_EVENT || !(rmc_cs_add(tick_at, rest) > tick_at)) return {{ prefix }}OK;
     }
     *taken = true;
     rmc_slide_begin(&m->rmc_slide, RMC_EVENT_INDICATORS);
@@ -1885,7 +1869,7 @@ static {{ prefix }}Status rmc_cs_advance(ModelInstance* m, double start, double 
 {%- if fmi.clocked_tick %}
     { bool taken = false; {{ prefix }}Status tick = rmc_clocked_tick(m, start, step, &taken); if (taken) return tick; }
 {%- endif %}
-    double end = start + step, t = start;
+    double end = rmc_cs_add(start, step), t = start;
 {%- if fmi.static_event_refresh %}
     /* ME-NUM-011: whether the previous step ended with the algebraic refresh
        current and nothing since wrote a slot it reads. Only a step that
@@ -1917,14 +1901,14 @@ static {{ prefix }}Status rmc_cs_advance(ModelInstance* m, double start, double 
            and committed history. The next scheduled event bounds its validity. */
         if (history_ready && m->rmc_algebraic_direct) scan = INFINITY;
 {%- endif %}
-        double h = fmin(end - t, scan), advanced = 0.0, event = 0.0;
+        double h = rmc_cs_scan_duration(t, end, scan), advanced = 0.0, event = 0.0;
         /* A time event inside the interval ends it exactly at the event, and
            an event at the interval's end is handled at the end. */
-        RmcNext next = rmc_next_time_event(m, t, t + h, &event);
+        RmcNext next = rmc_next_time_event(m, t, rmc_cs_add(t, h), &event);
         if (next == RMC_EVENT_UNRESOLVED) { RMC_LOG(m, "a clock tick is finer than the time resolution"); return {{ prefix }}Error; }
         bool at_event = next == RMC_EVENT;
-        if (at_event) h = fmin(event, t + h) - t;
-        if (!(t + h > t)) {
+        if (at_event) h = rmc_cs_until_event(t, h, event);
+        if (!(rmc_cs_add(t, h) > t)) {
             RMC_LOG(m, "Co-Simulation scan interval is below the time resolution");
             return {{ prefix }}Discard;
         }
@@ -1940,7 +1924,7 @@ static {{ prefix }}Status rmc_cs_advance(ModelInstance* m, double start, double 
         m->rmc_refresh_held = false;
 {%- endif %}
         if (interval != {{ prefix }}OK) return interval == {{ prefix }}Discard ? {{ prefix }}Discard : {{ prefix }}Error;
-        t = advanced == end - t ? end : t + advanced;
+        t = rmc_cs_advanced_time(t, end, advanced);
 {%- if fmi.accepted_assertions %}
         endpoint_settled = endpoint_settled && memcmp(&m->time, &t, sizeof(t)) == 0;
 {%- endif %}

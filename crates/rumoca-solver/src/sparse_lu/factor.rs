@@ -11,22 +11,28 @@ pub(super) struct SparseFactors {
     lower: Vec<i64>,
     rows: Vec<i64>,
     entries: Vec<f64>,
+    positions: Vec<i64>,
+    reach_end: Vec<i64>,
     permutation: Vec<usize>,
     swaps: Vec<(usize, usize)>,
     valid: bool,
 }
 
 impl SparseFactors {
-    pub(super) fn new(n: usize, coordinates: &[(usize, usize)]) -> Self {
+    pub(super) fn new(pattern: Pattern) -> Self {
+        let n = pattern.order.len();
+        let nnz = pattern.rows.len();
         Self {
-            pattern: Pattern::new(n, coordinates),
+            pattern,
             workspace: panels::FactorWorkspace::default(),
             pivots: vec![0; n],
             diagonal: vec![0.0; n],
             first: vec![0; n + 1],
             lower: vec![0; n],
-            rows: vec![0; coordinates.len()],
-            entries: vec![0.0; coordinates.len()],
+            rows: vec![0; nnz],
+            entries: vec![0.0; nnz],
+            positions: vec![0; n],
+            reach_end: vec![0; n],
             permutation: vec![0; n],
             swaps: Vec::with_capacity(n),
             valid: false,
@@ -39,9 +45,10 @@ impl SparseFactors {
         self.valid = false;
         let n = self.pivots.len();
         let maximum = n.saturating_mul(n - 1);
+        let mut begin = 1;
         loop {
             let capacity = self.entries.len();
-            let result = panels::array_factor(
+            let result = panels::array_advance(
                 (self.pattern.starts.len(), values.len(), n, capacity),
                 &mut self.workspace,
                 &self.pattern.starts,
@@ -54,14 +61,19 @@ impl SparseFactors {
                 &mut self.first,
                 &mut self.lower,
                 &mut self.rows,
+                &mut self.positions,
+                &mut self.reach_end,
+                begin,
+                true,
             );
             match result {
-                Some((true, false)) => {
+                Some((true, 0)) => {
                     self.plan_swaps();
                     self.valid = true;
                     return;
                 }
-                Some((false, true)) if capacity < maximum => {
+                Some((false, resume)) if resume >= begin && capacity < maximum => {
+                    begin = resume;
                     let size = maximum.min(capacity.saturating_mul(2));
                     self.entries.resize(size, 0.0);
                     self.rows.resize(size, 0);

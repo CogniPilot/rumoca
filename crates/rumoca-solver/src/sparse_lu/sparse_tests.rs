@@ -66,9 +66,31 @@ fn long_chain_uses_linear_storage_and_no_recursive_traversal() {
         value
     });
     assert!(system.refactor_if_changed());
-    assert_eq!(stored(&system), 3 * n - 2);
+    let Factors::Band(factors) = &system.factors else {
+        panic!("a tridiagonal pattern fits compact band storage");
+    };
+    assert_eq!(factors.storage().len(), 4 * n);
+    assert_eq!(
+        factors.storage().iter().filter(|&&v| v != 0.).count(),
+        3 * n - 2
+    );
     assert!(system.solve_in_place(&mut rhs));
     assert!(rhs.iter().all(|&v| (v - 1.).abs() < 1e-14));
+}
+
+#[test]
+fn band_solve_overflow_does_not_invalidate_the_factorization() {
+    let mut system = SparseLuSystem::new(4, [(0, 0), (1, 0), (1, 1), (2, 2), (3, 3)]).unwrap();
+    assert!(matches!(system.factors, Factors::Band(_)));
+    system.fill(|_, i, _| if i == 0 { 1e-250 } else { 1. });
+    assert!(system.refactor_if_changed());
+    let mut overflow = [1e250, 2., 3., 4.];
+    assert!(!system.solve_in_place(&mut overflow));
+    assert_eq!(
+        system.solve(&[1e-250, 2., 3., 4.]).unwrap(),
+        [1., 1., 3., 4.]
+    );
+    assert_eq!(system.factorizations, 1);
 }
 
 #[test]
@@ -119,6 +141,21 @@ fn check_permutation(n: usize, shift: usize) {
     assert!(a.lu().solve_mut(&mut b));
     for ((value, reference), exact) in sparse.iter().zip(b).zip(x) {
         assert!((value - reference).abs() < 1e-12 && (value - exact).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn abandoned_refills_leave_the_last_factorization_key_intact() {
+    let mut system = SparseLuSystem::new(1, [(0, 0)]).unwrap();
+    for value in [2.0, 0.0] {
+        system.fill(|_, _, _| value);
+        assert_eq!(system.refactor_if_changed(), value != 0.0);
+        let count = system.factorizations;
+        system.fill(|_, _, _| 3.0);
+        assert!(!system.solve_in_place(&mut [4.0]));
+        system.fill(|_, _, _| value);
+        assert_eq!(system.refactor_if_changed(), value != 0.0);
+        assert_eq!(system.factorizations, count);
     }
 }
 

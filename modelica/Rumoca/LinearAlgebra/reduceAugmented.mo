@@ -16,6 +16,9 @@ algorithm
   reduced := augmented;
   accepted := width > n;
   if accepted then
+    accepted := StructuralRank.packed(reduced,0);
+  end if;
+  if accepted then
     for k in 1:n loop
       pivot := k;
       diagonal := reduced[k,k];

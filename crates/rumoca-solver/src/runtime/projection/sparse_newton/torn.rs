@@ -1,8 +1,17 @@
-use rumoca_eval_solve::linalg::{DenseLu, DenseMatrix};
+// SPEC_0021: Exception - generated kernels retain Modelica signatures and control flow.
+#[allow(clippy::assign_op_pattern, clippy::double_parens, clippy::too_many_arguments)]
+#[rustfmt::skip]
+mod affine;
+mod storage;
+#[cfg(test)]
+mod tests;
+
+use rumoca_eval_solve::linalg::{DenseLu, DenseMatrix, normalize};
 use rumoca_eval_solve::projection_policy::torn_promotion_capacity;
 use rumoca_ir_solve as solve;
+use storage::{Partition, Pattern, Recovery};
 
-use super::{Revision, valid_variable_scale};
+use super::{Revision, scaled_coefficient, valid_variable_scale};
 
 /// An unscaled factor bound to one immutable sensitivity matrix. Only
 /// rebinding can change the matrix, never a right-hand side.
@@ -41,15 +50,7 @@ impl TornDirections {
         rhs: &[f64],
         solution: &mut Vec<f64>,
     ) -> bool {
-        if rhs.len() != self.unit.len() || !self.system.solve_in_place(rhs) {
-            return false;
-        }
-        if solution.len() == rhs.len() {
-            solution.copy_from_slice(&self.system.work);
-        } else {
-            *solution = self.system.work.clone();
-        }
-        true
+        rhs.len() == self.unit.len() && self.system.solve_into(Input::Scaled(rhs), solution)
     }
 }
 
@@ -59,8 +60,6 @@ pub(super) struct TornNewtonCache {
     /// Whether `system` is the block's own torn system, issued at
     /// construction from its admitted layout (see [`Self::issued`]).
     issued: bool,
-    /// The scaled right-hand side of an issued solve.
-    rhs: Vec<f64>,
 }
 
 impl TornNewtonCache {
@@ -71,7 +70,6 @@ impl TornNewtonCache {
         let system = TornSystem::new(layout);
         Self {
             issued: system.is_some(),
-            rhs: vec![0.0; layout.pattern().rows() as usize],
             system,
         }
     }
@@ -82,7 +80,7 @@ impl TornNewtonCache {
 
     /// The Newton step of the block's issued system for `residual`, under
     /// the row and variable scales of `scales`: [`Self::solve_scaled`] with
-    /// the scaled right-hand side formed in place. The block's linearization
+    /// scaling folded into elimination and recovery. The block's linearization
     /// is formed in the layout's pattern, so the shapes hold by construction.
     pub(super) fn solve_issued(
         &mut self,
@@ -92,12 +90,7 @@ impl TornNewtonCache {
         revision: Option<&Revision>,
         delta: &mut Vec<f64>,
     ) -> Option<()> {
-        let Self {
-            system,
-            issued,
-            rhs,
-        } = self;
-        let system = system.as_mut().filter(|_| *issued)?;
+        let system = self.system.as_mut().filter(|_| self.issued)?;
         debug_assert!({
             let n = system.layout.pattern().rows() as usize;
             source.shape() == (n, n)
@@ -106,23 +99,9 @@ impl TornNewtonCache {
                 && variable_scales.len() == n
         });
         system.update(source, (row_scales, variable_scales), revision);
-        for ((rhs, &value), &scale) in rhs.iter_mut().zip(residual).zip(&system.row_scales) {
-            *rhs = -value / scale;
-        }
-        if !system.solve_in_place(rhs) {
-            return None;
-        }
-        if delta.len() != system.work.len() {
-            *delta = vec![0.0; system.work.len()];
-        }
-        for ((out, &value), &scale) in delta
-            .iter_mut()
-            .zip(system.work.as_slice())
-            .zip(&system.variable_scales)
-        {
-            *out = value * scale;
-        }
-        Some(())
+        system
+            .solve_into(Input::Residual(residual), delta)
+            .then_some(())
     }
 
     pub(super) fn solve_scaled(
@@ -147,20 +126,16 @@ impl TornNewtonCache {
         }
         let system = self.system.as_mut()?;
         system.update(source, (row_scales, variable_scales), revision);
-        system.solve(rhs)
+        system
+            .solve_in_place(Input::Scaled(rhs))
+            .then(|| system.work.clone())
     }
 
     #[cfg(test)]
     pub(super) fn reduced_size(&self) -> Option<usize> {
         let system = self.system.as_ref()?;
-        matches!(system.factor, Factor::Ready(_)).then_some(system.tear_columns.len())
+        matches!(system.factor, Factor::Ready(_)).then_some(system.partition.reduced_size())
     }
-}
-
-#[derive(Clone, Copy)]
-struct RecoveryTerm {
-    column: usize,
-    coefficient: f64,
 }
 
 /// The torn affine elimination of one layout with in-place tear promotion.
@@ -177,7 +152,10 @@ struct TornSystem {
     layout: solve::AffineEliminationLayout,
     /// Maximum number of tears, including promotions.
     capacity: usize,
-    offsets: Box<[usize]>,
+    pattern: Pattern,
+    /// A causal pivot is a function of its conditioned row alone. Changing
+    /// a predecessor's response does not change this decision.
+    pivots: Box<[Pivot]>,
     values: Box<[f64]>,
     /// The unscaled source entry each of `values` was conditioned from, and
     /// the row and variable scales it was conditioned with, so an update
@@ -206,35 +184,20 @@ struct TornSystem {
     /// The revision of the inputs `values` and the factor were last formed
     /// from: an update under the same revision holds bitwise those inputs.
     revision: Option<u64>,
-    /// For every block coordinate, the recovery columns its row can hold
-    /// nonzero, ascending: a tear's own column, and for a causal target the
-    /// union of its dependencies' columns. Every other entry of the row is an
-    /// exact zero that is neither stored nor read.
-    recovery: Vec<Vec<RecoveryTerm>>,
-    /// Per recovery column, the recovery that last added it to a support
-    /// union, numbered by `unions` (zero is never).
-    union_marks: Box<[u64]>,
-    /// Recoveries computed over this cache's lifetime, so a union mark is
-    /// never mistaken for one left by an earlier factorization.
-    unions: u64,
+    recovery: Recovery,
+    partition: Partition,
     /// Causal positions promoted by a nonzero raw guard.
     guarded: Box<[bool]>,
     next_guarded: Box<[bool]>,
     /// Causal positions skipped by elimination because they are tears.
     promoted: Box<[bool]>,
-    /// Whether `recovery`, `promoted`, `residual_rows` and `tear_columns` are
+    /// Whether `recovery`, `promoted` and `partition` are
     /// those of a complete elimination, under the guards `eliminated_guards`.
     /// They depend only on which positions are promoted, so an elimination
     /// that promotes the same positions keeps them.
     eliminated: bool,
     eliminated_guards: Box<[bool]>,
-    /// Residual rows of the reduced system: issued, then promoted in order.
-    residual_rows: Vec<usize>,
-    /// Tear coordinates in reduced-column order, matching `residual_rows`.
-    tear_columns: Vec<usize>,
     factor: Factor,
-    /// One recovery accumulator per tear column.
-    accumulator: Box<[f64]>,
     work: Vec<f64>,
     reduced_rhs: Vec<f64>,
 }
@@ -245,6 +208,13 @@ enum Factor {
     Unfactored,
     Ready(ReducedFactor),
     Rejected,
+}
+
+/// The input determines both the sign and units of the right-hand side
+/// and whether recovery must return a correction in physical coordinates.
+enum Input<'a> {
+    Residual(&'a [f64]),
+    Scaled(&'a [f64]),
 }
 
 /// The factorization of the reduced tear system. One tear, the common torn
@@ -271,7 +241,7 @@ impl ReducedFactor {
     fn solve_mut(&self, rhs: &mut [f64]) -> bool {
         match self {
             Self::Pivot(pivot) => {
-                rhs[0] /= *pivot;
+                rhs[0] = normalize(rhs[0], *pivot);
                 true
             }
             Self::Lu(factor) => factor.solve_mut(rhs),
@@ -280,6 +250,7 @@ impl ReducedFactor {
 }
 
 /// The elimination check of one causal step.
+#[derive(Clone, Copy)]
 enum Pivot {
     Usable(f64),
     /// At or below `sqrt(eps)` of its row's largest conditioned coefficient.
@@ -292,16 +263,12 @@ impl TornSystem {
         let n = layout.pattern().rows() as usize;
         let capacity = torn_promotion_capacity(layout.tears().len())?;
         let steps = layout.causal().len();
-        let mut offsets = Vec::with_capacity(n + 1);
-        offsets.push(0);
-        for row in 0..n {
-            offsets.push(offsets[row] + layout.row_columns(row).len());
-        }
+        let pattern = Pattern::new(layout);
         Some(Self {
             layout: layout.clone(),
             capacity,
-            values: vec![0.0; offsets[n]].into_boxed_slice(),
-            sources: vec![0.0; offsets[n]].into_boxed_slice(),
+            values: vec![0.0; pattern.index.len()].into_boxed_slice(),
+            sources: vec![0.0; pattern.index.len()].into_boxed_slice(),
             row_scales: vec![0.0; n].into_boxed_slice(),
             variable_scales: vec![0.0; n].into_boxed_slice(),
             rescaled: vec![true; n].into_boxed_slice(),
@@ -311,19 +278,16 @@ impl TornSystem {
             matched: None,
             conditioned: false,
             revision: None,
-            offsets: offsets.into_boxed_slice(),
-            recovery: vec![Vec::new(); n],
-            union_marks: vec![0; capacity].into_boxed_slice(),
-            unions: 0,
+            pivots: vec![Pivot::NonFinite; n].into_boxed_slice(),
+            pattern,
+            recovery: Recovery::new(n, capacity),
+            partition: Partition::default(),
             guarded: vec![false; steps].into_boxed_slice(),
             next_guarded: vec![false; steps].into_boxed_slice(),
             promoted: vec![false; steps].into_boxed_slice(),
             eliminated: false,
             eliminated_guards: vec![false; steps].into_boxed_slice(),
-            residual_rows: Vec::with_capacity(capacity),
-            tear_columns: Vec::with_capacity(capacity),
             factor: Factor::Unfactored,
-            accumulator: vec![0.0; capacity].into_boxed_slice(),
             work: vec![0.0; n],
             reduced_rhs: vec![0.0; layout.tears().len()],
         })
@@ -370,17 +334,23 @@ impl TornSystem {
             .map(|(_, values)| values);
         let read = SourceRow { source, compact };
         if let Some(indices) = changes {
-            debug_assert!(self.conditioned);
-            self.revisit.fill(false);
-            self.rescaled.fill(false);
-            changed |= self.condition_rows(read, rows, indices.iter().copied());
-            #[cfg(debug_assertions)]
-            self.assert_conditioning_inputs(read, rows, columns);
+            changed |= self.condition_subset(read, rows, indices.iter().copied());
+        } else if self.conditioned
+            && let Some(values) = compact
+            && rows == self.row_scales.as_ref()
+            && columns == self.variable_scales.as_ref()
+        {
+            // Without a revision, the raw guards above and this exact
+            // comparison still cover every input to the factorization.
+            let indices = self.pattern.changed_rows(&self.sources, values);
+            changed |= self.condition_subset(read, rows, indices);
         } else {
             self.update_scales(columns);
             changed |= self.condition_rows(read, rows, 0..rows.len());
         }
         self.conditioned = true;
+        #[cfg(debug_assertions)]
+        self.assert_conditioning_inputs(read, rows, columns);
         if changed {
             // Revoke the previous factor before changing its recovery relation.
             self.factor = Factor::Rejected;
@@ -388,6 +358,23 @@ impl TornSystem {
                 self.factor = Factor::Ready(factor);
             }
         }
+    }
+
+    /// A predecessor revision or exact source comparison proved the
+    /// variable scales and every unlisted row unchanged.
+    fn condition_subset(
+        &mut self,
+        read: SourceRow<'_>,
+        rows: &[f64],
+        indices: impl ExactSizeIterator<Item = usize>,
+    ) -> bool {
+        debug_assert!(self.conditioned);
+        if indices.len() == 0 {
+            return false;
+        }
+        self.revisit.fill(false);
+        self.rescaled.fill(false);
+        self.condition_rows(read, rows, indices)
     }
 
     #[cfg(debug_assertions)]
@@ -398,7 +385,7 @@ impl TornSystem {
         for (row, scale) in rows.iter().enumerate() {
             assert_eq!(self.row_scales[row], valid_variable_scale(*scale));
             for (index, &column) in self.layout.row_columns(row).iter().enumerate() {
-                let slot = self.offsets[row] + index;
+                let slot = self.pattern.row(row).start + index;
                 assert_eq!(
                     self.sources[slot].to_bits(),
                     read.value(row, column, slot).to_bits()
@@ -432,6 +419,11 @@ impl TornSystem {
             let row_scaled = !self.conditioned || row_scale != self.row_scales[row];
             self.row_scales[row] = row_scale;
             self.revisit[row] = self.condition_row(read, row, row_scaled);
+            if (!self.conditioned || self.revisit[row])
+                && let Some(diagonal) = self.pattern.diagonal(row)
+            {
+                self.pivots[row] = self.pivot(row, diagonal);
+            }
             changed |= self.revisit[row];
         }
         changed
@@ -441,7 +433,7 @@ impl TornSystem {
     /// whether any conditioned value changed.
     fn condition_row(&mut self, read: SourceRow<'_>, row: usize, row_scaled: bool) -> bool {
         let mut changed = false;
-        let entries = self.offsets[row]..self.offsets[row + 1];
+        let entries = self.pattern.row(row);
         for (((value, held), &column), slot) in self.values[entries.clone()]
             .iter_mut()
             .zip(&mut self.sources[entries.clone()])
@@ -451,7 +443,8 @@ impl TornSystem {
             let raw = read.value(row, column, slot);
             if row_scaled || self.rescaled[column] || raw.to_bits() != held.to_bits() {
                 *held = raw;
-                let next = raw * self.variable_scales[column] / self.row_scales[row];
+                let next =
+                    scaled_coefficient(raw, self.variable_scales[column], self.row_scales[row]);
                 changed |= value.to_bits() != next.to_bits();
                 *value = next;
             }
@@ -459,31 +452,12 @@ impl TornSystem {
         changed
     }
 
-    fn row_values(&self, row: usize) -> &[f64] {
-        &self.values[self.offsets[row]..self.offsets[row + 1]]
-    }
-
-    fn pivot(&self, row: usize, target: usize) -> Pivot {
-        let mut magnitude = 0.0_f64;
-        let mut pivot = 0.0;
-        for (&column, &value) in self
-            .layout
-            .row_columns(row)
-            .iter()
-            .zip(self.row_values(row))
-        {
-            if !value.is_finite() {
-                return Pivot::NonFinite;
-            }
-            magnitude = magnitude.max(value.abs());
-            if column == target {
-                pivot = value;
-            }
-        }
-        if pivot.abs() > f64::EPSILON.sqrt() * magnitude {
-            Pivot::Usable(pivot)
-        } else {
-            Pivot::Weak
+    fn pivot(&self, row: usize, diagonal: i64) -> Pivot {
+        let values = &self.values[self.pattern.row(row)];
+        match affine::array_pivot(values.len(), values, diagonal) {
+            Some((value, true, true)) => Pivot::Usable(value),
+            Some((_, true, false)) => Pivot::Weak,
+            _ => Pivot::NonFinite,
         }
     }
 
@@ -491,31 +465,24 @@ impl TornSystem {
     /// recovery column as a unit row and its row joins the reduced system.
     /// `None` once the capacity is exhausted.
     fn promote(&mut self, position: usize) -> Option<()> {
-        let column = self.tear_columns.len();
+        let column = self.partition.reduced_size();
         if column >= self.capacity {
             return None;
         }
         let (row, target) = self.layout.causal()[position];
         self.promoted[position] = true;
-        self.set_unit(target, column);
-        self.tear_columns.push(target);
-        self.residual_rows.push(row);
+        self.recovery.unit(target, column);
+        self.partition.promote(row, target);
         Some(())
     }
 
     fn initialize_tears(&mut self) -> Option<()> {
         self.promoted.fill(false);
-        for row in &mut self.recovery {
-            row.clear();
-        }
-        self.residual_rows.clear();
-        self.residual_rows
-            .extend_from_slice(self.layout.residuals());
-        self.tear_columns.clear();
-        self.tear_columns.extend_from_slice(self.layout.tears());
+        self.recovery.clear();
+        self.partition.reset(&self.layout);
         for column in 0..self.layout.tears().len() {
             let target = self.layout.tears()[column];
-            self.set_unit(target, column);
+            self.recovery.unit(target, column);
         }
         for position in 0..self.guarded.len() {
             if self.guarded[position] {
@@ -532,19 +499,25 @@ impl TornSystem {
             self.eliminated = true;
             self.eliminated_guards.copy_from_slice(&self.guarded);
         }
-        let k = self.tear_columns.len();
-        let mut reduced = DenseMatrix::filled(k, k, -0.0);
-        for (row, &source) in self.residual_rows.iter().enumerate() {
-            for (&dependency, &value) in self
-                .layout
-                .row_columns(source)
-                .iter()
-                .zip(self.row_values(source))
-            {
-                self.add_recovered(&mut reduced, row, (dependency, value));
-            }
-        }
-        if !reduced.as_slice().iter().all(|value| value.is_finite()) {
+        let k = self.partition.reduced_size();
+        let mut reduced = DenseMatrix::zeros(k, k);
+        let valid = affine::array_schur(
+            (
+                k,
+                self.pattern.ranges.len(),
+                self.pattern.index.len(),
+                self.recovery.columns.len(),
+            ),
+            self.partition.tears.as_flattened(),
+            self.pattern.ranges.as_flattened(),
+            &self.pattern.index,
+            &self.values,
+            self.recovery.bounds.as_flattened(),
+            &self.recovery.columns,
+            &self.recovery.weights,
+            reduced.as_mut_slice(),
+        )?;
+        if !valid {
             return None;
         }
         if self.reduced_rhs.len() != k {
@@ -563,7 +536,7 @@ impl TornSystem {
                 continue;
             }
             let (row, target) = self.layout.causal()[position];
-            let pivot = match self.pivot(row, target) {
+            let pivot = match self.pivots[row] {
                 Pivot::Usable(pivot) => pivot,
                 Pivot::Weak => {
                     self.promote(position)?;
@@ -571,7 +544,9 @@ impl TornSystem {
                 }
                 Pivot::NonFinite => return None,
             };
-            self.recover((row, target), pivot)?;
+            self.recovery.union(target, self.layout.row_columns(row));
+            self.accumulate((row, target), pivot)?;
+            self.partition.retain(row, target);
         }
         Some(())
     }
@@ -598,16 +573,13 @@ impl TornSystem {
         if !self.revisit[row] {
             return true;
         }
-        let pivot = self.pivot(row, target);
+        let pivot = self.pivots[row];
         if self.promoted[position] {
             return self.guarded[position] || matches!(pivot, Pivot::Weak);
         }
         let Pivot::Usable(pivot) = pivot else {
             return false;
         };
-        for term in &self.recovery[target] {
-            self.accumulator[term.column] = 0.0;
-        }
         let Some(changed) = self.accumulate((row, target), pivot) else {
             return false;
         };
@@ -619,158 +591,65 @@ impl TornSystem {
         true
     }
 
-    /// The recovery row of causal target `target` from its row `row`: for
-    /// every column its dependencies can hold, minus the row's other entries
-    /// against their recovery rows, over the pivot. Each column accumulates
-    /// the entries in pattern order; a dependency without the column holds an
-    /// exact zero there, whose product leaves the (never negative-zero) sum
-    /// unchanged, so skipping it is exact.
-    fn recover(&mut self, (row, target): (usize, usize), pivot: f64) -> Option<()> {
-        self.unions += 1;
-        let mark = self.unions;
-        let mut union = std::mem::take(&mut self.recovery[target]);
-        union.clear();
-        for index in 0..self.layout.row_columns(row).len() {
-            let dependency = self.layout.row_columns(row)[index];
-            if dependency != target {
-                self.open_columns(dependency, mark, &mut union);
-            }
-        }
-        union.sort_unstable_by_key(|term| term.column);
-        self.recovery[target] = union;
-        self.accumulate((row, target), pivot)?;
-        Some(())
-    }
-
-    /// Write `target`'s recovery row over its support, whose accumulators
-    /// hold zero. Only a complete finite recovery can be retained. The
-    /// result says whether its bits changed on that support.
     fn accumulate(&mut self, (row, target): (usize, usize), pivot: f64) -> Option<bool> {
-        let entries = self.offsets[row]..self.offsets[row + 1];
-        for (&dependency, &value) in self
-            .layout
-            .row_columns(row)
-            .iter()
-            .zip(&self.values[entries])
-        {
-            if dependency == target {
-                continue;
-            }
-            for term in &self.recovery[dependency] {
-                self.accumulator[term.column] -= value * term.coefficient;
-            }
+        let entries = self.pattern.row(row);
+        self.recovery.update(
+            &self.partition,
+            target,
+            pivot,
+            &self.pattern.index[entries.clone()],
+            &self.values[entries],
+        )
+    }
+
+    /// Publish only a successful solve, keeping the caller's allocation
+    /// stable across coefficient changes and tear promotions.
+    fn solve_into(&mut self, input: Input<'_>, out: &mut Vec<f64>) -> bool {
+        if !self.solve_in_place(input) {
+            return false;
         }
-        let mut changed = false;
-        for term in &mut self.recovery[target] {
-            let value = self.accumulator[term.column] / pivot;
-            if !value.is_finite() {
-                return None;
-            }
-            changed |= term.coefficient.to_bits() != value.to_bits();
-            term.coefficient = value;
-        }
-        Some(changed)
+        out.clone_from(&self.work);
+        true
     }
 
-    /// Add `dependency`'s recovery columns not yet in the union marked `mark`,
-    /// starting their accumulators at zero.
-    fn open_columns(&mut self, dependency: usize, mark: u64, union: &mut Vec<RecoveryTerm>) {
-        for &RecoveryTerm { column, .. } in &self.recovery[dependency] {
-            if self.union_marks[column] != mark {
-                self.union_marks[column] = mark;
-                union.push(RecoveryTerm {
-                    column,
-                    coefficient: 0.0,
-                });
-                self.accumulator[column] = 0.0;
-            }
-        }
-    }
-
-    /// Add `value` times `dependency`'s recovery row to row `row` of `reduced`.
-    fn add_recovered(
-        &self,
-        reduced: &mut DenseMatrix,
-        row: usize,
-        (dependency, value): (usize, f64),
-    ) {
-        for term in &self.recovery[dependency] {
-            reduced[(row, term.column)] += value * term.coefficient;
-        }
-    }
-
-    /// Make `target`'s recovery row the unit row of `column`.
-    fn set_unit(&mut self, target: usize, column: usize) {
-        let row = &mut self.recovery[target];
-        row.clear();
-        row.push(RecoveryTerm {
-            column,
-            coefficient: 1.0,
-        });
-    }
-
-    fn causal_rhs(&self, row: usize, target: usize, mut value: f64) -> f64 {
-        let mut pivot = 0.0;
-        for (&dependency, &coefficient) in self
-            .layout
-            .row_columns(row)
-            .iter()
-            .zip(self.row_values(row))
-        {
-            if dependency == target {
-                pivot = coefficient;
-            } else {
-                value -= coefficient * self.work[dependency];
-            }
-        }
-        value / pivot
-    }
-
-    fn solve(&mut self, rhs: &[f64]) -> Option<Vec<f64>> {
-        self.solve_in_place(rhs).then(|| self.work.clone())
-    }
-
-    /// [`Self::solve`] into `work`: whether every coordinate is finite.
-    fn solve_in_place(&mut self, rhs: &[f64]) -> bool {
+    fn solve_in_place(&mut self, input: Input<'_>) -> bool {
         let Factor::Ready(factor) = &self.factor else {
             return false;
         };
-        self.work.fill(0.0);
-        for (position, &(row, target)) in self.layout.causal().iter().enumerate() {
-            if !self.promoted[position] {
-                self.work[target] = self.causal_rhs(row, target, rhs[row]);
-            }
-        }
-        for (row, &source) in self.residual_rows.iter().enumerate() {
-            let mut value = rhs[source];
-            for (&dependency, &coefficient) in self
-                .layout
-                .row_columns(source)
-                .iter()
-                .zip(self.row_values(source))
-            {
-                value -= coefficient * self.work[dependency];
-            }
-            self.reduced_rhs[row] = value;
-        }
-        if !factor.solve_mut(&mut self.reduced_rhs) {
+        let (rhs, newton) = match input {
+            Input::Residual(residual) => (residual, true),
+            Input::Scaled(rhs) => (rhs, false),
+        };
+        if affine::array_reduce(
+            self.partition.shape(self.values.len()),
+            self.partition.causal.as_flattened(),
+            self.partition.tears.as_flattened(),
+            self.pattern.ranges.as_flattened(),
+            &self.pattern.index,
+            &self.values,
+            rhs,
+            newton,
+            &self.row_scales,
+            &mut self.work,
+            &mut self.reduced_rhs,
+        )
+        .is_none()
+            || !factor.solve_mut(&mut self.reduced_rhs)
+        {
             return false;
         }
-        for (position, &(_, target)) in self.layout.causal().iter().enumerate() {
-            if self.promoted[position] {
-                continue;
-            }
-            let term = |entry: &RecoveryTerm| entry.coefficient * self.reduced_rhs[entry.column];
-            let correction: f64 = match self.recovery[target].as_slice() {
-                [only] => term(only),
-                terms => terms.iter().map(term).sum(),
-            };
-            self.work[target] += correction;
-        }
-        for (&target, &value) in self.tear_columns.iter().zip(self.reduced_rhs.iter()) {
-            self.work[target] = value;
-        }
-        self.work.iter().all(|value| value.is_finite())
+        affine::array_recover(
+            self.partition.shape(self.recovery.columns.len()),
+            self.partition.causal.as_flattened(),
+            self.partition.tears.as_flattened(),
+            self.recovery.bounds.as_flattened(),
+            &self.recovery.columns,
+            &self.recovery.weights,
+            &self.reduced_rhs,
+            &mut self.work,
+            newton,
+            &self.variable_scales,
+        ) == Some(true)
     }
 }
 
@@ -806,37 +685,5 @@ impl TornSystem {
             self.matched = Some(std::sync::Arc::clone(layout));
         }
         equal
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ReducedFactor;
-    use rumoca_eval_solve::linalg::DenseMatrix;
-
-    /// The pivot of a one-tear system solves bit for bit as the LU it
-    /// replaces, and refuses exactly the matrices the LU does.
-    #[test]
-    fn a_one_tear_pivot_solves_as_its_lu() {
-        for (entry, rhs) in [
-            (3.0, 1.0),
-            (-0.1, 7.25),
-            (1.0e-300, 2.5e-10),
-            (6.02e23, -1.0e-30),
-            (-7.0, -0.0),
-        ] {
-            let matrix = DenseMatrix::filled(1, 1, entry);
-            let Some(factor @ ReducedFactor::Pivot(_)) = ReducedFactor::of(matrix.clone()) else {
-                panic!("a nonzero 1x1 entry is its own pivot");
-            };
-            let mut pivoted = vec![rhs; 1];
-            let mut factored = pivoted.clone();
-            assert!(factor.solve_mut(&mut pivoted));
-            assert!(matrix.lu().solve_mut(&mut factored));
-            assert_eq!(pivoted[0].to_bits(), factored[0].to_bits());
-        }
-        let singular = DenseMatrix::filled(1, 1, 0.0);
-        assert!(!singular.clone().lu().is_invertible());
-        assert!(ReducedFactor::of(singular).is_none());
     }
 }

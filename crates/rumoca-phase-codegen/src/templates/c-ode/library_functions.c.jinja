@@ -1,0 +1,243 @@
+{#- Emit internal numerical procedures from checked library functions.
+    Dynamic rectangular arrays borrow contiguous column-major storage. Fixed
+    vectors are values, including when an assignment reads the old vector.
+    The only dynamic Integer arrays admitted here are index workspaces. -#}
+{%- set current = namespace(slots=[], prefix="", vectors=[], extrema=[], scratch=false) -%}
+{%- macro scalar(t) -%}
+{{ {"Real":"double","Boolean":"bool","Integer":"int64_t"}[t] }}
+{%- endmacro %}
+
+{%- macro name(f, functions) -%}
+{{ f.export or (functions[-1].export ~ "_call_" ~ f.index) }}
+{%- endmacro %}
+
+{%- macro extremum(op) -%}
+{%- if op not in current.extrema %}{% set current.extrema = current.extrema + [op] %}{% endif -%}
+{{ current.prefix }}_{{ op|lower }}
+{%- endmacro %}
+
+{%- macro extent(axis) -%}
+{%- if axis.Fixed is defined %}INT64_C({{ axis.Fixed }})
+{%- elif axis.Parameter is defined %}d{{ axis.Parameter }}
+{%- elif axis.Binary is defined and axis.Binary[0] == "Min" -%}
+{{ extremum("Min") }}({{ extent(axis.Binary[1][0]) }}, {{ extent(axis.Binary[1][1]) }})
+{%- elif axis.Binary is defined and axis.Binary[0] in ["Add","Sub","Mul"] -%}
+({{ extent(axis.Binary[1][0]) }} {{ {"Add":"+","Sub":"-","Mul":"*"}[axis.Binary[0]] }} {{ extent(axis.Binary[1][1]) }})
+{%- else -%}{{ fail("unsupported-feature:c-library-function.extent") }}
+{%- endif -%}
+{%- endmacro %}
+
+{%- macro count(shape) -%}
+{% for dim in shape %}(size_t){{ extent(dim) }}{{ " * " if not loop.last else "" }}{% endfor %}
+{%- endmacro %}
+
+{%- macro value_type(s) -%}
+{%- if not s.shape %}{{ scalar(s.scalar) }}
+{%- elif s.scalar == "Real" and s.shape|length == 1 and s.shape[0].Fixed -%}
+{{ current.prefix }}_vec{{ s.shape[0].Fixed }}
+{%- else %}{{ fail("unsupported-feature:c-library-function.vector-type") }}
+{%- endif -%}
+{%- endmacro %}
+
+{%- macro storage(s) -%}
+{%- if s.by_value %}{{ value_type(s) }}
+{%- elif s.scalar == "Real" %}double*
+{%- elif s.scalar == "Integer" %}size_t*
+{%- else %}{{ fail("unsupported-feature:c-library-function.buffer") }}
+{%- endif -%}
+{%- endmacro %}
+
+{%- macro offset(index, functions) -%}
+((size_t)({{ expr(index, functions) }}) - 1)
+{%- endmacro %}
+
+{%- macro access(slot, indices, functions) -%}
+{%- set s = current.slots[slot] -%}
+v{{ slot }}
+{%- if indices -%}
+{{ ".data" if s.by_value else "" }}[{{ offset(indices[0], functions) }}
+{%- if indices|length == 2 %} + (size_t){{ extent(s.shape[0]) }} * {{ offset(indices[1], functions) }}
+{%- elif indices|length > 2 %}{{ fail("unsupported-feature:c-library-function.rank") }}
+{%- endif %}]
+{%- endif -%}
+{%- endmacro %}
+
+{%- macro dimensions(axes) -%}
+{%- if current.scratch and axes %}scratch, {% endif %}
+{%- for axis in axes %}{{ extent(axis) }}, {% endfor %}
+{%- endmacro %}
+
+{%- macro helpers(functions) -%}
+{%- set current.prefix = functions[-1].export -%}
+{%- for f in functions %}
+{%- for s in f.slots %}
+{%- if s.role == "Local" and not s.by_value %}{% set current.scratch = true %}{% endif %}
+{%- if s.by_value and s.shape and s.shape[0].Fixed not in current.vectors %}
+{%- set n = s.shape[0].Fixed %}
+{%- set current.vectors = current.vectors + [n] %}
+typedef struct { double data[{{ n }}]; } {{ value_type(s) }};
+{{ '{{ qualifier }}' }} inline {{ value_type(s) }} {{ value_type(s) }}_make({% for k in range(n) %}double a{{ k }}{{ ", " if not loop.last else "" }}{% endfor %}) {
+    {{ value_type(s) }} v = { { {% for k in range(n) %}a{{ k }}{{ ", " if not loop.last else "" }}{% endfor %} } };
+    return v;
+}
+{%- endif %}
+{%- endfor %}
+{%- endfor %}
+{%- if current.scratch %}
+typedef struct { double* reals; size_t real_count; size_t* indices; size_t index_count; } {{ current.prefix }}_scratch;
+{%- endif %}
+{%- endmacro %}
+
+{%- macro binary(op, functions, nested) -%}
+{%- set lhs = expr(op.left, functions) -%}
+{%- set rhs = expr(op.right, functions) -%}
+{%- if op.operator == "Exp" -%}
+pow({{ lhs }}, {{ rhs }})
+{%- else -%}
+{%- set symbol = {"Add":"+","Sub":"-","Mul":"*","Div":"/","Eq":"==","Neq":"!=","Lt":"<","Le":"<=","Gt":">","Ge":">=","And":"&&","Or":"||"}[op.operator] -%}
+{{ "(" if nested else "" }}{{ lhs }} {{ symbol }} {{ rhs }}{{ ")" if nested else "" }}
+{%- endif -%}
+{%- endmacro %}
+
+{%- macro expr(v, functions, nested=true) -%}
+{%- set op = v.op -%}
+{%- if op.kind == "Real" -%}{{ op.bits|c_hex_real(false) }}
+{%- elif op.kind == "Integer" -%}INT64_C({{ op.value }})
+{%- elif op.kind == "PowerOfTwo" -%}pow(2.0, (double)({{ expr(op.exponent, functions) }}))
+{%- elif op.kind == "Boolean" -%}{{ op.value }}
+{%- elif op.kind == "Extent" -%}{{ extent(op.axis) }}
+{%- elif op.kind == "Read" -%}
+{%- if v.scalar == "Integer" and op.indices %}(int64_t){% endif %}{{ access(op.slot, op.indices, functions) }}
+{%- elif op.kind == "Vector" -%}
+{{ value_type(v) }}_make({% for arg in op.elements %}{{ expr(arg, functions) }}{{ ", " if not loop.last else "" }}{% endfor %})
+{%- elif op.kind == "Column" and v.shape[0].Parameter is defined -%}
+(v{{ op.slot }} + (size_t){{ extent(v.shape[0]) }} * {{ offset(op.index, functions) }})
+{%- elif op.kind == "Window" and v.shape[0].Fixed -%}
+{{ value_type(v) }}_make({% for k in range(v.shape[0].Fixed) %}v{{ op.slot }}[{{ offset(op.first, functions) }} + {{ k }}]{{ ", " if not loop.last else "" }}{% endfor %})
+{%- elif op.kind == "Intrinsic" and v.scalar == "Integer" -%}
+{%- if op.function in ["Min","Max"] -%}
+{{ extremum(op.function) }}({{ expr(op.args[0], functions) }}, {{ expr(op.args[1], functions) }})
+{%- elif op.function == "Div" -%}
+({{ expr(op.args[0], functions) }} / {{ expr(op.args[1], functions) }})
+{%- else %}{{ fail("unsupported-feature:c-library-function.integer-intrinsic") }}
+{%- endif -%}
+{%- elif op.kind == "Cast" -%}((double)({{ expr(op.arg, functions) }}))
+{%- elif op.kind == "Unary" -%}({{ {"Minus":"-","Plus":"","Not":"!"}[op.operator] }}{{ expr(op.arg, functions) }})
+{%- elif op.kind == "Binary" -%}{{ binary(op, functions, nested) }}
+{%- elif op.kind == "Intrinsic" and v.scalar == "Real" -%}
+{%- if op.function in ["Max","Min"] -%}
+{{ '{{ real_extremum_name("' ~ op.function|lower ~ '") }}' }}({{ expr(op.args[0], functions) }}, {{ expr(op.args[1], functions) }})
+{%- elif op.function in ["Abs","Sqrt","Floor","Ceil","Log"] -%}
+{{ "fabs" if op.function == "Abs" else op.function|lower }}({{ expr(op.args[0], functions) }})
+{%- else -%}{{ fail("unsupported-feature:c-library-function.intrinsic") }}
+{%- endif -%}
+{%- elif op.kind == "Select" -%}
+({{ expr(op.condition, functions) }} ? {{ expr(op.yes, functions) }} : {{ expr(op.no, functions) }})
+{%- elif op.kind == "Call" -%}
+{{ name(functions[op.index], functions) }}({{ dimensions(op.dimensions) }}{% for arg in op.args %}{{ expr(arg.value, functions) }}{{ ", " if not loop.last else "" }}{% endfor %})
+{%- else -%}{{ fail("unsupported-feature:c-library-function.operation") }}
+{%- endif %}
+{%- endmacro %}
+
+{%- macro invoke(call, functions, indent) -%}
+{%- if call.returns|length > 1 or (call.returns and call.returns[0] is none) %}{{ fail("unsupported-feature:c-library-function.tuple-call") }}{% endif -%}
+{%- for arg in call.operands %}
+{%- if arg.kind == "Update" and arg.source %}{{ fail("unsupported-feature:c-library-function.buffer-copy") }}{% endif %}
+{%- endfor %}
+{{ indent }}{% if call.returns %}v{{ call.returns[0] }} = {% endif %}{{ name(functions[call.index], functions) }}({{ dimensions(call.dimensions) }}
+{%- for arg in call.operands %}{{ "v" ~ arg.slot if arg.kind == "Update" else expr(arg.value, functions) }}{{ ", " if not loop.last or call.buffers else "" }}{% endfor %}
+{%- for slot in call.buffers %}v{{ slot }}{{ ", " if not loop.last else "" }}{% endfor %});
+{%- endmacro %}
+
+{%- macro steps(body, functions, indent="    ") -%}
+{%- for s in body %}
+{%- if s.kind == "Update" %}
+{{ indent }}{{ access(s.slot, s.indices, functions) }} = {{ expr(s.value, functions) }};
+{%- elif s.kind == "Fill" %}
+{%- set target = current.slots[s.slot] %}
+{{ indent }}for (size_t i = 0; i < {{ count(target.shape) }}; ++i) v{{ s.slot }}{{ ".data" if target.by_value else "" }}[i] = {{ expr(s.value, functions) }};
+{%- elif s.kind == "Invoke" %}
+{{- invoke(s.invocation, functions, indent) }}
+{%- elif s.kind == "Break" %}
+{{ indent }}break;
+{%- elif s.kind == "For" %}
+{{ indent }}{
+{{ indent }}    const int64_t limit = {{ expr(s.end, functions) }};
+{{ indent }}    for (int64_t v{{ s.binder }} = {{ expr(s.start, functions) }}; v{{ s.binder }} {{ ">=" if s.descending else "<=" }} limit;) {
+{{- steps(s.body, functions, indent ~ "        ") }}
+{{ indent }}        if (v{{ s.binder }} == limit) break;
+{{ indent }}        {{ "--" if s.descending else "++" }}v{{ s.binder }};
+{{ indent }}    }
+{{ indent }}}
+{%- elif s.kind == "If" %}
+{{ indent }}{% for branch in s.branches %}{{ " else " if not loop.first else "" }}if ({{ expr(branch.condition, functions, nested=false) }}) { {{- steps(branch.body, functions, indent ~ "    ") }}
+{{ indent }}}{% endfor %}{% if s.otherwise %} else { {{- steps(s.otherwise, functions, indent ~ "    ") }}
+{{ indent }}}{% endif %}
+{%- elif s.kind != "Reuse" %}{{ fail("unsupported-feature:c-library-function.statement") }}
+{%- endif %}
+{%- endfor %}
+{%- endmacro %}
+
+{#- Pass a slice of the caller's scratch by value down each call chain.
+    Only functions with an explicit success result may reserve storage. -#}
+{%- macro local_buffer(s, outputs) -%}
+{%- if outputs|length != 1 or outputs[0].scalar != "Boolean" %}
+{{ fail("unsupported-feature:c-library-function.local-buffer") }}
+{%- endif %}
+{%- set buffer = "reals" if s.scalar == "Real" else "indices" %}
+{%- set size = "real_count" if s.scalar == "Real" else "index_count" %}
+    if (scratch.{{ size }} < {{ count(s.shape) }}) return false;
+    {{ storage(s) }} v{{ s.storage }} = scratch.{{ buffer }};
+    scratch.{{ buffer }} += {{ count(s.shape) }};
+    scratch.{{ size }} -= {{ count(s.shape) }};
+{%- endmacro %}
+
+{%- macro procedure(f, functions) -%}
+{%- set current.slots = f.slots %}
+{%- set outputs = f.slots|selectattr("role","equalto","Output")|selectattr("by_value")|list %}
+{%- set tuple = outputs|length > 1 %}
+{%- set args = namespace(present=false) %}
+{{ '{{ qualifier }}' }} inline {{ value_type(outputs[0]) if outputs|length == 1 else "void" }} {{ name(f, functions) }}(
+    {%- if current.scratch and f.dimensions %}{{ current.prefix }}_scratch scratch, {% endif %}
+    {%- for i in range(f.dimensions) %}int64_t d{{ i }}, {% endfor %}
+    {%- for s in f.slots %}
+    {%- if s.role == "Input" or (s.role == "Output" and not s.by_value and s.storage == loop.index0) %}
+    {{- ", " if args.present else "" }}{{ "const " if not s.by_value and s.role == "Input" and not s.reused else "" }}{{ storage(s) }} v{{ s.storage }}
+    {%- set args.present = true %}
+    {%- endif %}
+    {%- endfor %}
+    {%- if tuple %}{% for s in outputs %}{{ ", " if args.present or not loop.first else "" }}{{ value_type(s) }} *out{{ loop.index0 }}{% endfor %}
+    {%- elif not args.present %}void{% endif %}) {
+{%- if current.scratch and f.dimensions %}
+    (void)scratch;
+{%- endif %}
+{%- for s in f.slots %}
+{%- if s.role in ["Output","Local"] and s.by_value %}
+    {{ value_type(s) }} v{{ s.storage }};
+{%- elif s.role == "Local" %}
+{{ local_buffer(s, outputs) }}
+{%- endif %}
+{%- endfor %}
+{{- steps(f.body, functions) }}
+{%- if tuple %}
+{%- for s in outputs %}
+    *out{{ loop.index0 }} = v{{ s.storage }};
+{%- endfor %}
+{%- elif outputs %}
+    return v{{ outputs[0].storage }};
+{%- endif %}
+}
+{%- endmacro %}
+
+{%- macro procedures(functions) -%}
+{{ helpers(functions) }}
+{%- set body %}
+{%- for f in functions %}
+{{ procedure(f, functions) }}
+{%- endfor %}
+{%- endset %}
+{%- for op in current.extrema %}
+{{ '{{ qualifier }}' }} inline int64_t {{ current.prefix }}_{{ op|lower }}(int64_t a, int64_t b) { return a {{ "<" if op == "Min" else ">" }} b ? a : b; }
+{%- endfor %}
+{{- body }}
+{%- endmacro %}

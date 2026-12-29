@@ -80,7 +80,7 @@ impl<'dae> HolonomicProofWalk<'_, '_, 'dae> {
             order,
         ) {
             return self
-                .facts
+                .values
                 .expression_is_zero(self.view, expression, &self.function_context)
                 || self.can_apply_derivative(selected, on_residual);
         }
@@ -102,7 +102,7 @@ impl<'dae> HolonomicProofWalk<'_, '_, 'dae> {
             return differentiable;
         }
         if self
-            .facts
+            .values
             .expression_is_zero(self.view, expression, &self.function_context)
         {
             self.cache_differentiability(index, order, context, true);

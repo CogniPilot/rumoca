@@ -347,6 +347,7 @@ fn compiled_table_row_invokes_jit_with_active_external_tables() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     let row = vec![
         LinearOp::Const {
@@ -418,6 +419,7 @@ fn general_runtime_table_lookup_invalid_column_is_error_not_clamped() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     let row = vec![
         LinearOp::Const {
@@ -708,6 +710,7 @@ fn assignment_table_fault_is_decoded_inside_its_invocation_scope() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     let row = vec![
         LinearOp::LoadP { dst: 0, index: 0 },
@@ -816,6 +819,7 @@ fn native_curvature_is_read_from_the_active_table() {
             columns: vec![2],
             smoothness: 2,
             extrapolation: 2,
+            axis: rumoca_core::TableAxis::Abscissa,
         }];
         let mut output = [f64::NAN];
         compiled
@@ -834,6 +838,7 @@ fn native_tensor_table_dual_load_preserves_values_seeds_and_preflight() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     let input = [0.0, 0.0, 0.5, 1.0];
     let seed = [0.0, 0.0, 0.0, 2.0, 3.0];

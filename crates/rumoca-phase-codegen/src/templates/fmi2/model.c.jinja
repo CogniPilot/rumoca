@@ -245,7 +245,7 @@ FMI_EXPORT fmi2Component fmi2Instantiate(fmi2String name, fmi2Type type, fmi2Str
     m->type = type; m->state = MODEL_INSTANTIATED;{% if me_refresh.switching %} m->rmc_chart_log = loggingOn;{% endif %} return m;
 }
 FMI_EXPORT void fmi2FreeInstance(fmi2Component c) { rmc_instance_delete(c); }
-FMI_EXPORT fmi2Status fmi2SetupExperiment(fmi2Component c, fmi2Boolean td, fmi2Real tol, fmi2Real start, fmi2Boolean sd, fmi2Real stop) { ModelInstance* m = c; if (!m || m->state != MODEL_INSTANTIATED || !isfinite(start) || (td && (!isfinite(tol) || tol < 0.0)) || (sd && (!isfinite(stop) || stop < start))) return fmi2Error; m->time = start; m->tolerance = td ? tol : 0.0; {% if fmi.scalar_events %}m->rmc_scan = sd ? rmc_scan_resolution(stop - start) : 0.0; {% endif %}return fmi2OK; }
+FMI_EXPORT fmi2Status fmi2SetupExperiment(fmi2Component c, fmi2Boolean td, fmi2Real tol, fmi2Real start, fmi2Boolean sd, fmi2Real stop) { ModelInstance* m = c; if (!m || m->state != MODEL_INSTANTIATED || !isfinite(start) || (td && (!isfinite(tol) || tol < 0.0)) || (sd && (!isfinite(stop) || stop < start))) return fmi2Error; m->time = start; m->tolerance = td ? tol : 0.0; {% if fmi.scalar_events %}m->rmc_scan = sd ? rmc_scan_resolution(rmc_cs_duration(start, stop)) : 0.0; {% endif %}return fmi2OK; }
 FMI_EXPORT fmi2Status fmi2EnterInitializationMode(fmi2Component c) { ModelInstance* m = c; if (!m || m->state != MODEL_INSTANTIATED) return fmi2Error; {{ initial_mode(solve, true) }}m->state = MODEL_INITIALIZATION; return fmi2OK; }
 FMI_EXPORT fmi2Status fmi2ExitInitializationMode(fmi2Component c) {
     ModelInstance* m = c;
@@ -327,8 +327,7 @@ FMI_EXPORT fmi2Status fmi2GetRealOutputDerivatives(fmi2Component c, const fmi2Va
 FMI_EXPORT fmi2Status fmi2DoStep(fmi2Component c, fmi2Real current, fmi2Real step, fmi2Boolean noSetState) {
     (void)noSetState;
     ModelInstance* m = c;
-    if (!m || m->type != fmi2CoSimulation || m->state != MODEL_STEP || !isfinite(current) || !isfinite(step) || step <= 0.0) return fmi2Error;
-    if (fabs(current - m->time) > 1e-12 * fmax(1.0, fmax(fabs(current), fabs(m->time)))) return fmi2Error;
+    if (!m || m->type != fmi2CoSimulation || m->state != MODEL_STEP || !rmc_cs_communication_point(m->time, current, step)) return fmi2Error;
     double* old_y = (double*)(m->rmc_workspace + RMC_STEP_WORKSPACE_OFFSET);
     for (size_t i = 0; i < Y_LEN; ++i) old_y[i] = m->y[i];
     fmi2Status advanced = {% if fmi.scalar_events %}rmc_cs_advance(m, current, step){% else %}{{ cs_integrate }}(m, current, step, true){% endif %};

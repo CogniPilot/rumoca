@@ -115,8 +115,8 @@ fn implicit_value(tangent: &FmiTangentPlan<'_>) -> Result<NumericalProjection, C
         .checked_add(matrix_len)
         .and_then(|length| length.checked_add(n))
         .ok_or_else(|| CodegenError::template("FMI implicit tangent workspace extent overflow"))?;
-    let sizes_len = n
-        .checked_mul(2)
+    let sizes_len = super::me_projection::matching_slots(n)
+        .and_then(|scratch| scratch.checked_add(n))
         .ok_or_else(|| CodegenError::template("FMI implicit tangent pivot extent overflow"))?;
     Ok(NumericalProjection {
         value: minijinja::context! {
@@ -127,6 +127,7 @@ fn implicit_value(tangent: &FmiTangentPlan<'_>) -> Result<NumericalProjection, C
             subtract_targets => system.subtract_targets(),
             tolerance => rumoca_eval_solve::projection_policy::ALGEBRAIC_REFRESH_TOLERANCE,
             matrix_len => matrix_len,
+            sizes => sizes_len,
             plan => program_value(system.program())?,
         },
         extra_len,

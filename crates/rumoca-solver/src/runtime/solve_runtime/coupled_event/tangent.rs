@@ -13,6 +13,7 @@ mod program;
 use std::borrow::Cow;
 use std::rc::Rc;
 
+use rumoca_eval_solve::linalg::difference;
 use rumoca_eval_solve::{EvalSolveError, RowEvalContext};
 use rumoca_ir_solve as solve;
 
@@ -249,7 +250,10 @@ impl CoupledEventSystem<'_> {
             self.t,
             point.context,
         )?;
-        Ok(seed_value(point.seed, target, point.y.len()) - tangent)
+        Ok(difference(
+            seed_value(point.seed, target, point.y.len()),
+            tangent,
+        ))
     }
 
     /// A guarded output's tangent; `cache` holds the last evaluated program's
@@ -272,7 +276,10 @@ impl CoupledEventSystem<'_> {
                 )?;
             cache.0 = program;
         }
-        Ok(seed_value(point.seed, target, point.y.len()) - cache.1[output])
+        Ok(difference(
+            seed_value(point.seed, target, point.y.len()),
+            cache.1[output],
+        ))
     }
 
     fn structured_tangent(
@@ -289,6 +296,9 @@ impl CoupledEventSystem<'_> {
                 self.t,
                 point.context,
             )?;
-        Ok(seed_value(point.seed, entry.target, point.y.len()) - tangent)
+        Ok(difference(
+            seed_value(point.seed, entry.target, point.y.len()),
+            tangent,
+        ))
     }
 }

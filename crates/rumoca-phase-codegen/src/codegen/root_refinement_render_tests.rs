@@ -92,7 +92,7 @@ const HARNESS: &str = r#"{%- from "fmi-scalar-events.jinja" import root_refineme
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-{{ root_refinement(plan) }}
+{% set bracket = root_refinement(plan) %}{{ real_extremum_prelude("c") }}{{ bracket }}
 static const double LOW = {{ low }}, WIDTH = {{ width }}, TOLERANCE = {{ tolerance }};
 static size_t indicators(int shape, double t, double* z) {
     double u = (t - LOW) / WIDTH, u2 = u * u, u4 = u2 * u2;
@@ -131,11 +131,10 @@ int main(void) {
             for (size_t k = 0; k < n; ++k) {
                 if ((reference[k] > 0.0) != (z_high[k] > 0.0)) {
                     double fraction = rmc_root_fraction(&bracket, z_low[k], z_high[k]);
-                    least = fmin(least, fraction);
-                    if (follows[k]) least_following = fmin(least_following, fraction);
+                    rmc_cs_earlier(least, least_following, fraction, follows[k], &least, &least_following);
                 }
             }
-            if (least_following <= 1.0) least = least_following;
+            least = rmc_cs_preferred(least, least_following);
             if (!rmc_root_trial(&bracket, least, &trial)) break;
             bits(trial);
             indicators(shape, trial, z);

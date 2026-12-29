@@ -1,5 +1,10 @@
 # Solver benchmarks
 
+## Elementary math
+
+[Compare Modelica kernels with libm, MPFR and Wasm](elementary/README.md)
+using `cargo xtask verify solver-benchmark --elementary`.
+
 ## Linear algebra
 
 Run the same comparison as CI with

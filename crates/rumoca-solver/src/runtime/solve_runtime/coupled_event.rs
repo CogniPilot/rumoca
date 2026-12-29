@@ -1,6 +1,9 @@
+mod tangent;
+
 use crate::{
     CoupledEventNewtonModel, RuntimeSolveError, runtime_values_changed, solve_coupled_event_newton,
 };
+use rumoca_eval_solve::linalg::difference;
 use rumoca_ir_solve as solve;
 
 use super::discrete_rows::StructuredDiscreteRowEvalInput;
@@ -10,7 +13,6 @@ use super::event_update::{
 use super::guarded_assignments::guarded_target_at;
 use super::{RowEvalPoint, ScalarExecutionView};
 
-mod tangent;
 pub(super) use tangent::CoupledEventJvps;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -433,7 +435,7 @@ impl CoupledEventSystem<'_> {
             .get(row)
             .copied()
             .ok_or_else(|| filtered_discrete_row_error(row))?;
-        Ok(scalar_slot_value(target, y, p)? - value)
+        Ok(difference(scalar_slot_value(target, y, p)?, value))
     }
 
     fn eval_guarded_residual(
@@ -478,7 +480,7 @@ impl CoupledEventSystem<'_> {
                 "guarded assignment {program} omitted output {output}"
             ))
         })?;
-        Ok(scalar_slot_value(target, y, p)? - value)
+        Ok(difference(scalar_slot_value(target, y, p)?, value))
     }
 
     fn eval_structured_discrete_residual(
@@ -509,18 +511,17 @@ impl CoupledEventSystem<'_> {
                 eval_p_cache,
             )?
             .ok_or_else(|| filtered_structured_discrete_row_error(row_index))?;
-        Ok(scalar_slot_value(row.target, y, p)? - value)
+        Ok(difference(scalar_slot_value(row.target, y, p)?, value))
     }
 
     fn unknown_scale(&self, unknown: CoupledEventUnknown) -> f64 {
         match unknown {
             CoupledEventUnknown::Y(index) => self.runtime.solver_variable_scale(index),
-            CoupledEventUnknown::P(index) => self
-                .base_p
-                .get(index)
-                .copied()
-                .filter(|value| value.is_finite())
-                .map_or(1.0, |value| value.abs().max(1.0)),
+            CoupledEventUnknown::P(index) => {
+                let value = self.base_p.get(index).copied().unwrap_or_default();
+                crate::numerics::scaling::array_coordinate(1.0, value, 0.0)
+                    .expect("scalar parameter scale")
+            }
         }
     }
 }

@@ -712,6 +712,7 @@ pub(in crate::construction) fn lower_function_loop<'dae>(
             entry_reads,
             selected_entry,
             entry_seeds,
+            ..
         } => lower_function_fold(
             construction,
             loop_symbols,

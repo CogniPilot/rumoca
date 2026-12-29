@@ -2,8 +2,11 @@
 //! programs. Standalone array functions keep their formal extents, and the test
 //! model exercises a concrete specialization through DAE and Solve.
 
+mod fmi;
 #[cfg(test)]
 mod kernel_tests;
+mod parameters;
+mod tableaus;
 
 use std::{fmt::Write, fs, path::Path};
 
@@ -19,6 +22,7 @@ struct Kernel<'a> {
     name: &'a str,
     inputs: usize,
     outputs: usize,
+    crate_visible: bool,
     #[serde(skip)]
     expression: &'a str,
 }
@@ -44,7 +48,6 @@ impl Kernel<'_> {
                import D = Rumoca.DifferentialEquations.DenseOutput;
                import DE = Rumoca.DifferentialEquations;
                import F = Rumoca.DifferentialEquations.FixedStep;
-               import E = Rumoca.DifferentialEquations.ExponentialStart;
                import MS = Rumoca.DifferentialEquations.MethodSelection;
                import PT = Rumoca.DifferentialEquations.PseudoTransient;
                import L = Rumoca.LinearAlgebra.LU2;
@@ -78,31 +81,66 @@ fn session(root: &Path) -> Session {
         "package.mo",
         "LinearAlgebra/package.mo",
         "LinearAlgebra/LU2.mo",
+        "LinearAlgebra/StructuralRank.mo",
         "LinearAlgebra/ColumnLU.mo",
         "LinearAlgebra/reduceAugmented.mo",
         "LinearAlgebra/ColumnOperations.mo",
         "LinearAlgebra/ColumnQR.mo",
         "LinearAlgebra/ColumnScaling.mo",
+        "LinearAlgebra/NewtonScaling.mo",
         "LinearAlgebra/ColumnBasis.mo",
         "LinearAlgebra/ThinSVD.mo",
         "LinearAlgebra/Transformations.mo",
+        "LinearAlgebra/GMRES.mo",
         "LinearAlgebra/factorDense.mo",
         "LinearAlgebra/solveFactoredDense.mo",
         "LinearAlgebra/Sparse/package.mo",
+        "LinearAlgebra/Sparse/Affine.mo",
+        "LinearAlgebra/Sparse/Ordering.mo",
         "LinearAlgebra/Sparse/LU/package.mo",
+        "LinearAlgebra/Sparse/LU/Banded.mo",
         "LinearAlgebra/Sparse/LU/Panels.mo",
         "LinearAlgebra/Sparse/LU/updatePanel.mo",
         "LinearAlgebra/Sparse/LU/shiftedEntry.mo",
         "DifferentialEquations/package.mo",
         "DifferentialEquations/FixedStep.mo",
+        "DifferentialEquations/TimeGrid.mo",
+        "DifferentialEquations/Projection.mo",
+        "DifferentialEquations/FixedStepMethods.mo",
+        "DifferentialEquations/EmbeddedMethods.mo",
+        "DifferentialEquations/RightHandSide.mo",
+        "DifferentialEquations/AcceptedStep.mo",
+        "DifferentialEquations/EmbeddedTrial.mo",
+        "DifferentialEquations/adaptiveEmbeddedStep.mo",
+        "DifferentialEquations/DormandPrince.mo",
         "DifferentialEquations/BackwardDifferences.mo",
+        "DifferentialEquations/DifferenceGrid.mo",
+        "DifferentialEquations/BDF.mo",
+        "DifferentialEquations/BDFStartup.mo",
         "DifferentialEquations/DenseOutput.mo",
         "DifferentialEquations/embeddedStepFactor.mo",
         "DifferentialEquations/ExponentialStart.mo",
         "DifferentialEquations/MethodSelection.mo",
         "DifferentialEquations/PseudoTransient.mo",
+        "DifferentialEquations/Continuation.mo",
+        "DifferentialEquations/RootLocation.mo",
+        "DifferentialEquations/Trajectory.mo",
+        "Simulation/FMI3.mo",
         "Tests/package.mo",
         "Tests/ArrayKernelTests.mo",
+        "Tests/DormandPrinceTests.mo",
+        "Tests/DifferenceGridTests.mo",
+        "Tests/BDFTests.mo",
+        "Tests/BDFStartupTests.mo",
+        "Tests/ContinuationTests.mo",
+        "Tests/RootLocationTests.mo",
+        "Tests/TimeGridTests.mo",
+        "Tests/FMI3Tests.mo",
+        "Tests/ProjectionTests.mo",
+        "Tests/TrajectoryTests.mo",
+        "Tests/AffineEliminationTests.mo",
+        "Tests/NewtonScalingTests.mo",
+        "Tests/GMRESTests.mo",
         "Tests/SparseKernelTests.mo",
     ] {
         compiler
@@ -112,142 +150,39 @@ fn session(root: &Path) -> Session {
             )
             .unwrap();
     }
-    let bench = "infra/benchmarks/solvers/HeatBench.mo";
-    compiler
-        .add_document(bench, &fs::read_to_string(root.join(bench)).unwrap())
-        .unwrap();
+    for bench in [
+        "infra/benchmarks/solvers/HeatBench.mo",
+        "infra/benchmarks/solvers/elementary/ElementaryBench.mo",
+    ] {
+        compiler
+            .add_document(bench, &fs::read_to_string(root.join(bench)).unwrap())
+            .unwrap();
+    }
     compiler
 }
 
 type Entry<'a> = (&'a str, usize, usize, &'a str);
 
 const BACKWARD_DIFFERENCES: &[Entry<'static>] = &[
-    ("order_threshold", 2, 1, "{B.orderThreshold(x[1],x[2])}"),
-    ("grid_step", 2, 1, "{B.gridStep(x[1],x[2])}"),
+    ("proposal", 3, 3, "B.proposal(x[1],x[2],x[3])"),
+    ("step_floor", 2, 1, "{B.stepFloor(x[1],x[2])}"),
+    ("start_limit", 3, 1, "{B.startLimit(x[1],x[2],x[3])}"),
+    ("midpoint_time", 2, 1, "{B.midpointTime(x[1],x[2])}"),
+    ("shift", 2, 1, "{B.shift(x[1],x[2])}"),
+    ("retry", 1, 1, "{B.retry(x[1])}"),
     (
-        "supported_growth",
-        5,
-        1,
-        "{B.supportedGrowth(x[1],x[2],x[3],x[4],x[5])}",
-    ),
-    ("step_factor", 4, 1, "{B.stepFactor(x[1],x[2],x[3],x[4])}"),
-    ("growth_error", 2, 1, "{B.growthError(x[1],x[2])}"),
-    (
-        "error_margin_factor",
-        4,
-        1,
-        "{B.errorMarginFactor(x[1],x[2],x[3],x[4])}",
-    ),
-    (
-        "rejection_factor",
+        "sample_coordinates",
         3,
-        1,
-        "{B.rejectionFactor(x[1],x[2],noEvent(x[3]>0))}",
-    ),
-    ("basis", 4, 2, "B.basis(x[1],x[2],{x[3],x[4]})"),
-    ("predict", 4, 2, "B.predict({x[1],x[2]},x[3],x[4])"),
-    ("residual", 5, 1, "{B.residual(x[1],x[2],x[3],x[4],x[5])}"),
-    ("correct", 4, 2, "B.correct(x[1],x[2],x[3],x[4])"),
-    (
-        "scaled_square",
-        4,
-        1,
-        "{B.scaledSquare(x[1],x[2],x[3],x[4])}",
-    ),
-    ("secant_weight", 3, 1, "{B.secantWeight(x[1],x[2],x[3])}"),
-    (
-        "inner_product_term",
-        3,
-        1,
-        "{B.innerProductTerm(x[1],x[2],x[3])}",
-    ),
-    ("secant_pair", 4, 2, "B.secantPair({x[1],x[2]},{x[3],x[4]})"),
-    (
-        "orthogonalize",
-        5,
         2,
-        "B.orthogonalize({x[1],x[2]},{x[3],x[4]},x[5])",
-    ),
-    (
-        "independent_scale",
-        3,
-        1,
-        "{B.independentScale(x[1],x[2],x[3])}",
-    ),
-    ("normalize_pair", 3, 2, "B.normalizePair({x[1],x[2]},x[3])"),
-    (
-        "accelerated_step",
-        4,
-        1,
-        "{B.acceleratedStep(x[1],{x[2],x[3]},x[4])}",
-    ),
-    (
-        "midpoint_defect",
-        8,
-        2,
-        "B.midpointDefect(x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8])",
-    ),
-    (
-        "correction_uncertainty",
-        7,
-        3,
-        "B.correctionUncertainty(x[1],x[2],x[3],x[4],x[5],x[6],x[7])",
-    ),
-    (
-        "coupled_rate",
-        7,
-        1,
-        "{B.coupledRate(x[1],x[2],x[3],x[4],x[5],x[6],x[7])}",
-    ),
-    (
-        "coupled_square",
-        8,
-        1,
-        "{B.coupledSquare(x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8])}",
+        "B.samplingCoordinates(x[1],x[2],x[3])",
     ),
     ("newton_tolerance", 2, 1, "{B.newtonTolerance(x[1],x[2])}"),
-    ("probe_limit", 4, 1, "{B.probeLimit(x[1],x[2],x[3],x[4])}"),
-    ("start_grid", 4, 3, "B.startGrid(x[1],x[2],x[3],x[4])"),
-    (
-        "tangent_probe",
-        5,
-        1,
-        "{B.tangentProbe(x[1],x[2],x[3],x[4],x[5])}",
-    ),
-    (
-        "curvature_grid",
-        4,
-        1,
-        "{B.curvatureGrid(x[1],x[2],x[3],x[4])}",
-    ),
-    (
-        "forecast_defect",
-        8,
-        2,
-        "B.forecastDefect(x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8])",
-    ),
-    (
-        "forecast_grid",
-        4,
-        1,
-        "{B.forecastGrid(x[1],x[2],x[3],x[4])}",
-    ),
     (
         "starter_differences",
         4,
         2,
         "B.starterDifferences(x[1],x[2],x[3],x[4])",
     ),
-    (
-        "anchored_curvature",
-        2,
-        1,
-        "{B.anchoredCurvature(x[1],x[2])}",
-    ),
-    ("growth_limit", 4, 1, "{B.growthLimit(x[1],x[2],x[3],x[4])}"),
-    ("chord_tail_limit", 1, 1, "{B.chordTailLimit(x[1])}"),
-    ("contraction", 2, 1, "{B.contraction(x[1],x[2])}"),
-    ("root_mean_square", 2, 1, "{B.rootMeanSquare(x[1],x[2])}"),
     ("order_1", 0, 3, "B.coefficients(1,true)"),
     ("order_2", 0, 3, "B.coefficients(2,true)"),
     ("order_3", 0, 3, "B.coefficients(3,true)"),
@@ -255,18 +190,8 @@ const BACKWARD_DIFFERENCES: &[Entry<'static>] = &[
     ("order_5", 0, 3, "B.coefficients(5,true)"),
 ];
 
-const RK45_CONTROL: &[Entry<'static>] = &[
-    (
-        "start_defect",
-        6,
-        1,
-        "{D.dormandPrinceStartDefect(x[1],x[2],x[3],x[4],x[5],x[6])}",
-    ),
-    ("embedded_factor", 1, 1, "{DE.embeddedStepFactor(x[1],5)}"),
-    ("start_factor", 1, 1, "{DE.embeddedStepFactor(x[1],1)}"),
-];
-
 const DENSE_OUTPUT: &[Entry<'static>] = &[
+    ("fraction", 3, 1, "{D.fraction(x[1],x[2],x[3])}"),
     ("endpoint", 3, 1, "{D.endpoint(x[1],x[2],x[3])}"),
     (
         "mean_rate",
@@ -295,44 +220,22 @@ const DENSE_OUTPUT: &[Entry<'static>] = &[
     ),
 ];
 
-const EXPONENTIAL_START: &[Entry<'static>] = &[
-    (
-        "decay_margin",
-        5,
-        1,
-        "{E.decayMargin(x[1],x[2],x[3],x[4],x[5])}",
-    ),
-    ("row_norm", 4, 1, "{E.rowNorm(x[1],x[2],x[3],x[4])}"),
-    ("spacing", 2, 1, "{E.spacing(x[1],x[2])}"),
-    ("tangent", 4, 1, "{E.tangent(x[1],x[2],x[3],x[4])}"),
-    (
-        "probe_error",
-        6,
-        1,
-        "{E.probeError(x[1],x[2],x[3],x[4],x[5],x[6])}",
-    ),
-    ("accumulate", 3, 1, "{E.accumulate(x[1],x[2],x[3])}"),
-    ("coefficient", 3, 1, "{E.coefficient(x[1],x[2],x[3])}"),
-    ("horner", 5, 2, "E.horner({x[1],x[2]},x[3],x[4],x[5])"),
-    ("tail_weight", 3, 1, "{E.tailWeight(x[1],x[2],x[3])}"),
-    ("tail_bound", 3, 1, "{E.tailBound(x[1],x[2],x[3])}"),
-    (
-        "endpoint",
-        7,
-        4,
-        "E.endpoint(x[1],x[2],x[3],x[4],x[5],x[6],x[7])",
-    ),
-    (
-        "handoff",
-        6,
-        1,
-        "{E.handoff(x[1],x[2],x[3],x[4],x[5],x[6])}",
-    ),
-];
-
 const FIXED_STEP: &[Entry<'static>] = &[
+    ("grid_count", 2, 1, "{F.gridCount(x[1],x[2])}"),
+    ("grid_time", 2, 1, "{F.gridTime(x[1],x[2])}"),
+    ("duration", 2, 1, "{F.duration(x[1],x[2])}"),
+    ("roundoff", 2, 1, "{F.roundoff(x[1],x[2])}"),
+    ("bounds", 2, 2, "F.bounds(x[1],x[2])"),
     ("interval", 4, 2, "F.interval(x[1],x[2],x[3],x[4])"),
     ("fraction", 3, 1, "{F.fraction(x[1],x[2],x[3])}"),
+    ("chord", 3, 1, "{F.chord(x[1],x[2],x[3])}"),
+    (
+        "hermite",
+        6,
+        1,
+        "{F.hermite(x[1],x[2],x[3],x[4],x[5],x[6])}",
+    ),
+    ("advance", 3, 1, "{D.endpoint(x[1],x[2],x[3])}"),
     ("linear", 3, 1, "{F.linear(x[1],x[2],x[3])}"),
     ("cartesian", 4, 2, "F.cartesian(x[1],x[2],x[3],x[4])"),
     ("right_hand_side", 2, 1, "{F.rightHandSide(x[1],x[2])}"),
@@ -355,10 +258,16 @@ const LU2: &[Entry<'static>] = &[
     ),
 ];
 
-fn generate(compiler: &mut Session, package: &str, entries: &[Entry<'_>]) -> String {
+fn generate(
+    compiler: &mut Session,
+    package: &str,
+    entries: &[Entry<'_>],
+    crate_visible: bool,
+) -> String {
     let mut units = Vec::new();
     for &(name, inputs, outputs, expression) in entries {
         let kernel = Kernel {
+            crate_visible,
             name,
             inputs,
             outputs,
@@ -408,15 +317,67 @@ fn with_portable_functions(rust: String) -> String {
     format!("{header}\n\nuse rumoca_core::real_math::PortableReal;\n\n{body}")
 }
 
+const RK45: &[(&str, &str)] = &[
+    (
+        "Rumoca.DifferentialEquations.DormandPrince.limits",
+        "limits",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DormandPrince.stageTimes",
+        "stage_times",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DormandPrince.stagePoint",
+        "stage_point",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DormandPrince.estimate",
+        "estimate",
+    ),
+    ("Rumoca.DifferentialEquations.DormandPrince.adapt", "adapt"),
+    (
+        "Rumoca.DifferentialEquations.DormandPrince.propose",
+        "propose",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DormandPrince.discard",
+        "discard",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DormandPrince.retake",
+        "retake",
+    ),
+    (
+        "Rumoca.DifferentialEquations.MethodSelection.observe",
+        "observe",
+    ),
+];
+
 const LINEAR_ALGEBRA: &[(&str, &str)] = &[
+    (
+        "Rumoca.LinearAlgebra.Transformations.accumulate",
+        "accumulate",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Transformations.scaleEntry",
+        "scale_entry",
+    ),
     ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
     ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
     ("Rumoca.LinearAlgebra.ColumnOperations.dotFrom", "dot_from"),
+    ("Rumoca.LinearAlgebra.Transformations.addEntry", "add_entry"),
+    (
+        "Rumoca.LinearAlgebra.Transformations.difference",
+        "difference",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.consistentRow",
+        "consistent_row",
+    ),
     (
         "Rumoca.LinearAlgebra.ColumnOperations.normFrom",
         "norm_from",
     ),
-    ("Rumoca.LinearAlgebra.ColumnOperations.multiply", "multiply"),
     ("Rumoca.LinearAlgebra.ColumnQR.pivots", "qr_pivots"),
     (
         "Rumoca.LinearAlgebra.ColumnScaling.hasLowLines",
@@ -457,56 +418,600 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
         "normalize",
     ),
     ("Rumoca.LinearAlgebra.ThinSVD.factorTall", "factor_tall"),
+    (
+        "Rumoca.LinearAlgebra.ThinSVD.factorWithRows",
+        "factor_with_rows",
+    ),
+    (
+        "Rumoca.LinearAlgebra.ThinSVD.solveProjected",
+        "solve_projected",
+    ),
     ("Rumoca.LinearAlgebra.ThinSVD.solve", "solve_svd"),
     ("Rumoca.LinearAlgebra.ThinSVD.weakest", "weakest"),
     ("Rumoca.LinearAlgebra.ThinSVD.direction", "direction"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.residualEntry",
+        "residual_entry",
+    ),
 ];
 
-fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
-    // The ordinary Modelica test is also the reachability root. Its concrete
-    // sizes exercise a specialization. The exported library keeps the formal
-    // array dimensions of those same resolved functions.
+const PRODUCTS: &[(&str, &str)] = &[
+    ("Rumoca.LinearAlgebra.ColumnOperations.multiply", "multiply"),
+    (
+        "Rumoca.LinearAlgebra.ColumnOperations.orderedDot",
+        "ordered_dot",
+    ),
+    (
+        "Rumoca.LinearAlgebra.ColumnOperations.orderedRowDot",
+        "ordered_row_dot",
+    ),
+    (
+        "Rumoca.LinearAlgebra.ColumnOperations.orderedRowBlock",
+        "ordered_row_block",
+    ),
+];
+
+const SPARSE_LU: &[(&str, &str)] = &[
+    (
+        "Rumoca.LinearAlgebra.Sparse.Ordering.reduceProfile",
+        "reduce_profile",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Sparse.LU.Banded.layout",
+        "band_layout",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Sparse.LU.Banded.factor",
+        "band_factor",
+    ),
+    ("Rumoca.LinearAlgebra.Sparse.LU.Banded.solve", "band_solve"),
+    (
+        "Rumoca.LinearAlgebra.Sparse.LU.Banded.solveTridiagonal",
+        "tridiagonal_solve",
+    ),
+    ("Rumoca.LinearAlgebra.Sparse.LU.Panels.advance", "advance"),
+    (
+        "Rumoca.LinearAlgebra.Sparse.LU.Panels.substitute",
+        "substitute",
+    ),
+    (
+        "Rumoca.LinearAlgebra.Sparse.LU.shiftedEntry",
+        "shifted_entry",
+    ),
+];
+
+const AFFINE: &[(&str, &str)] = &[
+    ("Rumoca.LinearAlgebra.Sparse.Affine.reduce", "reduce"),
+    ("Rumoca.LinearAlgebra.Sparse.Affine.recover", "recover"),
+    ("Rumoca.LinearAlgebra.Sparse.Affine.pivot", "pivot"),
+    ("Rumoca.LinearAlgebra.Sparse.Affine.response", "response"),
+    ("Rumoca.LinearAlgebra.Sparse.Affine.schur", "schur"),
+];
+
+const TIME_GRID: &[(&str, &str)] = &[
+    (
+        "Rumoca.DifferentialEquations.FixedStep.defaults",
+        "defaults",
+    ),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.sampleTolerance",
+        "sample_tolerance",
+    ),
+    ("Rumoca.DifferentialEquations.TimeGrid.matches", "matches"),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.localSpacing",
+        "local_spacing",
+    ),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.withinUlps",
+        "within_ulps",
+    ),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.precedingTick",
+        "preceding_tick",
+    ),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.nextTick",
+        "next_tick",
+    ),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.nearestTick",
+        "nearest_tick",
+    ),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.probeResolution",
+        "probe_resolution",
+    ),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.leftProbe",
+        "left_probe",
+    ),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.eventStepCap",
+        "event_step_cap",
+    ),
+];
+
+const CHARTS: &[(&str, &str)] = &[
+    (
+        "Rumoca.DifferentialEquations.Projection.keepThreshold",
+        "chart_keep",
+    ),
+    (
+        "Rumoca.DifferentialEquations.Projection.assessChart",
+        "chart_assess",
+    ),
+    (
+        "Rumoca.DifferentialEquations.Projection.preferChart",
+        "chart_prefer",
+    ),
+];
+
+const NEWTON_SCALING: &[(&str, &str)] = &[
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.infinityNorm",
+        "infinity_norm",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.classifyEntry",
+        "classify_entry",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.diagnosticRank",
+        "diagnostic_rank",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.probePoint",
+        "probe_point",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.solveProbedRow",
+        "solve_probed_row",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.assignmentLimits",
+        "assignment_limits",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.assignment",
+        "assignment",
+    ),
+    ("Rumoca.LinearAlgebra.NewtonScaling.decreases", "decreases"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.targetCorrection",
+        "target_correction",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.withinLimit",
+        "within_limit",
+    ),
+    ("Rumoca.LinearAlgebra.NewtonScaling.progress", "progress"),
+    ("Rumoca.LinearAlgebra.NewtonScaling.effective", "effective"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.coordinate",
+        "coordinate",
+    ),
+    ("Rumoca.LinearAlgebra.NewtonScaling.tolerance", "tolerance"),
+    ("Rumoca.LinearAlgebra.NewtonScaling.accepts", "accepts"),
+    ("Rumoca.LinearAlgebra.NewtonScaling.assess", "assess"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.residualNorm",
+        "residual_norm",
+    ),
+    ("Rumoca.LinearAlgebra.NewtonScaling.condition", "condition"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.scaleResidual",
+        "scale_residual",
+    ),
+    ("Rumoca.LinearAlgebra.NewtonScaling.unscale", "unscale"),
+    ("Rumoca.LinearAlgebra.NewtonScaling.measure", "measure"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.roundingError",
+        "rounding_error",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.certificationCap",
+        "certification_cap",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.originAccepted",
+        "origin_accepted",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.initialFraction",
+        "initial_fraction",
+    ),
+    ("Rumoca.LinearAlgebra.NewtonScaling.trial", "trial"),
+    ("Rumoca.LinearAlgebra.NewtonScaling.halve", "halve"),
+    ("Rumoca.LinearAlgebra.NewtonScaling.backtrack", "backtrack"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.sufficientDecrease",
+        "sufficient_decrease",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.acceptsCorrection",
+        "accepts_correction",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.agreesWithOrigin",
+        "agrees_with_origin",
+    ),
+];
+
+const BDF: &[(&str, &str)] = &[
+    ("Rumoca.DifferentialEquations.BDF.update", "update"),
+    (
+        "Rumoca.DifferentialEquations.BDF.shiftedSystem",
+        "shifted_system",
+    ),
+    ("Rumoca.DifferentialEquations.BDF.limits", "limits"),
+    ("Rumoca.DifferentialEquations.BDF.chord", "chord"),
+    (
+        "Rumoca.DifferentialEquations.BDF.convergence",
+        "convergence",
+    ),
+    (
+        "Rumoca.DifferentialEquations.BDF.rejectedGrid",
+        "rejected_grid",
+    ),
+    (
+        "Rumoca.DifferentialEquations.BDF.checkGrowth",
+        "check_growth",
+    ),
+    (
+        "Rumoca.DifferentialEquations.BDF.acceptedGrid",
+        "accepted_grid",
+    ),
+    (
+        "Rumoca.DifferentialEquations.BDF.correctionNorm",
+        "correction_norm",
+    ),
+    ("Rumoca.DifferentialEquations.BDF.midpoint", "midpoint"),
+    (
+        "Rumoca.DifferentialEquations.BDF.recordSecant",
+        "record_secant",
+    ),
+    ("Rumoca.DifferentialEquations.BDF.direction", "direction"),
+    (
+        "Rumoca.DifferentialEquations.BDF.seriesValue",
+        "series_value",
+    ),
+    ("Rumoca.DifferentialEquations.BDF.acceptance", "acceptance"),
+    (
+        "Rumoca.DifferentialEquations.BDF.coupledError",
+        "coupled_error",
+    ),
+    ("Rumoca.DifferentialEquations.BDF.series", "series"),
+    (
+        "Rumoca.DifferentialEquations.BDF.tailResolved",
+        "tail_resolved",
+    ),
+    ("Rumoca.DifferentialEquations.BDF.handoff", "handoff"),
+];
+
+const BDF_STARTUP: &[(&str, &str)] = &[
+    (
+        "Rumoca.DifferentialEquations.BDFStartup.firstGrid",
+        "first_grid",
+    ),
+    (
+        "Rumoca.DifferentialEquations.BDFStartup.initialStep",
+        "initial_step",
+    ),
+    ("Rumoca.DifferentialEquations.BDFStartup.probe", "probe"),
+    (
+        "Rumoca.DifferentialEquations.BDFStartup.jacobianNorm",
+        "jacobian_norm",
+    ),
+    (
+        "Rumoca.DifferentialEquations.BDFStartup.decayGrid",
+        "decay_grid",
+    ),
+    (
+        "Rumoca.DifferentialEquations.BDFStartup.quadraticGrid",
+        "quadratic_grid",
+    ),
+    (
+        "Rumoca.DifferentialEquations.BDFStartup.expansion",
+        "expansion",
+    ),
+];
+
+const DIFFERENCE_GRID: &[(&str, &str)] = &[
+    (
+        "Rumoca.DifferentialEquations.DifferenceGrid.weights",
+        "weights",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DifferenceGrid.regrid",
+        "regrid",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DifferenceGrid.transformRow",
+        "transform_row",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DifferenceGrid.predict",
+        "predict",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DifferenceGrid.interpolate",
+        "interpolate",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DifferenceGrid.extend",
+        "extend",
+    ),
+];
+
+/// Resolve each procedure from an executable Modelica test. Check lowering
+/// on the test's concrete shapes and export the original formal dimensions.
+fn checked_array_root(compiler: &mut Session, model: &str) -> rumoca_compile::compile::FlatModel {
     let compiled = compiler
-        .compile_model("Rumoca.Tests.ArrayKernelTests")
-        .expect("check array procedures");
-    rumoca_sim::lower_solve_package(&compiled.dae).expect("lower array checks");
+        .compile_model(model)
+        .unwrap_or_else(|err| panic!("{model}: {err}"));
+    rumoca_sim::lower_solve_package(&compiled.dae).unwrap_or_else(|err| panic!("{model}: {err}"));
+    compiled.flat
+}
+
+const ROOT_LOCATION: &[(&str, &str)] = &[
+    (
+        "Rumoca.DifferentialEquations.FixedStep.intervalRoundoff",
+        "roundoff",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.resolution",
+        "resolution",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.tolerance",
+        "tolerance",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.coincides",
+        "coincides",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.slidingGap",
+        "sliding_gap",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.bracket",
+        "bracket",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.located",
+        "located",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.crossing",
+        "crossing",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.followsChord",
+        "follows_chord",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.earlier",
+        "earlier",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.preferred",
+        "preferred",
+    ),
+    ("Rumoca.DifferentialEquations.RootLocation.trial", "trial"),
+    ("Rumoca.DifferentialEquations.RootLocation.narrow", "narrow"),
+    ("Rumoca.DifferentialEquations.RootLocation.window", "window"),
+];
+
+fn update_integration(
+    compiler: &mut Session,
+    root: &Path,
+    write: bool,
+    dense: &rumoca_compile::compile::FlatModel,
+) {
+    let host = checked_array_root(compiler, "Rumoca.Tests.FMI3Tests");
+    let model = checked_array_root(compiler, "Rumoca.Tests.RootLocationTests");
+    let step = checked_array_root(compiler, "Rumoca.Tests.DormandPrinceTests");
+    let clock = checked_array_root(compiler, "Rumoca.Tests.TimeGridTests");
+    let projection = checked_array_root(compiler, "Rumoca.Tests.ProjectionTests");
+    let scaling = checked_array_root(compiler, "Rumoca.Tests.NewtonScalingTests");
+    update(
+        &root.join("crates/rumoca-solver/src/fmi_me/protocol.rs"),
+        &array_module(&host, fmi::MODEL_EXCHANGE, &[]),
+        write,
+    );
+    update(
+        &root.join("crates/rumoca-solver/src/numerics/projection.rs"),
+        &array_module(&projection, CHARTS, &[]),
+        write,
+    );
+    update(
+        &root.join("crates/rumoca-solver/src/numerics/scaling.rs"),
+        &array_module(&scaling, NEWTON_SCALING, &[]),
+        write,
+    );
+    update(
+        &root.join("crates/rumoca-solver/src/numerics/time_grid.rs"),
+        &array_module(&clock, TIME_GRID, &[]),
+        write,
+    );
+    update(
+        &root.join("crates/rumoca-solver/src/fmi_me/embedded/control.rs"),
+        &array_module(&step, RK45, &[]),
+        write,
+    );
+    update(
+        &root.join("crates/rumoca-phase-codegen/src/templates/fmi3/step_math.jinja"),
+        &fmi::generate(&step, &model, &clock, &projection, &scaling, &host, dense),
+        write,
+    );
+    for (path, entries) in [
+        (
+            "crates/rumoca-ir-solve/src/fmi/root_location/kernels.rs",
+            ROOT_LOCATION,
+        ),
+        (
+            "crates/rumoca-solver/src/numerics/root_scan.rs",
+            &[
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.initialTolerance",
+                    "initial_tolerance",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.zeroSide",
+                    "zero_side",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.delayDistance",
+                    "delay_distance",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.eventOrder",
+                    "event_order",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.changed",
+                    "changed",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.transition",
+                    "transition",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.coincides",
+                    "coincides",
+                ),
+                ("Rumoca.DifferentialEquations.RootLocation.grid", "grid"),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.samplePoint",
+                    "sample_point",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.agreement",
+                    "agreement",
+                ),
+            ][..],
+        ),
+    ] {
+        update(&root.join(path), &array_module(&model, entries, &[]), write);
+    }
+}
+
+fn update_trajectory(compiler: &mut Session, root: &Path, write: bool) {
+    let model = checked_array_root(compiler, "Rumoca.Tests.TrajectoryTests");
+    for (path, entries) in [
+        (
+            "crates/rumoca-ir-solve/src/sensitivity/nodes.rs",
+            &[(
+                "Rumoca.DifferentialEquations.Trajectory.nodeFraction",
+                "node_fraction",
+            )][..],
+        ),
+        (
+            "crates/rumoca-solver/src/numerics/trajectory.rs",
+            &[
+                ("Rumoca.DifferentialEquations.Trajectory.history", "history"),
+                (
+                    "Rumoca.DifferentialEquations.Trajectory.checkpointWeight",
+                    "checkpoint_weight",
+                ),
+                ("Rumoca.DifferentialEquations.Trajectory.linear", "linear"),
+                ("Rumoca.DifferentialEquations.Trajectory.term", "term"),
+                (
+                    "Rumoca.DifferentialEquations.Trajectory.reverseTime",
+                    "reverse_time",
+                ),
+            ][..],
+        ),
+    ] {
+        update(&root.join(path), &array_module(&model, entries, &[]), write);
+    }
+}
+
+fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
+    let dense = checked_array_root(compiler, "Rumoca.Tests.ArrayKernelTests");
+    update_integration(compiler, root, write, &dense);
+    update_trajectory(compiler, root, write);
     for (path, entries) in [
         (
             "crates/rumoca-eval-solve/src/linalg/arrays.rs",
             LINEAR_ALGEBRA,
         ),
+        ("crates/rumoca-eval-solve/src/linalg/products.rs", PRODUCTS),
         (
             "crates/rumoca-core/src/linear_solve/augmented.rs",
             &[("Rumoca.LinearAlgebra.reduceAugmented", "reduce_augmented")],
         ),
     ] {
-        let source = array_module(&compiled.flat, entries, &[]);
+        let source = array_module(&dense, entries, &[]);
         update(&root.join(path), &source, write);
     }
-    let compiled = compiler
-        .compile_model("Rumoca.Tests.SparseKernelTests")
-        .expect("check sparse procedures");
-    rumoca_sim::lower_solve_package(&compiled.dae).expect("lower sparse checks");
-    let source = array_module(
-        &compiled.flat,
-        &[
-            ("Rumoca.LinearAlgebra.Sparse.LU.Panels.factor", "factor"),
-            (
-                "Rumoca.LinearAlgebra.Sparse.LU.Panels.substitute",
-                "substitute",
-            ),
-            (
-                "Rumoca.LinearAlgebra.Sparse.LU.shiftedEntry",
-                "shifted_entry",
-            ),
-        ],
-        &[("factor", "FactorWorkspace")],
-    );
-    update(
-        &root.join("crates/rumoca-solver/src/sparse_lu/panels.rs"),
-        &source,
-        write,
-    );
+    for (model, path, entries, workspaces) in [
+        (
+            "Rumoca.Tests.ContinuationTests",
+            "crates/rumoca-solver/src/numerics/continuation.rs",
+            &[
+                ("Rumoca.DifferentialEquations.Continuation.limits", "limits"),
+                (
+                    "Rumoca.DifferentialEquations.Continuation.propose",
+                    "propose",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.Continuation.advance",
+                    "advance",
+                ),
+                ("Rumoca.DifferentialEquations.Continuation.retry", "retry"),
+            ][..],
+            &[][..],
+        ),
+        (
+            "Rumoca.Tests.GMRESTests",
+            "crates/rumoca-solver/src/numerics/gmres.rs",
+            &[
+                ("Rumoca.LinearAlgebra.GMRES.defaults", "defaults"),
+                ("Rumoca.LinearAlgebra.GMRES.length", "length"),
+                ("Rumoca.LinearAlgebra.GMRES.residual", "residual"),
+                ("Rumoca.LinearAlgebra.GMRES.arnoldi", "arnoldi"),
+                ("Rumoca.LinearAlgebra.GMRES.correct", "correct"),
+            ][..],
+            &[][..],
+        ),
+        (
+            "Rumoca.Tests.BDFTests",
+            "crates/rumoca-solver/src/numerics/bdf.rs",
+            BDF,
+            &[("coupled_error", "CouplingWorkspace")][..],
+        ),
+        (
+            "Rumoca.Tests.BDFStartupTests",
+            "crates/rumoca-solver/src/numerics/bdf_startup.rs",
+            BDF_STARTUP,
+            &[][..],
+        ),
+        (
+            "Rumoca.Tests.DifferenceGridTests",
+            "crates/rumoca-solver/src/numerics/difference_grid.rs",
+            DIFFERENCE_GRID,
+            &[][..],
+        ),
+        (
+            "Rumoca.Tests.SparseKernelTests",
+            "crates/rumoca-solver/src/sparse_lu/panels.rs",
+            SPARSE_LU,
+            &[("advance", "FactorWorkspace")][..],
+        ),
+        (
+            "Rumoca.Tests.AffineEliminationTests",
+            "crates/rumoca-solver/src/runtime/projection/sparse_newton/torn/affine.rs",
+            AFFINE,
+            &[],
+        ),
+    ] {
+        let checked = checked_array_root(compiler, model);
+        let source = array_module(&checked, entries, workspaces);
+        update(&root.join(path), &source, write);
+    }
 }
 
 fn array_module(
@@ -517,8 +1022,13 @@ fn array_module(
     let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
     let printed = render_library_functions(model, entries, workspaces, template)
         .expect("export library functions");
-    let mut output =
-        String::from("// Generated from Rumoca.LinearAlgebra by numerics_codegen.\n\n");
+    let library = entries[0]
+        .0
+        .split('.')
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(".");
+    let mut output = format!("// Generated from {library} by numerics_codegen.\n\n");
     for line in printed.trim().lines() {
         if !line.trim().is_empty() || !output.ends_with("\n\n") {
             writeln!(output, "{}", line.trim_end()).unwrap();
@@ -527,49 +1037,72 @@ fn array_module(
     with_portable_functions(output)
 }
 
+fn update_elementary(compiler: &mut Session, root: &Path, write: bool) {
+    let elementary = checked_array_root(compiler, "ElementaryBench.Probe");
+    update(
+        &root.join("infra/benchmarks/solvers/elementary/kernels.rs"),
+        &array_module(
+            &elementary,
+            &[
+                ("ElementaryBench.exponential", "exponential"),
+                ("ElementaryBench.hypotenuse", "hypotenuse"),
+            ],
+            &[],
+        ),
+        write,
+    );
+}
+
 fn regenerate(write: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut compiler = session(&root);
+    update_elementary(&mut compiler, &root, write);
+    update(
+        &root.join("crates/rumoca-ir-solve/src/fmi/fixed_step_tableau/methods.rs"),
+        &tableaus::generate(&mut compiler),
+        write,
+    );
+    update(
+        &root.join("crates/rumoca-ir-solve/src/fmi/co_simulation/methods.rs"),
+        &tableaus::generate_embedded(&mut compiler),
+        write,
+    );
+    update(
+        &root.join("crates/rumoca-eval-solve/src/projection_policy/defaults.rs"),
+        &parameters::projection(&mut compiler),
+        write,
+    );
     update_array_modules(&mut compiler, &root, write);
     for (path, package, entries) in [
+        (
+            "crates/rumoca-ir-solve/src/fmi/fixed_step_tableau/kernels.rs",
+            "Rumoca.DifferentialEquations.FixedStep",
+            &[
+                ("stage_time", 4, 1, "{F.stageTime(x[1],x[2],x[3],x[4])}"),
+                ("accumulate", 3, 1, "{D.endpoint(x[1],x[2],x[3])}"),
+            ][..],
+        ),
         (
             "crates/rumoca-solver/src/fixed_step/kernels.rs",
             "Rumoca.DifferentialEquations.FixedStep",
             FIXED_STEP,
         ),
         (
-            "crates/rumoca-solver-bdf/src/kernels.rs",
-            "Rumoca.DifferentialEquations",
+            "crates/rumoca-solver/src/numerics/backward_differences.rs",
+            "Rumoca.DifferentialEquations.BackwardDifferences",
             BACKWARD_DIFFERENCES,
         ),
         (
-            "crates/rumoca-solver-bdf/src/me_integrator/decay/kernels.rs",
-            "Rumoca.DifferentialEquations.ExponentialStart",
-            EXPONENTIAL_START,
-        ),
-        (
-            "crates/rumoca-solver-rk45/src/me_integrator/control.rs",
-            "Rumoca.DifferentialEquations",
-            RK45_CONTROL,
-        ),
-        (
-            "crates/rumoca-solver-rk45/src/dense_output/kernels.rs",
+            "crates/rumoca-solver/src/fmi_me/embedded/dense_output/kernels.rs",
             "Rumoca.DifferentialEquations.DenseOutput",
             DENSE_OUTPUT,
         ),
         (
-            "crates/rumoca-solver-rk45/src/me_integrator/switching.rs",
+            "crates/rumoca-solver/src/fmi_me/embedded/switching.rs",
             "Rumoca.DifferentialEquations.MethodSelection",
             &[
                 ("initial_margin", 2, 1, "{MS.initialMargin(x[1],x[2])}"),
                 ("restart_step", 3, 1, "{MS.restartStep(x[1],x[2],x[3])}"),
-                (
-                    "endpoint_distance",
-                    3,
-                    1,
-                    "{MS.endpointDistance(x[1],x[2],x[3])}",
-                ),
-                ("rate_margin", 3, 1, "{MS.rateMargin(x[1],x[2],x[3])}"),
             ],
         ),
         (
@@ -600,7 +1133,12 @@ fn regenerate(write: bool) {
             ],
         ),
     ] {
-        let mut expected = generate(&mut compiler, package, entries);
+        let mut expected = generate(
+            &mut compiler,
+            package,
+            entries,
+            path.starts_with("crates/rumoca-solver/src/numerics/"),
+        );
         if path.starts_with("crates/") {
             expected = with_portable_functions(expected);
         }
@@ -631,11 +1169,17 @@ fn main() {
         [] => regenerate(false),
         [flag] if flag == "--check" => regenerate(false),
         [flag] if flag == "--write" => regenerate(true),
+        [mode, scope]
+            if matches!(mode.as_str(), "--write" | "--check") && scope == "--elementary" =>
+        {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            update_elementary(&mut session(&root), &root, mode == "--write");
+        }
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("numerics_codegen [--check | --write]");
+            println!("numerics_codegen [--check | --write] [--elementary]");
         }
         _ => {
-            eprintln!("Usage: numerics_codegen [--check | --write]");
+            eprintln!("Usage: numerics_codegen [--check | --write] [--elementary]");
             std::process::exit(2);
         }
     }

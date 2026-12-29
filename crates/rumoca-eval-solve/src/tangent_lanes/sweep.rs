@@ -9,6 +9,7 @@ use super::{
     DirectionSweep, EvalSolveError, TornTangentEvaluator, TornTangentJacobian,
     causal_coefficient_is_finite, seed_group,
 };
+use crate::linalg::residual_entry;
 
 /// The fresh programs of a one-direction plan in sweep order, each with the
 /// entries its one evaluation answers; fixed when the evaluator is prepared.
@@ -227,7 +228,7 @@ impl ColumnCommits<'_> {
         if let Some(steps) = self.lists.step_groups.get(group) {
             for index in steps.clone() {
                 let step = &self.plan.steps()[index];
-                let value = -out[step.source.output] / self.coefficients[index];
+                let value = residual_entry(out[step.source.output], self.coefficients[index]);
                 seed[step.target] = value;
                 self.recovered[column * self.coefficients.len() + index] = value;
             }

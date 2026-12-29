@@ -805,11 +805,25 @@ int main(void) {
 /// the switching instant; 0.04 puts it inside a step.
 #[test]
 fn co_simulation_clock_tick_reads_pre_at_the_left_limit_of_its_instant() {
+    check_pre_at_instant("sample(0.1, 0.1)");
+}
+
+/// MLS §3.7.5, §8.5: a scheduled time relation uses the same left
+/// limit as the sample clock, including at the end of a communication step.
+#[test]
+fn co_simulation_time_relation_reads_pre_at_the_left_limit_of_its_instant() {
+    check_pre_at_instant("{time >= 0.5, time >= 0.6}");
+}
+
+fn check_pre_at_instant(trigger: &str) {
     let work = tempdir().expect("clock tick left-limit work directory");
     let model = "PreAtTick";
     let compiled = rumoca::Compiler::new()
         .model(model)
-        .compile_str(PRE_AT_TICK_MODEL, "PreAtTick.mo")
+        .compile_str(
+            &PRE_AT_TICK_MODEL.replace("@TRIGGER@", trigger),
+            "PreAtTick.mo",
+        )
         .unwrap();
     let output = work.path().join("out");
     rumoca::compile_packaged_target(&compiled, model, "fmi3", output.clone())
@@ -845,7 +859,7 @@ model PreAtTick
   discrete Real held(start = 0, fixed = true);
   discrete Real released(start = 1, fixed = true);
 equation
-  when sample(0.1, 0.1) then
+  when @TRIGGER@ then
     held = pre(rising);
     released = pre(falling);
   end when;

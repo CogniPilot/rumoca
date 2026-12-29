@@ -4,6 +4,21 @@ use rumoca_solver::{
     BackendOptions, BackendOptionsError, NumericalBackend, SimOptions, SimSolverMode,
 };
 
+/// Choose an explicit fixed-step method by its Modelica declaration name.
+/// The declaration supplies the order and the continuous extension.
+pub fn named_fixed_step_backend_options(
+    step: f64,
+    method: &str,
+) -> Result<BackendOptions, BackendOptionsError> {
+    if !cfg!(feature = "solver-rk45") {
+        return Err(BackendOptionsError::BackendUnavailable {
+            backend: NumericalBackend::FixedStep,
+        });
+    }
+    let config = rumoca_solver::fixed_step::FixedStepConfig::named(step, method)?;
+    Ok(BackendOptions::new(NumericalBackend::FixedStep, config))
+}
+
 /// Capture a `fixed-step` configuration a host received as plain numbers,
 /// such as a binding's options document.
 ///
@@ -14,10 +29,10 @@ use rumoca_solver::{
 #[must_use]
 pub fn fixed_step_backend_options(step: f64, order: u32) -> BackendOptions {
     #[cfg(feature = "solver-rk45")]
-    let payload = rumoca_solver_rk45::FixedStepConfig {
+    let payload = rumoca_solver::fixed_step::FixedStepConfig {
         step,
         order,
-        scheme: rumoca_solver_rk45::FixedStepScheme::Explicit,
+        scheme: rumoca_solver::fixed_step::FixedStepScheme::Explicit,
     };
     // Without the backend the request is refused as unavailable before its
     // concrete type is read.
@@ -32,10 +47,10 @@ pub fn fixed_step_backend_options(step: f64, order: u32) -> BackendOptions {
 #[must_use]
 pub fn fixed_step_semi_implicit_backend_options(step: f64, order: u32) -> BackendOptions {
     #[cfg(feature = "solver-rk45")]
-    let payload = rumoca_solver_rk45::FixedStepConfig {
+    let payload = rumoca_solver::fixed_step::FixedStepConfig {
         step,
         order,
-        scheme: rumoca_solver_rk45::FixedStepScheme::SemiImplicit,
+        scheme: rumoca_solver::fixed_step::FixedStepScheme::SemiImplicit,
     };
     #[cfg(not(feature = "solver-rk45"))]
     let payload = (step, order);
@@ -48,13 +63,13 @@ pub fn fixed_step_semi_implicit_backend_options(step: f64, order: u32) -> Backen
 pub(crate) enum ValidatedOptions {
     Defaults,
     #[cfg(feature = "solver-bdf")]
-    Bdf(rumoca_solver_bdf::BdfOptions),
+    Bdf(rumoca_solver::fmi_me::bdf::BdfOptions),
     #[cfg(feature = "solver-rk45")]
-    Rk45(rumoca_solver_rk45::Rk45Options),
+    Rk45(rumoca_solver::fmi_me::embedded::Rk45Options),
     #[cfg(feature = "solver-velimplicit")]
-    VelImplicit(rumoca_solver_velimplicit::VelImplicitConfig),
+    VelImplicit(rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig),
     #[cfg(feature = "solver-rk45")]
-    FixedStep(rumoca_solver_rk45::FixedStepConfig),
+    FixedStep(rumoca_solver::fixed_step::FixedStepConfig),
 }
 
 /// Exact value identity of the validated configuration, including presence.
@@ -62,13 +77,13 @@ pub(crate) enum ValidatedOptions {
 pub(crate) enum OptionsIdentity {
     Absent,
     #[cfg(feature = "solver-bdf")]
-    Bdf(rumoca_solver_bdf::BdfOptions),
+    Bdf(rumoca_solver::fmi_me::bdf::BdfOptions),
     #[cfg(feature = "solver-rk45")]
-    Rk45(rumoca_solver_rk45::Rk45Options),
+    Rk45(rumoca_solver::fmi_me::embedded::Rk45Options),
     #[cfg(feature = "solver-velimplicit")]
-    VelImplicit(rumoca_solver_velimplicit::VelImplicitOptionsKey),
+    VelImplicit(rumoca_solver::fixed_step::linearly_implicit::VelImplicitOptionsKey),
     #[cfg(feature = "solver-rk45")]
-    FixedStep(rumoca_solver_rk45::FixedStepOptionsKey),
+    FixedStep(rumoca_solver::fixed_step::FixedStepOptionsKey),
 }
 
 impl ValidatedOptions {
@@ -137,13 +152,13 @@ fn concrete<T: Copy + 'static>(payload: &BackendOptions) -> Result<T, BackendOpt
 
 #[cfg(feature = "solver-velimplicit")]
 fn validate_velimplicit(payload: &BackendOptions) -> Result<ValidatedOptions, BackendOptionsError> {
-    let value: rumoca_solver_velimplicit::VelImplicitConfig = concrete(payload)?;
+    let value: rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig = concrete(payload)?;
     value.validate_request().map(ValidatedOptions::VelImplicit)
 }
 
 #[cfg(feature = "solver-rk45")]
 fn validate_fixed_step(payload: &BackendOptions) -> Result<ValidatedOptions, BackendOptionsError> {
-    let value: rumoca_solver_rk45::FixedStepConfig = concrete(payload)?;
+    let value: rumoca_solver::fixed_step::FixedStepConfig = concrete(payload)?;
     value.validate_request().map(ValidatedOptions::FixedStep)
 }
 
@@ -204,11 +219,11 @@ mod tests {
         );
         opts.backend_options = Some(BackendOptions::new(
             NumericalBackend::Rk45,
-            rumoca_solver_rk45::Rk45Options,
+            rumoca_solver::fmi_me::embedded::Rk45Options,
         ));
         assert_eq!(
             validate(&opts).unwrap().identity(),
-            OptionsIdentity::Rk45(rumoca_solver_rk45::Rk45Options)
+            OptionsIdentity::Rk45(rumoca_solver::fmi_me::embedded::Rk45Options)
         );
         assert!(matches!(
             validate_for_backend(&opts, NumericalBackend::Bdf),
@@ -218,7 +233,7 @@ mod tests {
             validate_for_backend(&opts, NumericalBackend::Rk45)
                 .unwrap()
                 .identity(),
-            OptionsIdentity::Rk45(rumoca_solver_rk45::Rk45Options)
+            OptionsIdentity::Rk45(rumoca_solver::fmi_me::embedded::Rk45Options)
         );
     }
 
@@ -232,14 +247,14 @@ mod tests {
         let absent = validate(&opts).unwrap().identity();
         opts.backend_options = Some(BackendOptions::new(
             NumericalBackend::Bdf,
-            rumoca_solver_bdf::BdfOptions::default(),
+            rumoca_solver::fmi_me::bdf::BdfOptions::default(),
         ));
         let explicit = validate_for_backend(&opts, NumericalBackend::Bdf)
             .unwrap()
             .identity();
         assert_eq!(
             explicit,
-            OptionsIdentity::Bdf(rumoca_solver_bdf::BdfOptions::default())
+            OptionsIdentity::Bdf(rumoca_solver::fmi_me::bdf::BdfOptions::default())
         );
         assert_ne!(absent, explicit);
         opts.backend_options = Some(BackendOptions::new(NumericalBackend::Bdf, 9_u32));
@@ -258,19 +273,19 @@ mod tests {
             solver_mode: SimSolverMode::VelImplicit,
             ..Default::default()
         };
-        let original = rumoca_solver_velimplicit::VelImplicitConfig::default();
+        let original = rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig::default();
         let mut keys = Vec::new();
         for value in [
             original,
-            rumoca_solver_velimplicit::VelImplicitConfig {
+            rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig {
                 step: f64::from_bits(original.step.to_bits() + 1),
                 ..original
             },
-            rumoca_solver_velimplicit::VelImplicitConfig {
+            rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig {
                 jacobian_reuse: original.jacobian_reuse + 1,
                 ..original
             },
-            rumoca_solver_velimplicit::VelImplicitConfig {
+            rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig {
                 sparse_lu: !original.sparse_lu,
                 ..original
             },
@@ -290,7 +305,10 @@ mod tests {
         for step in [0.0, -0.0, -1.0, f64::INFINITY, f64::NAN] {
             opts.backend_options = Some(BackendOptions::new(
                 NumericalBackend::VelImplicit,
-                rumoca_solver_velimplicit::VelImplicitConfig { step, ..original },
+                rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig {
+                    step,
+                    ..original
+                },
             ));
             assert!(matches!(
                 validate(&opts),
@@ -299,7 +317,7 @@ mod tests {
         }
         opts.backend_options = Some(BackendOptions::new(
             NumericalBackend::VelImplicit,
-            rumoca_solver_velimplicit::VelImplicitConfig {
+            rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig {
                 jacobian_reuse: 0,
                 ..original
             },
@@ -320,7 +338,7 @@ mod tests {
             solver_mode: SimSolverMode::FixedStep,
             ..Default::default()
         };
-        let original = rumoca_solver_rk45::FixedStepConfig::default();
+        let original = rumoca_solver::fixed_step::FixedStepConfig::default();
         let absent = validate_for_backend(&opts, NumericalBackend::FixedStep)
             .unwrap()
             .identity();
@@ -383,7 +401,7 @@ mod tests {
             solver_mode: SimSolverMode::FixedStep,
             ..Default::default()
         };
-        let step = rumoca_solver_rk45::FixedStepConfig::default().step;
+        let step = rumoca_solver::fixed_step::FixedStepConfig::default().step;
         opts.backend_options = Some(fixed_step_semi_implicit_backend_options(step, 1));
         let semi_implicit = validate_for_backend(&opts, NumericalBackend::FixedStep).unwrap();
         let ValidatedOptions::FixedStep(consumed) = semi_implicit else {
@@ -391,7 +409,7 @@ mod tests {
         };
         assert_eq!(
             consumed.scheme,
-            rumoca_solver_rk45::FixedStepScheme::SemiImplicit
+            rumoca_solver::fixed_step::FixedStepScheme::SemiImplicit
         );
         opts.backend_options = Some(fixed_step_backend_options(step, 1));
         let explicit = validate_for_backend(&opts, NumericalBackend::FixedStep).unwrap();
@@ -411,7 +429,8 @@ mod tests {
     #[cfg(feature = "solver-velimplicit")]
     #[test]
     fn captured_configuration_is_the_same_immutable_value_for_key_and_factory() {
-        let mut original = rumoca_solver_velimplicit::VelImplicitConfig::default();
+        let mut original =
+            rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig::default();
         let captured = original;
         let payload = BackendOptions::new(NumericalBackend::VelImplicit, original);
         let opts = SimOptions {

@@ -18,7 +18,7 @@ struct Decision {
     span: Option<Span>,
     source_depth: usize,
     targets: Option<Vec<VarName>>,
-    locals: Vec<VarName>,
+    locals: HashMap<VarName, LocalDefinition>,
 }
 
 pub(super) fn annotate(
@@ -300,6 +300,7 @@ fn apply_loop(
             FunctionLoopLowering::Fold {
                 targets,
                 iteration_locals,
+                dominated_locals,
                 ..
             },
             Some(original),
@@ -311,11 +312,14 @@ fn apply_loop(
                 ));
             }
             for target in std::mem::take(targets) {
-                if decision.locals.contains(&target) {
-                    iteration_locals.push(target);
-                } else {
+                let Some(definition) = decision.locals.get(&target) else {
                     targets.push(target);
+                    continue;
+                };
+                if matches!(definition, LocalDefinition::Dominated) {
+                    dominated_locals.push(target.clone());
                 }
+                iteration_locals.push(target);
             }
         }
         (FunctionLoopLowering::TotalArrayDefinition, None) if decision.locals.is_empty() => {}
@@ -476,6 +480,7 @@ mod tests {
             snapshot_loops: &[],
             staged_record_fields: &staged_record_fields,
             loop_binders: &loop_binders,
+            dominated_locals: &[],
             scalars: &scalars,
             call_scoped_actions: false,
             inside_fold: false,

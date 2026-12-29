@@ -12,6 +12,8 @@ pub mod fixed_step;
 pub mod fmi_me;
 #[cfg(not(kani))]
 mod input_schedule;
+#[cfg(not(kani))]
+mod numerics;
 #[cfg(rumoca_qualification)]
 mod qualification;
 #[cfg(not(kani))]

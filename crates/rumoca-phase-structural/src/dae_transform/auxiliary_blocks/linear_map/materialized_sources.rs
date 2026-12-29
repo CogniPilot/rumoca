@@ -88,6 +88,15 @@ impl<'dae, 'facts> MaterializedSources<'dae, 'facts> {
         }
     }
 
+    pub(super) fn expression_is_zero(
+        &mut self,
+        expression: dae::ExprId<'dae>,
+        context: &FunctionCallContext<'dae>,
+    ) -> bool {
+        self.witnesses
+            .expression_is_zero(self.view, expression, context)
+    }
+
     pub(in crate::dae_transform::auxiliary_blocks) fn state_anchors(
         &mut self,
         expression: dae::ExprId<'dae>,

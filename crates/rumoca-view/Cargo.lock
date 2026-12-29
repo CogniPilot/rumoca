@@ -2976,7 +2976,6 @@ name = "rumoca-exec-wasm"
 version = "0.11.1"
 dependencies = [
  "js-sys",
- "libm",
  "miniz_oxide 0.8.9",
  "rumoca-core",
  "rumoca-eval-solve",
@@ -3075,8 +3074,6 @@ dependencies = [
  "rumoca-phase-solve",
  "rumoca-phase-structural",
  "rumoca-solver",
- "rumoca-solver-bdf",
- "rumoca-solver-rk45",
  "self_cell",
  "serde",
  "serde_json",
@@ -3101,23 +3098,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
-]
-
-[[package]]
-name = "rumoca-solver-bdf"
-version = "0.11.1"
-dependencies = [
- "rumoca-core",
- "rumoca-solver",
- "rumoca-solver-rk45",
-]
-
-[[package]]
-name = "rumoca-solver-rk45"
-version = "0.11.1"
-dependencies = [
- "rumoca-core",
- "rumoca-solver",
 ]
 
 [[package]]

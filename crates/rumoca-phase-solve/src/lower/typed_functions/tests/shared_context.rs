@@ -32,6 +32,7 @@ fn nested_region_lowerers_share_one_immutable_owner_context() {
             fold_parameters: vec![],
             binders: vec![],
             assigned_parameters: vec![],
+            enclosing_assertions: None,
         };
         let value_type =
             solve::SolveValueType::scalar(solve::SolveScalarType::real(arithmetic_profile()));

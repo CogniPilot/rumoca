@@ -177,6 +177,9 @@ pub(crate) struct CalleeInterface<'dae> {
     /// only Integer values scalar row storage holds exactly and converts no
     /// Real to an Integer, derived once when the owner is registered.
     pub(crate) scalar_storable: bool,
+    /// Bounds on input formals that account for every possible index fault
+    /// in a straight-line helper, including the helpers it calls.
+    index_checks: assertion_statements::ParameterChecks<'dae>,
     /// Which result leaves the owner returns as assigned states (#686); empty
     /// for every owner that carries none.
     pub(crate) carried: std::sync::Arc<carried_states::CarriedStates<'dae>>,
@@ -397,6 +400,8 @@ struct ExpressionLowerer<'builder, 'program, 'dae> {
     /// state-output order; empty for an owner that carries none.
     call_states: HashMap<dae::ExprId<'dae>, Vec<solve::ProgramAssignedState<'program>>>,
     predicate_values: Vec<Option<solve::ProgramRegister<'program>>>,
+    /// Earlier error assertions visible at entry to a nested statement region.
+    enclosing_assertions: Option<solve::ProgramRegister<'program>>,
     /// Kind of each entry of `predicate_values`, in owner output order.
     assertion_slots: std::sync::Arc<[AssertionSlot]>,
     next_direct_assertion: usize,
@@ -462,6 +467,7 @@ impl<'builder, 'program, 'dae> ExpressionLowerer<'builder, 'program, 'dae> {
             call_runtime_tensors: HashMap::new(),
             call_states: HashMap::new(),
             predicate_values: Vec::new(),
+            enclosing_assertions: None,
             assertion_slots: std::sync::Arc::from([]),
             next_direct_assertion: 0,
             direct_assertion_count: 0,
@@ -554,7 +560,11 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                     self.carry_assigned_statement(conditional.id(), value, provenance.span())?;
                 }
                 dae::FunctionStatementView::Conditional { conditional } => {
-                    self.scoped_conditional(conditional)?;
+                    self.with_statement_guard(
+                        &mut gate,
+                        conditional.declaration().span(),
+                        |this| this.scoped_conditional(conditional),
+                    )?;
                 }
                 dae::FunctionStatementView::Assignment { definition } => {
                     self.gated_function_definition_value(definition, &mut gate)?;
@@ -579,7 +589,10 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                 dae::FunctionStatementView::For {
                     fold, provenance, ..
                 } => {
-                    let values = self.function_fold(fold, provenance.span())?;
+                    let values =
+                        self.with_statement_guard(&mut gate, provenance.span(), |this| {
+                            this.function_fold(fold, provenance.span())
+                        })?;
                     if let Some(source) = self.loop_statements.get(&fold) {
                         if self.next_direct_assertion != source.assertions.start {
                             return Err(solve::SolveProgramConstructionError::InvalidCallOutput {
@@ -1280,6 +1293,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
                     // lowered so a call inside it keeps its evaluation.
                     self.expression(base)?;
                     LoweredValue::empty(node.value_type_id())
+                } else if let Some(value) = self.guarded_region_index(expression, node, at)? {
+                    value
                 } else {
                     self.index(node.value_type_id(), base, subscripts, at)?
                 }

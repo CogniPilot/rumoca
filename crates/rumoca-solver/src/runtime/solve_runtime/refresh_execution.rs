@@ -2,6 +2,7 @@
 mod dispatch_tests;
 
 use super::*;
+use crate::numerics::scaling;
 
 impl ScalarExecutionView<'_> {
     pub(super) fn refresh_program_row(
@@ -606,11 +607,14 @@ impl ScalarExecutionView<'_> {
         probe_y.clear();
         reserve_runtime_vec_capacity(&mut probe_y, solver_y.len(), "refresh residual probe")?;
         probe_y.extend_from_slice(solver_y);
-        probe_y[index] = current + 1.0;
+        let probe = scaling::array_probe_point(current).expect("scalar refresh probe");
+        probe_y[index] = probe;
         let probe_residual = self.refresh_row_residual(row, t, &probe_y, params)?;
-        let slope = probe_residual - residual;
-        if slope.is_finite() && slope.abs() > 1.0e-12 {
-            return Ok(current - residual / slope);
+        let (candidate, usable) =
+            scaling::array_solve_probed_row(current, residual, probe, probe_residual)
+                .expect("scalar refresh secant");
+        if usable {
+            return Ok(candidate);
         }
         // A residual that does not respond to the paired variable means the
         // refresh plan paired this row with a variable it cannot determine.

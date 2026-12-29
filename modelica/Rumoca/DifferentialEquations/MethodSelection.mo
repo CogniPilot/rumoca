@@ -43,6 +43,57 @@ package MethodSelection "Estimate explicit step costs from available linearizati
     margin := stateDistance2 - step*step*rateDistance2;
   end rateMargin;
 
+  function fastRate "Estimate stiffness from the last two stages at the same time"
+    import T = Rumoca.LinearAlgebra.Transformations;
+    input Real step;
+    input Real a[:];
+    input Real b[size(a,1)];
+    input Real da[size(a,1)];
+    input Real db[size(a,1)];
+    input Real scale[size(a,1)];
+    output Boolean fast;
+  protected
+    Real state = 0.0;
+    Real rate = 0.0;
+    Real margin;
+  algorithm
+    for i in 1:size(a,1) loop
+      state := state + endpointDistance(a[i],b[i],scale[i]);
+      rate := rate + endpointDistance(da[i],db[i],scale[i]);
+    end for;
+    margin := rateMargin(step,state,rate);
+    fast := not T.finite(margin) or margin < 0;
+  end fastRate;
+
+  function observe "Sample stiffness periodically and require persistent evidence before switching"
+    input Integer remaining(min=0) "Steps to skip before the next estimate";
+    input Integer consecutive(min=0);
+    input Real step;
+    input Real a[:];
+    input Real b[size(a,1)];
+    input Real da[size(a,1)];
+    input Real db[size(a,1)];
+    input Real scale[size(a,1)];
+    output Integer skip;
+    output Integer signals;
+    output Boolean switchToImplicit;
+  protected
+    Integer interval = 8;
+    Integer persistence = 3;
+  algorithm
+    if remaining > 0 then
+      skip := remaining-1;
+      signals := consecutive;
+    elseif fastRate(step,a,b,da,db,scale) then
+      skip := 0;
+      signals := min(consecutive+1,persistence);
+    else
+      skip := interval-1;
+      signals := 0;
+    end if;
+    switchToImplicit := signals >= persistence;
+  end observe;
+
   annotation (Documentation(info="<html>
 <p>The initial test leaves headroom for step growth. The nominal-scaled
 Jacobian infinity norm bounds the spectral radius at the initial point.

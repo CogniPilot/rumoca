@@ -12,6 +12,9 @@ pub(crate) struct Args {
     /// Compare linear solvers with Faer and nalgebra, including factor reuse.
     #[arg(long, conflicts_with_all = ["rumoca", "runtime", "bdf_sizes", "julia", "tolerances"])]
     linear_algebra: bool,
+    /// Measure elementary functions and check them against MPFR and Wasm.
+    #[arg(long, conflicts_with_all = ["linear_algebra", "rumoca", "runtime", "bdf_sizes", "julia", "tolerances"])]
+    elementary: bool,
     /// Use an existing Rumoca executable instead of building the release CLI.
     #[arg(long)]
     rumoca: Option<PathBuf>,
@@ -47,6 +50,14 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     let source = root.join("infra/benchmarks/solvers");
     let target = cargo_target_dir(root);
     let work = target.join("bench/solvers");
+    if args.elementary {
+        return elementary(
+            root,
+            &source.join("elementary"),
+            &work.join("elementary"),
+            args,
+        );
+    }
     if args.linear_algebra {
         return linear_algebra(&source, &work, args);
     }
@@ -57,7 +68,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         None => build(
             root,
             &target,
-            "rumoca-solver-bdf",
+            "rumoca-solver",
             "rumoca-bdf-benchmark",
             Product::Example,
         )?,
@@ -98,6 +109,31 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     }
     if let Some(julia) = &args.julia {
         comparison.arg("--julia").arg(julia);
+    }
+    run_status(comparison)
+}
+
+fn elementary(root: &Path, source: &Path, output: &Path, args: &Args) -> Result<()> {
+    let target = output.join("build");
+    let name = "elementary-benchmark";
+    let package = "rumoca-core";
+    let binary = build(root, &target, package, name, Product::Example)?;
+    let module = build(root, &target, package, name, Product::WasmExample)?;
+    let mut comparison = Command::new("python3");
+    comparison
+        .arg("-B")
+        .arg(source.join("compare.py"))
+        .arg("--native")
+        .arg(binary)
+        .arg("--wasm")
+        .arg(module)
+        .arg("--output")
+        .arg(output);
+    if let Some(rounds) = args.rounds {
+        comparison.arg("--rounds").arg(rounds.to_string());
+    }
+    if let Some(repeats) = args.repeats {
+        comparison.arg("--repeats").arg(repeats.to_string());
     }
     run_status(comparison)
 }
@@ -152,6 +188,7 @@ fn build_step_benches(
 enum Product {
     Binary,
     Example,
+    WasmExample,
 }
 
 fn build(
@@ -161,26 +198,30 @@ fn build(
     name: &str,
     product: Product,
 ) -> Result<PathBuf> {
-    let (kind, output) = match product {
-        Product::Binary => ("--bin", target.join("release")),
-        Product::Example => ("--example", target.join("release/examples")),
-    };
     let mut build = Command::new("cargo");
     build
         .current_dir(root)
-        .args([
-            "build",
-            "--release",
-            "--locked",
-            "--package",
-            package,
-            kind,
-            name,
-        ])
+        .args(["build", "--release", "--locked"]);
+    let ext = std::env::consts::EXE_SUFFIX;
+    let (kind, output, suffix) = match product {
+        Product::Binary => ("--bin", target.join("release"), ext),
+        Product::Example => ("--example", target.join("release/examples"), ext),
+        Product::WasmExample => {
+            let wasm = "wasm32-unknown-unknown";
+            build.args(["--target", wasm]);
+            (
+                "--example",
+                target.join(wasm).join("release/examples"),
+                ".wasm",
+            )
+        }
+    };
+    build
+        .args(["--package", package, kind, name])
         .arg("--target-dir")
         .arg(target);
     run_status(build)?;
-    Ok(output.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+    Ok(output.join(format!("{name}{suffix}")))
 }
 
 #[cfg(test)]
@@ -190,6 +231,14 @@ mod tests {
         verify_cmd::{VerifyArgs, VerifyCommand},
     };
     use clap::Parser;
+
+    #[test]
+    fn elementary_comparison_runs_independently_of_other_references() {
+        let command = ["xtask", "verify", "solver-benchmark", "--elementary"];
+        assert!(Cli::try_parse_from(command.into_iter().chain(["--rounds", "2"])).is_ok());
+        assert!(Cli::try_parse_from(command.into_iter().chain(["--linear-algebra"])).is_err());
+        assert!(Cli::try_parse_from(command.into_iter().chain(["--bdf-sizes", "8"])).is_err());
+    }
 
     #[test]
     fn linear_algebra_shares_sample_controls_and_rejects_integrator_options() {

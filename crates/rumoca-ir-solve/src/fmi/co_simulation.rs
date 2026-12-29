@@ -9,28 +9,19 @@
 //!
 //! The method is the embedded pair of J. R. Dormand and P. J. Prince, "A
 //! family of embedded Runge-Kutta formulae", Journal of Computational and
-//! Applied Mathematics 6(1):19-26, 1980, the tableau `rumoca-solver-rk45`
-//! integrates Model Exchange with. The step-size controller is the elementary
+//! Applied Mathematics 6(1):19-26, 1980, the tableau used by
+//! `Rumoca.DifferentialEquations.DormandPrince`. The step-size controller is the elementary
 //! one of E. Hairer, S. P. Norsett and G. Wanner, "Solving Ordinary
 //! Differential Equations I: Nonstiff Problems", 2nd rev. ed., Springer 1993,
 //! section II.4 (equations II.4.12 and II.4.13), with the same constants.
 
-use super::co_simulation_accuracy::AdaptiveMethod;
-use super::fixed_step_tableau::{HEUN_PREDICTOR, HEUN_UPDATE};
-use serde::Serialize;
+#[rustfmt::skip]
+mod methods;
 
-/// The explicit integration method of a Co-Simulation substep.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub enum CoSimulationMethod {
-    /// Dormand-Prince 5(4): the fifth-order solution advances, the embedded
-    /// fourth-order solution estimates the local error, and the last stage is
-    /// the next substep's first (first same as last).
-    DormandPrince54,
-    /// Bogacki-Shampine 3(2), also first same as last.
-    BogackiShampine32,
-    /// The explicit two-stage, second-order trapezoidal rule.
-    Heun,
-}
+use super::fixed_step_tableau::{HEUN_PREDICTOR, HEUN_UPDATE};
+pub(super) use methods::AdaptiveMethod;
+pub use methods::CoSimulationMethod;
+use serde::Serialize;
 
 /// How a communication step is divided into substeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -128,53 +119,6 @@ struct AdaptiveStepPlan {
 }
 
 impl AdaptiveStepPlan {
-    const DORMAND_PRINCE: Self = Self::construct(
-        &[
-            &[1.0 / 5.0],
-            &[3.0 / 40.0, 9.0 / 40.0],
-            &[44.0 / 45.0, -56.0 / 15.0, 32.0 / 9.0],
-            &[
-                19372.0 / 6561.0,
-                -25360.0 / 2187.0,
-                64448.0 / 6561.0,
-                -212.0 / 729.0,
-            ],
-            &[
-                9017.0 / 3168.0,
-                -355.0 / 33.0,
-                46732.0 / 5247.0,
-                49.0 / 176.0,
-                -5103.0 / 18656.0,
-            ],
-            &[
-                35.0 / 384.0,
-                0.0,
-                500.0 / 1113.0,
-                125.0 / 192.0,
-                -2187.0 / 6784.0,
-                11.0 / 84.0,
-            ],
-        ],
-        &[1.0 / 5.0, 3.0 / 10.0, 4.0 / 5.0, 8.0 / 9.0, 1.0, 1.0],
-        &[
-            5179.0 / 57600.0,
-            0.0,
-            7571.0 / 16695.0,
-            393.0 / 640.0,
-            -92097.0 / 339200.0,
-            187.0 / 2100.0,
-            1.0 / 40.0,
-        ],
-    );
-
-    // P. Bogacki and L. F. Shampine, "A 3(2) pair of Runge-Kutta formulas",
-    // Applied Mathematics Letters 2(4):321–325, 1989.
-    const BOGACKI_SHAMPINE: Self = Self::construct(
-        &[&[0.5], &[0.0, 0.75], &[2.0 / 9.0, 1.0 / 3.0, 4.0 / 9.0]],
-        &[0.5, 0.75, 1.0],
-        &[7.0 / 24.0, 0.25, 1.0 / 3.0, 0.125],
-    );
-
     const fn construct(
         stage_weights: &'static [&'static [f64]],
         stage_times: &'static [f64],
@@ -220,10 +164,8 @@ impl CoSimulationStepPlan {
     }
 
     pub(super) fn with_accuracy(mut self, accuracy: super::CoSimulationAccuracy) -> Self {
-        if let Some(AdaptiveMethod::BogackiShampine32) = accuracy.adaptive_method() {
-            self.method = CoSimulationMethod::BogackiShampine32;
-            self.adaptive_step = Some(AdaptiveStepPlan::BOGACKI_SHAMPINE);
-            self.controller.exponent = -1.0 / 3.0;
+        if let Some(method) = accuracy.adaptive_method() {
+            self = method.plan();
         }
         if let Some(tolerance) = accuracy.integration_tolerance() {
             self.controller.default_tolerance = tolerance;
@@ -239,20 +181,7 @@ impl CoSimulationStepPlan {
     /// communication step follows the component tolerance, not the importer's
     /// communication step size, so a stiff block the importer steps coarsely
     /// takes as many substeps as its fastest mode needs.
-    pub const STANDARD: Self = Self {
-        method: CoSimulationMethod::DormandPrince54,
-        substep: CoSimulationSubstep::ErrorControlled,
-        controller: CoSimulationController {
-            default_tolerance: 1.0e-6,
-            safety: 0.9,
-            exponent: -0.2,
-            min_factor: 0.2,
-            max_factor: 5.0,
-            max_substeps: 100_000,
-        },
-        adaptive_step: Some(AdaptiveStepPlan::DORMAND_PRINCE),
-        fixed_step: None,
-    };
+    pub const STANDARD: Self = methods::DEFAULT;
 
     /// The plan of a component without continuous states.
     pub(super) const fn stateless() -> Self {
@@ -271,7 +200,7 @@ impl CoSimulationStepPlan {
             adaptive_step: None,
             fixed_step: Some(HeunStepPlan {
                 max_step_seconds: max_step,
-                predictor_weight: HEUN_PREDICTOR[0],
+                predictor_weight: HEUN_PREDICTOR,
                 update_weights: HEUN_UPDATE,
             }),
             ..Self::STANDARD
@@ -389,7 +318,10 @@ mod tests {
 
     #[test]
     fn adaptive_plan_records_the_first_stage_at_the_endpoint() {
-        let pair = AdaptiveStepPlan::DORMAND_PRINCE;
+        let pair = AdaptiveMethod::DormandPrince54
+            .plan()
+            .adaptive_step
+            .unwrap();
         let plan = AdaptiveStepPlan::construct(
             pair.stage_weights,
             pair.stage_times,
@@ -403,7 +335,10 @@ mod tests {
     #[test]
     #[should_panic(expected = "stage < first_end_stage || time == 1.0")]
     fn adaptive_plan_rejects_an_interior_stage_after_the_endpoint() {
-        let pair = AdaptiveStepPlan::BOGACKI_SHAMPINE;
+        let pair = AdaptiveMethod::BogackiShampine32
+            .plan()
+            .adaptive_step
+            .unwrap();
         AdaptiveStepPlan::construct(
             pair.stage_weights,
             &[1.0, 0.75, 1.0],

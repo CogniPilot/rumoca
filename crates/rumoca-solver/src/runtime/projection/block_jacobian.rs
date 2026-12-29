@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use rumoca_eval_solve::linalg::DenseMatrix;
+use rumoca_eval_solve::linalg::{DenseMatrix, accumulate};
 use rumoca_ir_solve::CompactPatternLayout;
 
 /// A projection block's Jacobian, stored densely when the block carries no
@@ -189,8 +189,9 @@ impl BlockJacobian {
                     columns
                         .iter()
                         .zip(&values[slots])
-                        .map(|(&column, &value)| value * vector[column])
-                        .sum()
+                        .fold(-0.0, |sum, (&column, &value)| {
+                            accumulate(sum, value, vector[column])
+                        })
                 })
                 .collect::<Vec<_>>(),
         }

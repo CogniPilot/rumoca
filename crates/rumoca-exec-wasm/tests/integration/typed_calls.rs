@@ -74,7 +74,7 @@ impl Runner {
         // The existing native target math ABI preserves the Power operation.
         // This oracle binds the same host intrinsic as canonical evaluation.
         linker
-            .func_wrap("env", "pow", |base: f64, exponent: f64| base.powf(exponent))
+            .func_wrap("env", "pow", rumoca_core::real_math::pow)
             .unwrap();
         linker.define("env", "memory", memory).unwrap();
         let instance = linker

@@ -187,7 +187,7 @@ fn explicit_backend_default_is_consumed_and_has_its_own_cache_identity() {
     let mut explicit = options();
     explicit.backend_options = Some(crate::BackendOptions::new(
         crate::NumericalBackend::Rk45,
-        rumoca_solver_rk45::Rk45Options,
+        rumoca_solver::fmi_me::embedded::Rk45Options,
     ));
     let mut configured = cache.acquire(Arc::clone(&model), explicit.clone()).unwrap();
     assert!(!configured.preparation_reused());
@@ -272,7 +272,9 @@ fn fixed_step_options_select_the_integration_and_the_exact_cache_identity() {
 }
 
 #[cfg(feature = "solver-velimplicit")]
-fn velimplicit_options(config: rumoca_solver_velimplicit::VelImplicitConfig) -> SimOptions {
+fn velimplicit_options(
+    config: rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig,
+) -> SimOptions {
     SimOptions {
         solver_mode: SimSolverMode::VelImplicit,
         backend_options: Some(crate::BackendOptions::new(
@@ -296,11 +298,11 @@ fn drive_with_step_count(lease: &mut SimulationSessionLease) -> (u64, f64) {
 fn configured_step_changes_real_integration_and_exact_cache_replay() {
     let cache = SimulationSessionCache::default();
     let model = dae();
-    let coarse = rumoca_solver_velimplicit::VelImplicitConfig {
+    let coarse = rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig {
         step: 0.03125,
         ..Default::default()
     };
-    let fine = rumoca_solver_velimplicit::VelImplicitConfig {
+    let fine = rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig {
         step: 0.015625,
         ..coarse
     };
@@ -335,13 +337,13 @@ fn configured_step_changes_real_integration_and_exact_cache_replay() {
 fn invalid_custom_value_preserves_the_existing_prepared_session() {
     let cache = SimulationSessionCache::default();
     let model = dae();
-    let valid = rumoca_solver_velimplicit::VelImplicitConfig::default();
+    let valid = rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig::default();
     drop(
         cache
             .acquire(Arc::clone(&model), velimplicit_options(valid))
             .unwrap(),
     );
-    let invalid = rumoca_solver_velimplicit::VelImplicitConfig {
+    let invalid = rumoca_solver::fixed_step::linearly_implicit::VelImplicitConfig {
         step: f64::NAN,
         ..valid
     };

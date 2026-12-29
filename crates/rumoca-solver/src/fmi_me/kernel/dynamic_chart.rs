@@ -23,6 +23,7 @@ use rumoca_eval_solve::projection_policy::{
 };
 use rumoca_ir_solve::{AlgebraicProjectionPlan, ComputeBlock, ContinuousSolveSystem, SolveModel};
 
+use crate::numerics::projection;
 use crate::runtime::solve_ops::RuntimeSolveError;
 use crate::runtime::solve_runtime::SolveRuntimeSnapshot;
 
@@ -210,9 +211,14 @@ pub(super) enum ChartDecision {
     Folded { sigma: f64, regular: f64 },
 }
 
-/// The lower bound of a chart's regular region.
-fn regular_bound(conditioning: &DependentConditioning) -> f64 {
-    conditioning.singular_threshold * CHART_REGULAR_MULTIPLE
+fn assess(current: DependentConditioning, keep: f64) -> (f64, bool, bool) {
+    projection::array_chart_assess(
+        current.rcond,
+        current.singular_threshold,
+        keep,
+        CHART_REGULAR_MULTIPLE,
+    )
+    .expect("scalar chart conditioning")
 }
 
 /// The conditioning below which the active chart is re-tested: a fraction
@@ -221,7 +227,7 @@ fn regular_bound(conditioning: &DependentConditioning) -> f64 {
 /// be well conditioned far below an absolute threshold, so the keep test is
 /// relative to where the chart started.
 pub(super) fn keep_threshold(reference: f64) -> f64 {
-    CHART_SWITCH_KEEP * reference
+    projection::array_chart_keep(reference, CHART_SWITCH_KEEP).expect("scalar keep threshold")
 }
 
 /// Decide from every chart's conditioning at one accepted point.
@@ -239,21 +245,32 @@ pub(super) fn decide(
     keep: f64,
 ) -> ChartDecision {
     let current = conditioning[active];
-    if current.rcond < regular_bound(&current) {
+    let (regular, folded, retained) = assess(current, keep);
+    if folded {
         return ChartDecision::Folded {
             sigma: current.rcond,
-            regular: regular_bound(&current),
+            regular,
         };
     }
-    if current.rcond >= keep {
+    if retained {
         return ChartDecision::Keep;
     }
     let mut best: Option<(usize, f64)> = None;
     for (index, candidate) in conditioning.iter().enumerate() {
-        let qualifies = index != active
-            && candidate.rcond > CHART_SWITCH_IMPROVEMENT * current.rcond
-            && candidate.rcond >= regular_bound(candidate);
-        if qualifies && best.is_none_or(|(_, sigma)| candidate.rcond > sigma) {
+        if index == active {
+            continue;
+        }
+        if projection::array_chart_prefer(
+            current.rcond,
+            candidate.rcond,
+            candidate.singular_threshold,
+            CHART_REGULAR_MULTIPLE,
+            CHART_SWITCH_IMPROVEMENT,
+            best.is_some(),
+            best.map_or(0.0, |(_, sigma)| sigma),
+        )
+        .expect("scalar alternate conditioning")
+        {
             best = Some((index, candidate.rcond));
         }
     }
@@ -290,7 +307,8 @@ fn decide_lazily(
 ) -> Result<(ChartDecision, Vec<DependentConditioning>), RuntimeSolveError> {
     let keep = keep_threshold(reference);
     let current = evaluate(active)?;
-    if current.rcond >= keep && current.rcond >= regular_bound(&current) {
+    let (_, _, retained) = assess(current, keep);
+    if retained {
         return Ok((ChartDecision::Keep, Vec::new()));
     }
     let conditioning = (0..chart_count)

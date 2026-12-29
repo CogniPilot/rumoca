@@ -221,6 +221,7 @@ fn prepared_projection_preserves_output_on_failure_and_clears_seeds_before_reuse
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     prepared
         .call(&[3.0, 4.0], &[2.0], 1.0, &tables, &mut out)

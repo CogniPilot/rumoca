@@ -1511,6 +1511,19 @@ pub struct DerivativeAnnotation {
     pub inputs: Vec<FunctionDerivativeInput>,
 }
 
+/// Meaning of the independent variable of a native table.
+/// Time tables activate at `start` and store knots relative to `shift`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub enum TableAxis {
+    #[default]
+    Abscissa,
+    Time {
+        start: f64,
+        shift: f64,
+    },
+}
+
 /// Loaded external table descriptor.
 ///
 /// Carries the evaluated numeric contents of a Modelica `ExternalObject`
@@ -1518,12 +1531,15 @@ pub struct DerivativeAnnotation {
 /// eval-DAE → solver boundary. Shared by the eval and solve crates so
 /// neither side needs to depend on the other for this type alone.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExternalTableData {
+    #[serde(with = "wide_id")]
     pub id: u64,
     pub data: Vec<Vec<f64>>,
     pub columns: Vec<usize>,
     pub smoothness: i64,
     pub extrapolation: i64,
+    pub axis: TableAxis,
 }
 
 /// Source array construction, retained independently of operand shape.

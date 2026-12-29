@@ -22,10 +22,13 @@ impl Axis {
         match self {
             Self::Parameter(id) => dimensions[*id].clone(),
             Self::Fixed(_) => Some(self.clone()),
-            Self::Minimum(pair) => Some(Self::Minimum(Box::new([
-                pair[0].substitute(dimensions)?,
-                pair[1].substitute(dimensions)?,
-            ]))),
+            Self::Binary(op, pair) => Some(Self::Binary(
+                *op,
+                Box::new([
+                    pair[0].substitute(dimensions)?,
+                    pair[1].substitute(dimensions)?,
+                ]),
+            )),
         }
     }
 }
@@ -150,7 +153,10 @@ impl Scope<'_, '_> {
             .enumerate()
             .map(|(i, arg)| outputs.operand(i, arg, at))
             .collect::<Checked<_>>()?;
-        self.assigned.extend(targets.iter().flatten().copied());
+        for &id in targets.iter().flatten() {
+            self.slots[id].literal_table = false;
+            self.assigned.insert(id);
+        }
         Ok(Step::Invoke {
             invocation: Box::new(Invocation {
                 index: bound.index,

@@ -7,8 +7,24 @@ use rumoca_ir_solve as solve;
 use super::super::{BlockJacobian, ImplicitProjectionModel, RuntimeSolveError};
 use super::{
     BlockMeasures, OriginRowScales, algebraic_block_measures, algebraic_block_scales,
-    fallback_targets, origin_bounded_residual_converged, scaled_residual_converged,
+    fallback_targets, origin_bounded_residual_converged, scaled_newton_rhs,
+    scaled_residual_converged, scaled_residual_norm, unscale_newton_delta,
 };
+
+#[test]
+fn newton_vectors_require_the_same_extent_and_reuse_owned_corrections() {
+    let values = vec![2.0, -4.0];
+    for scales in [&[1.0][..], &[1.0, 1.0, 1.0]] {
+        assert!(scaled_newton_rhs(&values, scales).is_none());
+        assert!(unscale_newton_delta(values.clone(), scales).is_none());
+        assert!(!scaled_residual_converged(&values, scales, 10.0));
+        assert_eq!(scaled_residual_norm(&values, scales), f64::INFINITY);
+    }
+    let buffer = values.as_ptr();
+    let delta = unscale_newton_delta(values, &[2.0, 3.0]).unwrap();
+    assert_eq!(delta.as_ptr(), buffer);
+    assert_eq!(delta, [4.0, -12.0]);
+}
 
 /// A block over `y[0..n]` whose rows target the unknowns, a coordinate
 /// outside the block, or nothing, with per-coordinate nominal scales.

@@ -21,6 +21,7 @@ use super::integrator::{
     MeAdvanceRequest, MeContinuousPoint, MeDerivativeComponent, MeDerivativeController,
     MeIntegrationError, MeIntegratorBackend, MeNumericalSetup, MeStepProposal, sample_complete,
 };
+use crate::fixed_step::duration;
 
 type JacobianProduct = dyn Fn(f64, &[f64], &[f64], &mut [f64]) -> Result<(), String>;
 
@@ -308,7 +309,7 @@ pub fn integrate_ode(
 
     while point.time() < run.t_end {
         let stop = next_stop(run, point.time());
-        let request = MeAdvanceRequest::new(point.clone(), Some(stop), run.t_end, None, None)?;
+        let request = MeAdvanceRequest::new(point, Some(stop), run.t_end, None, None)?;
         let advanced = {
             let window = controller.activate_until(None);
             let outcome = plugin.advance(&request);
@@ -325,7 +326,7 @@ pub fn integrate_ode(
             ))
             .into());
         }
-        let accepted = proposal.accepted().clone();
+        let accepted = proposal.accepted();
         observer(&OdeInterval {
             t0: proposal.previous().time(),
             t1: accepted.time(),
@@ -335,7 +336,7 @@ pub fn integrate_ode(
             plugin: plugin.as_ref(),
         })
         .map_err(OdeDriveError::Observer)?;
-        point = accepted;
+        point = proposal.into_endpoint();
     }
     Ok(())
 }
@@ -347,7 +348,7 @@ fn next_stop(run: &OdeRun, now: f64) -> f64 {
     run.breakpoints
         .iter()
         .copied()
-        .find(|stop| *stop - now > roundoff)
+        .find(|stop| duration(now, *stop) > roundoff)
         .map_or(run.t_end, |stop| stop.min(run.t_end))
 }
 

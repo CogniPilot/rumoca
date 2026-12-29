@@ -183,7 +183,7 @@ impl ProgramRunner {
                 "pow",
                 |mut caller: wasmi::Caller<'_, usize>, b: f64, e: f64| {
                     *caller.data_mut() += 1;
-                    b.powf(e)
+                    rumoca_core::real_math::pow(b, e)
                 },
             )
             .unwrap();

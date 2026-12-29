@@ -214,6 +214,7 @@ fn selected_native_residual_preserves_tables_and_full_sparse_output_placement() 
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     assert!(
         compiled
@@ -270,6 +271,7 @@ fn selected_native_residual_outputs_at_coordinates_match_one_call_each() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     let (y, p, t) = ([3.0], [2.0], 0.5);
     let coordinates = [(0, 1), (1, 0), (0, 0)];
@@ -332,6 +334,7 @@ fn bound_sequence_preflights_all_inputs_and_commits_complete_tuples_in_order() {
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
+        axis: rumoca_core::TableAxis::Abscissa,
     }];
     batch.call(&[3.0], &[2.0], 0.5, &tables, &mut out).unwrap();
     assert_eq!(compiled.jit.jit_call_count(), 3);

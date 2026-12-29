@@ -4,15 +4,16 @@
 //! specialized at the call site and goes through DAE and Solve.
 //!
 //! Shape variables come only from input axes. Helper calls instantiate those
-//! axes with checked caller axes, including views of entire columns.
-//! An output initialized with an
-//! input may share its caller-owned storage when the shapes coincide and no
+//! axes with checked caller axes, including columns and slices of proven length.
+//! An output initialized with an input may share its caller-owned
+//! storage when the shapes coincide and no
 //! later use reads the original value. All scalars and arrays must be defined
 //! on every path that reads them or returns them.
 
 mod calls;
 mod expressions;
 mod statements;
+mod windows;
 
 use std::collections::BTreeSet;
 
@@ -174,7 +175,16 @@ enum Role {
 enum Axis {
     Fixed(usize),
     Parameter(usize),
-    Minimum(Box<[Axis; 2]>),
+    Binary(ExtentOp, Box<[Axis; 2]>),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+enum ExtentOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Min,
 }
 
 /// Scalars and fixed-size vectors can be returned or assigned by value.
@@ -191,6 +201,8 @@ struct Slot {
     role: Role,
     reused: bool,
     by_value: bool,
+    /// A local vector initialized by literals with no subsequent write.
+    literal_table: bool,
 }
 
 #[derive(Serialize)]
@@ -253,7 +265,10 @@ impl<'a, 'm> Scope<'a, 'm> {
         for p in params {
             let id = self.declare(p, role)?;
             if let Some(value) = &p.default {
-                body.push(self.assign(id, &[], value, p.span, true)?);
+                let init = self.assign(id, &[], value, p.span, true)?;
+                self.slots[id].literal_table = role == Role::Local
+                    && matches!(&init, Step::Update { value, .. } if value.literal_vector());
+                body.push(init);
             }
         }
         Ok(())
@@ -293,6 +308,7 @@ impl<'a, 'm> Scope<'a, 'm> {
             role,
             reused: false,
             by_value: true,
+            literal_table: false,
         });
         Ok(storage)
     }

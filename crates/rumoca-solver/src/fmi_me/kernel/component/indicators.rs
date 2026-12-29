@@ -46,7 +46,7 @@ pub(super) fn indicator_reading_value(
         IndicatorReading::DeadlineDistance { index } => deadlines
             .get(index)
             .copied()
-            .map(|deadline| deadline - time)
+            .map(|deadline| crate::fixed_step::duration(time, deadline))
             .ok_or_else(|| contract("FMI dynamic-time indicator source is out of range")),
     }
 }

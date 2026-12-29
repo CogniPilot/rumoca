@@ -29,6 +29,9 @@ impl Context {
     }
 
     pub(super) fn eval_enum_param_bindings(&mut self, params: &[ParamBinding<'_>]) -> bool {
+        if !params.iter().any(|binding| binding.enumeration) {
+            return false;
+        }
         let param_names: rustc_hash::FxHashSet<&str> =
             params.iter().map(|binding| binding.name).collect();
 
@@ -56,11 +59,12 @@ impl Context {
         params: &[ParamBinding<'_>],
         param_names: &rustc_hash::FxHashSet<&str>,
     ) -> Vec<(String, String)> {
+        let mut evaluator = ParamEvaluator::new(&self.param_eval_context(None));
         params
             .iter()
             .filter(|binding| binding.enumeration)
             .filter_map(|ParamBinding { name, binding, .. }| {
-                self.resolve_enum_binding_value(binding, param_names)
+                self.resolve_enum_binding_value(binding, param_names, &mut evaluator)
                     .map(|enum_val| ((*name).to_string(), enum_val))
             })
             .collect()
@@ -86,15 +90,20 @@ impl Context {
         &self,
         binding: &Expression,
         param_names: &rustc_hash::FxHashSet<&str>,
+        evaluator: &mut ParamEvaluator<'_>,
     ) -> Option<String> {
-        let enum_val = self.try_eval_enum_binding(binding)?;
+        let enum_val = self.try_eval_enum_binding(binding, evaluator)?;
         if !self.enum_reference_matches_parameter(&enum_val, param_names) {
             return Some(enum_val);
         }
         self.resolve_non_parameter_enum_varref(binding, param_names)
     }
 
-    fn try_eval_enum_binding(&self, binding: &Expression) -> Option<String> {
+    fn try_eval_enum_binding(
+        &self,
+        binding: &Expression,
+        evaluator: &mut ParamEvaluator<'_>,
+    ) -> Option<String> {
         // A bare component reference is resolved structurally: its own
         // composite name, then the record aliases that carry `outer`/inherited
         // bindings. The shared flat evaluator would additionally accept a
@@ -106,13 +115,9 @@ impl Context {
         if is_plain_component_reference(binding) {
             return self.resolve_varref_enum_reference(binding);
         }
-        try_eval_flat_expr_enum(
-            binding,
-            self.values.integers(),
-            self.values.booleans(),
-            self.values.enumerations(),
-        )
-        .or_else(|| self.resolve_varref_enum_reference(binding))
+        evaluator
+            .eval_enum(binding)
+            .or_else(|| self.resolve_varref_enum_reference(binding))
     }
 
     fn resolve_non_parameter_enum_varref(

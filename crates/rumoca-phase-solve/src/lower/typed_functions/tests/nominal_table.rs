@@ -23,6 +23,7 @@ fn descriptor() -> ExternalTableData {
         columns: vec![3, 2],
         smoothness: 2,
         extrapolation: 2,
+        axis: rumoca_core::TableAxis::Abscissa,
     }
 }
 

@@ -18,11 +18,7 @@ impl ThinSvd {
         let wide = matrix.ncols() > matrix.nrows();
         // A wide matrix's storage is the row-major input of its transpose.
         // A tall matrix can donate its buffer directly to factorTall.
-        let mut working = if wide {
-            DenseMatrix::from_row_slice(matrix.ncols(), matrix.nrows(), matrix.as_slice())
-        } else {
-            matrix
-        };
+        let mut working = if wide { transposed(&matrix) } else { matrix };
         let columns = working.ncols();
         let mut rotations = DenseMatrix::zeros(columns, columns);
         let mut singular = vec![0.0; columns];
@@ -53,6 +49,42 @@ impl ThinSvd {
         &self.singular
     }
 
+    /// For a single wide solve, the rotations of Aᵀ can act directly on
+    /// the one row rhsᵀ. It then holds rhsᵀ U and the normalized columns
+    /// of Aᵀ hold V. Only the latter matrix needs to be materialized.
+    pub(crate) fn solve_once(
+        matrix: &DenseMatrix,
+        rhs: &mut [f64],
+        cutoff: impl FnOnce(&[f64]) -> Option<f64>,
+    ) -> Option<Vec<f64>> {
+        let (rows, columns) = matrix.shape();
+        if columns <= rows {
+            let svd = Self::new(matrix.clone())?;
+            return svd.solve(rhs, cutoff(svd.singular_values())?);
+        }
+        let mut right = transposed(matrix);
+        let mut singular = vec![0.; rows];
+        if !arrays::array_factor_with_rows(
+            (columns, rows, 1),
+            right.as_mut_slice(),
+            rhs,
+            f64::EPSILON,
+            &mut singular,
+        )? {
+            return None;
+        }
+        let mut result = vec![0.; columns];
+        arrays::array_solve_projected(
+            right.shape(),
+            right.as_slice(),
+            &singular,
+            rhs,
+            cutoff(&singular)?,
+            &mut result,
+        )?
+        .then_some(result)
+    }
+
     /// Apply V diag(1 / sigma) Uᵀ, retaining only sigma strictly above cutoff.
     pub fn solve(&self, rhs: &[f64], cutoff: f64) -> Option<Vec<f64>> {
         let mut result = vec![0.0; self.right.nrows()];
@@ -79,6 +111,10 @@ impl ThinSvd {
             direction(&self.right, index)?,
         ))
     }
+}
+
+fn transposed(matrix: &DenseMatrix) -> DenseMatrix {
+    DenseMatrix::from_row_slice(matrix.ncols(), matrix.nrows(), matrix.as_slice())
 }
 
 fn direction(matrix: &DenseMatrix, index: i64) -> Option<Vec<f64>> {

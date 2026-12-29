@@ -24,6 +24,8 @@
 //! guessed or compared.
 
 use super::MeError;
+use crate::fixed_step;
+use crate::numerics::{coincides, scaled_tolerance};
 
 mod cartesian;
 /// The unrelated-solver conformance fixture required by ME-INT-001. It is
@@ -63,6 +65,13 @@ pub fn jacobian_column_groups(
             "invalid state Jacobian dimensions",
         ));
     }
+    // A common row forces a distinct colour per column. Avoid constructing
+    // the quadratic conflict table for a fully coupled component.
+    if let Some(row) = pattern.first().and_then(|rows| rows.first())
+        && pattern.iter().all(|rows| rows.first() == Some(row))
+    {
+        return Ok((0..width).map(|column| vec![column]).collect());
+    }
     let mut colours = Vec::new();
     let mut used_rows: Vec<Vec<bool>> = Vec::new();
     for (column, rows) in pattern.iter().enumerate() {
@@ -92,8 +101,7 @@ pub fn jacobian_column_groups(
 /// and the accepted interval duration.
 #[must_use]
 pub fn accepted_step_roundoff(current_time: f64, accepted_interval_duration: f64) -> f64 {
-    (100.0 * f64::EPSILON * (current_time.abs() + accepted_interval_duration.abs()))
-        .max(f64::MIN_POSITIVE)
+    fixed_step::accepted_roundoff(current_time, accepted_interval_duration)
 }
 
 /// Return the scheduled coordinate when an accepted endpoint reaches it
@@ -101,7 +109,7 @@ pub fn accepted_step_roundoff(current_time: f64, accepted_interval_duration: f64
 /// rule to distinguish the event boundary from an ordinary accepted point.
 pub(super) fn reached_event_time(next_event_time: Option<f64>, endpoint: f64) -> Option<f64> {
     let roundoff = accepted_step_roundoff(endpoint, 0.0);
-    next_event_time.filter(|event| (event - endpoint).abs() <= roundoff)
+    next_event_time.filter(|&event| coincides(endpoint, event, roundoff))
 }
 
 /// Whether a finite coordinate lies in a closed accepted interval under the
@@ -116,8 +124,8 @@ pub fn accepted_interval_contains(start: f64, end: f64, time: f64) -> bool {
     if !start.is_finite() || !end.is_finite() || !time.is_finite() || end < start {
         return false;
     }
-    let roundoff = accepted_step_roundoff(start, end - start);
-    time >= start - roundoff && time <= end + roundoff
+    let [first, last] = fixed_step::sampling_bounds(start, end);
+    time >= first && time <= last
 }
 
 /// The kind of numerical failure a plugin's own library reported.
@@ -352,7 +360,7 @@ impl MeNumericalSetup {
     pub fn scaled_absolute_tolerances(&self) -> impl ExactSizeIterator<Item = f64> + '_ {
         self.state_nominals
             .iter()
-            .map(|nominal| (self.absolute_tolerance * nominal).clamp(f64::MIN_POSITIVE, f64::MAX))
+            .map(|&nominal| scaled_tolerance(self.absolute_tolerance, nominal))
     }
 
     /// A solver-neutral first-step magnitude. It is not the trace schedule and
@@ -380,7 +388,7 @@ pub fn reachable_bound(
         latest = latest.min(stop);
     }
     if let Some(duration) = max_step_duration {
-        latest = latest.min(current_time + duration);
+        latest = latest.min(fixed_step::endpoint(current_time, duration));
     }
     latest
 }
@@ -522,7 +530,7 @@ impl MeAdvanceRequest {
         }
 
         let latest = reachable_bound(now, hard_stop_time, yield_time, max_step_duration);
-        if !latest.is_finite() || latest - now <= roundoff {
+        if !latest.is_finite() || fixed_step::duration(now, latest) <= roundoff {
             return Err(MeIntegrationError::contract(format!(
                 "the request's reachable bound {latest} is not strictly later than t={now}"
             )));
@@ -538,13 +546,13 @@ impl MeAdvanceRequest {
                     "soft observation {observation} must be finite"
                 )));
             }
-            if observation - now <= roundoff {
+            if fixed_step::duration(now, observation) <= roundoff {
                 return Err(MeIntegrationError::contract(format!(
                     "soft observation {observation} is not strictly later than t={now}; the \
                      session materializes a current observation without a numerical advance"
                 )));
             }
-            if observation - latest > roundoff {
+            if fixed_step::duration(latest, observation) > roundoff {
                 return Err(MeIntegrationError::contract(format!(
                     "soft observation {observation} lies beyond the request's reachable bound \
                      {latest}"
@@ -607,7 +615,7 @@ impl MeAdvanceRequest {
     fn binding_public_coordinate(&self, accepted_time: f64, roundoff: f64) -> Option<f64> {
         let mut binding: Option<f64> = None;
         let mut consider = |candidate: f64| {
-            if (accepted_time - candidate).abs() <= roundoff
+            if coincides(candidate, accepted_time, roundoff)
                 && binding.is_none_or(|best| candidate < best)
             {
                 binding = Some(candidate);
@@ -618,7 +626,7 @@ impl MeAdvanceRequest {
         }
         consider(self.yield_time);
         if let Some(duration) = self.max_step_duration {
-            consider(self.current.time() + duration);
+            consider(fixed_step::endpoint(self.current.time(), duration));
         }
         binding
     }
@@ -635,7 +643,7 @@ fn require_later_bound(
             "{label} bound {bound} must be finite"
         )));
     }
-    if bound - now <= roundoff {
+    if fixed_step::duration(now, bound) <= roundoff {
         return Err(MeIntegrationError::contract(format!(
             "{label} bound {bound} must be strictly later than t={now} beyond roundoff"
         )));
@@ -783,7 +791,7 @@ impl MeStepProposal {
         let accepted =
             MeContinuousPoint::new(accepted_time, accepted_states, component_state_count)?;
         let previous_time = request.current().time();
-        let duration = accepted.time() - previous_time;
+        let duration = fixed_step::duration(previous_time, accepted.time());
         let roundoff = accepted_step_roundoff(previous_time, duration);
         if duration <= roundoff {
             return Err(MeIntegrationError::NoProgress {
@@ -793,7 +801,7 @@ impl MeStepProposal {
         }
         let accepted = normalize_endpoint(accepted, &request, roundoff)?;
         let latest = request.latest_accepted_time();
-        if accepted.time() - latest > roundoff {
+        if fixed_step::duration(latest, accepted.time()) > roundoff {
             return Err(MeIntegrationError::contract(format!(
                 "accepted step reached t={} past the host bound t={latest}",
                 accepted.time()
@@ -816,6 +824,11 @@ impl MeStepProposal {
     #[must_use]
     pub(super) fn accepted(&self) -> &MeContinuousPoint {
         &self.accepted
+    }
+
+    /// A standalone ODE observer has finished with both endpoints.
+    pub(super) fn into_endpoint(self) -> MeContinuousPoint {
+        self.accepted
     }
 
     /// The plugin's declared local accuracy order for this step's native
@@ -1202,6 +1215,10 @@ mod tests {
         assert_eq!(groups, [vec![0, 2], vec![3]]);
         assert!(jacobian_column_groups(1, &[vec![1]]).is_err());
         assert!(jacobian_column_groups(2, &[vec![1]]).is_err());
+        assert_eq!(
+            jacobian_column_groups(3, &[vec![1, 0], vec![1], vec![1, 2]]).unwrap(),
+            [vec![0], vec![1], vec![2]]
+        );
     }
 
     #[test]
@@ -1232,6 +1249,22 @@ mod tests {
         assert!(MeNumericalSetup::new(1.0e-6, 1.0e-6, vec![1.0], 1, Some(-1.0)).is_err());
         assert!(MeNumericalSetup::new(1.0e-6, 1.0e-6, vec![1.0], 1, Some(0.1)).is_ok());
         assert!(MeNumericalSetup::new(1.0e-6, 1.0e-6, Vec::new(), 0, None).is_ok());
+    }
+
+    #[test]
+    fn numerical_setup_preserves_the_nominal_order_and_saturates_both_ends() {
+        let setup = |tol, nominals: Vec<f64>| {
+            let count = nominals.len();
+            MeNumericalSetup::new(1.0e-6, tol, nominals, count, None)
+                .unwrap()
+                .scaled_absolute_tolerances()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            setup(0.25, vec![2.0, f64::MIN_POSITIVE, 1.0]),
+            [0.5, f64::MIN_POSITIVE, 0.25]
+        );
+        assert_eq!(setup(2.0, vec![f64::MAX, 0.5]), [f64::MAX, 1.0]);
     }
 
     #[test]

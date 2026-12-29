@@ -7,7 +7,7 @@ use rumoca_core::{
 };
 use serde::Serialize;
 
-use super::{Axis, Checked, Role, Scalar, Scope, by_value, calls::Argument, unsupported};
+use super::{Axis, Checked, ExtentOp, Role, Scalar, Scope, by_value, calls::Argument, unsupported};
 
 #[derive(Serialize)]
 pub(super) struct Value {
@@ -36,6 +36,11 @@ pub(super) enum Operation {
         slot: usize,
         index: Box<Value>,
     },
+    Window {
+        slot: usize,
+        first: Box<Value>,
+        last: Box<Value>,
+    },
     Vector {
         elements: Vec<Value>,
     },
@@ -48,6 +53,9 @@ pub(super) enum Operation {
     Unary {
         operator: OpUnary,
         arg: Box<Value>,
+    },
+    PowerOfTwo {
+        exponent: Box<Value>,
     },
     Binary {
         operator: OpBinary,
@@ -71,6 +79,38 @@ pub(super) enum Operation {
 }
 
 impl Value {
+    pub(super) fn literal_vector(&self) -> bool {
+        matches!(&self.op, Operation::Vector { elements } if elements.iter().all(|v|
+            matches!(v.op, Operation::Real { .. } | Operation::Integer { .. } | Operation::Boolean { .. })
+        ))
+    }
+
+    /// A unit-stride range can be represented by a half-open range of
+    /// predecessors even if its last index is i64::MAX. The lower endpoint
+    /// must then exclude i64::MIN on every successful evaluation.
+    pub(super) fn has_predecessor(&self) -> bool {
+        match &self.op {
+            Operation::Integer { value } => *value != i64::MIN,
+            Operation::Extent { .. } => true,
+            Operation::Binary {
+                operator: OpBinary::Add,
+                left,
+                right,
+            } => [left, right]
+                .iter()
+                .any(|term| matches!(term.op, Operation::Integer { value } if value > 0)),
+            Operation::Intrinsic {
+                function: Builtin::Max,
+                args,
+            } => args.iter().any(Self::has_predecessor),
+            Operation::Intrinsic {
+                function: Builtin::Min,
+                args,
+            } => args.iter().all(Self::has_predecessor),
+            _ => false,
+        }
+    }
+
     fn new(scalar: Scalar, op: Operation) -> Self {
         Self {
             scalar,
@@ -140,6 +180,20 @@ impl Value {
         use OpBinary::{Add, And, Div, Eq, Exp, Ge, Gt, Le, Lt, Mul, Neq, Or, Sub};
         let common = self.common(&rhs, at)?;
         let numeric = common != Scalar::Boolean;
+        if matches!(operator, Exp)
+            && self.shape.is_empty()
+            && rhs.shape.is_empty()
+            && rhs.scalar == Scalar::Integer
+            && (matches!(self.op, Operation::Integer { value: 2 })
+                || matches!(self.op, Operation::Real { bits } if bits == 2.0_f64.to_bits()))
+        {
+            return Ok(Self::new(
+                Scalar::Real,
+                Operation::PowerOfTwo {
+                    exponent: Box::new(rhs),
+                },
+            ));
+        }
         let (operand, result) = match operator {
             Add | Sub | Mul if numeric => (common, common),
             Div if numeric => (Scalar::Real, Scalar::Real),
@@ -222,6 +276,12 @@ impl Scope<'_, '_> {
     }
 
     fn extent(&self, expr: &Expr, at: Span) -> Checked<Axis> {
+        let binary = |op, lhs, rhs| {
+            Ok(Axis::Binary(
+                op,
+                Box::new([self.extent(lhs, at)?, self.extent(rhs, at)?]),
+            ))
+        };
         match expr {
             Expr::BuiltinCall {
                 function: Builtin::Size,
@@ -232,10 +292,21 @@ impl Scope<'_, '_> {
                 function: Builtin::Min,
                 args,
                 ..
-            } if args.len() == 2 => Ok(Axis::Minimum(Box::new([
-                self.extent(&args[0], at)?,
-                self.extent(&args[1], at)?,
-            ]))),
+            } if args.len() == 2 => binary(ExtentOp::Min, &args[0], &args[1]),
+            Expr::BuiltinCall {
+                function: Builtin::Div,
+                args,
+                ..
+            } if args.len() == 2 => binary(ExtentOp::Div, &args[0], &args[1]),
+            Expr::Binary { op, lhs, rhs, .. } => {
+                let op = match op {
+                    OpBinary::Add => ExtentOp::Add,
+                    OpBinary::Sub => ExtentOp::Sub,
+                    OpBinary::Mul => ExtentOp::Mul,
+                    _ => return Err(unsupported(at, "extent-expression")),
+                };
+                binary(op, lhs, rhs)
+            }
             Expr::Literal {
                 value: Literal::Integer(n),
                 ..
@@ -305,6 +376,13 @@ impl Scope<'_, '_> {
         let id = self.reference(name, &[], at)?;
         let slot = self.read(id, at)?;
         let (storage, scalar) = (slot.storage, slot.scalar);
+        if let ([_], [Subscript::Expr { expr, .. }]) = (slot.shape.as_slice(), subs)
+            && let Expr::Range {
+                start, step, end, ..
+            } = expr.as_ref()
+        {
+            return self.window(storage, scalar, start, step.as_deref(), end, at);
+        }
         if let ([rows, _], [Subscript::Colon { .. }, column]) = (slot.shape.as_slice(), subs) {
             return Ok(Value {
                 scalar,
@@ -414,9 +492,13 @@ impl Scope<'_, '_> {
                 }
                 (arg.scalar, vec![arg])
             }
-            (Builtin::Sqrt | Builtin::Log | Builtin::Floor, [x]) => {
+            (Builtin::Sqrt | Builtin::Log | Builtin::Floor | Builtin::Ceil, [x]) => {
                 (Scalar::Real, vec![self.expr(x)?.expect(Scalar::Real, at)?])
             }
+            (Builtin::Integer, [x]) => (
+                Scalar::Integer,
+                vec![self.expr(x)?.expect(Scalar::Real, at)?],
+            ),
             (Builtin::Div, [x, y]) => (
                 Scalar::Integer,
                 vec![

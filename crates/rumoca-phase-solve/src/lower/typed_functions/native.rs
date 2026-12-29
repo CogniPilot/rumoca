@@ -77,6 +77,7 @@ pub(super) fn register_native_call<'dae>(
         .ok_or(solve::SolveProgramConstructionError::UnknownCallOwner { provenance })?;
     Ok(RegisteredCall {
         callee: CalleeInterface {
+            index_checks: Default::default(),
             carried: Default::default(),
             owner,
             result_layout,

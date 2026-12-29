@@ -26,6 +26,10 @@ pub(super) enum Step {
         value: Value,
         extents: Vec<Value>,
     },
+    Copy {
+        slot: usize,
+        source: usize,
+    },
     Reuse,
     Break,
     For {
@@ -33,6 +37,7 @@ pub(super) enum Step {
         start: Value,
         end: Value,
         descending: bool,
+        low_has_predecessor: bool,
         body: Vec<Self>,
     },
     If {
@@ -121,6 +126,7 @@ impl Scope<'_, '_> {
         if !matches!(self.slots[id].role, Role::Output | Role::Local) {
             return Err(unsupported(at, "read-only-target"));
         }
+        self.slots[id].literal_table = false;
         if subs.is_empty() && !self.slots[id].shape.is_empty() {
             return self.initialize_array(id, expr, at, outer);
         }
@@ -154,13 +160,15 @@ impl Scope<'_, '_> {
                 if input.role != Role::Input
                     || input.shape != output.shape
                     || input.scalar != output.scalar
-                    || output.role != Role::Output
                 {
                     return Err(unsupported(at, "array-transfer"));
                 }
+                self.assigned.insert(id);
+                if self.slots[id].role == Role::Local {
+                    return Ok(Step::Copy { slot: id, source });
+                }
                 self.slots[source].reused = true;
                 self.slots[id].storage = source;
-                self.assigned.insert(id);
                 Ok(Step::Reuse)
             }
             Expr::BuiltinCall {
@@ -240,6 +248,8 @@ impl Scope<'_, '_> {
         let start = self.expr(start)?.expect(Scalar::Integer, at)?;
         let end = self.expr(end)?.expect(Scalar::Integer, at)?;
         let descending = direction(step.as_deref(), at)?;
+        let low = if descending { &end } else { &start };
+        let low_has_predecessor = low.has_predecessor();
         let binder = self.bind(Some(id), Scalar::Integer, Role::Binder, at)?;
         let incoming = self.assigned.clone();
         self.assigned.insert(binder);
@@ -251,6 +261,7 @@ impl Scope<'_, '_> {
             start,
             end,
             descending,
+            low_has_predecessor,
             body,
         })
     }

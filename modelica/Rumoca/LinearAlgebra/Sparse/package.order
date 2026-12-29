@@ -1,6 +1,8 @@
 UsersGuide
 isValid
 entryColumns
+Affine
+Ordering
 toDense
 fromDense
 mulVec

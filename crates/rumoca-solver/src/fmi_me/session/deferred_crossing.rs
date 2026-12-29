@@ -4,6 +4,7 @@ use super::{
     DeferredCrossing, MeContinuousPoint, MeRootApplication, MeSessionError, MeSimulationSession,
     accepted_step_roundoff, try_filled,
 };
+use crate::fixed_step;
 use crate::fmi_me::root::IndicatorDomain;
 
 const LIVE_OBSERVATION_HORIZON_S: f64 = 1.0e6;
@@ -15,13 +16,13 @@ impl MeSimulationSession<'_, '_> {
     pub(super) fn deferred_observation_bound(&self) -> Result<f64, MeSessionError> {
         let start = self.host.time;
         if self.host.state_count != 0 || self.host.retained_indicators.is_empty() {
-            return Ok(start + LIVE_OBSERVATION_HORIZON_S);
+            return Ok(fixed_step::endpoint(start, LIVE_OBSERVATION_HORIZON_S));
         }
 
         let resolution = self.host.options.root_scan_resolution();
         let duration = resolution.min(LIVE_OBSERVATION_HORIZON_S);
-        let end = start + duration;
-        if end - start <= accepted_step_roundoff(start, duration) {
+        let end = fixed_step::endpoint(start, duration);
+        if fixed_step::duration(start, end) <= accepted_step_roundoff(start, duration) {
             return Err(MeSessionError::RootScanUnrepresentable {
                 start,
                 end,
@@ -49,8 +50,8 @@ impl DeferredCrossing {
     fn holds(&self, time: f64) -> bool {
         let start = self.step.previous().time();
         let end = self.step.accepted().time();
-        let roundoff = accepted_step_roundoff(end, end - start);
-        time - start > -roundoff && end - time > roundoff
+        let roundoff = accepted_step_roundoff(end, fixed_step::duration(start, end));
+        fixed_step::duration(time, start) < roundoff && fixed_step::duration(time, end) > roundoff
     }
 }
 
@@ -81,8 +82,8 @@ impl MeSimulationSession<'_, '_> {
         let (left, application) = (root.left(), root.application());
         let start = crossing.step.previous().time();
         let end = crossing.step.accepted().time();
-        let roundoff = accepted_step_roundoff(end, end - start);
-        let after = application.time() - time;
+        let roundoff = accepted_step_roundoff(end, fixed_step::duration(start, end));
+        let after = fixed_step::duration(time, application.time());
         let ambiguous =
             (0.0..=roundoff).contains(&after) || (left.time() < time && time <= application.time());
         if !ambiguous {

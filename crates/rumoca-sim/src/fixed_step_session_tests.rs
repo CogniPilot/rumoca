@@ -53,6 +53,25 @@ fn batch_error(opts: &SimOptions) -> (f64, u64) {
 }
 
 #[test]
+fn a_named_method_evaluates_the_stages_of_its_modelica_declaration() {
+    let mut compiler = rumoca_compile::compile::Session::new(Default::default());
+    compiler.add_document("TimeSquared.mo",
+        "model TimeSquared Real x(start=0, fixed=true); equation der(x)=time*time; end TimeSquared;").unwrap();
+    let model = compiler.compile_model("TimeSquared").unwrap().dae;
+    // For one unit step on t², midpoint quadrature gives 1/4 and Heun gives 1/2.
+    let endpoint = |payload| {
+        let mut session =
+            SimulationSession::new(&model, options("fixed-step", Some(payload))).unwrap();
+        session.advance_to(1.0).unwrap();
+        session.get("x").unwrap().unwrap()
+    };
+    let named = |name| crate::named_fixed_step_backend_options(1.0, name).unwrap();
+    assert_eq!(endpoint(named("Midpoint")), 0.25);
+    assert_eq!(endpoint(named("Heun")), 0.5);
+    assert_eq!(endpoint(fixed_step_backend_options(1.0, 2)), 0.5);
+}
+
+#[test]
 fn the_named_solver_tracks_the_analytic_decay_at_each_order() {
     let mut errors = Vec::new();
     for (order, tolerance) in ORDERS {

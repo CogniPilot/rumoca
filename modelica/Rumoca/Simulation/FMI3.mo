@@ -21,9 +21,107 @@ package FMI3 "Numerical composition for FMI 3 Model Exchange and Co-Simulation"
       Boolean nextEventTimeDefined;
       Real nextEventTime(unit="s");
     end DiscreteUpdate;
+
+    function iterationLimit "Bound repeated updates at one physical time"
+      output Integer limit;
+    algorithm
+      limit := 256;
+    end iterationLimit;
+
+    function eventIteration "Fold a discrete update into the current Event Mode visit"
+      input Boolean previousValuesChanged;
+      input Boolean previousNominalsChanged;
+      input Boolean discreteStatesNeedUpdate;
+      input Boolean terminateSimulation;
+      input Boolean valuesOfContinuousStatesChanged;
+      input Boolean nominalsOfContinuousStatesChanged;
+      output Boolean repeatUpdate;
+      output Boolean valuesChanged;
+      output Boolean nominalsChanged;
+    algorithm
+      repeatUpdate := discreteStatesNeedUpdate and not terminateSimulation;
+      valuesChanged := previousValuesChanged or valuesOfContinuousStatesChanged;
+      nominalsChanged := previousNominalsChanged or nominalsOfContinuousStatesChanged;
+    end eventIteration;
   end ModelExchange;
 
   package CoSimulation "Compose Model Exchange with a numerical solver"
+    import T = Rumoca.LinearAlgebra.Transformations;
+    import F = Rumoca.DifferentialEquations.FixedStep;
+    import E = Rumoca.DifferentialEquations.EmbeddedMethods;
+
+    function communicationPoint "Check the communication point before touching the accepted state"
+      input Real acceptedTime(unit="s");
+      input Real current(unit="s");
+      input Real step(unit="s");
+      output Boolean valid;
+    algorithm
+      valid := T.finite(current) and T.finite(acceptedTime) and T.finite(step)
+        and step > 0 and abs(current-acceptedTime) <= 1e-12*max(1.0,max(abs(current),abs(acceptedTime)));
+    end communicationPoint;
+
+    function canRetry "Only a nonfinite trial without an assertion failure is recoverable"
+      input Boolean nonfinite;
+      input Boolean assertionFailed;
+      output Boolean recoverable;
+    algorithm
+      recoverable := nonfinite and not assertionFailed;
+    end canRetry;
+
+    function substep "Bound an internal trial and preserve the exact host endpoint"
+      input Real t(unit="s");
+      input Real hardStop(unit="s");
+      input Real suggestedStep(unit="s");
+      output Real h(unit="s");
+      output Real endpoint(unit="s");
+      output Boolean last;
+      output Boolean advances;
+    protected
+      Real remaining = F.duration(t,hardStop);
+    algorithm
+      last := suggestedStep >= remaining;
+      h := if last then remaining else suggestedStep;
+      endpoint := if last then hardStop else t + h;
+      advances := h > 0 and t + h > t and T.finite(endpoint);
+    end substep;
+
+    function stageTime "Evaluate endpoint stages at the exact stop of a clipped interval"
+      input Real t(unit="s");
+      input Real h(unit="s");
+      input Real hardStop(unit="s");
+      input Real abscissa;
+      input Boolean endpointStage;
+      input Boolean last;
+      output Real atTime(unit="s");
+    algorithm
+      atTime := if endpointStage and last then hardStop else T.accumulate(t,abscissa,h);
+    end stageTime;
+
+    function finishTrial "Publish an accepted substep or restore the start and reduce its size"
+      input Real t(unit="s");
+      input Real endpoint(unit="s");
+      input Real h(unit="s");
+      input Boolean last;
+      input Boolean failedStage;
+      input Real errorNorm;
+      input Real exponent;
+      input Real safetyFactor;
+      input Real lower;
+      input Real upper;
+      output Boolean accept;
+      output Real nextTime(unit="s");
+      output Real nextStep(unit="s");
+      output Boolean rememberStep "A clipped interval must not replace the last free suggestion";
+    protected
+      Real factor;
+    algorithm
+      accept := not failedStage and E.accepted(errorNorm);
+      nextTime := if accept then endpoint else t;
+      factor := if failedStage then lower else E.stepFactor(errorNorm,exponent,safetyFactor,lower,upper);
+      nextStep := T.scaleEntry(h,factor);
+      rememberStep := accept and not last;
+    end finishTrial;
+
     function proposeStep "Advance a continuous interval up to the host's next hard boundary"
       input Rumoca.DifferentialEquations.RightHandSide f;
       input Rumoca.DifferentialEquations.AcceptedStep solver;
@@ -44,25 +142,26 @@ package FMI3 "Numerical composition for FMI 3 Model Exchange and Co-Simulation"
       output Real endDerivative[size(x,1)];
       output Boolean endDerivativeAvailable "The solver evaluated the derivative at acceptedTime and xNext";
     protected
-      Real remaining(unit="s");
       Real bound(unit="s");
+      Real endpoint(unit="s");
+      Boolean last;
+      Boolean advances;
       Real acceptedStep(unit="s");
     algorithm
       xNext := x;
       dense := zeros(size(x,1),4);
-      remaining := hardStop - t;
-      bound := min(suggestedStep,remaining);
+      (bound,endpoint,last,advances) := substep(t,hardStop,suggestedStep);
       acceptedTime := t;
       accepted := false;
       endDerivative := zeros(size(x,1));
       endDerivativeAvailable := false;
       nextStep := 0;
-      if bound > 0 and t + bound > t then
+      if advances then
         (xNext,acceptedStep,nextStep,dense,endDerivative,endDerivativeAvailable) :=
           solver(f,t,x,bound,atol,rtol,maxTrials,startDerivative,reuseStartDerivative);
         accepted := acceptedStep > 0 and acceptedStep <= bound and t + acceptedStep > t;
         if accepted then
-          acceptedTime := if acceptedStep == remaining then hardStop else min(hardStop,t + acceptedStep);
+          acceptedTime := if last and acceptedStep == bound then endpoint else min(hardStop,t + acceptedStep);
           endDerivativeAvailable := endDerivativeAvailable and acceptedTime == t + acceptedStep;
         end if;
       end if;

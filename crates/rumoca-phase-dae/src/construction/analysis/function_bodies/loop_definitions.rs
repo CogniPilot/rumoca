@@ -71,10 +71,15 @@ pub(super) fn resolve_function_loop_definitions(
         FunctionLoopLowering::Fold {
             targets,
             iteration_locals,
+            dominated_locals,
             selected_entry,
             entry_reads,
             entry_seeds,
         } => {
+            let context = FunctionValidationContext {
+                dominated_locals,
+                ..context
+            };
             let (flat_indices, flat_body) =
                 flattened_function_loop_source(indices, statements, source_depth);
             // A statically decided condition is selected inside the fold.

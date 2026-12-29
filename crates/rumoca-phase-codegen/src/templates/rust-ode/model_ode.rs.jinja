@@ -167,7 +167,80 @@
 {%- endif %}
 {%- endmacro %}
 
-{%- if library_functions is defined %}
+{%- if artifact is defined and artifact.budgets is defined and artifact.factors is defined %}
+pub const ALGEBRAIC_REFRESH_TOLERANCE: f64 = {{ artifact.factors.tolerance }};
+pub const ALGEBRAIC_REFRESH_MAX_ITERS: usize = {{ artifact.budgets.refreshIterations }};
+pub const ALGEBRAIC_PROJECTION_MAX_ITERS: usize = {{ artifact.budgets.refinementIterations }};
+pub const MANIFOLD_PROJECTION_MAX_ITERS: usize = {{ artifact.budgets.manifoldIterations }};
+pub const ALGEBRAIC_PROJECTION_TRUST_FRACTION: f64 = {{ artifact.factors.trustFraction }};
+pub const ALGEBRAIC_PROJECTION_ITER_FACTOR: usize = {{ artifact.budgets.trustIterations }};
+pub const TORN_OUTER_MAX_ITERS: usize = {{ artifact.budgets.tearIterations }};
+pub const TORN_BACKTRACK_STEPS: usize = {{ artifact.budgets.backtracks }};
+pub const TORN_SUFFICIENT_DECREASE: f64 = {{ artifact.factors.sufficientDecrease }};
+pub const CONVERGED_CORRECTION_FLOOR: f64 = {{ artifact.factors.correctionFloor }};
+pub const CHART_SWITCH_KEEP: f64 = {{ artifact.factors.keepFraction }};
+pub const CHART_SWITCH_IMPROVEMENT: f64 = {{ artifact.factors.improvement }};
+pub const CHART_REGULAR_MULTIPLE: f64 = {{ artifact.factors.regularMultiple }};
+{%- elif artifact is defined and artifact.fixed_methods is defined %}
+use super::{Butcher, Definition};
+{% for method in artifact.fixed_methods %}
+pub(super) const {{ method.symbol }}: Butcher = Butcher {
+    abscissae: &[{{ method.abscissae|join(", ") }}],
+    rows: &[{% for row in method.rows %}&[{{ row|join(", ") }}]{{ ", " if not loop.last else "" }}{% endfor %}],
+    weights: &[{{ method.weights|join(", ") }}],
+    end_stage: {% if method.end_stage is none %}None{% else %}Some({{ method.end_stage }}){% endif %},
+    extension_order: {{ method.extension_order }},
+};
+{% endfor %}
+pub(super) const METHODS: &[Definition] = &[
+{% for method in artifact.fixed_methods %}    Definition { name: "{{ method.name }}", order: {{ method.order }}, primary: {{ method.primary }}, table: {{ method.symbol }} },
+{% endfor %}];
+{%- elif artifact is defined and artifact.embedded_methods is defined %}
+use super::{AdaptiveStepPlan, CoSimulationController, CoSimulationStepPlan, CoSimulationSubstep};
+
+/// Integration method issued for an FMI Co-Simulation component.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum CoSimulationMethod {
+{% for pair in artifact.embedded_methods %}    {{ pair.table.name }},
+{% endfor %}    Heun,
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AdaptiveMethod {
+{% for pair in artifact.embedded_methods %}    {{ pair.table.name }},
+{% endfor %}}
+
+impl AdaptiveMethod {
+    pub(super) const fn plan(self) -> CoSimulationStepPlan {
+        match self {
+{% for pair in artifact.embedded_methods %}            Self::{{ pair.table.name }} => {{ pair.table.symbol }},
+{% endfor %}        }
+    }
+}
+{% for pair in artifact.embedded_methods %}
+const {{ pair.table.symbol }}: CoSimulationStepPlan = CoSimulationStepPlan {
+    method: CoSimulationMethod::{{ pair.table.name }},
+    substep: CoSimulationSubstep::ErrorControlled,
+    controller: CoSimulationController {
+        default_tolerance: {{ pair.tolerance }},
+        safety: {{ pair.safety }},
+        exponent: {{ pair.exponent }},
+        min_factor: {{ pair.min_factor }},
+        max_factor: {{ pair.max_factor }},
+        max_substeps: {{ pair.max_substeps }},
+    },
+    adaptive_step: Some(AdaptiveStepPlan::construct(
+        &[{% for row in pair.table.rows %}&[{{ row|join(", ") }}]{{ ", " if not loop.last else "" }}{% endfor %}],
+        &[{{ pair.table.abscissae|join(", ") }}],
+        &[{{ pair.table.weights|join(", ") }}],
+    )),
+    fixed_step: None,
+};
+{% if pair.table.primary %}
+pub(super) const DEFAULT: CoSimulationStepPlan = {{ pair.table.symbol }};
+{% endif %}{% endfor %}
+{%- elif library_functions is defined %}
 {%- from "rust-library-functions.jinja" import procedures %}
 {{ procedures(library_functions) }}
 {%- elif solve_units is defined %}
@@ -183,7 +256,7 @@
 {{ fail("unsupported-feature:rust-ode.kernel-layout") }}
 {%- endif %}
 #[inline]
-pub(super) {% if not scalar_kernel.inputs %}const {% endif %}fn {{ scalar_kernel.name }}({% if scalar_kernel.inputs %}y: [f64; {{ scalar_kernel.inputs }}]{% endif %}) -> [f64; {{ scalar_kernel.outputs }}] {
+pub({% if scalar_kernel.crate_visible|default(false) %}crate{% else %}super{% endif %}) {% if not scalar_kernel.inputs %}const {% endif %}fn {{ scalar_kernel.name }}({% if scalar_kernel.inputs %}y: [f64; {{ scalar_kernel.inputs }}]{% endif %}) -> [f64; {{ scalar_kernel.outputs }}] {
     let mut __out = [0.0; {{ width }}];
 {%- for program in rhs.scalar_plan.programs %}
 {%- for op in program.ops %}

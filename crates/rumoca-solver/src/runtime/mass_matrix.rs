@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use rumoca_eval_solve::linalg::{accumulate, normalize, scale_entry};
 use rumoca_ir_solve as solve;
 
 use super::solve_ops::RuntimeSolveError;
@@ -75,7 +76,7 @@ impl PreparedMassMatrix {
         match &self.kind {
             MassMatrixKind::Identity => {
                 for (slot, value) in out.iter_mut().take(n).zip(v.iter().copied()) {
-                    *slot = value + beta * *slot;
+                    *slot = accumulate(value, beta, *slot);
                 }
             }
             MassMatrixKind::Diagonal(diagonal) => {
@@ -85,23 +86,23 @@ impl PreparedMassMatrix {
                     .zip(diagonal.iter().copied())
                     .zip(v.iter().copied())
                 {
-                    *slot = coeff * value + beta * *slot;
+                    *slot = accumulate(scale_entry(coeff, value), beta, *slot);
                 }
             }
             MassMatrixKind::Sparse { entries, .. } => {
                 for slot in out.iter_mut().take(n) {
-                    *slot *= beta;
+                    *slot = scale_entry(*slot, beta);
                 }
                 for entry in entries
                     .iter()
                     .filter(|entry| entry.row < n && entry.column < n)
                 {
-                    out[entry.row] += entry.value * v[entry.column];
+                    out[entry.row] = accumulate(out[entry.row], entry.value, v[entry.column]);
                 }
             }
         }
         for slot in out.iter_mut().take(solver_count).skip(n) {
-            *slot *= beta;
+            *slot = scale_entry(*slot, beta);
         }
     }
 }
@@ -117,7 +118,7 @@ fn solve_diagonal_entry(coefficient: f64, rhs: f64) -> Result<f64, RuntimeSolveE
     if coefficient == 0.0 {
         return Err(invalid_mass_matrix("singular state mass matrix"));
     }
-    let quotient = rhs / coefficient;
+    let quotient = normalize(rhs, coefficient);
     if !quotient.is_finite() {
         return Err(invalid_mass_matrix(
             "state mass-matrix solve produced a non-finite value",
@@ -159,7 +160,7 @@ fn factor_sparse_matrix(
             ));
         }
         let coefficient = coefficients.entry((entry.row, entry.column)).or_default();
-        *coefficient += entry.value;
+        *coefficient = accumulate(*coefficient, 1.0, entry.value);
         if !coefficient.is_finite() {
             return Err(invalid_mass_matrix(
                 "duplicate sparse state mass-matrix entries accumulate to a non-finite coefficient",

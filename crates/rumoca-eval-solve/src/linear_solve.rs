@@ -181,7 +181,7 @@ fn solve_diagonal_unchecked(
         if coeff == 0.0 || !coeff.is_finite() {
             return Err(linear_solve_error(n, Some(component), "singular diagonal"));
         }
-        *dst = regs[rhs_start as usize + component] / coeff;
+        *dst = crate::linalg::normalize(regs[rhs_start as usize + component], coeff);
     }
     Ok(())
 }

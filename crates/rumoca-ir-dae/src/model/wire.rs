@@ -66,6 +66,7 @@ struct DaeWire {
     schema_version: u16,
     source_map: SourceMap,
     storage: StorageWire,
+    external_tables: Vec<ExternalTableData>,
     partial_root: Option<super::PartialRoot>,
 }
 
@@ -229,7 +230,10 @@ impl<'de> Deserialize<'de> for Dae {
             ));
         }
         Dae::construct(wire.source_map, |dae| reconstruct(&wire.storage, dae))
-            .map(|dae| dae.with_partial_root(wire.partial_root))
+            .map(|dae| {
+                dae.with_external_tables(wire.external_tables)
+                    .with_partial_root(wire.partial_root)
+            })
             .map_err(serde::de::Error::custom)
     }
 }

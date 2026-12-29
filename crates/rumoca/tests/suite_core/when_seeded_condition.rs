@@ -34,6 +34,48 @@ package P
       n = pre(n) + 1;
     end when;
   end SeededConditionRisesLater;
+  model WhenAtStart
+    Boolean c = (time - 0.7)*(time + 1) < 0;
+    discrete Real y(start = 0.3, fixed = true);
+  equation
+    when c then
+      y = 5;
+    end when;
+  end WhenAtStart;
+  model NamedPre
+    Boolean a(start = true, fixed = true);
+    Boolean c = pre(a);
+    discrete Real y(start = 0.3, fixed = true);
+  equation
+    a = time < 0.5;
+    when c then
+      y = 5;
+    end when;
+  end NamedPre;
+  model WhenSetsTrigger
+    Boolean c(start = false, fixed = true);
+    discrete Real y(start = 0.3, fixed = true);
+  equation
+    when initial() then
+      c = true;
+    end when;
+    when c then
+      y = 5;
+    end when;
+  end WhenSetsTrigger;
+  model RootReentry
+    Boolean high = (time - 0.25)*(time - 0.75) > 0;
+    Boolean enabled = high and time < 1;
+    discrete Integer n(start = 0, fixed = true);
+    discrete Integer m(start = 0, fixed = true);
+  equation
+    when enabled then
+      n = pre(n) + 1;
+    end when;
+    when {initial(), enabled} then
+      m = pre(m) + 1;
+    end when;
+  end RootReentry;
 end P;
 "#;
 
@@ -83,4 +125,31 @@ fn a_condition_true_from_the_start_fires_when_it_rises_again() {
         times.iter().any(|time| *time > 0.6),
         "the trace reaches past the rise"
     );
+}
+
+/// MLS §8.6: a named condition can first settle while initializing
+/// relation memory, a pre binding, or another explicitly enabled when.
+#[test]
+fn a_named_condition_that_settles_true_does_not_activate_its_when() {
+    for model in ["P.WhenAtStart", "P.NamedPre", "P.WhenSetsTrigger"] {
+        let (_, values) = trace(model, "y");
+        assert_eq!(values.first(), Some(&0.3), "{model}");
+        assert!(values.iter().all(|&value| value == 0.3), "{model}");
+    }
+}
+
+/// The root feeds two Boolean equations before reaching the activation.
+/// Its later rise counts once for both bodies. Only the second runs at start.
+#[test]
+fn only_the_explicit_initial_element_activates_at_start() {
+    for (name, start) in [("n", 0.0), ("m", 1.0)] {
+        let (times, values) = trace("P.RootReentry", name);
+        assert_eq!(values.first(), Some(&start), "{name} at initialization");
+        assert_eq!(values.last(), Some(&(start + 1.0)), "{name} after the rise");
+        for (&time, &value) in times.iter().zip(&values) {
+            if time < 0.7 {
+                assert_eq!(value, start, "{name} before the rise at {time}");
+            }
+        }
+    }
 }

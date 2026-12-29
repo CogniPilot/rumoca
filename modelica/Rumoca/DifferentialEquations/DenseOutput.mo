@@ -2,6 +2,7 @@
 within Rumoca.DifferentialEquations;
 package DenseOutput "Continuous extension of accepted integration steps"
   function dormandPrinceSlope "Mean rate of the fifth-order Dormand-Prince step"
+    import M = Rumoca.DifferentialEquations.EmbeddedMethods;
     input Real k1;
     input Real k3;
     input Real k4;
@@ -9,8 +10,8 @@ package DenseOutput "Continuous extension of accepted integration steps"
     input Real k6;
     output Real slope;
   algorithm
-    slope := (35 / 384) * k1 + (500 / 1113) * k3 + (125 / 192) * k4
-      - (2187 / 6784) * k5 + (11 / 84) * k6;
+    slope := M.dpA[7,1]*k1 + M.dpA[7,3]*k3 + M.dpA[7,4]*k4
+      + M.dpA[7,5]*k5 + M.dpA[7,6]*k6;
   end dormandPrinceSlope;
 
   function dormandPrinceStartDefect "Estimate an isolated first-stage contribution at a restart"
@@ -103,6 +104,15 @@ keeps the earlier node away from the origin and limits the interval spanned by t
   algorithm
     value := start+h*slope;
   end endpoint;
+
+  function fraction "Position in a step with the original integration duration"
+    input Real t;
+    input Real h;
+    input Real sampleTime;
+    output Real theta;
+  algorithm
+    theta := min(1.0,max(0.0,(sampleTime-t)/h));
+  end fraction;
 
   function evaluate "Evaluate one coordinate in endpoint form"
     input Real start;

@@ -37,5 +37,9 @@ wasmi = { version = "0.46", default-features = false, features = ["std"] }
 # this crate.
 rumoca-ir-solve = { workspace = true, features = ["pattern-fixtures"] }
 
+[[example]]
+name = "rumoca-bdf-benchmark"
+path = "../../infra/benchmarks/solvers/runtime.rs"
+
 [lints]
 workspace = true

@@ -13,7 +13,6 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 rumoca-solver = { path = "../rumoca-solver", default-features = false, features = ["native-wasm"] }
 rumoca-ir-solve = { workspace = true }
-rumoca-solver-rk45 = { workspace = true }
 thiserror = { workspace = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "wasi", target_env = "p2"))'.dependencies]

@@ -8,6 +8,7 @@ use super::session::{
     MeAdvanceOutcome, MeOutputCursor, MeSessionError, MeSessionOptions, MeSessionOptionsInput,
     MeSimulationSession,
 };
+use crate::fixed_step::duration;
 use crate::timeline::try_build_output_times;
 
 /// The root-location tolerance of `plan` at `start_time`: the host's
@@ -30,7 +31,7 @@ pub fn fmi_session_options(
 ) -> Result<MeSessionOptions, MeSessionError> {
     let start_time = config.start_time();
     let stop_time = config.stop_time();
-    let width = stop_time.map_or(0.0, |stop| stop - start_time);
+    let width = stop_time.map_or(0.0, |stop| duration(start_time, stop));
     let scan_resolution = plan.scan_resolution(width);
     MeSessionOptions::for_importer(MeSessionOptionsInput {
         start_time,
@@ -56,7 +57,7 @@ pub fn batch_session_options(
     output_interval: f64,
     max_wall_seconds: Option<f64>,
 ) -> Result<MeSessionOptions, MeSessionError> {
-    let scan_resolution = plan.scan_resolution(stop_time - start_time);
+    let scan_resolution = plan.scan_resolution(duration(start_time, stop_time));
     MeSessionOptions::new(MeSessionOptionsInput {
         start_time,
         stop_time: Some(stop_time),

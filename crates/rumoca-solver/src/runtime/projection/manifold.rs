@@ -22,7 +22,7 @@ use rumoca_eval_solve::projection_policy::MANIFOLD_PROJECTION_MAX_ITERS;
 use rumoca_ir_solve as solve;
 
 use super::{
-    ProjectionBlockUpdate, RuntimeSolveError, ScaledNewtonSystem, algebraic_step_at_resolution,
+    BlockTrial, ProjectionBlockUpdate, RuntimeSolveError, ScaledNewtonSystem, TrialMotion,
     jacobian_row_scales, next_scaled_backtrack, scaled_newton_delta, scaled_residual_converged,
     scaled_residual_norm,
 };
@@ -517,36 +517,30 @@ fn project_manifold_block<M: ManifoldProjectionModel>(
             settled: false,
         });
     };
-    let snapshot = y.to_vec();
+    let mut trial = BlockTrial::new(y, &block.y_indices, "manifold")?;
     let mut alpha = 1.0;
     loop {
-        y.copy_from_slice(&snapshot);
-        let mut changed = false;
-        let mut at_resolution = true;
-        let mut finite_step = true;
-        for (state, correction) in block.y_indices.iter().copied().zip(delta.iter().copied()) {
-            let step = alpha * correction;
-            let candidate = snapshot[state] + step;
-            if !candidate.is_finite() {
-                finite_step = false;
-                break;
+        let motion = trial.propose(alpha, &delta)?;
+        let at_resolution = match motion {
+            TrialMotion::NonFinite { at_resolution } | TrialMotion::Moved { at_resolution, .. } => {
+                at_resolution
             }
-            changed |= candidate != snapshot[state];
-            at_resolution &= algebraic_step_at_resolution(snapshot[state], candidate);
-            y[state] = candidate;
-        }
-        if finite_step && changed {
-            model.eval_manifold_residual(y, p, t, &mut full_residual)?;
+            TrialMotion::Unchanged => break,
+        };
+        if let TrialMotion::Moved { point, .. } = motion {
+            model.eval_manifold_residual(point, p, t, &mut full_residual)?;
             let after_residual = block
                 .rows
                 .iter()
                 .map(|&row| full_residual[row])
                 .collect::<Vec<_>>();
             let after = scaled_residual_norm(&after_residual, &row_scales);
-            if after.is_finite() && (after <= tol.abs() || (!at_resolution && after < before)) {
+            let (accepted, settled) = super::trial_progress(before, after, tol, at_resolution);
+            if accepted {
+                trial.commit();
                 return Ok(ProjectionBlockUpdate {
                     changed: true,
-                    settled: after <= tol.abs(),
+                    settled,
                 });
             }
         }
@@ -560,7 +554,6 @@ fn project_manifold_block<M: ManifoldProjectionModel>(
         };
         alpha = next_alpha;
     }
-    y.copy_from_slice(&snapshot);
     Ok(ProjectionBlockUpdate {
         changed: false,
         settled: false,

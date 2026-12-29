@@ -26,6 +26,65 @@ fn column_major_storage_and_row_input_have_the_same_coordinates() {
     assert_eq!(a.as_slice(), &[1., 4., 2., 5., 3., 6.]);
     assert_eq!(a.column(1), &[2., 5.]);
     assert_eq!(a.row(1).collect::<Vec<_>>(), [4., 5., 6.]);
+    assert_eq!(a.ordered_row_dot(1, &[0., 1., 0.]), Some(5.));
+    assert_eq!(a.ordered_row_dot(2, &[0., 1., 0.]), None);
+    assert_eq!(a.ordered_row_dot(usize::MAX, &[0., 1., 0.]), None);
+    assert_eq!(a.ordered_row_dot(1, &[0., 1.]), None);
+    assert_eq!(a.ordered_row_dot(1, &[0.; 4]), None);
+}
+
+#[test]
+fn ordered_row_dot_preserves_the_empty_sum_and_the_sign_of_zero() {
+    let empty = DenseMatrix::zeros(2, 0);
+    assert_eq!(
+        empty.ordered_row_dot(1, &[]).unwrap().to_bits(),
+        (-0.0f64).to_bits()
+    );
+    assert_eq!(empty.ordered_row_dot(2, &[]), None);
+    let negative = DenseMatrix::filled(2, 3, -0.0);
+    assert_eq!(
+        negative.ordered_row_dot(0, &[1.; 3]).unwrap().to_bits(),
+        (-0.0f64).to_bits()
+    );
+}
+
+fn check_row_visits(matrix: &DenseMatrix, direction: &[f64], stop: usize) {
+    let mut visits = 0;
+    let accepted = matrix.row_products_satisfy(direction, |row, value| {
+        assert_eq!(row, visits);
+        let single = matrix.ordered_row_dot(row, direction).unwrap();
+        assert_eq!(value.to_bits(), single.to_bits());
+        visits += 1;
+        row != stop
+    });
+    assert_eq!(accepted, stop == matrix.nrows());
+    assert_eq!(visits, matrix.nrows().min(stop + 1));
+}
+
+#[test]
+fn row_blocks_preserve_scalar_products_and_stop_at_the_first_rejected_row() {
+    for rows in 0..=25 {
+        for direction in [&[][..], &[1.0, 1.0, 1.0][..]] {
+            let matrix = DenseMatrix::from_fn(rows, direction.len(), |row, col| match row % 3 {
+                0 => -0.0,
+                1 => [1.0e16, 1.0, -1.0e16][col],
+                _ => row as f64,
+            });
+            for stop in 0..=rows {
+                check_row_visits(&matrix, direction, stop);
+            }
+            assert!(!matrix.row_products_satisfy(&[1.0], |_, _| panic!("mismatched vector")));
+        }
+    }
+}
+
+#[test]
+fn row_windows_stay_inside_one_column() {
+    let values = [1.0; 18];
+    for first in [i64::MIN, -1, 0, 3, 10, i64::MAX] {
+        assert!(products::array_ordered_row_block((9, 2), &values, &[1.0; 2], first).is_none());
+    }
+    assert!(products::array_ordered_row_block((9, 2), &values, &[1.0; 2], 2).is_some());
 }
 
 #[test]
@@ -35,9 +94,29 @@ fn column_procedures_refuse_inconsistent_shapes_before_writing() {
     assert!(arrays::array_qr_pivots((3, 2), &mut data, &mut diagonal).is_none());
     assert!(arrays::array_qr_pivots((usize::MAX, 2), &mut data, &mut diagonal).is_none());
     assert!(arrays::array_dot_from(3, &diagonal, &data, 1).is_none());
-    assert!(arrays::array_multiply((3, 2), &data, &[2.0], &mut diagonal).is_none());
+    assert!(products::array_multiply((3, 2), &data, &[2.0], &mut diagonal).is_none());
     assert_eq!(data, [3.0; 6]);
     assert_eq!(diagonal, [1.0; 3]);
+}
+
+#[test]
+fn generated_column_views_check_each_axis_and_preserve_empty_iterations() {
+    let data = [1., 2., 3., 4., 5., 6.];
+    for col in [i64::MIN, -1, 0, 4, i64::MAX] {
+        assert_eq!(
+            arrays::array_direction((2, 3), &data, col, &mut [0.; 2]),
+            None
+        );
+    }
+    let mut last = [0.; 2];
+    arrays::array_direction((2, 3), &data, 3, &mut last).unwrap();
+    assert_eq!(last, [5., 6.]);
+    assert_eq!(
+        products::array_multiply((0, 2), &[], &[1., 2.], &mut []),
+        Some(())
+    );
+    products::array_multiply((2, 0), &[], &[], &mut last).unwrap();
+    assert_eq!(last, [0.; 2]);
 }
 
 #[test]
@@ -79,6 +158,22 @@ fn dependent_rows_with_a_null_column_after_rotations_converge() {
     for (&entry, expected) in solved.iter().zip([-0.5, -0.25, -0.25]) {
         assert!((entry - expected).abs() < 1e-13);
     }
+}
+
+#[test]
+fn wide_projection_checks_the_residual_shape_and_uses_the_issued_cutoff() {
+    let a = DenseMatrix::from_row_slice(2, 3, &[0., 0.125, 0., 2., 0., 0.]);
+    let full = ThinSvd::new(a.clone()).unwrap();
+    for limit in [0.125, 0.125_f64.next_down()] {
+        let projected = ThinSvd::solve_once(&a, &mut [1., 4.], |singular| {
+            assert_eq!(singular, full.singular_values());
+            Some(limit)
+        });
+        assert_eq!(projected, full.solve(&[1., 4.], limit));
+    }
+    assert!(ThinSvd::solve_once(&a, &mut [1.], |_| Some(0.)).is_none());
+    assert!(ThinSvd::solve_once(&a, &mut [f64::INFINITY, 1.], |_| Some(0.)).is_none());
+    assert!(ThinSvd::solve_once(&a, &mut [1., 4.], |_| None).is_none());
 }
 
 #[test]

@@ -32,6 +32,7 @@ use super::{
 };
 #[cfg(test)]
 use super::{MeIndicatorCrossing, MeOutputSeries};
+use crate::numerics::root_scan;
 use crate::runtime::pre_params::clear_scheduled_root_relation_memory;
 use crate::runtime::schedule::{RuntimeEventStop, ScheduledEventConsumption, SolveStopSchedule};
 #[cfg(test)]
@@ -1687,11 +1688,8 @@ fn lifecycle_contract(violation: MeLifecycleViolation) -> MeError {
 }
 
 fn validate_event_entry(entry: MeEventEntry, tolerance: f64) -> Result<(), MeError> {
-    let order_tolerance =
-        tolerance.max(1.0e-12 * (1.0 + entry.event_time.abs().max(entry.horizon.abs())));
-    if !entry.event_time.is_finite()
-        || !entry.horizon.is_finite()
-        || (entry.horizon < entry.event_time && entry.event_time - entry.horizon > order_tolerance)
+    if !root_scan::array_event_order(entry.event_time, entry.horizon, tolerance)
+        .expect("scalar event horizon")
     {
         return Err(contract(format!(
             "event entry requires finite values with horizon >= event_time; cause={:?} event_time={} horizon={}",

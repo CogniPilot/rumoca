@@ -15,6 +15,7 @@ mod flatten_pipeline;
 mod function_overrides_and_dims;
 mod import_scopes;
 mod instance_identity;
+mod parameter_limits;
 mod type_alias_packages;
 
 pub(crate) use component_alias_injection::*;

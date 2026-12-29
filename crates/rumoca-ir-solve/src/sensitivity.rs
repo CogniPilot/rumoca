@@ -19,6 +19,9 @@
 //! trajectory and admitted. Finally
 //! the directional-derivative seed must span the solver vector.
 
+#[rustfmt::skip]
+mod nodes;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use rumoca_core::Span;
@@ -195,7 +198,8 @@ impl CheckpointPolicy {
     /// The position of node `k` in the unit step: `k / degree`.
     #[must_use]
     pub fn node_fraction(self, k: usize) -> f64 {
-        k as f64 / f64::from(self.degree().max(1))
+        nodes::array_node_fraction(k as f64, f64::from(self.degree().max(1)))
+            .expect("scalar checkpoint coordinate")
     }
 
     /// Refuse a plugin whose declared continuous-extension order the nodes
