@@ -270,18 +270,30 @@ fn a_unit_defines_exactly_the_real_extremum_helpers_it_calls() {
         for target in ["c-ode", "fmi2", "fmi3"] {
             let files = render_for(target, &format!("UnprintedRefresh.{model}"))
                 .unwrap_or_else(|error| panic!("{target} {model}: {error}"));
-            for (helper, called) in [("rumoca_real_min(", minimum), ("rumoca_real_max(", maximum)] {
-                let calling = files
-                    .iter()
-                    .filter(|file| calls_what_it_defines(file, helper))
-                    .count();
-                if target == "c-ode" {
-                    assert_eq!(calling > 0, called, "{target} {model}: {helper}");
-                }
-            }
+            check_helpers(target, model, &files, minimum, maximum);
             if target != "fmi2" {
                 compile_units(target, model, &files);
             }
+        }
+    }
+}
+
+/// Hold every file of `files` to the helper rule, and a c-ode unit also to
+/// the helpers its model calls.
+fn check_helpers(
+    target: &str,
+    model: &str,
+    files: &[RenderedTargetFile],
+    minimum: bool,
+    maximum: bool,
+) {
+    for (helper, called) in [("rumoca_real_min(", minimum), ("rumoca_real_max(", maximum)] {
+        let calling = files
+            .iter()
+            .filter(|file| calls_what_it_defines(file, helper))
+            .count();
+        if target == "c-ode" {
+            assert_eq!(calling > 0, called, "{target} {model}: {helper}");
         }
     }
 }
