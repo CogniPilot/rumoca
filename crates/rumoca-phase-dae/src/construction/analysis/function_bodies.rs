@@ -704,7 +704,8 @@ pub(super) fn plan_function_statements(
                     &guard.target,
                     &guard.value,
                     guard.span,
-                ),
+                    statement_context,
+                )?,
             });
             index += 1;
             continue;

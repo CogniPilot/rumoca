@@ -1,5 +1,8 @@
 //! Reuse selected statement ownership for a complete conditional assignment RHS.
-use super::{FunctionStatementPlan, SelectedBooleanCapture};
+use super::{
+    FunctionStatementPlan, FunctionValidationContext, SelectedBooleanCapture, ToDaeError,
+    static_boolean_expression,
+};
 use rumoca_core::{
     Expression, ExpressionRewriter, Span, Statement, StatementBlock, StatementRewriter, VarName,
 };
@@ -96,12 +99,16 @@ pub(super) fn selected_capture(
     target: &VarName,
     value: &Expression,
     span: Span,
-) -> Option<Box<SelectedBooleanCapture>> {
-    matches!(value, Expression::If { .. }).then(|| {
-        Box::new(ordered_value(
-            value,
-            span,
-            &mut |value| SelectedBooleanCapture {
+    context: FunctionValidationContext<'_>,
+) -> Result<Option<Box<SelectedBooleanCapture>>, ToDaeError> {
+    if !matches!(value, Expression::If { .. }) {
+        return Ok(None);
+    }
+    let capture = ordered_value(
+        value,
+        span,
+        &mut |value| -> Result<SelectedBooleanCapture, ToDaeError> {
+            Ok(SelectedBooleanCapture {
                 source: Statement::Empty {
                     span,
                     generated_boolean: None,
@@ -114,11 +121,17 @@ pub(super) fn selected_capture(
                     proven_reads: Vec::new(),
                     selected: None,
                 },
-            },
-            &mut |condition,
-                  taken: SelectedBooleanCapture,
-                  fallback: SelectedBooleanCapture,
-                  owner| SelectedBooleanCapture {
+            })
+        },
+        &mut |condition, taken, fallback, owner| {
+            let (taken, fallback) = (taken?, fallback?);
+            // The surrounding assignment and this nested selection use
+            // the same specialization. A skipped region never defines the
+            // locals that its inner condition would otherwise read.
+            if let Some(active) = static_boolean_expression(condition, context)? {
+                return Ok(if active { taken } else { fallback });
+            }
+            Ok(SelectedBooleanCapture {
                 source: selected_statement(condition, taken.source, fallback.source, owner),
                 plan: FunctionStatementPlan::If {
                     branches: vec![vec![taken.plan]],
@@ -126,9 +139,10 @@ pub(super) fn selected_capture(
                     condition_reads: vec![Vec::new()],
                     targets: Vec::new(),
                 },
-            },
-        ))
-    })
+            })
+        },
+    )?;
+    Ok(Some(Box::new(capture)))
 }
 
 fn ordered_value<T>(
