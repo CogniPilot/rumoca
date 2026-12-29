@@ -282,6 +282,7 @@ fn classify_function_loop(
         FunctionLoopLowering::Fold {
             targets,
             iteration_locals: Vec::new(),
+            dominated_locals: Vec::new(),
             selected_entry: None,
             entry_reads: Vec::new(),
             entry_seeds: Vec::new(),

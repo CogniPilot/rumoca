@@ -65,6 +65,7 @@ fn certify_function(
         snapshot_loops: &[],
         staged_record_fields: &staged_record_fields,
         loop_binders: &loop_binders,
+        dominated_locals: &[],
         scalars: &scalars,
         call_scoped_actions: true,
         inside_fold: false,
@@ -488,6 +489,13 @@ fn annotate_iteration_locals(
     iteration_local_decisions::annotate(statements, plans, context)
 }
 
+enum LocalDefinition {
+    /// Every read follows a whole write, even without using guard facts.
+    Dominated,
+    /// The entry value is dead only because its guard excludes the read.
+    Guarded,
+}
+
 fn iteration_local_targets(
     lowering: &FunctionLoopLowering,
     (body, body_plans): (&[rumoca_core::Statement], &[FunctionStatementPlan]),
@@ -498,9 +506,9 @@ fn iteration_local_targets(
         &[loop_compaction::StatementSequence<'_>],
     ),
     context: FunctionValidationContext<'_>,
-) -> Vec<VarName> {
+) -> HashMap<VarName, LocalDefinition> {
     let FunctionLoopLowering::Fold { targets, .. } = lowering else {
-        return Vec::new();
+        return HashMap::new();
     };
     let body = loop_compaction::StatementSequence {
         statements: body,
@@ -528,18 +536,15 @@ fn iteration_local_targets(
             .filter_map(|(target, read)| (!read).then_some(target))
             .collect();
     }
-    let candidates = keep_carried_with_entry_definition(candidates, &regions, prefix);
-    targets
-        .iter()
-        .filter(|target| {
-            if generated.contains(*target) {
-                loop_has_dominating_whole_definition(body.statements, body_plans, target, context)
-            } else {
-                candidates.contains(target)
-            }
-        })
-        .cloned()
-        .collect()
+    let mut decisions = keep_carried_with_entry_definition(candidates, &regions, prefix);
+    for target in targets {
+        if generated.contains(target)
+            && loop_has_dominating_whole_definition(body.statements, body_plans, target, context)
+        {
+            decisions.insert(target.clone(), LocalDefinition::Dominated);
+        }
+    }
+    decisions
 }
 
 /// Leave carried every candidate whose reads only a guard excludes from its
@@ -552,11 +557,11 @@ fn iteration_local_targets(
 /// the definition made before it, and the guard facts still prove every
 /// read. A candidate nothing defines before the loop keeps its
 /// iteration-local slot, which needs no entry value.
-fn keep_carried_with_entry_definition<'a>(
-    candidates: Vec<&'a VarName>,
+fn keep_carried_with_entry_definition(
+    candidates: Vec<&VarName>,
     regions: &[Vec<loop_compaction::StatementSequence<'_>>],
     prefix: &[loop_compaction::StatementSequence<'_>],
-) -> Vec<&'a VarName> {
+) -> HashMap<VarName, LocalDefinition> {
     let mut guard_dependent = vec![false; candidates.len()];
     for region in regions {
         let reads = loop_compaction::planned_sequences_structurally_read_incoming_names(
@@ -567,14 +572,23 @@ fn keep_carried_with_entry_definition<'a>(
             *flag |= read;
         }
     }
-    if !guard_dependent.contains(&true) {
-        return candidates;
-    }
-    let defined = loop_compaction::planned_sequences_define_names(prefix, &candidates);
+    let defined = guard_dependent
+        .contains(&true)
+        .then(|| loop_compaction::planned_sequences_define_names(prefix, &candidates));
     candidates
         .into_iter()
-        .zip(guard_dependent.into_iter().zip(defined))
-        .filter_map(|(target, (dependent, defined))| (!(dependent && defined)).then_some(target))
+        .zip(guard_dependent)
+        .enumerate()
+        .filter_map(|(index, (target, dependent))| {
+            let definition = if !dependent {
+                LocalDefinition::Dominated
+            } else if defined.as_ref().is_some_and(|names| names[index]) {
+                return None;
+            } else {
+                LocalDefinition::Guarded
+            };
+            Some((target.clone(), definition))
+        })
         .collect()
 }
 
@@ -1740,10 +1754,9 @@ fn resolve_multi_output_definitions(
     Ok(())
 }
 
-/// A fold's initial slot is dead when a whole assignment reaches every
-/// permitted read. Allocate it for branch writes as well as direct writes.
-/// This storage never grants definedness. Reads are proved on their own
-/// paths before this assignment becomes a source definition.
+/// Dead entry storage never grants definedness. A local whose whole writes
+/// dominate all reads needs no placeholder. Seeding it would make the
+/// conditional publish scratch that only one branch observes.
 fn define_whole_assignment(
     assignment: &mut FunctionAssignmentPlan,
     span: Span,
@@ -1751,6 +1764,7 @@ fn define_whole_assignment(
     definitions: &mut FunctionDefinitions,
 ) -> Result<(), ToDaeError> {
     if definitions.folds.is_active()
+        && !context.dominated_locals.contains(assignment.target())
         && !definitions.is_defined(assignment.target())
         && !definitions.has_join_value(assignment.target())
         && assignment.seed.is_none()
