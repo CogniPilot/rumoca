@@ -124,9 +124,12 @@ impl Coordinates {
     /// Exact equality with the unguarded access over every input coordinate.
     /// Compare the stored forms so callers need not build a second relation.
     pub(super) fn is_whole_access(&self, output_rank: usize, input: &[u32]) -> bool {
+        self.guards.is_empty() && self.has_whole_axes(output_rank, input)
+    }
+
+    fn has_whole_axes(&self, output_rank: usize, input: &[u32]) -> bool {
         self.output_rank == output_rank
             && self.free_dimensions.as_ref() == input
-            && self.guards.is_empty()
             && self.subscripts.len() == input.len()
             && self.has_unit_subscripts(output_rank, output_rank + input.len())
     }

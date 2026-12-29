@@ -1,5 +1,8 @@
 //! Checked affine restrictions on the coordinate relation's finite box.
 use super::*;
+use crate::IndexIntervals;
+use std::iter::once;
+use std::ops::RangeInclusive;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(super) struct Guard {
@@ -8,7 +11,61 @@ pub(super) struct Guard {
     pub(super) upper: i64,
 }
 
+impl Guard {
+    /// Shift the guarded interval to the minimum value on this box. Guards
+    /// with the same coefficients then share an origin even when their
+    /// constant terms differ.
+    fn interval(&self, dimensions: &[u32]) -> Option<RangeInclusive<usize>> {
+        let (min, max) = checked_prefix_bounds(&self.form, dimensions)?;
+        let lower = self.lower.max(min);
+        let upper = self.upper.min(max);
+        if lower > upper {
+            return None;
+        }
+        Some(
+            usize::try_from(lower.abs_diff(min)).ok()?
+                ..=usize::try_from(upper.abs_diff(min)).ok()?,
+        )
+    }
+}
+
 impl Coordinates {
+    /// Each assembled cell can carry a separately guarded read of the same
+    /// input. The union is a whole read only if the guards cover the common
+    /// affine image for every output and every free input coordinate.
+    pub(in super::super) fn guards_cover_whole_access<'a>(
+        output: &[u32],
+        input: &[u32],
+        relations: impl Iterator<Item = &'a Self>,
+    ) -> bool {
+        let mut guards = relations.filter_map(|relation| match &*relation.guards {
+            [guard] if relation.has_whole_axes(output.len(), input) => Some(guard),
+            _ => None,
+        });
+        let Some(first) = guards.next() else {
+            return false;
+        };
+        let dimensions = [output, input].concat();
+        let coefficients = &first.form.coeffs;
+        if coefficients.len() != dimensions.len() {
+            return false;
+        }
+        let Some((min, max)) = checked_prefix_bounds(&first.form, &dimensions) else {
+            return false;
+        };
+        // The same scalar index domain must be provable on every target.
+        let Ok(last) = u32::try_from(max.abs_diff(min)) else {
+            return false;
+        };
+        let covered = IndexIntervals::of_intervals(
+            once(first)
+                .chain(guards)
+                .filter(|guard| guard.form.coeffs == *coefficients)
+                .filter_map(|guard| guard.interval(&dimensions)),
+        );
+        covered.intervals().eq(once(0..=last as usize))
+    }
+
     /// Restrict the relation to `lower <= form <= upper`, keeping the guards
     /// canonical: one guard per affine form (bounds intersected) in a fixed
     /// order. Equal coordinate sets then have equal representations, so

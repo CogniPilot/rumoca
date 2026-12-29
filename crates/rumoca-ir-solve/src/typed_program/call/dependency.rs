@@ -465,22 +465,27 @@ fn canonical_summary(
     output: usize,
     dependencies: Vec<SolveCallDependency>,
 ) -> Box<[SolveCallDependency]> {
-    let rank = body.slots()[output].value_type().dimensions().len();
+    let output = body.slots()[output].value_type().dimensions();
     let mut canonical = Dependencies::default();
-    for dependency in dependencies {
-        let complete = dependency
-            .coordinates
-            .as_deref()
-            .is_some_and(|coordinates| {
-                dependency.inputs().all(|leaf| {
-                    coordinates.is_whole_access(rank, body.slots()[leaf].value_type().dimensions())
-                })
+    for group in dependencies.chunk_by(|a, b| a.inputs() == b.inputs()) {
+        let first = &group[0];
+        let complete = first.is_whole_input()
+            || first.inputs().all(|leaf| {
+                let input = body.slots()[leaf].value_type().dimensions();
+                let relations = group.iter().filter_map(|d| d.coordinates.as_deref());
+                relations
+                    .clone()
+                    .any(|r| r.is_whole_access(output.len(), input))
+                    || (group.len() > 1
+                        && Coordinates::guards_cover_whole_access(output, input, relations))
             });
-        canonical.insert(if complete {
-            dependency.widened()
+        if complete {
+            canonical.insert(first.widened());
         } else {
-            dependency
-        });
+            for dependency in group {
+                canonical.insert(dependency.clone());
+            }
+        }
     }
     canonical.finish().into_boxed_slice()
 }
