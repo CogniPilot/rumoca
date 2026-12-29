@@ -177,15 +177,22 @@ __device__ __forceinline__ void peel(float* factor,float* rhs,Column* columns,in
     for(int k=0;k<tail;++k) {
         const auto d=point<RMC_PYRAMID_PIVOT,2>(head[lower(k,k)]);
         head[lower(k,k)]=d[0];
-        scale[k]=d[1];
-        z[k]=mul(z[k],scale[k]);
-        side[k]=mul(side[k],scale[k]);
+        z[k]=mul(z[k],d[1]);
+        side[k]=mul(side[k],d[1]);
+        if constexpr (tail>3) {
+            // Reuse the two unused borders until back substitution. Keeping
+            // lane-indexed copies of larger z/scale arrays forces local loads.
+            if(!lane) {
+                columns[0].extra[k]=z[k];
+                columns[1].extra[k]=d[1];
+            }
+        } else scale[k]=d[1];
         factor[lower(row,k)]=side[k];
         if(!lane) factor[lower(k,k)]=d[0];
         y=dec(side[k],z[k],y);
         #pragma unroll
         for(int i=k+1;i<tail;++i) {
-            const float a=mul(head[lower(i,k)],scale[k]);
+            const float a=mul(head[lower(i,k)],d[1]);
             head[lower(i,k)]=a;
             if(!lane) factor[lower(i,k)]=a;
             side[i]=dec(side[k],a,side[i]);
@@ -257,10 +264,17 @@ __device__ __forceinline__ void peel(float* factor,float* rhs,Column* columns,in
     // Return each leading unknown to its original lane before reverse substitution.
     y=broadcast(y,(lane+32-tail)&31);
     invRow=broadcast(invRow,(lane+32-tail)&31);
-    #pragma unroll
-    for(int i=0;i<tail;++i) if(lane==i) {
-        y=z[i];
-        invRow=scale[i];
+    if constexpr (tail>3) {
+        if(lane<tail) {
+            y=columns[0].extra[lane];
+            invRow=columns[1].extra[lane];
+        }
+    } else {
+        #pragma unroll
+        for(int i=0;i<tail;++i) if(lane==i) {
+            y=z[i];
+            invRow=scale[i];
+        }
     }
     y=afterPublication(y);
     #pragma unroll

@@ -14,7 +14,7 @@ const TICKS: usize = 4;
 const ORDER: usize = Scene::new(true).velocity();
 const TRIANGLE: usize = ORDER * (ORDER + 1) / 2;
 const WORDS: usize = TRIANGLE + ORDER;
-const CASES: usize = 3;
+const CASES: usize = 4;
 const _: () = assert!(ORDER >= 36 && ORDER <= 41);
 
 fn factor_cases() -> [[f32; WORDS]; CASES] {
@@ -35,6 +35,12 @@ fn factor_cases() -> [[f32; WORDS]; CASES] {
     cases[2][lower(ORDER - 2, 31)] = -0.0;
     cases[2][WORDS - 1] = 0.25;
     cases[2][WORDS - 2] = 1.0;
+    // The leading rows cross two column buffers before the reverse sweep.
+    // Distinguish every lane's RHS and vary its exactly representable scale.
+    for i in 0..ORDER {
+        cases[3][lower(i, i)] = [1.0, 4.0, 16.0][i % 3];
+        cases[3][TRIANGLE + i] = (i + 1) as f32;
+    }
     cases
 }
 
@@ -48,6 +54,11 @@ fn check_factor_order(driver: &CudaDriver, module: CUmodule) -> Result<()> {
     let mut expected = actual;
     expected[0][TRIANGLE] = 0.0;
     expected[2][TRIANGLE + 31] = -0.0;
+    for i in 0..ORDER {
+        let diagonal = i * (i + 1) / 2 + i;
+        expected[3][TRIANGLE + i] /= actual[3][diagonal];
+        expected[3][diagonal] = actual[3][diagonal].sqrt();
+    }
     let mut pool = Pool::new(driver, CASES);
     let rows = pool.rows(size_of::<[f32; WORDS]>())?;
     driver.copy_h2d(rows, actual.as_flattened())?;
