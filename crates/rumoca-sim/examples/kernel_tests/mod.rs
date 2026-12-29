@@ -94,6 +94,29 @@ fn half_open_ranges_require_a_proven_predecessor_of_the_lower_bound() {
 }
 
 #[test]
+fn render_only_index_helpers_used_by_the_procedures() {
+    let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    let render = |body| {
+        render_library_functions(&compile(body), &[("transform", "test")], &[], template).unwrap()
+    };
+    let copied = render("b := a;");
+    assert!(!copied.contains("fn element("));
+    assert!(!copied.contains("fn column("));
+    let indexed = render("b := a; b[1] := 1.0;");
+    assert!(indexed.contains("fn element("));
+    assert!(!indexed.contains("fn column("));
+    let matrix = flat(
+        "function transform
+           input Real a[:,:]; output Real result;
+         algorithm result := a[1,1]; end transform;
+         model Probe input Real a[2,2]; Real result = transform(a); end Probe;",
+    );
+    let code = render_library_functions(&matrix, &[("transform", "test")], &[], template).unwrap();
+    assert!(code.contains("fn element("));
+    assert!(code.contains("fn column("));
+}
+
+#[test]
 fn a_non_contiguous_row_cannot_be_passed_as_a_whole_column() {
     let model = flat(
         "function first

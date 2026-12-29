@@ -1,6 +1,7 @@
 {#- Standalone array functions. An array's length is checked once on entry.
     Modelica indices are one-based. For a checked shape, the column-major
     offset of a checked index tuple cannot overflow. -#}
+{%- set indexing = namespace(element=false, column=false) -%}
 {%- macro scalar(t) -%}
 {{ {"Real":"f64", "Boolean":"bool", "Integer":"i64"}[t] }}
 {%- endmacro %}
@@ -45,12 +46,14 @@
 {#- Form a bounded column first. The checked product on entry proves the
     range fits, and the row is now checked against the slice it indexes. -#}
 {%- macro column_range(shape, index, f, functions) -%}
+{%- set indexing.column = true -%}
 column({{ expr(index, f, functions) }}, {{ length(shape[0]) }}, {{ length(shape[1]) }})?
 {%- endmacro %}
 
 {%- macro access(slot, indices, f, functions) -%}
 v{{ slot }}
 {%- if indices %}
+{%- set indexing.element = true -%}
 {%- set shape = f.slots[slot].shape -%}
 {%- if indices|length == 2 -%}
 [{{ column_range(shape, indices[1], f, functions) }}][element({{ expr(indices[0], f, functions) }}, {{ length(shape[0]) }})?]
@@ -277,6 +280,8 @@ pub(crate) struct {{ f.workspace }} {
 {%- endmacro %}
 
 {%- macro procedures(functions) -%}
+{%- set indexing.element = false -%}
+{%- set indexing.column = false -%}
 {%- set printed %}
 {%- for f in functions %}
 {{ procedure(f, functions) }}
@@ -284,16 +289,20 @@ pub(crate) struct {{ f.workspace }} {
 {% endfor %}
 {%- endset %}
 {{ real_extremum_prelude("rust") }}
+{%- if indexing.element or indexing.column %}
 #[inline]
 fn element(index: i64, extent: usize) -> Option<usize> {
     let offset = usize::try_from(index).ok()?.checked_sub(1)?;
     (offset < extent).then_some(offset)
 }
+{%- endif %}
+{%- if indexing.column %}
 
 #[inline]
 fn column(index: i64, rows: usize, columns: usize) -> Option<std::ops::Range<usize>> {
     let first = element(index, columns)? * rows;
     Some(first..first + rows)
 }
+{%- endif %}
 {{ printed }}
 {%- endmacro %}
