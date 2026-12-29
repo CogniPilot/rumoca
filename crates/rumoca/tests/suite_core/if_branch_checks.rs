@@ -297,6 +297,29 @@ fn an_assert_beside_an_assignment_in_an_algorithm_branch_is_checked_in_its_branc
 }
 
 #[test]
+fn a_check_that_reads_an_event_assignment_stays_with_its_guard() {
+    for condition in ["initial()", "sample(0.125, 0.125)"] {
+        let source = format!(
+            r#"
+model EventCheck
+  Integer level(start=-1, fixed=true);
+algorithm
+  if {condition} then
+    level := 1;
+    if level > 0 then
+      assert(false, "saw assigned value");
+    end if;
+  end if;
+end EventCheck;
+"#
+        );
+        let error = simulate_source("EventCheck", &source)
+            .expect_err("the guard sees the assignment in the same event");
+        assert!(error.contains("saw assigned value"), "{condition}: {error}");
+    }
+}
+
+#[test]
 fn a_check_whose_guard_reads_an_algorithm_target_stays_refused() {
     // Splitting a branch's checks from its assignments keeps both copies of
     // the `if` choosing the same branch only while no condition reads a
