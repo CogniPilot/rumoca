@@ -40,6 +40,7 @@ impl Kernel<'_> {
                import MS = Rumoca.DifferentialEquations.MethodSelection;
                import PT = Rumoca.DifferentialEquations.PseudoTransient;
                import L = Rumoca.LinearAlgebra.LU2;
+               import T = Rumoca.LinearAlgebra.Transformations;
                Real x[{width}];
              equation
                der(x) = {right};
@@ -75,6 +76,7 @@ fn session(root: &Path) -> Session {
         "package.mo",
         "LinearAlgebra/package.mo",
         "LinearAlgebra/LU2.mo",
+        "LinearAlgebra/Transformations.mo",
         "DifferentialEquations/package.mo",
         "DifferentialEquations/BackwardDifferences.mo",
         "DifferentialEquations/DenseOutput.mo",
@@ -308,6 +310,13 @@ const EXPONENTIAL_START: &[Entry<'static>] = &[
     ),
 ];
 
+const TRANSFORMATIONS: &[Entry<'static>] = &[
+    ("jacobi_rotation", 3, 2, "T.jacobiRotation(x[1],x[2],x[3])"),
+    ("rotate_pair", 4, 2, "T.rotatePair({x[1],x[2]},{x[3],x[4]})"),
+    ("householder", 2, 2, "T.householder(x[1],x[2])"),
+    ("eliminate", 3, 1, "{T.eliminate(x[1],x[2],x[3])}"),
+];
+
 const LU2: &[Entry<'static>] = &[
     ("factor", 4, 5, "L.factor([x[1], x[2]; x[3], x[4]])"),
     (
@@ -394,6 +403,11 @@ fn regenerate(write: bool) {
                 ),
                 ("shifted_diagonal", 2, 1, "{PT.shiftedDiagonal(x[1],x[2])}"),
             ],
+        ),
+        (
+            "crates/rumoca-eval-solve/src/linalg/kernels.rs",
+            "Rumoca.LinearAlgebra.Transformations",
+            TRANSFORMATIONS,
         ),
         (
             "crates/rumoca-solver/src/sparse_lu/lu2.rs",

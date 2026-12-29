@@ -39,6 +39,10 @@ model LinearAlgebraTests "Generic matrix sizes, success paths, and failure paths
   constant Real B40[40, 2] = {{1.0 / i, (-1.0)^i} for i in 1:40};
   Real factors[5];
   Real pair[2];
+  constant Real rotation[2] = LinearAlgebra.Transformations.jacobiRotation(1, 5, 2);
+  constant Real rowA[2] = LinearAlgebra.Transformations.rotatePair({1, 2}, rotation);
+  constant Real rowB[2] = LinearAlgebra.Transformations.rotatePair({0, 1}, rotation);
+  constant Real axis[2] = LinearAlgebra.Transformations.householder(-3, 25);
   Real residual1;
   Real residual3;
   Real residual5;
@@ -60,6 +64,11 @@ equation
     "Two by two factors must preserve a row exchange for every right hand side");
   assert(not LinearAlgebra.LU2.nonsingular(LinearAlgebra.LU2.factor([1.0, 2.0; 2.0, 4.0])),
     "Two by two factors must reject a zero second pivot");
+  assert(abs(rowA[1]*rowA[2] + rowB[1]*rowB[2]) < tolerance and
+    abs(rotation*rotation - 1) < tolerance, "Jacobi rotation must orthogonalize the columns");
+  assert(axis[1] == -5 and abs(axis[2] - sqrt(80.0)) < tolerance,
+    "The reflection must avoid cancellation at a negative leading entry");
+  assert(LinearAlgebra.Transformations.eliminate(7, 2, 3) == 1, "Pivot update");
   residual1 = Tests.Assertions.spdResidual(A1, B1);
   residual3 = Tests.Assertions.spdResidual(A3, B3);
   residual5 = Tests.Assertions.spdResidual(A5, B5);

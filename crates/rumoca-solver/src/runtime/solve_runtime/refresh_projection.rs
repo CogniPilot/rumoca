@@ -17,7 +17,6 @@ pub(super) use prepared_jacobian::{
 use crate::runtime::projection::{
     ImplicitProjectionModel, ScaledNewtonSystem, per_row_torn_block_sweep,
 };
-use nalgebra::DVector;
 use rumoca_eval_solve::dense_basis::{DenseStageMatrix, DependentConditioning};
 use rumoca_eval_solve::{PreparedTornSweep, TornSweepStatus};
 
@@ -704,7 +703,7 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         &self,
         block_index: usize,
         system: ScaledNewtonSystem<'_>,
-        out: &mut DVector<f64>,
+        out: &mut Vec<f64>,
     ) -> Option<()> {
         let block_index = self.block_indices.get(block_index).copied()?;
         let structure = self
@@ -801,7 +800,7 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         &self,
         block_index: usize,
         system: ScaledNewtonSystem<'_>,
-    ) -> Option<DVector<f64>> {
+    ) -> Option<Vec<f64>> {
         let block_index = self.block_indices.get(block_index).copied()?;
         self.runtime
             .scalar

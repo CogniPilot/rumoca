@@ -11,7 +11,7 @@
 /// Run `work`, which may leave the upper halves of the vector registers in
 /// use, and clear them. The result cannot depend on them: no value crosses a
 /// call in an upper half.
-pub fn with_wide_registers<R>(work: impl FnOnce() -> R) -> R {
+pub(super) fn with_wide_registers<R>(work: impl FnOnce() -> R) -> R {
     let result = work();
     clear_upper_halves();
     result

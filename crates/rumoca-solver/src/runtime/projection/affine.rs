@@ -174,7 +174,7 @@ pub(crate) struct AffineWorkspace {
     linearization: Option<AffineLinearization>,
     replay: Option<AffineReplay>,
     incoming: Vec<f64>,
-    delta: DVector<f64>,
+    delta: Vec<f64>,
     residual: Vec<f64>,
 }
 
@@ -580,7 +580,7 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
         &self,
         y: &mut [f64],
         residual: &mut Vec<f64>,
-        delta: &mut DVector<f64>,
+        delta: &mut Vec<f64>,
     ) -> Result<bool, RuntimeSolveError> {
         self.residual(y, residual)?;
         if !self.solve(residual, delta) {
@@ -637,7 +637,7 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
         )
     }
 
-    fn solve(&self, residual: &[f64], delta: &mut DVector<f64>) -> bool {
+    fn solve(&self, residual: &[f64], delta: &mut Vec<f64>) -> bool {
         // Conditioning belongs to this fixed matrix. Candidate-dependent
         // scales still certify the fresh source residual in `refine`.
         let system = ScaledNewtonSystem {
@@ -649,9 +649,8 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
             tolerance: self.tolerance,
             revision: Some(&self.linearization.revision),
         };
-        let finite = |v: &DVector<f64>| {
-            v.len() == self.block.y_indices.len() && v.iter().all(|x| x.is_finite())
-        };
+        let finite =
+            |v: &[f64]| v.len() == self.block.y_indices.len() && v.iter().all(|x| x.is_finite());
         if self.prefer_torn
             && self
                 .model
@@ -665,7 +664,7 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
         let Some(full) = self
             .model
             .solve_algebraic_newton_delta(self.block_index, system)
-            .filter(finite)
+            .filter(|v| finite(v))
         else {
             super::note_block_fallback(
                 self.model.projection_site(self.block_index),
@@ -692,7 +691,7 @@ impl<M: ImplicitProjectionModel> AffineBlockSystem<'_, M> {
         &self,
         y: &mut [f64],
         residual: &mut Vec<f64>,
-        delta: &mut DVector<f64>,
+        delta: &mut Vec<f64>,
     ) -> Result<bool, RuntimeSolveError> {
         for iteration in 0..ALGEBRAIC_PROJECTION_MAX_ITERS {
             self.residual(y, residual)?;

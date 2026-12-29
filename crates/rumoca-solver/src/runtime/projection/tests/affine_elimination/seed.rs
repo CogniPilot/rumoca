@@ -6,8 +6,10 @@ const SITE: usize = 7;
 /// Build the cycle's sensitivity linearization and solve one right-hand
 /// side, returning the solution, its dense reference, and the site's
 /// `seed_dense` count and call count.
-fn seed_solve(zero_pivots: &[usize]) -> (DVector<f64>, DVector<f64>, u64, u64) {
-    let expected = DVector::from_fn(DIMENSION, |row, _| 1.0 + row as f64 / 8.0);
+fn seed_solve(zero_pivots: &[usize]) -> (Vec<f64>, Vec<f64>, u64, u64) {
+    let expected = (0..DIMENSION)
+        .map(|row| 1.0 + row as f64 / 8.0)
+        .collect::<Vec<_>>();
     let model = CyclicAffine::new(zero_pivots, &expected);
     reset_projection_fallbacks();
     let linearization = SeedBlockLinearization::build(
@@ -23,8 +25,10 @@ fn seed_solve(zero_pivots: &[usize]) -> (DVector<f64>, DVector<f64>, u64, u64) {
         },
     )
     .unwrap();
-    let rhs = DVector::from_fn(DIMENSION, |row, _| (row as f64 * 0.37).sin() + 0.5);
-    let mut solution = DVector::zeros(0);
+    let rhs = (0..DIMENSION)
+        .map(|row| (row as f64 * 0.37).sin() + 0.5)
+        .collect::<Vec<_>>();
+    let mut solution = Vec::<f64>::new();
     assert!(linearization.solve_into(&rhs, &mut solution));
     let reference = model.matrix.clone().lu().solve(&rhs).unwrap();
     let counts = projection_fallbacks()
@@ -40,7 +44,7 @@ fn seed_solve(zero_pivots: &[usize]) -> (DVector<f64>, DVector<f64>, u64, u64) {
     )
 }
 
-fn assert_close(solution: &DVector<f64>, reference: &DVector<f64>) {
+fn assert_close(solution: &[f64], reference: &[f64]) {
     for (actual, expected) in solution.iter().zip(reference.iter()) {
         assert!(
             (actual - expected).abs() <= 1e-12 * expected.abs().max(1.0),
@@ -71,12 +75,12 @@ fn a_declined_torn_sensitivity_solve_is_a_counted_dense_fallback() {
 #[test]
 fn rebinding_a_sensitivity_matrix_rechecks_promotions_and_discards_dense_fallbacks() {
     let mut previous = None;
-    let mut solution = DVector::zeros(0);
+    let mut solution = Vec::<f64>::new();
     reset_projection_fallbacks();
     // The same cycle has an ordinary pivot, a promoted pivot, too many
     // promotions, then a regular torn factor again.
     for count in [0, 1, DIMENSION - 1, 2, 0] {
-        let model = CyclicAffine::new(&(0..count).collect::<Vec<_>>(), &DVector::zeros(DIMENSION));
+        let model = CyclicAffine::new(&(0..count).collect::<Vec<_>>(), &[0.0; DIMENSION]);
         let point = SeedBlockLinearization::rebuild(
             &model,
             (0, Some(SITE)),
@@ -92,7 +96,9 @@ fn rebinding_a_sensitivity_matrix_rechecks_promotions_and_discards_dense_fallbac
         )
         .unwrap();
         for offset in [1.25, -0.5] {
-            let rhs = DVector::from_fn(DIMENSION, |row, _| offset + row as f64 / 16.0);
+            let rhs = (0..DIMENSION)
+                .map(|row| offset + row as f64 / 16.0)
+                .collect::<Vec<_>>();
             let reference = model.matrix.clone().lu().solve(&rhs).unwrap();
             assert!(point.solve_into(&rhs, &mut solution));
             assert_close(&solution, &reference);

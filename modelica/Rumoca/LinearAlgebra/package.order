@@ -6,6 +6,7 @@ quadraticForm
 quadraticFormDerivative
 contractionResidual
 LU2
+Transformations
 factorDense
 solveFactoredDense
 solve

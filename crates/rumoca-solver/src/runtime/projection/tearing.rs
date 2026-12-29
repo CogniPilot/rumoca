@@ -28,7 +28,7 @@
 //! full-coordinate refinement to the block Newton solve, or decline and
 //! restore the incoming point.
 
-use nalgebra::DMatrix;
+use rumoca_eval_solve::linalg::DenseMatrix;
 use rumoca_ir_solve as solve;
 
 use super::converged_correction::Correction;
@@ -404,7 +404,7 @@ fn all_finite(values: &[f64]) -> bool {
 struct ReducedJacobian {
     vanished: bool,
     residual: super::BlockJacobian,
-    recovered: DMatrix<f64>,
+    recovered: DenseMatrix,
 }
 
 /// The reduced residual's Jacobian with respect to the tear variables and the
@@ -515,17 +515,13 @@ fn tangent_reduced_jacobian(
     {
         return None;
     }
-    let residual = DMatrix::from_vec(rows, columns, exact.residual);
-    let vanished = residual
-        .row_iter()
-        .any(|row| row.iter().all(|value| *value == 0.0))
-        || residual
-            .column_iter()
-            .any(|column| column.iter().all(|value| *value == 0.0));
+    let residual = DenseMatrix::from_column_major(rows, columns, exact.residual);
+    let vanished = (0..rows).any(|r| residual.row(r).all(|entry| entry == 0.0))
+        || (0..columns).any(|c| residual.column(c).iter().all(|&entry| entry == 0.0));
     Some(ReducedJacobian {
         vanished,
         residual: super::BlockJacobian::dense(residual),
-        recovered: DMatrix::from_vec(recovered_rows, columns, exact.recovered),
+        recovered: DenseMatrix::from_column_major(recovered_rows, columns, exact.recovered),
     })
 }
 
@@ -600,7 +596,7 @@ fn recovered_correction_converged<M: ImplicitProjectionModel>(
     model: &M,
     base: &TornValues,
     tearing: &solve::BlockTearing,
-    jacobian: &DMatrix<f64>,
+    jacobian: &DenseMatrix,
     delta: &[f64],
     tol: f64,
 ) -> bool {
@@ -609,12 +605,7 @@ fn recovered_correction_converged<M: ImplicitProjectionModel>(
         .iter()
         .enumerate()
         .all(|(row, causal)| {
-            let correction = jacobian
-                .row(row)
-                .iter()
-                .zip(delta)
-                .map(|(a, b)| a * b)
-                .sum();
+            let correction = jacobian.row(row).zip(delta).map(|(a, b)| a * b).sum();
             let scale = model_variable_scale(model, causal.y_index, base.causal(row));
             scaled_correction_converged(&[correction], &[scale], tol)
         })

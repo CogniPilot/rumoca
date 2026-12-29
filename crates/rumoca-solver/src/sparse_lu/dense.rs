@@ -8,7 +8,7 @@ use faer::{
     perm::Perm,
 };
 
-use rumoca_eval_solve::dense_basis::with_wide_registers;
+use super::with_wide_registers;
 
 use super::LuWorkspace;
 

@@ -3,7 +3,6 @@ mod dense;
 mod tests;
 mod torn;
 
-use nalgebra::DVector;
 use rumoca_ir_solve::StructuralPattern;
 
 use super::affine::Revision;
@@ -67,7 +66,7 @@ impl SparseNewtonCache {
         residual: &[f64],
         scales: (&[f64], &[f64]),
         revision: Option<&Revision>,
-        delta: &mut DVector<f64>,
+        delta: &mut Vec<f64>,
     ) -> Option<()> {
         self.torn
             .solve_issued(source, residual, scales, revision, delta)
@@ -89,11 +88,11 @@ impl SparseNewtonCache {
     pub(super) fn solve_dense_scaled(
         &mut self,
         source: &super::BlockJacobian,
-        rhs: &DVector<f64>,
+        rhs: &[f64],
         scales: (&[f64], &[f64]),
         tolerance: f64,
         allow_rank_deficient_fallback: bool,
-    ) -> Option<DVector<f64>> {
+    ) -> Option<Vec<f64>> {
         self.dense.solve(
             source,
             rhs,
@@ -106,11 +105,11 @@ impl SparseNewtonCache {
     pub(super) fn solve_torn_scaled(
         &mut self,
         source: &super::BlockJacobian,
-        rhs: &DVector<f64>,
+        rhs: &[f64],
         scales: (&[f64], &[f64]),
         layout: &rumoca_ir_solve::AffineEliminationLayout,
         revision: Option<&Revision>,
-    ) -> Option<DVector<f64>> {
+    ) -> Option<Vec<f64>> {
         self.torn
             .solve_scaled(source, rhs, scales, layout, revision)
     }
@@ -125,11 +124,11 @@ impl SparseNewtonCache {
     pub(super) fn solve_scaled(
         &mut self,
         source: &super::BlockJacobian,
-        rhs: &DVector<f64>,
+        rhs: &[f64],
         row_scales: &[f64],
         variable_scales: &[f64],
         pattern: &StructuralPattern,
-    ) -> Option<DVector<f64>> {
+    ) -> Option<Vec<f64>> {
         if self
             .system
             .as_ref()
@@ -161,10 +160,10 @@ impl PreparedSparseSystem {
     fn solve_scaled(
         &mut self,
         source: &super::BlockJacobian,
-        rhs: &DVector<f64>,
+        rhs: &[f64],
         row_scales: &[f64],
         variable_scales: &[f64],
-    ) -> Option<DVector<f64>> {
+    ) -> Option<Vec<f64>> {
         self.system.fill(|_, row, column| {
             source[(row, column)] * valid_variable_scale(variable_scales[column])
                 / valid_variable_scale(row_scales[row])
@@ -172,7 +171,7 @@ impl PreparedSparseSystem {
         if !self.system.refactor_if_changed() {
             return None;
         }
-        let mut solution = rhs.clone();
+        let mut solution = rhs.to_vec();
         if !self.system.solve_in_place(solution.as_mut_slice()) {
             return None;
         }

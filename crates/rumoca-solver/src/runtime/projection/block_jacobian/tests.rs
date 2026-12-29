@@ -48,8 +48,8 @@ fn compact_storage_reads_and_multiplies_as_its_dense_form() {
         0.0,
         "an entry outside the pattern reads zero"
     );
-    let vector = DVector::from_vec(vec![1.0, -2.0, 0.25]);
-    assert_eq!(compact.mul_vector(&vector), &dense * &vector);
+    let vector = vec![1.0, -2.0, 0.25];
+    assert_eq!(compact.mul_vector(&vector), dense.mul_vector(&vector));
     compact.clear();
     assert!(compact.storage_mut().iter().all(|&value| value == 0.0));
     assert!(compact.is_stored_in(&layout()));

@@ -2,12 +2,7 @@
 
 #[cfg(test)]
 mod tests;
-mod wide_registers;
-
-pub use wide_registers::with_wide_registers;
-
-use nalgebra::{DMatrix, DVector};
-
+use crate::linalg::{DenseMatrix, ThinSvd, dot, leading_pivot, norm, qr_pivots, subtract_multiple};
 use crate::typed_program::ROUNDING_UNIT;
 
 /// Half the digits of `Binary64` (2⁻²⁶). A row or a column this small beside
@@ -53,7 +48,7 @@ pub struct DependentConditioning {
 
 /// Finite numerical payload, materialized only at the evaluation boundary.
 pub struct DenseStageMatrix {
-    values: DMatrix<f64>,
+    values: DenseMatrix,
     /// The factor each row is raised by in the correction and in the choice of
     /// columns: a power of two, and one for every row but a proven low one.
     raised: Vec<f64>,
@@ -71,7 +66,7 @@ impl DenseStageMatrix {
             return Err(DenseBasisError::NonFinite);
         }
         Ok(Self {
-            values: DMatrix::from_row_slice(rows, columns, values),
+            values: DenseMatrix::from_row_slice(rows, columns, values),
             raised: vec![1.0; rows],
             shares: vec![1.0; columns],
         })
@@ -83,11 +78,9 @@ impl DenseStageMatrix {
     /// [`Self::weigh`] tells them apart.
     pub fn has_low_lines(&self) -> bool {
         let whole = largest_column(&self.values);
-        self.values.row_iter().any(|row| is_low(row.amax(), whole))
-            || self
-                .values
-                .column_iter()
-                .any(|column| is_low(column.norm(), whole))
+        (0..self.values.nrows()).any(|row| is_low(largest_in_row(&self.values, row), whole))
+            || (0..self.values.ncols())
+                .any(|column| is_low(norm(self.values.column(column)), whole))
     }
 
     /// Judge each low row and each low column by its own size instead of the
@@ -104,21 +97,26 @@ impl DenseStageMatrix {
         if errors.len() != rows * columns {
             return Err(DenseBasisError::Shape);
         }
-        let mut units = DMatrix::from_row_slice(rows, columns, errors) / ROUNDING_UNIT;
+        let mut units = DenseMatrix::from_fn(rows, columns, |r, c| {
+            errors[r * columns + c] / ROUNDING_UNIT
+        });
         let whole = largest_column(&self.values);
         for row in 0..rows {
-            let size = self.values.row(row).amax();
-            let own = size.max(units.row(row).amax());
+            let size = largest_in_row(&self.values, row);
+            let own = size.max(largest_in_row(&units, row));
             if is_low(size, whole) && own < whole {
                 self.raised[row] = (whole / own).log2().floor().exp2();
-                units.row_mut(row).scale_mut(self.raised[row]);
+                units
+                    .as_mut_slice()
+                    .chunks_exact_mut(rows)
+                    .for_each(|column| column[row] *= self.raised[row]);
             }
         }
         let weighed = self.raised_values();
         let whole = largest_column(&weighed);
         for (column, share) in self.shares.iter_mut().enumerate() {
-            let size = weighed.column(column).norm();
-            let own = size.max(units.column(column).norm());
+            let size = norm(weighed.column(column));
+            let own = size.max(norm(units.column(column)));
             if is_low(size, whole) && own < whole {
                 *share = (own / whole).log2().ceil().exp2();
             }
@@ -127,12 +125,10 @@ impl DenseStageMatrix {
     }
 
     /// The matrix with its low rows raised.
-    fn raised_values(&self) -> DMatrix<f64> {
-        let mut values = self.values.clone();
-        for (mut row, factor) in values.row_iter_mut().zip(&self.raised) {
-            row *= *factor;
-        }
-        values
+    fn raised_values(&self) -> DenseMatrix {
+        DenseMatrix::from_fn(self.values.nrows(), self.values.ncols(), |row, column| {
+            self.values[(row, column)] * self.raised[row]
+        })
     }
 
     /// Minimum-norm linear correction. Singular trial points are permitted here;
@@ -150,13 +146,18 @@ impl DenseStageMatrix {
         let weighed = residual
             .iter()
             .zip(&self.raised)
-            .map(|(residual, factor)| residual * factor)
+            .map(|(residual, factor)| -residual * factor)
             .collect::<Vec<_>>();
-        let step = minimum_norm_solve(&self.raised_values(), &weighed)?;
+        let svd = ThinSvd::new(self.raised_values()).ok_or(DenseBasisError::Decomposition)?;
+        let largest = svd.singular_values().iter().copied().fold(0., f64::max);
+        let least = threshold(&self.values, largest);
+        let step = svd
+            .solve(&weighed, least)
+            .ok_or(DenseBasisError::Decomposition)?;
         if !step.iter().all(|x| x.is_finite()) {
             return Err(DenseBasisError::NonFinite);
         }
-        Ok(step.as_slice().to_vec())
+        Ok(step)
     }
 
     /// The columns left independent once a regular dependent basis is chosen
@@ -226,15 +227,11 @@ impl DenseStageMatrix {
                 return Err(DenseBasisError::Shape);
             }
         }
-        let stage_scale = self.values.clone().col_piv_qr().r()[(0, 0)].abs();
-        let block = DMatrix::from_fn(self.values.nrows(), dependent.len(), |r, c| {
+        let stage_scale = leading_pivot(&self.values);
+        let block = DenseMatrix::from_fn(self.values.nrows(), dependent.len(), |r, c| {
             self.values[(r, dependent[c])]
         });
-        let pivots = block.nrows().min(block.ncols());
-        let block_r = block.col_piv_qr().r();
-        let smallest = (0..pivots)
-            .map(|index| block_r[(index, index)].abs())
-            .fold(f64::INFINITY, f64::min);
+        let smallest = qr_pivots(block).into_iter().fold(f64::INFINITY, f64::min);
         let rcond = if stage_scale > 0.0 && smallest.is_finite() {
             smallest / stage_scale
         } else {
@@ -248,61 +245,24 @@ impl DenseStageMatrix {
 }
 
 /// The norm of the largest column.
-fn largest_column(values: &DMatrix<f64>) -> f64 {
-    values.column_iter().map(|c| c.norm()).fold(0.0, f64::max)
+fn largest_column(values: &DenseMatrix) -> f64 {
+    (0..values.ncols())
+        .map(|c| norm(values.column(c)))
+        .fold(0.0, f64::max)
+}
+
+fn largest_in_row(values: &DenseMatrix, row: usize) -> f64 {
+    values.row(row).map(f64::abs).fold(0.0, f64::max)
 }
 
 /// What counts as zero in a matrix of the shape of `values` and size `scale`.
-fn threshold(values: &DMatrix<f64>, scale: f64) -> f64 {
+fn threshold(values: &DenseMatrix, scale: f64) -> f64 {
     values.nrows().max(values.ncols()) as f64 * f64::EPSILON * scale
-}
-
-/// `-pinv(A) * residual` from a thin SVD, truncating singular values at or
-/// below [`threshold`] of the largest. faer runs sequentially here
-/// (no parallel backend is enabled), so the result is deterministic.
-#[cfg(kani)]
-fn minimum_norm_solve(
-    values: &DMatrix<f64>,
-    residual: &[f64],
-) -> Result<DVector<f64>, DenseBasisError> {
-    // Kani cannot build faer (global assembly in pulp); the proof build
-    // keeps the nalgebra pseudo-inverse this step replaced.
-    let svd = nalgebra::linalg::SVD::try_new(values.clone(), true, true, f64::EPSILON, 4096)
-        .ok_or(DenseBasisError::Decomposition)?;
-    let least = threshold(values, svd.singular_values.amax());
-    svd.solve(&(-DVector::from_column_slice(residual)), least)
-        .map_err(|_| DenseBasisError::Decomposition)
-}
-
-#[cfg(not(kani))]
-fn minimum_norm_solve(
-    values: &DMatrix<f64>,
-    residual: &[f64],
-) -> Result<DVector<f64>, DenseBasisError> {
-    let (rows, columns) = values.shape();
-    let matrix = faer::Mat::<f64>::from_fn(rows, columns, |r, c| values[(r, c)]);
-    let svd =
-        with_wide_registers(|| matrix.thin_svd()).map_err(|_| DenseBasisError::Decomposition)?;
-    let (u, s, v) = (svd.U(), svd.S().column_vector(), svd.V());
-    let largest = (0..s.nrows()).map(|k| s[k].abs()).fold(0.0, f64::max);
-    let least = threshold(values, largest);
-    let mut step = DVector::zeros(columns);
-    for k in 0..s.nrows() {
-        if s[k] <= least {
-            continue;
-        }
-        let projection: f64 = (0..rows).map(|r| u[(r, k)] * -residual[r]).sum();
-        let weight = projection / s[k];
-        for c in 0..columns {
-            step[c] += v[(c, k)] * weight;
-        }
-    }
-    Ok(step)
 }
 
 /// One way of telling a nonzero column remainder from rounding.
 struct Ranking {
-    values: DMatrix<f64>,
+    values: DenseMatrix,
     /// What a remainder of each column has to exceed.
     limits: Vec<f64>,
     /// The size each column is brought to in the final rank check.
@@ -311,13 +271,13 @@ struct Ranking {
 
 impl Ranking {
     /// Every column is held to the size of the whole matrix.
-    fn by_whole(values: DMatrix<f64>) -> Self {
+    fn by_whole(values: DenseMatrix) -> Self {
         let shares = vec![1.0; values.ncols()];
         Self::by_shares(values, &shares)
     }
 
     /// Every column is held to its share of that size.
-    fn by_shares(values: DMatrix<f64>, shares: &[f64]) -> Self {
+    fn by_shares(values: DenseMatrix, shares: &[f64]) -> Self {
         let whole = threshold(&values, largest_column(&values));
         Self {
             limits: shares.iter().map(|share| whole * share).collect(),
@@ -363,7 +323,7 @@ impl Ranking {
     }
 
     fn remainder(&self, column: usize, basis: &Basis) -> Remainder {
-        Remainder::of(self.values.column(column).into_owned()).against(basis)
+        Remainder::of(self.values.column(column).to_vec()).against(basis)
     }
 
     fn choose_group(
@@ -381,7 +341,7 @@ impl Ranking {
             })
             .map(|(column, _)| {
                 let vector = self.remainder(column, basis);
-                (column, vector.vector.norm(), vector)
+                (column, norm(&vector.vector), vector)
             })
             .collect::<Vec<_>>();
         while chosen.len() < self.values.nrows() {
@@ -413,12 +373,13 @@ impl Ranking {
         }
         let mut chosen = chosen.to_vec();
         chosen.sort_unstable();
-        let block = DMatrix::from_fn(self.values.nrows(), chosen.len(), |r, c| {
+        let block = DenseMatrix::from_fn(self.values.nrows(), chosen.len(), |r, c| {
             self.values[(r, chosen[c])] / self.shares[chosen[c]]
         });
-        let least = |r: &DMatrix<f64>| threshold(&block, r[(0, 0)].abs());
-        let r = block.clone().col_piv_qr().r();
-        (0..chosen.len()).all(|index| r[(index, index)].abs() > least(&r))
+        let relative = threshold(&block, 1.0);
+        let pivots = qr_pivots(block);
+        let least = relative * pivots[0];
+        pivots.len() == chosen.len() && pivots.iter().all(|&pivot| pivot > least)
     }
 }
 
@@ -454,7 +415,7 @@ fn largest_remainder(remaining: &[(usize, f64, Remainder)], limits: &[f64]) -> O
 struct Support(Vec<u64>);
 
 impl Support {
-    fn of(vector: &DVector<f64>) -> Self {
+    fn of(vector: &[f64]) -> Self {
         let mut words = vec![0; vector.len().div_ceil(64)];
         for (row, value) in vector.iter().enumerate() {
             if *value != 0. {
@@ -478,12 +439,12 @@ impl Support {
 /// An orthonormal basis with each direction's support.
 #[derive(Default)]
 struct Basis {
-    directions: Vec<DVector<f64>>,
+    directions: Vec<Vec<f64>>,
     supports: Vec<Support>,
 }
 
 impl Basis {
-    fn last(&self) -> (&DVector<f64>, &Support) {
+    fn last(&self) -> (&[f64], &Support) {
         (
             self.directions.last().expect("appended basis direction"),
             self.supports.last().expect("appended basis support"),
@@ -491,15 +452,16 @@ impl Basis {
     }
 
     /// Append the direction of `vector`, unless it is within `limit` of zero.
-    fn append(&mut self, vector: Remainder, limit: f64) -> Result<bool, DenseBasisError> {
-        let norm = vector.vector.norm();
+    fn append(&mut self, mut vector: Remainder, limit: f64) -> Result<bool, DenseBasisError> {
+        let norm = norm(&vector.vector);
         if !norm.is_finite() {
             return Err(DenseBasisError::NonFinite);
         }
         if norm <= limit {
             return Ok(false);
         }
-        self.directions.push(vector.vector / norm);
+        vector.vector.iter_mut().for_each(|entry| *entry /= norm);
+        self.directions.push(vector.vector);
         self.supports.push(vector.support);
         Ok(true)
     }
@@ -507,12 +469,12 @@ impl Basis {
 
 /// A vector being orthogonalized, with its support.
 struct Remainder {
-    vector: DVector<f64>,
+    vector: Vec<f64>,
     support: Support,
 }
 
 impl Remainder {
-    fn of(vector: DVector<f64>) -> Self {
+    fn of(vector: Vec<f64>) -> Self {
         let support = Support::of(&vector);
         Self { vector, support }
     }
@@ -528,21 +490,21 @@ impl Remainder {
     }
 
     /// Remove `direction` twice, refreshing `norm` when the vector can change.
-    fn subtract_direction(&mut self, direction: &DVector<f64>, support: &Support, norm: &mut f64) {
+    fn subtract_direction(&mut self, direction: &[f64], support: &Support, length: &mut f64) {
         if self.project_out(direction, support) {
             self.project_out(direction, support);
-            *norm = self.vector.norm();
+            *length = norm(&self.vector);
         }
     }
 
     /// One Gram-Schmidt step against `direction`, skipped when the supports
     /// are disjoint, where the dot product is exactly zero.
-    fn project_out(&mut self, direction: &DVector<f64>, support: &Support) -> bool {
+    fn project_out(&mut self, direction: &[f64], support: &Support) -> bool {
         if !self.support.meets(support) {
             return false;
         }
-        self.vector
-            .axpy(-direction.dot(&self.vector), direction, 1.);
+        let coefficient = dot(direction, &self.vector);
+        subtract_multiple(&mut self.vector, coefficient, direction);
         self.support.absorb(support);
         true
     }

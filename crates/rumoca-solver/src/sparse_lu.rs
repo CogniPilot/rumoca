@@ -11,11 +11,12 @@ mod iteration;
 #[rustfmt::skip]
 mod lu2;
 mod one_matrix;
+mod wide_registers;
 use dense::DenseLu;
 pub use iteration::SparseIterationLu;
 pub(crate) use one_matrix::OneMatrixLu;
 
-use rumoca_eval_solve::dense_basis::with_wide_registers;
+use wide_registers::with_wide_registers;
 
 use faer::{
     Conj, MatMut, Par,

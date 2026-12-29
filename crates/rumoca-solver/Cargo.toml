@@ -23,7 +23,6 @@ rumoca-eval-solve = { workspace = true }
 rumoca-ir-solve = { workspace = true }
 rumoca-exec-wasm = { workspace = true, optional = true }
 rustc-hash = { workspace = true }
-nalgebra = "0.34"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["unbounded_depth"] }
 thiserror = { workspace = true }

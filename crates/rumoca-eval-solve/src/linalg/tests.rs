@@ -1,0 +1,88 @@
+use super::*;
+
+#[test]
+fn column_major_storage_and_row_input_have_the_same_coordinates() {
+    let a = DenseMatrix::from_row_slice(2, 3, &[1., 2., 3., 4., 5., 6.]);
+    assert_eq!(a.as_slice(), &[1., 4., 2., 5., 3., 6.]);
+    assert_eq!(a.column(1), &[2., 5.]);
+    assert_eq!(a.row(1).collect::<Vec<_>>(), [4., 5., 6.]);
+}
+
+#[test]
+fn pivoted_lu_replaces_a_rejected_factor_without_reusing_it() {
+    let matrix = DenseMatrix::from_row_slice(3, 3, &[0., 2., 0., 0., 0., 3., 1., 4., 2.]);
+    let mut factor = matrix.clone().lu();
+    assert_eq!(factor.solve(&[4., 9., 15.]).unwrap(), [1., 2., 3.]);
+    for bad in [[0.; 9], [f64::NAN; 9], [f64::INFINITY; 9]] {
+        assert!(!factor.refactor(&bad));
+        let mut rhs = [4., 9., 15.];
+        assert!(!factor.solve_mut(&mut rhs));
+        assert_eq!(rhs, [4., 9., 15.]);
+        assert!(factor.refactor(matrix.as_slice()));
+        assert_eq!(factor.solve(&[4., 9., 15.]).unwrap(), [1., 2., 3.]);
+    }
+    assert!(!factor.solve_mut(&mut [1.0, 2.0]));
+}
+
+#[test]
+fn dependent_rows_with_a_null_column_after_rotations_converge() {
+    // The first equation is repeated at twice the scale. A late rotation
+    // used to alternate the sign of a single subnormal entry forever.
+    let a = DenseMatrix::from_row_slice(3, 3, &[0., -2., -2., -2., -2., -2., 0., -4., -4.]);
+    let solved = a.least_squares(&[1., 2., 2.], 1e-14).unwrap();
+    for (&entry, expected) in solved.iter().zip([-0.5, -0.25, -0.25]) {
+        assert!((entry - expected).abs() < 1e-13);
+    }
+}
+
+#[test]
+fn thin_svd_keeps_the_callers_strict_singular_threshold() {
+    let matrix = DenseMatrix::from_row_slice(2, 2, &[0., 0.125, 2., 0.]);
+    let svd = ThinSvd::new(matrix).unwrap();
+    assert_eq!(svd.solve(&[1., 4.], 0.125).unwrap(), [2., 0.]);
+    assert_eq!(
+        svd.solve(&[1., 4.], 0.125_f64.next_down()).unwrap(),
+        [2., 8.]
+    );
+    assert!(svd.solve(&[1.], 0.).is_none());
+    assert!(svd.solve(&[1., 4.], f64::NAN).is_none());
+}
+
+#[test]
+fn singular_diagnostics_recover_both_null_directions() {
+    let a = DenseMatrix::from_row_slice(2, 3, &[1., 2., 3., 1., 2., 3.]);
+    let svd = ThinSvd::new(a.clone()).unwrap();
+    let (left, right) = svd.weakest_directions().unwrap();
+    for column in 0..3 {
+        assert!(dot(&left, a.column(column)).abs() < 1e-12);
+    }
+    for row in 0..2 {
+        assert!(
+            a.row(row)
+                .zip(&right)
+                .map(|(x, y)| x * y)
+                .sum::<f64>()
+                .abs()
+                < 1e-12
+        );
+    }
+    for vector in [left, right] {
+        assert!((norm(&vector) - 1.).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn tall_and_wide_solutions_survive_uniform_scaling() {
+    for scale in [1.0e-240, 1., 1.0e240] {
+        let coefficients = [3., 4., 0., -4., 3., 0.].map(|x| x * scale);
+        let a = DenseMatrix::from_row_slice(2, 3, &coefficients);
+        let at = DenseMatrix::from_column_major(3, 2, coefficients.to_vec());
+        let wide = a.least_squares(&[5. * scale, 10. * scale], 0.).unwrap();
+        let tall = at
+            .least_squares(&[-5. * scale, 10. * scale, 9. * scale], 0.)
+            .unwrap();
+        for (actual, expected) in wide.iter().chain(&tall).zip([-1., 2., 0., 1., 2.]) {
+            assert!((actual - expected).abs() < 1e-12);
+        }
+    }
+}

@@ -1,4 +1,4 @@
-use nalgebra::{DMatrix, DVector, Dyn, LU};
+use rumoca_eval_solve::linalg::{DenseLu, DenseMatrix};
 use rumoca_eval_solve::projection_policy::torn_promotion_capacity;
 use rumoca_ir_solve as solve;
 
@@ -38,14 +38,14 @@ impl TornDirections {
 
     pub(in crate::runtime::projection) fn solve_into(
         &mut self,
-        rhs: &DVector<f64>,
-        solution: &mut DVector<f64>,
+        rhs: &[f64],
+        solution: &mut Vec<f64>,
     ) -> bool {
         if rhs.len() != self.unit.len() || !self.system.solve_in_place(rhs) {
             return false;
         }
         if solution.len() == rhs.len() {
-            solution.copy_from(&self.system.work);
+            solution.copy_from_slice(&self.system.work);
         } else {
             *solution = self.system.work.clone();
         }
@@ -60,7 +60,7 @@ pub(super) struct TornNewtonCache {
     /// construction from its admitted layout (see [`Self::issued`]).
     issued: bool,
     /// The scaled right-hand side of an issued solve.
-    rhs: DVector<f64>,
+    rhs: Vec<f64>,
 }
 
 impl TornNewtonCache {
@@ -71,7 +71,7 @@ impl TornNewtonCache {
         let system = TornSystem::new(layout);
         Self {
             issued: system.is_some(),
-            rhs: DVector::zeros(layout.pattern().rows() as usize),
+            rhs: vec![0.0; layout.pattern().rows() as usize],
             system,
         }
     }
@@ -90,7 +90,7 @@ impl TornNewtonCache {
         residual: &[f64],
         (row_scales, variable_scales): (&[f64], &[f64]),
         revision: Option<&Revision>,
-        delta: &mut DVector<f64>,
+        delta: &mut Vec<f64>,
     ) -> Option<()> {
         let Self {
             system,
@@ -106,22 +106,16 @@ impl TornNewtonCache {
                 && variable_scales.len() == n
         });
         system.update(source, (row_scales, variable_scales), revision);
-        for ((rhs, &value), &scale) in rhs
-            .as_mut_slice()
-            .iter_mut()
-            .zip(residual)
-            .zip(&system.row_scales)
-        {
+        for ((rhs, &value), &scale) in rhs.iter_mut().zip(residual).zip(&system.row_scales) {
             *rhs = -value / scale;
         }
         if !system.solve_in_place(rhs) {
             return None;
         }
         if delta.len() != system.work.len() {
-            *delta = DVector::zeros(system.work.len());
+            *delta = vec![0.0; system.work.len()];
         }
         for ((out, &value), &scale) in delta
-            .as_mut_slice()
             .iter_mut()
             .zip(system.work.as_slice())
             .zip(&system.variable_scales)
@@ -134,11 +128,11 @@ impl TornNewtonCache {
     pub(super) fn solve_scaled(
         &mut self,
         source: &super::super::BlockJacobian,
-        rhs: &DVector<f64>,
+        rhs: &[f64],
         (row_scales, variable_scales): (&[f64], &[f64]),
         layout: &solve::AffineEliminationLayout,
         revision: Option<&Revision>,
-    ) -> Option<DVector<f64>> {
+    ) -> Option<Vec<f64>> {
         let n = layout.pattern().rows() as usize;
         if source.shape() != (n, n)
             || rhs.len() != n
@@ -241,8 +235,8 @@ struct TornSystem {
     factor: Factor,
     /// One recovery accumulator per tear column.
     accumulator: Box<[f64]>,
-    work: DVector<f64>,
-    reduced_rhs: DVector<f64>,
+    work: Vec<f64>,
+    reduced_rhs: Vec<f64>,
 }
 
 #[derive(Clone, Default)]
@@ -260,12 +254,12 @@ enum Factor {
 #[derive(Clone)]
 enum ReducedFactor {
     Pivot(f64),
-    Lu(LU<f64, Dyn, Dyn>),
+    Lu(DenseLu),
 }
 
 impl ReducedFactor {
     /// The factor of `reduced` when it is invertible.
-    fn of(reduced: DMatrix<f64>) -> Option<Self> {
+    fn of(reduced: DenseMatrix) -> Option<Self> {
         if reduced.shape() == (1, 1) {
             let pivot = reduced[(0, 0)];
             return (pivot != 0.0).then_some(Self::Pivot(pivot));
@@ -274,7 +268,7 @@ impl ReducedFactor {
         factor.is_invertible().then_some(Self::Lu(factor))
     }
 
-    fn solve_mut(&self, rhs: &mut DVector<f64>) -> bool {
+    fn solve_mut(&self, rhs: &mut [f64]) -> bool {
         match self {
             Self::Pivot(pivot) => {
                 rhs[0] /= *pivot;
@@ -330,8 +324,8 @@ impl TornSystem {
             tear_columns: Vec::with_capacity(capacity),
             factor: Factor::Unfactored,
             accumulator: vec![0.0; capacity].into_boxed_slice(),
-            work: DVector::zeros(n),
-            reduced_rhs: DVector::zeros(layout.tears().len()),
+            work: vec![0.0; n],
+            reduced_rhs: vec![0.0; layout.tears().len()],
         })
     }
 
@@ -539,7 +533,7 @@ impl TornSystem {
             self.eliminated_guards.copy_from_slice(&self.guarded);
         }
         let k = self.tear_columns.len();
-        let mut reduced = DMatrix::from_element(k, k, -0.0);
+        let mut reduced = DenseMatrix::filled(k, k, -0.0);
         for (row, &source) in self.residual_rows.iter().enumerate() {
             for (&dependency, &value) in self
                 .layout
@@ -554,7 +548,7 @@ impl TornSystem {
             return None;
         }
         if self.reduced_rhs.len() != k {
-            self.reduced_rhs = DVector::zeros(k);
+            self.reduced_rhs = vec![0.0; k];
         }
         ReducedFactor::of(reduced)
     }
@@ -696,7 +690,7 @@ impl TornSystem {
     /// Add `value` times `dependency`'s recovery row to row `row` of `reduced`.
     fn add_recovered(
         &self,
-        reduced: &mut DMatrix<f64>,
+        reduced: &mut DenseMatrix,
         row: usize,
         (dependency, value): (usize, f64),
     ) {
@@ -732,12 +726,12 @@ impl TornSystem {
         value / pivot
     }
 
-    fn solve(&mut self, rhs: &DVector<f64>) -> Option<DVector<f64>> {
+    fn solve(&mut self, rhs: &[f64]) -> Option<Vec<f64>> {
         self.solve_in_place(rhs).then(|| self.work.clone())
     }
 
     /// [`Self::solve`] into `work`: whether every coordinate is finite.
-    fn solve_in_place(&mut self, rhs: &DVector<f64>) -> bool {
+    fn solve_in_place(&mut self, rhs: &[f64]) -> bool {
         let Factor::Ready(factor) = &self.factor else {
             return false;
         };
@@ -776,7 +770,7 @@ impl TornSystem {
         for (&target, &value) in self.tear_columns.iter().zip(self.reduced_rhs.iter()) {
             self.work[target] = value;
         }
-        self.work.as_slice().iter().all(|value| value.is_finite())
+        self.work.iter().all(|value| value.is_finite())
     }
 }
 
@@ -818,7 +812,7 @@ impl TornSystem {
 #[cfg(test)]
 mod tests {
     use super::ReducedFactor;
-    use nalgebra::{DMatrix, DVector};
+    use rumoca_eval_solve::linalg::DenseMatrix;
 
     /// The pivot of a one-tear system solves bit for bit as the LU it
     /// replaces, and refuses exactly the matrices the LU does.
@@ -831,17 +825,17 @@ mod tests {
             (6.02e23, -1.0e-30),
             (-7.0, -0.0),
         ] {
-            let matrix = DMatrix::from_element(1, 1, entry);
+            let matrix = DenseMatrix::filled(1, 1, entry);
             let Some(factor @ ReducedFactor::Pivot(_)) = ReducedFactor::of(matrix.clone()) else {
                 panic!("a nonzero 1x1 entry is its own pivot");
             };
-            let mut pivoted = DVector::from_element(1, rhs);
+            let mut pivoted = vec![rhs; 1];
             let mut factored = pivoted.clone();
             assert!(factor.solve_mut(&mut pivoted));
             assert!(matrix.lu().solve_mut(&mut factored));
             assert_eq!(pivoted[0].to_bits(), factored[0].to_bits());
         }
-        let singular = DMatrix::from_element(1, 1, 0.0);
+        let singular = DenseMatrix::filled(1, 1, 0.0);
         assert!(!singular.clone().lu().is_invertible());
         assert!(ReducedFactor::of(singular).is_none());
     }

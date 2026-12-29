@@ -54,16 +54,6 @@ fn dependent_columns_must_be_independent_and_all_inputs_finite() {
     ));
 }
 
-/// The nalgebra SVD pseudo-inverse step the faer thin SVD replaced, with the
-/// same relative truncation.
-fn nalgebra_reference(matrix: &DenseStageMatrix, residual: &[f64]) -> DVector<f64> {
-    let svd = nalgebra::linalg::SVD::try_new(matrix.values.clone(), true, true, f64::EPSILON, 4096)
-        .expect("reference SVD converges");
-    let threshold = threshold(&matrix.values, svd.singular_values.amax());
-    svd.solve(&(-DVector::from_column_slice(residual)), threshold)
-        .expect("reference solve")
-}
-
 /// A deterministic dense stage with a rank deficiency: its last two rows
 /// are combinations of the others.
 fn deficient_stage() -> (DenseStageMatrix, Vec<f64>) {
@@ -86,28 +76,50 @@ fn deficient_stage() -> (DenseStageMatrix, Vec<f64>) {
 }
 
 #[test]
-fn thin_svd_correction_matches_the_nalgebra_pseudo_inverse_and_repeats_exactly() {
+fn thin_svd_correction_matches_exact_minimum_norm_steps_and_repeats() {
+    // For the last matrix A = BC, C is the first five rows and B adds
+    // the two dependent rows. Evaluate -Cᵀ(CCᵀ)⁻¹(BᵀB)⁻¹Bᵀr over rationals.
     let fixtures = [
         (
-            DenseStageMatrix::new(2, 3, &[1., 1., 0., 2., 2., 0.]).unwrap(),
-            vec![2., 4.],
+            (
+                DenseStageMatrix::new(2, 3, &[1., 1., 0., 2., 2., 0.]).unwrap(),
+                vec![2., 4.],
+            ),
+            vec![-1., -1., 0.],
         ),
         (
-            DenseStageMatrix::new(2, 4, &[1., 100., 1., 0., 0., 0., 0., 1.]).unwrap(),
-            vec![1., -3.],
+            (
+                DenseStageMatrix::new(2, 4, &[1., 100., 1., 0., 0., 0., 0., 1.]).unwrap(),
+                vec![1., -3.],
+            ),
+            vec![-1. / 10002., -100. / 10002., -1. / 10002., 3.],
         ),
         (
-            DenseStageMatrix::new(2, 3, &[1., 2., 0., 0., 0., 1.]).unwrap(),
-            vec![0.5, 2.],
+            (
+                DenseStageMatrix::new(2, 3, &[1., 2., 0., 0., 0., 1.]).unwrap(),
+                vec![0.5, 2.],
+            ),
+            vec![-0.1, -0.2, -2.],
         ),
-        deficient_stage(),
+        (
+            deficient_stage(),
+            vec![
+                -74041849. / 410239170.,
+                3650003. / 68373195.,
+                2353267. / 45582130.,
+                25338523. / 546985560.,
+                7328713. / 410239170.,
+                -25800383. / 91164260.,
+                44493491. / 410239170.,
+                169271921. / 1640956680.,
+                10214267. / 136746390.,
+            ],
+        ),
     ];
-    for (matrix, residual) in &fixtures {
+    for ((matrix, residual), reference) in &fixtures {
         let step = matrix.correction(residual).unwrap();
-        let reference = nalgebra_reference(matrix, residual);
-        // Both are the minimum-norm least-squares solution on the same
-        // numerical range; they agree to roundoff scaled by the step.
-        let scale = reference.amax().max(1.0);
+        assert_eq!(step.len(), reference.len());
+        let scale = reference.iter().copied().map(f64::abs).fold(1.0, f64::max);
         for (value, expected) in step.iter().zip(reference.iter()) {
             assert!(
                 (value - expected).abs() <= 1e-10 * scale,
@@ -159,23 +171,23 @@ fn pivoting_refreshes_only_the_columns_a_direction_meets() {
 #[test]
 fn a_remainder_support_grows_with_each_direction_it_meets() {
     let half = std::f64::consts::FRAC_1_SQRT_2;
-    let directions = [
-        DVector::from_vec(vec![half, half, 0.]),
-        DVector::from_vec(vec![0., half, half]),
-    ];
+    let directions = [vec![half, half, 0.], vec![0., half, half]];
     let basis = Basis {
-        supports: directions.iter().map(Support::of).collect(),
+        supports: directions.iter().map(|x| Support::of(x)).collect(),
         directions: directions.to_vec(),
     };
-    let start = DVector::from_vec(vec![1., 0., 0.]);
+    let start = vec![1., 0., 0.];
     let mut plain = start.clone();
     for _ in 0..2 {
         for direction in &directions {
-            plain.axpy(-direction.dot(&plain), direction, 1.);
+            let weight = dot(direction, &plain);
+            for (entry, x) in plain.iter_mut().zip(direction) {
+                *entry -= weight * x;
+            }
         }
     }
     let skipping = Remainder::of(start).against(&basis);
-    let bits = |vector: &DVector<f64>| vector.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+    let bits = |vector: &[f64]| vector.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
     assert_eq!(bits(&skipping.vector), bits(&plain));
     assert!(plain[2] != 0., "d2 changed the remainder");
     for (row, value) in plain.iter().enumerate() {
