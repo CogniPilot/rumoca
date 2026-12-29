@@ -278,10 +278,7 @@ impl<'dae, 'facts, 'sources> AffineMap<'dae, 'facts, 'sources> {
             tested.extend_from_slice(&anchors);
         }
         (!anchors.contains(&self.variable)).then(|| {
-            if self
-                .facts
-                .expression_is_zero(self.view, expression, context)
-            {
+            if self.sources.expression_is_zero(expression, context) {
                 TensorExpression::Zero(
                     self.view
                         .expression(expression)

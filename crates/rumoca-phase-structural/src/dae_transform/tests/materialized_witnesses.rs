@@ -73,18 +73,23 @@ fn a_resumed_table_reproves_exactly_the_witnesses_that_read_a_changed_slot() {
     });
 }
 
-/// The algebraic `a[k-1]` that the definition `a[k-1] + a[k-1]` reads.
-fn linked_algebraic(view: dae::DaeView<'_>, definition: u32) -> u32 {
+/// The algebraic `a[k-1]` that the next definition reads.
+fn predecessor(view: dae::DaeView<'_>, definition: u32) -> dae::ExprId<'_> {
     let definition = view.expression_id(definition as usize).unwrap();
     let dae::ExpressionOperation::Binary { lhs, .. } =
         view.expression(definition).unwrap().operation()
     else {
-        panic!("a chained definition is a sum");
+        panic!("a chained definition is binary");
     };
+    lhs
+}
+
+fn linked_algebraic(view: dae::DaeView<'_>, definition: u32) -> u32 {
+    let lhs = predecessor(view, definition);
     let dae::ExpressionOperation::Coordinate(dae::CoordinateView::Algebraic(algebraic)) =
         view.expression(lhs).unwrap().operation()
     else {
-        panic!("a chained definition sums its predecessor");
+        panic!("a chained definition reads its predecessor");
     };
     algebraic.index()
 }
@@ -129,10 +134,22 @@ fn definition_chain() -> (dae::Dae, Vec<u32>) {
         CHAIN,
         dae::BinaryOperator::Add,
         "Real x; Real a[n]; equation a[1] = x + x; a[k] = a[k-1] + a[k-1];",
+        Seed::State,
     )
 }
 
-fn chain(length: usize, operator: dae::BinaryOperator, text: &str) -> (dae::Dae, Vec<u32>) {
+enum Seed {
+    State,
+    Zero,
+    ZeroCycle,
+}
+
+fn chain(
+    length: usize,
+    operator: dae::BinaryOperator,
+    text: &str,
+    seed: Seed,
+) -> (dae::Dae, Vec<u32>) {
     let mut sources = SourceMap::new();
     let source = sources.add("materialized_witnesses.mo", text);
     let at = source_provenance(source, text, text);
@@ -150,18 +167,24 @@ fn chain(length: usize, operator: dae::BinaryOperator, text: &str) -> (dae::Dae,
             .collect::<Result<Vec<_>, _>>()?;
         let rows = model.expressions(|e| {
             let mut rows = Vec::new();
-            for k in 0..length {
-                let operand = match k {
-                    0 => dae::CoordinateInput::State(x),
-                    _ => dae::CoordinateInput::Algebraic(links[k - 1]),
-                };
+            let mut operand = match seed {
+                Seed::ZeroCycle => dae::CoordinateInput::Algebraic(links[1]),
+                _ => dae::CoordinateInput::State(x),
+            };
+            let mut first_rhs = match seed {
+                Seed::State => None,
+                _ => Some(e.at(at).literal(dae::DaeLiteral::Real(0.0))?),
+            };
+            for link in links {
                 let lhs = e.at(at).coordinate(operand)?;
-                let rhs = e.at(at).coordinate(operand)?;
+                let rhs = match first_rhs.take() {
+                    Some(zero) => zero,
+                    None => e.at(at).coordinate(operand)?,
+                };
                 let value = e.at(at).binary(operator, lhs, rhs)?;
                 roots.push(value.index());
-                let link = e
-                    .at(at)
-                    .coordinate(dae::CoordinateInput::Algebraic(links[k]))?;
+                operand = dae::CoordinateInput::Algebraic(link);
+                let link = e.at(at).coordinate(operand)?;
                 rows.push(
                     e.at(at)
                         .binary(dae::BinaryOperator::Subtract, link, value)?,
@@ -181,13 +204,94 @@ fn chain(length: usize, operator: dae::BinaryOperator, text: &str) -> (dae::Dae,
 }
 
 #[test]
-fn index_reduction_shares_value_proofs_across_lifted_definitions() {
-    const LENGTH: usize = 10;
-    let (model, _) = chain(
-        LENGTH,
+fn a_zero_product_records_its_transitive_reads_even_without_state_anchors() {
+    let (model, roots) = chain(
+        6,
+        dae::BinaryOperator::Multiply,
+        "Real x; Real a[n]; equation a[1] = x * 0; a[k] = a[k-1] * a[k-1];",
+        Seed::Zero,
+    );
+    model.inspect(|view| {
+        let mut facts = constraints::DifferentiationFacts::collect(view);
+        let mut table = constraints::MaterializedAnchors::new(&facts);
+        let root = view.expression_id(roots[5] as usize).unwrap();
+        let (states, reads) = table.state_anchors_with_reads(view, root, &Default::default());
+        assert_eq!(states, Some(vec![]));
+        let carried = table.into_carried();
+        // Removing the first definition takes away the only proof of zero.
+        let first = linked_algebraic(view, roots[1]);
+        assert!(facts.algebraic_definitions[first as usize].take().is_some());
+        let (mut resumed, valid) =
+            constraints::MaterializedAnchors::resume(&facts, carried, |read| {
+                read == constraints::FactRead::Algebraic(first)
+            });
+        assert!(!valid.holds(&reads));
+        assert_eq!(facts.materialized_state_anchors(view, roots[5]), None);
+        assert_eq!(resumed.state_anchors(view, roots[5]), None);
+    });
+}
+
+#[test]
+fn a_cycle_cut_cannot_hide_a_zero_witness_found_in_the_other_factor() {
+    let (model, roots) = chain(
+        3,
+        dae::BinaryOperator::Multiply,
+        "Real a[3]; equation a[1] = a[2] * 0; a[k] = a[k-1] * a[k-1];",
+        Seed::ZeroCycle,
+    );
+    model.inspect(|view| {
+        let facts = constraints::DifferentiationFacts::collect(view);
+        for order in [[1, 2], [2, 1]] {
+            let mut table = constraints::MaterializedAnchors::new(&facts);
+            for k in order {
+                let variable = predecessor(view, roots[k]);
+                assert!(facts.expression_is_zero(view, variable, &Default::default()));
+                assert!(table.expression_is_zero(view, variable, &Default::default()));
+            }
+        }
+    });
+}
+
+fn product_chain(length: usize) -> (dae::Dae, Vec<u32>) {
+    chain(
+        length,
         dae::BinaryOperator::Multiply,
         "Real x; Real a[n]; equation a[1] = x * x; a[k] = a[k-1] * a[k-1];",
-    );
+        Seed::State,
+    )
+}
+
+#[test]
+fn shared_zero_tests_follow_a_product_chain_once_and_resume_from_the_changed_link() {
+    const N: usize = 10;
+    let (model, roots) = product_chain(N);
+    model.inspect(|view| {
+        let facts = constraints::DifferentiationFacts::collect(view);
+        let changed = linked_algebraic(view, roots[4]);
+        let mut table = constraints::MaterializedAnchors::new(&facts);
+        let check = |table: &mut constraints::MaterializedAnchors<'_>, expected| {
+            constraints::ZERO_PROOFS.set(0);
+            for &root in roots.iter().rev() {
+                assert_eq!(table.state_anchors(view, root), Some(vec![0]));
+            }
+            assert_eq!(constraints::ZERO_PROOFS.get(), expected);
+        };
+        check(&mut table, N - 1);
+        let (mut resumed, _) =
+            constraints::MaterializedAnchors::resume(&facts, table.into_carried(), |read| {
+                read == constraints::FactRead::Algebraic(changed)
+            });
+        check(&mut resumed, N - 4);
+        let (mut same, _) =
+            constraints::MaterializedAnchors::resume(&facts, resumed.into_carried(), |_| false);
+        check(&mut same, 0);
+    });
+}
+
+#[test]
+fn index_reduction_shares_value_proofs_across_lifted_definitions() {
+    const LENGTH: usize = 10;
+    let (model, _) = product_chain(LENGTH);
     model.inspect(|view| {
         let facts = constraints::DifferentiationFacts::collect(view);
         let before = constraints::witness_proofs();

@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use super::super::builtin_profiles::is_materializable_builtin;
 use super::{
-    DifferentiationFacts, FactSlots, FunctionCallContext, Visit, VisitMarks, expression_is_zero_in,
+    DifferentiationFacts, FactSlots, FunctionCallContext, Visit, VisitMarks,
     has_invariant_subscripts, is_differentiable_binary, projected_element,
 };
 use rumoca_ir_dae as dae;
 
 mod recording;
+mod zero;
 
 pub(in crate::dae_transform) use recording::FactRead;
 use recording::{ProofReads, RecordingFacts};
@@ -19,10 +20,10 @@ use recording::{ProofReads, RecordingFacts};
 ///
 /// Every route the materialization walk follows from a coordinate is fixed by
 /// the facts: an algebraic takes its auxiliary block, its component
-/// definition, its zero pin, or its value definition, in that order, and every
-/// operand list is a conjunction. Whether a coordinate's value materializes,
-/// and from which states, is therefore a property of the facts alone and never
-/// of the root that reached it: it fails exactly when its dependency closure is
+/// definition, its zero pin, or its value definition, in that order. Once
+/// exact zeros are discharged, every operand list is a conjunction. Whether a
+/// value materializes, and from which states, depends on the facts alone, never
+/// on the root that reached it. It fails exactly when its dependency closure is
 /// cyclic or reaches a non-materializable leaf. Each algebraic value and state
 /// derivative is proved once here and every later root reuses that witness, so
 /// proving many roots over shared definition chains costs one walk of each
@@ -34,10 +35,14 @@ use recording::{ProofReads, RecordingFacts};
 pub(in crate::dae_transform) struct MaterializedAnchors<'facts> {
     facts: RecordingFacts<'facts>,
     witnesses: rustc_hash::FxHashMap<WitnessKey, Witness>,
+    /// A zero test may still succeed through another factor after a cycle
+    /// cut. Only the outer query can settle failures after the cut.
+    after_zero_cut: Option<Vec<WitnessKey>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum WitnessKey {
+    Zero(u32),
     Algebraic(u32),
     Derivative(u32),
 }
@@ -45,9 +50,9 @@ enum WitnessKey {
 enum Witness {
     /// On the current proof path; reaching it again closes a cycle.
     InProgress,
-    Failed(Arc<ProofReads>),
+    Failed(Box<ProofReads>),
     /// The sorted, deduplicated states the value materializes from.
-    Proved(Arc<[u32]>, Arc<ProofReads>),
+    Proved(Box<[u32]>, Box<ProofReads>),
 }
 
 impl<'facts> MaterializedAnchors<'facts> {
@@ -55,6 +60,7 @@ impl<'facts> MaterializedAnchors<'facts> {
         Self {
             facts: RecordingFacts::new(facts),
             witnesses: rustc_hash::FxHashMap::default(),
+            after_zero_cut: None,
         }
     }
 
@@ -143,6 +149,7 @@ impl<'facts> MaterializedAnchors<'facts> {
         let table = Self {
             facts: RecordingFacts::new(facts),
             witnesses,
+            after_zero_cut: None,
         };
         (table, ResumedRoots { tainted, changed })
     }
@@ -187,22 +194,31 @@ impl<'facts> MaterializedAnchors<'facts> {
                 states.extend_from_slice(proved);
                 return true;
             }
+            Some(Witness::InProgress) if matches!(key, WitnessKey::Zero(_)) => {
+                self.after_zero_cut.get_or_insert_default();
+                return false;
+            }
             Some(Witness::Failed(_) | Witness::InProgress) => return false,
             None => {}
         }
         #[cfg(test)]
-        WITNESS_PROOFS.with(|count| count.set(count.get() + 1));
+        if !matches!(key, WitnessKey::Zero(_)) {
+            WITNESS_PROOFS.with(|count| count.set(count.get() + 1));
+        }
         self.witnesses.insert(key, Witness::InProgress);
         let mut proved = Vec::new();
         self.facts.open();
         let materializable = prove(self, &mut VisitMarks::default(), &mut proved);
-        let reads = Arc::new(self.facts.close());
+        let reads = Box::new(self.facts.close());
         let witness = if materializable {
             proved.sort_unstable();
             proved.dedup();
             states.extend_from_slice(&proved);
             Witness::Proved(proved.into(), reads)
         } else {
+            if let Some(provisional) = &mut self.after_zero_cut {
+                provisional.push(key);
+            }
             Witness::Failed(reads)
         };
         self.witnesses.insert(key, witness);
@@ -321,7 +337,7 @@ fn can_materialize_holonomic_value_in_context<'dae>(
     // both checks of one holonomic proof read the expression through the same
     // predicate, so a product with a zero factor never asks for its other
     // factor's value (`i * 0` needs no anchor for `i`).
-    if expression_is_zero_in(&anchors.facts, view, expression, context) {
+    if anchors.expression_is_zero(view, expression, context) {
         return true;
     }
     let index = expression.index() as usize;
