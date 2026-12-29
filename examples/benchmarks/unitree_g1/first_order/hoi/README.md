@@ -586,6 +586,13 @@ indices and the extra time for forcing each layer to the opposite choice
 while reoptimizing the rest. A projected plan still needs a live allocation
 check and an independent measurement, especially near a memory limit.
 
+In a test at 4,608 learners with a joined span of two, five memory
+limits from 18,150 to 21,100 MiB and a 32 MiB reserve selected masks
+493, 173, 33, 13 and 1 in order of increasing capacity. The predictions
+overestimated the eight warmed update durations by 2.46% to 3.22%.
+All nine non-timing rows in each validation probe agreed with the
+full-retention control. These checks cover the measured actor and widths.
+
 ### End-to-end carry measurements
 
 The following training runs used the same task, seed 0, horizon 64, 600
@@ -604,6 +611,9 @@ the reference evaluator on all six saved averaged actors.
 | NablaPO on NablaEngine, async allocator | 2,560 | 995.318 | 98,767 | 255 | 256 |
 | Compact state, per-root factors and ordered contact folds | 2,560 | 666.863 | 147,412 | 256 | 255 |
 | Compact state and per-root factors | 4,096 | 952.869 | 165,066 | 255 | 252 |
+| Compact replay frame and checked actor input slice | 4,096 | 891.373 | 176,454 | 255 | 252 |
+| Joined reverse pairs | 4,736 | 937.827 | 193,919 | 254 | 254 |
+| Separate reverse stages | 4,736 | 847.100 | 214,688 | 254 | 254 |
 
 The narrower pass keeps only the latent columns required by the decoder
 during fitting. The regression still consumes the entire primal input for
@@ -681,6 +691,60 @@ The compact 2,048 and 4,096 runs used the per-root factors and task
 layout available at `1d886e796`. The 2,560 run also used the ordered
 contact reduction in `ba7ebf34b`. These runs
 predate the smaller replay frame and checked actor input slice.
+
+### Compare reverse implementations at a fixed width
+
+The 4,736-learner runs used the same compact state, contact capacity
+of 40, cached products, checked input slice and actor architecture.
+Each processed 181,862,400 learner transitions. Running the dual and
+gradient stages separately saved 90.727 s over joining two reverse
+steps, a **10.7%** increase in throughput. All 600 rows agreed exactly
+after excluding the duration and rate columns. All six intermediate
+averaged actors, the final averaged actor, actor and critic agreed
+byte for byte. The final averaged actor SHA-256 was
+`32c03334acdafd22e12bd57779decfe5fc0949ed50c5eb78e12b36b5a896ede0`.
+
+The reference evaluator scored 0, 0, 20, 255, 254 and 254 successes out
+of 256. The first checkpoint above 90% was written at 565.723 s for
+the separate stages. The final full-clip return was 0.96486, with
+23.9 mm mean box position error. The **2.17×** rate compares the best
+tested widths on this RTX 3090, 4,736 for Rumoca and 2,560 for NablaPO.
+It does not predict the ratio of times to a successful policy. These
+are single seed measurements. The two 4,736-learner runs used
+separate builds with `max_span = 4` and `max_span = 0` respectively.
+
+For new measurements use the carry deployment with `include_split = true`
+to time both implementations from the same build. The following example
+uses the uninstrumented whole-update clock. Choose widths that fit the
+available device memory. Use a fresh directory for every probe.
+
+```bash
+mkdir "$out/reverse-prices"
+for n in 4096 4608 4736; do
+  for span in 0 2; do
+    train_carry "$out/reverse-prices/n$n-s$span" "$n" --probe-updates 9 \
+      --record-execution --checkpoint-span "$span" --cache-products --checked-input-slice
+  done
+done
+cargo xtask compute schedule --input "$out/reverse-prices" --measured-only \
+  --memory-mib 22846 --reserve-mib 128 --worlds auto --output "$out/reverse.toml"
+cargo xtask verify cuda-g1-train "$out/selected" --execution-plan "$out/reverse.toml" \
+  --physics "$out/adjoint/carry.cubin" --task "$out/clip" --fit "$out/regression/fit.cubin" \
+  --targets "$out/projection/targets.cubin" --cublas "$CUBLAS" --updates 600 --seed 0 --batch 16384
+```
+
+The original split-only search timed eight warmed updates at each width.
+It selected 4,736 learners with a measured process footprint of
+23,358,078,976 bytes and estimated 221,810 learner steps/s. The full loop
+averaged 215,291 steps/s before logging and exports. Reserve memory for
+the desktop, any viewer and unrelated GPU jobs before choosing a width.
+
+A separate calibration of a single module containing both implementations
+reproduced the corresponding full runs' first nine non-timing rows at
+2,560 and 4,736 learners. The split implementation delivered 187,869
+and 224,307 learner steps/s, respectively. A joined span of two delivered
+176,662 and 207,644. At 4,736 learners, spans one and four delivered
+210,415 and 206,542. These figures exclude the first update and exports.
 
 ### Reuse and validate the generated modules
 

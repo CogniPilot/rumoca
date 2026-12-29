@@ -327,7 +327,7 @@ __device__ __forceinline__ void loadSample(Sample& x,const Sample& initial,
     if(lane<3) x.com[lane]=initial.com[lane];
     __syncwarp();
 }
-{% if not reverse_plan.max_span or reverse_plan.timings %}
+{% if not reverse_plan.max_span or reverse_plan.timings or reverse_plan.include_split|default(false) %}
 extern "C" __global__ void __launch_bounds__(32)
 {{ model_name }}_saved_dual(const Sample* inputs,SavedStep* const* slot,
                            const Seed* seeds,Dual* duals,Gradient* gradients,int* status,

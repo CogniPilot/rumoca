@@ -77,10 +77,16 @@ impl Layout {
         {
             return Err(format!("incompatible interval layout {words:?}").into());
         }
+        let present = |name| driver.has_function(module, &scene.symbol(name));
+        let kernels = pullback::Kernels::checked(
+            present("saved_dual")?,
+            present("saved_gradient")?,
+            present("saved_pullback")?,
+        )?;
         Ok(Self {
             dual: words[6],
             exchange: words[7],
-            pullback: pullback::plan(&words[8..], worlds, ticks)?,
+            pullback: pullback::plan(&words[8..], worlds, ticks, kernels)?,
         })
     }
 }

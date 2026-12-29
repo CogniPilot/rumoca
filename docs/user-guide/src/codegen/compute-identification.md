@@ -367,8 +367,14 @@ the observation pullback, dispatch and learner from this comparison.
 Check the end-to-end training rate separately.
 
 For calibration, omit `timings` and set `max_span` to the width to test.
-A zero width uses separate stages. A positive width joins that many steps
-at a time and shortens the final span as needed. The optional
+A zero width uses separate stages. A positive width normally joins
+that many steps at a time and shortens the final span as needed.
+Set `include_split = true` with a positive width to emit both
+implementations for calibration. The G1 trainer checks the exported
+kernels before graph capture and uses separate stages for an unpriced
+batch when both implementations are available. Pass `--checkpoint-span 0`
+or a legal positive span to time each choice on the same module.
+The optional
 `separate_contacts` setting keeps contact code in a device function
 within the gradient kernel. Hold it fixed while comparing spans.
 See `examples/benchmarks/unitree_g1/first_order/tracking.md` for the

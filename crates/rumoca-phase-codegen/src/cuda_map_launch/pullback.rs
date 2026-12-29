@@ -13,9 +13,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CudaPullback {
-    /// Zero uses separate stages. Without timings, try the requested
-    /// span directly, shortening the last invocation if needed.
+    /// Largest joined interval. Zero emits only the two separate stages.
     pub max_span: u32,
+    /// Keep the separate stages for calibration before timing data is available.
+    pub include_split: bool,
     /// Optional residency ceiling for joined invocations, independent
     /// of the forward stages. Zero uses the compiled kernel's occupancy.
     pub max_blocks_per_sm: u32,
@@ -45,6 +46,7 @@ impl CudaPullback {
             ));
         }
         if self.max_span == 0
+            && !self.include_split
             && self.timings.is_empty()
             && !self.separate_contacts
             && !self.parallel_directions
@@ -89,6 +91,7 @@ mod tests {
             }),
             pullback: CudaPullback {
                 max_span: 4,
+                include_split: false,
                 max_blocks_per_sm: 0,
                 separate_contacts: true,
                 parallel_directions: false,
@@ -103,6 +106,18 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn unpriced_split_and_joined_launches_require_warp_ownership() {
+        let mut config = launch(&[]);
+        config.pullback.include_split = true;
+        assert!(config.validate().is_ok());
+        config.pair = None;
+        assert!(config.validate().is_err());
+        let mut config = CudaMapLaunch::default();
+        config.pullback.include_split = true;
+        assert!(config.validate().is_err());
     }
 
     #[test]
