@@ -6,6 +6,12 @@ fn element(index: i64, extent: usize) -> Option<usize> {
     (offset < extent).then_some(offset)
 }
 
+#[inline]
+fn column(index: i64, rows: usize, columns: usize) -> Option<std::ops::Range<usize>> {
+    let first = element(index, columns)? * rows;
+    Some(first..first + rows)
+}
+
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
 fn operation_0(
@@ -69,15 +75,16 @@ pub(crate) fn array_reduce_augmented(
     v4 = i64::try_from(d1).ok()?;
     v2 = (v3 > v4);
     if v2 {
-        for v9 in 1i64..=v4 {
+        for offset in 0i64..v4 {
+            let v9 = offset + 1i64;
             v5 = v9;
-            v6 = v0[element(v9, d0)? + element(v9, d1)? * d0];
+            v6 = v0[column(v9, d0, d1)?][element(v9, d0)?];
             for v10 in v9..=v4 {
-                if (!operation_0(v0[element(v9, d0)? + element(v10, d1)? * d0])?) {
+                if (!operation_0(v0[column(v10, d0, d1)?][element(v9, d0)?])?) {
                     v2 = false;
-                } else if operation_1(v0[element(v9, d0)? + element(v10, d1)? * d0], v6, true)? {
+                } else if operation_1(v0[column(v10, d0, d1)?][element(v9, d0)?], v6, true)? {
                     v5 = v10;
-                    v6 = v0[element(v9, d0)? + element(v10, d1)? * d0];
+                    v6 = v0[column(v10, d0, d1)?][element(v9, d0)?];
                 }
             }
             if ((!v2) || (v6 == f64::from_bits(0))) {
@@ -85,27 +92,31 @@ pub(crate) fn array_reduce_augmented(
                 break;
             }
             if (v5 != v9) {
-                for v11 in 1i64..=v3 {
-                    v7 = v0[element(v11, d0)? + element(v9, d1)? * d0];
-                    v0[element(v11, d0)? + element(v9, d1)? * d0] = v0[element(v11, d0)? + element(v5, d1)? * d0];
-                    v0[element(v11, d0)? + element(v5, d1)? * d0] = v7;
+                for offset in 0i64..v3 {
+                    let v11 = offset + 1i64;
+                    v7 = v0[column(v9, d0, d1)?][element(v11, d0)?];
+                    v0[column(v9, d0, d1)?][element(v11, d0)?] = v0[column(v5, d0, d1)?][element(v11, d0)?];
+                    v0[column(v5, d0, d1)?][element(v11, d0)?] = v7;
                 }
             }
             for v12 in v9..=v3 {
-                v0[element(v12, d0)? + element(v9, d1)? * d0] = operation_2(v0[element(v12, d0)? + element(v9, d1)? * d0], v6)?;
+                v0[column(v9, d0, d1)?][element(v12, d0)?] = operation_2(v0[column(v9, d0, d1)?][element(v12, d0)?], v6)?;
             }
-            for v13 in 1i64..=v4 {
+            for offset in 0i64..v4 {
+                let v13 = offset + 1i64;
                 if (v13 != v9) {
-                    v8 = v0[element(v9, d0)? + element(v13, d1)? * d0];
+                    v8 = v0[column(v13, d0, d1)?][element(v9, d0)?];
                     for v14 in v9..=v3 {
-                        v0[element(v14, d0)? + element(v13, d1)? * d0] = operation_3(v0[element(v14, d0)? + element(v13, d1)? * d0], v8, v0[element(v14, d0)? + element(v9, d1)? * d0])?;
+                        v0[column(v13, d0, d1)?][element(v14, d0)?] = operation_3(v0[column(v13, d0, d1)?][element(v14, d0)?], v8, v0[column(v9, d0, d1)?][element(v14, d0)?])?;
                     }
                 }
             }
         }
-        for v15 in 1i64..=v4 {
-            for v16 in (v4).checked_add(1i64)?..=v3 {
-                if (!operation_0(v0[element(v16, d0)? + element(v15, d1)? * d0])?) {
+        for offset in 0i64..v4 {
+            let v15 = offset + 1i64;
+            for offset in ((v4).checked_add(1i64)?).checked_sub(1i64)?..v3 {
+                let v16 = offset + 1i64;
+                if (!operation_0(v0[column(v15, d0, d1)?][element(v16, d0)?])?) {
                     v2 = false;
                 }
             }

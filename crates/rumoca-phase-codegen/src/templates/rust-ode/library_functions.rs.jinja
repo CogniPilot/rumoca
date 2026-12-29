@@ -21,11 +21,21 @@
 {{ length(shape[0]) }}{% for axis in shape[1:] %}.checked_mul({{ length(axis) }})?{% endfor %}
 {%- endmacro %}
 
+{#- Form a bounded column first. The checked product on entry proves the
+    range fits, and the row is now checked against the slice it indexes. -#}
+{%- macro column_range(shape, index, f, functions) -%}
+column({{ expr(index, f, functions) }}, {{ length(shape[0]) }}, {{ length(shape[1]) }})?
+{%- endmacro %}
+
 {%- macro access(slot, indices, f, functions) -%}
 v{{ slot }}
 {%- if indices %}
 {%- set shape = f.slots[slot].shape -%}
+{%- if indices|length == 2 -%}
+[{{ column_range(shape, indices[1], f, functions) }}][element({{ expr(indices[0], f, functions) }}, {{ length(shape[0]) }})?]
+{%- else -%}
 [{% for arg in indices %}{% if not loop.first %} + {% endif %}element({{ expr(arg, f, functions) }}, {{ length(shape[loop.index0]) }})?{% for axis in shape[:loop.index0] %} * {{ length(axis) }}{% endfor %}{% endfor %}]
+{%- endif %}
 {%- endif %}
 {%- endmacro %}
 
@@ -59,10 +69,8 @@ v{{ slot }}
 {%- macro column(v, f, functions) -%}
 {%- set s = f.slots[v.op.slot] -%}
 {%- set rows = length(s.shape[0]) -%}
-{%- set col = expr(v.op.index, f, functions) -%}
-{ let first = element({{ col }}, {{ length(s.shape[1]) }})? * {{ rows }};
-{%- set slice = "&v" ~ v.op.slot ~ "[first..first + " ~ rows ~ "]" -%}
-{% if s.shape[0].Fixed is defined %} <[{{ scalar(s.scalar) }}; {{ rows }}]>::try_from({{ slice }}).ok()?{% else %} {{ slice }}{% endif %} }
+{%- set slice = "&v" ~ v.op.slot ~ "[" ~ column_range(s.shape, v.op.index, f, functions) ~ "]" -%}
+{% if s.shape[0].Fixed is defined %}<[{{ scalar(s.scalar) }}; {{ rows }}]>::try_from({{ slice }}).ok()?{% else %}{{ slice }}{% endif %}
 {%- endmacro %}
 
 {%- macro actual_shape(axes) -%}
@@ -127,6 +135,28 @@ v{{ slot }}.as_mut_slice()
 {%- for slot in call.buffers %}{{ buffer(slot, f) }}{{ ", " if not loop.last else "" }}{% endfor %})?;
 {%- endmacro %}
 
+{#- A positive literal or a checked addition of a positive constant always
+    has a predecessor. Start there and keep the upper bound as the exclusive
+    end. The last iteration can bind i64::MAX. A general range may start at
+    i64::MIN, so it keeps both inclusive endpoints. -#}
+{%- macro iteration(s, f, functions, indent) -%}
+{%- set low = s.end if s.descending else s.start -%}
+{%- set high = s.start if s.descending else s.end -%}
+{%- set first = expr(low, f, functions) -%}
+{%- set last = expr(high, f, functions) -%}
+{%- if low.op.kind == "Integer" and low.op.value > 0 %}
+{%- set offset = (low.op.value - 1) ~ "i64" %}
+{%- elif low.op.kind == "Binary" and low.op.operator == "Add" and low.op.right.op.kind == "Integer" and low.op.right.op.value > 0 %}
+{%- set offset = "(" ~ first ~ ").checked_sub(1i64)?" %}
+{%- endif %}
+{%- if offset is defined %}
+{{ indent }}for offset in {% if s.descending %}({{ offset }}..{{ last }}).rev(){% else %}{{ offset }}..{{ last }}{% endif %} {
+{{ indent }}    let v{{ s.binder }} = offset + 1i64;
+{%- else %}
+{{ indent }}for v{{ s.binder }} in {% if s.descending %}({{ first }}..={{ last }}).rev(){% else %}{{ first }}..={{ last }}{% endif %} {
+{%- endif %}
+{%- endmacro %}
+
 {%- macro steps(body, f, functions, indent="    ") -%}
 {%- for s in body %}
 {%- if s.kind == "Invoke" %}
@@ -145,9 +175,7 @@ v{{ slot }}.as_mut_slice()
 {%- elif s.kind == "Break" %}
 {{ indent }}break;
 {%- elif s.kind == "For" %}
-{%- set start = expr(s.start, f, functions) %}
-{%- set end = expr(s.end, f, functions) %}
-{{ indent }}for v{{ s.binder }} in {% if s.descending %}({{ end }}..={{ start }}).rev(){% else %}{{ start }}..={{ end }}{% endif %} { {{- steps(s.body, f, functions, indent ~ "    ") }}
+{{- iteration(s, f, functions, indent) }}{{ steps(s.body, f, functions, indent ~ "    ") }}
 {{ indent }}}
 {%- elif s.kind == "If" %}
 {{ indent }}{% for branch in s.branches %}{{ " else " if not loop.first else "" }}if {{ expr(branch.condition, f, functions) }} { {{- steps(branch.body, f, functions, indent ~ "    ") }}
@@ -236,6 +264,12 @@ pub(crate) struct {{ f.workspace }} {
 fn element(index: i64, extent: usize) -> Option<usize> {
     let offset = usize::try_from(index).ok()?.checked_sub(1)?;
     (offset < extent).then_some(offset)
+}
+
+#[inline]
+fn column(index: i64, rows: usize, columns: usize) -> Option<std::ops::Range<usize>> {
+    let first = element(index, columns)? * rows;
+    Some(first..first + rows)
 }
 {{ printed }}
 {%- endmacro %}

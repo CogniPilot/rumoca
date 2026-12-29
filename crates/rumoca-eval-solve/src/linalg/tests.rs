@@ -41,6 +41,26 @@ fn column_procedures_refuse_inconsistent_shapes_before_writing() {
 }
 
 #[test]
+fn generated_column_views_check_each_axis_and_preserve_empty_iterations() {
+    let data = [1., 2., 3., 4., 5., 6.];
+    for col in [i64::MIN, -1, 0, 4, i64::MAX] {
+        assert_eq!(
+            arrays::array_direction((2, 3), &data, col, &mut [0.; 2]),
+            None
+        );
+    }
+    let mut last = [0.; 2];
+    arrays::array_direction((2, 3), &data, 3, &mut last).unwrap();
+    assert_eq!(last, [5., 6.]);
+    assert_eq!(
+        arrays::array_multiply((0, 2), &[], &[1., 2.], &mut []),
+        Some(())
+    );
+    arrays::array_multiply((2, 0), &[], &[], &mut last).unwrap();
+    assert_eq!(last, [0.; 2]);
+}
+
+#[test]
 fn generated_column_lu_refuses_bad_lengths_and_out_of_bounds_pivots() {
     assert_eq!(arrays::array_factor(usize::MAX, &mut [], &mut []), None);
     assert_eq!(arrays::array_factor(2, &mut [0.; 3], &mut [0; 2]), None);
