@@ -1,8 +1,7 @@
 //! Dense numerical workspaces shared by basis selection and linked projection.
 //! The model supplies shape, sparsity, rank policy and any scaling.
 
-// SPEC_0021: Exception - generated statements retain Modelica control flow,
-// explicit assignments and fully parenthesized expression trees.
+// SPEC_0021: Exception - generated statements retain Modelica control flow, explicit assignments and fully parenthesized expression trees.
 #[allow(clippy::excessive_nesting, clippy::assign_op_pattern, clippy::double_parens)]
 #[rustfmt::skip]
 pub(crate) mod arrays;
@@ -138,12 +137,6 @@ pub(crate) fn qr_pivots(mut matrix: DenseMatrix) -> Vec<f64> {
     arrays::array_qr_pivots(matrix.shape(), &mut matrix.values, &mut diagonal)
         .expect("QR workspace covers the diagonal of the matrix");
     diagonal
-}
-
-/// Partial pivoting for dense, sparse and rank-revealing kernels.
-#[inline]
-pub fn prefer_pivot(candidate: f64, current: f64, prefer_tie: bool) -> bool {
-    arrays::array_prefer_pivot(candidate, current, prefer_tie).expect("scalar pivot comparison")
 }
 
 /// Normalize an entry by a selected nonzero pivot or norm.

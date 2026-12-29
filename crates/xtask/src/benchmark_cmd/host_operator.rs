@@ -10,6 +10,8 @@ use std::{fs, path::Path, process::Command};
 pub(super) struct Program<'a> {
     pub fixture: &'a Path,
     pub model: &'a str,
+    /// The file under `src` that declares the model.
+    pub entry: &'a str,
     pub module: &'a str,
     pub harness: &'a str,
     pub template: Option<&'a str>,
@@ -23,7 +25,6 @@ impl Program<'_> {
         let target = stage.join("target");
         fs::create_dir(&target)?;
         let name = self.model;
-        let entry = format!("{}.mo", name.rsplit('.').next().unwrap_or(name));
         let functions = root.join("examples/benchmarks/compute_identification/functions");
         fs::copy(functions.join("target.toml"), target.join("target.toml"))?;
         let template = self.template.map_or_else(
@@ -40,7 +41,7 @@ impl Program<'_> {
         checked(
             Command::new(compiler)
                 .arg("compile")
-                .arg(src.join(entry))
+                .arg(src.join(self.entry))
                 .arg("--source-root")
                 .arg(&src)
                 .args(["--model", name, "--target"])

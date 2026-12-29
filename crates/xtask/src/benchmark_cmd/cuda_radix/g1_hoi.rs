@@ -204,6 +204,7 @@ fn motion(root: &Path, args: &Args) -> Result<()> {
     let program = Program {
         fixture: &fixture,
         model: "CarryMotion",
+        entry: "CarryMotion.mo",
         module: "motion",
         harness: "resample",
         template: None,

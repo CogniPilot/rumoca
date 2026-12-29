@@ -6,8 +6,7 @@ mod factor;
 mod iteration;
 #[rustfmt::skip]
 mod lu2;
-// SPEC_0021: Exception - generated procedures preserve the source control
-// flow, argument lists, and fully parenthesized Modelica expressions.
+// SPEC_0021: Exception - generated procedures preserve the source control flow, argument lists, and fully parenthesized Modelica expressions.
 #[allow(clippy::excessive_nesting, clippy::assign_op_pattern, clippy::double_parens,
         clippy::too_many_arguments, clippy::too_many_lines)]
 #[rustfmt::skip]
