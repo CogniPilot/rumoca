@@ -300,6 +300,73 @@ public
     end if;
   end backtrack;
 
+  function assignmentLimits "Infer the row scale from an isolated assignment without another Jacobian"
+    input Real nominal;
+    input Real previous;
+    input Real candidate;
+    input Real before;
+    input Real after;
+    input Real tol;
+    output Real rowLimit;
+    output Real variableLimit;
+  protected
+    Real scale = coordinateScale(nominal,max(abs(previous),abs(candidate)));
+    Real step = abs(previous-candidate);
+    Real change = abs(before-after);
+    Real derived;
+  algorithm
+    variableLimit := effectiveTolerance(tol,scale);
+    rowLimit := variableLimit;
+    if step > 0 and T.finite(step) and T.finite(change) then
+      derived := change/step*scale;
+      if derived > 0 and T.finite(derived) then
+        rowLimit := effectiveTolerance(tol,derived);
+      end if;
+    end if;
+  end assignmentLimits;
+
+  function decreases "A strict residual reduction beyond the row tolerance"
+    input Real before;
+    input Real after;
+    input Real rowLimit;
+    output Boolean improved;
+  algorithm
+    improved := T.finite(after) and abs(after)+rowLimit < abs(before);
+  end decreases;
+
+  function assignment "An isolated equation may settle a small residual with a small displacement"
+    input Real before;
+    input Real after;
+    input Real previous;
+    input Real candidate;
+    input Real rowLimit;
+    input Real variableLimit;
+    input Boolean isolated;
+    output Boolean accepted;
+    output Boolean moved;
+    output Boolean settled;
+  protected
+    Real step = previous-candidate;
+  algorithm
+    moved := abs(step) > variableLimit;
+    settled := T.finite(after) and withinLimit(after,rowLimit);
+    accepted := decreases(before,after,rowLimit) or
+      (isolated and settled and abs(after) < abs(before) and withinLimit(step,variableLimit));
+  end assignment;
+
+  function targetCorrection "Apply a row target only with a usable pivot and a resolvable correction"
+    input Real residual;
+    input Real pivot;
+    input Real nominal;
+    input Real tol;
+    output Real delta;
+    output Boolean usable;
+  algorithm
+    usable := T.finite(pivot) and abs(pivot) > 1.0e-15;
+    delta := if usable then residualEntry(residual,pivot) else 0;
+    usable := usable and T.finite(delta) and abs(delta) > tolerance(tol,nominal);
+  end targetCorrection;
+
   function progress "Accept a settled residual or a strict decrease above coordinate resolution"
     input Real before;
     input Real after;

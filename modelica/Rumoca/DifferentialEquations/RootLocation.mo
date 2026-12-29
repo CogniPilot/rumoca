@@ -40,6 +40,40 @@ package RootLocation "Scan a continuous extension and refine a bracketed domain 
     same := abs(scheduled-root) <= margin;
   end coincides;
 
+  function eventOrder "Allow only rounding-scale inversions of an event and its horizon"
+    input Real eventTime;
+    input Real horizon;
+    input Real tol;
+    output Boolean valid;
+  protected
+    Real margin = max(tol,1.0e-12*(1+max(abs(eventTime),abs(horizon))));
+  algorithm
+    valid := T.finite(eventTime) and T.finite(horizon) and
+      (eventTime <= horizon or eventTime-horizon <= margin);
+  end eventOrder;
+
+  function changed "Relative change between two finite runtime values"
+    input Real oldValue;
+    input Real newValue;
+    input Real tol;
+    output Boolean significant;
+  algorithm
+    significant := abs(oldValue-newValue) > abs(tol)*max(1,max(abs(oldValue),abs(newValue)));
+  end changed;
+
+  function transition "Classify a signed crossing with the host's signed-zero convention"
+    input Real oldValue;
+    input Real newValue;
+    input Real tol;
+    input Boolean signChanged;
+    output Boolean crossed;
+    output Real postRoot;
+  algorithm
+    crossed := if abs(oldValue) > tol then abs(newValue) <= tol or signChanged
+               else abs(newValue) > tol and signChanged;
+    postRoot := if abs(newValue) > tol then newValue else -oldValue;
+  end transition;
+
   function bracket "Bisection budget and initial width schedule with minmax slack"
     input Real low;
     input Real high;

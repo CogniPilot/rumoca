@@ -1,4 +1,4 @@
-use rumoca_eval_solve::linalg::residual_entry;
+use rumoca_eval_solve::linalg::normalize;
 
 use super::*;
 
@@ -216,8 +216,14 @@ fn worst_scaled_row(residual: &[f64], row_scales: &[f64], tolerance: f64) -> Opt
         .max_by(|(lhs_offset, lhs), (rhs_offset, rhs)| {
             let lhs_scale = row_scales.get(*lhs_offset).copied().unwrap_or(1.0);
             let rhs_scale = row_scales.get(*rhs_offset).copied().unwrap_or(1.0);
-            let lhs_ratio = residual_sort_key(*lhs) / scaled_tolerance(tolerance, lhs_scale);
-            let rhs_ratio = residual_sort_key(*rhs) / scaled_tolerance(tolerance, rhs_scale);
+            let lhs_ratio = normalize(
+                residual_sort_key(*lhs),
+                scaled_tolerance(tolerance, lhs_scale),
+            );
+            let rhs_ratio = normalize(
+                residual_sort_key(*rhs),
+                scaled_tolerance(tolerance, rhs_scale),
+            );
             lhs_ratio.total_cmp(&rhs_ratio)
         })
 }
@@ -239,7 +245,7 @@ fn projection_residual_report<M: ImplicitProjectionModel>(
                 .map_or(String::new(), |name| format!(" target={name}"));
             let scale = row_scales.get(offset).copied().unwrap_or(1.0);
             let scaled_tolerance = scaled_tolerance(tolerance, scale);
-            let ratio = value.abs() / scaled_tolerance;
+            let ratio = normalize(value.abs(), scaled_tolerance);
             format!(
                 "{message}: worst scaled residual row={row}{target} value={value:.6e} \
                  ratio={ratio:.6e} norm={:.6e} row_scale={scale:.6e} \
@@ -707,20 +713,13 @@ fn project_initial_singleton_assignment<M: AlgebraicProjectionModel>(
             .eval_initial_residual_row(*row, trial.state(), ctx.p, ctx.t),
     )?
     .flatten();
-    if let Some(after) = after.filter(|after| {
-        singleton_assignment_improves(SingletonAssignmentStep {
-            before,
-            after: *after,
-            step: previous - value,
-            row_tol,
-            variable_tol,
-        })
-    }) {
+    if let Some(after) = after
+        && let Some(mut update) =
+            singleton_assignment(before, after, previous, value, row_tol, variable_tol, true)
+    {
         trial.commit();
-        return Ok(Some(ProjectionBlockUpdate {
-            changed: changed || (previous - value).abs() > variable_tol,
-            settled: after.abs() <= row_tol,
-        }));
+        update.changed |= changed;
+        return Ok(Some(update));
     }
     Ok(None)
 }
@@ -764,12 +763,12 @@ fn project_initial_full_residual_singleton_assignment<M: AlgebraicProjectionMode
     )?;
     let row_tol = scaled_tolerance(ctx.tol, ctx.row_scales[0]);
     let variable_tol = scaled_tolerance(ctx.tol, ctx.variable_scales[0]);
-    if after.is_finite() && after.abs() + row_tol < before.abs() {
+    if let Some(mut update) =
+        singleton_assignment(*before, after, previous, value, row_tol, variable_tol, false)
+    {
         trial.commit();
-        return Ok(Some(ProjectionBlockUpdate {
-            changed: changed || (previous - value).abs() > variable_tol,
-            settled: after.abs() <= row_tol,
-        }));
+        update.changed |= changed;
+        return Ok(Some(update));
     }
     Ok(None)
 }
@@ -853,13 +852,14 @@ fn relax_initial_block_from_row_targets<M: AlgebraicProjectionModel>(
         if !used_columns.insert(column) {
             continue;
         }
-        let derivative = jacobian[(row_pos, column)];
-        if !derivative.is_finite() || derivative.abs() <= 1.0e-15 {
-            continue;
-        }
-        let delta = residual_entry(residual_value, derivative);
-        let variable_tol = scaled_tolerance(ctx.tol, ctx.variable_scales[column]);
-        if !delta.is_finite() || delta.abs() <= variable_tol {
+        let (delta, usable) = scaling_math::array_target_correction(
+            residual_value,
+            jacobian[(row_pos, column)],
+            ctx.variable_scales[column],
+            ctx.tol,
+        )
+        .expect("scalar target correction");
+        if !usable {
             continue;
         }
         let (value, valid, _) = block_step::trial_coordinate(trial.origin()[column], 1.0, delta);
@@ -867,7 +867,7 @@ fn relax_initial_block_from_row_targets<M: AlgebraicProjectionModel>(
             return Ok(false);
         }
         trial.set(column, value);
-        updated_rows.push((row, residual_value.abs()));
+        updated_rows.push((row, residual_value));
     }
 
     if updated_rows.is_empty() {
@@ -890,10 +890,9 @@ fn relax_initial_block_from_row_targets<M: AlgebraicProjectionModel>(
         let row_tol = row_pos
             .and_then(|position| ctx.row_scales.get(position).copied())
             .map_or(ctx.tol, |scale| scaled_tolerance(ctx.tol, scale));
-        residual_after
-            .get(*row)
-            .copied()
-            .is_some_and(|after| after.is_finite() && after.abs() + row_tol < *before)
+        residual_after.get(*row).copied().is_some_and(|after| {
+            scaling_math::array_decreases(*before, after, row_tol) == Some(true)
+        })
     });
     if target_rows_improved {
         trial.commit();
@@ -936,9 +935,9 @@ pub(super) fn residual_sort_key(value: f64) -> f64 {
 }
 
 pub(super) fn residual_converged(residual: &[f64], tol: f64) -> bool {
-    residual
-        .iter()
-        .all(|value| value.is_finite() && value.abs() <= tol)
+    residual.iter().all(|&value| {
+        value.is_finite() && scaling_math::array_within_limit(value, tol) == Some(true)
+    })
 }
 
 pub(super) fn residual_norm(residual: &[f64]) -> f64 {

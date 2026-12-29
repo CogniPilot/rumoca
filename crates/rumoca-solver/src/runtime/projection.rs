@@ -31,7 +31,7 @@ use rumoca_ir_solve as solve;
 
 use super::fallbacks::ProjectionFallback;
 use super::solve_ops::RuntimeSolveError;
-use crate::numerics::scaled_tolerance;
+use crate::numerics::{scaled_tolerance, scaling as scaling_math};
 pub(crate) use block_jacobian::BlockJacobian;
 #[cfg(test)]
 use block_step::algebraic_step_at_resolution;
@@ -58,7 +58,7 @@ use scaling::{
 pub(crate) use scaling::{ScaledNewtonSystem, scaled_newton_delta, scaled_newton_delta_with_cache};
 pub(super) use scaling::{jacobian_row_scales, scaled_residual_norm, valid_variable_scale};
 pub(crate) use scaling::{scaled_newton_delta_issued_torn, scaled_newton_delta_with_tearing};
-use singleton::{SingletonAssignmentStep, initial_row_target_name, singleton_assignment_improves};
+use singleton::{initial_row_target_name, singleton_assignment};
 pub(crate) use sparse_newton::SparseNewtonCache;
 use step_limit::StepLimit;
 
@@ -1302,7 +1302,7 @@ fn try_seed_algebraic_target<M: ImplicitProjectionModel>(
             value,
             context.tolerance,
         );
-        after.is_finite() && after.abs() <= row_tol
+        after.is_finite() && scaling_math::array_within_limit(after, row_tol) == Some(true)
     });
     if accepted {
         return Ok(Some(previous != value));
@@ -1366,21 +1366,15 @@ fn project_algebraic_singleton_assignment<M: ImplicitProjectionModel>(
     if let Some(after) = after.filter(|after| after.is_finite()) {
         let (row_tol, variable_tol) =
             assignment_tolerances(model, *y_index, before, after, previous, value, tol);
-        if singleton_assignment_improves(SingletonAssignmentStep {
-            before,
-            after,
-            step: previous - value,
-            row_tol,
-            variable_tol,
-        }) {
+        if let Some(mut update) =
+            singleton_assignment(before, after, previous, value, row_tol, variable_tol, true)
+        {
             // An accepted exact assignment is semantic progress even when its
             // coordinate delta is below the solver tolerance. Downstream rows
             // may amplify that small coordinate, so suppressing `changed`
             // would let the outer sweep stop with a stale dependent value.
-            return Ok(Some(ProjectionBlockUpdate {
-                changed: previous != value,
-                settled: after.abs() <= row_tol,
-            }));
+            update.changed = previous != value;
+            return Ok(Some(update));
         }
     }
     y[*y_index] = previous;
@@ -1404,23 +1398,15 @@ fn assignment_tolerances<M: ImplicitProjectionModel + ?Sized>(
     value: f64,
     tol: f64,
 ) -> (f64, f64) {
-    let variable_scale = model_variable_scale(model, y_index, previous.abs().max(value.abs()));
-    let step = (previous - value).abs();
-    let residual_change = (before - after).abs();
-    let row_scale = if step.is_finite() && step > 0.0 && residual_change.is_finite() {
-        let scale = residual_change / step * variable_scale;
-        if scale.is_finite() && scale > 0.0 {
-            scale
-        } else {
-            variable_scale
-        }
-    } else {
-        variable_scale
-    };
-    (
-        scaled_tolerance(tol, row_scale),
-        scaled_tolerance(tol, variable_scale),
+    scaling_math::array_assignment_limits(
+        model.variable_scale_for_y_index(y_index),
+        previous,
+        value,
+        before,
+        after,
+        tol,
     )
+    .expect("scalar assignment scales")
 }
 
 struct AlgebraicBlockDeltaContext<'a, M> {
@@ -1839,7 +1825,7 @@ fn unlocalizable_fold(
         .iter()
         .zip(residual.iter().zip(row_scales))
         .filter(|(_, (value, scale))| {
-            !value.is_finite() || value.abs() > scaled_tolerance(args.tolerance, **scale)
+            scaling_math::array_accepts(**value, **scale, args.tolerance) != Some(true)
         })
         .map(|(row, _)| *row)
         .collect::<std::collections::BTreeSet<_>>();

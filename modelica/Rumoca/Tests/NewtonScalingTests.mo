@@ -87,10 +87,36 @@ model NewtonScalingTests "Scaled Newton corrections, stopping tests and row cert
              and not S.sufficientDecrease(4,3.01,0.5,0.5);
   end checkSteps;
 
+  function checkAssignment
+    import S = Rumoca.LinearAlgebra.NewtonScaling;
+    input Real a;
+    output Boolean ok;
+  protected
+    Real rowLimit, variableLimit, delta;
+    Boolean accepted, moved, settled, usable;
+  algorithm
+    (rowLimit,variableLimit) := S.assignmentLimits(1,a,1,4,0,0.25);
+    ok := rowLimit == 2 and variableLimit == 0.5;
+    (rowLimit,variableLimit) := S.assignmentLimits(1,a,a,1,0,0.25);
+    ok := ok and rowLimit == 0.5 and variableLimit == 0.5;
+    (accepted,moved,settled) := S.assignment(1e-14,0,0,1e-14,1e-6,1e-6,true);
+    ok := ok and accepted and not moved and settled;
+    (accepted,moved,settled) := S.assignment(1e-14,0,0,1,1e-6,1e-6,true);
+    ok := ok and not accepted and moved and settled;
+    (accepted,moved,settled) := S.assignment(1e-14,0,0,1e-14,1e-6,1e-6,false);
+    ok := ok and not accepted and not moved and settled and S.decreases(-2,1,0.5);
+    (delta,usable) := S.targetCorrection(a,0,1,0.25);
+    ok := ok and not usable;
+    (delta,usable) := S.targetCorrection(a,4,1,0.25);
+    ok := ok and usable and delta == -0.5;
+  end checkAssignment;
+
   parameter Real scale = 2;
   Boolean correct = check(scale);
   Boolean steps = checkSteps(scale);
+  Boolean assignments = checkAssignment(scale);
 equation
   assert(correct, "Newton scaling and convergence");
   assert(steps, "Scaled Newton step and line search");
+  assert(assignments, "Distinguish isolated rows from full residual checks");
 end NewtonScalingTests;

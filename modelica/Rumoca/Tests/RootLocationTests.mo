@@ -4,10 +4,14 @@ model RootLocationTests "Continuous extension scan and bounded Illinois refineme
   import R = Rumoca.DifferentialEquations.RootLocation;
   import F = Rumoca.DifferentialEquations.FixedStep;
   Real schedule, fraction, candidate, light, normal, reduced;
-  Real count, point, bound, least, following;
+  Real count, point, bound, least, following, postRoot;
   Integer budget;
-  Boolean interior, intervalOK, possible, distinct, agrees;
+  Boolean interior, intervalOK, possible, distinct, agrees, crossed;
 equation
+  (crossed,postRoot) = R.transition(-1,0,0.01,false);
+  assert(crossed and postRoot == 1, "Reaching the root enters the opposite side");
+  assert(R.changed(0,0.1,0.01) and not R.changed(10,10.01,0.01), "Scale finite value changes");
+  assert(R.eventOrder(1,1-1e-13,0) and not R.eventOrder(1,0.5,0.1), "Bound event time inversions");
   (schedule,budget) = R.bracket(0,1,0.125,1);
   fraction = R.crossing(-1,3,1,1);
   (least,following) = R.earlier(0.125,2,fraction,true);

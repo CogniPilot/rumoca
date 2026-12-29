@@ -18,6 +18,7 @@ use std::cell::OnceCell;
 use std::rc::Rc;
 
 use rumoca_eval_solve::dense_basis::DependentConditioning;
+use rumoca_eval_solve::linalg::scale_entry;
 use rumoca_eval_solve::projection_policy::{
     CHART_REGULAR_MULTIPLE, CHART_SWITCH_IMPROVEMENT, CHART_SWITCH_KEEP,
 };
@@ -212,7 +213,7 @@ pub(super) enum ChartDecision {
 
 /// The lower bound of a chart's regular region.
 fn regular_bound(conditioning: &DependentConditioning) -> f64 {
-    conditioning.singular_threshold * CHART_REGULAR_MULTIPLE
+    scale_entry(conditioning.singular_threshold, CHART_REGULAR_MULTIPLE)
 }
 
 /// The conditioning below which the active chart is re-tested: a fraction
@@ -221,7 +222,7 @@ fn regular_bound(conditioning: &DependentConditioning) -> f64 {
 /// be well conditioned far below an absolute threshold, so the keep test is
 /// relative to where the chart started.
 pub(super) fn keep_threshold(reference: f64) -> f64 {
-    CHART_SWITCH_KEEP * reference
+    scale_entry(CHART_SWITCH_KEEP, reference)
 }
 
 /// Decide from every chart's conditioning at one accepted point.
@@ -251,7 +252,7 @@ pub(super) fn decide(
     let mut best: Option<(usize, f64)> = None;
     for (index, candidate) in conditioning.iter().enumerate() {
         let qualifies = index != active
-            && candidate.rcond > CHART_SWITCH_IMPROVEMENT * current.rcond
+            && candidate.rcond > scale_entry(CHART_SWITCH_IMPROVEMENT, current.rcond)
             && candidate.rcond >= regular_bound(candidate);
         if qualifies && best.is_none_or(|(_, sigma)| candidate.rcond > sigma) {
             best = Some((index, candidate.rcond));

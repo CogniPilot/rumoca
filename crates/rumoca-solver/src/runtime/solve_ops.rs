@@ -1,6 +1,7 @@
 use rumoca_eval_solve as solve_eval;
 use rumoca_ir_solve as solve;
 
+use crate::numerics::{coincides, root_scan};
 use crate::{SimVariableMeta, runtime::pre_params::write_pre_params_from_sources};
 
 #[derive(Debug, thiserror::Error)]
@@ -334,8 +335,7 @@ pub fn runtime_value_changed(old: f64, new: f64, tol: f64) -> bool {
     if !old.is_finite() || !new.is_finite() {
         return true;
     }
-    let scale = 1.0_f64.max(old.abs()).max(new.abs());
-    (old - new).abs() > tol.abs() * scale
+    root_scan::array_changed(old, new, tol).expect("scalar value comparison")
 }
 
 pub fn runtime_values_changed(before: &[f64], after: &[f64], tol: f64) -> bool {
@@ -549,7 +549,7 @@ pub fn update_relation_memory_slots(
     for (root, &param_idx) in roots.iter().zip(relation_memory_indices.iter()) {
         if let Some(slot) = p.get_mut(param_idx) {
             let value = relation_memory_value_from_root(*root);
-            changed |= (*slot - value).abs() > 0.0;
+            changed |= !slot.is_nan() && *slot != value;
             *slot = value;
         }
     }
@@ -586,20 +586,12 @@ pub fn relation_memory_value_from_root(root: f64) -> f64 {
     if root < 0.0 { 1.0 } else { 0.0 }
 }
 
-fn signed_root_crossed(old: f64, new: f64, tol: f64) -> bool {
-    let sign_changed = old.signum() != new.signum();
-    if old.abs() > tol {
-        return new.abs() <= tol || sign_changed;
-    }
-    new.abs() > tol && sign_changed
-}
-
 fn relation_toggled(old: f64, new: f64) -> bool {
     (old <= 0.5 && new > 0.5) || (old > 0.5 && new <= 0.5)
 }
 
 fn boolean_relation_value(value: f64, tol: f64) -> bool {
-    value.abs() <= tol || (value - 1.0).abs() <= tol
+    coincides(0.0, value, tol) || coincides(1.0, value, tol)
 }
 
 fn relation_memory_target_toggled(
@@ -646,14 +638,13 @@ fn root_crossing(index: usize, old: f64, new: f64, tol: f64) -> Option<RootCross
 }
 
 fn signed_root_crossing(index: usize, old: f64, new: f64, tol: f64) -> Option<RootCrossing> {
-    if signed_root_crossed(old, new, tol) {
-        let post_root = if new.abs() > tol { new } else { -old };
-        return Some(RootCrossing {
-            index,
-            post_relation_memory_value: relation_memory_value_from_root(post_root),
-        });
-    }
-    None
+    let (crossed, post_root) =
+        root_scan::array_transition(old, new, tol, old.signum() != new.signum())
+            .expect("scalar signed crossing");
+    crossed.then(|| RootCrossing {
+        index,
+        post_relation_memory_value: relation_memory_value_from_root(post_root),
+    })
 }
 
 #[cfg(test)]

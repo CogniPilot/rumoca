@@ -468,6 +468,23 @@ const AFFINE: &[(&str, &str)] = &[
 ];
 
 const NEWTON_SCALING: &[(&str, &str)] = &[
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.assignmentLimits",
+        "assignment_limits",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.assignment",
+        "assignment",
+    ),
+    ("Rumoca.LinearAlgebra.NewtonScaling.decreases", "decreases"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.targetCorrection",
+        "target_correction",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.withinLimit",
+        "within_limit",
+    ),
     ("Rumoca.LinearAlgebra.NewtonScaling.progress", "progress"),
     ("Rumoca.LinearAlgebra.NewtonScaling.effective", "effective"),
     (
@@ -676,6 +693,18 @@ fn update_root_location(compiler: &mut Session, root: &Path, write: bool) {
         (
             "crates/rumoca-solver/src/numerics/root_scan.rs",
             &[
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.eventOrder",
+                    "event_order",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.changed",
+                    "changed",
+                ),
+                (
+                    "Rumoca.DifferentialEquations.RootLocation.transition",
+                    "transition",
+                ),
                 (
                     "Rumoca.DifferentialEquations.RootLocation.coincides",
                     "coincides",
