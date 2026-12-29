@@ -1,6 +1,7 @@
 //! A projection-owned seed domain for a separately lowered numerical JVP.
 
 use super::*;
+use crate::linear_op::seed_invariance::SeedReads;
 
 /// Exact primal programs and seed coordinates issued by one projection.
 #[derive(Clone, Debug)]
@@ -103,70 +104,20 @@ fn seed_reads_fit(program: &[crate::LinearOp], active: &[usize]) -> bool {
 }
 
 fn seed_operation_fits(operation: &crate::LinearOp, active: &[usize]) -> bool {
-    use crate::LinearOp as L;
-    match operation {
-        L::PureCallObservation { .. } => false,
-        L::LoadSeed { index, .. } => active.binary_search(index).is_ok(),
-        L::LoadIndexedSeed { base, count, .. } => seed_range_fits(active, *base, *count),
-        L::TensorLoad {
-            seed_start,
-            count,
-            lanes,
-            ..
-        } => *lanes != 2 || seed_start.is_none_or(|start| seed_range_fits(active, start, *count)),
-        L::FunctionFold { program, .. }
-        | L::GuardedFunctionFold { program, .. }
-        | L::StoreOutputFunctionFold { program, .. } => program
+    if matches!(operation, crate::LinearOp::PureCallObservation { .. }) {
+        return false;
+    }
+    match operation.seed_reads() {
+        SeedReads::None => true,
+        SeedReads::Range { start, count } => seed_range_fits(active, start, count),
+        SeedReads::Fold(program) => program
             .regions()
             .all(|region| seed_reads_fit(region, active)),
-        L::FunctionConditional { program, .. } => {
+        SeedReads::Conditional(program) => {
             seed_reads_fit(&program.fallback, active)
                 && program.arms.iter().all(|arm| {
                     seed_reads_fit(&arm.condition, active) && seed_reads_fit(&arm.result, active)
                 })
         }
-        L::Const { .. }
-        | L::LoadTime { .. }
-        | L::LoadY { .. }
-        | L::LoadP { .. }
-        | L::LoadIndexedP { .. }
-        | L::LoadIndexedRegister { .. }
-        | L::LoadIndexedFoldCarried { .. }
-        | L::LoadIndexedFoldCapture { .. }
-        | L::LoadFoldCarried { .. }
-        | L::LoadFoldIndex { .. }
-        | L::LoadFoldCapture { .. }
-        | L::LoadFunctionConditionalCapture { .. }
-        | L::LoadFunctionConditionalCaptureRange { .. }
-        | L::Move { .. }
-        | L::LinearSolveComponent { .. }
-        | L::DotProduct { .. }
-        | L::MatrixMultiply { .. }
-        | L::TensorBinary { .. }
-        | L::TensorIntegerPower { .. }
-        | L::TensorCross { .. }
-        | L::TensorTranspose { .. }
-        | L::TensorConcatenate { .. }
-        | L::TensorUpdate { .. }
-        | L::TensorFill { .. }
-        | L::TensorIdentity { .. }
-        | L::TableBounds { .. }
-        | L::TableLookup { .. }
-        | L::TableNextEvent { .. }
-        | L::RandomInitialState { .. }
-        | L::RandomResult { .. }
-        | L::RandomState { .. }
-        | L::ImpureRandomInit { .. }
-        | L::ImpureRandom { .. }
-        | L::ImpureRandomInteger { .. }
-        | L::Unary { .. }
-        | L::Binary { .. }
-        | L::Compare { .. }
-        | L::Select { .. }
-        | L::PureCall { .. }
-        | L::PureCallDirectional { .. }
-        | L::StoreOutputFoldTensorUpdate { .. }
-        | L::StoreOutputRange { .. }
-        | L::StoreOutput { .. } => true,
     }
 }

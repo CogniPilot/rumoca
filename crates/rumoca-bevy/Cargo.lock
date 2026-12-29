@@ -5803,6 +5803,7 @@ name = "rumoca-core"
 version = "0.11.1"
 dependencies = [
  "indexmap",
+ "libm",
  "miette",
  "num-rational",
  "num-traits",

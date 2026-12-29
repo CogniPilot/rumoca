@@ -20,7 +20,7 @@ fn spanned_block(rows: Vec<Vec<solve::LinearOp>>, name: &'static str) -> solve::
 /// `x` a state, `z` the algebraic `z + sin(z)/2 - x = 0` (no assignment
 /// solves it, so the refresh runs Newton), and one initial row `z - 3` that
 /// reads `z` through the settled view.
-fn settled_read_model() -> solve::SolveModel {
+pub(super) fn settled_read_model() -> solve::SolveModel {
     let mut model = warm_start_test_model();
     use solve::BinaryOp::{Add, Mul, Sub};
     use solve::LinearOp::{Binary, Const, LoadSeed, LoadY, StoreOutput, Unary};

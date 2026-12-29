@@ -46,6 +46,10 @@ fn a_successful_warning_call_still_requires_reexecution_with_a_logger() {
     assert!(crate::linear_op::program_effects::program_is_repeatable(
         std::slice::from_ref(&call)
     ));
+    assert_eq!(
+        crate::tangent_lanes::reusable_seed_reads(std::slice::from_ref(&call)),
+        None
+    );
     assert!(!crate::linear_op::program_effects::success_can_be_reused(
         &[call]
     ));

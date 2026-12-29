@@ -56,7 +56,7 @@ pub(crate) use manifold::{
     ManifoldProjectionModel, certify_state_manifold, project_state_manifold,
 };
 pub(crate) use seed_linearization::{
-    CoordinateKernel, SeedBlockLinearization, project_algebraic_seed_with_plan,
+    CoordinateKernel, DirectionAid, DirectionPoint, SeedBlockLinearization, UntouchedBlocks,
 };
 pub(crate) use tearing::per_row_torn_block_sweep;
 
@@ -116,6 +116,13 @@ pub(crate) trait ImplicitProjectionModel {
             args,
         )
         .map(Rc::new)
+    }
+
+    /// Every seed index the directional rows of a block read, when evaluating
+    /// and linearizing the block twice at one point gives the same bits.
+    /// `None` keeps directions from sharing its result.
+    fn algebraic_seed_inputs(&self, _block_index: usize) -> Option<&[usize]> {
+        None
     }
 
     /// Evaluate construction-issued output groups at one point. The seed is

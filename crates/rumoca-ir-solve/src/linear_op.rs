@@ -23,7 +23,7 @@ pub(crate) mod program_effects;
 #[cfg(test)]
 mod random_programs;
 mod register_packing;
-mod seed_invariance;
+pub(crate) mod seed_invariance;
 mod shared_values;
 pub(crate) use shared_values::operation_identity::OperationIdentity;
 

@@ -43,6 +43,12 @@ impl<'a> InitialDirections<'a> {
         self.indices.is_empty()
     }
 
+    /// How many products the batch evaluates.
+    pub(crate) fn count(self) -> usize {
+        self.structure
+            .map_or(self.indices.len(), |s| s.coloring().groups().len())
+    }
+
     /// Enumerate the same columns for seeding and for scattering a product.
     fn columns(self, direction: usize) -> impl Iterator<Item = usize> + 'a {
         let group = self.structure.map(|s| &s.coloring().groups()[direction]);
@@ -63,12 +69,9 @@ impl<'a> InitialDirections<'a> {
                 "initial projection Jacobian references y index {index}, but the model has only {seed_len} variables"
             )));
         }
-        let count = self
-            .structure
-            .map_or(self.indices.len(), |s| s.coloring().groups().len());
         let mut seed = vec![0.0; seed_len];
         let mut jvp = vec![0.0; out_len];
-        for direction in 0..count {
+        for direction in 0..self.count() {
             for column in self.columns(direction) {
                 seed[self.indices[column]] = 1.0;
             }

@@ -27,30 +27,118 @@ impl ScalarProgramRegisterFlow {
     }
 }
 
+/// What one operation reads of the seed vector.
+pub(crate) enum SeedReads<'op> {
+    None,
+    /// `count` consecutive entries from `start`: every one the operation can
+    /// select, whatever its registers hold.
+    Range {
+        start: usize,
+        count: usize,
+    },
+    /// What the regions of the nested program read.
+    Fold(&'op FunctionFoldProgram),
+    Conditional(&'op FunctionConditionalProgram),
+}
+
+impl LinearOp {
+    /// The one statement of which operations read seeds. It lists every
+    /// operation, so a new one says here what it reads before it compiles.
+    pub(crate) fn seed_reads(&self) -> SeedReads<'_> {
+        use LinearOp as L;
+        match self {
+            L::LoadSeed { index, .. } => SeedReads::Range {
+                start: *index,
+                count: 1,
+            },
+            // The index is clamped into the range; an empty one reads its base.
+            L::LoadIndexedSeed { base, count, .. } => SeedReads::Range {
+                start: *base,
+                count: (*count).max(1),
+            },
+            // The seeds are interleaved by tangent lane: element `e` reads the
+            // `lanes - 1` entries from `(start + e) * (lanes - 1)`.
+            L::TensorLoad {
+                seed_start: Some(start),
+                count,
+                lanes,
+                ..
+            } => SeedReads::Range {
+                start: start.saturating_mul(lanes.saturating_sub(1)),
+                count: count.saturating_mul(lanes.saturating_sub(1)),
+            },
+            L::FunctionFold { program, .. }
+            | L::GuardedFunctionFold { program, .. }
+            | L::StoreOutputFunctionFold { program, .. } => SeedReads::Fold(program),
+            L::FunctionConditional { program, .. } => SeedReads::Conditional(program),
+            L::TensorLoad {
+                seed_start: None, ..
+            }
+            | L::PureCallObservation { .. }
+            | L::Const { .. }
+            | L::LoadTime { .. }
+            | L::LoadY { .. }
+            | L::LoadP { .. }
+            | L::LoadIndexedP { .. }
+            | L::LoadIndexedRegister { .. }
+            | L::LoadIndexedFoldCarried { .. }
+            | L::LoadIndexedFoldCapture { .. }
+            | L::LoadFoldCarried { .. }
+            | L::LoadFoldIndex { .. }
+            | L::LoadFoldCapture { .. }
+            | L::LoadFunctionConditionalCapture { .. }
+            | L::LoadFunctionConditionalCaptureRange { .. }
+            | L::Move { .. }
+            | L::LinearSolveComponent { .. }
+            | L::DotProduct { .. }
+            | L::MatrixMultiply { .. }
+            | L::TensorBinary { .. }
+            | L::TensorIntegerPower { .. }
+            | L::TensorCross { .. }
+            | L::TensorTranspose { .. }
+            | L::TensorConcatenate { .. }
+            | L::TensorUpdate { .. }
+            | L::TensorFill { .. }
+            | L::TensorIdentity { .. }
+            | L::TableBounds { .. }
+            | L::TableLookup { .. }
+            | L::TableNextEvent { .. }
+            | L::RandomInitialState { .. }
+            | L::RandomResult { .. }
+            | L::RandomState { .. }
+            | L::ImpureRandomInit { .. }
+            | L::ImpureRandom { .. }
+            | L::ImpureRandomInteger { .. }
+            | L::Unary { .. }
+            | L::Binary { .. }
+            | L::Compare { .. }
+            | L::Select { .. }
+            | L::PureCall { .. }
+            | L::PureCallDirectional { .. }
+            | L::StoreOutputFoldTensorUpdate { .. }
+            | L::StoreOutputRange { .. }
+            | L::StoreOutput { .. } => SeedReads::None,
+        }
+    }
+}
+
 /// Whether `op` loads a seed itself or in one of its nested regions.
 ///
 /// A fold update and each region of a function conditional may load seeds
 /// directly, not only through the registers the operation reads, so a nested
 /// program that does is as seed-dependent as a top-level seed load.
 fn loads_seed(op: &LinearOp) -> bool {
-    match op {
-        LinearOp::LoadSeed { .. }
-        | LinearOp::LoadIndexedSeed { .. }
-        | LinearOp::TensorLoad {
-            seed_start: Some(_),
-            ..
-        } => true,
-        LinearOp::FunctionFold { program, .. }
-        | LinearOp::GuardedFunctionFold { program, .. }
-        | LinearOp::StoreOutputFunctionFold { program, .. } => program
+    match op.seed_reads() {
+        SeedReads::None => false,
+        SeedReads::Range { .. } => true,
+        SeedReads::Fold(program) => program
             .regions()
             .any(|region| region.iter().any(loads_seed)),
-        LinearOp::FunctionConditional { program, .. } => {
+        SeedReads::Conditional(program) => {
             program.arms.iter().any(|arm| {
                 arm.condition.iter().any(loads_seed) || arm.result.iter().any(loads_seed)
             }) || program.fallback.iter().any(loads_seed)
         }
-        _ => false,
     }
 }
 
