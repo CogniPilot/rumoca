@@ -13,6 +13,7 @@ reduceAugmented
 ColumnOperations
 ColumnQR
 ColumnScaling
+NewtonScaling
 ColumnBasis
 ThinSVD
 LU2

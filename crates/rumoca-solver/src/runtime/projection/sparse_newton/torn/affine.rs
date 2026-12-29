@@ -34,6 +34,17 @@ fn operation_0(
 fn operation_1(
     v0: f64,
     v1: f64,
+) -> Option<f64> {
+    let mut v2: f64;
+    v2 = operation_0((-v0), v1)?;
+    Some(v2)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+fn operation_2(
+    v0: f64,
+    v1: f64,
     v2: f64,
 ) -> Option<f64> {
     let mut v3: f64;
@@ -78,7 +89,7 @@ pub(crate) fn array_reduce(
         let v15 = offset + 1i64;
         v10 = v0[column(v15, 2usize, d0)?][element(1i64, 2usize)?];
         v11 = v0[column(v15, 2usize, d0)?][element(2i64, 2usize)?];
-        v13 = (if v6 { operation_0((-v5[element(v10, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?]), v7[element(v10, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?])? } else { v5[element(v10, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?] });
+        v13 = (if v6 { operation_1(v5[element(v10, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?], v7[element(v10, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?])? } else { v5[element(v10, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?] });
         v14 = f64::from_bits(0);
         for offset in ((1i64).max(v2[column(v10, 2usize, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?][element(1i64, 2usize)?])).checked_sub(1i64)?..(v2[column(v10, 2usize, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?][element(2i64, 2usize)?]).min(i64::try_from(d2).ok()?) {
             let v16 = offset + 1i64;
@@ -86,7 +97,7 @@ pub(crate) fn array_reduce(
             if (v12 == v11) {
                 v14 = v4[element(v16, d2)?];
             } else {
-                v13 = operation_1(v13, v4[element(v16, d2)?], v8[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?])?;
+                v13 = operation_2(v13, v4[element(v16, d2)?], v8[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?])?;
             }
         }
         v8[element(v11, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?] = operation_0(v13, v14)?;
@@ -94,10 +105,10 @@ pub(crate) fn array_reduce(
     for offset in 0i64..i64::try_from(d1).ok()? {
         let v17 = offset + 1i64;
         v10 = v1[column(v17, 2usize, d1)?][element(1i64, 2usize)?];
-        v13 = (if v6 { operation_0((-v5[element(v10, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?]), v7[element(v10, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?])? } else { v5[element(v10, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?] });
+        v13 = (if v6 { operation_1(v5[element(v10, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?], v7[element(v10, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?])? } else { v5[element(v10, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?] });
         for offset in ((1i64).max(v2[column(v10, 2usize, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?][element(1i64, 2usize)?])).checked_sub(1i64)?..(v2[column(v10, 2usize, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?][element(2i64, 2usize)?]).min(i64::try_from(d2).ok()?) {
             let v18 = offset + 1i64;
-            v13 = operation_1(v13, v4[element(v18, d2)?], v8[element(v3[element(v18, d2)?], usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?])?;
+            v13 = operation_2(v13, v4[element(v18, d2)?], v8[element(v3[element(v18, d2)?], usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?])?;
         }
         v9[element(v17, d1)?] = v13;
     }
@@ -106,7 +117,7 @@ pub(crate) fn array_reduce(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_3(
+fn operation_4(
     v0: f64,
     v1: f64,
     v2: f64,
@@ -118,7 +129,7 @@ fn operation_3(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_4(
+fn operation_5(
     d0: usize,
     v0: &[f64],
     v1: &[f64],
@@ -129,14 +140,14 @@ fn operation_4(
     v2 = (-f64::from_bits(0));
     for offset in 0i64..i64::try_from(d0).ok()? {
         let v3 = offset + 1i64;
-        v2 = operation_3(v2, v0[element(v3, d0)?], v1[element(v3, d0)?])?;
+        v2 = operation_4(v2, v0[element(v3, d0)?], v1[element(v3, d0)?])?;
     }
     Some(v2)
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_5(
+fn operation_6(
     v0: f64,
 ) -> Option<bool> {
     let mut v1: bool;
@@ -146,12 +157,23 @@ fn operation_5(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_6(
+fn operation_7(
     v0: f64,
     v1: f64,
 ) -> Option<f64> {
     let mut v2: f64;
     v2 = (v0 * v1);
+    Some(v2)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+fn operation_8(
+    v0: f64,
+    v1: f64,
+) -> Option<f64> {
+    let mut v2: f64;
+    v2 = operation_7(v0, v1)?;
     Some(v2)
 }
 
@@ -189,44 +211,32 @@ pub(crate) fn array_recover(
             v11 = (v4[element(v2[column(v12, 2usize, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?][element(1i64, 2usize)?], d2)?] * v5[element(v3[element(v2[column(v12, 2usize, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?][element(1i64, 2usize)?], d2)?], d1)?]);
         } else if (((v2[column(v12, 2usize, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?][element(2i64, 2usize)?]).checked_sub(v2[column(v12, 2usize, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?][element(1i64, 2usize)?])?).checked_add(1i64)? == i64::try_from(d1).ok()?) {
             v13 = (v2[column(v12, 2usize, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?][element(1i64, 2usize)?]).checked_sub(1i64)?;
-            v11 = operation_4(d1, v4.get(usize::try_from((v13).checked_add(1i64)?).ok()?.checked_sub(1)?..usize::try_from((v13).checked_add(i64::try_from(d1).ok()?)?).ok()?)?, v5)?;
+            v11 = operation_5(d1, v4.get(usize::try_from((v13).checked_add(1i64)?).ok()?.checked_sub(1)?..usize::try_from((v13).checked_add(i64::try_from(d1).ok()?)?).ok()?)?, v5)?;
         } else {
             v11 = (-f64::from_bits(0));
             for offset in ((1i64).max(v2[column(v12, 2usize, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?][element(1i64, 2usize)?])).checked_sub(1i64)?..(v2[column(v12, 2usize, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?][element(2i64, 2usize)?]).min(i64::try_from(d2).ok()?) {
                 let v15 = offset + 1i64;
-                v11 = operation_3(v11, v4[element(v15, d2)?], v5[element(v3[element(v15, d2)?], d1)?])?;
+                v11 = operation_4(v11, v4[element(v15, d2)?], v5[element(v3[element(v15, d2)?], d1)?])?;
             }
         }
         v6[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?] = (v6[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?] + v11);
-        v10 = (v10 && operation_5(v6[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?])?);
+        v10 = (v10 && operation_6(v6[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?])?);
         if v7 {
-            v6[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?] = operation_6(v6[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?], v8[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?])?;
+            v6[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?] = operation_8(v6[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?], v8[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?])?;
         }
     }
     for offset in 0i64..i64::try_from(d1).ok()? {
         let v16 = offset + 1i64;
         v12 = v1[column(v16, 2usize, d1)?][element(2i64, 2usize)?];
-        v6[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?] = (if v7 { operation_6(v5[element(v16, d1)?], v8[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?])? } else { v5[element(v16, d1)?] });
-        v10 = (v10 && operation_5(v5[element(v16, d1)?])?);
+        v6[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?] = (if v7 { operation_8(v5[element(v16, d1)?], v8[element(v12, usize::try_from((i64::try_from(d0).ok()?).checked_add(i64::try_from(d1).ok()?)?).ok()?)?])? } else { v5[element(v16, d1)?] });
+        v10 = (v10 && operation_6(v5[element(v16, d1)?])?);
     }
     Some(v10)
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-pub(crate) fn array_condition(
-    v0: f64,
-    v1: f64,
-    v2: f64,
-) -> Option<f64> {
-    let mut v3: f64;
-    v3 = operation_0(operation_6(v0, v1)?, v2)?;
-    Some(v3)
-}
-
-#[allow(unused_parens, unused_mut, unused_variables)]
-#[inline]
-fn operation_9(
+fn operation_10(
     v0: f64,
     v1: f64,
 ) -> Option<bool> {
@@ -252,10 +262,10 @@ pub(crate) fn array_pivot(
     v5 = f64::from_bits(0);
     for offset in 0i64..i64::try_from(d0).ok()? {
         let v6 = offset + 1i64;
-        v3 = (v3 && operation_5(v0[element(v6, d0)?])?);
+        v3 = (v3 && operation_6(v0[element(v6, d0)?])?);
         v5 = rumoca_real_max(v5, (v0[element(v6, d0)?]).abs());
     }
-    v4 = ((v3 && (v2 != f64::from_bits(0))) && (!operation_9((v2).abs(), v5)?));
+    v4 = ((v3 && (v2 != f64::from_bits(0))) && (!operation_10((v2).abs(), v5)?));
     Some((v2, v3, v4))
 }
 
@@ -294,7 +304,7 @@ pub(crate) fn array_response(
             for offset in ((1i64).max(v4[column(v12, 2usize, d1)?][element(1i64, 2usize)?])).checked_sub(1i64)?..(v4[column(v12, 2usize, d1)?][element(2i64, 2usize)?]).min(i64::try_from(d2).ok()?) {
                 let v16 = offset + 1i64;
                 v13 = v5[element(v16, d2)?];
-                v8[element(v13, d3)?] = operation_1(v8[element(v13, d3)?], v3[element(v15, d0)?], v6[element(v16, d2)?])?;
+                v8[element(v13, d3)?] = operation_2(v8[element(v13, d3)?], v3[element(v15, d0)?], v6[element(v16, d2)?])?;
             }
         }
     }
@@ -304,7 +314,7 @@ pub(crate) fn array_response(
         let v17 = offset + 1i64;
         v13 = v5[element(v17, d2)?];
         v14 = operation_0(v8[element(v13, d3)?], v1)?;
-        v10 = (v10 && operation_5(v14)?);
+        v10 = (v10 && operation_6(v14)?);
         v11 = ((v11 || (v14 != v6[element(v17, d2)?])) || (v14 == f64::from_bits(0)));
         v6[element(v17, d2)?] = v14;
     }
@@ -348,7 +358,7 @@ pub(crate) fn array_schur(
             for offset in ((1i64).max(v4[column(v10, 2usize, d1)?][element(1i64, 2usize)?])).checked_sub(1i64)?..(v4[column(v10, 2usize, d1)?][element(2i64, 2usize)?]).min(i64::try_from(d3).ok()?) {
                 let v14 = offset + 1i64;
                 v11 = v5[element(v14, d3)?];
-                v7[column(v11, d0, d0)?][element(v12, d0)?] = operation_3(v7[column(v11, d0, d0)?][element(v12, d0)?], v3[element(v13, d2)?], v6[element(v14, d3)?])?;
+                v7[column(v11, d0, d0)?][element(v12, d0)?] = operation_4(v7[column(v11, d0, d0)?][element(v12, d0)?], v3[element(v13, d2)?], v6[element(v14, d3)?])?;
             }
         }
     }
@@ -357,7 +367,7 @@ pub(crate) fn array_schur(
         let v15 = offset + 1i64;
         for offset in 0i64..i64::try_from(d0).ok()? {
             let v16 = offset + 1i64;
-            v8 = (v8 && operation_5(v7[column(v15, d0, d0)?][element(v16, d0)?])?);
+            v8 = (v8 && operation_6(v7[column(v15, d0, d0)?][element(v16, d0)?])?);
         }
     }
     Some(v8)

@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: Apache-2.0
+within Rumoca.LinearAlgebra;
+package NewtonScaling "Row and variable scaling for Newton systems"
+  import T = Rumoca.LinearAlgebra.Transformations;
+
+  function effective "Positive finite scale with a unit fallback"
+    input Real scale;
+    output Real result;
+  algorithm
+    result := if scale > 0.0 and T.finite(scale) then scale else 1.0;
+  end effective;
+
+  function coordinate "Include a coordinate at its nominal or current magnitude"
+    input Real nominal;
+    input Real value;
+    input Real previous = 0.0;
+    output Real largest;
+  algorithm
+    largest := max(previous,effective(nominal));
+    if T.finite(value) then
+      largest := max(largest,abs(value));
+    end if;
+  end coordinate;
+
+  function tolerance "Absolute threshold clipped to the positive normal range"
+    input Real tol;
+    input Real scale;
+    output Real limit;
+  algorithm
+    limit := abs(tol)*effective(scale);
+    limit := if T.finite(limit) then max(limit,2.2250738585072014e-308)
+             else 1.7976931348623157e308;
+  end tolerance;
+
+  function accepts "Test a single residual or correction component"
+    input Real value;
+    input Real scale;
+    input Real tol;
+    output Boolean accepted;
+  algorithm
+    accepted := T.finite(value) and abs(value) <= tolerance(tol,scale);
+  end accepts;
+
+  function converged "Componentwise scaled stopping criterion"
+    input Real values[:];
+    input Real scales[size(values,1)];
+    input Real tol;
+    output Boolean accepted;
+  algorithm
+    accepted := true;
+    for i in 1:size(values,1) loop
+      if not accepts(values[i],scales[i],tol) then
+        accepted := false;
+        break;
+      end if;
+    end for;
+  end converged;
+
+  function residualNorm "Infinity norm and validity of the scaled residual"
+    input Real values[:];
+    input Real scales[size(values,1)];
+    output Real largest;
+    output Boolean valid;
+  protected
+    Real value;
+  algorithm
+    largest := 0.0;
+    valid := true;
+    for i in 1:size(values,1) loop
+      value := T.normalize(abs(values[i]),effective(scales[i]));
+      if not T.finite(value) then
+        valid := false;
+        break;
+      end if;
+      largest := max(largest,value);
+    end for;
+  end residualNorm;
+
+  function condition "Scale one Jacobian entry, applying the variable scale first"
+    input Real coefficient;
+    input Real columnScale;
+    input Real rowScale;
+    output Real value;
+  algorithm
+    value := T.normalize(T.scaleEntry(coefficient,effective(columnScale)),effective(rowScale));
+  end condition;
+
+  function residualEntry "Right-hand side at an effective row scale"
+    input Real residual;
+    input Real scale;
+    output Real rhs;
+  algorithm
+    rhs := T.normalize(-residual,scale);
+  end residualEntry;
+
+  function correctionEntry "Physical correction at an effective variable scale"
+    input Real correction;
+    input Real scale;
+    output Real delta;
+  algorithm
+    delta := T.scaleEntry(correction,scale);
+  end correctionEntry;
+
+  function scaleResidual "Form the right-hand side of a scaled Newton system"
+    input Real residual[:];
+    input Real scales[size(residual,1)];
+    output Real rhs[size(residual,1)];
+  algorithm
+    rhs := fill(0.0,size(residual,1));
+    for i in 1:size(residual,1) loop
+      rhs[i] := residualEntry(residual[i],effective(scales[i]));
+    end for;
+  end scaleResidual;
+
+  function unscale "Map the scaled correction back to physical coordinates"
+    input Real correction[:];
+    input Real scales[size(correction,1)];
+    output Real delta[size(correction,1)];
+  algorithm
+    delta := correction;
+    for i in 1:size(correction,1) loop
+      delta[i] := correctionEntry(delta[i],effective(scales[i]));
+    end for;
+  end unscale;
+
+  function measure "Include one structural entry in the finite maxima for its row"
+    input Real magnitude;
+    input Real contribution;
+    input Real coefficient;
+    input Real scale;
+    output Real largest;
+    output Real weighted;
+    output Boolean derived "Use a fallback scale unless the row has a positive contribution";
+  protected
+    Real value, scaled;
+  algorithm
+    value := abs(coefficient);
+    scaled := T.scaleEntry(value,effective(scale));
+    largest := if T.finite(value) then max(magnitude,value) else magnitude;
+    weighted := if T.finite(scaled) then max(contribution,scaled) else contribution;
+    derived := weighted > 0.0;
+  end measure;
+
+  function roundingError "Extend a row's rounding estimate by one coordinate"
+    input Real error;
+    input Real coefficient;
+    input Real coordinateValue;
+    output Real total;
+  protected
+    Real term;
+  algorithm
+    term := abs(coefficient*coordinateValue)*2.220446049250313e-16;
+    total := if T.finite(term) then error + term else error;
+  end roundingError;
+
+  function certificationCap "Relax a coordinate cap by the attainable row accuracy"
+    input Real cap;
+    input Real rounding;
+    input Real tol;
+    input Real rowScale;
+    output Real limit;
+  algorithm
+    // At zero tolerance a nonzero rounding error removes the cap.
+    limit := cap;
+    if tol == 0.0 and rounding > 0.0 then
+      limit := rowScale;
+    elseif tol <> 0.0 and T.finite(tol) then
+      limit := max(cap,T.normalize(rounding,abs(tol)));
+    end if;
+  end certificationCap;
+
+  function originAccepted "Whether increasing the variable scales can only preserve acceptance"
+    input Real magnitude;
+    input Real largestScale;
+    input Boolean derived;
+    input Real residual;
+    input Real rowScale;
+    input Real tol;
+    output Boolean accepted;
+  algorithm
+    // A nonempty row on its fallback could have underflowed at the origin.
+    accepted := T.finite(magnitude*largestScale) and (derived or magnitude == 0.0)
+                and accepts(residual,rowScale,tol);
+  end originAccepted;
+end NewtonScaling;

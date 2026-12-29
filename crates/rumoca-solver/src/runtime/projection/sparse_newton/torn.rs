@@ -11,7 +11,7 @@ use rumoca_eval_solve::projection_policy::torn_promotion_capacity;
 use rumoca_ir_solve as solve;
 use storage::{Partition, Pattern, Recovery};
 
-use super::{Revision, valid_variable_scale};
+use super::{Revision, scaled_coefficient, valid_variable_scale};
 
 /// An unscaled factor bound to one immutable sensitivity matrix. Only
 /// rebinding can change the matrix, never a right-hand side.
@@ -443,12 +443,8 @@ impl TornSystem {
             let raw = read.value(row, column, slot);
             if row_scaled || self.rescaled[column] || raw.to_bits() != held.to_bits() {
                 *held = raw;
-                let next = affine::array_condition(
-                    raw,
-                    self.variable_scales[column],
-                    self.row_scales[row],
-                )
-                .expect("scalar scaling");
+                let next =
+                    scaled_coefficient(raw, self.variable_scales[column], self.row_scales[row]);
                 changed |= value.to_bits() != next.to_bits();
                 *value = next;
             }

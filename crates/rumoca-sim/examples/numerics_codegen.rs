@@ -84,6 +84,7 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/ColumnOperations.mo",
         "LinearAlgebra/ColumnQR.mo",
         "LinearAlgebra/ColumnScaling.mo",
+        "LinearAlgebra/NewtonScaling.mo",
         "LinearAlgebra/ColumnBasis.mo",
         "LinearAlgebra/ThinSVD.mo",
         "LinearAlgebra/Transformations.mo",
@@ -108,6 +109,7 @@ fn session(root: &Path) -> Session {
         "Tests/package.mo",
         "Tests/ArrayKernelTests.mo",
         "Tests/AffineEliminationTests.mo",
+        "Tests/NewtonScalingTests.mo",
         "Tests/SparseKernelTests.mo",
     ] {
         compiler
@@ -495,10 +497,43 @@ const SPARSE_LU: &[(&str, &str)] = &[
 const AFFINE: &[(&str, &str)] = &[
     ("Rumoca.LinearAlgebra.Sparse.Affine.reduce", "reduce"),
     ("Rumoca.LinearAlgebra.Sparse.Affine.recover", "recover"),
-    ("Rumoca.LinearAlgebra.Sparse.Affine.condition", "condition"),
     ("Rumoca.LinearAlgebra.Sparse.Affine.pivot", "pivot"),
     ("Rumoca.LinearAlgebra.Sparse.Affine.response", "response"),
     ("Rumoca.LinearAlgebra.Sparse.Affine.schur", "schur"),
+];
+
+const NEWTON_SCALING: &[(&str, &str)] = &[
+    ("Rumoca.LinearAlgebra.NewtonScaling.effective", "effective"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.coordinate",
+        "coordinate",
+    ),
+    ("Rumoca.LinearAlgebra.NewtonScaling.tolerance", "tolerance"),
+    ("Rumoca.LinearAlgebra.NewtonScaling.accepts", "accepts"),
+    ("Rumoca.LinearAlgebra.NewtonScaling.converged", "converged"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.residualNorm",
+        "residual_norm",
+    ),
+    ("Rumoca.LinearAlgebra.NewtonScaling.condition", "condition"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.scaleResidual",
+        "scale_residual",
+    ),
+    ("Rumoca.LinearAlgebra.NewtonScaling.unscale", "unscale"),
+    ("Rumoca.LinearAlgebra.NewtonScaling.measure", "measure"),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.roundingError",
+        "rounding_error",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.certificationCap",
+        "certification_cap",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.originAccepted",
+        "origin_accepted",
+    ),
 ];
 
 /// Resolve each procedure from an executable Modelica test. Check lowering
@@ -537,6 +572,12 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
             "Rumoca.Tests.AffineEliminationTests",
             "crates/rumoca-solver/src/runtime/projection/sparse_newton/torn/affine.rs",
             AFFINE,
+            &[],
+        ),
+        (
+            "Rumoca.Tests.NewtonScalingTests",
+            "crates/rumoca-solver/src/runtime/projection/scaling/kernels.rs",
+            NEWTON_SCALING,
             &[],
         ),
     ] {

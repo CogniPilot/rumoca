@@ -6,7 +6,7 @@ mod torn;
 use rumoca_ir_solve::StructuralPattern;
 
 use super::affine::Revision;
-use super::scaling::valid_variable_scale;
+use super::scaling::{scaled_coefficient, valid_variable_scale};
 use crate::sparse_lu::SparseLuSystem;
 pub(super) use torn::TornDirections;
 
@@ -165,8 +165,11 @@ impl PreparedSparseSystem {
         variable_scales: &[f64],
     ) -> Option<Vec<f64>> {
         self.system.fill(|_, row, column| {
-            source[(row, column)] * valid_variable_scale(variable_scales[column])
-                / valid_variable_scale(row_scales[row])
+            scaled_coefficient(
+                source[(row, column)],
+                variable_scales[column],
+                row_scales[row],
+            )
         });
         if !self.system.refactor_if_changed() {
             return None;

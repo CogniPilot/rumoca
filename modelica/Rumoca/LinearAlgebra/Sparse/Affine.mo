@@ -2,20 +2,12 @@
 within Rumoca.LinearAlgebra.Sparse;
 package Affine "Substitution through an ordered affine elimination"
   import C = Rumoca.LinearAlgebra.ColumnOperations;
+  import N = Rumoca.LinearAlgebra.NewtonScaling;
   import T = Rumoca.LinearAlgebra.Transformations;
 
   // A partition contains each equation and each coordinate exactly once.
   // Each column of a range table is an inclusive, one-based interval.
   // The interval a:a-1 represents an empty row.
-
-  function condition "Scale one coefficient in the order used by Newton corrections"
-    input Real coefficient;
-    input Real columnScale;
-    input Real rowScale;
-    output Real value;
-  algorithm
-    value := T.normalize(T.scaleEntry(coefficient,columnScale),rowScale);
-  end condition;
 
   function pivot "Check a selected diagonal against all entries in its row"
     input Real values[:];
@@ -131,7 +123,7 @@ package Affine "Substitution through an ordered affine elimination"
     for i in 1:size(causal,2) loop
       row := causal[1,i];
       target := causal[2,i];
-      value := if newton then T.normalize(-rhs[row],scales[row]) else rhs[row];
+      value := if newton then N.residualEntry(rhs[row],scales[row]) else rhs[row];
       diagonal := 0.0;
       for slot in max(1,ranges[1,row]):min(ranges[2,row],size(index,1)) loop
         j := index[slot];
@@ -145,7 +137,7 @@ package Affine "Substitution through an ordered affine elimination"
     end for;
     for i in 1:size(tears,2) loop
       row := tears[1,i];
-      value := if newton then T.normalize(-rhs[row],scales[row]) else rhs[row];
+      value := if newton then N.residualEntry(rhs[row],scales[row]) else rhs[row];
       for slot in max(1,ranges[1,row]):min(ranges[2,row],size(index,1)) loop
         value := T.eliminate(value,values[slot],particular[index[slot]]);
       end for;
@@ -189,12 +181,12 @@ package Affine "Substitution through an ordered affine elimination"
       x[target] := x[target]+correction;
       accepted := accepted and T.finite(x[target]);
       if newton then
-        x[target] := T.scaleEntry(x[target],scales[target]);
+        x[target] := N.correctionEntry(x[target],scales[target]);
       end if;
     end for;
     for i in 1:size(tears,2) loop
       target := tears[2,i];
-      x[target] := if newton then T.scaleEntry(solution[i],scales[target]) else solution[i];
+      x[target] := if newton then N.correctionEntry(solution[i],scales[target]) else solution[i];
       accepted := accepted and T.finite(solution[i]);
     end for;
   end recover;

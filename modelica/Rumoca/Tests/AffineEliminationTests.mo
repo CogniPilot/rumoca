@@ -15,7 +15,7 @@ model AffineEliminationTests "Sparse substitution through a reduced affine syste
     Boolean accepted, valid, usable, changed;
   algorithm
     (diagonal,valid,usable) := A.pivot({a,1},1);
-    ok := valid and usable and diagonal == a and A.condition(a,3,2) == 3.0;
+    ok := valid and usable and diagonal == a;
     (diagonal,valid,usable) := A.pivot({1,1e-10},2);
     ok := ok and valid and not usable;
     // The second equation fixes x2 first. Eliminating x2 and x1
