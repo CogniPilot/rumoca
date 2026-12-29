@@ -714,9 +714,9 @@ mod tests {
                 LinearOp::StoreOutput { src: 6 },
             ]
         );
-        for output in 0..full.len() {
+        for (output, value) in full.iter().enumerate() {
             let slice = slice_to_output(&program, output).expect("every row slices");
-            assert_eq!(run(&slice), vec![full[output]], "row {output}");
+            assert_eq!(run(&slice), vec![*value], "row {output}");
         }
     }
 
