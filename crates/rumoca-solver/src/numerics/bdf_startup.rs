@@ -1,6 +1,6 @@
 // Generated from Rumoca.DifferentialEquations by numerics_codegen.
 
-use rumoca_core::real_math::PortableReal;
+use crate::real_math::PortableReal;
 
 #[allow(dead_code, unused_parens)]
 #[inline]

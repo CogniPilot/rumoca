@@ -291,8 +291,10 @@ fn generate(
 
 /// The `rust-ode` templates print methods of `f64`, whose elementary functions
 /// belong to the C library of the machine. A linked solver calls the portable
-/// ones from `rumoca-core` instead.
-fn with_portable_functions(rust: String) -> String {
+/// ones from `rumoca-core` instead. The solver crate re-exports them for the
+/// kernels at a `path` of its own: its numerical drivers may not name the
+/// compiler core (SPEC_0041).
+fn with_portable_functions(rust: String, path: &str) -> String {
     let portable = rust
         .replace(".powf(", ".portable_powf(")
         .replace(".ln()", ".portable_ln()");
@@ -314,7 +316,12 @@ fn with_portable_functions(rust: String) -> String {
     let (header, body) = portable
         .split_once("\n\n")
         .expect("generated module header");
-    format!("{header}\n\nuse rumoca_core::real_math::PortableReal;\n\n{body}")
+    let functions = if path.starts_with("crates/rumoca-solver/") {
+        "crate"
+    } else {
+        "rumoca_core"
+    };
+    format!("{header}\n\nuse {functions}::real_math::PortableReal;\n\n{body}")
 }
 
 const RK45: &[(&str, &str)] = &[
@@ -816,29 +823,44 @@ fn update_integration(
     let clock = checked_array_root(compiler, "Rumoca.Tests.TimeGridTests");
     let projection = checked_array_root(compiler, "Rumoca.Tests.ProjectionTests");
     let scaling = checked_array_root(compiler, "Rumoca.Tests.NewtonScalingTests");
-    update(
-        &root.join("crates/rumoca-solver/src/fmi_me/protocol.rs"),
-        &array_module(&host, fmi::MODEL_EXCHANGE, &[]),
+    update_array_module(
+        root,
+        "crates/rumoca-solver/src/fmi_me/protocol.rs",
+        &host,
+        fmi::MODEL_EXCHANGE,
+        &[],
         write,
     );
-    update(
-        &root.join("crates/rumoca-solver/src/numerics/projection.rs"),
-        &array_module(&projection, CHARTS, &[]),
+    update_array_module(
+        root,
+        "crates/rumoca-solver/src/numerics/projection.rs",
+        &projection,
+        CHARTS,
+        &[],
         write,
     );
-    update(
-        &root.join("crates/rumoca-solver/src/numerics/scaling.rs"),
-        &array_module(&scaling, NEWTON_SCALING, &[]),
+    update_array_module(
+        root,
+        "crates/rumoca-solver/src/numerics/scaling.rs",
+        &scaling,
+        NEWTON_SCALING,
+        &[],
         write,
     );
-    update(
-        &root.join("crates/rumoca-solver/src/numerics/time_grid.rs"),
-        &array_module(&clock, TIME_GRID, &[]),
+    update_array_module(
+        root,
+        "crates/rumoca-solver/src/numerics/time_grid.rs",
+        &clock,
+        TIME_GRID,
+        &[],
         write,
     );
-    update(
-        &root.join("crates/rumoca-solver/src/fmi_me/embedded/control.rs"),
-        &array_module(&step, RK45, &[]),
+    update_array_module(
+        root,
+        "crates/rumoca-solver/src/fmi_me/embedded/control.rs",
+        &step,
+        RK45,
+        &[],
         write,
     );
     update(
@@ -894,7 +916,7 @@ fn update_integration(
             ][..],
         ),
     ] {
-        update(&root.join(path), &array_module(&model, entries, &[]), write);
+        update_array_module(root, path, &model, entries, &[], write);
     }
 }
 
@@ -925,7 +947,7 @@ fn update_trajectory(compiler: &mut Session, root: &Path, write: bool) {
             ][..],
         ),
     ] {
-        update(&root.join(path), &array_module(&model, entries, &[]), write);
+        update_array_module(root, path, &model, entries, &[], write);
     }
 }
 
@@ -944,8 +966,7 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
             &[("Rumoca.LinearAlgebra.reduceAugmented", "reduce_augmented")],
         ),
     ] {
-        let source = array_module(&dense, entries, &[]);
-        update(&root.join(path), &source, write);
+        update_array_module(root, path, &dense, entries, &[], write);
     }
     for (model, path, entries, workspaces) in [
         (
@@ -1009,9 +1030,20 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
         ),
     ] {
         let checked = checked_array_root(compiler, model);
-        let source = array_module(&checked, entries, workspaces);
-        update(&root.join(path), &source, write);
+        update_array_module(root, path, &checked, entries, workspaces, write);
     }
+}
+
+fn update_array_module(
+    root: &Path,
+    path: &str,
+    model: &rumoca_compile::compile::FlatModel,
+    entries: &[(&str, &str)],
+    workspaces: &[(&str, &str)],
+    write: bool,
+) {
+    let source = with_portable_functions(array_module(model, entries, workspaces), path);
+    update(&root.join(path), &source, write);
 }
 
 fn array_module(
@@ -1034,21 +1066,20 @@ fn array_module(
             writeln!(output, "{}", line.trim_end()).unwrap();
         }
     }
-    with_portable_functions(output)
+    output
 }
 
 fn update_elementary(compiler: &mut Session, root: &Path, write: bool) {
     let elementary = checked_array_root(compiler, "ElementaryBench.Probe");
-    update(
-        &root.join("infra/benchmarks/solvers/elementary/kernels.rs"),
-        &array_module(
-            &elementary,
-            &[
-                ("ElementaryBench.exponential", "exponential"),
-                ("ElementaryBench.hypotenuse", "hypotenuse"),
-            ],
-            &[],
-        ),
+    update_array_module(
+        root,
+        "infra/benchmarks/solvers/elementary/kernels.rs",
+        &elementary,
+        &[
+            ("ElementaryBench.exponential", "exponential"),
+            ("ElementaryBench.hypotenuse", "hypotenuse"),
+        ],
+        &[],
         write,
     );
 }
@@ -1140,7 +1171,7 @@ fn regenerate(write: bool) {
             path.starts_with("crates/rumoca-solver/src/numerics/"),
         );
         if path.starts_with("crates/") {
-            expected = with_portable_functions(expected);
+            expected = with_portable_functions(expected, path);
         }
         update(&root.join(path), &expected, write);
     }
