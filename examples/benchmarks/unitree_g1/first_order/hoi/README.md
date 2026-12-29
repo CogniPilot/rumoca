@@ -610,6 +610,7 @@ the reference evaluator on all six saved averaged actors.
 | Compact state and per-root factors | 2,048 | 605.571 | 129,866 | 255 | 254 |
 | NablaPO on NablaEngine, async allocator | 2,560 | 995.318 | 98,767 | 255 | 256 |
 | Compact state, per-root factors and ordered contact folds | 2,560 | 666.863 | 147,412 | 256 | 255 |
+| Split reverse, preloaded panels and normalized fit replay | 2,560 | 544.000 | 180,706 | 256 | 255 |
 | Compact state and per-root factors | 4,096 | 952.869 | 165,066 | 255 | 252 |
 | Compact replay frame and checked actor input slice | 4,096 | 891.373 | 176,454 | 255 | 252 |
 | Joined reverse pairs | 4,736 | 937.827 | 193,919 | 254 | 254 |
@@ -676,7 +677,7 @@ and nine weight files of the first native run and achieved **1.34×** the
 same-width reference throughput. Its first checkpoint above 90% success
 was update 400 at 401.950 s. The corresponding reference checkpoint took
 527.103 s. At 2,560 learners both engines processed 98,304,000 transitions.
-Rumoca achieved **1.49×** throughput, with 0, 0, 88, 254, 256 and 255
+The earlier ordered run achieved **1.49×** throughput, with 0, 0, 88, 254, 256 and 255
 successful evaluations. NablaPO scored 0, 0, 0, 197, 255 and 256. The
 first evaluation above 90% was at 443.602 s for Rumoca and 832.902 s
 for NablaPO. Checkpoints are 100 updates apart, so these are observation
@@ -688,9 +689,23 @@ learners. It compares capacity choices on one card, with different
 transition counts and different replay populations.
 
 The compact 2,048 and 4,096 runs used the per-root factors and task
-layout available at `1d886e796`. The 2,560 run also used the ordered
+layout available at `1d886e796`. The earlier 2,560 run also used the ordered
 contact reduction in `ba7ebf34b`. These runs
 predate the smaller replay frame and checked actor input slice.
+
+At the same 2,560 learners as the fastest measured reference, the
+deployment at `772718763` used split reverse launches, contact prefetch,
+preloaded triangle tiles, cached rollout products and normalized network
+replay. Use `--checkpoint-span 0 --cache-products --checked-input-slice`
+with the per-root, 40-contact build. A fresh seed 0 run took 542.013 s
+in the learner and 544.000 s including exports, **1.83×** the reference
+throughput. All six averaged policies, the final actor, critic and
+average, and all 600 rows of training metrics excluding timing matched
+the earlier 2,560-learner run exactly. Independent evaluation found
+254 successes at update 400 (356.208 s to save), 256 at 500, and 255
+at 600. The final full-clip return was 0.96407 with 23.3 mm mean box
+position error. The short probe averaged 200,034 transitions/s and
+overestimated the sustained rate by 10.7%.
 
 ### Compare reverse implementations at a fixed width
 
