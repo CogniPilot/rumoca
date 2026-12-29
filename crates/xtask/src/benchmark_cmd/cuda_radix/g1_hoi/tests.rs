@@ -21,6 +21,7 @@ fn parse(flags: &str) -> Result<Train, clap::Error> {
 fn apply_one_source_of_launch_settings() {
     let plan = "--execution-plan chosen.toml";
     assert!(parse(plan).is_ok());
+    assert!(parse("--execution-plan chosen.toml --mapped-replay").is_ok());
     for conflict in [
         "--worlds 512",
         "--cache-products",
@@ -73,7 +74,11 @@ fn launch_controls_do_not_require_a_new_module() {
 
 #[test]
 fn product_scheduling_requires_an_explicit_request() {
-    for flag in ["--cache-products", "--checked-input-slice"] {
+    for flag in [
+        "--cache-products",
+        "--checked-input-slice",
+        "--mapped-replay",
+    ] {
         for flags in ["", flag] {
             let mut cmd = Command::new("cargo");
             configure_execution(&parse(flags).unwrap(), &mut cmd).unwrap();

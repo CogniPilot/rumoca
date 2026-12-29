@@ -66,6 +66,9 @@ struct Args {
     physics_id: Option<String>,
     #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
     cache_products: bool,
+    /// Pin replay in host memory, or permit a measured plan to do so.
+    #[arg(long, conflicts_with = "preview_checkpoint")]
+    mapped_replay: bool,
     /// Bit i recomputes hidden layer i of the frozen actor during the input pullback.
     #[arg(long, requires = "cache_products", default_value_t = 0)]
     recompute_mask: u64,

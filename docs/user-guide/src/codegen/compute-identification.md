@@ -713,6 +713,43 @@ starts with `fit-graphs-v1:`. Earlier profiles sampled after releasing
 those graphs. You can still analyze them together offline. Record new
 probes before applying a carry plan. Keep old and new profiles separate.
 
+#### Compare replay in GPU and host memory
+
+For the carry trainer, `--mapped-replay` moves the replay archive to
+page-locked host memory. The GPU writes and gathers the same rows through a
+unified pointer. Weights, active states and the reverse tape stay on the
+GPU. This can admit more worlds. Traffic across the CPU–GPU link can
+also slow down a fixed-size run. Measure both placements.
+
+1. Run `cargo xtask verify cuda-g1-train` with `--updates 600
+   --probe-updates 9 --record-execution` at several world counts. Repeat
+   with `--mapped-replay` in separate output directories. Use the same
+   task with the joint-frame gather, seed and other arguments throughout.
+2. Put each successful probe directory under `$out/placements`. Search
+   both placements under the two memory budgets.
+
+```bash
+cargo xtask compute schedule --input "$out/placements" \
+  --output "$out/placement.toml" --worlds auto --measured-only \
+  --memory-mib 22528 --reserve-mib 256 \
+  --mapped-replay --host-memory-mib 4096
+```
+
+3. Pass `--execution-plan "$out/placement.toml" --mapped-replay` to the
+   same training command in place of the probe and recording options.
+   Omit the explicit world count. The plan determines the placement.
+   Without permission the selector ignores mapped candidates and the
+   trainer refuses a mapped plan.
+
+The optional host cap can only reduce the live allowance. Linux must
+report available RAM and cgroup v2 limits. The allowance respects the
+tightest ancestor, leaves at least 2 GiB free and uses at most half the
+headroom. Each probe records the exact archive stride. For example, a
+600-update run with 1,009 slots and 174 FP32 words uses 702,264 host bytes
+per world. At launch the trainer verifies the bound layout and checks
+available space again. A plan that no longer fits requires a fresh
+selection.
+
 #### RTX 3090 checks on historical G1 recordings
 
 The following memory comparisons concern the historical sampling boundary.

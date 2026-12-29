@@ -95,6 +95,7 @@ pub(crate) struct Pool<'d> {
     driver: &'d CudaDriver,
     n: usize,
     allocations: Vec<Ptr>,
+    mapped: Vec<rumoca_exec_cuda::MappedBytes<'d>>,
 }
 
 impl<'d> Pool<'d> {
@@ -103,6 +104,7 @@ impl<'d> Pool<'d> {
             driver,
             n,
             allocations: Vec::new(),
+            mapped: Vec::new(),
         }
     }
 
@@ -118,6 +120,12 @@ impl<'d> Pool<'d> {
             .ok_or("interval buffer overflow")?;
         self.bytes(len)
     }
+    pub(crate) fn mapped_bytes(&mut self, len: std::num::NonZeroUsize) -> Result<Ptr> {
+        let owner = self.driver.mapped_bytes(len)?;
+        let ptr = owner.device_ptr();
+        self.mapped.push(owner);
+        Ok(ptr)
+    }
     pub(crate) fn bytes(&mut self, len: usize) -> Result<Ptr> {
         let ptr = self.driver.alloc_bytes(len)?;
         self.allocations.push(ptr);
@@ -127,6 +135,7 @@ impl<'d> Pool<'d> {
 
 impl Drop for Pool<'_> {
     fn drop(&mut self) {
+        self.mapped.clear();
         for ptr in self.allocations.drain(..) {
             let _ = self.driver.free(ptr);
         }

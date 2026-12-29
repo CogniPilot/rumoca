@@ -11,6 +11,7 @@ mod carry;
 mod g1_plant;
 mod g1_sensitivity;
 mod training_cost;
+mod training_host;
 mod training_plan;
 mod training_residency;
 

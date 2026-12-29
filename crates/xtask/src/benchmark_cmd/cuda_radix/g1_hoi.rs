@@ -96,6 +96,9 @@ pub(crate) struct Train {
     /// Retain the actor's packed matrix products for the input pullback.
     #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
     cache_products: bool,
+    /// Pin replay in host memory, or permit a measured plan to do so.
+    #[arg(long, conflicts_with = "preview_checkpoint")]
+    mapped_replay: bool,
     /// Bit i recomputes hidden layer i of the frozen actor during the input pullback.
     #[arg(long, requires = "cache_products", default_value_t = 0)]
     recompute_mask: u64,
@@ -194,6 +197,9 @@ fn configure_execution(a: &Train, command: &mut Command) -> Result<()> {
     command
         .arg("--task-worlds-per-block")
         .arg(a.task_worlds_per_block.to_string());
+    if a.mapped_replay {
+        command.arg("--mapped-replay");
+    }
     if a.cache_products {
         command.arg("--cache-products");
     }

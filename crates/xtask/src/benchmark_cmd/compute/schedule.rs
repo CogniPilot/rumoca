@@ -28,6 +28,12 @@ pub(super) struct Args {
     /// Extra headroom in MiB for the context, sampling uncertainty and other users.
     #[arg(long, default_value_t = 0)]
     reserve_mib: u32,
+    /// Allow measured host-backed replay within current host and cgroup headroom.
+    #[arg(long)]
+    mapped_replay: bool,
+    /// Further cap page-locked replay in MiB. The live system limit still applies.
+    #[arg(long, requires = "mapped_replay")]
+    host_memory_mib: Option<NonZeroU32>,
     /// Comma-separated legal sizes for auto. Defaults to recorded sizes.
     #[arg(long, value_delimiter = ',')]
     candidates: Vec<NonZeroU32>,
@@ -113,6 +119,12 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
         .arg(args.memory_mib.to_string())
         .arg("--reserve-mib")
         .arg(args.reserve_mib.to_string());
+    if args.mapped_replay {
+        cmd.arg("--mapped-replay");
+    }
+    if let Some(host) = args.host_memory_mib {
+        cmd.arg("--host-memory-mib").arg(host.to_string());
+    }
     for worlds in &args.candidates {
         cmd.arg("--candidates").arg(worlds.to_string());
     }

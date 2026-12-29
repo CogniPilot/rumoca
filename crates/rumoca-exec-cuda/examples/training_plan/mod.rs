@@ -13,6 +13,8 @@ pub(crate) struct ExecutionPlan<S> {
     pub(crate) horizon: usize,
     pub(crate) budget_bytes: usize,
     #[serde(default)]
+    pub(crate) host_budget_bytes: Option<u64>,
+    #[serde(default)]
     pub(crate) memory_basis: MemoryBasis,
     pub(crate) selected: Selection<S>,
 }

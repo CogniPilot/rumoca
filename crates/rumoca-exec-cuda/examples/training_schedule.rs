@@ -5,6 +5,7 @@
 //! This example only reads profiles. Device execution is separate.
 
 mod training_cost;
+mod training_host;
 mod training_layout;
 
 use clap::{CommandFactory, FromArgMatches, Parser};
@@ -36,6 +37,10 @@ struct Request {
     memory_mib: u32,
     #[arg(long)]
     reserve_mib: u32,
+    #[arg(long)]
+    mapped_replay: bool,
+    #[arg(long, requires = "mapped_replay")]
+    host_memory_mib: Option<NonZeroU32>,
     #[arg(long)]
     candidates: Vec<Worlds>,
     #[arg(long)]
@@ -147,6 +152,7 @@ struct Search {
     objective: Objective,
     sizes: BTreeSet<Worlds>,
     budget: u64,
+    host_budget: Option<u64>,
     measured_only: bool,
 }
 
@@ -175,8 +181,35 @@ impl Search {
             objective,
             sizes,
             budget: u64::from(budget) << 20,
+            host_budget: req.mapped_replay.then(|| {
+                let live = training_host::budget().unwrap_or_else(|e| {
+                    eprintln!("Disabling host replay because headroom is unknown ({e})");
+                    0
+                });
+                req.host_memory_mib
+                    .map_or(live, |cap| live.min(u64::from(cap.get()) << 20))
+            }),
             measured_only: req.measured_only,
         })
+    }
+
+    fn host_cost(&self, n: Worlds, key: &Key) -> (Option<u64>, Option<&'static str>) {
+        // A placement flag without an exact byte stride cannot establish fit.
+        if key.contains_key("mapped_replay") {
+            return (None, Some("invalid_host_allocation"));
+        }
+        let Some(&stride) = key.get(training_host::STRIDE) else {
+            return (None, None);
+        };
+        let Some(bytes) = training_host::allocation(stride, u64::from(n.get())) else {
+            return (None, Some("invalid_host_allocation"));
+        };
+        let status = match self.host_budget {
+            None => Some("host_replay_disabled"),
+            Some(budget) if bytes > budget => Some("over_host_budget"),
+            Some(_) => None,
+        };
+        (Some(bytes), status)
     }
 
     fn pairs<'a>(&'a self, profile: &'a Experiment) -> impl Iterator<Item = (Worlds, &'a Key)> {
@@ -188,6 +221,7 @@ impl Search {
     fn select<'a>(&'a self, profile: &'a Experiment) -> Result<Choice<'a, Key>> {
         let admitted = self
             .pairs(profile)
+            .filter(|&(n, key)| self.host_cost(n, key).1.is_none())
             .filter(|&(n, k)| !self.measured_only || measured(&profile.model, k, n).is_some());
         profile
             .model
@@ -201,20 +235,26 @@ impl Search {
         self.pairs(fit)
             .map(|(worlds, schedule)| {
                 let price = fit.model.estimate(schedule, worlds);
-                let status = match price {
-                    None => "unpriced",
-                    Some(Estimate {
-                        source: Source::Interpolated { .. } | Source::Paired { .. } | Source::Layout { .. },
-                        ..
-                    }) if self.measured_only => "unmeasured",
-                    Some(p) if p.resident_bytes > self.budget => "over_budget",
-                    Some(p) if !p.fits(self.budget) => "within_memory_allowance",
-                    Some(_) => "eligible",
-                };
+                let (host_bytes, reason) = self.host_cost(worlds, schedule);
+                let status =
+                    reason.unwrap_or(match price {
+                        None => "unpriced",
+                        Some(Estimate {
+                            source:
+                                Source::Interpolated { .. }
+                                | Source::Paired { .. }
+                                | Source::Layout { .. },
+                            ..
+                        }) if self.measured_only => "unmeasured",
+                        Some(p) if p.resident_bytes > self.budget => "over_budget",
+                        Some(p) if !p.fits(self.budget) => "within_memory_allowance",
+                        Some(_) => "eligible",
+                    });
                 Candidate {
                     worlds,
                     schedule,
                     status,
+                    host_bytes,
                     ns_per_step: price.map(|estimate| {
                         Choice {
                             worlds,
@@ -305,6 +345,7 @@ struct Candidate<'a> {
     worlds: Worlds,
     schedule: &'a Key,
     status: &'static str,
+    host_bytes: Option<u64>,
     ns_per_step: Option<f64>,
     cost: Option<Cost>,
 }
@@ -365,6 +406,9 @@ fn validate(
     let mut false_exclusions = 0;
     let mut actual = Vec::new();
     for (n, k) in search.pairs(fit) {
+        if search.host_cost(n, k).1.is_some() {
+            continue;
+        }
         let Some(expected) = fit.model.estimate(k, n) else {
             continue;
         };
@@ -418,6 +462,7 @@ struct Report<'a> {
     horizon: NonZeroU32,
     requested_worlds: &'a str,
     budget_bytes: u64,
+    host_budget_bytes: Option<u64>,
     selected: Winner,
     candidates: Vec<Candidate<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -464,6 +509,7 @@ fn main() -> Result<()> {
         horizon: fit.horizon,
         requested_worlds: &req.worlds,
         budget_bytes: search.budget,
+        host_budget_bytes: search.host_budget,
         selected,
         candidates: search.table(&fit),
         activation_choices,
@@ -525,6 +571,59 @@ mod tests {
             "--worlds",
             worlds,
         ])
+    }
+
+    #[test]
+    fn mixed_probes_respect_consent_and_both_memory_limits() -> Result<()> {
+        let device = row(4, 40, 4);
+        let mut host = row(4, 20, 2);
+        host.schedule.insert(training_host::STRIDE.into(), 1024);
+        let fit = Experiment::fit(vec![device, host])?;
+        let mut search = Search::new(&request("4"), &fit)?;
+        assert!(search.select(&fit)?.schedule.is_empty());
+        assert!(
+            search
+                .table(&fit)
+                .iter()
+                .any(|c| c.status == "host_replay_disabled")
+        );
+        search.host_budget = Some(4095);
+        assert!(search.select(&fit)?.schedule.is_empty());
+        assert!(
+            search
+                .table(&fit)
+                .iter()
+                .any(|c| c.status == "over_host_budget")
+        );
+        search.host_budget = Some(4096);
+        assert_eq!(search.select(&fit)?.schedule[training_host::STRIDE], 1024);
+        search.budget = 1 << 20;
+        assert!(search.select(&fit).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn interpolated_replay_counts_every_world_and_overflow_never_fits() -> Result<()> {
+        let mut a = row(2, 100, 1);
+        let mut b = row(6, 200, 2);
+        for sample in [&mut a, &mut b] {
+            sample.schedule.insert(training_host::STRIDE.into(), 1024);
+        }
+        let fit = Experiment::fit(vec![a, b])?;
+        let mut search = Search::new(&request("3"), &fit)?;
+        search.host_budget = Some(3071);
+        assert!(search.select(&fit).is_err());
+        search.host_budget = Some(3072);
+        assert_eq!(search.select(&fit)?.worlds.get(), 3);
+        let stale = Key::from([("mapped_replay".into(), 1)]);
+        let invalid = search.host_cost(Worlds::new(2).unwrap(), &stale);
+        assert_eq!(invalid.1, Some("invalid_host_allocation"));
+        for stride in [0, 1 << 62, u64::MAX] {
+            let invalid = Key::from([(training_host::STRIDE.into(), stride)]);
+            let (_, reason) = search.host_cost(Worlds::new(2).unwrap(), &invalid);
+            assert_eq!(reason, Some("invalid_host_allocation"));
+        }
+        Ok(())
     }
 
     #[test]

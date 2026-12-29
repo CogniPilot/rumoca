@@ -2,9 +2,11 @@
 // Copyright 2026 CogniPilot Foundation.
 
 //! Bind and measure a complete update outside the timed loop.
+use super::tape::Replay;
 use super::{Args, CudaDriver, GOALS, H, LIVE_GOALS, MAX_WORLDS, Result, ReverseLaunch, SliceId};
 use crate::{
     training_cost::{Measurement, SAMPLE, read_recompute, record_recompute},
+    training_host,
     training_plan::ExecutionPlan,
     training_residency::Meter,
 };
@@ -86,6 +88,12 @@ impl Recording {
             "task_worlds_per_block".into(),
             args.task_worlds_per_block.into(),
         );
+        if args.mapped_replay {
+            schedule.insert(
+                training_host::STRIDE.into(),
+                Replay::mapped_stride(args.updates)?,
+            );
+        }
         if args.cache_products {
             schedule.insert("cache_products".into(), 1);
         }
@@ -148,12 +156,26 @@ struct Launch {
     span: Option<u32>,
     limit: u32,
     serial_sampling: bool,
+    replay_stride: Option<u64>,
     cache_products: bool,
     recompute_mask: u64,
     slice: Option<SliceId>,
 }
 
 impl Launch {
+    fn placement(&self, allowed: bool, updates: u32) -> Result<bool> {
+        let Some(stride) = self.replay_stride else {
+            return Ok(false);
+        };
+        if !allowed {
+            return Err("host-backed execution plan requires --mapped-replay".into());
+        }
+        if stride != Replay::mapped_stride(updates)? {
+            return Err("replay stride differs from the requested training length".into());
+        }
+        Ok(true)
+    }
+
     fn checked(plan: &CarryPlan, physics: &str) -> Result<Self> {
         plan.check_cost()?;
         let mut choices = plan.selected.schedule.clone();
@@ -169,6 +191,14 @@ impl Launch {
             Some(1) => false,
             _ => return Err("invalid carry prefetch setting".into()),
         };
+        let replay_stride = choices.remove(training_host::STRIDE);
+        if let Some(stride) = replay_stride {
+            let bytes = training_host::allocation(stride, plan.selected.worlds.try_into()?)
+                .ok_or("invalid host replay allocation")?;
+            if bytes > plan.host_budget_bytes.unwrap_or_default() {
+                return Err("replay exceeds the execution plan host budget".into());
+            }
+        }
         let cache_products = match choices.remove("cache_products") {
             None => false,
             Some(1) => true,
@@ -196,6 +226,7 @@ impl Launch {
             span,
             limit,
             serial_sampling,
+            replay_stride,
             cache_products,
             recompute_mask,
             slice,
@@ -217,6 +248,7 @@ impl Budget {
         let id = args.execution_id.as_deref().ok_or("missing deployment")?;
         let plan = CarryPlan::read_checked(path, |recorded| check_deployment(recorded, id))?;
         let launch = Launch::checked(&plan, args.physics_id.as_deref().ok_or("missing physics")?)?;
+        args.mapped_replay = launch.placement(args.mapped_replay, args.updates)?;
         let mut meter = Meter::with_basis(plan.memory_basis);
         meter.observe(driver, plan.required_bytes()?, plan.budget_bytes)?;
         args.worlds = launch.worlds;
@@ -314,6 +346,30 @@ task_worlds_per_block = 16
         let launch = Launch::checked(&p, "model")?;
         assert_eq!((launch.span, launch.limit), (Some(4), 6));
         p.selected.schedule.insert("span".into(), 0);
+        assert!(Launch::checked(&p, "model").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn device_replay_is_default_and_placement_is_explicit() -> Result<()> {
+        let mut p: CarryPlan = toml::from_str(PLAN)?;
+        let device = Launch::checked(&p, "model")?;
+        assert!(!device.placement(false, 600)?);
+        assert!(!device.placement(true, 600)?);
+        let stride = Replay::mapped_stride(600)?;
+        p.selected
+            .schedule
+            .insert(training_host::STRIDE.into(), stride);
+        let bytes = stride * u64::try_from(p.selected.worlds)?;
+        assert!(Launch::checked(&p, "model").is_err());
+        p.host_budget_bytes = Some(bytes - 1);
+        assert!(Launch::checked(&p, "model").is_err());
+        p.host_budget_bytes = Some(bytes);
+        let mapped = Launch::checked(&p, "model")?;
+        assert!(mapped.placement(true, 600)?);
+        assert!(mapped.placement(false, 600).is_err());
+        assert!(mapped.placement(true, 100).is_err());
+        p.selected.schedule.insert(training_host::STRIDE.into(), 0);
         assert!(Launch::checked(&p, "model").is_err());
         Ok(())
     }

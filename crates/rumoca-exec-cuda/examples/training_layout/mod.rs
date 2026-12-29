@@ -64,7 +64,7 @@ fn propose<S>(
         .elapsed_ns
         .checked_sub(priced.baseline_ns)
         .ok_or("activation time exceeds the measured control")?;
-    if !search.sizes.contains(&n) {
+    if !search.sizes.contains(&n) || search.host_cost(n, &key).1.is_some() {
         return Ok(None);
     }
     let Some(capacity) = search

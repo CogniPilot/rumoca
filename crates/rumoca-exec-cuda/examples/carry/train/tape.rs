@@ -7,6 +7,7 @@ use super::{
     rollout::Rollout,
 };
 use crate::carry::{floats, starts::upload};
+use crate::training_host;
 use std::fs;
 
 const FRAME_WORDS: usize = 93;
@@ -55,6 +56,10 @@ impl Replay {
             (Some(174), Some(171), Some(DYNAMIC_WORDS), [false, true, true]) => Layout::JointFrame,
             _ => return Err("inconsistent carry state, history or observation bindings".into()),
         };
+        Self::from_layout(layout, capacity)
+    }
+
+    fn from_layout(layout: Layout, capacity: u32) -> Result<Self> {
         let slots = if layout == Layout::Full {
             capacity
         } else {
@@ -126,6 +131,43 @@ impl Replay {
         }
     }
 
+    fn depth(updates: u32) -> u32 {
+        (1 + (5 * updates) / 2).min(1000)
+    }
+
+    pub(super) fn mapped_stride(updates: u32) -> Result<u64> {
+        let layout = Self::from_layout(Layout::JointFrame, Self::depth(updates))?;
+        Ok(layout.mapped_size(1)?.get().try_into()?)
+    }
+
+    fn mapped_size(self, worlds: usize) -> Result<std::num::NonZeroUsize> {
+        if self.layout != Layout::JointFrame {
+            return Err("mapped replay requires the joint frame gather".into());
+        }
+        worlds
+            .checked_mul(self.slots as usize)
+            .and_then(|rows| rows.checked_mul(self.words))
+            .and_then(|words| words.checked_mul(4))
+            .and_then(std::num::NonZeroUsize::new)
+            .ok_or_else(|| "invalid replay allocation size".into())
+    }
+
+    fn allocate(self, pool: &mut Pool<'_>, mapped: bool) -> Result<Ptr> {
+        if !mapped {
+            return pool.rows(4 * self.words * self.slots as usize);
+        }
+        let bytes = self.mapped_size(pool.worlds())?;
+        let budget = training_host::budget()?;
+        if bytes.get() as u64 > budget {
+            return Err(
+                format!("mapped replay needs {bytes} bytes, host budget {budget} bytes").into(),
+            );
+        }
+        eprintln!("Mapped replay requires {bytes} host bytes with budget {budget}");
+
+        pool.mapped_bytes(bytes)
+    }
+
     fn begin_kernel(self) -> &'static str {
         match self.layout {
             Layout::Full => "carry_begin",
@@ -177,7 +219,7 @@ pub(super) struct Tape {
 impl Tape {
     pub(super) fn new(pool: &mut Pool<'_>, args: &Args, modules: Modules) -> Result<Self> {
         let n = args.worlds;
-        let capacity = (1 + (5 * args.updates) / 2).min(1000);
+        let capacity = Replay::depth(args.updates);
         let layout = Replay::bind(pool.driver(), modules, capacity)?;
         let mask = fs::read(args.task.join("valid.u8"))?;
         let valid: Vec<_> = mask
@@ -205,7 +247,7 @@ impl Tape {
         } else {
             0
         };
-        let replay = pool.rows(4 * layout.words * layout.slots as usize)?;
+        let replay = layout.allocate(pool, args.mapped_replay)?;
         let commands = pool.rows(4 * 87 * H as usize)?;
         let bar = pool.rows(4 * 1121)?;
         let columns = if layout.packed() {
@@ -483,6 +525,19 @@ mod tests {
             assert_eq!(new.window_words(), 2 * 930);
             assert_eq!(new.state_words(), 171);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn mapped_replay_keeps_every_frame_and_the_same_gather() -> Result<()> {
+        let frame = bound(Layout::JointFrame, 1000)?;
+        assert_eq!(frame.mapped_size(5120)?.get(), 5120 * 1009 * 174 * 4);
+        assert_eq!(Replay::mapped_stride(600)?, 1009 * 174 * 4);
+        assert_eq!(Replay::mapped_stride(5)?, 22 * 174 * 4);
+        assert_eq!(frame.begin_kernel(), "carry_begin_joint_frame");
+        assert!(frame.mapped_size(usize::MAX).is_err());
+        assert!(frame.mapped_size(0).is_err());
+        assert!(bound(Layout::Columns, 1000)?.mapped_size(5120).is_err());
         Ok(())
     }
 
