@@ -1,11 +1,11 @@
 # Collision
 
-`Collision` supplies Modelica geometry, contact response, and pair scheduling. It can be loaded with the Modelica Standard Library and used from a dynamics model, a planner, or an FMI 3 component. `Rumoca.MultiBodyLie.Collision.WorldContacts` connects the same calculations to body and joint frames.
+`Collision` supplies Modelica geometry, contact response, and pair scheduling. It can be loaded with the Modelica Standard Library and used from a dynamics model, a planner, or an FMI 3 component. `Rumoca.Simulation.Robotics.WorldContacts` connects the same calculations to body and joint frames.
 
 ## Define a scene
 
-1. Declare one `inner Rumoca.MultiBodyLie.Collision.Scene` with the static colliders, material rows, and a symmetric group mask. The default scene has a horizontal ground plane.
-2. Create one `Rumoca.MultiBodyLie.Collision.WorldContacts` with a frame index for each moving body or link. Set `kind`, `owner`, local position `r`, rotation `T`, `size`, `material`, and `group` for each attached shape. A compound body can own several shapes.
+1. Declare one `inner Rumoca.Simulation.Robotics.Scene` with the static colliders, material rows, and a symmetric group mask. The default scene has a horizontal ground plane.
+2. Create one `Rumoca.Simulation.Robotics.WorldContacts` with a frame index for each moving body or link. Set `kind`, `owner`, local position `r`, rotation `T`, `size`, `material`, and `group` for each attached shape. A compound body can own several shapes.
 3. Connect `frames[i]` to the model's frame for each owner. Use the symmetric `bodyPairs` table to filter adjacent links or other body pairs. Shapes with the same owner are always excluded.
 
 The assembly evaluates eligible pairs once and applies equal and opposite forces at a shared point. It exposes forces, torques about the respective origins, and the count of pairs surviving bounds checks. The pure `Rumoca.Collision.worldWrenches` function accepts the same tables and world-frame kinematics for callers with their own body transport. Table sizes are structural parameters. Separate FMUs can share the function after passing poses and velocities to the simulation that owns the contact exchange. [Runnable world and articulated-link examples](../Tests/WorldContactTests.mo).

@@ -1674,7 +1674,7 @@ public
     forceA:=zeros(3);torqueA:=zeros(3);forceB:=zeros(3);torqueB:=zeros(3);
     evaluated:=false;
     assert(kindA<>ShapeKind.Plane and maxPoints[kindA,kindB]>0,
-      "Collision.WorldContacts requires a supported finite pair or a finite shape against a static plane");
+      "WorldContacts requires a supported finite pair or a finite shape against a static plane");
     delta:=(originA-originB)+(centreA-centreB);
     margin:=clearMargin*material.eps;
     if kindB==ShapeKind.Plane then

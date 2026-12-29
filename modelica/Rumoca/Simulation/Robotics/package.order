@@ -18,7 +18,11 @@ ShapeBatch
 FixedBatch
 StaticShapes
 ContactScene
+Scene
 FrameShapes
+BodyShapes
+BodyPair
+WorldContacts
 PartialSystem
 SampledBody
 Placement

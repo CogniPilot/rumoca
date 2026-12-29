@@ -6,7 +6,7 @@
 {{ reject("This scene already wires explicit contact loads. Choose a single contact provider before assembling shapes.") }}
 {% endif %}
 {% if automatic and ((groups.world | length) > 1 or (groups.scene | length) > 1) %}
-{{ reject("Compose one collision domain at a time. Select one EarthWorld and at most one Collision.Scene.") }}
+{{ reject("Compose one collision domain at a time. Select one EarthWorld and at most one Robotics.Scene.") }}
 {% endif %}
 {% set world = groups.world[0].path if groups.world else none %}
 {% set environment = groups.scene[0].path if groups.scene else none %}

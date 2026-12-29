@@ -67,9 +67,9 @@ package WorldContactTests "Collision world assembly, masks, broad phase and appl
 
   model PlaneLoads "A supported frame receives the ground reaction through its world contact connector"
     inner MultiBodyLie.World world(g=0,enableAnimation=false);
-    inner Collision.Scene scene(k={1e4});
+    inner Simulation.Robotics.Scene scene(k={1e4});
     MultiBodyLie.Parts.FixedTranslation stand(r={0,0,.019});
-    Collision.WorldContacts contacts(nBodies=1,nShapes=1,size={{.02,0,0}},r={{.01,0,0}});
+    Simulation.Robotics.WorldContacts contacts(nBodies=1,nShapes=1,size={{.02,0,0}},r={{.01,0,0}});
   equation
     connect(world.frame_b,stand.frame_a);
     connect(stand.frame_b,contacts.frames[1]);
@@ -82,13 +82,13 @@ package WorldContactTests "Collision world assembly, masks, broad phase and appl
   model OffCentreImpact "Two connected free bodies exchange linear and angular momentum once"
     parameter Real inertia[3]={1e-4,2e-4,1.5e-4};
     inner MultiBodyLie.World world(g=0,enableAnimation=false);
-    inner Collision.Scene scene(nStatic=0,k={1e4});
+    inner Simulation.Robotics.Scene scene(nStatic=0,k={1e4});
     MultiBodyLie.Parts.Body a(m=.2,I_11=inertia[1],I_22=inertia[2],I_33=inertia[3],
       r_0(start={0,0,0},each fixed=true),v_0(start={.5,0,0},each fixed=true),angles_fixed=true,w_0_fixed=true);
     MultiBodyLie.Parts.Body b(m=.3,I_11=inertia[1],I_22=inertia[2],I_33=inertia[3],
       r_0(start={.1,.02,.01},each fixed=true),v_0(start={0,0,0},each fixed=true),angles_fixed=true,w_0_fixed=true,
       w_0_start={.3,-.2,.1});
-    Collision.WorldContacts contacts(nBodies=2,nShapes=2,owner={1,2},size=[.03,0,0;.02,0,0]);
+    Simulation.Robotics.WorldContacts contacts(nBodies=2,nShapes=2,owner={1,2},size=[.03,0,0;.02,0,0]);
     Real momentum[3],angularMomentum[3];
   equation
     connect(a.frame_a,contacts.frames[1]);
@@ -103,10 +103,10 @@ package WorldContactTests "Collision world assembly, masks, broad phase and appl
 
   model ArticulatedLink "A masked adjacent link still receives torque from a world obstacle"
     inner MultiBodyLie.World world(g=0,enableAnimation=false);
-    inner Collision.Scene scene(nStatic=1,staticKind={Kind.Sphere},staticR=[.22,.10,0],staticSize=[.1,0,0],k={1e4});
+    inner Simulation.Robotics.Scene scene(nStatic=1,staticKind={Kind.Sphere},staticR=[.22,.10,0],staticSize=[.1,0,0],k={1e4});
     MultiBodyLie.Joints.Revolute joint(n={0,0,1},phi(start=0,fixed=true),w(start=0,fixed=true));
     MultiBodyLie.Parts.Body link(m=.12,r_CM={.09,0,0},I_11=1e-3,I_22=1e-3,I_33=1e-3);
-    Collision.WorldContacts contacts(nBodies=2,nShapes=2,owner={1,2},r=[0,0,0;.14,0,0],
+    Simulation.Robotics.WorldContacts contacts(nBodies=2,nShapes=2,owner={1,2},r=[0,0,0;.14,0,0],
       size=[.131,0,0;.05,0,0],bodyPairs=[false,false;false,false]);
   equation
     connect(world.frame_b,joint.frame_a);
@@ -264,7 +264,7 @@ package WorldContactTests "Collision world assembly, masks, broad phase and appl
     outer MultiBodyLie.World world;
     parameter Integer link;
     MultiBodyLie.Parts.FixedTranslation stand(r={link-1,0,0});
-    Collision.BodyShapes shapes(n=2,entity=41,link=link,
+    Simulation.Robotics.BodyShapes shapes(n=2,entity=41,link=link,
       motion=if link==1 then Simulation.Robotics.Motion.Dynamic else Simulation.Robotics.Motion.Kinematic,
       size=[.10,0,0;.02,0,0],r=[0,0,.10;0,.3,0],v0=zeros(3));
   equation
@@ -274,7 +274,7 @@ package WorldContactTests "Collision world assembly, masks, broad phase and appl
 
   model DeclaredScene "Input to sim compose. Two links, two new obstacles and one world box"
     inner MultiBodyLie.World world(g=0,enableAnimation=false);
-    inner Collision.Scene scene(nStatic=0);
+    inner Simulation.Robotics.Scene scene(nStatic=0);
     inner Simulation.Robotics.UniformWorld domain(nObstacles=1,obstacles=[8,0,1,.5,.5,.5,0]);
     Support foot[2](link={1,2});
     Support inactive(link=3) if false;
