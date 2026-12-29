@@ -115,6 +115,25 @@ fn changed_packages_are_the_snapshot_workspace_members_a_revision_touches() {
         changed_packages(repo.path(), &base, &head, snapshot.path()).unwrap(),
         ["beta-lib"]
     );
+    // Cargo reports the manifests under the resolved path, as it does on
+    // macOS for every temporary folder (`/var` is a link to `/private/var`).
+    #[cfg(unix)]
+    {
+        let linked = tempfile::tempdir().unwrap();
+        let link = linked.path().join("snapshot");
+        std::os::unix::fs::symlink(snapshot.path(), &link).unwrap();
+        assert_eq!(
+            changed_packages(repo.path(), &base, &head, &link).unwrap(),
+            ["beta-lib"],
+            "a snapshot reached through a link"
+        );
+        let missing = snapshot.path().join("no-such-snapshot");
+        let error = changed_packages(repo.path(), &base, &head, &missing).unwrap_err();
+        assert!(
+            error.to_string().starts_with("resolve snapshot"),
+            "{error:#}"
+        );
+    }
 }
 
 fn step(name: &'static str, args: &[&str], template_runtime: bool) -> GateStep {

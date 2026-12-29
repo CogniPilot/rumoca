@@ -425,13 +425,29 @@ pub(crate) fn changed_packages(
     diff.args(["diff", "--name-only", "-z", base, rev, "--"]);
     let paths = crate::run_capture(diff)
         .with_context(|| format!("diff {rev} against upstream main {base}; fetch main first"))?;
-    let members = crate::workspace_package_infos(snapshot)?;
+    let root = resolved_snapshot(snapshot)?;
+    let members = crate::workspace_package_infos(&root)?;
     let packages = paths
         .split_terminator('\0')
-        .filter_map(|path| crate::package_for_filename(snapshot, &members, path))
+        .filter_map(|path| crate::package_for_filename(&root, &members, path))
         .map(|package| package.name.clone())
         .collect::<BTreeSet<_>>();
     Ok(packages.into_iter().collect())
+}
+
+/// The snapshot as Cargo names it. Cargo reports each manifest under its
+/// resolved path, so the member roots are relative only to the resolved
+/// snapshot: on macOS a temporary folder sits behind a link (`/var` to
+/// `/private/var`), and no changed file matched. Windows resolves to a
+/// `\\?\` path that Cargo does not report, so it keeps the path it is given.
+#[cfg(unix)]
+fn resolved_snapshot(snapshot: &Path) -> Result<PathBuf> {
+    fs::canonicalize(snapshot).with_context(|| format!("resolve snapshot {}", snapshot.display()))
+}
+
+#[cfg(not(unix))]
+fn resolved_snapshot(snapshot: &Path) -> Result<PathBuf> {
+    Ok(snapshot.to_path_buf())
 }
 
 /// Run each step in order; the name of the first failing step, if any.
