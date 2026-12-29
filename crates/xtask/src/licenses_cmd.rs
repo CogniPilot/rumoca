@@ -86,10 +86,17 @@ pub(crate) fn render(root: &Path) -> Result<String> {
     Ok(text)
 }
 
-/// The repository carries no em dash (U+2014); the rendered notices use one only
-/// as a separator line, which a hyphen reproduces.
+/// Keep generated notices stable across source line endings and remove
+/// trailing whitespace. The template uses U+2014 as a separator.
 pub(crate) fn repository_typography(text: &str) -> String {
-    text.replace('\u{2014}', "-")
+    let mut normalized = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        normalized.push_str(line.trim_end());
+        if line.ends_with('\n') {
+            normalized.push('\n');
+        }
+    }
+    normalized.replace('\u{2014}', "-")
 }
 
 /// Write or check the notices `render` produces for `root`.
@@ -141,7 +148,7 @@ mod tests {
     #[test]
     fn the_notices_are_written_and_checked_against_a_fresh_rendering() {
         let root = tempfile::tempdir().unwrap();
-        let mut render = |_: &Path| -> Result<String> { Ok("a\n\u{2014}\n".to_string()) };
+        let mut render = |_: &Path| -> Result<String> { Ok("a  \r\n\u{2014}\n".to_string()) };
         run(root.path(), &LicensesArgs { check: true }, &mut render)
             .expect_err("a missing file is stale");
         run(root.path(), &LicensesArgs { check: false }, &mut render).unwrap();
