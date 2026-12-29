@@ -6,6 +6,10 @@
 #[rustfmt::skip]
 pub(crate) mod arrays;
 mod lu;
+// SPEC_0021: Exception - preserve the expression grouping emitted from Modelica.
+#[allow(clippy::double_parens)]
+#[rustfmt::skip]
+mod products;
 mod svd;
 #[cfg(test)]
 mod tests;
@@ -107,7 +111,7 @@ impl DenseMatrix {
             return None;
         }
         let index = i64::try_from(row.checked_add(1)?).ok()?;
-        arrays::array_ordered_row_dot(self.shape(), &self.values, vector, index)
+        products::array_ordered_row_dot(self.shape(), &self.values, vector, index)
     }
 
     /// Test matrix-vector products in row order without allocating the result.
@@ -138,7 +142,7 @@ impl DenseMatrix {
                 return false;
             };
             let Some(products): Option<[f64; WIDTH]> =
-                arrays::array_ordered_row_block(self.shape(), &self.values, vector, first)
+                products::array_ordered_row_block(self.shape(), &self.values, vector, first)
             else {
                 return false;
             };
@@ -159,7 +163,7 @@ impl DenseMatrix {
 
     pub fn mul_vector(&self, vector: &[f64]) -> Vec<f64> {
         let mut result = vec![0.0; self.rows];
-        arrays::array_multiply(self.shape(), &self.values, vector, &mut result)
+        products::array_multiply(self.shape(), &self.values, vector, &mut result)
             .expect("matrix columns and vector length agree");
         result
     }
@@ -200,7 +204,7 @@ pub(crate) fn qr_pivots(mut matrix: DenseMatrix) -> Vec<f64> {
 /// Reduce equal-width vectors from left to right without reordering products.
 #[inline]
 pub fn ordered_dot(left: &[f64], right: &[f64]) -> Option<f64> {
-    arrays::array_ordered_dot(left.len(), left, right)
+    products::array_ordered_dot(left.len(), left, right)
 }
 
 /// Add an unscaled contribution to a matrix or vector entry.

@@ -82,9 +82,9 @@ fn row_blocks_preserve_scalar_products_and_stop_at_the_first_rejected_row() {
 fn row_windows_stay_inside_one_column() {
     let values = [1.0; 18];
     for first in [i64::MIN, -1, 0, 3, 10, i64::MAX] {
-        assert!(arrays::array_ordered_row_block((9, 2), &values, &[1.0; 2], first).is_none());
+        assert!(products::array_ordered_row_block((9, 2), &values, &[1.0; 2], first).is_none());
     }
-    assert!(arrays::array_ordered_row_block((9, 2), &values, &[1.0; 2], 2).is_some());
+    assert!(products::array_ordered_row_block((9, 2), &values, &[1.0; 2], 2).is_some());
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn column_procedures_refuse_inconsistent_shapes_before_writing() {
     assert!(arrays::array_qr_pivots((3, 2), &mut data, &mut diagonal).is_none());
     assert!(arrays::array_qr_pivots((usize::MAX, 2), &mut data, &mut diagonal).is_none());
     assert!(arrays::array_dot_from(3, &diagonal, &data, 1).is_none());
-    assert!(arrays::array_multiply((3, 2), &data, &[2.0], &mut diagonal).is_none());
+    assert!(products::array_multiply((3, 2), &data, &[2.0], &mut diagonal).is_none());
     assert_eq!(data, [3.0; 6]);
     assert_eq!(diagonal, [1.0; 3]);
 }
@@ -112,10 +112,10 @@ fn generated_column_views_check_each_axis_and_preserve_empty_iterations() {
     arrays::array_direction((2, 3), &data, 3, &mut last).unwrap();
     assert_eq!(last, [5., 6.]);
     assert_eq!(
-        arrays::array_multiply((0, 2), &[], &[1., 2.], &mut []),
+        products::array_multiply((0, 2), &[], &[1., 2.], &mut []),
         Some(())
     );
-    arrays::array_multiply((2, 0), &[], &[], &mut last).unwrap();
+    products::array_multiply((2, 0), &[], &[], &mut last).unwrap();
     assert_eq!(last, [0.; 2]);
 }
 

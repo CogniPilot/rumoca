@@ -354,10 +354,6 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
     ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
     ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
     ("Rumoca.LinearAlgebra.ColumnOperations.dotFrom", "dot_from"),
-    (
-        "Rumoca.LinearAlgebra.ColumnOperations.orderedDot",
-        "ordered_dot",
-    ),
     ("Rumoca.LinearAlgebra.Transformations.addEntry", "add_entry"),
     (
         "Rumoca.LinearAlgebra.Transformations.difference",
@@ -371,7 +367,6 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
         "Rumoca.LinearAlgebra.ColumnOperations.normFrom",
         "norm_from",
     ),
-    ("Rumoca.LinearAlgebra.ColumnOperations.multiply", "multiply"),
     ("Rumoca.LinearAlgebra.ColumnQR.pivots", "qr_pivots"),
     (
         "Rumoca.LinearAlgebra.ColumnScaling.hasLowLines",
@@ -424,12 +419,20 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
     ("Rumoca.LinearAlgebra.ThinSVD.weakest", "weakest"),
     ("Rumoca.LinearAlgebra.ThinSVD.direction", "direction"),
     (
-        "Rumoca.LinearAlgebra.ColumnOperations.orderedRowDot",
-        "ordered_row_dot",
-    ),
-    (
         "Rumoca.LinearAlgebra.NewtonScaling.residualEntry",
         "residual_entry",
+    ),
+];
+
+const PRODUCTS: &[(&str, &str)] = &[
+    ("Rumoca.LinearAlgebra.ColumnOperations.multiply", "multiply"),
+    (
+        "Rumoca.LinearAlgebra.ColumnOperations.orderedDot",
+        "ordered_dot",
+    ),
+    (
+        "Rumoca.LinearAlgebra.ColumnOperations.orderedRowDot",
+        "ordered_row_dot",
     ),
     (
         "Rumoca.LinearAlgebra.ColumnOperations.orderedRowBlock",
@@ -830,6 +833,7 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
             "crates/rumoca-eval-solve/src/linalg/arrays.rs",
             LINEAR_ALGEBRA,
         ),
+        ("crates/rumoca-eval-solve/src/linalg/products.rs", PRODUCTS),
         (
             "crates/rumoca-core/src/linear_solve/augmented.rs",
             &[("Rumoca.LinearAlgebra.reduceAugmented", "reduce_augmented")],
