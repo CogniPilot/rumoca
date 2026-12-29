@@ -615,6 +615,7 @@ the reference evaluator on all six saved averaged actors.
 | Compact replay frame and checked actor input slice | 4,096 | 891.373 | 176,454 | 255 | 252 |
 | Joined reverse pairs | 4,736 | 937.827 | 193,919 | 254 | 254 |
 | Separate reverse stages | 4,736 | 847.100 | 214,688 | 254 | 254 |
+| Grouped contact candidates and bounded reciprocal square roots | 4,800 | 771.761 | 238,830 | 256 | 253 |
 
 The narrower pass keeps only the latent columns required by the decoder
 during fitting. The regression still consumes the entire primal input for
@@ -722,7 +723,7 @@ byte for byte. The final averaged actor SHA-256 was
 The reference evaluator scored 0, 0, 20, 255, 254 and 254 successes out
 of 256. The first checkpoint above 90% was written at 565.723 s for
 the separate stages. The final full-clip return was 0.96486, with
-23.9 mm mean box position error. The **2.17×** rate compares the best
+23.9 mm mean box position error. The **2.17×** rate compares two
 tested widths on this RTX 3090, 4,736 for Rumoca and 2,560 for NablaPO.
 It does not predict the ratio of times to a successful policy. These
 are single seed measurements. The two 4,736-learner runs used
@@ -760,6 +761,32 @@ reproduced the corresponding full runs' first nine non-timing rows at
 and 224,307 learner steps/s, respectively. A joined span of two delivered
 176,662 and 207,644. At 4,736 learners, spans one and four delivered
 210,415 and 206,542. These figures exclude the first update and exports.
+
+### Throughput and time to a successful checkpoint
+
+With the deployment at `a78405608`, group the box contact candidates
+by narrow phase, restore the original hit ranks and enable the
+positive-floor reciprocal square root lowering. For the commands above,
+probe 2,560, 4,096, 4,608, 4,736 and 4,800 learners with `--checkpoint-span 0`.
+All nine non-timing rows at each count agreed with earlier measurements
+at that count. The scheduler selected 4,800 learners with 23,647,485,952
+resident bytes on the RTX 3090. The eight warmed updates predicted
+243,681 steps/s. The full 600 updates took 769.883 s in the learner
+(239,413 steps/s) and 771.761 s including logging and exports
+(238,830 steps/s). This is a **2.42×** aggregate throughput ratio against
+the measured 2,560-learner NablaPO baseline. The two runs processed
+184,320,000 and 98,304,000 learner transitions respectively.
+
+Scoring the six averaged policies with the upstream evaluator gave
+0, 0, 0, 255, 256 and 253 successes out of 256. All 256 stayed upright
+at update 600 with a full-clip return of 0.96134, 27.1 mm mean box error
+and 17.1 degrees mean peak orientation error. The first checkpoint above
+90% success took 513.691 s, compared with 832.902 s for NablaPO. At this
+checkpoint cadence the 2,560-learner Rumoca run reached the same threshold
+sooner than the higher-throughput 4,800-learner run. Both the throughput
+and learning comparisons are single-seed observations. The final averaged
+actor SHA-256 was
+`0afe03bc2fabd051526e91fa8b1a796d36950dbe44e38378b9b4eeb722fcb3a0`.
 
 ### Reuse and validate the generated modules
 
