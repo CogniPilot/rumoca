@@ -1,6 +1,17 @@
 use super::super::super::operations::whole_access;
 use super::*;
 
+fn covers_each_coordinate(parts: &[Coordinates]) -> bool {
+    (0..2).all(|output| {
+        let inputs = IndexIntervals::of(
+            parts
+                .iter()
+                .flat_map(|part| part.input_elements(&[2], output, &[3]).unwrap()),
+        );
+        inputs == IndexIntervals::range(0, 3)
+    })
+}
+
 #[test]
 fn guarded_whole_coverage_agrees_with_each_output_and_free_coordinate() {
     let whole = whole_access(1, &[3]);
@@ -15,17 +26,9 @@ fn guarded_whole_coverage_agrees_with_each_output_and_free_coordinate() {
                     whole.clone().restricted(form(0), -10, end),
                     whole.clone().restricted(form(7), start + 7, 17),
                 ];
-                let expected = (0..2).all(|output| {
-                    let inputs = IndexIntervals::of(
-                        parts
-                            .iter()
-                            .flat_map(|part| part.input_elements(&[2], output, &[3]).unwrap()),
-                    );
-                    inputs == IndexIntervals::range(0, 3)
-                });
                 assert_eq!(
                     Coordinates::guards_cover_whole_access(&[2], &[3], parts.iter()),
-                    expected,
+                    covers_each_coordinate(&parts),
                     "{parts:?}"
                 );
             }
