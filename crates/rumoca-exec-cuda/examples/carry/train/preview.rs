@@ -33,7 +33,9 @@ pub(super) fn restore(driver: &CudaDriver, actor: &Weights, path: &Path) -> Resu
 // records contain position, wxyz orientation and both velocities.
 fn append(out: &mut Vec<u8>, row: &[f32]) -> Result<()> {
     for pose in row[97..487]
-        .chunks_exact(13)
+        .as_chunks::<13>()
+        .0
+        .iter()
         .map(|x| &x[..7])
         .chain([&row[36..43]])
     {
@@ -87,7 +89,7 @@ pub(super) fn publish(
     for tick in (0..H).step_by(stride as usize) {
         let offset = u64::from(tick * t.n) * CACHE_WORDS as u64 * 4;
         driver.copy_d2h(&mut rows, t.cache + offset)?;
-        for row in rows.chunks_exact(CACHE_WORDS) {
+        for row in rows.as_chunks::<CACHE_WORDS>().0 {
             append(&mut bytes, row)?;
         }
     }

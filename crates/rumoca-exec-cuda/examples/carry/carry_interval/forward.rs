@@ -61,7 +61,7 @@ fn factors(
         let mut norm = ErrorNorm::default();
         for (i, (x, y)) in expected
             .chunks_exact(len)
-            .zip(actual.chunks_exact(WIDTH))
+            .zip(actual.as_chunks::<WIDTH>().0)
             .enumerate()
         {
             norm.add(i, &x[skip..skip + count], &y[base..base + count]);
@@ -162,7 +162,7 @@ pub(in super::super) fn verify(
     for (k, values) in result.iter().enumerate() {
         let tick = k + 1;
         let mut stats = [0; 4];
-        for (i, x) in values.chunks_exact(STATE).enumerate() {
+        for (i, x) in values.as_chunks::<STATE>().0.iter().enumerate() {
             let offset = i * 254 + 125 + 4 * k;
             for j in 0..4 {
                 stats[j] += usize::from(x[125 + j] != four[offset + j]);
@@ -179,7 +179,7 @@ pub(in super::super) fn verify(
             let mut norm = ErrorNorm::default();
             for (i, (a, b)) in reference
                 .chunks_exact(width)
-                .zip(values.chunks_exact(STATE))
+                .zip(values.as_chunks::<STATE>().0)
                 .enumerate()
             {
                 norm.add(i, &a[range.clone()], &b[range.clone()]);

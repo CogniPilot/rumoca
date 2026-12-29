@@ -21,7 +21,7 @@ impl Scene {
         format!("{prefix}_{op}")
     }
 
-    pub(super) const fn roots(self) -> usize {
+    pub(crate) const fn roots(self) -> usize {
         1 + self.payload as usize
     }
 

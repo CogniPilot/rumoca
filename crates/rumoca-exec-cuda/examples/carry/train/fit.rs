@@ -203,6 +203,15 @@ impl<'a> Session<'a, '_> {
     }
 }
 
+/// The policy, with its eight steps per update, decays to a third of its rate.
+fn boost(steps: u32, u: f32) -> f32 {
+    if steps == 8 {
+        1. - (2. / 3.) * ((u - 500.) / 300.).clamp(0., 1.)
+    } else {
+        1.
+    }
+}
+
 impl Fit<'_> {
     pub(super) fn update(&self, driver: &CudaDriver, it: u32, rng: &mut Rng) -> Result<()> {
         let mut draws: Vec<_> = (0..self.actor.batch * self.actor.steps)
@@ -222,12 +231,7 @@ impl Fit<'_> {
             let rates: Vec<_> = (0..opt.steps)
                 .map(|k| {
                     let u = it as f32 + k as f32 / opt.steps as f32;
-                    let boost = if opt.steps == 8 {
-                        1. - (2. / 3.) * ((u - 500.) / 300.).clamp(0., 1.)
-                    } else {
-                        1.
-                    };
-                    lr * boost * (u / 100.).min(1.)
+                    lr * boost(opt.steps, u) * (u / 100.).min(1.)
                 })
                 .collect();
             driver.copy_h2d(opt.schedule, &rates)?;

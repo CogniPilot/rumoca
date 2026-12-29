@@ -33,20 +33,23 @@ fn sample_index(column: usize) -> usize {
     }
 }
 
+fn normalize(q: &mut [f32]) {
+    let norm = q.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>().sqrt();
+    for value in q {
+        *value = (f64::from(*value) / norm) as f32;
+    }
+}
+
 fn perturb(initial: &[f32], columns: Range<usize>, step: f32) -> Vec<f32> {
     let mut x = initial.to_vec();
-    for (i, row) in x.chunks_exact_mut(SAMPLE).enumerate() {
+    for (i, row) in x.as_chunks_mut::<SAMPLE>().0.iter_mut().enumerate() {
         let col = columns.start + i % columns.len();
         row[sample_index(col)] += step;
         // Move on the unit sphere. Use the actual rounded chord below,
         // including the small changes in the other three components.
         for start in [3, 39] {
             if (start..start + 4).contains(&col) {
-                let q = &mut row[start..start + 4];
-                let norm = q.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>().sqrt();
-                for value in q {
-                    *value = (f64::from(*value) / norm) as f32;
-                }
+                normalize(&mut row[start..start + 4]);
             }
         }
     }
@@ -209,12 +212,17 @@ pub(super) fn verify(
         let mut output = vec![f32::NAN; N * SCENE.output()];
         driver.copy_d2h(&mut output, saved.output)?;
         driver.copy_d2h(&mut tape, base)?;
-        for (chunk, &device) in modes.chunks_exact_mut(3 * N).zip(&devices) {
+        for (chunk, &device) in modes
+            .as_chunks_mut::<{ 3 * N }>()
+            .0
+            .iter_mut()
+            .zip(&devices)
+        {
             driver.copy_d2h(chunk, device)?;
         }
         let active = tape
             .chunks_exact(width)
-            .zip(modes.chunks_exact(3))
+            .zip(modes.as_chunks::<3>().0)
             .map(|(record, drive)| Predicates {
                 iterations: record[COUNTERS] as usize,
                 contacts: record[COUNTERS + 1] as usize,
@@ -255,7 +263,7 @@ mod tests {
         let inputs = vec![0.0; SAMPLE * 29];
         let step = 1. / 512.;
         let controls = perturb(&inputs, STATE..DIFF, step);
-        for (i, row) in controls.chunks_exact(SAMPLE).enumerate() {
+        for (i, row) in controls.as_chunks::<SAMPLE>().0.iter().enumerate() {
             assert_eq!(row[125 + i], step);
             assert_eq!(row.iter().filter(|&&x| x != 0.).count(), 1);
         }

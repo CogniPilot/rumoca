@@ -16,7 +16,7 @@ const SCENE: Scene = Scene::new(true);
 
 fn advance(physics: &Interval<'_>, data: &[f32], rows: CUdeviceptr) -> Result<CUdeviceptr> {
     let mut x = Vec::with_capacity(N * SCENE.input());
-    for sample in data.chunks_exact(INPUT) {
+    for sample in data.as_chunks::<INPUT>().0 {
         x.extend_from_slice(&sample[..SCENE.input() - 4]);
         x.extend_from_slice(&[1., 0., 0., 0.]);
     }
@@ -92,7 +92,12 @@ fn independent(pool: &Pool<'_>, dir: &Path, gradient: CUdeviceptr) -> Result<boo
     let upstream = floats(dir, "ds.f32", N * 142)?;
     let mut refined = floats(dir, "smooth.f32", N * 142)?;
     let delta = floats(dir, "gap64.f32", N * 43)?;
-    for (row, pose) in refined.chunks_exact_mut(142).zip(delta.chunks_exact(43)) {
+    for (row, pose) in refined
+        .as_chunks_mut::<142>()
+        .0
+        .iter_mut()
+        .zip(delta.as_chunks::<43>().0)
+    {
         for (dst, &src) in row.iter_mut().zip(pose) {
             *dst += src;
         }
@@ -118,7 +123,7 @@ pub(in crate::carry) fn verify(
     let input = field(replay, "input", N * INPUT)?;
     let data = floats(replay, "data.f32", N * 142)?;
     let mut history = Vec::with_capacity(N * 59);
-    for (i, row) in data.chunks_exact(142).enumerate() {
+    for (i, row) in data.as_chunks::<142>().0.iter().enumerate() {
         history.push((i / 4 + 1) as f32);
         history.extend_from_slice(&row[84..]);
     }
@@ -175,7 +180,7 @@ pub(in crate::carry) fn verify(
     observe(fixed)?;
     let held = check(&pool, replay, "ds", gradient, 142, 1e-5)?;
     println!("Pullback diagnostic with zero distance seeds");
-    for row in weights.chunks_exact_mut(918) {
+    for row in weights.as_chunks_mut::<918>().0 {
         row[894..905].fill(0.);
     }
     driver.copy_h2d(seed, &weights)?;

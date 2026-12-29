@@ -4,6 +4,7 @@
 //! Compare every possible box slot, including those missing in the reference.
 
 mod carry_interval;
+mod plant;
 pub(super) mod starts;
 pub(super) mod train;
 
@@ -112,7 +113,9 @@ impl Capture {
     fn upload(&self, driver: &CudaDriver, start: usize, width: usize) -> Result<CUdeviceptr> {
         let values: Vec<_> = self
             .inputs
-            .chunks_exact(INPUT)
+            .as_chunks::<INPUT>()
+            .0
+            .iter()
             .flat_map(|x| &x[start..start + width])
             .copied()
             .collect();
@@ -182,6 +185,16 @@ fn evaluate(
     Ok(out)
 }
 
+fn contact_ids(points: &[f32]) -> String {
+    points
+        .as_chunks::<9>()
+        .0
+        .iter()
+        .map(|x| format!("{}.{}", x[0], x[1]))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn compare_scene(data: &Capture, rows: &[f32], ordered: bool) -> Result<()> {
     if rows.len() != data.one.len() / 242 * (1 + 9 * CONTACTS)
         || !rows.iter().all(|x| x.is_finite())
@@ -190,16 +203,23 @@ fn compare_scene(data: &Capture, rows: &[f32], ordered: bool) -> Result<()> {
     }
     let (mut total, mut geometry, mut order, mut missed) = (0, 0, 0, 0);
     let mut worst = 0.0_f32;
-    for (i, block) in rows.chunks_exact(1 + 9 * CONTACTS).enumerate() {
+    for (i, block) in rows
+        .as_chunks::<{ 1 + 9 * CONTACTS }>()
+        .0
+        .iter()
+        .enumerate()
+    {
         let count = index(block[0], CONTACTS + 1)?;
         let reference = index(data.one[242 * i + 126], CONTACTS + 1)?;
         let actual = &block[1..1 + 9 * count];
         let points = &data.contacts[i * 9 * CONTACTS..i * 9 * CONTACTS + reference * 9];
         let mut mismatch = count != reference;
         let mut seen = [false; CONTACTS];
-        for (j, x) in actual.chunks_exact(9).enumerate() {
+        for (j, x) in actual.as_chunks::<9>().0.iter().enumerate() {
             let Some((k, y)) = points
-                .chunks_exact(9)
+                .as_chunks::<9>()
+                .0
+                .iter()
                 .enumerate()
                 .find(|(_, y)| x[..2] == y[..2])
             else {
@@ -216,10 +236,10 @@ fn compare_scene(data: &Capture, rows: &[f32], ordered: bool) -> Result<()> {
                 .iter()
                 .zip(&y[2..])
                 .fold(0.0_f32, |v, (a, b)| v.max((a - b).abs()));
+            if error > 0.0 && geometry < 3 {
+                eprintln!("sample {i} witness {x:?} expected {y:?}");
+            }
             if error > 0.0 {
-                if geometry < 3 {
-                    eprintln!("sample {i} witness {x:?} expected {y:?}");
-                }
                 geometry += 1;
                 worst = worst.max(error);
             }
@@ -227,16 +247,10 @@ fn compare_scene(data: &Capture, rows: &[f32], ordered: bool) -> Result<()> {
         missed += seen[..reference].iter().filter(|&&x| !x).count();
         if mismatch {
             if ordered && order < 3 {
-                let ids = |a: &[f32]| {
-                    a.chunks_exact(9)
-                        .map(|x| format!("{}.{}", x[0], x[1]))
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                };
                 eprintln!(
                     "sample {i} actual   {}\n           expected {}",
-                    ids(actual),
-                    ids(points)
+                    contact_ids(actual),
+                    contact_ids(points)
                 );
             }
             order += 1;
