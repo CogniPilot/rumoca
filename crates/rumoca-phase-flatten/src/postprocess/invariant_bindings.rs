@@ -1,19 +1,21 @@
 //! Specialize fixed bindings after exact occurrence canonicalization.
 
+mod initial_algorithms;
+
 use std::borrow::Cow;
 
 use rumoca_core::{
     BuiltinFunction, Expression, ExpressionRewriter, ExpressionVisitor, FallibleExpressionRewriter,
-    Function, InstanceId, Literal, Reference, Span, Subscript, Variability,
+    Function, InstanceId, Literal, Reference, Span, Statement, StatementRewriter, Subscript,
+    Variability,
 };
 use rumoca_eval_flat::constant::TranslationInventory;
 use rumoca_eval_flat::constant::{DeferredParameterSource, EvalEnvironment, Value, eval_expr};
 use rumoca_ir_flat as flat;
+use rumoca_ir_flat::visitor::StatementVisitor;
+use rustc_hash::FxHashMap;
 
 use crate::Context;
-
-mod initial_algorithms;
-use rustc_hash::FxHashMap;
 
 /// Fold the invariant bindings SPEC_0040 FLAT-C01 proves into their values.
 pub(crate) fn fold_invariant_bindings(
@@ -34,6 +36,8 @@ pub(crate) fn fold_invariant_bindings(
                 .map(|residual| (index, residual))
         })
         .collect::<Vec<_>>();
+    let algorithms = evaluator.algorithm_relations(&flat.algorithms);
+    let initialization = evaluator.algorithm_relations(&flat.initial_algorithms);
     let mut specialized = evaluator.specialized;
     let string_bound = evaluator.string_bound;
     for variable in flat.variables.values_mut() {
@@ -61,37 +65,58 @@ pub(crate) fn fold_invariant_bindings(
     for (index, residual) in initial {
         flat.initial_equations[index].residual = residual;
     }
+    for (index, statements) in algorithms {
+        flat.algorithms[index].statements = statements;
+    }
     let inventory = FunctionInventory::new(flat, ctx);
     let decided = initial_algorithms::decide_string_initial_algorithms(flat, &inventory)?;
+    // A fully decidable initial algorithm needs the original String reads
+    // as evidence. Its complete result supersedes any partial rewrite.
+    for (index, statements) in initialization {
+        flat.initial_algorithms[index].statements = statements;
+    }
     initial_algorithms::apply(flat, decided);
     Ok(())
 }
 
-/// A fixed String operation inside a changeable binding can be closed without
-/// substituting any of the other operands of its enclosing expression.
+/// Translation reads may run only in bindings. A model algorithm can use
+/// the already proven String values in a relation, without executing calls.
+enum StringScope<'e, 'flat> {
+    Binding(&'e mut BindingEvaluator<'flat>),
+    Algorithm(&'e BindingEvaluator<'flat>),
+}
+
 struct FixedStringOperations<'e, 'flat> {
-    evaluator: &'e mut BindingEvaluator<'flat>,
+    scope: StringScope<'e, 'flat>,
     changed: bool,
 }
+
+impl StatementRewriter for FixedStringOperations<'_, '_> {}
 
 impl ExpressionRewriter for FixedStringOperations<'_, '_> {
     fn rewrite_expression(&mut self, expr: &Expression) -> Expression {
         if matches!(expr, Expression::Binary { op, .. } if op.is_relational())
-            && let Ok(closed) = self.evaluator.rewrite_expression(expr)
+            && let Some(closed) = match &mut self.scope {
+                StringScope::Binding(evaluator) => evaluator.rewrite_expression(expr).ok(),
+                StringScope::Algorithm(evaluator) => {
+                    Some(CachedStrings(evaluator).rewrite_expression(expr))
+                }
+            }
             && let Some(result) = super::constant_substituter::literal_string_relation(&closed)
         {
             self.changed = true;
             return result;
         }
-        if let Expression::FunctionCall { name, .. } = expr
-            && let Some(function) = self.evaluator.functions.resolved_function(name)
+        if let StringScope::Binding(evaluator) = &mut self.scope
+            && let Expression::FunctionCall { name, .. } = expr
+            && let Some(function) = evaluator.functions.resolved_function(name)
             && function.body_is_pure()
             // MLS §12.4.3: a call in expression position selects its first result.
             && matches!(function.outputs.as_slice(), [output, ..] if output.dimensions().is_empty())
-            && self.evaluator.reads_string_value(expr)
-            && let Ok(closed) = self.evaluator.rewrite_expression(expr)
-            && let Ok(value) = eval_expr(&closed, &self.evaluator.functions)
-            && let Some(result) = expr.span().and_then(|span| self.evaluator.functions.binding(&value, span, true))
+            && evaluator.reads_string_value(expr)
+            && let Ok(closed) = evaluator.rewrite_expression(expr)
+            && let Ok(value) = eval_expr(&closed, &evaluator.functions)
+            && let Some(result) = expr.span().and_then(|span| evaluator.functions.binding(&value, span, true))
         {
             self.changed = true;
             return result;
@@ -100,6 +125,34 @@ impl ExpressionRewriter for FixedStringOperations<'_, '_> {
     }
 
     // Keep the shared call's occurrence intact, as in BindingEvaluator.
+    fn rewrite_call_result(&mut self, id: rumoca_core::CallResultId, span: Span) -> Expression {
+        Expression::CallResult { id, span }
+    }
+}
+
+/// Substitute only complete scalar strings when testing whether a relation
+/// is literal. In particular no run-time subscript is evaluated here.
+struct CachedStrings<'e, 'flat>(&'e BindingEvaluator<'flat>);
+
+impl ExpressionRewriter for CachedStrings<'_, '_> {
+    fn rewrite_var_ref_expression(
+        &mut self,
+        name: &Reference,
+        subscripts: &[Subscript],
+        span: Span,
+    ) -> Expression {
+        if subscripts.is_empty()
+            && let Some(id) = self.0.exact_variable(name)
+            && let Some(Some(Value::String(text))) = self.0.values.get(&id)
+        {
+            return Expression::Literal {
+                value: Literal::String(text.clone()),
+                span,
+            };
+        }
+        self.walk_var_ref_expression(name, subscripts, span)
+    }
+
     fn rewrite_call_result(&mut self, id: rumoca_core::CallResultId, span: Span) -> Expression {
         Expression::CallResult { id, span }
     }
@@ -195,11 +248,48 @@ impl<'a> BindingEvaluator<'a> {
 
     fn specialize_strings(&mut self, expr: &Expression) -> Option<Expression> {
         let mut operations = FixedStringOperations {
-            evaluator: self,
+            scope: StringScope::Binding(self),
             changed: false,
         };
         let replacement = operations.rewrite_expression(expr);
         operations.changed.then_some(replacement)
+    }
+
+    fn algorithm_relations(&self, algorithms: &[flat::Algorithm]) -> Vec<(usize, Vec<Statement>)> {
+        if algorithms.is_empty()
+            || !self
+                .values
+                .values()
+                .any(|v| matches!(v, Some(Value::String(_))))
+        {
+            return Vec::new();
+        }
+        algorithms
+            .iter()
+            .enumerate()
+            .filter_map(|(index, algorithm)| {
+                let mut reads = self.string_reads(true);
+                for statement in &algorithm.statements {
+                    reads.visit_statement(statement);
+                }
+                if !reads.found {
+                    return None;
+                }
+                let mut operations = FixedStringOperations {
+                    scope: StringScope::Algorithm(self),
+                    changed: false,
+                };
+                let statements = operations.rewrite_statements(&algorithm.statements);
+                operations.changed.then_some((index, statements))
+            })
+            .collect()
+    }
+
+    fn exact_variable(&self, name: &Reference) -> Option<InstanceId> {
+        let id = name.instance_id()?;
+        let variable = self.variables.get(&id).copied().flatten()?;
+        let declaration = variable.component_ref.as_ref()?.target_def_id();
+        (name.component_ref()?.target_def_id() == declaration).then_some(id)
     }
 
     fn specialize_initial_definition(&mut self, equation: &flat::Equation) -> Option<Expression> {
@@ -240,13 +330,17 @@ impl<'a> BindingEvaluator<'a> {
             })
     }
 
-    fn reads_string(&self, expression: &Expression) -> bool {
-        let mut reads = StringReads {
+    fn string_reads(&self, values_only: bool) -> StringReads<'_, 'a> {
+        StringReads {
             evaluator: self,
-            values_only: false,
+            values_only,
             found: false,
             calls: rumoca_core::CallResultWalk::new(self.flat),
-        };
+        }
+    }
+
+    fn reads_string(&self, expression: &Expression) -> bool {
+        let mut reads = self.string_reads(false);
         reads.visit_expression(expression);
         reads.found
     }
@@ -254,12 +348,7 @@ impl<'a> BindingEvaluator<'a> {
     /// Whether an expression reads a String's value: a String read only for
     /// its shape (`size(substanceNames, 1)`) has a value Solve can evaluate.
     fn reads_string_value(&self, expression: &Expression) -> bool {
-        let mut reads = StringReads {
-            evaluator: self,
-            values_only: true,
-            found: false,
-            calls: rumoca_core::CallResultWalk::new(self.flat),
-        };
+        let mut reads = self.string_reads(true);
         reads.visit_expression(expression);
         reads.found
     }
@@ -309,6 +398,8 @@ struct StringReads<'e, 'a> {
     calls: rumoca_core::CallResultWalk<'a>,
 }
 
+impl StatementVisitor for StringReads<'_, '_> {}
+
 impl ExpressionVisitor for StringReads<'_, '_> {
     fn visit_call_result(&mut self, id: rumoca_core::CallResultId) {
         if let Some(call) = self.calls.first_visit(id) {
@@ -317,6 +408,9 @@ impl ExpressionVisitor for StringReads<'_, '_> {
     }
 
     fn visit_expression(&mut self, expr: &Expression) {
+        if self.found {
+            return;
+        }
         match expr {
             Expression::Literal {
                 value: Literal::String(_),
@@ -367,12 +461,7 @@ impl FallibleExpressionRewriter for BindingEvaluator<'_> {
         {
             return self.walk_var_ref_expression(name, subscripts, span);
         }
-        let id = name.instance_id().ok_or(())?;
-        let variable = self.variables.get(&id).copied().flatten().ok_or(())?;
-        let declaration = variable.component_ref.as_ref().ok_or(())?.target_def_id();
-        if name.component_ref().ok_or(())?.target_def_id() != declaration {
-            return Err(());
-        }
+        let id = self.exact_variable(name).ok_or(())?;
         let value = self.reference_value(id, subscripts).ok_or(())?;
         self.functions.binding(&value, span, false).ok_or(())
     }
