@@ -47,3 +47,7 @@ template = "model_ode.h.jinja"
 [[files]]
 path = "{{ model_name }}_ode.c"
 template = "model_ode.c.jinja"
+
+[[partials]]
+template = "library_functions.c.jinja"
+name = "c-library-functions.jinja"

@@ -128,6 +128,10 @@ template = "scalar_kernel.jinja"
 name = "fmi-c-kernel.jinja"
 
 [[partials]]
+template = "step_math.jinja"
+name = "fmi-step-math.jinja"
+
+[[partials]]
 template = "me_projection.jinja"
 name = "fmi-me-projection.jinja"
 

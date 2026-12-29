@@ -175,6 +175,17 @@ pub(crate) fn array_earlier(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
+pub(crate) fn array_preferred(
+    v0: f64,
+    v1: f64,
+) -> Option<f64> {
+    let mut v2: f64;
+    v2 = (if (v1 <= f64::from_bits(4607182418800017408)) { v1 } else { v0 });
+    Some(v2)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
 pub(crate) fn array_trial(
     v0: f64,
     v1: f64,

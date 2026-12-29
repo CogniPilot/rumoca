@@ -32,6 +32,15 @@ equation
   assert(R.coincides(1,1,0) and R.located(0,0.125,0.125), "Include the exact boundary");
   assert(schedule == 2 and budget == 4, "Allow one evaluation beyond bisection");
   assert(fraction == 0.25 and least == 0.125 and following == 0.25, "Prefer the resolved chord");
+  assert(R.preferred(least,following) == following and R.preferred(least,2) == least,
+    "Use the earliest crossing when no indicator follows its chord");
+  assert(R.scanDuration(1,2,0.25) == 0.25 and R.scanDuration(1,1.125,0.25) == 0.125 and
+    R.untilEvent(1,0.25,1.125) == 0.125 and R.untilEvent(1,0.25,2) == 0.25 and
+    R.advancedTime(1,2,0.25) == 1.25 and R.advancedTime(-1,1e-20,1) == 1e-20,
+    "Limit scans at events and preserve the exact final time even after cancellation");
+  assert(R.refinementTolerance(0.01,0.25,0.125) == 0.125 and
+    R.refinementTolerance(0.01,0.25,1) == 0.25 and R.refinementTolerance(0.01,1,0) == 0.01,
+    "Clamp the refinement tolerance to the scan width");
   assert(interior and candidate == 0.25 and R.followsChord(0,1,0.25,-1,3,0), "Locate a linear crossing");
   assert(light == 0.5 and normal == 1 and reduced == 1, "Halve the weight of the held end");
   assert(R.window(0.25,0.125,0.3125) == 0.3125, "Cap the simultaneous event window");

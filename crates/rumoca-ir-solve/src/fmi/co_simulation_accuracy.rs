@@ -2,12 +2,7 @@
 
 use serde::Deserialize;
 
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum AdaptiveMethod {
-    DormandPrince54,
-    BogackiShampine32,
-}
+use super::co_simulation::AdaptiveMethod;
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(try_from = "f64")]

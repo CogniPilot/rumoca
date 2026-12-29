@@ -2,6 +2,7 @@
 //! programs. Standalone array functions keep their formal extents, and the test
 //! model exercises a concrete specialization through DAE and Solve.
 
+mod co_simulation;
 #[cfg(test)]
 mod kernel_tests;
 mod tableaus;
@@ -104,6 +105,7 @@ fn session(root: &Path) -> Session {
         "DifferentialEquations/FixedStep.mo",
         "DifferentialEquations/TimeGrid.mo",
         "DifferentialEquations/FixedStepMethods.mo",
+        "DifferentialEquations/EmbeddedMethods.mo",
         "DifferentialEquations/RightHandSide.mo",
         "DifferentialEquations/AcceptedStep.mo",
         "DifferentialEquations/EmbeddedTrial.mo",
@@ -486,6 +488,15 @@ const TIME_GRID: &[(&str, &str)] = &[
         "Rumoca.DifferentialEquations.TimeGrid.sampleTolerance",
         "sample_tolerance",
     ),
+    ("Rumoca.DifferentialEquations.TimeGrid.matches", "matches"),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.localSpacing",
+        "local_spacing",
+    ),
+    (
+        "Rumoca.DifferentialEquations.TimeGrid.withinUlps",
+        "within_ulps",
+    ),
     (
         "Rumoca.DifferentialEquations.TimeGrid.precedingTick",
         "preceding_tick",
@@ -719,56 +730,79 @@ fn checked_array_root(compiler: &mut Session, model: &str) -> rumoca_compile::co
     compiled.flat
 }
 
-fn update_root_location(compiler: &mut Session, root: &Path, write: bool) {
+const ROOT_LOCATION: &[(&str, &str)] = &[
+    (
+        "Rumoca.DifferentialEquations.FixedStep.intervalRoundoff",
+        "roundoff",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.resolution",
+        "resolution",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.tolerance",
+        "tolerance",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.coincides",
+        "coincides",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.slidingGap",
+        "sliding_gap",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.bracket",
+        "bracket",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.located",
+        "located",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.crossing",
+        "crossing",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.followsChord",
+        "follows_chord",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.earlier",
+        "earlier",
+    ),
+    (
+        "Rumoca.DifferentialEquations.RootLocation.preferred",
+        "preferred",
+    ),
+    ("Rumoca.DifferentialEquations.RootLocation.trial", "trial"),
+    ("Rumoca.DifferentialEquations.RootLocation.narrow", "narrow"),
+    ("Rumoca.DifferentialEquations.RootLocation.window", "window"),
+];
+
+fn update_integration(compiler: &mut Session, root: &Path, write: bool) {
     let model = checked_array_root(compiler, "Rumoca.Tests.RootLocationTests");
+    let step = checked_array_root(compiler, "Rumoca.Tests.DormandPrinceTests");
+    let clock = checked_array_root(compiler, "Rumoca.Tests.TimeGridTests");
+    update(
+        &root.join("crates/rumoca-solver/src/numerics/time_grid.rs"),
+        &array_module(&clock, TIME_GRID, &[]),
+        write,
+    );
+    update(
+        &root.join("crates/rumoca-solver/src/fmi_me/embedded/control.rs"),
+        &array_module(&step, RK45, &[]),
+        write,
+    );
+    update(
+        &root.join("crates/rumoca-phase-codegen/src/templates/fmi3/step_math.jinja"),
+        &co_simulation::generate(&step, &model, &clock),
+        write,
+    );
     for (path, entries) in [
         (
             "crates/rumoca-ir-solve/src/fmi/root_location/kernels.rs",
-            &[
-                (
-                    "Rumoca.DifferentialEquations.FixedStep.intervalRoundoff",
-                    "roundoff",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.resolution",
-                    "resolution",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.tolerance",
-                    "tolerance",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.coincides",
-                    "coincides",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.slidingGap",
-                    "sliding_gap",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.bracket",
-                    "bracket",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.located",
-                    "located",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.crossing",
-                    "crossing",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.followsChord",
-                    "follows_chord",
-                ),
-                (
-                    "Rumoca.DifferentialEquations.RootLocation.earlier",
-                    "earlier",
-                ),
-                ("Rumoca.DifferentialEquations.RootLocation.trial", "trial"),
-                ("Rumoca.DifferentialEquations.RootLocation.narrow", "narrow"),
-                ("Rumoca.DifferentialEquations.RootLocation.window", "window"),
-            ][..],
+            ROOT_LOCATION,
         ),
         (
             "crates/rumoca-solver/src/numerics/root_scan.rs",
@@ -849,7 +883,7 @@ fn update_trajectory(compiler: &mut Session, root: &Path, write: bool) {
 }
 
 fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
-    update_root_location(compiler, root, write);
+    update_integration(compiler, root, write);
     update_trajectory(compiler, root, write);
     let dense = checked_array_root(compiler, "Rumoca.Tests.ArrayKernelTests");
     for (path, entries) in [
@@ -867,12 +901,6 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
         update(&root.join(path), &source, write);
     }
     for (model, path, entries, workspaces) in [
-        (
-            "Rumoca.Tests.TimeGridTests",
-            "crates/rumoca-solver/src/numerics/time_grid.rs",
-            TIME_GRID,
-            &[][..],
-        ),
         (
             "Rumoca.Tests.ContinuationTests",
             "crates/rumoca-solver/src/numerics/continuation.rs",
@@ -918,12 +946,6 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
             "Rumoca.Tests.DifferenceGridTests",
             "crates/rumoca-solver/src/numerics/difference_grid.rs",
             DIFFERENCE_GRID,
-            &[][..],
-        ),
-        (
-            "Rumoca.Tests.DormandPrinceTests",
-            "crates/rumoca-solver/src/fmi_me/embedded/control.rs",
-            RK45,
             &[][..],
         ),
         (
@@ -980,6 +1002,11 @@ fn regenerate(write: bool) {
     update(
         &root.join("crates/rumoca-ir-solve/src/fmi/fixed_step_tableau/methods.rs"),
         &tableaus::generate(&mut compiler),
+        write,
+    );
+    update(
+        &root.join("crates/rumoca-ir-solve/src/fmi/co_simulation/methods.rs"),
+        &tableaus::generate_embedded(&mut compiler),
         write,
     );
     update_array_modules(&mut compiler, &root, write);

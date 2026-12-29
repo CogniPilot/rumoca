@@ -2,7 +2,11 @@
 within Rumoca.Tests;
 model DormandPrinceTests "Stage requests and adaptive control of an explicit step"
   import DP = Rumoca.DifferentialEquations.DormandPrince;
+  import E = Rumoca.DifferentialEquations.EmbeddedMethods;
+  import F = Rumoca.DifferentialEquations.FixedStep;
+  import D = Rumoca.DifferentialEquations.DenseOutput;
   import MS = Rumoca.DifferentialEquations.MethodSelection;
+  import T = Rumoca.LinearAlgebra.Transformations;
 
   function checkStages
     input Real h;
@@ -76,12 +80,35 @@ model DormandPrinceTests "Stage requests and adaptive control of an explicit ste
     end for;
   end checkController;
 
+  function checkEmbeddedMethods
+    input Real h;
+    output Boolean ok;
+  protected
+    Real predict, correct, norm;
+  algorithm
+    predict := F.heunPredictor(1,h,1,1);
+    correct := F.heunCorrector(1,h,0.5,1,0.5,predict);
+    ok := predict == 1+h and abs(correct-(1+h+h*h/2)) < 1e-14;
+    ok := ok and F.duration(1,predict) == h and predict == T.addEntry(1,h)
+      and correct == D.endpoint(1,h,T.accumulate(T.scaleEntry(1,0.5),0.5,predict));
+    norm := E.updateError(0,1,3,2,0.25);
+    ok := ok and norm == 1 and E.accepted(norm) and not E.accepted(1.01)
+       and E.updateError(norm,1,1,1,0.25) == norm
+       and E.firstStep(2*h,h) == h and E.firstStep(h/2,h) == h/2
+       and E.firstStep(0,h) == h
+       and abs(E.stepFactor(8,-1/3,0.9,0.2,5)-0.45) < 1e-14
+       and E.stepFactor(0,-1/5,0.9,0.2,5) == 5
+       and E.stepFactor(1e10,-1/5,0.9,0.2,5) == 0.2;
+  end checkEmbeddedMethods;
+
   parameter Real h = 0.5;
   Boolean stagesOK = checkStages(h);
   Boolean polynomialOK = polynomial(h);
   Boolean controlOK = checkController(h);
+  Boolean embeddedOK = checkEmbeddedMethods(h);
 equation
   assert(stagesOK,"Stage times, constant slopes and a jump at the initial point");
   assert(polynomialOK,"Polynomial solution from the retained stage derivatives");
   assert(controlOK,"Retry, clipping, discard, departure and automatic method selection");
+  assert(embeddedOK,"Fixed and adaptive substeps, error scaling and controller bounds");
 end DormandPrinceTests;

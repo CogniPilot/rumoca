@@ -140,11 +140,7 @@ impl RootBracket {
                 kernels::array_earlier(least, least_following, fraction, follows)
                     .expect("scalar crossing order");
         }
-        if least_following <= 1.0 {
-            least_following
-        } else {
-            least
-        }
+        kernels::array_preferred(least, least_following).expect("scalar crossing preference")
     }
 
     /// The next coordinate to evaluate, from the

@@ -832,6 +832,7 @@ fn support_partials_are_shared_and_are_not_artifacts() {
         partials,
         vec![
             "base-modelica/functions.jinja".to_string(),
+            "c-ode/library_functions.c.jinja".to_string(),
             "cuda-ode/cooperative_factor.cu.jinja".to_string(),
             "cuda-ode/device_support.cu.jinja".to_string(),
             "cuda-ode/map_dispatch.json.jinja".to_string(),
@@ -849,6 +850,7 @@ fn support_partials_are_shared_and_are_not_artifacts() {
             "fmi3/scalar_events.jinja".to_string(),
             "fmi3/scalar_kernel.jinja".to_string(),
             "fmi3/state_serialization.jinja".to_string(),
+            "fmi3/step_math.jinja".to_string(),
             "fmi3/total_tangent.jinja".to_string(),
             "fmi3/typed_arithmetic.jinja".to_string(),
             "fmi3/typed_functions.jinja".to_string(),

@@ -2,6 +2,7 @@
 within Rumoca.DifferentialEquations;
 package BogackiShampine "Adaptive Bogacki–Shampine 3(2) integration"
   function trial "Bogacki-Shampine 3(2) endpoint and cubic Hermite extension"
+    import M = Rumoca.DifferentialEquations.EmbeddedMethods;
     extends EmbeddedTrial;
   protected
     Real k1[size(x,1)];
@@ -11,12 +12,12 @@ package BogackiShampine "Adaptive Bogacki–Shampine 3(2) integration"
     Real lower[size(x,1)];
   algorithm
     k1 := if useFirstDerivative then firstDerivative else f(t,x);
-    k2 := f(t + h / 2,x + (h / 2) * k1);
-    k3 := f(t + h * (3 / 4),x + (h * (3 / 4)) * k2);
-    slope := (2 / 9) * k1 + (1 / 3) * k2 + (4 / 9) * k3;
+    k2 := f(t + h*M.bsC[2],x + (h*M.bsA[2,1])*k1);
+    k3 := f(t + h*M.bsC[3],x + (h*M.bsA[3,2])*k2);
+    slope := M.bsA[4,1]*k1 + M.bsA[4,2]*k2 + M.bsA[4,3]*k3;
     xNext := x + h * slope;
     endDerivative := f(t + h,xNext);
-    lower := x + h * ((7 / 24) * k1 + (1 / 4) * k2 + (1 / 3) * k3 + (1 / 8) * endDerivative);
+    lower := x + h*(M.bsLow[1]*k1 + M.bsLow[2]*k2 + M.bsLow[3]*k3 + M.bsLow[4]*endDerivative);
     error := xNext - lower;
     for i in 1:size(x,1) loop
       dense[i,1] := slope[i];
@@ -32,7 +33,7 @@ package BogackiShampine "Adaptive Bogacki–Shampine 3(2) integration"
     extends AcceptedStep;
   algorithm
     (xNext,acceptedStep,suggestedStep,dense,endDerivative,endDerivativeAvailable) := adaptiveEmbeddedStep(
-      f,t,x,h,atol,rtol,maxTrials,startDerivative,reuseStartDerivative,function trial(),3);
+      f,t,x,h,atol,rtol,maxTrials,startDerivative,reuseStartDerivative,function trial(),EmbeddedMethods.bsOrder);
     annotation(Inline=true);
   end step;
 

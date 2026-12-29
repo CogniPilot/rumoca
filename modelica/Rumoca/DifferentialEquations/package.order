@@ -2,6 +2,7 @@ UsersGuide
 RightHandSide
 AcceptedStep
 EmbeddedTrial
+EmbeddedMethods
 embeddedStepFactor
 adaptiveEmbeddedStep
 RK4

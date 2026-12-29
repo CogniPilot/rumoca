@@ -1,5 +1,7 @@
-//! Read the fixed-step catalogue through the compiler's evaluated parameter
+//! Read the integration catalogues through the compiler's evaluated parameter
 //! layout. The generator never parses Modelica expressions or evaluates them.
+
+mod embedded;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,7 +11,7 @@ use rumoca_ir_solve as solve;
 const MODEL: &str = "Rumoca.DifferentialEquations.FixedStepMethods";
 
 #[derive(serde::Serialize, Debug)]
-struct Method {
+struct Tableau {
     name: String,
     symbol: String,
     order: u32,
@@ -17,6 +19,12 @@ struct Method {
     abscissae: Vec<f64>,
     rows: Vec<Vec<f64>>,
     weights: Vec<f64>,
+}
+
+#[derive(serde::Serialize)]
+struct Method {
+    #[serde(flatten)]
+    tableau: Tableau,
     end_stage: Option<usize>,
     extension_order: u32,
 }
@@ -49,26 +57,32 @@ fn declarations(model: &solve::SolveModel) -> BTreeMap<String, Fields> {
     records
 }
 
-fn read_method(name: String, mut fields: Fields) -> Method {
-    let mut take = |field: &str| {
-        fields
-            .remove(field)
-            .unwrap_or_else(|| panic!("missing {name}.{field}"))
-    };
-    let integer = |value: f64| {
-        let result = value as u32;
-        assert_eq!(f64::from(result), value, "invalid integer in {name}");
-        result
-    };
-    let order = integer(take("order"));
+fn value(name: &str, fields: &mut Fields, field: &str) -> f64 {
+    fields
+        .remove(field)
+        .unwrap_or_else(|| panic!("missing {name}.{field}"))
+}
+
+fn integer(name: &str, fields: &mut Fields, field: &str) -> u32 {
+    let number = value(name, fields, field);
+    let result = number as u32;
+    assert_eq!(
+        f64::from(result),
+        number,
+        "invalid integer in {name}.{field}"
+    );
+    result
+}
+
+fn read_tableau(name: String, fields: &mut Fields) -> Tableau {
+    let order = integer(&name, fields, "order");
+    let n = integer(&name, fields, "stages") as usize;
+    let mut take = |field: &str| value(&name, fields, field);
     let primary = match take("primary") {
         0.0 => false,
         1.0 => true,
         _ => panic!("invalid primary flag in {name}"),
     };
-    let n = integer(take("stages")) as usize;
-    let end_stage = (integer(take("endStage")) as usize).checked_sub(1);
-    let extension_order = integer(take("extensionOrder"));
     assert!(order > 0 && n >= order as usize, "invalid order in {name}");
     let mut abscissae = Vec::new();
     let mut rows = Vec::new();
@@ -87,22 +101,12 @@ fn read_method(name: String, mut fields: Fields) -> Method {
         }
         rows.push(row);
     }
-    assert!(fields.is_empty(), "unexpected fields in {name}: {fields:?}");
     assert_eq!(abscissae[0], 0.0, "first stage of {name}");
-    if let Some(stage) = end_stage {
-        assert_eq!(abscissae.get(stage), Some(&1.0), "end stage of {name}");
-        assert!(
-            (1..=order).contains(&extension_order),
-            "extension order of {name}"
-        );
-    } else {
-        assert_eq!(extension_order, 1, "chord of {name}");
-    }
     assert!(
         name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
         "method identifier {name}"
     );
-    Method {
+    Tableau {
         symbol: name.to_ascii_uppercase(),
         name,
         order,
@@ -110,6 +114,30 @@ fn read_method(name: String, mut fields: Fields) -> Method {
         abscissae,
         rows,
         weights,
+    }
+}
+
+fn read_method(name: String, mut fields: Fields) -> Method {
+    let end_stage = (integer(&name, &mut fields, "endStage") as usize).checked_sub(1);
+    let extension_order = integer(&name, &mut fields, "extensionOrder");
+    let tableau = read_tableau(name, &mut fields);
+    let name = &tableau.name;
+    assert!(fields.is_empty(), "unexpected fields in {name}: {fields:?}");
+    if let Some(stage) = end_stage {
+        assert_eq!(
+            tableau.abscissae.get(stage),
+            Some(&1.0),
+            "end stage of {name}"
+        );
+        assert!(
+            (1..=tableau.order).contains(&extension_order),
+            "extension order of {name}"
+        );
+    } else {
+        assert_eq!(extension_order, 1, "chord of {name}");
+    }
+    Method {
+        tableau,
         end_stage,
         extension_order,
     }
@@ -122,15 +150,16 @@ fn catalogue(records: BTreeMap<String, Fields>) -> Catalogue {
     let mut fixed_methods = Vec::new();
     for (name, fields) in records {
         let method = read_method(name, fields);
+        let table = &method.tableau;
         assert!(
-            symbols.insert(method.symbol.clone()),
+            symbols.insert(table.symbol.clone()),
             "ambiguous method symbol {}",
-            method.symbol
+            table.symbol
         );
         assert!(
-            !method.primary || defaults.insert(method.order),
+            !table.primary || defaults.insert(table.order),
             "multiple defaults for order {}",
-            method.order
+            table.order
         );
         fixed_methods.push(method);
     }
@@ -138,20 +167,32 @@ fn catalogue(records: BTreeMap<String, Fields>) -> Catalogue {
 }
 
 pub(super) fn generate(compiler: &mut Session) -> String {
+    render(compiler, MODEL, catalogue)
+}
+
+pub(super) fn generate_embedded(compiler: &mut Session) -> String {
+    render(compiler, embedded::MODEL, embedded::catalogue)
+}
+
+fn render<T: serde::Serialize>(
+    compiler: &mut Session,
+    name: &str,
+    build: impl FnOnce(BTreeMap<String, Fields>) -> T,
+) -> String {
     let compiled = compiler
-        .compile_model(MODEL)
+        .compile_model(name)
         .expect("compile method declarations");
     let model = rumoca_sim::lower_dae_for_simulation(&compiled.dae, &Default::default())
         .expect("lower method parameters");
-    let methods = catalogue(declarations(&model));
+    let methods = build(declarations(&model));
     let renderer =
         SolveTemplateRenderer::new_owned_model(model.into(), None).expect("prepare tableaus");
     let template = super::builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
     let source = renderer
-        .render_with_name_and_artifact(template, MODEL, &methods)
+        .render_with_name_and_artifact(template, name, &methods)
         .expect("print tableaus");
     format!(
-        "// Generated from {MODEL} by numerics_codegen.\n\n{}\n",
+        "// Generated from {name} by numerics_codegen.\n\n{}\n",
         source.trim()
     )
 }
@@ -177,7 +218,7 @@ mod tests {
             methods
                 .fixed_methods
                 .iter()
-                .any(|m| m.name == "AnotherMethod" && m.order == 2)
+                .any(|m| m.tableau.name == "AnotherMethod" && m.tableau.order == 2)
         );
     }
 

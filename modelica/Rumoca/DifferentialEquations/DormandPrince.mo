@@ -12,14 +12,16 @@ package DormandPrince "Adaptive Dormand–Prince 5(4) integration"
   end limits;
 
   function stageTimes "Abscissae for the stages following the initial derivative"
+    import M = Rumoca.DifferentialEquations.EmbeddedMethods;
     input Real t;
     input Real h;
     output Real times[6];
   algorithm
-    times := {t+h*(1/5), t+h*(3/10), t+h*(4/5), t+h*(8/9), t+h, t+h};
+    times := {t+h*M.dpC[2],t+h*M.dpC[3],t+h*M.dpC[4],t+h*M.dpC[5],t+h,t+h};
   end stageTimes;
 
   function stagePoint "Compute one trial state using only already evaluated columns of k"
+    import M = Rumoca.DifferentialEquations.EmbeddedMethods;
     input Real x[:];
     input Real h;
     input Real k[size(x,1),7];
@@ -29,17 +31,17 @@ package DormandPrince "Adaptive Dormand–Prince 5(4) integration"
     point := fill(0.0,size(x,1));
     for i in 1:size(x,1) loop
       if stage == 2 then
-        point[i] := x[i] + h*((1/5)*k[i,1]);
+        point[i] := x[i] + h*(M.dpA[2,1]*k[i,1]);
       elseif stage == 3 then
-        point[i] := x[i] + h*((3/40)*k[i,1] + (9/40)*k[i,2]);
+        point[i] := x[i] + h*(M.dpA[3,1]*k[i,1] + M.dpA[3,2]*k[i,2]);
       elseif stage == 4 then
-        point[i] := x[i] + h*((44/45)*k[i,1] - (56/15)*k[i,2] + (32/9)*k[i,3]);
+        point[i] := x[i] + h*(M.dpA[4,1]*k[i,1] + M.dpA[4,2]*k[i,2] + M.dpA[4,3]*k[i,3]);
       elseif stage == 5 then
-        point[i] := x[i] + h*((19372/6561)*k[i,1] - (25360/2187)*k[i,2]
-            + (64448/6561)*k[i,3] - (212/729)*k[i,4]);
+        point[i] := x[i] + h*(M.dpA[5,1]*k[i,1] + M.dpA[5,2]*k[i,2]
+            + M.dpA[5,3]*k[i,3] + M.dpA[5,4]*k[i,4]);
       elseif stage == 6 then
-        point[i] := x[i] + h*((9017/3168)*k[i,1] - (355/33)*k[i,2] + (46732/5247)*k[i,3]
-            + (49/176)*k[i,4] - (5103/18656)*k[i,5]);
+        point[i] := x[i] + h*(M.dpA[6,1]*k[i,1] + M.dpA[6,2]*k[i,2] + M.dpA[6,3]*k[i,3]
+            + M.dpA[6,4]*k[i,4] + M.dpA[6,5]*k[i,5]);
       else
         point[i] := DenseOutput.endpoint(x[i],h,
             DenseOutput.dormandPrinceSlope(k[i,1],k[i,3],k[i,4],k[i,5],k[i,6]));
@@ -48,6 +50,7 @@ package DormandPrince "Adaptive Dormand–Prince 5(4) integration"
   end stagePoint;
 
   function estimate "Measure the difference of the two rounded endpoints and the initial jump"
+    import M = Rumoca.DifferentialEquations.EmbeddedMethods;
     import T = Rumoca.LinearAlgebra.Transformations;
     input Real x[:];
     input Real high[size(x,1)];
@@ -69,10 +72,10 @@ package DormandPrince "Adaptive Dormand–Prince 5(4) integration"
     jump := 0;
     finite := true;
     for i in 1:size(x,1) loop
-      low := x[i] + h*((5179/57600)*k[i,1] + (7571/16695)*k[i,3] + (393/640)*k[i,4]
-          - (92097/339200)*k[i,5] + (187/2100)*k[i,6] + (1/40)*k[i,7]);
-      scale := max(atol[i]+rtol*max(abs(x[i]),abs(high[i])),2.2250738585072014e-308);
-      error := abs(high[i]-low)/scale;
+      low := x[i] + h*(M.dpLow[1]*k[i,1] + M.dpLow[3]*k[i,3] + M.dpLow[4]*k[i,4]
+          + M.dpLow[5]*k[i,5] + M.dpLow[6]*k[i,6] + M.dpLow[7]*k[i,7]);
+      scale := M.errorScale(x[i],high[i],atol[i],rtol);
+      error := M.errorRatio(high[i],low,scale);
       defect := if fresh then DenseOutput.dormandPrinceStartDefect(
           h,k[i,1],k[i,2],k[i,3],k[i,4],k[i,7])/scale else 0;
       finite := finite and T.finite(error) and T.finite(defect);
@@ -91,8 +94,8 @@ package DormandPrince "Adaptive Dormand–Prince 5(4) integration"
   protected
     Real factor;
   algorithm
-    accepted := embedded <= 1 and jump <= 1;
-    factor := embeddedStepFactor(embedded,5);
+    accepted := EmbeddedMethods.accepted(embedded) and EmbeddedMethods.accepted(jump);
+    factor := embeddedStepFactor(embedded,EmbeddedMethods.dpOrder);
     // The isolated initial jump contributes linearly and only limits retries.
     if jump > 1 then
       factor := min(factor,embeddedStepFactor(jump,1));
@@ -169,7 +172,7 @@ package DormandPrince "Adaptive Dormand–Prince 5(4) integration"
     extends AcceptedStep;
   algorithm
     (xNext,acceptedStep,suggestedStep,dense,endDerivative,endDerivativeAvailable) := adaptiveEmbeddedStep(
-      f,t,x,h,atol,rtol,maxTrials,startDerivative,reuseStartDerivative,function trial(),5);
+      f,t,x,h,atol,rtol,maxTrials,startDerivative,reuseStartDerivative,function trial(),EmbeddedMethods.dpOrder);
     annotation(Inline=true);
   end step;
 

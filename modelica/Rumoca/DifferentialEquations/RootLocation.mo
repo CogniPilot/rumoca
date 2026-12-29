@@ -31,6 +31,42 @@ package RootLocation "Scan a continuous extension and refine a bracketed domain 
     limit := min(margin,spacing);
   end tolerance;
 
+  function refinementTolerance "Apply a requested accuracy floor only while refining"
+    input Real margin;
+    input Real spacing;
+    input Real minimum;
+    output Real limit;
+  algorithm
+    limit := tolerance(max(margin,minimum),spacing);
+  end refinementTolerance;
+
+  function scanDuration "Bound the next scan by both spacing and the remaining interval"
+    input Real start;
+    input Real last;
+    input Real spacing;
+    output Real h;
+  algorithm
+    h := min(F.duration(start,last),spacing);
+  end scanDuration;
+
+  function untilEvent "Clip to a scheduled event in the current time coordinates"
+    input Real start;
+    input Real h;
+    input Real eventTime;
+    output Real clipped;
+  algorithm
+    clipped := F.duration(start,min(eventTime,start+h));
+  end untilEvent;
+
+  function advancedTime "Land exactly at the final communication point"
+    input Real start;
+    input Real last;
+    input Real h;
+    output Real at;
+  algorithm
+    at := if h == F.duration(start,last) then last else start+h;
+  end advancedTime;
+
   function coincides "Compare a located root with a scheduled event"
     input Real root;
     input Real scheduled;
@@ -172,6 +208,14 @@ package RootLocation "Scan a continuous extension and refine a bracketed domain 
     earliest := min(least,fraction);
     following := if follows then min(smooth,fraction) else smooth;
   end earlier;
+
+  function preferred "Choose the earliest smooth crossing when there is one"
+    input Real earliest;
+    input Real following;
+    output Real fraction;
+  algorithm
+    fraction := if following <= 1 then following else earliest;
+  end preferred;
 
   function trial "Project the secant onto the minmax interval around the midpoint"
     input Real low;

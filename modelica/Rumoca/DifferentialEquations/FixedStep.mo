@@ -62,6 +62,28 @@ package FixedStep "Fixed time grids and first-order updates"
     t := index*step;
   end gridTime;
 
+  function heunPredictor "Evaluate the first explicit stage of a two-stage rule"
+    input Real x;
+    input Real h;
+    input Real weight;
+    input Real rate;
+    output Real point;
+  algorithm
+    point := x+h*(weight*rate);
+  end heunPredictor;
+
+  function heunCorrector "Blend the rates from a two-stage explicit step"
+    input Real x;
+    input Real h;
+    input Real firstWeight;
+    input Real firstRate;
+    input Real lastWeight;
+    input Real lastRate;
+    output Real point;
+  algorithm
+    point := x+h*(firstWeight*firstRate+lastWeight*lastRate);
+  end heunCorrector;
+
   function duration "Remaining time to a scheduled boundary"
     input Real startTime;
     input Real endTime;

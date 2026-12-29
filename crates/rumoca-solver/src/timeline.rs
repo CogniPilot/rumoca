@@ -1,8 +1,7 @@
-use rumoca_eval_solve::linalg::{accumulate, scale_entry};
+use rumoca_eval_solve::linalg::accumulate;
 use rumoca_ir_solve as solve;
 
-use crate::fixed_step::duration;
-use crate::numerics::{coincides, time_grid};
+use crate::numerics::time_grid;
 
 const MAX_OUTPUT_TIME_COUNT: usize = 10_000_000;
 
@@ -108,26 +107,17 @@ pub(crate) fn time_within_ulps(left: f64, right: f64, units: f64) -> bool {
     if !left.is_finite() || !right.is_finite() {
         return false;
     }
-    let ulp = [left, right]
-        .into_iter()
-        .flat_map(|value| {
-            [
-                duration(value, value.next_up()),
-                duration(value.next_down(), value),
-            ]
-        })
-        .filter(|spacing| spacing.is_finite())
-        .fold(0.0, f64::max);
-    ulp > 0.0 && coincides(right, left, scale_entry(units, ulp))
+    let spacing = |value: f64| {
+        time_grid::array_local_spacing(value.next_down(), value, value.next_up())
+            .expect("scalar spacing between adjacent floats")
+    };
+    time_grid::array_within_ulps(left, spacing(left), right, spacing(right), units)
+        .expect("scalar time resolution")
 }
 
 pub fn sample_time_match_with_tol(a: f64, b: f64) -> bool {
-    // An unbounded horizon coordinate scales the tolerance to infinity and
-    // would match every finite instant; only identical coordinates coincide.
-    if !a.is_finite() || !b.is_finite() {
-        return a == b;
-    }
-    coincides(b, a, sample_time_tolerance(a, b))
+    time_grid::array_matches(a, b, rumoca_core::SCHEDULE_TIME_RELATIVE_TOLERANCE)
+        .expect("scalar schedule match")
 }
 
 pub(crate) fn sample_time_tolerance(a: f64, b: f64) -> f64 {

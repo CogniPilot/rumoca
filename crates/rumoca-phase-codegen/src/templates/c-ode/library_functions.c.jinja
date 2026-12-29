@@ -1,0 +1,95 @@
+{#- Print a C source partial from the checked, scalar portion of the pure
+    function ABI. Calls and operands keep their original types. The including
+    translation unit owns its Real min/max helpers. -#}
+{%- macro scalar(t) -%}
+{{ {"Real":"double","Boolean":"bool","Integer":"int64_t"}[t] }}
+{%- endmacro %}
+
+{%- macro name(f, functions) -%}
+{{ f.export or (functions[-1].export ~ "_call_" ~ f.index) }}
+{%- endmacro %}
+
+{%- macro binary(op, functions) -%}
+{%- set lhs = expr(op.left, functions) -%}
+{%- set rhs = expr(op.right, functions) -%}
+{%- if op.operator == "Exp" -%}
+pow({{ lhs }}, {{ rhs }})
+{%- else -%}
+({{ lhs }} {{ {"Add":"+","Sub":"-","Mul":"*","Div":"/","Eq":"==","Neq":"!=","Lt":"<","Le":"<=","Gt":">","Ge":">=","And":"&&","Or":"||"}[op.operator] }} {{ rhs }})
+{%- endif -%}
+{%- endmacro %}
+
+{%- macro expr(v, functions) -%}
+{%- set op = v.op -%}
+{%- if op.kind == "Real" -%}{{ op.bits|c_hex_real(false) }}
+{%- elif op.kind == "Integer" -%}INT64_C({{ op.value }})
+{%- elif op.kind == "Boolean" -%}{{ op.value }}
+{%- elif op.kind == "Read" and not op.indices -%}v{{ op.slot }}
+{%- elif op.kind == "Cast" -%}((double)({{ expr(op.arg, functions) }}))
+{%- elif op.kind == "Unary" -%}({{ {"Minus":"-","Plus":"","Not":"!"}[op.operator] }}{{ expr(op.arg, functions) }})
+{%- elif op.kind == "Binary" -%}{{ binary(op, functions) }}
+{%- elif op.kind == "Intrinsic" and v.scalar == "Real" -%}
+{%- if op.function in ["Max","Min"] -%}
+{{ '{{ real_extremum_name("' ~ op.function|lower ~ '") }}' }}({{ expr(op.args[0], functions) }}, {{ expr(op.args[1], functions) }})
+{%- elif op.function in ["Abs","Sqrt","Floor","Ceil","Log"] -%}
+{{ "fabs" if op.function == "Abs" else op.function|lower }}({{ expr(op.args[0], functions) }})
+{%- else -%}{{ fail("unsupported-feature:c-library-function.intrinsic") }}
+{%- endif -%}
+{%- elif op.kind == "Select" -%}
+({{ expr(op.condition, functions) }} ? {{ expr(op.yes, functions) }} : {{ expr(op.no, functions) }})
+{%- elif op.kind == "Call" -%}
+{{ name(functions[op.index], functions) }}({% for arg in op.args %}{{ expr(arg.value, functions) }}{{ ", " if not loop.last else "" }}{% endfor %})
+{%- else -%}{{ fail("unsupported-feature:c-library-function.operation") }}
+{%- endif %}
+{%- endmacro %}
+
+{%- macro steps(body, functions, indent="    ") -%}
+{%- for s in body %}
+{%- if s.kind == "Update" and not s.indices %}
+{{ indent }}v{{ s.slot }} = {{ expr(s.value, functions) }};
+{%- elif s.kind == "Break" %}
+{{ indent }}break;
+{%- elif s.kind == "For" %}
+{{ indent }}{
+{{ indent }}    const int64_t limit = {{ expr(s.end, functions) }};
+{{ indent }}    for (int64_t v{{ s.binder }} = {{ expr(s.start, functions) }}; v{{ s.binder }} {{ ">=" if s.descending else "<=" }} limit;) {
+{{- steps(s.body, functions, indent ~ "        ") }}
+{{ indent }}        if (v{{ s.binder }} == limit) break;
+{{ indent }}        {{ "--" if s.descending else "++" }}v{{ s.binder }};
+{{ indent }}    }
+{{ indent }}}
+{%- elif s.kind == "If" %}
+{{ indent }}{% for branch in s.branches %}{{ " else " if not loop.first else "" }}if ({{ expr(branch.condition, functions) }}) { {{- steps(branch.body, functions, indent ~ "    ") }}
+{{ indent }}}{% endfor %}{% if s.otherwise %} else { {{- steps(s.otherwise, functions, indent ~ "    ") }}
+{{ indent }}}{% endif %}
+{%- else %}{{ fail("unsupported-feature:c-library-function.statement") }}
+{%- endif %}
+{%- endfor %}
+{%- endmacro %}
+
+{%- macro procedures(functions) -%}
+{%- for f in functions %}
+{%- set inputs = f.slots|selectattr("role","equalto","Input")|list %}
+{%- set outputs = f.slots|selectattr("role","equalto","Output")|list %}
+{%- set tuple = outputs|length > 1 %}
+static inline {{ "void" if tuple else scalar(outputs[0].scalar) }} {{ name(f, functions) }}(
+    {%- for s in inputs %}{{ scalar(s.scalar) }} v{{ s.storage }}{{ ", " if not loop.last or tuple else "" }}{% endfor %}
+    {%- if tuple %}{% for s in outputs %}{{ scalar(s.scalar) }} *out{{ loop.index0 }}{{ ", " if not loop.last else "" }}{% endfor %}
+    {%- elif not inputs %}void{% endif %}) {
+{%- for s in f.slots %}
+{%- if s.shape or s.storage != loop.index0 %}{{ fail("unsupported-feature:c-library-function.storage") }}{% endif %}
+{%- if s.role in ["Output","Local"] %}
+    {{ scalar(s.scalar) }} v{{ s.storage }};
+{%- endif %}
+{%- endfor %}
+{{- steps(f.body, functions) }}
+{%- if tuple %}
+{%- for s in outputs %}
+    *out{{ loop.index0 }} = v{{ s.storage }};
+{%- endfor %}
+{%- else %}
+    return v{{ outputs[0].storage }};
+{%- endif %}
+}
+{%- endfor %}
+{%- endmacro %}

@@ -84,10 +84,12 @@
     double __r{{ op.dst + offset }};
 {%- endfor %}
     {
+{%- if op.capture_count %}
         const double __captures[{{ op.capture_count }}] = { {% for offset in range(op.capture_count) %}__r{{ op.capture_start + offset }}{{ ", " if not loop.last else "" }}{% endfor %} };
+        (void)__captures;
+{%- endif %}
         double __result[{{ op.result_count }}];
         int __taken = 0;
-        (void)__captures;
 {%- for arm in op.arms %}
         if (!__taken) {
             double __condition[1];
@@ -137,6 +139,10 @@
 {%- endif %}
 {%- endmacro %}
 
+{%- if library_functions is defined %}
+{%- from "c-library-functions.jinja" import procedures %}
+{{ procedures(library_functions) }}
+{%- else %}
 {%- from "fmi-me-projection.jinja" import device_instance, device_kernel, binding_updates %}
 {%- set alg = solve_blocks.continuous.algebraic_assignments %}
 {%- set alg_plan = alg.scalar_plan if alg else none %}
@@ -440,3 +446,4 @@ int {{ model_name | sanitize }}_{{ role | lower }}_slot(const char *name)
 }
 {%- endfor %}
 {%- endset %}{{ real_extremum_prelude("c") }}{{ printed_body }}
+{%- endif %}

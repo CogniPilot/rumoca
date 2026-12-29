@@ -15,6 +15,50 @@ package TimeGrid "Output coordinates and periodic event windows"
     tolerance := min(relative*(1.0+scale),sqrt(2.220446049250313e-16)*scale);
   end sampleTolerance;
 
+  function matches "Unbounded endpoints match only identical coordinates"
+    input Real first;
+    input Real last;
+    input Real relative;
+    output Boolean same;
+  algorithm
+    same := first == last or (T.finite(first) and T.finite(last)
+      and abs(first-last) <= sampleTolerance(first,last,relative));
+  end matches;
+
+  function localSpacing "Use both sides of a power-of-two boundary, ignoring infinite neighbors"
+    input Real before;
+    input Real at;
+    input Real after;
+    output Real spacing;
+  algorithm
+    spacing := max(if T.finite(before) then F.duration(before,at) else 0.0,
+                   if T.finite(after) then F.duration(at,after) else 0.0);
+  end localSpacing;
+
+  function withinUlps "Compare two samples using the larger local spacing"
+    input Real left;
+    input Real leftSpacing;
+    input Real right;
+    input Real rightSpacing;
+    input Real units;
+    output Boolean same;
+  protected
+    Real spacing = max(leftSpacing,rightSpacing);
+  algorithm
+    same := left == right or (T.finite(left) and T.finite(right) and spacing > 0
+      and abs(right-left) <= units*spacing);
+  end withinUlps;
+
+  function tickTime "Evaluate a clock from the common-denominator coefficients supplied by the FMU"
+    input Real phaseNumerator;
+    input Real periodNumerator;
+    input Real denominator;
+    input Real tick;
+    output Real at;
+  algorithm
+    at := (phaseNumerator+tick*periodNumerator)/denominator;
+  end tickTime;
+
   function precedingTick "Whole intervals from a grid origin with no negative indices"
     input Real at;
     input Real phase;
@@ -23,6 +67,18 @@ package TimeGrid "Output coordinates and periodic event windows"
   algorithm
     tick := max(0,floor(F.duration(phase,at)/period));
   end precedingTick;
+
+  function uncommittedTick "First search candidate, or -1 when tick indices are indistinguishable"
+    input Real at;
+    input Real phase;
+    input Real period;
+    input Real committed;
+    output Real tick;
+  protected
+    Real first = committed+1;
+  algorithm
+    tick := if first > committed then max(precedingTick(at,phase,period),first) else -1;
+  end uncommittedTick;
 
   function nextTick "First later index outside the current event's coincidence window"
     input Real at;
