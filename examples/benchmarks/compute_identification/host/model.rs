@@ -119,6 +119,8 @@ impl Machine {
         }
         let offset = slot("shape")?;
         let shape = &y[offset..offset + 12].try_into()?;
+        let start = slot("service")?;
+        let service = &y[start..start + 11].try_into()?;
         let (linear, hidden, base) = features::apply(
             shape,
             value("issueNs")?,
@@ -126,6 +128,7 @@ impl Machine {
             value("dependencyNs")?,
             get(&p, "dispatchNs")?,
             &self.projection,
+            service,
         )
         .map_err(|e| format!("basis {e:?}"))?;
         let raw = value("estimatedNs")?;

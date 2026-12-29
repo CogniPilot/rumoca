@@ -22,6 +22,8 @@ mod regression;
 mod residual_batch;
 mod scores;
 mod shortlist;
+#[cfg(test)]
+mod tests;
 mod validation;
 #[allow(dead_code)]
 mod workload;
