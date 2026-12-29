@@ -90,6 +90,32 @@ package Checked
   model PastLower
     Real y = bounded(-2.25*time);
   end PastLower;
+  function checkedArgument
+    input Real x;
+    output Real y;
+  algorithm
+    requireMapped(x);
+    y := x;
+  end checkedArgument;
+  function requireMapped
+    input Real x;
+  protected
+    Real mapped = magnitude(x);
+  algorithm
+    assert(mapped <= magnitude(2), "mapped argument out of bounds");
+  end requireMapped;
+  function magnitude
+    input Real x;
+    output Real y;
+  algorithm
+    y := x*x;
+  end magnitude;
+  model Positive
+    Real y = checkedArgument(2*time);
+  end Positive;
+  model Negative
+    Real y = checkedArgument(-3*time);
+  end Negative;
 end Checked;
 "#;
 
@@ -100,6 +126,35 @@ fn simulate(model: &str) -> Result<rumoca_sim::SimResult, String> {
         .unwrap_or_else(|error| panic!("{model} compiles: {error:#}"));
     simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default())
         .map_err(|error| format!("{error:#}"))
+}
+
+#[test]
+fn a_replayed_check_preserves_resolved_calls_in_a_local_and_a_condition() {
+    simulate("Checked.Positive").expect("all checked arguments are in bounds");
+    let error = simulate("Checked.Negative").expect_err("the selected check must run");
+    assert!(error.contains("mapped argument out of bounds"), "{error}");
+}
+
+#[test]
+fn a_replayed_check_cannot_duplicate_an_indirect_external_effect() {
+    let source = SOURCE.replace("y := x*x;", "y := readValue(x);").replace(
+        "end magnitude;",
+        r#"end magnitude;
+           function readValue
+             input Real x;
+             output Real y;
+             external "C" y = readValue(x);
+           end readValue;"#,
+    );
+    let error = Compiler::new()
+        .model("Checked.Positive")
+        .compile_str(&source, "Checked.mo")
+        .expect_err("bare external calls cannot be substituted");
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("calls `Checked.requireMapped` as a statement without reading a result"),
+        "{message}"
+    );
 }
 
 #[test]

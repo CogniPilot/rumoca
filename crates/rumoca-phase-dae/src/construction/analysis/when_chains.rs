@@ -37,7 +37,6 @@ pub(super) fn validate_when_chains(
     states: &HashSet<VarName>,
     constants: &EvalContext,
     model_values: &ShapeEnvironment,
-    sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<(), ToDaeError> {
     let scope = WhenScope {
         flat,
@@ -60,7 +59,6 @@ pub(super) fn validate_when_chains(
                 scope.expression_roles,
                 scope.states,
                 scope.constants,
-                sample_lattices,
                 scope.model_values,
             )?;
             // MLS §16.5.1: a branch is clocked when it names a `Clock`
@@ -71,7 +69,7 @@ pub(super) fn validate_when_chains(
                 Expression::VarRef { name, .. }
                     if matches!(scope.roles.get(name.var_name()), Some(PlannedRole::Clock))
             ) || is_inferred_clock_condition(&branch.condition);
-            validate_when_equations(&branch.equations, scope, sample_lattices, clocked)?;
+            validate_when_equations(&branch.equations, scope, clocked)?;
         }
     }
     Ok(())
@@ -80,7 +78,6 @@ pub(super) fn validate_when_chains(
 fn validate_when_equations(
     equations: &[flat::WhenEquation],
     scope: WhenScope<'_>,
-    sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
     clocked: bool,
 ) -> Result<(), ToDaeError> {
     for equation in equations {
@@ -111,7 +108,7 @@ fn validate_when_equations(
                 level,
                 ..
             } => {
-                validate_branch_condition(condition, scope, sample_lattices, clocked)?;
+                validate_branch_condition(condition, scope, clocked)?;
                 validate_read(message, scope, clocked)?;
                 if let Some(level) = level {
                     validate_read(level, scope, clocked)?;
@@ -128,11 +125,11 @@ fn validate_when_equations(
             } => {
                 validate_non_real_branch_targets(branches, else_branch, scope.roles, *span)?;
                 for (condition, equations) in branches {
-                    validate_branch_condition(condition, scope, sample_lattices, clocked)?;
-                    validate_when_equations(equations, scope, sample_lattices, clocked)?;
+                    validate_branch_condition(condition, scope, clocked)?;
+                    validate_when_equations(equations, scope, clocked)?;
                 }
                 if let Some(else_branch) = else_branch {
-                    validate_when_equations(else_branch, scope, sample_lattices, clocked)?;
+                    validate_when_equations(else_branch, scope, clocked)?;
                 }
             }
             // `analyze_when_function_calls` proves the receivers; the call
@@ -168,7 +165,6 @@ fn validate_read(
 fn validate_branch_condition(
     condition: &Expression,
     scope: WhenScope<'_>,
-    sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
     clocked: bool,
 ) -> Result<(), ToDaeError> {
     validate_condition_in_scope(
@@ -181,7 +177,6 @@ fn validate_branch_condition(
             enumeration_literals: Some(scope.model_values),
         },
         condition,
-        sample_lattices,
     )
 }
 

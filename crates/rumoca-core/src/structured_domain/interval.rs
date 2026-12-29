@@ -9,7 +9,7 @@
 /// A set of Integer values `lower <= v <= upper`; `None` leaves that side
 /// unconstrained. Every operation is checked: an overflowing endpoint becomes
 /// unconstrained rather than wrapping.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct IntegerInterval {
     pub lower: Option<i64>,
     pub upper: Option<i64>,

@@ -75,6 +75,11 @@ fn ten_relations_can_settle_in_a_nonzero_mode() {
 }
 
 #[test]
+fn a_joint_mode_can_resolve_fourteen_relations_after_the_first_mode_fails() {
+    assert_settles(14, -12, 1.0);
+}
+
+#[test]
 fn disagreement_even_outside_the_cycle_cannot_license_a_surface_settle() {
     let limit = EventIterationSchedule::standard().mode_search_relations();
     let source = swap_cycle(limit + 1, -12);

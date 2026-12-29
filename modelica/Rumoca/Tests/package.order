@@ -95,6 +95,9 @@ WorldObstacleContractTests
 YawBoxTests
 WorldContactTests
 IOTests
+TextTests
+DecimalTests
+MATEncodingTests
 MATTests
 MeshContactTests
 CruiserDownfloodingTests

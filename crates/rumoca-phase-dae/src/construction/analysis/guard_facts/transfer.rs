@@ -29,6 +29,9 @@ impl GuardFacts {
         scope: FactScope<'_>,
     ) {
         match statement {
+            // MLS §11.2.5. Even inside a loop, a returning path cannot reach
+            // the next statement, the next pass or the loop's continuation.
+            rumoca_core::Statement::Return { .. } => self.path = None,
             rumoca_core::Statement::Assignment { comp, value, .. } => {
                 self.observe_accesses(value, scope);
                 self.observe_target(comp, scope);

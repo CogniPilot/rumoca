@@ -68,6 +68,19 @@ package Lib
     constant Integer empty = length("");
     Real count = n + 10*empty;
   end Length;
+  function positions
+    input String text;
+    output Integer indices[length(text)];
+  algorithm
+    for i in 1:size(indices,1) loop
+      indices[i] := i;
+    end for;
+  end positions;
+  model StringExtent
+    constant Integer first[:] = positions("πa");
+    constant Integer second[:] = positions("ab");
+    Real count = 10 * sum(first) + sum(second);
+  end StringExtent;
   pure function digest
     input String text;
     output Integer result;
@@ -207,6 +220,11 @@ fn string_comparison_returns_the_literal_of_its_declared_enumeration() {
 #[test]
 fn string_length_is_its_byte_count_at_translation() {
     assert_eq!(last("Lib.Length", "count"), 3.0);
+}
+
+#[test]
+fn a_string_derived_result_shape_is_local_to_its_call() {
+    assert_eq!(last("Lib.StringExtent", "count"), 63.0);
 }
 
 #[test]

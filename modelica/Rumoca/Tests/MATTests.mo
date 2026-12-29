@@ -37,11 +37,12 @@ model MATTests "MAT records, append semantics and a file transport implemented e
     Integer v6[:]=MAT.encodeRealMatrix("FFT",matrix,"6");
     Integer v7[:]=MAT.encodeRealMatrix("FFT",matrix,"7");
     Integer second[:]=MAT.encodeRealMatrix("B",[42]);
-    Integer original[:]=cat(1,MemoryFiles.expected,second);
+    Integer third[:]=MAT.encodeRealMatrix("FFTa",[8]);
+    Integer original[:]=cat(1,second,MemoryFiles.expected,third);
     Integer replaced[:]=MAT.appendRealMatrix(original,"FFT",[1]);
-    Integer expected[:]=cat(1,second,MAT.encodeRealMatrix("FFT",[1]));
+    Integer expected[:]=cat(1,second,third,MAT.encodeRealMatrix("FFT",[1]));
   algorithm
-    assert(max(abs(replaced-expected))==0,"Replacement must preserve the unmodified record");
+    assert(max(abs(replaced-expected))==0,"Replacement must preserve both adjacent records");
     assert(size(v6,1)==240 and Bytes.ascii(v6,127,2)=="IM" and Bytes.number(v6,129,4)==14 and
       Bytes.number(v6,133,4)==104,"Invalid level 5 header or miMATRIX tag");
     assert(Bytes.ascii(v6,177,3)=="FFT" and sum(v6[180:184])==0 and Bytes.number(v6,185,4)==9 and

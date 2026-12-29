@@ -123,8 +123,10 @@ impl DimensionArgs {
             known_enums: &self.enums,
             array_dims: &self.array_dims,
             known_values: &self.values,
-            resources: None,
-            declared_enums: None,
+            // A call introduces new formal bindings, but its result shape
+            // belongs to the same translation as the call (FLAT-C06).
+            resources: ctx.resources,
+            declared_enums: ctx.declared_enums,
             functions: ctx.functions,
             var_context: None,
             // A callee's dimension expressions are function scope, which never

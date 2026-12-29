@@ -206,6 +206,27 @@ fn a_literal_real_fact_contradicts_a_branch_that_needs_another_value() {
 }
 
 #[test]
+fn returning_branches_cannot_reach_the_next_statement() {
+    let names = Names::new();
+    let mut facts = GuardFacts::entry();
+    let exit = rumoca_core::Statement::Return { span: span() };
+    let guard = branch(
+        vec![
+            (
+                binary(OpBinary::Lt, var("r"), integer(1)),
+                vec![exit.clone()],
+            ),
+            (binary(OpBinary::Gt, var("r"), integer(5)), vec![exit]),
+        ],
+        None,
+    );
+    facts.after(&guard, names.scope());
+    assert_eq!(bound(&facts, "r"), IntegerInterval::finite(1, 5));
+    facts.after(&assign("r", var("n")), names.scope());
+    assert!(bound(&facts, "r").is_unbounded());
+}
+
+#[test]
 fn an_unreachable_path_adds_nothing_to_a_join() {
     let names = Names::new();
     let mut facts = GuardFacts::entry();

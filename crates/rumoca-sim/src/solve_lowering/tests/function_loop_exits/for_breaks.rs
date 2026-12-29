@@ -373,6 +373,45 @@ fn nested_return(point: Point) -> f64 {
     total + 1000.0
 }
 
+#[test]
+fn returning_branches_bound_the_remaining_loop_without_changing_its_indices() {
+    let fixture = Fixture::compile(
+        r#"
+function scanRange
+  input Real x[:];
+  input Integer first, last;
+  output Real result = 0;
+algorithm
+  if first < 1 or last > size(x, 1) or first > last then
+    return;
+  end if;
+  for i in first:last loop
+    if x[i] < 0 then
+      return;
+    end if;
+    result := 10 * result + x[i];
+  end for;
+end scanRange;
+"#,
+        "",
+        "",
+        &[&format!(
+            "scanRange({SAMPLES}, integer(limit), integer(stop))"
+        )],
+    );
+    let point = |first, last| Point::new([1.0, 2.0, 3.0, -4.0, 5.0], first).stopping_at(last);
+    for (first, last, expected) in [
+        (1.0, 5.0, 123.0),
+        (2.0, 3.0, 23.0),
+        (5.0, 5.0, 5.0),
+        (3.0, 2.0, 0.0),
+        (0.0, 4.0, 0.0),
+        (1.0, 6.0, 0.0),
+    ] {
+        assert_eq!(fixture.evaluate(point(first, last)), [expected]);
+    }
+}
+
 fn return_fixture() -> Fixture {
     Fixture::compile(
         RETURN_OR_BREAK,

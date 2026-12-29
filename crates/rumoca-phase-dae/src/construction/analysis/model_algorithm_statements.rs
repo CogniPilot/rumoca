@@ -8,7 +8,6 @@ pub(super) fn validate_model_algorithm(
     states: &HashSet<VarName>,
     model_values: &ShapeEnvironment,
     constants: &EvalContext,
-    sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<(), ToDaeError> {
     require_span(algorithm.span, "model algorithm")?;
     validate_algorithm_statements(
@@ -21,7 +20,6 @@ pub(super) fn validate_model_algorithm(
             constants,
             when_clause: PreContext::Continuous,
         },
-        sample_lattices,
     )?;
     reject_unrepresented_sequential_reads(
         flat,
@@ -29,18 +27,26 @@ pub(super) fn validate_model_algorithm(
         &mut HashSet::new(),
         &mut HashSet::new(),
         SequentialScope {
-            when_writes: None,
+            parent: None,
             later_writes: &HashSet::new(),
             earlier_when_writes: &HashSet::new(),
         },
     )
 }
 
+/// Distinguish a section or ordinary branch from a branch executing under
+/// a particular `when` and its checked history reads.
+#[derive(Clone, Copy)]
+enum SequentialParent<'scope> {
+    If,
+    When(&'scope WhenWrites),
+}
+
 /// Where one statement sequence of a model algorithm stands.
 #[derive(Clone, Copy)]
 struct SequentialScope<'scope> {
-    /// The enclosing `when`, including through any nested `if` branches.
-    when_writes: Option<&'scope WhenWrites>,
+    /// Keep an enclosing `when` through any nested `if` branches.
+    parent: Option<SequentialParent<'scope>>,
     /// Values some statement after this sequence, in an enclosing sequence,
     /// may still write.
     later_writes: &'scope HashSet<VarName>,
@@ -54,7 +60,7 @@ fn reject_unrepresented_sequential_reads(
     unrepresented: &mut HashSet<VarName>,
     scope: SequentialScope<'_>,
 ) -> Result<(), ToDaeError> {
-    let mut earlier_when_writes = HashSet::new();
+    let mut earlier_when_writes = scope.earlier_when_writes.clone();
     for (index, statement) in statements.iter().enumerate() {
         let suffix_writes = |start: usize| {
             let mut later = scope.later_writes.clone();
@@ -65,7 +71,7 @@ fn reject_unrepresented_sequential_reads(
         // can replace the value read by its own right-hand side or guard.
         let pending = || suffix_writes(index);
         let check_history = |expression: &Expression, guard: bool| {
-            if scope.when_writes.is_some() && !written.is_empty() {
+            if scope.parent.is_some() && !written.is_empty() {
                 reject_intermediate_history_reads(flat, expression, guard, written, pending)?;
             }
             Ok::<_, ToDaeError>(())
@@ -110,6 +116,7 @@ fn reject_unrepresented_sequential_reads(
                     unrepresented,
                     SequentialScope {
                         later_writes: &suffix_writes(index + 1),
+                        earlier_when_writes: &earlier_when_writes,
                         ..scope
                     },
                 )?;
@@ -136,7 +143,10 @@ fn reject_unrepresented_sequential_reads(
                 level,
                 ..
             } => {
-                let later = scope.when_writes.map(|writes| (writes, pending()));
+                let later = match scope.parent {
+                    Some(SequentialParent::When(writes)) => Some((writes, pending())),
+                    _ => None,
+                };
                 for operand in [condition, message].into_iter().chain(level.as_deref()) {
                     reject_assertion_reads(flat, operand, written, later.as_ref())?;
                 }
@@ -292,7 +302,7 @@ fn reject_sequential_assignment(
             _ => None,
         })
     {
-        let unavailable: &HashSet<_> = if scope.when_writes.is_some()
+        let unavailable: &HashSet<_> = if scope.parent.is_some()
             && super::model_algorithms::uses_sequential_values(flat, expression)
         {
             unrepresented
@@ -339,11 +349,17 @@ fn reject_sequential_if(
     let incoming_unrepresented = unrepresented.clone();
     let mut exits = Vec::with_capacity(blocks.len() + usize::from(fallback.is_some()));
     let mut unsupported_exits = Vec::with_capacity(exits.capacity());
+    let nested = SequentialScope {
+        parent: scope.parent.or(Some(SequentialParent::If)),
+        ..scope
+    };
     for block in blocks {
-        let unavailable = if scope.when_writes.is_some() {
-            &incoming_unrepresented
-        } else {
-            &incoming
+        let unavailable = match scope.parent {
+            Some(SequentialParent::When(_)) => &incoming_unrepresented,
+            _ if super::model_algorithms::uses_sequential_values(flat, &block.cond) => {
+                &incoming_unrepresented
+            }
+            _ => &incoming,
         };
         reject_reads_of_written(flat, &block.cond, unavailable)?;
         let mut branch = incoming.clone();
@@ -353,7 +369,7 @@ fn reject_sequential_if(
             &block.stmts,
             &mut branch,
             &mut unsupported,
-            scope,
+            nested,
         )?;
         exits.push(branch);
         unsupported_exits.push(unsupported);
@@ -366,7 +382,7 @@ fn reject_sequential_if(
             fallback,
             &mut branch,
             &mut unsupported,
-            scope,
+            nested,
         )?;
         exits.push(branch);
         unsupported_exits.push(unsupported);
@@ -427,7 +443,7 @@ fn reject_sequential_when(
             &mut branch,
             &mut unsupported,
             SequentialScope {
-                when_writes: Some(&writes),
+                parent: Some(SequentialParent::When(&writes)),
                 later_writes: &writes.later,
                 earlier_when_writes,
             },
@@ -644,22 +660,22 @@ struct AlgorithmScope<'a> {
 }
 
 impl AlgorithmScope<'_> {
-    fn expression(self, value: &Expression) -> Result<(), ToDaeError> {
-        validate_model_algorithm_expression(
+    fn validator<'a>(&'a self, binders: &'a HashSet<VarName>) -> ExpressionValidator<'a> {
+        ExpressionValidator::model_algorithm(
             self.flat,
-            value,
             self.roles,
             self.states,
             self.model_values,
+            binders,
             self.when_clause,
         )
     }
 
-    fn condition(
-        self,
-        value: &Expression,
-        lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
-    ) -> Result<(), ToDaeError> {
+    fn expression(self, value: &Expression) -> Result<(), ToDaeError> {
+        self.validator(&HashSet::new()).validate(value)
+    }
+
+    fn condition(self, value: &Expression) -> Result<(), ToDaeError> {
         validate_condition_in_scope(
             ConditionScope {
                 calls: self.flat,
@@ -670,7 +686,6 @@ impl AlgorithmScope<'_> {
                 enumeration_literals: Some(self.model_values),
             },
             value,
-            lattices,
         )
     }
 
@@ -688,12 +703,7 @@ impl AlgorithmScope<'_> {
         value: &Expression,
         span: Span,
     ) -> Result<(), ToDaeError> {
-        let Self {
-            flat,
-            roles,
-            states,
-            ..
-        } = self;
+        let roles = self.roles;
         require_span(span, "algorithm assignment")?;
         if comp.parts().is_empty() {
             return Err(ToDaeError::unsupported_algorithm(
@@ -706,8 +716,10 @@ impl AlgorithmScope<'_> {
             .var_name()
             .clone();
         let target_role = roles.get(&target);
+        let binders = HashSet::new();
+        let validator = self.validator(&binders);
         for part in comp.parts() {
-            validate_subscripts_scoped(flat, &part.subs, roles, states, &HashSet::new())?;
+            validator.validate_subscripts(&part.subs)?;
         }
         if matches!(
             target_role,
@@ -739,15 +751,7 @@ impl AlgorithmScope<'_> {
         indices: &[rumoca_core::ForIndex],
         equations: &[rumoca_core::Statement],
         span: Span,
-        sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
     ) -> Result<(), ToDaeError> {
-        let Self {
-            flat,
-            roles,
-            states,
-            model_values,
-            ..
-        } = self;
         require_span(span, "algorithm for statement")?;
         if indices.is_empty() {
             return Err(ToDaeError::unsupported_algorithm(
@@ -756,18 +760,26 @@ impl AlgorithmScope<'_> {
                 span,
             ));
         }
-        let mut loop_roles = roles.clone();
+        let mut loop_roles = self.roles.clone();
+        let mut loop_values = self.model_values.clone();
         for index in indices {
-            validate_model_algorithm_range(flat, &index.range, &loop_roles, states, model_values)?;
-            loop_roles.insert(VarName::new(&index.ident), PlannedRole::Parameter);
+            AlgorithmScope {
+                roles: &loop_roles,
+                model_values: &loop_values,
+                ..self
+            }
+            .expression(&index.range)?;
+            let name = VarName::new(&index.ident);
+            loop_roles.insert(name.clone(), PlannedRole::Parameter);
+            loop_values.bind_range_binder(name, &index.range);
         }
         validate_algorithm_statements(
             equations,
             AlgorithmScope {
                 roles: &loop_roles,
+                model_values: &loop_values,
                 ..self
             },
-            sample_lattices,
         )?;
         Ok(())
     }
@@ -803,7 +815,6 @@ impl AlgorithmScope<'_> {
 fn validate_algorithm_statements(
     statements: &[rumoca_core::Statement],
     scope: AlgorithmScope<'_>,
-    sample_lattices: &mut Vec<(Span, PeriodicClockSchedule)>,
 ) -> Result<(), ToDaeError> {
     for statement in statements {
         match statement {
@@ -817,11 +828,11 @@ fn validate_algorithm_statements(
             } => {
                 require_span(*span, "algorithm if statement")?;
                 for block in cond_blocks {
-                    scope.condition(&block.cond, sample_lattices)?;
-                    validate_algorithm_statements(&block.stmts, scope, sample_lattices)?;
+                    scope.condition(&block.cond)?;
+                    validate_algorithm_statements(&block.stmts, scope)?;
                 }
                 if let Some(statements) = else_block {
-                    validate_algorithm_statements(statements, scope, sample_lattices)?;
+                    validate_algorithm_statements(statements, scope)?;
                 }
             }
             rumoca_core::Statement::For {
@@ -829,7 +840,7 @@ fn validate_algorithm_statements(
                 equations,
                 span,
             } => {
-                scope.for_loop(indices, equations, *span, sample_lattices)?;
+                scope.for_loop(indices, equations, *span)?;
             }
             rumoca_core::Statement::When { blocks, span } => {
                 require_span(*span, "algorithm when statement")?;
@@ -841,12 +852,8 @@ fn validate_algorithm_statements(
                     ));
                 }
                 for block in blocks {
-                    scope.condition(&block.cond, sample_lattices)?;
-                    validate_algorithm_statements(
-                        &block.stmts,
-                        scope.when_body(&block.cond),
-                        sample_lattices,
-                    )?;
+                    scope.condition(&block.cond)?;
+                    validate_algorithm_statements(&block.stmts, scope.when_body(&block.cond))?;
                 }
             }
             rumoca_core::Statement::FunctionCall {

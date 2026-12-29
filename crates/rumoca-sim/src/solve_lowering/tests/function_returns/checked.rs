@@ -123,6 +123,40 @@ end InvalidReturn;
     );
 }
 
+#[test]
+fn nested_return_reports_an_unassigned_output_on_the_executed_path() {
+    let compiled = compile_model(
+        "InvalidNestedReturn",
+        r#"
+function missingResult
+  input Real x;
+  output Real y;
+algorithm
+  if x > 0 then
+    if x >= 0.5 then
+      return;
+    end if;
+    y := x;
+    return;
+  end if;
+  y := -x;
+end missingResult;
+model InvalidNestedReturn
+  Real y = missingResult(time);
+end InvalidNestedReturn;
+"#,
+        "invalid_nested_return.mo",
+    )
+    .expect("the output carries an executed-path assignment check");
+    let error = crate::simulate_dae_with_diagnostics(&compiled.dae, &SimOptions::default())
+        .expect_err("the inner exit has no result")
+        .to_string();
+    assert!(
+        error.contains("`y` is used without a value") && error.contains("t=0.5"),
+        "{error}"
+    );
+}
+
 /// A `return` normalization must not seed over a declared default.
 ///
 /// MLS §12.4.4 makes a declaration binding the value the algorithm starts

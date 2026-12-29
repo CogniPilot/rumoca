@@ -70,10 +70,7 @@ impl ShapeEnvironment {
                 branches,
                 else_branch,
                 ..
-            } => branches.iter().fold(
-                self.proven_integer_interval(else_branch),
-                |bounds, (_, arm)| bounds.hull(self.proven_integer_interval(arm)),
-            ),
+            } => operations::conditional(self, branches, else_branch),
             Expression::Unary { op, rhs, .. } => match op {
                 OpUnary::Plus => self.proven_integer_interval(rhs),
                 OpUnary::Minus => self.proven_integer_interval(rhs).negate(),

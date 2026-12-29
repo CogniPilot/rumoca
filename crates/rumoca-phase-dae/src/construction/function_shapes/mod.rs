@@ -360,17 +360,20 @@ impl ShapeEnvironment {
         self.values.add_parameter(name.to_string(), value);
     }
 
-    /// Bind a scalar Integer to a proved finite interval without pretending it
-    /// has one translation-time value.
     pub(super) fn bind_integer_bounds(&mut self, name: VarName, lower: i64, upper: i64) {
+        self.bind_integer_interval(name, IntegerInterval::finite(lower, upper));
+    }
+
+    /// A formal starts with its caller's interval, shadowing any model fact
+    /// with the same name. Neither endpoint supplies a translation-time value.
+    fn bind_integer_interval(&mut self, name: VarName, interval: IntegerInterval) {
         self.slice_binders.remove(&name);
         self.slice_constants.remove(&name);
         self.values.remove_parameter(name.as_str());
         self.record_dimension_extents(&name, &[]);
         self.shapes
             .insert(name.clone(), FunctionValueShape::Fixed(Vec::new()));
-        self.integer_bounds
-            .insert(name, IntegerInterval::finite(lower, upper));
+        self.integer_bounds.insert(name, interval);
     }
 
     /// Conjoin a path fact about a scalar Integer, such as an enclosing guard's
@@ -536,8 +539,8 @@ impl ShapeEnvironment {
         {
             return Some(value);
         }
-        let (lower, upper) = self.proven_integer_bounds(expression)?;
-        Some(ProvenValue::IntegerRange { lower, upper })
+        let interval = self.proven_integer_interval(expression);
+        (!interval.is_unbounded()).then_some(ProvenValue::IntegerRange(interval))
     }
 
     /// The exact Integer extent this scope proves for `expression`, if any.
@@ -619,12 +622,9 @@ pub(super) enum ProvenValue {
     /// An Integer, or an enumeration literal read through its MLS §4.8.5.2
     /// ordinal.
     Integer(i64),
-    /// One finite interval carried by a compact Integer domain. It keys a
-    /// bounded specialization but is never mistaken for an exact value.
-    IntegerRange {
-        lower: i64,
-        upper: i64,
-    },
+    /// Even a single endpoint can bound a compact domain. For example,
+    /// `1:last` needs only an upper bound on `last` (MLS §10.4.1).
+    IntegerRange(IntegerInterval),
     Boolean(bool),
 }
 
@@ -640,7 +640,7 @@ impl ProvenValue {
     fn into_settled(self) -> EvalValue {
         match self {
             Self::Integer(value) => EvalValue::Integer(value),
-            Self::IntegerRange { .. } => {
+            Self::IntegerRange(_) => {
                 unreachable!("an Integer interval is not one settled value")
             }
             Self::Boolean(value) => EvalValue::Bool(value),
@@ -654,7 +654,7 @@ impl ProvenValue {
     pub(in crate::construction) fn extent(self) -> Option<i64> {
         match self {
             Self::Integer(value) => Some(value),
-            Self::IntegerRange { .. } | Self::Boolean(_) => None,
+            Self::IntegerRange(_) | Self::Boolean(_) => None,
         }
     }
 }
@@ -682,7 +682,7 @@ pub(in crate::construction) fn proven_conditional_branch(
             ProvenValue::Boolean(false) => {}
             // MLS §11.5 requires a Boolean condition; a scope that folded one to
             // an Integer proves nothing about which branch runs.
-            ProvenValue::Integer(_) | ProvenValue::IntegerRange { .. } => return None,
+            ProvenValue::Integer(_) | ProvenValue::IntegerRange(_) => return None,
         }
     }
     Some(None)

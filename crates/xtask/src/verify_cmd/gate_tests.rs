@@ -1,8 +1,8 @@
 use super::VerifyCommand;
 use super::gate::{
-    GateStep, VerifyGateArgs, blocking_template_failures, changed_crates, changed_packages,
-    create_coverage_output, extract_snapshot, gate_steps, link_shared_caches, lock_host,
-    resolve_rev, run, run_steps, upstream_main, write_changed_code_diff,
+    GateStep, VerifyGateArgs, blocking_template_failures, changed_packages, create_coverage_output,
+    extract_snapshot, gate_steps, link_shared_caches, lock_host, resolve_rev, run, run_steps,
+    upstream_main, write_changed_code_diff,
 };
 use clap::Parser;
 use std::path::Path;
@@ -79,7 +79,7 @@ fn a_snapshot_holds_the_committed_tree_and_links_the_shared_caches() {
 }
 
 #[test]
-fn changed_packages_are_the_snapshot_crates_a_revision_touches() {
+fn changed_packages_are_the_snapshot_workspace_members_a_revision_touches() {
     let repo = tempfile::tempdir().unwrap();
     let base = fixture_repository(repo.path());
     let remote = repo.path().to_string_lossy().into_owned();
@@ -90,19 +90,30 @@ fn changed_packages_are_the_snapshot_crates_a_revision_touches() {
         "an unreadable upstream falls back to the tracking branch"
     );
     write(
-        &repo.path().join("crates/beta/Cargo.toml"),
-        "[package]\nname = \"beta\"\n",
+        &repo.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/beta\"]\n",
     );
+    write(
+        &repo.path().join("crates/beta/Cargo.toml"),
+        "[package]\nname = \"beta-lib\"\nversion = \"0.1.0\"\n",
+    );
+    write(&repo.path().join("crates/beta/src/lib.rs"), "\n");
+    write(
+        &repo.path().join("crates/view/Cargo.toml"),
+        "[workspace]\n[package]\nname = \"view\"\nversion = \"0.1.0\"\n",
+    );
+    write(&repo.path().join("crates/view/src/lib.rs"), "\n");
     write(&repo.path().join("crates/gone/lib.rs"), "\n");
     git(repo.path(), &["add", "-A"]);
     git(repo.path(), &["commit", "-q", "-m", "beta"]);
     let head = git(repo.path(), &["rev-parse", "HEAD"]);
     let snapshot = tempfile::tempdir().unwrap();
     extract_snapshot(repo.path(), &head, snapshot.path()).unwrap();
-    // `gone` has no manifest in the snapshot, so it is not a package.
+    // The viewer has its own workspace. Cargo at the snapshot root can
+    // address only the member, by package name, once for both files.
     assert_eq!(
-        changed_packages(repo.path(), &base, &head, snapshot.path()),
-        ["beta"]
+        changed_packages(repo.path(), &base, &head, snapshot.path()).unwrap(),
+        ["beta-lib"]
     );
 }
 
@@ -305,9 +316,11 @@ fn the_changed_code_diff_records_the_revision_against_its_merge_base() {
 }
 
 #[test]
-fn changed_crates_are_the_first_components_under_crates() {
-    let paths = "crates/rumoca-solver/src/lib.rs\nspec/SPEC_0025.md\ncrates/xtask/src/main.rs\ncrates/rumoca-solver/Cargo.toml\nCargo.lock\n";
-    assert_eq!(changed_crates(paths), ["rumoca-solver", "xtask"]);
+fn a_missing_base_cannot_silently_skip_the_doc_step() {
+    let repo = tempfile::tempdir().unwrap();
+    let head = fixture_repository(repo.path());
+    let error = changed_packages(repo.path(), "missing-base", &head, repo.path()).unwrap_err();
+    assert!(error.to_string().contains("fetch main first"));
 }
 
 #[test]

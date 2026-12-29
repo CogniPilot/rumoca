@@ -19,9 +19,7 @@
 //! outside the contract is left as it is and keeps the call-statement refusal
 //! that names it.
 
-use super::initial_algorithms::{
-    CheckingCall, checking_call, expand_checking_call, reject_unsupported_checking_call,
-};
+use super::initial_algorithms::{CheckingCall, checking_call};
 use super::*;
 use crate::construction::function_shapes::for_each_statement;
 
@@ -85,7 +83,7 @@ fn replay_statements(
     for statement in statements {
         if let Some(assertions) = checking_call(flat, statement)
             .filter(is_candidate)
-            .and_then(|call| replayed_assertions(&call, constants))
+            .and_then(|call| call.replay_in_function(constants))
         {
             replayed.extend(assertions);
             changed = true;
@@ -96,18 +94,6 @@ fn replay_statements(
         replayed.push(nested.unwrap_or_else(|| statement.clone()));
     }
     Ok(changed.then_some(replayed))
-}
-
-/// The assertions `call` raises, or `None` when its callee is outside the
-/// contract. Such a call is left as it is, so certification refuses it by
-/// name as a call statement that reads no result; the initial-algorithm
-/// refusal of the contract describes a different owner.
-fn replayed_assertions(
-    call: &CheckingCall<'_>,
-    constants: &EvalContext,
-) -> Option<Vec<rumoca_core::Statement>> {
-    reject_unsupported_checking_call(call).ok()?;
-    expand_checking_call(call, constants).ok()
 }
 
 /// `statement` with the checking calls of its nested blocks replayed.

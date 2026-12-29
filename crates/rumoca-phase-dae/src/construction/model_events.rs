@@ -31,7 +31,6 @@ pub(super) fn always_condition<'dae>(
 pub(super) struct WhenChainsRequest<'input, 'shape, 'dae> {
     coordinates: &'input HashMap<VarName, Coordinate<'dae>>,
     functions: &'input FunctionRegistry<'shape, 'dae>,
-    sample_lattices: &'input [(Span, PeriodicClockSchedule)],
     clocks: &'input LoweredClocks<'dae>,
     chains: &'input [flat::WhenChain],
     flat: &'input flat::Model,
@@ -51,7 +50,6 @@ impl<'input, 'shape, 'dae> WhenChainsRequest<'input, 'shape, 'dae> {
         Self {
             coordinates,
             functions,
-            sample_lattices: &analysis.sample_lattices,
             clocks,
             chains: &flat.when_chains,
             flat,
@@ -445,9 +443,7 @@ impl<'shape, 'dae> WhenLowering<'_, '_, 'shape, 'dae> {
         let Some((clock, span)) = self.branch_clock(branch, key)? else {
             let (condition, periodic) = lower_condition(
                 self.construction,
-                self.request.coordinates,
-                self.request.functions,
-                self.request.sample_lattices,
+                LoweringSymbols::model(self.request.coordinates, self.request.functions),
                 expression,
             )?;
             // MLS §3.7.5/§8.3.5 Boolean sample when-equations retain their

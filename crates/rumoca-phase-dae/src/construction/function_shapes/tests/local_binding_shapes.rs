@@ -475,6 +475,47 @@ fn assign(name: &str, value: Expression, span: Span) -> rumoca_core::Statement {
     }
 }
 
+#[test]
+fn a_colon_output_reads_only_immutable_local_lengths() {
+    let mut sources = SourceMap::new();
+    let source = sources.add("output_length.mo", "pack({1.0, 2.0});");
+    let span = Span::from_offsets(source, 0, 16);
+    let mut pack = rumoca_core::Function::new("pack", span);
+    pack.add_input(param("x", "Real", real_type(), vec![2], span));
+    pack.add_output(
+        param("y", "Real", real_type(), vec![0], span)
+            .with_shape_expr(vec![Subscript::colon(span)]),
+    );
+    let size = builtin(
+        BuiltinFunction::Size,
+        vec![var_ref("x", span), int_lit(1, span)],
+        span,
+    );
+    pack.add_local(param("n", "Integer", integer_type(), Vec::new(), span).with_default(size));
+    let length = binary(OpBinary::Mul, int_lit(8, span), var_ref("n", span), span);
+    let fill = builtin(
+        BuiltinFunction::Fill,
+        vec![real_lit(0.0, span), length],
+        span,
+    );
+    pack.body.push(assign("y", fill, span));
+    let result = |pack| {
+        let mut model = model_with_predefined_types();
+        model.add_function(pack);
+        let data = builtin(
+            BuiltinFunction::Fill,
+            vec![real_lit(1.0, span), int_lit(2, span)],
+            span,
+        );
+        model.add_equation(call("pack", vec![data], span));
+        let analysis = analyze(&model).expect("a scalar fill has a known or runtime length");
+        analysis.certificates()[0].results[0].clone()
+    };
+    assert_eq!(result(pack.clone()), FunctionValueShape::Fixed(vec![16]));
+    pack.body.insert(0, assign("n", int_lit(3, span), span));
+    assert!(matches!(result(pack), FunctionValueShape::Runtime(_)));
+}
+
 /// `Real v[:]` written by two whole-array assignments of `first` and `second`
 /// elements, then read into a scalar output.
 fn resized_local_function(

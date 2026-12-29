@@ -100,3 +100,56 @@ fn non_unit_while_induction_fails_at_the_loop_owner() {
         "the semantic loop owner should reject the invalid proof: {message}"
     );
 }
+
+#[test]
+fn a_bounded_search_and_a_weighted_sum_keep_their_own_break_semantics() {
+    let source = r#"
+function firstPositive
+  input Integer n;
+  input Real values[n];
+  output Integer found;
+algorithm
+  found := 0;
+  for i in 1:n loop
+    if values[i] > 0 then
+      found := i;
+      break;
+    end if;
+  end for;
+end firstPositive;
+
+function weighted
+  input Integer n;
+  input Integer weight;
+  output Integer result;
+algorithm
+  result := 0;
+  for i in 1:n loop
+    if i > 2 then
+      break;
+    end if;
+    result := result + weight * i;
+  end for;
+end weighted;
+
+model BoundedBreaks
+  Real found = firstPositive(3, {time - 2, time - 0.5, time + 1});
+  Real total = weighted(3, integer(2 * time));
+end BoundedBreaks;
+"#;
+    let compiled = Compiler::new()
+        .model("BoundedBreaks")
+        .compile_str(source, "bounded_breaks.mo")
+        .expect("a finite loop with a break need not be an arithmetic series");
+    let simulation = simulate_dae(&compiled.dae, &SimOptions::default()).expect("bounded loops");
+    for (name, first, last) in [("found", 3.0, 2.0), ("total", 0.0, 6.0)] {
+        let index = simulation
+            .names
+            .iter()
+            .position(|n| n == name)
+            .expect("output");
+        let values = &simulation.data[index];
+        assert_eq!(values.first(), Some(&first), "{name}");
+        assert_eq!(values.last(), Some(&last), "{name}");
+    }
+}

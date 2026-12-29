@@ -6,32 +6,43 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
     input String format="4" "MATLAB version 4, 6 or 7";
     output Integer bytes[:];
   protected
-    Integer rows=size(matrix,1),cols=size(matrix,2);
-    Integer name[:]=ascii(matrixName);
-    Integer n=size(name,1);
-    Integer values[:],element[:],compressed[:];
-    Integer padding=mod(8-mod(n,8),8);
+    Integer name[:]=Bytes.asciiOctets(matrixName);
   algorithm
     assert(format=="4" or format=="6" or format=="7","Unsupported MAT format");
     if format=="4" then
-      // MOPT=0 selects little-endian doubles. The name includes a trailing NUL.
-      values:=columnBytes(matrix,maxSize-21-n);
-      bytes:=cat(1,words({0,rows,cols,0,n+1}),name,{0},values);
+      bytes:=encodeLevel4(name,matrix);
     else
-      // A level 5 miMATRIX contains flags, dimensions, name and real data.
-      values:=columnBytes(matrix,maxSize-128-56-padding-n);
-      element:=cat(1,words({14,48+n+padding+size(values,1),6,8,6,0,5,8,rows,cols,1,n}),
-        name,fill(0,padding),words({9,size(values,1)}),values);
-      if format=="6" then
-        bytes:=cat(1,level5Header(),element);
-      else
-        compressed:=Deflate.zlibStored(element);
-        assert(size(compressed,1)<=maxSize-136,"MAT v7 file is too large");
-        // miCOMPRESSED elements have no trailing alignment padding.
-        bytes:=cat(1,level5Header(),words({15,size(compressed,1)}),compressed);
-      end if;
+      bytes:=encodeLevel5(name,matrix,format=="7");
     end if;
   end encodeRealMatrix;
+
+  function encodeLevel4 "Encode one dense MAT v4 record from the name octets and matrix"
+    input Integer name[:] "Nonempty printable ASCII variable name";
+    input Real matrix[:,:] "Finite entries";
+    output Integer bytes[:];
+  protected
+    Integer n=size(name,1);
+  algorithm
+    assert(validName(name) and n<=maxSize-21,"Expected a nonempty printable ASCII MAT variable name");
+    // MOPT=0 selects little-endian doubles. The name includes a trailing NUL.
+    bytes:=cat(1,words({0,size(matrix,1),size(matrix,2),0,n+1}),name,{0},
+      columnBytes(matrix,maxSize-21-n));
+  end encodeLevel4;
+
+  function encodeLevel5 "Encode a MAT v6 or v7 file from the name octets and matrix"
+    input Integer name[:] "Nonempty printable ASCII variable name";
+    input Real matrix[:,:] "Finite entries";
+    input Boolean compressed=false "Use an miCOMPRESSED element for version 7";
+    output Integer bytes[:];
+  protected
+    Integer element[:]=level5Matrix(name,matrix);
+  algorithm
+    if compressed then
+      bytes:=cat(1,level5Header(),compressedElement(element));
+    else
+      bytes:=cat(1,level5Header(),element);
+    end if;
+  end encodeLevel5;
 
   function appendRealMatrix "Add or replace a matrix in a little-endian dense real MAT v4 buffer"
     input Integer original[:];
@@ -39,14 +50,31 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
     input Real matrix[:,:];
     output Integer bytes[:];
   protected
+    Integer addition[:],first,last;
+  algorithm
+    (addition,first,last):=planLevel4Update(original,Bytes.asciiOctets(matrixName),matrix);
+    bytes:=cat(1,original[1:first],original[last+1:size(original,1)],addition);
+  end appendRealMatrix;
+
+  function planLevel4Update "Validate the whole v4 file and locate the record to remove before appending"
+    input Integer original[:];
+    input Integer name[:];
+    input Real matrix[:,:];
+    output Integer addition[:] "Encoded record to append";
+    output Integer first "Zero-based start of the old record, or the end of the buffer";
+    output Integer last "Exclusive end of the old record";
+  protected
     Integer total=size(original,1);
-    Integer addition[:]=encodeRealMatrix(matrixName,matrix);
-    Integer offset=0,next,first=total,last=total;
+    Integer offset=0,next;
     Boolean matches;
   algorithm
     assert(total>0,"Expected an existing MAT v4 file");
-    while offset<total loop
-      (next,matches):=level4Entry(original,offset,matrixName);
+    addition:=encodeLevel4(name,matrix);
+    first:=total;
+    last:=total;
+    // Each complete record starts with five 32-bit words and a terminated name.
+    while total-offset>=22 loop
+      (next,matches):=level4Entry(original,offset,name);
       if matches then
         assert(first==total,"Duplicate MAT variable name");
         first:=offset;
@@ -54,9 +82,9 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
       end if;
       offset:=next;
     end while;
+    assert(offset==total,"Truncated MAT v4 header");
     assert(total-(last-first)<=maxSize-size(addition,1),"MAT file is too large");
-    bytes:=cat(1,original[1:first],original[last+1:total],addition);
-  end appendRealMatrix;
+  end planLevel4Update;
 
   impure function writeRealMatrix "Create a MAT file or append to an existing dense real MAT v4 file"
     input String fileName;
@@ -79,46 +107,51 @@ package MAT "Encode dense real matrices in MATLAB v4, v6 and v7 files"
 protected
   constant Integer maxSize=2147483647 "Largest signed 32-bit byte count";
 
+  function validName "Require at least one printable ASCII octet"
+    input Integer name[:];
+    output Boolean valid=size(name,1)>0;
+  algorithm
+    for i in 1:size(name,1) loop
+      valid:=valid and name[i]>=32 and name[i]<=126;
+    end for;
+  end validName;
+
   function level4Entry "Validate a record at a zero-based offset before advancing past its payload"
     input Integer bytes[:],offset;
-    input String matrixName;
+    input Integer name[:];
     output Integer next;
     output Boolean matches;
   protected
     Integer remaining=size(bytes,1)-offset;
     Integer rows,cols,n;
   algorithm
-    assert(remaining>=21,"Truncated MAT v4 header");
+    assert(offset>=0 and offset<=size(bytes,1)-21,"Truncated MAT v4 header");
     assert(Bytes.number(bytes,offset+1,4)==0 and Bytes.number(bytes,offset+13,4)==0,
       "Append requires a little-endian MAT v4 file with dense real double matrices");
     rows:=Bytes.number(bytes,offset+5,4);
     cols:=Bytes.number(bytes,offset+9,4);
     n:=Bytes.number(bytes,offset+17,4);
-    assert(n>1 and n<=remaining-20,"Invalid MAT v4 name length");
-    next:=offset+20+n;
-    assert(bytes[next]==0,"Missing MAT v4 name terminator");
-    for i in offset+21:next-1 loop
-      assert(bytes[i]>=32 and bytes[i]<=126,"Expected a printable ASCII MAT variable name");
-    end for;
-    matches:=Bytes.ascii(bytes,offset+21,n-1)==matrixName;
-    assert(rows<=div(div(remaining-20-n,8),max(cols,1)) or cols==0,"Truncated MAT v4 payload");
-    next:=next+8*(rows*cols);
+    if n>1 and n<=size(bytes,1)-offset-20 then
+      next:=offset+20+n;
+      assert(bytes[next]==0,"Missing MAT v4 name terminator");
+      for i in offset+21:next-1 loop
+        assert(bytes[i]>=32 and bytes[i]<=126,"Expected a printable ASCII MAT variable name");
+      end for;
+      matches:=size(name,1)==n-1;
+      if matches then
+        for i in 1:n-1 loop
+          matches:=matches and bytes[offset+20+i]==name[i];
+        end for;
+      end if;
+      if cols==0 or rows<=div(div(remaining-20-n,8),max(cols,1)) then
+        next:=next+8*(rows*cols);
+      else
+        assert(false,"Truncated MAT v4 payload");
+      end if;
+    else
+      assert(false,"Invalid MAT v4 name length");
+    end if;
   end level4Entry;
-
-  function ascii "Octets for a nonempty printable ASCII string"
-    import S = Modelica.Utilities.Strings;
-    input String text;
-    output Integer bytes[S.length(text)];
-  protected
-    Integer code;
-  algorithm
-    assert(size(bytes,1)>0,"Expected a nonempty MAT variable name");
-    for i in 1:size(bytes,1) loop
-      code:=S.find(Bytes.printable,S.substring(text,i,i));
-      assert(code>0,"Expected printable ASCII");
-      bytes[i]:=code+31;
-    end for;
-  end ascii;
 
   function words "Little-endian 32-bit MAT fields"
     input Integer fields[:];
@@ -139,10 +172,37 @@ protected
   function level5Header "Descriptive text, unused subsystem offset, version and byte order"
     output Integer bytes[128];
   protected
-    Integer labelBytes[:]=ascii("MATLAB 5.0 MAT-file, Created by Rumoca");
+    constant Integer labelBytes[38]={
+      77,65,84,76,65,66,32,53,46,48,32,77,65,84,45,102,105,108,101,44,
+      32,67,114,101,97,116,101,100,32,98,121,32,82,117,109,111,99,97}
+      "MATLAB 5.0 MAT-file, Created by Rumoca";
   algorithm
     bytes:=cat(1,labelBytes,fill(32,116-size(labelBytes,1)),fill(0,8),{0,1,73,77});
   end level5Header;
+
+  function level5Matrix "miMATRIX with flags, dimensions, padded name and real data"
+    input Integer name[:];
+    input Real matrix[:,:];
+    output Integer bytes[:];
+  protected
+    Integer n=size(name,1);
+    Integer padding=mod(8-mod(n,8),8);
+    Integer values[:]=columnBytes(matrix,maxSize-128-56-padding-n);
+  algorithm
+    assert(validName(name),"Expected a nonempty printable ASCII MAT variable name");
+    bytes:=cat(1,words({14,48+n+padding+size(values,1),6,8,6,0,5,8,size(matrix,1),size(matrix,2),1,n}),
+      name,fill(0,padding),words({9,size(values,1)}),values);
+  end level5Matrix;
+
+  function compressedElement "miCOMPRESSED elements have no trailing alignment padding"
+    input Integer element[:];
+    output Integer bytes[:];
+  protected
+    Integer payload[:]=Deflate.zlibStored(element);
+  algorithm
+    assert(size(payload,1)<=maxSize-136,"MAT v7 file is too large");
+    bytes:=cat(1,words({15,size(payload,1)}),payload);
+  end compressedElement;
 
   function columnBytes "Place each binary64 element in MATLAB column order"
     input Real matrix[:,:];
@@ -166,7 +226,7 @@ protected
     input Real value;
     output Integer bytes[8];
   protected
-    Integer exponent=1023;
+    Integer exponent=1023,shift=512;
     Real x=abs(value),scale;
   algorithm
     if x<2.0^(-1022) then
@@ -174,7 +234,7 @@ protected
       exponent:=0;
     else
       // Normalize without rounding log2 near powers of two.
-      for shift in {512,256,128,64,32,16,8,4,2,1} loop
+      for step in 1:10 loop
         scale:=2.0^shift;
         if x>=scale then
           x:=x/scale;
@@ -183,6 +243,7 @@ protected
           x:=x*scale;
           exponent:=exponent-shift;
         end if;
+        shift:=div(shift,2);
       end for;
       assert(x>=1 and x<2,"Expected a finite binary64 value");
       x:=x-1;

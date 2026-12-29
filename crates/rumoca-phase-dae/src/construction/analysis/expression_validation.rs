@@ -2,7 +2,7 @@ use super::super::function_shapes::ProvenValue;
 use super::*;
 
 #[derive(Clone, Copy)]
-struct ExpressionValidator<'a> {
+pub(super) struct ExpressionValidator<'a> {
     /// Model-level shared calls: a read is validated as its call, in the
     /// read's own context.
     calls: &'a dyn rumoca_core::CallResultTable,
@@ -183,63 +183,6 @@ pub(super) fn validate_specialized_expression(
     .validate(expression)
 }
 
-/// Validate an expression a model algorithm statement evaluates: a field of an
-/// array-of-records element reads the coordinate or member projection its
-/// record-array field plan proves, exactly as in a model equation.
-pub(super) fn validate_model_algorithm_expression(
-    calls: &dyn rumoca_core::CallResultTable,
-    expression: &Expression,
-    roles: &HashMap<VarName, PlannedRole>,
-    states: &HashSet<VarName>,
-    model_values: &ShapeEnvironment,
-    when_clause: PreContext,
-) -> Result<(), ToDaeError> {
-    let binders = HashSet::new();
-    ExpressionValidator {
-        calls,
-        source_comprehension_binders: None,
-        generated_comprehension_binders: None,
-        roles,
-        states,
-        binders: &binders,
-        record_array_fields: model_values.record_array_fields(),
-        enumeration_literals: None,
-        values: None,
-        when_clause,
-    }
-    .validate(expression)
-}
-
-/// Validate a model-algorithm range with the same translation-time value proof
-/// used by model equation ranges.
-///
-/// Model algorithms remain structured in Flat IR, so an evaluable parameter can
-/// still spell a bound such as `1:n` here. The model shape environment contains
-/// only parameter values settled during DAE construction; an initialization-owned
-/// parameter therefore remains unproved and reaches the ordinary range rejection.
-pub(super) fn validate_model_algorithm_range(
-    calls: &dyn rumoca_core::CallResultTable,
-    expression: &Expression,
-    roles: &HashMap<VarName, PlannedRole>,
-    states: &HashSet<VarName>,
-    model_values: &ShapeEnvironment,
-) -> Result<(), ToDaeError> {
-    let binders = HashSet::new();
-    ExpressionValidator {
-        calls,
-        source_comprehension_binders: None,
-        generated_comprehension_binders: None,
-        roles,
-        states,
-        binders: &binders,
-        record_array_fields: None,
-        enumeration_literals: Some(model_values),
-        values: Some(model_values),
-        when_clause: PreContext::Continuous,
-    }
-    .validate(expression)
-}
-
 /// Validate subscripts inside a value-proven function specialization.
 pub(super) fn validate_specialized_subscripts(
     calls: &dyn rumoca_core::CallResultTable,
@@ -337,7 +280,32 @@ pub(super) fn validate_expression_scoped_with_record_array_fields(
 }
 
 impl<'a> ExpressionValidator<'a> {
-    fn validate(self, expression: &Expression) -> Result<(), ToDaeError> {
+    /// Range bounds in algorithm reads, assignment targets and loop domains
+    /// share the model's translation-time facts. Initialization-owned
+    /// parameters have no settled value in this scope.
+    pub(super) fn model_algorithm(
+        calls: &'a dyn rumoca_core::CallResultTable,
+        roles: &'a HashMap<VarName, PlannedRole>,
+        states: &'a HashSet<VarName>,
+        model_values: &'a ShapeEnvironment,
+        binders: &'a HashSet<VarName>,
+        when_clause: PreContext,
+    ) -> Self {
+        Self {
+            calls,
+            roles,
+            states,
+            binders,
+            source_comprehension_binders: None,
+            generated_comprehension_binders: None,
+            record_array_fields: model_values.record_array_fields(),
+            enumeration_literals: Some(model_values),
+            values: Some(model_values),
+            when_clause,
+        }
+    }
+
+    pub(super) fn validate(self, expression: &Expression) -> Result<(), ToDaeError> {
         let span = expression_span(expression)?;
         match expression {
             Expression::Binary { op, lhs, rhs, .. } => {
@@ -992,30 +960,8 @@ fn is_supported_builtin(function: BuiltinFunction) -> bool {
     )
 }
 
-pub(super) fn validate_subscripts_scoped(
-    calls: &dyn rumoca_core::CallResultTable,
-    subscripts: &[Subscript],
-    roles: &HashMap<VarName, PlannedRole>,
-    states: &HashSet<VarName>,
-    binders: &HashSet<VarName>,
-) -> Result<(), ToDaeError> {
-    ExpressionValidator {
-        calls,
-        source_comprehension_binders: None,
-        generated_comprehension_binders: None,
-        roles,
-        states,
-        binders,
-        record_array_fields: None,
-        enumeration_literals: None,
-        values: None,
-        when_clause: PreContext::Continuous,
-    }
-    .validate_subscripts(subscripts)
-}
-
 impl ExpressionValidator<'_> {
-    fn validate_subscripts(self, subscripts: &[Subscript]) -> Result<(), ToDaeError> {
+    pub(super) fn validate_subscripts(self, subscripts: &[Subscript]) -> Result<(), ToDaeError> {
         for subscript in subscripts {
             require_span(subscript.span(), "array subscript")?;
             match subscript {
