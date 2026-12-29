@@ -207,8 +207,46 @@ fn declared_value_reads(function: &rumoca_core::Function) -> HashSet<VarName> {
             collect_read_names(&block.cond, &mut reads);
         }
     });
+    for variable in function.outputs.iter().chain(&function.locals) {
+        if super::record_fields::has_colon(variable) {
+            collect_source_guards(&function.body, &variable.name, &mut reads);
+        }
+    }
     close_over_definitions(function, &mut reads);
     reads
+}
+
+/// A whole assignment can size a colon axis (MLS §12.4.5). In an if-chain
+/// each condition selects its own arm and can exclude every later source.
+/// A condition after the last such assignment cannot affect its shape.
+fn collect_source_guards(
+    body: &[rumoca_core::Statement],
+    target: &str,
+    reads: &mut HashSet<VarName>,
+) -> bool {
+    let mut writes = false;
+    for statement in body {
+        let rumoca_core::Statement::If {
+            cond_blocks,
+            else_block,
+            ..
+        } = statement
+        else {
+            writes |= super::expression_rules::whole_array_assignment(statement, target).is_some();
+            continue;
+        };
+        let mut selected = else_block
+            .as_deref()
+            .is_some_and(|arm| collect_source_guards(arm, target, reads));
+        for arm in cond_blocks.iter().rev() {
+            selected |= collect_source_guards(&arm.stmts, target, reads);
+            if selected {
+                collect_read_names(&arm.cond, reads);
+            }
+        }
+        writes |= selected;
+    }
+    writes
 }
 
 /// Names a declared input or output dimension of `function` reads.
