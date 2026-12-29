@@ -91,15 +91,6 @@ fn steps(out: &mut String, step: &FlatModel) {
                 "Rumoca.DifferentialEquations.EmbeddedMethods.updateError",
                 "error_norm",
             ),
-            (
-                "Rumoca.DifferentialEquations.EmbeddedMethods.stepFactor",
-                "factor",
-            ),
-            ("Rumoca.LinearAlgebra.Transformations.scaleEntry", "scale"),
-            (
-                "Rumoca.DifferentialEquations.EmbeddedMethods.accepted",
-                "accepted",
-            ),
         ],
     );
 }
@@ -232,16 +223,65 @@ const SCALING: &[(&str, &str)] = &[
     ),
 ];
 
+pub(super) const MODEL_EXCHANGE: &[(&str, &str)] = &[
+    (
+        "Rumoca.Simulation.FMI3.ModelExchange.iterationLimit",
+        "iteration_limit",
+    ),
+    (
+        "Rumoca.Simulation.FMI3.ModelExchange.eventIteration",
+        "event_iteration",
+    ),
+];
+
+fn protocol(out: &mut String, host: &FlatModel) {
+    group(
+        out,
+        "communication",
+        host,
+        &[
+            (
+                "Rumoca.Simulation.FMI3.CoSimulation.communicationPoint",
+                "communication_point",
+            ),
+            ("Rumoca.Simulation.FMI3.CoSimulation.canRetry", "can_retry"),
+        ],
+    );
+    group(
+        out,
+        "substep",
+        host,
+        &[("Rumoca.Simulation.FMI3.CoSimulation.substep", "substep")],
+    );
+    group(
+        out,
+        "decision",
+        host,
+        &[
+            (
+                "Rumoca.Simulation.FMI3.CoSimulation.stageTime",
+                "stage_time",
+            ),
+            (
+                "Rumoca.Simulation.FMI3.CoSimulation.finishTrial",
+                "finish_trial",
+            ),
+        ],
+    );
+}
+
 pub(super) fn generate(
     step: &FlatModel,
     events: &FlatModel,
     clock: &FlatModel,
     projection: &FlatModel,
     scaling: &FlatModel,
+    host: &FlatModel,
 ) -> String {
     let mut out =
         String::from("{# Generated from Rumoca Modelica functions by numerics_codegen. #}\n");
     steps(&mut out, step);
+    protocol(&mut out, host);
     location(&mut out, events);
     timing(&mut out, clock);
     partial(&mut out, "charts", "rmc_", projection, CHARTS);

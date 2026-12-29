@@ -73,6 +73,8 @@ mod kernel;
 pub(crate) mod lifecycle;
 pub mod numerical_observation;
 pub mod ode_driver;
+#[rustfmt::skip]
+mod protocol;
 /// Host-private root policy. SPEC_0044 §6 makes the scan/location policy, the
 /// root application, and the domain classification host-private with no
 /// unchecked constructor: none of it belongs in the solver-plugin API

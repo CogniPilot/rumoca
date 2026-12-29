@@ -1236,6 +1236,9 @@ fn test_solver_methods_are_generated_from_modelica() {
 #[test]
 fn fmi_numerical_sources_are_generated_from_modelica() {
     let root = workspace_root().join("crates");
+    let host = fs::read_to_string(root.join("rumoca-solver/src/fmi_me/protocol.rs"))
+        .expect("read generated FMI host policy");
+    assert!(host.starts_with("// Generated from Rumoca.Simulation"));
     for path in [
         "rumoca-eval-solve/src/projection_policy/defaults.rs",
         "rumoca-ir-solve/src/fmi/co_simulation/methods.rs",

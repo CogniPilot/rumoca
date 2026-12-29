@@ -327,8 +327,7 @@ FMI_EXPORT fmi2Status fmi2GetRealOutputDerivatives(fmi2Component c, const fmi2Va
 FMI_EXPORT fmi2Status fmi2DoStep(fmi2Component c, fmi2Real current, fmi2Real step, fmi2Boolean noSetState) {
     (void)noSetState;
     ModelInstance* m = c;
-    if (!m || m->type != fmi2CoSimulation || m->state != MODEL_STEP || !isfinite(current) || !isfinite(step) || step <= 0.0) return fmi2Error;
-    if (fabs(current - m->time) > 1e-12 * fmax(1.0, fmax(fabs(current), fabs(m->time)))) return fmi2Error;
+    if (!m || m->type != fmi2CoSimulation || m->state != MODEL_STEP || !rmc_cs_communication_point(m->time, current, step)) return fmi2Error;
     double* old_y = (double*)(m->rmc_workspace + RMC_STEP_WORKSPACE_OFFSET);
     for (size_t i = 0; i < Y_LEN; ++i) old_y[i] = m->y[i];
     fmi2Status advanced = {% if fmi.scalar_events %}rmc_cs_advance(m, current, step){% else %}{{ cs_integrate }}(m, current, step, true){% endif %};

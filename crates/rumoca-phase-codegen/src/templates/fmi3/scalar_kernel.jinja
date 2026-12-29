@@ -1255,7 +1255,11 @@ RMC_UNUSED static inline bool rmc_own_text(ModelInstance* dst, const ModelInstan
 {%- macro cs_integrator_function(fmi, solve, me, prefix) %}
 {%- import "fmi-step-math.jinja" as math %}
 {{ math.add() }}
-{%- if fmi.scalar_events or cs_integrator(fmi) != "integrate_stateless" %}
+{{ math.communication() }}
+{%- if cs_integrator(fmi) != "integrate_stateless" %}
+{{ math.substep() }}
+{%- endif %}
+{%- if fmi.scalar_events or cs_integrator(fmi) == "integrate_heun" %}
 {{ math.duration() }}
 {%- endif %}
 {%- if cs_integrator(fmi) == "integrate_stateless" %}
@@ -1279,7 +1283,7 @@ static {{ prefix }}Status integrate_stateless(ModelInstance* m, double start, do
 {%- else %}
     const {{ prefix }}Status settled = settle_assertion_event(m, update_history, false);
 {%- endif %}
-    if (settled == {{ prefix }}Error && m->rmc_nonfinite && !m->assertion_failed) {
+    if (settled == {{ prefix }}Error && rmc_cs_can_retry(m->rmc_nonfinite, m->assertion_failed)) {
         RMC_LOG(m, "Co-Simulation interval end is not finite");
         return {{ prefix }}Discard;
     }
@@ -1291,6 +1295,7 @@ static {{ prefix }}Status integrate_stateless(ModelInstance* m, double start, do
 {{- cs_integrator_heun(fmi, solve, me, prefix) }}
 {%- else %}
 {{ math.adaptive() }}
+{{ math.decision() }}
 {{- cs_integrator_adaptive(fmi, solve, prefix) }}
 {%- endif %}
 {%- endmacro %}
@@ -1351,9 +1356,11 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
             RMC_LOG(m, "Co-Simulation step exceeded its substep budget");
             return {{ prefix }}Discard;
         }
-        const double next = rmc_cs_duration(start, end) <= max_step ? end : rmc_cs_add(start, max_step);
+        double bound, next;
+        bool clipped, advances;
+        rmc_cs_substep(start, end, max_step, &bound, &next, &clipped, &advances);
         const double h = rmc_cs_duration(start, next);
-        if (!(h > 0.0)) {
+        if (!advances) {
             RMC_LOG(m, "Co-Simulation substep underflowed");
             return {{ prefix }}Discard;
         }
@@ -1385,7 +1392,7 @@ static {{ prefix }}Status integrate_heun(ModelInstance* m, double start, double 
         m->rmc_nonfinite = false;
         if (evaluate_derivatives(m) != {{ prefix }}OK) {
             RMC_LOG(m, "Co-Simulation predictor evaluation failed");
-            return m->rmc_nonfinite && !m->assertion_failed ? {{ prefix }}Discard : {{ prefix }}Error;
+            return rmc_cs_can_retry(m->rmc_nonfinite, m->assertion_failed) ? {{ prefix }}Discard : {{ prefix }}Error;
         }
         for (size_t i = 0; i < n; ++i) {
             m->y[i] = rmc_cs_correct(y0[i], h, {{ plan.update_weights[0] }}, k0[i],
@@ -1471,11 +1478,10 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
             RMC_LOG(m, retrying_nonfinite ? "Co-Simulation step exceeded its substep budget retrying a non-finite trial stage" : "Co-Simulation step exceeded its substep budget");
             return {{ prefix }}Discard;
         }
-        const double remaining = rmc_cs_duration(t, end);
-        const bool last = h >= remaining;
-        if (last) h = remaining;
-        const double next = rmc_cs_add(t, h);
-        if (!(h > 0.0) || next == t) {
+        double next;
+        bool last, advances;
+        rmc_cs_substep(t, end, h, &h, &next, &last, &advances);
+        if (!advances) {
             RMC_LOG(m, retrying_nonfinite ? "Co-Simulation substep underflowed retrying a non-finite trial stage" : "Co-Simulation substep underflowed");
             return {{ prefix }}Discard;
         }
@@ -1493,7 +1499,7 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
                 for (size_t j = 0; j <= s; ++j) sum = rmc_cs_accumulate(sum, a[s][j], k[j][i]);
                 m->y[i] = rmc_cs_endpoint(y0[i], h, sum);
             }
-            m->time = s >= {{ pair.first_end_stage }} && last ? end : rmc_cs_accumulate(t, c[s], h);
+            m->time = rmc_cs_stage_time(t, h, end, c[s], s >= {{ pair.first_end_stage }}, last);
             m->rmc_nonfinite = false;
 {%- if fmi.retain_trial_static_refresh %}
             /* The initial stage already populated Solve IR's held-parameter
@@ -1502,35 +1508,30 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
 {%- else %}
             if (evaluate_derivatives(m) != {{ prefix }}OK) {
 {%- endif %}
-                if (!m->rmc_nonfinite || m->assertion_failed) { RMC_LOG(m, "Co-Simulation stage evaluation failed"); return {{ prefix }}Error; }
+                if (!rmc_cs_can_retry(m->rmc_nonfinite, m->assertion_failed)) { RMC_LOG(m, "Co-Simulation stage evaluation failed"); return {{ prefix }}Error; }
                 stage_rejected = true;
                 break;
             }
             for (size_t i = 0; i < n; ++i) k[s + 1][i] = m->derivative[i];
         }
         retrying_nonfinite = stage_rejected;
-        if (stage_rejected) {
-            for (size_t i = 0; i < n; ++i) m->y[i] = y0[i];
-            m->time = t;
-            h = rmc_cs_scale(h, {{ plan.min_factor }});
-            continue;
-        }
         double error = 0.0;
-        for (size_t i = 0; i < n; ++i) {
+        if (!stage_rejected) for (size_t i = 0; i < n; ++i) {
             double estimate = 0.0;
             for (size_t j = 0; j < {{ slopes }}; ++j) estimate = rmc_cs_accumulate(estimate, low[j], k[j][i]);
             estimate = rmc_cs_endpoint(y0[i], h, estimate);
             error = rmc_cs_error_norm(error, y0[i], m->y[i], estimate, tol);
             if (!isfinite(error)) { error = INFINITY; break; }
         }
-        double factor = rmc_cs_factor(error, {{ plan.exponent }}, {{ plan.safety }}, {{ plan.min_factor }}, {{ plan.max_factor }});
-        const double suggestion = rmc_cs_scale(h, factor);
-        if (rmc_cs_accepted(error)) {
+        bool accepted, remember;
+        rmc_cs_finish_trial(t, next, h, last, stage_rejected, error, {{ plan.exponent }},
+                            {{ plan.safety }}, {{ plan.min_factor }}, {{ plan.max_factor }},
+                            &accepted, &t, &h, &remember);
+        if (accepted) {
             /* First same as last: the last stage is the derivative at the
                accepted state. */
             for (size_t i = 0; i < n; ++i) k[0][i] = k[{{ stages }}][i];
-            if (!last) m->rmc_cs_substep = suggestion;
-            t = last ? end : next;
+            if (remember) m->rmc_cs_substep = h;
             /* The final stage also reaches the endpoint when the accepted
                time rounds to end after the step clipping comparison. */
             derivative_at_endpoint = t == end;
@@ -1542,7 +1543,6 @@ static {{ prefix }}Status {{ cs_integrator(fmi) }}(ModelInstance* m, double star
             for (size_t i = 0; i < n; ++i) m->y[i] = y0[i];
             m->time = t;
         }
-        h = suggestion;
     }
     m->time = end;
     const {{ prefix }}Status settled = settle_assertion_event(m, update_history, derivative_at_endpoint);

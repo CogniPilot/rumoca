@@ -516,8 +516,7 @@ FMI_EXPORT fmi3Status fmi3EnterStepMode(fmi3Instance i){(void)i;return fmi3Error
 FMI_EXPORT fmi3Status fmi3GetOutputDerivatives(fmi3Instance i,const fmi3ValueReference vr[],size_t nvr,const fmi3Int32 orders[],fmi3Float64 values[],size_t nvalues){(void)i;(void)vr;(void)nvr;(void)orders;(void)values;(void)nvalues;return fmi3Error;}
 FMI_EXPORT fmi3Status fmi3DoStep(fmi3Instance i,fmi3Float64 current,fmi3Float64 step,fmi3Boolean noSetState,fmi3Boolean* eventNeeded,fmi3Boolean* terminate,fmi3Boolean* earlyReturn,fmi3Float64* lastTime){
     (void)noSetState; ModelInstance* m=i;
-    if(!m||m->type!=INTERFACE_CS||m->state!=MODEL_STEP||!eventNeeded||!terminate||!earlyReturn||!lastTime||!isfinite(current)||!isfinite(step)||step<=0.0)return fmi3Error;
-    if(fabs(current-m->time)>1e-12*fmax(1.0,fmax(fabs(current),fabs(m->time))))return fmi3Error;
+    if(!m||m->type!=INTERFACE_CS||m->state!=MODEL_STEP||!eventNeeded||!terminate||!earlyReturn||!lastTime||!rmc_cs_communication_point(m->time,current,step))return fmi3Error;
     double* old_y = (double*)(m->rmc_workspace + RMC_STEP_WORKSPACE_OFFSET);
     memcpy(old_y, m->y, sizeof(m->y));
     fmi3Status advanced={% if fmi.scalar_events %}rmc_cs_advance(m,current,step){% else %}{{ cs_integrate }}(m,current,step,true){% endif %};

@@ -10,6 +10,7 @@ mod saved_observation;
 use std::{cell::Cell, rc::Rc};
 
 use crate::fmi_me::instance::MeKernelCell;
+use crate::fmi_me::protocol;
 use indexmap::IndexMap;
 
 use super::{MeSessionError, MeSessionLoss, MeSessionOptions, try_copied, try_filled};
@@ -29,7 +30,14 @@ use crate::{
 
 /// How many discrete iterations at one coordinate the host tolerates before it
 /// declares the event fixed point non-convergent.
-pub(super) const EVENT_ITERATION_LIMIT: usize = 256;
+fn event_iteration_limit() -> Result<usize, MeSessionError> {
+    protocol::array_iteration_limit()
+        .and_then(|limit| usize::try_from(limit).ok())
+        .filter(|&limit| limit > 0)
+        .ok_or_else(|| MeSessionError::Contract {
+            reason: "invalid FMI event iteration limit".to_owned(),
+        })
+}
 
 /// What FMI initialization settled, before any host state exists.
 ///
@@ -125,35 +133,34 @@ fn complete_fmi_initialization(
 /// `discreteStatesNeedUpdate` is also true. Both continuous-state change flags
 /// accumulate across the whole iteration; a later pass that clears them must
 /// not erase an earlier one.
-pub(super) fn update_discrete_states_to_completion(
+pub(in crate::fmi_me) fn update_discrete_states_to_completion(
     kernel: &mut SolveMeKernel,
     time: f64,
 ) -> Result<MeDiscreteStates, MeSessionError> {
-    let mut discrete = {
+    let limit = event_iteration_limit()?;
+    let (mut values, mut nominals) = (false, false);
+    for _ in 0..limit {
         let _span = tracing::debug_span!("me_update_discrete_states").entered();
-        kernel.update_discrete_states()?
-    };
-    let mut iterations = 1usize;
-    let mut values_changed = discrete.values_of_continuous_states_changed;
-    let mut nominals_changed = discrete.nominals_of_continuous_states_changed;
-    while discrete.terminate_simulation.is_none() && discrete.discrete_states_need_update {
-        iterations = iterations.saturating_add(1);
-        if iterations > EVENT_ITERATION_LIMIT {
-            return Err(MeSessionError::EventIterationDiverged {
-                time,
-                limit: EVENT_ITERATION_LIMIT,
-            });
+        let mut discrete = kernel.update_discrete_states()?;
+        let repeat;
+        (repeat, values, nominals) = protocol::array_event_iteration(
+            values,
+            nominals,
+            discrete.discrete_states_need_update,
+            discrete.terminate_simulation.is_some(),
+            discrete.values_of_continuous_states_changed,
+            discrete.nominals_of_continuous_states_changed,
+        )
+        .ok_or_else(|| MeSessionError::Contract {
+            reason: "invalid FMI event iteration result".to_owned(),
+        })?;
+        if !repeat {
+            discrete.values_of_continuous_states_changed = values;
+            discrete.nominals_of_continuous_states_changed = nominals;
+            return Ok(discrete);
         }
-        discrete = {
-            let _span = tracing::debug_span!("me_update_discrete_states").entered();
-            kernel.update_discrete_states()?
-        };
-        values_changed |= discrete.values_of_continuous_states_changed;
-        nominals_changed |= discrete.nominals_of_continuous_states_changed;
     }
-    discrete.values_of_continuous_states_changed = values_changed;
-    discrete.nominals_of_continuous_states_changed = nominals_changed;
-    Ok(discrete)
+    Err(MeSessionError::EventIterationDiverged { time, limit })
 }
 
 fn read_outputs(
@@ -305,10 +312,11 @@ impl MeHostState {
             self.event_streak_count = 0;
         }
         self.event_streak_count = self.event_streak_count.saturating_add(1);
-        if self.event_streak_count > EVENT_ITERATION_LIMIT {
+        let limit = event_iteration_limit()?;
+        if self.event_streak_count > limit {
             return Err(MeSessionError::EventIterationDiverged {
                 time: event_time,
-                limit: EVENT_ITERATION_LIMIT,
+                limit,
             });
         }
         Ok(())

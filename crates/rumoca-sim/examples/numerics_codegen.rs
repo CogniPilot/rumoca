@@ -125,6 +125,7 @@ fn session(root: &Path) -> Session {
         "DifferentialEquations/Continuation.mo",
         "DifferentialEquations/RootLocation.mo",
         "DifferentialEquations/Trajectory.mo",
+        "Simulation/FMI3.mo",
         "Tests/package.mo",
         "Tests/ArrayKernelTests.mo",
         "Tests/DormandPrinceTests.mo",
@@ -134,6 +135,7 @@ fn session(root: &Path) -> Session {
         "Tests/ContinuationTests.mo",
         "Tests/RootLocationTests.mo",
         "Tests/TimeGridTests.mo",
+        "Tests/FMI3Tests.mo",
         "Tests/ProjectionTests.mo",
         "Tests/TrajectoryTests.mo",
         "Tests/AffineEliminationTests.mo",
@@ -799,11 +801,17 @@ const ROOT_LOCATION: &[(&str, &str)] = &[
 ];
 
 fn update_integration(compiler: &mut Session, root: &Path, write: bool) {
+    let host = checked_array_root(compiler, "Rumoca.Tests.FMI3Tests");
     let model = checked_array_root(compiler, "Rumoca.Tests.RootLocationTests");
     let step = checked_array_root(compiler, "Rumoca.Tests.DormandPrinceTests");
     let clock = checked_array_root(compiler, "Rumoca.Tests.TimeGridTests");
     let projection = checked_array_root(compiler, "Rumoca.Tests.ProjectionTests");
     let scaling = checked_array_root(compiler, "Rumoca.Tests.NewtonScalingTests");
+    update(
+        &root.join("crates/rumoca-solver/src/fmi_me/protocol.rs"),
+        &array_module(&host, fmi::MODEL_EXCHANGE, &[]),
+        write,
+    );
     update(
         &root.join("crates/rumoca-solver/src/numerics/projection.rs"),
         &array_module(&projection, CHARTS, &[]),
@@ -826,7 +834,7 @@ fn update_integration(compiler: &mut Session, root: &Path, write: bool) {
     );
     update(
         &root.join("crates/rumoca-phase-codegen/src/templates/fmi3/step_math.jinja"),
-        &fmi::generate(&step, &model, &clock, &projection, &scaling),
+        &fmi::generate(&step, &model, &clock, &projection, &scaling, &host),
         write,
     );
     for (path, entries) in [

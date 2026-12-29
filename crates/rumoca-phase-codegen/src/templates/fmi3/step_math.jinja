@@ -41,17 +41,17 @@
     v3 = (v0 + (v1 * v2));
     return v3;
 }
-{{ qualifier }} inline double rmc_cs_accepted_call_3(double v0, double v1, double v2) {
+{{ qualifier }} inline double rmc_cs_error_norm_call_3(double v0, double v1, double v2) {
     double v3;
     v3 = (fabs((v0 - v1)) / v2);
     return v3;
 }
-{{ qualifier }} inline double rmc_cs_accepted_call_4(double v0, double v1, double v2, double v3) {
+{{ qualifier }} inline double rmc_cs_error_norm_call_4(double v0, double v1, double v2, double v3) {
     double v4;
     v4 = {{ real_extremum_name("max") }}((v2 + (v3 * {{ real_extremum_name("max") }}(fabs(v0), fabs(v1)))), 0x1.0000000000000p-1022);
     return v4;
 }
-{{ qualifier }} inline bool rmc_cs_accepted_call_5(double v0) {
+{{ qualifier }} inline bool rmc_cs_error_norm_call_5(double v0) {
     bool v1;
     v1 = (fabs(v0) <= 0x1.fffffffffffffp1023);
     return v1;
@@ -59,26 +59,99 @@
 {{ qualifier }} inline double rmc_cs_error_norm(double v0, double v1, double v2, double v3, double v4) {
     double v5;
     double v6;
-    v6 = rmc_cs_accepted_call_3(v2, v3, rmc_cs_accepted_call_4(v1, v2, v4, v4));
-    v5 = (rmc_cs_accepted_call_5(v6) ? {{ real_extremum_name("max") }}(v0, v6) : v6);
+    v6 = rmc_cs_error_norm_call_3(v2, v3, rmc_cs_error_norm_call_4(v1, v2, v4, v4));
+    v5 = (rmc_cs_error_norm_call_5(v6) ? {{ real_extremum_name("max") }}(v0, v6) : v6);
     return v5;
 }
-{{ qualifier }} inline double rmc_cs_factor(double v0, double v1, double v2, double v3, double v4) {
+{% endmacro %}
+{% macro communication(qualifier="static") %}
+{{ qualifier }} inline bool rmc_cs_can_retry_call_0(double v0) {
+    bool v1;
+    v1 = (fabs(v0) <= 0x1.fffffffffffffp1023);
+    return v1;
+}
+{{ qualifier }} inline bool rmc_cs_communication_point(double v0, double v1, double v2) {
+    bool v3;
+    v3 = ((((rmc_cs_can_retry_call_0(v1) && rmc_cs_can_retry_call_0(v0)) && rmc_cs_can_retry_call_0(v2)) && (v2 > 0x0.0000000000000p-1022)) && (fabs((v1 - v0)) <= (0x1.19799812dea11p-40 * {{ real_extremum_name("max") }}(0x1.0000000000000p0, {{ real_extremum_name("max") }}(fabs(v1), fabs(v0))))));
+    return v3;
+}
+{{ qualifier }} inline bool rmc_cs_can_retry(bool v0, bool v1) {
+    bool v2;
+    v2 = (v0 && (!v1));
+    return v2;
+}
+{% endmacro %}
+{% macro substep(qualifier="static") %}
+{{ qualifier }} inline double rmc_cs_substep_call_0(double v0, double v1) {
+    double v2;
+    v2 = (v1 - v0);
+    return v2;
+}
+{{ qualifier }} inline bool rmc_cs_substep_call_1(double v0) {
+    bool v1;
+    v1 = (fabs(v0) <= 0x1.fffffffffffffp1023);
+    return v1;
+}
+{{ qualifier }} inline void rmc_cs_substep(double v0, double v1, double v2, double *out0, double *out1, bool *out2, bool *out3) {
+    double v3;
+    double v4;
+    bool v5;
+    bool v6;
+    double v7;
+    v7 = rmc_cs_substep_call_0(v0, v1);
+    v5 = (v2 >= v7);
+    v3 = (v5 ? v7 : v2);
+    v4 = (v5 ? v1 : (v0 + v3));
+    v6 = (((v3 > 0x0.0000000000000p-1022) && ((v0 + v3) > v0)) && rmc_cs_substep_call_1(v4));
+    *out0 = v3;
+    *out1 = v4;
+    *out2 = v5;
+    *out3 = v6;
+}
+{% endmacro %}
+{% macro decision(qualifier="static") %}
+{{ qualifier }} inline double rmc_cs_finish_trial_call_0(double v0, double v1, double v2) {
+    double v3;
+    v3 = (v0 + (v1 * v2));
+    return v3;
+}
+{{ qualifier }} inline double rmc_cs_stage_time(double v0, double v1, double v2, double v3, bool v4, bool v5) {
+    double v6;
+    v6 = ((v4 && v5) ? v2 : rmc_cs_finish_trial_call_0(v0, v3, v1));
+    return v6;
+}
+{{ qualifier }} inline bool rmc_cs_finish_trial_call_2(double v0) {
+    bool v1;
+    v1 = (v0 <= 0x1.0000000000000p0);
+    return v1;
+}
+{{ qualifier }} inline double rmc_cs_finish_trial_call_3(double v0, double v1, double v2, double v3, double v4) {
     double v5;
     double v6;
     v6 = ((v0 > 0x0.0000000000000p-1022) ? v0 : 0x1.0000000000000p0);
     v5 = ((v0 > 0x0.0000000000000p-1022) ? {{ real_extremum_name("min") }}(v4, {{ real_extremum_name("max") }}(v3, (v2 * pow(v6, v1)))) : v4);
     return v5;
 }
-{{ qualifier }} inline double rmc_cs_scale(double v0, double v1) {
+{{ qualifier }} inline double rmc_cs_finish_trial_call_4(double v0, double v1) {
     double v2;
     v2 = (v0 * v1);
     return v2;
 }
-{{ qualifier }} inline bool rmc_cs_accepted(double v0) {
-    bool v1;
-    v1 = (v0 <= 0x1.0000000000000p0);
-    return v1;
+{{ qualifier }} inline void rmc_cs_finish_trial(double v0, double v1, double v2, bool v3, bool v4, double v5, double v6, double v7, double v8, double v9, bool *out0, double *out1, double *out2, bool *out3) {
+    bool v10;
+    double v11;
+    double v12;
+    bool v13;
+    double v14;
+    v10 = ((!v4) && rmc_cs_finish_trial_call_2(v5));
+    v11 = (v10 ? v1 : v0);
+    v14 = (v4 ? v8 : rmc_cs_finish_trial_call_3(v5, v6, v7, v8, v9));
+    v12 = rmc_cs_finish_trial_call_4(v2, v14);
+    v13 = (v10 && (!v3));
+    *out0 = v10;
+    *out1 = v11;
+    *out2 = v12;
+    *out3 = v13;
 }
 {% endmacro %}
 {% macro sliding(qualifier="static") %}

@@ -9,6 +9,7 @@ use crate::SimTermination;
 use crate::fixed_step::{ExplicitStages, duration as remaining, endpoint, grid_count, grid_time};
 
 use super::integrator::reached_event_time;
+use super::session::{MeSessionError, update_discrete_states_to_completion};
 use super::{
     MeCompletedIntegratorStep, MeError, MeEventCause, MeEventEntry, MeInstanceConfig,
     MeModelArtifact, MeTime, SolveMeKernel,
@@ -209,12 +210,15 @@ impl FixedStepImporter {
     }
 
     fn settle_events(&mut self) -> Result<(), MeError> {
-        let discrete = loop {
-            let discrete = self.kernel.update_discrete_states()?;
-            if discrete.terminate_simulation.is_some() || !discrete.discrete_states_need_update {
-                break discrete;
-            }
-        };
+        let discrete =
+            update_discrete_states_to_completion(&mut self.kernel, self.time).map_err(|error| {
+                match error {
+                    MeSessionError::Component(cause) => cause,
+                    other => MeError::Contract {
+                        reason: other.to_string(),
+                    },
+                }
+            })?;
         if let Some(termination) = discrete.terminate_simulation {
             self.kernel.get_continuous_states(&mut self.states)?;
             self.kernel.terminate()?;

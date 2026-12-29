@@ -40,6 +40,7 @@ use std::{
 use indexmap::IndexMap;
 
 use super::instance::MeKernelCell;
+pub(super) use host_state::update_discrete_states_to_completion;
 use host_state::{InitializationOutcome, MeHostState, run_fmi_initialization};
 
 pub use error::{MePluginArity, MeSessionError, MeSessionLoss};
