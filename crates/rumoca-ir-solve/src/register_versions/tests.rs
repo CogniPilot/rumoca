@@ -1,6 +1,92 @@
 use std::sync::Arc;
 
+use super::{RegisterVersionInventory, RegisterVersionView};
 use crate::{FunctionConditionalProgram, LinearOp, RegisterVersionProgram, TensorInputKind};
+
+fn versions_of(view: RegisterVersionView<char>) -> Vec<(usize, usize, char, usize)> {
+    view.pieces
+        .into_iter()
+        .map(|(lo, hi, p)| (lo, hi, *p.family, p.offset))
+        .collect()
+}
+
+#[test]
+fn source_versions_survive_a_split_after_a_replacement_and_a_gap() {
+    let mut versions = RegisterVersionInventory::default();
+    for (start, count, owner) in [(0, 1, 'a'), (1, 6, 'b'), (8, 2, 'c'), (1, 6, 'd')] {
+        versions.install(start, count, Arc::new(owner));
+    }
+    let before = versions.strided_view(1, 3, 4, 1).unwrap();
+    assert!(versions.view(0, 10).is_none());
+    assert_eq!(versions.first_missing(0, 10), 7);
+    versions.install(4, 5, Arc::new('e'));
+    assert_eq!(versions_of(before), [(0, 6, 'd', 0), (7, 9, 'c', 0)]);
+    let after = versions.view(0, 10).unwrap();
+    assert_eq!(
+        versions_of(after),
+        [
+            (0, 1, 'a', 0),
+            (1, 4, 'd', 0),
+            (4, 9, 'e', 0),
+            (9, 10, 'c', 1)
+        ]
+    );
+}
+
+#[test]
+fn monotone_tensor_patches_keep_the_unmodified_tail_compact() {
+    let mut versions = RegisterVersionInventory::default();
+    let extent = 1_000_000_000;
+    versions.install(0, extent, Arc::new('a'));
+    for start in [0, 1, 3, 2049] {
+        assert!(versions.install(start, 1, Arc::new('b')));
+        assert_eq!(versions.at(start), Some((&'b', 0)));
+        assert_eq!(versions.at(start + 1), Some((&'a', start as usize + 1)));
+    }
+    assert_eq!(versions.iter_from(0).count(), 7);
+    assert_eq!(versions.at(999_999_999), Some((&'a', extent - 1)));
+    assert!(versions.at(1_000_000_000).is_none());
+}
+
+#[test]
+fn interval_updates_agree_with_individual_writes() {
+    let mut versions = RegisterVersionInventory::default();
+    let mut cells = [None; 32];
+    for operation in 0..128 {
+        let start = (operation * 13) % cells.len();
+        let count = (operation % 9).min(cells.len() - start);
+        let destination = &mut cells[start..start + count];
+        assert_eq!(
+            versions.install(start as u32, count, Arc::new(operation)),
+            destination.iter().any(Option::is_some)
+        );
+        for (offset, cell) in destination.iter_mut().enumerate() {
+            *cell = Some((operation, offset));
+        }
+        for (index, expected) in cells.iter().enumerate() {
+            let actual = versions
+                .view(index as u32, 1)
+                .map(|view| (*view.pieces[0].2.family, view.pieces[0].2.offset));
+            assert_eq!(&actual, expected, "operation {operation}, register {index}");
+        }
+    }
+}
+
+#[test]
+fn a_sparse_last_register_needs_only_one_piece() {
+    let mut versions = RegisterVersionInventory::default();
+    versions.install(u32::MAX - 3, 4, Arc::new(1));
+    let original = versions.view(u32::MAX, 1).unwrap();
+    assert_eq!(original.pieces[0].2.offset, 3);
+    assert!(versions.view(u32::MAX, 2).is_none());
+    versions.install(2, 3, Arc::new(2));
+    versions.install(u32::MAX - 1, 2, Arc::new(3));
+    let updated = versions.view(u32::MAX - 3, 4).unwrap();
+    assert_eq!(updated.pieces.len(), 2);
+    assert_eq!(*updated.pieces[0].2.family, 1);
+    assert_eq!(*updated.pieces[1].2.family, 3);
+    assert_eq!(versions.first_missing(2, 4), 5);
+}
 
 #[test]
 fn captured_register_versions_follow_range_pieces_instead_of_tensor_extent() {

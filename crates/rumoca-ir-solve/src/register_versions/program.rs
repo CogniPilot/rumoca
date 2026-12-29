@@ -105,10 +105,9 @@ impl RegisterVersionProgram {
                 continue;
             };
             let count = op.dst_register_count();
-            if overlaps(&inventory, start, count) {
+            if inventory.install(start, count, owner.clone()) {
                 return Some(Some(Self::from_checked_scope(row)?));
             }
-            inventory.install(start, count, owner.clone());
         }
         Some(None)
     }
@@ -198,10 +197,7 @@ fn install_destination(
     if register_end > u64::from(Reg::MAX) + 1 {
         return None;
     }
-    if overlaps(inventory, start, count) {
-        *single_writer = false;
-    }
-    inventory.install(
+    let overlap = inventory.install(
         start,
         count,
         Arc::new(Write {
@@ -209,19 +205,8 @@ fn install_destination(
             storage: *storage_count,
         }),
     );
+    *single_writer &= !overlap;
     let range = *storage_count..end;
     *storage_count = end;
     Some(Some((start, range)))
-}
-
-fn overlaps<T>(inventory: &RegisterVersionInventory<T>, start: Reg, count: usize) -> bool {
-    let end = u64::from(start) + count as u64;
-    let first = inventory
-        .range(..=start)
-        .next_back()
-        .map_or(start, |(&key, _)| key);
-    inventory
-        .range(first..)
-        .take_while(|(key, _)| u64::from(**key) < end)
-        .any(|(_, piece)| piece.end > u64::from(start))
 }
