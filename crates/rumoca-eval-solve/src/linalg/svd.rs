@@ -1,7 +1,7 @@
 //! Thin one-sided Jacobi decomposition. Rotate the shorter set of columns,
 //! transposing wide systems so storage is O(rows * columns) in either case.
 
-use super::{DenseMatrix, accumulate, dot, kernels, normalize_column};
+use super::{DenseMatrix, arrays};
 
 /// The nonzero left and right singular vectors are stored by column.
 /// Columns of a zero singular value have no weight in a solve.
@@ -15,28 +15,26 @@ impl ThinSvd {
     /// Reject non-finite input and unconverged sweeps. Rank policy belongs
     /// to the caller and never enters the orthogonalization.
     pub fn new(matrix: DenseMatrix) -> Option<Self> {
-        if !matrix.as_slice().iter().all(|x| x.is_finite()) {
-            return None;
-        }
         let wide = matrix.ncols() > matrix.nrows();
+        // A wide matrix's storage is the row-major input of its transpose.
+        // A tall matrix can donate its buffer directly to factorTall.
         let mut working = if wide {
-            DenseMatrix::from_fn(matrix.ncols(), matrix.nrows(), |i, j| matrix[(j, i)])
+            DenseMatrix::from_row_slice(matrix.ncols(), matrix.nrows(), matrix.as_slice())
         } else {
             matrix
         };
-        let mut rotations = DenseMatrix::identity(working.ncols());
-        orthogonalize(&mut working, &mut rotations)?;
-        let mut singular = Vec::with_capacity(working.ncols());
-        for i in 0..working.ncols() {
-            let column = working.column_mut(i);
-            let length = column_norm(column);
-            if !length.is_finite() {
-                return None;
-            }
-            if length != 0.0 {
-                normalize_column(column, length);
-            }
-            singular.push(length);
+        let columns = working.ncols();
+        let mut rotations = DenseMatrix::zeros(columns, columns);
+        let mut singular = vec![0.0; columns];
+        let accepted = arrays::array_factor_tall(
+            working.shape(),
+            working.as_mut_slice(),
+            f64::EPSILON,
+            rotations.as_mut_slice(),
+            &mut singular,
+        )?;
+        if !accepted {
+            return None;
         }
         let (left, right) = if wide {
             (rotations, working)
@@ -57,136 +55,34 @@ impl ThinSvd {
 
     /// Apply V diag(1 / sigma) Uᵀ, retaining only sigma strictly above cutoff.
     pub fn solve(&self, rhs: &[f64], cutoff: f64) -> Option<Vec<f64>> {
-        if rhs.len() != self.left.nrows() || !cutoff.is_finite() || cutoff < 0.0 {
-            return None;
-        }
         let mut result = vec![0.0; self.right.nrows()];
-        for (column, &sigma) in self.singular.iter().enumerate() {
-            let [projection] =
-                kernels::inverse_weight([dot(self.left.column(column), rhs), sigma, cutoff]);
-            if projection == 0.0 {
-                continue;
-            }
-            for (value, direction) in result.iter_mut().zip(self.right.column(column)) {
-                *value = accumulate(*value, projection, *direction);
-            }
-        }
-        Some(result)
+        arrays::array_solve_svd(
+            (self.left.nrows(), self.singular.len(), self.right.nrows()),
+            self.left.as_slice(),
+            self.right.as_slice(),
+            &self.singular,
+            rhs,
+            cutoff,
+            &mut result,
+        )?
+        .then_some(result)
     }
 
     /// Directions at the smallest singular value for failed-projection reports.
-    /// Complete an exactly zero column only when the diagnostic needs it.
     pub fn weakest_directions(&self) -> Option<(Vec<f64>, Vec<f64>)> {
-        let (k, _) = self
-            .singular
-            .iter()
-            .enumerate()
-            .min_by(|(_, x), (_, y)| x.total_cmp(y))?;
-        Some((direction(&self.left, k), direction(&self.right, k)))
-    }
-}
-
-fn column_norm(column: &[f64]) -> f64 {
-    let squared = dot(column, column);
-    if squared.is_normal() {
-        return squared.sqrt();
-    }
-    column
-        .iter()
-        .fold(0.0, |length, &x| kernels::extend_norm([length, x])[0])
-}
-
-fn direction(matrix: &DenseMatrix, k: usize) -> Vec<f64> {
-    let column = matrix.column(k);
-    if column.iter().any(|&x| x != 0.0) {
-        return column.to_vec();
-    }
-    // Choose the coordinate with the largest component outside the image.
-    let mut best = f64::INFINITY;
-    let mut pivot = 0;
-    for row in 0..matrix.nrows() {
-        let leverage = matrix.row(row).fold(0.0, |sum, x| accumulate(sum, x, x));
-        if leverage < best {
-            best = leverage;
-            pivot = row;
-        }
-    }
-    let mut vector = vec![0.0; matrix.nrows()];
-    vector[pivot] = 1.0;
-    for _ in 0..2 {
-        for j in 0..matrix.ncols() {
-            let axis = matrix.column(j);
-            let component = dot(axis, &vector);
-            super::subtract_multiple(&mut vector, component, axis);
-        }
-    }
-    let length = column_norm(&vector);
-    normalize_column(&mut vector, length);
-    vector
-}
-
-fn orthogonalize(matrix: &mut DenseMatrix, rotations: &mut DenseMatrix) -> Option<()> {
-    let n = matrix.ncols();
-    let mut squares: Vec<_> = (0..n)
-        .map(|j| dot(matrix.column(j), matrix.column(j)))
-        .collect();
-    // The convergence check bounds the rounding error of a column inner
-    // product. Only the subsequent solve may discard a singular value.
-    let [sweeps, precision] = kernels::sweep_parameters([matrix.nrows() as f64, f64::EPSILON]);
-    for _ in 0..sweeps as usize {
-        if !sweep(matrix, rotations, &mut squares, precision) {
-            return Some(());
-        }
-    }
-    None
-}
-
-fn sweep(
-    matrix: &mut DenseMatrix,
-    rotations: &mut DenseMatrix,
-    squares: &mut [f64],
-    precision: f64,
-) -> bool {
-    let n = matrix.ncols();
-    let mut changed = false;
-    for p in 0..n {
-        for q in p + 1..n {
-            let (first, second) = matrix.column_pair(p, q);
-            let Some(rotation) = rotation(first, second, squares[p], squares[q], precision) else {
-                continue;
-            };
-            rotate((first, second), rotation);
-            rotate(rotations.column_pair(p, q), rotation);
-            squares[p] = dot(first, first);
-            squares[q] = dot(second, second);
-            changed = true;
-        }
-    }
-    changed
-}
-
-/// Form only the two-column Gram matrix for each rotation. Scale both
-/// columns together when direct products overflow or underflow.
-fn rotation(a: &[f64], b: &[f64], alpha: f64, beta: f64, precision: f64) -> Option<[f64; 2]> {
-    let [alpha, beta, gamma] = if alpha.is_normal() && beta.is_normal() {
-        [alpha, beta, dot(a, b)]
-    } else {
-        let scale = a.iter().chain(b).map(|x| x.abs()).fold(0.0, f64::max);
-        if scale == 0.0 {
+        let index = arrays::array_weakest(self.singular.len(), &self.singular)?;
+        if index == 0 {
             return None;
         }
-        let mut sums = [0.0; 3];
-        for (x, y) in a.iter().zip(b) {
-            sums = kernels::gram_step([sums[0], sums[1], sums[2], *x, *y, scale]);
-        }
-        sums
-    };
-    let rotation = kernels::jacobi_rotation([alpha, beta, gamma, precision]);
-    (rotation[1] != 0.0).then_some(rotation)
+        Some((
+            direction(&self.left, index)?,
+            direction(&self.right, index)?,
+        ))
+    }
 }
 
-fn rotate((first, second): (&mut [f64], &mut [f64]), [cos, sin]: [f64; 2]) {
-    for (x, y) in first.iter_mut().zip(second) {
-        [*x, *y] = kernels::rotate_pair([*x, *y, cos, sin]);
-    }
+fn direction(matrix: &DenseMatrix, index: i64) -> Option<Vec<f64>> {
+    let mut result = vec![0.0; matrix.nrows()];
+    arrays::array_direction(matrix.shape(), matrix.as_slice(), index, &mut result)?;
+    Some(result)
 }

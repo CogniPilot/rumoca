@@ -24,6 +24,7 @@ pub(super) enum Step {
         extents: Vec<Value>,
     },
     Reuse,
+    Break,
     For {
         binder: usize,
         start: Value,
@@ -76,6 +77,14 @@ impl Scope<'_, '_> {
                 ..
             } if !cond_blocks.is_empty() => {
                 self.branch(cond_blocks, else_block.as_deref().unwrap_or_default(), at)
+            }
+            Statement::Break { .. }
+                if self
+                    .ids
+                    .values()
+                    .any(|&id| self.slots[id].role == Role::Binder) =>
+            {
+                Ok(Step::Break)
             }
             _ => Err(unsupported(at, "statement")),
         }

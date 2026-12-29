@@ -127,14 +127,6 @@ package Transformations "Elementary transformations for matrix factorizations"
     updated := {gram[1] + x*x, gram[2] + y*y, gram[3] + x*y};
   end gramStep;
 
-  function sweepParameters "One-sided Jacobi iteration budget and relative orthogonality tolerance"
-    input Real rows;
-    input Real epsilon;
-    output Real settings[2];
-  algorithm
-    settings := {64.0, epsilon*sqrt(rows)};
-  end sweepParameters;
-
   function jacobiRotation "Orthogonalize two columns using their two by two Gram matrix"
     input Real alpha "First squared column norm";
     input Real beta "Second squared column norm";

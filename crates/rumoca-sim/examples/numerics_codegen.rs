@@ -83,6 +83,7 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/ColumnLU.mo",
         "LinearAlgebra/ColumnOperations.mo",
         "LinearAlgebra/ColumnQR.mo",
+        "LinearAlgebra/ThinSVD.mo",
         "LinearAlgebra/Transformations.mo",
         "LinearAlgebra/factorDense.mo",
         "LinearAlgebra/solveFactoredDense.mo",
@@ -363,23 +364,6 @@ const TRANSFORMATIONS: &[Entry<'static>] = &[
         "{if noEvent(T.preferPivot(x[1],x[2],x[3] > 0)) then 1.0 else 0.0}",
     ),
     ("normalize", 2, 1, "{T.normalize(x[1],x[2])}"),
-    ("accumulate", 3, 1, "{T.accumulate(x[1],x[2],x[3])}"),
-    ("extend_norm", 2, 1, "{T.extendNorm(x[1],x[2])}"),
-    (
-        "gram_step",
-        6,
-        3,
-        "T.gramStep({x[1],x[2],x[3]},{x[4],x[5]},x[6])",
-    ),
-    ("sweep_parameters", 2, 2, "T.sweepParameters(x[1],x[2])"),
-    (
-        "jacobi_rotation",
-        4,
-        2,
-        "T.jacobiRotation(x[1],x[2],x[3],x[4])",
-    ),
-    ("rotate_pair", 4, 2, "T.rotatePair({x[1],x[2]},{x[3],x[4]})"),
-    ("inverse_weight", 3, 1, "{T.inverseWeight(x[1],x[2],x[3])}"),
     ("eliminate", 3, 1, "{T.eliminate(x[1],x[2],x[3])}"),
 ];
 
@@ -457,6 +441,10 @@ fn arrays(compiler: &mut Session) -> String {
                 "leading_pivot",
             ),
             ("Rumoca.LinearAlgebra.ColumnQR.pivots", "qr_pivots"),
+            ("Rumoca.LinearAlgebra.ThinSVD.factorTall", "factor_tall"),
+            ("Rumoca.LinearAlgebra.ThinSVD.solve", "solve_svd"),
+            ("Rumoca.LinearAlgebra.ThinSVD.weakest", "weakest"),
+            ("Rumoca.LinearAlgebra.ThinSVD.direction", "direction"),
         ],
         template,
     )

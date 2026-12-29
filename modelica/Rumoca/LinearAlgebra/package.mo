@@ -13,6 +13,7 @@ Use matrix products and solves instead of forming explicit inverses.</p>
 <tr><td>Column-wise partial pivoting and repeated vector solves</td><td><a href=\"modelica://Rumoca.LinearAlgebra.ColumnLU\">ColumnLU</a></td></tr>
 <tr><td>Column products and updates</td><td><a href=\"modelica://Rumoca.LinearAlgebra.ColumnOperations\">ColumnOperations</a></td></tr>
 <tr><td>Pivoted Householder rank tests</td><td><a href=\"modelica://Rumoca.LinearAlgebra.ColumnQR\">ColumnQR</a></td></tr>
+<tr><td>Minimum-norm least squares and singular directions</td><td><a href=\"modelica://Rumoca.LinearAlgebra.ThinSVD\">ThinSVD</a></td></tr>
 <tr><td>Positive-definite system with different diagonal scales</td><td><a href=\"modelica://Rumoca.LinearAlgebra.SymmetricMatrix.solveEquilibrated\">SymmetricMatrix.solveEquilibrated</a></td></tr>
 <tr><td>Independent rows of a positive semidefinite matrix</td><td><a href=\"modelica://Rumoca.LinearAlgebra.SymmetricMatrix.independentRows\">SymmetricMatrix.independentRows</a></td></tr>
 <tr><td>Symmetric system on a parent-ordered tree</td><td><a href=\"modelica://Rumoca.LinearAlgebra.Sparse.TreeLDL\">Sparse.TreeLDL</a></td></tr>

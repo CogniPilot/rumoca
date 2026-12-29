@@ -94,6 +94,11 @@ impl Value {
         if !self.shape.is_empty() {
             return Err(unsupported(at, "expected-scalar"));
         }
+        if scalar == Scalar::Real
+            && let Operation::Integer { value } = self.op
+        {
+            return Self::literal(&Literal::Real(value as f64), at);
+        }
         match (self.scalar, scalar) {
             (Scalar::Integer, Scalar::Real) => Ok(Self::new(
                 scalar,

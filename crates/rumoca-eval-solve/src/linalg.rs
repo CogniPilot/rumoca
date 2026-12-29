@@ -95,15 +95,6 @@ impl DenseMatrix {
         &mut self.values[start..start + self.rows]
     }
 
-    fn column_pair(&mut self, first: usize, second: usize) -> (&mut [f64], &mut [f64]) {
-        assert!(first < second && second < self.columns);
-        let (left, right) = self.values.split_at_mut(second * self.rows);
-        (
-            &mut left[first * self.rows..(first + 1) * self.rows],
-            &mut right[..self.rows],
-        )
-    }
-
     pub fn row(&self, row: usize) -> impl Iterator<Item = f64> + '_ {
         assert!(row < self.rows);
         self.values
@@ -113,7 +104,7 @@ impl DenseMatrix {
 
     pub fn mul_vector(&self, vector: &[f64]) -> Vec<f64> {
         let mut result = vec![0.0; self.rows];
-        arrays::array_multiply(self.rows, self.columns, &self.values, vector, &mut result)
+        arrays::array_multiply(self.shape(), &self.values, vector, &mut result)
             .expect("matrix columns and vector length agree");
         result
     }
@@ -145,19 +136,14 @@ impl IndexMut<(usize, usize)> for DenseMatrix {
 }
 
 pub(crate) fn leading_pivot(matrix: &DenseMatrix) -> f64 {
-    arrays::array_leading_pivot(matrix.rows, matrix.columns, &matrix.values)
+    arrays::array_leading_pivot(matrix.shape(), &matrix.values)
         .expect("dense matrix has a checked shape")
 }
 
 pub(crate) fn qr_pivots(mut matrix: DenseMatrix) -> Vec<f64> {
     let mut diagonal = vec![0.0; matrix.rows.min(matrix.columns)];
-    arrays::array_qr_pivots(
-        matrix.rows,
-        matrix.columns,
-        &mut matrix.values,
-        &mut diagonal,
-    )
-    .expect("QR workspace covers the diagonal of the matrix");
+    arrays::array_qr_pivots(matrix.shape(), &mut matrix.values, &mut diagonal)
+        .expect("QR workspace covers the diagonal of the matrix");
     diagonal
 }
 
@@ -167,11 +153,6 @@ pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
 
 pub(crate) fn norm(column: &[f64]) -> f64 {
     arrays::array_norm_from(column.len(), column, 1).expect("norm uses the full column")
-}
-
-#[inline]
-fn accumulate(partial: f64, x: f64, y: f64) -> f64 {
-    kernels::accumulate([partial, x, y])[0]
 }
 
 /// Partial pivoting for dense, sparse and rank-revealing kernels.

@@ -53,12 +53,37 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
        and max(abs(tall-{4,3,2})) < 1e-12 and max(abs(wide-{2,1})) < 1e-12;
   end checkQR;
 
+  function checkSVD
+    import SVD = Rumoca.LinearAlgebra.ThinSVD;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real U[3,2], V[2,2], s[2], solution[2], minimum[3], axis[3];
+    Boolean accepted, solved;
+  algorithm
+    // Equal column norms require a rotation. The third row is independent of the solution.
+    (U,V,s,accepted) := SVD.factor([x,1;1,x;0,0]);
+    (solution,solved) := SVD.solve(U,V,s,{0,3,7},0.0);
+    ok := accepted and solved and max(abs(solution-{-1,2})) < 1e-12
+       and abs(s[SVD.weakest(s)]-1.0) < 1e-12;
+    (V,U,s,accepted) := SVD.factor([x,0,x;0,1,0]);
+    (minimum,solved) := SVD.solve(V,U,s,{4,3},0.0);
+    ok := ok and accepted and solved and max(abs(minimum-{1,3,1})) < 1e-12;
+    (U,V,s,accepted) := SVD.factorTall([x,0;0,0;0,0]);
+    (solution,solved) := SVD.solve(U,V,s,{4,2,1},x);
+    axis := SVD.direction(U,SVD.weakest(s));
+    ok := ok and accepted and solved and max(abs(solution)) == 0.0
+       and max(abs(axis-{0,1,0})) < 1e-12;
+  end checkSVD;
+
   parameter Real x = 2.0;
   Boolean luOK = checkPivotedLU(x);
   Boolean productsOK = checkProducts(x);
   Boolean qrOK = checkQR(x);
+  Boolean svdOK = checkSVD(x);
 equation
   assert(luOK, "Tied pivots, repeated right-hand sides and a singular matrix");
   assert(productsOK, "Ordered dot products, empty tails and column updates");
   assert(qrOK, "Tied pivot and diagonal magnitudes of tall and wide matrices");
+  assert(svdOK, "Least squares, minimum norm, strict cutoff and a missing direction");
 end ArrayKernelTests;

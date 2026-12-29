@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: Apache-2.0
+within Rumoca.LinearAlgebra;
+package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for solves"
+  import C = Rumoca.LinearAlgebra.ColumnOperations;
+  import T = Rumoca.LinearAlgebra.Transformations;
+
+  function normalSquare "A squared norm that retains the precision of a normal binary64 value"
+    input Real square;
+    output Boolean normal;
+  algorithm
+    normal := square >= 2.2250738585072014e-308 and T.finite(square);
+  end normalSquare;
+
+  function columnNorm "Rescale only when direct squaring loses range"
+    input Real column[:];
+    output Real length;
+  protected
+    Real square = C.dotFrom(column,column,1);
+  algorithm
+    if normalSquare(square) then
+      length := sqrt(square);
+    else
+      length := 0.0;
+      for i in 1:size(column,1) loop
+        length := T.extendNorm(length,column[i]);
+      end for;
+    end if;
+  end columnNorm;
+
+  function rotation "Rotate from the two-column Gram matrix, scaling the pair together if needed"
+    input Real a[:];
+    input Real b[size(a,1)];
+    input Real alpha;
+    input Real beta;
+    input Real tolerance;
+    output Real pair[2];
+  protected
+    Real gram[3];
+    Real scale;
+  algorithm
+    if normalSquare(alpha) and normalSquare(beta) then
+      gram := {alpha,beta,C.dotFrom(a,b,1)};
+    else
+      scale := 0.0;
+      for i in 1:size(a,1) loop
+        scale := max(scale,max(abs(a[i]),abs(b[i])));
+      end for;
+      gram := fill(0.0,3);
+      if scale > 0 then
+        for i in 1:size(a,1) loop
+          gram := T.gramStep(gram,{a[i],b[i]},scale);
+        end for;
+      end if;
+    end if;
+    pair := T.jacobiRotation(gram[1],gram[2],gram[3],tolerance);
+  end rotation;
+
+  function factorTall "Factor A = U diag(s) Vᵀ for a tall or square matrix"
+    input Real A[:,:];
+    input Real epsilon = 2.220446049250313e-16 "Machine epsilon of the evaluation format";
+    output Real U[size(A,1),size(A,2)];
+    output Real V[size(A,2),size(A,2)];
+    output Real s[size(A,2)] "Singular values in rotation order";
+    output Boolean accepted "False for a wide matrix, a non-finite value or failed convergence";
+  protected
+    Integer m = size(A,1);
+    Integer n = size(A,2);
+    Real tolerance = epsilon*sqrt(m);
+    Real angle[2];
+    Real pair[2];
+    Boolean changed;
+  algorithm
+    U := A;
+    V := fill(0.0,n,n);
+    s := fill(0.0,n);
+    accepted := m >= n and epsilon > 0 and epsilon < 1;
+    for j in 1:n loop
+      V[j,j] := 1.0;
+      for i in 1:m loop
+        if not T.finite(U[i,j]) then
+          accepted := false;
+        end if;
+      end for;
+    end for;
+    if accepted then
+      // During the sweeps s caches squared lengths. Only changed columns
+      // need a fresh inner product. A sweep with no rotations proves convergence.
+      for j in 1:n loop
+        s[j] := C.dotFrom(U[:,j],U[:,j],1);
+      end for;
+      accepted := false;
+      for sweep in 1:64 loop
+        changed := false;
+        for p in 1:n loop
+          for q in p+1:n loop
+            angle := rotation(U[:,p],U[:,q],s[p],s[q],tolerance);
+            if angle[2] <> 0 then
+              for i in 1:m loop
+                pair := T.rotatePair({U[i,p],U[i,q]},angle);
+                U[i,p] := pair[1];
+                U[i,q] := pair[2];
+              end for;
+              for i in 1:n loop
+                pair := T.rotatePair({V[i,p],V[i,q]},angle);
+                V[i,p] := pair[1];
+                V[i,q] := pair[2];
+              end for;
+              s[p] := C.dotFrom(U[:,p],U[:,p],1);
+              s[q] := C.dotFrom(U[:,q],U[:,q],1);
+              changed := true;
+            end if;
+          end for;
+        end for;
+        if not changed then
+          accepted := true;
+          break;
+        end if;
+      end for;
+      for j in 1:n loop
+        s[j] := columnNorm(U[:,j]);
+        if not T.finite(s[j]) then
+          accepted := false;
+        elseif s[j] <> 0 then
+          for i in 1:m loop
+            U[i,j] := T.normalize(U[i,j],s[j]);
+          end for;
+        end if;
+      end for;
+    end if;
+  end factorTall;
+
+  function factor "Store only min(m,n) directions, using the shorter side for Jacobi rotations"
+    input Real A[:,:];
+    input Real epsilon = 2.220446049250313e-16;
+    output Real U[size(A,1),min(size(A,1),size(A,2))];
+    output Real V[size(A,2),min(size(A,1),size(A,2))];
+    output Real s[min(size(A,1),size(A,2))];
+    output Boolean accepted;
+  algorithm
+    if size(A,2) > size(A,1) then
+      (V,U,s,accepted) := factorTall(transpose(A),epsilon);
+    else
+      (U,V,s,accepted) := factorTall(A,epsilon);
+    end if;
+  end factor;
+
+  function solve "Minimum-norm correction using only singular values strictly above cutoff"
+    input Real U[:,:];
+    input Real V[:,size(U,2)];
+    input Real s[size(U,2)];
+    input Real rhs[size(U,1)];
+    input Real cutoff;
+    output Real result[size(V,1)];
+    output Boolean accepted;
+  protected
+    Real weight;
+  algorithm
+    result := fill(0.0,size(V,1));
+    accepted := T.finite(cutoff) and cutoff >= 0.0;
+    if accepted then
+      for j in 1:size(U,2) loop
+        weight := T.inverseWeight(C.dotFrom(U[:,j],rhs,1),s[j],cutoff);
+        if weight <> 0.0 then
+          for i in 1:size(V,1) loop
+            result[i] := T.accumulate(result[i],weight,V[i,j]);
+          end for;
+        end if;
+      end for;
+    end if;
+  end solve;
+
+  function weakest "Column of the first smallest singular value, or zero for an empty factor"
+    input Real s[:];
+    output Integer index;
+  algorithm
+    index := 0;
+    if size(s,1) > 0 then
+      index := 1;
+      for j in 2:size(s,1) loop
+        if s[j] < s[index] then
+          index := j;
+        end if;
+      end for;
+    end if;
+  end weakest;
+
+  function direction "Complete an exactly zero column only when needed for a diagnostic"
+    input Real basis[:,:] "Left or right factor";
+    input Integer index;
+    output Real result[size(basis,1)];
+  protected
+    Integer m = size(basis,1);
+    Integer n = size(basis,2);
+    Integer pivot;
+    Boolean nonzero;
+    Real leverage;
+    Real best;
+    Real projection;
+    Real length;
+  algorithm
+    result := fill(0.0,m);
+    nonzero := false;
+    for i in 1:m loop
+      result[i] := basis[i,index];
+      if result[i] <> 0 then
+        nonzero := true;
+      end if;
+    end for;
+    if not nonzero and m > 0 then
+      // Start with the coordinate having the largest component outside
+      // the image. Project twice to suppress roundoff from the first pass.
+      best := 1.7976931348623157e308;
+      pivot := 1;
+      for i in 1:m loop
+        leverage := 0.0;
+        for j in 1:n loop
+          leverage := T.accumulate(leverage,basis[i,j],basis[i,j]);
+        end for;
+        if leverage < best then
+          best := leverage;
+          pivot := i;
+        end if;
+      end for;
+      result := fill(0.0,m);
+      result[pivot] := 1.0;
+      for pass in 1:2 loop
+        for j in 1:n loop
+          projection := C.dotFrom(basis[:,j],result,1);
+          for i in 1:m loop
+            result[i] := T.eliminate(result[i],projection,basis[i,j]);
+          end for;
+        end for;
+      end for;
+      length := columnNorm(result);
+      for i in 1:m loop
+        result[i] := T.normalize(result[i],length);
+      end for;
+    end if;
+  end direction;
+end ThinSVD;
