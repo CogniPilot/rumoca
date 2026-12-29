@@ -968,7 +968,7 @@ fn register_filters_and_symbols(env: &mut Environment<'static>) {
     // unique Modelica names; templates provide target keyword/generated-alias policy.
     env.add_function("allocate_symbols", allocate_symbols_function);
     env.add_function("cuda_mass_panels", crate::cuda_map_launch::mass_panels);
-    env.add_function("cuda_packed_pairs", crate::cuda_map_launch::packed_pairs);
+    env.add_function("cuda_packed_pairs", crate::cuda_map_launch::scene_table);
     env.add_function(
         "cuda_triangle_tiles",
         crate::cuda_map_launch::triangle_tiles,

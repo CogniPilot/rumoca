@@ -20,6 +20,7 @@ include_split = true
 
 [cuda_maps.pair]
 fuse_update_fold = true
+group_box_contacts = true
 inline_calls = true
 jacobian_groups = 12
 jacobian_store_width = 4

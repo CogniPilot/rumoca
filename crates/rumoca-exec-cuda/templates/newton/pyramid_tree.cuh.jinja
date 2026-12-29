@@ -17,6 +17,9 @@ constexpr int geometries={{ tree_geometries }};
 {% if pair_launch.prefetch_pairs|default(false) and not tree_box|default(false) %}
 {{ fail("CUDA pair prefetch needs a checked scene table") }}
 {% endif %}
+{% if pair_launch.group_box_contacts|default(false) and (not tree_box|default(false) or pair_launch.queue_batches != 0) %}
+{{ fail("CUDA contact grouping requires an ordered box scene and a full prefix queue") }}
+{% endif %}
 {% if tree_box|default(false) %}
 constexpr int boxId=geometries+1;
 constexpr int pairs={{ tree_pairs }}+boxId;
@@ -26,9 +29,12 @@ static_assert(boxId<=255);
 {% endif %}
 {% set begin = solve.layout.bindings["sceneTable"].P.index %}
 {% set values = solve_blocks.lanes.starts.p[begin:begin+3*(tree_pairs+tree_geometries+1)] %}
+{% if pair_launch.prefetch_pairs|default(false) or pair_launch.group_box_contacts|default(false) %}
+{% set packed_pairs = cuda_packed_pairs(tree_pairs+tree_geometries+1, values, tree_geometries+1, pair_launch.group_box_contacts|default(false)) %}
+{% endif %}
 {% if pair_launch.prefetch_pairs|default(false) %}
 static __device__ const unsigned sceneTable[pairs]={
-{% for row in cuda_packed_pairs(tree_pairs+tree_geometries+1, values) %}
+{% for row in packed_pairs %}
     {{ row }}u,
 {% endfor %}
 {% else %}
@@ -85,9 +91,16 @@ struct Manifold {
 {% else %}
     Shape shapes[geometries+1];
 {% endif %}
+{% if pair_launch.group_box_contacts|default(false) %}
+    // Once both queues have drained, the same words hold the merge permutation.
+    unsigned active[pairs<contacts ? contacts : pairs];
+    __device__ __forceinline__ Hit& inOrder(int i) { return points[active[i]]; }
+{% else %}
+    __device__ __forceinline__ Hit& inOrder(int i) { return points[i]; }
     // A new warp can append 32 tickets while drain-1 are still pending.
     // If no complete drain fits, reserve the proven upper bound instead.
     unsigned active[drain && drain+32<pairs ? drain+32 : pairs];
+{% endif %}
     Hit points[contacts];
 };
 

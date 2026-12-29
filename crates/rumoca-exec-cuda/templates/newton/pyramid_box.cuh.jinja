@@ -52,7 +52,7 @@ extern "C" __global__ void scene_contacts(const float *q,const float *v,const fl
     const int ncon=scanPairs(t.manifold,lane,true);
     if(!lane) rows[0]=ncon;
     for(int i=lane;i<ncon;i+=32) {
-        const auto& h=t.manifold.points[i];
+        const auto& h=t.manifold.inOrder(i);
         auto *row=rows+1+i*9;
         row[0]=(h.pair>>16)-1;
         row[1]=h.endpoint;

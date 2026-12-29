@@ -2,6 +2,7 @@
 // Copyright 2026 CogniPilot Foundation.
 // Adapted from the split forward schedule in NablaEngine, Copyright 2026 The NablaEngine Authors.
 // https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/g1_engine/step.py
+{% set grouped = pair_launch.group_box_contacts|default(false) %}
 namespace rumoca_pyramid {
 template<class E>
 __device__ __forceinline__ bool locate(Tree<E>& t,int lane) {
@@ -45,18 +46,18 @@ __device__ __forceinline__ void writeHit(Hit& h,unsigned ticket,const float* poi
 
 // A prefix scan emits (pair,slot) order directly. There is exactly one
 // floor-box pair, so eight lanes can process its corners in parallel.
-template<int capacity>
+template<{% if grouped %}bool capsuleOnly,{% endif %}int capacity>
 __device__ __forceinline__ int collectOrdered(Manifold<capacity>& m,int begin,
                                               unsigned ticket,int lane,bool regularize) {
     const unsigned a=ticket&255,b=(ticket>>8)&255;
     const bool plane=!a, box=b==boxId, active=ticket>>31;
     Vector<28> points={};
-    if(active && !box) points=apply<28,RMC_PYRAMID_MANIFOLD>(m.shapes[a].pose,m.shapes[b].pose,&plane,&regularize);
-    if(active && box && !plane) points=apply<28,RMC_PYRAMID_CAPSULEPOINTS>(m.shapes[a].pose,m.box);
+    if({% if grouped %}!capsuleOnly && {% endif %}active && !box) points=apply<28,RMC_PYRAMID_MANIFOLD>(m.shapes[a].pose,m.shapes[b].pose,&plane,&regularize);
+    if({% if grouped %}capsuleOnly && active{% else %}active && box && !plane{% endif %}) points=apply<28,RMC_PYRAMID_CAPSULEPOINTS>(m.shapes[a].pose,m.box);
     const int one=points[13], two=points[27];
     const unsigned first=__ballot_sync(mask,one);
     const unsigned second=__ballot_sync(mask,two);
-    const unsigned floorPair=__ballot_sync(mask,active && box && plane);
+    const unsigned floorPair=__ballot_sync(mask,{% if grouped %}!capsuleOnly && {% endif %}active && box && plane);
     const int cornerLane=__ffs(floorPair)-1;
     if(__popc(floorPair)>1) return -1;
     Vector<13> point={};
@@ -80,8 +81,12 @@ __device__ __forceinline__ int collectOrdered(Manifold<capacity>& m,int begin,
 }
 {% endif %}
 
-template<int capacity>
+template<{% if grouped %}bool reverseTickets,{% endif %}int capacity>
 static __device__ __noinline__ int collectBatch(Manifold<capacity>& m,int hits,int begin,int batch,int lane,bool regularize) {
+{% if grouped %}
+    const unsigned ticket=lane<batch ? m.active[reverseTickets ? pairs-1-(begin+lane) : begin+lane] : 0;
+    return collectOrdered<reverseTickets>(m,hits,ticket,lane,regularize);
+{% else %}
     const unsigned ticket=lane<batch ? m.active[begin+lane] : 0;
 {% if tree_box|default(false) %}
     return collectOrdered(m,hits,ticket,lane,regularize);
@@ -113,14 +118,17 @@ static __device__ __noinline__ int collectBatch(Manifold<capacity>& m,int hits,i
     __syncwarp();
     return hits;
 {% endif %}
+{% endif %}
 }
 
+{% if not grouped %}
 // Preserve broad phase ordering, including the padded candidates that do
 // not reach narrow phase. Each ticket holds the pair, both shapes and a bit
 // telling narrow phase whether there is an exact bounding-sphere overlap.
+{% endif %}
 template<int capacity>
 __device__ __forceinline__ int scanPairs(Manifold<capacity>& m,int lane,bool regularize) {
-    int count=0,hits=0;
+    int count=0,hits=0{% if grouped %},boxes=0{% endif %};
     bool ok=true;
 {% if pair_launch.prefetch_pairs|default(false) %}
     unsigned next=lane<pairs ? __ldg(sceneTable+lane) : 0;
@@ -154,6 +162,21 @@ __device__ __forceinline__ int scanPairs(Manifold<capacity>& m,int lane,bool reg
                 if(result[0]) ticket=a|(b<<8)|(unsigned(id)<<16)|(unsigned(result[1])<<31);
             } else ok=false;
         }
+{% if grouped %}
+        // Only exact candidates can yield hits. Stable prefix ranks at
+        // opposite ends cannot overlap because each ticket enters at most
+        // one queue. Keep the floor corners with the ordinary contacts.
+        const bool inside=(ticket>>31)!=0;
+        const bool capsule=inside && (ticket&255u) && ((ticket>>8)&255u)==boxId;
+        const unsigned left=__ballot_sync(mask,inside && !capsule);
+        const unsigned right=__ballot_sync(mask,capsule);
+        if(inside) {
+            const int dst=capsule ? pairs-1-(boxes+prefix(right,lane)) : count+prefix(left,lane);
+            m.active[dst]=ticket;
+        }
+        count+=__popc(left);
+        boxes+=__popc(right);
+{% else %}
         unsigned members=__ballot_sync(mask,ticket!=0);
         if(ticket) m.active[count+prefix(members,lane)]=ticket;
         count+=__popc(members);
@@ -170,13 +193,37 @@ __device__ __forceinline__ int scanPairs(Manifold<capacity>& m,int lane,bool reg
                 __syncwarp();
             }
         }
+{% endif %}
     }
     __syncwarp();
     if(!__all_sync(mask,ok)) return -1;
     for(int start=0;start<count;start+=32) {
-        hits=collectBatch(m,hits,start,min(32,count-start),lane,regularize);
+        hits=collectBatch{% if grouped %}<false>{% endif %}(m,hits,start,min(32,count-start),lane,regularize);
         if(hits<0) return -1;
     }
+{% if grouped %}
+    const int split=hits;
+    for(int start=0;start<boxes;start+=32) {
+        hits=collectBatch<true>(m,hits,start,min(32,boxes-start),lane,regularize);
+        if(hits<0) return -1;
+    }
+    // Reuse the drained queue. Each ticket belongs to exactly one
+    // sorted run. Its rank is its index there plus the number of
+    // smaller pairs in the other run, retaining every endpoint tie.
+    __syncwarp();
+    for(int i=lane;i<hits;i+=32) {
+        const bool left=i<split;
+        int lo=left ? split : 0, hi=left ? hits : split;
+        const unsigned key=m.points[i].pair;
+        while(lo<hi) {
+            const int mid=lo+(hi-lo)/2;
+            if(m.points[mid].pair<key) lo=mid+1;
+            else hi=mid;
+        }
+        m.active[i+lo-split]=i;
+    }
+    __syncwarp();
+{% endif %}
     return hits;
 }
 

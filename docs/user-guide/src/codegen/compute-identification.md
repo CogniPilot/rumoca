@@ -228,6 +228,13 @@ The compiler checks every row before packing two 8-bit shape indices and
 a 16-bit source index. Each lane fetches its next row while processing
 the current one. This changes the storage and leaves contact order intact.
 
+With a full prefix queue (`queue_batches = 0`), `group_box_contacts`
+lets a warp evaluate capsule–box candidates together. The graph must
+contain one floor–box pair. Each hit receives its rank in the original
+sequence before assembly. Multiple endpoints of one pair stay together.
+This can reduce branch divergence when different shape pairs share a warp.
+It also adds work for the merge. Check both sparse and dense contact clips.
+
 For a cooperative consumer, `preload_triangle = true` reads the lane
 assignments once before the solver loop. This requires nonzero
 `triangle_rows`. With `singleton_panel`, a group with a single contact

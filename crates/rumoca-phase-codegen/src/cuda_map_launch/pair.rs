@@ -52,6 +52,8 @@ pub struct CudaPairLaunch {
     pub singleton_panel: u32,
     /// Pack scene pairs into words and read the next batch during the current one.
     pub prefetch_pairs: bool,
+    /// Run capsule–box narrow-phase calls together and merge hits in pair order.
+    pub group_box_contacts: bool,
     pub mass_product: MassProduct,
     /// Number of contact groups to retain in shared memory for repeated
     /// Jacobian products. Zero reads all groups from the exchange buffer.
@@ -88,6 +90,7 @@ impl Default for CudaPairLaunch {
             preload_triangle: false,
             singleton_panel: 0,
             prefetch_pairs: false,
+            group_box_contacts: false,
             mass_product: MassProduct::Packed,
             jacobian_groups: 0,
             jacobian_store_width: 1,
@@ -129,6 +132,11 @@ impl CudaPairLaunch {
         if self.uniform_control && self.workers_per_world[1] != 32 {
             return Err(CodegenError::template(
                 "CUDA warp-wide control requires a full cooperative consumer",
+            ));
+        }
+        if self.group_box_contacts && (self.workers_per_world[0] != 32 || self.queue_batches != 0) {
+            return Err(CodegenError::template(
+                "CUDA contact grouping requires a cooperative producer and a full prefix queue",
             ));
         }
         if self.prefetch_pairs && self.workers_per_world[0] != 32 {
@@ -240,6 +248,11 @@ mod tests {
             };
             assert_eq!(plan.validate().is_ok(), workers[0] == 32);
             plan.prefetch_pairs = false;
+            plan.group_box_contacts = true;
+            assert!(plan.validate().is_err());
+            plan.queue_batches = 0;
+            assert_eq!(plan.validate().is_ok(), workers[0] == 32);
+            plan.group_box_contacts = false;
             plan.preload_triangle = true;
             assert!(plan.validate().is_err());
             plan.triangle_rows = 3;
@@ -291,15 +304,19 @@ mod tests {
     #[test]
     fn prefetch_reads_exactly_the_published_pair_indices() {
         for count in (1usize..=65).chain([127, 128, 129, 32766, 32767]) {
-            for lane in 0..32 {
-                let mut next = (lane < count).then_some(lane);
-                for base in (1..=count).step_by(32) {
-                    let id = base + lane;
-                    assert_eq!(next, (id <= count).then_some(id - 1));
-                    next = (id + 32 <= count).then_some(id + 31);
-                }
-                assert!(next.is_none());
+            check_prefetch(count);
+        }
+    }
+
+    fn check_prefetch(count: usize) {
+        for lane in 0..32 {
+            let mut next = (lane < count).then_some(lane);
+            for base in (1..=count).step_by(32) {
+                let id = base + lane;
+                assert_eq!(next, (id <= count).then_some(id - 1));
+                next = (id + 32 <= count).then_some(id + 31);
             }
+            assert!(next.is_none());
         }
     }
 
