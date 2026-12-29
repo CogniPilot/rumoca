@@ -89,3 +89,86 @@ fn a_parameter_unknown_is_scaled_by_its_start_guess() {
 fn a_declared_nominal_scales_a_parameter_unknown() {
     assert_non_degenerate("Impulse.Nominal");
 }
+
+/// A full Newton correction moves T10 by more than eleven times its start
+/// and decreases the residual on the way to a vanishing amplitude. All
+/// five coordinates of the nearby root are positive (MLS §§4.9.1, 8.6).
+#[test]
+fn coupled_parameter_steps_follow_the_root_near_the_start_guesses() {
+    let source = r#"
+model Pulse
+  constant Real small = 1e-60;
+  parameter Integer m = 5;
+  parameter Real T1 = 1;
+  parameter Real T2 = 5;
+  parameter Real T0 = T1*(m*T2/T1)^(1/(m + 1));
+  parameter Real eta(min = small, fixed = false, start = 1);
+  parameter Real T(min = small, fixed = false, start = T0);
+  parameter Real T10(min = small, fixed = false, start = 0.1*T0);
+  parameter Real tau1(min = small, fixed = false, start = T1);
+  parameter Real tau2(min = small, fixed = false, start = T2);
+  Real y = (time/tau1)^m/(1 + (time/tau1)^m)*exp(-time/tau2)/eta;
+  Real solution[5] = {eta, T, T10, tau1, tau2};
+initial equation
+  tau2/T*m = 1 + (T/tau1)^m;
+  eta = (T/tau1)^m/(1 + (T/tau1)^m)*exp(-T/tau2);
+  0.1*eta = (T10/tau1)^m/(1 + (T10/tau1)^m)*exp(-T10/tau2);
+  0.9*eta = ((T10 + 0.8*T1)/tau1)^m/(1 + ((T10 + 0.8*T1)/tau1)^m)*exp(-(T10 + 0.8*T1)/tau2);
+  0.5*eta = ((T10 - 0.1*T1 + T2)/tau1)^m/(1 + ((T10 - 0.1*T1 + T2)/tau1)^m)*exp(-(T10 - 0.1*T1 + T2)/tau2);
+end Pulse;
+"#;
+    // OMC 2026-07-21 on the same five equations and guesses.
+    assert_solution(
+        "Pulse",
+        source,
+        &[
+            ("solution[1]", 0.597_075_052_778_894_2),
+            ("solution[2]", 1.990_217_085_606_1),
+            ("solution[3]", 0.738_052_320_746_056_3),
+            ("solution[4]", 1.238_352_433_299_297),
+            ("solution[5]", 4.665_915_437_732_441),
+            ("y", 0.345_518_937_566_153_3),
+        ],
+    );
+}
+
+fn assert_solution(model: &str, source: &str, expected: &[(&str, f64)]) {
+    let compiled = Compiler::new()
+        .model(model)
+        .compile_str(source, &format!("{model}.mo"))
+        .expect("coupled parameters compile");
+    let result = simulate_dae(
+        &compiled.dae,
+        &SimOptions {
+            t_end: 1.0,
+            dt: Some(0.25),
+            ..SimOptions::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("the admissible root is reachable: {error:?}"));
+    for &(name, expected) in expected {
+        let Some(column) = result.names.iter().position(|candidate| candidate == name) else {
+            panic!("{name} is recorded");
+        };
+        let value = result.data[column].last().expect("final sample");
+        assert_relative(*value, expected, name);
+    }
+}
+
+/// A full step solves an affine system even when the start guesses are
+/// many orders of magnitude below the solution.
+#[test]
+fn a_full_step_can_solve_coupled_parameters_far_from_their_guesses() {
+    let source = r#"
+model Linear
+  parameter Real p(start=1e-18, fixed=false);
+  parameter Real q(start=1e-18, fixed=false);
+  Real x = p;
+  Real y = q;
+initial equation
+  3*p + q = 7;
+  p + 2*q = 9;
+end Linear;
+"#;
+    assert_solution("Linear", source, &[("x", 1.0), ("y", 4.0)]);
+}

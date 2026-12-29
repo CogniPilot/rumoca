@@ -1,5 +1,6 @@
 use rumoca_eval_solve::linalg::normalize;
 
+use super::step_limit::{ALGEBRAIC_PROJECTION_ITER_FACTOR, ALGEBRAIC_PROJECTION_TRUST_FRACTION};
 use super::*;
 
 pub(crate) fn project_initial_variables_with_plan<M: AlgebraicProjectionModel>(
@@ -274,7 +275,17 @@ pub(super) fn project_initial_variables_by_plan<M: AlgebraicProjectionModel>(
     }
     let mut measured = Vec::new();
     let mut pseudo_time = steady.map(SteadyStateProjection::start);
-    for iteration in 0..ALGEBRAIC_PROJECTION_MAX_ITERS {
+    let limited = plan
+        .blocks
+        .scalar_blocks()
+        .iter()
+        .any(|block| model.coupled_parameter_block(&block.y_indices));
+    let max_iters = if limited {
+        ALGEBRAIC_PROJECTION_MAX_ITERS * ALGEBRAIC_PROJECTION_ITER_FACTOR
+    } else {
+        ALGEBRAIC_PROJECTION_MAX_ITERS
+    };
+    for iteration in 0..max_iters {
         measured.clear();
         seed_nonfinite_projection_values(y, &projection_indices);
         // The first pass starts from the seed, where a row outside a block's
@@ -811,6 +822,16 @@ fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
 ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
     let mut trial = BlockTrial::new(y, ctx.y_indices, "initial")?;
     let before = scaled_residual_norm(residual, descent);
+    // A full step that solves the block is still admissible, e.g. for
+    // affine equations far from a tiny guess. When the step only reduces
+    // the residual, keep coupled parameters on the branch of their guesses.
+    let limit = if ctx.model.coupled_parameter_block(ctx.y_indices) {
+        StepLimit::Fraction(ALGEBRAIC_PROJECTION_TRUST_FRACTION)
+            .initial_alpha(trial.origin(), delta, ctx.variable_scales)
+            .ok_or_else(|| RuntimeSolveError::solve_ir("incompatible initial step dimensions"))?
+    } else {
+        1.0
+    };
     let mut alpha = 1.0;
     for _ in 0..12 {
         let TrialMotion::Moved { point, .. } = trial.propose(alpha, delta)? else {
@@ -822,7 +843,9 @@ fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
             // The transient may initially increase a derivative as another
             // state starts moving. Only a finite trial can advance it.
             let advance = shifted && after.iter().all(|value| value.is_finite());
-            if settled || advance || scaled_residual_norm(&after, descent) < before {
+            if settled
+                || (alpha <= limit && (advance || scaled_residual_norm(&after, descent) < before))
+            {
                 trial.commit();
                 return Ok(ProjectionBlockUpdate {
                     changed: true,
@@ -830,7 +853,11 @@ fn accept_initial_block_delta<M: AlgebraicProjectionModel>(
                 });
             }
         }
-        alpha = block_step::halve(alpha);
+        alpha = if alpha > limit {
+            limit
+        } else {
+            block_step::halve(alpha)
+        };
     }
     Ok(ProjectionBlockUpdate {
         changed: false,

@@ -570,6 +570,12 @@ pub(crate) trait AlgebraicProjectionModel: ImplicitProjectionModel {
         None
     }
 
+    /// Whether this block solves a parameter together with other unknowns
+    /// and thus takes its branch from their initialization guesses.
+    fn coupled_parameter_block(&self, _indices: &[usize]) -> bool {
+        false
+    }
+
     /// Whether a successful block scale measurement may be used for the
     /// final residual at the same point, with no intervening writes.
     fn initial_scales_repeatable(&self) -> bool {
@@ -1726,6 +1732,10 @@ impl<M: AlgebraicProjectionModel> AlgebraicProjectionModel
     ) -> Result<(), RuntimeSolveError> {
         let (y, p) = self.split_values(values)?;
         self.model.eval_initial_residual(y, p, t, rows, out)
+    }
+
+    fn coupled_parameter_block(&self, indices: &[usize]) -> bool {
+        indices.len() > 1 && indices.iter().any(|&index| index >= self.y_len)
     }
 
     fn initial_scales_repeatable(&self) -> bool {
