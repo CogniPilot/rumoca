@@ -1,0 +1,389 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation.
+   One row per world. The time axis is advanced only between graph replays.
+   Contact flags and force reports have no derivative in the transition. #}
+#include <cuda_bf16.h>
+using CarryHalf = __nv_bfloat16;
+struct CarryState {
+    float x[125], prev[29], loads[13], hist[930], miss, frame, episode, discount;
+};
+struct CarryControl { float action[29], motor[58]; };
+struct CarryBar { float state[84], applied[29], history[957], goal[51]; };
+static_assert(sizeof(CarryState)==1101*sizeof(float));
+static_assert(sizeof(CarryControl)==87*sizeof(float));
+static_assert(sizeof(CarryBar)==1121*sizeof(float));
+
+struct CarryTape {
+    const float *motion, *labels, *goals;
+    float *links, *scale;
+    CarryState *states, *replay;
+    CarryControl* commands;
+    CarryBar* bar;
+    float *pre, *post, *policy, *metrics, *gradient, *noise;
+    CarryHalf *history, *goal;
+    const unsigned *draws;
+    unsigned *clock, *error;
+    float *initial,*cache;
+};
+static_assert(sizeof(CarryTape)==22*sizeof(void*));
+struct CarryView {
+    float links[390], markers[11], gaps[11], objects[35], frame[7], feedback[24];
+
+    __device__ int setup(const CarryTape& d, const float* x, unsigned f, float miss, const float* loads, const float* saved=nullptr) {
+        int rc=0;
+        if (saved) {
+            for (int j=0;j<390;++j) links[j]=saved[j];
+            for (int j=0;j<11;++j) {markers[j]=saved[390+j]; gaps[j]=saved[401+j];}
+        } else {
+        const void* pose[]={x};
+        void* result[]={links};
+        rc=RMC_HOI_BODIES(pose,result,nullptr);
+        const void* geometry[]={x+36,links,markers};
+        void* loc[]={markers};
+        void* distances[]={gaps};
+        if (!rc) rc=RMC_HOI_LOCATE(geometry,loc,nullptr);
+        if (!rc) rc=RMC_HOI_GAPS(geometry,distances,nullptr);
+        }
+        const unsigned offsets[]={0,2,4,8,16};
+        for (int j=0;j<5;++j) {
+            unsigned k=min(f+offsets[j],656u);
+            for (int l=0;l<7;++l) objects[7*j+l]=d.motion[84*k+36+l];
+        }
+        for (int j=0;j<4;++j) frame[j]=d.links[f*390+15*13+3+j];
+        frame[4]=d.motion[84*f+2]; frame[5]=f; frame[6]=miss;
+        for (int j=0;j<11;++j) feedback[j]=d.labels[11*f+j];
+        for (int j=0;j<13;++j) feedback[11+j]=loads[j];
+        return rc;
+    }
+
+    __device__ int observe(const float* x, const float* applied, float* out) {
+        const void* in[]={x,links,applied,objects,frame,gaps,feedback};
+        float values[183];
+        void* result[]={values};
+        int rc=RMC_HOI_OBS(in,result,nullptr);
+        for (int j=0;j<183;++j) out[j<93 ? j : j<144 ? j+680 : j+735]=values[j];
+        return rc;
+    }
+
+    __device__ int pull(const float* x, const float* applied, const float* seed, float* state, float* action) {
+        float dx[84], ds[390], dg[11], dq[7], dl[390];
+        const void* in[]={x,links,applied,objects,frame,gaps,feedback,seed};
+        void* out[]={nullptr,dx,ds,action,nullptr,nullptr,dg,nullptr};
+        int rc=RMC_HOI_OBS_VJP(in,out,nullptr);
+        const void* gap_in[]={x+36,links,markers,dg};
+        void* gap_bar[]={nullptr,dq,dl,nullptr};
+        if (!rc) rc=RMC_HOI_GAPS_VJP(gap_in,gap_bar,nullptr);
+        const void* join[]={x,links,dx,ds,dq,dl};
+        void* all[]={state};
+        if (!rc) rc=RMC_HOI_JOIN(join,all,nullptr);
+        return rc;
+    }
+};
+
+extern "C" __global__ void carry_table(const CarryTape* tape) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=657) return;
+    const void* in[]={tape->motion+84*i};
+    void* out[]={tape->links+390*i};
+    if (RMC_HOI_BODIES(in,out,nullptr)) atomicOr(tape->error,1u);
+    if (i==0) {
+        float scale=0.25f;
+        const void* a[]={&scale};
+        void* b[]={tape->scale};
+        if (RMC_HOI_SCALE(a,b,nullptr)) atomicOr(tape->error,1u);
+    }
+}
+__device__ void carry_reset(const CarryTape& d, CarryState& s, unsigned f) {
+    for (int k=0;k<125;++k) s.x[k]=k<84 ? d.motion[84*f+k] : 0;
+    for (float& a:s.prev) a=0;
+    for (float& a:s.loads) a=0;
+    for (float& a:s.hist) a=0;
+    s.frame=f; s.miss=0; s.episode=0; s.discount=1;
+}
+
+// mode 0 seeds the FIFO, 1 advances it, 2 samples the learner, 3 evaluates from the clip start.
+extern "C" __global__ void carry_begin(const CarryTape* p, unsigned n, unsigned mode, unsigned slot) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=n) return;
+    auto& d=*p;
+    if (!i) { d.clock[0]=0; d.clock[1]=mode; d.clock[2]=slot; }
+    if (mode==0 || mode==3) {
+        carry_reset(d,d.states[i],mode==0 ? d.draws[i] : 0);
+        if (!mode) d.replay[i]=d.states[i];
+    } else {
+        d.states[i]=d.replay[mode==1 ? slot*n+i : d.draws[i]];
+        d.states[i].discount=1;
+    }
+    d.bar[i]={};
+}
+
+extern "C" __global__ void carry_tick(const CarryTape* d, unsigned reverse) {
+    if (reverse) --*d->clock; else ++*d->clock;
+}
+
+extern "C" __global__ void carry_slot(const CarryTape* p, char* base, unsigned stride, char** dst) {
+    if (!threadIdx.x) *dst=base+size_t(p->clock[0])*stride;
+}
+
+extern "C" __global__ void carry_initial(const CarryTape* p) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=657) return;
+    auto& d=*p;
+    CarryView view;
+    const float* x=d.motion+84*i;
+    float zero[29]={};
+    int rc=view.setup(d,x,i,0,zero);
+    float* pre=d.initial+918*i;
+    if (!rc) rc=view.observe(x,zero,pre);
+    pre[916]=0;
+    if (rc) atomicOr(d.error,2u);
+}
+
+extern "C" __global__ void carry_observe(const CarryTape* p, unsigned n) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=n) return;
+    auto& d=*p;
+    unsigned row=*d.clock*n+i;
+    CarryState& s=d.states[row];
+    if (*d.clock || !s.episode) return;
+    unsigned f=unsigned(s.frame);
+    CarryView view;
+    float* pre=d.pre+918*row;
+    int rc=view.setup(d,s.x,f,s.miss,s.loads);
+    if (!rc) rc=view.observe(s.x,s.prev,pre);
+    pre[916]=s.miss;
+    if (rc) atomicOr(d.error,2u);
+
+}
+
+__device__ void carry_static(const CarryTape& d, unsigned f, float* out, unsigned j) {
+    if (j<680) out[93+j]=d.goals[68*min(f+j/68,656u)+j%68];
+    if (j<55) {
+        const unsigned offsets[]={0,2,4,8,16};
+        out[824+j]=d.labels[11*min(f+offsets[j/11],656u)+j%11];
+    }
+}
+extern "C" __global__ void carry_inputs(const CarryTape* p, unsigned n,
+                                       CarryHalf* goal, CarryHalf* history) {
+    auto& d=*p;
+    unsigned i=blockIdx.x, row=*d.clock*n+i;
+    auto& s=d.states[row];
+    float* pre=d.pre+918*row;
+    const float* src=!s.episode ? d.initial+918*unsigned(s.frame) :
+                     *d.clock ? d.post+918*(row-n) : pre;
+    if (src!=pre) for (unsigned j=threadIdx.x;j<918;j+=blockDim.x) pre[j]=src[j];
+    __syncthreads();
+    for (unsigned j=threadIdx.x;j<957;j+=blockDim.x) {
+        carry_static(d,unsigned(s.frame),pre,j);
+        if (!s.episode && j<930) s.hist[j]=pre[j%93];
+        float x=j<930 ? s.hist[j] : pre[879+j-930];
+        history[i*957+j]=d.history[row*957+j]=__float2bfloat16(x);
+    }
+    __syncthreads();
+    for (unsigned j=threadIdx.x;j<786;j+=blockDim.x)
+        goal[i*786+j]=d.goal[row*786+j]=__float2bfloat16(pre[93+j]);
+}
+
+extern "C" __global__ void carry_command(const CarryTape* p, unsigned n, const float* mu, float* input) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=n) return;
+    auto& d=*p;
+    unsigned row=*d.clock*n+i;
+    auto& s=d.states[row];
+    auto& cmd=d.commands[row];
+    if (mu) {
+        for (int j=0;j<29;++j) {
+            d.policy[row*29+j]=mu[i*29+j];
+            cmd.action[j]=mu[i*29+j]+(d.clock[1]==3 ? 0.f : d.noise[row*29+j]);
+        }
+        const void* in[]={cmd.action,d.motion+84*min(unsigned(s.frame)+1,656u)+7};
+        void* out[]={cmd.motor};
+        if (RMC_HOI_CONTROL(in,out,nullptr)) atomicOr(d.error,4u);
+    }
+    float* x=input+158*i;
+    for (int j=0;j<125;++j) x[j]=s.x[j];
+    for (int j=0;j<29;++j) x[125+j]=cmd.motor[j];
+    x[154]=1; x[155]=x[156]=x[157]=0;
+}
+
+__device__ int carry_reward(const CarryTape& d, const CarryView& view, unsigned f, const float* x,
+                            const float* prev, const float* applied, float* terms) {
+    float contact[22];
+    for (int j=0;j<11;++j) {
+        contact[j]=view.gaps[j]<0.03f;
+        contact[11+j]=d.labels[11*f+j];
+    }
+    const void* in[]={x,view.links,prev,applied,d.motion+84*f,d.links+390*f,contact};
+    void* out[]={terms};
+    return RMC_HOI_COST(in,out,nullptr);
+}
+
+extern "C" __global__ void carry_finish(const CarryTape* p, unsigned n, const float* z,
+                                       const float* forces, const int* status) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=n) return;
+    auto& d=*p;
+    unsigned row=*d.clock*n+i;
+    auto& s=d.states[row];
+    auto& next=d.states[row+n];
+    unsigned f=min(unsigned(s.frame)+1,656u);
+    const float* x=z+170*i;
+    float* post=d.post+row*918;
+    const float* applied=d.commands[row].motor+29;
+    const void* load[]={forces+320*i};
+    void* force[]={next.loads};
+    int rc=RMC_HOI_FORCES(load,force,nullptr);
+    bool bad=status[i]!=0;
+    for (int j=0;j<84;++j) bad|=!isfinite(x[j]) || (j>=43 && fabsf(x[j])>1000);
+    if (bad) { atomicOr(d.error,8u); return; }
+    CarryView view;
+    if (!rc) rc=view.setup(d,x,f,s.miss,next.loads);
+    if (!rc) rc=view.observe(x,applied,post);
+    float* cache=d.cache+509*row;
+    for (int j=0;j<84;++j) cache[j]=x[j];
+    for (int j=0;j<13;++j) cache[84+j]=next.loads[j];
+    for (int j=0;j<390;++j) cache[97+j]=view.links[j];
+    for (int j=0;j<11;++j) {cache[487+j]=view.markers[j]; cache[498+j]=view.gaps[j];}
+    float terms[14]={};
+    if (!rc) rc=carry_reward(d,view,f,x,s.prev,applied,terms);
+    if (rc || !isfinite(terms[12])) atomicOr(d.error,16u);
+    bool test=d.clock[1]==3;
+    bool done=terms[13]!=0 || f==656 || (!test && s.episode>=499);
+    float* m=d.metrics+8*row;
+    m[0]=terms[12]; m[1]=terms[13]; m[2]=done; m[3]=0;
+    m[4]=s.discount; m[5]=s.episode+1;
+    float error=0;
+    for (int j=0;j<3;++j) { float a=x[36+j]-d.motion[84*f+36+j]; error+=a*a; }
+    m[6]=error; m[7]=post[915];
+    if (done && !test) {
+        carry_reset(d,next,d.draws[n+(d.clock[1]==1 ? row : i)]);
+    } else {
+        for (int j=0;j<125;++j) next.x[j]=x[j];
+        for (int j=0;j<29;++j) next.prev[j]=applied[j];
+        next.frame=f; next.episode=s.episode+1;
+        next.discount=s.discount*0.99f; next.miss=post[916];
+    }
+}
+
+extern "C" __global__ void carry_record(const CarryTape* p, unsigned n, unsigned capacity) {
+    auto& d=*p;
+    unsigned i=blockIdx.x, row=*d.clock*n+i;
+    auto& next=d.states[row+n];
+    float* post=d.post+918*row;
+    for (unsigned j=threadIdx.x;j<930;j+=blockDim.x) {
+        carry_static(d,min(unsigned(d.states[row].frame)+1,656u),post,j);
+        if (next.episode!=0) next.hist[j]=j<837 ? d.states[row].hist[j+93] : post[j-837];
+    }
+    __syncthreads();
+    if (d.clock[1]==1) {
+        unsigned slot=(d.clock[2]+*d.clock+1)%capacity;
+        auto* dst=reinterpret_cast<float*>(d.replay+slot*n+i);
+        auto* src=reinterpret_cast<const float*>(&next);
+        for (unsigned j=threadIdx.x;j<1101;j+=blockDim.x) dst[j]=src[j];
+    }
+}
+
+extern "C" __global__ void carry_recompute(const CarryTape* p, unsigned n,
+        CarryHalf* goal, CarryHalf* history, float* obs, float* seed, unsigned horizon) {
+    auto& d=*p;
+    unsigned i=blockIdx.x, row=*d.clock*n+i;
+    const float* m=d.metrics+8*row;
+    for (unsigned j=threadIdx.x;j<957;j+=blockDim.x) {
+        history[i*957+j]=d.history[row*957+j];
+        if (j<786) goal[i*786+j]=d.goal[row*786+j];
+        if (j<918) obs[i*918+j]=d.post[row*918+j];
+    }
+    if (!threadIdx.x) seed[i]=(!m[1] && (m[2] || *d.clock+1==horizon)) ? -m[4]*0.99f/n : 0.f;
+}
+
+__device__ int carry_pull_reward(const CarryTape& d, const CarryView& view, unsigned f,
+        const float* x, const float* previous, const float* applied, float weight,
+        float* state, float* prev, float* action) {
+    float dx[84], ds[390], contact[22], seed[14]={};
+    seed[12]=weight;
+    for (int j=0;j<11;++j) {
+        contact[j]=view.gaps[j]<0.03f;
+        contact[11+j]=d.labels[11*f+j];
+    }
+    const void* in[]={x,view.links,previous,applied,d.motion+84*f,d.links+390*f,contact,seed};
+    void* out[]={nullptr,dx,ds,prev,action,nullptr,nullptr,nullptr};
+    int rc=RMC_HOI_COST_VJP(in,out,nullptr);
+    const void* raise[]={x,view.links,ds,dx};
+    void* raised[]={state};
+    if (!rc) rc=RMC_HOI_RAISE(raise,raised,nullptr);
+    return rc;
+}
+
+extern "C" __global__ void carry_seed(const CarryTape* p, unsigned n, const float* value, const CarryHalf* critic, const float* slope,
+        float* tail, float* motor) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=n) return;
+    auto& d=*p;
+    unsigned row=*d.clock*n+i;
+    auto& s=d.states[row];
+    auto& b=d.bar[i];
+    unsigned f=min(unsigned(s.frame)+1,656u);
+    const float* x=d.cache+509*row;
+    const float* applied=d.commands[row].motor+29;
+    float* m=d.metrics+8*row;
+    m[3]=value[i];
+    bool live=m[2]==0;
+    CarryView view;
+    int rc=view.setup(d,x,f,s.miss,x+84,x+97);
+    float seed[183], dx[84], da[29];
+    for (int j=0;j<183;++j) {
+        unsigned k=i*918+(j<93 ? j : j<144 ? j+680 : j+735);
+        float a=j<93 ? b.history[j+837] : j<144 ? b.goal[j-93] : j<171 ? b.history[j+786] : 0;
+        seed[j]=__bfloat162float(critic[k])*slope[k]+(live ? a : 0.f);
+    }
+    if (!rc) rc=view.pull(x,applied,seed,dx,da);
+    float r[84], dp[29], dm[29];
+    if (!rc) rc=carry_pull_reward(d,view,f,x,s.prev,applied,-m[4]/n,r,dp,dm);
+    if (rc) atomicOr(d.error,32u);
+    for (int j=0;j<84;++j)
+        tail[84*i+j]=dx[j]+r[j]+(live ? b.state[j] : 0.f);
+    for (int j=0;j<29;++j) {
+        motor[29*i+j]=da[j]+dm[j]+(live ? b.applied[j] : 0.f);
+        b.applied[j]=dp[j];
+    }
+}
+
+extern "C" __global__ void carry_control_pull(const CarryTape* p, unsigned n, const float* pull,
+        const float* motor, float* loss, const int* status) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i>=n) return;
+    auto& d=*p;
+    unsigned row=*d.clock*n+i;
+    auto& s=d.states[row];
+    unsigned f=min(unsigned(s.frame)+1,656u);
+    float seed[58];
+    for (int j=0;j<29;++j) {
+        seed[j]=pull[i*113+84+j];
+        seed[29+j]=motor[i*29+j];
+    }
+    const void* in[]={d.commands[row].action,d.motion+84*f+7,seed};
+    void* out[]={nullptr,loss+i*29,nullptr};
+    if (RMC_HOI_CONTROL_VJP(in,out,nullptr) || status[i]) atomicOr(d.error,64u);
+    for (int j=0;j<29;++j) {
+        float g=loss[i*29+j];
+        if (!isfinite(g)) atomicOr(d.error,128u);
+        d.gradient[row*29+j]=g;
+    }
+    for (int j=0;j<84;++j) d.bar[i].state[j]=pull[i*113+j];
+}
+
+extern "C" __global__ void carry_shift(const CarryTape* p, unsigned n,
+        const CarryHalf* goal, const CarryHalf* history) {
+    auto& d=*p;
+    unsigned i=blockIdx.x;
+    auto& b=d.bar[i];
+    bool live=d.metrics[8*(*d.clock*n+i)+2]==0;
+    __shared__ float old[837];
+    for (unsigned j=threadIdx.x;j<837;j+=blockDim.x) old[j]=b.history[j];
+    __syncthreads();
+    for (unsigned j=threadIdx.x;j<957;j+=blockDim.x) {
+        float g=__bfloat162float(history[i*957+j]);
+        b.history[j]=g+(live && j>=93 && j<930 ? old[j-93] : 0.f);
+        if (j<51) b.goal[j]=__bfloat162float(goal[i*786+680+j]);
+    }
+}

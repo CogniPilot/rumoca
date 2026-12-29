@@ -15,6 +15,12 @@
         "convert", "binary", "binary", "construct_aggregate", "store"]
 } %}
 {%- set signatures = [
+    ("MOMENTS", ["real","integer","real"], [[2],[],[]], "real", [3], false),
+    ("SILU", ["real","real"], [[3],[3]], "real", [3], false),
+    ("CENTER", ["real","real","real","real","integer"], [[],[],[3],[2],[]], "real", [], false),
+    ("MOMENTUM", ["real","real","real","real"], [[],[],[],[2]], "real", [2], false),
+    ("ORTHO", ["integer","real","real","real"], [[],[],[],[3]], "real", [], false),
+    ("NESTEROV", ["real","real","real"], [[4],[4],[3]], "real", [3], false),
     ("AFFINE", ["real"], [[2]], "real", [2], false),
     ("ACT", ["real","real","integer"], [[],[],[]], "real", [2], false),
     ("WEIGHTS", ["real","real","real","integer","real"], [[],[],[2],[],[]], "real", [2], false),

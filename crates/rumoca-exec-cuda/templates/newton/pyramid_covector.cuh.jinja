@@ -5,15 +5,17 @@
 namespace rumoca_pyramid {
 __device__ __forceinline__ void integrateBack(float* rhs,float dt,const Sample& x,const Step& z,
                                                const Seed& seed,Seed& previous,int lane) {
-    if(!lane) {
-        const auto rotation=apply<7,RMC_PYRAMID_TURNGRADIENT>(x.q+3,z.velocity()+3,&dt,seed.q+3);
-        for(int k=0;k<4;++k) previous.q[3+k]=rotation[k];
-        for(int k=0;k<3;++k) rhs[3+k]=rotation[4+k];
+    if(lane<roots) {
+        const int v=lane ? treeDofs+3 : 3;
+        const int q=lane ? treeDofs+4 : 3;
+        const auto rotation=apply<7,RMC_PYRAMID_TURNGRADIENT>(x.q+q,z.velocity()+v,&dt,seed.q+q);
+        for(int k=0;k<4;++k) previous.q[q+k]=rotation[k];
+        for(int k=0;k<3;++k) rhs[v+k]=rotation[4+k];
     }
     __syncwarp();
     for(int i=lane;i<n;i+=32) {
         const int position=i<6 ? i : i+1;
-        const bool rotate=i>=3 && i<6;
+        const bool rotate=(i>=3 && i<6) || i>=treeDofs+3;
         if(!rotate) previous.q[position]=seed.q[position];
         const float bar=rotate ? add(seed.v[i],rhs[i]) : inc(dt,seed.q[position],seed.v[i]);
         previous.v[i]=bar;
@@ -104,11 +106,34 @@ __device__ __forceinline__ bool dualSystem(const FactorSource& factors,const Sam
     auto* rhs=blockStorage<Storage>().solve.rhs;
     const float dt=factors.step;
     integrateBack(rhs,dt,x,z,seed,previous,lane);
+{% if tree_box|default(false) %}
+    __syncwarp();
+    bool loadValid=true;
+    if(!lane) {
+        float triangle[21],state[9];
+        #pragma unroll
+        for(int i=0;i<6;++i) {
+            #pragma unroll
+            for(int j=0;j<=i;++j) triangle[lower(i,j)]=factors.q[lower(treeDofs+i,treeDofs+j)];
+            state[3+i]=rhs[treeDofs+i];
+        }
+        for(int i=0;i<3;++i) state[i]=x.v[treeDofs+3+i];
+        const auto u=checked<6,RMC_PYRAMID_LOADCOVECTOR,RMC_PYRAMID_LOADCOVECTOR_PREDICATES>(
+            loadValid,x.q+treeDofs+4,triangle,state);
+        for(int i=0;i<6;++i) {
+            rhs[treeDofs+i]=u[i];
+            dual.lambda[treeDofs+i]=u[i];
+        }
+    }
+    if(!__all_sync(mask,loadValid)) return false;
+    __syncwarp();
+{% endif %}
     solveDual<Storage>(factors.q,lane);
     for(int i=lane;i<n;i+=32) {
         dual.y[i]=rhs[i];
         const float bar=mul(dt,previous.v[i]);
-        if(i>=6) {
+        if(i>=treeDofs) rhs[i]=dual.lambda[i];
+        else if(i>=6) {
             const int64_t id=i-5;
             const float args[]={bar,rhs[i],x.q[i+1],x.v[i],x.u[i-6]};
             const auto pair=apply<2,RMC_PYRAMID_DUALDYNAMICS>(&id,args);

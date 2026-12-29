@@ -2,9 +2,10 @@
 // Copyright 2026 CogniPilot Foundation.
 
 //! Compare every possible box slot, including those missing in the reference.
-#![allow(unsafe_code)]
 
 mod carry_interval;
+pub(super) mod starts;
+pub(super) mod train;
 
 use clap::Parser;
 use rumoca_exec_cuda::{
@@ -24,16 +25,35 @@ const CONTACTS: usize = 64;
 
 #[derive(Parser)]
 struct Args {
-    cubin: PathBuf,
     reference: PathBuf,
     #[arg(long)]
     ordered: bool,
     #[arg(long, conflicts_with = "ordered")]
     compare_orders: bool,
+    #[arg(long)]
+    pullback: bool,
+    #[arg(long, requires = "pullback")]
+    finite_difference: bool,
+}
+
+fn status(driver: &CudaDriver, status: CUdeviceptr, n: usize) -> Result<()> {
+    let mut flags = vec![0; n * 4];
+    driver.copy_bytes_d2h(&mut flags, status)?;
+    for (i, &b) in flags.as_chunks::<4>().0.iter().enumerate() {
+        let code = i32::from_le_bytes(b);
+        if code != 0 {
+            return Err(format!("carry sample {i} failed with status {code}").into());
+        }
+    }
+    Ok(())
 }
 
 fn field(dir: &Path, name: &str, count: usize) -> Result<Vec<f32>> {
-    let bytes = fs::read(dir.join(format!("{name}.bin")))?;
+    floats(dir, &format!("{name}.bin"), count)
+}
+
+fn floats(dir: &Path, name: &str, count: usize) -> Result<Vec<f32>> {
+    let bytes = fs::read(dir.join(name))?;
     if bytes.len() != count * 4 {
         return Err(format!("incorrect {name} size").into());
     }
@@ -291,35 +311,42 @@ fn compare(data: &Capture, out: &[f32]) -> Result<()> {
     Ok(())
 }
 
-fn main() -> Result<()> {
-    let args = Args::parse();
+pub(super) fn run(
+    driver: &CudaDriver,
+    module: CUmodule,
+    args: impl Iterator<Item = std::ffi::OsString>,
+) -> Result<()> {
+    let args = Args::try_parse_from(std::iter::once("g1-carry".into()).chain(args))?;
+    if args.pullback && !(args.ordered || args.compare_orders) {
+        return Err("pullback requires ordered traversal".into());
+    }
     let capture = Capture::read(&args.reference)?;
     let reference = if args.compare_orders {
         carry_interval::contrast(&args.reference, &capture)?
     } else {
         capture
     };
-    let driver = CudaDriver::new()?;
-    driver.in_context(|| {
-        let module = driver.load_cubin(&args.cubin)?;
-        let witnesses = evaluate(
-            &driver,
-            module,
-            &reference,
-            args.ordered || args.compare_orders,
-        )?;
-        compare(&reference, &witnesses)?;
-        if !(args.ordered || args.compare_orders) {
-            println!("Contact geometry only. Capture with --also-ordered to check the dynamics.");
-            return Ok(());
-        }
-        let dir = if args.compare_orders {
-            args.reference.join("ordered")
-        } else {
-            args.reference.clone()
-        };
-        carry_interval::forward::verify(&driver, module, &reference, &dir)
-    })
+    let witnesses = evaluate(
+        driver,
+        module,
+        &reference,
+        args.ordered || args.compare_orders,
+    )?;
+    compare(&reference, &witnesses)?;
+    if !(args.ordered || args.compare_orders) {
+        println!("Contact geometry only. Capture with --also-ordered to check the dynamics.");
+        return Ok(());
+    }
+    let dir = if args.compare_orders {
+        args.reference.join("ordered")
+    } else {
+        args.reference.clone()
+    };
+    carry_interval::forward::verify(driver, module, &reference, &dir)?;
+    if args.pullback {
+        carry_interval::gradient::verify(driver, module, &reference, &dir, args.finite_difference)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

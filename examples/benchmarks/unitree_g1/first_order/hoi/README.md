@@ -137,8 +137,112 @@ binary32 at ticks 1 and 4, and all four solver counters at each tick.
 On the RTX 3090, the seed-0 checkpoint below gave zero differing bits in
 the first-tick diagnostic and in the compared state arrays for all 2,624
 held actions. All counters agreed. This tests forward dynamics on the
-ordered sample. It leaves the coupled action derivatives and complete
-training update to be verified separately.
+ordered sample.
+
+## Coupled gradients and eligible starts
+
+Use a fresh directory for the physics module with reverse differentiation.
+The command below uses the ordered companion to the same captured inputs.
+
+```sh
+cargo xtask verify cuda-g1-carry "$out/adjoint" "$out/held" \
+  --compiler "$RUMOCA" --msl "$MSL" --nvcc "$(command -v nvcc)" \
+  --pullback --finite-difference
+cargo xtask verify cuda-g1-hoi "$out/clip" --clips "$OMNIRETARGET_DIR" \
+  --compiler "$RUMOCA" --msl "$MSL" --nvcc "$(command -v nvcc)" \
+  --physics "$out/adjoint/carry.cubin"
+```
+
+The full and checkpointed reverse sweeps agreed bit for bit with the
+ordered reference on 593,024 binary32 values. That covers the 84 state and
+29 command derivatives for 2,624 samples at one and four ticks. The
+finite-difference diagnostics test accuracy separately. At a command
+perturbation of `2^-10` and four ticks, 361 samples retained the recorded
+contact and solver decisions on both sides. Among those samples the median
+scaled discrepancy was `7.60e-4` and the maximum was `0.485`. The scale
+divides the absolute difference by one plus the larger absolute slope.
+The outliers remain unresolved. Equality with the ordered implementation
+does not establish accuracy at contact transitions.
+
+The second command reads the original 395-frame clip in Rust, runs
+[the Modelica resampler](CarryMotion.mo) in binary64 and packs 657 frames
+of 43 coordinates and 41 velocities in binary32. Without `--physics` it
+stops after verifying this file. With the physics module,
+[the task](../../G1CarryTask.mo) labels 11 robot–box pairs per frame. The
+last two frames cannot be starts. The sampler accepts 261 frames directly.
+It probes 374 others at zero residual for four physics ticks, holding the
+box pose and velocity fixed while advancing both warm starts. It accepts
+284 of those original frames, for 545 eligible starts.
+
+The native command checks SHA-256 digests of the complete motion, contact
+labels and eligibility mask. The reference arrays come from the pinned
+NablaPO task. Pack `ref_qpos` and `ref_qvel` side by side per frame and
+`labels` in frame order as little-endian binary32. After
+`contact_start_frames()`, pack `valid` as one byte per frame. Both
+reference contact orders gave identical labels and masks on the 3090.
+The check uses no upstream simulator at runtime. These checks cover clip
+preparation and physics separately from end-to-end learning.
+
+## Policy inputs and task gradients
+
+A fresh `--capture-dynamics` run with `--also-ordered` also records the
+[external task reference](task_reference.py) alongside the ordered
+physics capture. Append `--compare "$out/held/ordered"` to the
+`cuda-g1-hoi` command above. The native checker verifies the input
+and reference digests. It advances the original states and warm starts
+through four substeps, reads contact forces from the final solver state
+and evaluates the generated Modelica functions on the GPU.
+
+Each of the 2,624 rows tests a single transition. The action is reconstructed
+from the held motor target and the previous action comes from the preceding
+row of that lane. The initial miss counter is zero. These inputs exercise the
+applied action, contact and goal features, but cannot recover an unclipped
+policy output. The 918 entries include the newest 93 proprioceptive values,
+786 goal inputs, 27 object features and 12 critic extras. The test checks
+the reward gradient and one seeded vector–Jacobian product per observation
+row. It does not exercise the actor history shift or update network weights.
+
+For the 11 signed distances, both implementations differentiate at the
+selected point on a capsule segment. NablaPO compares rounded distances
+during a ternary search. Rumoca brackets the minimum using the sign of
+the directional derivative. Very close distances can round to the same
+value at distinct points. The checker reports the raw binary32 discrepancy
+and flags peaks above `1e-5`. It requires the same `1e-5` absolute accuracy
+for three separate comparisons.
+
+- With the reference coordinates held fixed, check the gradient formula.
+- With the distance seeds set to zero, check the other features.
+- With independently selected points, compare the full gradient against
+  the reference with only the distance contribution recomputed in binary64.
+  The capture checks the latter against centered pelvis-height perturbations
+  of ±1 μm and stores the resulting contribution in binary32.
+
+Only the first diagnostic feeds reference contact coordinates to Rumoca.
+The independent check measures accuracy against the refined result. Passing
+it does not imply bitwise agreement with the upstream search or a proof of
+differentiability across changes in contact.
+
+On the RTX 3090 with the seed-0 checkpoint at update 600 and observation
+seed 134, force values and touch flags matched exactly. Peak absolute
+differences across the 2,624 rows were as follows.
+
+| Checked quantity | Peak absolute difference |
+| --- | ---: |
+| Reward terms, penalty, sum and termination flag | 2.98e-8 |
+| Reward gradient | 2.03e-7 |
+| Observation values | 1.07e-6 |
+| Observation gradient, independent searches in binary32 | 2.08e-4 |
+| Observation gradient, shared reference segment coordinates | 2.36e-6 |
+| Observation gradient, distance seeds zeroed | 1.43e-6 |
+| Rumoca observation gradient vs refined reference | 1.43e-6 |
+| NablaPO observation gradient vs refined reference | 2.08e-4 |
+| Refined distance gradient vs centered pelvis-height difference | 1.83e-8 |
+
+The raw independent comparison exceeded `1e-5`. The refined calculation
+promotes the pose, rates and distance evaluation while keeping the same
+input geometry. The centered difference checks one direction per row.
+This comparison concerns observation gradients, separate from the
+four-tick dynamics finite differences above.
 
 ## RTX 3090 pilot, 28 December 2026
 
@@ -177,6 +281,19 @@ and `1.02e-7` rad or less for the angle. The trial data comes from
 | Resolved training configuration | `8e140dc049c72a213f2cb3c1668d9edeef4956583be1bd60564073167827c3a5` |
 | Evaluation protocol | `66822979b8dee91664497fe9f86826240ba8fbabf197ac90d8d7198b427dfa42` |
 | Final EMA checkpoint | `1559aa9b7bb88c90f2e5873f60c1110e17c3dbd4f8e302b5af5d141365eee164` |
+
+## Follow-up work
+
+- [ ] Add an optional event-aware contact integrator alongside the fixed-tick
+  comparison. Keep the 20 ms control period. Bracket the first signed-gap
+  zero crossing within a physics substep, locate it, and advance the remainder
+  with the new contact mode. Differentiate the crossing time and propagate
+  the resulting saltation update through the reverse sweep. Check the
+  identity case when the vector field is continuous and there is no reset.
+  Test flight, touchdown and lift-off with centered differences, distinguish
+  grazing or simultaneous contacts, and track GPU divergence and cost.
+  See [Andersson and Goppert](https://doi.org/10.3384/ecp20799) and
+  [Kong et al.](https://arxiv.org/abs/2306.06862).
 
 ## Attribution
 

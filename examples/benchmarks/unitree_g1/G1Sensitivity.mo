@@ -2,7 +2,7 @@
 // Copyright 2026 CogniPilot Foundation.
 
 model G1Sensitivity "Implicit pullback of the G1 constrained tree at the accepted active set"
-  import D = RumPakStd.Entities.UnitreeG1.Data;
+  import D = HingeRig;
   import S = Rumoca.MultiBodyLie.HingeSensitivity;
   import O = Rumoca.MultiBodyLie.HingeObservations;
   import ContactAD = Rumoca.MultiBodyLie.CapsuleLoads;

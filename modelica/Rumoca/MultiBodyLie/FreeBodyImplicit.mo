@@ -74,4 +74,73 @@ package FreeBodyImplicit "Velocity derivative of the bias of a free body in mixe
       end for;
     end for;
   end systemMatrix;
+
+  function reducedCovector "Right hand side for the symmetric solve after a rank-three velocity correction"
+    input Real columns[6,3] "Unscaled R*K and C";
+    input Real lower[21] "Packed Cholesky factor before adding the velocity derivative";
+    input Real seed[6], mass, step;
+    output Real rhs[6];
+  protected
+    Real z[6,3], B[3,3], r[3], cofactors[3,3], inverse;
+  algorithm
+    // Z = Q0^(-1) (h G). Only the last three columns of G are nonzero.
+    z := cat(1,(-step*mass)*columns[1:3,:],step*columns[4:6,:]);
+    for j in 1:3 loop
+      for i in 1:6 loop
+        for k in 1:i-1 loop
+          z[i,j] := fma(-lower[div(i*(i-1),2)+k],z[k,j],z[i,j]);
+        end for;
+        z[i,j] := z[i,j]/lower[div(i*(i+1),2)];
+      end for;
+      for i in 6:-1:1 loop
+        for k in 6:-1:i+1 loop
+          z[i,j] := fma(-lower[div(k*(k-1),2)+i],z[k,j],z[i,j]);
+        end for;
+        z[i,j] := z[i,j]/lower[div(i*(i+1),2)];
+      end for;
+    end for;
+    // Solve (I + Z)' rhs = seed on the angular block. The product
+    // Q0^(-1) rhs is the covector of the full nonsymmetric system.
+    B := identity(3)+transpose(z[4:6,:]);
+    for j in 1:3 loop
+      r[j] := seed[j+3]-R.dot3(z[1:3,j],seed[1:3]);
+    end for;
+    cofactors[1,:] := R.vectorProduct(B[2,:],B[3,:]);
+    cofactors[2,:] := R.vectorProduct(B[3,:],B[1,:]);
+    cofactors[3,:] := R.vectorProduct(B[1,:],B[2,:]);
+    inverse := 1/R.dot3(B[1,:],cofactors[1,:]);
+    rhs[1:3] := seed[1:3];
+    for i in 1:3 loop
+      rhs[i+3] := R.dot3(r,cofactors[:,i])*inverse;
+    end for;
+  end reducedCovector;
+
+  function gyroLoad "Derivative of -h y' G a in local rotation and angular velocity coordinates"
+    input Real omega[3], mass, center[3], inertia[3,3], step;
+    input Real directions[9] "Advanced angular acceleration, body-frame linear and angular covectors";
+    output Real load[6];
+  protected
+    Real ka[3], a[3], u[3], y[3], columns[6,3], axis[3], g;
+  algorithm
+    a := directions[1:3];
+    u := directions[4:6];
+    y := directions[7:9];
+    // Both K and C are linear in the angular velocity, so these three
+    // directional evaluations give the exact derivatives at every spin.
+    for k in 1:3 loop
+      axis := zeros(3);
+      axis[k] := 1.0;
+      columns := velocityColumns(identity(3),axis,mass,center,inertia);
+      g := 0.0;
+      for i in 1:3 loop
+        g := g+fma(-mass*u[i],R.dot3(columns[i,:],a),y[i]*R.dot3(columns[3+i,:],a));
+      end for;
+      load[3+k] := -step*g;
+    end for;
+    columns := velocityColumns(identity(3),omega,mass,center,inertia);
+    for i in 1:3 loop
+      ka[i] := R.dot3(columns[i,:],a);
+    end for;
+    load[1:3] := step*mass*R.vectorProduct(ka,u);
+  end gyroLoad;
 end FreeBodyImplicit;

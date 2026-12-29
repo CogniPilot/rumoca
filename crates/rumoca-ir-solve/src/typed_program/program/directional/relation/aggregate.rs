@@ -93,6 +93,7 @@ impl<'program> TypedProgramBuilder<'program> {
             source.primal,
             &ty,
             source.provenance,
+            false,
         )
     }
 
@@ -115,6 +116,7 @@ impl<'program> TypedProgramBuilder<'program> {
             source.primal,
             &ty,
             source.provenance,
+            false,
         )
     }
 }

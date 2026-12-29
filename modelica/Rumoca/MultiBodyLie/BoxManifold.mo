@@ -10,6 +10,8 @@ package BoxManifold "Contact witnesses on oriented boxes"
   import K = Rumoca.MultiBodyLie.FusedKinematics;
   import M = Rumoca.MultiBodyLie.CapsuleManifold;
   import H = Rumoca.MultiBodyLie.HingeSteps;
+  import Rigid = Rumoca.MultiBodyLie.RootFrame;
+  import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
   import rotation = Rumoca.LieGroups.SO3.Quat.to_DCM;
 
   function appendBody "Interleave the floor and a free body's contacts by first body"
@@ -68,6 +70,20 @@ package BoxManifold "Contact witnesses on oriented boxes"
       {0,0,1},{0,1,0},{-1,0,0},{point[3]});
   end floorWitness;
 
+  function cornerLoad "Tangent-space load at a corner of the accepted horizontal plane contact"
+    input Real box[10];
+    input Integer slot;
+    input Real seed[13];
+    output Real load[6] "Force and moment about the center of the box";
+  protected
+    Real delta[3];
+  algorithm
+    delta := K.rotate(box[4:7],cornerSigns(slot).*box[8:10]);
+    load[1:3] := seed[1:3];
+    load[3] := seed[3]+fma(-0.5,seed[3],seed[13]);
+    load[4:6] := Rigid.vectorProduct(delta,load[1:3]);
+  end cornerLoad;
+
   function inside "Inward normal of the nearest face, preferring the negative face on ties"
     input Real c[3], half[3];
     output Real normal[3], depth;
@@ -88,16 +104,16 @@ package BoxManifold "Contact witnesses on oriented boxes"
     end for;
   end inside;
 
-  function sphereWitness "World-space normal from the sphere toward the box"
-    input Real center[3], radius, box[10];
-    output Real witness[13] "Point, normal, tangents and signed gap";
+  function sphereSurface "Position, inward normal and gap before the friction frame"
+    input Real center[3], radius, origin[3], half[3], R[3,3];
+    output Real surface[7];
   protected
-    Real R[3,3], c[3], half[3], closest[3], delta[3], d, depth;
-    Real point[3], normal[3], gap, basis[3,3];
+    Real c[3], closest[3], delta[3], d, depth;
+    Real point[3], normal[3], gap;
   algorithm
-    R := rotation(box[4:7]);
-    half := box[8:10];
-    c := transpose(R)*(center-box[1:3]);
+    // Use world vectors as rows on entry and local vectors as columns on
+    // exit. The operand order also fixes which tangent product rounds first.
+    c := (center-origin)*R;
     closest := {max(-half[i],min(half[i],c[i])) for i in 1:3};
     delta := closest-c;
     d := sqrt(delta*delta);
@@ -110,8 +126,18 @@ package BoxManifold "Contact witnesses on oriented boxes"
       point := 0.5*(closest+c+normal*radius);
       gap := d-radius;
     end if;
-    basis := M.frame(R*normal);
-    witness := cat(1,box[1:3]+R*point,basis[1,:],basis[2,:],basis[3,:],{gap});
+    surface := cat(1,origin+R*point,R*normal,{gap});
+  end sphereSurface;
+
+  function sphereWitness "World-space normal from the sphere toward the box"
+    input Real center[3], radius, box[10];
+    output Real witness[13] "Point, normal, tangents and signed gap";
+  protected
+    Real surface[7], basis[3,3];
+  algorithm
+    surface := sphereSurface(center,radius,box[1:3],box[8:10],rotation(box[4:7]));
+    basis := M.frame(surface[4:6]);
+    witness := cat(1,surface[1:3],basis[1,:],basis[2,:],basis[3,:],{surface[7]});
   end sphereWitness;
 
   function ratio "Parallel-axis convention used consistently by both witnesses"
@@ -144,8 +170,8 @@ package BoxManifold "Contact witnesses on oriented boxes"
     bound := 0;
     if abs(det) >= 1e-15 then
       invDet := 1/det;
-      along := (c*u-b*v)*invDet;
-      segment := (a*v-b*u)*invDet;
+      along := (c*u-v*b)*invDet;
+      segment := (a*v-u*b)*invDet;
       if abs(along) > 1 then
         bound := if along > 1 then 1 else -1;
         along := bound;
@@ -178,7 +204,7 @@ package BoxManifold "Contact witnesses on oriented boxes"
       if i <> face then
         inv := ratio(-first,ha[i]);
         for side in 1:2 loop
-          du := ((3-2*side)*half[i]-tip[i])*inv;
+          du := inv*((3-2*side)*half[i]-tip[i]);
           if du > 0 and du < shift then
             shift := du;
           end if;
@@ -301,29 +327,92 @@ package BoxManifold "Contact witnesses on oriented boxes"
     parameters := {first,if shift > -3 then first+shift else -4.0};
   end segments;
 
+  function placement "World center, three rotated axes, then half extents"
+    input Real box[10];
+    output Real frame[15];
+  protected
+    Real R[3,3];
+  algorithm
+    R := rotation(box[4:7]);
+    frame := cat(1,box[1:3],R[:,1],R[:,2],R[:,3],box[8:10]);
+  end placement;
+
+  function capsuleSurfaces "Two candidate points, normals and gaps. An unavailable slot has zero gap"
+    input Real capsule[8], frame[15];
+    output Real points[14];
+  protected
+    Real R[3,3], pos[3], axis[3], shaft[3], u[2], center[3];
+  algorithm
+    points := zeros(14);
+    R := transpose({frame[4:6],frame[7:9],frame[10:12]});
+    pos := (capsule[1:3]-frame[1:3])*R;
+    axis := capsule[4:6]*R;
+    shaft := axis*capsule[7];
+    u := if capsule[7] == 0 then {0.0,-4.0} else segments(pos,axis,capsule[7],frame[13:15]);
+    for i in 1:2 loop
+      if u[i] > -3 then
+        center := if capsule[7] == 0 then capsule[1:3] else frame[1:3]+R*(pos+u[i]*shaft);
+        points[7*i-6:7*i] := sphereSurface(center,capsule[8],frame[1:3],frame[13:15],R);
+      end if;
+    end for;
+  end capsuleSurfaces;
+
   function capsulePoints "Two witness rows, each ending with the one-based active slot or zero"
     input Real capsule[8] "World center, unit shaft, half length, radius";
     input Real box[10];
     output Real result[28];
   protected
-    Real R[3,3], pos[3], axis[3], shaft[3], u[2], center[3], witness[13];
+    Real points[14], surface[7], basis[3,3];
   algorithm
     result := zeros(28);
-    R := rotation(box[4:7]);
-    pos := transpose(R)*(capsule[1:3]-box[1:3]);
-    axis := transpose(R)*capsule[4:6];
-    shaft := axis*capsule[7];
-    u := if capsule[7] == 0 then {0.0,-4.0} else segments(pos,axis,capsule[7],box[8:10]);
+    points := capsuleSurfaces(capsule,placement(box));
     for i in 1:2 loop
-      if u[i] > -3 then
-        center := if capsule[7] == 0 then capsule[1:3] else box[1:3]+R*(pos+shaft*u[i]);
-        witness := sphereWitness(center,capsule[8],box);
-        if witness[13] < 0 then
-          result[14*i-13:14*i] := cat(1,witness,{1.0*i});
-        end if;
+      surface := points[7*i-6:7*i];
+      if surface[7]<0 then
+        basis := M.frame(surface[4:6]);
+        result[14*i-13:14*i] := cat(1,surface[1:3],basis[1,:],basis[2,:],basis[3,:],{surface[7],1.0*i});
       end if;
     end for;
   end capsulePoints;
+
+  function poseDirection "Two rigid poses supply twelve independent world-frame directions"
+    input Real capsule[8], frame[15];
+    input Integer column "Zero-based translation and rotation components, capsule first";
+    output Real direction[23] "Tangents of capsule and frame, with sizes held constant";
+  protected
+    Real axis[3];
+  algorithm
+    direction := zeros(23);
+    axis := {if mod(column,3)==i-1 then 1.0 else 0.0 for i in 1:3};
+    if column<3 then
+      direction[1:3] := axis;
+    elseif column<6 then
+      direction[4:6] := Rigid.vectorProduct(axis,capsule[4:6]);
+    elseif column<9 then
+      direction[9:11] := axis;
+    else
+      for j in 1:3 loop
+        direction[9+3*j:11+3*j] := Rigid.vectorProduct(axis,frame[1+3*j:3+3*j]);
+      end for;
+    end if;
+  end poseDirection;
+
+  function surfaceSeed "Compose the friction-frame pullback with point, normal and separation"
+    input Real geometry[13], seed[13];
+    output Real value[7];
+  algorithm
+    value := cat(1,seed[1:3],Rumoca.MultiBodyLie.CapsuleLoads.frameLoad(geometry[4:12],seed[4:12]),{seed[13]});
+  end surfaceSeed;
+
+  function surfaceWork "Virtual work of one contact direction"
+    input Real seed[7], direction[7];
+    output Real value[1];
+  algorithm
+    value[1] := fma(seed[7],direction[7],fma(seed[1],direction[1],seed[4]*direction[4]));
+    for i in 2:3 loop
+      value[1] := value[1]+fma(seed[i],direction[i],seed[i+3]*direction[i+3]);
+    end for;
+  end surfaceWork;
 
   function collect "Expand a body-ordered pair table into an active contact prefix"
     input Integer capacity, body[:], table[:,3];

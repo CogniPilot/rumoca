@@ -4709,6 +4709,7 @@ dependencies = [
  "anyhow",
  "clap",
  "glam 0.33.12",
+ "nalgebra",
  "roxmltree",
  "rumoca-core",
  "rumoca-import-robot",

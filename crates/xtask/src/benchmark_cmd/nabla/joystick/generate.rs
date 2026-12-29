@@ -4,6 +4,7 @@
 //! Compile the same library functions for replay indexing and target verification.
 
 use super::checked;
+use crate::benchmark_cmd::host_operator;
 use anyhow::Result;
 use std::{
     fs,
@@ -27,9 +28,7 @@ impl Program {
     fn compile(&self, compiler: &Path, stage: &Path) -> Result<Command> {
         let root = crate::repo_root();
         let src = stage.join("src");
-        let target = stage.join("target");
         fs::create_dir(&src)?;
-        fs::create_dir(&target)?;
         let library = format!("{}.mo", self.library);
         let entry = format!("{}.mo", self.model);
         fs::copy(
@@ -39,47 +38,14 @@ impl Program {
         )?;
         fs::copy(fixtures().join(&entry), src.join(&entry))?;
 
-        let functions = root.join("examples/benchmarks/compute_identification/functions");
-        fs::copy(functions.join("target.toml"), target.join("target.toml"))?;
-        let template = self.template.map_or_else(
-            || functions.join("model_ode.rs.jinja"),
-            |name| fixtures().join(name),
-        );
-        fs::copy(template, target.join("model_ode.rs.jinja"))?;
-        let owners = "typed_owners.rs.jinja";
-        fs::copy(
-            root.join("crates/rumoca-phase-codegen/src/templates/rust-ode")
-                .join(owners),
-            target.join(owners),
-        )?;
-        let name = format!("Rumoca.ReinforcementLearning.{}", self.model);
-        checked(
-            Command::new(compiler)
-                .arg("compile")
-                .arg(src.join(entry))
-                .arg("--source-root")
-                .arg(&src)
-                .args(["--model", &name, "--target"])
-                .arg(target)
-                .arg("--output")
-                .arg(stage),
-        )?;
-        fs::rename(
-            stage.join(format!("{}_ode.rs", name.replace('.', "_"))),
-            stage.join(format!("{}.rs", self.module)),
-        )?;
-        let program = format!("{}.rs", self.harness);
-        fs::copy(fixtures().join(&program), stage.join(&program))?;
-        checked(Command::new("rustc").current_dir(stage).args([
-            "--edition=2024",
-            "-O",
-            &program,
-            "-o",
-            self.harness,
-        ]))?;
-        let mut command = Command::new(stage.join(self.harness));
-        command.current_dir(stage);
-        Ok(command)
+        host_operator::Program {
+            fixture: &fixtures(),
+            model: &format!("Rumoca.ReinforcementLearning.{}", self.model),
+            module: self.module,
+            harness: self.harness,
+            template: self.template,
+        }
+        .compile(&root, compiler, stage)
     }
 }
 

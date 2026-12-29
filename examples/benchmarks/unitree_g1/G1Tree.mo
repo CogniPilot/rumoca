@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
-  import D = RumPakStd.Entities.UnitreeG1.Data;
+  import D = HingeRig;
   import C = RumPakStd.Entities.UnitreeG1.Contacts;
   import K = Rumoca.MultiBodyLie.FusedKinematics;
   import H = Rumoca.MultiBodyLie.HingeSteps;

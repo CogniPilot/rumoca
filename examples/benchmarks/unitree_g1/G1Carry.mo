@@ -7,9 +7,11 @@ model G1Carry "G1 and the free 2 kg cuboid from the contact-start task"
   import H = Rumoca.MultiBodyLie.HingeSteps;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
   import Load = G1CarryData;
+  import Gyro = Rumoca.MultiBodyLie.FreeBodyImplicit;
+  import Loads = Rumoca.MultiBodyLie.HingeLoads;
   import Box = Rumoca.MultiBodyLie.BoxManifold;
-  import Rig = RumPakStd.Entities.UnitreeG1.Data;
-  extends G1Tree(redeclare package Scene = G1CarryData);
+  import Rig = HingeRig;
+  extends G1Sensitivity(redeclare package Scene = G1CarryData);
 
   final parameter Integer sceneTable[536,3] = Box.appendBody(Rig.body,Rig.pair);
 
@@ -135,18 +137,54 @@ model G1Carry "G1 and the free 2 kg cuboid from the contact-start task"
       orientation,rotation[1,:,:],axis,loadStart,loadRotation,q[8:36],v,friction);
   end assembleScene;
 
-  function loadRate "Implicit gyroscopic update of the unconstrained free joint"
-    input Real orientation[4], omega[3], lower[21], momentum[6];
-    output Real result[6];
+  function loadRotation "Normalized frame of the independent free body"
+    input Real orientation[4];
+    output Real rotation[3,3];
   protected
-    Real axes[9], rotation[3,3], A[6,6];
-    Boolean accepted;
+    Real axes[9];
   algorithm
     axes := baseAxes(orientation*DeviceRounding.inverseNorm(orientation));
     for j in 1:3 loop
       rotation[:,j] := axes[3*j-2:3*j];
     end for;
-    A := Rumoca.MultiBodyLie.FreeBodyImplicit.systemMatrix(rotation,omega,lower,
+  end loadRotation;
+
+  function loadCovector "Correction before the symmetric implicit adjoint solve"
+    input Real orientation[4], lower[21], state[9] "Angular velocity and implicit seed";
+    output Real rhs[6];
+  protected
+    Real columns[6,3];
+  algorithm
+    columns := Gyro.velocityColumns(loadRotation(orientation),state[1:3],Load.payload,Load.center,Load.centralInertia);
+    rhs := Gyro.reducedCovector(columns,lower,state[4:9],Load.payload,Rig.stepSize);
+  end loadCovector;
+
+  function loadRoot "Compose contact, inertial and implicit gyroscopic loads in tangent space"
+    input Real state[34], forces[34], orientation[4], omega[3], angular[6], y[6], rate[6];
+    output Real gradient[13];
+  protected
+    Real rotation[3,3], linear[3], load[6], advanced[3], moment[3];
+  algorithm
+    rotation := loadRotation(orientation);
+    for k in 1:3 loop
+      linear[k] := R.dot3(rotation[:,k],y[1:3]);
+    end for;
+    advanced := angular[1:3]-(angular[1:3]-angular[4:6]);
+    load := Gyro.gyroLoad(omega,Load.payload,Load.center,Load.centralInertia,Rig.stepSize,
+      cat(1,advanced,linear,y[4:6]));
+    moment := Loads.rootMoment(state,forces)+load[1:3];
+    gradient := cat(1,forces[1:3],2*K.product(orientation,cat(1,{0.0},moment)),rate[1:3],
+      (rate[4:6]+R.inverseRotate(state[4:7],forces[8:10]))+load[4:6]);
+  end loadRoot;
+
+  function loadRate "Implicit gyroscopic update of the unconstrained free joint"
+    input Real orientation[4], omega[3], lower[21], momentum[6];
+    output Real result[6];
+  protected
+    Real A[6,6];
+    Boolean accepted;
+  algorithm
+    A := Gyro.systemMatrix(loadRotation(orientation),omega,lower,
       Load.payload,Load.center,Load.centralInertia,Rig.stepSize);
     (result,accepted) := Rumoca.LinearAlgebra.solveVector(A,momentum);
     assert(accepted, "Singular free-body implicit dynamics");
@@ -207,13 +245,23 @@ model G1Carry "G1 and the free 2 kg cuboid from the contact-start task"
   input Real vScene[41] = zeros(41), wScene[41] = zeros(41);
   input Real lowerSample[21] = ones(21);
   output Real stateScene[129], materialResult[2], loadRateResult[6];
-  output Real boxPoseResult[12];
+  output Real boxPoseResult[12], loadCovectorResult[6], loadRootResult[13], cornerLoads[6];
   output Real cornerResult[13];
-  output Real boxResult[28];
+  output Real boxResult[28], frameResult[15], surfacesResult[14];
+  output Real poseResult[23], surfaceSeedResult[7], surfaceWorkResult[1];
 equation
   when tick then
     stateScene = sceneStep(sample(qScene),sample(vScene),sample(wScene),sample(u),sample(friction),sample(torsoOffset));
     loadRateResult = loadRate(sample(qScene[40:43]),sample(vScene[39:41]),sample(lowerSample),sample(wScene[36:41]));
+    loadCovectorResult = loadCovector(sample(qScene[40:43]),sample(lowerSample),sample(wScene[33:41]));
+    loadRootResult = loadRoot(sample(bodyState),sample(vScene[1:34]),sample(qScene[40:43]),
+      sample(vScene[39:41]),sample(wScene[36:41]),sample(wScene[1:6]),sample(wScene[7:12]));
+    cornerLoads = Box.cornerLoad(sample(sampleValues[1:10]),sample(index),sample(wScene[1:13]));
+    frameResult = Box.placement(sample(qScene[1:10]));
+    surfacesResult = Box.capsuleSurfaces(sample(vScene[1:8]),sample(qScene[1:15]));
+    poseResult = Box.poseDirection(sample(vScene[1:8]),sample(qScene[1:15]),sample(index));
+    surfaceSeedResult = Box.surfaceSeed(sample(qScene[1:13]),sample(vScene[1:13]));
+    surfaceWorkResult = Box.surfaceWork(sample(qScene[1:7]),sample(vScene[1:7]));
     materialResult = sceneMaterial(sample(index),sample(plane),sample(friction));
     boxPoseResult = boxPose(sample(sampleValues[1:7]));
     cornerResult = Box.floorWitness(sample(sampleValues[1:10]),sample(index));

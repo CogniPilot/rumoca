@@ -274,10 +274,10 @@ impl Window<'_> {
                 slot: slots + Ptr::try_from(table.len())?,
                 input: base + Ptr::try_from(layout.input)?,
                 output: base + Ptr::try_from(layout.output)?,
-                observation: Observation {
+                observation: Some(Observation {
                     value: base + Ptr::try_from(layout.motion)?,
                     ..observation
-                },
+                }),
                 status: base + Ptr::try_from(layout.status)?,
             });
             table.extend_from_slice(&base.to_le_bytes());

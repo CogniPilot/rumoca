@@ -62,7 +62,7 @@ __device__ __forceinline__ int collectOrdered(Manifold<capacity>& m,int begin,
     Vector<13> point={};
     if(floorPair && lane<8) {
         const int64_t slot=lane;
-        point=apply<13,RMC_PYRAMID_FLOORWITNESS>(m.box,&slot);
+        point=apply<13,RMC_PYRAMID_BOXCORNER>(m.box,&slot);
     }
     const unsigned corners=__ballot_sync(mask,point[12]<0);
     int end=begin+__popc(first)+__popc(second)+__popc(corners);

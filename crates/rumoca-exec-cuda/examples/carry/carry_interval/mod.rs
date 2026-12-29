@@ -3,6 +3,8 @@
 
 //! Report numerical sensitivity to ordering on identical captured intervals.
 pub(super) mod forward;
+pub(super) mod gradient;
+pub(super) mod task;
 
 use super::{CONTACTS, Capture, N, Path, Result, compare_scene, field};
 use std::ops::Range;

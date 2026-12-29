@@ -32,6 +32,30 @@ package Adam "Coordinate operators for adaptive moment estimation"
     updated := {value - rate*(m/correction[1])/(sqrt(v/correction[2])+epsilon),m,v};
   end advance;
 
+  function lookAhead "Bias corrected Nesterov direction for a first moment"
+    input Real m;
+    input Real g;
+    input Real beta;
+    input Real correctionsPair[2] "Bias correction at this and the following step";
+    output Real direction[2] "New moment and extrapolated direction";
+  algorithm
+    direction[1] := beta*m+(1-beta)*g;
+    direction[2] := beta*(direction[1]/correctionsPair[2])+(1-beta)*(g/correctionsPair[1]);
+  end lookAhead;
+
+  function nesterov "Nesterov Adam update of a scalar parameter"
+    input Real coordinate[4] "Parameter, clipped gradient and two moments";
+    input Real hyper[4] "Step size, first and second decay rates and epsilon";
+    input Real correction[3] "Two current correction denominators and next first correction";
+    output Real updated[3];
+  protected
+    Real m[2], v;
+  algorithm
+    m := lookAhead(coordinate[3],coordinate[2],hyper[2],{correction[1],correction[3]});
+    v := hyper[3]*coordinate[4]+(1-hyper[3])*coordinate[2]^2;
+    updated := {coordinate[1]-hyper[1]*m[2]/(sqrt(v/correction[2])+hyper[4]),m[1],v};
+  end nesterov;
+
   annotation(Documentation(info="<html><p>Compute the corrections once per step and use
 the same values for every parameter. Both decay rates must lie in [0,1),
 and epsilon must be positive. See Kingma and Ba, <a href=\"https://arxiv.org/abs/1412.6980\">

@@ -1,0 +1,152 @@
+{# SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 CogniPilot Foundation #}
+extern "C" __global__ void carry_reference(const float* motion, float* rows, float* goals, int* status, unsigned n) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const unsigned next = i+1 < n ? i+1 : i;
+    const void* inputs[] = {motion+84*i, motion+84*next+7};
+    void* outputs[] = {rows+52*i};
+    int rc = RMC_HOI_START(inputs, outputs, nullptr);
+    void* features[] = {goals+68*i};
+    if (!rc) rc = RMC_HOI_GOAL(inputs, features, nullptr);
+    status[i] = rc;
+}
+
+extern "C" __global__ void carry_admit(const float* original, const float* last,
+                                      const float* witnesses, float* result,
+                                      int* status, unsigned n) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    // Skip the eight box-floor corners. Unoccupied capsule slots have zero gap.
+    float gaps[66];
+    for (int j=0; j<66; ++j) gaps[j] = witnesses[(74*i+8+j)*14+12];
+    const void* inputs[] = {original+35*i, last+170*i+43, gaps};
+    void* outputs[] = {result+3*i};
+    status[i] = RMC_HOI_ADMIT(inputs, outputs, nullptr);
+}
+
+extern "C" __global__ void carry_loads(const float* rows, float* loads, int* status, unsigned n) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const void* in[] = {rows+320*i};
+    void* out[] = {loads+13*i};
+    status[i] = RMC_HOI_FORCES(in, out, nullptr);
+}
+
+// Compare the reward and its VJP in the post-step state, previous action and policy action.
+// Each replay row contains a reference index and two 29-element actions.
+extern "C" __global__ void carry_score(const float* state, const float* history,
+                                      const float* motion, const float* labels,
+                                      float* terms, float* gradient, int* status, unsigned n) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const float* x = state+170*i;
+    const float* previous = history+59*i+1;
+    const float* action = previous+29;
+    const unsigned f = (unsigned)history[59*i];
+    const float* ref = motion+84*f;
+    float* g = gradient+142*i;
+    float links[390], target[390], motor[58], features[52], contact[22];
+    const void* pose_in[] = {x};
+    void* pose_out[] = {links};
+    int rc = RMC_HOI_BODIES(pose_in, pose_out, nullptr);
+    const void* ref_in[] = {ref};
+    void* ref_out[] = {target};
+    if (!rc) rc = RMC_HOI_BODIES(ref_in, ref_out, nullptr);
+    const void* command_in[] = {action, ref+7};
+    void* command_out[] = {motor};
+    if (!rc) rc = RMC_HOI_CONTROL(command_in, command_out, nullptr);
+    const void* start_in[] = {x, ref+7};
+    void* start_out[] = {features};
+    if (!rc) rc = RMC_HOI_START(start_in, start_out, nullptr);
+    if (rc) { status[i]=rc; return; }
+    for (int k=0; k<11; ++k) {
+        contact[k] = features[11+k];
+        contact[11+k] = labels[11*f+k];
+    }
+    float seed[14]={}, dx[84], ds[390], dm[58]={};
+    seed[12] = 1;
+    const void* cost_in[] = {x, links, previous, motor+29, ref, target, contact, seed};
+    void* cost_out[] = {terms+14*i, dx, ds, g+84, dm+29, nullptr, nullptr, nullptr};
+    rc = RMC_HOI_COST_VJP(cost_in, cost_out, nullptr);
+    const void* raise_in[] = {x, links, ds, dx};
+    void* raise_out[] = {g};
+    if (!rc) rc = RMC_HOI_RAISE(raise_in, raise_out, nullptr);
+    const void* control_in[] = {action, ref+7, dm};
+    void* control_out[] = {nullptr, g+113, nullptr};
+    if (!rc) rc = RMC_HOI_CONTROL_VJP(control_in, control_out, nullptr);
+    status[i] = rc;
+}
+
+// The observed row has one new proprioceptive frame, the goal, the object
+// features and critic extras. Reference-only entries carry no state derivatives.
+extern "C" __global__ void carry_features(
+        const float* state, const float* history, const float* motion,
+        const float* labels, const float* goals, const float* loads,
+        const float* cotangent, const float* fixed, float* values, float* gradient,
+        int* status, unsigned n) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const float* x = state+170*i;
+    const float* action = history+59*i+30;
+    const unsigned f = (unsigned)history[59*i];
+    const float* ref = motion+84*f;
+    const float* w = cotangent+918*i;
+    float* out = values+918*i;
+    float* g = gradient+142*i;
+    float links[390], target[390], motor[58], markers[11], gaps[11];
+    const void* pose_in[] = {x};
+    void* pose_out[] = {links};
+    int rc = RMC_HOI_BODIES(pose_in, pose_out, nullptr);
+    const void* ref_in[] = {ref};
+    void* ref_out[] = {target};
+    if (!rc) rc = RMC_HOI_BODIES(ref_in, ref_out, nullptr);
+    const void* command_in[] = {action, ref+7};
+    void* command_out[] = {motor};
+    if (!rc) rc = RMC_HOI_CONTROL(command_in, command_out, nullptr);
+    const void* geometry[] = {x+36, links, markers};
+    void* location[] = {markers};
+    // Only the derivative-isolation replay supplies reference coordinates.
+    if (fixed) {
+        for (int j=0;j<11;++j) markers[j] = fixed[11*i+j];
+    } else if (!rc) {
+        rc = RMC_HOI_LOCATE(geometry, location, nullptr);
+    }
+    void* gap_out[] = {gaps};
+    if (!rc) rc = RMC_HOI_GAPS(geometry, gap_out, nullptr);
+    if (rc) { status[i]=rc; return; }
+
+    float frame[7], objects[35], feedback[24], seed[183], features[183];
+    for (int j=0;j<4;++j) frame[j] = target[15*13+3+j];
+    frame[4]=ref[2]; frame[5]=f; frame[6]=0;
+    for (int j=0;j<11;++j) feedback[j]=labels[11*f+j];
+    for (int j=0;j<13;++j) feedback[11+j]=loads[13*i+j];
+    const unsigned offsets[] = {0,2,4,8,16};
+    for (int j=0;j<5;++j) {
+        const unsigned future = min(f+offsets[j],656u);
+        for (int k=0;k<7;++k) objects[7*j+k]=motion[84*future+36+k];
+        for (int k=0;k<11;++k) out[824+11*j+k]=labels[11*future+k];
+    }
+    for (int j=0;j<10;++j) {
+        const unsigned future = min(f+j,656u);
+        for (int k=0;k<68;++k) out[93+68*j+k]=goals[68*future+k];
+    }
+    for (int j=0;j<183;++j) seed[j] = w[j<93 ? j : j<144 ? j+680 : j+735];
+    float dx[84], ds[390], dm[58]={}, dg[11], dq[7], dl[390];
+    const void* obs_in[] = {x, links, motor+29, objects, frame, gaps, feedback, seed};
+    void* obs_out[] = {features, dx, ds, dm+29, nullptr, nullptr, dg, nullptr};
+    rc = RMC_HOI_OBS_VJP(obs_in, obs_out, nullptr);
+    if (rc) { status[i]=rc; return; }
+    for (int j=0;j<183;++j) out[j<93 ? j : j<144 ? j+680 : j+735] = features[j];
+    const void* gap_in[] = {x+36, links, markers, dg};
+    void* gap_bar[] = {nullptr, dq, dl, nullptr};
+    rc = RMC_HOI_GAPS_VJP(gap_in, gap_bar, nullptr);
+    const void* join_in[] = {x, links, dx, ds, dq, dl};
+    void* join_out[] = {g};
+    if (!rc) rc = RMC_HOI_JOIN(join_in, join_out, nullptr);
+    const void* control_in[] = {action, ref+7, dm};
+    void* control_out[] = {nullptr, g+113, nullptr};
+    if (!rc) rc = RMC_HOI_CONTROL_VJP(control_in, control_out, nullptr);
+    for (int j=0;j<29;++j) g[84+j] = 0;
+    status[i] = rc;
+}

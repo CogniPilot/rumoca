@@ -88,7 +88,7 @@ impl Interval<'_> {
             let frame = self.frames.last().ok_or("empty interval")?;
             let output = saved.map_or(frame.z, |c| c.output);
             let motion = saved
-                .map(|c| c.observation)
+                .and_then(|c| c.observation)
                 .or(self.observation)
                 .ok_or("missing motion")?;
             launches.push(ports.finish(output, &motion, self.seed, status, reverse));

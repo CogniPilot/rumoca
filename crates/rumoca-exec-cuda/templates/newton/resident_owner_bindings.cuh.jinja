@@ -58,6 +58,13 @@
     {%- set resident.pullback_names = resident.pullback_names + [name] %}
 // {{ name }} VJP uses {{ reverse.ad_mode }} mode, {{ reverse.ad_sweeps }} seed direction(s).
 #define {{ prefix }}_{{ name }}_VJP rumoca_pure_reverse_{{ owner.id }}
+    {%- if name in directional_operators|default([]) %}
+      {%- if reverse.ad_mode != "forward" or owner.id not in reverse.directions|map(attribute="id")|list or predicates
+          or result_count != 1 or kind != "real" or kinds|reject("equalto", "real")|list|length %}
+        {{ fail("A directional binding requires a checked all-Real column sweep for " ~ name) }}
+      {%- endif %}
+#define {{ prefix }}_{{ name }}_JVP rumoca_pure_vjp_directional_{{ owner.id }}
+    {%- endif %}
   {%- endif %}
   {%- if predicates %}
 #define {{ prefix }}_{{ name }}_PREDICATES {{ owner.outputs|length - result_count }}

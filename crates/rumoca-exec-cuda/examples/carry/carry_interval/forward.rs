@@ -4,8 +4,8 @@
 //! One action held for four physics ticks, with an independent first-tick tape check.
 use super::{Capture, ErrorNorm, N, Path, Result, field};
 use rumoca_exec_cuda::{
-    CUmodule, CUstream, CudaDriver, CudaKernelArgument as Arg, CudaKernelStage, CudaStagePair,
-    StagePairBuffers,
+    CUdeviceptr, CUmodule, CUstream, CudaDriver, CudaKernelArgument as Arg, CudaKernelStage,
+    CudaStagePair, StagePairBuffers,
 };
 
 const STATE: usize = 129;
@@ -28,7 +28,7 @@ fn factors(
     let graph = unsafe { pair.build(driver, N as u32, &one)? };
     unsafe { graph.enqueue(CUstream::null())? };
     driver.synchronize()?;
-    check_status(driver, buffers)?;
+    check_status(driver, buffers.status)?;
     let out = driver.alloc::<f32>(N * WIDTH)?;
     let stage = CudaKernelStage {
         function: driver.get_function(module, "scene_factors")?,
@@ -82,16 +82,8 @@ fn factors(
     Ok(())
 }
 
-fn check_status(driver: &CudaDriver, buffers: &StagePairBuffers<'_>) -> Result<()> {
-    let mut flags = vec![0; N * 4];
-    driver.copy_bytes_d2h(&mut flags, buffers.status)?;
-    for (i, &b) in flags.as_chunks::<4>().0.iter().enumerate() {
-        let code = i32::from_le_bytes(b);
-        if code != 0 {
-            return Err(format!("carry sample {i} failed with status {code}").into());
-        }
-    }
-    Ok(())
+pub(super) fn check_status(driver: &CudaDriver, status: CUdeviceptr) -> Result<()> {
+    crate::carry::status(driver, status, N)
 }
 
 fn execute(
@@ -136,7 +128,7 @@ fn execute(
     let graph = unsafe { pair.build(driver, worlds, &buffers)? };
     unsafe { graph.enqueue(CUstream::null())? };
     driver.synchronize()?;
-    check_status(driver, &buffers)?;
+    check_status(driver, buffers.status)?;
     for (ptr, values) in states.iter().zip(&mut result) {
         driver.copy_d2h(values, *ptr)?;
     }

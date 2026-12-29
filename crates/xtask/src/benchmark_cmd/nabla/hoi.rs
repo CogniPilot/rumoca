@@ -4,9 +4,9 @@
 //! Fixed-clip control for the G1 pick-up and carry benchmark.
 
 use super::checked;
+use crate::benchmark_cmd::g1_motion::{self, CLIP, INPUT_SHA};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -14,8 +14,6 @@ use std::{
     process::Command,
 };
 
-const CLIP: &str = "sub12_largebox_036_original";
-const INPUT_SHA: &str = "e025219a51f8b468cd1f21470cbc737fbde59b656296f192a8e8741a581655ed";
 const PROTOCOL: &str = "hoi_box_nominal";
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
@@ -33,6 +31,9 @@ pub(super) struct Run {
     /// Replay the final actor from a completed run. Supply the Rumoca CLI executable.
     #[arg(long, value_name = "RUMOCA")]
     pub(super) replay_with: Option<PathBuf>,
+    /// Compare native flat EMA weights with the same upstream full-clip evaluator.
+    #[arg(long, num_args=1.., conflicts_with="replay_with", value_name="EMA_F32")]
+    pub(super) score_native: Vec<PathBuf>,
     /// Save held control inputs and the per-tick dynamics and gradients of four evaluation lanes.
     #[arg(long, requires = "replay_with", value_name = "DIR")]
     capture_dynamics: Option<PathBuf>,
@@ -88,16 +89,27 @@ impl Evaluation {
 impl Run {
     fn prepare(&self, cmd: &mut Command, dir: &Path) -> Result<()> {
         let clips = self.clips.canonicalize()?;
-        let clip = fs::read(clips.join(format!("{CLIP}.npz")))?;
-        ensure!(
-            format!("{:x}", Sha256::digest(clip)) == INPUT_SHA,
-            "wrong OmniRetarget clip"
-        );
+        g1_motion::open(&clips)?;
         cmd.env("PYTHONPATH", dir.join("src"))
             .env("OMNIRETARGET_DIR", clips)
             .env("DK_ENGINE", "forest")
             .env("DK_DEFER_BOX", "0");
         Ok(())
+    }
+
+    pub(super) fn score(&self, mut cmd: Command, dir: &Path, out: &Path) -> Result<()> {
+        self.report(out)?;
+        self.prepare(&mut cmd, dir)?;
+        cmd.env("PYTHONDONTWRITEBYTECODE", "1")
+            .arg(
+                crate::repo_root()
+                    .join("examples/benchmarks/unitree_g1/first_order/hoi/score_native.py"),
+            )
+            .arg(out);
+        for path in &self.score_native {
+            cmd.arg(path.canonicalize()?);
+        }
+        checked(&mut cmd)
     }
 
     pub(super) fn replay(
@@ -155,6 +167,18 @@ impl Run {
                 .arg(fixture.join("interval.py"))
                 .arg(dest.canonicalize()?);
             checked(&mut second)?;
+            let mut task = Command::new(cmd.get_program());
+            self.prepare(&mut task, dir)?;
+            task.current_dir(dir)
+                .envs(
+                    second
+                        .get_envs()
+                        .filter_map(|(key, value)| value.map(|v| (key, v))),
+                )
+                .arg(fixture.join("task_reference.py"))
+                .arg(out.canonicalize()?)
+                .arg(dest.canonicalize()?.join("ordered"));
+            checked(&mut task)?;
         }
         Ok(())
     }

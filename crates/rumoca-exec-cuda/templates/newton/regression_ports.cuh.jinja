@@ -92,17 +92,17 @@ extern "C" __global__ void fit_loss(
     float factors[2];
     void* result[] = {factors};
     if (RMC_FIT_WEIGHTS(row,result,nullptr)) atomicOr(&state->error,2u);
-    int index = mirror[j];
+    int index = mirror ? mirror[j] : int(j+1);
     float sign = index < 0 ? -1.0f : 1.0f;
     unsigned dst = (rows+r)*columns+abs(index)-1;
-    float mapped = sign*prediction[dst];
+    float mapped = mirror ? sign*prediction[dst] : 0.0f;
     const void* inputs[] = {prediction+i,target+id*columns+j,&mapped,scale+j,factors};
     float out[3];
     void* outputs[] = {out};
     if (RMC_FIT_LOSS(inputs,outputs,nullptr)) atomicOr(&state->error,4u);
     loss[i] = out[0];
     seed[i] = out[1];
-    seed[dst] = sign*out[2];
+    if (mirror) seed[dst] = sign*out[2];
 }
 
 // Keep the bias reduction in draw order, including the reflected branch.

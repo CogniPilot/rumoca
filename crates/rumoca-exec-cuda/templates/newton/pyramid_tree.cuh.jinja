@@ -131,7 +131,7 @@ __device__ __forceinline__ Vector<6> poseSweep(Tree<E>& t,const float* q,const f
     Vector<6> motor={};
     if (lane>0 && lane<bodies) {
         const float drive[]={q[6+lane],v[5+lane],u[lane-1]};
-{% if tree_adjoint|default(false) %}
+{% if tree_adjoint|default(false) and not tree_box|default(false) %}
         motor=apply<6,RMC_PYRAMID_JOINTLAW>(&index,drive,&affine);
 {% else %}
         motor=apply<6,RMC_PYRAMID_JOINTDATA>(&index,drive);

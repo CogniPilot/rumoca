@@ -20,8 +20,11 @@ use std::{
 pub(crate) struct Args {
     /// A new build directory or a previous build with --replay.
     output: PathBuf,
-    /// Output of verify nabla ... hoi --capture-dynamics.
+    /// Output of verify nabla ... hoi --capture-dynamics, or an A3 carry profile.
     reference: PathBuf,
+    /// Compile the imported AgiBot model. G1 captures are inapplicable to this rig.
+    #[arg(long,requires_all=["compile_only","pullback"])]
+    agibot: bool,
     #[arg(long, required_unless_present = "replay")]
     compiler: Option<PathBuf>,
     #[arg(long, required_unless_present = "replay", requires = "compiler")]
@@ -36,6 +39,15 @@ pub(crate) struct Args {
     replay: bool,
     #[arg(long)]
     compile_only: bool,
+    /// Compile and check the held-command pullback alongside the forward rollout.
+    #[arg(long)]
+    pullback: bool,
+    /// Save all contact witnesses to trade checkpoint memory for less rematerialization.
+    #[arg(long, requires = "pullback", conflicts_with = "replay")]
+    retain_contacts: bool,
+    /// Probe the saved physics step at fixed warm starts with symmetric perturbations.
+    #[arg(long, requires = "pullback", conflicts_with = "compile_only")]
+    finite_difference: bool,
 }
 
 const PAIRS: &str = "4c598ca8244f196a2ea1368eac6be0e1b2c8f7b52deb8a57796a192db9a85195";
@@ -101,6 +113,64 @@ impl Metadata {
     }
 }
 
+pub(super) fn sources(
+    root: &Path,
+    out: &Path,
+    msl: &Path,
+    profile: Option<&Path>,
+) -> Result<(PathBuf, Vec<PathBuf>)> {
+    use super::resident_sources::subset;
+    let fixture = root.join("examples/benchmarks/unitree_g1");
+    let roots = g1::sources(root, out, msl, false)?;
+    let Some(profile) = profile else {
+        return Ok((fixture, roots));
+    };
+    ensure!(
+        roots[0] == out.join("sources/Rumoca"),
+        "expected a supported MSL directory"
+    );
+    subset(
+        &root.join("modelica/Rumoca"),
+        &roots[0],
+        &[
+            "Actuators/package.mo",
+            "Actuators/ParallelTransmission.mo",
+            "Actuators/sampleDelay.mo",
+        ],
+    )?;
+    subset(
+        &root.join("modelica/packs/RumPakStd"),
+        &roots[1],
+        &[
+            "Entities/AgibotA3Ultra/package.mo",
+            "Entities/AgibotA3Ultra/SonicActuators.mo",
+            "Entities/AgibotA3Ultra/AnkleJacobianTables.mo",
+        ],
+    )?;
+    let local = out.join("profile");
+    subset(
+        &fixture,
+        &local,
+        &[
+            "G1Carry.mo",
+            "G1CarryTask.mo",
+            "G1Sensitivity.mo",
+            "G1Tree.mo",
+            "G1Tiles.mo",
+            "G1Split.mo",
+            "DeviceRounding.mo",
+            "CarryPayload.mo",
+        ],
+    )?;
+    subset(
+        &fixture.join("first_order/hoi/agibot"),
+        &local,
+        &["HingeRig.mo", "G1CarryData.mo"],
+    )?;
+    subset(profile, &local, &["A3CarryPlant.mo"])?;
+    Ok((local, roots))
+}
+
 fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
     let fixture = root.join("examples/benchmarks/unitree_g1");
     let policy = fixture.join("deployments/rtx3090-adjoint.toml");
@@ -118,14 +188,23 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
         &args.output.join("target"),
         binding,
         Policy {
-            program: Program::Carry,
+            program: if args.pullback {
+                Program::CarryAdjoint
+            } else {
+                Program::Carry
+            },
             integer: None,
             deployment: Some(args.deployment.as_deref().unwrap_or(&policy)),
             warp_maps: false,
         },
     )?;
     let msl = args.msl.as_deref().context("missing MSL root")?;
-    let sources = g1::sources(root, &args.output, msl, false)?;
+    let (fixture, sources) = sources(
+        root,
+        &args.output,
+        msl,
+        args.agibot.then_some(args.reference.as_path()),
+    )?;
     compile_with_roots(
         args.compiler.as_deref().context("missing compiler")?,
         &args.output,
@@ -145,6 +224,7 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
                 "-Xptxas=-v",
                 "--cubin",
             ])
+            .args(args.retain_contacts.then_some("-DRMC_RETAIN_CONTACTS=1"))
             .arg(args.output.join("generated").join(binding))
             .arg("-o")
             .arg(cubin),
@@ -156,7 +236,35 @@ fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn check_task(dir: &Path) -> Result<()> {
+    let metadata: Metadata = toml::from_str(&fs::read_to_string(dir.join("capture.toml"))?)?;
+    metadata.check(dir)?;
+    ensure!(
+        metadata.order == "ordered",
+        "expected the ordered carry capture"
+    );
+    let hashes: std::collections::BTreeMap<String, String> =
+        toml::from_str(&fs::read_to_string(dir.join("task.toml"))?)?;
+    ensure!(
+        hashes.get("input") == Some(&metadata.input),
+        "task input mismatch"
+    );
+    for field in [
+        "data", "values", "force", "obs", "seed", "dr", "ds", "smooth", "markers", "gap64",
+    ] {
+        let digest = hash(&dir.join(format!("{field}.f32")))?;
+        ensure!(
+            hashes.get(field) == Some(&digest),
+            "task capture mismatch in {field}"
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
+    if args.agibot {
+        return compile(root, args, &args.output.join("carry.cubin"));
+    }
     let metadata: Metadata =
         toml::from_str(&fs::read_to_string(args.reference.join("capture.toml"))?)?;
     metadata.check(&args.reference)?;
@@ -174,6 +282,10 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
             "expected distinct deployments on the same actor, states and adjoint seeds"
         );
     }
+    ensure!(
+        !args.pullback || args.compile_only || metadata.order == "ordered" || compare_orders,
+        "pullback verification requires a matching ordered capture"
+    );
     let cubin = args.output.join("carry.cubin");
     if !args.replay {
         compile(root, args, &cubin)?;
@@ -192,12 +304,15 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
                 "-p",
                 "rumoca-exec-cuda",
                 "--example",
-                "g1_carry",
+                "g1_adjoint",
                 "--",
             ])
             .arg(&cubin)
+            .arg("--carry")
             .arg(&args.reference)
             .args((metadata.order == "ordered").then_some("--ordered"))
-            .args(compare_orders.then_some("--compare-orders")),
+            .args(compare_orders.then_some("--compare-orders"))
+            .args(args.pullback.then_some("--pullback"))
+            .args(args.finite_difference.then_some("--finite-difference")),
     )
 }

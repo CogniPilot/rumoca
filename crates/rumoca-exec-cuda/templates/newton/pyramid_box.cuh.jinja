@@ -24,7 +24,7 @@ extern "C" __global__ void box_witnesses(const float *q,const float *v,const flo
     __syncwarp();
     if(lane<corners) {
         const int64_t slot=lane;
-        auto point=apply<13,RMC_PYRAMID_FLOORWITNESS>(box,&slot);
+        auto point=apply<13,RMC_PYRAMID_BOXCORNER>(box,&slot);
         #pragma unroll
         for(int i=0;i<13;++i) out[14*lane+i]=point[i];
         out[14*lane+13]=point[12]<0 ? 1+lane : 0;
@@ -61,6 +61,34 @@ extern "C" __global__ void scene_contacts(const float *q,const float *v,const fl
         for(int k=0;k<6;++k) row[3+k]=h.geometry[k];
     }
 }
+
+{% if tree_adjoint|default(false) %}
+// The final Newton residual determines the active edges. Return their
+// individual normal loads for the task to combine. Zero denotes padding
+// and -1 denotes the plane. One warp owns an entire world's contact table.
+extern "C" __global__ void {{ model_name }}_box_loads(
+        const RmcExchange* records, float* rows, const int* status) {
+    const auto& e=records[blockIdx.x];
+    if(status[blockIdx.x]) return;
+    for(int i=threadIdx.x;i<maxHits;i+=32) {
+        float *row=rows+5*(maxHits*blockIdx.x+i);
+        const int g=limitCount(e)+i;
+        const unsigned pair=i<hitCount(e) ? e.witness[g].pair : 0;
+        const bool box=((pair>>8)&255u)==boxId;
+        const int shape=pair&255u;
+        row[0]=box ? (shape ? shape : -1) : 0;
+        #pragma unroll
+        for(int k=0;k<4;++k) {
+            float value=0;
+            if(box && k<e.slot5[g]) {
+                const int r=e.tape.start[g]+k;
+                value=point<RMC_PYRAMID_PENALTY,3>(e.slot7[r],e.tape.residual[r],0.f)[1];
+            }
+            row[k+1]=value;
+        }
+    }
+}
+{% endif %}
 
 // Out-of-band probe of the two factorizations needed by the adjoint.
 // The replay compares these before looking at the resulting gradients.

@@ -5,6 +5,7 @@
 mod columns;
 mod concatenate;
 mod inlined;
+mod paired;
 mod ranked;
 mod slices;
 

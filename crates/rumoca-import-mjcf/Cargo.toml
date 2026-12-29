@@ -19,6 +19,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 
 [dev-dependencies]
+nalgebra = "0.34"
 tempfile = { workspace = true }
 
 [lints]

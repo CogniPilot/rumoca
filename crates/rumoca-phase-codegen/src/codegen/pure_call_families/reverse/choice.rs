@@ -32,6 +32,10 @@ impl Choice {
         })
     }
 
+    pub(super) fn paired_tangents(&self) -> bool {
+        self.policy.paired_tangents
+    }
+
     pub(super) fn select(
         &self,
         table: &solve::SolvePureCallTable,

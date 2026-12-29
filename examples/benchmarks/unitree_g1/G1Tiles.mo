@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 model G1Tiles "G1 split deployment and independent point functions used by the tiled solve"
-  import Rig = RumPakStd.Entities.UnitreeG1.Data;
+  import Rig = HingeRig;
   import Stages = Rumoca.MultiBodyLie.PyramidSteps;
   extends G1Split;
   partial package TreeData "Scene-specific physical parameters of the plant"
