@@ -201,6 +201,8 @@ struct Slot {
     role: Role,
     reused: bool,
     by_value: bool,
+    /// A local vector initialized by literals with no subsequent write.
+    literal_table: bool,
 }
 
 #[derive(Serialize)]
@@ -263,7 +265,10 @@ impl<'a, 'm> Scope<'a, 'm> {
         for p in params {
             let id = self.declare(p, role)?;
             if let Some(value) = &p.default {
-                body.push(self.assign(id, &[], value, p.span, true)?);
+                let init = self.assign(id, &[], value, p.span, true)?;
+                self.slots[id].literal_table = role == Role::Local
+                    && matches!(&init, Step::Update { value, .. } if value.literal_vector());
+                body.push(init);
             }
         }
         Ok(())
@@ -303,6 +308,7 @@ impl<'a, 'm> Scope<'a, 'm> {
             role,
             reused: false,
             by_value: true,
+            literal_table: false,
         });
         Ok(storage)
     }

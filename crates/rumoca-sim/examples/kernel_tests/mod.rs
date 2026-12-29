@@ -31,6 +31,88 @@ fn flat(source: &str) -> FlatModel {
 }
 
 #[test]
+fn literal_lookup_tables_are_shared_only_until_a_write_is_possible() {
+    let source = "function pair
+       input Real x; output Real a[2]; output Real b;
+       algorithm a := {x, x+1}; b := x; end pair;
+      function transform
+       input Real x; output Real y;
+       protected Real v[2] = {1.0,2.0};
+       algorithm
+         y := v[integer(x)+1];
+       end transform;
+      model Probe input Real x; Real y = transform(x); end Probe;";
+    let render = |stmt: &str| {
+        let probe = source.replace("y := v", &format!("{stmt} y := v"));
+        let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+        render_library_functions(&flat(&probe), &[("transform", "lookup")], &[], template).unwrap()
+    };
+    let lookup = render("");
+    assert!(lookup.contains("&'static [f64; 2usize]"));
+    for write in [
+        "v[1] := x;",
+        "if x > 0 then v := {x, x+1}; end if;",
+        "(v,y) := pair(x);",
+    ] {
+        assert!(!render(write).contains("&'static"), "{write}");
+    }
+}
+
+#[test]
+fn generated_binary_scale_checks_the_integer_before_scaling() {
+    let model = flat(
+        "function transform
+           input Real x;
+           output Real y;
+         algorithm
+           y := 2.0^integer(x);
+         end transform;
+         model Probe input Real x; Real y = transform(x); end Probe;",
+    );
+    let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    let mut source =
+        render_library_functions(&model, &[("transform", "scale")], &[], template).unwrap();
+    source.push_str(
+        r#"
+fn main() {
+    for (x, y) in [
+        (-9223372036854775808.0, 0.0),
+        (-1074.25, 0.0),
+        (-1074.0, f64::from_bits(1)),
+        (-1023.0, f64::MIN_POSITIVE / 2.0),
+        (-1022.0, f64::MIN_POSITIVE),
+        (-0.25, 0.5),
+        (0.75, 1.0),
+        (1023.5, f64::from_bits(0x7fe0000000000000)),
+        (1024.0, f64::INFINITY),
+    ] {
+        assert_eq!(array_scale(x), Some(y));
+    }
+    for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 9223372036854775808.0] {
+        assert_eq!(array_scale(invalid), None);
+    }
+}
+"#,
+    );
+    let dir = std::env::temp_dir().join(format!("rumoca-scale-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("scale.rs");
+    let binary = dir.join(format!("scale{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(&path, source).unwrap();
+    let compiled = std::process::Command::new("rustc")
+        .args(["--edition", "2024"])
+        .arg(path)
+        .arg("-o")
+        .arg(&binary)
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    let status = std::process::Command::new(binary).status().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn one_specialization_cannot_prove_two_independent_axes_equal() {
     // Both inputs happen to have length 3 at the call in Probe. The
     // standalone procedure must be sound over its own formal dimensions.

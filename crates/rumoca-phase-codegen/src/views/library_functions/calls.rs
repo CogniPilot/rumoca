@@ -153,7 +153,10 @@ impl Scope<'_, '_> {
             .enumerate()
             .map(|(i, arg)| outputs.operand(i, arg, at))
             .collect::<Checked<_>>()?;
-        self.assigned.extend(targets.iter().flatten().copied());
+        for &id in targets.iter().flatten() {
+            self.slots[id].literal_table = false;
+            self.assigned.insert(id);
+        }
         Ok(Step::Invoke {
             invocation: Box::new(Invocation {
                 index: bound.index,

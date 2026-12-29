@@ -126,6 +126,7 @@ impl Scope<'_, '_> {
         if !matches!(self.slots[id].role, Role::Output | Role::Local) {
             return Err(unsupported(at, "read-only-target"));
         }
+        self.slots[id].literal_table = false;
         if subs.is_empty() && !self.slots[id].shape.is_empty() {
             return self.initialize_array(id, expr, at, outer);
         }

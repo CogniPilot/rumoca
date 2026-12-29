@@ -51,7 +51,7 @@ column({{ expr(index, f, functions) }}, {{ length(shape[0]) }}, {{ length(shape[
 {%- endmacro %}
 
 {%- macro access(slot, indices, f, functions) -%}
-v{{ slot }}
+{{ "*" if f.slots[slot].literal_table and not indices else "" }}v{{ slot }}
 {%- if indices %}
 {%- set indexing.element = true -%}
 {%- set shape = f.slots[slot].shape -%}
@@ -85,6 +85,14 @@ v{{ slot }}
 {%- macro intrinsic(op, ty, f, functions) -%}
 {%- set x = expr(op.args[0], f, functions) -%}
 {%- if op.function == "Abs" and ty == "Integer" -%}({{ x }}).checked_abs()?
+{%- elif op.function == "Integer" -%}
+{#- MLS §3.7.2 integer rounds towards minus infinity. An in-range cast truncates,
+    so only negative, non-integral arguments need the predecessor. The smallest
+    representable integer has no fractional part and cannot underflow here. -#}
+{ let x = {{ x }};
+if !(-9223372036854775808.0..9223372036854775808.0).contains(&x) { return None; }
+let n = x as i64;
+n - i64::from((n as f64) > x) }
 {%- elif op.function in ["Abs", "Sqrt", "Floor", "Ceil"] -%}({{ x }}).{{ op.function|lower }}()
 {%- elif op.function == "Log" -%}({{ x }}).ln()
 {%- elif op.function == "Div" -%}{{ integer_binary(op.function, x, expr(op.args[1], f, functions)) }}
@@ -115,6 +123,15 @@ v{{ slot }}
 {%- set op = v.op -%}
 {%- if op.kind == "Real" -%}f64::from_bits({{ op.bits }})
 {%- elif op.kind == "Integer" -%}{{ op.value }}i64
+{%- elif op.kind == "PowerOfTwo" -%}
+{#- Binary64 powers of two occupy the exponent field or one subnormal bit.
+    Below the smallest subnormal even the halfway case rounds to zero. -#}
+{ let n = {{ expr(op.exponent, f, functions) }}; match n {
+    -1022..=1023 => f64::from_bits(((n + 1023) as u64) << 52),
+    -1074..=-1023 => f64::from_bits(1u64 << (n + 1074)),
+    ..=-1075 => 0.0,
+    _ => f64::INFINITY,
+} }
 {%- elif op.kind == "Boolean" -%}{{ op.value }}
 {%- elif op.kind == "Extent" -%}i64::try_from({{ length(op.axis) }}).ok()?
 {%- elif op.kind == "Read" -%}{{ access(op.slot, op.indices, f, functions) }}
@@ -193,6 +210,8 @@ v{{ slot }}.as_mut_slice()
 {%- for s in body %}
 {%- if s.kind == "Invoke" %}
 {{- invoke(s.invocation, f, functions, indent) }}
+{%- elif s.kind == "Update" and f.slots[s.slot].literal_table %}
+{{ indent }}let v{{ s.slot }}: &'static {{ value_type(f.slots[s.slot]) }} = &const { {{ expr(s.value, f, functions) }} };
 {%- elif s.kind == "Update" %}
 {{ indent }}{{ access(s.slot, s.indices, f, functions) }} = {{ expr(s.value, f, functions) }};
 {%- elif s.kind == "Copy" %}
@@ -276,7 +295,7 @@ pub(crate) struct {{ f.workspace }} {
 {%- endif %}
 {%- elif not s.by_value %}
     if v{{ s.storage }}.len() != {{ count(s.shape) }} { return None; }
-{%- elif s.role != "Input" %}
+{%- elif s.role != "Input" and not s.literal_table %}
     let mut v{{ s.storage }}: {{ value_type(s) }};
 {%- endif %}
 {%- endif %}

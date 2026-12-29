@@ -54,6 +54,9 @@ pub(super) enum Operation {
         operator: OpUnary,
         arg: Box<Value>,
     },
+    PowerOfTwo {
+        exponent: Box<Value>,
+    },
     Binary {
         operator: OpBinary,
         left: Box<Value>,
@@ -76,6 +79,12 @@ pub(super) enum Operation {
 }
 
 impl Value {
+    pub(super) fn literal_vector(&self) -> bool {
+        matches!(&self.op, Operation::Vector { elements } if elements.iter().all(|v|
+            matches!(v.op, Operation::Real { .. } | Operation::Integer { .. } | Operation::Boolean { .. })
+        ))
+    }
+
     /// A unit-stride range can be represented by a half-open range of
     /// predecessors even if its last index is i64::MAX. The lower endpoint
     /// must then exclude i64::MIN on every successful evaluation.
@@ -171,6 +180,20 @@ impl Value {
         use OpBinary::{Add, And, Div, Eq, Exp, Ge, Gt, Le, Lt, Mul, Neq, Or, Sub};
         let common = self.common(&rhs, at)?;
         let numeric = common != Scalar::Boolean;
+        if matches!(operator, Exp)
+            && self.shape.is_empty()
+            && rhs.shape.is_empty()
+            && rhs.scalar == Scalar::Integer
+            && (matches!(self.op, Operation::Integer { value: 2 })
+                || matches!(self.op, Operation::Real { bits } if bits == 2.0_f64.to_bits()))
+        {
+            return Ok(Self::new(
+                Scalar::Real,
+                Operation::PowerOfTwo {
+                    exponent: Box::new(rhs),
+                },
+            ));
+        }
         let (operand, result) = match operator {
             Add | Sub | Mul if numeric => (common, common),
             Div if numeric => (Scalar::Real, Scalar::Real),
@@ -472,6 +495,10 @@ impl Scope<'_, '_> {
             (Builtin::Sqrt | Builtin::Log | Builtin::Floor | Builtin::Ceil, [x]) => {
                 (Scalar::Real, vec![self.expr(x)?.expect(Scalar::Real, at)?])
             }
+            (Builtin::Integer, [x]) => (
+                Scalar::Integer,
+                vec![self.expr(x)?.expect(Scalar::Real, at)?],
+            ),
             (Builtin::Div, [x, y]) => (
                 Scalar::Integer,
                 vec![

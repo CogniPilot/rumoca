@@ -103,6 +103,7 @@ pow({{ lhs }}, {{ rhs }})
 {%- set op = v.op -%}
 {%- if op.kind == "Real" -%}{{ op.bits|c_hex_real(false) }}
 {%- elif op.kind == "Integer" -%}INT64_C({{ op.value }})
+{%- elif op.kind == "PowerOfTwo" -%}pow(2.0, (double)({{ expr(op.exponent, functions) }}))
 {%- elif op.kind == "Boolean" -%}{{ op.value }}
 {%- elif op.kind == "Extent" -%}{{ extent(op.axis) }}
 {%- elif op.kind == "Read" -%}
