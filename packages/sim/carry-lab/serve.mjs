@@ -38,6 +38,7 @@ const g1=join(repo,'modelica/packs/RumPakStd/Entities/UnitreeG1');
 const files=new Map([
   ['/training/meshopt.mjs',join(repo,'packages/sim/node_modules/meshoptimizer/meshopt_simplifier.module.js')],
   ['/training/planar-reflection.mjs',join(viewer,'planar-reflection.mjs')],
+  ['/training/frame-errors.mjs',join(viewer,'frame-errors.mjs')],
   ['/training/audio-system.mjs',join(viewer,'audio-system.mjs')],
   ['/training/servo.wav',join(viewer,'assets/audio/agibot-servo-loop.wav')],
   ['/training/agibot-visor.mjs',join(viewer,'agibot-visor.mjs')],
