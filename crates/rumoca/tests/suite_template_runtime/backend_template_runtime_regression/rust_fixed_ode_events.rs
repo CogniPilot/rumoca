@@ -985,3 +985,23 @@ fn main() {{
         );
     }
 }
+
+#[test]
+fn rust_fixed_ode_events_read_continuous_pre_before_a_scheduled_jump() {
+    let source = r#"
+model PreAtJump
+  Real u = if time < 0.5 then time else -1;
+  discrete Real before(start = 0, fixed = true);
+equation
+  when time >= 0.5 then
+    before = pre(u);
+  end when;
+end PreAtJump;
+"#;
+    let result = compiled("PreAtJump", source);
+    let run = run("PreAtJump", &["u", "before"], "Bracketed", 0.2, 5);
+    let rows = simulate_generated(&result, &run).expect("the model runs");
+    let last = rows.last().expect("samples");
+    assert_eq!(last.values[0], -1.0);
+    assert!((last.values[1] - 0.5).abs() <= f64::EPSILON, "{last:?}");
+}

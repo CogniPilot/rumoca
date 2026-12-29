@@ -385,17 +385,24 @@ static bool rmc_prepare_clock_lanes(ModelInstance* m, double* occurrences) {
 {%- endif %}
     return active;
 }
-/* Whether a clock whose issued pre mode takes the entry at the left limit
-   ticks at the current instant and has not run there yet, read without
-   writing its activation lane. */
-static bool rmc_entry_at_left_limit(const ModelInstance* m) {
+/* Communication times may differ from the scheduled instant by roundoff.
+   Use the same instant to choose both sides of a time relation. */
+static double rmc_static_instant(double t) {
+    for (size_t k = 0; k != RMC_TIME_INSTANTS; ++k)
+        if (rmc_time_match(rmc_time_instant[k], t)) return rmc_time_instant[k];
+    return NAN;
+}
+
+/* Take pre at the left limit of a time relation or a due clock,
+   preserving the importer's state at the instant (MLS §3.7.5, §16.5). */
+static double rmc_entry_instant(const ModelInstance* m) {
+    double instant = rmc_static_instant(m->time);
+    if (isfinite(instant)) return instant;
 {%- if nclock > 0 %}
     for (size_t k = 0; k != RMC_CLOCKS; ++k)
-        if (rmc_clock_entry_left[k] && rmc_matching_clock_tick(k, m->time) > m->rmc_clock_committed[k]) return true;
-{%- else %}
-    (void)m;
+        if (rmc_clock_entry_left[k] && rmc_matching_clock_tick(k, m->time) > m->rmc_clock_committed[k]) return m->time;
 {%- endif %}
-    return false;
+    return NAN;
 }
 /* solve_ops.rs write_observation_clock_activation_params: outside an event no
    clock ticks. */
@@ -1403,10 +1410,7 @@ static {{ prefix }}Status rmc_events_initialize(ModelInstance* m, const double* 
    is observed at its right limit unless a clock ticks there (EventEntry wins
    the merge of the two owners' pre modes). */
 static bool rmc_observes_right_limit(double t, bool clock_active) {
-    if (!RMC_INSTANTS_FOLLOW_CURRENT || clock_active) return false;
-    bool instant = false;
-    for (size_t k = 0; k != RMC_TIME_INSTANTS; ++k) instant |= rmc_time_match(rmc_time_instant[k], t);
-    return instant;
+    return RMC_INSTANTS_FOLLOW_CURRENT && !clock_active && isfinite(rmc_static_instant(t));
 }
 {%- endif %}
 
@@ -1420,13 +1424,10 @@ static {{ prefix }}Status rmc_events_update_at(ModelInstance* m, bool* states_ch
     double states[STATE_LEN];
     if (states_changed) memcpy(states, m->y, sizeof(states));
     if (!m->rmc_entry_captured) {
-        if (!initial && rmc_entry_at_left_limit(m)) {
-            /* component.rs event_pre (EventEntry): a clock tick reads `pre`
-               at the instant's left limit, the previous representable time,
-               so a time expression that changes at the tick stays on its
-               pre-event branch (MLS §8.5, §16.5). The states are the entry's. */
+        double instant = initial ? NAN : rmc_entry_instant(m);
+        if (isfinite(instant)) {
             double at = m->time;
-            m->time = nextafter(at, -INFINITY);
+            m->time = nextafter(instant, -INFINITY);
 {%- if fmi.static_event_refresh %}
             /* ME-NUM-011: the caller's settle already holds the refresh, which
                reads no time; only the assertions observe the left limit. */

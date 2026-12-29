@@ -1667,7 +1667,10 @@ fn ev_now(time: Scalar) -> Scalar {
 fn ev_update(events: &mut EventMemory, time: Scalar, y: &mut State, p: &mut Parameters) -> Result<(), SimError> {
     let initial = events.initial_event;
     if !events.entry_captured {
-        refresh_algebraics(time, y, p)?;
+        // A time event has no root bracket. Evaluate the left limit at the
+        // scheduled instant, even if a nearby step end absorbed the stop.
+        let instant = ev_static_instant(time).unwrap_or(time);
+        refresh_algebraics(instant.next_down(), y, p)?;
         events.capture_entry(y, p);
     }
     let mut status = ev_iterate(events, time, y, p, !initial);

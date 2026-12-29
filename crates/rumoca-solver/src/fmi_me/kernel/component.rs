@@ -1647,26 +1647,17 @@ impl SolveMeKernel {
                 .unwrap_or_else(|| self.params.clone());
             return Ok((event_pre_y, event_pre_p));
         }
-        let pre_time = match event.pre_mode {
-            EventPreMode::EventEntry | EventPreMode::Fixed => {
-                // A scheduled time event has no numerical root bracket. Use
-                // the adjacent representable coordinate for its semantic
-                // left limit: discontinuous time expressions remain on their
-                // pre-event branch, while continuous expressions differ from
-                // the exact tick by at most one ULP. A located state root
-                // instead uses the importer's tolerance-clearing left probe.
-                if self.advance_state_to_event_right_limit {
-                    timeline::event_left_limit_time(event_time)
-                } else {
-                    timeline::event_left_probe_time(event_time, self.tolerance)
-                }
-            }
-            EventPreMode::FollowCurrent => self.public_time_eval_time(self.time),
+        // MLS §3.7.5, §8.5: a scheduled event takes continuous pre values
+        // from the left of its instant, including when a time relation fires.
+        // FollowCurrent governs the event iteration, not this snapshot. Keep
+        // the importer's continuous states at the instant in all cases.
+        let pre_time = if self.advance_state_to_event_right_limit {
+            timeline::event_left_limit_time(event_time)
+        } else if event.pre_mode == EventPreMode::FollowCurrent {
+            self.public_time_eval_time(self.time)
+        } else {
+            timeline::event_left_probe_time(event_time, self.tolerance)
         };
-        // Every lane of the entry snapshot belongs to one fresh evaluation.
-        // In both cases `solver_y_at_time` evaluates against the exact
-        // importer-owned event-entry state; only the evaluation coordinate
-        // differs between a scheduled left limit and a located root bracket.
         let event_pre_y = Rc::new(self.solver_y_at_time(pre_time)?);
         let event_pre_p = self.params.clone();
         Ok((event_pre_y, event_pre_p))

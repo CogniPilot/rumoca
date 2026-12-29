@@ -70,3 +70,58 @@ fn a_right_limit_observation_runs_each_when_body_once() {
         assert_eq!(last("enableFire"), 0.0, "{model}");
     }
 }
+
+/// MLS §3.7.5, §8.5: a continuous pre read keeps the event's left limit
+/// across both the scheduled instant and its right-limit observation.
+#[test]
+fn a_scheduled_when_reads_continuous_pre_on_the_left_of_the_jump() {
+    let source = r#"
+model PreAtJump
+  Real u = if time < 0.5 then time else -1;
+  discrete Real before(start = 0, fixed = true);
+  discrete Real after(start = 0, fixed = true);
+equation
+  when time >= 0.5 then
+    before = pre(u);
+    after = u;
+  end when;
+end PreAtJump;
+"#;
+    let compiled = Compiler::new()
+        .model("PreAtJump")
+        .compile_str(source, "PreAtJump.mo")
+        .expect("a continuous pre read inside a when compiles");
+    for mode in [
+        rumoca_sim::SimSolverMode::Bdf,
+        rumoca_sim::SimSolverMode::RkLike,
+    ] {
+        let result = simulate_dae_with_diagnostics(
+            &compiled.dae,
+            &SimOptions {
+                t_end: 1.0,
+                dt: Some(0.2),
+                solver_mode: mode,
+                ..SimOptions::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("PreAtJump simulates on {mode:?}: {error}"));
+        for (name, expected) in [("before", 0.5), ("after", -1.0)] {
+            let index = result
+                .names
+                .iter()
+                .position(|s| s == name)
+                .expect("recorded");
+            let values = &result.data[index];
+            assert_eq!(values.first(), Some(&0.0));
+            for (&time, &value) in result.times.iter().zip(values) {
+                if time > 0.5 {
+                    assert!(
+                        (value - expected).abs() <= f64::EPSILON,
+                        "{mode:?}: {name} at {time} was {value}"
+                    );
+                }
+            }
+            assert!(result.times.last().is_some_and(|&time| time > 0.5));
+        }
+    }
+}
