@@ -120,8 +120,7 @@ pub(super) use function_bodies::validate_function_certificate;
 pub(super) use function_bodies::{SelectedLoopEntry, function_assertion, selected_loop_entry};
 use function_bodies::{
     plan_function_statements, resolve_function_definitions,
-    validate_function_expression_with_roles, validate_function_statements,
-    validate_function_subscripts, validate_functions,
+    validate_function_expression_with_roles, validate_function_subscripts, validate_functions,
 };
 pub(super) use function_conditionals::selected_conditional_statements;
 use function_conditionals::{
@@ -148,7 +147,6 @@ use function_record_assemblies::{
 use function_reductions::validate_integer_reduction;
 use function_returns::{
     certify_nonleading_return_branches, nonreturn_path, normalize_function_returns,
-    validate_guarded_function_return,
 };
 pub(super) use function_value_types::record_field_projections;
 use function_value_types::record_field_roots;
@@ -329,11 +327,6 @@ pub(super) enum FunctionPlan {
         /// no element to write (MLS §12.4.4).
         entry_seeds: Vec<(VarName, FunctionValueSeed)>,
         definedness: FunctionDefinednessPlan,
-    },
-    GuardedReturn {
-        branches: Vec<Vec<FunctionStatementPlan>>,
-        tail: Vec<FunctionStatementPlan>,
-        targets: Vec<VarName>,
     },
     IntegerReduction {
         initial: Vec<FunctionStatementPlan>,

@@ -108,9 +108,8 @@ use expression::{
 use function_array_assembly::lower_function_array_assembly;
 use function_body::{
     FunctionFold, TotalArrayDefinition, function_value_coordinate, lower_function_fold,
-    lower_function_value_seed, lower_generated_boolean_assignment, lower_guarded_function_return,
-    lower_integer_reduction, lower_ordered_function_conditional,
-    lower_total_function_array_definition,
+    lower_function_value_seed, lower_generated_boolean_assignment, lower_integer_reduction,
+    lower_ordered_function_conditional, lower_total_function_array_definition,
 };
 use function_construction::{
     FunctionRegistry, FunctionRegistryInput, construct_functions, function_value_type,
