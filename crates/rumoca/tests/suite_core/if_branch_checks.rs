@@ -103,6 +103,85 @@ end Probe;
 }
 
 #[test]
+fn a_sampled_branch_checks_the_call_on_the_tick_that_made_it() {
+    let source = r#"
+function Observe
+  input Real instant;
+  output Integer status;
+  output Real stamp;
+algorithm
+  status := 4;
+  stamp := instant;
+end Observe;
+model SampledCheck
+  Integer count(start=0, fixed=true);
+  Integer status(start=-1, fixed=true);
+  Real stamp(start=-1, fixed=true);
+algorithm
+  when sample(0.25, 0.25) then
+    count := pre(count) + 1;
+    if count == 3 then
+      (status, stamp) := Observe(time);
+      assert(status == 4 and stamp == time and time == 0.75, "status " + String(status));
+    end if;
+  end when;
+end SampledCheck;
+"#;
+    for guard in ["count == 3", "pre(count) == 2"] {
+        let model = source.replace("count == 3", guard);
+        simulate_source("SampledCheck", &model).unwrap();
+        let wrong = model.replace("status == 4", "status == 3");
+        let error = simulate_source("SampledCheck", &wrong).unwrap_err();
+        assert!(error.contains("status 4"), "{guard}: {error}");
+    }
+}
+
+#[test]
+fn a_sampled_guard_keeps_the_reaching_value_before_a_second_write() {
+    let scalar = "count(start=0, fixed=true)";
+    for (declaration, update, check, increment) in [
+        (
+            scalar,
+            "count := count + 1;",
+            "count == 5",
+            "count := count + 1;",
+        ),
+        (
+            scalar,
+            "if time == 0.25 then count := 0; end if;",
+            "count == 2",
+            "count := count + 1;",
+        ),
+        (
+            "count[2](each start=0, each fixed=true)",
+            "count[2] := 0;",
+            "count[1] == 2",
+            "count[1] := count[1] + 1;",
+        ),
+    ] {
+        let source = format!(
+            r#"
+model IntermediateGuard
+  Integer {declaration};
+algorithm
+  when sample(0.25, 0.25) then
+    {update}
+    if {check} then
+      assert(time == 0.75, "wrong tick");
+    end if;
+    {increment}
+  end when;
+end IntermediateGuard;
+"#
+        );
+        simulate_source("IntermediateGuard", &source).unwrap();
+        let wrong = source.replace("time == 0.75", "false");
+        let error = simulate_source("IntermediateGuard", &wrong).unwrap_err();
+        assert!(error.contains("wrong tick"), "{update}: {error}");
+    }
+}
+
+#[test]
 fn a_sampled_assertion_reads_the_previous_count_before_its_update() {
     let source = r#"
 model SampledHistory

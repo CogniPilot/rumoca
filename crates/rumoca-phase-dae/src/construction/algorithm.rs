@@ -5,11 +5,18 @@ pub(super) struct AlgorithmStatementContext<'scope, 'shape, 'dae> {
     pub(super) coordinates: &'scope HashMap<VarName, Coordinate<'dae>>,
     pub(super) functions: &'scope FunctionRegistry<'shape, 'dae>,
     pub(super) values: &'scope HashMap<VarName, dae::ExprId<'dae>>,
+    pub(super) sampled_entry: Option<expression::SampledEntry<'scope, 'dae>>,
     pub(super) parent: Option<EventGuard<'dae>>,
     pub(super) owner_span: Span,
     /// Inside a `when` block, the discrete `Real` targets whose definition is
     /// issued once at the end of the block, from their final value.
     pub(super) deferred_reals: Option<&'scope RefCell<Vec<(VarName, dae::DaeProvenance)>>>,
+}
+
+impl<'dae> AlgorithmStatementContext<'_, '_, 'dae> {
+    fn scope(&self) -> ScopedValues<'_, 'dae> {
+        ScopedValues::sequential(self.values, self.sampled_entry.as_ref())
+    }
 }
 
 pub(super) struct AlgorithmFunctionCall<'source> {
@@ -112,41 +119,28 @@ fn structured_source_expression<'dae>(
     structured_source: &StructuredSource,
     owner_clock: Option<dae::ClockId<'dae>>,
     provenance: dae::DaeProvenance,
-    span: Span,
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
     let source_leaf = structured_source.name();
     match structured_source {
-        StructuredSource::Previous(_) => {
-            let owner_clock =
-                owner_clock.ok_or(dae::DaeConstructionError::MissingPreviousClockOwner { span })?;
-            let coordinate = context.coordinates[source_leaf];
-            let previous = construction.temporal(|temporal| match coordinate {
-                Coordinate::DiscreteReal(variable) => {
-                    temporal.previous_discrete_real(owner_clock, variable, provenance)
-                }
-                Coordinate::DiscreteValue(variable) => {
-                    temporal.previous_discrete_value(owner_clock, variable, provenance)
-                }
-                _ => Err(dae::DaeConstructionError::InvalidVariableRole {
-                    name: source_leaf.clone(),
-                    span,
-                }),
-            })?;
+        StructuredSource::Previous(_) => expression::previous_value(
+            construction,
+            context.coordinates,
+            owner_clock,
+            source_leaf,
+            provenance,
+        ),
+        StructuredSource::Current(_) => {
+            if let Some(value) = context
+                .scope()
+                .read(construction, source_leaf, provenance)?
+            {
+                return Ok(value);
+            }
             construction.expressions(|expressions| {
                 expressions
                     .at(provenance)
-                    .coordinate(dae::CoordinateInput::Previous(previous))
+                    .coordinate(context.coordinates[source_leaf].current())
             })
-        }
-        StructuredSource::Current(_) => {
-            construction.expressions(
-                |expressions| match context.values.get(source_leaf).copied() {
-                    Some(value) => Ok(value),
-                    None => expressions
-                        .at(provenance)
-                        .coordinate(context.coordinates[source_leaf].current()),
-                },
-            )
         }
     }
 }
@@ -189,7 +183,7 @@ pub(super) fn lower_algorithm_assignment<'dae>(
                 functions: context.functions,
                 shapes: context.functions.shapes.model_values(),
                 function_body: None,
-                values: Some(ScopedValues::Current(context.values)),
+                values: Some(context.scope()),
                 owner_clock: guard.owner_clock,
                 source_comprehension_binders: None,
             };
@@ -232,7 +226,6 @@ pub(super) fn lower_algorithm_assignment<'dae>(
             &structured_source,
             guard.owner_clock,
             source_provenance,
-            value_span,
         )?;
         updates.push((target_leaf.clone(), source));
         lower_algorithm_definition(
@@ -259,7 +252,7 @@ fn algorithm_assignment_base<'dae>(
     provenance: dae::DaeProvenance,
     span: Span,
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
-    if let Some(value) = context.values.get(target).copied() {
+    if let Some(value) = context.scope().read(construction, target, provenance)? {
         return Ok(value);
     }
     let previous = coordinate
@@ -411,7 +404,7 @@ pub(super) fn lower_algorithm_tensor_loop<'dae>(
             construction,
             context.coordinates,
             context.functions,
-            ScopedValues::Current(&loop_values),
+            ScopedValues::sequential(&loop_values, context.sampled_entry.as_ref()),
             guard.owner_clock,
             &binders,
             value,
@@ -446,23 +439,15 @@ fn lower_algorithm_expression<'dae>(
     context: AlgorithmStatementContext<'_, '_, 'dae>,
     expression: &Expression,
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
-    match context.parent.and_then(|guard| guard.owner_clock) {
-        Some(clock) => lower_clocked_model_algorithm_expression(
-            construction,
-            context.coordinates,
-            context.functions,
-            context.values,
-            clock,
-            expression,
-        ),
-        None => lower_model_algorithm_expression(
-            construction,
-            context.coordinates,
-            context.functions,
-            context.values,
-            expression,
-        ),
-    }
+    lower_scoped_model_algorithm_expression(
+        construction,
+        context.coordinates,
+        context.functions,
+        context.scope(),
+        context.parent.and_then(|guard| guard.owner_clock),
+        &HashMap::new(),
+        expression,
+    )
 }
 
 pub(super) fn own_clocked_algorithm_targets<'dae>(

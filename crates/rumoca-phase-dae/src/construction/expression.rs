@@ -18,7 +18,7 @@ use super::*;
 
 pub(super) use call_result_reads::lower_call_result;
 use calls::*;
-pub(super) use calls::{FunctionCallLowering, classify_function_call};
+pub(super) use calls::{FunctionCallLowering, classify_function_call, previous_value};
 use clock_transfer::{lower_clock_transfer, lower_event_interval};
 use conditional_guards::{
     attribute_conditional_folds, guard_reads_tunable_parameter, retains_equation_guard,
@@ -29,8 +29,8 @@ pub(super) use queries::{
     planned_input_variability, require_span, variable_attribute_expressions,
 };
 use shared_record_calls::SharedRecordCalls;
-pub(super) use temporal::ScopedValues;
 use temporal::*;
+pub(super) use temporal::{SampledEntry, ScopedValues};
 
 pub(super) fn lower_expression<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
@@ -116,25 +116,6 @@ pub(super) fn lower_model_algorithm_expression<'dae>(
         functions,
         ScopedValues::Current(values),
         None,
-        &HashMap::new(),
-        expression,
-    )
-}
-
-pub(super) fn lower_clocked_model_algorithm_expression<'dae>(
-    construction: &mut dae::DaeConstruction<'dae>,
-    coordinates: &HashMap<VarName, Coordinate<'dae>>,
-    functions: &FunctionRegistry<'_, 'dae>,
-    values: &HashMap<VarName, dae::ExprId<'dae>>,
-    owner_clock: dae::ClockId<'dae>,
-    expression: &Expression,
-) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
-    lower_scoped_model_algorithm_expression(
-        construction,
-        coordinates,
-        functions,
-        ScopedValues::Current(values),
-        Some(owner_clock),
         &HashMap::new(),
         expression,
     )
@@ -988,10 +969,8 @@ fn lower_variable_reference<'dae>(
     {
         return construction.expressions(|expressions| expressions.at(provenance).binder(binder));
     }
-    if let Some(value) = symbols
-        .values
-        .and_then(|values| values.get(name.var_name()))
-        .copied()
+    if let Some(scope) = symbols.values
+        && let Some(value) = scope.read(construction, name.var_name(), provenance)?
     {
         return lower_index(
             construction,
@@ -1101,10 +1080,8 @@ fn lower_function_record_projection<'dae>(
     let root_name = VarName::new(&root.ident);
     // A scoped value environment shadows the enclosing owner for exactly the
     // values it has already defined, so the projection must root in it first.
-    if let Some(value) = symbols
-        .values
-        .and_then(|values| values.get(&root_name))
-        .copied()
+    if let Some(scope) = symbols.values
+        && let Some(value) = scope.read(construction, &root_name, provenance)?
     {
         return project_record_fields(construction, value, name, fields, provenance).map(Some);
     }

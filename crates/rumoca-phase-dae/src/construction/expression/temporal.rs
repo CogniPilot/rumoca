@@ -1,20 +1,86 @@
 use super::*;
 
+/// A sampled action can observe its guard after ordinary event history
+/// advances. Only the original seeds stand for implicit reads of `pre`
+/// (MLS §11.1.2). A subsequent write has its own reaching definition.
+#[derive(Clone, Copy)]
+pub(in crate::construction) struct SampledEntry<'scope, 'dae> {
+    pub(in crate::construction) coordinates: &'scope HashMap<VarName, Coordinate<'dae>>,
+    pub(in crate::construction) clock: dae::ClockId<'dae>,
+    pub(in crate::construction) seeds: &'scope HashMap<VarName, dae::ExprId<'dae>>,
+    pub(in crate::construction) writes: &'scope analysis::WhenWrites,
+}
+
 /// A sequential body substitutes its current assignments. A settled sampled
 /// assertion reads current values from the model and retains only the history
 /// of the enclosing update. Both contexts scope shared call-result reads.
 #[derive(Clone, Copy)]
 pub(in crate::construction) enum ScopedValues<'scope, 'dae> {
     Current(&'scope HashMap<VarName, dae::ExprId<'dae>>),
+    Sampled(
+        &'scope HashMap<VarName, dae::ExprId<'dae>>,
+        &'scope SampledEntry<'scope, 'dae>,
+    ),
     Assertion(&'scope analysis::WhenWrites),
 }
 
 impl<'scope, 'dae> ScopedValues<'scope, 'dae> {
-    pub(super) fn get(self, name: &VarName) -> Option<&'scope dae::ExprId<'dae>> {
-        match self {
-            Self::Current(values) => values.get(name),
-            Self::Assertion(_) => None,
+    pub(in crate::construction) fn sequential(
+        values: &'scope HashMap<VarName, dae::ExprId<'dae>>,
+        sampled: Option<&'scope SampledEntry<'scope, 'dae>>,
+    ) -> Self {
+        match sampled {
+            Some(entry) => Self::Sampled(values, entry),
+            None => Self::Current(values),
         }
+    }
+
+    pub(in crate::construction) fn read(
+        self,
+        construction: &mut dae::DaeConstruction<'dae>,
+        name: &VarName,
+        provenance: dae::DaeProvenance,
+    ) -> Result<Option<dae::ExprId<'dae>>, dae::DaeConstructionError> {
+        match self {
+            Self::Current(values) => Ok(values.get(name).copied()),
+            Self::Sampled(values, entry) => {
+                entry.read(construction, name, values.get(name), provenance)
+            }
+            Self::Assertion(_) => Ok(None),
+        }
+    }
+
+    fn retains_history(self, name: &VarName) -> bool {
+        match self {
+            Self::Current(_) => false,
+            Self::Sampled(_, entry) => entry.writes.retains(name),
+            Self::Assertion(writes) => writes.retains(name),
+        }
+    }
+}
+
+impl<'dae> SampledEntry<'_, 'dae> {
+    pub(in crate::construction) fn read(
+        &self,
+        construction: &mut dae::DaeConstruction<'dae>,
+        name: &VarName,
+        value: Option<&dae::ExprId<'dae>>,
+        provenance: dae::DaeProvenance,
+    ) -> Result<Option<dae::ExprId<'dae>>, dae::DaeConstructionError> {
+        if let Some(id) = value
+            && self.seeds.get(name) == Some(id)
+            && self.writes.retains(name)
+        {
+            return previous_value(
+                construction,
+                self.coordinates,
+                Some(self.clock),
+                name,
+                provenance,
+            )
+            .map(Some);
+        }
+        Ok(value.copied())
     }
 }
 
@@ -51,8 +117,9 @@ pub(super) fn lower_pre<'dae>(
 ) -> Result<dae::ExprId<'dae>, dae::DaeConstructionError> {
     let (name, subscripts) =
         derivative_reference(&arguments[0]).expect("analysis proves the pre-value target shape");
-    if let Some(ScopedValues::Assertion(writes)) = symbols.values
-        && writes.retains(name.var_name())
+    if symbols
+        .values
+        .is_some_and(|scope| scope.retains_history(name.var_name()))
     {
         // MLS §8.6 advances ordinary pre between event passes. For a value
         // held between ticks, its value at activation equals the previous

@@ -150,6 +150,36 @@ fn at(entries: &[(f64, &str)]) -> Vec<(f64, String)> {
         .collect()
 }
 
+#[test]
+fn a_sampled_print_uses_the_branch_chosen_before_commit() {
+    let model = r#"
+model Messages
+  Integer tick(start=0, fixed=true);
+algorithm
+  when sample(0, 0.25) then
+    tick := pre(tick) + 1;
+    if tick == 1 then
+      Streams.print("first");
+    elseif tick == 3 then
+      Streams.print("third");
+    else
+      Streams.print("other");
+    end if;
+  end when;
+end Messages;
+"#;
+    assert_eq!(
+        reports(model),
+        at(&[
+            (0.0, "first"),
+            (0.25, "other"),
+            (0.5, "third"),
+            (0.75, "other"),
+            (1.0, "other"),
+        ])
+    );
+}
+
 /// MLS 3.7 §8.6: `initial()` holds for the initialization instant only, and
 /// the event iteration after it acts on the edges since that instant. A
 /// phase-zero tick acts once, after initialization, and a vector activation

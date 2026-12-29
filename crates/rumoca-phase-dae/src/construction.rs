@@ -100,10 +100,10 @@ use expression::{
     FunctionArrayUpdate, FunctionCallLowering, LoweringSymbols, OWNED_CALLS, ScopedValues,
     all_model_expressions, classify_function_call, derivative_reference, expression_children,
     expression_span, lower_array_update, lower_call_operands, lower_clocked_expression,
-    lower_clocked_model_algorithm_expression, lower_expression, lower_expression_scoped,
-    lower_function_array_update, lower_function_expression, lower_function_expression_scoped,
-    lower_model_algorithm_expression, lower_scoped_model_algorithm_expression,
-    planned_input_variability, require_span, variable_attribute_expressions,
+    lower_expression, lower_expression_scoped, lower_function_array_update,
+    lower_function_expression, lower_function_expression_scoped, lower_model_algorithm_expression,
+    lower_scoped_model_algorithm_expression, planned_input_variability, require_span,
+    variable_attribute_expressions,
 };
 use function_array_assembly::lower_function_array_assembly;
 use function_body::{
@@ -591,6 +591,7 @@ fn lower_model_owners<'dae>(
                 tensor_loops: None,
                 function_calls: None,
                 when_writes: None,
+                entry_values: None,
                 transaction_steps: None,
                 deferred_reals: None,
             },
