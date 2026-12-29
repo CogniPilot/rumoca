@@ -22,7 +22,7 @@ const WARM_END: usize = SCENE.state() + SCENE.velocity();
 fn inputs(data: &Capture) -> (Vec<f32>, Vec<f32>) {
     let mut initial = Vec::with_capacity(N * SAMPLE);
     let mut seed = Vec::with_capacity(N * SCENE.state());
-    for row in data.inputs.chunks_exact(INPUT) {
+    for row in data.inputs.as_chunks::<INPUT>().0 {
         let (x, bar) = row.split_at(SAMPLE - 4);
         initial.extend_from_slice(x);
         initial.extend_from_slice(&[1., 0., 0., 0.]);
@@ -83,7 +83,7 @@ fn run(
     driver.copy_d2h(&mut output, physics.frames[ticks - 1].z)?;
     for (row, (x, y)) in expected
         .chunks_exact(WARM_END + 4 * ticks + DIFF)
-        .zip(output.chunks_exact(SCENE.output()))
+        .zip(output.as_chunks::<{ SCENE.output() }>().0)
         .enumerate()
     {
         if let Some(j) = x[..WARM_END]
@@ -120,7 +120,7 @@ fn compare(expected: &[f32], result: &[f32], ticks: usize) -> usize {
         let mut norm = ErrorNorm::default();
         for (i, (x, y)) in expected
             .chunks_exact(start + DIFF)
-            .zip(result.chunks_exact(DIFF))
+            .zip(result.as_chunks::<DIFF>().0)
             .enumerate()
         {
             norm.add(

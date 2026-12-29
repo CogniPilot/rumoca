@@ -8,6 +8,7 @@ import {buildAsset,fleet,cartonStock} from './fleet.mjs';
 import {decode,playback} from './playback.mjs';
 import {studioMap} from './worlds/moving-company/surfaces.mjs';
 import {planarReflection} from './planar-reflection.mjs';
+import {guardedFrame,showPageError} from './frame-errors.mjs';
 
 const get=id=>document.getElementById(id);
 
@@ -195,8 +196,10 @@ export async function create(){
   lane.addEventListener('change',invalidate);
   slider.addEventListener('input',invalidate);
   new ResizeObserver(invalidate).observe(canvas);
+  // A drawing that throws stops the loop and the sound, and shows why.
+  const drawFrame=guardedFrame(draw,error=>{sound?.pause(true);showPageError(error);});
   function draw(time){
-    requestAnimationFrame(draw);
+    requestAnimationFrame(drawFrame);
     if(!data||document.hidden||(paused&&!dirty)||time-last<(mode==='all'&&n>128?60:32))return;
     dirty=false;
     const ms=n===1?20:20*64/frames;
@@ -213,7 +216,7 @@ export async function create(){
     ground.render(camera);
     if(atEnd()&&!paused)pause(true);
   }
-  requestAnimationFrame(draw);
+  requestAnimationFrame(drawFrame);
   return {
     clear(){data=null;replay=false;paused=false;sound?.replay(false);sound?.pause(true);get('pause').textContent='Pause view';},
     overview(){

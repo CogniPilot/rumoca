@@ -410,3 +410,88 @@ fn every_way_into_an_unset_local_is_refused_by_its_name() {
         "{error:?}"
     );
 }
+
+/// `function test.ordered output Integer first; output Integer second =
+/// third + 1; output Integer third = 5; end test.ordered;`: the entry
+/// bindings run `third` before `second` (MLS 3.7 §12.4.4), and `first`,
+/// declared without a binding and never assigned, has no value.
+fn ordered() -> Function {
+    let mut func = Function::new("test.ordered", test_span());
+    func.add_output(integer_param("first"));
+    func.add_output(integer_param("second").with_default(binary(
+        rumoca_core::OpBinary::Add,
+        var_ref("third"),
+        integer_literal(1),
+    )));
+    func.add_output(integer_param("third").with_default(integer_literal(5)));
+    func.pure = true;
+    func
+}
+
+/// `function test.reads output Integer y; protected Integer f; Integer s;
+/// Integer t; algorithm (<first>, s, t) := test.ordered(); y := <result>;
+/// end test.reads;`, with `f` as the first target when `take_first`.
+fn fold_ordered(take_first: bool, result: Expression) -> Result<Value, EvalError> {
+    let mut func = Function::new("test.reads", test_span());
+    func.add_output(integer_param("y"));
+    for local in ["f", "s", "t"] {
+        func.add_local(integer_param(local));
+    }
+    func.pure = true;
+    func.body = vec![
+        Statement::FunctionCall {
+            comp: rumoca_core::Reference::new("test.ordered"),
+            args: vec![],
+            outputs: vec![
+                take_first.then(|| component_reference("f")),
+                Some(component_reference("s")),
+                Some(component_reference("t")),
+            ],
+            span: test_span(),
+        },
+        assign(component_reference("y"), result),
+    ];
+    let mut ctx = EvalContext::new();
+    ctx.add_function(ordered());
+    eval_function(&func, vec![], &ctx, &EvalLimits::default(), 0, test_span())
+}
+
+/// `10 s + t`, which tells `second` and `third` apart by position.
+fn ten_s_plus_t() -> Expression {
+    binary(
+        rumoca_core::OpBinary::Add,
+        binary(
+            rumoca_core::OpBinary::Mul,
+            integer_literal(10),
+            var_ref("s"),
+        ),
+        var_ref("t"),
+    )
+}
+
+/// Results follow the output declarations, not the order the entry bindings
+/// ran in, also when an output before them has no value: `second` = 6 and
+/// `third` = 5 arrive in their own positions (65, not 56), and the unwritten
+/// `first` is no error while nothing reads it.
+#[test]
+fn an_unwritten_output_keeps_its_position_among_reordered_bindings() {
+    for take_first in [false, true] {
+        assert_eq!(
+            fold_ordered(take_first, ten_s_plus_t())
+                .unwrap_or_else(|error| panic!("take_first = {take_first}: {error:?}")),
+            Value::Integer(65),
+            "take_first = {take_first}"
+        );
+    }
+}
+
+/// Reading the target that the unwritten `first` left is refused by the
+/// output's name, from its declared position.
+#[test]
+fn a_read_of_an_unwritten_output_before_reordered_bindings_is_absent() {
+    let error = fold_ordered(true, var_ref("f")).expect_err("`first` is never assigned");
+    assert!(
+        matches!(&error, EvalError::Absent { name, .. } if name == "first"),
+        "{error:?}"
+    );
+}

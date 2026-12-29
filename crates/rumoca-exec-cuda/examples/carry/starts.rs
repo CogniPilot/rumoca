@@ -84,7 +84,9 @@ fn reference(driver: &CudaDriver, task: CUmodule, motion: &[f32], dir: &Path) ->
 fn witness(pool: &mut Pool<'_>, module: CUmodule, initial: &[f32]) -> Result<CUdeviceptr> {
     let mut project = |range: std::ops::Range<usize>| {
         let data: Vec<_> = initial
-            .chunks_exact(SCENE.input())
+            .as_chunks::<{ SCENE.input() }>()
+            .0
+            .iter()
             .flat_map(|x| x[range.clone()].iter().copied())
             .collect();
         upload(pool, &data)
@@ -121,7 +123,9 @@ fn probe(driver: &CudaDriver, module: CUmodule, task: CUmodule, x: &mut [f32]) -
     let n = x.len() / SCENE.input();
     let mut pool = Pool::new(driver, n);
     let original: Vec<_> = x
-        .chunks_exact(SCENE.input())
+        .as_chunks::<{ SCENE.input() }>()
+        .0
+        .iter()
         .flat_map(|r| r[43..78].iter().copied())
         .collect();
     let rates = upload(&mut pool, &original)?;
@@ -139,8 +143,10 @@ fn probe(driver: &CudaDriver, module: CUmodule, task: CUmodule, x: &mut [f32]) -
         status(driver, physics.status, n)?;
         driver.copy_d2h(&mut last, frame.z)?;
         for (input, output) in x
-            .chunks_exact_mut(SCENE.input())
-            .zip(last.chunks_exact(SCENE.output()))
+            .as_chunks_mut::<{ SCENE.input() }>()
+            .0
+            .iter_mut()
+            .zip(last.as_chunks::<{ SCENE.output() }>().0)
         {
             if !output[..WARM].iter().all(|x| x.is_finite()) {
                 return Err("nonfinite probe state".into());
@@ -177,7 +183,13 @@ fn select(
     let mut valid = vec![0_u8; FRAMES];
     let mut indices = Vec::new();
     let mut x = Vec::new();
-    for (i, row) in features.chunks_exact(ROW).take(FRAMES - 2).enumerate() {
+    for (i, row) in features
+        .as_chunks::<ROW>()
+        .0
+        .iter()
+        .take(FRAMES - 2)
+        .enumerate()
+    {
         match row[22] {
             0.0 => continue,
             1.0 => valid[i] = 1,
@@ -197,7 +209,7 @@ fn select(
     let mut settled = 0;
     if !indices.is_empty() {
         let probes = probe(driver, module, task, &mut x)?;
-        for (&index, row) in indices.iter().zip(probes.chunks_exact(3)) {
+        for (&index, row) in indices.iter().zip(probes.as_chunks::<3>().0) {
             if !row.iter().all(|x| x.is_finite()) || !matches!(row[2], 0.0 | 1.0) {
                 return Err("invalid reset result".into());
             }
@@ -227,7 +239,9 @@ pub(crate) fn run(
     let task = driver.load_cubin(Path::new(&task))?;
     let features = reference(driver, task, &motion, dir)?;
     let labels: Vec<_> = features
-        .chunks_exact(ROW)
+        .as_chunks::<ROW>()
+        .0
+        .iter()
         .flat_map(|row| row[11..22].iter().flat_map(|x| x.to_le_bytes()))
         .collect();
     fs::write(dir.join("labels.f32"), labels)?;

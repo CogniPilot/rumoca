@@ -231,7 +231,7 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of the 15-hinge Micro
   algorithm
     (mass,bias,servo,bodyPosition,bodyRotation,jointAxis,jointDamping) :=
       motionSystem(rig,position,velocity,action,usePolicyPosition,policyPosition,gravity);
-    freeAcceleration := Tree.solveSPD(mass, servo + externalEffort - bias);
+    freeAcceleration := Rumoca.LinearAlgebra.SymmetricMatrix.solveDenseVector(mass, servo + externalEffort - bias);
   end motion;
 
   function motionSystem "Assemble inertia, bias and actuation before state-dependent world loads"

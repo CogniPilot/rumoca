@@ -26,6 +26,16 @@ fn channels(l: Layer) -> u32 {
     l.outputs * if hidden(l) { 3 } else { 1 }
 }
 
+/// The first draw within two standard deviations.
+fn truncated(draw: &mut impl FnMut() -> f32) -> f32 {
+    loop {
+        let x = draw();
+        if x.abs() <= 2.0 {
+            return x;
+        }
+    }
+}
+
 pub(crate) struct Weights {
     network: Network,
     pub(crate) values: Ptr,
@@ -59,12 +69,7 @@ impl Weights {
             let start = l.start as usize;
             let end = start + l.weights() as usize;
             for x in &mut initial[start..end] {
-                *x = loop {
-                    let x = draw();
-                    if x.abs() <= 2.0 {
-                        break x * std;
-                    }
-                };
+                *x = truncated(&mut draw) * std;
             }
             if hidden(l) {
                 initial[end + l.outputs as usize..end + 2 * l.outputs as usize].fill(1.);
@@ -204,6 +209,7 @@ impl Pass {
                 Matrix::new(self.product, rows, l.outputs),
             );
             let bias = offset(values, l.start + l.weights());
+            let prediction = if next == 0 { self.prediction } else { 0 };
             if hidden(l) {
                 p.grid(
                     "fit_hidden",
@@ -228,7 +234,7 @@ impl Pass {
                         A(bias),
                         A(next),
                         A(s.slope),
-                        A(if next == 0 { self.prediction } else { 0 }),
+                        A(prediction),
                         U(rows),
                         U(l.outputs),
                         U(l.stride),
@@ -238,6 +244,49 @@ impl Pass {
                 )?;
             }
         }
+        Ok(())
+    }
+
+    /// Add one layer's channel and weight cotangents into the gradient `g`.
+    fn accumulate(&self, p: &mut Plan<'_>, s: &Saved, l: Layer, g: Ptr) -> Result<()> {
+        let rows = self.rows;
+        let kind = l.activation as u32;
+        let bias = l.start + l.weights();
+        let adj = Matrix::new(self.packed, rows, l.outputs);
+        let tiles = rows.div_ceil(32).min(128);
+        p.grid(
+            "fit_channel_pull",
+            [l.outputs.div_ceil(32), tiles, 1],
+            vec![
+                A(self.dx),
+                A(self.dy),
+                A(s.z),
+                A(self.partial),
+                U(rows),
+                U(l.outputs),
+                U(kind),
+            ],
+        )?;
+        p.map(
+            "fit_channel_sum",
+            channels(l),
+            vec![
+                A(self.partial),
+                A(offset(g, bias)),
+                U(channels(l)),
+                U(tiles),
+            ],
+        )?;
+        p.product(
+            Matrix::new(s.input, rows, l.inputs).transpose(),
+            adj,
+            Matrix::new(self.weights_bar, l.inputs, l.outputs),
+        );
+        p.map(
+            "fit_lift",
+            l.weights(),
+            vec![A(self.weights_bar), A(offset(g, l.start)), U(l.weights())],
+        )?;
         Ok(())
     }
 
@@ -274,43 +323,10 @@ impl Pass {
             )?;
             let adj = Matrix::new(self.packed, rows, l.outputs);
             if let Some(g) = gradient {
-                let tiles = rows.div_ceil(32).min(128);
-                p.grid(
-                    "fit_channel_pull",
-                    [l.outputs.div_ceil(32), tiles, 1],
-                    vec![
-                        A(self.dx),
-                        A(self.dy),
-                        A(s.z),
-                        A(self.partial),
-                        U(rows),
-                        U(l.outputs),
-                        U(kind),
-                    ],
-                )?;
-                p.map(
-                    "fit_channel_sum",
-                    channels(l),
-                    vec![
-                        A(self.partial),
-                        A(offset(g, bias)),
-                        U(channels(l)),
-                        U(tiles),
-                    ],
-                )?;
-                p.product(
-                    Matrix::new(s.input, rows, l.inputs).transpose(),
-                    adj,
-                    Matrix::new(self.weights_bar, l.inputs, l.outputs),
-                );
-                p.map(
-                    "fit_lift",
-                    l.weights(),
-                    vec![A(self.weights_bar), A(offset(g, l.start)), U(l.weights())],
-                )?;
-                if i == 0 {
-                    break;
-                }
+                self.accumulate(p, s, l, g)?;
+            }
+            if gradient.is_some() && i == 0 {
+                break;
             }
             seed = if i == 0 { self.input_bar } else { self.product };
             p.product(

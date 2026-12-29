@@ -170,6 +170,7 @@ fn attach_whole_definition_seed(
     match plan {
         FunctionStatementPlan::Assignment(assignment) if assignment.target() == target => {
             assignment.seed = Some(seed);
+            assignment.opens_carry = false;
         }
         FunctionStatementPlan::MultiOutputCall { outputs, .. } => {
             let output = outputs
@@ -178,6 +179,7 @@ fn attach_whole_definition_seed(
                 .find(|output| output.target() == target)
                 .expect("whole-definition candidate remains in its plan");
             output.seed = Some(seed);
+            output.opens_carry = false;
         }
         FunctionStatementPlan::RecordAssembly(assembly) if &assembly.target == target => {
             assembly.seed = Some(seed);

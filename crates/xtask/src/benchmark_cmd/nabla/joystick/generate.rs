@@ -41,6 +41,7 @@ impl Program {
         host_operator::Program {
             fixture: &fixtures(),
             model: &format!("Rumoca.ReinforcementLearning.{}", self.model),
+            entry: &entry,
             module: self.module,
             harness: self.harness,
             template: self.template,

@@ -35,7 +35,7 @@ pub(crate) struct Checkpoint {
     pub(crate) status: Ptr,
 }
 
-fn checkpoint_words(scene: Scene, bytes: &[u8]) -> Result<usize> {
+pub(crate) fn checkpoint_words(scene: Scene, bytes: &[u8]) -> Result<usize> {
     for retained in [CACHED_CONTACTS, CONTACTS] {
         let words = scene.words_for(retained);
         let expected = [
@@ -93,13 +93,7 @@ impl Interval<'_> {
         self.apply_launch(launch)
     }
 
-    pub(crate) fn bind_variable_checkpoint(&mut self, launch: ReverseLaunch) -> Result<usize> {
-        let words = checkpoint_words(self.scene, &self.header()?)?;
-        self.apply_launch(launch)?;
-        Ok(words)
-    }
-
-    fn header(&self) -> Result<[u8; 8]> {
+    pub(crate) fn header(&self) -> Result<[u8; 8]> {
         let driver = self.pool.driver();
         let (address, len) =
             driver.module_global(self.module, &self.scene.symbol("checkpoint_layout"))?;
@@ -111,7 +105,7 @@ impl Interval<'_> {
         Ok(raw)
     }
 
-    fn apply_launch(&mut self, launch: ReverseLaunch) -> Result<()> {
+    pub(crate) fn apply_launch(&mut self, launch: ReverseLaunch) -> Result<()> {
         let driver = self.pool.driver();
         if let Some(width) = launch.span() {
             self.pullback.use_width(self.frames.len(), width)?;

@@ -6,6 +6,7 @@ mod fit;
 mod preview;
 mod rollout;
 mod tape;
+mod worlds;
 
 use super::{CUmodule, CUstream, CudaDriver, PathBuf, Result, fs};
 use crate::{
@@ -107,11 +108,7 @@ impl Rng {
     }
 }
 
-pub(crate) fn run(
-    driver: &CudaDriver,
-    physics: CUmodule,
-    args: impl Iterator<Item = OsString>,
-) -> Result<()> {
+fn parse(args: impl Iterator<Item = OsString>) -> Result<Args> {
     let args = Args::try_parse_from(std::iter::once(OsString::from("carry-train")).chain(args))?;
     if args.probe_updates.is_some_and(|count| count > args.updates) {
         return Err("probe length exceeds learner schedule".into());
@@ -121,6 +118,15 @@ pub(crate) fn run(
     {
         return Err("expected 1..=min(worlds,4096) preview worlds for replay".into());
     }
+    Ok(args)
+}
+
+pub(crate) fn run(
+    driver: &CudaDriver,
+    physics: CUmodule,
+    args: impl Iterator<Item = OsString>,
+) -> Result<()> {
+    let args = parse(args)?;
     fs::create_dir(&args.output)?;
     let start = Instant::now();
     let m = Modules {
@@ -294,11 +300,18 @@ impl Session<'_, '_> {
             total += elapsed;
             let rows = (H * t.n) as f64;
             let reward = metrics
-                .chunks_exact(8)
+                .as_chunks::<8>()
+                .0
+                .iter()
                 .map(|x| f64::from(x[0]))
                 .sum::<f64>()
                 / rows;
-            let term = metrics.chunks_exact(8).filter(|x| x[1] != 0.).count();
+            let term = metrics
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .filter(|x| x[1] != 0.)
+                .count();
             let rate = rows / elapsed;
             writeln!(
                 file,

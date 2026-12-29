@@ -79,6 +79,8 @@ use crate::class_browser_helpers::{
 #[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 pub use crate::gpu_api::{prepare_gpu_simulation, update_gpu_parameters};
 #[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
+pub use crate::simulation_api::simulate_model_with_options;
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 use crate::simulation_api::{
     lower_model_to_solve_json_impl, model_parameter_metadata_impl,
     model_parameter_metadata_with_source_roots_impl,
@@ -1965,7 +1967,7 @@ pub fn simulate_model_with_workspace_sources(
 }
 
 /// Compile with workspace sources and simulate with JSON options.
-/// The object accepts `t_end`, `dt`, `solver` and `output_variables`.
+/// The object accepts what `simulate_model_with_options` accepts.
 /// A list in `output_variables` selects the public columns in that order.
 /// Missing or null `output_variables` returns every output column.
 #[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]

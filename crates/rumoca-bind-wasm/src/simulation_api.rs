@@ -14,6 +14,7 @@ use rumoca_sim::{
     lower_dae_for_simulation, retained_fmi_component_wire, simulate_dae_with_diagnostics,
 };
 use std::borrow::Cow;
+use wasm_bindgen::prelude::wasm_bindgen;
 
 #[derive(Default, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -23,6 +24,31 @@ struct BatchSimulationOptions<'a> {
     #[serde(borrow)]
     solver: Cow<'a, str>,
     output_variables: Option<Vec<String>>,
+    /// Absent: the experiment annotation's tolerance, else the default.
+    atol: Option<f64>,
+    rtol: Option<f64>,
+}
+
+impl<'a> BatchSimulationOptions<'a> {
+    fn parse(options_json: &'a str) -> Result<Self, WasmError> {
+        let options: Self = serde_json::from_str(options_json)
+            .map_err(|error| WasmError::new(format!("simulation options JSON error: {error}")))?;
+        if options.output_variables.as_ref().is_some_and(|names| {
+            names.is_empty() || names.iter().any(|name| name.trim().is_empty())
+        }) {
+            return Err(WasmError::new(
+                "requested output variables must be a non-empty list of names",
+            ));
+        }
+        for (name, value) in [("atol", options.atol), ("rtol", options.rtol)] {
+            if value.is_some_and(|value| !value.is_finite() || value <= 0.0) {
+                return Err(WasmError::new(format!(
+                    "simulation {name} must be finite and positive"
+                )));
+            }
+        }
+        Ok(options)
+    }
 }
 
 pub(crate) fn simulate_model_impl(
@@ -43,7 +69,34 @@ pub(crate) fn simulate_model_impl(
                 dt,
                 solver: solver.into(),
                 output_variables: None,
+                atol: None,
+                rtol: None,
             },
+            parameter_overrides_json,
+        )
+    })
+}
+
+/// Compile and simulate a Modelica model with JSON options.
+/// The object accepts `t_end`, `dt`, `solver`, `output_variables`, `atol` and
+/// `rtol`. A missing `atol` or `rtol` takes the experiment annotation's
+/// tolerance, else the default; a given one must be finite and positive.
+/// Unlike the workspace-source variant it leaves the session's sources as
+/// they are.
+#[wasm_bindgen]
+pub fn simulate_model_with_options(
+    source: &str,
+    model_name: &str,
+    options_json: &str,
+    parameter_overrides_json: &str,
+) -> Result<String, WasmError> {
+    let options = BatchSimulationOptions::parse(options_json)?;
+    with_singleton_session(|session| {
+        simulate_model_in_session(
+            session,
+            source,
+            model_name,
+            options,
             parameter_overrides_json,
         )
     })
@@ -107,6 +160,8 @@ pub(crate) fn simulate_model_with_workspace_sources_impl(
                 dt,
                 solver: solver.into(),
                 output_variables: None,
+                atol: None,
+                rtol: None,
             },
             parameter_overrides_json,
         )
@@ -120,17 +175,7 @@ pub(crate) fn simulate_model_with_workspace_sources_selected_impl(
     options_json: &str,
     parameter_overrides_json: &str,
 ) -> Result<String, WasmError> {
-    let options: BatchSimulationOptions<'_> = serde_json::from_str(options_json)
-        .map_err(|error| WasmError::new(format!("simulation options JSON error: {error}")))?;
-    if options
-        .output_variables
-        .as_ref()
-        .is_some_and(|names| names.is_empty() || names.iter().any(|name| name.trim().is_empty()))
-    {
-        return Err(WasmError::new(
-            "requested output variables must be a non-empty list of names",
-        ));
-    }
+    let options = BatchSimulationOptions::parse(options_json)?;
     with_singleton_session(|session| {
         load_workspace_sources_for_simulation(session, workspace_sources_json)?;
         simulate_model_in_session(
@@ -188,6 +233,8 @@ fn simulate_model_in_session(
     let (mut opts, solver_label) =
         build_simulation_options(&result, options.t_end, options.dt, &options.solver);
     opts.output_variables = options.output_variables;
+    opts.atol = options.atol.unwrap_or(opts.atol);
+    opts.rtol = options.rtol.unwrap_or(opts.rtol);
     let parameter_overrides = parse_parameter_overrides(parameter_overrides_json)?;
     let sim_started = wasm_timing_start();
     let sim = run_simulation(&result, &opts, &parameter_overrides)?;

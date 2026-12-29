@@ -102,8 +102,10 @@ pub(super) fn contrast(dir: &Path, data: &Capture) -> Result<Capture> {
     let mut rows = Vec::with_capacity(N * (1 + 9 * CONTACTS));
     for (one, points) in other
         .one
-        .chunks_exact(242)
-        .zip(other.contacts.chunks_exact(9 * CONTACTS))
+        .as_chunks::<242>()
+        .0
+        .iter()
+        .zip(other.contacts.as_chunks::<{ 9 * CONTACTS }>().0)
     {
         rows.push(one[126]);
         rows.extend_from_slice(points);

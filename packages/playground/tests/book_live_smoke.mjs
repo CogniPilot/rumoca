@@ -206,7 +206,8 @@ try {
   });
   await page.locator(".rumoca-live-run").first().click();
   const traces = page.locator(".rumoca-live-plot-svg polyline");
-  await traces.nth(5).waitFor({ timeout: 120000 });
+  // A horizontal line has a box without height, which counts as hidden.
+  await traces.nth(5).waitFor({ state: "attached", timeout: 120000 });
   check(await traces.count() === 6, "BouncingBall plots both states and all four sensitivities");
   const flat = await traces.nth(5).evaluate((trace) => {
     const points = Array.from(trace.points);

@@ -6,6 +6,7 @@ model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
   import K = Rumoca.MultiBodyLie.FusedKinematics;
   import H = Rumoca.MultiBodyLie.HingeSteps;
   import R = Rumoca.MultiBodyLie.RootFrame;
+  import dot3 = Rumoca.LinearAlgebra.FusedProducts.dot3;
   import P = Rumoca.MultiBodyLie.PyramidBlocks;
   import M = Rumoca.MultiBodyLie.CapsuleManifold;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
@@ -94,7 +95,7 @@ model G1Tree "Hinge-tree operators with constants bound to the G1 plant"
     input Real motor, axis[3], moment[3];
     output Real result[1];
   algorithm
-    result[1] := motor-R.dot3(axis,moment);
+    result[1] := motor-dot3(axis,moment);
   end effort;
 
   function geomData

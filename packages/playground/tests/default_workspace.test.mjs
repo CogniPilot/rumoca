@@ -166,3 +166,54 @@ test("default workspace fetches from configured repo asset base first", async ()
     globalThis.rumocaRepoAssetBase = originalRepoAssetBase;
   }
 });
+
+// The sources `ci.yml` copies into the published site at their repository
+// paths. `cp -r a/b gh-pages/a/` publishes `a/b`; `cp -r a gh-pages/a/` (the
+// target named like the source) publishes `a` itself.
+function publishedRepositoryPaths(workflow) {
+  const published = [];
+  for (const line of workflow.split("\n")) {
+    const match = line.match(/^\s*cp(?: -[a-z]+)* ([^"$]+) gh-pages\/([^\s"$]*)$/);
+    if (!match) {
+      continue;
+    }
+    const target = match[2].replace(/\/$/, "");
+    for (const word of match[1].trim().split(/\s+/)) {
+      const braces = word.match(/^(.*)\{([^}]*)\}$/);
+      const sources = braces ? braces[2].split(",").map((name) => braces[1] + name) : [word];
+      for (const source of sources) {
+        const leaf = source.split("/").pop();
+        const at = target.split("/").pop() === leaf ? target : `${target}/${leaf}`.replace(/^\//, "");
+        if (at === source) {
+          published.push(source);
+        }
+      }
+    }
+  }
+  return published;
+}
+
+test("the published site holds every file the default workspace fetches", async () => {
+  const workflow = await readFile(new URL("../../../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const published = publishedRepositoryPaths(workflow);
+  assert.ok(published.includes("examples"), `published sources: ${JSON.stringify(published)}`);
+  const originalFetch = globalThis.fetch;
+  const originalRepoAssetBase = globalThis.rumocaRepoAssetBase;
+  const requested = new Set();
+  globalThis.fetch = async (url) => {
+    requested.add(String(url).replace(/^\.\.\/\.\.\//, "").replace(/^\//, ""));
+    return fakeFetchResponse(url);
+  };
+  delete globalThis.rumocaRepoAssetBase;
+  try {
+    await loadDefaultWorkspaceEntries();
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.rumocaRepoAssetBase = originalRepoAssetBase;
+  }
+  assert.ok(requested.size > 0, "the default workspace fetches files");
+  const unpublished = [...requested].filter(
+    (path) => !published.some((source) => path === source || path.startsWith(`${source}/`)),
+  );
+  assert.deepEqual(unpublished, [], "fetched by the default workspace but not copied into the site by ci.yml");
+});

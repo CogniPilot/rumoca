@@ -3,6 +3,7 @@
 model G1Carry "G1 and the free 2 kg cuboid from the contact-start task"
   import K = Rumoca.MultiBodyLie.FusedKinematics;
   import R = Rumoca.MultiBodyLie.RootFrame;
+  import dot3 = Rumoca.LinearAlgebra.FusedProducts.dot3;
   import P = Rumoca.MultiBodyLie.PyramidBlocks;
   import H = Rumoca.MultiBodyLie.HingeSteps;
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
@@ -167,7 +168,7 @@ model G1Carry "G1 and the free 2 kg cuboid from the contact-start task"
   algorithm
     rotation := loadRotation(orientation);
     for k in 1:3 loop
-      linear[k] := R.dot3(rotation[:,k],y[1:3]);
+      linear[k] := dot3(rotation[:,k],y[1:3]);
     end for;
     advanced := angular[1:3]-(angular[1:3]-angular[4:6]);
     load := Gyro.gyroLoad(omega,Load.payload,Load.center,Load.centralInertia,Rig.stepSize,

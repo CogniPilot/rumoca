@@ -64,6 +64,94 @@ fn batch_selected_trace_options_preserve_column_order_and_overrides() {
     clear_source_root_cache().unwrap();
 }
 
+/// A batch run takes authored tolerances; without them it takes the experiment
+/// annotation's tolerance, else the default, exactly as `simulate_model` does.
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
+#[test]
+fn batch_options_carry_authored_tolerances() {
+    let _guard = session_test_guard();
+    clear_source_root_cache().unwrap();
+    let annotated = "model Tolerated Real x(start=1,fixed=true); equation der(x)=-x; annotation(experiment(Tolerance=1e-3)); end Tolerated;";
+    let plain = "model Plain Real x(start=1,fixed=true); equation der(x)=-x; end Plain;";
+    let run = |source: &str, model: &str, options: &str| -> Value {
+        serde_json::from_str(&simulate_model_with_options(source, model, options, "{}").unwrap())
+            .unwrap()
+    };
+    let requested = |result: &Value, key: &str| {
+        result["payload"]["simDetails"]["requested"][key]
+            .as_f64()
+            .unwrap()
+    };
+    let x_end = |result: &Value| {
+        let data = result["payload"]["allData"].as_array().unwrap();
+        data[1]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .as_f64()
+            .unwrap()
+    };
+    let base = r#""t_end":1,"dt":0.1,"solver":"rk-like""#;
+
+    let authored = run(
+        annotated,
+        "Tolerated",
+        &format!(r#"{{{base},"atol":1e-9,"rtol":1e-9}}"#),
+    );
+    let annotation = run(annotated, "Tolerated", &format!("{{{base}}}"));
+    assert_eq!(requested(&authored, "atol"), 1e-9);
+    assert_eq!(requested(&authored, "rtol"), 1e-9);
+    assert_eq!(requested(&annotation, "atol"), 1e-3);
+    assert_eq!(requested(&annotation, "rtol"), 1e-3);
+    let exact = (-1.0_f64).exp();
+    let (fine, coarse) = (
+        (x_end(&authored) - exact).abs(),
+        (x_end(&annotation) - exact).abs(),
+    );
+    assert!(
+        fine < 1e-6 && fine < coarse,
+        "x(1) error {fine} at 1e-9, {coarse} at 1e-3"
+    );
+
+    // Without tolerances the run is the one `simulate_model` gives.
+    let unchanged: Value = serde_json::from_str(
+        &simulate_model(annotated, "Tolerated", 1.0, 0.1, "rk-like", "{}").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        annotation["payload"]["allData"],
+        unchanged["payload"]["allData"]
+    );
+    let defaults = rumoca_sim::SimOptions::default();
+    let fallback = run(plain, "Plain", &format!("{{{base}}}"));
+    assert_eq!(requested(&fallback, "atol"), defaults.atol);
+    assert_eq!(requested(&fallback, "rtol"), defaults.rtol);
+
+    for (options, name) in [
+        (r#"{"atol":0}"#, "atol"),
+        (r#"{"atol":-1e-9}"#, "atol"),
+        (r#"{"rtol":0}"#, "rtol"),
+        (r#"{"rtol":-1}"#, "rtol"),
+    ] {
+        let error = simulate_model_with_options(plain, "Plain", options, "{}").unwrap_err();
+        assert_eq!(
+            error.message(),
+            format!("simulation {name} must be finite and positive"),
+            "{options}"
+        );
+    }
+    for options in [r#"{"atol":"1e-9"}"#, r#"{"rtol":null,"tolerance":1e-9}"#] {
+        let error = simulate_model_with_options(plain, "Plain", options, "{}").unwrap_err();
+        assert!(
+            error.message().starts_with("simulation options JSON error"),
+            "{options}: {}",
+            error.message()
+        );
+    }
+    clear_source_root_cache().unwrap();
+}
+
 #[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
 fn interactive_scenario_parameters_match_the_authored_curve_and_reset() {
