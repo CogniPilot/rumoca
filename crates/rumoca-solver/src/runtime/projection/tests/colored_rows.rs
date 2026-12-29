@@ -370,6 +370,39 @@ fn a_structured_block_jacobian_stores_only_its_pattern_entries() {
 }
 
 #[test]
+fn column_support_uses_current_values_in_the_issued_placement() {
+    let structure = ColoredRows::new().structure;
+    for mut matrix in [
+        BlockJacobian::compact(structure.compact_layout()),
+        BlockJacobian::zeros(3, 3),
+    ] {
+        matrix[(0, 0)] = 1.0;
+        matrix[(0, 1)] = -0.0;
+        for value in [0.0, f64::from_bits(1), -0.0, f64::NAN, f64::INFINITY, 0.0] {
+            matrix[(2, 1)] = value;
+            for view in [Some(&structure), None] {
+                assert!(!matrix.column_is_zero(0, view));
+                assert_eq!(matrix.column_is_zero(1, view), value == 0.0);
+                assert!(matrix.column_is_zero(2, view));
+            }
+        }
+    }
+}
+
+#[test]
+fn equal_coefficient_counts_do_not_authorize_foreign_column_slots() {
+    let structure = ColoredRows::new().structure;
+    // The last slot belongs to column 2 here and column 1 in the other layout.
+    let layout =
+        solve::CompactPatternLayout::packed_square(Box::new([0, 2, 3, 4]), Box::new([0, 1, 2, 2]))
+            .unwrap();
+    let mut matrix = BlockJacobian::compact(&std::sync::Arc::new(layout));
+    matrix[(2, 2)] = 1.0;
+    assert!(matrix.column_is_zero(1, Some(&structure)));
+    assert!(!matrix.column_is_zero(2, Some(&structure)));
+}
+
+#[test]
 fn compact_and_dense_storage_receive_the_same_colored_entries() {
     let model = ColoredRows::new();
     let block = &model.plan.blocks.scalar_blocks()[0];

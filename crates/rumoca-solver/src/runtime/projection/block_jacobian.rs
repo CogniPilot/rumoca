@@ -123,6 +123,26 @@ impl BlockJacobian {
         }
     }
 
+    /// Only the slot addresses are invariant. A coefficient can vanish or
+    /// become nonzero at any new operating point.
+    pub(super) fn column_is_zero(
+        &self,
+        column: usize,
+        structure: Option<&rumoca_ir_solve::ColoredJacobianStructure>,
+    ) -> bool {
+        let values = match &self.storage {
+            Storage::Dense(matrix) => return matrix.column(column).iter().all(|&v| v == 0.0),
+            Storage::Compact { values, .. } => values,
+        };
+        if let Some(structure) = structure
+            && self.is_stored_in(structure.compact_layout())
+            && let Some(slots) = structure.column_slots()
+        {
+            return slots[column].iter().all(|&slot| values[slot] == 0.0);
+        }
+        (0..self.nrows()).all(|row| self[(row, column)] == 0.0)
+    }
+
     /// Visit every stored entry of `row` that can be nonzero, as `(column,
     /// value)`: the compact entries of compact storage, else the columns of
     /// `structure` (every column without one). An entry not visited is zero.

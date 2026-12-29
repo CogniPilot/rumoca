@@ -340,22 +340,13 @@ impl AffineLinearization {
         block: &solve::AlgebraicProjectionBlock,
         structure: Option<&solve::ColoredJacobianStructure>,
     ) -> Vec<usize> {
-        if !block.y_indices.iter().any(|&index| candidate[index] == 0.0) {
-            return Vec::new();
-        }
-        let pattern = structure.map(solve::ColoredJacobianStructure::pattern);
-        let mut determined = vec![false; block.y_indices.len()];
-        for row in 0..self.jacobian.nrows() {
-            self.jacobian.visit_row(row, pattern, &mut |column, value| {
-                determined[column] |= value != 0.0;
-            });
-        }
         block
             .y_indices
             .iter()
             .enumerate()
             .filter_map(|(offset, &index)| {
-                (!determined[offset] && candidate[index] == 0.0).then_some(offset)
+                (candidate[index] == 0.0 && self.jacobian.column_is_zero(offset, structure))
+                    .then_some(offset)
             })
             .collect()
     }
