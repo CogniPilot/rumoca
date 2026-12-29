@@ -58,7 +58,7 @@ end Example;
 | `LieGroups` | Lie group library for rigid body mechanics |
 | `FEA` | Structural finite elements |
 | `FFT` | Fast Fourier transforms of any length in Modelica |
-| `LinearAlgebra` | Dimension-generic numerical linear algebra including dense and banded positive-definite solves |
+| `LinearAlgebra` | Dense and banded solves, sparse Cholesky and pivoted LU, orthogonal transformations and rank thresholds |
 | `Marine` | Surface and submerged marine vehicle simulation |
 | `MathUtilities` | General scalar and array math utilities |
 | `Meshing` | Three-dimensional finite-volume meshes for closed triangulated solids |

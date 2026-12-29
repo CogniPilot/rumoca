@@ -113,7 +113,7 @@ impl DenseMatrix {
         let mut result = vec![0.0; self.rows];
         for (column, &factor) in vector.iter().enumerate() {
             for (out, &coefficient) in result.iter_mut().zip(self.column(column)) {
-                *out += coefficient * factor;
+                *out = accumulate(*out, coefficient, factor);
             }
         }
         result
@@ -154,17 +154,14 @@ pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
     let mut sums = [0.0; 8];
     for (a, b) in a.iter().zip(b) {
         for i in 0..8 {
-            sums[i] += a[i] * b[i];
+            sums[i] = accumulate(sums[i], a[i], b[i]);
         }
     }
-    let mut total = 0.0;
-    for i in 0..4 {
-        total += sums[i] + sums[i + 4];
-    }
+    let [total] = kernels::finish_dot(sums);
     a_tail
         .iter()
         .zip(b_tail)
-        .fold(total, |sum, (a, b)| sum + a * b)
+        .fold(total, |sum, (&a, &b)| accumulate(sum, a, b))
 }
 
 pub(crate) fn norm(column: &[f64]) -> f64 {
@@ -172,9 +169,60 @@ pub(crate) fn norm(column: &[f64]) -> f64 {
 }
 
 #[inline]
+fn accumulate(partial: f64, x: f64, y: f64) -> f64 {
+    kernels::accumulate([partial, x, y])[0]
+}
+
+/// Partial pivoting for dense, sparse and rank-revealing kernels.
+#[inline]
+pub fn prefer_pivot(candidate: f64, current: f64, prefer_tie: bool) -> bool {
+    kernels::prefer_pivot([candidate, current, f64::from(prefer_tie)])[0] != 0.0
+}
+
+/// Normalize an entry by a selected nonzero pivot or norm.
+#[inline]
+pub fn normalize(value: f64, divisor: f64) -> f64 {
+    kernels::normalize([value, divisor])[0]
+}
+
+pub(crate) fn normalize_column(column: &mut [f64], divisor: f64) {
+    for value in column {
+        *value = normalize(*value, divisor);
+    }
+}
+
+#[inline]
+pub fn scale_entry(value: f64, weight: f64) -> f64 {
+    kernels::scale_entry([value, weight])[0]
+}
+
+pub(crate) fn rank_threshold(matrix: &DenseMatrix, scale: f64) -> f64 {
+    let (rows, columns) = matrix.shape();
+    kernels::rank_threshold([rows as f64, columns as f64, f64::EPSILON, scale])[0]
+}
+
+pub(crate) fn is_low(size: f64, whole: f64) -> bool {
+    kernels::low_line([size, whole])[0] != 0.
+}
+
+pub(crate) fn line_scale(own: f64, whole: f64, row: bool) -> f64 {
+    kernels::line_scale([own, whole, f64::from(row)])[0]
+}
+
+pub(crate) fn remainder_floor(largest: f64) -> f64 {
+    kernels::remainder_floor([largest])[0]
+}
+
+/// One elimination step for both contiguous columns and sparse scatter.
+#[inline]
+pub fn eliminate(value: f64, factor: f64, pivot: f64) -> f64 {
+    kernels::eliminate([value, factor, pivot])[0]
+}
+
+#[inline]
 pub(crate) fn subtract_multiple(target: &mut [f64], factor: f64, source: &[f64]) {
     assert_eq!(target.len(), source.len());
     for (value, &pivot) in target.iter_mut().zip(source) {
-        *value = kernels::eliminate([*value, factor, pivot])[0];
+        *value = eliminate(*value, factor, pivot);
     }
 }

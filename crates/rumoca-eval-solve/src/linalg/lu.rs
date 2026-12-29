@@ -1,6 +1,6 @@
 //! Square LU in the pivot and substitution order of the FMI projection kernel.
 
-use super::{DenseMatrix, subtract_multiple};
+use super::{DenseMatrix, kernels, normalize, prefer_pivot, subtract_multiple};
 
 /// A factorization attempt with the row exchanges of each completed column.
 /// A rejected factor retains its allocation, never a usable permutation.
@@ -80,7 +80,7 @@ impl DenseLu {
         }
         for k in (0..rhs.len()).rev() {
             let column = self.factors.column(k);
-            let value = rhs[k] / column[k];
+            let value = normalize(rhs[k], column[k]);
             rhs[k] = value;
             subtract_multiple(&mut rhs[..k], value, &column[..k]);
         }
@@ -91,7 +91,7 @@ impl DenseLu {
 fn pivot_row(column: &[f64], start: usize) -> usize {
     let mut pivot = start;
     for row in start + 1..column.len() {
-        if column[row].abs() > column[pivot].abs() {
+        if prefer_pivot(column[row], column[pivot], false) {
             pivot = row;
         }
     }
@@ -102,16 +102,8 @@ fn eliminate_column(matrix: &mut DenseMatrix, k: usize, diagonal: f64) -> bool {
     let n = matrix.nrows();
     let (left, right) = matrix.as_mut_slice().split_at_mut((k + 1) * n);
     let lower = &mut left[k * n + k + 1..];
-    let inverse = diagonal.recip();
-    // A subnormal pivot can have a finite multiplier but an infinite reciprocal.
-    if inverse.is_finite() {
-        for value in lower.iter_mut() {
-            *value *= inverse;
-        }
-    } else {
-        for value in lower.iter_mut() {
-            *value /= diagonal;
-        }
+    for value in lower.iter_mut() {
+        [*value] = kernels::multiplier([*value, diagonal]);
     }
     for column in right.chunks_exact_mut(n) {
         let factor = column[k];

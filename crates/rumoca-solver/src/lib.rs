@@ -1,9 +1,6 @@
 //! Backend-neutral simulation contracts and runtime helpers for Rumoca.
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 
-#[cfg(all(not(kani), not(feature = "sparse-linalg")))]
-compile_error!("rumoca-solver production builds require the `sparse-linalg` feature");
-
 #[cfg(not(kani))]
 mod backend_options;
 
@@ -23,7 +20,7 @@ pub mod runtime;
 mod runtime;
 #[cfg(not(kani))]
 pub mod solver;
-#[cfg(feature = "sparse-linalg")]
+#[cfg(not(kani))]
 pub mod sparse_lu;
 #[cfg(all(test, not(kani)))]
 mod test_fixtures;

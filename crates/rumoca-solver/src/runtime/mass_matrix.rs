@@ -1,13 +1,9 @@
 use std::collections::BTreeMap;
 
-use faer::{
-    Col,
-    sparse::{SparseColMat, Triplet},
-};
 use rumoca_ir_solve as solve;
 
 use super::solve_ops::RuntimeSolveError;
-use crate::sparse_lu::OneMatrixLu;
+use crate::sparse_lu::SparseLuSystem;
 
 #[derive(Debug, Clone)]
 pub struct PreparedMassMatrix {
@@ -21,7 +17,7 @@ enum MassMatrixKind {
     Diagonal(Vec<f64>),
     Sparse {
         entries: Vec<solve::MassMatrixEntry>,
-        factorization: Box<OneMatrixLu>,
+        factorization: Box<SparseLuSystem>,
     },
 }
 
@@ -61,15 +57,9 @@ impl PreparedMassMatrix {
                 .map(|(coefficient, value)| solve_diagonal_entry(*coefficient, value))
                 .collect(),
             MassMatrixKind::Sparse { factorization, .. } => {
-                let sparse_rhs = Col::from_fn(self.state_count, |row| rhs[row]);
-                let solution = factorization.solve(&sparse_rhs);
-                if solution.iter().all(|value| value.is_finite()) {
-                    Ok(solution.iter().copied().collect())
-                } else {
-                    Err(invalid_mass_matrix(
-                        "state mass-matrix solve produced a non-finite value",
-                    ))
-                }
+                factorization.solve(rhs).ok_or_else(|| {
+                    invalid_mass_matrix("state mass-matrix solve produced a non-finite value")
+                })
             }
         }
     }
@@ -154,7 +144,7 @@ fn validate_diagonal(values: &[f64], state_count: usize) -> Result<(), RuntimeSo
 fn factor_sparse_matrix(
     entries: &[solve::MassMatrixEntry],
     state_count: usize,
-) -> Result<OneMatrixLu, RuntimeSolveError> {
+) -> Result<SparseLuSystem, RuntimeSolveError> {
     let mut coefficients = BTreeMap::<(usize, usize), f64>::new();
     for entry in entries {
         if entry.row >= state_count || entry.column >= state_count {
@@ -176,16 +166,14 @@ fn factor_sparse_matrix(
             ));
         }
     }
-    let triplets = coefficients
-        .into_iter()
-        .map(|((row, column), value)| Triplet::new(row, column, value))
-        .collect::<Vec<_>>();
-    let matrix =
-        SparseColMat::<usize, f64>::try_new_from_triplets(state_count, state_count, &triplets)
-            .map_err(|error| {
-                invalid_mass_matrix(format!("invalid sparse state mass matrix: {error}"))
-            })?;
-    OneMatrixLu::factor(&matrix).ok_or_else(|| invalid_mass_matrix("singular state mass matrix"))
+    let singular = || invalid_mass_matrix("singular state mass matrix");
+    let mut system =
+        SparseLuSystem::new(state_count, coefficients.keys().copied()).ok_or_else(singular)?;
+    system.fill(|_, row, col| coefficients[&(row, col)]);
+    system
+        .refactor_if_changed()
+        .then_some(system)
+        .ok_or_else(singular)
 }
 
 fn invalid_mass_matrix(reason: impl Into<String>) -> RuntimeSolveError {

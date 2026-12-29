@@ -41,6 +41,7 @@ impl Kernel<'_> {
                import PT = Rumoca.DifferentialEquations.PseudoTransient;
                import L = Rumoca.LinearAlgebra.LU2;
                import T = Rumoca.LinearAlgebra.Transformations;
+               import S = Rumoca.LinearAlgebra.Sparse.LU;
                Real x[{width}];
              equation
                der(x) = {right};
@@ -77,6 +78,10 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/package.mo",
         "LinearAlgebra/LU2.mo",
         "LinearAlgebra/Transformations.mo",
+        "LinearAlgebra/Sparse/package.mo",
+        "LinearAlgebra/Sparse/LU/package.mo",
+        "LinearAlgebra/Sparse/LU/updatePanel.mo",
+        "LinearAlgebra/Sparse/LU/shiftedEntry.mo",
         "DifferentialEquations/package.mo",
         "DifferentialEquations/BackwardDifferences.mo",
         "DifferentialEquations/DenseOutput.mo",
@@ -311,9 +316,55 @@ const EXPONENTIAL_START: &[Entry<'static>] = &[
 ];
 
 const TRANSFORMATIONS: &[Entry<'static>] = &[
-    ("jacobi_rotation", 3, 2, "T.jacobiRotation(x[1],x[2],x[3])"),
+    (
+        "rank_threshold",
+        4,
+        1,
+        "{T.rankThreshold(x[1],x[2],x[3],x[4])}",
+    ),
+    (
+        "low_line",
+        2,
+        1,
+        "{if noEvent(T.lowLine(x[1],x[2])) then 1.0 else 0.0}",
+    ),
+    (
+        "line_scale",
+        3,
+        1,
+        "{T.lineScale(x[1],x[2],noEvent(x[3] > 0))}",
+    ),
+    ("remainder_floor", 1, 1, "{T.remainderFloor(x[1])}"),
+    ("scale_entry", 2, 1, "{T.scaleEntry(x[1],x[2])}"),
+    (
+        "prefer_pivot",
+        3,
+        1,
+        "{if noEvent(T.preferPivot(x[1],x[2],x[3] > 0)) then 1.0 else 0.0}",
+    ),
+    ("normalize", 2, 1, "{T.normalize(x[1],x[2])}"),
+    ("multiplier", 2, 1, "{T.multiplier(x[1],x[2])}"),
+    ("accumulate", 3, 1, "{T.accumulate(x[1],x[2],x[3])}"),
+    ("finish_dot", 8, 1, "{T.finishDot(x)}"),
+    ("extend_norm", 2, 1, "{T.extendNorm(x[1],x[2])}"),
+    (
+        "gram_step",
+        6,
+        3,
+        "T.gramStep({x[1],x[2],x[3]},{x[4],x[5]},x[6])",
+    ),
+    ("sweep_parameters", 2, 2, "T.sweepParameters(x[1],x[2])"),
+    (
+        "jacobi_rotation",
+        4,
+        2,
+        "T.jacobiRotation(x[1],x[2],x[3],x[4])",
+    ),
     ("rotate_pair", 4, 2, "T.rotatePair({x[1],x[2]},{x[3],x[4]})"),
     ("householder", 2, 2, "T.householder(x[1],x[2])"),
+    ("reflector", 2, 2, "T.reflector(x[1],x[2])"),
+    ("reflect", 4, 1, "{T.reflect(x[1],x[2],{x[3],x[4]})}"),
+    ("inverse_weight", 3, 1, "{T.inverseWeight(x[1],x[2],x[3])}"),
     ("eliminate", 3, 1, "{T.eliminate(x[1],x[2],x[3])}"),
 ];
 
@@ -408,6 +459,24 @@ fn regenerate(write: bool) {
             "crates/rumoca-eval-solve/src/linalg/kernels.rs",
             "Rumoca.LinearAlgebra.Transformations",
             TRANSFORMATIONS,
+        ),
+        (
+            "crates/rumoca-solver/src/sparse_lu/kernels.rs",
+            "Rumoca.LinearAlgebra.Sparse.LU",
+            &[
+                (
+                    "shifted_entry",
+                    3,
+                    1,
+                    "{S.shiftedEntry(noEvent(x[1] > 0),x[2],x[3])}",
+                ),
+                (
+                    "update_panel",
+                    9,
+                    4,
+                    "S.updatePanel({x[1],x[2],x[3],x[4]},{x[5],x[6],x[7],x[8]},x[9])",
+                ),
+            ],
         ),
         (
             "crates/rumoca-solver/src/sparse_lu/lu2.rs",

@@ -171,13 +171,6 @@ impl PreparedSparseSystem {
         if !self.system.refactor_if_changed() {
             return None;
         }
-        let mut solution = rhs.to_vec();
-        if !self.system.solve_in_place(solution.as_mut_slice()) {
-            return None;
-        }
-        solution
-            .iter()
-            .all(|value| value.is_finite())
-            .then_some(solution)
+        self.system.solve(rhs)
     }
 }

@@ -1,7 +1,7 @@
 //! Thin one-sided Jacobi decomposition. Rotate the shorter set of columns,
 //! transposing wide systems so storage is O(rows * columns) in either case.
 
-use super::{DenseMatrix, dot, kernels};
+use super::{DenseMatrix, accumulate, dot, kernels, normalize_column};
 
 /// The nonzero left and right singular vectors are stored by column.
 /// Columns of a zero singular value have no weight in a solve.
@@ -34,7 +34,7 @@ impl ThinSvd {
                 return None;
             }
             if length != 0.0 {
-                column.iter_mut().for_each(|x| *x /= length);
+                normalize_column(column, length);
             }
             singular.push(length);
         }
@@ -62,12 +62,13 @@ impl ThinSvd {
         }
         let mut result = vec![0.0; self.right.nrows()];
         for (column, &sigma) in self.singular.iter().enumerate() {
-            if sigma <= cutoff {
+            let [projection] =
+                kernels::inverse_weight([dot(self.left.column(column), rhs), sigma, cutoff]);
+            if projection == 0.0 {
                 continue;
             }
-            let projection = dot(self.left.column(column), rhs) / sigma;
             for (value, direction) in result.iter_mut().zip(self.right.column(column)) {
-                *value += projection * direction;
+                *value = accumulate(*value, projection, *direction);
             }
         }
         Some(result)
@@ -90,7 +91,9 @@ fn column_norm(column: &[f64]) -> f64 {
     if squared.is_normal() {
         return squared.sqrt();
     }
-    column.iter().fold(0.0_f64, |length, x| length.hypot(*x))
+    column
+        .iter()
+        .fold(0.0, |length, &x| kernels::extend_norm([length, x])[0])
 }
 
 fn direction(matrix: &DenseMatrix, k: usize) -> Vec<f64> {
@@ -102,7 +105,7 @@ fn direction(matrix: &DenseMatrix, k: usize) -> Vec<f64> {
     let mut best = f64::INFINITY;
     let mut pivot = 0;
     for row in 0..matrix.nrows() {
-        let leverage = matrix.row(row).map(|x| x * x).sum::<f64>();
+        let leverage = matrix.row(row).fold(0.0, |sum, x| accumulate(sum, x, x));
         if leverage < best {
             best = leverage;
             pivot = row;
@@ -118,7 +121,7 @@ fn direction(matrix: &DenseMatrix, k: usize) -> Vec<f64> {
         }
     }
     let length = column_norm(&vector);
-    vector.iter_mut().for_each(|x| *x /= length);
+    normalize_column(&mut vector, length);
     vector
 }
 
@@ -129,8 +132,8 @@ fn orthogonalize(matrix: &mut DenseMatrix, rotations: &mut DenseMatrix) -> Optio
         .collect();
     // The convergence check bounds the rounding error of a column inner
     // product. Only the subsequent solve may discard a singular value.
-    let precision = f64::EPSILON * (matrix.nrows() as f64).sqrt();
-    for _ in 0..64 {
+    let [sweeps, precision] = kernels::sweep_parameters([matrix.nrows() as f64, f64::EPSILON]);
+    for _ in 0..sweeps as usize {
         if !sweep(matrix, rotations, &mut squares, precision) {
             return Some(());
         }
@@ -174,21 +177,12 @@ fn rotation(a: &[f64], b: &[f64], alpha: f64, beta: f64, precision: f64) -> Opti
         }
         let mut sums = [0.0; 3];
         for (x, y) in a.iter().zip(b) {
-            let (x, y) = (x / scale, y / scale);
-            sums[0] += x * x;
-            sums[1] += y * y;
-            sums[2] += x * y;
+            sums = kernels::gram_step([sums[0], sums[1], sums[2], *x, *y, scale]);
         }
         sums
     };
-    if gamma.abs() <= precision * alpha.sqrt() * beta.sqrt() {
-        return None;
-    }
-    let rotation = kernels::jacobi_rotation([alpha, beta, gamma]);
-    // A subnormal sine has lost relative accuracy. Applying it can alternate
-    // the last representable bit of a null column on successive sweeps.
-    // Leave the column intact for the caller's singular-value cutoff.
-    rotation[1].is_normal().then_some(rotation)
+    let rotation = kernels::jacobi_rotation([alpha, beta, gamma, precision]);
+    (rotation[1] != 0.0).then_some(rotation)
 }
 
 fn rotate((first, second): (&mut [f64], &mut [f64]), [cos, sin]: [f64; 2]) {

@@ -11,7 +11,7 @@ homepage.workspace = true
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-rumoca-solver = { path = "../rumoca-solver", default-features = false, features = ["sparse-linalg", "native-wasm"] }
+rumoca-solver = { path = "../rumoca-solver", default-features = false, features = ["native-wasm"] }
 rumoca-ir-solve = { workspace = true }
 rumoca-solver-rk45 = { workspace = true }
 thiserror = { workspace = true }

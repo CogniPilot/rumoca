@@ -5,7 +5,7 @@
 //! symbolic factorization once and refactors numerically only when `I - h J`
 //! changes (a Jacobian refresh or a new step).
 
-use super::SparseLuSystem;
+use super::{SparseLuSystem, kernels};
 
 /// Sparse factors of a shifted Jacobian, reusable across numerical trials.
 pub struct SparseIterationLu {
@@ -81,8 +81,7 @@ impl SparseIterationLu {
     pub fn factor(&mut self, step: f64) -> bool {
         let jacobian = &self.jacobian;
         self.system.fill(|index, row, column| {
-            let identity = if row == column { 1.0 } else { 0.0 };
-            identity - step * jacobian[index]
+            kernels::shifted_entry([f64::from(row == column), step, jacobian[index]])[0]
         });
         self.factored = self.system.refactor_if_changed();
         self.factored

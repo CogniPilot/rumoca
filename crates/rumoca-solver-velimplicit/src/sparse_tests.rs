@@ -58,7 +58,7 @@ fn an_unfactored_solve_is_not_finite() {
 
 #[test]
 fn a_singular_iteration_matrix_is_not_solved() {
-    // J = I / h makes I - h J the zero matrix. faer reports a singular
+    // J = I / h makes I - h J the zero matrix. LU reports a singular
     // factorization as an error, or a zero pivot surfaces as a non-finite
     // solve, which the step rejects as a non-finite state.
     let mut sparse = SparseIterationLu::new(2, &[vec![0], vec![1]]).expect("structure");

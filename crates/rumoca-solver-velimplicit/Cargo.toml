@@ -11,7 +11,7 @@ homepage.workspace = true
 default = ["sparse-linalg"]
 # Sparse LU of the iteration matrix on the structural pattern (rumoca-solver's
 # shared pattern-keyed LU); dense otherwise.
-sparse-linalg = ["rumoca-solver/sparse-linalg"]
+sparse-linalg = []
 
 [dependencies]
 # Like rumoca-solver-rk45, this crate implements only the FMI 3 ME

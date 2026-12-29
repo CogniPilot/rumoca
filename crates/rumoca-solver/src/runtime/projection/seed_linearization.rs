@@ -3,7 +3,7 @@
 //! A small or dense block factors its matrix densely once. A sparse candidate
 //! block solves through its issued torn affine elimination when the shared
 //! admission (`projection_policy::affine_elimination_capacity`) accepts it,
-//! and otherwise through faer's sparse LU of its pattern. The torn system
+//! and otherwise through sparse LU of its pattern. The torn system
 //! binds the complete matrix once for all directions at this point;
 //! a solve it declines is answered by the dense factorization and counted as
 //! a [`ProjectionFallback::SeedDense`] fallback at the block's site.

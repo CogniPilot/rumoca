@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn line_scales_bound_the_ratio_on_both_sides_of_each_power_of_two() {
+    for exponent in 1..=1023 {
+        let power = 2.0_f64.powi(-exponent);
+        let inverse = 2.0_f64.powi(exponent);
+        assert_eq!(line_scale(power, 1.0, true), inverse);
+        assert_eq!(line_scale(power, 1.0, false), power);
+        assert_eq!(line_scale(power.next_down(), 1.0, true), inverse);
+        assert_eq!(line_scale(power.next_down(), 1.0, false), power);
+        assert_eq!(line_scale(power.next_up(), 1.0, true), inverse / 2.);
+        assert_eq!(line_scale(power.next_up(), 1.0, false), power * 2.);
+    }
+    let low = f64::EPSILON.sqrt();
+    assert!(is_low(low, 1.0));
+    assert!(!is_low(low.next_up(), 1.0));
+    assert!(!is_low(0.0, 1.0));
+}
+
+#[test]
 fn column_major_storage_and_row_input_have_the_same_coordinates() {
     let a = DenseMatrix::from_row_slice(2, 3, &[1., 2., 3., 4., 5., 6.]);
     assert_eq!(a.as_slice(), &[1., 4., 2., 5., 3., 6.]);

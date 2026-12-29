@@ -1,16 +1,16 @@
 //! Column-pivoted Householder QR. Only the magnitudes on the diagonal of R
 //! are needed for chart conditioning and the final basis rank check.
 
-use super::{DenseMatrix, dot, kernels, norm};
+use super::{DenseMatrix, accumulate, dot, kernels, norm, normalize_column, prefer_pivot};
 
 /// First largest entry in column order, matching rmc_col_piv_qr.
 fn pivot_column(matrix: &DenseMatrix, start: usize) -> usize {
     let mut pivot = start;
-    let mut largest = matrix[(start, start)].abs();
+    let mut largest = matrix[(start, start)];
     for column in start..matrix.ncols() {
         for entry in &matrix.column(column)[start..] {
-            if entry.abs() > largest {
-                largest = entry.abs();
+            if prefer_pivot(*entry, largest, false) {
+                largest = *entry;
                 pivot = column;
             }
         }
@@ -37,18 +37,17 @@ pub(crate) fn qr_pivots(mut matrix: DenseMatrix) -> Vec<f64> {
         if length == 0.0 {
             continue;
         }
-        axis[0] += increment;
-        axis.iter_mut().for_each(|v| *v /= length);
+        axis[0] = accumulate(axis[0], 1., increment);
+        normalize_column(axis, length);
         let unit = norm(axis);
-        axis.iter_mut().for_each(|v| *v /= unit);
-        let sign = (-increment).signum();
+        normalize_column(axis, unit);
         for j in k + 1..matrix.ncols() {
             let (first, second) = matrix.column_pair(k, j);
             let axis = &first[k..];
             let target = &mut second[k..];
-            let factor = dot(axis, target) * (sign * -2.0);
+            let [factor, sign] = kernels::reflector([increment, dot(axis, target)]);
             for (entry, x) in target.iter_mut().zip(axis) {
-                *entry = factor * x + sign * *entry;
+                [*entry] = kernels::reflect([*entry, *x, factor, sign]);
             }
         }
     }

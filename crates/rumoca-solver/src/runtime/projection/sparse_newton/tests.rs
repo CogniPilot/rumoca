@@ -1,8 +1,3 @@
-use faer::{
-    Col,
-    prelude::Solve,
-    sparse::{SparseColMat, Triplet},
-};
 use rumoca_core::{SourceId, Span};
 use rumoca_eval_solve::linalg::DenseMatrix;
 use rumoca_ir_solve::{PatternDerivation, PatternProvenance};
@@ -58,28 +53,12 @@ fn try_fresh_solution(
     variable_scales: &[f64],
     pattern: &StructuralPattern,
 ) -> Option<Vec<f64>> {
-    let triplets = pattern
-        .nonzero_coordinates()
-        .into_iter()
-        .map(|(row, column)| {
-            Triplet::new(
-                row,
-                column,
-                matrix[(row, column)] * valid_variable_scale(variable_scales[column])
-                    / valid_variable_scale(row_scales[row]),
-            )
-        })
-        .collect::<Vec<_>>();
-    let sparse =
-        SparseColMat::try_new_from_triplets(matrix.nrows(), matrix.ncols(), &triplets).unwrap();
-    let solution = sparse
-        .sp_lu()
-        .ok()?
-        .solve(&Col::from_fn(rhs.len(), |row| rhs[row]));
-    solution
-        .iter()
-        .all(|value| value.is_finite())
-        .then(|| solution.iter().copied().collect::<Vec<_>>())
+    let mut fresh = SparseLuSystem::new(matrix.nrows(), pattern.nonzero_coordinates())?;
+    fresh.fill(|_, row, column| {
+        matrix[(row, column)] * valid_variable_scale(variable_scales[column])
+            / valid_variable_scale(row_scales[row])
+    });
+    fresh.refactor_if_changed().then(|| fresh.solve(rhs))?
 }
 
 fn assert_same_bits(actual: &[f64], expected: &[f64]) {

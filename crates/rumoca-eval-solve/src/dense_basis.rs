@@ -2,17 +2,11 @@
 
 #[cfg(test)]
 mod tests;
-use crate::linalg::{DenseMatrix, ThinSvd, dot, leading_pivot, norm, qr_pivots, subtract_multiple};
+use crate::linalg::{
+    DenseMatrix, ThinSvd, dot, is_low, leading_pivot, line_scale, norm, normalize,
+    normalize_column, qr_pivots, rank_threshold, remainder_floor, scale_entry, subtract_multiple,
+};
 use crate::typed_program::ROUNDING_UNIT;
-
-/// Half the digits of `Binary64` (2⁻²⁶). A row or a column this small beside
-/// the matrix is low.
-const HALF_PRECISION: f64 = 1.0 / (1_u64 << 26) as f64;
-
-/// Remainders within this share of the largest are equal choices. It is far
-/// above the rounding of a remainder, so rounding never decides between them,
-/// and it costs nothing: any of them is as safe a pivot as the largest.
-const EQUAL_REMAINDERS: f64 = 1e-6;
 
 /// Column policy supplied by the semantic owner. Higher priorities remain free
 /// when a lower-priority regular dependent basis exists.
@@ -98,18 +92,18 @@ impl DenseStageMatrix {
             return Err(DenseBasisError::Shape);
         }
         let mut units = DenseMatrix::from_fn(rows, columns, |r, c| {
-            errors[r * columns + c] / ROUNDING_UNIT
+            normalize(errors[r * columns + c], ROUNDING_UNIT)
         });
         let whole = largest_column(&self.values);
         for row in 0..rows {
             let size = largest_in_row(&self.values, row);
             let own = size.max(largest_in_row(&units, row));
             if is_low(size, whole) && own < whole {
-                self.raised[row] = (whole / own).log2().floor().exp2();
+                self.raised[row] = line_scale(own, whole, true);
                 units
                     .as_mut_slice()
                     .chunks_exact_mut(rows)
-                    .for_each(|column| column[row] *= self.raised[row]);
+                    .for_each(|column| column[row] = scale_entry(column[row], self.raised[row]));
             }
         }
         let weighed = self.raised_values();
@@ -118,7 +112,7 @@ impl DenseStageMatrix {
             let size = norm(weighed.column(column));
             let own = size.max(norm(units.column(column)));
             if is_low(size, whole) && own < whole {
-                *share = (own / whole).log2().ceil().exp2();
+                *share = line_scale(own, whole, false);
             }
         }
         Ok(())
@@ -127,7 +121,7 @@ impl DenseStageMatrix {
     /// The matrix with its low rows raised.
     fn raised_values(&self) -> DenseMatrix {
         DenseMatrix::from_fn(self.values.nrows(), self.values.ncols(), |row, column| {
-            self.values[(row, column)] * self.raised[row]
+            scale_entry(self.values[(row, column)], self.raised[row])
         })
     }
 
@@ -146,11 +140,11 @@ impl DenseStageMatrix {
         let weighed = residual
             .iter()
             .zip(&self.raised)
-            .map(|(residual, factor)| -residual * factor)
+            .map(|(residual, factor)| scale_entry(-residual, *factor))
             .collect::<Vec<_>>();
         let svd = ThinSvd::new(self.raised_values()).ok_or(DenseBasisError::Decomposition)?;
         let largest = svd.singular_values().iter().copied().fold(0., f64::max);
-        let least = threshold(&self.values, largest);
+        let least = rank_threshold(&self.values, largest);
         let step = svd
             .solve(&weighed, least)
             .ok_or(DenseBasisError::Decomposition)?;
@@ -233,13 +227,13 @@ impl DenseStageMatrix {
         });
         let smallest = qr_pivots(block).into_iter().fold(f64::INFINITY, f64::min);
         let rcond = if stage_scale > 0.0 && smallest.is_finite() {
-            smallest / stage_scale
+            normalize(smallest, stage_scale)
         } else {
             0.0
         };
         Ok(DependentConditioning {
             rcond,
-            singular_threshold: threshold(&self.values, 1.0),
+            singular_threshold: rank_threshold(&self.values, 1.0),
         })
     }
 }
@@ -253,11 +247,6 @@ fn largest_column(values: &DenseMatrix) -> f64 {
 
 fn largest_in_row(values: &DenseMatrix, row: usize) -> f64 {
     values.row(row).map(f64::abs).fold(0.0, f64::max)
-}
-
-/// What counts as zero in a matrix of the shape of `values` and size `scale`.
-fn threshold(values: &DenseMatrix, scale: f64) -> f64 {
-    values.nrows().max(values.ncols()) as f64 * f64::EPSILON * scale
 }
 
 /// One way of telling a nonzero column remainder from rounding.
@@ -278,9 +267,12 @@ impl Ranking {
 
     /// Every column is held to its share of that size.
     fn by_shares(values: DenseMatrix, shares: &[f64]) -> Self {
-        let whole = threshold(&values, largest_column(&values));
+        let whole = rank_threshold(&values, largest_column(&values));
         Self {
-            limits: shares.iter().map(|share| whole * share).collect(),
+            limits: shares
+                .iter()
+                .map(|share| scale_entry(whole, *share))
+                .collect(),
             shares: shares.to_vec(),
             values,
         }
@@ -374,23 +366,17 @@ impl Ranking {
         let mut chosen = chosen.to_vec();
         chosen.sort_unstable();
         let block = DenseMatrix::from_fn(self.values.nrows(), chosen.len(), |r, c| {
-            self.values[(r, chosen[c])] / self.shares[chosen[c]]
+            normalize(self.values[(r, chosen[c])], self.shares[chosen[c]])
         });
-        let relative = threshold(&block, 1.0);
+        let relative = rank_threshold(&block, 1.0);
         let pivots = qr_pivots(block);
-        let least = relative * pivots[0];
+        let least = scale_entry(relative, pivots[0]);
         pivots.len() == chosen.len() && pivots.iter().all(|&pivot| pivot > least)
     }
 }
 
-/// Whether a line of a matrix whose largest column is `whole` is low. A zero
-/// line has no size to be judged by.
-fn is_low(size: f64, whole: f64) -> bool {
-    0.0 < size && size <= HALF_PRECISION * whole
-}
-
 /// The position of the largest remainder above the limit of its column. Of
-/// equal ones ([`EQUAL_REMAINDERS`]) the last column is taken. Columns are in
+/// equal ones the last column is taken. Columns are in
 /// declaration order and a taken column is reconstructed, so among equal
 /// choices the value declared first stays a state.
 fn largest_remainder(remaining: &[(usize, f64, Remainder)], limits: &[f64]) -> Option<usize> {
@@ -402,8 +388,9 @@ fn largest_remainder(remaining: &[(usize, f64, Remainder)], limits: &[f64]) -> O
             .filter(|&(_, column, norm)| norm > limits[column])
     };
     let largest = above().map(|(_, _, norm)| norm).fold(0.0, f64::max);
+    let floor = remainder_floor(largest);
     above()
-        .filter(|&(_, _, norm)| norm >= largest * (1.0 - EQUAL_REMAINDERS))
+        .filter(|&(_, _, norm)| norm >= floor)
         .max_by_key(|&(_, column, _)| column)
         .map(|(index, _, _)| index)
 }
@@ -460,7 +447,7 @@ impl Basis {
         if norm <= limit {
             return Ok(false);
         }
-        vector.vector.iter_mut().for_each(|entry| *entry /= norm);
+        normalize_column(&mut vector.vector, norm);
         self.directions.push(vector.vector);
         self.supports.push(vector.support);
         Ok(true)

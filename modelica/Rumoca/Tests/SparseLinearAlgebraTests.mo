@@ -5,6 +5,33 @@ model SparseLinearAlgebraTests "Every LinearAlgebra.Sparse function against dens
   import Rumoca.LinearAlgebra.Sparse.Cholesky;
   constant Real tolerance = 1.0e-12;
 
+  function pivotedLU "Solve two right-hand sides with one set of sparse factors"
+    import L = Rumoca.LinearAlgebra.Sparse.LU;
+    input Real leading;
+    input Integer order[3];
+    input Integer capacity;
+    output Boolean ok;
+    output Real error;
+  protected
+    Integer pivot[3];
+    Real diagonal[3];
+    Integer first[4];
+    Integer lower[3];
+    Integer rows[capacity];
+    Real entries[capacity];
+    Real x[3];
+    Real y[3];
+  algorithm
+    (pivot,diagonal,first,lower,rows,entries,ok) := L.factor(
+      {1,2,4,7}, {3,1,3,1,2,3}, {leading,2.,5.,3.,-1.,6.}, capacity, order);
+    error := 0.0;
+    if ok then
+      x := L.solve(order,pivot,diagonal,first,lower,rows,entries,{7.,-3.,17.});
+      y := L.solve(order,pivot,diagonal,first,lower,rows,entries,{3.,-1.,14.});
+      error := sum(abs(x - {1.,-1.,3.})) + sum(abs(y - {2.,0.,1.}));
+    end if;
+  end pivotedLU;
+
   function nanPivot "Factor finite data whose last pivot is NaN: column 3 is updated by +inf, then by -inf"
     output Boolean ok;
     output Integer regularized;
@@ -142,7 +169,24 @@ model SparseLinearAlgebraTests "Every LinearAlgebra.Sparse function against dens
   Integer wSlot[6];
   Integer wSchedule[9, 4];
   Boolean wValid;
+  Boolean luOk;
+  Boolean singularOk;
+  Boolean capacityOk;
+  Boolean orderOk;
+  Real luError;
+  Real panel[4];
 equation
+  (luOk,luError) = pivotedLU(4.0,{2,3,1},6);
+  (singularOk,) = pivotedLU(0.0,{1,2,3},6);
+  (capacityOk,) = pivotedLU(4.0,{2,3,1},1);
+  (orderOk,) = pivotedLU(4.0,{1,1,3},6);
+  panel = Sparse.LU.updatePanel({7.,1.,3.,5.},{1.,2.,3.,4.},2.);
+  assert(luOk and luError < tolerance, "Sparse LU permutation or substitution failed");
+  assert(not singularOk and not capacityOk and not orderOk, "Invalid sparse factors accepted");
+  assert(panel[1] == 5 and panel[2] == -3 and panel[3] == -3 and panel[4] == -3,
+    "Sparse pivot panel update failed");
+  assert(Sparse.LU.shiftedEntry(true,0.5,3.) == -0.5 and
+    Sparse.LU.shiftedEntry(false,0.5,3.) == -1.5, "Shifted Jacobian failed");
   (colPtrT, rowIdxT, source) = Sparse.transpose(3, colPtr, rowIdx);
   (slot, slotValid) = Sparse.assemblyMap(colPtr, rowIdx, {3, 1, 1, 2}, {3, 1, 3, 2});
   (badSlot, badSlotValid) = Sparse.assemblyMap(colPtr, rowIdx, {3}, {2});

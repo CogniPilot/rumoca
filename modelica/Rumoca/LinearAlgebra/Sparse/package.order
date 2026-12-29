@@ -11,4 +11,5 @@ transpose
 assemblyMap
 assemble
 Cholesky
+LU
 Examples
