@@ -30,6 +30,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand, ValueEnum};
+pub(crate) use gate::extract_snapshot;
 use serde::Serialize;
 use std::ffi::OsStr;
 use std::fs;

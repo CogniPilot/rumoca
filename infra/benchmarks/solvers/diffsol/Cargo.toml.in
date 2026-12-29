@@ -1,0 +1,21 @@
+# xtask stages this workspace next to a clean snapshot of the pinned revision.
+[workspace]
+resolver = "2"
+
+[package]
+name = "diffsol-benchmark"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata.upstream]
+git = "https://github.com/CogniPilot/diffsol"
+rev = "80ffcb582680128916e8e2deedb3ac8eacfe5e61"
+
+[dependencies]
+diffsol = { path = "../upstream/diffsol", default-features = false, features = ["nalgebra"] }
+
+[[bin]]
+name = "diffsol-benchmark"
+path = "../reference.rs"

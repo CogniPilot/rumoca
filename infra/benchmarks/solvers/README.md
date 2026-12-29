@@ -42,10 +42,11 @@ Regenerate the kernels with
 
 ### Reading the report
 
-Only this benchmark builds the Diffsol reference. Its standalone Cargo
-workspace and lockfile live in `infra/benchmarks/solvers/diffsol`. Its pinned Git
-dependency is fetched on the first comparison. Ordinary Rumoca builds and
-other xtask commands do not resolve that dependency.
+Only this benchmark builds the Diffsol reference. The workspace template and
+lockfile live in `infra/benchmarks/solvers/diffsol`. The first comparison fetches
+the pinned commit into the benchmark target directory. Each run applies the
+feature gates in `optional-faer.patch` to a private snapshot before Cargo
+resolves the nalgebra-only build. The patch leaves all integrator code intact.
 
 The default sweep compares six methods against four references.
 Tsitouras, TR-BDF2 and ESDIRK34 use their counterparts in Diffsol. The
@@ -66,8 +67,9 @@ absolute results. Use `--runtime PATH` to reuse an existing build of
   configuration contributes no timing ratio.
 
 Speed ratios above one favor Rumoca. The driver retains accepted history and
-calls the generated solver functions. Diffsol uses its dense Faer LU for the
-implicit methods on these small systems. Both executables repeat each whole
+calls the generated solver functions. Diffsol uses its dense nalgebra LU for
+the implicit methods. Re-run both drivers before comparing with timings from
+the previous backend. Both executables repeat each whole
 solve in five timed samples after one warm-up. The output gives best and worst
 sample times divided by the number of solves in a sample. Compilation, rendering,
 and event localization are outside the measured interval.

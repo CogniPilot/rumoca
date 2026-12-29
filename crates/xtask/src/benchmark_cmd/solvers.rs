@@ -1,5 +1,7 @@
 //! Build the external reference only for an explicit work–precision comparison.
 
+mod reference;
+
 use crate::{run_status, verify_cmd::cargo_target_dir};
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
@@ -54,13 +56,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
             Product::Example,
         )?,
     };
-    let reference = build(
-        &source.join("diffsol"),
-        &work.join("diffsol"),
-        "diffsol-benchmark",
-        "diffsol-benchmark",
-        Product::Binary,
-    )?;
+    let reference = reference::build_reference(&source, &work)?;
     let mut comparison = Command::new("python3");
     comparison
         .current_dir(root)
