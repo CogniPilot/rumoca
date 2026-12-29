@@ -1045,6 +1045,7 @@ pub(crate) fn finalize_flat_model(
     // Attach callable identity before the rewrite fixed point so rewritten
     // calls retain the exact collected target.
     functions::canonicalize_collected_function_calls(flat, class_index)?;
+    functions::specialize_package_constants(flat, ctx, class_index)?;
     // Function-call equations now carry their function's identity; give each
     // its generated evaluating function before any later pass reads them.
     functions::lower_evaluated_calls(flat)?;
