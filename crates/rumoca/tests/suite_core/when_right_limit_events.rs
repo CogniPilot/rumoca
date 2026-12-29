@@ -123,6 +123,7 @@ fn assert_value_after_the_jump(
         .position(|s| s == name)
         .expect("recorded");
     let values = &result.data[index];
+    assert_eq!(values.len(), result.times.len());
     assert_eq!(values.first(), Some(&0.0));
     for (&time, &value) in result.times.iter().zip(values) {
         if time > 0.5 {
