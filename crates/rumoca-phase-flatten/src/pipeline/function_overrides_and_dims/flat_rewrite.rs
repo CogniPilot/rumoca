@@ -451,14 +451,14 @@ pub(crate) fn rewrite_function_extends_aliases_in_function(
     tree: &ClassTree,
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
 ) -> Result<(), FlattenError> {
-    rewrite_function_in_selected_packages(function, tree, class_index, None)
+    rewrite_function_in_selected_owners(function, tree, class_index, None)
 }
 
-pub(crate) fn rewrite_function_in_selected_packages(
+pub(crate) fn rewrite_function_in_selected_owners(
     function: &mut rumoca_core::Function,
     tree: &ClassTree,
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
-    selected: Option<&SelectedPackages>,
+    selected: Option<&SelectedOwners>,
 ) -> Result<(), FlattenError> {
     let mut override_functions = OverrideFunctionMap::default();
     // Function algorithms are lowered directly from their declaration.
@@ -473,6 +473,7 @@ pub(crate) fn rewrite_function_in_selected_packages(
             &mut override_functions,
         );
     }
+    let body = SelectedOwners::for_body(selected, class_index, function, &mut override_functions)?;
     let override_packages =
         function_package_override_chain(function.name.as_str(), tree, class_index)?;
     rewrite_function_overrides_in_function(
@@ -481,7 +482,7 @@ pub(crate) fn rewrite_function_in_selected_packages(
         class_index,
         &override_packages,
         &override_functions,
-        selected,
+        body.as_ref().or(selected),
     )
 }
 
@@ -491,7 +492,7 @@ pub(super) fn rewrite_function_overrides_in_function(
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
     override_packages: &[OverrideTarget],
     override_functions: &OverrideFunctionMap,
-    selected: Option<&SelectedPackages>,
+    selected: Option<&SelectedOwners>,
 ) -> Result<(), FlattenError> {
     let lexical_package_def_id =
         function_lexical_package_def_id(function.name.as_str(), tree, class_index)?;
@@ -503,7 +504,7 @@ pub(super) fn rewrite_function_overrides_in_function(
     )
     .with_lexical_package_def_id(lexical_package_def_id)
     .with_local_def_ids(function_local_def_ids(function));
-    ctx.selected_packages = selected;
+    ctx.selected_owners = selected;
     for param in function
         .inputs
         .iter_mut()

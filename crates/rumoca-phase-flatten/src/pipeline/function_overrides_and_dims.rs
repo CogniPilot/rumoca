@@ -25,7 +25,7 @@ mod redeclare_aliases;
 mod replaceable_modifiers;
 mod rewrite_context;
 mod scoped_member_name;
-mod selected_packages;
+mod selected_owners;
 
 pub(crate) use constructor_aliases::collect_component_constructor_aliases;
 use constructor_aliases::{
@@ -82,7 +82,7 @@ use redeclare_aliases::{
 use replaceable_modifiers::{append_replaceable_function_modifier_args, single_component_ref_name};
 pub(crate) use rewrite_context::FunctionOverrideRewriteContext;
 use scoped_member_name::scoped_override_component_member_name;
-pub(crate) use selected_packages::SelectedPackages;
+pub(crate) use selected_owners::SelectedOwners;
 
 #[cfg(test)]
 mod tests;
