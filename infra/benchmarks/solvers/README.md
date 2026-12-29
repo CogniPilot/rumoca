@@ -1,4 +1,51 @@
-# Solver work–precision benchmark
+# Solver benchmarks
+
+## Linear algebra
+
+Run the same comparison as CI with
+
+```bash
+cargo xtask verify solver-benchmark --linear-algebra --rounds 6
+```
+
+The command builds only the locked `linear-algebra` benchmark and its
+dependencies. Faer and nalgebra live in the benchmark workspace. The
+compiler, solver crates and xtask have no dependency on either library.
+
+| Computation | References | Cases |
+| --- | --- | --- |
+| Dense LU | Faer and nalgebra | Square, cyclic pivots and unequal row scales |
+| Sparse LU | Faer | Tridiagonal, pivoted band, arrowhead, grid and long-range couplings |
+| Thin SVD | Faer and nalgebra | Square, tall and wide matrices with full and deficient rank |
+
+Each implementation receives the same column-major coefficients. Sparse
+solvers consume the same sorted coordinates and choose their own orderings.
+nalgebra has no equivalent general sparse LU. A dense conversion would
+measure a different workload. The SVD solves use a common absolute cutoff.
+Their expected solutions lie in the row space, so the minimum-norm answer
+is known even when infinitely many solutions fit the right-hand side.
+
+Before timing, the driver checks fresh factors, changed values, restored
+values and two right-hand sides. Each relative infinity-norm solution error
+must be at most `1e-9`. Each infinity-norm residual, divided by
+`||A|| ||x|| + ||b||`, must be at most `1e-10`. Failure or a nonfinite
+answer stops the job. Timings are reported regardless of which solver wins.
+
+The driver interleaves single-threaded runs and rotates the starting library
+each round. It times sparse setup, factorization with alternating coefficient
+sets, a solve using existing factors and a complete fresh solve separately.
+The default is three rounds. Batch calibration chooses a common operation
+count per case and phase. Use `--repeats N` to fix that count, or
+`--rounds 1 --repeats 1` to smoke-test the driver.
+
+Find `summary.md` and `report.json` in
+`target/bench/solvers/linear-algebra/` or the CI artifact
+`linear-algebra-benchmark`. The JSON includes the run environment, versions,
+raw per-operation nanoseconds, medians and accuracy. Each speedup is the
+reference median divided by Rumoca's median. The summary gives the median
+across cases and the lowest ratio in each group.
+
+## Integrator work–precision comparison
 
 The two-state stiff transient and harmonic oscillator have analytical solutions.
 Both implementations stop at 0.001, 0.01, 0.1, 1, 5, and 10 seconds. The report's

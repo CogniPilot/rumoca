@@ -1,0 +1,18 @@
+# The reference libraries resolve only for the explicit comparison.
+[workspace]
+resolver = "2"
+
+[package]
+name = "linear-algebra-benchmark"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+faer = { version = "=0.24.4", default-features = false, features = ["std", "sparse-linalg"] }
+nalgebra = "=0.34.2"
+rumoca-eval-solve = { path = "../../../../crates/rumoca-eval-solve" }
+rumoca-solver = { path = "../../../../crates/rumoca-solver" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

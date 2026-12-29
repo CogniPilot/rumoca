@@ -25,7 +25,13 @@ Only the reference executable under `infra/benchmarks/solvers/diffsol` uses Diff
 It has its own Cargo workspace template and lockfile. The first comparison
 fetches the pinned Git source and registry packages. Each run extracts a
 private snapshot and enables just the dense nalgebra backend. The compiler,
-bindings, MSL workers, tests and other xtask commands use the root workspace.
+bindings, MSL workers and xtask stay independent of the reference libraries.
+
+For direct matrix comparisons, use
+`cargo xtask verify solver-benchmark --linear-algebra`. This selects a separate
+locked benchmark under `infra/benchmarks/solvers/linear-algebra` with Faer and
+nalgebra. It runs on pull requests and pushes to main and skips the Diffsol
+build entirely.
 
 To update the reference, review the
 [numerical patch inventory](https://github.com/CogniPilot/diffsol/blob/80ffcb582680128916e8e2deedb3ac8eacfe5e61/RUMOCA_PATCH.md)

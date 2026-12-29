@@ -1,4 +1,4 @@
-//! Build the external reference only for an explicit work–precision comparison.
+//! Build only the external references selected by the comparison.
 
 mod reference;
 
@@ -9,6 +9,9 @@ use std::process::Command;
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Args {
+    /// Compare linear solvers with Faer and nalgebra, including factor reuse.
+    #[arg(long, conflicts_with_all = ["rumoca", "runtime", "bdf_sizes", "julia", "tolerances"])]
+    linear_algebra: bool,
     /// Use an existing Rumoca executable instead of building the release CLI.
     #[arg(long)]
     rumoca: Option<PathBuf>,
@@ -18,7 +21,7 @@ pub(crate) struct Args {
     /// Compare only production BDF and Diffsol BDF on heat equations of these sizes.
     #[arg(long, num_args = 1.., value_parser = clap::value_parser!(u32).range(2..), conflicts_with_all = ["rumoca", "julia"])]
     bdf_sizes: Vec<u32>,
-    /// Number of solves per timed sample.
+    /// Operations per timed sample (calibrated by default for linear algebra).
     #[arg(long)]
     repeats: Option<std::num::NonZeroU32>,
     /// Independent rounds with alternating method order (default 3).
@@ -44,6 +47,9 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     let source = root.join("infra/benchmarks/solvers");
     let target = cargo_target_dir(root);
     let work = target.join("bench/solvers");
+    if args.linear_algebra {
+        return linear_algebra(&source, &work, args);
+    }
     let runtime = match &args.runtime {
         Some(path) => path
             .canonicalize()
@@ -94,6 +100,28 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         comparison.arg("--julia").arg(julia);
     }
     run_status(comparison)
+}
+
+fn linear_algebra(source: &Path, work: &Path, args: &Args) -> Result<()> {
+    let output = work.join("linear-algebra");
+    let name = "linear-algebra-benchmark";
+    let executable = build(
+        &source.join("linear-algebra"),
+        &output.join("build"),
+        name,
+        name,
+        Product::Binary,
+    )?;
+    let mut comparison = Command::new(executable);
+    comparison
+        .arg(&output)
+        .arg(args.rounds.map_or(3, |n| n.get()).to_string());
+    if let Some(count) = args.repeats {
+        comparison.arg(count.to_string());
+    }
+    run_status(comparison)?;
+    println!("Linear algebra report in {}", output.display());
+    Ok(())
 }
 
 fn build_step_benches(
@@ -164,6 +192,36 @@ mod tests {
     use clap::Parser;
 
     #[test]
+    fn linear_algebra_shares_sample_controls_and_rejects_integrator_options() {
+        let invocation = ["xtask", "verify", "solver-benchmark", "--linear-algebra"];
+        let cli =
+            Cli::try_parse_from(
+                invocation
+                    .into_iter()
+                    .chain(["--rounds", "5", "--repeats", "8"]),
+            )
+            .unwrap();
+        let Commands::Verify(VerifyArgs {
+            command: VerifyCommand::SolverBenchmark(benchmark),
+        }) = cli.command
+        else {
+            panic!("expected solver benchmark");
+        };
+        assert!(benchmark.linear_algebra);
+        assert_eq!(benchmark.rounds.unwrap().get(), 5);
+        assert_eq!(benchmark.repeats.unwrap().get(), 8);
+        for flag in [
+            "--rumoca",
+            "--runtime",
+            "--julia",
+            "--bdf-sizes",
+            "--tolerances",
+        ] {
+            assert!(Cli::try_parse_from(invocation.into_iter().chain([flag, "4"])).is_err());
+        }
+    }
+
+    #[test]
     fn solver_benchmark_selects_the_reference_only_on_explicit_invocation() {
         let invocation = ["xtask", "verify", "solver-benchmark"];
         let args = [
@@ -185,6 +243,7 @@ mod tests {
         else {
             panic!("expected the solver benchmark");
         };
+        assert!(!benchmark.linear_algebra);
         assert_eq!(benchmark.repeats.unwrap().get(), 3);
         assert_eq!(benchmark.rounds.unwrap().get(), 5);
         assert_eq!(benchmark.bdf_sizes, [8, 32]);
