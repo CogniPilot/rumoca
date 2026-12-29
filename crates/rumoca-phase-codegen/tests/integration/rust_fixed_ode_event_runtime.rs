@@ -4,25 +4,26 @@
 use rumoca_ir_solve::fmi::RootLocationPlan;
 use rumoca_phase_codegen::templates::builtin_target;
 
-fn event_runtime() -> &'static str {
-    builtin_target("rust-fixed-ode")
-        .and_then(|target| target.template_source("events.rs"))
-        .expect("rust-fixed-ode bundles its event runtime")
+fn runtime_source(file: &str) -> &'static str {
+    let source = builtin_target("rust-fixed-ode")
+        .and_then(|target| target.template_source(file))
+        .expect("rust-fixed-ode bundles its event runtime");
+    source
+        .strip_prefix("{% raw %}")
+        .and_then(|body| body.strip_suffix("{% endraw %}"))
+        .expect("a verbatim runtime partial")
 }
 
 /// The runtime carries all the bracket items and the Modelica arithmetic
 /// verbatim. The linked implementation alone has the unit-test module.
 #[test]
 fn the_event_runtime_carries_the_shared_root_bracket_verbatim() {
-    let target = builtin_target("rust-fixed-ode").unwrap();
     let source = include_str!("../../../rumoca-ir-solve/src/fmi/root_location/bracket.rs");
     let (items, _) = source.split_once("\n#[cfg(test)]").unwrap();
-    assert_eq!(target.template_source("bracket.rs"), Some(items));
+    assert_eq!(runtime_source("bracket.rs"), items);
     assert_eq!(
-        target.template_source("location_kernels.rs"),
-        Some(include_str!(
-            "../../../rumoca-ir-solve/src/fmi/root_location/kernels.rs"
-        ))
+        runtime_source("location_kernels.rs"),
+        include_str!("../../../rumoca-ir-solve/src/fmi/root_location/kernels.rs")
     );
 }
 
@@ -30,7 +31,7 @@ fn the_event_runtime_carries_the_shared_root_bracket_verbatim() {
 #[test]
 fn the_event_runtime_reads_the_standard_location_plan() {
     let plan = RootLocationPlan::STANDARD;
-    let runtime = event_runtime();
+    let runtime = runtime_source("events.rs");
     assert!(runtime.contains(&format!(
         "const MINMAX_SLACK: u32 = {};",
         plan.minmax_slack()
