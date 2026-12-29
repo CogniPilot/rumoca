@@ -236,8 +236,7 @@ __device__ __forceinline__ bool differentiate(ReverseTree& t,const Sample& x,con
     return ok;
 }
 
-// Only the finite-difference probe launches this. Read the derivative of
-// the checked joint law at the actual state on each side of a perturbation.
+// The carry verifier reads the joint law's VJP at both sampled states.
 // Limit counts alone cannot distinguish changes of joint or limit side.
 extern "C" __global__ void __launch_bounds__(32)
 {{ model_name }}_drive_predicates(const Sample* inputs,unsigned* modes,int* status) {
