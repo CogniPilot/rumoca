@@ -998,6 +998,7 @@ fn validate_function_assignment_target(
         proven_reads: Vec::new(),
         base_reads: Vec::new(),
         seed: None,
+        opens_carry: false,
     })
 }
 
@@ -1754,6 +1755,7 @@ fn define_whole_assignment(
         && assignment.seed.is_none()
     {
         assignment.seed = Some(definitions.whole_loop_seed(assignment.target(), context, span)?);
+        assignment.opens_carry = true;
     }
     definitions.define_whole(assignment.target());
     Ok(())

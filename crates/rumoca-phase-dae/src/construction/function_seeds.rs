@@ -99,6 +99,41 @@ pub(super) fn collect_function_sequence_seeds<'plan>(
     }
 }
 
+/// The seeds that values local to one iteration need at the start of the loop
+/// body. A seed that only opens a carried slot is not among them when a branch
+/// makes the write: the value is not carried, no path reads it without that
+/// write, and a value on the other path would make every arm hand it out.
+fn collect_iteration_local_seeds<'plan>(
+    plans: &'plan [FunctionStatementPlan],
+    in_branch: bool,
+    seeds: &mut Vec<(&'plan VarName, &'plan FunctionValueSeed)>,
+) {
+    for plan in plans {
+        match plan {
+            FunctionStatementPlan::If {
+                branches, fallback, ..
+            } => {
+                for branch in branches.iter().chain(fallback) {
+                    collect_iteration_local_seeds(branch, true, seeds);
+                }
+            }
+            FunctionStatementPlan::ProvenBranch { statements, .. } => {
+                collect_iteration_local_seeds(statements, in_branch, seeds);
+            }
+            FunctionStatementPlan::Assignment(assignment)
+                if in_branch && assignment.opens_carry() => {}
+            FunctionStatementPlan::MultiOutputCall { outputs, .. } if in_branch => seeds.extend(
+                outputs
+                    .iter()
+                    .flatten()
+                    .filter(|output| !output.opens_carry())
+                    .filter_map(|output| Some((output.target(), output.seed()?))),
+            ),
+            _ => collect_function_sequence_seeds(std::slice::from_ref(plan), seeds),
+        }
+    }
+}
+
 pub(super) fn lower_function_iteration_local_seeds<'dae>(
     construction: &mut dae::DaeConstruction<'dae>,
     symbols: FunctionSymbols<'_, 'dae>,
@@ -108,7 +143,7 @@ pub(super) fn lower_function_iteration_local_seeds<'dae>(
     span: Span,
 ) -> Result<(), dae::DaeConstructionError> {
     let mut seeds = Vec::new();
-    collect_function_sequence_seeds(plans, &mut seeds);
+    collect_iteration_local_seeds(plans, false, &mut seeds);
     let provenance =
         dae::DaeProvenance::generated(dae::DaeGeneration::FunctionAggregateLowering, span)?;
     for (target, seed) in seeds {

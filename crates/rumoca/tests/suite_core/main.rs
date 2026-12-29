@@ -247,6 +247,7 @@ mod function_input_shadow_state_test;
 mod function_interface_and_body_bases;
 mod function_iteration_scope_definedness;
 mod function_literal_element_updates;
+mod function_loop_branch_values;
 mod function_loop_call_outputs;
 mod function_loop_carried_record;
 mod function_loop_carried_scalar;

@@ -443,6 +443,9 @@ pub(super) struct FunctionAssignmentPlan {
     /// Aggregate seed this element write starts from, proven dead by the
     /// definedness certificate that every declared element is written.
     seed: Option<FunctionValueSeed>,
+    /// The seed only opens the slot of a loop-carried value that this whole
+    /// write is the first to define.
+    opens_carry: bool,
 }
 
 impl FunctionAssignmentPlan {
@@ -468,6 +471,10 @@ impl FunctionAssignmentPlan {
 
     pub(super) fn seed(&self) -> Option<&FunctionValueSeed> {
         self.seed.as_ref()
+    }
+
+    pub(super) fn opens_carry(&self) -> bool {
+        self.opens_carry
     }
 }
 
