@@ -231,7 +231,7 @@ impl<'a> Session<'a, '_> {
         let mut p = Plan::new(self.driver, self.m.fit);
         let n = opt.batch;
         let mut scratch = d.scratch.regression();
-        let pass = Pass::allocate(w, n, |bytes| scratch.bytes(pool, bytes))?;
+        let pass = Pass::allocate(w, n, &p, |bytes| scratch.bytes(pool, bytes))?;
         opt.select(&mut p, w)?;
         let mut pick = |from, to, width| {
             p.map(

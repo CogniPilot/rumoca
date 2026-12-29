@@ -4,7 +4,11 @@
 //! Shared normalized actor and value networks. Both the full input pullback and
 //! parameter fitting replay the same hidden maps, including the latent splice.
 
+#[cfg(test)]
+mod device;
 mod optimizer;
+#[cfg(test)]
+mod reduction;
 mod retention;
 
 use super::{
@@ -157,6 +161,7 @@ impl Weights {
 }
 
 struct Saved {
+    replay_blocks: Option<u32>,
     input: Ptr,
     z: Ptr,
     slope: Ptr,
@@ -215,9 +220,23 @@ impl Pass {
     pub(crate) fn allocate(
         w: &Weights,
         rows: u32,
+        plan: &Plan<'_>,
         reserve: impl FnMut(usize) -> Result<Ptr>,
     ) -> Result<Self> {
-        Self::buffers(&w.network, rows, false, Retention::NONE, reserve)
+        // Old modules retain the full-precision channel outputs. A recorded
+        // minibatch must have every kernel needed to consume its products.
+        let retain_products = plan.supports("fit_hidden_product_chains")?
+            && plan.supports("fit_hidden_record")?
+            && plan.supports("fit_channel_chains")?
+            && plan.supports("fit_channel_sum")?;
+        Self::storage(
+            &w.network,
+            rows,
+            false,
+            Retention::NONE,
+            retain_products,
+            reserve,
+        )
     }
 
     fn buffers(
@@ -225,8 +244,22 @@ impl Pass {
         rows: u32,
         compact: bool,
         retention: Retention,
+        reserve: impl FnMut(usize) -> Result<Ptr>,
+    ) -> Result<Self> {
+        Self::storage(n, rows, compact, retention, false, reserve)
+    }
+
+    fn storage(
+        n: &Network,
+        rows: u32,
+        compact: bool,
+        retention: Retention,
+        retain_products: bool,
         mut reserve: impl FnMut(usize) -> Result<Ptr>,
     ) -> Result<Self> {
+        if retain_products && (compact || retention.window().is_some()) {
+            return Err("fit product replay cannot share a frozen rollout pass".into());
+        }
         n.check(rows, rows)?;
         let mut layers = Vec::new();
         let mut block = |bytes: u32, width: u32, ticks: u32| {
@@ -244,13 +277,19 @@ impl Pass {
         let mut pull_width = 1;
         for (i, &l) in n.layers.iter().enumerate() {
             let steps = retention.at(i).steps;
-            let replay = compact && hidden(l);
+            let replay_blocks = if retain_products && hidden(l) {
+                channel_chains(rows, l.outputs, rows.div_ceil(32).min(128))
+            } else {
+                None
+            };
+            let replay = (compact && hidden(l)) || replay_blocks.is_some();
             let keep =
                 replay || (retention.window().is_some() && l.activation != Activation::Linear);
             if !replay {
                 pull_width = pull_width.max(l.outputs);
             }
             layers.push(Saved {
+                replay_blocks,
                 input: if compact {
                     shared
                 } else {
@@ -395,6 +434,9 @@ impl Pass {
     }
 
     fn apply(&self, p: &mut Plan<'_>, w: &Weights, average: bool, rollout: bool) -> Result<()> {
+        if (average || rollout) && self.layers.iter().any(|s| s.replay_blocks.is_some()) {
+            return Err("fit replay requires a training pass at current weights".into());
+        }
         if self.compact && average && !rollout {
             return Err("frozen pullback requires the forward weights".into());
         }
@@ -415,7 +457,8 @@ impl Pass {
             if !restore && i == n.decoder && n.decoder > 0 {
                 self.splice_history(p, n, s.input)?;
             }
-            let record = !restore && self.compact && hidden(l) && (!rollout || products.is_some());
+            let record = s.replay_blocks.is_some()
+                || (!restore && self.compact && hidden(l) && (!rollout || products.is_some()));
             let product = if record && self.retention.at(i).clock == 0 {
                 s.product
             } else {
@@ -496,14 +539,18 @@ impl Pass {
             return self.hidden_replay(p, w, i, seed);
         }
         let bias = l.start + l.weights();
-        let mut args = vec![
-            A(seed.data),
-            A(s.slope),
-            A(s.z),
-            A(s.stats),
-            A(offset(w.values, bias)),
-            A(self.packed),
-        ];
+        let mut args = vec![A(seed.data)];
+        let chains = if s.replay_blocks.is_some() {
+            if gradient.is_none() {
+                return Err("fit product replay requires parameter gradients".into());
+            }
+            args.push(A(s.product));
+            "fit_hidden_product_chains"
+        } else {
+            args.extend([A(s.slope), A(s.z)]);
+            "fit_hidden_chains"
+        };
+        args.extend([A(s.stats), A(offset(w.values, bias)), A(self.packed)]);
         // Limit the per-row scratch space to 16 KiB.
         if gradient.is_none() && hidden(l) && l.outputs <= 4096 && p.supports("fit_hidden_input")? {
             args.extend([U(l.outputs), U(seed.cols), A(w.state)]);
@@ -514,16 +561,22 @@ impl Pass {
         if gradient.is_some()
             && hidden(l)
             && let Some(blocks) = channel_chains(rows, l.outputs, tiles)
-            && p.supports("fit_hidden_chains")?
+            && p.supports(chains)?
         {
+            if s.replay_blocks.is_some_and(|n| n != blocks) {
+                return Err("fit replay chain count changed".into());
+            }
             args.extend([A(self.dx), U(rows), U(l.outputs), U(seed.cols), A(w.state)]);
-            p.grid("fit_hidden_chains", [blocks, 1, 1], args)?;
+            p.grid(chains, [blocks, 1, 1], args)?;
             p.grid(
                 "fit_channel_chains",
                 [channels(l).div_ceil(BLOCK), tiles, 1],
                 vec![A(self.dx), A(self.partial), U(channels(l))],
             )?;
         } else {
+            if s.replay_blocks.is_some() {
+                return Err("fit product replay lost its recorded channel layout".into());
+            }
             args.extend([
                 A(self.dx),
                 A(self.dy),
@@ -670,6 +723,67 @@ impl Pass {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn allocate_fit(n: &Network, rows: u32, retain: bool) -> Result<(Pass, usize)> {
+        let mut cursor = 256usize;
+        let pass = Pass::storage(n, rows, false, Retention::NONE, retain, |bytes| {
+            let p = cursor;
+            cursor = cursor.checked_add(bytes).ok_or("test storage overflow")?;
+            Ok(p as u64)
+        })?;
+        Ok((pass, cursor - 256))
+    }
+
+    #[test]
+    fn replay_fits_save_only_two_fp32_channels_less_one_bf16_product() -> Result<()> {
+        let actor = Network::new(
+            &[786, 2048, 1024, 512, 256, 32],
+            &[989, 2048, 1024, 512, 256, 29],
+        )?;
+        let critic = Network::value(&[918, 256, 128, 1])?;
+        for (network, rows, widths) in [(&actor, 16384, 7680), (&critic, 65536, 384)] {
+            let (control, full) = allocate_fit(network, rows, false)?;
+            let (fit, packed) = allocate_fit(network, rows, true)?;
+            assert_eq!(full - packed, rows as usize * widths * (4 + 4 - 2));
+            assert!(fit.retention.window().is_none());
+            assert!(!fit.compact);
+            for ((s, c), l) in fit.layers.iter().zip(&control.layers).zip(&network.layers) {
+                assert!(s.input > 0 && s.stats > 0);
+                assert!(c.product == 0 && c.slope > 0 && c.z > 0 && c.replay_blocks.is_none());
+                let replay = hidden(*l);
+                assert_eq!(s.replay_blocks, replay.then_some(1024));
+                assert_eq!(s.slope == 0, replay);
+                assert_eq!(s.z == 0, replay);
+                assert_eq!(s.product != 0, replay);
+            }
+            assert!(fit.layers.windows(2).all(|w| w[0].input != w[1].input));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn replay_preserves_generic_channels_and_never_shares_a_rollout_tape() -> Result<()> {
+        let network = Network::value(&[63, 2049, 2048, 51, 1])?;
+        let (short, bytes) = allocate_fit(&network, 23, true)?;
+        assert_eq!(bytes, allocate_fit(&network, 23, false)?.1);
+        assert!(
+            short
+                .layers
+                .iter()
+                .all(|s| s.replay_blocks.is_none() && s.slope > 0 && s.z > 0)
+        );
+        let (fit, _) = allocate_fit(&network, 24, true)?;
+        assert_eq!(fit.layers[0].replay_blocks, None);
+        assert!(fit.layers[0].product == 0 && fit.layers[0].z > 0 && fit.layers[0].slope > 0);
+        assert_eq!(fit.layers[1].replay_blocks, Some(8));
+        assert_eq!(fit.layers[2].replay_blocks, Some(8));
+        assert_eq!(fit.layers[3].replay_blocks, None);
+        assert!(Pass::storage(&network, 24, true, Retention::NONE, true, |_| panic!()).is_err());
+        let w = retention::fixture(Network::value(&[57, 128, 1])?);
+        let window = Retention::bind(&w, Some((256, 64)), 0, true)?;
+        assert!(Pass::storage(&w.network, 24, false, window, true, |_| panic!()).is_err());
+        Ok(())
+    }
 
     #[test]
     fn splice_alignment_respects_both_matrix_capacities() -> Result<()> {

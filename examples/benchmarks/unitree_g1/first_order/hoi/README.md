@@ -766,6 +766,39 @@ and excludes split-K joins. Keep a full-width control when changing the
 library, precision or target. The probe checks sampled values and does
 not prove equivalence on every input.
 
+### Check the normalized network kernels
+
+For eligible layers the fit keeps one BF16 product per channel and three
+FP32 moments per row. The backward pass recomputes the normalized value
+and activation slope from these inputs. It preserves the forward
+rounding point and the order of the channel sums. A layer that cannot
+use the same reduction order, or a module without the replay kernels,
+uses the stored FP32 values. This placement is independent of the
+`--cache-products` choice for the frozen rollout.
+
+To compare two trusted builds, generate the regression module from each
+checkout with the same compiler, GPU architecture, Modelica operators and
+CUDA toolchain. Give each invocation a fresh output directory.
+
+```sh
+cargo xtask verify cuda-action-targets "$out" --stage regression \
+  --compiler "$RUMOCA" --nvcc "$(command -v nvcc)" --arch sm_86
+```
+
+In the candidate checkout set `old` and `new` to those two absolute
+directories. The device test checks 23 shapes including partial warps,
+unaligned widths, signed zeros and cancellation. It compares the actual
+output bytes with two different initial memory patterns. It covers
+individual operators. Check the weights and training traces separately.
+
+```sh
+RUMOCA_FIT_REFERENCE="$old/fit.cubin" RUMOCA_FIT_CANDIDATE="$new/fit.cubin" \
+  cargo test --locked --profile msl-fast -p rumoca-exec-cuda \
+  --example g1_adjoint -- --ignored --exact \
+  actor_regression::normalized::device::normalized_kernels_match_original_bits \
+  --nocapture
+```
+
 ### Cost of the dense networks
 
 A separate Nsight Systems capture with 4,096 learners and cached hidden
