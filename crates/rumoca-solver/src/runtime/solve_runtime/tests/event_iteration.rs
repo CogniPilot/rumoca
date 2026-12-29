@@ -1179,6 +1179,33 @@ fn post_commit_coupling_refreshes_only_algebraic_relation_roots() {
 }
 
 #[test]
+fn a_reset_exactly_on_a_typed_boundary_releases_only_the_opposite_selection() {
+    use solve::RootZeroDomain::{NonPositive, Positive};
+
+    for (domain, expected) in [(Positive, 0.0), (NonPositive, 1.0)] {
+        let mut model = algebraic_relation_partition_model();
+        model.problem.events.root_zero_domains[1] = domain;
+        let runtime = SolveRuntime::new_fixture(&model).expect("typed relation fixture");
+        let runtime = runtime.scalar_execution().expect("scalar fixture");
+        for selected in [0.0, 1.0] {
+            let mut params = vec![-1.0, selected];
+            let mut overrides = vec![(1, selected)];
+            let changed = runtime
+                .update_algebraic_relation_memory_from_solver_y_except_overrides(
+                    0.0,
+                    &[0.0, 0.0],
+                    &mut params,
+                    &mut overrides,
+                )
+                .expect("refresh at exact equality");
+            assert_eq!(params, vec![-1.0, expected]);
+            assert_eq!(changed, selected != expected);
+            assert_eq!(overrides.is_empty(), selected != expected);
+        }
+    }
+}
+
+#[test]
 fn refresh_plan_does_not_let_residual_target_shadow_assignment_row() {
     let mut model = solve::SolveModel {
         problem: solve::SolveProblem {
