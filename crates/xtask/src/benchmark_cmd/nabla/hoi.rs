@@ -27,6 +27,8 @@ pub(super) struct Run {
     /// Parallel collector lanes. The published setting is 4096.
     #[arg(long, default_value_t = 4096, value_parser = clap::value_parser!(u32).range(1..))]
     collectors: u32,
+    #[command(flatten)]
+    actor: g1_motion::Actor,
     #[arg(long, default_value_t = 3000, value_parser = clap::value_parser!(u32).range(100..))]
     updates: u32,
     #[arg(long, default_value_t = 0)]
@@ -200,6 +202,9 @@ impl Run {
         .arg(format!("run.updates={}", self.updates))
         .arg(format!("learner.num_envs={}", self.learners))
         .arg(format!("learner.collector.envs={}", self.collectors));
+        if !self.actor.is_reference() {
+            cmd.arg(format!("learner.actor.hidden=[{}]", self.actor.csv()));
+        }
         checked(&mut cmd)
     }
 
@@ -219,6 +224,11 @@ impl Run {
                 && cfg["eval.protocol"] == PROTOCOL
                 && cfg["eval.actor"] == "ema"
                 && cfg["eval.every"] == 100
+                && cfg["learner.actor.hidden"] == serde_json::json!(self.actor.widths())
+                && cfg["learner.actor.latent"] == 32
+                && cfg["learner.actor.precision"] == "bf16x"
+                && cfg["learner.actor.activation"] == "silu"
+                && cfg["learner.actor.norm"] == "ln1p"
                 && cfg["learner.num_envs"] == self.learners
                 && cfg["learner.collector.replay_steps"] == 1000
                 && cfg["learner.targets.steps"] == 8
@@ -228,7 +238,7 @@ impl Run {
                 && cfg["learner.collector.envs"] == self.collectors
                 && cfg["run.seed"] == self.seed
                 && cfg["run.updates"] == self.updates,
-            "unexpected carry recipe, seed, learner or collector width"
+            "unexpected carry recipe, policy, seed, learner or collector width"
         );
         let raw = fs::read_to_string(out.join("run.jsonl"))?;
         let metadata: serde_json::Value = serde_json::from_str(&raw)?;

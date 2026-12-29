@@ -59,6 +59,7 @@ impl<'a> Session<'a, '_> {
         pool: &mut Pool<'_>,
         checkpoints: &Checkpoints,
         cache_products: bool,
+        recompute_mask: u64,
         search: Option<&Search>,
     ) -> Result<Rollout<'a>> {
         let n = self.t.n;
@@ -70,13 +71,13 @@ impl<'a> Session<'a, '_> {
             status: self.physics.status,
         };
         let window = cache_products.then_some((self.t.clock, H));
-        let actor = Pass::frozen(pool, self.actor, n, self.m.fit, window)?;
+        let actor = Pass::frozen(pool, self.actor, n, self.m.fit, window, recompute_mask)?;
         let w = Work {
             saved,
             stride: checkpoints.stride,
             base: checkpoints.base,
             actor,
-            critic: Pass::frozen(pool, self.critic, n, self.m.fit, None)?,
+            critic: Pass::frozen(pool, self.critic, n, self.m.fit, None, 0)?,
             forces: pool.rows(320 * 4)?,
             obs: pool.rows(918 * 4)?,
             slope: pool.rows(918 * 4)?,
@@ -107,7 +108,7 @@ impl<'a> Session<'a, '_> {
         let evaluate = self.forward(&w, true)?;
         let record = self.record(&w)?;
         let cost = w.cost.map(|cost| self.cost_pull(cost)).transpose()?;
-        let replay = self.replay(&w, cache_products)?;
+        let replay = self.replay(&w)?;
         let seed = self.seed(&w)?;
         let (back, slice) = self.back(&w, search)?;
         Ok(Rollout {
@@ -207,7 +208,7 @@ impl<'a> Session<'a, '_> {
         p.capture(self.blas)
     }
 
-    fn replay(&self, w: &Work, cache_products: bool) -> Result<CudaGraph<'a>> {
+    fn replay(&self, w: &Work) -> Result<CudaGraph<'a>> {
         let n = self.t.n;
         let mut p = Plan::new(self.driver, self.m.task);
         self.tick(&mut p, true)?;
@@ -222,9 +223,10 @@ impl<'a> Session<'a, '_> {
             self.t.task_block,
             vec![A(self.t.ptr), U(n), A(0), A(self.physics.frames[0].x)],
         )?;
-        // Restoring cached products skips every actor GEMM, so neither
-        // actor input is read. Older modules always write both inputs.
-        let restore = self.t.replay.packed() && cache_products;
+        // Interior recomputations restore their input from a cached
+        // predecessor. Only external inputs and the history splice need
+        // actor data from the task. Older modules always write both.
+        let restore = self.t.replay.packed() && !w.actor.needs_inputs(self.actor);
         p.grid(
             "carry_recompute",
             [n, 1, 1],

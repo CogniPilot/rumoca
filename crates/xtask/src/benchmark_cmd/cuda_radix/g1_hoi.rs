@@ -80,6 +80,8 @@ pub(crate) struct Train {
     updates: u32,
     #[arg(long, default_value_t = 16384)]
     batch: u32,
+    #[command(flatten)]
+    actor: g1_motion::Actor,
     #[arg(long, default_value_t = 0)]
     seed: u32,
     /// Time a short run with the full replay allocation. Do not save weights.
@@ -94,6 +96,9 @@ pub(crate) struct Train {
     /// Retain the actor's packed matrix products for the input pullback.
     #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
     cache_products: bool,
+    /// Bit i recomputes hidden layer i of the frozen actor during the input pullback.
+    #[arg(long, requires = "cache_products", default_value_t = 0)]
+    recompute_mask: u64,
     /// Probe and verify a smaller actor input pullback through the supplied cuBLAS library.
     #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
     checked_input_slice: bool,
@@ -183,11 +188,19 @@ pub(super) fn train(a: &Train) -> Result<()> {
 }
 
 fn configure_execution(a: &Train, command: &mut Command) -> Result<()> {
+    if !a.actor.is_reference() {
+        command.arg("--actor-hidden").arg(a.actor.csv());
+    }
     command
         .arg("--task-worlds-per-block")
         .arg(a.task_worlds_per_block.to_string());
     if a.cache_products {
         command.arg("--cache-products");
+    }
+    if a.recompute_mask != 0 {
+        command
+            .arg("--recompute-mask")
+            .arg(a.recompute_mask.to_string());
     }
     if a.checked_input_slice {
         command.arg("--checked-input-slice");
@@ -219,6 +232,10 @@ fn configure_execution(a: &Train, command: &mut Command) -> Result<()> {
     // task. Keep the device, training data, optimizer and protocol fixed.
     let mut id = Sha256::new();
     id.update(b"carry-update-v3");
+    if !a.actor.is_reference() {
+        id.update(b"actor-hidden:");
+        id.update(a.actor.csv());
+    }
     id.update(crate::benchmark_cmd::nabla::g1::device_stamp(command)?);
     for path in [&a.fit, &a.targets, &a.cublas] {
         id.update(hash(path)?);

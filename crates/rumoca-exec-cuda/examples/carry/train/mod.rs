@@ -4,6 +4,7 @@
 //! End-to-end native learner for a single screened, coupled motion clip.
 mod calibration;
 mod fit;
+mod policy;
 mod preview;
 mod rollout;
 mod tape;
@@ -52,6 +53,8 @@ struct Args {
     #[arg(value_parser=clap::value_parser!(u32).range(1..=32768))]
     batch: u32,
     seed: u32,
+    #[command(flatten)]
+    actor: policy::Shape,
     /// Time a short run with the full replay allocation. Do not save weights.
     #[arg(long, value_parser=clap::value_parser!(u32).range(2..=32), conflicts_with="preview_checkpoint")]
     probe_updates: Option<u32>,
@@ -63,6 +66,9 @@ struct Args {
     physics_id: Option<String>,
     #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
     cache_products: bool,
+    /// Bit i recomputes hidden layer i of the frozen actor during the input pullback.
+    #[arg(long, requires = "cache_products", default_value_t = 0)]
+    recompute_mask: u64,
     #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
     checked_input_slice: bool,
     #[arg(long, conflicts_with = "execution_plan")]
@@ -89,6 +95,16 @@ struct Modules {
     task: CUmodule,
     fit: CUmodule,
     targets: CUmodule,
+}
+
+impl Modules {
+    fn load(driver: &CudaDriver, args: &Args) -> Result<Self> {
+        Ok(Self {
+            task: driver.load_cubin(&args.task.join("task.cubin"))?,
+            fit: driver.load_cubin(&args.fit)?,
+            targets: driver.load_cubin(&args.targets)?,
+        })
+    }
 }
 
 fn enqueue(graph: &CudaGraph<'_>) -> Result<()> {
@@ -152,26 +168,21 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Args> {
     Ok(args)
 }
 
-fn validate_preview(args: &Args) -> Result<()> {
+fn prepare_output(args: &Args) -> Result<Network> {
     if args.preview_worlds > args.worlds
         || (args.preview_checkpoint.is_some() && args.preview_worlds == 0)
     {
         return Err("expected 1..=min(worlds,4096) preview worlds for replay".into());
     }
-    Ok(())
-}
-
-fn initial_weights(pool: &mut Pool<'_>, rng: &mut Rng) -> Result<(Weights, Weights)> {
-    let actor = Weights::new(
-        pool,
-        Network::new(
-            &[GOALS, 2048, 1024, 512, 256, 32],
-            &[989, 2048, 1024, 512, 256, 29],
-        )?,
-        || rng.normal(),
-    )?;
-    let critic = Weights::new(pool, Network::value(&[918, 256, 128, 1])?, || rng.normal())?;
-    Ok((actor, critic))
+    let actor = args.actor.network(args.worlds.max(args.batch))?;
+    let checkpoint = args
+        .preview_checkpoint
+        .as_deref()
+        .or(args.initial_policy.as_deref());
+    args.actor.validate(checkpoint)?;
+    fs::create_dir(&args.output)?;
+    args.actor.save(&args.output)?;
+    Ok(actor)
 }
 
 pub(crate) fn run(
@@ -181,19 +192,14 @@ pub(crate) fn run(
 ) -> Result<()> {
     let mut args = parse_args(args)?;
     let mut budget = calibration::Budget::apply(driver, &mut args)?;
-    validate_preview(&args)?;
-    fs::create_dir(&args.output)?;
+    let actor_network = prepare_output(&args)?;
     let mut recording = calibration::Recording::start(driver, &args)?;
     let launch = ReverseLaunch::new(
         args.checkpoint_span.map(|v| v as usize),
         args.checkpoint_blocks_per_sm,
     )?;
     let start = Instant::now();
-    let m = Modules {
-        task: driver.load_cubin(&args.task.join("task.cubin"))?,
-        fit: driver.load_cubin(&args.fit)?,
-        targets: driver.load_cubin(&args.targets)?,
-    };
+    let m = Modules::load(driver, &args)?;
     let blas = Blas::open(driver, &args.cublas, true)?;
     let selected = budget.as_ref().and_then(|b| b.slice);
     let search = Search::request(
@@ -209,7 +215,10 @@ pub(crate) fn run(
     let mut physics = Interval::for_scene(driver, physics, Scene::new(true), n, 4)?;
     let words = physics.bind_variable_checkpoint(launch)?;
     let t = Tape::new(&mut pool, &args, m)?;
-    let (actor, critic) = initial_weights(&mut pool, &mut rng)?;
+    let actor = Weights::new(&mut pool, actor_network, || rng.normal())?;
+    let critic = Weights::new(&mut pool, Network::value(&[918, 256, 128, 1])?, || {
+        rng.normal()
+    })?;
     let stats = super::starts::upload(&mut pool, &[[0f32; 918], [1f32; 918]].concat())?;
     let session = Session {
         driver,
@@ -232,6 +241,7 @@ pub(crate) fn run(
         &mut pool,
         &checkpoints,
         args.cache_products,
+        args.recompute_mask,
         search.as_ref(),
     )?;
     let fit = if args.preview_checkpoint.is_some() {

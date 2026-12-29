@@ -5,6 +5,7 @@
 //! parameter fitting replay the same hidden maps, including the latent splice.
 
 mod optimizer;
+mod retention;
 
 use super::{
     Ptr, Result,
@@ -15,6 +16,7 @@ use super::{
 };
 use crate::g1_plant::Pool;
 pub(crate) use optimizer::Optimizer;
+use retention::{Access, Retention};
 use rumoca_exec_cuda::CUmodule;
 use rumoca_exec_cuda::CudaKernelArgument::{Address as A, Float32 as F, Unsigned as U};
 
@@ -173,7 +175,7 @@ impl Products {
 }
 
 pub(crate) struct Pass {
-    products: Option<Products>,
+    retention: Retention,
     compact: bool,
     pub(crate) rows: u32,
     pub(crate) input: Ptr,
@@ -200,19 +202,14 @@ impl Pass {
         rows: u32,
         module: CUmodule,
         window: Option<(Ptr, u32)>,
+        recompute_mask: u64,
     ) -> Result<Self> {
-        let n = &w.network;
-        let compact = n
-            .layers
-            .iter()
-            .all(|&l| !hidden(l) || l.outputs <= 8 * BLOCK)
-            && pool.driver().has_function(module, "fit_hidden_record")?;
-        let products = match window {
-            Some((0, _) | (_, 0)) => return Err("invalid actor cache window".into()),
-            Some((clock, steps)) => Some(Products { clock, steps }),
-            None => None,
-        };
-        Self::buffers(n, rows, compact, products, |bytes| pool.bytes(bytes))
+        let compact =
+            w.compact_layers() && pool.driver().has_function(module, "fit_hidden_record")?;
+        let retention = Retention::bind(w, window, recompute_mask, compact)?;
+        Self::buffers(&w.network, rows, compact, retention, |bytes| {
+            pool.bytes(bytes)
+        })
     }
 
     pub(crate) fn allocate(
@@ -220,14 +217,14 @@ impl Pass {
         rows: u32,
         reserve: impl FnMut(usize) -> Result<Ptr>,
     ) -> Result<Self> {
-        Self::buffers(&w.network, rows, false, None, reserve)
+        Self::buffers(&w.network, rows, false, Retention::NONE, reserve)
     }
 
     fn buffers(
         n: &Network,
         rows: u32,
         compact: bool,
-        products: Option<Products>,
+        retention: Retention,
         mut reserve: impl FnMut(usize) -> Result<Ptr>,
     ) -> Result<Self> {
         n.check(rows, rows)?;
@@ -241,14 +238,15 @@ impl Pass {
             reserve(total)
         };
         let widest = n.widest();
-        let steps = products.unwrap_or(Products::CURRENT).steps;
         // Each GEMM reads its input before the activation kernel overwrites
         // it. Only a parameter gradient needs the old input later.
         let shared = if compact { block(2, widest, 1)? } else { 0 };
         let mut pull_width = 1;
-        for &l in &n.layers {
+        for (i, &l) in n.layers.iter().enumerate() {
+            let steps = retention.at(i).steps;
             let replay = compact && hidden(l);
-            let keep = replay || (products.is_some() && l.activation != Activation::Linear);
+            let keep =
+                replay || (retention.window().is_some() && l.activation != Activation::Linear);
             if !replay {
                 pull_width = pull_width.max(l.outputs);
             }
@@ -267,7 +265,7 @@ impl Pass {
         let mut buf = |bytes, width| block(bytes, width, 1);
         let history = if n.decoder > 0 { n.history } else { 0 };
         Ok(Self {
-            products,
+            retention,
             compact,
             rows,
             input: layers[0].input,
@@ -294,6 +292,10 @@ impl Pass {
         })
     }
 
+    pub(crate) fn needs_inputs(&self, w: &Weights) -> bool {
+        self.retention.needs_inputs(w.network.decoder)
+    }
+
     pub(crate) fn predict(&self, p: &mut Plan<'_>, w: &Weights, average: bool) -> Result<()> {
         self.apply(p, w, average, true)
     }
@@ -312,7 +314,7 @@ impl Pass {
         next: Ptr,
     ) -> Result<()> {
         let s = &self.layers[i];
-        let window = self.products.unwrap_or(Products::CURRENT);
+        let window = self.retention.at(i);
         p.grid(
             "fit_hidden_record",
             [self.rows, 1, 1],
@@ -333,7 +335,7 @@ impl Pass {
     fn hidden_replay(&self, p: &mut Plan<'_>, w: &Weights, i: usize, seed: Matrix) -> Result<()> {
         let s = &self.layers[i];
         let l = w.network.layers[i];
-        let window = self.products.unwrap_or(Products::CURRENT);
+        let window = self.retention.at(i);
         p.grid(
             "fit_hidden_replay",
             [self.rows, 1, 1],
@@ -368,28 +370,53 @@ impl Pass {
         )
     }
 
+    fn checkpoint(
+        &self,
+        p: &mut Plan<'_>,
+        w: &Weights,
+        i: usize,
+        cache: Products,
+        restore: bool,
+    ) -> Result<()> {
+        let count = self.rows * w.network.layers[i].outputs;
+        p.map(
+            "fit_product_checkpoint",
+            count,
+            vec![
+                A(self.product),
+                A(self.layers[i].product),
+                A(cache.clock),
+                U(cache.steps),
+                U(count),
+                U(restore.into()),
+                A(w.state),
+            ],
+        )
+    }
+
     fn apply(&self, p: &mut Plan<'_>, w: &Weights, average: bool, rollout: bool) -> Result<()> {
         if self.compact && average && !rollout {
             return Err("frozen pullback requires the forward weights".into());
         }
         let predict = rollout && (self.compact || p.supports("fit_hidden_predict")?);
-        let products = self.products.as_ref().filter(|_| !average);
-        let restore = !rollout && products.is_some();
+        let products = self.retention.window().filter(|_| !average);
+        let replaying = !rollout && products.is_some();
         let n = &w.network;
         let rows = self.rows;
         let values = if average { w.average } else { w.values };
         for (i, &l) in n.layers.iter().enumerate() {
             let s = &self.layers[i];
             let next = self.layers.get(i + 1).map_or(0, |a| a.input);
-            let replay = self.compact && hidden(l);
-            if restore && (replay || l.activation == Activation::Linear) {
+            let access = self.retention.access(i, l, self.compact, replaying);
+            if access == Access::Skip {
                 continue;
             }
+            let restore = access != Access::Compute;
             if !restore && i == n.decoder && n.decoder > 0 {
                 self.splice_history(p, n, s.input)?;
             }
-            let record = replay && (!rollout || products.is_some());
-            let product = if record && products.is_none() {
+            let record = !restore && self.compact && hidden(l) && (!rollout || products.is_some());
+            let product = if record && self.retention.at(i).clock == 0 {
                 s.product
             } else {
                 self.product
@@ -405,27 +432,14 @@ impl Pass {
                 && s.product != 0
                 && !record
             {
-                let count = rows * l.outputs;
-                p.map(
-                    "fit_product_checkpoint",
-                    count,
-                    vec![
-                        A(self.product),
-                        A(s.product),
-                        A(cache.clock),
-                        U(cache.steps),
-                        U(count),
-                        U(restore.into()),
-                        A(w.state),
-                    ],
-                )?;
+                self.checkpoint(p, w, i, cache, restore)?;
             }
             let bias = offset(values, l.start + l.weights());
             let prediction = if next == 0 { self.prediction } else { 0 };
             let slope = if predict { 0 } else { s.slope };
             if record {
                 self.hidden_record(p, w, i, product, bias, next)?;
-            } else if hidden(l) && predict {
+            } else if hidden(l) && (predict || access == Access::Boundary) {
                 p.grid(
                     "fit_hidden_predict",
                     [rows, 1, 1],
@@ -683,7 +697,9 @@ mod tests {
         let rows = 17;
         let mut next = 256;
         let mut sizes = std::collections::BTreeMap::new();
-        let pass = Pass::buffers(&network, rows, true, Some(window), |bytes| {
+        let weights = retention::fixture(network.clone());
+        let plan = Retention::bind(&weights, Some((window.clock, window.steps)), 0, true)?;
+        let pass = Pass::buffers(&network, rows, true, plan, |bytes| {
             let ptr = next;
             sizes.insert(ptr, bytes);
             next += (bytes as u64).next_multiple_of(256);

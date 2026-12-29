@@ -87,3 +87,41 @@ fn product_scheduling_requires_an_explicit_request() {
         );
     }
 }
+
+#[test]
+fn both_actor_stacks_follow_the_explicit_experiment_widths() {
+    for (flags, expected, reference) in [
+        ("", "2048,1024,512,256", true),
+        (
+            "--actor-hidden 2048,1024,512,256",
+            "2048,1024,512,256",
+            true,
+        ),
+        ("--actor-hidden 512,256,128", "512,256,128", false),
+    ] {
+        let run = parse(flags).unwrap();
+        assert_eq!(run.actor.is_reference(), reference);
+        let mut cmd = Command::new("cargo");
+        configure_execution(&run, &mut cmd).unwrap();
+        let mut args = cmd
+            .get_args()
+            .skip_while(|&a| a != "--actor-hidden")
+            .skip(1);
+        assert_eq!(run.actor.csv(), expected);
+        assert_eq!(args.next(), (!reference).then_some(expected.as_ref()));
+    }
+    for widths in ["512,,128", "0", "64,0", "-1", "a"] {
+        assert!(parse(&format!("--actor-hidden {widths}")).is_err());
+    }
+}
+
+#[test]
+fn recomputation_requires_product_storage_and_a_single_source_of_launch_settings() {
+    assert!(parse("--recompute-mask 33").is_err());
+    assert!(parse("--execution-plan p --cache-products --recompute-mask 33").is_err());
+    let run = parse("--cache-products --recompute-mask 33").unwrap();
+    let mut cmd = Command::new("cargo");
+    configure_execution(&run, &mut cmd).unwrap();
+    let words: Vec<_> = cmd.get_args().collect();
+    assert!(words.windows(2).any(|w| w == ["--recompute-mask", "33"]));
+}

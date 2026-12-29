@@ -4,7 +4,7 @@
 //! Bind and measure a complete update outside the timed loop.
 use super::{Args, CudaDriver, GOALS, H, LIVE_GOALS, MAX_WORLDS, Result, ReverseLaunch, SliceId};
 use crate::{
-    training_cost::{Measurement, SAMPLE},
+    training_cost::{Measurement, SAMPLE, read_recompute, record_recompute},
     training_plan::ExecutionPlan,
     training_residency::Meter,
 };
@@ -89,6 +89,7 @@ impl Recording {
         if args.cache_products {
             schedule.insert("cache_products".into(), 1);
         }
+        record_recompute(&mut schedule, args.recompute_mask);
         if !args.serial_sampling {
             schedule.insert("prefetch_samples".into(), 1);
         }
@@ -148,6 +149,7 @@ struct Launch {
     limit: u32,
     serial_sampling: bool,
     cache_products: bool,
+    recompute_mask: u64,
     slice: Option<SliceId>,
 }
 
@@ -173,6 +175,7 @@ impl Launch {
             _ => return Err("invalid actor product cache setting".into()),
         };
         let slice = SliceId::read(&mut choices)?;
+        let recompute_mask = read_recompute(&mut choices, cache_products)?;
         let span = choices.remove("span");
         let limit = choices.remove("max_blocks_per_sm");
         if plan.horizon != H as usize
@@ -194,6 +197,7 @@ impl Launch {
             limit,
             serial_sampling,
             cache_products,
+            recompute_mask,
             slice,
         })
     }
@@ -218,6 +222,7 @@ impl Budget {
         args.worlds = launch.worlds;
         args.serial_sampling = launch.serial_sampling;
         args.cache_products = launch.cache_products;
+        args.recompute_mask = launch.recompute_mask;
         args.task_worlds_per_block = launch.block;
         args.checkpoint_span = launch.span;
         args.checkpoint_blocks_per_sm = launch.limit;
@@ -241,6 +246,26 @@ impl Budget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plans_preserve_the_full_layer_mask_without_signed_truncation() -> Result<()> {
+        for mask in [1, 33, 1 << 63, u64::MAX] {
+            let mut map = BTreeMap::new();
+            record_recompute(&mut map, mask);
+            let mut decoded = toml::from_str(&toml::to_string(&map)?)?;
+            assert_eq!(read_recompute(&mut decoded, true)?, mask);
+            assert!(decoded.is_empty());
+            assert!(read_recompute(&mut map, false).is_err());
+        }
+        let mut map = BTreeMap::from([("recompute_low".into(), 1)]);
+        assert!(read_recompute(&mut map, true).is_err());
+        for (lo, hi) in [(0, 0), (1 << 32, 0), (0, 1 << 32)] {
+            let mut map =
+                BTreeMap::from([("recompute_low".into(), lo), ("recompute_high".into(), hi)]);
+            assert!(read_recompute(&mut map, true).is_err());
+        }
+        Ok(())
+    }
 
     const PLAN: &str = r#"
 deployment = "workload"
