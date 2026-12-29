@@ -551,21 +551,9 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         let Some((jvp_program_idx, output_offset)) = block.row_output_position(row_idx) else {
             return Ok(None);
         };
-        let implicit_program_idx = self
-            .runtime
-            .scalar
-            .implicit_scalar_rhs
-            .source()
-            .row_output_position(row_idx)
-            .map(|(program_idx, _)| program_idx);
         if self.jacobian_v.is_solver_y_only()
-            && let Some(implicit_program_idx) = implicit_program_idx
-            && let Some(parameter_indices) = self
-                .runtime
-                .scalar
-                .implicit_scalar_rhs
-                .source()
-                .parameter_static_y_gradient_params(implicit_program_idx)
+            && let Some((implicit_program_idx, parameter_indices)) =
+                self.static_gradient_source(row_idx)
             && let Some(value) = self
                 .runtime
                 .scalar
@@ -649,18 +637,7 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
         columns: &[usize],
         gradient: &mut [f64],
     ) -> Result<bool, RuntimeSolveError> {
-        if let Some((program_idx, _)) = self
-            .runtime
-            .scalar
-            .implicit_scalar_rhs
-            .source()
-            .row_output_position(row_idx)
-            && let Some(parameter_indices) = self
-                .runtime
-                .scalar
-                .implicit_scalar_rhs
-                .source()
-                .parameter_static_y_gradient_params(program_idx)
+        if let Some((program_idx, parameter_indices)) = self.static_gradient_source(row_idx)
             && self
                 .runtime
                 .scalar
@@ -807,17 +784,8 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
     }
 
     fn implicit_row_static_gradient_parameters(&self, row_idx: usize) -> Option<&[usize]> {
-        let (program_idx, _) = self
-            .runtime
-            .scalar
-            .implicit_scalar_rhs
-            .source()
-            .row_output_position(row_idx)?;
-        self.runtime
-            .scalar
-            .implicit_scalar_rhs
-            .source()
-            .parameter_static_y_gradient_params(program_idx)
+        self.static_gradient_source(row_idx)
+            .map(|(_, parameters)| parameters)
     }
 
     fn implicit_row_gradient_inputs(
@@ -1087,6 +1055,12 @@ impl ImplicitProjectionModel for RefreshProjectionModel<'_> {
 }
 
 impl RefreshProjectionModel<'_> {
+    fn static_gradient_source(&self, row: usize) -> Option<(usize, &[usize])> {
+        let primal = self.runtime.scalar.implicit_scalar_rhs.source();
+        let (program, _) = primal.row_output_position(row)?;
+        Some((program, primal.parameter_static_y_gradient_params(program)?))
+    }
+
     /// Block `block_index`'s fused residual entry and its issued selection,
     /// when `selection` is that block's issued residual selection.
     fn fused_residual(

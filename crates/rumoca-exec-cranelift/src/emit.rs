@@ -456,6 +456,7 @@ pub(crate) struct CompiledJacobianRows {
     /// function; per-program functions stay for `call_program_output`.
     whole: Vec<JacobianWholeEntry>,
     input_requirements: InputRequirements,
+    #[cfg(test)]
     regs_scratch: RefCell<Vec<f64>>,
     output_scratch: RefCell<Vec<f64>>,
     transaction_scratch: RefCell<Vec<f64>>,
@@ -529,20 +530,12 @@ impl CompiledJacobianRows {
     ) -> Result<(), CompileError> {
         let output_count = self.output_count;
         validate_output_len(out, output_count)?;
-        validate_input_requirements(self.input_requirements, y, p, Some(v))?;
+        let inputs = rumoca_eval_solve::JacobianEvalInputs { y, p, t, seed: v };
+        let ctx = self.checked_context(inputs, external_tables)?;
         self.with_tables(external_tables, || {
-            let mut regs_scratch = self.regs_scratch.borrow_mut();
-            let ctx = JacobianCallContext {
-                y,
-                p,
-                t,
-                v,
-                #[cfg(test)]
-                external_tables,
-            };
             let mut staged = self.transaction_scratch.borrow_mut();
             resize_native_outputs(&mut staged, output_count)?;
-            self.call_whole(&mut regs_scratch, &ctx, &mut staged)?;
+            self.call_whole(&ctx, &mut staged)?;
             out[..output_count].copy_from_slice(&staged);
             Ok(())
         })
@@ -550,7 +543,6 @@ impl CompiledJacobianRows {
 
     fn call_whole(
         &self,
-        regs_scratch: &mut Vec<f64>,
         ctx: &JacobianCallContext<'_>,
         out: &mut [f64],
     ) -> Result<(), CompileError> {
@@ -560,7 +552,7 @@ impl CompiledJacobianRows {
                 JacobianWholeEntry::Row(index) => {
                     let row = &self.rows[*index];
                     let k = row.plan.output_count();
-                    self.call_jacobian_row(row, regs_scratch, ctx, &mut out[base..base + k])?;
+                    self.call_jacobian_row(row, ctx, &mut out[base..base + k])?;
                     base += k;
                 }
                 JacobianWholeEntry::Batch {
@@ -589,7 +581,7 @@ impl CompiledJacobianRows {
                     self.record_jit_call();
                     status::check(status)?;
                     #[cfg(test)]
-                    self.check_batch(regs_scratch, ctx, _rows.clone(), output)?;
+                    self.check_batch(ctx, _rows.clone(), output)?;
                     base = output_start + output_count;
                 }
             }
@@ -602,7 +594,6 @@ impl CompiledJacobianRows {
     #[cfg(test)]
     fn check_batch(
         &self,
-        regs_scratch: &mut Vec<f64>,
         ctx: &JacobianCallContext<'_>,
         rows: std::ops::Range<usize>,
         output: &[f64],
@@ -611,7 +602,7 @@ impl CompiledJacobianRows {
         let mut base = 0;
         for row in &self.rows[rows] {
             let k = row.plan.output_count();
-            self.call_jacobian_row(row, regs_scratch, ctx, &mut expected[base..base + k])?;
+            self.call_jacobian_row(row, ctx, &mut expected[base..base + k])?;
             base += k;
         }
         for (actual, expected) in output.iter().zip(&expected) {
@@ -627,7 +618,6 @@ impl CompiledJacobianRows {
     fn call_jacobian_row(
         &self,
         row: &CompiledJacobianRow,
-        _regs_scratch: &mut Vec<f64>,
         ctx: &JacobianCallContext<'_>,
         out: &mut [f64],
     ) -> Result<(), CompileError> {
@@ -637,18 +627,7 @@ impl CompiledJacobianRows {
         status::check(status)?;
         #[cfg(test)]
         if row.interpreter_supported {
-            let mut expected = vec![0.0; out.len()];
-            let inputs = RowInputs {
-                y: ctx.y,
-                p: ctx.p,
-                t: ctx.t,
-                seed: Some(ctx.v),
-                external_tables: ctx.external_tables,
-            };
-            execute_row(&row.plan, _regs_scratch, inputs, &mut expected)?;
-            for (actual, expected) in out.iter().zip(&expected) {
-                validate_jit_matches_interpreter("jacobian", *actual, *expected)?;
-            }
+            self.check_jacobian_row(row, ctx, out)?;
         }
         Ok(())
     }
@@ -1023,6 +1002,7 @@ fn compile_jacobian_rows_attached(
         reads_external_tables: emitter.reads_external_tables(),
         rows: compiled_rows,
         input_requirements,
+        #[cfg(test)]
         regs_scratch: RefCell::new(Vec::new()),
         output_scratch: RefCell::new(Vec::new()),
         transaction_scratch: RefCell::new(Vec::new()),
