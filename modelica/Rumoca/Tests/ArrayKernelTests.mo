@@ -154,6 +154,9 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
     (U,V,s,accepted) := SVD.factorTall(1e-120*[0,0,0; -3,0,-x; -3,x,0]);
     axis := SVD.direction(U,SVD.weakest(s));
     ok := ok and accepted and max(abs(axis-{1,0,0})) < 1e-12;
+    (U,V,s,accepted) := SVD.factorTall([0,0,0; -3,0,-x; -3,x,0]);
+    axis := SVD.direction(U,SVD.weakest(s));
+    ok := ok and accepted and max(abs(axis-{1,0,0})) < 1e-12;
   end checkScaledSVD;
 
   function checkBlockSVD

@@ -336,7 +336,30 @@ public
     end if;
   end weakest;
 
-  function direction "Complete an exactly zero column only when needed for a diagnostic"
+protected
+  function complement "Remove the other singular directions, with a second pass for roundoff"
+    input Real vector[:];
+    input Real basis[size(vector,1),:];
+    input Integer index;
+    output Real result[size(vector,1)];
+  protected
+    Real projection;
+  algorithm
+    result := vector;
+    for pass in 1:2 loop
+      for j in 1:size(basis,2) loop
+        if j <> index then
+          projection := C.dotFrom(basis[:,j],result,1);
+          for i in 1:size(vector,1) loop
+            result[i] := T.eliminate(result[i],projection,basis[i,j]);
+          end for;
+        end if;
+      end for;
+    end for;
+  end complement;
+
+public
+  function direction "Complete a missing or dependent singular direction for a diagnostic"
     input Real basis[:,:] "Left or right factor";
     input Integer index;
     output Real result[size(basis,1)];
@@ -344,29 +367,30 @@ public
     Integer m = size(basis,1);
     Integer n = size(basis,2);
     Integer pivot;
-    Boolean nonzero;
+    Real probe[size(basis,1)];
     Real leverage;
     Real best;
-    Real projection;
     Real length;
   algorithm
     result := fill(0.0,m);
-    nonzero := false;
+    probe := fill(0.0,m);
     for i in 1:m loop
       result[i] := basis[i,index];
-      if result[i] <> 0 then
-        nonzero := true;
-      end if;
+      probe[i] := result[i];
     end for;
-    if not nonzero and m > 0 then
-      // Start with the coordinate having the largest component outside
-      // the image. Project twice to suppress roundoff from the first pass.
+    // Normalizing a subnormal residual can produce a unit vector entirely
+    // in the span of the other columns. Test its independent component.
+    probe := complement(probe,basis,index);
+    if m > 0 and columnNorm(probe) <= T.rankThreshold(m,n,2.220446049250313e-16,1.0) then
+      // Use the coordinate with the largest component outside that span.
       best := 1.7976931348623157e308;
       pivot := 1;
       for i in 1:m loop
         leverage := 0.0;
         for j in 1:n loop
-          leverage := T.accumulate(leverage,basis[i,j],basis[i,j]);
+          if j <> index then
+            leverage := T.accumulate(leverage,basis[i,j],basis[i,j]);
+          end if;
         end for;
         if leverage < best then
           best := leverage;
@@ -375,18 +399,13 @@ public
       end for;
       result := fill(0.0,m);
       result[pivot] := 1.0;
-      for pass in 1:2 loop
-        for j in 1:n loop
-          projection := C.dotFrom(basis[:,j],result,1);
-          for i in 1:m loop
-            result[i] := T.eliminate(result[i],projection,basis[i,j]);
-          end for;
-        end for;
-      end for;
+      result := complement(result,basis,index);
       length := columnNorm(result);
-      for i in 1:m loop
-        result[i] := T.normalize(result[i],length);
-      end for;
+      if length > 0 then
+        for i in 1:m loop
+          result[i] := T.normalize(result[i],length);
+        end for;
+      end if;
     end if;
   end direction;
 end ThinSVD;
