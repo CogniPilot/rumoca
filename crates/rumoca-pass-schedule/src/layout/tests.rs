@@ -270,3 +270,77 @@ fn execution_keeps_one_remote_copy_and_charges_the_return_direction() {
         })
     );
 }
+
+#[test]
+fn resident_plans_match_exhaustive_mixed_layouts() {
+    for seed in 0..192 {
+        let regions = fixture(seed);
+        let bytes: Vec<Vec<u64>> = regions
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                (0..r.variants.len())
+                    .map(|v| ((seed as usize + 3 * i + 7 * v) % 11) as u64)
+                    .collect()
+            })
+            .collect();
+        let cap = u64::from(seed % 51);
+        let mut choices = vec![0; regions.len()];
+        let assignments: usize = regions.iter().map(|r| r.variants.len()).product();
+        let best = (0..assignments)
+            .filter_map(|mut index| {
+                for (region, choice) in regions.iter().zip(&mut choices) {
+                    *choice = index % region.variants.len();
+                    index /= region.variants.len();
+                }
+                let used: u64 = choices.iter().zip(&bytes).map(|(&v, row)| row[v]).sum();
+                if used > cap {
+                    return None;
+                }
+                Some((replay(&regions, &choices)?, used))
+            })
+            .min();
+        let actual = match plan_resident(&regions, &bytes, cap, 2048) {
+            Ok(selected) => {
+                let p = selected.plan.selection;
+                assert_eq!(Some(p.duration_ns), replay(&regions, &p.choices));
+                Some((p.duration_ns, selected.resident_bytes))
+            }
+            Err(LayoutError::Infeasible { .. }) => None,
+            Err(e) => panic!("unexpected error {e}"),
+        };
+        assert_eq!(actual, best, "seed {seed}");
+    }
+}
+
+#[test]
+fn later_allocations_can_need_a_slower_prefix_after_its_last_use() {
+    let task = |times: &[u64]| Region {
+        inputs: vec![],
+        variants: times.iter().map(|&t| variant(&[], DENSE, t, &[])).collect(),
+    };
+    let regions = [task(&[1, 2, 5, 5]), task(&[8, 1])];
+    let bytes = [vec![6, 4, 3, 2], vec![1, 5]];
+    let best = plan_resident(&regions, &bytes, 7, 10).unwrap();
+    assert_eq!(best.plan.selection.choices, [3, 1]);
+    assert_eq!(best.plan.selection.duration_ns, 6);
+    assert_eq!(best.resident_bytes, 7);
+    assert_eq!(best.plan.selection.evaluations, 10);
+    assert_eq!(
+        plan_resident(&regions, &bytes, 7, 9),
+        Err(LayoutError::BudgetExceeded)
+    );
+    assert_eq!(
+        plan_resident(&regions, &[vec![u64::MAX; 4], vec![1; 2]], u64::MAX, 8),
+        Err(LayoutError::Infeasible { region: 1 })
+    );
+    assert!(matches!(
+        plan_resident(&regions, &[vec![], vec![]], 7, 0),
+        Err(LayoutError::WrongAllocationCount { region: 0, .. })
+    ));
+    assert!(matches!(
+        plan_resident(&regions, &[], 7, 0),
+        Err(LayoutError::WrongChoiceCount { .. })
+    ));
+    assert_eq!(plan_resident(&[], &[], 0, 0).unwrap().resident_bytes, 0);
+}
