@@ -86,6 +86,106 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
     end if;
   end sweepScale;
 
+  function blockEnds "Last column in each contiguous block with disjoint row support"
+    input Real A[:,:];
+    output Integer last[size(A,2)];
+  protected
+    Integer n = size(A,2);
+    Integer start;
+    Integer finish;
+  algorithm
+    // No cut can separate the first and last nonzero entries in a row.
+    last := fill(0,n);
+    for i in 1:size(A,1) loop
+      start := 0;
+      for j in 1:n loop
+        if A[i,j] <> 0.0 then
+          start := j;
+          break;
+        end if;
+      end for;
+      if start > 0 then
+        for j in n:-1:start loop
+          if A[i,j] <> 0.0 then
+            last[start] := max(last[start],j);
+            break;
+          end if;
+        end for;
+        if start == 1 and last[start] == n then
+          break;
+        end if;
+      end if;
+    end for;
+    // Merge crossing intervals. Rotations inside a block can mix its rows
+    // but cannot introduce a row of any other block.
+    start := 1;
+    finish := 0;
+    for j in 1:n loop
+      finish := max(finish,last[j]);
+      if finish <= j then
+        for k in start:j loop
+          last[k] := j;
+        end for;
+        start := j+1;
+      end if;
+    end for;
+  end blockEnds;
+
+protected
+  function orthogonalize "Sweep each independent block in column order until all pairs are orthogonal"
+    input Real A[:,:];
+    input Real rows[:,size(A,2)];
+    input Real squares[size(A,2)];
+    input Real tolerance;
+    output Real U[size(A,1),size(A,2)];
+    output Real transformed[size(rows,1),size(A,2)];
+    output Real s[size(A,2)];
+    output Boolean accepted;
+  protected
+    Integer m = size(A,1);
+    Integer n = size(A,2);
+    Real angle[2];
+    Real pair[2];
+    Integer last[size(A,2)];
+    Boolean changed;
+  algorithm
+    U := A;
+    transformed := rows;
+    s := squares;
+    last := blockEnds(U);
+    // During the sweeps s caches squared lengths. Only changed columns
+    // need a fresh inner product. A sweep with no rotations proves convergence.
+    accepted := false;
+    for sweep in 1:64 loop
+      changed := false;
+      for p in 1:n loop
+        for q in p+1:min(n,last[p]) loop
+          angle := rotation(U[:,p],U[:,q],s[p],s[q],tolerance);
+          if angle[2] <> 0 then
+            for i in 1:m loop
+              pair := T.rotatePair({U[i,p],U[i,q]},angle);
+              U[i,p] := pair[1];
+              U[i,q] := pair[2];
+            end for;
+            for i in 1:size(rows,1) loop
+              pair := T.rotatePair({transformed[i,p],transformed[i,q]},angle);
+              transformed[i,p] := pair[1];
+              transformed[i,q] := pair[2];
+            end for;
+            s[p] := C.dotFrom(U[:,p],U[:,p],1);
+            s[q] := C.dotFrom(U[:,q],U[:,q],1);
+            changed := true;
+          end if;
+        end for;
+      end for;
+      if not changed then
+        accepted := true;
+        break;
+      end if;
+    end for;
+  end orthogonalize;
+
+public
   function factorWithRows "Factor A = U diag(s) Vᵀ and apply V to the supplied rows"
     input Real A[:,:];
     input Real rows[:,size(A,2)];
@@ -97,12 +197,8 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
   protected
     Integer m = size(A,1);
     Integer n = size(A,2);
-    Real tolerance = epsilon*sqrt(m);
     Real scale;
     Real length;
-    Real angle[2];
-    Real pair[2];
-    Boolean changed;
   algorithm
     U := A;
     transformed := rows;
@@ -128,36 +224,7 @@ package ThinSVD "One-sided Jacobi decomposition with a separate rank policy for 
           s[j] := C.dotFrom(U[:,j],U[:,j],1);
         end for;
       end if;
-      // During the sweeps s caches squared lengths. Only changed columns
-      // need a fresh inner product. A sweep with no rotations proves convergence.
-      accepted := false;
-      for sweep in 1:64 loop
-        changed := false;
-        for p in 1:n loop
-          for q in p+1:n loop
-            angle := rotation(U[:,p],U[:,q],s[p],s[q],tolerance);
-            if angle[2] <> 0 then
-              for i in 1:m loop
-                pair := T.rotatePair({U[i,p],U[i,q]},angle);
-                U[i,p] := pair[1];
-                U[i,q] := pair[2];
-              end for;
-              for i in 1:size(rows,1) loop
-                pair := T.rotatePair({transformed[i,p],transformed[i,q]},angle);
-                transformed[i,p] := pair[1];
-                transformed[i,q] := pair[2];
-              end for;
-              s[p] := C.dotFrom(U[:,p],U[:,p],1);
-              s[q] := C.dotFrom(U[:,q],U[:,q],1);
-              changed := true;
-            end if;
-          end for;
-        end for;
-        if not changed then
-          accepted := true;
-          break;
-        end if;
-      end for;
+      (U,transformed,s,accepted) := orthogonalize(U,transformed,s,epsilon*sqrt(m));
       for j in 1:n loop
         for i in 1:size(rows,1) loop
           accepted := accepted and T.finite(transformed[i,j]);

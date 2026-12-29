@@ -156,6 +156,24 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
     ok := ok and accepted and max(abs(axis-{1,0,0})) < 1e-12;
   end checkScaledSVD;
 
+  function checkBlockSVD
+    import SVD = Rumoca.LinearAlgebra.ThinSVD;
+    input Real x;
+    output Boolean ok;
+  protected
+    Real A[4,4] = [1,0,0,0; 1,x,0,0; 0,1,1,0; 0,0,0,3];
+    Real U[4,4], V[4,4], s[4], step[4];
+    Integer last[4];
+    Boolean accepted, solved;
+  algorithm
+    // Rotating columns one and two introduces overlap with column three.
+    last := SVD.blockEnds(A);
+    (U,V,s,accepted) := SVD.factorTall(A);
+    (step,solved) := SVD.solve(U,V,s,{1,5,5,-3},0.0);
+    ok := accepted and solved and max(abs(last-{3,3,3,4})) == 0
+       and max(abs(step-{1,2,3,-1})) < 1e-12;
+  end checkBlockSVD;
+
   function checkScaling
     import S = Rumoca.LinearAlgebra.ColumnScaling;
     input Real x;
@@ -224,6 +242,7 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
   Boolean svdOK = checkSVD(x);
   Boolean projectedOK = checkProjectedSVD(x);
   Boolean scaledSvdOK = checkScaledSVD(x);
+  Boolean blockSvdOK = checkBlockSVD(x);
   Boolean scalingOK = checkScaling(x);
   Boolean basisOK = checkBasis(x);
 equation
@@ -235,6 +254,7 @@ equation
   assert(svdOK, "Least squares, minimum norm, strict cutoff and a missing direction");
   assert(projectedOK, "One residual row recovers the minimum-norm step with and without rank loss");
   assert(scaledSvdOK, "Uniform scaling preserves convergence and the minimum-norm solution");
+  assert(blockSvdOK, "Only skip Jacobi pairs in blocks with disjoint row support");
   assert(scalingOK, "Column scale, current rounding bounds and rank thresholds");
   assert(basisOK, "Support growth, tied columns, dependent directions and weighted retries");
 end ArrayKernelTests;
