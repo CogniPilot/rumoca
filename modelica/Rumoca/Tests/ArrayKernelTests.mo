@@ -21,6 +21,27 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
     end if;
   end checkPivotedLU;
 
+  function checkSupport "A rounded last pivot cannot repair a missing determinant term"
+    import LU = Rumoca.LinearAlgebra.ColumnLU;
+    import Rumoca.LinearAlgebra.factorDense;
+    import Rumoca.LinearAlgebra.reduceAugmented;
+    input Real a;
+    output Boolean ok;
+  protected
+    Real factors[3,3], reduced[4,3];
+    Integer pivots[3];
+    Boolean accepted;
+  algorithm
+    (factors,pivots,accepted) := LU.factor([5,1,3;3,0,0;1,0,0]);
+    ok := not accepted;
+    (factors,pivots,accepted) := factorDense([5,1,3;3,0,0;1,0,0],0);
+    ok := ok and not accepted;
+    (reduced,accepted) := reduceAugmented([5,3,1;1,0,0;3,0,0;1,2,3]);
+    ok := ok and not accepted;
+    (factors,pivots,accepted) := LU.factor([0,1,0;0,0,a*1e-200;1,0,0]);
+    ok := ok and accepted;
+  end checkSupport;
+
   function checkRowReduction
     import reduce = Rumoca.LinearAlgebra.reduceAugmented;
     input Real a;
@@ -151,6 +172,7 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
 
   parameter Real x = 2.0;
   Boolean luOK = checkPivotedLU(x);
+  Boolean supportOK = checkSupport(x);
   Boolean reductionOK = checkRowReduction(x);
   Boolean productsOK = checkProducts(x);
   Boolean qrOK = checkQR(x);
@@ -159,6 +181,7 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
   Boolean basisOK = checkBasis(x);
 equation
   assert(luOK, "Tied pivots, repeated right-hand sides and a singular matrix");
+  assert(supportOK, "Require distinct supporting rows without imposing a pivot magnitude cutoff");
   assert(reductionOK, "Pivoted row reduction with simultaneous right-hand sides");
   assert(productsOK, "Ordered dot products, empty tails and column updates");
   assert(qrOK, "Tied pivot and diagonal magnitudes of tall and wide matrices");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.LinearAlgebra.Sparse.LU;
 package Panels "Left-looking partial pivoting with a shared four-column scatter"
+  import Rumoca.LinearAlgebra.StructuralRank;
   import T = Rumoca.LinearAlgebra.Transformations;
 
   function visit "Visit one source row in depth-first postorder using an explicit stack"
@@ -277,6 +278,7 @@ package Panels "Left-looking partial pivoting with a shared four-column scatter"
     next := 1;
     if ok then
       if beginColumn == 1 then
+        ok := StructuralRank.sparse(colPtr,rowIdx,values);
         position := fill(0,n);
         first[1] := 1;
       else

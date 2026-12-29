@@ -18,8 +18,11 @@ package ColumnLU "Partial pivoting with ordered updates down contiguous columns"
   algorithm
     LU := A;
     pivots := fill(0,n);
-    accepted := true;
+    accepted := StructuralRank.packed(LU,0);
     for k in 1:n loop
+      if not accepted then
+        break;
+      end if;
       // The active column and pivot row together cover every entry
       // before it leaves the trailing matrix. A non-finite update cannot
       // turn finite under later subtract-multiply operations.
@@ -61,9 +64,6 @@ package ColumnLU "Partial pivoting with ordered updates down contiguous columns"
           end for;
         end if;
       end for;
-      if not accepted then
-        break;
-      end if;
     end for;
   end factor;
 

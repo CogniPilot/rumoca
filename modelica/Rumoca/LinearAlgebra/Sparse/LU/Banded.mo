@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.LinearAlgebra.Sparse.LU;
 package Banded "Partial pivoting in compact storage for narrow CSC patterns"
+  import Rumoca.LinearAlgebra.StructuralRank;
   import T = Rumoca.LinearAlgebra.Transformations;
 
   function storageHeight "Packed height after orienting the narrow side below the diagonal"
@@ -95,6 +96,9 @@ package Banded "Partial pivoting in compact storage for narrow CSC patterns"
     band := packed;
     pivots := fill(0,n);
     ok := n > 0 and below >= 0 and above >= 0 and size(packed,1) == center+below;
+    if ok then
+      ok := StructuralRank.packed(band,center);
+    end if;
     last := 0;
     for k in 1:n loop
       if not ok then

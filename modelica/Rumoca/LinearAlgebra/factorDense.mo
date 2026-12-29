@@ -5,7 +5,7 @@ function factorDense "Blocked LU factorization with partial pivoting"
   input Real pivotTolerance(min=0.0) = 1.0e-12;
   output Real LU[size(A, 1), size(A, 1)];
   output Integer pivots[size(A, 1)] "Rows exchanged during elimination";
-  output Boolean accepted "False when a pivot is no larger than pivotTolerance";
+  output Boolean accepted "Requires a complete nonzero matching and pivots larger than pivotTolerance";
 protected
   constant Integer maximumBlock = 32 "Block size for large systems";
   parameter Integer n = size(A, 1);
@@ -30,7 +30,7 @@ algorithm
   M := identity(padded);
   M[1:n, 1:n] := A;
   pivots := 1:n;
-  accepted := true;
+  accepted := StructuralRank.packed(A,0);
   for K in 1:tiles loop
     k0 := (K - 1) * width;
     // Panel: pivoted elimination of block column K. Each row update spans

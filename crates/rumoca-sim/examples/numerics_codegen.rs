@@ -78,6 +78,7 @@ fn session(root: &Path) -> Session {
         "package.mo",
         "LinearAlgebra/package.mo",
         "LinearAlgebra/LU2.mo",
+        "LinearAlgebra/StructuralRank.mo",
         "LinearAlgebra/ColumnLU.mo",
         "LinearAlgebra/reduceAugmented.mo",
         "LinearAlgebra/ColumnOperations.mo",

@@ -172,6 +172,38 @@ model SparseKernelTests "Compressed LU with fill, exact cancellation and two pan
       and sum(abs(narrow-{1,2,3,4})) == 0;
   end checkOrdering;
 
+  function checkSupport "Stored zeros and reserved fill cannot justify pivots"
+    import P = Rumoca.LinearAlgebra.Sparse.LU.Panels;
+    import B = Rumoca.LinearAlgebra.Sparse.LU.Banded;
+    input Real a;
+    output Boolean ok;
+  protected
+    Integer ptr[4] = {1,4,6,7}, index[6] = {1,2,3,1,3,1}, order[3] = {1,2,3};
+    Real values[6] = {5,3,1,1,0,3};
+    Integer pivots[3], first[4], lower[3], rows[6];
+    Real diagonal[3], entries[6], packed[7,3], factors[7,3];
+    Boolean accepted, exhausted;
+  algorithm
+    (pivots,diagonal,first,lower,rows,entries,accepted,exhausted) :=
+      P.factor(ptr,index,values,order,zeros(6));
+    ok := not accepted and not exhausted;
+    values[5] := a;
+    (pivots,diagonal,first,lower,rows,entries,accepted,exhausted) :=
+      P.factor(ptr,index,values,order,zeros(6));
+    ok := ok and accepted and not exhausted;
+    packed := zeros(7,3);
+    packed[5,1] := 5;
+    packed[6,1] := 3;
+    packed[7,1] := 1;
+    packed[4,2] := 1;
+    packed[3,3] := 3;
+    (factors,pivots,accepted) := B.factor(packed,2,2);
+    ok := ok and not accepted;
+    packed[6,2] := a;
+    (factors,pivots,accepted) := B.factor(packed,2,2);
+    ok := ok and accepted;
+  end checkSupport;
+
   parameter Real x = 2.0;
   Boolean sparseOK = check(x);
   Boolean resumeOK = checkResume(2*x);
@@ -179,6 +211,7 @@ model SparseKernelTests "Compressed LU with fill, exact cancellation and two pan
   Boolean triangularOK = checkTriangular(1e20*x);
   Boolean orderingOK = checkOrdering(4);
   Boolean foldOK = checkFold(7);
+  Boolean supportOK = checkSupport(x);
 equation
   assert(sparseOK, "Panel cancellation, repeated solves, insufficient storage and singularity");
   assert(resumeOK, "Sparse LU must resume after the complete prefix with its pivot map intact");
@@ -186,4 +219,5 @@ equation
   assert(triangularOK, "Orient triangular inputs for direct substitution");
   assert(orderingOK, "Degree ties, repeated edges, disconnected components and minimum profile");
   assert(foldOK, "Folding must respect the band storage limit and preserve the order on rejection");
+  assert(supportOK, "Require a full matching before elimination changes the numerical support");
 end SparseKernelTests;
