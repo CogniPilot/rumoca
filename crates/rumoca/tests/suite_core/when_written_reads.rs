@@ -202,6 +202,60 @@ end Probe;
 }
 
 #[test]
+fn a_section_guard_observes_the_reaching_assignment_before_a_rewrite() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer address(start = 1, fixed = true);
+  Integer value(start = 0, fixed = true);
+algorithm
+  if initial() then
+    value := 3;
+  end if;
+  address := if time >= 0.25 then 2 else 1;
+  if address == 2 then
+    value := 5;
+  elseif address == 1 then
+    value := 4;
+  end if;
+  address := 3;
+end Probe;
+"#,
+    );
+    assert!(column(&result, "address").iter().all(|&v| v == 3.0));
+    for (&time, &value) in result.times.iter().zip(column(&result, "value")) {
+        assert_eq!(value, if time >= 0.25 { 5.0 } else { 4.0 }, "t={time}");
+    }
+}
+
+#[test]
+fn a_compound_section_guard_keeps_its_time_event_and_reaching_value() {
+    let result = simulate_section(
+        r#"
+model Probe
+  Integer address(start = 1, fixed = true);
+  Integer value(start = 0, fixed = true);
+algorithm
+  if initial() then
+    value := 3;
+  end if;
+  address := 2;
+  if address == 2 and time >= 0.25 then
+    value := 5;
+  elseif address == 1 then
+    value := 4;
+  end if;
+  address := 1;
+end Probe;
+"#,
+    );
+    assert!(column(&result, "address").iter().all(|&v| v == 1.0));
+    for (&time, &value) in result.times.iter().zip(column(&result, "value")) {
+        assert_eq!(value, if time >= 0.25 { 5.0 } else { 3.0 }, "t={time}");
+    }
+}
+
+#[test]
 fn an_event_only_if_cannot_observe_an_intermediate_write() {
     let source = r#"
 model Probe

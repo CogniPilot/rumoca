@@ -34,8 +34,8 @@ pub(super) fn validate_model_algorithm(
     )
 }
 
-/// A nested Boolean guard reads the reaching definitions of its parent
-/// branch. At section level the guard reads the event coordinates instead.
+/// Distinguish a section or ordinary branch from a branch executing under
+/// a particular `when` and its checked history reads.
 #[derive(Clone, Copy)]
 enum SequentialParent<'scope> {
     If,
@@ -356,9 +356,7 @@ fn reject_sequential_if(
     for block in blocks {
         let unavailable = match scope.parent {
             Some(SequentialParent::When(_)) => &incoming_unrepresented,
-            Some(SequentialParent::If)
-                if super::model_algorithms::uses_sequential_values(flat, &block.cond) =>
-            {
+            _ if super::model_algorithms::uses_sequential_values(flat, &block.cond) => {
                 &incoming_unrepresented
             }
             _ => &incoming,

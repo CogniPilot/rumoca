@@ -877,27 +877,20 @@ fn lower_algorithm_if_condition<'dae>(
     ),
     dae::DaeConstructionError,
 > {
+    let model = LoweringSymbols::model(environment.coordinates, environment.functions);
     if is_event_condition(expression) {
-        let (condition, clock) = lower_condition(
-            construction,
-            LoweringSymbols::model(environment.coordinates, environment.functions),
-            expression,
-        )?;
+        let (condition, clock) = lower_condition(construction, model, expression)?;
         return Ok((None, condition, clock));
     }
-    let value = lower_model_algorithm_expression(
-        construction,
-        environment.coordinates,
-        environment.functions,
-        values,
-        expression,
-    )?;
+    // MLS §11.1.2: the branch activation and the value used to join its
+    // assignments read the same definitions at entry to this statement.
+    let symbols = LoweringSymbols {
+        values: Some(ScopedValues::Current(values)),
+        ..model
+    };
+    let value = lower_expression_scoped(construction, symbols, &HashMap::new(), expression, None)?;
     if owner.parent.is_none() {
-        let (condition, clock) = lower_condition(
-            construction,
-            LoweringSymbols::model(environment.coordinates, environment.functions),
-            expression,
-        )?;
+        let (condition, clock) = lower_condition(construction, symbols, expression)?;
         return Ok((Some(value), condition, clock));
     }
     let span = expression
