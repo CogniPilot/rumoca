@@ -2976,7 +2976,6 @@ name = "rumoca-exec-wasm"
 version = "0.11.1"
 dependencies = [
  "js-sys",
- "libm",
  "miniz_oxide 0.8.9",
  "rumoca-core",
  "rumoca-eval-solve",

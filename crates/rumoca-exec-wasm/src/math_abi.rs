@@ -2,29 +2,30 @@
 //!
 //! Emitted modules import `env.<symbol>` for each [`MathImport`]. Guests that
 //! carry a model (the fixed FMI-LS core and the browser kernel host) export
-//! exactly these symbols, all implemented by the same `libm` routines, so the
+//! exactly these symbols, all implemented by the shared Real functions, so the
 //! result does not depend on the embedding engine's own math library.
 
 use crate::emit::MathImport;
+use rumoca_core::real_math;
 
 /// Evaluate one ABI function; unary imports ignore `rhs`.
 pub(crate) fn evaluate(import: MathImport, lhs: f64, rhs: f64) -> f64 {
     match import {
-        MathImport::Abs => libm::fabs(lhs),
-        MathImport::Sin => libm::sin(lhs),
-        MathImport::Cos => libm::cos(lhs),
-        MathImport::Tan => libm::tan(lhs),
-        MathImport::Asin => libm::asin(lhs),
-        MathImport::Acos => libm::acos(lhs),
-        MathImport::Atan => libm::atan(lhs),
-        MathImport::Sinh => libm::sinh(lhs),
-        MathImport::Cosh => libm::cosh(lhs),
-        MathImport::Tanh => libm::tanh(lhs),
-        MathImport::Exp => libm::exp(lhs),
-        MathImport::Log => libm::log(lhs),
-        MathImport::Log10 => libm::log10(lhs),
-        MathImport::Pow => libm::pow(lhs, rhs),
-        MathImport::Atan2 => libm::atan2(lhs, rhs),
+        MathImport::Abs => lhs.abs(),
+        MathImport::Sin => real_math::sin(lhs),
+        MathImport::Cos => real_math::cos(lhs),
+        MathImport::Tan => real_math::tan(lhs),
+        MathImport::Asin => real_math::asin(lhs),
+        MathImport::Acos => real_math::acos(lhs),
+        MathImport::Atan => real_math::atan(lhs),
+        MathImport::Sinh => real_math::sinh(lhs),
+        MathImport::Cosh => real_math::cosh(lhs),
+        MathImport::Tanh => real_math::tanh(lhs),
+        MathImport::Exp => real_math::exp(lhs),
+        MathImport::Log => real_math::log(lhs),
+        MathImport::Log10 => real_math::log10(lhs),
+        MathImport::Pow => real_math::pow(lhs, rhs),
+        MathImport::Atan2 => real_math::atan2(lhs, rhs),
     }
 }
 

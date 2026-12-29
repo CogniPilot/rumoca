@@ -4085,7 +4085,6 @@ dependencies = [
  "blake3",
  "indexmap 2.14.0",
  "js-sys",
- "libm",
  "miniz_oxide",
  "rumoca-compile",
  "rumoca-core",
