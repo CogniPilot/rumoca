@@ -16,6 +16,7 @@ use rumoca_compile::{
         SolveTemplateRenderer, render_library_functions, templates::builtin_template_source,
     },
 };
+use rumoca_core::ComponentPath;
 
 #[derive(serde::Serialize)]
 struct Kernel<'a> {
@@ -1054,12 +1055,9 @@ fn array_module(
     let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
     let printed = render_library_functions(model, entries, workspaces, template)
         .expect("export library functions");
-    let library = entries[0]
-        .0
-        .split('.')
-        .take(2)
-        .collect::<Vec<_>>()
-        .join(".");
+    let library = ComponentPath::from_flat_path(entries[0].0)
+        .prefix(2)
+        .expect("a library function has a package");
     let mut output = format!("// Generated from {library} by numerics_codegen.\n\n");
     for line in printed.trim().lines() {
         if !line.trim().is_empty() || !output.ends_with("\n\n") {
