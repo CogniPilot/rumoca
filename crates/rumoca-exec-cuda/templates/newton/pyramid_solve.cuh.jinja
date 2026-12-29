@@ -33,8 +33,17 @@ struct Product {
         #pragma unroll
         for(int offset=0;offset<front;offset+=32)
             if(offset+lane<front) lowerPanel[offset/32]=s.factor[offset+lane];
+{% if compact_tail %}
+        if(lane<tail) {
+            const int i=first+lane;
+            #pragma unroll
+            for(int j=0;j<n;++j) if(tailMask & (1ull<<j))
+                s.mass[tailCell(lane,j)]=s.factor[i>=j ? lower(i,j) : lower(j,i)];
+        }
+{% else %}
         #pragma unroll
         for(int j=lane;j<packed-front;j+=32) s.mass[j]=s.factor[front+j];
+{% endif %}
         __syncwarp();
 {% endif %}
         if(lane>=n) return;
@@ -51,8 +60,20 @@ struct Product {
         for(int offset=0;offset<front;offset+=32)
             if(offset+lane<front) s.factor[offset+lane]=lowerPanel[offset/32];
 {% endif %}
+{% if compact_tail %}
+        // The first warp already holds the entire cross block, including
+        // signed zeros outside the matvec support. Recover the remaining
+        // triangle from the consecutive suffix of each compact row.
+        #pragma unroll
+        for(int t=0;t<tail;++t) {
+            s.factor[lower(first+t,lane)]=row[first+t];
+            if(lane<=t)
+                s.factor[lower(first+t,first+lane)]=s.mass[t*tailWidth+tailWidth-tail+lane];
+        }
+{% else %}
         #pragma unroll
         for(int j=lane;j<packed-front;j+=32) s.factor[front+j]=s.mass[j];
+{% endif %}
         __syncwarp();
     }
 };
@@ -75,7 +96,11 @@ __device__ __forceinline__ void matvec(const Product& plan,Layout<E>& s,const fl
 {% if sparse_panels %}
             if(!(support[start/32] & (1ull<<j))) continue;
 {% endif %}
+{% if compact_tail %}
+            const float value=start==0 ? plan.row[j] : s.mass[tailCell(lane,j)];
+{% else %}
             const float value={% if cached_panels %}start==0 ? plan.row[j] : {% endif %}s.mass[(i>=j ? lower(i,j) : lower(j,i))-front];
+{% endif %}
             if(j&1) {
                 b=inc(value,x[j],b);
                 if constexpr(warmPair) d=inc(value,s.direction[j],d);

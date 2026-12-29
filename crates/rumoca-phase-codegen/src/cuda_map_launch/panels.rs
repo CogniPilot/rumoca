@@ -14,6 +14,9 @@ const WARP: usize = 32;
 struct Panel {
     /// Bit j is set if any row in this panel can read column j.
     columns: u64,
+    /// Cache a complete final panel only if its supported rectangle
+    /// occupies fewer cells than the corresponding packed rows.
+    compact_width: Option<usize>,
     /// The producer checks that every traversed body fits this envelope.
     bodies: u32,
 }
@@ -75,13 +78,28 @@ fn panels(base: usize, parents: &[usize], roots: usize) -> Option<Vec<Panel>> {
     Some(
         unions
             .into_iter()
-            .map(|columns| Panel {
+            .enumerate()
+            .map(|(index, columns)| Panel {
                 columns,
+                compact_width: compact_width(n, index * WARP, columns),
                 // Only articulated bodies participate in the parent walk.
                 bodies: ((columns >> (base - 1)) & ((1u64 << parents.len()) - 1)) as u32,
             })
             .collect(),
     )
+}
+
+fn compact_width(side: usize, start: usize, columns: u64) -> Option<usize> {
+    if start != WARP || !(WARP + 1..=2 * WARP).contains(&side) {
+        return None;
+    }
+    let rows = side - start;
+    let width = columns.count_ones() as usize;
+    let packed = rows * (start + side + 1) / 2;
+    // The diagonal implies all trailing columns. Restoring the triangle
+    // uses them as a consecutive suffix in increasing column order.
+    let suffix = u64::MAX >> (u64::BITS as usize - rows);
+    (columns >> start == suffix && rows * width < packed).then_some(width)
 }
 
 pub(crate) fn mass_panels(
@@ -136,7 +154,23 @@ mod tests {
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].columns, (1 << 35) - 1);
         assert_eq!(p[1].columns, 63 | (1 << 6) | (1 << 8) | (7 << 32));
+        assert_eq!(p[1].compact_width, Some(11));
         assert_eq!(p[1].bodies, 1 | 2 | 8 | (7 << 27));
+    }
+
+    #[test]
+    fn compact_cache_owns_the_complete_trailing_triangle() {
+        for side in 33..=41 {
+            let rows = side - WARP;
+            let diagonal = ((1u64 << rows) - 1) << WARP;
+            for leading in 0..=WARP {
+                let columns = diagonal | ((1u64 << leading) - 1);
+                let packed = (WARP + 1..=side).sum::<usize>();
+                let expected = (rows * (leading + rows) < packed).then_some(leading + rows);
+                assert_eq!(compact_width(side, WARP, columns), expected);
+                assert_eq!(compact_width(side, WARP, columns ^ (1 << WARP)), None);
+            }
+        }
     }
 
     #[test]
@@ -181,23 +215,26 @@ mod tests {
         }
     }
 
+    fn block_diagonal_masks(tree: usize) -> Vec<u64> {
+        let mut expected = vec![0u64; (tree + 6).div_ceil(WARP)];
+        for block in [0..tree, tree..tree + 6] {
+            let bits = block.clone().fold(0, |mask, col| mask | (1 << col));
+            for row in block {
+                expected[row / WARP] |= bits;
+            }
+        }
+        expected
+    }
+
     #[test]
     fn extra_floating_block_has_no_tree_cross_terms() {
         for count in 1..=31 {
             let parents: Vec<_> = (0..count).collect();
             let masks = panels(6, &parents, 2).unwrap();
             let tree = count + 5;
-            let mut expected = vec![0u64; (tree + 6).div_ceil(WARP)];
-            for block in [0..tree, tree..tree + 6] {
-                for row in block.clone() {
-                    for column in block.clone() {
-                        expected[row / WARP] |= 1 << column;
-                    }
-                }
-            }
             assert_eq!(
                 masks.iter().map(|m| m.columns).collect::<Vec<_>>(),
-                expected
+                block_diagonal_masks(tree)
             );
         }
         assert!(panels(6, &[0], 0).is_none());

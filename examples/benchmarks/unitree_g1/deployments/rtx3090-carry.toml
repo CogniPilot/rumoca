@@ -6,6 +6,7 @@ paired_tangents = true
 [cuda_maps]
 min_points = 16
 inline_copy_bytes = 512
+scalarize_extent = 6
 warp_scratch_bytes = 4096
 
 [cuda_maps.pullback]
@@ -19,6 +20,7 @@ inline_calls = true
 jacobian_groups = 12
 jacobian_store_width = 4
 mass_product = "cached_panels"
+max_peeled_rows = 9
 min_blocks_per_sm = [12, 0]
 pivot_band = 8
 pivot_unroll = 2

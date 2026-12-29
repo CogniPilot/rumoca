@@ -3,27 +3,57 @@
 // Implicit reverse schedule adapted from NablaEngine, Copyright 2026 The NablaEngine Authors.
 // https://github.com/sailab-ai/NablaEngine/blob/ac6f419878f4da47dfe6859a8316b5a409fbd656/src/nablaengine/forest_engine/adjoint.py
 namespace rumoca_pyramid {
+{% set parallel_box = tree_box|default(false) and reverse_plan.parallel_directions %}
+{% set contact_capacity = fields[5].value_type.scalar_count - pair_inputs[3][0] if parallel_box else 0 %}
+{% set overlay_contacts = parallel_box and 0 < contact_capacity and contact_capacity <= 64 %}
 // One slot per contact in the current warp-sized batch. A body reads its
 // two incidence lists in contact order, so no unordered float atomics enter
 // the pullback, including when both ends belong to the same body.
 struct FaceBar {
     unsigned a,b;
     float poseA[6],poseB[6],world[9],point[3];
-{% if tree_box|default(false) and reverse_plan.parallel_directions %}
-    float capsule[8],frame[15],cotangent[7];
+{% if parallel_box %}
+    float capsule[8],cotangent[7];
     int endpoint;
 {% endif %}
 };
 constexpr int faceTile=inlineHits<16 ? inlineHits : 16;
+{% if overlay_contacts %}
+constexpr int contactBatches=(maxHits+31)/32;
+static_assert(roots==2 && maxHits=={{ contact_capacity }} && contactBatches<=2);
+{% endif %}
+struct ContactWorkspace {
+{% if parallel_box %}
+    float placement[15];
+{% endif %}
+    FaceBar face[faceTile];
+{% if overlay_contacts %}
+    float subtotal[contactBatches][allBodies][6];
+{% endif %}
+};
 struct ReverseTree {
-    float state[allBodies][34],bar[allBodies][34];
+    float state[allBodies][34];
     unsigned children[allBodies],ancestry[allBodies+1];
-    float axis[n][3],directions[n][3];
+    float axis[n][3];
     float contactRate[n];
+{% if overlay_contacts %}
+    // Contacts consume directions before the body sweep publishes bar
+    // and centrifugal. Only the two ordered subtotals bridge that fence.
+    union {
+        float directions[n][3];
+        float centrifugal[allBodies][6];
+    };
+    union {
+        ContactWorkspace contact;
+        float bar[allBodies][34];
+    };
+{% else %}
+    float bar[allBodies][34],directions[n][3];
     union {
         float centrifugal[allBodies][6];
-        FaceBar face[faceTile];
+        ContactWorkspace contact;
     };
+{% endif %}
 };
 
 __device__ __forceinline__ Vector<4> rowSeed(const RmcExchange& e,int group,bool four) {
@@ -118,24 +148,24 @@ static __device__ __forceinline__ bool surfaceColumn(
 // pair has a unique writer. The original owner raises the two loads before
 // the ordered incidence sweep, so no floating-point reduction moves here.
 static __device__ __noinline__ bool surfaceColumns(ReverseTree& tree,int count,int lane) {
-    const bool active=lane<count && tree.face[lane].b==bodies+1 && tree.face[lane].a;
+    const bool active=lane<count && tree.contact.face[lane].b==bodies+1 && tree.contact.face[lane].a;
     const unsigned jobs=__ballot_sync(mask,active);
     if(!jobs) return true;
     bool ok=true;
     for(int k=lane;k<12*__popc(jobs);k+=32) {
         unsigned slots=jobs;
         for(int skip=k/12;skip;--skip) slots&=slots-1;
-        auto& face=tree.face[__ffs(slots)-1];
+        auto& face=tree.contact.face[__ffs(slots)-1];
         const int j=k%12;
         float& destination=j<6 ? face.poseA[j] : face.poseB[j-6];
-        ok&=surfaceColumn(face.capsule,face.frame,face.cotangent,face.endpoint,j,destination);
+        ok&=surfaceColumn(face.capsule,tree.contact.placement,face.cotangent,face.endpoint,j,destination);
     }
     if(!__all_sync(mask,ok)) return false;
     __syncwarp();
     if(active) {
-        auto& face=tree.face[lane];
+        auto& face=tree.contact.face[lane];
         ok=Geometry::raise(tree,face.a,face.capsule,face.poseA,face.poseA)
-            && Geometry::raise(tree,face.b,face.frame,face.poseB,face.poseB);
+            && Geometry::raise(tree,face.b,tree.contact.placement,face.poseB,face.poseB);
     }
     return __all_sync(mask,ok);
 }
@@ -153,15 +183,14 @@ __device__ __forceinline__ bool witnessBack(const ReverseTree& tree,FaceBar& fac
             return b.back(tree,y.v,face.poseB);
         }
         if(endpoint>=2) return false;
-        const auto frame=apply<15,RMC_PYRAMID_PLACEMENT>(b.pose.v);
         const auto cotangent=apply<7,RMC_PYRAMID_SURFACESEED>(h.geometry,seed);
 {% if reverse_plan.parallel_directions %}
         for(int j=0;j<8;++j) face.capsule[j]=a.pose[j];
-        for(int j=0;j<15;++j) face.frame[j]=frame[j];
         for(int j=0;j<7;++j) face.cotangent[j]=cotangent[j];
         face.endpoint=endpoint;
         return true;
 {% else %}
+        const auto frame=apply<15,RMC_PYRAMID_PLACEMENT>(b.pose.v);
         float loads[12];
         #pragma unroll 1
         for(int64_t j=0;j<12;++j)
@@ -232,7 +261,7 @@ __device__ __forceinline__ bool applyContact(ReverseTree& tree,FaceBar& face,con
 
 __device__ __forceinline__ bool contactBack(ReverseTree& tree,const RmcExchange& e,
         int i,bool regularize,int lane) {
-    auto& face=tree.face[lane];
+    auto& face=tree.contact.face[lane];
     const int g=limitCount(e)+i;
     const auto& h=e.witness[g];
     Geometry a,b;
@@ -268,7 +297,7 @@ __device__ __forceinline__ bool rematerialize(Hit& h,const Geometry& a,const Geo
 
 __device__ __forceinline__ bool contactBack(ReverseTree& tree,const SavedStep& s,
         int i,bool regularize,int lane) {
-    auto& face=tree.face[lane];
+    auto& face=tree.contact.face[lane];
     const unsigned tag=__ldg(s.ticket+i);
     Geometry a,b;
     if(!a.load(tree,tag&255,face.a) || !b.load(tree,(tag>>8)&255,face.b) || !face.b) return false;
@@ -312,6 +341,16 @@ __device__ __forceinline__ void gatherFace(ReverseTree& tree,const FaceBar& face
 template<class Source>
 static __device__ {{ "__noinline__" if reverse_plan.separate_contacts else "__forceinline__" }} bool contactsBack(ReverseTree& tree,const Source& e,bool regularize,int lane) {
     const int contacts=hitCount(e);
+    if(warpError(contacts<0 || contacts>maxHits)) return false;
+{% if parallel_box %}
+    // Every box witness uses the same rigid pose throughout the step.
+    if(!lane && contacts>0) {
+        const auto box=apply<12,RMC_PYRAMID_BOXPOSE>(tree.state[bodies]);
+        const auto frame=apply<15,RMC_PYRAMID_PLACEMENT>(box.v);
+        #pragma unroll
+        for(int j=0;j<15;++j) tree.contact.placement[j]=frame[j];
+    }
+{% endif %}
     for(int k=lane;k<n;k+=32) tree.contactRate[k]=0;
     __syncwarp();
     for(int i=0;i<contacts;i+=32) {
@@ -331,7 +370,7 @@ static __device__ {{ "__noinline__" if reverse_plan.separate_contacts else "__fo
             const bool ok=lane>=count || contactBack(tree,e,start+lane,regularize,lane);
             if(!__all_sync(mask,ok)) return false;
             __syncwarp();
-{% if tree_box|default(false) and reverse_plan.parallel_directions %}
+{% if parallel_box %}
             if(!surfaceColumns(tree,count,lane)) return false;
             __syncwarp();
 {% endif %}
@@ -339,15 +378,15 @@ static __device__ {{ "__noinline__" if reverse_plan.separate_contacts else "__fo
                 if(lane<bodies || lane>=30) {
                     #pragma unroll 1
                     for(int c=0;c<count;++c)
-                        gatherFace(tree,tree.face[c],lane>=30 ? 0 : lane,lane>=30 ? lane-29 : 0,contact);
+                        gatherFace(tree,tree.contact.face[c],lane>=30 ? 0 : lane,lane>=30 ? lane-29 : 0,contact);
                 }
             } else if(lane<allBodies) {
                 #pragma unroll 1
                 for(int c=0;c<count;++c) {
-                    gatherFace(tree,tree.face[c],lane,0,contact);
+                    gatherFace(tree,tree.contact.face[c],lane,0,contact);
                     if(!lane || lane>=bodies) {
-                        gatherFace(tree,tree.face[c],lane,1,contact);
-                        gatherFace(tree,tree.face[c],lane,2,contact);
+                        gatherFace(tree,tree.contact.face[c],lane,1,contact);
+                        gatherFace(tree,tree.contact.face[c],lane,2,contact);
                     }
                 }
             }
@@ -363,7 +402,11 @@ static __device__ {{ "__noinline__" if reverse_plan.separate_contacts else "__fo
         if constexpr(roots>1) if(i) {
             for(int k=lane;k<n;k+=32) tree.contactRate[k]=add(previous[k/32],tree.contactRate[k]);
         }
+{% if overlay_contacts %}
+        if(lane<allBodies) for(int k=0;k<6;++k) tree.contact.subtotal[i/32][lane][k]=contact[k];
+{% else %}
         if(lane<allBodies) for(int k=0;k<6;++k) tree.bar[lane][k]=add(tree.bar[lane][k],contact[k]);
+{% endif %}
         __syncwarp();
     }
     return true;

@@ -14,6 +14,7 @@
 {% set begin = solve.layout.bindings["treeParent"].P.index %}
 {% set panels = cuda_mass_panels(pair_inputs[1][0], 6, pair_inputs[0][0] - pair_inputs[1][0], solve_blocks.lanes.starts.p[begin:begin+shape]) %}
 {% endif %}
+{% set compact_tail = cached_panels and pair_launch.jacobian_groups and panels|length == 2 and panels[1].compact_width %}
 namespace rumoca_pyramid {
 constexpr unsigned mask = 0xffffffffu;
 constexpr int n = {{ pair_inputs[1][0] }};
@@ -85,6 +86,15 @@ __device__ __forceinline__ float sum(float x) {
 constexpr __device__ int lower(int i,int j) { return i*(i+1)/2+j; }
 constexpr int front={% if cached_panels and pair_launch.jacobian_groups %}first*(first+1)/2{% else %}0{% endif %};
 constexpr int packed = n*(n+1)/2;
+{% if compact_tail %}
+constexpr unsigned long long tailMask={{ panels[1].columns }}ull;
+constexpr int tailWidth={{ panels[1].compact_width }};
+static_assert(first==32 && tail>0 && (tailMask>>first)==((1ull<<tail)-1));
+static_assert(tailWidth>=tail && tailWidth*tail<packed-front);
+__device__ __forceinline__ int tailCell(int lane,int j) {
+    return lane*tailWidth+__popcll(tailMask & ((1ull<<j)-1));
+}
+{% endif %}
 
 // A warp owns a single active set. The column scratch is live during
 // factorization only, the projected row buffer only outside that interval.
@@ -108,7 +118,7 @@ template<class Exchange> struct Layout {
     static_assert(sizeof(Exchange::slot6) == sizeof(float)*blocks);
     static_assert(sizeof(Exchange::slot8) == sizeof(float)*capacity);
     static_assert(n >= 7 && n <= 41 && capacity <= 65535);
-    float mass[packed>front ? packed-front : 1], factor[packed];
+    float mass[{{ "tail*tailWidth" if compact_tail else "packed>front ? packed-front : 1" }}], factor[packed];
     float x[n], momentum[n], direction[n], product[n];
     static constexpr int cachedGroups={{ pair_launch.jacobian_groups }};
 {% if pair_launch.jacobian_groups %}

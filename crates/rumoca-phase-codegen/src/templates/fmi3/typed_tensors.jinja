@@ -182,6 +182,21 @@ for (size_t k=1; k<{{ count }}; ++k) {
 {% elif op.operation in ["project_element", "project_element_dynamic", "update_element"] -%}
 {% set shape = program.register_types[op.aggregate].dimensions -%}
 {% set proven = op.proven_subscript_axes|default([]) -%}
+{% set extent = cuda_owner_plan.extent if cuda_owner_plan|default(none) and device and device != "host_unit" else 0 -%}
+{% set select = extent and not edit and not checked_span and op.operation != "project_element" and 0 not in proven
+    and (shape == [extent] or (shape == [extent, extent] and 1 in proven)) -%}
+{% if select -%}
+{# Guard the dynamic row. A second axis, if present, is proven.
+   Each candidate needs its own index so the unrolled references
+   stay independent and the temporary can remain in registers. -#}
+{
+{{ bounds(op.indices[0], extent) -}}
+const size_t chosen=(size_t)(r{{ op.indices[0] }}[0]-1);
+#pragma unroll
+for (size_t row=0; row<{{ extent }}; ++row) {
+    if (row != chosen) continue;
+    const size_t index=row*{{ shape[1]|default(1) }}{% if shape|length == 2 %}+(size_t)(r{{ op.indices[1] }}[0]-1){% endif %};
+{% else -%}
 { size_t index=0;
 {% for index in op.indices -%}
 {% if op.operation == "project_element" -%}
@@ -191,6 +206,7 @@ index=index*{{ shape[loop.index0] }}+{{ index }};
 index=index*{{ shape[loop.index0] }}+(size_t)(r{{ index }}[0]-1);
 {% endif -%}
 {% endfor -%}
+{% endif -%}
 {% if op.operation == "update_element" -%}
 {% if edit -%}
 RmcFoldEdit* delta=(RmcFoldEdit*)out[{{ edit.output }}]+{{ edit.offset }};
@@ -201,6 +217,9 @@ delta->index=index; memcpy(&delta->value, r{{ op.value }}, sizeof(r{{ op.value }
 {% endif -%}
 {% else -%}
 {{ dst }}[0]=r{{ op.aggregate }}[index];
+{% endif -%}
+{% if select -%}
+}
 {% endif -%}
 }
 {% elif op.operation in ["project_slice", "update_slice"] -%}

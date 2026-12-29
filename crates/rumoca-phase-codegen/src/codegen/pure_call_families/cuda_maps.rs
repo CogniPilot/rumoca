@@ -67,6 +67,7 @@ impl PureCallFamilies {
         launch.validate()?;
         self.cuda_inline_copy_bytes = launch.inline_copy_bytes;
         self.cuda_copy_unroll = launch.copy_unroll;
+        self.cuda_scalarize_extent = launch.scalarize_extent;
         self.cuda_pullback.clone_from(&launch.pullback);
         // A target without a pair setting keeps the launch the constructor
         // gave: the default has one owner.

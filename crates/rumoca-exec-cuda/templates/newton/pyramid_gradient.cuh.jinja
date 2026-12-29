@@ -218,9 +218,37 @@ __device__ __forceinline__ bool differentiate(ReverseTree& t,const Sample& x,con
                                                const Dual& d,Gradient& grad,float tail,bool regularize,int lane) {
     Direction path;
     if(!path.sweep(t,x,z,d,lane)) return false;
+{% if overlay_contacts %}
+    if(!contactsBack(t,e,regularize,lane)) return false;
+    // Read only the live 32-contact batches. Their subtotals must leave
+    // the contact workspace before any lane publishes a body cotangent.
+    const int contacts=hitCount(e);
+    float totals[contactBatches][6]={};
+    #pragma unroll
+    for(int batch=0;batch<contactBatches;++batch) {
+        if(lane<allBodies && batch*32<contacts) {
+            #pragma unroll
+            for(int k=0;k<6;++k)
+                totals[batch][k]=t.contact.subtotal[batch][lane][k];
+        }
+    }
+    __syncwarp();
+{% endif %}
     bool ok=lane>=allBodies || path.bodyBack(t,x,lane);
     if(!__all_sync(mask,ok)) return false;
+{% if overlay_contacts %}
+    // Retain the original body-first order and never add an empty batch.
+    #pragma unroll
+    for(int batch=0;batch<contactBatches;++batch) {
+        if(lane<allBodies && batch*32<contacts) {
+            #pragma unroll
+            for(int k=0;k<6;++k) t.bar[lane][k]=add(t.bar[lane][k],totals[batch][k]);
+        }
+    }
+    __syncwarp();
+{% else %}
     if(!contactsBack(t,e,regularize,lane)) return false;
+{% endif %}
     float residual[3]={};
     for(int level=path.height;sharedDecision(level>0);--level) {
         if(lane<bodies && path.depth==level)
