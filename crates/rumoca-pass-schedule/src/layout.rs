@@ -16,9 +16,11 @@
 //! so a failed budget returns no recommendation. Keep the original deployment
 //! in that case. Concurrent resources require a separate schedule evaluation.
 
+mod marginal;
 #[cfg(test)]
 mod tests;
 
+pub use marginal::{ResidentAnalysis, ResidentCost, analyze_resident};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -184,10 +186,26 @@ fn extend(
 }
 
 #[derive(Clone, Copy, Default)]
-struct Prefix {
+struct Point {
     // Saturating here cannot hide a representable solution. Costs never decrease.
     ns: u128,
     parent: Option<usize>,
+}
+
+type Curve = BTreeMap<u64, Point>;
+type Cut = BTreeMap<Frontier, Curve>;
+type Trace = Vec<(usize, Option<usize>)>;
+
+fn boundary() -> Cut {
+    Cut::from([(Frontier::new(), Curve::from([(0, Point::default())]))])
+}
+
+fn follow(trace: &Trace, mut link: Option<usize>, choices: &mut Vec<usize>) {
+    while let Some(i) = link {
+        let (variant, parent) = trace[i];
+        choices.push(variant);
+        link = parent;
+    }
 }
 
 /// Serial execution with a capacity for allocations that survive the whole pass.
@@ -208,6 +226,19 @@ pub fn plan_resident(
     capacity: u64,
     budget: usize,
 ) -> Result<ResidentPlan, LayoutError> {
+    validate_bytes(regions, bytes)?;
+    let Forward {
+        selection,
+        resident_bytes,
+        ..
+    } = search(regions, capacity, budget, |r, v| bytes[r][v], drop)?;
+    Ok(ResidentPlan {
+        plan: materialize(regions, selection)?,
+        resident_bytes,
+    })
+}
+
+fn validate_bytes(regions: &[Region], bytes: &[Vec<u64>]) -> Result<(), LayoutError> {
     if bytes.len() != regions.len() {
         return Err(LayoutError::WrongChoiceCount {
             expected: regions.len(),
@@ -223,23 +254,26 @@ pub fn plan_resident(
             });
         }
     }
-    let (selection, resident_bytes) = search(regions, capacity, budget, |r, v| bytes[r][v])?;
-    Ok(ResidentPlan {
-        plan: materialize(regions, selection)?,
-        resident_bytes,
-    })
+    Ok(())
 }
 
 // Costs strictly decrease with storage on each live frontier. Only the
 // immediate predecessor needs to be checked for dominance.
 // Discard the consecutive larger allocations that the new point dominates.
-fn admit(curve: &mut BTreeMap<u64, Prefix>, bytes: u64, ns: u128) -> bool {
+fn admit(
+    curve: &mut Curve,
+    bytes: u64,
+    ns: u128,
+    variant: usize,
+    link: Option<usize>,
+    trace: &mut Trace,
+) {
     if curve
         .range(..=bytes)
         .next_back()
         .is_some_and(|(_, p)| p.ns <= ns)
     {
-        return false;
+        return;
     }
     while let Some((&key, p)) = curve.range(bytes..).next() {
         if p.ns < ns {
@@ -247,13 +281,30 @@ fn admit(curve: &mut BTreeMap<u64, Prefix>, bytes: u64, ns: u128) -> bool {
         }
         curve.remove(&key);
     }
-    true
+    let parent = Some(trace.len());
+    trace.push((variant, link));
+    curve.insert(bytes, Point { ns, parent });
 }
 
 /// Return the minimum supplied serial cost, or fail without a partial plan.
 /// Ties retain the first transition in deterministic frontier and variant order.
 pub fn select(regions: &[Region], budget: usize) -> Result<Selection, LayoutError> {
-    Ok(search(regions, 0, budget, |_, _| 0)?.0)
+    Ok(search(regions, 0, budget, |_, _| 0, drop)?.selection)
+}
+
+struct Forward {
+    selection: Selection,
+    resident_bytes: u64,
+    trace: Trace,
+    last: Vec<usize>,
+}
+
+fn charge(evaluations: &mut usize, budget: usize) -> Result<(), LayoutError> {
+    if *evaluations >= budget {
+        return Err(LayoutError::BudgetExceeded);
+    }
+    *evaluations += 1;
+    Ok(())
 }
 
 fn search(
@@ -261,24 +312,21 @@ fn search(
     capacity: u64,
     budget: usize,
     bytes: impl Fn(usize, usize) -> u64,
-) -> Result<(Selection, u64), LayoutError> {
+    mut save: impl FnMut(Cut),
+) -> Result<Forward, LayoutError> {
     let last = last_uses(regions)?;
-    let start = BTreeMap::from([(0u64, Prefix::default())]);
-    let mut current = BTreeMap::from([(Frontier::new(), start)]);
+    let mut current = boundary();
     let mut trace = Vec::new();
     let mut evaluations = 0;
     for (region, task) in regions.iter().enumerate() {
-        let mut next = BTreeMap::<Frontier, BTreeMap<u64, Prefix>>::new();
+        let mut next = Cut::new();
         let transitions = current.iter().flat_map(|(frontier, curve)| {
             curve.iter().flat_map(move |(&used, prefix)| {
                 (0..task.variants.len()).map(move |variant| (frontier, used, prefix, variant))
             })
         });
         for (frontier, used, prefix, variant) in transitions {
-            if evaluations == budget {
-                return Err(LayoutError::BudgetExceeded);
-            }
-            evaluations += 1;
+            charge(&mut evaluations, budget)?;
             let allocation = bytes(region, variant);
             if allocation > capacity - used {
                 continue;
@@ -290,28 +338,19 @@ fn search(
             let ns = prefix.ns.saturating_add(cost);
             let allocated = used + allocation;
             let curve = next.entry(state).or_default();
-            if !admit(curve, allocated, ns) {
-                continue;
-            }
-            let parent = Some(trace.len());
-            trace.push((variant, prefix.parent));
-            curve.insert(allocated, Prefix { ns, parent });
+            admit(curve, allocated, ns, variant, prefix.parent, &mut trace);
         }
         if next.is_empty() {
             return Err(LayoutError::Infeasible { region });
         }
+        save(current);
         current = next;
     }
     let (&resident_bytes, winner) = current[&Frontier::new()]
         .last_key_value()
         .expect("a feasible, nonempty cost curve");
     let mut choices = Vec::with_capacity(regions.len());
-    let mut link = winner.parent;
-    while let Some(i) = link {
-        let (variant, parent) = trace[i];
-        choices.push(variant);
-        link = parent;
-    }
+    follow(&trace, winner.parent, &mut choices);
     choices.reverse();
     let selection = Selection {
         choices,
@@ -321,7 +360,12 @@ fn search(
             .map_err(|_| LayoutError::TimeOverflow)?,
         evaluations,
     };
-    Ok((selection, resident_bytes))
+    Ok(Forward {
+        selection,
+        resident_bytes,
+        trace,
+        last,
+    })
 }
 
 /// One operation of a selected serial deployment. A layout can encode both
