@@ -1721,17 +1721,14 @@ fn expand_record_if_arg(
     else {
         return Ok(false);
     };
-    let mut per_branch = Vec::with_capacity(branches.len() + 1);
-    for value in branches
-        .iter()
-        .map(|(_, value)| value)
-        .chain([&**else_branch])
-    {
+    let mut per_branch = Vec::with_capacity(branches.len());
+    for (_, value) in branches {
         let mut branch_fields = Vec::with_capacity(fields.len());
         expand_record_arg(scope, value, fields, &mut branch_fields)?;
         per_branch.push(branch_fields);
     }
-    let else_fields = per_branch.pop().unwrap_or_default();
+    let mut else_fields = Vec::with_capacity(fields.len());
+    expand_record_arg(scope, else_branch, fields, &mut else_fields)?;
     for (index, else_value) in else_fields.into_iter().enumerate() {
         out.push(rumoca_core::Expression::If {
             branches: branches
