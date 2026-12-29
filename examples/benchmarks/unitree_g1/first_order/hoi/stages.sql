@@ -13,7 +13,7 @@ WITH kernels AS (
     JOIN StringIds AS s ON s.id = k.shortName
 ), updates AS (
     SELECT min(end) AS first_end, max(end) AS last_end, count(*) - 1 AS n
-    FROM kernels WHERE name = 'fit_statistics'
+    FROM kernels WHERE name IN ('fit_statistics', 'fit_statistics_join')
     HAVING n >= 2 AND n % 2 = 0
 ), samples AS (
     SELECT graph, name, end - start AS ns, n
@@ -35,7 +35,8 @@ WITH kernels AS (
         WHEN max(name = 'carry_control_pull') THEN 'action projection and actor reverse'
         WHEN max(name = 'fit_loss') THEN 'actor fit'
         WHEN max(name = 'fit_value') THEN 'critic fit'
-        WHEN max(name = 'fit_statistics') THEN 'moving average and statistics'
+        WHEN max(name IN ('fit_statistics', 'fit_statistics_join'))
+            THEN 'moving average and statistics'
         WHEN max(name = 'fit_returns') THEN 'returns'
         WHEN max(name IN ('carry_begin', 'carry_begin_history', 'carry_begin_window',
                           'carry_begin_columns', 'carry_begin_joint_frame')) THEN 'sample starts'

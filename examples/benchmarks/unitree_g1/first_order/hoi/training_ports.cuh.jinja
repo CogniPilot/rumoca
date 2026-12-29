@@ -275,6 +275,22 @@ extern "C" __global__ void carry_collect_post(const CarryTape* p, float* dst) {
     for (unsigned j=threadIdx.x;j<918;j+=blockDim.x) dst[918*row+j]=src[j];
 }
 
+// Adjacent lanes read adjacent columns. Each (column,lane) pair still
+// visits exactly the same increasing row sequence as fit_statistics.
+extern "C" __global__ void carry_post_chains(const CarryTape* p,unsigned rows,float2* dst) {
+    const unsigned col=blockIdx.x*32+(threadIdx.x&31);
+    const unsigned lane=blockIdx.y*(blockDim.x/32)+(threadIdx.x/32);
+    if (col>=918) return;
+    float a=0,b=0;
+    #pragma unroll 4
+    for(unsigned row=lane;row<rows;row+=blockDim.x) {
+        float v=carry_after(*p,row)[col];
+        a+=v;
+        b+=v*v;
+    }
+    dst[col*blockDim.x+lane]=make_float2(a,b);
+}
+
 // The first nine history frames precede the first decision. All later
 // rows append a single frame. A reset repeats the first frame of the new
 // episode, including episodes starting before this rollout window.

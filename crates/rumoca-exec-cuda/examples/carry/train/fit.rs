@@ -6,7 +6,22 @@ use super::{
     A, Checkpoints, CudaDriver, CudaGraph, F, H, Optimizer, Pass, Plan, Pool, Ptr, Result, Rng,
     Session, Tape, U, Weights, enqueue, workspace::Scratch,
 };
-use crate::action_targets::graph::{Batch, PARTIAL, PROJECTION};
+use crate::{
+    action_targets::graph::{Batch, PARTIAL, PROJECTION},
+    actor_regression::graph::BLOCK,
+};
+
+const OBS_WIDTH: u32 = 918;
+const WARP: u32 = 32;
+
+// Each lane writes two FP32 partials per column into the expired
+// rows-by-columns FP32 observation buffer.
+fn chain_grid(rows: u32) -> Option<[u32; 3]> {
+    const {
+        assert!(BLOCK.is_multiple_of(WARP));
+    }
+    (rows >= 2 * BLOCK).then_some([OBS_WIDTH.div_ceil(WARP), WARP, 1])
+}
 
 pub(super) struct Fit<'a> {
     project: CudaGraph<'a>,
@@ -37,7 +52,7 @@ impl Targets {
         let rows = H * t.n;
         let mut buf = |w: usize| scratch.bytes(pool, w * rows as usize);
         let returns = buf(4)?;
-        let normalized = buf(2 * 918)?;
+        let normalized = buf(2 * OBS_WIDTH as usize)?;
         let symmetry = buf(4)?;
         let (history, goal) = if t.replay.packed() {
             (buf(2 * super::HISTORY as usize)?, buf(2 * 786)?)
@@ -79,7 +94,7 @@ impl<'a> Session<'a, '_> {
         let gathered = d
             .scratch
             .regression()
-            .bytes(pool, rows as usize * 918 * 4)?;
+            .bytes(pool, rows as usize * OBS_WIDTH as usize * 4)?;
         p.bind_module(self.m.task);
         let mut args = vec![A(self.t.ptr), U(self.t.n), A(gathered)];
         let name = if self.t.replay.packed() {
@@ -123,7 +138,7 @@ impl<'a> Session<'a, '_> {
         let pre = self.prepare_inputs(pool, &mut p, &d)?;
         p.map(
             "fit_normalize",
-            rows * 918,
+            rows * OBS_WIDTH,
             vec![
                 A(pre),
                 A(self.stats),
@@ -132,8 +147,8 @@ impl<'a> Session<'a, '_> {
                 F(1e-5),
                 F(10.),
                 U(rows),
-                U(918),
-                U(918),
+                U(OBS_WIDTH),
+                U(OBS_WIDTH),
                 A(self.critic.state),
                 U(2),
             ],
@@ -143,33 +158,7 @@ impl<'a> Session<'a, '_> {
         let value = self.regress(pool, &critic, self.critic, &d, false)?;
         let mut p = Plan::new(self.driver, self.m.fit);
         self.actor.update_average(&mut p, d.decay)?;
-        // The regressions have released their transient space. Reuse
-        // the pre-step gather buffer for the post-step running statistics.
-        let post = if self.t.replay.packed() {
-            p.bind_module(self.m.task);
-            p.grid(
-                "carry_collect_post",
-                [rows, 1, 1],
-                vec![A(self.t.ptr), A(pre)],
-            )?;
-            p.bind_module(self.m.fit);
-            pre
-        } else {
-            self.t.post
-        };
-        p.grid(
-            "fit_statistics",
-            [918, 1, 1],
-            vec![
-                A(post),
-                A(self.stats),
-                U(rows),
-                U(918),
-                F(0.01),
-                F(1e-6),
-                A(self.critic.state),
-            ],
-        )?;
+        self.statistics(&mut p, pre)?;
         let finish = p.capture(self.blas)?;
         Ok(Fit {
             project,
@@ -183,6 +172,52 @@ impl<'a> Session<'a, '_> {
             summary: d.batch.state,
             rows,
         })
+    }
+
+    // After regression the expired gather storage holds either all post-step
+    // observations or just the lane sums and squares per column.
+    fn statistics(&self, p: &mut Plan<'_>, pre: Ptr) -> Result<()> {
+        let rows = H * self.t.n;
+        let mut join = "fit_statistics";
+        let post = if self.t.replay.packed() {
+            p.bind_module(self.m.task);
+            if let Some(grid) = chain_grid(rows)
+                && self.driver.has_function(self.m.task, "carry_post_chains")?
+                && self
+                    .driver
+                    .has_function(self.m.fit, "fit_statistics_join")?
+            {
+                p.grid(
+                    "carry_post_chains",
+                    grid,
+                    vec![A(self.t.ptr), U(rows), A(pre)],
+                )?;
+                join = "fit_statistics_join";
+            } else {
+                p.grid(
+                    "carry_collect_post",
+                    [rows, 1, 1],
+                    vec![A(self.t.ptr), A(pre)],
+                )?;
+            }
+            p.bind_module(self.m.fit);
+            pre
+        } else {
+            self.t.post
+        };
+        p.grid(
+            join,
+            [OBS_WIDTH, 1, 1],
+            vec![
+                A(post),
+                A(self.stats),
+                U(rows),
+                U(OBS_WIDTH),
+                F(0.01),
+                F(1e-6),
+                A(self.critic.state),
+            ],
+        )
     }
 
     fn regress(
@@ -209,7 +244,7 @@ impl<'a> Session<'a, '_> {
             pick(d.history, pass.history, 957)?;
             pick(d.goal, pass.input, 786)?;
         } else {
-            pick(d.normalized, pass.input, 918)?;
+            pick(d.normalized, pass.input, OBS_WIDTH)?;
         }
         pass.forward(&mut p, w, false)?;
         if actor {
@@ -320,5 +355,29 @@ impl Fit<'_> {
         driver.copy_d2h(&mut loss[..1], self.actor.total)?;
         driver.copy_d2h(&mut loss[1..], self.critic.total)?;
         Ok((u(0), loss[0], loss[1]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BLOCK, OBS_WIDTH, WARP, chain_grid};
+
+    #[test]
+    fn coalesced_chains_cover_every_lane_and_fit_the_old_gather() {
+        assert!(chain_grid(2 * BLOCK - 1).is_none());
+        let [x, y, z] = chain_grid(2 * BLOCK).unwrap();
+        assert_eq!(z, 1);
+        let mut seen = vec![0u8; (OBS_WIDTH * BLOCK) as usize];
+        for id in 0..x * y * BLOCK {
+            let block = id / BLOCK;
+            let thread = id % BLOCK;
+            let col = (block % x) * WARP + thread % WARP;
+            let lane = (block / x) * (BLOCK / WARP) + thread / WARP;
+            if col < OBS_WIDTH {
+                assert!(lane < BLOCK);
+                seen[(col * BLOCK + lane) as usize] += 1;
+            }
+        }
+        assert!(seen.into_iter().all(|v| v == 1));
     }
 }
