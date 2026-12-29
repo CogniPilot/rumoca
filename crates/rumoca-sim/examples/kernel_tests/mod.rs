@@ -146,6 +146,23 @@ fn transferred_input_has_no_readable_alias() {
 }
 
 #[test]
+fn a_private_copy_preserves_the_input_and_requires_its_formal_shape() {
+    let source = "function transform
+        input Real a[:]; input Real sizes[:]; output Real result;
+      protected Real work[size(a,1)];
+      algorithm work := a; work[1] := 3; result := work[1] + a[1]; end transform;
+      model Probe input Real x[3], y[3]; Real z = transform(x,y); end Probe;";
+    let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    let rendered =
+        render_library_functions(&flat(source), &[("transform", "test")], &[], template).unwrap();
+    assert!(rendered.contains(".copy_from_slice("));
+    refused(
+        &flat(&source.replace("size(a,1)", "size(sizes,1)")),
+        "array-transfer",
+    );
+}
+
+#[test]
 fn scratch_storage_has_a_single_exported_owner() {
     let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
     let model = compile("b := a;");

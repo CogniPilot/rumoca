@@ -26,6 +26,10 @@ pub(super) enum Step {
         value: Value,
         extents: Vec<Value>,
     },
+    Copy {
+        slot: usize,
+        source: usize,
+    },
     Reuse,
     Break,
     For {
@@ -155,13 +159,15 @@ impl Scope<'_, '_> {
                 if input.role != Role::Input
                     || input.shape != output.shape
                     || input.scalar != output.scalar
-                    || output.role != Role::Output
                 {
                     return Err(unsupported(at, "array-transfer"));
                 }
+                self.assigned.insert(id);
+                if self.slots[id].role == Role::Local {
+                    return Ok(Step::Copy { slot: id, source });
+                }
                 self.slots[source].reused = true;
                 self.slots[id].storage = source;
-                self.assigned.insert(id);
                 Ok(Step::Reuse)
             }
             Expr::BuiltinCall {

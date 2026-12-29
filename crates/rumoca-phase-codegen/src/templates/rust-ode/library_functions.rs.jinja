@@ -184,6 +184,8 @@ v{{ slot }}.as_mut_slice()
 {{- invoke(s.invocation, f, functions, indent) }}
 {%- elif s.kind == "Update" %}
 {{ indent }}{{ access(s.slot, s.indices, f, functions) }} = {{ expr(s.value, f, functions) }};
+{%- elif s.kind == "Copy" %}
+{{ indent }}v{{ s.slot }}.copy_from_slice(v{{ s.source }});
 {%- elif s.kind == "Fill" %}
 {%- for dim in s.extents %}
 {{ indent }}if usize::try_from({{ expr(dim, f, functions) }}).ok()? != {{ length(f.slots[s.slot].shape[loop.index0]) }} { return None; }
