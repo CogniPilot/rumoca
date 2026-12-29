@@ -45,6 +45,7 @@ const PROTOCOL: &str = "66822979b8dee91664497fe9f86826240ba8fbabf197ac90d8d7198b
 struct Metadata {
     worlds: usize,
     iterations: usize,
+    order: String,
     engine: String,
     version: String,
     key: String,
@@ -62,6 +63,7 @@ impl Metadata {
         ensure!(
             self.worlds == 4 * 656
                 && self.iterations == 5
+                && matches!(self.order.as_str(), "ordered" | "default")
                 && self.engine == "forest"
                 && self.version == "1.0.5"
                 && self.protocol == PROTOCOL
@@ -88,8 +90,8 @@ impl Metadata {
             );
         }
         println!(
-            "NablaEngine {} model {}, actor {}",
-            self.version, self.key, self.actor
+            "NablaEngine {} {} model {}, actor {}",
+            self.version, self.order, self.key, self.actor
         );
         Ok(())
     }
@@ -154,6 +156,20 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     let metadata: Metadata =
         toml::from_str(&fs::read_to_string(args.reference.join("capture.toml"))?)?;
     metadata.check(&args.reference)?;
+    let companion = args.reference.join("ordered");
+    let compare_orders = metadata.order == "default" && companion.exists();
+    if compare_orders {
+        let ordered: Metadata =
+            toml::from_str(&fs::read_to_string(companion.join("capture.toml"))?)?;
+        ordered.check(&companion)?;
+        ensure!(
+            ordered.order == "ordered"
+                && ordered.input == metadata.input
+                && ordered.actor == metadata.actor
+                && ordered.key != metadata.key,
+            "expected distinct deployments on the same actor, states and adjoint seeds"
+        );
+    }
     let cubin = args.output.join("carry.cubin");
     if !args.replay {
         compile(root, args, &cubin)?;
@@ -176,6 +192,8 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
                 "--",
             ])
             .arg(&cubin)
-            .arg(&args.reference),
+            .arg(&args.reference)
+            .args((metadata.order == "ordered").then_some("--ordered"))
+            .args(compare_orders.then_some("--compare-orders")),
     )
 }

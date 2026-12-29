@@ -11,6 +11,33 @@ package BoxManifold "Contact witnesses on oriented boxes"
   import M = Rumoca.MultiBodyLie.CapsuleManifold;
   import rotation = Rumoca.LieGroups.SO3.Quat.to_DCM;
 
+  function appendBody "Interleave the floor and a free body's contacts by first body"
+    input Integer body[:] "Ordered body ids for non-floor shapes";
+    input Integer pair[:,2] "Rows grouped by first body, floor zero";
+    output Integer table[size(pair,1)+size(body,1)+1,3] "Pair, followed by original row or zero";
+  protected
+    Integer owner[size(body,1)+1], source, target, extra;
+  algorithm
+    table := fill(0,size(pair,1)+size(body,1)+1,3);
+    owner := cat(1,{0},body);
+    source := 1;
+    target := 1;
+    extra := size(body,1)+1;
+    for i in 1:extra loop
+      while source <= size(pair,1) loop
+        if owner[1+pair[source,1]] <> owner[i] then
+          break;
+        end if;
+        table[target,:] := {pair[source,1],pair[source,2],source};
+        source := source+1;
+        target := target+1;
+      end while;
+      table[target,:] := {i-1,extra,0};
+      target := target+1;
+    end for;
+    assert(target == size(table,1)+1,"Contact pairs must be grouped by first body");
+  end appendBody;
+
   function pose "World center, scalar-first quaternion and half extents"
     input Real body[7], geometry[10];
     output Real box[10];

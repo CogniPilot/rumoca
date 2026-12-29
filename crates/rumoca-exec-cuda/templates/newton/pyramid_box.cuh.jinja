@@ -20,7 +20,7 @@ extern "C" __global__ void box_witnesses(const float *q,const float *v,const flo
         bool ok=true;
         auto start=checked<16,RMC_PYRAMID_INITIALIZE,RMC_PYRAMID_INITIALIZE_PREDICATES>(
             ok,q+{{ pair_inputs[0][0] }},v+n);
-        auto frame=apply<10,RMC_PYRAMID_BOXPOSE>(start.v);
+        auto frame=apply<12,RMC_PYRAMID_BOXPOSE>(start.v);
         #pragma unroll
         for(int i=0;i<10;++i) boxes[10*world+i]=box[i]=ok?frame[i]:NAN;
     }
@@ -36,6 +36,38 @@ extern "C" __global__ void box_witnesses(const float *q,const float *v,const flo
         auto pair=apply<28,RMC_PYRAMID_CAPSULEPOINTS>(t.manifold.shapes[id+1].pose,box);
         #pragma unroll
         for(int i=0;i<28;++i) out[14*(corners+2*id)+i]=pair[i];
+    }
+}
+
+extern "C" __global__ void scene_contacts(const float *q,const float *v,const float *u,float *rows) {
+    const int lane=threadIdx.x, world=blockIdx.x;
+    __shared__ Tree<RmcExchange> t;
+    int parent,depth,height;
+    q+=world*({{ pair_inputs[0][0] }}+7);
+    v+=world*(n+6);
+    u+=world*{{ pair_inputs[3][0] }};
+    rows+=world*(1+9*Tree<RmcExchange>::contacts);
+    if(!lane) rows[0]=-1;
+    poseSweep(t,q,v,u,parent,depth,height,lane,true);
+    if(height<0 || !locate(t,lane)) return;
+    bool ok=true;
+    if(!lane) {
+        auto start=checked<16,RMC_PYRAMID_INITIALIZE,RMC_PYRAMID_INITIALIZE_PREDICATES>(
+            ok,q+{{ pair_inputs[0][0] }},v+n);
+        locateBox(t.manifold,start.v);
+    }
+    __syncwarp();
+    if(!__all_sync(mask,ok)) return;
+    const int ncon=scanPairs(t.manifold,lane,true);
+    if(!lane) rows[0]=ncon;
+    for(int i=lane;i<ncon;i+=32) {
+        const auto& h=t.manifold.points[i];
+        auto *row=rows+1+i*9;
+        row[0]=(h.pair>>16)-1;
+        row[1]=h.endpoint;
+        row[2]=h.geometry[12];
+        #pragma unroll
+        for(int k=0;k<6;++k) row[3+k]=h.geometry[k];
     }
 }
 }

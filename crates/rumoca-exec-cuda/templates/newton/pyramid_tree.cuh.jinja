@@ -5,7 +5,23 @@
 namespace rumoca_pyramid {
 constexpr int bodies=n-5;
 constexpr int geometries={{ tree_geometries }};
+{% if tree_box|default(false) %}
+constexpr int boxId=geometries+1;
+constexpr int pairs={{ tree_pairs }}+boxId;
+static_assert(boxId<=255);
+{% if "sceneTable" not in solve.layout.shapes or solve.layout.shapes["sceneTable"] != [tree_pairs+tree_geometries+1,3] %}
+{{ fail("A free box requires an ordered sceneTable with one additional pair per robot shape and the floor") }}
+{% endif %}
+{% set begin = solve.layout.bindings["sceneTable"].P.index %}
+{% set values = solve_blocks.lanes.starts.p[begin:begin+3*(tree_pairs+tree_geometries+1)] %}
+__device__ __constant__ ushort3 sceneTable[pairs]={
+{% for row in values|batch(3) %}
+    { {{ row[0]|int }}, {{ row[1]|int }}, {{ row[2]|int }} },
+{% endfor %}
+};
+{% else %}
 constexpr int pairs={{ tree_pairs }};
+{% endif %}
 constexpr int drain={{ pair_launch.queue_batches }}*32;
 static_assert(bodies<=32 && pairs<=32767 && geometries<=255);
 
@@ -43,7 +59,7 @@ struct Shape {
 struct Hit {
     float geometry[13];
     unsigned pair;
-{% if tree_adjoint|default(false) %}
+{% if tree_adjoint|default(false) or tree_box|default(false) %}
     unsigned endpoint;
 {% endif %}
 };
@@ -58,7 +74,12 @@ struct Smooth {
 };
 template<int contacts>
 struct Manifold {
+{% if tree_box|default(false) %}
+    Shape shapes[geometries+2];
+    float box[10];
+{% else %}
     Shape shapes[geometries+1];
+{% endif %}
     // A new warp can append 32 tickets while drain-1 are still pending.
     // If no complete drain fits, reserve the proven upper bound instead.
     unsigned active[drain && drain+32<pairs ? drain+32 : pairs];

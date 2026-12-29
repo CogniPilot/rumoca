@@ -1,8 +1,9 @@
 {# SPDX-License-Identifier: Apache-2.0
    Copyright 2026 CogniPilot Foundation. #}
+{%- set tree_box = true %}
 {%- set emit_pair_kernels = false %}
 {%- set extra_tree_signatures = [
-  ("BOXPOSE", ["real"], [[7]], "real", [10], false),
+  ("BOXPOSE", ["real"], [[7]], "real", [12], false),
   ("FLOORWITNESS", ["real","integer"], [[10],[]], "real", [13], false),
   ("CAPSULEPOINTS", ["real","real"], [[8],[10]], "real", [28], false),
 ] %}

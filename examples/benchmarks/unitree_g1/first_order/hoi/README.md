@@ -73,7 +73,7 @@ training throughput. Keep this instrumented replay outside training timings.
 
 ## Contact and interval checks
 
-Append `--capture-dynamics "$out/held"` to the actor replay above to record
+Append `--capture-dynamics "$out/held" --also-ordered` to the actor replay above to record
 four evaluation lanes at all 656 transitions. This costs one evaluation
 and no additional training. Set `MSL` to the Modelica Standard Library
 source root. Run the native CUDA check with
@@ -109,8 +109,21 @@ command. The host pairs the output with the reference by geometry ID and
 contact slot. Any extra or missing point or nonzero numerical difference
 in gap, position or normal fails. On the seed-0 final EMA replay below,
 all 4,466 box–floor and 5,948 robot–box contacts matched across 2,624
-samples. This geometric test alone makes no claim about training speed
-or the derivative of the coupled dynamics.
+samples. A second kernel checks all 40,492 contacts, including the robot's
+self contacts and contacts with the floor.
+
+With `--also-ordered`, the reference also replays exactly the same inputs
+in a separate process with NablaEngine's sorted pair and slot deployment
+(`DK_DEFER_BOX=1`). The checker requires identical contact sets and geometry
+between the two deployments and exact order between Rumoca and the sorted
+capture. With just the default capture it checks the set and geometry and
+reports order differences. The training baseline uses upstream default order.
+
+On this capture the two upstream deployments differed in first-tick order
+on 2,521 of 2,624 samples. After four ticks, the relative L2 differences
+were `2.09e-8` for generalized positions, `1.28e-6` for velocities and
+`1.25e-5` for the action pullback. These measure variation within the
+reference engine. They are neither tolerances nor native training results.
 
 ## RTX 3090 pilot, 28 December 2026
 

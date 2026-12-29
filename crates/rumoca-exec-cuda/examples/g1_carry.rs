@@ -4,6 +4,8 @@
 //! Compare every possible box slot, including those missing in the reference.
 #![allow(unsafe_code)]
 
+mod carry_interval;
+
 use clap::Parser;
 use rumoca_exec_cuda::{
     CUdeviceptr, CUmodule, CUstream, CudaDriver, CudaKernelArgument as Arg, CudaKernelStage,
@@ -24,6 +26,10 @@ const CONTACTS: usize = 64;
 struct Args {
     cubin: PathBuf,
     reference: PathBuf,
+    #[arg(long)]
+    ordered: bool,
+    #[arg(long, conflicts_with = "ordered")]
+    compare_orders: bool,
 }
 
 fn field(dir: &Path, name: &str, count: usize) -> Result<Vec<f32>> {
@@ -104,9 +110,16 @@ fn index(value: f32, end: usize) -> Result<usize> {
     Ok(id)
 }
 
-fn evaluate(driver: &CudaDriver, module: CUmodule, capture: &Capture) -> Result<Vec<f32>> {
+fn evaluate(
+    driver: &CudaDriver,
+    module: CUmodule,
+    capture: &Capture,
+    ordered: bool,
+) -> Result<Vec<f32>> {
     let mut out = vec![0.0_f32; N * SLOTS * 14];
     let mut boxes = vec![0.0_f32; N * 10];
+    let mut rows = vec![0.0_f32; N * (1 + 9 * CONTACTS)];
+    let contacts = driver.alloc::<f32>(rows.len())?;
     let pointers = [
         capture.upload(driver, 0, 43)?,
         capture.upload(driver, 43, 41)?,
@@ -122,20 +135,101 @@ fn evaluate(driver: &CudaDriver, module: CUmodule, capture: &Capture) -> Result<
         arguments: &pointers.map(Arg::Address),
         predecessors: &[],
     };
+    let scene = CudaKernelStage {
+        function: driver.get_function(module, "scene_contacts")?,
+        grid: [N as u32, 1, 1],
+        block: [32, 1, 1],
+        shared_bytes: 0,
+        arguments: &[pointers[0], pointers[1], pointers[2], contacts].map(Arg::Address),
+        predecessors: &[],
+    };
     // SAFETY: one warp per row with three input and two output buffers sized
     // above for the generated kernel. All remain live through synchronization.
-    let graph = unsafe { driver.build_kernel_graph(&[stage])? };
+    let graph = unsafe { driver.build_kernel_graph(&[stage, scene])? };
     unsafe { graph.enqueue(CUstream::null())? };
     driver.synchronize()?;
     driver.copy_d2h(&mut boxes, pointers[3])?;
     driver.copy_d2h(&mut out, pointers[4])?;
+    driver.copy_d2h(&mut rows, contacts)?;
+    driver.free(contacts)?;
     for ptr in pointers {
         driver.free(ptr)?;
     }
-    if !boxes.iter().chain(&out).all(|x| x.is_finite()) {
+    if !boxes.iter().chain(&out).chain(&rows).all(|x| x.is_finite()) {
         return Err("nonfinite box witness or invalid tree".into());
     }
+    compare_scene(capture, &rows, ordered)?;
     Ok(out)
+}
+
+fn compare_scene(data: &Capture, rows: &[f32], ordered: bool) -> Result<()> {
+    if rows.len() != data.one.len() / 242 * (1 + 9 * CONTACTS)
+        || !rows.iter().all(|x| x.is_finite())
+    {
+        return Err("incomplete or non-finite scene contacts".into());
+    }
+    let (mut total, mut geometry, mut order, mut missed) = (0, 0, 0, 0);
+    let mut worst = 0.0_f32;
+    for (i, block) in rows.chunks_exact(1 + 9 * CONTACTS).enumerate() {
+        let count = index(block[0], CONTACTS + 1)?;
+        let reference = index(data.one[242 * i + 126], CONTACTS + 1)?;
+        let actual = &block[1..1 + 9 * count];
+        let points = &data.contacts[i * 9 * CONTACTS..i * 9 * CONTACTS + reference * 9];
+        let mut mismatch = count != reference;
+        let mut seen = [false; CONTACTS];
+        for (j, x) in actual.chunks_exact(9).enumerate() {
+            let Some((k, y)) = points
+                .chunks_exact(9)
+                .enumerate()
+                .find(|(_, y)| x[..2] == y[..2])
+            else {
+                missed += 1;
+                mismatch = true;
+                continue;
+            };
+            if seen[k] {
+                return Err("duplicate pair/slot".into());
+            }
+            seen[k] = true;
+            mismatch |= j != k;
+            let error = x[2..]
+                .iter()
+                .zip(&y[2..])
+                .fold(0.0_f32, |v, (a, b)| v.max((a - b).abs()));
+            if error > 0.0 {
+                if geometry < 3 {
+                    eprintln!("sample {i} witness {x:?} expected {y:?}");
+                }
+                geometry += 1;
+                worst = worst.max(error);
+            }
+        }
+        missed += seen[..reference].iter().filter(|&&x| !x).count();
+        if mismatch {
+            if ordered && order < 3 {
+                let ids = |a: &[f32]| {
+                    a.chunks_exact(9)
+                        .map(|x| format!("{}.{}", x[0], x[1]))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                };
+                eprintln!(
+                    "sample {i} actual   {}\n           expected {}",
+                    ids(actual),
+                    ids(points)
+                );
+            }
+            order += 1;
+        }
+        total += count;
+    }
+    println!(
+        "scene contacts {total}, missing or extra {missed}, geometry {geometry}, worst {worst:e}, samples out of order {order}"
+    );
+    if total == 0 || missed + geometry > 0 || (ordered && order > 0) {
+        return Err("scene contact mismatch".into());
+    }
+    Ok(())
 }
 
 #[derive(Default, Debug)]
@@ -200,11 +294,21 @@ fn compare(data: &Capture, out: &[f32]) -> Result<()> {
 fn main() -> Result<()> {
     let args = Args::parse();
     let capture = Capture::read(&args.reference)?;
+    let reference = if args.compare_orders {
+        carry_interval::contrast(&args.reference, &capture)?
+    } else {
+        capture
+    };
     let driver = CudaDriver::new()?;
     driver.in_context(|| {
         let module = driver.load_cubin(&args.cubin)?;
-        let witnesses = evaluate(&driver, module, &capture)?;
-        compare(&capture, &witnesses)
+        let witnesses = evaluate(
+            &driver,
+            module,
+            &reference,
+            args.ordered || args.compare_orders,
+        )?;
+        compare(&reference, &witnesses)
     })
 }
 
@@ -235,6 +339,26 @@ mod tests {
         data.contacts[9..12].copy_from_slice(&[0., 7., -0.01]);
         assert!(data.slots(0).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn ordered_gate_requires_order_and_both_gates_require_the_exact_set() {
+        let mut data = blank();
+        data.one[126] = 2.0;
+        data.contacts[0] = 1.0;
+        data.contacts[9] = 2.0;
+        let mut rows = vec![0.; 1 + 9 * CONTACTS];
+        rows[0] = 2.;
+        rows[1] = 2.;
+        rows[10] = 1.;
+        assert!(compare_scene(&data, &rows, false).is_ok());
+        assert!(compare_scene(&data, &rows, true).is_err());
+        rows[10] = 2.;
+        assert!(compare_scene(&data, &rows, false).is_err());
+        rows[10] = 1.;
+        rows[3] = f32::EPSILON;
+        assert!(compare_scene(&data, &rows, false).is_err());
+        assert!(compare_scene(&data, &rows[..1], false).is_err());
     }
 
     #[test]

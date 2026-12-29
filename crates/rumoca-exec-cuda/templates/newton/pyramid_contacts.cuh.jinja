@@ -22,9 +22,70 @@ __device__ __forceinline__ bool locate(Tree<E>& t,int lane) {
     return __all_sync(mask,ok);
 }
 
+{% if tree_box|default(false) %}
+template<int capacity>
+__device__ __forceinline__ void locateBox(Manifold<capacity>& m,const float* pose) {
+    const auto geometry=apply<12,RMC_PYRAMID_BOXPOSE>(pose);
+    auto& shape=m.shapes[boxId];
+    #pragma unroll
+    for(int i=0;i<10;++i) m.box[i]=geometry[i];
+    #pragma unroll
+    for(int i=0;i<3;++i) shape.pose[i]=geometry[i];
+    shape.pose[8]=geometry[10];
+    shape.inverseWeight=geometry[11];
+    shape.body=bodies+1;
+}
+
+__device__ __forceinline__ void writeHit(Hit& h,unsigned ticket,const float* point,int slot) {
+    #pragma unroll
+    for(int j=0;j<13;++j) h.geometry[j]=point[j];
+    h.pair=ticket&0x7fffffff;
+    h.endpoint=slot;
+}
+
+// A prefix scan emits (pair,slot) order directly. There is exactly one
+// floor-box pair, so eight lanes can process its corners in parallel.
+template<int capacity>
+__device__ __forceinline__ int collectOrdered(Manifold<capacity>& m,int begin,
+                                              unsigned ticket,int lane,bool regularize) {
+    const unsigned a=ticket&255,b=(ticket>>8)&255;
+    const bool plane=!a, box=b==boxId, active=ticket>>31;
+    Vector<28> points={};
+    if(active && !box) points=apply<28,RMC_PYRAMID_MANIFOLD>(m.shapes[a].pose,m.shapes[b].pose,&plane,&regularize);
+    if(active && box && !plane) points=apply<28,RMC_PYRAMID_CAPSULEPOINTS>(m.shapes[a].pose,m.box);
+    const int one=points[13], two=points[27];
+    const unsigned first=__ballot_sync(mask,one);
+    const unsigned second=__ballot_sync(mask,two);
+    const unsigned floorPair=__ballot_sync(mask,active && box && plane);
+    const int cornerLane=__ffs(floorPair)-1;
+    if(__popc(floorPair)>1) return -1;
+    Vector<13> point={};
+    if(floorPair && lane<8) {
+        const int64_t slot=lane;
+        point=apply<13,RMC_PYRAMID_FLOORWITNESS>(m.box,&slot);
+    }
+    const unsigned corners=__ballot_sync(mask,point[12]<0);
+    int end=begin+__popc(first)+__popc(second)+__popc(corners);
+    if(end>capacity) return -1;
+    const int base=begin+prefix(first,lane)+prefix(second,lane)+(lane>cornerLane?__popc(corners):0);
+    if(one) writeHit(m.points[base],ticket,points.v,one-1);
+    if(two) writeHit(m.points[base+int(one!=0)],ticket,points.v+14,two-1);
+    if(floorPair) {
+        const int start=__shfl_sync(mask,base,cornerLane);
+        const unsigned pair=__shfl_sync(mask,ticket,cornerLane);
+        if(point[12]<0) writeHit(m.points[start+prefix(corners,lane)],pair,point.v,lane);
+    }
+    __syncwarp();
+    return end;
+}
+{% endif %}
+
 template<int capacity>
 static __device__ __noinline__ int collectBatch(Manifold<capacity>& m,int hits,int begin,int batch,int lane,bool regularize) {
     const unsigned ticket=lane<batch ? m.active[begin+lane] : 0;
+{% if tree_box|default(false) %}
+    return collectOrdered(m,hits,ticket,lane,regularize);
+{% else %}
     const unsigned a=ticket&255,b=(ticket>>8)&255;
     const bool plane=!a;
     const unsigned floors=__ballot_sync(mask,lane<batch && plane);
@@ -51,6 +112,7 @@ static __device__ __noinline__ int collectBatch(Manifold<capacity>& m,int hits,i
     }
     __syncwarp();
     return hits;
+{% endif %}
 }
 
 // Preserve broad phase ordering, including the padded candidates that do
@@ -64,9 +126,16 @@ __device__ __forceinline__ int scanPairs(Manifold<capacity>& m,int lane,bool reg
         const int64_t id=base+lane;
         unsigned ticket=0;
         if(id<=pairs) {
+{% if tree_box|default(false) %}
+            const auto item=sceneTable[id-1];
+            const unsigned pair[]={item.x,item.y};
+            constexpr unsigned last=boxId;
+{% else %}
             const auto pair=apply<2,RMC_PYRAMID_PAIRDATA>(&id);
+            constexpr unsigned last=geometries;
+{% endif %}
             const unsigned a=pair[0],b=pair[1];
-            if(a<=geometries && b>0 && b<=geometries) {
+            if(a<=geometries && b>0 && b<=last) {
                 const float *p=m.shapes[a].pose,*q=m.shapes[b].pose;
                 const float first[]={p[0],p[1],p[2],p[8]},second[]={q[0],q[1],q[2],q[8]};
                 const bool plane=!a;

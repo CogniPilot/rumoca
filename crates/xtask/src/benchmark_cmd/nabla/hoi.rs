@@ -36,6 +36,9 @@ pub(super) struct Run {
     /// Save held control inputs and the per-tick dynamics and gradients of four evaluation lanes.
     #[arg(long, requires = "replay_with", value_name = "DIR")]
     capture_dynamics: Option<PathBuf>,
+    /// Also run the same held inputs through NablaEngine’s sorted box-contact deployment.
+    #[arg(long, requires = "capture_dynamics")]
+    also_ordered: bool,
 }
 
 #[derive(Deserialize)]
@@ -92,7 +95,8 @@ impl Run {
         );
         cmd.env("PYTHONPATH", dir.join("src"))
             .env("OMNIRETARGET_DIR", clips)
-            .env("DK_ENGINE", "forest");
+            .env("DK_ENGINE", "forest")
+            .env("DK_DEFER_BOX", "0");
         Ok(())
     }
 
@@ -137,7 +141,22 @@ impl Run {
             cmd.env("PYTHONDONTWRITEBYTECODE", "1")
                 .arg(std::path::absolute(dest)?);
         }
-        checked(&mut cmd)
+        checked(&mut cmd)?;
+        if let Some(dest) = self.capture_dynamics.as_ref().filter(|_| self.also_ordered) {
+            let mut second = Command::new(cmd.get_program());
+            self.prepare(&mut second, dir)?;
+            second
+                .current_dir(dir)
+                .envs(
+                    cmd.get_envs()
+                        .filter_map(|(key, value)| value.map(|v| (key, v))),
+                )
+                .env("DK_DEFER_BOX", "1")
+                .arg(fixture.join("interval.py"))
+                .arg(dest.canonicalize()?);
+            checked(&mut second)?;
+        }
+        Ok(())
     }
 
     pub(super) fn invoke(&self, mut cmd: Command, dir: &Path, out: &Path) -> Result<()> {
