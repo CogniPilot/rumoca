@@ -4,10 +4,11 @@ use super::*;
 use rumoca_ir_ast as ast;
 
 impl TypeChecker {
-    pub(crate) fn collect_component_index_domains(&mut self, tree: &ClassTree, types: &TypeTable) {
+    pub(crate) fn index_resolved_declarations(&mut self, tree: &ClassTree, types: &TypeTable) {
         self.component_index_domains.clear();
         self.component_member_ids.clear();
         let classes = rumoca_ir_ast::ClassDefIndex::from_tree(tree);
+        self.predefined_intrinsics = classes.predefined().intrinsics();
         for class_id in classes.def_ids() {
             let Some(class) = classes.get(class_id) else {
                 continue;

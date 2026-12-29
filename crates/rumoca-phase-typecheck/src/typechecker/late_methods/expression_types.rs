@@ -152,16 +152,11 @@ impl TypeChecker {
         if leaf == rumoca_core::PURITY_WRAPPER && comp.parts.len() == 1 {
             return self.infer_expression_type(args.first()?, type_table);
         }
-        if comp.root_def_id().is_some()
-            && self.user_function_definition(comp, &dotted_name).is_some()
-        {
+        if self.resolved_function_signature(comp).is_some() {
             return self.infer_user_function_output_type(comp, &dotted_name, type_table);
         }
-        if let Some(function) = comp
-            .target_def_id()
-            .and_then(|identity| self.predefined_intrinsics.get(&identity))
-        {
-            return self.infer_builtin_result_type(*function, args, type_table);
+        if let Some(function) = self.predefined_intrinsics.resolve(comp.target_def_id()) {
+            return self.infer_builtin_result_type(function, args, type_table);
         }
         let resolves_to_predefined = comp
             .root_def_id()
@@ -405,9 +400,8 @@ impl TypeChecker {
         dotted_name: &str,
         type_table: &TypeTable,
     ) -> Option<TypeId> {
-        if let Some(output) = comp
-            .root_def_id()
-            .and_then(|def_id| self.function_signatures.get(&def_id))
+        if let Some(output) = self
+            .resolved_function_signature(comp)
             .and_then(|signature| signature.outputs.first())
             .map(|(_, output)| output)
         {
@@ -445,6 +439,16 @@ impl TypeChecker {
             specialized_def_id.or(component.type_def_id),
             type_table,
         )
+    }
+
+    /// Short function classes inherit their signature even when the evaluator
+    /// has no body for the alias. The target is the function, the root may
+    /// just be the enclosing package (MLS §5.3).
+    pub(in crate::typechecker) fn resolved_function_signature(
+        &self,
+        comp: &rumoca_ir_ast::ComponentReference,
+    ) -> Option<&crate::function_signatures::FunctionSignature> {
+        self.function_signatures.get(&comp.target_def_id()?)
     }
 
     pub(in crate::typechecker) fn user_function_definition<'a>(

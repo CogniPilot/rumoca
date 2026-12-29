@@ -1,4 +1,5 @@
 mod bounded_function_domains_tests;
+mod builtin_shadowing;
 mod cache_behavior_source_root_tests;
 mod cache_behavior_tests;
 mod class_body_semantics_tests;
