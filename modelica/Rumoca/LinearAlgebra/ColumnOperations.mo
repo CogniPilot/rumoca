@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.LinearAlgebra;
-package ColumnOperations "Products and updates on contiguous columns"
+package ColumnOperations "Products and updates on column-major matrices"
   import T = Rumoca.LinearAlgebra.Transformations;
 
   function orderedDot "Inner product in increasing index order, including the sign of a zero first term"
@@ -13,6 +13,18 @@ package ColumnOperations "Products and updates on contiguous columns"
       total := T.accumulate(total,a[i],b[i]);
     end for;
   end orderedDot;
+
+  function orderedRowDot "Reduce one row in column order without materializing a row slice"
+    input Real A[:,:];
+    input Real v[size(A,2)];
+    input Integer row;
+    output Real total;
+  algorithm
+    total := -0.0;
+    for j in 1:size(A,2) loop
+      total := T.accumulate(total,A[row,j],v[j]);
+    end for;
+  end orderedRowDot;
 
   function accumulateBlock "Update the eight partial sums using contiguous vectors"
     input Real previous[8];

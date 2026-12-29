@@ -28,14 +28,14 @@
 //! full-coordinate refinement to the block Newton solve, or decline and
 //! restore the incoming point.
 
-use rumoca_eval_solve::linalg::DenseMatrix;
+use rumoca_eval_solve::linalg::{DenseMatrix, residual_entry};
 use rumoca_ir_solve as solve;
 
 use super::block_step::{TrialMotion, halve, propose_from_saved, trial_coordinate};
 use super::converged_correction::ConvergedCorrection;
 use super::scaling::{
-    ScaledNewtonSystem, jacobian_row_scales, model_variable_scale, scaled_correction_converged,
-    scaled_newton_delta, scaled_residual_converged, scaled_residual_norm,
+    ScaledNewtonSystem, jacobian_row_scales, kernels, model_variable_scale, scaled_newton_delta,
+    scaled_residual_converged, scaled_residual_norm,
 };
 use super::{
     ImplicitProjectionModel, KernelAnswer, KernelRequest, ProjectionBlockUpdate, RuntimeSolveError,
@@ -479,7 +479,7 @@ fn model_torn_tangent(
     for (column, &tear) in tearing.tear_y_indices.iter().enumerate() {
         seed[tear] = 1.0;
         for (index, (step, coefficient)) in steps.iter().zip(&coefficients).enumerate() {
-            let value = -tangent(&seed, step.row)? / coefficient;
+            let value = residual_entry(tangent(&seed, step.row)?, *coefficient);
             seed[step.y_index] = value;
             recovered[column * steps.len() + index] = value;
         }
@@ -592,13 +592,8 @@ impl LineSearchStep<'_> {
     }
 
     fn sufficient_decrease(&self, before: f64, after: f64) -> bool {
-        super::scaling::kernels::array_sufficient_decrease(
-            before,
-            after,
-            self.alpha,
-            TORN_SUFFICIENT_DECREASE,
-        )
-        .expect("scalar decrease test")
+        kernels::array_sufficient_decrease(before, after, self.alpha, TORN_SUFFICIENT_DECREASE)
+            .expect("scalar decrease test")
     }
 
     /// Compare both residuals in the same coordinates, using the Jacobian
@@ -631,9 +626,12 @@ fn recovered_correction_converged<M: ImplicitProjectionModel>(
         .iter()
         .enumerate()
         .all(|(row, causal)| {
-            let correction = jacobian.row(row).zip(delta).map(|(a, b)| a * b).sum();
-            let scale = model_variable_scale(model, causal.y_index, base.causal(row));
-            scaled_correction_converged(&[correction], &[scale], tol)
+            let Some(correction) = jacobian.ordered_row_dot(row, delta) else {
+                return false;
+            };
+            let nominal = model.variable_scale_for_y_index(causal.y_index);
+            kernels::array_accepts_correction(correction, nominal, base.causal(row), tol)
+                .expect("scalar recovered correction")
         })
 }
 
@@ -668,8 +666,9 @@ fn causal_correction_converged<M: ImplicitProjectionModel>(
             .enumerate()
             .all(|(row, causal)| {
                 let base = step.base.causal(row);
-                let scale = model_variable_scale(model, causal.y_index, base);
-                scaled_correction_converged(&[y[causal.y_index] - base], &[scale], step.tol)
+                let nominal = model.variable_scale_for_y_index(causal.y_index);
+                kernels::array_agrees_with_origin(y[causal.y_index], nominal, base, step.tol)
+                    .expect("scalar causal displacement")
             });
     if !(converged && keep) {
         step.base.restore(tearing, y);

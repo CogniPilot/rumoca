@@ -39,8 +39,6 @@ pub(super) fn converged_above_floor(
     accepted.then_some(significant)
 }
 
-pub(super) use scaled_residual_converged as scaled_correction_converged;
-
 pub(super) fn scaled_residual_norm(residual: &[f64], scales: &[f64]) -> f64 {
     match kernels::array_residual_norm(residual.len(), residual, scales) {
         Some((norm, true)) => norm,

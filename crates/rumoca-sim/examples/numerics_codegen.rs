@@ -467,6 +467,14 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
     ("Rumoca.LinearAlgebra.ThinSVD.solve", "solve_svd"),
     ("Rumoca.LinearAlgebra.ThinSVD.weakest", "weakest"),
     ("Rumoca.LinearAlgebra.ThinSVD.direction", "direction"),
+    (
+        "Rumoca.LinearAlgebra.ColumnOperations.orderedRowDot",
+        "ordered_row_dot",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.residualEntry",
+        "residual_entry",
+    ),
 ];
 
 const SPARSE_LU: &[(&str, &str)] = &[
@@ -544,6 +552,14 @@ const NEWTON_SCALING: &[(&str, &str)] = &[
     (
         "Rumoca.LinearAlgebra.NewtonScaling.sufficientDecrease",
         "sufficient_decrease",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.acceptsCorrection",
+        "accepts_correction",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.agreesWithOrigin",
+        "agrees_with_origin",
     ),
 ];
 

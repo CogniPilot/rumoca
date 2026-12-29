@@ -605,7 +605,7 @@ fn operation_23(
     v2 = f64::from_bits(0);
     for offset in 0i64..i64::try_from(d1).ok()? {
         let v3 = offset + 1i64;
-        v2 = rumoca_real_max(v2, (v0[column(v3, d0, d1)?][element(v1, d0)?]).abs());
+        v2 = rumoca_real_max(v2, (v0[element(v1, d0)? + element(v3, d1)? * d0]).abs());
     }
     Some(v2)
 }
@@ -1687,4 +1687,34 @@ pub(crate) fn array_direction(
         }
     }
     Some(())
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_ordered_row_dot(
+    (d0, d1): (usize, usize),
+    v0: &[f64],
+    v1: &[f64],
+    v2: i64,
+) -> Option<f64> {
+    if v0.len() != d0.checked_mul(d1)? { return None; }
+    if v1.len() != d1 { return None; }
+    let mut v3: f64;
+    v3 = (-f64::from_bits(0));
+    for offset in 0i64..i64::try_from(d1).ok()? {
+        let v4 = offset + 1i64;
+        v3 = operation_10(v3, v0[element(v2, d0)? + element(v4, d1)? * d0], v1[element(v4, d1)?])?;
+    }
+    Some(v3)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_residual_entry(
+    v0: f64,
+    v1: f64,
+) -> Option<f64> {
+    let mut v2: f64;
+    v2 = array_normalize((-v0), v1)?;
+    Some(v2)
 }

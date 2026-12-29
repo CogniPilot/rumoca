@@ -117,6 +117,26 @@ fn render_only_index_helpers_used_by_the_procedures() {
 }
 
 #[test]
+fn a_row_traversal_checks_both_indices_without_forming_a_slice_for_each_column() {
+    let model = flat(
+        "function transform
+           input Real a[:,:]; input Integer row; output Real result;
+         algorithm
+           result := 0.0;
+           for j in 1:size(a,2) loop
+             result := result + a[row,j];
+           end for;
+         end transform;
+         model Probe input Real a[2,3]; Real result = transform(a,2); end Probe;",
+    );
+    let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
+    let code = render_library_functions(&model, &[("transform", "test")], &[], template).unwrap();
+    assert!(code.contains("element(v1, d0)?"), "{code}");
+    assert!(code.contains(", d1)? * d0"), "{code}");
+    assert!(!code.contains("fn column("));
+}
+
+#[test]
 fn a_non_contiguous_row_cannot_be_passed_as_a_whole_column() {
     let model = flat(
         "function first

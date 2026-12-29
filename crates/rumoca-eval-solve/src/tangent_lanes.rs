@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use rumoca_ir_solve::{ColoredTangentPlan, TangentLaneProgram, TornTangentPlan};
 
+use crate::linalg::residual_entry;
 use crate::{
     EvalSolveError, OutputCursor, PreparedRowEval, RowEvalContext, RowEvalScratch,
     RowInputRequirements, SimulationRuntimeState, eval_row_prepared_maybe_fast,
@@ -269,7 +270,7 @@ impl TornTangentEvaluator {
                 return Ok(None);
             }
             for lane in 0..tears {
-                let value = -tangent(lane) / coefficient;
+                let value = residual_entry(tangent(lane), coefficient);
                 seed[step.target * lanes + lane] = value;
                 recovered[lane * steps.len() + index] = value;
             }
@@ -346,7 +347,7 @@ impl TornTangentEvaluator {
                 fresh
                     .then(|| direction(seed, step.source.program, out))
                     .transpose()?;
-                let value = -out[step.source.output] / coefficients[index];
+                let value = residual_entry(out[step.source.output], coefficients[index]);
                 seed[step.target] = value;
                 recovered[column * steps.len() + index] = value;
             }

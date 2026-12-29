@@ -26,6 +26,26 @@ fn column_major_storage_and_row_input_have_the_same_coordinates() {
     assert_eq!(a.as_slice(), &[1., 4., 2., 5., 3., 6.]);
     assert_eq!(a.column(1), &[2., 5.]);
     assert_eq!(a.row(1).collect::<Vec<_>>(), [4., 5., 6.]);
+    assert_eq!(a.ordered_row_dot(1, &[0., 1., 0.]), Some(5.));
+    assert_eq!(a.ordered_row_dot(2, &[0., 1., 0.]), None);
+    assert_eq!(a.ordered_row_dot(usize::MAX, &[0., 1., 0.]), None);
+    assert_eq!(a.ordered_row_dot(1, &[0., 1.]), None);
+    assert_eq!(a.ordered_row_dot(1, &[0.; 4]), None);
+}
+
+#[test]
+fn ordered_row_dot_preserves_the_empty_sum_and_the_sign_of_zero() {
+    let empty = DenseMatrix::zeros(2, 0);
+    assert_eq!(
+        empty.ordered_row_dot(1, &[]).unwrap().to_bits(),
+        (-0.0f64).to_bits()
+    );
+    assert_eq!(empty.ordered_row_dot(2, &[]), None);
+    let negative = DenseMatrix::filled(2, 3, -0.0);
+    assert_eq!(
+        negative.ordered_row_dot(0, &[1.; 3]).unwrap().to_bits(),
+        (-0.0f64).to_bits()
+    );
 }
 
 #[test]

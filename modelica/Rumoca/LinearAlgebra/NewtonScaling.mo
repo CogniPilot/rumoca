@@ -10,16 +10,36 @@ package NewtonScaling "Row and variable scaling for Newton systems"
     result := if scale > 0.0 and T.finite(scale) then scale else 1.0;
   end effective;
 
+protected
+  function coordinateScale "Positive finite scale at a coordinate's origin"
+    input Real nominal;
+    input Real value;
+    output Real scale;
+  algorithm
+    scale := effective(nominal);
+    if T.finite(value) then
+      scale := max(scale,abs(value));
+    end if;
+  end coordinateScale;
+
+  function effectiveTolerance "Absolute threshold for a positive finite scale"
+    input Real tol;
+    input Real scale;
+    output Real limit;
+  algorithm
+    limit := abs(tol)*scale;
+    limit := if T.finite(limit) then max(limit,2.2250738585072014e-308)
+             else 1.7976931348623157e308;
+  end effectiveTolerance;
+
+public
   function coordinate "Include a coordinate at its nominal or current magnitude"
     input Real nominal;
     input Real value;
     input Real previous = 0.0;
     output Real largest;
   algorithm
-    largest := max(previous,effective(nominal));
-    if T.finite(value) then
-      largest := max(largest,abs(value));
-    end if;
+    largest := max(previous,coordinateScale(nominal,value));
   end coordinate;
 
   function tolerance "Absolute threshold clipped to the positive normal range"
@@ -27,9 +47,7 @@ package NewtonScaling "Row and variable scaling for Newton systems"
     input Real scale;
     output Real limit;
   algorithm
-    limit := abs(tol)*effective(scale);
-    limit := if T.finite(limit) then max(limit,2.2250738585072014e-308)
-             else 1.7976931348623157e308;
+    limit := effectiveTolerance(tol,effective(scale));
   end tolerance;
 
   function withinLimit "Check a component against a finite absolute limit"
@@ -48,6 +66,26 @@ package NewtonScaling "Row and variable scaling for Newton systems"
   algorithm
     accepted := withinLimit(value,tolerance(tol,scale));
   end accepts;
+
+  function acceptsCorrection "Check a displacement at the scale of its origin"
+    input Real correction;
+    input Real nominal;
+    input Real origin;
+    input Real tol;
+    output Boolean accepted;
+  algorithm
+    accepted := withinLimit(correction,effectiveTolerance(tol,coordinateScale(nominal,origin)));
+  end acceptsCorrection;
+
+  function agreesWithOrigin "Check the actual displacement after a causal sweep"
+    input Real candidate;
+    input Real nominal;
+    input Real origin;
+    input Real tol;
+    output Boolean accepted;
+  algorithm
+    accepted := acceptsCorrection(candidate-origin,nominal,origin,tol);
+  end agreesWithOrigin;
 
   function assess "Test the scaled stopping criterion and the correction floor together"
     input Real values[:];
@@ -101,7 +139,7 @@ package NewtonScaling "Row and variable scaling for Newton systems"
     value := T.normalize(T.scaleEntry(coefficient,effective(columnScale)),effective(rowScale));
   end condition;
 
-  function residualEntry "Right-hand side at an effective row scale"
+  function residualEntry "Solve scale*delta + residual = 0 for a nonzero scale or pivot"
     input Real residual;
     input Real scale;
     output Real rhs;

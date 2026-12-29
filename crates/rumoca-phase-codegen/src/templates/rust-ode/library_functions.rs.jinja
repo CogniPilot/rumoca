@@ -55,7 +55,14 @@ v{{ slot }}
 {%- if indices %}
 {%- set indexing.element = true -%}
 {%- set shape = f.slots[slot].shape -%}
-{%- if indices|length == 2 -%}
+{#- A scalar row parameter stays fixed as the column binder advances.
+    Use the checked linear offset for this strided access. A bounded
+    column remains useful when the row varies within the column. -#}
+{%- set across = indices|length == 2
+    and indices[0].op.kind == "Read" and not indices[0].op.indices
+    and f.slots[indices[0].op.slot].role == "Input"
+    and indices[1].op.kind == "Read" and f.slots[indices[1].op.slot].role == "Binder" -%}
+{%- if indices|length == 2 and not across -%}
 [{{ column_range(shape, indices[1], f, functions) }}][element({{ expr(indices[0], f, functions) }}, {{ length(shape[0]) }})?]
 {%- else -%}
 [{% for arg in indices %}{% if not loop.first %} + {% endif %}element({{ expr(arg, f, functions) }}, {{ length(shape[loop.index0]) }})?{% for axis in shape[:loop.index0] %} * {{ length(axis) }}{% endfor %}{% endfor %}]

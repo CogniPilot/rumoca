@@ -99,6 +99,17 @@ impl DenseMatrix {
             .map(move |column| column[row])
     }
 
+    /// Reduce one row in increasing column order, without allocating a vector.
+    /// A malformed direction cannot certify a partial product.
+    #[inline]
+    pub fn ordered_row_dot(&self, row: usize, vector: &[f64]) -> Option<f64> {
+        if row >= self.rows {
+            return None;
+        }
+        let index = i64::try_from(row.checked_add(1)?).ok()?;
+        arrays::array_ordered_row_dot(self.shape(), &self.values, vector, index)
+    }
+
     pub fn mul_vector(&self, vector: &[f64]) -> Vec<f64> {
         let mut result = vec![0.0; self.rows];
         arrays::array_multiply(self.shape(), &self.values, vector, &mut result)
@@ -143,6 +154,12 @@ pub(crate) fn qr_pivots(mut matrix: DenseMatrix) -> Vec<f64> {
 #[inline]
 pub fn normalize(value: f64, divisor: f64) -> f64 {
     arrays::array_normalize(value, divisor).expect("scalar normalization")
+}
+
+/// Solve a scalar linearized residual with a known nonzero coefficient.
+#[inline]
+pub fn residual_entry(residual: f64, coefficient: f64) -> f64 {
+    arrays::array_residual_entry(residual, coefficient).expect("scalar residual entry")
 }
 
 /// One elimination step for both contiguous columns and sparse scatter.

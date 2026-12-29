@@ -58,17 +58,22 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
 
   function checkProducts
     import C = Rumoca.LinearAlgebra.ColumnOperations;
+    import N = Rumoca.LinearAlgebra.NewtonScaling;
     input Real x;
     output Boolean ok;
   protected
     Real a[10] = {1e16,1.0,-1e16,1.0,-1e16,1.0,1e16,1.0,5.0,7.0};
     Real b[10] = fill(1.0,10);
+    Real matrix[2,3] = [x,1,-1;1e16,1,-1e16];
     Real vector[3];
   algorithm
     vector := C.multiply([x,1; -1,0; 0,1],{3,1});
     vector := C.subtractMultiple(vector,1.0,{1,-1,1});
     vector := C.normalized(vector,x);
     ok := C.dotFrom(a,b,1) == 16.0 and C.dotFrom(a,b,9) == 12.0
+       and C.orderedRowDot(matrix,{3,2,1},1) == 7.0
+       and C.orderedRowDot(matrix,{1,1,1},2) == 0.0
+       and N.residualEntry(3,-x) == 1.5
        and C.dotFrom(a,b,11) == 0.0 and C.normFrom({x,3,4},2) == 5
        and max(abs(vector-{3,-1,0})) < 1e-12;
   end checkProducts;

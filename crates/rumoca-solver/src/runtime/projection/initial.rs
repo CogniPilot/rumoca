@@ -1,3 +1,5 @@
+use rumoca_eval_solve::linalg::residual_entry;
+
 use super::*;
 
 pub(crate) fn project_initial_variables_with_plan<M: AlgebraicProjectionModel>(
@@ -855,7 +857,7 @@ fn relax_initial_block_from_row_targets<M: AlgebraicProjectionModel>(
         if !derivative.is_finite() || derivative.abs() <= 1.0e-15 {
             continue;
         }
-        let delta = -residual_value / derivative;
+        let delta = residual_entry(residual_value, derivative);
         let variable_tol = scaled_tolerance(ctx.tol, ctx.variable_scales[column]);
         if !delta.is_finite() || delta.abs() <= variable_tol {
             continue;
