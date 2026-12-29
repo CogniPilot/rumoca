@@ -14,6 +14,9 @@ __device__ __forceinline__ int originBody(int column) {
     return column>=treeDofs ? bodies : 0;
 }
 constexpr int geometries={{ tree_geometries }};
+{% if pair_launch.prefetch_pairs|default(false) and not tree_box|default(false) %}
+{{ fail("CUDA pair prefetch needs a checked scene table") }}
+{% endif %}
 {% if tree_box|default(false) %}
 constexpr int boxId=geometries+1;
 constexpr int pairs={{ tree_pairs }}+boxId;
@@ -23,10 +26,17 @@ static_assert(boxId<=255);
 {% endif %}
 {% set begin = solve.layout.bindings["sceneTable"].P.index %}
 {% set values = solve_blocks.lanes.starts.p[begin:begin+3*(tree_pairs+tree_geometries+1)] %}
+{% if pair_launch.prefetch_pairs|default(false) %}
+static __device__ const unsigned sceneTable[pairs]={
+{% for row in cuda_packed_pairs(tree_pairs+tree_geometries+1, values) %}
+    {{ row }}u,
+{% endfor %}
+{% else %}
 __device__ __constant__ ushort3 sceneTable[pairs]={
 {% for row in values|batch(3) %}
     { {{ row[0]|int }}, {{ row[1]|int }}, {{ row[2]|int }} },
 {% endfor %}
+{% endif %}
 };
 {% else %}
 constexpr int pairs={{ tree_pairs }};

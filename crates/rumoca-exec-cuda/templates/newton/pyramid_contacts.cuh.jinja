@@ -122,13 +122,24 @@ template<int capacity>
 __device__ __forceinline__ int scanPairs(Manifold<capacity>& m,int lane,bool regularize) {
     int count=0,hits=0;
     bool ok=true;
+{% if pair_launch.prefetch_pairs|default(false) %}
+    unsigned next=lane<pairs ? __ldg(sceneTable+lane) : 0;
+{% endif %}
     for(int base=1;base<=pairs;base+=32) {
         const int64_t id=base+lane;
+{% if pair_launch.prefetch_pairs|default(false) %}
+        const unsigned item=next;
+        next=(id+32<=pairs) ? __ldg(sceneTable+id-1+32) : 0;
+{% endif %}
         unsigned ticket=0;
         if(id<=pairs) {
 {% if tree_box|default(false) %}
+{% if pair_launch.prefetch_pairs|default(false) %}
+            const unsigned pair[]={item&255u,(item>>8)&255u};
+{% else %}
             const auto item=sceneTable[id-1];
             const unsigned pair[]={item.x,item.y};
+{% endif %}
             constexpr unsigned last=boxId;
 {% else %}
             const auto pair=apply<2,RMC_PYRAMID_PAIRDATA>(&id);

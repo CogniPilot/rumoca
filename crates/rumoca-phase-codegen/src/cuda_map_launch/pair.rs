@@ -46,6 +46,12 @@ pub struct CudaPairLaunch {
     /// wider than a warp, tiling also folds adjacent equal supports in the
     /// transpose product. Zero keeps fixed strides and fixed vector owners.
     pub triangle_rows: u32,
+    /// Load the tile mapping once per lane before the Newton iterations.
+    pub preload_triangle: bool,
+    /// Leading width for single-contact updates. Zero reuses the group layout.
+    pub singleton_panel: u32,
+    /// Pack scene pairs into words and read the next batch during the current one.
+    pub prefetch_pairs: bool,
     pub mass_product: MassProduct,
     /// Number of contact groups to retain in shared memory for repeated
     /// Jacobian products. Zero reads all groups from the exchange buffer.
@@ -79,6 +85,9 @@ impl Default for CudaPairLaunch {
             pivot_unroll: 2,
             max_peeled_rows: 3,
             triangle_rows: 0,
+            preload_triangle: false,
+            singleton_panel: 0,
+            prefetch_pairs: false,
             mass_product: MassProduct::Packed,
             jacobian_groups: 0,
             jacobian_store_width: 1,
@@ -120,6 +129,24 @@ impl CudaPairLaunch {
         if self.uniform_control && self.workers_per_world[1] != 32 {
             return Err(CodegenError::template(
                 "CUDA warp-wide control requires a full cooperative consumer",
+            ));
+        }
+        if self.prefetch_pairs && self.workers_per_world[0] != 32 {
+            return Err(CodegenError::template(
+                "CUDA pair prefetch requires a cooperative producer",
+            ));
+        }
+        if self.preload_triangle && self.triangle_rows == 0 {
+            return Err(CodegenError::template(
+                "CUDA tile preloading requires a triangular tile map",
+            ));
+        }
+        if self.singleton_panel > 32
+            || ((self.preload_triangle || self.singleton_panel != 0)
+                && self.workers_per_world[1] != 32)
+        {
+            return Err(CodegenError::template(
+                "CUDA Hessian panels require a cooperative consumer and at most 32 columns",
             ));
         }
         if self.jacobian_groups > 32 {
@@ -203,6 +230,79 @@ pub(crate) fn triangle_tiles(side: u32, max_rows: u32) -> Result<Value, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn panels_and_prefetch_require_their_cooperative_owners() {
+        for workers in [[1, 1], [32, 1], [1, 32], [32, 32]] {
+            let mut plan = CudaPairLaunch {
+                workers_per_world: workers,
+                prefetch_pairs: true,
+                ..Default::default()
+            };
+            assert_eq!(plan.validate().is_ok(), workers[0] == 32);
+            plan.prefetch_pairs = false;
+            plan.preload_triangle = true;
+            assert!(plan.validate().is_err());
+            plan.triangle_rows = 3;
+            assert_eq!(plan.validate().is_ok(), workers[1] == 32);
+            plan.preload_triangle = false;
+            plan.singleton_panel = 32;
+            assert_eq!(plan.validate().is_ok(), workers[1] == 32);
+            plan.singleton_panel = 33;
+            assert!(plan.validate().is_err());
+        }
+    }
+
+    // Check every partial support. Columns are sorted and distinct, so a
+    // bijection on lower coordinates also proves write ownership in H.
+    fn check_panel(cut: usize, count: usize) {
+        let span = (2 * cut).saturating_sub(32).max(cut.div_ceil(2));
+        let mut writes = [[0u8; 32]; 32];
+        for lane in 0..32 {
+            let (col, skip) = if lane < cut {
+                (lane, 0)
+            } else {
+                (lane - cut, span)
+            };
+            let first = col + skip;
+            let end = count.min(cut).min(first + span);
+            for row in writes.iter_mut().take(end).skip(first) {
+                row[col] += 1;
+            }
+            for row in writes.iter_mut().take(count).skip(lane.max(cut)) {
+                row[lane] += 1;
+            }
+        }
+        for (row, cells) in writes.iter().enumerate() {
+            for (col, &owners) in cells.iter().enumerate() {
+                assert_eq!(owners, u8::from(row < count && col <= row));
+            }
+        }
+    }
+
+    #[test]
+    fn singleton_panels_cover_exactly_the_lower_triangle() {
+        for cut in 1..=32 {
+            for count in 0..=32 {
+                check_panel(cut, count);
+            }
+        }
+    }
+
+    #[test]
+    fn prefetch_reads_exactly_the_published_pair_indices() {
+        for count in (1usize..=65).chain([127, 128, 129, 32766, 32767]) {
+            for lane in 0..32 {
+                let mut next = (lane < count).then_some(lane);
+                for base in (1..=count).step_by(32) {
+                    let id = base + lane;
+                    assert_eq!(next, (id <= count).then_some(id - 1));
+                    next = (id + 32 <= count).then_some(id + 31);
+                }
+                assert!(next.is_none());
+            }
+        }
+    }
+
     #[test]
     fn warp_control_requires_a_cooperative_consumer() {
         for workers in [[1, 1], [32, 1], [1, 32], [32, 32]] {

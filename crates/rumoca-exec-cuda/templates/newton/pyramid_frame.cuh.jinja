@@ -6,6 +6,11 @@ namespace rumoca_pyramid {
 {% set parallel_box = tree_box|default(false) and reverse_plan.parallel_directions %}
 {% set contact_capacity = fields[5].value_type.scalar_count - pair_inputs[3][0] if parallel_box else 0 %}
 {% set overlay_contacts = parallel_box and 0 < contact_capacity and contact_capacity <= 64 %}
+{% set stage_branch = reverse_plan.stage_branch|default(false) %}
+{% set local_body = reverse_plan.local_body_loads|default(false) %}
+{% if local_body and not overlay_contacts %}
+{{ fail("Lane-local body loads require a checked contact subtotal workspace") }}
+{% endif %}
 // One slot per contact in the current warp-sized batch. A body reads its
 // two incidence lists in contact order, so no unordered float atomics enter
 // the pullback, including when both ends belong to the same body.
@@ -32,6 +37,12 @@ struct ContactWorkspace {
 {% endif %}
 };
 struct ReverseTree {
+{% if stage_branch %}
+    // All lanes keep a route. Only hinge owners read or write direction columns.
+    static_assert(allBodies<=32, "one branch owner per lane");
+    volatile unsigned route[32];
+    volatile float flow[5][32];
+{% endif %}
     float state[allBodies][34];
     unsigned children[allBodies],ancestry[allBodies+1];
     float axis[n][3];
@@ -227,8 +238,22 @@ __device__ __forceinline__ Vector<18> pointMotion(const ReverseTree& tree,
         if constexpr(roots>1) {
             const int offset=i>=treeDofs ? i-treeDofs : i;
             if(offset<3) {
+{% if reverse_plan.coalesce_translations|default(false) %}
+                // These columns share one owner. Visit only present bits
+                // in the same order as the next set bit in the outer loop.
+                const int base=i-offset;
+                const unsigned active=unsigned(bits>>base)&7u;
+                #pragma unroll
+                for(int j=0;j<3;++j) if(active&(1u<<j)) {
+                    #pragma unroll
+                    for(int k=0;k<3;++k)
+                        velocity.v[3*k+j]=inc(sign,tree.directions[base+j][k],velocity[3*k+j]);
+                }
+                bits&=~(7ull<<base);
+{% else %}
                 for(int k=0;k<3;++k) velocity.v[3*k+offset]=inc(sign,tree.directions[i][k],velocity[3*k+offset]);
                 bits&=bits-1;
+{% endif %}
                 continue;
             }
         }

@@ -220,6 +220,35 @@ Check the generated register count and the measured time. Reuse can help
 a long solve and cost more on a short solve. Include both batch sizes when
 you need one target to serve both, then verify on separate inputs.
 
+### Select where contact data lives
+
+A cooperative producer can set `prefetch_pairs = true` in
+`[cuda_maps.pair]` when the graph provides an ordered scene table.
+The compiler checks every row before packing two 8-bit shape indices and
+a 16-bit source index. Each lane fetches its next row while processing
+the current one. This changes the storage and leaves contact order intact.
+
+For a cooperative consumer, `preload_triangle = true` reads the lane
+assignments once before the solver loop. This requires nonzero
+`triangle_rows`. With `singleton_panel`, a group with a single contact
+can use a separate distribution of its triangle across lanes. Zero
+disables the alternative. A positive value sets the first panel width
+in columns, up to the smaller of the support width and 32.
+
+The reverse pass has three independent placement choices in
+`[cuda_maps.pullback]` on a warp-cooperative deployment.
+
+| Setting | Effect |
+|---|---|
+| `stage_branch` | Share branch information and direction values between lanes. |
+| `local_body_loads` | Keep each body's covector in its owning lane. Requires `parallel_directions`. |
+| `coalesce_translations` | Process adjacent active translation columns together for each root. |
+
+Time the whole update when changing placement. A saved load may cost
+registers or shared memory and reduce the number of resident blocks.
+The [compiled stage experiment](https://github.com/CogniPilot/rumoca/tree/main/examples/benchmarks/compute_identification/footprint)
+shows how to compare the predicted and measured effects offline.
+
 ### Estimate triangular work from generated bands
 
 The cooperative contact solver assigns each lower-triangle entry to one

@@ -39,6 +39,10 @@ struct Branch {
     }
 };
 
+{% set load_param = ",float* load" if local_body else "" %}
+{% set load_arg = ",load" if local_body else "" %}
+{% set body_load = "load" if local_body else "t.bar[lane]" %}
+{% set subtotal = "t.contact.subtotal[batch][lane]" if local_body else "totals[batch]" %}
 struct Direction: Branch {
     float components[5];
 
@@ -56,6 +60,10 @@ struct Direction: Branch {
                              const Step& z,const Dual& d,int lane) {
         unsigned ancestry;
         if(!discover(x.q,t.children,ancestry,lane)) return false;
+{% if stage_branch %}
+        // Strictly earlier parents and a 32-bit ancestry mask bound all fields to 0..31.
+        t.route[lane]=unsigned(parent)|(unsigned(depth)<<5)|(unsigned(height)<<10);
+{% endif %}
         const bool child=lane>0 && lane<bodies;
         if(child) {
             const int i=5+lane;
@@ -64,6 +72,10 @@ struct Direction: Branch {
             components[2]=x.v[i];
             components[3]=d.y[i];
             components[4]=sub(components[0],z.advanced[i]);
+{% if stage_branch %}
+            #pragma unroll
+            for(int j=0;j<5;++j) t.flow[j][lane]=components[j];
+{% endif %}
         }
         if(lane<allBodies) t.ancestry[1+lane]=lane>=bodies ? 1u<<lane : ancestry;
         for(int i=lane;i<n;i+=32) {
@@ -103,14 +115,14 @@ struct Direction: Branch {
         return true;
     }
 
-    __device__ __forceinline__ bool bodyBack(ReverseTree& t,const Sample& x,int lane) const {
+    __device__ __forceinline__ bool bodyBack(ReverseTree& t,const Sample& x,int lane{{ load_param }}) const {
         const int64_t id=lane+1;
         const auto body=apply<11,RMC_PYRAMID_BODYDATA>(&id,x.com);
         const auto y=apply<34,RMC_PYRAMID_BODYWORK>(t.state[lane],body.v);
         bool valid=true;
         #pragma unroll
         for(int k=0;k<34;++k) {
-            t.bar[lane][k]=y[k];
+            {{ body_load }}[k]=y[k];
             valid &= isfinite(y[k]);
         }
         return valid;
@@ -162,8 +174,10 @@ struct Direction: Branch {
         return isfinite(grad.u[lane-1]);
     }
 
-    __device__ __forceinline__ void raise(ReverseTree& t,float* residual,bool regularize,int lane) const {
+    __device__ __forceinline__ void raise(ReverseTree& t,float* residual,bool regularize,int lane{{ load_param }}) const {
+{% if not local_body %}
         float load[34];
+{% endif %}
         gather(t,lane,load);
         const bool orderedAxis=roots>1 || regularize;
         const auto y=apply<42,RMC_PYRAMID_JOINTWORK>(t.state[parent],t.state[lane],
@@ -179,15 +193,19 @@ struct Direction: Branch {
     }
 
     __device__ __forceinline__ void gather(ReverseTree& t,int lane,float* load) const {
+{% if not local_body %}
         #pragma unroll
         for(int k=0;k<34;++k) load[k]=t.bar[lane][k];
+{% endif %}
         collect(t.children[lane],load,t.bar,t.centrifugal);
     }
     __device__ __forceinline__ bool rootBack(ReverseTree& t,const Sample& x,const Step& z,
-                                      const Dual& d,Seed& previous,int lane) const {
+                                      const Dual& d,Seed& previous,int lane{{ load_param }}) const {
         const int column=lane ? treeDofs : 0;
         const int position=lane ? treeDofs+1 : 0;
+{% if not local_body %}
         float load[34];
+{% endif %}
         gather(t,lane,load);
 {% if tree_box|default(false) %}
         if(lane) {
@@ -216,10 +234,24 @@ struct Direction: Branch {
 template<class Source>
 __device__ __forceinline__ bool differentiate(ReverseTree& t,const Sample& x,const Source& e,const Step& z,
                                                const Dual& d,Gradient& grad,float tail,bool regularize,int lane) {
+{% if stage_branch %}
+    {
+        Direction descent;
+        if(!descent.sweep(t,x,z,d,lane)) return false;
+    }
+{% else %}
     Direction path;
     if(!path.sweep(t,x,z,d,lane)) return false;
+{% endif %}
 {% if overlay_contacts %}
     if(!contactsBack(t,e,regularize,lane)) return false;
+{% endif %}
+{% if stage_branch %}
+    Direction path;
+{% endif %}
+{% if local_body %}
+    float load[34];
+{% elif overlay_contacts %}
     // Read only the live 32-contact batches. Their subtotals must leave
     // the contact workspace before any lane publishes a body cotangent.
     const int contacts=hitCount(e);
@@ -234,30 +266,44 @@ __device__ __forceinline__ bool differentiate(ReverseTree& t,const Sample& x,con
     }
     __syncwarp();
 {% endif %}
-    bool ok=lane>=allBodies || path.bodyBack(t,x,lane);
+    bool ok=lane>=allBodies || path.bodyBack(t,x,lane{{ load_arg }});
     if(!__all_sync(mask,ok)) return false;
 {% if overlay_contacts %}
+{% if local_body %}
+    // No lane writes bar until all live contact batches have been consumed.
+    const int contacts=hitCount(e);
+{% endif %}
     // Retain the original body-first order and never add an empty batch.
     #pragma unroll
     for(int batch=0;batch<contactBatches;++batch) {
         if(lane<allBodies && batch*32<contacts) {
             #pragma unroll
-            for(int k=0;k<6;++k) t.bar[lane][k]=add(t.bar[lane][k],totals[batch][k]);
+            for(int k=0;k<6;++k) {{ body_load }}[k]=add({{ body_load }}[k],{{ subtotal }}[k]);
         }
     }
     __syncwarp();
 {% else %}
     if(!contactsBack(t,e,regularize,lane)) return false;
 {% endif %}
+{% if stage_branch %}
+    const unsigned saved=t.route[lane];
+    path.parent=saved&31u;
+    path.depth=(saved>>5)&31u;
+    path.height=saved>>10;
+    if(lane>0 && lane<bodies) {
+        #pragma unroll
+        for(int j=0;j<5;++j) path.components[j]=t.flow[j][lane];
+    }
+{% endif %}
     float residual[3]={};
     for(int level=path.height;sharedDecision(level>0);--level) {
         if(lane<bodies && path.depth==level)
-            path.raise(t,residual,regularize,lane);
+            path.raise(t,residual,regularize,lane{{ load_arg }});
         __syncwarp();
     }
     ok=path.driveBack(x,e,d,grad,residual,tail,regularize,lane);
     if(!__all_sync(mask,ok)) return false;
-    if(!lane || (roots>1 && lane==bodies)) ok=path.rootBack(t,x,z,d,grad.previous,lane);
+    if(!lane || (roots>1 && lane==bodies)) ok=path.rootBack(t,x,z,d,grad.previous,lane{{ load_arg }});
     __syncwarp();
     for(int k=lane;k<n;k+=32) ok &= isfinite(grad.previous.v[k]);
     for(int k=lane;k<positionCount;k+=32) ok &= isfinite(grad.previous.q[k]);

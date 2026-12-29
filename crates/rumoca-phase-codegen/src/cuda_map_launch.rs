@@ -3,8 +3,10 @@
 mod pair;
 mod panels;
 mod pullback;
+mod scene;
 pub(crate) use pair::triangle_tiles;
 pub(crate) use panels::mass_panels;
+pub(crate) use scene::packed_pairs;
 
 pub use pair::{BucketOrder, CudaPairLaunch, MassProduct};
 pub use pullback::{CudaPullback, CudaPullbackTiming};
@@ -13,6 +15,15 @@ use serde::Deserialize;
 use std::{collections::BTreeSet, num::NonZeroU32};
 
 use crate::CodegenError;
+
+// Scalar starts in the typed template view are canonical real literals.
+fn unsigned_start(value: &str, maximum: u32) -> Option<u32> {
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|v| (0.0..=f64::from(maximum)).contains(v) && v.fract() == 0.0)
+        .map(|v| v as u32)
+}
 
 /// Target manifest settings for device-resident CUDA Map stages.
 #[derive(Clone, Debug, Deserialize)]

@@ -289,8 +289,9 @@ struct Factors {
     }
 };
 {% endif %}
+{% set preload = pair_launch.preload_triangle|default(false) %}
 template<class E>
-__device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane{% if (tree_adjoint|default(false) or tree_box|default(false)) %},bool& stable{% endif %}) {
+__device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane{% if (tree_adjoint|default(false) or tree_box|default(false)) %},bool& stable{% endif %}{% if preload %},const TileJobs& tiles{% endif %}) {
     float cost=start(plan,s,e,warm,lane);
     gradient(s,e,lane);
     const int maxIterations=static_cast<int>(s.parameters[n-3]);
@@ -300,7 +301,7 @@ __device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E
         if(sharedDecision(reuse)) solve<Layout<E>,true>(lane);
         else {
             plan.restore(s,lane);
-            hessian(s,e,lane);
+            hessian(s,e,lane{% if preload %},tiles{% endif %});
             solve<Layout<E>,false>(lane);
         }
         matvec(plan,s,s.direction,s.product,lane);
@@ -373,9 +374,15 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
 {% endif %}
 {% if (tree_adjoint|default(false) or tree_box|default(false)) %}
     bool stable=false;
-    int steps=minimize(plan,s,e,warm,lane,stable);
+{% endif %}
+{% if preload %}
+    TileJobs tiles;
+    tiles.load(lane);
+{% endif %}
+{% if (tree_adjoint|default(false) or tree_box|default(false)) %}
+    int steps=minimize(plan,s,e,warm,lane,stable{% if preload %},tiles{% endif %});
 {% else %}
-    int steps=minimize(plan,s,e,warm,lane);
+    int steps=minimize(plan,s,e,warm,lane{% if preload %},tiles{% endif %});
 {% endif %}
 {% if pair_launch.uniform_control %}
     if(steps<0) return 1;
@@ -384,7 +391,7 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
     if(tape) {
         if(!stable) {
             plan.restore(s,lane);
-            hessian(s,e,lane);
+            hessian(s,e,lane{% if preload %},tiles{% endif %});
             solve<Layout<E>,false>(lane);
         }
         for(int j=lane;j<packed;j+=32) tape->h[j]=s.factor[j];

@@ -24,6 +24,12 @@ pub struct CudaPullback {
     pub separate_contacts: bool,
     /// Distribute independent local tangent columns over the cooperative group.
     pub parallel_directions: bool,
+    /// Place live per-lane branch metadata and direction values in shared memory.
+    pub stage_branch: bool,
+    /// Hold each body's covector in its lane until its children are consumed.
+    pub local_body_loads: bool,
+    /// Process each root's adjacent active translation columns in one iteration.
+    pub coalesce_translations: bool,
     /// One device and workload per deployment. Match the batch exactly.
     pub timings: Vec<CudaPullbackTiming>,
 }
@@ -45,11 +51,18 @@ impl CudaPullback {
                 "CUDA pullback residency requires a joined span and at most 32 blocks per SM",
             ));
         }
+        if self.local_body_loads && !self.parallel_directions {
+            return Err(CodegenError::template(
+                "CUDA lane-local body loads require parallel contact directions",
+            ));
+        }
         if self.max_span == 0
             && !self.include_split
             && self.timings.is_empty()
             && !self.separate_contacts
             && !self.parallel_directions
+            && !self.stage_branch
+            && !self.coalesce_translations
         {
             return Ok(());
         }
@@ -95,6 +108,9 @@ mod tests {
                 max_blocks_per_sm: 0,
                 separate_contacts: true,
                 parallel_directions: false,
+                stage_branch: false,
+                local_body_loads: false,
+                coalesce_translations: false,
                 timings: timings
                     .iter()
                     .map(|&(worlds, span, duration_ns)| CudaPullbackTiming {
@@ -118,6 +134,28 @@ mod tests {
         let mut config = CudaMapLaunch::default();
         config.pullback.include_split = true;
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn reverse_storage_requires_warp_ownership_and_contact_subtotals() {
+        let mut config = CudaMapLaunch::default();
+        config.pullback.stage_branch = true;
+        assert!(config.validate().is_err());
+
+        let mut config = launch(&[]);
+        config.pullback.stage_branch = true;
+        assert!(config.validate().is_ok());
+        config.pullback.local_body_loads = true;
+        assert!(config.validate().is_err());
+        config.pullback.parallel_directions = true;
+        assert!(config.validate().is_ok());
+        config.pullback.stage_branch = false;
+        assert!(config.validate().is_ok());
+        config.pullback.coalesce_translations = true;
+        assert!(config.validate().is_ok());
+        let mut scalar = CudaMapLaunch::default();
+        scalar.pullback.coalesce_translations = true;
+        assert!(scalar.validate().is_err());
     }
 
     #[test]

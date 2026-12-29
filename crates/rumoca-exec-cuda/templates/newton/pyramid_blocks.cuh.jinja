@@ -267,18 +267,32 @@ __device__ __forceinline__ float gradient(Layout<E>& s,const E& e,int lane) {
 // Each (k,l) cell has a single writer across the group. The addition to
 // the old Hessian is outside its ordered reduction, including singleton groups.
 {% set side = fields[4].value_type.dimensions[-1] %}
+{% set preload = pair_launch.preload_triangle|default(false) %}
+{% set panel = pair_launch.singleton_panel|default(0) %}
+{% if panel > side or (preload and not pair_launch.triangle_rows) %}
+{{ fail("A singleton panel must fit the support and preloading needs a tile map") }}
+{% endif %}
 extern "C" {
 __device__ __constant__ unsigned {{ model_name }}_triangle_side = {{ side }}u;
 }
 {% if pair_launch.triangle_rows %}
 {% set tiles = cuda_triangle_tiles(side,pair_launch.triangle_rows) %}
-static __device__ __constant__ unsigned tileMap[{{ tiles|length }}][32] = {
+static __device__ {% if not preload %}__constant__ {% endif %}unsigned tileMap[{{ tiles|length }}][32] = {
     {% for tile in tiles %}{ {{ tile.lanes|join(", ") }} },
     {% endfor %}
 };
+{% if preload %}
+struct TileJobs {
+    unsigned slots[{{ tiles|length }}];
+    __device__ __forceinline__ void load(int lane) {
+        #pragma unroll
+        for(int i=0;i<{{ tiles|length }};++i) slots[i]=__ldg(tileMap[i]+lane);
+    }
+};
+{% endif %}
 {% endif %}
 
-template<int steps,int end,class E>
+template<{% if panel %}bool single,{% endif %}int steps,int end,class E>
 __device__ __forceinline__ void accumulateBand(Layout<E>& s,const E& e,int base,
                                      int g,unsigned group,int count,int l,int firstRow,int stride) {
     constexpr int width=Layout<E>::width;
@@ -286,7 +300,7 @@ __device__ __forceinline__ void accumulateBand(Layout<E>& s,const E& e,int base,
     if(firstRow<bound) {
         float sums[steps] = {};
         while(group) {
-            const int h = base+__ffs(group)-1;
+            const int h = {% if panel %}single ? g : {% endif %}base+__ffs(group)-1;
             group &= group-1;
             const auto* j=s.axisAt(e,3*h);
             const auto* w=s.sums[h-base];
@@ -298,6 +312,9 @@ __device__ __forceinline__ void accumulateBand(Layout<E>& s,const E& e,int base,
                 if(k<bound) sums[t]=point<RMC_PYRAMID_RANKUPDATE,1>(
                     j[k],j[width+k],j[2*width+k],c[0],c[1],c[2],sums[t])[0];
             }
+{% if panel %}
+            if constexpr(single) break;
+{% endif %}
         }
         const int col=e.slot4[g*width+l]-1;
         #pragma unroll
@@ -312,18 +329,36 @@ __device__ __forceinline__ void accumulateBand(Layout<E>& s,const E& e,int base,
     }
 }
 
-template<class E>
+template<{% if panel %}bool single,{% endif %}class E>
 __device__ __forceinline__ void block(Layout<E>& s,const E& e,int base,
-                                     unsigned group,int lane) {
+                                     unsigned group,int lane{% if preload %},const TileJobs& tiles{% endif %}) {
     const int g=base+__ffs(group)-1;
     const int count=__popcll(s.maskAt(e,g));
     constexpr int width=Layout<E>::width;
+{% if panel %}
+    if constexpr(single) {
+        constexpr int middle={{ panel }};
+        constexpr int span=2*middle-32>(middle+1)/2 ? 2*middle-32 : (middle+1)/2;
+        static_assert(middle>=1 && middle<=width && width<=32);
+        // The first middle lanes own the head of each lower column.
+        // At most 32-middle columns need a second lane, and no column
+        // exceeds twice the span. The tail starts at row middle.
+        const int l=lane<middle ? lane : lane-middle;
+        const int k=l+(lane<middle ? 0 : span);
+        accumulateBand<true,span,middle>(s,e,base,g,group,count,l,k,1);
+{% if panel < side %}
+        if(count>middle) {
+            accumulateBand<true,width-middle,width>(s,e,base,g,group,count,lane,max(lane,middle),1);
+        }
+{% endif %}
+    } else {
+{% endif %}
     {% if pair_launch.triangle_rows %}
     static_assert(width=={{ side }});
     {% for tile in tiles %}
     if(count>{{ tile.begin }}) {
-        const unsigned job=tileMap[{{ loop.index0 }}][lane];
-        accumulateBand<{{ tile.rows }},{{ tile.end }}>(s,e,base,g,group,count,
+        const unsigned job={% if preload %}tiles.slots[{{ loop.index0 }}]{% else %}tileMap[{{ loop.index0 }}][lane]{% endif %};
+        accumulateBand<{% if panel %}single,{% endif %}{{ tile.rows }},{{ tile.end }}>(s,e,base,g,group,count,
             job&255,(job>>8)&255,job>>16);
     }
     {% endfor %}
@@ -333,12 +368,15 @@ __device__ __forceinline__ void block(Layout<E>& s,const E& e,int base,
     const int partition=lane/width;
     const int column=lane%width;
     if(partition<rows)
-        accumulateBand<steps,width>(s,e,base,g,group,count,column,column+partition,rows);
+        accumulateBand<{% if panel %}single,{% endif %}steps,width>(s,e,base,g,group,count,column,column+partition,rows);
     {% endif %}
+{% if panel %}
+    }
+{% endif %}
     __syncwarp();
 }
 template<class E>
-__device__ __forceinline__ void hessian(Layout<E>& s,const E& e,int lane) {
+__device__ __forceinline__ void hessian(Layout<E>& s,const E& e,int lane{% if preload %},const TileJobs& tiles{% endif %}) {
 
     // Leading hinge limits arrive in DOF order with one distinct diagonal per entry.
     for(int g=lane;g<s.limits;g+=32) {
@@ -366,7 +404,14 @@ __device__ __forceinline__ void hessian(Layout<E>& s,const E& e,int lane) {
             unsigned pending=__ballot_sync(mask,live);
             while(sharedDecision(pending!=0)) {
                 const unsigned next=__shfl_sync(mask,matches,__ffs(pending)-1);
-                block(s,e,base,next&pending,lane);
+{% if panel %}
+                // On the second pass matches contains exactly one bit,
+                // that of the still-pending lane selected above.
+                if(pass) block<true>(s,e,base,next&pending,lane{% if preload %},tiles{% endif %});
+                else block<false>(s,e,base,next&pending,lane{% if preload %},tiles{% endif %});
+{% else %}
+                block(s,e,base,next&pending,lane{% if preload %},tiles{% endif %});
+{% endif %}
                 pending &= ~next;
             }
         }

@@ -12,6 +12,9 @@ warp_scratch_bytes = 4096
 [cuda_maps.pullback]
 separate_contacts = true
 parallel_directions = true
+coalesce_translations = true
+local_body_loads = true
+stage_branch = true
 max_span = 4
 include_split = true
 
@@ -25,8 +28,11 @@ max_peeled_rows = 9
 min_blocks_per_sm = [12, 0]
 pivot_band = 8
 pivot_unroll = 2
+prefetch_pairs = true
+preload_triangle = true
 producer_pivots = [32, 2]
 queue_batches = 0
+singleton_panel = 22
 threads = [32, 32]
 triangle_rows = 3
 uniform_control = true

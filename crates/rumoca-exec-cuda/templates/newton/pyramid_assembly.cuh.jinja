@@ -200,9 +200,15 @@ __device__ __forceinline__ int constraints(Tree<E>& t,E& e,const float* v,const 
         if(c<contacts) {
             const int64_t index=t.manifold.points[c].pair>>16;
 {% if tree_box|default(false) %}
+{% if pair_launch.prefetch_pairs|default(false) %}
+            const unsigned pair=__ldg(sceneTable+index-1);
+            const int64_t source=pair>>16;
+            const bool plane=(pair&255u)==0;
+{% else %}
             const auto pair=sceneTable[index-1];
             const int64_t source=pair.z;
             const bool plane=pair.x==0;
+{% endif %}
             const auto data=apply<2,RMC_PYRAMID_SCENEMATERIAL>(&source,&plane,friction);
 {% else %}
             const auto data=apply<2,RMC_PYRAMID_CONTACTDATA>(&index,friction);

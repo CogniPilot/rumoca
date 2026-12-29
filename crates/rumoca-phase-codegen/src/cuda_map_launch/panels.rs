@@ -123,13 +123,10 @@ pub(crate) fn mass_panels(
     {
         return Err(invalid());
     }
-    // Starts in the typed template view are canonical real literals.
     let parents = values
         .iter()
         .map(|x| {
-            x.parse::<f64>()
-                .ok()
-                .filter(|v| (0.0..=32.0).contains(v) && v.fract() == 0.0)
+            super::unsigned_start(x, 32)
                 .map(|v| v as usize)
                 .ok_or_else(invalid)
         })
