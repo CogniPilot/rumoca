@@ -185,7 +185,7 @@ fn register_call_body<'dae>(
         .call_site(owner)
         .ok_or(solve::SolveProgramConstructionError::UnknownCallOwner { provenance })?;
     Ok(RegisteredCall {
-        callee: body.callee(owner, scalar_storable),
+        callee: body.callee(view, owner, scalar_storable),
         site,
     })
 }
@@ -377,10 +377,16 @@ impl<'dae> OwnerBody<'_, 'dae> {
 
     pub(super) fn callee(
         &self,
+        view: dae::DaeView<'dae>,
         owner: solve::SolvePureCallOwnerId,
         scalar_storable: bool,
     ) -> CalleeInterface<'dae> {
         CalleeInterface {
+            index_checks: if self.interface.runtime_inputs.is_empty() {
+                assertion_statements::parameter_checks(view, self.function, &self.callees)
+            } else {
+                None
+            },
             owner,
             result_layout: self.interface.result_layout.clone(),
             result_leaf_count: self.carried.value_leaf_count(),

@@ -136,7 +136,7 @@ impl<'a, 'dae> DaeFaults<'a, 'dae> {
 
     /// The class of the node's own operation, and the operands whose classes
     /// join into it.
-    fn own_class(
+    pub(super) fn own_class(
         self,
         id: dae::ExprId<'dae>,
         node: dae::ExpressionView<'dae>,

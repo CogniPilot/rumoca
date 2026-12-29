@@ -366,6 +366,7 @@ fn group_callee<'dae>(
     scalar_storable: bool,
 ) -> CalleeInterface<'dae> {
     CalleeInterface {
+        index_checks: Default::default(),
         carried: Default::default(),
         owner,
         result_layout: interface.result_layout.clone(),

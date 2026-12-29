@@ -335,6 +335,7 @@ impl<'dae> PureCallRegistry<'dae> {
         let registered = RegisteredCall {
             site,
             callee: CalleeInterface {
+                index_checks: Default::default(),
                 carried: Default::default(),
                 owner,
                 result_layout: std::sync::Arc::new(FunctionResultsLayout::scalar_expression(

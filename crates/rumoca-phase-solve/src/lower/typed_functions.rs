@@ -177,6 +177,9 @@ pub(crate) struct CalleeInterface<'dae> {
     /// only Integer values scalar row storage holds exactly and converts no
     /// Real to an Integer, derived once when the owner is registered.
     pub(crate) scalar_storable: bool,
+    /// Bounds on input formals that account for every possible index fault
+    /// in a straight-line helper, including the helpers it calls.
+    index_checks: assertion_statements::ParameterChecks<'dae>,
     /// Which result leaves the owner returns as assigned states (#686); empty
     /// for every owner that carries none.
     pub(crate) carried: std::sync::Arc<carried_states::CarriedStates<'dae>>,

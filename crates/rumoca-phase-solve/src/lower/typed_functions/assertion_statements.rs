@@ -2,7 +2,7 @@
 
 use super::total_conditionals;
 use super::*;
-use crate::lower::dae_faults::FaultMemo;
+use crate::lower::dae_faults::{DaeFaults, FaultMemo};
 
 /// The error-level predicates before a statement of one statement list. Their
 /// conjunction is built only when a statement that can fault needs it.
@@ -182,7 +182,8 @@ impl<'program, 'dae> ExpressionLowerer<'_, 'program, 'dae> {
         let checks = if gate.predicates.is_empty() {
             Vec::new()
         } else {
-            guardable_index_checks(self.view, &mut self.totality, rhs).unwrap_or_default()
+            guardable_index_checks(self.view, &mut self.totality, &self.callees, vec![rhs])
+                .unwrap_or_default()
         };
         if checks.is_empty() {
             self.function_definition_value(definition)?;
@@ -291,46 +292,101 @@ fn neutral_leaf<'program>(
     }
 }
 
-/// The scalar subscripts whose range checks are the only way evaluating `rhs`
-/// can fail, with the extent each one indexes. `None` when `rhs` can fail some
-/// other way (checked Integer arithmetic or conversion, a call, a slice) or
-/// inside a conditional arm, which this guard does not cover; such a
-/// right-hand side is evaluated as before.
+pub(super) type ParameterChecks<'dae> =
+    Option<std::sync::Arc<[(dae::FunctionParameterId<'dae>, u32)]>>;
+
+/// Project the checks of a straight-line body onto its input formals once,
+/// when its owner is registered. A local subscript has no value in a caller's
+/// frame. A conditional read need not execute, so it cannot justify skipping
+/// a call even after an assertion failed.
+pub(super) fn parameter_checks<'dae>(
+    view: dae::DaeView<'dae>,
+    function: dae::FunctionView<'dae>,
+    callees: &HashMap<dae::ExprId<'dae>, CalleeInterface<'dae>>,
+) -> ParameterChecks<'dae> {
+    if !function.parameters().any(|input| {
+        view.value_type(input.value_type()).is_some_and(|ty| {
+            ty.dimensions().is_empty() && ty.scalar_type() == dae::ScalarType::Integer
+        })
+    }) {
+        return None;
+    }
+    let mut roots: Vec<_> = function.result_values().rhs_iter().collect();
+    for statement in function.statements() {
+        match statement {
+            dae::FunctionStatementView::Assignment { definition } => roots.push(definition.rhs()),
+            dae::FunctionStatementView::AssignmentGroup { definitions } => {
+                roots.extend(definitions.rhs_iter());
+            }
+            _ => return None,
+        }
+    }
+    let checks = guardable_index_checks(view, &mut FaultMemo::new(), callees, roots)?;
+    let mut bounds = std::collections::BTreeMap::new();
+    for (index, extent) in checks {
+        let dae::ExpressionOperation::Coordinate(dae::CoordinateView::FunctionParameter(input)) =
+            view.expression(index)?.operation()
+        else {
+            return None;
+        };
+        if input.function() != function.id() {
+            return None;
+        }
+        // Every indexed axis starts at one. Its narrowest extent therefore
+        // covers all accesses made with the same formal.
+        let bound = bounds.entry(input).or_insert(extent);
+        *bound = (*bound).min(extent);
+    }
+    (!bounds.is_empty()).then(|| bounds.into_iter().collect())
+}
+
+/// Scalar subscripts whose range checks are the only way evaluation can fail.
+/// A call can contribute a check only when its owner supplies a complete
+/// proof and all arguments can be evaluated without fault or effect.
 fn guardable_index_checks<'dae>(
     view: dae::DaeView<'dae>,
     totality: &mut FaultMemo<'dae>,
-    rhs: dae::ExprId<'dae>,
+    callees: &HashMap<dae::ExprId<'dae>, CalleeInterface<'dae>>,
+    mut pending: Vec<dae::ExprId<'dae>>,
 ) -> Option<Vec<(dae::ExprId<'dae>, u32)>> {
     let mut checks = Vec::new();
-    let mut pending = vec![rhs];
     let mut seen = std::collections::HashSet::new();
     while let Some(expression) = pending.pop() {
         if !seen.insert(expression) || total_conditionals::is_total(view, totality, expression) {
             continue;
         }
         let node = view.expression(expression)?;
-        // Checked Integer arithmetic and conversions fault some other way.
-        let non_integer = node.value_type().scalar_type() != dae::ScalarType::Integer;
         match node.operation() {
+            dae::ExpressionOperation::Call {
+                function,
+                owner,
+                arguments,
+                ..
+            } => {
+                let bounds = callees.get(&owner)?.index_checks.as_deref()?;
+                if bounds.iter().any(|(input, _)| input.function() != function)
+                    || !arguments
+                        .iter()
+                        .all(|arg| total_conditionals::is_total(view, totality, arg))
+                {
+                    return None;
+                }
+                for &(input, extent) in bounds {
+                    checks.push((arguments.get(input.ordinal() as usize)?, extent));
+                }
+            }
             dae::ExpressionOperation::Index { base, subscripts } => {
                 checks.extend(index_checks(view, totality, base, subscripts)?);
                 pending.push(base);
             }
-            dae::ExpressionOperation::Binary { lhs, rhs, .. } if non_integer => {
-                pending.extend([lhs, rhs]);
+            dae::ExpressionOperation::Conditional(_) => return None,
+            _ => {
+                let (own, operands) = DaeFaults::new(view, &[]).own_class(expression, node);
+                if !own.is_prunable() {
+                    return None;
+                }
+                pending.extend(operands);
             }
-            dae::ExpressionOperation::Unary { operand, .. } if non_integer => {
-                pending.push(operand);
-            }
-            dae::ExpressionOperation::Builtin { arguments, .. } if non_integer => {
-                pending.extend(arguments.iter());
-            }
-            dae::ExpressionOperation::Field { base, .. } => pending.push(base),
-            dae::ExpressionOperation::Array(operands)
-            | dae::ExpressionOperation::Record(operands) => {
-                pending.extend(operands.iter());
-            }
-            _ => return None,
         }
     }
     Some(checks)
