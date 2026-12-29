@@ -24,7 +24,5 @@ pub(crate) fn bind<T: 'static>(linker: &mut Linker<T>) {
             .func_wrap("env", symbol, move |value: f64| function(value))
             .unwrap();
     }
-    linker
-        .func_wrap("env", "atan2", real_math::atan2)
-        .unwrap();
+    linker.func_wrap("env", "atan2", real_math::atan2).unwrap();
 }

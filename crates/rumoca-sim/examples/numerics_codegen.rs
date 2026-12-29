@@ -150,10 +150,14 @@ fn session(root: &Path) -> Session {
             )
             .unwrap();
     }
-    let bench = "infra/benchmarks/solvers/HeatBench.mo";
-    compiler
-        .add_document(bench, &fs::read_to_string(root.join(bench)).unwrap())
-        .unwrap();
+    for bench in [
+        "infra/benchmarks/solvers/HeatBench.mo",
+        "infra/benchmarks/solvers/elementary/ElementaryBench.mo",
+    ] {
+        compiler
+            .add_document(bench, &fs::read_to_string(root.join(bench)).unwrap())
+            .unwrap();
+    }
     compiler
 }
 
@@ -1033,9 +1037,26 @@ fn array_module(
     with_portable_functions(output)
 }
 
+fn update_elementary(compiler: &mut Session, root: &Path, write: bool) {
+    let elementary = checked_array_root(compiler, "ElementaryBench.Probe");
+    update(
+        &root.join("infra/benchmarks/solvers/elementary/kernels.rs"),
+        &array_module(
+            &elementary,
+            &[
+                ("ElementaryBench.exponential", "exponential"),
+                ("ElementaryBench.hypotenuse", "hypotenuse"),
+            ],
+            &[],
+        ),
+        write,
+    );
+}
+
 fn regenerate(write: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut compiler = session(&root);
+    update_elementary(&mut compiler, &root, write);
     update(
         &root.join("crates/rumoca-ir-solve/src/fmi/fixed_step_tableau/methods.rs"),
         &tableaus::generate(&mut compiler),
@@ -1148,11 +1169,17 @@ fn main() {
         [] => regenerate(false),
         [flag] if flag == "--check" => regenerate(false),
         [flag] if flag == "--write" => regenerate(true),
+        [mode, scope]
+            if matches!(mode.as_str(), "--write" | "--check") && scope == "--elementary" =>
+        {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            update_elementary(&mut session(&root), &root, mode == "--write");
+        }
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("numerics_codegen [--check | --write]");
+            println!("numerics_codegen [--check | --write] [--elementary]");
         }
         _ => {
-            eprintln!("Usage: numerics_codegen [--check | --write]");
+            eprintln!("Usage: numerics_codegen [--check | --write] [--elementary]");
             std::process::exit(2);
         }
     }
