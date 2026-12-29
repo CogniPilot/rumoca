@@ -81,6 +81,35 @@ fn require_neural_benchmark() {
     );
 }
 
+fn require_python_guide() {
+    require_source(
+        "crates/rumoca-bind-python/tests/guide_scenario_test.py",
+        "def test_guide_cmake_fences(",
+    );
+    require_source(
+        "crates/rumoca-bind-python/tests/guide_test.py",
+        "def test_guide_python_fences(",
+    );
+    require_source(
+        "crates/rumoca-bind-python/tests/guide_test.py",
+        "def test_guide_notebook_cell(",
+    );
+    require_source(
+        "crates/rumoca-bind-python/tests/wheel_test.py",
+        "\"guide_test.py\", \"guide_scenario_test.py\"",
+    );
+    require_source("crates/xtask/src/python_cmd.rs", "--require-guide");
+    require_source(
+        "crates/xtask/src/verify_cmd.rs",
+        "&[\"python\", \"test\", \"--require-guide\"]",
+    );
+    require_source(".github/workflows/ci.yml", "export_args=(--require-guide)");
+    require_source(
+        ".github/workflows/ci.yml",
+        "cargo xtask python test --wheel",
+    );
+}
+
 fn require_browser_owner() {
     require_source(
         "packages/playground/tests/browser_launcher.mjs",
@@ -205,34 +234,7 @@ fn require_execution_owner(owner: &str) {
             );
             require_source(".github/workflows/ci.yml", "export_args=(--require-guide)");
         }
-        "python-guide" => {
-            require_source(
-                "crates/rumoca-bind-python/tests/guide_scenario_test.py",
-                "def test_guide_cmake_fences(",
-            );
-            require_source(
-                "crates/rumoca-bind-python/tests/guide_test.py",
-                "def test_guide_python_fences(",
-            );
-            require_source(
-                "crates/rumoca-bind-python/tests/guide_test.py",
-                "def test_guide_notebook_cell(",
-            );
-            require_source(
-                "crates/rumoca-bind-python/tests/wheel_test.py",
-                "\"guide_test.py\", \"guide_scenario_test.py\"",
-            );
-            require_source("crates/xtask/src/python_cmd.rs", "--require-guide");
-            require_source(
-                "crates/xtask/src/verify_cmd.rs",
-                "&[\"python\", \"test\", \"--require-guide\"]",
-            );
-            require_source(".github/workflows/ci.yml", "export_args=(--require-guide)");
-            require_source(
-                ".github/workflows/ci.yml",
-                "cargo xtask python test --wheel",
-            );
-        }
+        "python-guide" => require_python_guide(),
         "f16-control-lab" => {
             require_source("packages/playground/labs/f16/build.mjs", "checkGuideCells(");
             require_source(
