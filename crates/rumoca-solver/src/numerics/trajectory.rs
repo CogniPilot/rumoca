@@ -180,21 +180,3 @@ pub(crate) fn array_reverse_time(
     v3 = rumoca_real_min(v1, rumoca_real_max(v0, (v1 - v2)));
     Some(v3)
 }
-
-#[allow(unused_parens, unused_mut, unused_variables)]
-#[inline]
-pub(crate) fn array_dot(
-    d0: usize,
-    v0: &[f64],
-    v1: &[f64],
-) -> Option<f64> {
-    if v0.len() != d0 { return None; }
-    if v1.len() != d0 { return None; }
-    let mut v2: f64;
-    v2 = (-f64::from_bits(0));
-    for offset in 0i64..i64::try_from(d0).ok()? {
-        let v3 = offset + 1i64;
-        v2 = operation_2(v2, v0[element(v3, d0)?], v1[element(v3, d0)?])?;
-    }
-    Some(v2)
-}

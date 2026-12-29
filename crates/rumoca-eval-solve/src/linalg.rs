@@ -197,6 +197,28 @@ pub(crate) fn qr_pivots(mut matrix: DenseMatrix) -> Vec<f64> {
     diagonal
 }
 
+/// Reduce equal-width vectors from left to right without reordering products.
+#[inline]
+pub fn ordered_dot(left: &[f64], right: &[f64]) -> Option<f64> {
+    arrays::array_ordered_dot(left.len(), left, right)
+}
+
+/// Add an unscaled contribution to a matrix or vector entry.
+#[inline]
+pub fn add_entry(value: f64, contribution: f64) -> f64 {
+    arrays::array_add_entry(value, contribution).expect("scalar addition")
+}
+
+/// Residual of one explicit assignment, also used for its linearization.
+#[inline]
+pub fn difference(target: f64, value: f64) -> f64 {
+    arrays::array_difference(target, value).expect("scalar difference")
+}
+
+pub(crate) fn consistent_row(residual: f64, scale: f64, tolerance: f64) -> bool {
+    arrays::array_consistent_row(residual, scale, tolerance).expect("scalar row test")
+}
+
 /// Extend a sum by one product in the declared evaluation order.
 #[inline]
 pub fn accumulate(sum: f64, left: f64, right: f64) -> f64 {

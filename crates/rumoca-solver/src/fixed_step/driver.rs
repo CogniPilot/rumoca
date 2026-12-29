@@ -491,7 +491,7 @@ fn advance_kinematic(
     }
     evaluate_kinematic(derivatives, time, stage, slope)?;
     for &index in kinematic {
-        [end[index]] = kernels::advance([state[index], step, slope[index]]);
+        end[index] = super::advance(state[index], step, slope[index]);
     }
     Ok(())
 }
@@ -538,6 +538,6 @@ fn combine_into(
 ) {
     for (index, (out, value)) in out.iter_mut().zip(state).enumerate() {
         let delta = tableau.fold(terms, |stage| slopes[stage][index]);
-        [*out] = kernels::advance([*value, step, delta]);
+        *out = super::advance(*value, step, delta);
     }
 }

@@ -354,6 +354,43 @@ public
       (isolated and settled and abs(after) < abs(before) and withinLimit(step,variableLimit));
   end assignment;
 
+  function probePoint "Perturb a scalar target without leaving the finite range at large magnitudes"
+    input Real current;
+    output Real point;
+  algorithm
+    point := current+1.0;
+    if point == current then
+      point := current-current*2.220446049250313e-16;
+    end if;
+  end probePoint;
+
+  function solveProbedRow "Take a secant step using the actual displacement of the sampled target"
+    input Real current;
+    input Real residual;
+    input Real probe;
+    input Real sampled;
+    output Real candidate;
+    output Boolean usable;
+  protected
+    Real step = probe-current;
+    Real slope;
+  algorithm
+    usable := T.finite(step) and step <> 0;
+    slope := if usable then (sampled-residual)/step else 0;
+    usable := T.finite(slope) and abs(slope) > 1.0e-12;
+    candidate := if usable then current+residualEntry(residual,slope) else current;
+  end solveProbedRow;
+
+  function consistentRow "Compare a tangent residual to the largest contribution in the same units"
+    input Real residual;
+    input Real scale;
+    input Real tol;
+    output Boolean accepted;
+  algorithm
+    accepted := T.finite(residual) and T.finite(scale) and scale >= 0 and
+      (residual == 0 or (scale > 0 and abs(residual) <= tol*scale));
+  end consistentRow;
+
   function targetCorrection "Apply a row target only with a usable pivot and a resolvable correction"
     input Real residual;
     input Real pivot;

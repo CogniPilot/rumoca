@@ -100,14 +100,7 @@ fn trace_values_match(left: &[f64], right: &[f64], tol: f64) -> bool {
 }
 
 fn trace_value_matches(left: f64, right: f64, tol: f64) -> bool {
-    if left == right {
-        return true;
-    }
-    if !left.is_finite() || !right.is_finite() {
-        return false;
-    }
-    let scale = 1.0_f64.max(left.abs()).max(right.abs());
-    (left - right).abs() <= tol.max(1.0e-12) * scale
+    !crate::runtime_value_changed(left, right, tol.max(1.0e-12))
 }
 
 impl ScalarExecutionView<'_> {

@@ -356,6 +356,19 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
     ("Rumoca.LinearAlgebra.ColumnLU.solve", "solve"),
     ("Rumoca.LinearAlgebra.ColumnOperations.dotFrom", "dot_from"),
     (
+        "Rumoca.LinearAlgebra.ColumnOperations.orderedDot",
+        "ordered_dot",
+    ),
+    ("Rumoca.LinearAlgebra.Transformations.addEntry", "add_entry"),
+    (
+        "Rumoca.LinearAlgebra.Transformations.difference",
+        "difference",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.consistentRow",
+        "consistent_row",
+    ),
+    (
         "Rumoca.LinearAlgebra.ColumnOperations.normFrom",
         "norm_from",
     ),
@@ -494,6 +507,14 @@ const TIME_GRID: &[(&str, &str)] = &[
 ];
 
 const NEWTON_SCALING: &[(&str, &str)] = &[
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.probePoint",
+        "probe_point",
+    ),
+    (
+        "Rumoca.LinearAlgebra.NewtonScaling.solveProbedRow",
+        "solve_probed_row",
+    ),
     (
         "Rumoca.LinearAlgebra.NewtonScaling.assignmentLimits",
         "assignment_limits",
@@ -781,7 +802,6 @@ fn update_trajectory(compiler: &mut Session, root: &Path, write: bool) {
                     "Rumoca.DifferentialEquations.Trajectory.reverseTime",
                     "reverse_time",
                 ),
-                ("Rumoca.LinearAlgebra.ColumnOperations.orderedDot", "dot"),
             ][..],
         ),
     ] {

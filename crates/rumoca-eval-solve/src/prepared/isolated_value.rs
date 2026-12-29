@@ -2,6 +2,7 @@
 //! reciprocal target assignment ([`rumoca_ir_solve::IsolatedValue`]), in the
 //! operation order its materialized isolator emits, so both agree bit for bit.
 
+use crate::linalg::{add_entry, residual_entry, scale_entry};
 use rumoca_ir_solve::{IsolatedDivisor, IsolatedTerm, Reg, TargetAssignmentShape, isolated_parts};
 
 /// The isolated value of an `Affine`, `Additive`, or `Reciprocal` shape over
@@ -27,18 +28,22 @@ pub(super) fn eval_isolated_parts<E>(
     for (index, term) in terms.enumerate() {
         let value = match term {
             IsolatedTerm::Register(register) => read(register)?,
-            IsolatedTerm::Negated(register) => -read(register)?,
-            IsolatedTerm::Scaled(register, scale) => scale * read(register)?,
+            IsolatedTerm::Negated(register) => scale_entry(-1.0, read(register)?),
+            IsolatedTerm::Scaled(register, scale) => scale_entry(scale, read(register)?),
         };
-        sum = if index == 0 { value } else { sum + value };
+        sum = if index == 0 {
+            value
+        } else {
+            add_entry(sum, value)
+        };
     }
     Ok(match divisor {
-        IsolatedDivisor::Negate => -sum,
+        IsolatedDivisor::Negate => scale_entry(-1.0, sum),
         IsolatedDivisor::Keep => sum,
-        IsolatedDivisor::Multiply(factor) => sum * factor,
-        IsolatedDivisor::Divide(coefficient) => -sum / coefficient,
+        IsolatedDivisor::Multiply(factor) => scale_entry(sum, factor),
+        IsolatedDivisor::Divide(coefficient) => residual_entry(sum, coefficient),
         IsolatedDivisor::DivideRegister { register, scale } => {
-            -sum / register_coefficient(read(register)?, scale)
+            residual_entry(sum, register_coefficient(read(register)?, scale))
         }
     })
 }
@@ -46,5 +51,9 @@ pub(super) fn eval_isolated_parts<E>(
 /// The value of a register coefficient under its scale.
 #[must_use]
 pub(super) fn register_coefficient(value: f64, scale: f64) -> f64 {
-    if scale == 1.0 { value } else { scale * value }
+    if scale == 1.0 {
+        value
+    } else {
+        scale_entry(scale, value)
+    }
 }

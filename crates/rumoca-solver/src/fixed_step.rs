@@ -21,6 +21,11 @@ pub(crate) fn duration(start: f64, end: f64) -> f64 {
     kernels::duration([start, end])[0]
 }
 
+#[inline]
+pub(crate) fn advance(value: f64, step: f64, slope: f64) -> f64 {
+    kernels::advance([value, step, slope])[0]
+}
+
 pub(crate) fn fraction(start: f64, end: f64, time: f64) -> f64 {
     kernels::fraction([start, end, time])[0]
 }

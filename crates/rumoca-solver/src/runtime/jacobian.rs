@@ -14,6 +14,7 @@ use crate::runtime::{
     solve_runtime::{AlgebraicLinearization, AlgebraicSettle, SolveRuntime},
 };
 use rumoca_core::linear_solve::{AugmentedMatrix, gaussian_eliminate};
+use rumoca_eval_solve::linalg::scale_entry;
 use rumoca_ir_solve::ScalarSlot;
 
 /// Write `column[row]` into `matrix[row][col]` for every row.
@@ -484,7 +485,7 @@ impl SolveRuntime {
         }
         let gradient: Vec<f64> = param_slots
             .iter()
-            .map(|&slot| -transpose[self.solver_count() + slot])
+            .map(|&slot| scale_entry(-1.0, transpose[self.solver_count() + slot]))
             .collect();
 
         ObjectiveGradientReport {
@@ -530,7 +531,7 @@ pub(crate) fn solve_steady_state_sensitivity(
             for (column, &value) in state_jacobian[row].iter().enumerate() {
                 matrix.set(row, column, value);
             }
-            matrix.set(row, n, -parameter_jacobian[row][col]);
+            matrix.set(row, n, scale_entry(-1.0, parameter_jacobian[row][col]));
         }
         if gaussian_eliminate(&mut matrix).is_none() {
             return Err(

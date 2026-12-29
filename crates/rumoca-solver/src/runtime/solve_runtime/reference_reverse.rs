@@ -1,6 +1,7 @@
 //! Explicit reference execution for the separate reverse-sensitivity product.
 
 use super::*;
+use rumoca_eval_solve::linalg::{eliminate, normalize};
 
 /// Reverse sensitivity interpreted from one immutable reference runtime.
 /// Construction is unavailable to compiled simulation runtimes: no compiled
@@ -460,7 +461,7 @@ struct TransposeCandidate {
 impl TransposeCandidate {
     fn subtract(&mut self, multiplier: f64) {
         for (residual, coefficient) in self.remaining.iter_mut().zip(&self.gradient[self.n..]) {
-            *residual -= multiplier * coefficient;
+            *residual = eliminate(*residual, multiplier, *coefficient);
         }
     }
 
@@ -492,7 +493,7 @@ impl TransposeCandidate {
             {
                 return Ok(false);
             }
-            *value = weight / self.gradient[target];
+            *value = normalize(weight, self.gradient[target]);
             if !value.is_finite() {
                 return Ok(false);
             }

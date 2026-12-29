@@ -80,6 +80,9 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
        and C.orderedRowDot(matrix,{1,1,1},2) == 0.0
        and max(abs(products-{0,3,-1,1,1,1,-2,2})) == 0.0
        and N.residualEntry(3,-x) == 1.5
+       and N.consistentRow(0,0,0.25) and N.consistentRow(0.5,x,0.25)
+       and not N.consistentRow(0.25,0,0.25) and not N.consistentRow(0.25,0.5,0.25)
+       and C.orderedDot({1e16,1,-1e16},{1,1,1}) == 0
        and C.dotFrom(a,b,11) == 0.0 and C.normFrom({x,3,4},2) == 5
        and max(abs(vector-{3,-1,0})) < 1e-12;
   end checkProducts;
@@ -251,6 +254,7 @@ model ArrayKernelTests "Exercise dimension-generic linear algebra through its or
   Boolean basisOK = checkBasis(x);
 equation
   assert(T.accumulate(T.scaleEntry(3,2),-0.5,4) == 4, "Combine two weighted entries");
+  assert(T.difference(T.addEntry(x,1),x) == 1, "Accumulate an entry and form its residual");
   assert(luOK, "Tied pivots, repeated right-hand sides and a singular matrix");
   assert(supportOK, "Require distinct supporting rows without imposing a pivot magnitude cutoff");
   assert(reductionOK, "Pivoted row reduction with simultaneous right-hand sides");

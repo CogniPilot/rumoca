@@ -292,8 +292,8 @@ pub(super) fn direct_time_root_value(
 ) -> Result<f64, RuntimeSolveError> {
     let event_time = direct_time_root_time(root, params)?;
     Ok(match root.sign {
-        solve::TimeRootSign::ParamMinusTime => event_time - t,
-        solve::TimeRootSign::TimeMinusParam => t - event_time,
+        solve::TimeRootSign::ParamMinusTime => crate::fixed_step::duration(t, event_time),
+        solve::TimeRootSign::TimeMinusParam => crate::fixed_step::duration(event_time, t),
     })
 }
 

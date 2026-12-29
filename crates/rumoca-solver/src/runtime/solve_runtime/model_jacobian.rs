@@ -155,11 +155,9 @@ impl JacobianCache {
             self.valid = true;
         }
         for (row, value) in self.output.iter_mut().enumerate() {
-            *value = self.matrix[row * n..(row + 1) * n]
-                .iter()
-                .zip(seed)
-                .map(|(coefficient, seed)| coefficient * seed)
-                .sum();
+            let coefficients = &self.matrix[row * n..][..seed.len()];
+            *value = rumoca_eval_solve::linalg::ordered_dot(coefficients, seed)
+                .ok_or_else(|| refused("prepared model Jacobian seed width mismatch"))?;
         }
         if !self.output.iter().all(|value| value.is_finite()) {
             return Err(refused("nonfinite prepared model Jacobian action"));

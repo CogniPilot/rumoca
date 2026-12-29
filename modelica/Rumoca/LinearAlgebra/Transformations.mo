@@ -84,6 +84,22 @@ package Transformations "Elementary transformations for matrix factorizations"
               else entry * (1.0 / diagonal);
   end multiplier;
 
+  function addEntry "Accumulate an unscaled contribution to an entry"
+    input Real value;
+    input Real contribution;
+    output Real updated;
+  algorithm
+    updated := value+contribution;
+  end addEntry;
+
+  function difference "Form one entry of a residual or its tangent"
+    input Real target;
+    input Real value;
+    output Real residual;
+  algorithm
+    residual := target-value;
+  end difference;
+
   function accumulate "Extend an inner product or a matrix-vector product"
     input Real partialSum;
     input Real x;

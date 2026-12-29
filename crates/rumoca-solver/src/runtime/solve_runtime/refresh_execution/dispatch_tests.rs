@@ -92,6 +92,23 @@ fn refresh_dispatch_residual_uses_prepared_kernel() {
 }
 
 #[test]
+fn refresh_residual_probe_uses_the_actual_representable_displacement() {
+    let (runtime, calls, _) = prepared_runtime();
+    let scalar = runtime.scalar_execution().unwrap();
+    let row = scalar.scalar.algebraic_refresh.rows.first().unwrap();
+    // The fixture's row is y[1] = 0. A unit perturbation rounds away
+    // or changes the coordinate by two at this magnitude.
+    for current in [9007199254740992.0, 9007199254740994.0, f64::MAX, -f64::MAX] {
+        let y = [1.0, current];
+        let result = scalar
+            .solve_refresh_residual_row(row, current, 0.0, &y, &[])
+            .expect("a unit-slope residual has an assignable target");
+        assert_eq!(result, 0.0);
+    }
+    assert_eq!(calls.get(), 4);
+}
+
+#[test]
 fn refresh_dispatch_assignment_uses_prepared_kernel() {
     let (runtime, calls, _) = prepared_runtime();
     let scalar = runtime.scalar_execution().unwrap();

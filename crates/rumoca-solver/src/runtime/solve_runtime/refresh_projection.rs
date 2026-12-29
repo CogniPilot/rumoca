@@ -83,14 +83,7 @@ impl ParameterStaticGradientCache {
         seed: &[f64],
     ) -> Option<f64> {
         let cached = self.valid_row(row, parameter_indices, params)?;
-        (seed.len() >= cached.gradient.len()).then(|| {
-            cached
-                .gradient
-                .iter()
-                .zip(seed)
-                .map(|(gradient, seed)| gradient * seed)
-                .sum()
-        })
+        rumoca_eval_solve::linalg::ordered_dot(&cached.gradient, seed.get(..cached.gradient.len())?)
     }
 
     fn copy_into(

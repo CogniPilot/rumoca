@@ -92,7 +92,7 @@ model NewtonScalingTests "Scaled Newton corrections, stopping tests and row cert
     input Real a;
     output Boolean ok;
   protected
-    Real rowLimit, variableLimit, delta;
+    Real rowLimit, variableLimit, delta, probe, candidate;
     Boolean accepted, moved, settled, usable;
   algorithm
     (rowLimit,variableLimit) := S.assignmentLimits(1,a,1,4,0,0.25);
@@ -109,6 +109,15 @@ model NewtonScalingTests "Scaled Newton corrections, stopping tests and row cert
     ok := ok and not usable;
     (delta,usable) := S.targetCorrection(a,4,1,0.25);
     ok := ok and usable and delta == -0.5;
+    probe := S.probePoint(a);
+    (candidate,usable) := S.solveProbedRow(a,3,probe,6);
+    ok := ok and usable and candidate == 1;
+    (candidate,usable) := S.solveProbedRow(a,3,probe,3);
+    ok := ok and not usable and candidate == a;
+    (candidate,usable) := S.solveProbedRow(a,3,a,6);
+    ok := ok and not usable and candidate == a;
+    (candidate,usable) := S.solveProbedRow(a,3,a+2,9);
+    ok := ok and usable and candidate == 1 and S.probePoint(2.0^53) < 2.0^53;
   end checkAssignment;
 
   parameter Real scale = 2;

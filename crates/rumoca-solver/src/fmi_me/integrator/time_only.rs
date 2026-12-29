@@ -94,8 +94,10 @@ impl MeIntegratorBackend for TimeOnlyIntegrator {
         // lies inside the accepted interval and is sampled from it.
         let mut accepted_time = request.latest_accepted_time();
         let current = request.current().time();
-        let beyond_roundoff =
-            |from: f64, to: f64| to - from > accepted_step_roundoff(current, to - current);
+        let beyond_roundoff = |from: f64, to: f64| {
+            crate::fixed_step::duration(from, to)
+                > accepted_step_roundoff(current, crate::fixed_step::duration(current, to))
+        };
         if let Some(observation) = request.observation_time()
             && beyond_roundoff(current, observation)
             && beyond_roundoff(observation, accepted_time)

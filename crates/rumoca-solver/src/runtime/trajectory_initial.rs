@@ -8,7 +8,7 @@
 //! rows. A state that is neither an unknown nor an update target keeps the
 //! constant it was lowered with and has sensitivity zero.
 
-use rumoca_eval_solve::linalg::scale_entry;
+use rumoca_eval_solve::linalg::{add_entry, scale_entry};
 use rumoca_ir_solve::{self as solve, SensitivityParameter};
 
 use crate::runtime::jacobian::solve_steady_state_sensitivity;
@@ -98,9 +98,10 @@ impl<'a> InitialSystem<'a> {
         }
         for (k, row) in (self.unknown_count..size).enumerate() {
             for entry in &mut matrix[row] {
-                *entry = -*entry;
+                *entry = scale_entry(-1.0, *entry);
             }
-            matrix[row][self.unknown_count + k] += 1.0;
+            let diagonal = &mut matrix[row][self.unknown_count + k];
+            *diagonal = add_entry(*diagonal, 1.0);
         }
         Ok(matrix)
     }

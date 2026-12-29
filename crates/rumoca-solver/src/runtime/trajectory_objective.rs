@@ -39,7 +39,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rumoca_eval_solve::linalg::{accumulate, scale_entry};
+use rumoca_eval_solve::linalg::{accumulate, ordered_dot, scale_entry};
 use rumoca_ir_solve as solve;
 
 use crate::fixed_step::{self, endpoint as add};
@@ -287,7 +287,7 @@ impl QuadratureIntegrand for ResolvedObjective {
         }
         let gradient = self.running_gradient(t, solver_y);
         for (slot, tangent) in out[1..].iter_mut().zip(tangents) {
-            *slot = trajectory::array_dot(gradient.len(), &gradient, tangent).ok_or_else(|| {
+            *slot = ordered_dot(&gradient, tangent).ok_or_else(|| {
                 invalid_request("objective tangent width differs from the solver vector")
             })?;
         }
@@ -739,7 +739,7 @@ fn adjoint_parameter_gradient(
         .enumerate()
         .map(|(j, parameter)| {
             let initial_term =
-                trajectory::array_dot(n, &final_state[..n], &problem.initial_state_sensitivity[j])
+                ordered_dot(&final_state[..n], &problem.initial_state_sensitivity[j])
                     .expect("initial sensitivity spans the state vector");
             add(
                 add(final_state[n + j], terminal_parameter[parameter.slot]),
