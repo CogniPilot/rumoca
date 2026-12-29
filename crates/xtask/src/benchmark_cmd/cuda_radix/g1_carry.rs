@@ -173,7 +173,11 @@ pub(super) fn sources(
 
 fn compile(root: &Path, args: &Args, cubin: &Path) -> Result<()> {
     let fixture = root.join("examples/benchmarks/unitree_g1");
-    let policy = fixture.join("deployments/rtx3090-adjoint.toml");
+    let policy = fixture.join(if args.pullback {
+        "deployments/rtx3090-carry.toml"
+    } else {
+        "deployments/rtx3090-adjoint.toml"
+    });
     ensure!(
         args.arch == "sm_86" || args.deployment.is_some(),
         "supply --deployment for {}",

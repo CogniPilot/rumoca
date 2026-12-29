@@ -51,8 +51,8 @@ struct Kernel {
 }
 
 pub(crate) struct Plan<'d> {
-    pub(crate) driver: &'d CudaDriver,
-    pub(crate) module: CUmodule,
+    driver: &'d CudaDriver,
+    module: CUmodule,
     kernels: Vec<Kernel>,
     products: Vec<([Matrix; 3], u32)>,
     order: Vec<Option<usize>>,
@@ -69,8 +69,29 @@ impl<'d> Plan<'d> {
         }
     }
 
+    pub(crate) fn bind_module(&mut self, module: CUmodule) {
+        self.module = module;
+    }
+
     pub(crate) fn map(&mut self, name: &str, n: u32, args: Vec<CudaKernelArgument>) -> Result<()> {
         self.grid(name, [n.div_ceil(BLOCK), 1, 1], args)
+    }
+
+    /// A bulky per-world operator needs enough independent blocks to cover the
+    /// device even when only a few thousand worlds are active.
+    pub(crate) fn map_worlds(
+        &mut self,
+        name: &str,
+        n: u32,
+        block: u32,
+        args: Vec<CudaKernelArgument>,
+    ) -> Result<()> {
+        if !(1..=32).contains(&block) {
+            return Err("expected 1 to 32 independent task rows".into());
+        }
+        let function = self.driver.get_function(self.module, name)?;
+        self.kernel(function, [n.div_ceil(block), 1, 1], [block, 1, 1], 0, args);
+        Ok(())
     }
 
     pub(crate) fn grid(

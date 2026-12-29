@@ -5,37 +5,14 @@
 //! the current module's layouts. The cost fit cannot supply buffer sizes.
 
 use super::{Layout, Request, Result, ReverseLaunch, Window};
-use crate::training_cost::MemoryBasis;
+use crate::training_plan::ExecutionPlan;
 use serde::Deserialize;
-use std::{fs, path::Path};
 
-#[derive(Deserialize)]
-pub(super) struct Plan {
-    deployment: String,
-    horizon: usize,
-    pub(super) budget_bytes: usize,
-    #[serde(default)]
-    pub(super) memory_basis: MemoryBasis,
-    selected: Selection,
-}
-
-#[derive(Deserialize)]
-struct Selection {
-    worlds: usize,
-    schedule: Schedule,
-    cost: Cost,
-}
-
-#[derive(Deserialize)]
-struct Cost {
-    elapsed_ns: u64,
-    resident_bytes: usize,
-    allowance_bytes: usize,
-}
+pub(super) type Plan = ExecutionPlan<Schedule>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Schedule {
+pub(super) struct Schedule {
     rebuild: u8,
     retained: usize,
     slopes: usize,
@@ -44,28 +21,6 @@ struct Schedule {
 }
 
 impl Plan {
-    pub(super) fn read(path: &Path, id: &str) -> Result<Self> {
-        let plan: Self = toml::from_str(&fs::read_to_string(path)?)?;
-        if plan.deployment != id {
-            return Err("execution plan deployment mismatch".into());
-        }
-        Ok(plan)
-    }
-
-    pub(super) fn required_bytes(&self) -> Result<usize> {
-        let cost = &self.selected.cost;
-        cost.resident_bytes
-            .checked_add(cost.allowance_bytes)
-            .ok_or_else(|| "execution plan memory overflow".into())
-    }
-
-    pub(super) fn forecast(&self) -> (u64, usize) {
-        (
-            self.selected.cost.elapsed_ns,
-            self.selected.cost.resident_bytes,
-        )
-    }
-
     pub(super) fn launch(&self) -> Result<ReverseLaunch> {
         let key = &self.selected.schedule;
         ReverseLaunch::new(key.span, key.max_blocks_per_sm)
@@ -79,13 +34,7 @@ impl Plan {
         {
             return Err("execution plan requires the same worlds, horizon and precision".into());
         }
-        let cost = &self.selected.cost;
-        if cost.elapsed_ns == 0
-            || cost.resident_bytes == 0
-            || self.required_bytes()? > self.budget_bytes
-        {
-            return Err("invalid execution plan cost or device budget".into());
-        }
+        self.check_cost()?;
         if key.retained > horizon
             || key.slopes >= horizon
             || (key.retained == 0 && key.span.is_some())

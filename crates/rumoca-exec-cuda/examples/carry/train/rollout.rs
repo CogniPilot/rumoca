@@ -111,7 +111,12 @@ impl<'a> Session<'a, '_> {
     fn forward(&self, w: &Work, avg: bool) -> Result<CudaGraph<'a>> {
         let n = self.t.n;
         let mut p = Plan::new(self.driver, self.m.task);
-        p.map_worlds("carry_observe", n, vec![A(self.t.ptr), U(n)])?;
+        p.map_worlds(
+            "carry_observe",
+            n,
+            self.t.task_block,
+            vec![A(self.t.ptr), U(n)],
+        )?;
         p.grid(
             "carry_inputs",
             [n, 1, 1],
@@ -128,6 +133,7 @@ impl<'a> Session<'a, '_> {
         p.map_worlds(
             "carry_command",
             n,
+            self.t.task_block,
             vec![
                 A(self.t.ptr),
                 U(n),
@@ -144,6 +150,7 @@ impl<'a> Session<'a, '_> {
         p.map_worlds(
             "carry_finish",
             n,
+            self.t.task_block,
             vec![
                 A(self.t.ptr),
                 U(n),
@@ -173,6 +180,7 @@ impl<'a> Session<'a, '_> {
         p.map_worlds(
             "carry_command",
             n,
+            self.t.task_block,
             vec![A(self.t.ptr), U(n), A(0), A(self.physics.frames[0].x)],
         )?;
         p.grid(
@@ -218,6 +226,7 @@ impl<'a> Session<'a, '_> {
         p.map_worlds(
             "carry_seed",
             n,
+            self.t.task_block,
             vec![
                 A(self.t.ptr),
                 U(n),
@@ -237,6 +246,7 @@ impl<'a> Session<'a, '_> {
         p.map_worlds(
             "carry_control_pull",
             n,
+            self.t.task_block,
             vec![
                 A(self.t.ptr),
                 U(n),

@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CogniPilot Foundation.
+
+//! Bind and measure a complete update outside the timed loop.
+use super::{Args, CudaDriver, H, Result, ReverseLaunch};
+use crate::{
+    training_cost::{Measurement, SAMPLE},
+    training_plan::ExecutionPlan,
+    training_residency::Meter,
+};
+use std::{collections::BTreeMap, fs, io::Write, time::Duration};
+
+pub(super) struct Recording {
+    meter: Meter,
+    deployment: String,
+    schedule: BTreeMap<String, u64>,
+    samples: u32,
+}
+
+impl Recording {
+    pub(super) fn start(driver: &CudaDriver, args: &Args) -> Result<Option<Self>> {
+        if args.execution_plan.is_some() {
+            return Ok(None);
+        }
+        let Some(deployment) = args.execution_id.as_ref() else {
+            return Ok(None);
+        };
+        let count = args.probe_updates.ok_or("missing probe count")?;
+        let physics = args.physics_id.as_ref().ok_or("missing physics identity")?;
+        // Discard the first update. Every timed pair then has five collector steps.
+        if count < 3 || count % 2 == 0 || args.preview_worlds != 0 {
+            return Err("expected a headless probe with an odd number of updates >= 3".into());
+        }
+        let mut schedule = BTreeMap::from([(format!("physics_{physics}"), 1)]);
+        schedule.insert(
+            "task_worlds_per_block".into(),
+            args.task_worlds_per_block.into(),
+        );
+        if !args.serial_sampling {
+            schedule.insert("prefetch_samples".into(), 1);
+        }
+        if let Some(span) = args.checkpoint_span {
+            schedule.insert("span".into(), span.into());
+            schedule.insert(
+                "max_blocks_per_sm".into(),
+                args.checkpoint_blocks_per_sm.into(),
+            );
+        }
+        let mut meter = Meter::default();
+        meter.observe(driver, 0, usize::MAX)?;
+        Ok(Some(Self {
+            meter,
+            deployment: deployment.clone(),
+            schedule,
+            samples: count - 1,
+        }))
+    }
+
+    pub(super) fn finish(
+        &mut self,
+        driver: &CudaDriver,
+        args: &Args,
+        warmed: Duration,
+    ) -> Result<()> {
+        self.meter.observe(driver, 0, usize::MAX)?;
+        let measurement = Measurement {
+            deployment: self.deployment.clone(),
+            horizon: H,
+            worlds: args.worlds,
+            elapsed_ns: (warmed.as_nanos() / u128::from(self.samples)).try_into()?,
+            resident_bytes: self.meter.peak().try_into()?,
+            memory_basis: self.meter.basis(),
+            schedule: self.schedule.clone(),
+        };
+        fs::File::create_new(args.output.join(SAMPLE))?
+            .write_all(toml::to_string(&measurement)?.as_bytes())?;
+        Ok(())
+    }
+}
+
+type CarryPlan = ExecutionPlan<BTreeMap<String, u64>>;
+
+struct Launch {
+    worlds: u32,
+    block: u32,
+    span: Option<u32>,
+    limit: u32,
+    serial_sampling: bool,
+}
+
+impl Launch {
+    fn checked(plan: &CarryPlan, physics: &str) -> Result<Self> {
+        plan.check_cost()?;
+        let mut choices = plan.selected.schedule.clone();
+        if choices.remove(&format!("physics_{physics}")) != Some(1) {
+            return Err("provide the physics cubin selected by the schedule".into());
+        }
+        let block = choices
+            .remove("task_worlds_per_block")
+            .ok_or("missing task block")?;
+        // Existing measurements with no prefetch key use synchronous draws.
+        let serial_sampling = match choices.remove("prefetch_samples") {
+            None => true,
+            Some(1) => false,
+            _ => return Err("invalid carry prefetch setting".into()),
+        };
+        let span = choices.remove("span");
+        let limit = choices.remove("max_blocks_per_sm");
+        if plan.horizon != H as usize
+            || !(1..=4096).contains(&plan.selected.worlds)
+            || !(1..=32).contains(&block)
+            || !choices.is_empty()
+            || span.is_some() != limit.is_some()
+            || span.is_some_and(|v| v > 4)
+        {
+            return Err("invalid carry schedule".into());
+        }
+        let span = span.map(u32::try_from).transpose()?;
+        let limit = u32::try_from(limit.unwrap_or_default())?;
+        ReverseLaunch::new(span.map(|v| v as usize), limit)?;
+        Ok(Self {
+            worlds: plan.selected.worlds.try_into()?,
+            block: block.try_into()?,
+            span,
+            limit,
+            serial_sampling,
+        })
+    }
+}
+
+pub(super) struct Budget {
+    meter: Meter,
+    budget: usize,
+}
+
+impl Budget {
+    pub(super) fn apply(driver: &CudaDriver, args: &mut Args) -> Result<Option<Self>> {
+        let Some(path) = &args.execution_plan else {
+            return Ok(None);
+        };
+        let plan = CarryPlan::read(
+            path,
+            args.execution_id.as_deref().ok_or("missing deployment")?,
+        )?;
+        let launch = Launch::checked(&plan, args.physics_id.as_deref().ok_or("missing physics")?)?;
+        let mut meter = Meter::with_basis(plan.memory_basis);
+        meter.observe(driver, plan.required_bytes()?, plan.budget_bytes)?;
+        args.worlds = launch.worlds;
+        args.serial_sampling = launch.serial_sampling;
+        args.task_worlds_per_block = launch.block;
+        args.checkpoint_span = launch.span;
+        args.checkpoint_blocks_per_sm = launch.limit;
+        let (ns, bytes) = plan.forecast();
+        println!(
+            "Execution plan for {} worlds, {} task rows per block, predicted {ns} ns/update and {bytes} resident bytes",
+            launch.worlds, launch.block
+        );
+        Ok(Some(Self {
+            meter,
+            budget: plan.budget_bytes,
+        }))
+    }
+
+    pub(super) fn verify(&mut self, driver: &CudaDriver) -> Result<()> {
+        self.meter.observe(driver, 0, self.budget)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLAN: &str = r#"
+deployment = "workload"
+horizon = 64
+budget_bytes = 5000
+[selected]
+worlds = 1536
+[selected.cost]
+elapsed_ns = 100
+resident_bytes = 4500
+allowance_bytes = 500
+[selected.schedule]
+physics_model = 1
+task_worlds_per_block = 16
+"#;
+
+    #[test]
+    fn selected_module_owns_its_schedule_and_supports_overrides() -> Result<()> {
+        let mut p: CarryPlan = toml::from_str(PLAN)?;
+        let launch = Launch::checked(&p, "model")?;
+        assert_eq!((launch.worlds, launch.block, launch.span), (1536, 16, None));
+        assert!(Launch::checked(&p, "different").is_err());
+        assert!(launch.serial_sampling);
+        p.selected.schedule.insert("prefetch_samples".into(), 2);
+        assert!(Launch::checked(&p, "model").is_err());
+        p.selected.schedule.insert("prefetch_samples".into(), 1);
+        assert!(!Launch::checked(&p, "model")?.serial_sampling);
+        p.selected.schedule.insert("span".into(), 4);
+        assert!(Launch::checked(&p, "model").is_err());
+        p.selected.schedule.insert("max_blocks_per_sm".into(), 6);
+        let launch = Launch::checked(&p, "model")?;
+        assert_eq!((launch.span, launch.limit), (Some(4), 6));
+        p.selected.schedule.insert("span".into(), 0);
+        assert!(Launch::checked(&p, "model").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn reject_incompatible_or_oversized_plans() -> Result<()> {
+        for (old, new) in [
+            ("5000", "4999"),
+            ("1536", "4097"),
+            ("64", "32"),
+            ("16", "0"),
+            ("16", "33"),
+            ("physics_model = 1", "physics_model = 2"),
+        ] {
+            let p: CarryPlan = toml::from_str(&PLAN.replace(old, new))?;
+            assert!(Launch::checked(&p, "model").is_err(), "{old} to {new}");
+        }
+        let p: CarryPlan = toml::from_str(&format!("{PLAN}\nunknown=1"))?;
+        assert!(Launch::checked(&p, "model").is_err());
+        Ok(())
+    }
+}

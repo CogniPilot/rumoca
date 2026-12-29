@@ -2,12 +2,16 @@
 // Copyright 2026 CogniPilot Foundation.
 
 //! Native clip, collected states, and reverse sweep tape.
-use super::{A, Args, Blas, CudaDriver, CudaGraph, H, Modules, Plan, Pool, Ptr, Result, Rng, U};
+use super::{
+    A, Args, Blas, CudaDriver, CudaGraph, H, Modules, Plan, Pool, Ptr, Result, Rng, Session, U,
+    rollout::Rollout,
+};
 use crate::carry::{floats, starts::upload};
 use std::fs;
 
 pub(super) struct Tape {
     pub n: u32,
+    pub task_block: u32,
     pub capacity: u32,
     pub ptr: Ptr,
     pub scale: Ptr,
@@ -79,6 +83,7 @@ impl Tape {
             .copy_bytes_h2d(ptr, fields.map(u64::to_le_bytes).as_flattened())?;
         Ok(Self {
             n,
+            task_block: args.task_worlds_per_block,
             cache,
             states,
             clock,
@@ -106,8 +111,8 @@ impl Tape {
         blas: &Blas,
     ) -> Result<CudaGraph<'d>> {
         let mut p = Plan::new(driver, m.task);
-        p.map_worlds("carry_table", 657, vec![A(self.ptr)])?;
-        p.map_worlds("carry_initial", 657, vec![A(self.ptr)])?;
+        p.map_worlds("carry_table", 657, self.task_block, vec![A(self.ptr)])?;
+        p.map_worlds("carry_initial", 657, self.task_block, vec![A(self.ptr)])?;
         p.capture(blas)
     }
 
@@ -120,22 +125,20 @@ impl Tape {
         filled: u32,
         rng: &mut Rng,
     ) -> Result<()> {
+        let draws = Draws::new(self.n, &self.valid, mode, filled, rng);
+        self.submit(driver, m, slot, draws)
+    }
+
+    pub(super) fn window(&self, it: u32, prefetch: bool, rng: &mut Rng) -> Window {
+        Window::new(self.n, &self.valid, self.capacity, it, prefetch, rng)
+    }
+
+    fn submit(&self, driver: &CudaDriver, m: Modules, slot: u32, draws: Draws) -> Result<()> {
         let n = self.n;
-        let starts = if mode == 1 { 4 * n } else { 2 * n };
-        let mut draws = Vec::with_capacity(starts as usize * 4);
-        for i in 0..starts {
-            let v = if mode == 2 && i < n {
-                rng.below(filled * n)
-            } else {
-                self.valid[rng.below(self.valid.len() as u32) as usize]
-            };
-            draws.extend(v.to_le_bytes());
-        }
-        driver.copy_bytes_h2d(self.draws, &draws)?;
-        if (1..=2).contains(&mode) {
-            let size = n * 29 * if mode == 1 { 3 } else { H };
-            let samples: Vec<_> = (0..size).map(|_| 0.1 * rng.normal()).collect();
-            driver.copy_h2d(self.noise, &samples)?;
+        let mode = draws.mode;
+        driver.copy_bytes_h2d(self.draws, draws.indices.as_flattened())?;
+        if !draws.noise.is_empty() {
+            driver.copy_h2d(self.noise, &draws.noise)?;
         }
         let kernel = driver.get_function(m.task, "carry_begin")?;
         // SAFETY: draws refer to populated replay rows or pre-screened starts.
@@ -151,5 +154,124 @@ impl Tape {
             )?;
         }
         Ok(())
+    }
+}
+
+// Only the indices and independent exploration noise can move across an update.
+// The device still reads replay states after collection, on the original stream.
+struct Draws {
+    mode: u32,
+    indices: Vec<[u8; 4]>,
+    noise: Vec<f32>,
+}
+
+impl Draws {
+    fn new(n: u32, valid: &[u32], mode: u32, filled: u32, rng: &mut Rng) -> Self {
+        let starts = if mode == 1 { 4 * n } else { 2 * n };
+        let indices = (0..starts)
+            .map(|i| {
+                let row = if mode == 2 && i < n {
+                    rng.below(filled * n)
+                } else {
+                    valid[rng.below(valid.len() as u32) as usize]
+                };
+                row.to_le_bytes()
+            })
+            .collect();
+        let ticks = match mode {
+            1 => 3,
+            2 => H,
+            _ => 0,
+        };
+        let noise = (0..n * 29 * ticks).map(|_| 0.1 * rng.normal()).collect();
+        Self {
+            mode,
+            indices,
+            noise,
+        }
+    }
+}
+
+pub(super) struct Window {
+    start: u32,
+    end: u32,
+    steps: u32,
+    filled: u32,
+    collector: Draws,
+    learner: Option<Draws>,
+}
+
+impl Window {
+    fn new(n: u32, valid: &[u32], capacity: u32, it: u32, prefetch: bool, rng: &mut Rng) -> Self {
+        // Alternating 2 and 3 collector steps, with one populated slot at initialization.
+        let before = 5 * it / 2;
+        let after = 5 * (it + 1) / 2;
+        let filled = (1 + after).min(capacity);
+        let collector = Draws::new(n, valid, 1, 0, rng);
+        let learner = prefetch.then(|| Draws::new(n, valid, 2, filled, rng));
+        Self {
+            start: before % capacity,
+            end: after % capacity,
+            steps: after - before,
+            filled,
+            collector,
+            learner,
+        }
+    }
+
+    pub(super) fn forward(
+        self,
+        session: &Session<'_, '_>,
+        rollout: &Rollout<'_>,
+        rng: &mut Rng,
+    ) -> Result<()> {
+        let t = session.t;
+        t.submit(session.driver, session.m, self.start, self.collector)?;
+        rollout.forward(self.steps, false)?;
+        let learner = self
+            .learner
+            .unwrap_or_else(|| Draws::new(t.n, &t.valid, 2, self.filled, rng));
+        t.submit(session.driver, session.m, self.end, learner)?;
+        rollout.forward(H, false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scheduled_draws_match_incremental_replay_through_wraparound() {
+        let valid = [2, 5, 13, 21];
+        for (capacity, updates) in [(3, 1), (8, 5), (1000, 600)] {
+            let mut serial = Rng {
+                state: 42,
+                spare: None,
+            };
+            let mut ahead = Rng {
+                state: 42,
+                spare: None,
+            };
+            let mut slot = 0;
+            let mut filled = 1;
+            for it in 0..updates {
+                let window = Window::new(3, &valid, capacity, it, true, &mut ahead);
+                let k = 2 + it % 2;
+                assert_eq!((window.start, window.steps), (slot, k));
+                let c = Draws::new(3, &valid, 1, filled, &mut serial);
+                slot = (slot + k) % capacity;
+                filled = capacity.min(filled + k);
+                assert_eq!((window.end, window.filled), (slot, filled));
+                let l = Draws::new(3, &valid, 2, filled, &mut serial);
+                for (prefetched, expected) in [(window.collector, c), (window.learner.unwrap(), l)]
+                {
+                    assert_eq!(prefetched.indices, expected.indices);
+                    assert_eq!(prefetched.noise, expected.noise);
+                }
+                // Intervening optimizer samples also see the same random sequence.
+                assert_eq!(serial.next(), ahead.next());
+                assert_eq!(serial.spare, ahead.spare);
+            }
+        }
     }
 }

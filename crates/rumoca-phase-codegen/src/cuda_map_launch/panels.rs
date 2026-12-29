@@ -21,8 +21,14 @@ struct Panel {
 // Modelica body 1 is the base with several coordinates. Each later body
 // adds one joint and refers to an earlier, one-based body. Reuse Solve's
 // closure checker before allowing any omission in the CUDA deployment.
-fn pattern(base: usize, parents: &[usize]) -> Option<AncestryElimination> {
+fn pattern(base: usize, parents: &[usize], roots: usize) -> Option<AncestryElimination> {
     if base == 0 || base > WARP || parents.len() > WARP || parents.first() != Some(&0) {
+        return None;
+    }
+    let free = roots.checked_sub(1)?;
+    if parents.len().checked_add(free)? > WARP
+        || base * roots + parents.len() - 1 > u64::BITS as usize
+    {
         return None;
     }
     let mut offsets = vec![0];
@@ -40,14 +46,23 @@ fn pattern(base: usize, parents: &[usize]) -> Option<AncestryElimination> {
         columns.push(base + body - 1);
         offsets.push(columns.len());
     }
+    // Each additional floating body contributes a disjoint block to the
+    // unconstrained mass matrix. Contacts couple these blocks later.
+    for _ in 0..free {
+        let first = offsets.len() - 1;
+        for axis in first..first + base {
+            columns.extend(first..=axis);
+            offsets.push(columns.len());
+        }
+    }
     AncestryElimination::from_packed(CompactPatternLayout::packed_square(
         offsets.into_boxed_slice(),
         columns.into_boxed_slice(),
     )?)
 }
 
-fn panels(base: usize, parents: &[usize]) -> Option<Vec<Panel>> {
-    let ancestry = pattern(base, parents)?;
+fn panels(base: usize, parents: &[usize], roots: usize) -> Option<Vec<Panel>> {
+    let ancestry = pattern(base, parents, roots)?;
     let lower = ancestry.layout();
     let n = lower.rows();
     let mut unions = vec![0_u64; n.div_ceil(WARP)];
@@ -62,22 +77,31 @@ fn panels(base: usize, parents: &[usize]) -> Option<Vec<Panel>> {
             .into_iter()
             .map(|columns| Panel {
                 columns,
-                // All root axes occur together, so the last axis represents the base.
-                bodies: (columns >> (base - 1)) as u32,
+                // Only articulated bodies participate in the parent walk.
+                bodies: ((columns >> (base - 1)) & ((1u64 << parents.len()) - 1)) as u32,
             })
             .collect(),
     )
 }
 
-pub(crate) fn mass_panels(side: usize, base: usize, values: Vec<String>) -> Result<Value, Error> {
+pub(crate) fn mass_panels(
+    side: usize,
+    base: usize,
+    roots: usize,
+    values: Vec<String>,
+) -> Result<Value, Error> {
     let invalid = || {
         Error::new(
             ErrorKind::InvalidOperation,
-            "expected an ordered body tree with a root and one joint per remaining body",
+            "expected an ordered body tree with one joint per child and matching floating bases",
         )
     };
     if values.len() > WARP
-        || side.checked_sub(base).and_then(|n| n.checked_add(1)) != Some(values.len())
+        || base
+            .checked_mul(roots)
+            .and_then(|n| n.checked_add(values.len()))
+            .and_then(|n| n.checked_sub(1))
+            != Some(side)
     {
         return Err(invalid());
     }
@@ -93,7 +117,7 @@ pub(crate) fn mass_panels(side: usize, base: usize, values: Vec<String>) -> Resu
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Value::from_serialize(
-        panels(base, &parents).ok_or_else(invalid)?,
+        panels(base, &parents, roots).ok_or_else(invalid)?,
     ))
 }
 
@@ -108,7 +132,7 @@ mod tests {
         let mut parents = vec![1; 27];
         parents[0] = 0;
         parents.extend([2, 4, 28]);
-        let p = panels(6, &parents).unwrap();
+        let p = panels(6, &parents, 1).unwrap();
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].columns, (1 << 35) - 1);
         assert_eq!(p[1].columns, 63 | (1 << 6) | (1 << 8) | (7 << 32));
@@ -127,7 +151,7 @@ mod tests {
     fn check_parent_walk(base: usize, count: usize) {
         let mut parents = vec![0];
         parents.extend((1..count).map(|i| 1 + (i / 2 + 3) % i));
-        let masks = panels(base, &parents).unwrap();
+        let masks = panels(base, &parents, 1).unwrap();
         let mut expected = vec![0_u64; (base + count - 1).div_ceil(WARP)];
         for i in 0..base + count - 1 {
             let mut body = (i + 1).saturating_sub(base);
@@ -152,17 +176,43 @@ mod tests {
     fn full_chain_keeps_every_column() {
         for n in 1..=32 {
             let parents: Vec<_> = (0..n).collect();
-            let p = panels(6, &parents).unwrap();
+            let p = panels(6, &parents, 1).unwrap();
             assert!(p.iter().all(|panel| panel.columns == (1 << (5 + n)) - 1));
         }
     }
 
     #[test]
+    fn extra_floating_block_has_no_tree_cross_terms() {
+        for count in 1..=31 {
+            let parents: Vec<_> = (0..count).collect();
+            let masks = panels(6, &parents, 2).unwrap();
+            let tree = count + 5;
+            let mut expected = vec![0u64; (tree + 6).div_ceil(WARP)];
+            for block in [0..tree, tree..tree + 6] {
+                for row in block.clone() {
+                    for column in block.clone() {
+                        expected[row / WARP] |= 1 << column;
+                    }
+                }
+            }
+            assert_eq!(
+                masks.iter().map(|m| m.columns).collect::<Vec<_>>(),
+                expected
+            );
+        }
+        assert!(panels(6, &[0], 0).is_none());
+        assert!(panels(32, &[0, 1], 2).is_none());
+        assert!(panels(6, &(0..32).collect::<Vec<_>>(), 2).is_none());
+        assert!(mass_panels(7, 6, 2, vec!["0".into(), "1".into()]).is_err());
+        assert!(mass_panels(13, 6, 2, vec!["0".into(), "1".into()]).is_ok());
+    }
+
+    #[test]
     fn malformed_or_ambiguous_trees_never_authorize_pruning() {
         for parents in [&[][..], &[1], &[0, 0], &[0, 2], &[0, 1, 5], &[0; 33]] {
-            assert!(panels(6, parents).is_none());
+            assert!(panels(6, parents, 1).is_none());
         }
-        assert!(mass_panels(7, 6, vec!["0".into(), "1.5".into()]).is_err());
-        assert!(mass_panels(8, 6, vec!["0".into(), "1".into()]).is_err());
+        assert!(mass_panels(7, 6, 1, vec!["0".into(), "1.5".into()]).is_err());
+        assert!(mass_panels(8, 6, 1, vec!["0".into(), "1".into()]).is_err());
     }
 }

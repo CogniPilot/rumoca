@@ -12,7 +12,7 @@
 {% endif %}
 {% set shape = solve.layout.shapes["treeParent"][0] %}
 {% set begin = solve.layout.bindings["treeParent"].P.index %}
-{% set panels = cuda_mass_panels(pair_inputs[1][0], 6, solve_blocks.lanes.starts.p[begin:begin+shape]) %}
+{% set panels = cuda_mass_panels(pair_inputs[1][0], 6, pair_inputs[0][0] - pair_inputs[1][0], solve_blocks.lanes.starts.p[begin:begin+shape]) %}
 {% endif %}
 namespace rumoca_pyramid {
 constexpr unsigned mask = 0xffffffffu;

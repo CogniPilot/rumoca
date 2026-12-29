@@ -203,13 +203,18 @@ impl<'a> Session<'a, '_> {
     }
 }
 
-/// The policy, with its eight steps per update, decays to a third of its rate.
-fn boost(steps: u32, u: f32) -> f32 {
-    if steps == 8 {
-        1. - (2. / 3.) * ((u - 500.) / 300.).clamp(0., 1.)
-    } else {
-        1.
-    }
+fn learning_rates(it: u32, steps: u32, lr: f32) -> Vec<f32> {
+    (0..steps)
+        .map(|k| {
+            let u = it as f32 + k as f32 / steps as f32;
+            let boost = if steps == 8 {
+                1. - (2. / 3.) * ((u - 500.) / 300.).clamp(0., 1.)
+            } else {
+                1.
+            };
+            lr * boost * (u / 100.).min(1.)
+        })
+        .collect()
 }
 
 impl Fit<'_> {
@@ -228,12 +233,7 @@ impl Fit<'_> {
         }
         driver.copy_bytes_h2d(self.critic.draws, draws.as_flattened())?;
         for (opt, lr) in [(&self.actor, 0.0018), (&self.critic, 0.0002)] {
-            let rates: Vec<_> = (0..opt.steps)
-                .map(|k| {
-                    let u = it as f32 + k as f32 / opt.steps as f32;
-                    lr * boost(opt.steps, u) * (u / 100.).min(1.)
-                })
-                .collect();
+            let rates = learning_rates(it, opt.steps, lr);
             driver.copy_h2d(opt.schedule, &rates)?;
         }
         driver.copy_h2d(

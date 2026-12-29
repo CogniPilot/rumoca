@@ -244,6 +244,111 @@ input geometry. The centered difference checks one direction per row.
 This comparison concerns observation gradients, separate from the
 four-tick dynamics finite differences above.
 
+## Native training and independent scoring
+
+Use the same clip, start mask and held commands as above. On SM 86 the default
+pullback profile is [rtx3090-carry.toml](../../deployments/rtx3090-carry.toml).
+Add `--retain-contacts` to the `cuda-g1-carry --pullback` build for the
+throughput experiment. It retains all contact witnesses instead of recomputing
+overflow. This costs about 1.42 GiB extra at 2,048 worlds. The
+`--deployment` override still accepts a different target.
+Set `CUBLAS` to the shared library file. The following uses the existing
+`$out/adjoint`, `$out/clip` and completed `$out/reference` directories.
+
+```bash
+cargo xtask verify cuda-action-targets "$out/projection" \
+  --compiler "$RUMOCA" --nvcc "$(command -v nvcc)"
+cargo xtask verify cuda-action-targets "$out/regression" --stage regression \
+  --compiler "$RUMOCA" --nvcc "$(command -v nvcc)"
+train_carry() {
+  cargo xtask verify cuda-g1-train "$1" --worlds "$2" \
+    --physics "$out/adjoint/carry.cubin" --task "$out/clip" \
+    --fit "$out/regression/fit.cubin" --targets "$out/projection/targets.cubin" \
+    --cublas "$CUBLAS" --updates 600 --seed 0 --batch 16384 "${@:3}"
+}
+train_carry "$out/native" 2048
+cargo xtask verify nabla "$NABLAPO" "$out/reference" --python "$NABLAPO_PY" \
+  hoi --clips "$OMNIRETARGET_DIR" --collectors 2048 --updates 600 --seed 0 \
+  --score-native "$out/native"/ema-0*.f32
+```
+
+Training uses the Rust driver, Modelica kernels and cuBLAS. The last
+command loads each saved actor into the original NablaPO evaluator. Compare
+the native elapsed times at each checkpoint against the upstream training
+clock. Use the final `training and final exports` message for total time.
+These timers cover collection, sampling, policy rollout, the reverse
+sweep, action targets, both optimizers, synchronization, metrics and
+file writes. They exclude model building, setup and independent evaluation.
+Summing `seconds` in `updates.tsv` measures the loop without logging and
+weight exports. Use this narrower measure for schedule calibration only.
+The training reward and the full-clip success count measure different things.
+
+### Throughput and memory calibration
+
+By default, the host prepares the next collector indices, learner indices
+and exploration noise while the current optimizer runs on the GPU. The
+draws follow all optimizer draws for the current update. The learner reads
+the selected states only after the next collection finishes. The first
+update generates its own inputs and the last generates no unused samples.
+Use `--serial-sampling` to measure the original sampling order without
+overlap across updates. The scheduler records this choice. Plans without
+a `prefetch_samples` key keep the original timing behavior.
+
+Run the Bash function above with short headless probes. Each discards one
+warmup, then measures complete pairs of updates because the collector
+alternates two and three steps. The `--updates` argument remains 600 to
+keep the optimizer schedule and replay allocation fixed. For example,
+
+```sh
+mkdir "$out/prices" "$out/check"
+for span in 1 2 4; do
+  for n in 1024 2048; do
+    train_carry "$out/prices/span-${span}-$n" "$n" --probe-updates 5 \
+      --record-execution --checkpoint-span "$span"
+    train_carry "$out/prices/serial-${span}-$n" "$n" --probe-updates 5 \
+      --record-execution --checkpoint-span "$span" --serial-sampling
+  done
+  train_carry "$out/check/span-$span" 1536 --probe-updates 5 \
+    --record-execution --checkpoint-span "$span"
+  train_carry "$out/check/serial-$span" 1536 --probe-updates 5 \
+    --record-execution --checkpoint-span "$span" --serial-sampling
+done
+cargo xtask compute schedule --input "$out/prices" --output "$out/held.toml" \
+  --memory-mib 24576 --reserve-mib 1536 --worlds 1536 --validate "$out/check"
+cargo xtask compute schedule --input "$out/prices" --output "$out/best.toml" \
+  --memory-mib 24576 --reserve-mib 1536 --worlds auto --measured-only
+```
+
+To apply the measured choice to a new run, give the trainer the same
+physics module and omit manual world and launch settings.
+
+```sh
+cargo xtask verify cuda-g1-train "$out/selected" \
+  --physics "$out/adjoint/carry.cubin" --task "$out/clip" \
+  --fit "$out/regression/fit.cubin" --targets "$out/projection/targets.cubin" \
+  --cublas "$CUBLAS" --updates 600 --seed 0 --batch 16384 \
+  --execution-plan "$out/best.toml"
+```
+
+The measured schedules identify the physics module by SHA-256. Set
+`--task-worlds-per-block` from 1 to 32 to tune the scalar task maps
+independently of the warp that advances each physics world. Vary
+`--checkpoint-blocks-per-sm` with positive spans to test a lower residency
+limit. Omit both options to test the module's own plan. Use different
+directories when changing the GPU, task, probe length or training protocol.
+The fixed-width search interpolates complete update costs between measured
+widths. The automatic search here compares only the supplied widths. These
+measurements include library calls and contact work that a cost model fitted
+on regular maps alone cannot price reliably.
+
+For a kernel breakdown, capture a separate three-update or five-update
+probe with Nsight Systems (`--trace=cuda --cuda-graph-trace=node`) and export
+SQLite. Run `sqlite3 -header trace.sqlite < stages.sql` from this directory.
+[The query](stages.sql) uses graph membership to group kernels, including
+cuBLAS. It expects one training stream, removes warmup and reports mean
+kernel time per update. Check for missing or unknown stages. Keep profiled
+times separate from the uninstrumented training clock.
+
 ## RTX 3090 pilot, 28 December 2026
 
 The reference command above used one RTX 3090, NablaPO 0.1.1, the forest
@@ -281,6 +386,175 @@ and `1.02e-7` rad or less for the angle. The trial data comes from
 | Resolved training configuration | `8e140dc049c72a213f2cb3c1668d9edeef4956583be1bd60564073167827c3a5` |
 | Evaluation protocol | `66822979b8dee91664497fe9f86826240ba8fbabf197ac90d8d7198b427dfa42` |
 | Final EMA checkpoint | `1559aa9b7bb88c90f2e5873f60c1110e17c3dbd4f8e302b5af5d141365eee164` |
+
+## Native RTX 3090 pilot, 29 December 2026
+
+We repeated the seed-0 protocol above on the same shared RTX 3090 and
+cores 12–17. Both runs use 2,048 worlds and 600 updates. Rumoca used
+the SM 86 carry profile with retained contacts, four ticks per reverse
+launch and 32 task rows per block. The reference kept the upstream
+default contact order. We scored all six native EMA checkpoints with
+NablaPO's original evaluator. Each row covers the same clip and 256 trials.
+
+| Update | Native train s including writes | Native successes | Reference successes | Native upright | Native box error (cm) | Native mean peak angle (°) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 137.3 | 0 | 0 | 0 | 28.18 | 46.14 |
+| 200 | 268.3 | 0 | 0 | 0 | 15.31 | 30.48 |
+| 300 | 398.7 | 0 | 0 | 254 | 11.08 | 19.58 |
+| 400 | 529.5 | 254 | 246 | 256 | 5.85 | 18.36 |
+| 500 | 660.8 | 255 | 255 | 256 | 2.91 | 17.38 |
+| 600 | 792.7 | 254 | 255 | 256 | 2.40 | 15.66 |
+
+The 600 native updates took 791.748 s summed over the update timers.
+The reference clock includes logging and saves. For this pilot the
+write-inclusive native times above use the creation of `updates.tsv` and
+the final write of each EMA file. Allowing for the remaining weight
+exports through the critic file gives 792.880 s, about 99,187 learner
+transitions/s versus 97,166/s for the reference. The two engines save
+different checkpoint formats and frequencies. Use the native trainer's
+elapsed checkpoint messages in future runs.
+
+Full-run throughput was 1.021× the reference in this pair. Both first
+cleared 90% success at the 400-update evaluation. The reference reached
+that checkpoint 2.4 s sooner. A single seed on a shared host cannot
+establish a reproducible lead. Repeat with multiple seeds, alternating
+engine order and logging device clocks before drawing that conclusion.
+Modelica-to-CUDA took 7.968 s for the native physics module and the full
+build through NVCC took 82.273 s. Both are outside the training time.
+
+The new schedule assigns independent contact directional derivatives to
+warp lanes, preserving the original ordered sums. All six checkpoints
+were byte-identical to the earlier native run (1,214.71 s over the same
+update timers). The final EMA SHA-256 is
+`a49e20f66047767967091c75153345d809628408733e4c639ea4822725ffcde2`.
+The ordered replay and finite-difference limitations above still apply.
+
+### Repeatability and sampling
+
+The scheduler measured 1,536 and 2,048 worlds with one, two and four
+physics ticks per reverse launch. The best measured schedule used
+2,048 worlds, one tick per launch and 32 scalar task rows per block.
+Its short calibration gave 103,733 steps/s. Applying that plan to a new
+five-update probe gave 103,643 steps/s after the first update. These
+short measurements exclude checkpoint writes and cover the start of
+learning.
+
+We repeated the 600-update trial twice with that plan. Times include
+weight exports. The first repeat used the checkpoint timer and the
+last file's write time. The second used the trainer's final export timer.
+
+| Schedule | Seconds through update 400 | Seconds through update 500 | Total seconds | Learner steps/s | Throughput vs reference |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| NablaEngine forest | 527.103 | 669.503 | 809.369 | 97,166 | 1.000× |
+| Four ticks | 529.527 | 660.806 | 792.880 | 99,187 | 1.021× |
+| One tick, A | 612.237 | 742.565 | 873.979 | 89,983 | 0.926× |
+| One tick, B | 526.650 | 657.298 | 789.223 | 99,646 | 1.026× |
+| One tick, overlapped sampling | 505.536 | 639.160 | 769.435 | 102,209 | 1.052× |
+
+The same 11 updates (244–254) took 95.30 s in A, 14.33 s with four ticks
+and 14.34 s in B. A concurrent host build overlapped the slowdown.
+We kept the entire interval. Its cause was not isolated. Both repeat
+runs matched the original native run byte for byte on all six EMA files,
+the final actor and critic and all non-timing columns in `updates.tsv`.
+NablaPO gave the same scores for their checkpoints. This is a test of
+timing variation for one seed. These three runs used the original sampling
+order, now selectable with `--serial-sampling`.
+
+We also measured the gap between the last collector tick and the start
+of the learner. In the original one-tick trace it lasted 49–60 ms. Two
+new Nsight Systems traces with four warmed updates each measured 30.17 ms
+on average with serial sampling and 2.51 ms with the next inputs prepared
+during the preceding GPU fit. These gaps include host work and transfers.
+
+Four independent, unprofiled five-update probes ran in serial, overlap,
+overlap, serial order at 2,048 worlds. The scheduler measured 1,254.34 ms
+per warmed update with serial sampling and 1,229.64 ms with overlap.
+It selected overlap. The predicted 106,594 steps/s compared with 106,304
+steps/s in a separate warmed replay. No extra replay or CUDA buffer was
+needed. All probes agreed on every non-timing column.
+
+The selected schedule then ran for 600 updates from scratch. The short
+probe forecast exceeded the full write-inclusive rate by 4.3%. The
+400-update checkpoint arrived 21.6 s before the reference and scored
+254/256 versus 246/256. At update 500, both policies scored 255/256 and
+the native checkpoint arrived 30.3 s earlier. Final success was 254/256
+versus 255/256. Independent scoring reproduced the earlier native scores
+at all six checkpoints. Their weights, final actor and critic, and all
+600 rows of non-timing metrics matched the four-tick run byte for byte.
+
+The 5.2% throughput lead is one observation on the shared host. The
+overlap run and the reference each used one seed and one timed run.
+The short paired probes isolate the change in sampling more closely than
+the difference between two full training runs. A second cold build took
+9.588 s to generate CUDA and 81.422 s through NVCC.
+
+### Scheduling diagnostics
+
+Two warmed updates per node-level Nsight Systems trace gave the following
+costs. Linear interpolation uses the 1,024- and 2,048-world traces to
+predict the separate 1,536-world trace. Times are summed GPU kernel
+milliseconds per update. The total includes smaller stages omitted here.
+
+| Stage | 2,048 measured | 1,536 predicted | 1,536 measured |
+| --- | ---: | ---: | ---: |
+| Actor fit | 270.2 | 269.3 | 270.6 |
+| Physics forward and record | 243.5 | 195.9 | 200.1 |
+| Task reverse | 169.0 | 155.1 | 154.9 |
+| Physics reverse | 138.9 | 105.1 | 105.9 |
+| Projection and actor reverse | 130.6 | 95.1 | 89.2 |
+| Actor replay and critic | 85.5 | 65.7 | 74.6 |
+| Actor forward | 80.1 | 62.1 | 77.4 |
+| Task forward and record | 71.6 | 68.6 | 66.0 |
+| Critic fit | 42.8 | 33.2 | 32.6 |
+| Total | 1,239.6 | 1,055.6 | 1,076.3 |
+
+A separate uninstrumented search compared six schedules at 1,024 and
+2,048 worlds. It varied the physics module, contact storage, direction
+parallelism and scalar task block width. It predicted 90,299 steps/s at
+1,536 worlds. A single validation pass gave 10.88% mean absolute timing
+error and a 14.32% penalty versus the fastest measured candidate. Taking
+the median of three passes in different orders, including the first,
+gave 87,476 steps/s for the selected candidate, the fastest median.
+Mean absolute percentage errors across the six schedules were 2.73% for
+time and 0.13% for memory. All six produced identical logged rewards,
+terminations, active counts and losses within each width over five updates.
+These results test interpolation on one training graph. They leave
+unseen graph structures and other GPUs untested.
+
+### Device timing model
+
+For a separate test of the device model, collect three independent
+measurements of the CUDA map probes. Fit once and reuse that fit for
+the other two measurements.
+
+```sh
+for run in 1 2 3; do
+  cargo xtask compute identify --device cuda --compiler "$RUMOCA" \
+    --nvcc "$(command -v nvcc)" --output "$out/device-$run" --repeats 11
+done
+cargo xtask compute fit --input "$out/device-1" --output "$out/fit" \
+  --compiler "$RUMOCA" --diagnostics --test \
+  --replay "$out/device-2" --replay "$out/device-3" \
+  --modelica examples/benchmarks/cuda_map_stages/RowPipeline.mo --worlds 2048
+```
+
+The RTX 3090 measurements used 112 workloads for fitting and 48 for
+validation. Validation selected the hybrid model. The following ranges
+are from scoring the same 120 held-out workloads three times. The last
+column compares the selected layout's time with the fastest measured
+layout for each workload, using the geometric mean.
+
+| Estimator | Mean absolute percentage error | 95th percentile error | Time above fastest |
+| --- | ---: | ---: | ---: |
+| Parametric | 8.35–8.65% | 29.49–29.58% | 2.60–2.78% |
+| Neural | 34.56–34.81% | 83.91–84.59% | 10.70–10.82% |
+| Hybrid | 8.13–8.35% | 27.96–28.43% | 2.05–2.19% |
+
+The probes cover regular maps. They do not validate predictions for
+arbitrary Solve IR graphs. The complete carry schedule uses direct
+update timings for each candidate and interpolates across world counts
+when requested. Measure the full graph again after changing the workload
+or hardware.
 
 ## Follow-up work
 

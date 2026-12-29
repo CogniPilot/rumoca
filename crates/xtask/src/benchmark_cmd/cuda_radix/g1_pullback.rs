@@ -60,6 +60,9 @@ pub(crate) struct Args {
     /// Checked Nabla g1 capture from the reference command. Enables a four-step VJP comparison.
     #[arg(long, requires = "execution", conflicts_with = "compile_only")]
     reference: Option<PathBuf>,
+    /// Time the resident forward and recorded forward + VJP after exact replay succeeds.
+    #[arg(long, requires_all = ["step", "reference"], conflicts_with_all = ["compile_only", "objective"])]
+    time_interval: bool,
     /// Also compare the walking recipe on the same inputs (joystick-gradient capture).
     #[arg(long, requires = "reference")]
     walking_reference: Option<PathBuf>,
@@ -514,6 +517,9 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
             if let Some(walking) = args.walking_reference.as_deref() {
                 reference::walking::check(&capture, path, walking, args.worlds)?;
                 command.arg("--walking").arg(walking.canonicalize()?);
+            }
+            if args.time_interval {
+                command.arg("--time-interval");
             }
             command.args(capture.cases);
         }

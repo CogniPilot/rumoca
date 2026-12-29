@@ -7,12 +7,9 @@ mod difference;
 use super::{Capture, ErrorNorm, N, Path, Result, field, forward::check_status};
 use crate::{
     carry::INPUT,
-    g1_plant::{
-        Interval, Rule, Scene,
-        checkpoint::{Checkpoint, ReverseLaunch},
-    },
+    g1_plant::{Interval, Rule, Scene, checkpoint::checkpoint},
 };
-use rumoca_exec_cuda::{CUdeviceptr, CUmodule, CUstream, CudaDriver};
+use rumoca_exec_cuda::{CUmodule, CUstream, CudaDriver};
 
 const SCENE: Scene = Scene::new(true);
 const DIFF: usize = SCENE.gradient();
@@ -29,29 +26,6 @@ fn inputs(data: &Capture) -> (Vec<f32>, Vec<f32>) {
         seed.extend_from_slice(bar);
     }
     (initial, seed)
-}
-
-fn checkpoint(physics: &mut Interval<'_>) -> Result<(Checkpoint, CUdeviceptr, usize)> {
-    let words = physics.bind_variable_checkpoint(ReverseLaunch::default())?;
-    let ticks = physics.frames.len();
-    let bytes = ticks.checked_mul(4 * words).ok_or("record overflow")?;
-    let base = physics.pool.rows(bytes)?;
-    let slot = physics.pool.bytes(size_of_val(&base))?;
-    physics
-        .pool
-        .driver()
-        .copy_bytes_h2d(slot, &base.to_le_bytes())?;
-    Ok((
-        Checkpoint {
-            slot,
-            input: physics.frames[0].x,
-            output: physics.frames[ticks - 1].z,
-            observation: None,
-            status: physics.status,
-        },
-        base,
-        words,
-    ))
 }
 
 fn run(

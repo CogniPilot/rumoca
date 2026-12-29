@@ -4,7 +4,6 @@
 //! Compare every possible box slot, including those missing in the reference.
 
 mod carry_interval;
-mod plant;
 pub(super) mod starts;
 pub(super) mod train;
 
@@ -185,9 +184,8 @@ fn evaluate(
     Ok(out)
 }
 
-fn contact_ids(points: &[f32]) -> String {
-    points
-        .as_chunks::<9>()
+fn witness_ids(a: &[f32]) -> String {
+    a.as_chunks::<9>()
         .0
         .iter()
         .map(|x| format!("{}.{}", x[0], x[1]))
@@ -249,8 +247,8 @@ fn compare_scene(data: &Capture, rows: &[f32], ordered: bool) -> Result<()> {
             if ordered && order < 3 {
                 eprintln!(
                     "sample {i} actual   {}\n           expected {}",
-                    contact_ids(actual),
-                    contact_ids(points)
+                    witness_ids(actual),
+                    witness_ids(points)
                 );
             }
             order += 1;

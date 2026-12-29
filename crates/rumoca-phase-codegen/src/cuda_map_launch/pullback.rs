@@ -21,6 +21,8 @@ pub struct CudaPullback {
     pub max_blocks_per_sm: u32,
     /// Keep contact work in a device function within the gradient launch.
     pub separate_contacts: bool,
+    /// Distribute independent local tangent columns over the cooperative group.
+    pub parallel_directions: bool,
     /// One device and workload per deployment. Match the batch exactly.
     pub timings: Vec<CudaPullbackTiming>,
 }
@@ -42,7 +44,11 @@ impl CudaPullback {
                 "CUDA pullback residency requires a joined span and at most 32 blocks per SM",
             ));
         }
-        if self.max_span == 0 && self.timings.is_empty() && !self.separate_contacts {
+        if self.max_span == 0
+            && self.timings.is_empty()
+            && !self.separate_contacts
+            && !self.parallel_directions
+        {
             return Ok(());
         }
         if !pair.is_some_and(|p| p.workers_per_world == [32, 32]) {
@@ -85,6 +91,7 @@ mod tests {
                 max_span: 4,
                 max_blocks_per_sm: 0,
                 separate_contacts: true,
+                parallel_directions: false,
                 timings: timings
                     .iter()
                     .map(|&(worlds, span, duration_ns)| CudaPullbackTiming {
@@ -96,6 +103,16 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn tangent_columns_require_a_cooperative_launch() {
+        let mut config = CudaMapLaunch::default();
+        config.pullback.parallel_directions = true;
+        assert!(config.validate().is_err());
+        config = launch(&[]);
+        config.pullback.parallel_directions = true;
+        assert!(config.validate().is_ok());
     }
 
     #[test]

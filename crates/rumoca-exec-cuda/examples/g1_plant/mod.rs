@@ -144,7 +144,7 @@ pub(crate) struct Observation {
 pub(crate) struct Interval<'d> {
     pub(crate) pool: Pool<'d>,
     module: CUmodule,
-    pub(crate) scene: Scene,
+    scene: Scene,
     pub(crate) frames: Vec<Frame>,
     pub(crate) seed: Ptr,
     pub(crate) tail: Ptr,
@@ -238,7 +238,7 @@ impl<'d> Interval<'d> {
     // Allocate while planning, never during graph replay. A recorded step
     // publishes its active set before the next assembly. Only a pullback
     // reading live solver state requires all tick workspaces to coexist.
-    pub(crate) fn exchange(&self, tick: usize, checkpoint: Option<Ptr>) -> Result<Ptr> {
+    fn exchange(&self, tick: usize, checkpoint: Option<Ptr>) -> Result<Ptr> {
         let slot = if checkpoint.is_some() { 0 } else { tick };
         let mut pool = self.exchanges.borrow_mut();
         while pool.allocations.len() <= slot {
@@ -298,6 +298,22 @@ impl<'d> Interval<'d> {
             let frame = self.frame(self.frames.len() - 1, checkpoint);
             launches.push(Launch::new("observe", &[frame.x, frame.z, o.value, status]));
         }
+        Ok(())
+    }
+
+    /// Export the active contact rows while the last substep is still live.
+    pub(crate) fn append_box_loads(
+        &self,
+        launches: &mut Vec<Launch>,
+        rows: Ptr,
+        checkpoint: Option<Checkpoint>,
+    ) -> Result<()> {
+        if self.scene.roots() != 2 {
+            return Err("box contacts require a free payload".into());
+        }
+        let end = self.exchange(self.frames.len() - 1, checkpoint.map(|c| c.slot))?;
+        let status = checkpoint.map_or(self.status, |c| c.status);
+        launches.push(Launch::new("box_loads", &[end, rows, status]));
         Ok(())
     }
 

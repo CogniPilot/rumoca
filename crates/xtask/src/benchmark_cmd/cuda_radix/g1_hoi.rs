@@ -3,11 +3,15 @@
 
 //! Prepare the same 50 Hz motion and initial conditions for both training and evaluation.
 
+#[cfg(test)]
+mod tests;
+
 use super::{
     CallPrecision, checked, compile_with_roots, g1_carry, g1_deployment, prepare_resident_target,
 };
 use crate::benchmark_cmd::{g1_motion, host_operator::Program, microduck_cuda::hash};
 use anyhow::{Context, Result, ensure};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -77,6 +81,24 @@ pub(crate) struct Train {
     /// Time a short run with the full replay allocation. Do not save weights.
     #[arg(long, value_parser=clap::value_parser!(u32).range(2..=32), conflicts_with="preview_checkpoint")]
     probe_updates: Option<u32>,
+    /// Write a warmed complete-update sample for compute schedule. Use an odd probe count >= 3.
+    #[arg(long, requires = "probe_updates", conflicts_with = "initial_policy")]
+    record_execution: bool,
+    /// Apply the world count and launch choices from compute schedule. Supply its selected physics module.
+    #[arg(long, conflicts_with_all = ["record_execution", "initial_policy", "preview_checkpoint", "worlds", "checkpoint_span", "checkpoint_blocks_per_sm", "task_worlds_per_block"])]
+    execution_plan: Option<PathBuf>,
+    /// Generate replay indices and exploration noise just in time instead of during the previous fit.
+    #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
+    serial_sampling: bool,
+    /// Pack this many independent scalar task rows per CUDA block. Physics still uses a warp per world.
+    #[arg(long, default_value_t = 32, value_parser=clap::value_parser!(u32).range(1..=32))]
+    task_worlds_per_block: u32,
+    /// Override the compiled reverse partition. Zero selects split, positive spans join ticks.
+    #[arg(long, value_parser=clap::value_parser!(u32).range(0..=4))]
+    checkpoint_span: Option<u32>,
+    /// Limit resident blocks for a joined reverse span. Zero uses the kernel's natural occupancy.
+    #[arg(long, requires="checkpoint_span", value_parser=clap::value_parser!(u32).range(0..=32))]
+    checkpoint_blocks_per_sm: Option<u32>,
     /// Stream this many sampled training worlds to poses.bin (off by default).
     #[arg(long, default_value_t=0, value_parser=clap::value_parser!(u32).range(0..=4096))]
     preview_worlds: u32,
@@ -138,6 +160,7 @@ pub(super) fn train(a: &Train) -> Result<()> {
     if let Some(count) = a.probe_updates {
         command.arg("--probe-updates").arg(count.to_string());
     }
+    configure_execution(a, &mut command)?;
     if let Some(path) = &a.initial_policy {
         command.arg("--initial-policy").arg(path.canonicalize()?);
     }
@@ -147,6 +170,61 @@ pub(super) fn train(a: &Train) -> Result<()> {
             .arg(path.canonicalize()?);
     }
     checked(&mut command)
+}
+
+fn configure_execution(a: &Train, command: &mut Command) -> Result<()> {
+    command
+        .arg("--task-worlds-per-block")
+        .arg(a.task_worlds_per_block.to_string());
+    if a.serial_sampling {
+        command.arg("--serial-sampling");
+    }
+    if let Some(span) = a.checkpoint_span {
+        command.arg("--checkpoint-span").arg(span.to_string());
+    }
+    if let Some(limit) = a.checkpoint_blocks_per_sm {
+        command
+            .arg("--checkpoint-blocks-per-sm")
+            .arg(limit.to_string());
+    }
+    if let Some(path) = &a.execution_plan {
+        command.arg("--execution-plan").arg(path.canonicalize()?);
+    } else if a.record_execution {
+        let count = a.probe_updates.context("calibration requires a probe")?;
+        ensure!(count >= 3 && count % 2 == 1, "use an odd probe count >= 3");
+    } else {
+        return Ok(());
+    }
+    ensure!(
+        a.preview_worlds == 0,
+        "calibrate or apply a plan without the viewer"
+    );
+    // The physics binary and launch policy are candidates within the same
+    // task. Keep the device, training data, optimizer and protocol fixed.
+    let mut id = Sha256::new();
+    id.update(b"carry-update-v2");
+    id.update(crate::benchmark_cmd::nabla::g1::device_stamp(command)?);
+    for path in [&a.fit, &a.targets, &a.cublas] {
+        id.update(hash(path)?);
+    }
+    for name in [
+        "motion.f32",
+        "labels.f32",
+        "valid.u8",
+        "goal.f32",
+        "task.cubin",
+    ] {
+        id.update(hash(&a.task.join(name))?);
+    }
+    for value in [a.updates, a.batch, a.seed, u32::from(a.agibot)] {
+        id.update(value.to_le_bytes());
+    }
+    command
+        .arg("--execution-id")
+        .arg(format!("{:x}", id.finalize()))
+        .arg("--physics-id")
+        .arg(hash(&a.physics)?);
+    Ok(())
 }
 
 fn artifacts(task: &Path, physics: &Path) -> Result<String> {

@@ -26,22 +26,21 @@ fn channels(l: Layer) -> u32 {
     l.outputs * if hidden(l) { 3 } else { 1 }
 }
 
-/// The first draw within two standard deviations.
-fn truncated(draw: &mut impl FnMut() -> f32) -> f32 {
-    loop {
-        let x = draw();
-        if x.abs() <= 2.0 {
-            return x;
-        }
-    }
-}
-
 pub(crate) struct Weights {
     network: Network,
     pub(crate) values: Ptr,
     pub(crate) average: Ptr,
     pub(crate) packed: Ptr,
     pub(crate) state: Ptr,
+}
+
+fn truncated_normal(draw: &mut impl FnMut() -> f32, std: f32) -> f32 {
+    loop {
+        let x = draw();
+        if x.abs() <= 2.0 {
+            return x * std;
+        }
+    }
 }
 
 impl Weights {
@@ -69,7 +68,7 @@ impl Weights {
             let start = l.start as usize;
             let end = start + l.weights() as usize;
             for x in &mut initial[start..end] {
-                *x = truncated(&mut draw) * std;
+                *x = truncated_normal(&mut draw, std);
             }
             if hidden(l) {
                 initial[end + l.outputs as usize..end + 2 * l.outputs as usize].fill(1.);
@@ -247,49 +246,6 @@ impl Pass {
         Ok(())
     }
 
-    /// Add one layer's channel and weight cotangents into the gradient `g`.
-    fn accumulate(&self, p: &mut Plan<'_>, s: &Saved, l: Layer, g: Ptr) -> Result<()> {
-        let rows = self.rows;
-        let kind = l.activation as u32;
-        let bias = l.start + l.weights();
-        let adj = Matrix::new(self.packed, rows, l.outputs);
-        let tiles = rows.div_ceil(32).min(128);
-        p.grid(
-            "fit_channel_pull",
-            [l.outputs.div_ceil(32), tiles, 1],
-            vec![
-                A(self.dx),
-                A(self.dy),
-                A(s.z),
-                A(self.partial),
-                U(rows),
-                U(l.outputs),
-                U(kind),
-            ],
-        )?;
-        p.map(
-            "fit_channel_sum",
-            channels(l),
-            vec![
-                A(self.partial),
-                A(offset(g, bias)),
-                U(channels(l)),
-                U(tiles),
-            ],
-        )?;
-        p.product(
-            Matrix::new(s.input, rows, l.inputs).transpose(),
-            adj,
-            Matrix::new(self.weights_bar, l.inputs, l.outputs),
-        );
-        p.map(
-            "fit_lift",
-            l.weights(),
-            vec![A(self.weights_bar), A(offset(g, l.start)), U(l.weights())],
-        )?;
-        Ok(())
-    }
-
     pub(crate) fn reverse(
         &self,
         p: &mut Plan<'_>,
@@ -323,9 +279,42 @@ impl Pass {
             )?;
             let adj = Matrix::new(self.packed, rows, l.outputs);
             if let Some(g) = gradient {
-                self.accumulate(p, s, l, g)?;
+                let tiles = rows.div_ceil(32).min(128);
+                p.grid(
+                    "fit_channel_pull",
+                    [l.outputs.div_ceil(32), tiles, 1],
+                    vec![
+                        A(self.dx),
+                        A(self.dy),
+                        A(s.z),
+                        A(self.partial),
+                        U(rows),
+                        U(l.outputs),
+                        U(kind),
+                    ],
+                )?;
+                p.map(
+                    "fit_channel_sum",
+                    channels(l),
+                    vec![
+                        A(self.partial),
+                        A(offset(g, bias)),
+                        U(channels(l)),
+                        U(tiles),
+                    ],
+                )?;
+                p.product(
+                    Matrix::new(s.input, rows, l.inputs).transpose(),
+                    adj,
+                    Matrix::new(self.weights_bar, l.inputs, l.outputs),
+                );
+                p.map(
+                    "fit_lift",
+                    l.weights(),
+                    vec![A(self.weights_bar), A(offset(g, l.start)), U(l.weights())],
+                )?;
             }
-            if gradient.is_some() && i == 0 {
+            if i == 0 && gradient.is_some() {
                 break;
             }
             seed = if i == 0 { self.input_bar } else { self.product };

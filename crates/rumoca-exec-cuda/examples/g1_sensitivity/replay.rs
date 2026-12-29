@@ -3,6 +3,8 @@
 
 //! Four physical steps at fixed control, external end-state seed. Read the
 //! same pinned trace as the forward gate, outside any timed region.
+mod timing;
+
 use super::{
     BODY_ROWS, Batch, DIFF, INPUT, NQ, NU, NV, OUTPUT, Result, Rule, STATE, evaluate,
     evaluate_interval,
@@ -252,6 +254,7 @@ pub(crate) fn compare(
     dir: &Path,
     n: usize,
     walking: Option<&Path>,
+    measure: bool,
 ) -> Result<bool> {
     let mut x = gather(
         dir,
@@ -332,7 +335,11 @@ pub(crate) fn compare(
     for (key, part) in ["q", "v", "u"].iter().zip(&parts) {
         part.report(key);
     }
-    Ok(ok && counts == 0 && state.identical() && parts.iter().all(Delta::identical))
+    ok &= counts == 0 && state.identical() && parts.iter().all(Delta::identical);
+    if ok && measure {
+        timing::run(driver, module, &frames[..n * INPUT], &seed, &resident)?;
+    }
+    Ok(ok)
 }
 
 #[cfg(test)]
