@@ -1718,3 +1718,41 @@ pub(crate) fn array_residual_entry(
     v2 = array_normalize((-v0), v1)?;
     Some(v2)
 }
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+fn operation_59(
+    d0: usize,
+    v0: [f64; 8usize],
+    v1: &[f64],
+    v2: i64,
+    v3: f64,
+) -> Option<[f64; 8usize]> {
+    if v1.len() != d0 { return None; }
+    let mut v4: [f64; 8usize];
+    let mut v5: [f64; 8usize];
+    if usize::try_from(8i64).ok()? != 8usize { return None; }
+    v5 = [v3; 8usize];
+    v4 = operation_11(v0, <[f64; 8usize]>::try_from(v1.get(usize::try_from(v2).ok()?.checked_sub(1)?..usize::try_from((v2).checked_add(7i64)?).ok()?)?).ok()?, v5)?;
+    Some(v4)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_ordered_row_block(
+    (d0, d1): (usize, usize),
+    v0: &[f64],
+    v1: &[f64],
+    v2: i64,
+) -> Option<[f64; 8usize]> {
+    if v0.len() != d0.checked_mul(d1)? { return None; }
+    if v1.len() != d1 { return None; }
+    let mut v3: [f64; 8usize];
+    if usize::try_from(8i64).ok()? != 8usize { return None; }
+    v3 = [(-f64::from_bits(0)); 8usize];
+    for offset in 0i64..i64::try_from(d1).ok()? {
+        let v4 = offset + 1i64;
+        v3 = operation_59(d0, v3, &v0[column(v4, d0, d1)?], v2, v1[element(v4, d1)?])?;
+    }
+    Some(v3)
+}

@@ -475,6 +475,10 @@ const LINEAR_ALGEBRA: &[(&str, &str)] = &[
         "Rumoca.LinearAlgebra.NewtonScaling.residualEntry",
         "residual_entry",
     ),
+    (
+        "Rumoca.LinearAlgebra.ColumnOperations.orderedRowBlock",
+        "ordered_row_block",
+    ),
 ];
 
 const SPARSE_LU: &[(&str, &str)] = &[

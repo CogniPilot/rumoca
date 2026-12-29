@@ -38,6 +38,33 @@ package ColumnOperations "Products and updates on column-major matrices"
     end for;
   end accumulateBlock;
 
+protected
+  function addColumnWindow "Add the same column contribution to eight independent products"
+    input Real previous[8];
+    input Real column[:];
+    input Integer first;
+    input Real weight;
+    output Real sums[8];
+  protected
+    Real weights[8];
+  algorithm
+    weights := fill(weight,8);
+    sums := accumulateBlock(previous,column[first:first+7],weights);
+  end addColumnWindow;
+
+public
+  function orderedRowBlock "Reduce eight adjacent rows, preserving column order within each row"
+    input Real A[:,:];
+    input Real v[size(A,2)];
+    input Integer first;
+    output Real totals[8];
+  algorithm
+    totals := fill(-0.0,8);
+    for j in 1:size(A,2) loop
+      totals := addColumnWindow(totals,A[:,j],first,v[j]);
+    end for;
+  end orderedRowBlock;
+
   function dotFrom "Inner product from first through the end, preserving the eight-lane reduction order"
     input Real a[:];
     input Real b[size(a,1)];

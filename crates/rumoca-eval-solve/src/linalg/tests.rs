@@ -48,6 +48,45 @@ fn ordered_row_dot_preserves_the_empty_sum_and_the_sign_of_zero() {
     );
 }
 
+fn check_row_visits(matrix: &DenseMatrix, direction: &[f64], stop: usize) {
+    let mut visits = 0;
+    let accepted = matrix.row_products_satisfy(direction, |row, value| {
+        assert_eq!(row, visits);
+        let single = matrix.ordered_row_dot(row, direction).unwrap();
+        assert_eq!(value.to_bits(), single.to_bits());
+        visits += 1;
+        row != stop
+    });
+    assert_eq!(accepted, stop == matrix.nrows());
+    assert_eq!(visits, matrix.nrows().min(stop + 1));
+}
+
+#[test]
+fn row_blocks_preserve_scalar_products_and_stop_at_the_first_rejected_row() {
+    for rows in 0..=25 {
+        for direction in [&[][..], &[1.0, 1.0, 1.0][..]] {
+            let matrix = DenseMatrix::from_fn(rows, direction.len(), |row, col| match row % 3 {
+                0 => -0.0,
+                1 => [1.0e16, 1.0, -1.0e16][col],
+                _ => row as f64,
+            });
+            for stop in 0..=rows {
+                check_row_visits(&matrix, direction, stop);
+            }
+            assert!(!matrix.row_products_satisfy(&[1.0], |_, _| panic!("mismatched vector")));
+        }
+    }
+}
+
+#[test]
+fn row_windows_stay_inside_one_column() {
+    let values = [1.0; 18];
+    for first in [i64::MIN, -1, 0, 3, 10, i64::MAX] {
+        assert!(arrays::array_ordered_row_block((9, 2), &values, &[1.0; 2], first).is_none());
+    }
+    assert!(arrays::array_ordered_row_block((9, 2), &values, &[1.0; 2], 2).is_some());
+}
+
 #[test]
 fn column_procedures_refuse_inconsistent_shapes_before_writing() {
     let mut data = [3.0; 6];

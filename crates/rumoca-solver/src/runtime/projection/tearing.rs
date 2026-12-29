@@ -621,15 +621,9 @@ fn recovered_correction_converged<M: ImplicitProjectionModel>(
     delta: &[f64],
     tol: f64,
 ) -> bool {
-    tearing
-        .causal_steps
-        .iter()
-        .enumerate()
-        .all(|(row, causal)| {
-            let Some(correction) = jacobian.ordered_row_dot(row, delta) else {
-                return false;
-            };
-            let nominal = model.variable_scale_for_y_index(causal.y_index);
+    jacobian.nrows() == tearing.causal_steps.len()
+        && jacobian.row_products_satisfy(delta, |row, correction| {
+            let nominal = model.variable_scale_for_y_index(tearing.causal_steps[row].y_index);
             kernels::array_accepts_correction(correction, nominal, base.causal(row), tol)
                 .expect("scalar recovered correction")
         })

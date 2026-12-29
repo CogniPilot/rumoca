@@ -102,12 +102,59 @@ impl DenseMatrix {
     /// Reduce one row in increasing column order, without allocating a vector.
     /// A malformed direction cannot certify a partial product.
     #[inline]
-    pub fn ordered_row_dot(&self, row: usize, vector: &[f64]) -> Option<f64> {
+    fn ordered_row_dot(&self, row: usize, vector: &[f64]) -> Option<f64> {
         if row >= self.rows {
             return None;
         }
         let index = i64::try_from(row.checked_add(1)?).ok()?;
         arrays::array_ordered_row_dot(self.shape(), &self.values, vector, index)
+    }
+
+    /// Test matrix-vector products in row order without allocating the result.
+    /// Check the first row alone so an immediate rejection costs one product.
+    /// Subsequent blocks share each column load. Stop calling the predicate
+    /// at its first rejection, including within a block.
+    pub fn row_products_satisfy(
+        &self,
+        vector: &[f64],
+        mut accept: impl FnMut(usize, f64) -> bool,
+    ) -> bool {
+        if vector.len() != self.columns {
+            return false;
+        }
+        if self.rows == 0 {
+            return true;
+        }
+        if !self
+            .ordered_row_dot(0, vector)
+            .is_some_and(|x| accept(0, x))
+        {
+            return false;
+        }
+        const WIDTH: usize = 8;
+        let mut row = 1;
+        while self.rows - row >= WIDTH {
+            let Ok(first) = i64::try_from(row + 1) else {
+                return false;
+            };
+            let Some(products): Option<[f64; WIDTH]> =
+                arrays::array_ordered_row_block(self.shape(), &self.values, vector, first)
+            else {
+                return false;
+            };
+            if !products
+                .into_iter()
+                .enumerate()
+                .all(|(offset, value)| accept(row + offset, value))
+            {
+                return false;
+            }
+            row += WIDTH;
+        }
+        (row..self.rows).all(|i| {
+            self.ordered_row_dot(i, vector)
+                .is_some_and(|x| accept(i, x))
+        })
     }
 
     pub fn mul_vector(&self, vector: &[f64]) -> Vec<f64> {
