@@ -32,29 +32,45 @@ package NewtonScaling "Row and variable scaling for Newton systems"
              else 1.7976931348623157e308;
   end tolerance;
 
+  function withinLimit "Check a component against a finite absolute limit"
+    input Real value;
+    input Real limit;
+    output Boolean accepted;
+  algorithm
+    accepted := abs(value) <= limit;
+  end withinLimit;
+
   function accepts "Test a single residual or correction component"
     input Real value;
     input Real scale;
     input Real tol;
     output Boolean accepted;
   algorithm
-    accepted := T.finite(value) and abs(value) <= tolerance(tol,scale);
+    accepted := withinLimit(value,tolerance(tol,scale));
   end accepts;
 
-  function converged "Componentwise scaled stopping criterion"
+  function assess "Test the scaled stopping criterion and the correction floor together"
     input Real values[:];
     input Real scales[size(values,1)];
     input Real tol;
+    input Real floorFraction "Fraction of each absolute tolerance required to apply a correction";
     output Boolean accepted;
+    output Boolean significant "An accepted vector exceeds its floor in at least one coordinate";
+  protected
+    Real limit;
   algorithm
     accepted := true;
+    significant := false;
     for i in 1:size(values,1) loop
-      if not accepts(values[i],scales[i],tol) then
+      limit := tolerance(tol,scales[i]);
+      if not withinLimit(values[i],limit) then
         accepted := false;
+        significant := false;
         break;
       end if;
+      significant := significant or abs(values[i]) > floorFraction*limit;
     end for;
-  end converged;
+  end assess;
 
   function residualNorm "Infinity norm and validity of the scaled residual"
     input Real values[:];

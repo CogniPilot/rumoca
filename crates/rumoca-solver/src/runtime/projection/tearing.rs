@@ -31,7 +31,7 @@
 use rumoca_eval_solve::linalg::DenseMatrix;
 use rumoca_ir_solve as solve;
 
-use super::converged_correction::Correction;
+use super::converged_correction::ConvergedCorrection;
 use super::scaling::{
     ScaledNewtonSystem, jacobian_row_scales, model_variable_scale, scaled_correction_converged,
     scaled_newton_delta, scaled_residual_converged, scaled_residual_norm,
@@ -274,32 +274,38 @@ fn advance_torn_newton<M: ImplicitProjectionModel>(
         return Ok(TornStep::Settled);
     }
     // A significant converged correction is applied (`converged_correction`).
-    let correction = Correction::new(delta.as_slice(), variable_scales, tol);
-    let keep = correction.significant();
-    if converged
-        && correction.converged()
-        && recovered_correction_converged(
+    if converged && let Some(correction) = ConvergedCorrection::check(&delta, variable_scales, tol)
+    {
+        let keep = correction.significant();
+        if recovered_correction_converged(
             model,
             &base,
             tearing,
             &jacobian.recovered,
             delta.as_slice(),
             tol,
-        )
-        && causal_correction_converged(model, y, (p, t), tearing, &step, previous_sweep_base, keep)?
-    {
-        return Ok(if keep {
-            TornStep::Corrected
-        } else {
-            TornStep::Settled
-        });
-    }
-    // Reconstructing a sensitive coordinate from a tear displaced by
-    // a few ulps can alternate between inaccurate values indefinitely.
-    // Correct the complete block at this point instead of repeating the
-    // same back-substitution or discarding the Newton progress.
-    if stepped && converged && correction.converged() && !keep && !step.stalled() {
-        return Ok(TornStep::Refine);
+        ) && causal_correction_converged(
+            model,
+            y,
+            (p, t),
+            tearing,
+            &step,
+            previous_sweep_base,
+            keep,
+        )? {
+            return Ok(if keep {
+                TornStep::Corrected
+            } else {
+                TornStep::Settled
+            });
+        }
+        // Reconstructing a sensitive coordinate from a tear displaced by
+        // a few ulps can alternate between inaccurate values indefinitely.
+        // Correct the complete block at this point instead of repeating the
+        // same back-substitution or discarding the Newton progress.
+        if stepped && !keep && !step.stalled() {
+            return Ok(TornStep::Refine);
+        }
     }
     match line_search(model, y, p, t, tearing, step)? {
         Some(next) => Ok(TornStep::Advanced(next, Some(row_scales), base)),

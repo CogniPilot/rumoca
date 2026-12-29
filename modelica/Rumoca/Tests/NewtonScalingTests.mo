@@ -9,13 +9,24 @@ model NewtonScalingTests "Scaled Newton corrections, stopping tests and row cert
     Real scales[3] = {a,0,-2};
     Real residual[3] = {2*a,-2,1};
     Real rhs[3], delta[3], norm, largest, weighted, rounding;
-    Boolean valid, derived;
+    Boolean valid, derived, accepted, significant;
   algorithm
     ok := S.effective(a) == a and S.effective(0) == 1 and S.effective(-1) == 1;
     ok := ok and S.coordinate(a,-3,1) == 3 and S.coordinate(-1,0,4) == 4;
     ok := ok and S.tolerance(0,a) == 2.2250738585072014e-308;
     ok := ok and S.tolerance(-0.25,a) == 0.5 and S.accepts(-0.5,a,0.25);
-    ok := ok and S.converged(residual,scales,2) and not S.converged(residual,scales,1.5);
+    (accepted,significant) := S.assess(residual,scales,2,0.5);
+    ok := ok and accepted and significant;
+    (accepted,significant) := S.assess(residual,scales,1.5,0.5);
+    ok := ok and not accepted and not significant;
+    // A strict floor excludes equality. A later failing entry must
+    // revoke the significance of an earlier, admissible correction.
+    (accepted,significant) := S.assess({0.5,0.25,0.0},scales,0.5,0.5);
+    ok := ok and accepted and not significant;
+    (accepted,significant) := S.assess({0.5,0.375,0.0},scales,0.5,0.5);
+    ok := ok and accepted and significant;
+    (accepted,significant) := S.assess({0.75,0.25,-0.75},scales,0.5,0.5);
+    ok := ok and not accepted and not significant;
     (norm,valid) := S.residualNorm(residual,scales);
     ok := ok and valid and norm == 2;
     rhs := S.scaleResidual(residual,scales);

@@ -36,7 +36,14 @@ use block_step::{
     algebraic_step_at_resolution, block_values, block_values_changed, next_scaled_backtrack,
     restore_block_values,
 };
-use converged_correction::Correction;
+use converged_correction::ConvergedCorrection;
+#[cfg(test)]
+use initial::project_initial_block;
+use initial::*;
+pub(crate) use initial::{
+    InitialHomotopySystem, project_initial_variables_with_homotopy,
+    project_initial_variables_with_plan,
+};
 use initial_diagnostics::initial_projection_error;
 pub(crate) use initial_directions::{InitialDirections, InitialProductSink};
 use scaling::{
@@ -1094,8 +1101,9 @@ fn project_algebraic_residual_block<M: ImplicitProjectionModel>(
             settled: false,
         });
     };
-    let correction = Correction::new(delta.as_slice(), &variable_scales, tol);
-    if residual_converged && correction.converged() {
+    if residual_converged
+        && let Some(correction) = ConvergedCorrection::check(&delta, &variable_scales, tol)
+    {
         return Ok(correction.apply(y, block, changed));
     }
 
@@ -1849,14 +1857,6 @@ impl<M: AlgebraicProjectionModel> AlgebraicProjectionModel
         self.model.eval_initial_residual_row(row_idx, y, p, t)
     }
 }
-
-#[cfg(test)]
-use initial::project_initial_block;
-use initial::*;
-pub(crate) use initial::{
-    InitialHomotopySystem, project_initial_variables_with_homotopy,
-    project_initial_variables_with_plan,
-};
 
 /// The typed ES016 failure when an unsettled row belongs to a block that a
 /// `noEvent` relation switches on its own unknowns (SPEC_0044 ME-EVENT-008):

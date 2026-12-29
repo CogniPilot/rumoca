@@ -61,41 +61,59 @@ pub(crate) fn array_tolerance(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
+fn operation_4(
+    v0: f64,
+    v1: f64,
+) -> Option<bool> {
+    let mut v2: bool;
+    v2 = ((v0).abs() <= v1);
+    Some(v2)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
 pub(crate) fn array_accepts(
     v0: f64,
     v1: f64,
     v2: f64,
 ) -> Option<bool> {
     let mut v3: bool;
-    v3 = (operation_0(v0)? && ((v0).abs() <= array_tolerance(v2, v1)?));
+    v3 = operation_4(v0, array_tolerance(v2, v1)?)?;
     Some(v3)
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-pub(crate) fn array_converged(
+pub(crate) fn array_assess(
     d0: usize,
     v0: &[f64],
     v1: &[f64],
     v2: f64,
-) -> Option<bool> {
+    v3: f64,
+) -> Option<(bool, bool)> {
     if v0.len() != d0 { return None; }
     if v1.len() != d0 { return None; }
-    let mut v3: bool;
-    v3 = true;
+    let mut v4: bool;
+    let mut v5: bool;
+    let mut v6: f64;
+    v4 = true;
+    v5 = false;
     for offset in 0i64..i64::try_from(d0).ok()? {
-        let v4 = offset + 1i64;
-        if (!array_accepts(v0[element(v4, d0)?], v1[element(v4, d0)?], v2)?) {
-            v3 = false;
+        let v7 = offset + 1i64;
+        v6 = array_tolerance(v2, v1[element(v7, d0)?])?;
+        if (!operation_4(v0[element(v7, d0)?], v6)?) {
+            v4 = false;
+            v5 = false;
             break;
         }
+        v5 = (v5 || ((v0[element(v7, d0)?]).abs() > (v3 * v6)));
     }
-    Some(v3)
+    Some((v4, v5))
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_6(
+fn operation_7(
     v0: f64,
     v1: f64,
 ) -> Option<f64> {
@@ -120,7 +138,7 @@ pub(crate) fn array_residual_norm(
     v3 = true;
     for offset in 0i64..i64::try_from(d0).ok()? {
         let v5 = offset + 1i64;
-        v4 = operation_6((v0[element(v5, d0)?]).abs(), array_effective(v1[element(v5, d0)?])?)?;
+        v4 = operation_7((v0[element(v5, d0)?]).abs(), array_effective(v1[element(v5, d0)?])?)?;
         if (!operation_0(v4)?) {
             v3 = false;
             break;
@@ -132,7 +150,7 @@ pub(crate) fn array_residual_norm(
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_8(
+fn operation_9(
     v0: f64,
     v1: f64,
 ) -> Option<f64> {
@@ -149,18 +167,18 @@ pub(crate) fn array_condition(
     v2: f64,
 ) -> Option<f64> {
     let mut v3: f64;
-    v3 = operation_6(operation_8(v0, array_effective(v1)?)?, array_effective(v2)?)?;
+    v3 = operation_7(operation_9(v0, array_effective(v1)?)?, array_effective(v2)?)?;
     Some(v3)
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_10(
+fn operation_11(
     v0: f64,
     v1: f64,
 ) -> Option<f64> {
     let mut v2: f64;
-    v2 = operation_6((-v0), v1)?;
+    v2 = operation_7((-v0), v1)?;
     Some(v2)
 }
 
@@ -179,19 +197,19 @@ pub(crate) fn array_scale_residual(
     v2.fill(f64::from_bits(0));
     for offset in 0i64..i64::try_from(d0).ok()? {
         let v3 = offset + 1i64;
-        v2[element(v3, d0)?] = operation_10(v0[element(v3, d0)?], array_effective(v1[element(v3, d0)?])?)?;
+        v2[element(v3, d0)?] = operation_11(v0[element(v3, d0)?], array_effective(v1[element(v3, d0)?])?)?;
     }
     Some(())
 }
 
 #[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-fn operation_12(
+fn operation_13(
     v0: f64,
     v1: f64,
 ) -> Option<f64> {
     let mut v2: f64;
-    v2 = operation_8(v0, v1)?;
+    v2 = operation_9(v0, v1)?;
     Some(v2)
 }
 
@@ -206,7 +224,7 @@ pub(crate) fn array_unscale(
     if v1.len() != d0 { return None; }
     for offset in 0i64..i64::try_from(d0).ok()? {
         let v3 = offset + 1i64;
-        v0[element(v3, d0)?] = operation_12(v0[element(v3, d0)?], array_effective(v1[element(v3, d0)?])?)?;
+        v0[element(v3, d0)?] = operation_13(v0[element(v3, d0)?], array_effective(v1[element(v3, d0)?])?)?;
     }
     Some(())
 }
@@ -225,7 +243,7 @@ pub(crate) fn array_measure(
     let mut v7: f64;
     let mut v8: f64;
     v7 = (v2).abs();
-    v8 = operation_8(v7, array_effective(v3)?)?;
+    v8 = operation_9(v7, array_effective(v3)?)?;
     v4 = (if operation_0(v7)? { rumoca_real_max(v0, v7) } else { v0 });
     v5 = (if operation_0(v8)? { rumoca_real_max(v1, v8) } else { v1 });
     v6 = (v5 > f64::from_bits(0));
@@ -259,7 +277,7 @@ pub(crate) fn array_certification_cap(
     if ((v2 == f64::from_bits(0)) && (v1 > f64::from_bits(0))) {
         v4 = v3;
     } else if ((v2 != f64::from_bits(0)) && operation_0(v2)?) {
-        v4 = rumoca_real_max(v0, operation_6(v1, (v2).abs())?);
+        v4 = rumoca_real_max(v0, operation_7(v1, (v2).abs())?);
     }
     Some(v4)
 }

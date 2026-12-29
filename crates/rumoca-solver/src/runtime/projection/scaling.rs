@@ -24,7 +24,19 @@ use super::{
 };
 
 pub(super) fn scaled_residual_converged(values: &[f64], scales: &[f64], tol: f64) -> bool {
-    kernels::array_converged(values.len(), values, scales, tol) == Some(true)
+    converged_above_floor(values, scales, tol, 1.0).is_some()
+}
+
+/// Only a converged vector has a decision about applying its correction.
+pub(super) fn converged_above_floor(
+    values: &[f64],
+    scales: &[f64],
+    tol: f64,
+    floor_fraction: f64,
+) -> Option<bool> {
+    let (accepted, significant) =
+        kernels::array_assess(values.len(), values, scales, tol, floor_fraction)?;
+    accepted.then_some(significant)
 }
 
 pub(super) use scaled_residual_converged as scaled_correction_converged;

@@ -510,7 +510,7 @@ const NEWTON_SCALING: &[(&str, &str)] = &[
     ),
     ("Rumoca.LinearAlgebra.NewtonScaling.tolerance", "tolerance"),
     ("Rumoca.LinearAlgebra.NewtonScaling.accepts", "accepts"),
-    ("Rumoca.LinearAlgebra.NewtonScaling.converged", "converged"),
+    ("Rumoca.LinearAlgebra.NewtonScaling.assess", "assess"),
     (
         "Rumoca.LinearAlgebra.NewtonScaling.residualNorm",
         "residual_norm",
