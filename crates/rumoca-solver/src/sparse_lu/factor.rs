@@ -103,15 +103,19 @@ impl SparseFactors {
             self.permutation[column as usize - 1] = row as usize - 1;
         }
         for start in 0..self.permutation.len() {
-            let mut current = start;
-            loop {
-                let next = std::mem::replace(&mut self.permutation[current], usize::MAX);
-                if next == usize::MAX || next == start {
-                    break;
-                }
-                self.swaps.push((current, next));
-                current = next;
+            self.record_cycle(start);
+        }
+    }
+
+    fn record_cycle(&mut self, start: usize) {
+        let mut current = start;
+        loop {
+            let next = std::mem::replace(&mut self.permutation[current], usize::MAX);
+            if next == usize::MAX || next == start {
+                return;
             }
+            self.swaps.push((current, next));
+            current = next;
         }
     }
 

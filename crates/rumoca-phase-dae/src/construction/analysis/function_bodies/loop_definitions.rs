@@ -449,20 +449,29 @@ fn resolve_fold_statement(
     definitions: &mut FunctionDefinitions,
 ) -> Result<(), ToDaeError> {
     match (statement, plan) {
-        (statement, FunctionStatementPlan::ProvenAssertion) => {
-            resolve_function_assertion_definition(statement, false, context, definitions)?;
+        // A fold accumulates conditional targets across iterations. Ordinary
+        // statements use the same definition proof as the enclosing function.
+        (
+            statement,
+            plan @ (FunctionStatementPlan::ProvenAssertion
+            | FunctionStatementPlan::GeneratedBooleanAssignment { .. }),
+        )
+        | (
+            statement @ rumoca_core::Statement::Assignment { .. },
+            plan @ FunctionStatementPlan::Assignment(_),
+        )
+        | (
+            statement @ rumoca_core::Statement::For { .. },
+            plan @ FunctionStatementPlan::For { .. },
+        )
+        | (
+            statement @ rumoca_core::Statement::FunctionCall { .. },
+            plan @ FunctionStatementPlan::MultiOutputCall { .. },
+        ) => {
+            resolve_function_definition(statement, plan, context, definitions)?;
         }
         (statement, FunctionStatementPlan::RuntimeAssertion { .. }) => {
             resolve_function_assertion_definition(statement, true, context, definitions)?;
-        }
-        (
-            rumoca_core::Statement::Assignment { value, span, .. },
-            FunctionStatementPlan::Assignment(assignment),
-        ) => {
-            resolve_function_assignment_definition(value, *span, assignment, context, definitions)?
-        }
-        (statement, plan @ FunctionStatementPlan::GeneratedBooleanAssignment { .. }) => {
-            resolve_function_definition(statement, plan, context, definitions)?;
         }
         (
             rumoca_core::Statement::If {
@@ -506,38 +515,6 @@ fn resolve_fold_statement(
                 selected_conditional_statements(cond_blocks, else_block.as_deref(), *selected);
             resolve_fold_iteration(selected, statements, context, definitions)?;
         }
-        (
-            rumoca_core::Statement::For {
-                indices,
-                equations,
-                span,
-            },
-            FunctionStatementPlan::For {
-                domain,
-                lowering,
-                statements,
-                source_depth,
-                ..
-            },
-        ) => resolve_function_loop_definitions(
-            (indices, equations, *span),
-            (domain, *source_depth, lowering, statements),
-            context,
-            definitions,
-        )?,
-        (
-            rumoca_core::Statement::FunctionCall { args, span, .. },
-            FunctionStatementPlan::MultiOutputCall {
-                outputs,
-                argument_reads,
-            },
-        ) => resolve_multi_output_definitions(
-            args,
-            *span,
-            (outputs, argument_reads),
-            context,
-            definitions,
-        )?,
         (statement, _) => {
             return Err(unsupported_statement(
                 statement,
