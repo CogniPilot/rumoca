@@ -433,7 +433,7 @@ mod tests {
                 pre_mode: super::super::solve_ops::EventPreMode::EventEntry,
                 observe_right_limit: true,
                 relation_right_limit: false,
-                terminal: false,
+                phases: crate::StopPhases::Ordinary,
             })
         );
     }
@@ -510,7 +510,10 @@ mod tests {
         .expect("terminal horizon and coincident dynamic deadline should schedule");
 
         assert_eq!(event_time.to_bits(), target.to_bits());
-        assert!(event.is_some_and(|event| event.terminal));
+        assert_eq!(
+            event.unwrap().phases,
+            crate::StopPhases::OrdinaryThenTerminal
+        );
     }
 
     #[test]

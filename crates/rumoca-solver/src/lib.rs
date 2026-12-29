@@ -71,7 +71,7 @@ pub use runtime::report::{
 };
 #[cfg(not(kani))]
 pub use runtime::schedule::{
-    CoincidentScheduledEvent, RuntimeEventStop, RuntimeStopSchedule, SolveStopSchedule,
+    CoincidentScheduledEvent, RuntimeEventStop, RuntimeStopSchedule, SolveStopSchedule, StopPhases,
     coincident_scheduled_event, initial_runtime_event_stop, initial_static_event_pre_mode,
     merge_runtime_event_stops,
 };

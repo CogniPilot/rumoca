@@ -1,12 +1,14 @@
 //! Component-owned processing of one Modelica event boundary.
 
 use super::{
-    MeError, SolveMeKernel, StateTimeCoincidence, advance_states_to_event_probe,
+    MeError, SharedCoordinates, SolveMeKernel, StateTimeCoincidence, advance_states_to_event_probe,
     event_right_limit_state_derivatives, event_update_application_time,
 };
 use crate::{
     runtime::{
-        schedule::RuntimeEventStop, solve_ops::EventPreMode, solve_runtime::EventUpdateRowFilter,
+        schedule::{RuntimeEventStop, StopPhases},
+        solve_ops::EventPreMode,
+        solve_runtime::EventUpdateRowFilter,
     },
     timeline::bounded_event_right_limit_time,
 };
@@ -35,7 +37,21 @@ impl SolveMeKernel {
         horizon: f64,
         event: RuntimeEventStop,
     ) -> Result<EventBoundaryOutcome, MeError> {
-        self.apply_event_time(event_time, event)?;
+        if self.advance_state_to_event_right_limit {
+            self.time = event_time;
+        }
+        if event.phases != StopPhases::Terminal || self.state_time_coincidence.is_some() {
+            self.apply_event_time(event_time, event)?;
+        }
+        if event.phases.has_terminal() {
+            if self.termination.is_none() && !self.state_time_coincidence.is_consumed() {
+                self.apply_terminal_event(event_time, event)?;
+            }
+            return Ok(EventBoundaryOutcome {
+                final_t: event_time,
+                right_limit_t: None,
+            });
+        }
         let right_time = bounded_event_right_limit_time(event_time, horizon);
         let right_limit_t = if event.observe_right_limit
             && event.pre_mode == EventPreMode::FollowCurrent
@@ -91,30 +107,51 @@ impl SolveMeKernel {
         })
     }
 
+    fn begin_event_pass(&mut self, event_pre_y: SharedCoordinates, event_pre_p: SharedCoordinates) {
+        self.boundary_event_pre_y = Some(event_pre_y.clone());
+        self.boundary_event_pre_p = Some(event_pre_p.clone());
+        self.pending_event_pre_y = Some(event_pre_y);
+        self.pending_event_pre_p = Some(event_pre_p);
+    }
+
+    /// The final event (MLS §8.6) sees the completed stop-time event as
+    /// its entry state. A coincident sample has already consumed its tick.
+    fn apply_terminal_event(
+        &mut self,
+        event_time: f64,
+        event: RuntimeEventStop,
+    ) -> Result<(), MeError> {
+        let index = self
+            .runtime
+            .model()
+            .problem
+            .solve_layout
+            .terminal_event_parameter_index
+            .ok_or_else(|| MeError::Contract {
+                reason: "terminal event has no activation slot".into(),
+            })?;
+        self.begin_event_pass(
+            std::rc::Rc::new(self.current_solver_y()?),
+            self.params.clone(),
+        );
+        self.parameter_observations.invalidate();
+        std::rc::Rc::make_mut(&mut self.params)[index] = 1.0;
+        self.apply_discrete_event_updates(
+            event_time,
+            event_time,
+            event,
+            EventUpdateRowFilter::UnownedOnly,
+            None,
+        )
+    }
+
     fn apply_event_time(
         &mut self,
         event_time: f64,
         event: RuntimeEventStop,
     ) -> Result<(), MeError> {
-        if self.advance_state_to_event_right_limit {
-            self.time = event_time;
-        }
-        if event.terminal
-            && let Some(index) = self
-                .runtime
-                .model()
-                .problem
-                .solve_layout
-                .terminal_event_parameter_index
-            && let Some(slot) = std::rc::Rc::make_mut(&mut self.params).get_mut(index)
-        {
-            *slot = 1.0;
-        }
         let (event_pre_y, event_pre_p) = self.event_pre_for_update(event_time, event)?;
-        self.boundary_event_pre_y = Some(event_pre_y.clone());
-        self.boundary_event_pre_p = Some(event_pre_p.clone());
-        self.pending_event_pre_y = Some(event_pre_y);
-        self.pending_event_pre_p = Some(event_pre_p);
+        self.begin_event_pass(event_pre_y, event_pre_p);
         self.seed_scheduled_root_relation_overrides(event_time, event);
         let application_time =
             event_update_application_time(event_time, self.time, self.state_time_coincidence);

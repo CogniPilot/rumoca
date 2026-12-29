@@ -787,7 +787,7 @@ fn the_relation_pass_records_itself_on_the_schedule() {
         pre_mode: EventPreMode::EventEntry,
         observe_right_limit: false,
         relation_right_limit: true,
-        terminal: false,
+        phases: crate::StopPhases::Ordinary,
     };
 
     let mut clamped = instantiate(&model);

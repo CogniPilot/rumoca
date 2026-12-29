@@ -220,11 +220,9 @@ fn deadline_scheduling_coincident_cluster_preserves_reached_instant_and_horizon(
             .unwrap();
         assert_eq!(actual.0.to_bits(), deadline.min(target).to_bits());
         assert_eq!(actual, expected);
-        assert!(
-            actual
-                .1
-                .is_some_and(|event| event.observe_right_limit && event.terminal == terminal)
-        );
+        assert!(actual.1.is_some_and(
+            |event| event.observe_right_limit && event.phases.has_terminal() == terminal
+        ));
         assert!(schedule.bit_eq(&reference_schedule));
         assert_eq!(calls.get(), 1);
     }
