@@ -80,7 +80,7 @@ impl Dopri5DenseOutput {
     }
 
     pub(super) fn end_time(&self) -> f64 {
-        self.t_start + self.step
+        kernels::endpoint([self.t_start, self.step, 1.0])[0]
     }
 
     #[cfg(test)]
@@ -139,11 +139,4 @@ fn contract_error(reason: impl Into<String>) -> MeIntegrationError {
 
 fn rates_at(stages: &[&[f64]; 7], i: usize) -> [f64; 5] {
     [0, 2, 3, 4, 5].map(|k| stages[k][i])
-}
-
-pub(super) fn endpoint(state: &[f64], step: f64, stages: [&[f64]; 7], out: &mut [f64]) {
-    for (i, (slot, &x)) in out.iter_mut().zip(state).enumerate() {
-        let [slope] = kernels::mean_rate(rates_at(&stages, i));
-        [*slot] = kernels::endpoint([x, step, slope]);
-    }
 }

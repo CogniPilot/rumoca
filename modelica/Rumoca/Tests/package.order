@@ -12,6 +12,7 @@ SparsePivotGrowthTests
 FactorizationTests
 MathUtilitiesTests
 DenseOutputTests
+DormandPrinceTests
 FixedStepTests
 DifferentialEquationTests
 PackedLinearAlgebraTests

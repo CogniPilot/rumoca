@@ -100,6 +100,11 @@ fn session(root: &Path) -> Session {
         "LinearAlgebra/Sparse/LU/shiftedEntry.mo",
         "DifferentialEquations/package.mo",
         "DifferentialEquations/FixedStep.mo",
+        "DifferentialEquations/RightHandSide.mo",
+        "DifferentialEquations/AcceptedStep.mo",
+        "DifferentialEquations/EmbeddedTrial.mo",
+        "DifferentialEquations/adaptiveEmbeddedStep.mo",
+        "DifferentialEquations/DormandPrince.mo",
         "DifferentialEquations/BackwardDifferences.mo",
         "DifferentialEquations/DenseOutput.mo",
         "DifferentialEquations/embeddedStepFactor.mo",
@@ -108,6 +113,7 @@ fn session(root: &Path) -> Session {
         "DifferentialEquations/PseudoTransient.mo",
         "Tests/package.mo",
         "Tests/ArrayKernelTests.mo",
+        "Tests/DormandPrinceTests.mo",
         "Tests/AffineEliminationTests.mo",
         "Tests/NewtonScalingTests.mo",
         "Tests/SparseKernelTests.mo",
@@ -262,17 +268,6 @@ const BACKWARD_DIFFERENCES: &[Entry<'static>] = &[
     ("order_5", 0, 3, "B.coefficients(5,true)"),
 ];
 
-const RK45_CONTROL: &[Entry<'static>] = &[
-    (
-        "start_defect",
-        6,
-        1,
-        "{D.dormandPrinceStartDefect(x[1],x[2],x[3],x[4],x[5],x[6])}",
-    ),
-    ("embedded_factor", 1, 1, "{DE.embeddedStepFactor(x[1],5)}"),
-    ("start_factor", 1, 1, "{DE.embeddedStepFactor(x[1],1)}"),
-];
-
 const DENSE_OUTPUT: &[Entry<'static>] = &[
     ("endpoint", 3, 1, "{D.endpoint(x[1],x[2],x[3])}"),
     (
@@ -414,6 +409,38 @@ fn with_portable_functions(rust: String) -> String {
         .expect("generated module header");
     format!("{header}\n\nuse rumoca_core::real_math::PortableReal;\n\n{body}")
 }
+
+const RK45: &[(&str, &str)] = &[
+    (
+        "Rumoca.DifferentialEquations.DormandPrince.stageTimes",
+        "stage_times",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DormandPrince.stagePoint",
+        "stage_point",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DormandPrince.estimate",
+        "estimate",
+    ),
+    ("Rumoca.DifferentialEquations.DormandPrince.adapt", "adapt"),
+    (
+        "Rumoca.DifferentialEquations.DormandPrince.propose",
+        "propose",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DormandPrince.discard",
+        "discard",
+    ),
+    (
+        "Rumoca.DifferentialEquations.DormandPrince.retake",
+        "retake",
+    ),
+    (
+        "Rumoca.DifferentialEquations.MethodSelection.fastRate",
+        "fast_rate",
+    ),
+];
 
 const LINEAR_ALGEBRA: &[(&str, &str)] = &[
     ("Rumoca.LinearAlgebra.ColumnLU.factor", "factor"),
@@ -602,6 +629,12 @@ fn update_array_modules(compiler: &mut Session, root: &Path, write: bool) {
     }
     for (model, path, entries, workspaces) in [
         (
+            "Rumoca.Tests.DormandPrinceTests",
+            "crates/rumoca-solver-rk45/src/me_integrator/control.rs",
+            RK45,
+            &[][..],
+        ),
+        (
             "Rumoca.Tests.SparseKernelTests",
             "crates/rumoca-solver/src/sparse_lu/panels.rs",
             SPARSE_LU,
@@ -634,8 +667,13 @@ fn array_module(
     let template = builtin_template_source("rust-ode", "model_ode.rs.jinja").unwrap();
     let printed = render_library_functions(model, entries, workspaces, template)
         .expect("export library functions");
-    let mut output =
-        String::from("// Generated from Rumoca.LinearAlgebra by numerics_codegen.\n\n");
+    let library = entries[0]
+        .0
+        .split('.')
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(".");
+    let mut output = format!("// Generated from {library} by numerics_codegen.\n\n");
     for line in printed.trim().lines() {
         if !line.trim().is_empty() || !output.ends_with("\n\n") {
             writeln!(output, "{}", line.trim_end()).unwrap();
@@ -665,11 +703,6 @@ fn regenerate(write: bool) {
             EXPONENTIAL_START,
         ),
         (
-            "crates/rumoca-solver-rk45/src/me_integrator/control.rs",
-            "Rumoca.DifferentialEquations",
-            RK45_CONTROL,
-        ),
-        (
             "crates/rumoca-solver-rk45/src/dense_output/kernels.rs",
             "Rumoca.DifferentialEquations.DenseOutput",
             DENSE_OUTPUT,
@@ -680,13 +713,6 @@ fn regenerate(write: bool) {
             &[
                 ("initial_margin", 2, 1, "{MS.initialMargin(x[1],x[2])}"),
                 ("restart_step", 3, 1, "{MS.restartStep(x[1],x[2],x[3])}"),
-                (
-                    "endpoint_distance",
-                    3,
-                    1,
-                    "{MS.endpointDistance(x[1],x[2],x[3])}",
-                ),
-                ("rate_margin", 3, 1, "{MS.rateMargin(x[1],x[2],x[3])}"),
             ],
         ),
         (

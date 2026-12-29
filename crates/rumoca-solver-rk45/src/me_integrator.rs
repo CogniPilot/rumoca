@@ -1,22 +1,12 @@
-//! Dormand-Prince 5(4) behind the solver-neutral FMI ME plugin contract.
+//! FMI Model Exchange driver for the Modelica embedded step.
 //!
-//! This module owns only numerical-method state: the tableau, adaptive step
-//! controller, and the most recently accepted continuous extension. FMI
-//! lifecycle, event/root handling, output cadence, tracing, and component
-//! policy remain in the common host.
-//!
-//! # References
-//!
-//! The stage tableau and the embedded fourth-order error estimate are the pair
-//! of J. R. Dormand and P. J. Prince, "A family of embedded Runge-Kutta
-//! formulae", Journal of Computational and Applied Mathematics 6(1):19-26,
-//! 1980, doi:10.1016/0771-050X(80)90013-3. The step-size controller is the
-//! standard elementary one: E. Hairer, S. P. Norsett and G. Wanner, "Solving
-//! Ordinary Differential Equations I: Nonstiff Problems", 2nd rev. ed.,
-//! Springer 1993, section II.4. The continuous extension lives in
-//! [`crate::dense_output`] and carries its own citation.
+//! The library supplies stage points, error decisions and retry intervals.
+//! The driver retains derivative buffers, delivers callbacks in order and
+//! reports domain departures and typed failures to the common host.
 
 mod automatic;
+// SPEC_0021: Exception - generated code retains the Modelica argument list, grouping and assignment order.
+#[allow(clippy::double_parens, clippy::too_many_arguments, clippy::assign_op_pattern)]
 #[rustfmt::skip]
 mod control;
 mod numerical_observation;
@@ -40,8 +30,6 @@ const MIN_STEP: f64 = 1.0e-12;
 /// root domains while its end did not; past it the step is accepted as before.
 const MAX_DEPARTURE_RETAKES: u32 = 8;
 const CONTINUOUS_EXTENSION_ORDER: u32 = 4;
-/// Step factor after the component discarded a trial point.
-const DISCARD_SHRINK: f64 = 0.25;
 
 /// Build the RK45 numerical plugin accepted by the common FMI ME host.
 ///
@@ -87,32 +75,45 @@ struct Rk45Integrator {
     fsal_time: Option<f64>,
 }
 
+#[derive(Default)]
 struct Rk45Work {
-    derivatives: [Vec<f64>; 7],
-    states: [Vec<f64>; 7],
+    rates: Vec<f64>,
+    stage: Vec<f64>,
+    endpoint: Vec<f64>,
     departures: [Vec<usize>; 6],
-}
-
-impl Default for Rk45Work {
-    fn default() -> Self {
-        Self {
-            derivatives: std::array::from_fn(|_| Vec::new()),
-            states: std::array::from_fn(|_| Vec::new()),
-            departures: std::array::from_fn(|_| Vec::new()),
-        }
-    }
 }
 
 impl Rk45Work {
     fn resize(&mut self, width: usize) -> Result<(), MeIntegrationError> {
-        for derivative in &mut self.derivatives {
-            resize_work(derivative, width, "RK45 derivative workspace")?;
-        }
-        for state in &mut self.states {
-            resize_work(state, width, "RK45 state workspace")?;
-        }
-        Ok(())
+        let entries =
+            width
+                .checked_mul(self.departures.len() + 1)
+                .ok_or(MeIntegrationError::Allocation {
+                    context: "RK45 stage storage",
+                    entries: width,
+                })?;
+        resize_work(&mut self.rates, entries, "RK45 derivative workspace")?;
+        resize_work(&mut self.stage, width, "RK45 stage")?;
+        resize_work(&mut self.endpoint, width, "RK45 accepted state")
     }
+
+    fn rates(&self) -> [&[f64]; 7] {
+        let width = self.endpoint.len();
+        std::array::from_fn(|i| &self.rates[i * width..][..width])
+    }
+
+    fn endpoint_rate_mut(&mut self) -> &mut [f64] {
+        let start = self.rates.len() - self.endpoint.len();
+        &mut self.rates[start..]
+    }
+}
+
+fn invalid_stage() -> MeIntegrationError {
+    MeIntegrationError::numerical(
+        METHOD,
+        MeNumericalFailure::Construction,
+        "the Modelica trial does not match the derivative or state workspace",
+    )
 }
 
 impl Rk45Integrator {
@@ -143,109 +144,72 @@ impl Rk45Integrator {
     ) -> Result<(TrialError, Option<f64>), MeIntegrationError> {
         let time = start.time();
         let state = start.states();
-        let mut evaluate = |time, state: &[f64], out: &mut Vec<f64>| {
-            counts.rhs_evaluations += 1;
-            evaluate_derivative(derivatives, time, state, out)
-        };
+        let width = state.len();
+        let times = control::array_stage_times(time, step).ok_or_else(invalid_stage)?;
         let Rk45Work {
-            derivatives: k,
-            states: y,
+            rates,
+            stage,
+            endpoint,
             departures,
         } = &mut self.work;
-
         if self
             .fsal_time
             .take()
             .is_some_and(|cached| cached.to_bits() == time.to_bits())
         {
-            k.swap(0, 6);
+            let last = rates.len() - width;
+            rates.copy_within(last.., 0);
         } else {
-            evaluate(time, state, &mut k[0])?;
+            counts.rhs_evaluations += 1;
+            evaluate_derivative(derivatives, time, state, &mut rates[..width])?;
         }
-        combine_stage_into(state, step, &[(&k[0], 1.0 / 5.0)], &mut y[0])?;
-        evaluate(time + step * (1.0 / 5.0), &y[0], &mut k[1])?;
-        derivatives.departed_start_domains(time + step * (1.0 / 5.0), &mut departures[0])?;
-
-        combine_stage_into(
+        for (i, (at, changed)) in times.into_iter().zip(departures.iter_mut()).enumerate() {
+            let point = if i + 1 == times.len() {
+                &mut *endpoint
+            } else {
+                &mut *stage
+            };
+            let number = i64::try_from(i + 2).map_err(|_| invalid_stage())?;
+            control::array_stage_point(width, state, step, rates, number, point)
+                .ok_or_else(invalid_stage)?;
+            let out = &mut rates[(i + 1) * width..][..width];
+            counts.rhs_evaluations += 1;
+            evaluate_derivative(derivatives, at, point, out)?;
+            derivatives.departed_start_domains(at, changed)?;
+        }
+        let (embedded, jump, finite) = control::array_estimate(
+            width,
             state,
+            endpoint,
             step,
-            &[(&k[0], 3.0 / 40.0), (&k[1], 9.0 / 40.0)],
-            &mut y[1],
-        )?;
-        evaluate(time + step * (3.0 / 10.0), &y[1], &mut k[2])?;
-        derivatives.departed_start_domains(time + step * (3.0 / 10.0), &mut departures[1])?;
-
-        combine_stage_into(
-            state,
-            step,
-            &[
-                (&k[0], 44.0 / 45.0),
-                (&k[1], -56.0 / 15.0),
-                (&k[2], 32.0 / 9.0),
-            ],
-            &mut y[2],
-        )?;
-        evaluate(time + step * (4.0 / 5.0), &y[2], &mut k[3])?;
-        derivatives.departed_start_domains(time + step * (4.0 / 5.0), &mut departures[2])?;
-
-        combine_stage_into(
-            state,
-            step,
-            &[
-                (&k[0], 19372.0 / 6561.0),
-                (&k[1], -25360.0 / 2187.0),
-                (&k[2], 64448.0 / 6561.0),
-                (&k[3], -212.0 / 729.0),
-            ],
-            &mut y[3],
-        )?;
-        evaluate(time + step * (8.0 / 9.0), &y[3], &mut k[4])?;
-        derivatives.departed_start_domains(time + step * (8.0 / 9.0), &mut departures[3])?;
-
-        combine_stage_into(
-            state,
-            step,
-            &[
-                (&k[0], 9017.0 / 3168.0),
-                (&k[1], -355.0 / 33.0),
-                (&k[2], 46732.0 / 5247.0),
-                (&k[3], 49.0 / 176.0),
-                (&k[4], -5103.0 / 18656.0),
-            ],
-            &mut y[4],
-        )?;
-        evaluate(time + step, &y[4], &mut k[5])?;
-        derivatives.departed_start_domains(time + step, &mut departures[4])?;
-
-        crate::dense_output::endpoint(state, step, k.each_ref().map(Vec::as_slice), &mut y[5]);
-        evaluate(time + step, &y[5], &mut k[6])?;
-        derivatives.departed_start_domains(time + step, &mut departures[5])?;
-        let departure = hidden_departure(departures);
-        let norm = embedded_error_norm(
-            state,
-            step,
-            k,
-            y,
+            rates,
             &self.state_absolute_tolerances,
             self.relative_tolerance,
             self.accepted_interval.is_none(),
-        )?;
-        Ok((norm, departure))
+        )
+        .ok_or_else(invalid_stage)?;
+        if !finite {
+            return Err(MeIntegrationError::numerical(
+                METHOD,
+                MeNumericalFailure::AdvanceExhausted,
+                "the trial error estimate is not finite",
+            ));
+        }
+        Ok((
+            TrialError::adapt(step, embedded, jump)?,
+            hidden_departure(departures),
+        ))
     }
 
-    fn proposed_step(&self, request: &MeAdvanceRequest) -> Result<f64, MeIntegrationError> {
+    fn proposed_step(
+        request: &MeAdvanceRequest,
+        suggestion: f64,
+    ) -> Result<f64, MeIntegrationError> {
         let now = request.current().time();
         let latest = request.latest_accepted_time();
-        let remaining = latest - now;
-        let step = self.next_step.min(remaining);
-        if !step.is_finite() || step <= 0.0 || now + step == now {
-            return Err(MeIntegrationError::StepSizeUnderflow {
-                method: METHOD,
-                from_time: now,
-                to_time: latest,
-            });
-        }
-        if step < MIN_STEP && step < remaining {
+        let (step, advances) =
+            control::array_propose(now, latest, suggestion, MIN_STEP).ok_or_else(invalid_stage)?;
+        if !step.is_finite() || !advances {
             return Err(MeIntegrationError::StepSizeUnderflow {
                 method: METHOD,
                 from_time: now,
@@ -268,7 +232,12 @@ impl Rk45Integrator {
                 to_time: request.latest_accepted_time(),
             });
         }
-        Ok((step * DISCARD_SHRINK).min(request.latest_accepted_time() - request.current().time()))
+        control::array_discard(
+            request.current().time(),
+            request.latest_accepted_time(),
+            step,
+        )
+        .ok_or_else(invalid_stage)
     }
 
     fn retain_interval(
@@ -281,7 +250,7 @@ impl Rk45Integrator {
             start.time(),
             step,
             start.states(),
-            self.work.derivatives.each_ref().map(Vec::as_slice),
+            self.work.rates(),
             self.accepted_interval.as_ref(),
         )
         .map_err(|error| {
@@ -292,8 +261,8 @@ impl Rk45Integrator {
             )
         })?;
         let accepted_time = interval.end_time();
-        let endpoint = try_copied(&self.work.states[5], "RK45 accepted endpoint")?;
-        self.next_step = error.next_step(step);
+        let endpoint = try_copied(&self.work.endpoint, "RK45 accepted endpoint")?;
+        self.next_step = error.suggestion;
         self.fsal_time = Some(accepted_time);
         self.accepted_interval = Some(interval);
         Ok(MeStepCandidate::new(
@@ -376,7 +345,7 @@ impl Rk45Integrator {
         derivatives: &MeDerivativeHandle,
         counts: &mut MeWorkCounts,
     ) -> Result<(MeStepCandidate, f64), MeIntegrationError> {
-        let mut step = self.proposed_step(request)?;
+        let mut step = Self::proposed_step(request, self.next_step)?;
         if self.accepted_interval.is_some() && !self.ends_at(request.current()) {
             self.accepted_interval = None;
             self.fsal_time = None;
@@ -399,7 +368,7 @@ impl Rk45Integrator {
             // held relation's model there bent the step back, and neither
             // end shows the crossing. Retake it shorter, at most up to that
             // stage, until its end lies past the surface or no stage does.
-            if error.acceptable()
+            if error.accepted
                 && retakes < MAX_DEPARTURE_RETAKES
                 && let Some(abscissa) = departure
                 && let Some(retry) =
@@ -411,7 +380,7 @@ impl Rk45Integrator {
                 step = retry;
                 continue;
             }
-            if error.acceptable() {
+            if error.accepted {
                 let candidate = self.retain_interval(request.current(), step, error)?;
                 counts.steps += 1;
                 counts.explicit_steps += 1;
@@ -426,15 +395,15 @@ impl Rk45Integrator {
                     to_time: request.latest_accepted_time(),
                 });
             }
-            step = error
-                .next_step(step)
-                .min(request.latest_accepted_time() - request.current().time());
+            step = Self::proposed_step(request, error.suggestion)?;
         }
     }
 
     fn ends_at(&self, point: &MeContinuousPoint) -> bool {
         self.fsal_time == Some(point.time())
-            && self.work.states[5]
+            && self
+                .work
+                .endpoint
                 .iter()
                 .map(|x| x.to_bits())
                 .eq(point.states().iter().map(|x| x.to_bits()))
@@ -490,137 +459,19 @@ impl Rk45Integrator {
     }
 }
 
-#[cfg(test)]
-fn combine_stage(
-    state: &[f64],
-    step: f64,
-    stages: &[(&[f64], f64)],
-) -> Result<Vec<f64>, MeIntegrationError> {
-    let mut combined = Vec::new();
-    combine_stage_into(state, step, stages, &mut combined)?;
-    Ok(combined)
-}
-
-fn combine_stage_into(
-    state: &[f64],
-    step: f64,
-    stages: &[(&[f64], f64)],
-    combined: &mut Vec<f64>,
-) -> Result<(), MeIntegrationError> {
-    if stages.iter().any(|(stage, _)| stage.len() != state.len()) {
-        return Err(MeIntegrationError::numerical(
-            METHOD,
-            MeNumericalFailure::Construction,
-            "a Dormand-Prince stage width differs from the component width",
-        ));
-    }
-    resize_work(combined, state.len(), "RK45 stage")?;
-    for (index, value) in state.iter().copied().enumerate() {
-        let delta = stages
-            .iter()
-            .map(|(stage, coefficient)| coefficient * stage[index])
-            .sum::<f64>();
-        combined[index] = value + step * delta;
-    }
-    Ok(())
-}
-
-/// The step's embedded fourth-order solution from its stages `k`, into `y[6]`,
-/// and the error norm of the fifth-order one, `y[5]`, against it.
-fn embedded_error_norm(
-    state: &[f64],
-    step: f64,
-    k: &[Vec<f64>; 7],
-    y: &mut [Vec<f64>; 7],
-    absolute_tolerances: &[f64],
-    relative_tolerance: f64,
-    fresh: bool,
-) -> Result<TrialError, MeIntegrationError> {
-    combine_stage_into(
-        state,
-        step,
-        &[
-            (&k[0], 5179.0 / 57600.0),
-            (&k[2], 7571.0 / 16695.0),
-            (&k[3], 393.0 / 640.0),
-            (&k[4], -92097.0 / 339200.0),
-            (&k[5], 187.0 / 2100.0),
-            (&k[6], 1.0 / 40.0),
-        ],
-        &mut y[6],
-    )?;
-    error_norm(
-        state,
-        &y[5],
-        &y[6],
-        absolute_tolerances,
-        relative_tolerance,
-        |i| {
-            if fresh {
-                control::start_defect([step, k[0][i], k[1][i], k[2][i], k[3][i], k[6][i]])[0]
-            } else {
-                0.0
-            }
-        },
-    )
-}
-
-#[derive(Default)]
 struct TrialError {
-    embedded: f64,
-    start: f64,
-}
-
-fn error_norm(
-    state: &[f64],
-    high: &[f64],
-    low: &[f64],
-    absolute_tolerances: &[f64],
-    relative_tolerance: f64,
-    start_defect: impl Fn(usize) -> f64,
-) -> Result<TrialError, MeIntegrationError> {
-    if high.len() != state.len()
-        || low.len() != state.len()
-        || absolute_tolerances.len() != state.len()
-    {
-        return Err(MeIntegrationError::numerical(
-            METHOD,
-            MeNumericalFailure::Construction,
-            "the embedded estimates and tolerance vector have different widths",
-        ));
-    }
-    let mut error = TrialError::default();
-    for (i, value) in state.iter().enumerate() {
-        let scale = (absolute_tolerances[i] + relative_tolerance * value.abs().max(high[i].abs()))
-            .max(f64::MIN_POSITIVE);
-        let embedded = (high[i] - low[i]).abs() / scale;
-        let start = start_defect(i) / scale;
-        if !embedded.is_finite() || !start.is_finite() {
-            return Err(MeIntegrationError::numerical(
-                METHOD,
-                MeNumericalFailure::AdvanceExhausted,
-                "the trial error estimate is not finite",
-            ));
-        }
-        error.embedded = error.embedded.max(embedded);
-        error.start = error.start.max(start);
-    }
-    Ok(error)
+    suggestion: f64,
+    accepted: bool,
 }
 
 impl TrialError {
-    fn acceptable(&self) -> bool {
-        self.embedded <= 1.0 && self.start <= 1.0
-    }
-
-    fn next_step(&self, step: f64) -> f64 {
-        let [mut factor] = control::embedded_factor([self.embedded]);
-        // A jump at the left endpoint contributes linearly in h. Limit
-        // retries only, since an accepted step leaves that endpoint.
-        if self.start > 1.0 {
-            factor = factor.min(control::start_factor([self.start])[0]);
-        }
-        (step * factor).max(MIN_STEP)
+    fn adapt(step: f64, embedded: f64, jump: f64) -> Result<Self, MeIntegrationError> {
+        let (suggestion, accepted) =
+            control::array_adapt(step, embedded, jump, MIN_STEP).ok_or_else(invalid_stage)?;
+        Ok(Self {
+            suggestion,
+            accepted,
+        })
     }
 }
 
@@ -662,30 +513,21 @@ pub(crate) fn try_copied<T: Copy>(
 }
 
 fn bounded_departure_retake(time: f64, step: f64, abscissa: f64) -> Option<f64> {
-    let retry = (step * abscissa.min(0.5)).max(MIN_STEP);
-    (retry < step && time + retry > time).then_some(retry)
+    let (retry, advances) = control::array_retake(time, step, abscissa, MIN_STEP)?;
+    advances.then_some(retry)
 }
 
 fn hidden_departure(departures: &[Vec<usize>; 6]) -> Option<f64> {
     let endpoint = &departures[5];
     departures[..5]
         .iter()
-        .zip([1.0 / 5.0, 3.0 / 10.0, 4.0 / 5.0, 8.0 / 9.0, 1.0])
+        .zip(control::array_stage_times(0., 1.)?)
         .find_map(|(stage, abscissa)| {
             stage
                 .iter()
                 .any(|id| endpoint.binary_search(id).is_err())
                 .then_some(abscissa)
         })
-}
-
-fn evaluate_derivative(
-    derivatives: &MeDerivativeHandle,
-    time: f64,
-    states: &[f64],
-    out: &mut Vec<f64>,
-) -> Result<(), MeIntegrationError> {
-    evaluate_derivative_in(derivatives, time, states, out, "RK45 derivative workspace")
 }
 
 /// One checked derivative evaluation through the retained handle, shared by
@@ -701,6 +543,15 @@ pub(crate) fn evaluate_derivative_in(
     context: &'static str,
 ) -> Result<(), MeIntegrationError> {
     resize_work(out, derivatives.state_count(), context)?;
+    evaluate_derivative(derivatives, time, states, out)
+}
+
+fn evaluate_derivative(
+    derivatives: &MeDerivativeHandle,
+    time: f64,
+    states: &[f64],
+    out: &mut [f64],
+) -> Result<(), MeIntegrationError> {
     derivatives.derivatives_into(time, states, out);
     if derivatives.take_discard() {
         return Err(MeIntegrationError::ComponentDiscard { time });
@@ -744,32 +595,36 @@ mod tests {
 
     #[test]
     fn zero_embedded_error_grows_by_no_more_than_the_controller_cap() {
-        assert_eq!(TrialError::default().next_step(0.01), 0.05);
+        assert_eq!(TrialError::adapt(0.01, 0., 0.).unwrap().suggestion, 0.05);
     }
 
     #[test]
     fn rejected_step_strictly_shrinks() {
         let old = 0.01;
-        let adapted = TrialError {
-            embedded: 2.0,
-            start: 0.0,
-        }
-        .next_step(old);
+        let adapted = TrialError::adapt(old, 2., 0.).unwrap().suggestion;
         assert!(adapted < old);
         assert!(adapted >= MIN_STEP);
     }
 
     #[test]
     fn constant_stages_preserve_the_expected_endpoint() {
-        let state = [3.0];
-        let derivative = [2.0];
-        let combined = combine_stage(
-            &state,
-            0.5,
-            &[(&derivative, 35.0 / 384.0), (&derivative, 349.0 / 384.0)],
-        )
-        .expect("matching stages");
+        let mut combined = [0.];
+        control::array_stage_point(1, &[3.], 0.5, &[2.; 7], 7, &mut combined).unwrap();
         assert!((combined[0] - 4.0).abs() < 1.0e-14);
+    }
+
+    #[test]
+    fn stage_storage_must_be_complete_before_the_model_is_called() {
+        let mut point = [42.0];
+        assert!(control::array_stage_point(1, &[3.], 0.5, &[2.; 6], 2, &mut point).is_none());
+        assert_eq!(point, [42.0]);
+        let mut rates = [f64::NAN; 7];
+        rates[0] = 2.;
+        control::array_stage_point(1, &[3.], 0.5, &rates, 2, &mut point).unwrap();
+        assert_eq!(point, [3.2]);
+        let (_, _, finite) =
+            control::array_estimate(1, &[3.], &point, 0.5, &rates, &[1e-8], 1e-6, true).unwrap();
+        assert!(!finite);
     }
 
     #[test]

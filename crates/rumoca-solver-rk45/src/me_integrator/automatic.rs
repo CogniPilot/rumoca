@@ -78,7 +78,7 @@ impl ExplicitPhase {
                 switching::restart_step([self.method.initial_step, jacobian_norm, suggestion]);
         }
         self.monitor = Monitor::default();
-        self.method.work.derivatives[6].copy_from_slice(rate);
+        self.method.work.endpoint_rate_mut().copy_from_slice(rate);
         self.method.fsal_time = Some(point.time());
         Ok(())
     }
@@ -93,7 +93,7 @@ impl ExplicitPhase {
         let (candidate, step) = self.method.advance(request, derivatives, counts)?;
         self.suggested_at = self.method.fsal_time;
         if self.monitor.due() {
-            self.monitor.observe(self.method.fast_rate(step));
+            self.monitor.observe(self.method.fast_rate(step)?);
         }
         Ok(candidate)
     }
@@ -102,7 +102,7 @@ impl ExplicitPhase {
     #[must_use]
     pub fn handoff_rate(&self, point: &MeContinuousPoint) -> Option<&[f64]> {
         (self.monitor.consecutive >= PERSISTENCE && self.method.ends_at(point))
-            .then_some(&self.method.work.derivatives[6])
+            .then(|| self.method.work.rates()[6])
     }
 
     /// Sample the last accepted explicit interval without evaluating the model.
@@ -125,17 +125,18 @@ impl ExplicitPhase {
 impl Rk45Integrator {
     // Both final stages have c = 1. Their difference removes explicit time
     // dependence from the rate estimate without a further component call.
-    fn fast_rate(&self, step: f64) -> bool {
-        let mut state = 0.0;
-        let mut rate = 0.0;
-        let y = &self.work.states;
-        let k = &self.work.derivatives;
-        for (i, &scale) in self.state_absolute_tolerances.iter().enumerate() {
-            state += switching::endpoint_distance([y[5][i], y[4][i], scale])[0];
-            rate += switching::endpoint_distance([k[6][i], k[5][i], scale])[0];
-        }
-        let [margin] = switching::rate_margin([step, state, rate]);
-        !margin.is_finite() || margin < 0.0
+    fn fast_rate(&self, step: f64) -> Result<bool, MeIntegrationError> {
+        let rates = self.work.rates();
+        super::control::array_fast_rate(
+            self.work.endpoint.len(),
+            step,
+            &self.work.endpoint,
+            &self.work.stage,
+            rates[6],
+            rates[5],
+            &self.state_absolute_tolerances,
+        )
+        .ok_or_else(super::invalid_stage)
     }
 }
 

@@ -7,7 +7,6 @@ use rumoca_core::real_math::PortableReal;
 fn rumoca_real_min(a: f64, b: f64) -> f64 {
     (if (a.is_nan() && b.is_nan()) { (a + b) } else { (if (b.is_nan() || (a < b)) { a } else { b }) })
 }
-
 #[allow(dead_code, unused_parens)]
 #[inline]
 fn rumoca_real_max(a: f64, b: f64) -> f64 {
@@ -15,95 +14,285 @@ fn rumoca_real_max(a: f64, b: f64) -> f64 {
 }
 
 #[inline]
-pub(super) fn start_defect(y: [f64; 6]) -> [f64; 1] {
-    let mut __out = [0.0; 6];
-    let __r0: f64 = y[0];
-    let __r1: f64 = y[1];
-    let __r2: f64 = y[2];
-    let __r3: f64 = y[3];
-    let __r4: f64 = y[4];
-    let __r5: f64 = y[5];
-    let __r6: f64 = 0.09114583333333333;
-    let __r7: f64 = 0.0;
-    let __r8: f64 = __r1 - __r2;
-    let __r9: f64 = __r8.abs();
-    let __r10: f64 = __r3 - __r2;
-    let __r11: f64 = __r10.abs();
-    let __r12: f64 = __r4 - __r3;
-    let __r13: f64 = __r12.abs();
-    let __r14: f64 = __r11 + __r13;
-    let __r15: f64 = __r5 - __r4;
-    let __r16: f64 = __r15.abs();
-    let __r17: f64 = __r14 + __r16;
-    let __r18: f64 = __r9 - __r17;
-    let __r19: f64 = rumoca_real_max(__r7, __r18);
-    let __r20: f64 = __r6 * __r19;
-    let __r23: f64 = 0.0;
-    let __r24: f64 = __r20 + __r23;
-    let __r27: f64 = 0.0;
-    let __r28: f64 = __r24 + __r27;
-    let __r34: f64 = 0.0;
-    let __r35: f64 = __r28 + __r34;
-    let __r36: f64 = __r0 * __r35;
-    let __r42: f64 = 0.0;
-    let __r37: f64 = __r42;
-    let __r38: f64 = __r42;
-    let __r39: f64 = __r42;
-    let __r40: f64 = __r42;
-    let __r41: f64 = __r42;
-    let __r43: f64 = __r36;
-    let __r44: f64 = __r37;
-    let __r45: f64 = __r38;
-    let __r46: f64 = __r39;
-    let __r47: f64 = __r40;
-    let __r48: f64 = __r41;
-    __out[0] = __r43;
-    __out[1] = __r44;
-    __out[2] = __r45;
-    __out[3] = __r46;
-    __out[4] = __r47;
-    __out[5] = __r48;
-    [__out[0]]
+fn element(index: i64, extent: usize) -> Option<usize> {
+    let offset = usize::try_from(index).ok()?.checked_sub(1)?;
+    (offset < extent).then_some(offset)
 }
 
 #[inline]
-pub(super) fn embedded_factor(y: [f64; 1]) -> [f64; 1] {
-    let mut __out = [0.0; 1];
-    let __r1: f64 = y[0];
-    let __r3: f64 = 0.0;
-    let __r4: f64 = if __r1 == __r3 { 1.0 } else { 0.0 };
-    let __r5: f64 = 5.0;
-    let __r6: f64 = 0.2;
-    let __r7: f64 = 0.9;
-    let __r8: f64 = y[0];
-    let __r12: f64 = -0.2;
-    let __r13: f64 = __r8.portable_powf(__r12);
-    let __r14: f64 = __r7 * __r13;
-    let __r15: f64 = rumoca_real_max(__r6, __r14);
-    let __r16: f64 = rumoca_real_min(__r5, __r15);
-    let __r17: f64 = 5.0;
-    let __r18: f64 = if __r4 != 0.0 { __r17 } else { __r16 };
-    __out[0] = __r18;
-    [__out[0]]
+fn column(index: i64, rows: usize, columns: usize) -> Option<std::ops::Range<usize>> {
+    let first = element(index, columns)? * rows;
+    Some(first..first + rows)
 }
 
+#[allow(unused_parens, unused_mut, unused_variables)]
 #[inline]
-pub(super) fn start_factor(y: [f64; 1]) -> [f64; 1] {
-    let mut __out = [0.0; 1];
-    let __r1: f64 = y[0];
-    let __r3: f64 = 0.0;
-    let __r4: f64 = if __r1 == __r3 { 1.0 } else { 0.0 };
-    let __r5: f64 = 5.0;
-    let __r6: f64 = 0.2;
-    let __r7: f64 = 0.9;
-    let __r8: f64 = y[0];
-    let __r12: f64 = -1.0;
-    let __r13: f64 = __r8.portable_powf(__r12);
-    let __r14: f64 = __r7 * __r13;
-    let __r15: f64 = rumoca_real_max(__r6, __r14);
-    let __r16: f64 = rumoca_real_min(__r5, __r15);
-    let __r17: f64 = 5.0;
-    let __r18: f64 = if __r4 != 0.0 { __r17 } else { __r16 };
-    __out[0] = __r18;
-    [__out[0]]
+pub(crate) fn array_stage_times(
+    v0: f64,
+    v1: f64,
+) -> Option<[f64; 6usize]> {
+    let mut v2: [f64; 6usize];
+    v2 = [(v0 + (v1 * (f64::from_bits(4607182418800017408) / f64::from_bits(4617315517961601024)))), (v0 + (v1 * (f64::from_bits(4613937818241073152) / f64::from_bits(4621819117588971520)))), (v0 + (v1 * (f64::from_bits(4616189618054758400) / f64::from_bits(4617315517961601024)))), (v0 + (v1 * (f64::from_bits(4620693217682128896) / f64::from_bits(4621256167635550208)))), (v0 + v1), (v0 + v1)];
+    Some(v2)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+fn operation_1(
+    v0: f64,
+    v1: f64,
+    v2: f64,
+) -> Option<f64> {
+    let mut v3: f64;
+    v3 = (v0 + (v1 * v2));
+    Some(v3)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+fn operation_2(
+    v0: f64,
+    v1: f64,
+    v2: f64,
+    v3: f64,
+    v4: f64,
+) -> Option<f64> {
+    let mut v5: f64;
+    v5 = ((((((f64::from_bits(4630122629401935872) / f64::from_bits(4645463015632666624)) * v0) + ((f64::from_bits(4647503709213818880) / f64::from_bits(4652609841213210624)) * v1)) + ((f64::from_bits(4638496509959077888) / f64::from_bits(4640959416005296128)) * v2)) - ((f64::from_bits(4657027678933614592) / f64::from_bits(4664181101583925248)) * v3)) + ((f64::from_bits(4622382067542392832) / f64::from_bits(4635611391447793664)) * v4));
+    Some(v5)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_stage_point(
+    d0: usize,
+    v0: &[f64],
+    v1: f64,
+    v2: &[f64],
+    v3: i64,
+    v4: &mut [f64],
+) -> Option<()> {
+    if v0.len() != d0 { return None; }
+    if v2.len() != d0.checked_mul(7usize)? { return None; }
+    if v4.len() != d0 { return None; }
+    if usize::try_from(i64::try_from(d0).ok()?).ok()? != d0 { return None; }
+    v4.fill(f64::from_bits(0));
+    for offset in 0i64..i64::try_from(d0).ok()? {
+        let v5 = offset + 1i64;
+        if (v3 == 2i64) {
+            v4[element(v5, d0)?] = (v0[element(v5, d0)?] + (v1 * ((f64::from_bits(4607182418800017408) / f64::from_bits(4617315517961601024)) * v2[column(1i64, d0, 7usize)?][element(v5, d0)?])));
+        } else if (v3 == 3i64) {
+            v4[element(v5, d0)?] = (v0[element(v5, d0)?] + (v1 * (((f64::from_bits(4613937818241073152) / f64::from_bits(4630826316843712512)) * v2[column(1i64, d0, 7usize)?][element(v5, d0)?]) + ((f64::from_bits(4621256167635550208) / f64::from_bits(4630826316843712512)) * v2[column(2i64, d0, 7usize)?][element(v5, d0)?]))));
+        } else if (v3 == 4i64) {
+            v4[element(v5, d0)?] = (v0[element(v5, d0)?] + (v1 * ((((f64::from_bits(4631389266797133824) / f64::from_bits(4631530004285489152)) * v2[column(1i64, d0, 7usize)?][element(v5, d0)?]) - ((f64::from_bits(4633078116657397760) / f64::from_bits(4624633867356078080)) * v2[column(2i64, d0, 7usize)?][element(v5, d0)?])) + ((f64::from_bits(4629700416936869888) / f64::from_bits(4621256167635550208)) * v2[column(3i64, d0, 7usize)?][element(v5, d0)?]))));
+        } else if (v3 == 5i64) {
+            v4[element(v5, d0)?] = (v0[element(v5, d0)?] + (v1 * (((((f64::from_bits(4671054148769153024) / f64::from_bits(4663935910490931200)) * v2[column(1i64, d0, 7usize)?][element(v5, d0)?]) - ((f64::from_bits(4672700117675933696) / f64::from_bits(4657027678933614592)) * v2[column(2i64, d0, 7usize)?][element(v5, d0)?])) + ((f64::from_bits(4679090479256567808) / f64::from_bits(4663935910490931200)) * v2[column(3i64, d0, 7usize)?][element(v5, d0)?])) - ((f64::from_bits(4641663103447072768) / f64::from_bits(4649623567632171008)) * v2[column(4i64, d0, 7usize)?][element(v5, d0)?]))));
+        } else if (v3 == 6i64) {
+            v4[element(v5, d0)?] = (v0[element(v5, d0)?] + (v1 * ((((((f64::from_bits(4666182762502291456) / f64::from_bits(4659184920747311104)) * v2[column(1i64, d0, 7usize)?][element(v5, d0)?]) - ((f64::from_bits(4644952842237378560) / f64::from_bits(4629841154425225216)) * v2[column(2i64, d0, 7usize)?][element(v5, d0)?])) + ((f64::from_bits(4676655610756857856) / f64::from_bits(4662491152212033536)) * v2[column(3i64, d0, 7usize)?][element(v5, d0)?])) + ((f64::from_bits(4632092954238910464) / f64::from_bits(4640396466051874816)) * v2[column(4i64, d0, 7usize)?][element(v5, d0)?])) - ((f64::from_bits(4662332822537633792) / f64::from_bits(4670857336187781120)) * v2[column(5i64, d0, 7usize)?][element(v5, d0)?]))));
+        } else {
+            v4[element(v5, d0)?] = operation_1(v0[element(v5, d0)?], v1, operation_2(v2[column(1i64, d0, 7usize)?][element(v5, d0)?], v2[column(3i64, d0, 7usize)?][element(v5, d0)?], v2[column(4i64, d0, 7usize)?][element(v5, d0)?], v2[column(5i64, d0, 7usize)?][element(v5, d0)?], v2[column(6i64, d0, 7usize)?][element(v5, d0)?])?)?;
+        }
+    }
+    Some(())
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+fn operation_4(
+    v0: f64,
+    v1: f64,
+    v2: f64,
+    v3: f64,
+    v4: f64,
+    v5: f64,
+) -> Option<f64> {
+    let mut v6: f64;
+    let mut v7: f64;
+    let mut v8: f64;
+    v7 = ((((v3 - v2)).abs() + ((v4 - v3)).abs()) + ((v5 - v4)).abs());
+    v8 = rumoca_real_max(f64::from_bits(0), (((v1 - v2)).abs() - v7));
+    v6 = (v0 * operation_2(v8, f64::from_bits(0), f64::from_bits(0), f64::from_bits(0), f64::from_bits(0))?);
+    Some(v6)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+fn operation_5(
+    v0: f64,
+) -> Option<bool> {
+    let mut v1: bool;
+    v1 = ((v0).abs() <= f64::from_bits(9218868437227405311));
+    Some(v1)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_estimate(
+    d0: usize,
+    v0: &[f64],
+    v1: &[f64],
+    v2: f64,
+    v3: &[f64],
+    v4: &[f64],
+    v5: f64,
+    v6: bool,
+) -> Option<(f64, f64, bool)> {
+    if v0.len() != d0 { return None; }
+    if v1.len() != d0 { return None; }
+    if v3.len() != d0.checked_mul(7usize)? { return None; }
+    if v4.len() != d0 { return None; }
+    let mut v7: f64;
+    let mut v8: f64;
+    let mut v9: bool;
+    let mut v10: f64;
+    let mut v11: f64;
+    let mut v12: f64;
+    let mut v13: f64;
+    v7 = f64::from_bits(0);
+    v8 = f64::from_bits(0);
+    v9 = true;
+    for offset in 0i64..i64::try_from(d0).ok()? {
+        let v14 = offset + 1i64;
+        v10 = (v0[element(v14, d0)?] + (v2 * (((((((f64::from_bits(4662416385421344768) / f64::from_bits(4678149297303191552)) * v3[column(1i64, d0, 7usize)?][element(v14, d0)?]) + ((f64::from_bits(4665046417234984960) / f64::from_bits(4670318300612263936)) * v3[column(3i64, d0, 7usize)?][element(v14, d0)?])) + ((f64::from_bits(4645621345307066368) / f64::from_bits(4648840715353194496)) * v3[column(4i64, d0, 7usize)?][element(v14, d0)?])) - ((f64::from_bits(4681065270859530240) / f64::from_bits(4689571024092528640)) * v3[column(5i64, d0, 7usize)?][element(v14, d0)?])) + ((f64::from_bits(4640783494144851968) / f64::from_bits(4656836363910381568)) * v3[column(6i64, d0, 7usize)?][element(v14, d0)?])) + ((f64::from_bits(4607182418800017408) / f64::from_bits(4630826316843712512)) * v3[column(7i64, d0, 7usize)?][element(v14, d0)?]))));
+        v11 = rumoca_real_max((v4[element(v14, d0)?] + (v5 * rumoca_real_max((v0[element(v14, d0)?]).abs(), (v1[element(v14, d0)?]).abs()))), f64::from_bits(4503599627370496));
+        v12 = (((v1[element(v14, d0)?] - v10)).abs() / v11);
+        v13 = (if v6 { (operation_4(v2, v3[column(1i64, d0, 7usize)?][element(v14, d0)?], v3[column(2i64, d0, 7usize)?][element(v14, d0)?], v3[column(3i64, d0, 7usize)?][element(v14, d0)?], v3[column(4i64, d0, 7usize)?][element(v14, d0)?], v3[column(7i64, d0, 7usize)?][element(v14, d0)?])? / v11) } else { f64::from_bits(0) });
+        v9 = ((v9 && operation_5(v12)?) && operation_5(v13)?);
+        v7 = rumoca_real_max(v7, v12);
+        v8 = rumoca_real_max(v8, v13);
+    }
+    Some((v7, v8, v9))
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+fn operation_7(
+    v0: f64,
+    v1: i64,
+) -> Option<f64> {
+    let mut v2: f64;
+    v2 = (if (v0 == f64::from_bits(0)) { f64::from_bits(4617315517961601024) } else { rumoca_real_min(f64::from_bits(4617315517961601024), rumoca_real_max(f64::from_bits(4596373779694328218), (f64::from_bits(4606281698874543309) * (v0).portable_powf((-(f64::from_bits(4607182418800017408) / (v1 as f64))))))) });
+    Some(v2)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_adapt(
+    v0: f64,
+    v1: f64,
+    v2: f64,
+    v3: f64,
+) -> Option<(f64, bool)> {
+    let mut v4: f64;
+    let mut v5: bool;
+    let mut v6: f64;
+    v5 = ((v1 <= f64::from_bits(4607182418800017408)) && (v2 <= f64::from_bits(4607182418800017408)));
+    v6 = operation_7(v1, 5i64)?;
+    if (v2 > f64::from_bits(4607182418800017408)) {
+        v6 = rumoca_real_min(v6, operation_7(v2, 1i64)?);
+    }
+    v4 = rumoca_real_max(v3, (v0 * v6));
+    Some((v4, v5))
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_propose(
+    v0: f64,
+    v1: f64,
+    v2: f64,
+    v3: f64,
+) -> Option<(f64, bool)> {
+    let mut v4: f64;
+    let mut v5: bool;
+    let mut v6: f64;
+    v6 = (v1 - v0);
+    v4 = rumoca_real_min(v2, v6);
+    v5 = (((v4 > f64::from_bits(0)) && ((v0 + v4) > v0)) && ((v4 >= v3) || (v4 >= v6)));
+    Some((v4, v5))
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_discard(
+    v0: f64,
+    v1: f64,
+    v2: f64,
+) -> Option<f64> {
+    let mut v3: f64;
+    v3 = rumoca_real_min((v2 * f64::from_bits(4598175219545276416)), (v1 - v0));
+    Some(v3)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_retake(
+    v0: f64,
+    v1: f64,
+    v2: f64,
+    v3: f64,
+) -> Option<(f64, bool)> {
+    let mut v4: f64;
+    let mut v5: bool;
+    v4 = rumoca_real_max(v3, (v1 * rumoca_real_min(v2, f64::from_bits(4602678819172646912))));
+    v5 = ((v4 < v1) && ((v0 + v4) > v0));
+    Some((v4, v5))
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+fn operation_12(
+    v0: f64,
+    v1: f64,
+    v2: f64,
+) -> Option<f64> {
+    let mut v3: f64;
+    let mut v4: f64;
+    v4 = ((v0 - v1) / v2);
+    v3 = (v4 * v4);
+    Some(v3)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+fn operation_13(
+    v0: f64,
+    v1: f64,
+    v2: f64,
+) -> Option<f64> {
+    let mut v3: f64;
+    v3 = (v1 - ((v0 * v0) * v2));
+    Some(v3)
+}
+
+#[allow(unused_parens, unused_mut, unused_variables)]
+#[inline]
+pub(crate) fn array_fast_rate(
+    d0: usize,
+    v0: f64,
+    v1: &[f64],
+    v2: &[f64],
+    v3: &[f64],
+    v4: &[f64],
+    v5: &[f64],
+) -> Option<bool> {
+    if v1.len() != d0 { return None; }
+    if v2.len() != d0 { return None; }
+    if v3.len() != d0 { return None; }
+    if v4.len() != d0 { return None; }
+    if v5.len() != d0 { return None; }
+    let mut v6: bool;
+    let mut v7: f64;
+    let mut v8: f64;
+    let mut v9: f64;
+    v7 = f64::from_bits(0);
+    v8 = f64::from_bits(0);
+    for offset in 0i64..i64::try_from(d0).ok()? {
+        let v10 = offset + 1i64;
+        v7 = (v7 + operation_12(v1[element(v10, d0)?], v2[element(v10, d0)?], v5[element(v10, d0)?])?);
+        v8 = (v8 + operation_12(v3[element(v10, d0)?], v4[element(v10, d0)?], v5[element(v10, d0)?])?);
+    }
+    v9 = operation_13(v0, v7, v8)?;
+    v6 = ((!operation_5(v9)?) || (v9 < f64::from_bits(0)));
+    Some(v6)
 }
