@@ -376,6 +376,30 @@ fn cyclic_declaration_bindings_are_reported_by_name() {
     );
 }
 
+/// MLS §12.4.3 and §12.4.4. Entry bindings run in dependency order while
+/// the result tuple follows the output declarations.
+#[test]
+fn output_binding_dependencies_cannot_reorder_results() {
+    let mut func = Function::new("test.ordered", test_span());
+    func.pure = true;
+    func.add_output(integer_param("first").with_default(var_ref("second")));
+    func.add_output(integer_param("second").with_default(integer_literal(7)));
+    func.body = vec![assign(component_reference("first"), integer_literal(10))];
+    let result = eval_function(
+        &func,
+        vec![],
+        &EvalContext::new(),
+        &EvalLimits::default(),
+        0,
+        test_span(),
+    )
+    .expect("acyclic declaration bindings");
+    assert_eq!(
+        result,
+        Value::Array(vec![Value::Integer(10), Value::Integer(7)])
+    );
+}
+
 /// MLS 3.6 §12.4.4: a protected local's declaration equation is the value it
 /// holds on entry, so `Integer k = 2*m + 1` is `7` at `m = 3` and the
 /// function returns `70.0` — the value OMC 4.1.0 reports. Substituting the

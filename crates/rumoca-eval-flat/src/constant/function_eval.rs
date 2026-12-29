@@ -433,10 +433,17 @@ impl FunctionEnv {
         Ok(true)
     }
 
-    fn results(&self, span: Span) -> Result<CallResults, EvalError> {
-        self.outputs
+    fn results(&self, func: &Function, span: Span) -> Result<CallResults, EvalError> {
+        // Entry bindings may have populated the frame in dependency order.
+        func.outputs
             .iter()
-            .map(|(name, value)| self.complete_record(name, value, span))
+            .map(|formal| {
+                let name = &formal.name;
+                let value = self.outputs.get(name).ok_or_else(|| {
+                    EvalError::function_error(format!("missing output `{name}`"), span)
+                })?;
+                self.complete_record(name, value, span)
+            })
             .collect::<Result<_, _>>()
             .map(CallResults)
     }
@@ -641,7 +648,7 @@ pub(super) fn evaluate_outputs(
     let mut env = FunctionEnv::new_with_call_args(func, args, &eval)?;
     if let Some((read, resources)) = translation_read {
         foreign_reads::execute(func, read, resources, &mut env, &eval)?;
-        return env.results(span);
+        return env.results(func, span);
     }
     if func.is_constructor {
         return record_constructor_value(func, &env, span).map(|value| CallResults(vec![value]));
@@ -666,7 +673,7 @@ pub(super) fn evaluate_outputs(
         }
     }
 
-    env.results(span)
+    env.results(func, span)
 }
 
 /// The record a record-constructor call folds to.
