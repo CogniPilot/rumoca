@@ -164,24 +164,15 @@ fn artifacts(task: &Path, physics: &Path) -> Result<String> {
     Ok(stamp)
 }
 
-fn retarget(args: &Args, raw: &Path, mjcf: &Path) -> Result<()> {
+fn retarget(root: &Path, args: &Args, raw: &Path, mjcf: &Path) -> Result<()> {
     let mut cmd = Command::new("cargo");
-    cmd.args([
-        "run",
-        "--quiet",
-        "--locked",
-        "--profile",
-        "msl-fast",
-        "-p",
-        "rumoca-import-mjcf",
-        "--example",
-        "carry_profile",
-        "--",
-    ])
-    .arg(mjcf)
-    .arg(&args.output)
-    .arg("--poses")
-    .arg(raw);
+    cmd.args(["run", "--quiet", "--locked", "--release", "--manifest-path"])
+        .arg(root.join("infra/benchmarks/agibot/Cargo.toml"))
+        .arg("--")
+        .arg(mjcf)
+        .arg(&args.output)
+        .arg("--poses")
+        .arg(raw);
     if let Some(dir) = &args.meshes {
         cmd.arg("--meshes").arg(dir);
     }
@@ -221,7 +212,7 @@ fn motion(root: &Path, args: &Args) -> Result<()> {
     let raw = stage.path().join("qpos.bin");
     fs::write(&raw, poses)?;
     if let Some(xml) = &args.agibot_mjcf {
-        retarget(args, &raw, xml)?;
+        retarget(root, args, &raw, xml)?;
     }
     let output = stage.path().join("motion.f32");
     checked(
