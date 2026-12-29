@@ -287,7 +287,13 @@ fn transaction() -> (solve::EventTransactionProgram, solve::SolvePureCallTable) 
             targets: types
                 .into_iter()
                 .enumerate()
-                .map(|(i, kind)| (solve::scalar_slot_p(i), kind, None))
+                .map(|(i, kind)| {
+                    (
+                        solve::scalar_slot_p(i),
+                        kind,
+                        solve::EventTransactionActivation::Unclocked,
+                    )
+                })
                 .collect(),
             producer_owners: (0..3)
                 .map(|start_row| solve::EventTransactionProducerOwner::ScalarRows { start_row })

@@ -25,12 +25,31 @@ impl EventTransactionInput {
     }
 }
 
+/// The source region that defines a transaction target. The one-shot
+/// terminal event reads the dedicated activation parameter (DAE-C08).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EventTransactionActivation {
+    Unclocked,
+    Periodic(PeriodicClockId),
+    Terminal { parameter_index: usize },
+}
+
+impl EventTransactionActivation {
+    #[must_use]
+    pub const fn periodic_clock(self) -> Option<PeriodicClockId> {
+        match self {
+            Self::Periodic(clock) => Some(clock),
+            Self::Unclocked | Self::Terminal { .. } => None,
+        }
+    }
+}
+
 /// One aggregate atomic-commit destination of an event transaction.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct EventTransactionTarget {
     base: ScalarSlot,
     value_type: SolveValueType,
-    clock_owner: Option<PeriodicClockId>,
+    activation: EventTransactionActivation,
 }
 
 /// Exact executable producer represented by one aggregate transaction target.
@@ -66,11 +85,14 @@ impl EventTransactionTarget {
 
     #[must_use]
     pub const fn clock_owner(&self) -> Option<PeriodicClockId> {
-        self.clock_owner
+        self.activation.periodic_clock()
     }
 
     pub(super) const fn clock_owners(&self) -> &[PeriodicClockId] {
-        self.clock_owner.as_slice()
+        match &self.activation {
+            EventTransactionActivation::Periodic(clock) => std::slice::from_ref(clock),
+            _ => &[],
+        }
     }
 }
 
@@ -100,7 +122,7 @@ pub struct EventTransactionProgram {
 pub struct EventTransactionConstruction {
     pub site: SolvePureCallSite,
     pub inputs: Vec<(ScalarSlot, SolveValueType)>,
-    pub targets: Vec<(ScalarSlot, SolveValueType, Option<PeriodicClockId>)>,
+    pub targets: Vec<(ScalarSlot, SolveValueType, EventTransactionActivation)>,
     pub producer_owners: Vec<EventTransactionProducerOwner>,
     pub assertions: Vec<SolveEventAction>,
     pub assertion_action_indices: Vec<Vec<usize>>,
@@ -134,7 +156,7 @@ struct EventTransactionInputWire {
 struct EventTransactionTargetWire {
     base: ScalarSlot,
     value_type: SolveValueType,
-    clock_owner: Option<PeriodicClockId>,
+    activation: EventTransactionActivation,
 }
 
 impl<'de> Deserialize<'de> for EventTransactionProgram {
@@ -158,7 +180,7 @@ impl<'de> Deserialize<'de> for EventTransactionProgram {
                 targets: wire
                     .targets
                     .into_iter()
-                    .map(|target| (target.base, target.value_type, target.clock_owner))
+                    .map(|target| (target.base, target.value_type, target.activation))
                     .collect(),
                 producer_owners: wire.producer_owners,
                 assertions: wire.assertions,
@@ -186,10 +208,10 @@ impl EventTransactionProgram {
         let targets = construction
             .targets
             .into_iter()
-            .map(|(base, value_type, clock_owner)| EventTransactionTarget {
+            .map(|(base, value_type, activation)| EventTransactionTarget {
                 base,
                 value_type,
-                clock_owner,
+                activation,
             })
             .collect::<Box<[_]>>();
         let producer_owners = construction.producer_owners.into_boxed_slice();
@@ -270,6 +292,41 @@ impl EventTransactionProgram {
     }
 
     #[must_use]
+    pub fn terminal_parameter_index(&self) -> Option<usize> {
+        self.targets
+            .iter()
+            .find_map(|target| match target.activation {
+                EventTransactionActivation::Terminal { parameter_index } => Some(parameter_index),
+                _ => None,
+            })
+    }
+
+    pub(crate) fn validate_activation_layout(
+        &self,
+        program_index: usize,
+        clock_count: usize,
+        layout: &SolveLayout,
+    ) -> Result<(), SolveProblemShapeContractError> {
+        for &clock in self.clock_owners() {
+            crate::validate_indices(
+                "discrete.event_transactions.clock_owners",
+                &[clock.index()],
+                clock_count,
+            )?;
+        }
+        if let Some(index) = self.terminal_parameter_index()
+            && Some(index) != layout.terminal_event_parameter_index
+        {
+            return Err(crate::event_transaction_contract(
+                program_index,
+                "terminal activation does not use the terminal event parameter",
+                self.span(),
+            ));
+        }
+        Ok(())
+    }
+
+    #[must_use]
     pub const fn span(&self) -> Span {
         self.span
     }
@@ -286,8 +343,8 @@ fn validate_event_transaction_interface(
         assertions,
         assertion_action_indices,
         statement_count,
-        clock_owners,
         span,
+        ..
     } = program;
     let invalid = |detail| SolveProblemShapeContractError::EventTransactionProgram {
         program_index: 0,
@@ -297,30 +354,26 @@ fn validate_event_transaction_interface(
     if *statement_count == 0 || targets.is_empty() {
         return Err(invalid("statement or target catalog is empty"));
     }
-    validate_event_transaction_clocks(targets, clock_owners, &invalid)?;
+    validate_event_transaction_activations(program, &invalid)?;
     if producer_owners.len() != targets.len() {
         return Err(invalid(
             "producer projections do not cover the complete target tuple",
         ));
     }
     validate_event_transaction_call(site, inputs, targets, assertions, &invalid)?;
-    validate_event_transaction_assertions(
-        assertions,
-        assertion_action_indices,
-        clock_owners,
-        &invalid,
-    )?;
+    validate_event_transaction_assertions(assertions, assertion_action_indices, program, &invalid)?;
     for input in inputs {
         validate_event_transaction_source(input, &invalid)?;
     }
     validate_event_transaction_targets(targets, &invalid)
 }
 
-fn validate_event_transaction_clocks(
-    targets: &[EventTransactionTarget],
-    clock_owners: &[PeriodicClockId],
+fn validate_event_transaction_activations(
+    program: &EventTransactionProgram,
     invalid: &impl Fn(&'static str) -> SolveProblemShapeContractError,
 ) -> Result<(), SolveProblemShapeContractError> {
+    let targets = program.targets();
+    let clock_owners = program.clock_owners();
     if clock_owners
         .windows(2)
         .any(|pair| pair[0].index() >= pair[1].index())
@@ -331,18 +384,34 @@ fn validate_event_transaction_clocks(
         .iter()
         .filter_map(EventTransactionTarget::clock_owner)
         .collect::<std::collections::BTreeSet<_>>();
-    let clock_owned = !clock_owners.is_empty();
-    if targets
+    if target_clocks
         .iter()
-        .any(|target| target.clock_owner().is_some() != clock_owned)
-        || target_clocks
-            .iter()
-            .copied()
-            .ne(clock_owners.iter().copied())
+        .copied()
+        .ne(clock_owners.iter().copied())
     {
         return Err(invalid(
             "target clocks do not exactly cover the canonical activation-clock set",
         ));
+    }
+    for target in targets {
+        match target.activation {
+            EventTransactionActivation::Periodic(_) => {}
+            EventTransactionActivation::Unclocked if !program.is_clock_owned() => {}
+            EventTransactionActivation::Terminal { parameter_index }
+                if program.is_clock_owned() =>
+            {
+                // Activation inputs follow the data in canonical order. One
+                // terminal lane follows all periodic lanes, shared by every
+                // terminal region in this invocation.
+                if !program.inputs().last().is_some_and(|input| {
+                    input.source() == crate::scalar_slot_p(parameter_index)
+                        && input.value_type() == &SolveValueType::scalar(SolveScalarType::Boolean)
+                }) {
+                    return Err(invalid("terminal activation requires its Boolean input"));
+                }
+            }
+            _ => return Err(invalid("inconsistent transaction target activation")),
+        }
     }
     Ok(())
 }
@@ -410,7 +479,7 @@ fn validate_event_transaction_call(
 fn validate_event_transaction_assertions(
     assertions: &[SolveEventAction],
     assertion_action_indices: &[Box<[usize]>],
-    clock_owners: &[PeriodicClockId],
+    program: &EventTransactionProgram,
     invalid: &impl Fn(&'static str) -> SolveProblemShapeContractError,
 ) -> Result<(), SolveProblemShapeContractError> {
     if assertion_action_indices.len() != assertions.len() {
@@ -426,12 +495,14 @@ fn validate_event_transaction_assertions(
             "one assertion predicate has no event-action projection",
         ));
     }
-    let clock_owned = !clock_owners.is_empty();
+    let clock_owners = program.clock_owners();
+    let allows_unclocked =
+        !program.is_clock_owned() || program.terminal_parameter_index().is_some();
     if assertions.iter().any(|action| {
         !matches!(
             action.kind,
             SolveEventActionKind::Assert | SolveEventActionKind::Warning
-        ) || action.clock_owner.is_some() != clock_owned
+        ) || (action.clock_owner.is_none() && !allows_unclocked)
             || action
                 .clock_owner
                 .is_some_and(|clock| clock_owners.binary_search(&clock).is_err())

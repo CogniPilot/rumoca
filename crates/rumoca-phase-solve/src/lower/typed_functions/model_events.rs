@@ -28,7 +28,7 @@ pub(in crate::lower) struct PendingEventTransaction<'dae> {
     targets: Vec<(
         solve::ScalarSlot,
         solve::SolveValueType,
-        Option<solve::PeriodicClockId>,
+        solve::EventTransactionActivation,
     )>,
     target_variables: Vec<dae::VariableId<'dae>>,
     same_tick_value_reads: Vec<dae::ExprId<'dae>>,
@@ -70,7 +70,9 @@ impl<'dae> PendingEventTransaction<'dae> {
     pub(super) fn target_clock_owners(
         &self,
     ) -> impl Iterator<Item = Option<solve::PeriodicClockId>> + '_ {
-        self.targets.iter().map(|(_, _, clock)| *clock)
+        self.targets
+            .iter()
+            .map(|(_, _, activation)| activation.periodic_clock())
     }
 
     #[cfg(test)]
@@ -143,22 +145,68 @@ impl<'dae> PendingEventTransaction<'dae> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum RegionActivation<'dae> {
+    Periodic(dae::ClockId<'dae>),
+    Terminal(dae::TerminalId<'dae>),
+}
+
+impl<'dae> RegionActivation<'dae> {
+    fn from_trigger(view: dae::DaeView<'dae>, trigger: dae::ConditionId<'dae>) -> Option<Self> {
+        match view.condition(trigger)?.operation() {
+            dae::ConditionOperation::Clock(clock) => Some(Self::Periodic(clock)),
+            dae::ConditionOperation::Discrete(expression) => {
+                match view.expression(expression)?.operation() {
+                    dae::ExpressionOperation::Coordinate(dae::CoordinateView::Terminal(id)) => {
+                        Some(Self::Terminal(id))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn clock(self) -> Option<dae::ClockId<'dae>> {
+        match self {
+            Self::Periodic(clock) => Some(clock),
+            Self::Terminal(_) => None,
+        }
+    }
+
+    fn lower(
+        self,
+        layout: &LoweredLayout<'dae>,
+        clocks: &LoweredClocks<'dae>,
+        provenance: rumoca_core::Span,
+    ) -> Result<solve::EventTransactionActivation, LowerError> {
+        Ok(match self {
+            Self::Periodic(clock) => {
+                solve::EventTransactionActivation::Periodic(clocks.clock(clock)?)
+            }
+            Self::Terminal(_) => solve::EventTransactionActivation::Terminal {
+                parameter_index: terminal_parameter(layout, provenance)?,
+            },
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 struct EligibleEventDefinition<'dae> {
     target: dae::ModelEventTarget<'dae>,
     value: dae::ExprId<'dae>,
     value_type: dae::ValueTypeId<'dae>,
-    clock: dae::ClockId<'dae>,
+    activation: RegionActivation<'dae>,
 }
 
 /// A single source activation. Distinct triggers may tick on the same clock.
 struct EventRegion<'dae> {
-    clock: dae::ClockId<'dae>,
+    activation: RegionActivation<'dae>,
     members: Vec<usize>,
 }
 
 struct EligibleEventTransaction<'dae> {
-    clock_owners: Vec<dae::ClockId<'dae>>,
+    activations: Vec<RegionActivation<'dae>>,
     regions: Vec<EventRegion<'dae>>,
     definitions: Vec<EligibleEventDefinition<'dae>>,
     statement_count: usize,
@@ -174,7 +222,7 @@ impl<'dae> PureCallRegistry<'dae> {
     ) -> Result<
         (
             solve::SolvePureCallSite,
-            Vec<RegisteredExpressionAssertion<'dae, dae::ClockId<'dae>>>,
+            Vec<RegisteredExpressionAssertion<'dae, RegionActivation<'dae>>>,
         ),
         CallLoweringError,
     > {
@@ -184,7 +232,7 @@ impl<'dae> PureCallRegistry<'dae> {
                 view,
                 definitions
                     .iter()
-                    .map(|definition| (definition.value, definition.clock)),
+                    .map(|definition| (definition.value, definition.activation)),
                 Default::default(),
             )?;
         let (coordinate_inputs, inputs, outputs) = event_transaction_interface(
@@ -211,12 +259,14 @@ impl<'dae> PureCallRegistry<'dae> {
                     })
                     .collect::<Result<HashMap<_, _>, solve::SolveProgramConstructionError>>()?;
                 let activations = transaction
-                    .clock_owners
+                    .activations
                     .iter()
                     .copied()
                     .zip(activation_slots)
-                    .map(|(clock, input)| {
-                        builder.load(*input, provenance).map(|value| (clock, value))
+                    .map(|(activation, input)| {
+                        builder
+                            .load(*input, provenance)
+                            .map(|value| (activation, value))
                     })
                     .collect::<Result<HashMap<_, _>, _>>()?;
                 let mut lowerer = ExpressionLowerer {
@@ -234,7 +284,7 @@ impl<'dae> PureCallRegistry<'dae> {
                         &mut lowerer,
                         definitions,
                         &region.members,
-                        activations[&region.clock],
+                        activations[&region.activation],
                         provenance,
                         &mut values,
                     )?;
@@ -374,7 +424,7 @@ fn event_transaction_interface<'dae>(
     let mut inputs = coordinate_inputs.clone();
     inputs.extend(std::iter::repeat_n(
         solve::SolveValueType::scalar(solve::SolveScalarType::Boolean),
-        transaction.clock_owners.len(),
+        transaction.activations.len(),
     ));
     let mut outputs = transaction
         .definitions
@@ -494,15 +544,15 @@ pub(in crate::lower) fn lower_model_event_transactions<'dae>(
         let provenance = transaction.provenance().span();
         let eligible = eligible_event_transaction(view, transaction).ok_or_else(|| {
                 LowerError::non_computable(
-                    "model-event transaction has no construction-issued final definition for every target under exact periodic-clock activation",
+                    "model-event transaction has no construction-issued final definition for every target under exact periodic or terminal activation",
                     provenance,
                 )
             })?;
         let coordinate_types = collect_model_coordinates(view, &eligible, provenance)?;
         let solve_clocks = eligible
-            .clock_owners
+            .activations
             .iter()
-            .copied()
+            .filter_map(|activation| activation.clock())
             .map(|clock| clocks.clock(clock))
             .collect::<Result<Vec<_>, _>>()?;
         let (site, assertions) = registry
@@ -511,8 +561,8 @@ pub(in crate::lower) fn lower_model_event_transactions<'dae>(
         let assertions = assertions
             .into_iter()
             .map(|registered| {
-                let clock = clocks.clock(registered.scope)?;
-                event_transaction_assertion(view, registered.assertion, clock, provenance)
+                let activation = registered.scope.lower(layout, clocks, provenance)?;
+                event_transaction_assertion(view, registered.assertion, activation, provenance)
                     .map(|action| (action, registered.projection))
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -520,7 +570,7 @@ pub(in crate::lower) fn lower_model_event_transactions<'dae>(
             view,
             layout,
             &coordinate_types,
-            &eligible.clock_owners,
+            &eligible.activations,
             arithmetic,
             provenance,
         )?;
@@ -539,7 +589,7 @@ pub(in crate::lower) fn lower_model_event_transactions<'dae>(
                 .collect(),
             targets: targets
                 .into_iter()
-                .map(|(_, base, value_type, clock)| (base, value_type, Some(clock)))
+                .map(|(_, base, value_type, activation)| (base, value_type, activation))
                 .collect(),
             producer_owners: Vec::new(),
             assertions,
@@ -555,7 +605,7 @@ fn transaction_inputs<'dae>(
     view: dae::DaeView<'dae>,
     layout: &LoweredLayout<'dae>,
     coordinate_types: &[(ModelCoordinateKey<'dae>, dae::ValueTypeId<'dae>)],
-    clock_owners: &[dae::ClockId<'dae>],
+    activations: &[RegionActivation<'dae>],
     arithmetic: solve::SolveArithmeticProfile,
     provenance: rumoca_core::Span,
 ) -> Result<Vec<(solve::ScalarSlot, solve::SolveValueType)>, LowerError> {
@@ -569,17 +619,20 @@ fn transaction_inputs<'dae>(
             ))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    for clock in clock_owners {
-        let index = layout
-            .clock_activations
-            .get(clock.index() as usize)
-            .copied()
-            .ok_or_else(|| {
-                LowerError::contract(
-                    "event-transaction activation clock has no Solve parameter lane",
-                    provenance,
-                )
-            })?;
+    for activation in activations {
+        let index = match activation {
+            RegionActivation::Periodic(clock) => layout
+                .clock_activations
+                .get(clock.index() as usize)
+                .copied()
+                .ok_or_else(|| {
+                    LowerError::contract(
+                        "event-transaction activation clock has no Solve parameter lane",
+                        provenance,
+                    )
+                })?,
+            RegionActivation::Terminal(_) => terminal_parameter(layout, provenance)?,
+        };
         inputs.push((
             solve::scalar_slot_p(index),
             solve::SolveValueType::scalar(solve::SolveScalarType::Boolean),
@@ -600,7 +653,7 @@ fn transaction_targets<'dae>(
         dae::VariableId<'dae>,
         solve::ScalarSlot,
         solve::SolveValueType,
-        solve::PeriodicClockId,
+        solve::EventTransactionActivation,
     )>,
     LowerError,
 > {
@@ -619,7 +672,7 @@ fn transaction_targets<'dae>(
                 variable_scalar_slot(layout, target.variable(), 0, provenance)?,
                 lower_primitive_type(view, definition.value_type, arithmetic)
                     .map_err(|error| LowerError::contract(error.to_string(), provenance))?,
-                clocks.clock(definition.clock)?,
+                definition.activation.lower(layout, clocks, provenance)?,
             ))
         })
         .collect()
@@ -628,7 +681,7 @@ fn transaction_targets<'dae>(
 fn event_transaction_assertion<'dae>(
     view: dae::DaeView<'dae>,
     assertion: RegisteredAssertion<'dae>,
-    clock: solve::PeriodicClockId,
+    activation: solve::EventTransactionActivation,
     provenance: rumoca_core::Span,
 ) -> Result<solve::SolveEventAction, LowerError> {
     let message = assertion
@@ -654,7 +707,7 @@ fn event_transaction_assertion<'dae>(
         },
         span: assertion.provenance.span(),
         origin: assertion.provenance.origin().to_string(),
-        clock_owner: Some(clock),
+        clock_owner: activation.periodic_clock(),
         assertion_projection: None,
     })
 }
@@ -665,37 +718,39 @@ fn eligible_event_transaction<'dae>(
 ) -> Option<EligibleEventTransaction<'dae>> {
     let steps = transaction.steps().collect::<Vec<_>>();
     let mut final_values = HashMap::new();
-    let mut clock_owners = Vec::new();
+    let mut activations = Vec::new();
     // DAE-C21 issues the trigger for each region in source order. The
-    // sorted set of clocks determines the input ABI only (SOLVE-C55).
+    // canonical activations determine the input ABI only (SOLVE-C55).
     let mut regions = IndexMap::new();
     for step in &steps {
-        let clock = step.clock()?;
-        let is_clock_level = step.trigger() == step.guard()
-            && matches!(
-                view.condition(step.trigger()).map(|condition| condition.operation()),
-                Some(dae::ConditionOperation::Clock(owner)) if owner == clock
-            );
-        if !clock_owners.contains(&clock) {
-            clock_owners.push(clock);
-        }
-        let region = regions
-            .entry(step.trigger())
-            .or_insert_with(|| EventRegion {
-                clock,
-                members: Vec::new(),
-            });
-        if region.clock != clock {
+        let activation = RegionActivation::from_trigger(view, step.trigger())?;
+        if activation.clock() != step.clock() {
             return None;
         }
+        if !activations.contains(&activation) {
+            activations.push(activation);
+        }
+        regions
+            .entry(step.trigger())
+            .or_insert_with(|| EventRegion {
+                activation,
+                members: Vec::new(),
+            });
         for definition in step.definitions() {
             final_values.insert(
                 definition.target().variable(),
-                is_clock_level.then_some((definition.target(), definition.value(), step.trigger())),
+                (step.trigger() == step.guard()).then_some((
+                    definition.target(),
+                    definition.value(),
+                    step.trigger(),
+                )),
             );
         }
     }
-    clock_owners.sort_by_key(|clock| clock.index());
+    activations.sort_by_key(|activation| match activation {
+        RegionActivation::Periodic(clock) => (0, clock.index()),
+        RegionActivation::Terminal(id) => (1, id.index()),
+    });
     let definitions = transaction
         .targets()
         .enumerate()
@@ -709,12 +764,12 @@ fn eligible_event_transaction<'dae>(
                 target,
                 value,
                 value_type: variable.value_type_id(),
-                clock: region.clock,
+                activation: region.activation,
             })
         })
         .collect::<Option<Vec<_>>>()?;
     Some(EligibleEventTransaction {
-        clock_owners,
+        activations,
         regions: regions
             .into_values()
             .filter(|region| !region.members.is_empty())
@@ -749,6 +804,16 @@ fn collect_model_coordinates<'dae>(
             provenance,
         )
     })
+}
+
+fn terminal_parameter(
+    layout: &LoweredLayout<'_>,
+    provenance: rumoca_core::Span,
+) -> Result<usize, LowerError> {
+    layout
+        .solve_layout
+        .terminal_event_parameter_index
+        .ok_or_else(|| LowerError::contract("terminal coordinate has no Solve slot", provenance))
 }
 
 fn model_coordinate_source<'dae>(
@@ -792,13 +857,9 @@ fn model_coordinate_source<'dae>(
         ModelCoordinateKey::Previous(id) => {
             previous_value_scalar_slot(layout, id.index(), 0, provenance)
         }
-        ModelCoordinateKey::Terminal(_) => layout
-            .solve_layout
-            .terminal_event_parameter_index
-            .map(solve::scalar_slot_p)
-            .ok_or_else(|| {
-                LowerError::contract("terminal coordinate has no Solve slot", provenance)
-            }),
+        ModelCoordinateKey::Terminal(_) => {
+            terminal_parameter(layout, provenance).map(solve::scalar_slot_p)
+        }
         ModelCoordinateKey::Derivative(_) => Err(LowerError::non_computable(
             "an event transaction reads a continuous derivative without an issued refresh input",
             provenance,

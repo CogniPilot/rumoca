@@ -140,7 +140,7 @@ impl SolveMeKernel {
             event_time,
             event_time,
             event,
-            EventUpdateRowFilter::UnownedOnly,
+            EventUpdateRowFilter::Terminal,
             None,
         )
     }

@@ -49,4 +49,6 @@
 /// 108 carries a required binary scale on each periodic clock lattice.
 /// 109 carries the interpolation quantity on each table read.
 /// 110 carries the generated state sources of every executable chart.
-pub const SOLVE_SCHEMA_VERSION: u16 = 110;
+/// 111 records the activation of each transaction target, including the
+/// terminal parameter lane for a final event in a sampled algorithm.
+pub const SOLVE_SCHEMA_VERSION: u16 = 111;

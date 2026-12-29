@@ -320,27 +320,31 @@ end Probe;
 #[test]
 fn terminal_enters_from_the_last_sample_even_at_a_coincident_stop() {
     for (period, expected) in [("0.125", 5.0), ("0.1875", 4.0)] {
-        let source = format!(
-            r#"
+        let tick = format!("when sample(0,{period}) then ticks:=pre(ticks)+1; end when;");
+        let finish = "when terminal() then marker:=pre(marker)+pre(ticks)+0.5; end when;";
+        for (first, separator, last) in [
+            (tick.as_str(), "algorithm", finish),
+            (tick.as_str(), "", finish),
+            (finish, "", tick.as_str()),
+        ] {
+            let source = format!(
+                r#"
 model Probe
   Integer ticks(start=0, fixed=true);
   Real marker(start=0, fixed=true);
 algorithm
-  when sample(0,{period}) then
-    ticks:=pre(ticks)+1;
-  end when;
-algorithm
-  when terminal() then
-    marker:=pre(marker)+pre(ticks)+0.5;
-  end when;
+  {first}
+{separator}
+  {last}
 end Probe;
 "#
-        );
-        let result = simulate_section(&source);
-        let marker = column(&result, "marker");
-        assert!(marker[..marker.len() - 1].iter().all(|&value| value == 0.0));
-        assert_eq!(column(&result, "ticks").last(), Some(&expected), "{source}");
-        assert_eq!(marker.last(), Some(&(expected + 0.5)), "{source}");
+            );
+            let result = simulate_section(&source);
+            let marker = column(&result, "marker");
+            assert!(marker[..marker.len() - 1].iter().all(|&value| value == 0.0));
+            assert_eq!(column(&result, "ticks").last(), Some(&expected), "{source}");
+            assert_eq!(marker.last(), Some(&(expected + 0.5)), "{source}");
+        }
     }
 }
 

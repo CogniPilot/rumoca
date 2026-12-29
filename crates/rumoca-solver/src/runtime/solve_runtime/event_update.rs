@@ -15,6 +15,9 @@ pub enum EventUpdateRowFilter {
     /// the semantic tick. In both cases typed ownership, not row position,
     /// decides which rows execute.
     UnownedOnly,
+    /// Final event after all stop-time ticks. Unclocked rows settle and
+    /// transactions with a terminal region execute with every clock held.
+    Terminal,
     /// No discrete row is re-evaluated; only the continuous projection moves.
     ///
     /// MLS Appendix B changes discrete values, conditions, and relation memory
@@ -29,7 +32,7 @@ impl EventUpdateRowFilter {
         match self {
             Self::All => true,
             Self::FollowCurrentOnly => mode == EventPreMode::FollowCurrent,
-            Self::UnownedOnly => !clock_owned,
+            Self::UnownedOnly | Self::Terminal => !clock_owned,
             Self::Hold => false,
         }
     }

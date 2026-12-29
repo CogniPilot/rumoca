@@ -1,5 +1,6 @@
 use super::{column, compile};
 use crate::{SimOptions, simulate_dae};
+use rumoca_ir_solve as solve;
 
 /// Discrete variables defined by equations outside a `when` that read `pre()`
 /// of a sampled variable. Between events `pre(v) = v` (MLS 3.7 §3.7.5), so after
@@ -96,4 +97,103 @@ fn folding_parameter_starts_keeps_one_sampled_call_and_its_assertion() {
     assert_eq!(transaction.statement_count(), 3);
     assert_eq!(transaction.targets().len(), 3);
     assert_eq!(transaction.assertion_count(), 1);
+}
+
+const SAMPLED_SUMMARY: &str = r#"
+model Probe
+  function finish
+    input Real data[2];
+    output Real result[2];
+  algorithm
+    assert(data[1] > 0, "missing previous sample");
+    result := 2*data;
+  end finish;
+  Real samples[2](each start=0,each fixed=true);
+  Real summary[2](each start=0,each fixed=true);
+algorithm
+  when sample(0,0.1875) then
+    samples := {pre(samples[2]), time+1};
+  end when;
+  when terminal() then
+    summary := finish(samples);
+  end when;
+end Probe;
+"#;
+
+#[test]
+fn final_call_uses_the_completed_sample_and_checks_its_assertion_once() {
+    let dae = compile(SAMPLED_SUMMARY, "Probe");
+    let options = SimOptions {
+        t_end: 0.5625,
+        dt: Some(0.0625),
+        ..Default::default()
+    };
+    let result = simulate_dae(&dae, &options).unwrap();
+    for (name, expected) in [("summary[1]", 2.75), ("summary[2]", 3.125)] {
+        let (last, held) = column(&result, name).split_last().unwrap();
+        assert!(held.iter().all(|&sample| sample == 0.0));
+        assert_eq!(*last, expected);
+    }
+    let too_short = SimOptions {
+        t_end: 0.125,
+        ..options
+    };
+    let error = simulate_dae(&dae, &too_short).unwrap_err();
+    assert!(
+        error.to_string().contains("missing previous sample"),
+        "{error}"
+    );
+}
+
+#[test]
+fn terminal_transaction_wire_requires_the_issued_activation_parameter() {
+    let dae = compile(SAMPLED_SUMMARY, "Probe");
+    dae.inspect(|view| assert_eq!(view.model_event_transaction_count(), 1));
+    let model = super::lower_dae_for_simulation(&dae, &SimOptions::default()).unwrap();
+    let [owner] = model.problem.discrete.event_transactions.as_slice() else {
+        panic!("one algorithm must retain one atomic owner");
+    };
+    let slot = model
+        .problem
+        .solve_layout
+        .terminal_event_parameter_index
+        .unwrap();
+    assert_eq!(owner.terminal_parameter_index(), Some(slot));
+    assert_eq!(owner.clock_owners().len(), 1);
+    assert_eq!(owner.targets().len(), 2);
+    assert_eq!(owner.assertion_count(), 1);
+
+    let _scope = model.pure_calls.enter_wire_scope();
+    let mut wire = serde_json::to_value(&model.problem).unwrap();
+    serde_json::from_value::<solve::SolveProblem>(wire.clone()).unwrap();
+    let other = model.problem.clocks.activation_parameter_indices[0];
+    assert_ne!(slot, other);
+    let transaction = &mut wire["discrete"]["event_transactions"][0];
+    let target = transaction["targets"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|target| target["activation"].get("Terminal").is_some())
+        .unwrap();
+    target["activation"]["Terminal"]["parameter_index"] = other.into();
+    let error = serde_json::from_value::<solve::SolveProblem>(wire.clone()).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("terminal activation requires its Boolean input"),
+        "{error}"
+    );
+
+    let inputs = wire["discrete"]["event_transactions"][0]["inputs"]
+        .as_array_mut()
+        .unwrap();
+    inputs.last_mut().unwrap()["source"] =
+        serde_json::to_value(solve::scalar_slot_p(other)).unwrap();
+    let error = serde_json::from_value::<solve::SolveProblem>(wire).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("terminal activation does not use the terminal event parameter"),
+        "{error}"
+    );
 }

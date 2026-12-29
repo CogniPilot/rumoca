@@ -83,6 +83,19 @@ fn mark_action_coverage(transaction: &solve::EventTransactionProgram, event_acti
     }
 }
 
+/// Periodic invocations belong to the clock partition's ordered work state.
+/// A final invocation of the same owner enters with its committed snapshot.
+fn executes_from_snapshot(
+    transaction: &solve::EventTransactionProgram,
+    filter: EventUpdateRowFilter,
+) -> bool {
+    if transaction.is_clock_owned() {
+        filter == EventUpdateRowFilter::Terminal && transaction.terminal_parameter_index().is_some()
+    } else {
+        filter.accepts(crate::EventPreMode::EventEntry, false)
+    }
+}
+
 impl ScalarExecutionView<'_> {
     pub(super) fn evaluate_event_transactions_for_snapshot(
         &self,
@@ -98,22 +111,8 @@ impl ScalarExecutionView<'_> {
         }
         let mut evaluated = Vec::new();
         for transaction_index in 0..self.scalar.event_transaction_programs.len() {
-            let clock_owned =
-                self.model.problem.discrete.event_transactions[transaction_index].is_clock_owned();
-            // Clock-owned transactions are issued outer-producer steps in the
-            // clock partition and must evaluate there against its evolving
-            // private work state. This path retains only future unclocked
-            // transaction owners.
-            if clock_owned {
-                continue;
-            }
-            if !snapshot
-                .row_filter
-                .accepts(crate::EventPreMode::EventEntry, clock_owned)
-            {
-                continue;
-            }
-            if !self.event_transaction_active_at(transaction_index, time)? {
+            let transaction = &self.model.problem.discrete.event_transactions[transaction_index];
+            if !executes_from_snapshot(transaction, snapshot.row_filter) {
                 continue;
             }
             if skip_solver_or_time
@@ -159,11 +158,10 @@ impl ScalarExecutionView<'_> {
             .iter()
             .enumerate()
         {
-            let clock_owned = transaction.is_clock_owned();
-            if !row_filter.accepts(crate::EventPreMode::EventEntry, clock_owned) {
-                continue;
-            }
-            if !self.event_transaction_active_at(transaction_index, time)? {
+            let periodic = transaction.is_clock_owned()
+                && row_filter.accepts(crate::EventPreMode::EventEntry, true)
+                && self.event_transaction_active_at(transaction_index, time)?;
+            if !periodic && !executes_from_snapshot(transaction, row_filter) {
                 continue;
             }
             self.project_one_event_transaction_action_values(
@@ -493,7 +491,11 @@ pub(super) mod tests {
                     (solve::scalar_slot_p(0), real.clone()),
                     (solve::scalar_slot_p(1), boolean),
                 ],
-                targets: vec![(solve::scalar_slot_p(2), real, None)],
+                targets: vec![(
+                    solve::scalar_slot_p(2),
+                    real,
+                    solve::EventTransactionActivation::Unclocked,
+                )],
                 producer_owners: vec![solve::EventTransactionProducerOwner::ScalarRows {
                     start_row: 0,
                 }],
