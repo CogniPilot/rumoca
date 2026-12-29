@@ -1,4 +1,8 @@
 # One warp per tree, with the same split order as the RTX 3090 forward run.
+[differentiation]
+mode = "auto"
+paired_tangents = true
+
 [cuda_maps]
 min_points = 16
 inline_copy_bytes = 512

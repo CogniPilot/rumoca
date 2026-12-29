@@ -35,11 +35,11 @@ pub(super) fn eval_fn_call_stmt(
         }
         _ => {}
     }
-    let arg_values = args
+    let call_args = args
         .iter()
-        .map(|arg| eval_expr_in_function(arg, env, eval))
+        .map(|arg| eval_held(arg, env, eval).map(FunctionCallArg::positional))
         .collect::<Result<_, _>>()?;
-    let result = call_resolved(comp, arg_values, eval)?;
+    let result = call_resolved(comp, call_args, eval)?;
     if !outputs.is_empty() {
         assign_fn_outputs(outputs, result, env, eval)?;
     }

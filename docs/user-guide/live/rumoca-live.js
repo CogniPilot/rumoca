@@ -1268,6 +1268,7 @@ self.onmessage = async (event) => {
         const ticks = [];
         for (let v = start; v <= max + niceStep * 1e-9; v += niceStep) {
             ticks.push(v);
+            if (v + niceStep === v) break;
         }
         return ticks;
     }
@@ -1306,7 +1307,14 @@ self.onmessage = async (event) => {
             }
         }
         if (!isFinite(yMin)) { yMin = 0; yMax = 1; }
-        if (yMin === yMax) { yMin -= 1; yMax += 1; }
+        // Do not stretch a few rounding steps into a full-height signal.
+        // Scale relative to the series so tiny signals around zero remain visible.
+        const scale = Math.max(Math.abs(yMin), Math.abs(yMax));
+        if (yMax - yMin <= 32 * Number.EPSILON * scale) {
+            const radius = scale || 1;
+            yMin -= radius;
+            yMax += radius;
+        }
         const pad = (yMax - yMin) * 0.05;
         yMin -= pad;
         yMax += pad;

@@ -17,6 +17,10 @@
 namespace rumoca_pyramid {
 constexpr unsigned mask = 0xffffffffu;
 constexpr int n = {{ pair_inputs[1][0] }};
+constexpr int positionCount = {{ pair_inputs[0][0] }};
+constexpr int roots = positionCount-n;
+constexpr int treeDofs = n-6*(roots-1);
+static_assert(roots=={{ 2 if tree_box|default(false) else 1 }} && treeDofs>6);
 constexpr int first = n < 32 ? n : 32;
 constexpr int tail = n - first;
 
@@ -24,6 +28,20 @@ template<int count> struct Vector {
     float v[count];
     __device__ __forceinline__ float operator[](int i) const { return v[i]; }
 };
+
+template<int count, auto owner, int predicates, class... Args>
+__device__ __forceinline__ Vector<count> checked(bool& valid,Args... args) {
+    const void* inputs[] = {args...};
+    Vector<count> result;
+    bool checks[predicates+1] = {};
+    void* outputs[1+predicates] = {result.v};
+    #pragma unroll
+    for (int i=0;i<predicates;++i) outputs[1+i]=&checks[i];
+    valid &= !owner(inputs,outputs,nullptr);
+    #pragma unroll
+    for (int i=0;i<predicates;++i) valid &= checks[i];
+    return result;
+}
 
 template<auto owner, int count, typename... Args>
 __device__ __forceinline__ Vector<count> point(Args... args) {
@@ -89,7 +107,7 @@ template<class Exchange> struct Layout {
     static_assert(sizeof(Exchange::slot3) == sizeof(float)*3*columns);
     static_assert(sizeof(Exchange::slot6) == sizeof(float)*blocks);
     static_assert(sizeof(Exchange::slot8) == sizeof(float)*capacity);
-    static_assert(n >= 7 && n <= 40 && capacity <= 65535);
+    static_assert(n >= 7 && n <= 41 && capacity <= 65535);
     float mass[packed>front ? packed-front : 1], factor[packed];
     float x[n], momentum[n], direction[n], product[n];
     static constexpr int cachedGroups={{ pair_launch.jacobian_groups }};

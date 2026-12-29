@@ -38,7 +38,7 @@ fn binding(interval: &Interval<'_>, slot: Ptr) -> Result<Checkpoint> {
         slot,
         input: interval.frames[0].x,
         output: interval.frames.last().ok_or("empty interval")?.z,
-        observation: interval.observation.ok_or("missing motion boundary")?,
+        observation: interval.observation,
         status: interval.status,
     })
 }
@@ -132,6 +132,7 @@ impl<'i, 'd> Graphs<'i, 'd> {
             observation: motion,
             ..
         } = ports;
+        let motion = motion.ok_or("missing motion boundary")?;
         let forward = interval.with_stages(&forward, |stages| {
             // SAFETY: each placeholder is a distinct whole allocation in the
             // checked interval. The observation reads the rebound final state.

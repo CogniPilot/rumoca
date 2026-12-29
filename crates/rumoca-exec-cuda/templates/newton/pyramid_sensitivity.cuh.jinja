@@ -12,27 +12,32 @@ __launch_bounds__(32{% if minimum %},{{ minimum }}{% endif %})
 {%- endmacro %}
 namespace rumoca_pyramid {
 using System = Layout<RmcExchange>;
-static_assert(System::compact && bodies <= 32);
+static_assert(System::compact && allBodies <= 32);
+constexpr int controlledDofs=treeDofs-6;
+constexpr int stateWidth={{ pair_result }};
+constexpr int statsOffset=positionCount+2*n;
+constexpr int faceBit=roots==1 ? 18 : 19;
+static_assert(stateWidth==statsOffset+2+roots && controlledDofs<=32);
 struct Sample {
-    float q[n+1],v[n],warm[n],u[n-6],friction,com[3];
+    float q[positionCount],v[n],warm[n],u[controlledDofs],friction,com[3];
 };
 struct Step {
-    float next[3*n+4],advanced[n];
-    __device__ const float* velocity() const { return next+n+1; }
-    __device__ const float* acceleration() const { return next+2*n+1; }
+    float next[stateWidth],advanced[n];
+    __device__ const float* velocity() const { return next+positionCount; }
+    __device__ const float* acceleration() const { return next+positionCount+n; }
 };
 struct Seed {
-    float q[n+1],v[n];
+    float q[positionCount],v[n];
 };
 struct Observation {
-    float q[n+1],position[bodies+1][3],rotation[bodies+1][4],motion[bodies+1][6],center[bodies+1][3];
+    float q[positionCount],position[bodies+1][3],rotation[bodies+1][4],motion[bodies+1][6],center[bodies+1][3];
 };
 struct Gradient {
     Seed previous;
-    float u[n-6];
+    float u[controlledDofs];
 };
 struct Dual {
-    float y[n],lambda[n],saturated[n-6];
+    float y[n],lambda[n],saturated[controlledDofs];
 };
 extern "C" {
 // A stale module with different pointer slots must be rejected before launch.
@@ -63,12 +68,12 @@ extern "C" __global__ void {{ interval_bounds(0) }}
     if(!threadIdx.x) status[blockIdx.x]=failed;
 }
 __device__ __forceinline__ void continueStep(Sample& next,const Sample& x,const Step& z,int lane) {
-    for(int i=lane;i<=n;i+=32) next.q[i]=z.next[i];
+    for(int i=lane;i<positionCount;i+=32) next.q[i]=z.next[i];
     for(int i=lane;i<n;i+=32) {
         next.v[i]=z.velocity()[i];
         next.warm[i]=z.acceleration()[i];
     }
-    if(lane<n-6) next.u[lane]=x.u[lane];
+    if(lane<controlledDofs) next.u[lane]=x.u[lane];
     if(!lane) next.friction=x.friction;
     if(lane<3) next.com[lane]=x.com[lane];
 }
@@ -89,7 +94,11 @@ extern "C" __global__ void {{ interval_bounds(1) }}
 // (HingeSensitivity.contactLoad). Record each group's predicates while
 // the row offsets are still in shared memory. Limits have just one row.
 constexpr int maxHits=Tree<RmcExchange>::contacts;
+#ifdef RMC_RETAIN_CONTACTS
+constexpr int inlineHits=maxHits;
+#else
 constexpr int inlineHits=maxHits<8 ? maxHits : 8;
+#endif
 struct alignas(16) SavedStep {
     float h[packed],q[packed];
     Step z;
@@ -114,10 +123,10 @@ struct alignas(16) SavedStep {
             if(live) {
                 const Hit& hit=e.witness[g];
                 const int row=s.start[g];
-                tag=(hit.pair&65535u)|(hit.endpoint<<16)|(unsigned(s.edges[g]==4)<<18);
+                tag=(hit.pair&65535u)|(hit.endpoint<<16)|(unsigned(s.edges[g]==4)<<faceBit);
                 #pragma unroll
                 for(int j=0;j<4;++j)
-                    if(j<s.edges[g] && s.residual[row+j]<0) tag|=1u<<(19+j);
+                    if(j<s.edges[g] && s.residual[row+j]<0) tag|=1u<<(faceBit+1+j);
             }
             ticket[i]=tag;
             mu[i]=live ? e.slot6[g] : 0;
@@ -127,9 +136,9 @@ struct alignas(16) SavedStep {
             }
         }
     }
-    __device__ __forceinline__ int contacts() const {return int(z.next[3*n+2]);}
+    __device__ __forceinline__ int contacts() const {return int(z.next[statsOffset+1]);}
     __device__ __forceinline__ bool valid() const {
-        const float count=z.next[3*n+2], rows=z.next[3*n+3];
+        const float count=z.next[statsOffset+1], rows=z.next[statsOffset+2];
         return limits<bodies && count>=0 && count<=maxHits && count==int(count)
             && rows>=limits+count && rows<=limits+4*count && rows<=System::capacity
             && rows==int(rows) && (int(rows)-int(limits)-int(count))%3==0;
@@ -164,7 +173,7 @@ extern "C" __global__ void {{ interval_bounds(1) }}
     }
     __syncwarp();
     if(continuation) continueStep(continuation[w],x,z,lane);
-    for(int j=lane;j<3*n+4;j+=32) s.z.next[j]=z.next[j];
+    for(int j=lane;j<stateWidth;j+=32) s.z.next[j]=z.next[j];
     for(int j=lane;j<n;j+=32) s.z.advanced[j]=z.advanced[j];
 }
 }

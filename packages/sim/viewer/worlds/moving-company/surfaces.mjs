@@ -61,13 +61,14 @@ float grout(vec2 m, float pitch) {
 
 // An image-based studio rig. Broad ceiling and vertical softboxes provide
 // smooth specular shapes on the visor, enamel, packing tape and porcelain.
-export function lightStudio(scene, renderer, fleet=false) {
+export function studioMap(renderer, zUp=false) {
   const rig = new T.Scene();
   rig.background = new T.Color(.12,.15,.20);
   function panel(x,y,z,w,h,intensity) {
     const light = new T.Mesh(new T.PlaneGeometry(w,h),
       new T.MeshBasicMaterial({color: new T.Color(intensity,intensity,intensity)}));
-    light.position.set(x,y,z);
+    if(zUp)light.position.set(x,-z,y);
+    else light.position.set(x,y,z);
     light.lookAt(0,0,0);
     rig.add(light);
   }
@@ -75,14 +76,23 @@ export function lightStudio(scene, renderer, fleet=false) {
   panel(1,1,4,1.6,4,1.3);
   panel(4,3,-1,2.5,4,2.8);
   panel(0,-4,0,9,9,.48);
+  // The carry viewer looks towards the robot from the opposite side.
+  if(zUp){
+    panel(-4,2.4,2.55,1.6,3.6,4.1);
+    panel(-3,2,-3.5,2.2,3.5,3.8);
+  }
   const pmrem = new T.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(rig,.02).texture;
+  const texture = pmrem.fromScene(rig,.02).texture;
   pmrem.dispose();
   for (const light of rig.children) {
     light.geometry.dispose();
     light.material.dispose();
   }
+  return texture;
+}
 
+export function lightStudio(scene, renderer, fleet=false) {
+  scene.environment = studioMap(renderer);
   const sun = new T.DirectionalLight(0xfff6e9, 1.97);
   sun.target.position.set(1.4,0,0);
   sun.position.set(-2.8,7,-3.4);

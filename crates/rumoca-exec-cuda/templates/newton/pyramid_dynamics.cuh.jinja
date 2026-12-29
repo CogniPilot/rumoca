@@ -7,13 +7,13 @@ template<class E>
 __device__ __forceinline__ void forces(Tree<E>& t,E& e,const float* com,const Vector<6>& motor,
                                       int lane,int depth,int height) {
     Vector<16> part={};
-    if(lane<bodies) {
+    if(lane<allBodies) {
         const int64_t body=lane+1;
         auto data=apply<11,RMC_PYRAMID_BODYDATA>(&body,com);
-        part=apply<16,RMC_PYRAMID_SPATIAL>(t.pose[lane],t.pose[0],t.sweep.motion[lane],data.v);
+        part=apply<16,RMC_PYRAMID_SPATIAL>(t.pose[lane],t.pose[lane<bodies?0:lane],t.sweep.motion[lane],data.v);
     }
     for(int level=height;level>=0;--level) {
-        if(depth==level && lane<bodies) {
+        if(depth==level && lane<allBodies) {
             // The permutation of siblings matters for binary32 accumulation.
             for(unsigned children=t.sweep.children[lane];children;children&=children-1) {
                 const int child=__ffs(children)-1;
@@ -27,10 +27,11 @@ __device__ __forceinline__ void forces(Tree<E>& t,E& e,const float* com,const Ve
     if(lane>0 && lane<bodies) {
         e.slot1[5+lane]=apply<1,RMC_PYRAMID_EFFORT>(motor.v,t.column[5+lane],part.v+3)[0];
     }
-    if(!lane) {
-        const auto rhs=apply<6,RMC_PYRAMID_BASERHS>(t.pose[0]+3,part.v);
+    if(!lane || (roots>1 && lane==bodies)) {
+        const int base=lane ? treeDofs : 0;
+        const auto rhs=apply<6,RMC_PYRAMID_BASERHS>(t.pose[lane]+3,part.v);
         #pragma unroll
-        for(int k=0;k<6;++k) e.slot1[k]=rhs[k];
+        for(int k=0;k<6;++k) e.slot1[base+k]=rhs[k];
     }
 }
 
@@ -42,7 +43,7 @@ __device__ __forceinline__ void smooth(Tree<E>& t,E& e,const Vector<6>& motor,in
     #pragma unroll
     for(int start=0;start<n;start+=32) {
         const int i=start+lane;
-        if(i<n) p[start/32]=apply<6,RMC_PYRAMID_MOMENTUM>(t.sweep.composite[max(0,i-5)]+6,t.column[i]);
+        if(i<n) p[start/32]=apply<6,RMC_PYRAMID_MOMENTUM>(t.sweep.composite[ownerBody(i)]+6,t.column[i]);
     }
     __syncwarp();
     #pragma unroll
@@ -51,15 +52,16 @@ __device__ __forceinline__ void smooth(Tree<E>& t,E& e,const Vector<6>& motor,in
     #pragma unroll
     for(int start=0;start<n;start+=32) {
         const int i=start+lane;
-        const int body=max(0,i-5);
+        const int body=ownerBody(i);
         const float rotor=broadcast(motor[1],body&31);
         if(i<n) {
             auto momentum=p[start/32];
+            const int base=i>=treeDofs ? treeDofs : 0;
             #pragma unroll
             for(int j=0;j<6;++j) {
-                if(j<=i) t.system.factor[lower(i,j)]=apply<1,RMC_PYRAMID_MASS>(t.column[j],momentum.v)[0];
+                if(base+j<=i) t.system.factor[lower(i,base+j)]=apply<1,RMC_PYRAMID_MASS>(t.column[base+j],momentum.v)[0];
             }
-            unsigned path=t.ancestry[body+1]>>1;
+            unsigned path=i>=treeDofs ? 0 : t.ancestry[body+1]>>1;
             while(path) {
                 const int j=__ffs(path)+5;
                 path&=path-1;

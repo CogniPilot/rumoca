@@ -35,6 +35,10 @@ The solver detects the zero crossing of `x`, locates the impact time, applies
 the `reinit`, and continues. Run the example and zoom in on the velocity
 trace: each bounce is a clean jump, not a smoothed-over spike.
 
+[Sensitivities through a bounce](../simulation/bouncing-ball.md) shows how a
+small change in launch velocity shifts the impact time and changes the
+velocity measured after impact.
+
 ## Sampled (Clocked-Style) Control
 
 `sample(start, period)` fires periodically, which is the standard way to model

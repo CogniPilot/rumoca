@@ -46,13 +46,19 @@
     ("MANIFOLD", ["real","real","boolean","boolean"], [[8],[8],[],[]], "real", [28], false),
     ("INVERSEWEIGHT", ["real","real","boolean"], [[2],[],[]], "real", [1], false),
 ] + (extra_tree_signatures|default([])) %}
+{%- if tree_box|default(false) %}
+{%- set model_name = "G1Carry" %}
+{%- set pair_inputs = [[43],[41],[41],[29],[],[3]] %}
+{%- set pair_result = 129 %}
+{%- else %}
 {%- set model_name = "G1Split" %}
 {%- set pair_inputs = [[36],[35],[35],[29],[],[3]] %}
+{%- set pair_result = 109 %}
+{%- endif %}
 {%- set pair_state = 3 %}
 {%- set pair_source = [0,1,3,4,5] %}
-{%- set pair_result = 109 %}
 {%- set pair_work = 10 %}
-{%- set pair_consumer = "rumoca_pyramid::advance" %}
+{%- set pair_consumer = "rumoca_pyramid::advanceRecorded" if tree_box|default(false) else "rumoca_pyramid::advance" %}
 
 {%- set tree_geometries = 33 %}
 {%- set tree_pairs = 502 %}

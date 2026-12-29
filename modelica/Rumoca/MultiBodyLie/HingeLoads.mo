@@ -80,11 +80,11 @@ gradient projects to the world torque in slots 4 through 6.</p></html>"));
     load[4:6] := seed[4:6]+crossProduct(geometry-center,seed[1:3]);
   end geometryLoad;
 
-  function rootWork "Resolve a root's motion gradients in its free-joint coordinates"
-    input Real state[34], raw[4], load[34];
-    output Real gradient[13] "Position, orientation, linear and angular velocity";
+  function rootMoment "Resolve the torque from the root motion channels in local coordinates"
+    input Real state[34], load[34];
+    output Real localTorque[3];
   protected
-    Real torque[3], localTorque[3];
+    Real torque[3];
   algorithm
     torque := load[4:6]+crossProduct(state[8:10],load[8:10]);
     torque := torque+crossProduct(state[11:13],load[11:13]);
@@ -92,7 +92,13 @@ gradient projects to the world torque in slots 4 through 6.</p></html>"));
     torque := torque+crossProduct(state[17:19],load[17:19]);
     torque := torque+crossProduct(state[23:25],load[23:25]);
     localTorque := R.inverseRotate(state[4:7],torque);
-    gradient := cat(1,load[1:3],2*K.product(raw,cat(1,{0.0},localTorque)),
+  end rootMoment;
+
+  function rootWork "Resolve a root's motion gradients in its free-joint coordinates"
+    input Real state[34], raw[4], load[34];
+    output Real gradient[13] "Position, orientation, linear and angular velocity";
+  algorithm
+    gradient := cat(1,load[1:3],2*K.product(raw,cat(1,{0.0},rootMoment(state,load))),
       zeros(3),R.inverseRotate(state[4:7],load[8:10]));
   end rootWork;
 

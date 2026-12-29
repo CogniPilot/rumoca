@@ -21,6 +21,11 @@ pub enum RuntimeDependentReason {
     /// The constant evaluator implements no folding rule for this form, so the
     /// value stays for the runtime to establish.
     UnimplementedForm,
+    /// The value is never assigned on the path the evaluation took (MLS 3.7
+    /// §12.4.4). It is kept apart from an unsettled value: an unsettled value
+    /// waits for the runtime, while an absent one has no value to wait for,
+    /// so a consumer that needs it at translation can name it.
+    Absent,
 }
 
 /// What establishes a `fixed = false` parameter's value, when the
@@ -144,6 +149,11 @@ pub enum EvalError {
         id: rumoca_core::CallResultId,
         span: Span,
     },
+    /// A function output or local, or a field of a function's record result,
+    /// read on a path where nothing assigned it (MLS 3.7 §12.4.4). Its slot's
+    /// zero is never its value.
+    #[error("`{name}` is used without a value: nothing assigns it on this path")]
+    Absent { name: String, span: Span },
 }
 
 impl EvalError {
@@ -163,6 +173,7 @@ impl EvalError {
             // the fold undetermined rather than proving the model wrong.
             | Self::InitializationDeferred { .. } => Some(RuntimeDependentReason::UnknownValue),
             Self::NotConstant { .. } => Some(RuntimeDependentReason::NotConstant),
+            Self::Absent { .. } => Some(RuntimeDependentReason::Absent),
             // `FunctionError` is the single channel the user-function
             // interpreter reports both unimplemented body forms and rejected
             // argument bindings through, so on its own it cannot prove a model
@@ -202,6 +213,7 @@ impl EvalError {
             | Self::FieldNotFound { span, .. }
             | Self::NotConstant { span, .. }
             | Self::UnresolvedCallResult { span, .. }
+            | Self::Absent { span, .. }
             | Self::RangeError { span, .. } => Some(*span),
             Self::MissingSourceContext { .. } | Self::Internal { .. } => None,
         }

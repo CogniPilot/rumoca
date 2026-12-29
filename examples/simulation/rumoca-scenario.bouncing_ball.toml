@@ -1,0 +1,59 @@
+[rumoca]
+version = "1"
+task = "simulate"
+
+[model]
+file = "../models/BouncingBall.mo"
+name = "BouncingBall.Sensitivities"
+
+[viewer]
+mode = "results_panel"
+
+[sim]
+solver = "rk-like"
+t_end = 7.0
+dt = 0.01
+atol = 1e-9
+rtol = 1e-9
+
+[[plot.views]]
+id = "height"
+title = "Height (m)"
+type = "timeseries"
+x = "time"
+y = ["h"]
+
+[[plot.views]]
+id = "height_h0"
+title = "Height sensitivity to release height"
+type = "timeseries"
+x = "time"
+y = ["dh_dh0"]
+
+[[plot.views]]
+id = "height_v0"
+title = "Height sensitivity to launch velocity (s)"
+type = "timeseries"
+x = "time"
+y = ["dh_dv0"]
+
+[[plot.views]]
+id = "velocity"
+title = "Vertical velocity (m/s)"
+type = "timeseries"
+x = "time"
+y = ["v"]
+
+[[plot.views]]
+id = "velocity_h0"
+title = "Velocity sensitivity to release height (1/s)"
+type = "timeseries"
+x = "time"
+y = ["dv_dh0"]
+
+[[plot.views]]
+id = "velocity_v0"
+title = "Velocity sensitivity to launch velocity"
+type = "timeseries"
+x = "time"
+y = ["dv_dv0"]

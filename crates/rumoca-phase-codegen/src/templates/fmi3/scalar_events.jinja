@@ -490,7 +490,8 @@ static {{ prefix }}Status rmc_relation_refresh(ModelInstance* m, bool algebraic_
     for (size_t k = 0; k < m->rmc_override_count; ++k) {
         size_t root = m->rmc_override_root[k];
         bool include = !algebraic_only || rmc_root_algebraic[root];
-        if (!include || roots[root] == 0.0 || rmc_memory_value(roots[root]) == m->rmc_override_value[k]) {
+        double side = rmc_orient_root(roots[root], rmc_root_zero[root]);
+        if (!include || side == 0.0 || rmc_memory_value(side) == m->rmc_override_value[k]) {
             m->rmc_override_root[kept] = root;
             m->rmc_override_value[kept] = m->rmc_override_value[k];
             ++kept;
@@ -529,7 +530,8 @@ static {{ prefix }}Status rmc_frozen_relation_refresh(ModelInstance* m, bool* ch
     size_t kept = 0;
     for (size_t k = 0; k < m->rmc_override_count; ++k) {
         size_t root = m->rmc_override_root[k];
-        if (!rmc_frozen_refresh_listed(root) || roots[root] == 0.0 || rmc_memory_value(roots[root]) == m->rmc_override_value[k]) {
+        double side = rmc_orient_root(roots[root], rmc_root_zero[root]);
+        if (!rmc_frozen_refresh_listed(root) || side == 0.0 || rmc_memory_value(side) == m->rmc_override_value[k]) {
             m->rmc_override_root[kept] = root;
             m->rmc_override_value[kept] = m->rmc_override_value[k];
             ++kept;

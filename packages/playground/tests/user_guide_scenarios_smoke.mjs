@@ -13,8 +13,8 @@ function argument(name, fallback) {
 }
 const base = argument("--base-url", "http://127.0.0.1:8731");
 const roster = JSON.parse(await readFile("crates/rumoca-bind-wasm/src/tests/fixtures/user_guide/linked-scenarios.json", "utf8"));
-assert.equal(roster.length, 18);
-assert.equal(new Set(roster).size, 18);
+assert.equal(roster.length, 19);
+assert.equal(new Set(roster).size, 19);
 const browser = await launchGuideBrowser(argument("--browser-binary"));
 try {
   const page = await browser.newPage();

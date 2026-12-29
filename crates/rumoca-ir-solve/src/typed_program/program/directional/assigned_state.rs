@@ -142,7 +142,7 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
             } => {
                 let source = self.state(*source, provenance)?;
                 let predicate = *self
-                    .assertions
+                    .context
                     .locations
                     .get(*predicate_output)
                     .ok_or(SolveProgramConstructionError::InvalidCallOutput { provenance })?;
@@ -171,8 +171,8 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         let condition = self.get(conditional.condition(), provenance)?.primal;
         let captures = self.expanded_registers(conditional.captures(), provenance)?;
         let states = self.expanded_states(conditional.state_captures(), provenance)?;
-        let if_true = derive_region(conditional.if_true(), self.available, self.assertions)?;
-        let if_false = derive_region(conditional.if_false(), self.available, self.assertions)?;
+        let if_true = derive_region(conditional.if_true(), self.available, self.context)?;
+        let if_false = derive_region(conditional.if_false(), self.available, self.context)?;
         let (values, states) = self.builder.conditional_assigned_from_regions(
             condition, &captures, &states, if_true, if_false, provenance,
         )?;

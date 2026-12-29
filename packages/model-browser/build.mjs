@@ -116,7 +116,7 @@ for (const root of packRoots) {
   }
 }
 items.sort((a,b) => a.name.localeCompare(b.name, 'en'));
-for (const f of ['index.html','catalog.mjs','style.css','audio.html','audio.mjs']) copyFileSync(join(here,f),join(out,f));
+for (const f of ['index.html','catalog.mjs','training.mjs','style.css','audio.html','audio.mjs']) copyFileSync(join(here,f),join(out,f));
 cpSync(join(standard,'Resources/Audio'),join(out,'audio'),{recursive:true});
 copyFileSync(join(repo,'assets/brand/rumoca.svg'),join(out,'rumoca.svg'));
 for (const file of ['LICENSE', 'NOTICE']) copyFileSync(join(repo,file), join(out,file+'.txt'));

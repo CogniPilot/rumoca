@@ -42,7 +42,9 @@ pub fn eval_expr_with_span(
         Expression::BuiltinCall { function, args, .. } => {
             eval_builtin_call(function, args, ctx, span)
         }
-        Expression::FunctionCall { name, args, .. } => eval_fn_call(name, args, ctx, span),
+        Expression::FunctionCall { name, args, .. } => {
+            eval_fn_call(name, args, ctx, span)?.present(span)
+        }
         Expression::StringConversion { .. } => Err(EvalError::UnsupportedExpression {
             kind: "predefined String conversion".to_string(),
             span,
@@ -74,6 +76,33 @@ pub fn eval_expr_with_span(
         Expression::Tuple { elements, .. } => {
             eval_flat_array(elements, rumoca_core::ArrayConstructor::Array, ctx, span)
         }
+        Expression::FieldAccess { .. } => eval_held(expr, ctx, span)?.present(span),
+        Expression::Empty { .. } => Ok(Value::Integer(0)),
+        // MLS §7.2.3: the shared call's result, evaluated from its one entry.
+        Expression::CallResult { id, .. } => match ctx.call_result(*id) {
+            Some(call) => eval_expr_with_span(call, ctx, span),
+            None => Err(EvalError::UnresolvedCallResult { id: *id, span }),
+        },
+    }
+}
+
+/// What `expr` hands on as an argument, or as the record a field is selected
+/// from: a call's result, and a field of it, may hold a value nothing in the
+/// function assigned, which only a use refuses (MLS 3.7 §12.4.4). Any other
+/// expression is computed.
+fn eval_held(
+    expr: &Expression,
+    ctx: &dyn EvalEnvironment,
+    span: Span,
+) -> Result<function_eval::Held, EvalError> {
+    let span = expr.span().unwrap_or(span);
+    match expr {
+        Expression::FunctionCall { name, args, .. } => eval_fn_call(name, args, ctx, span),
+        // MLS §7.2.3: the shared call's result, evaluated from its one entry.
+        Expression::CallResult { id, .. } => match ctx.call_result(*id) {
+            Some(call) => eval_held(call, ctx, span),
+            None => Err(EvalError::UnresolvedCallResult { id: *id, span }),
+        },
         Expression::FieldAccess {
             base,
             field,
@@ -83,22 +112,20 @@ pub fn eval_expr_with_span(
             if let Some(path) = rumoca_core::flat_expression_component_path(expr)
                 && let Some(value) = ctx.get_value(&path.to_flat_string())
             {
-                return Ok(value.into_owned());
+                return Ok(value.into_owned().into());
             }
             // Field access on complex expressions (e.g., func().field)
             // requires evaluating the base and then extracting the field
-            let base_val = eval_expr_with_span(base, ctx, span)?;
+            let base_held = eval_held(base, ctx, span)?;
             if function_eval::is_exact_single_record_output(base, *field_def_id, ctx) {
-                return Ok(base_val);
+                return Ok(base_held);
             }
-            eval_field_access(&base_val, field, span)
+            match base_held.field(field) {
+                Some(field) => Ok(field),
+                None => eval_field_access(&base_held.present(span)?, field, span).map(Into::into),
+            }
         }
-        Expression::Empty { .. } => Ok(Value::Integer(0)),
-        // MLS §7.2.3: the shared call's result, evaluated from its one entry.
-        Expression::CallResult { id, .. } => match ctx.call_result(*id) {
-            Some(call) => eval_expr_with_span(call, ctx, span),
-            None => Err(EvalError::UnresolvedCallResult { id: *id, span }),
-        },
+        _ => eval_expr_with_span(expr, ctx, span).map(Into::into),
     }
 }
 
@@ -253,13 +280,14 @@ fn eval_shape_builtin(
     }
 }
 
-/// Evaluate a function call expression.
+/// Evaluate a function call expression; a user function's result may hold an
+/// output or field nothing assigned, refused only where it is used.
 fn eval_fn_call(
     call: &rumoca_core::Reference,
     args: &[Expression],
     ctx: &dyn EvalEnvironment,
     span: Span,
-) -> Result<Value, EvalError> {
+) -> Result<function_eval::Held, EvalError> {
     if let Some(func) = ctx.resolved_function(call) {
         return eval_user_function(func, args, ctx, span);
     }
@@ -272,7 +300,7 @@ fn eval_fn_call(
             .iter()
             .map(|a| eval_expr_with_span(a, ctx, span))
             .collect::<Result<_, _>>()?;
-        return eval_builtin(name, &arg_values, span);
+        return eval_builtin(name, &arg_values, span).map(Into::into);
     }
     if let Some(func) = ctx.get_function(name) {
         return eval_user_function(func, args, ctx, span);
@@ -289,21 +317,19 @@ fn eval_user_function(
     args: &[Expression],
     ctx: &dyn EvalEnvironment,
     span: Span,
-) -> Result<Value, EvalError> {
+) -> Result<function_eval::Held, EvalError> {
     // Impure/external refusal lives in eval_function_with_call_args, the one
     // entrance every call path shares.
     let mut call_args = Vec::with_capacity(args.len());
     for arg in args {
-        if let Some((name, value)) = named_function_call_arg(arg) {
-            call_args.push(function_eval::FunctionCallArg::named(
-                name.to_string(),
-                eval_expr_with_span(value, ctx, span)?,
-            ));
-        } else {
-            call_args.push(function_eval::FunctionCallArg::positional(
-                eval_expr_with_span(arg, ctx, span)?,
-            ));
-        }
+        let (name, value) = match named_function_call_arg(arg) {
+            Some((name, value)) => (Some(name.to_string()), value),
+            None => (None, arg),
+        };
+        call_args.push(function_eval::FunctionCallArg {
+            name,
+            value: eval_held(value, ctx, span)?,
+        });
     }
     function_eval::eval_function_with_call_args(
         func,

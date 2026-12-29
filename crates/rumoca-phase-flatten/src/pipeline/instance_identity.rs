@@ -1,4 +1,4 @@
-use rumoca_core::{ExpressionRewriter, StatementRewriter};
+use rumoca_core::{ExpressionRewriter, Reference, Statement, StatementRewriter};
 use rumoca_ir_ast::InstanceOverlay;
 use rumoca_ir_flat::{InstanceKind, InstanceRelation, Model};
 
@@ -194,6 +194,18 @@ struct InstanceScopeRewriter {
     binders: Vec<rumoca_core::DefId>,
 }
 
+impl InstanceScopeRewriter {
+    // A class occurrence selects the package slots a nested function can
+    // read (MLS §7.3). Its identity is distinct from the callee's.
+    fn scoped_callee(&self, name: &Reference) -> Reference {
+        if name.component_ref().is_some() && name.instance_id().is_none() {
+            name.clone().with_instance_id(self.instance_scope)
+        } else {
+            name.clone()
+        }
+    }
+}
+
 impl ExpressionRewriter for InstanceScopeRewriter {
     /// The read of a shared call keeps pointing at its entry: function
     /// bodies never hold one, and a model pass rewrites each entry once with
@@ -205,6 +217,21 @@ impl ExpressionRewriter for InstanceScopeRewriter {
     ) -> rumoca_core::Expression {
         rumoca_core::Expression::CallResult { id, span }
     }
+    fn walk_function_call_expression(
+        &mut self,
+        name: &rumoca_core::Reference,
+        args: &[rumoca_core::Expression],
+        is_constructor: bool,
+        span: rumoca_core::Span,
+    ) -> rumoca_core::Expression {
+        rumoca_core::Expression::FunctionCall {
+            name: self.scoped_callee(name),
+            args: self.rewrite_expressions(args),
+            is_constructor,
+            span,
+        }
+    }
+
     fn rewrite_var_ref_expression(
         &mut self,
         name: &rumoca_core::Reference,
@@ -262,7 +289,15 @@ impl ExpressionRewriter for InstanceScopeRewriter {
     }
 }
 
-impl StatementRewriter for InstanceScopeRewriter {}
+impl StatementRewriter for InstanceScopeRewriter {
+    fn rewrite_statement(&mut self, statement: &Statement) -> Statement {
+        let mut result = self.walk_statement(statement);
+        if let Statement::FunctionCall { comp, .. } = &mut result {
+            *comp = self.scoped_callee(comp);
+        }
+        result
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -337,6 +337,8 @@ fn fixed_co_simulation_bounds_substeps_and_stops_at_events() {
             2.0 * heun_growth(0.05) * heun_growth(0.005),
         ),
         ("Crossing", "fmi3OK", 0.215),
+        // Two elastic bounces at 1/32 s and 3/32 s each add 1 m/s.
+        ("TwoBounces", "fmi3OK", 2.0 - 16.0 * 0.12),
         (
             "AcceptedGuard",
             "fmi3OK",
@@ -586,6 +588,18 @@ model Crossing
 equation
   der(x) = if x < 0.025 then 1 else 2;
 end Crossing;
+
+model TwoBounces
+  output Real x(start = 0, fixed = true);
+  Real h(start = 0.0078125, fixed = true);
+equation
+  der(h) = x;
+  der(x) = -16;
+  when h < 0 then
+    reinit(h, 0);
+    reinit(x, -pre(x));
+  end when;
+end TwoBounces;
 
 model AcceptedGuard
   output Real x(start = 1.0, fixed = true);

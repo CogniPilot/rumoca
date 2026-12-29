@@ -14,6 +14,7 @@ mod arithmetic;
 mod assigned_state;
 mod linear_solve;
 mod mapped;
+mod paired;
 mod pointwise;
 mod reduction;
 mod relation;
@@ -37,9 +38,10 @@ use crate::typed_program::call::{
 };
 
 #[derive(Clone, Copy)]
-struct DirectionalAssertions<'owner> {
+struct DirectionalContext<'owner> {
     outputs: &'owner [SolvePureCallOutput],
     locations: &'owner [usize],
+    paired: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -65,18 +67,12 @@ impl TypedProgram {
         let directional_inputs = expand_types(inputs);
         let directional_outputs = expand_outputs(outputs);
         let locations: Vec<_> = directional_output_locations(outputs).collect();
-        let assertions = DirectionalAssertions {
+        let context = DirectionalContext {
             outputs: &directional_outputs,
             locations: &locations,
+            paired: false,
         };
-        let body = derive_program(
-            self,
-            inputs.len(),
-            outputs.len(),
-            available,
-            assertions,
-            None,
-        )?;
+        let body = derive_program(self, inputs.len(), outputs.len(), available, context, None)?;
         if body.slots().len() < directional_inputs.len() + directional_outputs.len() {
             return Err(SolveProgramConstructionError::InvalidCallInterface { provenance });
         }
@@ -378,13 +374,13 @@ fn derive_program(
     input_count: usize,
     output_count: usize,
     available: SolvePureCallTableView<'_>,
-    assertions: DirectionalAssertions<'_>,
+    context: DirectionalContext<'_>,
     region_provenance: Option<Span>,
 ) -> Result<TypedProgram, SolveProgramConstructionError> {
     TypedProgram::construct_with_assigned_interface(
         primal.arithmetic(),
         available,
-        assertions.outputs,
+        context.outputs,
         expand_types(primal.assigned_state_inputs()),
         expand_types(primal.assigned_state_outputs()),
         region_provenance,
@@ -444,7 +440,7 @@ fn derive_program(
                 state_inputs: assigned_state::interface_offsets(primal.assigned_state_inputs()),
                 state_outputs: assigned_state::interface_offsets(primal.assigned_state_outputs()),
                 available,
-                assertions,
+                context,
             };
             directional.derive_all()
         },
@@ -460,7 +456,7 @@ struct DirectionalBuilder<'primal, 'program> {
     state_inputs: Vec<usize>,
     state_outputs: Vec<usize>,
     available: SolvePureCallTableView<'primal>,
-    assertions: DirectionalAssertions<'primal>,
+    context: DirectionalContext<'primal>,
 }
 
 impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
@@ -925,7 +921,7 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         provenance: Span,
     ) -> Result<(), SolveProgramConstructionError> {
         let output = *self
-            .assertions
+            .context
             .locations
             .get(predicate_output)
             .ok_or(SolveProgramConstructionError::InvalidCallOutput { provenance })?;
@@ -937,7 +933,7 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         let message = match message {
             SolveAssertionMessage::NoCaptures => SolveAssertionMessage::NoCaptures,
             SolveAssertionMessage::Captures { program } => SolveAssertionMessage::Captures {
-                program: Box::new(derive_region(program, self.available, self.assertions)?),
+                program: Box::new(derive_region(program, self.available, self.context)?),
             },
         };
         let values = self
@@ -1012,7 +1008,7 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
             next += 1 + usize::from(real);
         }
         let captures = self.expanded_registers(captures, provenance)?;
-        let if_true = derive_region(if_true, self.available, self.assertions)?;
+        let if_true = derive_region(if_true, self.available, self.context)?;
         // A guard's Boolean has no tangent, so a derived guard returns it
         // followed by each rebound value's primal and, when Real, tangent:
         // the rebinding carried through both positions of the expanded tuple.
@@ -1033,13 +1029,13 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
                     .flat_map(|(at, real)| std::iter::once(at).chain(real.then_some(at + 1)))
                     .collect();
                 Ok(super::SolveConditionalArm {
-                    guard: derive_region(&arm.guard, self.available, self.assertions)?,
+                    guard: derive_region(&arm.guard, self.available, self.context)?,
                     rebinds,
-                    body: derive_region(&arm.body, self.available, self.assertions)?,
+                    body: derive_region(&arm.body, self.available, self.context)?,
                 })
             })
             .collect::<Result<Vec<_>, SolveProgramConstructionError>>()?;
-        let otherwise = derive_region(otherwise, self.available, self.assertions)?;
+        let otherwise = derive_region(otherwise, self.available, self.context)?;
         let values = self.builder.conditional_from_regions(
             condition, &captures, if_true, else_ifs, otherwise, provenance,
         )?;
@@ -1058,11 +1054,11 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         let initial = self.expanded_registers(initial, provenance)?;
         let captures = self.expanded_registers(captures, provenance)?;
         let states = self.expanded_states(state_captures, provenance)?;
-        let transition = derive_region(transition, self.available, self.assertions)?;
+        let transition = derive_region(transition, self.available, self.context)?;
         // The predicate decides control flow only; over the expanded tuple it
         // reads the primal values and stops primal and tangent together.
         let continuation = continuation
-            .map(|predicate| derive_region(predicate, self.available, self.assertions))
+            .map(|predicate| derive_region(predicate, self.available, self.context))
             .transpose()?;
         let values = self.builder.fold_from_region(
             domain.clone(),
@@ -1094,6 +1090,17 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         let aggregate_tangent = self.tangent_or_zero(aggregate, &value_type, provenance)?;
         let scalar_type = SolveValueType::scalar(value_type.element_type());
         let scalar_tangent = self.tangent_or_zero(scalar, &scalar_type, provenance)?;
+        if self.context.paired {
+            let tangent = self.pointwise_broadcast(
+                SolveBinaryOperator::Multiply,
+                aggregate,
+                scalar,
+                true,
+                (primal, &value_type),
+                provenance,
+            )?;
+            return self.bind(destination, Directional { primal, tangent }, provenance);
+        }
         let first = self
             .builder
             .scale(aggregate_tangent, scalar.primal, provenance)?;
@@ -1137,7 +1144,9 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         if !is_real(&value_type) {
             return self.bind_nonreal(destination, primal, provenance);
         }
-        if pointwise_broadcast_operator(operator) {
+        if pointwise_broadcast_operator(operator)
+            || (self.context.paired && operator == SolveBinaryOperator::Multiply)
+        {
             let tangent = self.pointwise_broadcast(
                 operator,
                 aggregate,
@@ -1251,6 +1260,23 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
         }
         let lhs_tangent = self.tangent_or_zero(lhs, &lhs_type, provenance)?;
         let rhs_tangent = self.tangent_or_zero(rhs, &rhs_type, provenance)?;
+        if self.context.paired {
+            let result = &self.primal.register_types()[destination.index()];
+            let tangent = paired::contraction(
+                self.builder,
+                [lhs.primal, lhs_tangent, rhs.primal, rhs_tangent],
+                [&lhs_type, &rhs_type, result],
+                provenance,
+            )?;
+            return self.bind(
+                destination,
+                Directional {
+                    primal,
+                    tangent: Some(tangent),
+                },
+                provenance,
+            );
+        }
         let first = self
             .builder
             .matrix_multiply(lhs_tangent, rhs.primal, provenance)?;
@@ -1676,7 +1702,7 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
                 .get(association.child_predicate())
                 .ok_or(SolveProgramConstructionError::InvalidCallOutput { provenance })?;
             let parent_predicate = *self
-                .assertions
+                .context
                 .locations
                 .get(association.parent_predicate())
                 .ok_or(SolveProgramConstructionError::InvalidCallOutput { provenance })?;
@@ -1759,7 +1785,7 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
 fn derive_region(
     primal: &SolveProgramRegion,
     available: SolvePureCallTableView<'_>,
-    assertions: DirectionalAssertions<'_>,
+    context: DirectionalContext<'_>,
 ) -> Result<SolveProgramRegion, SolveProgramConstructionError> {
     let inputs = expand_types(primal.inputs());
     let outputs = expand_types(primal.outputs());
@@ -1768,7 +1794,7 @@ fn derive_region(
         primal.inputs().len(),
         primal.outputs().len(),
         available,
-        assertions,
+        context,
         Some(primal.provenance()),
     )?;
     construct_region(inputs, outputs, body, primal.provenance())

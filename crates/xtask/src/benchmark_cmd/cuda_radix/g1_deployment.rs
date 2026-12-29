@@ -21,8 +21,14 @@ pub(super) fn task_policy(target: &Path, deployment: &Path) -> Result<()> {
         deployment_tables(&overrides)
             && overrides
                 .get("cuda_maps")
-                .is_none_or(|value| value.as_table().is_some_and(|v| !v.contains_key("pair"))),
-        "task deployment accepts [differentiation] and [cuda_maps] without a split pair"
+                .is_none_or(|value| value.as_table().is_some_and(|v| {
+                    v.get("pair").is_none_or(|pair| {
+                        pair.as_table().is_some_and(|settings| {
+                            settings.keys().all(|key| key == "inline_calls")
+                        })
+                    })
+                })),
+        "a scalar task can share the call-inlining policy but cannot specify a split launch"
     );
     let path = target.join("target.toml");
     let mut manifest: Table = fs::read_to_string(&path)?.parse()?;
@@ -37,6 +43,8 @@ pub(super) enum Program {
     Split,
     Tiles,
     Tree,
+    Carry,
+    CarryAdjoint,
     Adjoint,
 }
 
@@ -80,11 +88,19 @@ pub(super) fn stage(
         let templates = root.join(NEWTON_TEMPLATES);
         if args.program != Program::Split {
             let mut units = vec!["operators", "factor", "blocks", "solve"];
-            if args.program == Program::Adjoint {
-                let extra = fs::read_to_string(fixture.join("g1_sensitivity.cuh.jinja"))?;
-                combined.insert_str(0, &extra);
+            if matches!(args.program, Program::Carry | Program::CarryAdjoint) {
+                combined.insert_str(0, &fs::read_to_string(fixture.join("g1_box.cuh.jinja"))?);
             }
-            if matches!(args.program, Program::Tree | Program::Adjoint) {
+            if matches!(args.program, Program::Adjoint | Program::CarryAdjoint) {
+                combined.insert_str(
+                    0,
+                    &fs::read_to_string(fixture.join("g1_sensitivity.cuh.jinja"))?,
+                );
+            }
+            if matches!(
+                args.program,
+                Program::Tree | Program::Carry | Program::Adjoint | Program::CarryAdjoint
+            ) {
                 combined.insert_str(0, "{% set project_primal_calls = true %}\n");
                 combined.push_str("\n{% set pair_compact_columns = true %}\n");
                 units.extend(["tree", "dynamics", "contacts", "assembly"]);
@@ -96,18 +112,18 @@ pub(super) fn stage(
         }
         combined.push('\n');
         combined.push_str(&fs::read_to_string(printer)?);
-        if args.program == Program::Adjoint {
+        if matches!(args.program, Program::Adjoint | Program::CarryAdjoint) {
             append(
                 &mut combined,
                 &templates,
-                &[
-                    "sensitivity",
-                    "covector",
-                    "frame",
-                    "gradient",
-                    "observations",
-                ],
+                &["sensitivity", "covector", "frame", "gradient"],
             )?;
+            if args.program == Program::Adjoint {
+                append(&mut combined, &templates, &["observations"])?;
+            }
+        }
+        if matches!(args.program, Program::Carry | Program::CarryAdjoint) {
+            append(&mut combined, &templates, &["box"])?;
         }
         fs::write(entry, combined)?;
     }

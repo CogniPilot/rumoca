@@ -13,6 +13,7 @@ impl<'program> DirectionalBuilder<'_, 'program> {
     ) -> Result<Directional<ProgramRegister<'program>>, SolveProgramConstructionError> {
         if !pointwise_unary_operator(operator) || value_type.dimensions().is_empty() {
             return DirectionalArithmetic::dense(self.builder)
+                .with_pairing(self.context.paired)
                 .derive_unary(operator, operand, value_type, provenance);
         }
         let primal = self.builder.unary(operator, operand.primal, provenance)?;
@@ -23,6 +24,7 @@ impl<'program> DirectionalBuilder<'_, 'program> {
             primal,
             value_type,
             provenance,
+            self.context.paired,
         )?;
         Ok(Directional { primal, tangent })
     }
@@ -35,11 +37,13 @@ impl<'program> DirectionalBuilder<'_, 'program> {
         value_type: &SolveValueType,
         provenance: Span,
     ) -> Result<Directional<ProgramRegister<'program>>, SolveProgramConstructionError> {
-        if !pointwise_binary_operator(operator)
+        if !(pointwise_binary_operator(operator)
+            || (self.context.paired && operator == SolveBinaryOperator::Multiply))
             || value_type.dimensions().is_empty()
             || !is_real(value_type)
         {
             return DirectionalArithmetic::dense(self.builder)
+                .with_pairing(self.context.paired)
                 .derive_binary(operator, lhs, rhs, value_type, provenance);
         }
         let primal = self
@@ -52,6 +56,7 @@ impl<'program> DirectionalBuilder<'_, 'program> {
             primal,
             value_type,
             provenance,
+            self.context.paired,
         )?;
         Ok(Directional { primal, tangent })
     }
@@ -81,6 +86,7 @@ impl<'program> DirectionalBuilder<'_, 'program> {
             primal,
             value_type,
             provenance,
+            self.context.paired,
         )
         .map(Some)
     }
@@ -94,9 +100,11 @@ pub(super) fn tangent_of_unary_source<'program>(
     primal: ProgramRegister<'program>,
     value_type: &SolveValueType,
     provenance: Span,
+    paired: bool,
 ) -> Result<Option<ProgramRegister<'program>>, SolveProgramConstructionError> {
     if !pointwise_unary_operator(operator) || value_type.dimensions().is_empty() {
         return DirectionalArithmetic::dense(builder)
+            .with_pairing(paired)
             .derive_unary_from_primal(operator, operand, primal, value_type, provenance)
             .map(|value| value.tangent);
     }
@@ -123,7 +131,7 @@ pub(super) fn tangent_of_unary_source<'program>(
             let operand = load_capture(builder, captures, operand, Some(&indices), provenance)?;
             let primal =
                 load_capture(builder, captures, primal, Some(&indices), provenance)?.primal;
-            let mut arithmetic = DirectionalArithmetic::dense(builder);
+            let mut arithmetic = DirectionalArithmetic::dense(builder).with_pairing(paired);
             let value = arithmetic
                 .derive_unary_from_primal(operator, operand, primal, &body_type, provenance)?;
             let tangent = arithmetic.tangent_or_zero(value, &body_type, provenance)?;
@@ -141,12 +149,15 @@ pub(super) fn tangent_of_binary_source<'program>(
     primal: ProgramRegister<'program>,
     value_type: &SolveValueType,
     provenance: Span,
+    paired: bool,
 ) -> Result<Option<ProgramRegister<'program>>, SolveProgramConstructionError> {
-    if !pointwise_binary_operator(operator)
+    if !(pointwise_binary_operator(operator)
+        || (paired && operator == SolveBinaryOperator::Multiply))
         || value_type.dimensions().is_empty()
         || !is_real(value_type)
     {
         return DirectionalArithmetic::dense(builder)
+            .with_pairing(paired)
             .derive_binary_from_primal(operator, lhs, rhs, primal, value_type, provenance)
             .map(|value| value.tangent);
     }
@@ -160,6 +171,7 @@ pub(super) fn tangent_of_binary_source<'program>(
         primal,
         value_type,
         provenance,
+        paired,
     )
     .map(Some)
 }
@@ -171,6 +183,7 @@ fn map_binary_tangent<'program>(
     primal: ProgramRegister<'program>,
     value_type: &SolveValueType,
     provenance: Span,
+    paired: bool,
 ) -> Result<ProgramRegister<'program>, SolveProgramConstructionError> {
     let mut captures = Vec::new();
     let [(lhs, lhs_indexed), (rhs, rhs_indexed)] = operands;
@@ -207,7 +220,7 @@ fn map_binary_tangent<'program>(
             )?;
             let direct_primal =
                 load_capture(builder, captures, primal, Some(&indices), provenance)?.primal;
-            let mut arithmetic = DirectionalArithmetic::dense(builder);
+            let mut arithmetic = DirectionalArithmetic::dense(builder).with_pairing(paired);
             let value = arithmetic.derive_binary_from_primal(
                 operator,
                 lhs,

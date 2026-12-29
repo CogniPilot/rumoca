@@ -7,6 +7,7 @@
 
 mod action_targets;
 mod actor_regression;
+mod carry;
 mod g1_plant;
 mod g1_sensitivity;
 mod training_cost;
@@ -153,6 +154,15 @@ fn main() -> Result<()> {
     let driver = CudaDriver::new()?;
     driver.in_context(|| {
         let module = driver.load_cubin(Path::new(&cubin))?;
+        if mode == "--carry-train" {
+            return carry::train::run(&driver, module, args);
+        }
+        if mode == "--starts" {
+            return carry::starts::run(&driver, module, args);
+        }
+        if mode == "--carry" {
+            return carry::run(&driver, module, args);
+        }
         if mode == "--window" {
             return g1_sensitivity::window::run(&driver, module, args);
         }

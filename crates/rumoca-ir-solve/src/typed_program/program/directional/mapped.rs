@@ -19,6 +19,7 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
     ) -> Result<(), SolveProgramConstructionError> {
         let value_type = self.primal.register_types()[destination.index()].clone();
         let body_type = body.outputs()[0].clone();
+        let paired = self.context.paired;
         if body_type.dimensions().is_empty() {
             let captures = self.expanded_registers(captures, provenance)?;
             let lanes = if is_real(&value_type) { 2 } else { 1 };
@@ -32,6 +33,7 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
                     body,
                     lane,
                     available,
+                    paired,
                 )?);
             }
             return self.bind_expanded(&[destination], &results, provenance);
@@ -47,7 +49,7 @@ impl<'primal, 'program> DirectionalBuilder<'primal, 'program> {
             |builder, captures, binders| {
                 let mut inputs = captures.to_vec();
                 inputs.extend_from_slice(binders);
-                replay_iteration(builder, body, &inputs, available)
+                replay_iteration(builder, body, &inputs, available, paired)
             },
         )?;
         self.bind_expanded(&[destination], &result, provenance)
@@ -62,6 +64,7 @@ fn lane_map<'program>(
     body: &SolveProgramRegion,
     lane: usize,
     available: SolvePureCallTableView<'_>,
+    paired: bool,
 ) -> Result<ProgramRegister<'program>, SolveProgramConstructionError> {
     let provenance = body.provenance();
     builder.map(
@@ -72,7 +75,7 @@ fn lane_map<'program>(
         |builder, captures, binders, output| {
             let mut inputs = captures.to_vec();
             inputs.extend_from_slice(binders);
-            let values = replay_iteration(builder, body, &inputs, available)?;
+            let values = replay_iteration(builder, body, &inputs, available, paired)?;
             let value = values
                 .get(lane)
                 .ok_or(SolveProgramConstructionError::InvalidMap { provenance })?;
@@ -86,6 +89,7 @@ fn replay_iteration<'program>(
     region: &SolveProgramRegion,
     inputs: &[ProgramSlot<'program>],
     available: SolvePureCallTableView<'_>,
+    paired: bool,
 ) -> Result<Vec<ProgramRegister<'program>>, SolveProgramConstructionError> {
     let provenance = region.provenance();
     let slots = iteration_slots(builder, region, inputs)?;
@@ -99,7 +103,8 @@ fn replay_iteration<'program>(
         state_inputs: assigned_state::interface_offsets(region.body().assigned_state_inputs()),
         state_outputs: assigned_state::interface_offsets(region.body().assigned_state_outputs()),
         available,
-        assertions: DirectionalAssertions {
+        context: DirectionalContext {
+            paired,
             outputs: &[],
             locations: &[],
         },

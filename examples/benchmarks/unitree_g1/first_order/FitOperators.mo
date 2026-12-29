@@ -19,7 +19,16 @@ model FitOperators "Activation, regression and optimization around batched matri
   input Real decay=0, total=0, floorVariance=1e-6;
   input Integer batch=1;
   output Real averaged, returnTarget, valueError[2], stats[2], errors[2], quality[2];
+  input Real channel[3]=zeros(3), hyper[4]=zeros(4);
+  output Real mapped;
+  output Real moments[3], active[3], pullback, direction[2], accelerated[3];
 equation
+  moments = ActorFit.layerStats(totals,actions,epsilon);
+  active = ActorFit.normalizedSilu(channel,moments);
+  pullback = ActorFit.layerPull(signal,active[2],moments,totals,actions);
+  direction = Adam.lookAhead(first,gradient,beta1,{correction[1],signal});
+  mapped = ActorFit.orthogonalize(activation,value,gradient,channel);
+  accelerated = Adam.nesterov({value,gradient,first,second},hyper,channel);
   affine = ActorFit.activationInput({product,bias});
   negative = ActorFit.exponentialMinusOne(affine[2]);
   pair = ActorFit.activationOutput(affine[1],negative,activation);

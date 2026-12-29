@@ -385,6 +385,7 @@ impl<'program> ReverseBuilder<'_, 'program> {
                 primal,
                 &value_type,
                 provenance,
+                false,
             )?
             else {
                 continue;

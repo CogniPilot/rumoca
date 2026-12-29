@@ -102,7 +102,7 @@ pub(super) fn execute(
             }
             _ => value,
         };
-        env.outputs.insert(name, value);
+        env.outputs.insert(name, super::Slot::Value(value));
     }
     Ok(())
 }

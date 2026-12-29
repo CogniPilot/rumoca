@@ -244,6 +244,25 @@ pub(crate) fn run(args: &Args) -> Result<()> {
     {
         return mimic::compare(&args.output, baseline);
     }
+    if let Benchmark::Hoi(ref run) = args.benchmark
+        && !run.score_native.is_empty()
+    {
+        ensure!(
+            !args.report_only,
+            "scoring requires the reference evaluator"
+        );
+        let dir = verify_checkout(args)?;
+        let cmd = reference_command(&absolute(&args.python)?, &dir);
+        return run.score(cmd, &dir, &absolute(&args.output)?);
+    }
+    if let Benchmark::Hoi(ref run) = args.benchmark
+        && let Some(compiler) = &run.replay_with
+    {
+        ensure!(!args.report_only, "replay requires running the evaluator");
+        let dir = verify_checkout(args)?;
+        let cmd = reference_command(&absolute(&args.python)?, &dir);
+        return run.replay(cmd, &dir, &absolute(&args.output)?, compiler);
+    }
     if !args.report_only {
         invoke(args)?;
     }
