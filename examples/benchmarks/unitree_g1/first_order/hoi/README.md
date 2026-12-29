@@ -526,6 +526,66 @@ the first 17 non-timing rows of the full run. This short check does not
 cover eviction. The replay unit test exercises resets and multiple wraps
 with 3, 8 and 1,000 logical slots.
 
+### Price replay for individual actor layers
+
+Use one full-retention control per world count. The control supplies
+whole-update time and peak memory from a run outside the profiler.
+Separate Nsight Systems traces supply the cost of recomputing hidden
+layers and restoring values at boundaries. Keep the device, binary
+images, launch arguments, optimizer and seed fixed across these runs.
+The scheduler compares complete updates including rollout and learning.
+
+For the reference actor, mask bits 0–3 address the encoder and bits 5–8
+address the decoder. A set bit recomputes that layer. Bit 4 is the latent
+projection and stays outside the choice. Probe masks 0, 495, 165 and 330
+to cover full retention, full replay and both alternating patterns. For
+other widths, number the layers in forward order, skipping the latent
+index. Start both alternating patterns anew at the decoder.
+
+```bash
+base="$out/activation"
+mkdir -p "$base/controls"
+prices=()
+for n in 4096 4608; do
+  control="$base/controls/c$n"
+  traces="$base/ns$n"
+  mkdir "$traces"
+  opts=(--worlds "$n" --updates 600 --batch 16384 --seed 0
+        --physics "$out/adjoint/carry.cubin" --task "$out/clip"
+        --fit "$out/regression/fit.cubin" --targets "$out/projection/targets.cubin"
+        --cublas "$CUBLAS" --record-execution --cache-products
+        --checked-input-slice --checkpoint-span 2 --probe-updates 5)
+  cargo xtask verify cuda-g1-train "$control" "${opts[@]}"
+  for mask in 0 495 165 330; do
+    nsys profile --trace=cuda --cuda-graph-trace=node --sample=none \
+      --cpuctxsw=none --export=sqlite -o "$traces/m$mask" \
+      cargo xtask verify cuda-g1-train "$traces/r$mask" "${opts[@]}" \
+        --recompute-mask "$mask"
+  done
+  cargo xtask compute activation-costs --control "$control" --traces "$traces" \
+    --sqlite sqlite3 --output "$base/prices$n.toml"
+  prices+=(--activation-costs "$base/prices$n.toml")
+done
+cargo xtask compute schedule --input "$base/controls" --worlds auto \
+  --memory-mib 20000 --reserve-mib 1000 "${prices[@]}" --output "$base/selection.toml"
+```
+
+Choose counts for which full retention fits the profiling device. The
+last command asks which plan fits a smaller 19,000 MiB working budget.
+Use `--worlds 4096` to hold the world count fixed. Repeat the price
+argument for each measured control. Keep all three files in each
+control directory, including `actor-shape.toml`. The trainer records
+the goal, history and latent dimensions in `[ports]`. Older manifests
+without this section use the original carry dimensions.
+
+The extractor checks deployment identity, observed training outputs,
+launch order, warmed timing and the recorded actor. It reserves the
+largest memory discrepancy seen on the four profiled layouts. The
+`activation_choices` entries show the optimal recompute mask as layer
+indices and the extra time for forcing each layer to the opposite choice
+while reoptimizing the rest. A projected plan still needs a live allocation
+check and an independent measurement, especially near a memory limit.
+
 ### End-to-end carry measurements
 
 The following training runs used the same task, seed 0, horizon 64, 600

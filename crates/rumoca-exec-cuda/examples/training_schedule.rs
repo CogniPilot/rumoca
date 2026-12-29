@@ -7,7 +7,7 @@
 mod training_cost;
 mod training_layout;
 
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, Parser};
 use rumoca_pass_schedule::batch::{Choice, Estimate, Objective, Profile, Source, Trial};
 use serde::Serialize;
 use std::{
@@ -60,18 +60,31 @@ struct Experiment {
     horizon: NonZeroU32,
     sizes: BTreeSet<Worlds>,
     model: Profile<Key>,
+    controls: BTreeMap<(u32, Key), Vec<PathBuf>>,
 }
 
 impl Experiment {
     fn load(root: &Path) -> Result<Self> {
         let mut runs = Vec::new();
+        let mut controls = BTreeMap::<_, Vec<_>>::new();
         for entry in fs::read_dir(root)? {
             let dir = entry?.path();
             let path = dir.join(SAMPLE);
             let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            runs.push(toml::from_str::<Measurement>(&text)?);
+            let sample = toml::from_str::<Measurement>(&text)?;
+            if sample.schedule.get("cache_products") == Some(&1)
+                && !sample.schedule.contains_key("recompute_low")
+            {
+                controls
+                    .entry((sample.worlds, sample.schedule.clone()))
+                    .or_default()
+                    .push(dir);
+            }
+            runs.push(sample);
         }
-        Self::fit(runs)
+        let mut profile = Self::fit(runs)?;
+        profile.controls = controls;
+        Ok(profile)
     }
 
     fn pair_caches(&mut self, fixed: Option<NonZeroU64>, bytes: Option<NonZeroU64>) -> Result<()> {
@@ -125,6 +138,7 @@ impl Experiment {
             horizon,
             sizes,
             model: Profile::fit(trials)?,
+            controls: BTreeMap::new(),
         })
     }
 }
@@ -412,7 +426,15 @@ struct Report<'a> {
 }
 
 fn main() -> Result<()> {
-    let req = Request::parse();
+    let mut matches = Request::command()
+        .subcommand(training_layout::Capture::command())
+        .subcommand_negates_reqs(true)
+        .args_conflicts_with_subcommands(true)
+        .get_matches();
+    if let Some((_, args)) = matches.remove_subcommand() {
+        return training_layout::Capture::from_arg_matches(&args)?.run();
+    }
+    let req = Request::from_arg_matches(&matches)?;
     if let Some(test) = &req.validate
         && test.canonicalize()? == req.input.canonicalize()?
     {

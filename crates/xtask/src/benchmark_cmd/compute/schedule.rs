@@ -54,22 +54,56 @@ pub(super) struct Args {
     layout_budget: Option<usize>,
 }
 
-pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
+#[derive(clap::Args, Debug)]
+pub(super) struct ActivationCosts {
+    /// Unprofiled full-retention run with execution.toml, actor-shape.toml and updates.tsv.
+    #[arg(long)]
+    control: PathBuf,
+    /// Matching r<MASK> run directories and m<MASK>.sqlite node traces.
+    #[arg(long)]
+    traces: PathBuf,
+    /// SQLite 3 executable for read-only Nsight queries.
+    #[arg(long, default_value = "sqlite3")]
+    sqlite: PathBuf,
+    /// Fresh price table for compute schedule --activation-costs.
+    #[arg(long)]
+    output: PathBuf,
+}
+
+fn example(root: &Path) -> Command {
     let mut cmd = Command::new("cargo");
-    cmd.current_dir(root)
-        .args([
-            "run",
-            "--quiet",
-            "--locked",
-            "--profile",
-            "msl-fast",
-            "-p",
-            "rumoca-exec-cuda",
-            "--example",
-            "training_schedule",
-            "--",
-        ])
-        .arg("--input")
+    cmd.current_dir(root).args([
+        "run",
+        "--quiet",
+        "--locked",
+        "--profile",
+        "msl-fast",
+        "-p",
+        "rumoca-exec-cuda",
+        "--example",
+        "training_schedule",
+        "--",
+    ]);
+    cmd
+}
+
+pub(super) fn activation_costs(root: &Path, args: &ActivationCosts) -> Result<()> {
+    let mut cmd = example(root);
+    cmd.arg("activation-costs")
+        .arg("--control")
+        .arg(&args.control)
+        .arg("--traces")
+        .arg(&args.traces)
+        .arg("--sqlite")
+        .arg(&args.sqlite)
+        .arg("--output")
+        .arg(&args.output);
+    run_status(cmd)
+}
+
+pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
+    let mut cmd = example(root);
+    cmd.arg("--input")
         .arg(&args.input)
         .arg("--output")
         .arg(&args.output)

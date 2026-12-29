@@ -4,6 +4,8 @@
 //! A complete warmed update, tied to a single hardware and workload identity.
 //! Schedule values describe logical choices independent of the batch shape.
 
+pub(crate) mod actor;
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

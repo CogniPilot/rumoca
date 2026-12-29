@@ -6,7 +6,9 @@
 //! when both stacks demand regenerated inputs. A recorded time always wins.
 
 mod alternatives;
+mod capture;
 mod graph;
+mod network;
 #[cfg(test)]
 mod tests;
 
@@ -15,6 +17,7 @@ use super::{
     training_cost::{read_recompute, record_recompute},
 };
 pub(super) use alternatives::Forecast;
+pub(super) use capture::Capture;
 use graph::Table;
 use rumoca_pass_schedule::layout::{self, LayoutError};
 use std::{fs, path::Path};
@@ -25,7 +28,14 @@ pub(super) fn offer(
     path: &Path,
     budget: usize,
 ) -> Result<Option<Forecast>> {
-    let table: Table<toml::Value> = toml::from_str(&fs::read_to_string(path)?)?;
+    let table: Table<network::Shape> = toml::from_str(&fs::read_to_string(path)?)?;
+    let dirs = profile
+        .controls
+        .get(&(table.worlds, table.schedule.clone()))
+        .ok_or("activation prices require a measured full-retention control")?;
+    for dir in dirs {
+        network::Network::validate(&network::read_actor(dir)?, &table)?;
+    }
     propose(profile, search, table, budget)
 }
 

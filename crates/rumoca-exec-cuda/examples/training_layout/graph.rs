@@ -16,7 +16,7 @@ pub(super) enum Source {
     Previous,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Layer {
     pub index: usize,

@@ -4,15 +4,13 @@
 //! Actor shape shared by encoding, decoding and checkpoint validation.
 
 use super::{GOALS, HISTORY, Network, Result};
-use serde::{Deserialize, Serialize};
+use crate::training_cost::actor::{Actor, FILE, Ports};
 use std::{fs, io::ErrorKind, path::Path};
 
-const LATENT: u32 = 32;
+const LATENT: u32 = Ports::carry().latent;
 const REFERENCE: [u32; 4] = [2048, 1024, 512, 256];
-const FILE: &str = "actor-shape.toml";
 
-#[derive(clap::Args, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(clap::Args, Debug)]
 pub(super) struct Shape {
     /// Hidden layers of both actor stacks, in forward order.
     #[arg(long, value_delimiter = ',', default_values_t = REFERENCE, value_parser = clap::value_parser!(u32).range(1..))]
@@ -35,8 +33,15 @@ impl Shape {
         Ok(actor)
     }
 
+    fn manifest(&self) -> Actor {
+        Actor {
+            actor_hidden: self.actor_hidden.clone(),
+            ports: Ports::carry(),
+        }
+    }
+
     pub(super) fn save(&self, output: &Path) -> Result<()> {
-        fs::write(output.join(FILE), toml::to_string(self)?)?;
+        fs::write(output.join(FILE), toml::to_string(&self.manifest())?)?;
         Ok(())
     }
 
@@ -55,7 +60,7 @@ impl Shape {
     fn match_shape(&self, metadata: Option<&str>) -> Result<()> {
         // Legacy flat weights have no header and used only the original actor.
         let matches = match metadata {
-            Some(text) => toml::from_str::<Self>(text)? == *self,
+            Some(text) => toml::from_str::<Actor>(text)? == self.manifest(),
             None => self.actor_hidden == REFERENCE,
         };
         if !matches {
@@ -80,7 +85,16 @@ mod tests {
         let small = Shape {
             actor_hidden: vec![512, 256, 128],
         };
-        let meta = toml::to_string(&small)?;
+        let meta = toml::to_string(&small.manifest())?;
+        assert!(meta.contains("[ports]"));
+        small.match_shape(Some("actor_hidden = [512, 256, 128]"))?;
+        let mut changed = small.manifest();
+        changed.ports.latent += 1;
+        assert!(
+            small
+                .match_shape(Some(&toml::to_string(&changed)?))
+                .is_err()
+        );
         reference.match_shape(None)?;
         small.match_shape(Some(&meta))?;
         assert!(small.match_shape(None).is_err());

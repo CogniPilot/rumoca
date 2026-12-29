@@ -33,9 +33,9 @@ use workspace::Checkpoints;
 const H: u32 = 64;
 // The longest flat unsigned learner row is the per-decision history.
 // The module-specific physics record byte stride is checked at allocation.
-const HISTORY: u32 = 957;
+const HISTORY: u32 = crate::training_cost::actor::Ports::carry().history;
 // carry_shift reads only the observation between the motion clip and its contact labels.
-const GOALS: u32 = 10 * 68 + 51 + 5 * 11;
+const GOALS: u32 = crate::training_cost::actor::Ports::carry().goals;
 const LIVE_GOALS: std::ops::Range<u32> = 10 * 68..GOALS - 5 * 11;
 const MAX_WORLDS: u32 = u32::MAX / H / HISTORY;
 

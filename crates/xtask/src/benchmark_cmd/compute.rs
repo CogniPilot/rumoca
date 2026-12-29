@@ -35,6 +35,8 @@ enum Action {
     Fit(fit::Args),
     /// Fit linear kernel launch costs and propose a checked map target.
     RankLaunches(launches::Args),
+    /// Measure hidden-layer storage and replay costs from matched Nsight exports.
+    ActivationCosts(schedule::ActivationCosts),
     /// Choose a schedule for a fixed batch or maximize aggregate training throughput.
     Schedule(schedule::Args),
     /// Check reverse sequence timing estimates against captured training runs.
@@ -236,6 +238,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         }
         Action::Fit(config) => fit::run(root, config),
         Action::RankLaunches(config) => launches::run(root, config),
+        Action::ActivationCosts(config) => schedule::activation_costs(root, config),
         Action::Schedule(config) => schedule::run(root, config),
         Action::MeasureSequence(config) => sequence::run(config),
         Action::ReplaySearch(config) => tune::replay::run(root, config),
