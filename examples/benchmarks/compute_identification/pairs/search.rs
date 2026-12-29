@@ -19,6 +19,39 @@ pub struct Proposal {
 // Cache size only affects the consumer. One warp can index at most one
 // support word per lane without starting another group batch.
 const GROUP_COUNTS: [u32; 7] = [0, 4, 8, 12, 16, 24, 32];
+const QUEUE_BATCHES: [u32; 5] = [0, 1, 2, 4, 8];
+
+// Keep the broad probes even if the allocation fit is unavailable. Add the
+// largest cache before each loss of residency. Adjacent unknown allocations
+// cannot establish a threshold. Recompute for this fit, layout and device.
+fn cache_frontier(mut capacity: impl FnMut(u32) -> Option<u32>) -> BTreeSet<u32> {
+    let mut groups = BTreeSet::from(GROUP_COUNTS);
+    let mut previous = None;
+    for count in 1..=32 {
+        let current = capacity(count);
+        if let (Some(before), Some(after)) = (previous, current)
+            && before > after
+        {
+            groups.insert(count - 1);
+        }
+        previous = current;
+    }
+    groups
+}
+
+fn caches(model: &Model, base: &Trial, stage: usize, mut probe: Entry) -> BTreeSet<u32> {
+    if stage == 0 {
+        return BTreeSet::from([0]);
+    }
+    // A minimal positive allocation isolates the shared-memory ceiling.
+    // Each layout is still ranked with its own predicted register budget.
+    let worlds = base.worlds();
+    cache_frontier(|groups| {
+        probe[7] = groups;
+        let bytes = model.storage(probe)?;
+        Some(base.device.resident(worlds, 1, bytes))
+    })
+}
 
 struct Options {
     entries: Vec<Entry>,
@@ -38,22 +71,17 @@ fn shapes(model: &Model, base: &Trial, stage: usize, ordering: [u32; 3]) -> Vec<
     prototype[10] = 1;
     shapes.insert(prototype);
     let extents = if stage == 0 {
-        vec![0, 1, 2, 4, 8]
+        QUEUE_BATCHES.to_vec()
     } else {
         model.tiles.choices()
-    };
-    let caches = if stage == 0 {
-        &[0][..]
-    } else {
-        &GROUP_COUNTS[..]
     };
     // Each tile has its own shared-memory residency thresholds. Use the
     // measured baseline while no allocation is known for a given layout.
     for &tile in &extents {
-        for &groups in caches {
-            let probe = [
-                anchor[0], anchor[1], anchor[2], tile, bins, span, product, groups, 0, 0, 1,
-            ];
+        let mut probe = prototype;
+        probe[3] = tile;
+        for groups in caches(model, base, stage, probe) {
+            probe[7] = groups;
             let shared = model.storage(probe).unwrap_or(base.used[stage][1]);
             let bounds = base.device.bounds(base.worlds(), shared, anchor[2]);
             for bound in bounds {
@@ -213,9 +241,43 @@ fn isolate_layout(
     Ok(None)
 }
 
-// Sample an incumbent's immediate neighborhood as well as global
-// candidates. This separates the effect of one code-generation change
-// from a simultaneous change to all fields of both launches.
+fn vary(
+    plans: &mut BTreeSet<Plan>,
+    center: Plan,
+    field: usize,
+    values: impl IntoIterator<Item = u32>,
+) {
+    for value in values {
+        let mut plan = center;
+        plan[field] = value;
+        plans.insert(plan);
+    }
+}
+
+// The global grid only crosses selected unrolls and cache lengths. A local
+// search can visit every valid length without rebuilding either Cartesian
+// product. The unchanged partner still bounds each pivot choice.
+fn local_sizes(plans: &mut BTreeSet<Plan>, center: Plan, width: u32) {
+    let powers = || [1, 2, 4, 8, 16, 32].into_iter().take_while(|&n| n <= width);
+    for pos in [0, 4] {
+        vary(
+            plans,
+            center,
+            pos,
+            powers().filter(|&n| n >= center[pos + 1]),
+        );
+        vary(
+            plans,
+            center,
+            pos + 1,
+            powers().filter(|&n| n <= center[pos]),
+        );
+    }
+    vary(plans, center, 11, 0..=32);
+}
+
+// Sample the incumbent's immediate neighborhood with one code-generation
+// change at a time. Ordering remains a coupled bucket/width decision.
 fn single_changes(
     models: &[Model; 2],
     base: &Trial,
@@ -223,31 +285,27 @@ fn single_changes(
     orders: &BTreeSet<[u32; 2]>,
 ) -> BTreeSet<Plan> {
     let mut plans = BTreeSet::new();
+    local_sizes(&mut plans, center, base.device.hw.warp_size);
+    vary(&mut plans, center, 3, QUEUE_BATCHES);
+    vary(&mut plans, center, 7, models[1].tiles.choices());
+    vary(&mut plans, center, 10, 0..3);
+    vary(&mut plans, center, 12, 0..=1);
+    vary(&mut plans, center, 13, 0..=1);
+    vary(
+        &mut plans,
+        center,
+        14,
+        models[0].traffic.choices().iter().copied(),
+    );
     for (stage, model) in models.iter().enumerate() {
         let original = columns(center, stage);
-        let order = [original[4], original[5], original[6]];
-        for shape in shapes(model, base, stage, order) {
-            let mut plan = center;
-            plan[4 * stage..4 * stage + 4].copy_from_slice(&shape[..4]);
-            if stage == 1 {
-                plan[11] = shape[7];
-                plan[12..14].copy_from_slice(&shape[8..10]);
-            } else {
-                plan[14] = shape[10];
-            }
-            if plan.iter().zip(center).filter(|(a, b)| **a != *b).count() == 1 {
-                plans.insert(plan);
-            }
-        }
+        let shared = model.storage(original).unwrap_or(base.used[stage][1]);
+        let bounds = base.device.bounds(base.worlds(), shared, original[2]);
+        vary(&mut plans, center, 4 * stage + 2, bounds);
     }
     for order in orders {
         let mut plan = center;
         plan[8..10].copy_from_slice(order);
-        plans.insert(plan);
-    }
-    for product in 0..3 {
-        let mut plan = center;
-        plan[10] = product;
         plans.insert(plan);
     }
     plans.remove(&center);
@@ -364,6 +422,49 @@ pub fn next(trials: &[Trial], total: usize, incumbent: Plan) -> Result<Proposal>
 mod tests {
     use super::*;
     use crate::{data::decode_plan, stage_design};
+
+    #[test]
+    fn cache_thresholds_follow_current_layout_and_device() {
+        let baseline = BTreeSet::from(GROUP_COUNTS);
+        assert_eq!(cache_frontier(|_| None), baseline);
+        // Neither side of an unknown allocation proves a residency change.
+        assert_eq!(
+            cache_frontier(|n| (n != 7).then_some(if n < 7 { 3 } else { 1 })),
+            baseline
+        );
+        for capacity in [64, 128, 256] {
+            for stride in 1..=5 {
+                let fit = |n| capacity / (32 + n * stride);
+                let actual = cache_frontier(|n| Some(fit(n)));
+                let mut expected = baseline.clone();
+                // Exhaustively find the greatest extent at each residency.
+                for blocks in 1..=capacity / 32 {
+                    if let Some(last) = (1..=32).rfind(|&n| fit(n) == blocks) {
+                        expected.insert(last);
+                    }
+                }
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn local_extents_cover_each_legal_single_change() {
+        let center = decode_plan("32 2 3 1 8 1 8 2 64 2 2 12 0").unwrap();
+        let mut plans = BTreeSet::new();
+        local_sizes(&mut plans, center, 32);
+        let mut expected = BTreeSet::new();
+        for i in [0, 1, 4, 5, 11] {
+            for n in 0u32..=32 {
+                let mut plan = center;
+                plan[i] = n;
+                if i == 11 || (n.is_power_of_two() && plan[0] >= plan[1] && plan[4] >= plan[5]) {
+                    expected.insert(plan);
+                }
+            }
+        }
+        assert_eq!(plans, expected);
+    }
 
     #[test]
     fn isolate_allocation_interactions_without_changing_ownership() {
