@@ -17,6 +17,7 @@ pub mod chart;
 pub mod deck;
 pub mod earth;
 pub mod environment;
+pub mod forecast;
 #[cfg(feature = "scene")]
 pub mod scene;
 pub mod water;

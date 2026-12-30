@@ -80,14 +80,14 @@ export async function loadWeatherModel(signal, dirty=()=>{}, warning=console.war
     }
   }
   const observe = (sample, utc, origin, night=false, observer=[0,0]) => {
-    const {east, north, rain, snow, hail=clearWeather.hail, visibility=clearWeather.visibility, low, middle, high} = sample;
+    const {east, north, kelvin, rain, snow, hail=clearWeather.hail, visibility=clearWeather.visibility, low, middle, high} = sample;
     if (night) {
       loading ??= stars(utc);
       pending ??= planets();
       if (catalog) mapStars(utc);
     }
-    const inputs = new Float64Array(model.memory.buffer, model.weather_inputs(), 14);
-    inputs.set([east,north,rain,snow,hail,visibility,low,middle,high,utc,origin?.latitude??0,origin?.longitude??0,observer[0],observer[1]]);
+    const inputs = new Float64Array(model.memory.buffer, model.weather_inputs(), 15);
+    inputs.set([east,north,rain,snow,hail,visibility,low,middle,high,utc,origin?.latitude??0,origin?.longitude??0,observer[0],observer[1],kelvin]);
     if (model.weather_evaluate() !== 0) throw new Error('Modelica weather evaluation failed.');
     const output = new Float64Array(model.memory.buffer, model.weather_outputs(), 53);
     const [speed,bearing,snowMix,precipitationGain,cloudCover,storm,opticalRange,stormStrength] = output;

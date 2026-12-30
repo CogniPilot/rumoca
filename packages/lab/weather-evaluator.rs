@@ -15,7 +15,7 @@ thread_local! {
     static LAMPS: RefCell<earth::LampGrid> = RefCell::default();
     static PROJECTION: RefCell<[f32;25]> = const {RefCell::new([0.;25])};
     static ROWS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
-    static INPUTS: RefCell<[f64;14]> = const {RefCell::new([0.;14])};
+    static INPUTS: RefCell<[f64;15]> = const {RefCell::new([0.;15])};
     static OUTPUTS: RefCell<[f64;53]> = const {RefCell::new([0.;53])};
     static BUFFER: RefCell<Vec<u8>> = const {RefCell::new(Vec::new())};
     static CATALOG: RefCell<Vec<u8>> = const {RefCell::new(Vec::new())};
@@ -172,10 +172,12 @@ pub extern "C" fn weather_evaluate() -> i32 {
         longitude,
         observer_east,
         observer_north,
+        kelvin,
     ] = INPUTS.with_borrow(|i| *i);
     let weather = earth::Weather {
         east,
         north,
+        kelvin,
         rain,
         snow,
         hail,
