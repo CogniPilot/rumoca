@@ -9,11 +9,11 @@
     "rendered": "Rumoca.Simulation.Core.RenderedPort",
     "collision": "Rumoca.Simulation.Systems.RigidContacts",
     "contactFrame": "Rumoca.Simulation.Robotics.ShellPort",
-    "collider": "Rumoca.MultiBodyLie.Collision.BodyShapes",
+    "collider": "Rumoca.Simulation.Robotics.BodyShapes",
     "static": "Rumoca.Simulation.Robotics.StaticShapes",
-    "explicitPair": "Rumoca.MultiBodyLie.Collision.BodyPair",
-    "explicitContacts": "Rumoca.MultiBodyLie.Collision.WorldContacts",
-    "scene": "Rumoca.MultiBodyLie.Collision.Scene"
+    "explicitPair": "Rumoca.Simulation.Robotics.BodyPair",
+    "explicitContacts": "Rumoca.Simulation.Robotics.WorldContacts",
+    "scene": "Rumoca.Simulation.Robotics.Scene"
   },
   "unbound": {
     "air field": "Rumoca.Simulation.Robotics.EarthWorld.air",

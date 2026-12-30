@@ -4,14 +4,14 @@ model OverlapRecovery "Two unconstrained spheres recovering from a prescribed ov
   parameter Real mass(unit="kg")=1;
   final parameter Real inertia(unit="kg.m2")=.4*mass*radius^2;
   inner MultiBodyLie.World world(g=0,enableAnimation=false);
-  inner MultiBodyLie.Collision.Scene scene(nStatic=0,mu={0});
+  inner Simulation.Robotics.Scene scene(nStatic=0,mu={0});
   MultiBodyLie.Parts.Body a(m=mass,I_11=inertia,I_22=inertia,I_33=inertia,
     r_0(start={-initialDistance/2,0,0},each fixed=true),v_0(each start=0,each fixed=true),
     angles_fixed=true,w_0_fixed=true);
   MultiBodyLie.Parts.Body b(m=mass,I_11=inertia,I_22=inertia,I_33=inertia,
     r_0(start={initialDistance/2,0,0},each fixed=true),v_0(each start=0,each fixed=true),
     angles_fixed=true,w_0_fixed=true);
-  MultiBodyLie.Collision.WorldContacts contacts(nBodies=2,nShapes=2,owner={1,2},size=[radius,0,0;radius,0,0]);
+  Simulation.Robotics.WorldContacts contacts(nBodies=2,nShapes=2,owner={1,2},size=[radius,0,0;radius,0,0]);
   output Real xA[3]=a.r_0;
   output Real xB[3]=b.r_0;
   output Real vA[3]=a.v_0;

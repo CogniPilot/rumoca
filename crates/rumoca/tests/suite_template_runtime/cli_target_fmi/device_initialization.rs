@@ -9,7 +9,7 @@
 //! guess from those start values. Every line must be the same, bit for bit.
 
 use super::*;
-use crate::me_projection_device::device_unit;
+use crate::me_projection_device::{DEVICE_AS_HOST_CXX, device_unit};
 use crate::me_projection_device_initialization::{
     GUESSES, TOLERANCE, initialization_harness, lowered, models,
 };
@@ -133,7 +133,7 @@ fn a_device_build_initializes_every_lane_as_the_fmi_component() {
                 "-Werror",
                 "-Wno-unused-function",
             ])
-            .args(["-D__device__=", "-D__host__="])
+            .args(DEVICE_AS_HOST_CXX)
             .arg(&harness)
             .arg("-lm");
         let device = compile_and_run(

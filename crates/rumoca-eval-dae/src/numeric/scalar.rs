@@ -232,13 +232,17 @@ mod tests {
 
     #[test]
     fn real_unary_builtins_apply_the_matching_function_to_the_real_projection() {
+        // The platform's f64 methods round the last digit differently on each
+        // C library; the builtins promise the portable functions' bits. The
+        // five values differ, so exchanging two functions still fails.
+        use rumoca_core::real_math;
         let x = Scalar::Real(0.5);
         let cases: [(Scalar, f64); 7] = [
-            (x.asin(), 0.5_f64.asin()),
-            (x.acos(), 0.5_f64.acos()),
-            (x.cosh(), 0.5_f64.cosh()),
-            (x.sinh(), 0.5_f64.sinh()),
-            (x.tanh(), 0.5_f64.tanh()),
+            (x.asin(), real_math::asin(0.5)),
+            (x.acos(), real_math::acos(0.5)),
+            (x.cosh(), real_math::cosh(0.5)),
+            (x.sinh(), real_math::sinh(0.5)),
+            (x.tanh(), real_math::tanh(0.5)),
             (Scalar::Real(100.0).log10(), 2.0),
             (Scalar::Real(1.2).ceil(), 2.0),
         ];
@@ -253,7 +257,11 @@ mod tests {
     #[test]
     fn atan2_uses_the_quadrant_of_both_operands() {
         let got = Scalar::Real(1.0).atan2(Scalar::Real(-1.0));
-        assert!(matches!(got, Scalar::Real(v) if v == 1.0_f64.atan2(-1.0)));
+        let want = rumoca_core::real_math::atan2(1.0, -1.0);
+        assert!(
+            matches!(got, Scalar::Real(v) if v == want),
+            "{got:?} != {want}"
+        );
     }
 
     #[test]

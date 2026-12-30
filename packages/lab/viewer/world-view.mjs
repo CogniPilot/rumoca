@@ -25,6 +25,10 @@ const environmentOutputs=[
  ...group('boatWater','tile tide wind'),
 ];
 const hullInspectionOutputs=hullInspectionFields.map(name=>'boat.'+name);
+// A boat's stations, widths and hull spacing: its parameters, read on every
+// frame for the swimmer water. The pinned worker sends them only with the
+// physics fields, so the open frame asks for those once.
+const hullGeometryOutputs=group('boat','stationX beamHalf halfSpacing');
 const flightOutputs=group('drone','position quaternion rotorAngle throttle attitude gps gpsVelocity dragBody aircraft.rotorGeometry.positionBodyFlu_m');
 const flightNavigationOutputs=group('drone','estimatedPosition estimatedVelocity positionCovariance velocityCovariance estimatedWindENU windEstimateValid windCovariance');
 const flightWakeOutputs=[...group('drone','rotorWakeWind rotorWakeWrench propellerRadius aircraft.thrustCoefficient_N_s2 aircraft.hoverRotorSpeed_rad_s aircraft.omegaMax'),'wind.droneWind'];
@@ -114,13 +118,13 @@ export async function openWorld(mode='world',seaState=.45,omitWake=0,stepTicks=1
    parameters.initialNorth=options.motorStart.launchNorth;
    if(Number.isFinite(options.motorStart.launchHeading))parameters.initialHeading=options.motorStart.launchHeading;
  }
- const outputs=[...environmentOutputs,...(hasBoat?sailingOutputs:['focus','swell','waterStamp','waterFraction']),
+ const outputs=[...environmentOutputs,...(hasBoat?[...sailingOutputs,...hullGeometryOutputs]:['focus','swell','waterStamp','waterFraction']),
    ...(powered?['boatPose','engine','starterRemaining']:[]),...(hasSub?submarineOutputs:[]),...(hasFlight?flightOutputs:[])];
  const inertiaOutputs=[...(hasBoat?boatInertiaFields.map(name=>'boat.'+name):[]),
    ...(hasSub?subInertiaFields.map(name=>'sub.'+name):[]),...(hasFlight?droneInertiaFields.map(name=>'drone.'+name):[]),
    ...(hasCabin?cruiserInertiaFields:[])].filter(name=>!outputs.includes(name));
  const controlsToBind=[...new Set([...Object.keys(initial),...inputs])];
- const frame=await send({type:'open',outputs,inputs:controlsToBind,initial,parameters,omitWake,stepTicks,surveyMap:hasSub,sampledFields:true,surveyView,
+ const frame=await send({type:'open',outputs,inputs:controlsToBind,initial,parameters,omitWake,stepTicks,surveyMap:hasSub,sampledFields:true,surveyView:hasBoat?{...surveyView,physics:true}:surveyView,
    islandSolids:hasFlight?await options.islandSolids:undefined,
    breakingBows:mode==='world'||mode==='sailing'||Boolean(wake),singleBow:wake==='single'||wake==='planing',bowLength:bowFoamGrid(Number(hasCabin)).extent,warmSolver:options.warmSolver,
    reportProgress:Boolean(options.onProgress),
@@ -137,9 +141,9 @@ export async function openWorld(mode='world',seaState=.45,omitWake=0,stepTicks=1
      'race.useFleetCourse','race.markVelocity','race.buoySpeed','race.activeBuoys','race.buoyEast','race.buoyNorth','race.courseLeg','race.finishGateEnds',
      ...(hasBoat&&mode!=='sloop'?['boat.ballastTrapezeReach','boat.travelerEase','boat.travelerTension','boat.travelerSag','boat.travelerMounts','boat.jibSheet','boat.jibSheetPins','boat.jibSheetLoads','boat.rightingSide','boat.mastStations','boat.mainGooseneck','boat.mainBlockPins','boat.mainBlockClearance','boat.blockStack','boat.mastBend','boat.forestayPath','boat.forestayTension','boat.jibHalyardTension','boat.mastRake','boat.mastRotation','boat.rigCollision',
        'boat.sheetPath','boat.forestayCordAnchor',...optionalSailOutputs.map(name=>'boat.'+name)]:[]),
-     ...(hasBoat?[...hullInspectionOutputs,'boat.sailWind','boat.stationX','boat.beamHalf','boat.halfSpacing','boat.deckZ','boat.pontoonContactVertices','boat.pontoonContactFaces','boat.platformContactCorners']:[]),
+     ...(hasBoat?[...hullInspectionOutputs,'boat.sailWind','boat.deckZ','boat.pontoonContactVertices','boat.pontoonContactFaces','boat.platformContactCorners']:[]),
      ...(hasBoat&&mode!=='sloop'?['hydroSurfaceProbes','sectionStamp',...refinedHullInspectionFields.map(name=>'boat.'+name)]:[]),
-     ...(hasCabin?[...cruiserInspectionFields,'driveState','dynamicSupport','driveGeometry','panelSea','cruiserContactVertices','cruiserContactFaces','cabinContactVertices','cabinContactFaces','encounterShark','structuralImpact','hullIntegrity','flooding',...['encounter.deck','boat.encounter.deck'].flatMap(prefix=>group(prefix,'bowDepth deckDepth intoCabin')),'damagePanels','encounterHealth','boatDamage','wiperAngle','landingDeck','yawRate']:[]),...(hasFlight?[...flightNavigationOutputs,...flightWakeOutputs,...droneContactOutputs,'drone.rotorSpeed','drone.islandPad','drone.onCarrier','drone.landingState','drone.landingRange','drone.aircraft.bladeCount','drone.vesselDeckWrenches']:[])]});
+     ...(hasCabin?[...cruiserInspectionFields,'driveState','dynamicSupport','driveGeometry','panelSea','cruiserContactVertices','cruiserContactFaces','cabinContactVertices','cabinContactFaces','encounterShark','structuralImpact','hullIntegrity','flooding',...['encounter.deck','boat.encounter.deck'].flatMap(prefix=>group(prefix,'bowDepth deckDepth intoCabin')),'damagePanels','encounterHealth','boatDamage','wiperAngle','landingDeck','yawRate']:[]),...(hasFlight?[...flightNavigationOutputs,...flightWakeOutputs,...droneContactOutputs,'drone.rotorSpeed','drone.islandPad','drone.onCarrier','drone.landingState','drone.landingRange','drone.aircraft.bladeCount','drone.vesselDeckWrenches']:[])].filter(name=>!outputs.includes(name))});
  const layout=frame.layout,offsets=new Map(layout.inputs.map(i=>[i.name,i.offset]));
  const controls=new Float64Array(layout.inputs.reduce((n,i)=>n+i.count,0));
  function set(name,value){const i=offsets.get(name);if(i===undefined)throw Error('Unknown world control '+name);
