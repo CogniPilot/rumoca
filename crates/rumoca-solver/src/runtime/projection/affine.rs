@@ -126,12 +126,7 @@ fn settle_affine_block<M: ImplicitProjectionModel>(
     if settled {
         let free = linearization.free_columns(candidate, block, structure);
         if let Some(saved) = pending
-            && system
-                .linearization
-                .measures
-                .row_derived
-                .iter()
-                .all(|&derived| derived)
+            && system.linearization.measures.all_derived()
         {
             saved.commit(candidate, block, &free);
         }
@@ -442,13 +437,14 @@ impl AffineLinearization {
         let Some(rows) = jacobian.changed_rows(&self.jacobian) else {
             return false;
         };
-        self.revision.remeasure(
+        let mut changes = self.revision.begin();
+        changes.rows().extend(rows);
+        changes.remeasure(
             &mut self.measures,
             &self.fallback_targets,
             model,
             point,
             jacobian,
-            rows,
         );
         true
     }
@@ -483,23 +479,23 @@ impl AffineLinearization {
             return Ok(false);
         };
         let pattern = structure.pattern();
+        let mut changes = self.revision.begin();
         if !super::initial::refill_reverse_rows(
             model,
             (point.candidate, point.p, point.t),
             (&point.block.rows, &point.block.y_indices),
             pattern,
             uncertified,
-            &mut self.jacobian,
+            (&mut self.jacobian, changes.rows()),
         )? {
             return Ok(false);
         }
-        self.revision.remeasure(
+        changes.remeasure(
             &mut self.measures,
             &self.fallback_targets,
             model,
             point,
             &self.jacobian,
-            uncertified.iter().copied(),
         );
         Ok(true)
     }
@@ -533,7 +529,7 @@ impl AffineLinearization {
             &self.measures.row_magnitudes,
             "affine row magnitudes",
         );
-        assert_eq!(fresh.measures.row_derived, self.measures.row_derived);
+        assert_eq!(fresh.measures.derivations(), self.measures.derivations());
         Ok(())
     }
 }

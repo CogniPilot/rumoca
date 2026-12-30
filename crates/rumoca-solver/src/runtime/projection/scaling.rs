@@ -113,10 +113,25 @@ pub(super) struct BlockMeasures {
     pub(super) row_magnitudes: Vec<f64>,
     /// Whether each row's scale comes from a nonzero finite contribution
     /// rather than its fallback.
-    pub(super) row_derived: Vec<bool>,
+    row_derived: Vec<bool>,
+    /// Number of rows whose scale must still be read from a coordinate.
+    fallback_count: usize,
 }
 
 impl BlockMeasures {
+    pub(super) fn all_derived(&self) -> bool {
+        debug_assert_eq!(
+            self.fallback_count,
+            self.row_derived.iter().filter(|&&derived| !derived).count()
+        );
+        self.fallback_count == 0
+    }
+
+    #[cfg(debug_assertions)]
+    pub(super) fn derivations(&self) -> &[bool] {
+        &self.row_derived
+    }
+
     /// Measure the indicated Jacobian rows under the held variable scales.
     /// A fallback can read a coordinate outside the block, so it must be
     /// refreshed even if the entire Jacobian is unchanged. The return value
@@ -135,8 +150,13 @@ impl BlockMeasures {
             let measure = RowMeasure::of(jacobian, row, &self.variable_scales, structure);
             self.row_scales[row] = measure.contribution;
             self.row_magnitudes[row] = measure.magnitude;
-            self.row_derived[row] = measure.derived();
+            let old = std::mem::replace(&mut self.row_derived[row], measure.derived());
+            self.fallback_count -= usize::from(!old);
+            self.fallback_count += usize::from(!measure.derived());
             changed = true;
+        }
+        if self.all_derived() {
+            return changed;
         }
         for (row, &derived) in self.row_derived.iter().enumerate() {
             if derived {
@@ -174,6 +194,7 @@ pub(super) fn algebraic_block_measures<M: ImplicitProjectionModel + ?Sized>(
         variable_scales,
         row_magnitudes: vec![0.0; rows],
         row_derived: vec![false; rows],
+        fallback_count: rows,
     };
     measures.remeasure(model, y, targets, jacobian, structure, 0..rows);
     measures

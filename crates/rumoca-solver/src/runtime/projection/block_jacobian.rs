@@ -169,26 +169,35 @@ impl BlockJacobian {
         }
     }
 
-    /// Set every entry of `row` in `structure` to `value(column)`. A compact
-    /// matrix stores exactly its pattern's entries, so it writes its own row.
-    pub(crate) fn set_row(
+    /// Replace the structural entries with their reverse gradient and report
+    /// whether any stored bits changed, including the sign of zero.
+    pub(super) fn set_gradient_row(
         &mut self,
         row: usize,
         structure: &rumoca_ir_solve::StructuralPattern,
-        value: &mut dyn FnMut(usize) -> f64,
-    ) {
+        y_indices: &[usize],
+        gradient: &[f64],
+    ) -> bool {
+        let mut changed = false;
+        let mut replace = |column: usize, entry: &mut f64| {
+            let value = gradient[y_indices[column]];
+            changed |= entry.to_bits() != value.to_bits();
+            *entry = value;
+        };
         match &mut self.storage {
             Storage::Compact { layout, values } => {
                 let (slots, columns) = layout.row(row);
                 for (slot, &column) in slots.zip(columns) {
-                    values[slot] = value(column);
+                    replace(column, &mut values[slot]);
                 }
             }
             Storage::Dense(matrix) => {
-                structure
-                    .visit_row_columns(row, &mut |column| matrix[(row, column)] = value(column));
+                structure.visit_row_columns(row, &mut |column| {
+                    replace(column, &mut matrix[(row, column)])
+                });
             }
         }
+        changed
     }
 
     /// The compact layout and its values, when stored compactly.

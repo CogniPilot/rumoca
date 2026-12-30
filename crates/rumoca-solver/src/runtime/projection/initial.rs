@@ -1157,14 +1157,15 @@ pub(super) fn algebraic_block_jacobian_by_rows_in(
 
 /// Refill rows `local_rows` of `jacobian` from their reverse gradients at
 /// `(y, p, t)`, exactly as [`algebraic_block_jacobian_by_rows_in`] fills them
-/// when every row has one. `false` when some row has no reverse gradient.
+/// when every row has one. Record only rows with changed coefficients.
+/// A missing gradient invalidates the entire refill.
 pub(super) fn refill_reverse_rows(
     model: &dyn ImplicitProjectionModel,
     point: (&[f64], &[f64], f64),
     (rows, y_indices): (&[usize], &[usize]),
     structure: &solve::StructuralPattern,
     local_rows: &[usize],
-    jacobian: &mut BlockJacobian,
+    (jacobian, changed): (&mut BlockJacobian, &mut Vec<usize>),
 ) -> Result<bool, RuntimeSolveError> {
     if local_rows.is_empty() {
         return Ok(true);
@@ -1175,17 +1176,9 @@ pub(super) fn refill_reverse_rows(
         if !reverse_row(model, point, residual_idx, y_indices, &mut reverse_gradient)? {
             return Ok(false);
         }
-        fill_reverse_projection_row(
-            jacobian,
-            ReverseProjectionRowInput {
-                row,
-                residual_idx,
-                y_indices,
-                gradient: &reverse_gradient,
-                structure: Some(structure),
-                model,
-            },
-        );
+        if jacobian.set_gradient_row(row, structure, y_indices, &reverse_gradient) {
+            changed.push(row);
+        }
     }
     Ok(true)
 }
@@ -1480,7 +1473,7 @@ fn fill_reverse_projection_row(jacobian: &mut BlockJacobian, input: ReverseProje
         }
         return;
     };
-    jacobian.set_row(row, structure, &mut |column| gradient[y_indices[column]]);
+    jacobian.set_gradient_row(row, structure, y_indices, gradient);
 }
 
 fn projection_entry_depends(

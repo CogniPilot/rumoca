@@ -370,6 +370,37 @@ fn a_structured_block_jacobian_stores_only_its_pattern_entries() {
 }
 
 #[test]
+fn refreshed_rows_compare_only_the_projected_coefficient_bits() {
+    let model = ColoredRows::new();
+    let block = &model.plan.blocks.scalar_blocks()[0];
+    let pattern = model.structure.pattern();
+    for mut matrix in [
+        BlockJacobian::compact(model.structure.compact_layout()),
+        BlockJacobian::zeros(3, 3),
+    ] {
+        // Row 0 reads solver slots 2 and 0 in that order. Slot 1 is outside
+        // the row even though it belongs to the block.
+        let mut gradient = [3.0, 0.0, 2.0];
+        assert!(matrix.set_gradient_row(0, pattern, &block.y_indices, &gradient));
+        assert_eq!(matrix[(0, 0)], 2.0);
+        assert_eq!(matrix[(0, 1)], 3.0);
+        gradient[1] = f64::NAN;
+        assert!(!matrix.set_gradient_row(0, pattern, &block.y_indices, &gradient));
+        for bits in [
+            0,
+            (-0.0_f64).to_bits(),
+            f64::NAN.to_bits(),
+            f64::NAN.to_bits() + 1,
+        ] {
+            gradient[0] = f64::from_bits(bits);
+            assert!(matrix.set_gradient_row(0, pattern, &block.y_indices, &gradient));
+            assert_eq!(matrix[(0, 1)].to_bits(), bits);
+            assert!(!matrix.set_gradient_row(0, pattern, &block.y_indices, &gradient));
+        }
+    }
+}
+
+#[test]
 fn column_support_uses_current_values_in_the_issued_placement() {
     let structure = ColoredRows::new().structure;
     for mut matrix in [
