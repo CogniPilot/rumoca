@@ -176,15 +176,18 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
   end alignedFaces;
 
   function previousVertex
-    input Integer polygon[:], id;
+    input Integer polygon[:,:], face, id;
     output Integer vertex;
+  protected
+    Integer count;
   algorithm
+    count := featureWord(polygon,face,1);
     vertex := id;
-    for i in 1:size(polygon,1)-1 loop
-      if i > polygon[1] then
+    for i in 1:min(size(polygon,1),size(polygon,2))-1 loop
+      if i > count then
         break;
-      elseif polygon[i+1] == id then
-        vertex := polygon[if i == 1 then polygon[1]+1 else i];
+      elseif featureWord(polygon,face,i+1) == id then
+        vertex := featureWord(polygon,face,if i == 1 then count+1 else i);
         break;
       end if;
     end for;
@@ -252,7 +255,7 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
         endpoint := boxCorner(rotation,extent,position,index,if ids[1] == 1 then i+2 else 2,boxPair);
       else
         if ids[1] == 1 then
-          index := previousVertex(featureRow(polygon,featureWord(incidence,id,i+1)),id);
+          index := previousVertex(polygon,featureWord(incidence,id,i+1),id);
         end if;
         endpoint := C.manifoldFaceVertex(rotation,vertices[index+1,:],position,false);
       end if;
@@ -303,20 +306,19 @@ model Agibot089ConvexManifold "Up to four ordered contacts per implicit convex p
     input Boolean boxPair;
     output Real result[min(size(polygon,1),size(polygon,2)),3];
   protected
-    Integer count, vertex, row[size(result,1)];
+    Integer count, vertex;
   algorithm
     result := zeros(size(result,1),3);
     if kind == 6 then
       result[1:4,:] := C.manifoldBoxFace(rotation,position,extent,faceId,boxPair);
       result[size(result,1),1] := 4;
     else
-      row := featureRow(polygon,faceId);
-      count := row[1];
+      count := featureWord(polygon,faceId,1);
       for i in 1:size(result,1)-1 loop
         if i > count then
           break;
         end if;
-        vertex := row[2+count-i];
+        vertex := featureWord(polygon,faceId,2+count-i);
         result[i,:] := C.manifoldFaceVertex(rotation,vertices[vertex+1,:],position,false);
       end for;
       result[size(result,1),1] := count;
