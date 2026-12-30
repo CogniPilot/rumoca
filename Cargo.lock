@@ -3870,6 +3870,7 @@ dependencies = [
  "rumoca-ir-flat",
  "rumoca-ir-galec",
  "rumoca-ir-solve",
+ "rumoca-mat",
  "rumoca-phase-autodiff",
  "rumoca-phase-codegen",
  "rumoca-phase-dae",

@@ -47,6 +47,26 @@ rumoca sim my_model.mo \
   --source-root target/msl/ModelicaStandardLibrary-4.1.0
 ```
 
+## Export a matrix
+
+An FFT call computes amplitudes and phases without writing a file. A model
+that explicitly calls `realFFTwriteToFile` can publish a matrix in memory.
+The name in the model is a label within that simulation. To save the final
+matrix as a new MAT v4 file, choose a destination on the command line.
+
+```bash
+rumoca sim Spectrum.mo -o analysis.mat
+```
+
+If the model publishes several matrices, select one by its label.
+
+```bash
+rumoca sim Spectrum.mo --matrix current.mat -o analysis-current.mat
+```
+
+MAT export fails if the destination exists or the selected matrix was never
+produced. Use `-o trace.csv` for the time series.
+
 ## Run a Scenario
 
 The preferred repeatable workflow is a colocated `rumoca-scenario.toml` scenario file

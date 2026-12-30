@@ -45,7 +45,7 @@ default = [
     "fmu-packaging",
     "component-build",
 ]
-scheduled-sim = ["rumoca-sim/scheduled-sim"]
+scheduled-sim = ["rumoca-sim/scheduled-sim", "dep:rumoca-mat"]
 scenario-config = ["rumoca-sim/scenario-config"]
 input-keyboard = ["rumoca-sim/input-keyboard"]
 input-gamepad = ["rumoca-sim/input-gamepad"]
@@ -87,6 +87,7 @@ tracing = ["dep:tracing-subscriber", "rumoca-compile/tracing", "rumoca-sim/traci
 # config, scheduling, transports, input devices, viewer web UI, and reports.
 # Library consumers select only the axes they need.
 rumoca-compile = { workspace = true }
+rumoca-mat = { workspace = true, optional = true }
 rumoca-exec-wasm = { workspace = true, default-features = false, optional = true }
 rumoca-core = { workspace = true }
 rumoca-tool-build-info = { workspace = true }

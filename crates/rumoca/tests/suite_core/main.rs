@@ -105,6 +105,8 @@ mod cli_diagnostic_rendering;
 mod cli_emit;
 mod cli_fmt_lint;
 mod cli_sim_error_location;
+#[cfg(feature = "scheduled-sim")]
+mod cli_sim_mat;
 mod cli_sim_partial_root;
 mod cli_sim_serve_stdio;
 mod cli_sim_stop_time;
