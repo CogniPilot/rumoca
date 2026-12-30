@@ -162,31 +162,6 @@
 }
 {% endmacro %}
 {% macro roots(qualifier="static") %}
-{{ qualifier }} inline double rmc_cs_roundoff(double v0, double v1, double v2) {
-    double v3;
-    v3 = {{ real_extremum_name("max") }}(((v2 * 0x1.0000000000000p-52) * (fabs(v0) + fabs(v1))), 0x1.0000000000000p-1022);
-    return v3;
-}
-{{ qualifier }} inline bool rmc_cs_advanced_time_call_1(double v0) {
-    bool v1;
-    v1 = (fabs(v0) <= 0x1.fffffffffffffp1023);
-    return v1;
-}
-{{ qualifier }} inline double rmc_cs_resolution(double v0, double v1, double v2, double v3) {
-    double v4;
-    v4 = ((rmc_cs_advanced_time_call_1(v0) && (fabs(v0) > 0x0.0000000000000p-1022)) ? {{ real_extremum_name("min") }}({{ real_extremum_name("max") }}((fabs(v0) * v1), 0x1.0000000000000p-1022), v2) : v3);
-    return v4;
-}
-{{ qualifier }} inline double rmc_cs_tolerance(double v0, double v1) {
-    double v2;
-    v2 = {{ real_extremum_name("min") }}(v0, v1);
-    return v2;
-}
-{{ qualifier }} inline bool rmc_cs_coincides(double v0, double v1, double v2) {
-    bool v3;
-    v3 = (fabs((v1 - v0)) <= v2);
-    return v3;
-}
 {{ qualifier }} inline void rmc_cs_bracket(double v0, double v1, double v2, int64_t v3, double *out0, int64_t *out1) {
     double v4;
     int64_t v5;
@@ -223,13 +198,18 @@
     v3 = ((v1 - v0) <= v2);
     return v3;
 }
+{{ qualifier }} inline bool rmc_cs_window_call_2(double v0) {
+    bool v1;
+    v1 = (fabs(v0) <= 0x1.fffffffffffffp1023);
+    return v1;
+}
 {{ qualifier }} inline double rmc_cs_crossing(double v0, double v1, double v2, double v3) {
     double v4;
     double v5;
     double v6;
     v5 = (v2 * fabs(v0));
     v6 = (v5 + (v3 * fabs(v1)));
-    v4 = (((v6 > 0x0.0000000000000p-1022) && rmc_cs_advanced_time_call_1(v6)) ? (v5 / v6) : 0x1.0000000000000p-1);
+    v4 = (((v6 > 0x0.0000000000000p-1022) && rmc_cs_window_call_2(v6)) ? (v5 / v6) : 0x1.0000000000000p-1);
     return v4;
 }
 {{ qualifier }} inline bool rmc_cs_follows_chord(double v0, double v1, double v2, double v3, double v4, double v5) {
@@ -289,29 +269,56 @@
     v3 = {{ real_extremum_name("min") }}((v0 + v1), v2);
     return v3;
 }
+{% endmacro %}
+{% macro root_scan(qualifier="static") %}
+{{ qualifier }} inline double rmc_cs_roundoff(double v0, double v1, double v2) {
+    double v3;
+    v3 = {{ real_extremum_name("max") }}(((v2 * 0x1.0000000000000p-52) * (fabs(v0) + fabs(v1))), 0x1.0000000000000p-1022);
+    return v3;
+}
+{{ qualifier }} inline bool rmc_cs_advanced_time_call_1(double v0) {
+    bool v1;
+    v1 = (fabs(v0) <= 0x1.fffffffffffffp1023);
+    return v1;
+}
+{{ qualifier }} inline double rmc_cs_resolution(double v0, double v1, double v2, double v3) {
+    double v4;
+    v4 = ((rmc_cs_advanced_time_call_1(v0) && (fabs(v0) > 0x0.0000000000000p-1022)) ? {{ real_extremum_name("min") }}({{ real_extremum_name("max") }}((fabs(v0) * v1), 0x1.0000000000000p-1022), v2) : v3);
+    return v4;
+}
+{{ qualifier }} inline double rmc_cs_tolerance(double v0, double v1) {
+    double v2;
+    v2 = {{ real_extremum_name("min") }}(v0, v1);
+    return v2;
+}
+{{ qualifier }} inline bool rmc_cs_coincides(double v0, double v1, double v2) {
+    bool v3;
+    v3 = (fabs((v1 - v0)) <= v2);
+    return v3;
+}
 {{ qualifier }} inline double rmc_cs_refinement_tolerance(double v0, double v1, double v2) {
     double v3;
     v3 = rmc_cs_tolerance({{ real_extremum_name("max") }}(v0, v2), v1);
     return v3;
 }
-{{ qualifier }} inline double rmc_cs_advanced_time_call_15(double v0, double v1) {
+{{ qualifier }} inline double rmc_cs_advanced_time_call_6(double v0, double v1) {
     double v2;
     v2 = (v1 - v0);
     return v2;
 }
 {{ qualifier }} inline double rmc_cs_scan_duration(double v0, double v1, double v2) {
     double v3;
-    v3 = {{ real_extremum_name("min") }}(rmc_cs_advanced_time_call_15(v0, v1), v2);
+    v3 = {{ real_extremum_name("min") }}(rmc_cs_advanced_time_call_6(v0, v1), v2);
     return v3;
 }
 {{ qualifier }} inline double rmc_cs_until_event(double v0, double v1, double v2) {
     double v3;
-    v3 = rmc_cs_advanced_time_call_15(v0, {{ real_extremum_name("min") }}(v2, (v0 + v1)));
+    v3 = rmc_cs_advanced_time_call_6(v0, {{ real_extremum_name("min") }}(v2, (v0 + v1)));
     return v3;
 }
 {{ qualifier }} inline double rmc_cs_advanced_time(double v0, double v1, double v2) {
     double v3;
-    v3 = ((v2 == rmc_cs_advanced_time_call_15(v0, v1)) ? v1 : (v0 + v2));
+    v3 = ((v2 == rmc_cs_advanced_time_call_6(v0, v1)) ? v1 : (v0 + v2));
     return v3;
 }
 {% endmacro %}
@@ -427,70 +434,113 @@
 }
 {% endmacro %}
 {% macro scaling(qualifier="static") %}
-{{ qualifier }} inline bool rmc_sufficient_decrease_call_0(double v0) {
+{{ qualifier }} inline bool rmc_halve_call_0(double v0) {
     bool v1;
     v1 = (fabs(v0) <= 0x1.fffffffffffffp1023);
     return v1;
 }
 {{ qualifier }} inline double rmc_valid_scale(double v0) {
     double v1;
-    v1 = (((v0 > 0x0.0000000000000p-1022) && rmc_sufficient_decrease_call_0(v0)) ? v0 : 0x1.0000000000000p0);
+    v1 = (((v0 > 0x0.0000000000000p-1022) && rmc_halve_call_0(v0)) ? v0 : 0x1.0000000000000p0);
     return v1;
 }
-{{ qualifier }} inline double rmc_sufficient_decrease_call_2(double v0, double v1) {
+{{ qualifier }} inline double rmc_halve_call_2(double v0, double v1) {
     double v2;
     v2 = (fabs(v0) * v1);
-    v2 = (rmc_sufficient_decrease_call_0(v2) ? {{ real_extremum_name("max") }}(v2, 0x1.0000000000000p-1022) : 0x1.fffffffffffffp1023);
+    v2 = (rmc_halve_call_0(v2) ? {{ real_extremum_name("max") }}(v2, 0x1.0000000000000p-1022) : 0x1.fffffffffffffp1023);
     return v2;
 }
 {{ qualifier }} inline double rmc_scaled_tolerance(double v0, double v1) {
     double v2;
-    v2 = rmc_sufficient_decrease_call_2(v0, rmc_valid_scale(v1));
+    v2 = rmc_halve_call_2(v0, rmc_valid_scale(v1));
     return v2;
 }
-{{ qualifier }} inline bool rmc_sufficient_decrease_call_4(double v0, double v1) {
+{{ qualifier }} inline bool rmc_halve_call_4(double v0, double v1) {
     bool v2;
     v2 = (fabs(v0) <= v1);
     return v2;
 }
 {{ qualifier }} inline bool rmc_accepts(double v0, double v1, double v2) {
     bool v3;
-    v3 = rmc_sufficient_decrease_call_4(v0, rmc_scaled_tolerance(v2, v1));
+    v3 = rmc_halve_call_4(v0, rmc_scaled_tolerance(v2, v1));
     return v3;
 }
-{{ qualifier }} inline bool rmc_above_floor(double v0, double v1, double v2) {
-    bool v3;
-    v3 = (fabs(v0) > (v2 * v1));
-    return v3;
-}
-{{ qualifier }} inline double rmc_sufficient_decrease_call_7(double v0, double v1) {
+{{ qualifier }} inline double rmc_halve_call_6(double v0, double v1) {
     double v2;
     v2 = (v0 / v1);
     return v2;
 }
 {{ qualifier }} inline double rmc_scaled_magnitude(double v0, double v1) {
     double v2;
-    v2 = rmc_sufficient_decrease_call_7(fabs(v0), rmc_valid_scale(v1));
+    v2 = rmc_halve_call_6(fabs(v0), rmc_valid_scale(v1));
     return v2;
 }
-{{ qualifier }} inline double rmc_sufficient_decrease_call_9(double v0, double v1) {
+{{ qualifier }} inline double rmc_halve_call_8(double v0, double v1) {
     double v2;
     v2 = (v0 * v1);
     return v2;
 }
 {{ qualifier }} inline double rmc_condition_entry(double v0, double v1, double v2) {
     double v3;
-    v3 = rmc_sufficient_decrease_call_7(rmc_sufficient_decrease_call_9(v0, rmc_valid_scale(v1)), rmc_valid_scale(v2));
+    v3 = rmc_halve_call_6(rmc_halve_call_8(v0, rmc_valid_scale(v1)), rmc_valid_scale(v2));
     return v3;
 }
 {{ qualifier }} inline double rmc_residual_entry(double v0, double v1) {
     double v2;
-    v2 = rmc_sufficient_decrease_call_7((-v0), v1);
+    v2 = rmc_halve_call_6((-v0), v1);
     return v2;
 }
 {{ qualifier }} inline double rmc_correction_entry(double v0, double v1) {
     double v2;
-    v2 = rmc_sufficient_decrease_call_9(v0, v1);
+    v2 = rmc_halve_call_8(v0, v1);
+    return v2;
+}
+{{ qualifier }} inline double rmc_halve(double v0) {
+    double v1;
+    v1 = (0x1.0000000000000p-1 * v0);
+    return v1;
+}
+{% endmacro %}
+{% macro newton_steps(qualifier="static") %}
+{{ qualifier }} inline bool rmc_above_floor(double v0, double v1, double v2) {
+    bool v3;
+    v3 = (fabs(v0) > (v2 * v1));
+    return v3;
+}
+{{ qualifier }} inline double rmc_newton_progress_call_1(double v0, double v1, double v2) {
+    double v3;
+    v3 = (v0 + (v1 * v2));
+    return v3;
+}
+{{ qualifier }} inline bool rmc_newton_progress_call_2(double v0) {
+    bool v1;
+    v1 = (fabs(v0) <= 0x1.fffffffffffffp1023);
+    return v1;
+}
+{{ qualifier }} inline void rmc_newton_trial(double v0, double v1, double v2, double *out0, bool *out1, bool *out2) {
+    double v3;
+    bool v4;
+    bool v5;
+    v3 = rmc_newton_progress_call_1(v0, v1, v2);
+    v4 = rmc_newton_progress_call_2(v3);
+    v5 = (v3 != v0);
+    *out0 = v3;
+    *out1 = v4;
+    *out2 = v5;
+}
+{{ qualifier }} inline void rmc_newton_progress(double v0, double v1, double v2, bool v3, bool *out0, bool *out1) {
+    bool v4;
+    bool v5;
+    v5 = (rmc_newton_progress_call_2(v1) && (v1 <= fabs(v2)));
+    v4 = (v5 || ((rmc_newton_progress_call_2(v1) && (!v3)) && (v1 < v0)));
+    *out0 = v4;
+    *out1 = v5;
+}
+{% endmacro %}
+{% macro block_search(qualifier="static") %}
+{{ qualifier }} inline double rmc_sufficient_decrease_call_0(double v0, double v1) {
+    double v2;
+    v2 = (v0 / v1);
     return v2;
 }
 {{ qualifier }} inline double rmc_bound_fraction(double v0, double v1, double v2, double v3, double v4) {
@@ -501,51 +551,27 @@
     v6 = {{ real_extremum_name("max") }}(fabs(v1), fabs(v3));
     v7 = (v4 * {{ real_extremum_name("max") }}(v6, 0x1.0000000000000p-1022));
     v8 = fabs(v2);
-    v5 = (((v4 > 0x0.0000000000000p-1022) && (v8 > v7)) ? {{ real_extremum_name("min") }}(v0, rmc_sufficient_decrease_call_7(v7, v8)) : v0);
+    v5 = (((v4 > 0x0.0000000000000p-1022) && (v8 > v7)) ? {{ real_extremum_name("min") }}(v0, rmc_sufficient_decrease_call_0(v7, v8)) : v0);
     return v5;
+}
+{{ qualifier }} inline bool rmc_sufficient_decrease_call_2(double v0) {
+    bool v1;
+    v1 = (fabs(v0) <= 0x1.fffffffffffffp1023);
+    return v1;
 }
 {{ qualifier }} inline double rmc_checked_fraction(double v0) {
     double v1;
-    v1 = ((rmc_sufficient_decrease_call_0(v0) && (v0 > 0x0.0000000000000p-1022)) ? {{ real_extremum_name("min") }}(v0, 0x1.0000000000000p0) : 0x1.0000000000000p0);
+    v1 = ((rmc_sufficient_decrease_call_2(v0) && (v0 > 0x0.0000000000000p-1022)) ? {{ real_extremum_name("min") }}(v0, 0x1.0000000000000p0) : 0x1.0000000000000p0);
     return v1;
 }
-{{ qualifier }} inline double rmc_halve(double v0) {
-    double v1;
-    v1 = (0x1.0000000000000p-1 * v0);
-    return v1;
-}
-{{ qualifier }} inline double rmc_sufficient_decrease_call_16(double v0, double v1, double v2) {
-    double v3;
-    v3 = (v0 + (v1 * v2));
-    return v3;
-}
-{{ qualifier }} inline void rmc_newton_trial(double v0, double v1, double v2, double *out0, bool *out1, bool *out2) {
-    double v3;
-    bool v4;
-    bool v5;
-    v3 = rmc_sufficient_decrease_call_16(v0, v1, v2);
-    v4 = rmc_sufficient_decrease_call_0(v3);
-    v5 = (v3 != v0);
-    *out0 = v3;
-    *out1 = v4;
-    *out2 = v5;
-}
-{{ qualifier }} inline void rmc_newton_progress(double v0, double v1, double v2, bool v3, bool *out0, bool *out1) {
-    bool v4;
-    bool v5;
-    v5 = (rmc_sufficient_decrease_call_0(v1) && (v1 <= fabs(v2)));
-    v4 = (v5 || ((rmc_sufficient_decrease_call_0(v1) && (!v3)) && (v1 < v0)));
-    *out0 = v4;
-    *out1 = v5;
-}
-{{ qualifier }} inline double rmc_sufficient_decrease_call_19(double v0, double v1, double v2) {
+{{ qualifier }} inline double rmc_sufficient_decrease_call_4(double v0, double v1, double v2) {
     double v3;
     v3 = (v0 - (v1 * v2));
     return v3;
 }
 {{ qualifier }} inline bool rmc_sufficient_decrease(double v0, double v1, double v2, double v3) {
     bool v4;
-    v4 = (rmc_sufficient_decrease_call_0(v0) && (v1 <= (rmc_sufficient_decrease_call_19(0x1.0000000000000p0, v3, v2) * v0)));
+    v4 = (rmc_sufficient_decrease_call_2(v0) && (v1 <= (rmc_sufficient_decrease_call_4(0x1.0000000000000p0, v3, v2) * v0)));
     return v4;
 }
 {% endmacro %}

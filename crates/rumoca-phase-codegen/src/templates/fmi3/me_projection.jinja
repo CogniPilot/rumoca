@@ -581,6 +581,15 @@ typedef struct { size_t n; double* scaled; double* lu; size_t* ipiv; const doubl
 }
 {%- endmacro %}
 
+{# Both block and state-manifold projection can own a Newton solve in the same unit. #}
+{%- macro newton_steps(q) %}
+{%- import "fmi-step-math.jinja" as math %}
+#ifndef RMC_NEWTON_STEPS
+#define RMC_NEWTON_STEPS
+{{ math.newton_steps(q) }}
+#endif
+{%- endmacro %}
+
 {%- macro projection_kernel(me, device=false) %}{%- set q = device_qualifier(device) %}
 {%- if me.kernel %}
 #define RMC_TOL {{ me.policy.tolerance }}
@@ -604,6 +613,9 @@ typedef struct { size_t n; double* scaled; double* lu; size_t* ipiv; const doubl
     return rmc_max(rmc_valid_scale(rmc_variable_scale[index]), magnitude);
 }
 {%- if me.blocks|length > 0 %}
+{%- import "fmi-step-math.jinja" as math %}
+{{ newton_steps(q) }}
+{{ math.block_search(q) }}
 /* The kernel reads a block through its descriptor (`rmc_block`): scalar
    fields in place (RMC_BS) and pool ranges as `rmc_pool` plus the offset
    (RMC_BP). The descriptor carries its own index (`id`, the block's fallback
@@ -2271,6 +2283,7 @@ RMC_COLD {{ q }} int rmc_plan_converged(ModelInstance* m, const size_t* entries,
     model holds `mf.work`), and a smaller arena fails the build. -#}
 {%- macro manifold_kernel(mf, device=false) %}{%- set q = device_qualifier(device) %}{%- set api = device_qualifier(device, true) %}
 {%- if mf.blocks|length > 0 %}
+{{ newton_steps(q) }}
 #define RMC_MF_ROWS {{ mf.rows }}
 #define RMC_MF_STATES {{ mf.state_count }}
 #define RMC_MF_ITERS {{ mf.max_iters }}
