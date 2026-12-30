@@ -1,4 +1,5 @@
 use super::*;
+use rumoca_msl_quality::standalone;
 use std::collections::HashSet;
 mod streaming_workers;
 
@@ -12,6 +13,8 @@ use streaming_workers::*;
 
 #[cfg(test)]
 mod partial_classification_tests;
+#[cfg(test)]
+mod tests;
 
 /// Run full MSL compile pipeline using Session for parallel compilation.
 ///
@@ -152,24 +155,51 @@ pub(super) fn log_simulation_run_configuration(run_simulation: bool) {
     }
 }
 
-pub(super) struct CompileSelection {
-    compile_scope_count: usize,
+struct CompileSelection {
     compile_names: Vec<String>,
+    sim_names: Vec<String>,
+    classification: BTreeMap<String, bool>,
 }
 
-pub(super) fn select_compile_models_for_run(
-    source_root: &CompiledSourceRoot,
-    model_names: &[String],
-    run_simulation: bool,
-) -> CompileSelection {
-    let compile_scope_names =
-        select_compile_targets_for_focused_simulation(source_root, model_names, run_simulation)
-            .unwrap_or_else(|| model_names.to_vec());
-    let compile_scope_count = compile_scope_names.len();
-    CompileSelection {
-        compile_scope_count,
-        compile_names: compile_scope_names,
+fn select_compile_models_for_run(
+    tree: &rumoca_ir_ast::ClassTree,
+    mut names: Vec<String>,
+    simulate: bool,
+    limit: Option<usize>,
+    shard: Option<(usize, usize)>,
+) -> Result<CompileSelection, String> {
+    let mut classification = source_partial_classification(tree, &names)?;
+    let partials = classification
+        .iter()
+        .filter(|(_, partial)| **partial)
+        .map(|(name, _)| name.clone())
+        .collect();
+    let targets = standalone::select(MSL_VERSION, names.iter().map(String::as_str), &partials)
+        .map_err(|error| error.to_string())?;
+    if let Some(limit) = limit {
+        if simulate {
+            names = targets.model_names;
+        }
+        names.truncate(limit);
     }
+    if let Some((index, count)) = shard {
+        apply_shard_stripe(&mut names, index, count, "Compile");
+    }
+    if names.is_empty() {
+        return Err("no classes matched the requested MSL selection".into());
+    }
+    let selected = names.iter().collect::<BTreeSet<_>>();
+    classification.retain(|name, _| selected.contains(name));
+    let sim_names = names
+        .iter()
+        .filter(|name| simulate && !targets.exclusions.contains_key(*name))
+        .cloned()
+        .collect();
+    Ok(CompileSelection {
+        compile_names: names,
+        sim_names,
+        classification,
+    })
 }
 
 fn source_partial_classification(
@@ -1178,21 +1208,26 @@ pub(super) fn run_msl_test(run_simulation: bool) -> MslSummary {
         class_type_counts,
     } = prepared;
     let total_models = model_names.len();
-    println!("Found {} simulatable models in MSL", total_models);
+    println!("Discovered {} model classes in MSL", total_models);
     log_simulation_run_configuration(run_simulation);
 
-    let selection = select_compile_models_for_run(&source_root, &model_names, run_simulation);
+    let (ordered, focused) = ordered_compile_candidates(&source_root, &model_names);
     drop(model_names);
+    let selection = select_compile_models_for_run(
+        source_root.tree(),
+        ordered,
+        run_simulation,
+        sim_subset_limit(),
+        sim_shard(),
+    )
+    .unwrap_or_else(|error| panic!("invalid MSL selection: {error}"));
     let compile_count = selection.compile_names.len();
     log_compile_scope(compile_count);
 
-    let setup = begin_chunked_render_sim_setup(&selection.compile_names, run_simulation);
+    let setup = begin_chunked_render_sim_setup(selection.sim_names, focused, run_simulation);
     let context = setup.context(run_simulation);
     let simulation_threads = simulation_threads_for_run(run_simulation);
 
-    let partial_classification =
-        source_partial_classification(source_root.tree(), &selection.compile_names)
-            .unwrap_or_else(|error| panic!("invalid source partial classification: {error}"));
     let mut chunked_output = run_chunked_compile_and_render(
         &source_root,
         &msl_dir,
@@ -1201,8 +1236,11 @@ pub(super) fn run_msl_test(run_simulation: bool) -> MslSummary {
         &context,
         simulation_threads,
     );
-    apply_source_partial_classification(&mut chunked_output.model_results, &partial_classification)
-        .unwrap_or_else(|error| panic!("invalid source partial classification: {error}"));
+    apply_source_partial_classification(
+        &mut chunked_output.model_results,
+        &selection.classification,
+    )
+    .unwrap_or_else(|error| panic!("invalid source partial classification: {error}"));
 
     timings.compile_seconds = chunked_output.compile_only_seconds;
     timings.render_and_write_seconds = chunked_output.render_and_write_seconds;
@@ -1225,7 +1263,7 @@ pub(super) fn run_msl_test(run_simulation: bool) -> MslSummary {
     let summary_inputs = MslSummaryInputs {
         total_mo_files: parsed.total_mo_files,
         parse_errors: parsed.parse_errors,
-        total_models: selection.compile_scope_count,
+        total_models: compile_count,
         class_type_counts: class_type_counts.into_iter().collect(),
     };
 
@@ -1237,9 +1275,6 @@ pub(super) fn run_msl_test(run_simulation: bool) -> MslSummary {
         core_start,
     )
 }
-
-#[cfg(test)]
-mod tests;
 
 /// Test compilation, balance, and simulation of the default MSL target set.
 ///

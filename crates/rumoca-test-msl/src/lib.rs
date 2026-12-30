@@ -8,7 +8,8 @@ pub mod msl_flamegraph;
 pub mod msl_tools;
 pub mod proc;
 pub mod resource_budget;
-pub mod standalone;
+#[cfg(test)]
+mod standalone_tests;
 pub mod web_assets;
 
 use std::path::PathBuf;

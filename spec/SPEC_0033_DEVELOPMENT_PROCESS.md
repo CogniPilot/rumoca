@@ -95,7 +95,7 @@ Failure classifications:
 | Tier | Cadence | Required evidence |
 |---|---|---|
 | 1 — focused + canary | Every capability change | Focused suites green, plus a canary delta in the working ledger |
-| 2 — cohort sweep | Every milestone, or nightly CI shards | One complete 566-model MSL/OMC sweep at a named commit |
+| 2 — cohort sweep | Every milestone, or nightly CI shards | One complete standalone MSL/OMC sweep at a named commit |
 
 | Rule | Owner/Where | Brief Justification |
 |---|---|---|
@@ -106,7 +106,9 @@ Failure classifications:
 | Replacing a canary member MUST record the rationale and replacement in the same review evidence | PR / verification record | Keeps the fixed list auditable |
 | Each non-simulation canary phase gets one 10-second attempt; `Sim` gets a 14-second parent watchdog around its 12-second solver budget | canary runs | One honest attempt per phase, no retry or default path |
 | A canary timeout, panic, unsupported operation, or non-finite result MUST be recorded as a failure | canary runs | Retries and fallbacks manufacture passes |
-| Tier 2 MUST cover the full 566-model set, either in one run or as CI shards merged by the fan-in job | CI / milestone | Cohort evidence without a serial CI long pole |
+| Tier 2 MUST compile the full root-example set, either in one run or as CI shards merged by the fan-in job | CI / milestone | Retains per-class compiler coverage |
+| Rumoca and OMC MUST use the same standalone roster for simulation and parity. Remove only source-declared partials and reviewed components requiring an enclosing model for the pinned MSL version, before simulation. Record each removal by name and reason | Tier 2 selection | Neither simulator’s outcomes can change membership |
+| A complete sweep MUST account for each standalone example exactly once, including failures and missing references | CI / milestone | Only the full standalone roster supplies the denominator |
 | Tier 2 is the sole source of cohort parity claims | reports, PRs, specs | One cohort number, one origin |
 | A parity claim MUST come from the OMC trace comparator's agreement bands; `sim_ok` alone is completion, never parity | reports, PRs, specs | A trace nobody compared can be plausibly wrong |
 | Initialization parity MUST use each trace's last row at the exact common start time; nearby positive-time rows remain trajectory behavior | trace comparator | Separates initialization from later events |

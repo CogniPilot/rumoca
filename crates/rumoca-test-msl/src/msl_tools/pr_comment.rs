@@ -96,19 +96,31 @@ fn render_quality_snapshot_summary(
     }
     let text = fs::read_to_string(&quality_path)
         .with_context(|| format!("failed to read {}", quality_path.display()))?;
-    let json: Value = serde_json::from_str(&text)
+    let mut json: Value = serde_json::from_str(&text)
         .with_context(|| format!("failed to parse {}", quality_path.display()))?;
     let baseline = load_quality_baseline(baseline_path)?;
 
+    let targets = standalone_summary::report_targets(&mut json)?;
     let run_scope = json_str(&json, "run_scope").unwrap_or("unknown");
     let msl_version = json_str(&json, "msl_version").unwrap_or("unknown");
     let omc_version = json_str(&json, "omc_version").unwrap_or("unknown");
-    let compile = quality_metric_cell(
-        &json,
-        baseline.as_ref(),
-        "compiled_models",
-        "simulatable_attempted",
-    );
+    let compile = if targets.is_some() {
+        quality_metric_cell(
+            &json,
+            baseline
+                .as_ref()
+                .filter(|base| base.get("compiled_examples").is_some()),
+            "compiled_examples",
+            "sim_target_models",
+        )
+    } else {
+        quality_metric_cell(
+            &json,
+            baseline.as_ref(),
+            "compiled_models",
+            "simulatable_attempted",
+        )
+    };
     let balance = quality_metric_cell(
         &json,
         baseline.as_ref(),
@@ -123,6 +135,9 @@ fn render_quality_snapshot_summary(
     );
     let simulation = quality_metric_cell(&json, baseline.as_ref(), "sim_ok", "sim_target_models");
     let mut delta_note = String::new();
+    if targets.is_some() {
+        delta_note.push_str("\n_Compile and Simulated cover standalone examples. Balance checks cover all eligible classes._\n");
+    }
     if let Some(baseline) = baseline.as_ref() {
         delta_note.push_str(
             "\n_Deltas compare numerator/denominator against the resolved MSL quality baseline._\n",
@@ -133,7 +148,7 @@ fn render_quality_snapshot_summary(
         }
     }
 
-    let outcomes = render_outcomes_section(results_dir, &json)?;
+    let outcomes = render_outcomes_section(results_dir, &json, targets.as_ref())?;
     let ci_gate_metrics = render_ci_gate_metrics_table(&json, baseline.as_ref());
 
     Ok(Some(format!(
@@ -155,9 +170,10 @@ fn load_quality_baseline(path: Option<&Path>) -> Result<Option<Value>> {
     }
     let text =
         fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
-    serde_json::from_str(&text)
-        .map(Some)
-        .with_context(|| format!("failed to parse {}", path.display()))
+    let mut value = serde_json::from_str(&text)
+        .with_context(|| format!("failed to parse {}", path.display()))?;
+    standalone_summary::report_targets(&mut value)?;
+    Ok(Some(value))
 }
 
 fn quality_metric_cell(
@@ -183,7 +199,7 @@ fn quality_metric_cell(
 fn render_ci_gate_metrics_table(json: &Value, baseline: Option<&Value>) -> String {
     let mut out = String::from(
         "#### CI Gate Snapshot\n\n\
-         _These are the baseline-relative MSL stats checked by CI; IC progress is contextual unless simulation successes regress, and speed metrics are informational only._\n\n\
+         _Compiler coverage includes all classes. Changes are counts of models. IC progress is contextual unless simulation successes regress._\n\n\
          | Gate area | Current (Δ vs baseline) |\n\
          |---|---:|\n",
     );
@@ -199,14 +215,39 @@ fn render_ci_gate_metrics_table(json: &Value, baseline: Option<&Value>) -> Strin
     out
 }
 
+const COMPILER_FLOORS: [(&str, &str); 4] = [
+    ("Parse", "parse_models"),
+    ("Flatten", "flatten_models"),
+    ("DAE/compile", "compiled_models"),
+    ("Solve-IR", "solve_models"),
+];
+
+fn compiler_coverage(snapshot: &Value, key: &str) -> String {
+    let Some(total) = json_u64(snapshot, "simulatable_attempted").filter(|n| *n > 0) else {
+        return "n/a".into();
+    };
+    json_u64(snapshot, key).map_or_else(
+        || "n/a".into(),
+        |count| format!("{:.2}%", 100.0 * count as f64 / total as f64),
+    )
+}
+
+fn compiler_delta(json: &Value, baseline: &Value, key: &str) -> String {
+    match (json_u64(json, key), json_u64(baseline, key)) {
+        (Some(now), Some(before)) => signed_delta(now, before),
+        _ => "n/a".into(),
+    }
+}
+
 fn compact_structural_gate_row(json: &Value, baseline: Option<&Value>) -> String {
-    let keys = [
-        ("parse", "parse_models"),
-        ("flat", "flatten_models"),
-        ("DAE", "compiled_models"),
-        ("solve", "solve_models"),
-    ];
-    compact_gate_row("Structural floors", json, baseline, &keys, None)
+    let cells = COMPILER_FLOORS.map(|(label, key)| {
+        let rate = compiler_coverage(json, key);
+        let delta = baseline
+            .map(|base| format!(" ({})", compiler_delta(json, base, key)))
+            .unwrap_or_default();
+        format!("{label} {rate}{delta}")
+    });
+    format!("| Compiler coverage | {} |\n", cells.join(", "))
 }
 
 fn compact_balance_gate_row(json: &Value, baseline: Option<&Value>) -> String {
@@ -315,38 +356,21 @@ fn render_ci_gate_detail_table(json: &Value, baseline: Option<&Value>) -> String
         "| CI gate metric | Current | Baseline | Δ |\n\
          |---|---:|---:|---:|\n",
     );
-    push_gate_count_row(
-        &mut out,
-        "Parse floor",
-        json,
-        baseline,
-        "parse_models",
-        Some("simulatable_attempted"),
-    );
-    push_gate_count_row(
-        &mut out,
-        "Flatten floor",
-        json,
-        baseline,
-        "flatten_models",
-        Some("simulatable_attempted"),
-    );
-    push_gate_count_row(
-        &mut out,
-        "DAE/compile floor",
-        json,
-        baseline,
-        "compiled_models",
-        Some("simulatable_attempted"),
-    );
-    push_gate_count_row(
-        &mut out,
-        "Solve-IR floor",
-        json,
-        baseline,
-        "solve_models",
-        Some("simulatable_attempted"),
-    );
+    for (label, key) in COMPILER_FLOORS {
+        let current = compiler_coverage(json, key);
+        let (before, delta) = baseline.map_or_else(
+            || ("n/a".into(), "n/a".into()),
+            |base| {
+                (
+                    compiler_coverage(base, key),
+                    compiler_delta(json, base, key),
+                )
+            },
+        );
+        out.push_str(&format!(
+            "| {label} floor | {current} | {before} | {delta} |\n"
+        ));
+    }
     push_gate_count_row(
         &mut out,
         "Balance floor",
@@ -749,14 +773,14 @@ mod tests {
         ));
         assert!(rendered.contains("#### CI Gate Snapshot"));
         assert!(rendered.contains(
-            "| Structural floors | parse 10 (0), flat 9 (+1), DAE 10 (+2), solve 7 (+1) |"
+            "| Compiler coverage | Parse 100.00% (0), Flatten 90.00% (+1), DAE/compile 100.00% (+2), Solve-IR 70.00% (+1) |"
         ));
         assert!(rendered.contains(
             "| Trace floors | acceptable 6/10 (+2), no-severe 6/10 (+2), compared 7 (+1) |"
         ));
         assert!(rendered.contains("<summary><strong>CI gate details</strong></summary>"));
-        assert!(rendered.contains("| Flatten floor | 9/10 | 8/10 | +1 |"));
-        assert!(rendered.contains("| Solve-IR floor | 7/10 | 6/10 | +1 |"));
+        assert!(rendered.contains("| Flatten floor | 90.00% | 80.00% | +1 |"));
+        assert!(rendered.contains("| Solve-IR floor | 70.00% | 60.00% | +1 |"));
         assert!(rendered.contains("IC progress is contextual unless simulation successes regress"));
         assert!(rendered.contains("| IC progress | 6/10 | 5/10 | +1 |"));
         assert!(rendered.contains("| Trace acceptable floor | 6/10 | 4/10 | +2 |"));
@@ -968,7 +992,7 @@ mod tests {
 
     /// Write the CI run 37351012778 fixture (PR 378) as a results directory:
     /// its quality snapshot and a band table with its rows' counts.
-    fn write_ci_run_fixture(results: &Path) {
+    fn write_ci_run_fixture(results: &Path) -> Value {
         use crate::msl_tools::band_table::{
             BandTable, BandTableMeta, BandTableRunScope, BandTableSource,
         };
@@ -1016,6 +1040,7 @@ mod tests {
             serde_json::to_string(&table).expect("serialize table"),
         )
         .expect("write band table");
+        fixture["quality"].clone()
     }
 
     /// The headline names completed simulations as `Simulated`, puts compiled
@@ -1026,7 +1051,9 @@ mod tests {
     fn pr_comment_splits_ci_run_completions_into_verified_excepted_and_unclassified() {
         let temp = tempfile::tempdir().expect("tempdir");
         let results = temp.path();
-        write_ci_run_fixture(results);
+        let quality = write_ci_run_fixture(results);
+        let classes = &quality["simulatable_attempted"];
+        let targets = &quality["sim_target_models"];
 
         let rendered = render_pr_comment(results, None).expect("render comment");
         assert!(
@@ -1035,17 +1062,20 @@ mod tests {
             )
         );
         assert!(
-            rendered.contains(
-                "| `full` | `v4.1.0` | `a96aa1a-cmake` | 439/566 | 426/426 | 426/426 | 359/566 |"
-            ),
+            rendered.contains(&format!(
+                "| `full` | `v4.1.0` | `a96aa1a-cmake` | 439/{classes} | 426/426 | 426/426 | 359/{targets} |"
+            )),
             "{rendered}"
         );
         for line in [
-            "| Simulated: ran to completion | 359/566 |",
+            &format!("| Simulated: ran to completion | 359/{targets} |"),
             "| Verified: strict-high trace parity with OMC | 299 |",
             "| Excepted: typed trace exception (reference_failure 30, model_issue 7, comparator_limitation 22) | 59 |",
             "| Unclassified: soundness roster below, target 0 | 1 |",
-            "| Compiled without a completed run, including diagnostic targets | 80 |",
+            &format!(
+                "| Targets without a completed run | {} |",
+                targets.as_u64().unwrap() - 359
+            ),
             "_Verified + excepted + unclassified = simulated (299 + 59 + 1 = 359)._",
             "- `Modelica.Clocked.Examples.Elementary.ClockSignals.LogicalSample`: absent (reference_missing",
         ] {

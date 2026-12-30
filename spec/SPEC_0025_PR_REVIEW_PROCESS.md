@@ -72,7 +72,7 @@ fn flatten_if_equation(...) { ... }
 | Describe the behavior or regression covered | Prove behavior |
 | State commands NOT run and why | Disclose gaps |
 | Report Tier 1 evidence — focused suites plus the fixed 20-model canary delta — for every capability change | Tier 1 is the per-change done-criterion (SPEC_0033 §6a) |
-| Quote cohort parity only from a complete Tier 2 566-model sweep, naming its commit | Partial, sharded, focused, and stale runs are not cohort evidence |
+| Quote cohort parity only from a complete Tier 2 sweep of the standalone roster, naming its commit | Partial, sharded, focused, and stale runs are not cohort evidence |
 
 Run every command below under `CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4`
 (SPEC_0033 §6a).

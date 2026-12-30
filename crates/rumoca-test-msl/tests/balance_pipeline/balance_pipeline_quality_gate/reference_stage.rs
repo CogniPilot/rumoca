@@ -8,7 +8,7 @@
 use super::*;
 
 fn load_sim_parity_targets() -> io::Result<(PathBuf, Vec<String>)> {
-    let sim_targets_path = msl_parity_targets_path();
+    let sim_targets_path = msl_results_dir().join(GENERATED_SIM_TARGETS_FILE_REL);
     let sim_targets = load_target_model_names(&sim_targets_path).map_err(|error| {
         io::Error::other(format!(
             "failed to load parity targets '{}': {}",
@@ -208,6 +208,11 @@ fn run_msl_parity_reference_stage(summary: &MslSummary) -> io::Result<()> {
     let force_refresh = force_omc_parity_refresh_enabled();
 
     let (sim_targets_path, sim_targets) = load_sim_parity_targets()?;
+    if sim_targets != summary.sim_target_models {
+        return Err(io::Error::other(
+            "OMC targets differ from the current simulation selection",
+        ));
+    }
     let omc_version = current_omc_version()
         .map_err(|error| io::Error::other(format!("{OMC_UNAVAILABLE_PREFIX} {error}")))?;
     let context = ParityStepContext {

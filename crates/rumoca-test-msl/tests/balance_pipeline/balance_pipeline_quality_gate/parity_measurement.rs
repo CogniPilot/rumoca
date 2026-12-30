@@ -8,7 +8,7 @@
 //! `Option<MslParityGateInput>`: `None` meant "no comparator output", and every
 //! consumer silently defaulted — the trace gate printed nothing, the ratchet
 //! skipped its trace reasons, and the run's only surviving number was `sim_ok`.
-//! That is exactly how the `results-wave3` sweep published `sim_ok 49/566` with
+//! That is exactly how the `results-wave3` sweep reported 49 completions with
 //! no comparison behind it.
 //!
 //! [`MslParityMeasurement`] makes the absent state *unrepresentable without a
@@ -807,7 +807,7 @@ mod tests {
             MslParityMeasurement::unmeasured(MslParityUnmeasuredReason::OmcUnavailable {
                 detail: "No such file or directory (os error 2)".to_string(),
             });
-        let line = measurement.summary_line(566);
+        let line = measurement.summary_line(100);
         assert!(
             line.contains(PARITY_UNMEASURED_HEADLINE),
             "unmeasured summary must carry the fixed headline, got: {line}"
@@ -842,8 +842,8 @@ mod tests {
             Some("OpenModelica 1.25.0"),
             Some(stats_with(48, 38)),
         ));
-        let line = measurement.summary_line(566);
-        assert!(line.contains("strict-high 38/566"), "got: {line}");
+        let line = measurement.summary_line(100);
+        assert!(line.contains("strict-high 38/100"), "got: {line}");
         assert!(line.contains("models_compared 48"), "got: {line}");
     }
 
@@ -852,7 +852,7 @@ mod tests {
         let stage = MslParityStageOutcome::DidNotRun(MslParityUnmeasuredReason::OmcUnavailable {
             detail: "omc not found".to_string(),
         });
-        let measurement = measure_msl_parity(&stage, 566);
+        let measurement = measure_msl_parity(&stage, 100);
         assert_eq!(
             measurement.unmeasured_reason(),
             Some(&MslParityUnmeasuredReason::OmcUnavailable {
@@ -934,7 +934,7 @@ mod tests {
             gate_input_with(Some("OpenModelica 1.25.0"), Some(stats)),
             cohort,
         )
-        .summary_line(566);
+        .summary_line(100);
 
         assert!(
             line.contains("cohort: entered 0, left 0, band-changed 0"),
@@ -948,7 +948,7 @@ mod tests {
             Some("OpenModelica 1.25.0"),
             Some(stats_with(48, 38)),
         ))
-        .summary_line(566);
+        .summary_line(100);
 
         assert!(
             line.contains("no previous band table to diff against"),
@@ -1041,7 +1041,7 @@ mod tests {
             gate_input_with(Some("OpenModelica 1.25.0"), Some(stats.clone())),
             cohort_for(&stats),
         )
-        .summary_line(566);
+        .summary_line(100);
 
         assert!(line.contains("models_compared 48"), "got: {line}");
         assert!(line.contains("skipped "), "got: {line}");
@@ -1066,7 +1066,7 @@ mod tests {
             gate_input_with(Some("OpenModelica 1.25.0"), Some(stats)),
             cohort,
         )
-        .summary_line(566);
+        .summary_line(100);
 
         assert!(
             line.contains("focused run declined to displace the cohort table"),

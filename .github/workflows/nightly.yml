@@ -1,7 +1,7 @@
 name: Nightly
 
 # Long-budget lanes that must not sit on the PR critical path:
-#   * the full MSL/OMC root-example sweep (566 models), built once and fanned
+#   * the full MSL/OMC standalone example sweep, built once and fanned
 #     out over N shards before one merged quality reading (`msl-sweep-*`);
 #   * the event/friction cohort, which needs minutes-per-model budgets rather
 #     than the 10s PR budget (these models time out, they do not fail);
@@ -44,7 +44,7 @@ permissions:
 
 jobs:
   # ==========================================================================
-  # Full MSL/OMC root-example sweep (566 models), sharded.
+  # Full MSL/OMC standalone example sweep, sharded.
   #
   # `msl-sweep-build` builds the harness ONCE (Nix `.#msl-artifacts`: the
   # `msl_tests` libtest binary plus `rumoca-worker`, `rumoca-sim-worker` and
@@ -809,9 +809,9 @@ jobs:
               jq -r '
                 "| metric | value |",
                 "|---|---|",
-                "| models discovered | \(.total_models) |",
-                "| compiled | \(.compiled_models) |",
-                "| balanced | \(.balanced_models) |",
+                "| standalone targets | \(.sim_target_models | length) |",
+                "| compiled classes (all) | \(.compiled_models) |",
+                "| balanced classes (all) | \(.balanced_models) |",
                 "| sim attempted | \(.sim_attempted) |",
                 "| sim_ok (completion, not parity) | \(.sim_ok) |"
               ' "$results"
@@ -871,7 +871,6 @@ jobs:
           name: msl-sweep-reports
           path: |
             target/msl/results/msl_quality_current.json
-            target/msl/results/msl_parity_targets.json
             target/msl/results/msl_simulation_targets.json
             target/msl/results/omc_simulation_reference.json
             target/msl/results/sim_trace_comparison.json

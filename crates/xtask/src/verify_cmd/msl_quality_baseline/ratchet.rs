@@ -3,6 +3,11 @@
 //! regresses none. CI publishes the release asset from its decision. The
 //! cohort-relative metrics are compared by [`super::cohort`].
 
+mod per_model;
+
+use per_model::AccuracyInput;
+#[cfg(test)]
+mod tests;
 use super::cohort::{
     CohortEvidence, CohortSnapshot, cohort_comparison, to_exponential_6, validate_runtime_ratios,
 };
@@ -331,7 +336,11 @@ pub(crate) fn ratchet_decision_with(
     let schema_version = integer_at(checked_in, &["quality_gate_version"], "checked-in baseline")?;
     ensure_promotable_snapshot(current, schema_version, "current snapshot")?;
     ensure_same_context(current, baseline, &["simulatable_attempted"])?;
-    ensure_same_context(current, baseline, &["sim_target_models"])?;
+    if current.get("standalone_exclusions").is_some() {
+        rumoca_msl_quality::standalone::check_snapshot_rosters(current, baseline)?;
+    } else {
+        ensure_same_context(current, baseline, &["sim_target_models"])?;
+    }
     let crossed = crossed_reference_boundaries(current, baseline, checked_in)?;
     let current_omc = non_empty_string_at(current, &["omc_version"], "current snapshot")?;
     let baseline_omc = non_empty_string_at(baseline, &["omc_version"], "baseline snapshot")?;
@@ -1002,12 +1011,6 @@ fn value_at<'a>(snapshot: &'a Value, path: &[&str]) -> Result<&'a Value> {
     }
     Ok(value)
 }
-
-mod per_model;
-
-use per_model::AccuracyInput;
-#[cfg(test)]
-mod tests;
 
 /// A reviewed boundary row that names its kind names a typed exception kind.
 /// A `reference_defect` row also carries its suspected OpenModelica bug as a

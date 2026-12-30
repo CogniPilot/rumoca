@@ -185,11 +185,11 @@ function modelMap(results) {
 // Match balance_pipeline_reporting.rs and process_success_result's balance
 // cohort: only successfully compiled, non-partial classes count as balanced.
 // Simulation completion is never a claim of trace parity/certification.
-function stages(row) {
+function stages(row, simulationTarget = true) {
   const phase = row.phase_reached;
   const balanceEligible = phase === 'Success' && row.is_partial !== true;
-  const solve = row.ir_solve_file != null || row.ir_solve_seconds != null
-    || ['SimBuild', 'IC', 'Sim'].includes(row.timeout_phase);
+  const solve = simulationTarget && (row.ir_solve_file != null || row.ir_solve_seconds != null
+    || ['SimBuild', 'IC', 'Sim'].includes(row.timeout_phase));
   const ic = solve && (row.ic_status === 'ic_ok' || row.timeout_phase === 'Sim');
   return { Flattened: ['ToDae', 'Success'].includes(phase), Compiled: phase === 'Success',
     Balanced: balanceEligible && row.is_balanced === true,
@@ -239,6 +239,48 @@ function excused(stageDrops, model, row, stage) {
   return entry !== undefined && row?.timeout_phase === entry.phase && KILL_LOSSES[entry.phase].includes(stage);
 }
 
+// Check the recorded partition against the same source evidence as the Rust
+// selector. Previous main artifacts sent the entire compiler census to OMC.
+function standaloneRoster({ quality, results }, classes) {
+  const source = new URL('../../crates/rumoca-msl-quality/msl_component_examples.json', import.meta.url);
+  const manifest = JSON.parse(fs.readFileSync(source, 'utf8'));
+  const reviewed = new Map(manifest.msl_version === quality.msl_version
+    ? manifest.components.map(entry => [entry.model, entry]) : []);
+  const excluded = {}, targets = new Set();
+  for (const [name, row] of classes) {
+    if (row.is_partial === true) excluded[name] = { reason: 'partial' };
+    else if (reviewed.has(name)) {
+      const { requires, example } = reviewed.get(name);
+      excluded[name] = { reason: 'requires_enclosing_model', requires, example };
+    } else {
+      targets.add(name);
+      continue;
+    }
+    assert.notEqual(row.sim_status, 'sim_ok', 'compiler-only class completed simulation: ' + name);
+  }
+  const legacy = quality.standalone_exclusions === undefined;
+  if (!legacy) assert.deepEqual(quality.standalone_exclusions, excluded, 'incorrect standalone exclusions');
+  const recorded = results.sim_target_models;
+  assert.ok(Array.isArray(recorded) && recorded.length === quality.sim_target_models,
+    'incomparable main baseline context: sim_target_models');
+  const expected = legacy ? new Set(classes.keys()) : targets;
+  assert.equal(recorded.length, expected.size, 'incomplete simulation roster');
+  assert.deepEqual(new Set(recorded), expected, 'incorrect simulation roster');
+  return targets;
+}
+
+function comparisonTargets(baseline, current, previous, next) {
+  if (current.quality.standalone_exclusions === undefined) {
+    assert.equal(baseline.quality.standalone_exclusions, undefined, 'missing standalone roster evidence');
+    assert.equal(current.quality.sim_target_models, baseline.quality.sim_target_models,
+      'incomparable main baseline context: sim_target_models');
+    return null;
+  }
+  const targets = standaloneRoster(current, next);
+  assert.deepEqual(standaloneRoster(baseline, previous), targets, 'standalone targets changed');
+  return targets;
+}
+
 // A change that raises the quality gate version is still compared model by
 // model: the stage memberships read only each model's own outcome (phase,
 // balance, initial conditions, sim_status), which no gate version changes. The
@@ -246,18 +288,20 @@ function excused(stageDrops, model, row, stage) {
 // library, reference or target set, cannot be compared.
 export function compareModels(baseline, current, stageDrops = {}) {
   const previous = modelMap(baseline.results), next = modelMap(current.results);
-  for (const key of ['msl_version', 'omc_version', 'sim_target_models']) {
+  for (const key of ['msl_version', 'omc_version']) {
     assert.deepEqual(current.quality[key], baseline.quality[key], 'incomparable main baseline context: ' + key);
   }
+  const targets = comparisonTargets(baseline, current, previous, next);
+  const measuredStages = row => stages(row, !targets || targets.has(row.model_name));
   const mainVersion = baseline.quality.quality_gate_version, version = current.quality.quality_gate_version;
   assert.ok(Number.isInteger(version) && version >= mainVersion,
     'incomparable main baseline context: quality_gate_version ' + version + ' is below main\'s ' + mainVersion);
   const losses = [], reviewed = [], counts = {};
   for (const stage of Object.keys(stages(previous.values().next().value))) counts[stage] = { main: 0, current: 0 };
-  for (const row of next.values()) for (const [stage, ok] of Object.entries(stages(row))) counts[stage].current += Number(ok);
+  for (const row of next.values()) for (const [stage, ok] of Object.entries(measuredStages(row))) counts[stage].current += Number(ok);
   for (const [model, row] of previous) {
-    const after = next.has(model) ? stages(next.get(model)) : {};
-    for (const [stage, ok] of Object.entries(stages(row))) {
+    const after = next.has(model) ? measuredStages(next.get(model)) : {};
+    for (const [stage, ok] of Object.entries(measuredStages(row))) {
       counts[stage].main += Number(ok);
       if (!ok || after[stage]) continue;
       const loss = { model, stage,

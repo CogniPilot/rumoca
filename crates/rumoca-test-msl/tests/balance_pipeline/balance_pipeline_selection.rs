@@ -706,7 +706,7 @@ pub(super) fn model_name_matches_any_pattern(
     }
 }
 
-pub(super) fn apply_sim_subset_filters(names: &mut Vec<String>, label: &str) -> bool {
+fn apply_sim_subset_filters(names: &mut Vec<String>, label: &str) -> bool {
     let baseline_count = names.len();
     let target_file_override = sim_targets_file_override();
     let target_scope = msl_target_scope();
@@ -726,7 +726,6 @@ pub(super) fn apply_sim_subset_filters(names: &mut Vec<String>, label: &str) -> 
     );
     let patterns = sim_subset_patterns();
     let exact_match = sim_subset_exact_match_enabled();
-    let limit = sim_subset_limit();
     let mut subset_requested = false;
 
     if let Some(path) = target_file.as_ref() {
@@ -784,67 +783,27 @@ pub(super) fn apply_sim_subset_filters(names: &mut Vec<String>, label: &str) -> 
         );
     }
 
-    if let Some(limit) = limit {
-        subset_requested = true;
-        if names.len() > limit {
-            names.truncate(limit);
-        }
-        println!(
-            "{} subset limit (--sim-limit={}) -> {} root examples",
-            label,
-            limit,
-            names.len()
-        );
-    }
-
-    subset_requested
+    subset_requested || sim_subset_limit().is_some()
 }
 
-/// Pre-select compile targets for focused simulation runs.
-///
-/// By default, compile/balance/simulation run on all discovered root
-/// `Modelica.*.Examples.*` models. Optional focused controls from the parity
-/// config (`--sim-targets-file`, `--sim-match`, `--sim-limit`) can narrow the
-/// scope for local debugging.
-pub(super) fn select_compile_targets_for_focused_simulation(
+/// Apply explicit name filters once. Numeric limits and shard assignment need
+/// the source classification, so they follow this deterministic ordering.
+pub(super) fn ordered_compile_candidates(
     source_root: &CompiledSourceRoot,
     model_names: &[String],
-    _run_simulation: bool,
-) -> Option<Vec<String>> {
-    let include_explicit_non_examples = sim_targets_file_override().is_some();
-    let mut names =
-        compile_target_candidates(source_root, model_names, include_explicit_non_examples);
-    let baseline_count = names.len();
+) -> (Vec<String>, bool) {
+    let mut names = compile_target_candidates(
+        source_root,
+        model_names,
+        sim_targets_file_override().is_some(),
+    );
     let subset_requested = apply_sim_subset_filters(&mut names, "Compile");
     if should_apply_prior_complexity_schedule(subset_requested)
         && !apply_prior_complexity_schedule(&mut names, "Compile")
     {
         apply_reachable_class_schedule(source_root, &mut names, "Compile");
     }
-
-    // Shard AFTER the slowest-first schedule so the round-robin stripe spreads
-    // the slow/timeout tail evenly across shards. Each shard computes the same
-    // deterministic (source-root-derived) order, so the stripes tile the set
-    // with no overlap or gap.
-    if let Some((shard_index, shard_count)) = sim_shard() {
-        apply_shard_stripe(&mut names, shard_index, shard_count, "Compile");
-    }
-
-    if names.is_empty() {
-        None
-    } else {
-        println!(
-            "Compile scope: {}/{} {}",
-            names.len(),
-            baseline_count,
-            if include_explicit_non_examples {
-                "explicit target candidates"
-            } else {
-                "root examples"
-            }
-        );
-        Some(names)
-    }
+    (names, subset_requested)
 }
 
 fn compile_target_candidates(
@@ -1330,12 +1289,11 @@ mod tests {
 
     #[test]
     fn prior_complexity_schedule_requires_enough_full_scope_coverage() {
-        assert!(!prior_complexity_coverage_is_usable(0, 566));
-        assert!(!prior_complexity_coverage_is_usable(1, 566));
-        assert!(!prior_complexity_coverage_is_usable(31, 566));
-        assert!(!prior_complexity_coverage_is_usable(32, 566));
-        assert!(!prior_complexity_coverage_is_usable(56, 566));
-        assert!(prior_complexity_coverage_is_usable(57, 566));
-        assert!(!prior_complexity_coverage_is_usable(57, 0));
+        assert!(!prior_complexity_coverage_is_usable(0, 100));
+        assert!(!prior_complexity_coverage_is_usable(31, 100));
+        assert!(prior_complexity_coverage_is_usable(32, 100));
+        assert!(!prior_complexity_coverage_is_usable(49, 500));
+        assert!(prior_complexity_coverage_is_usable(50, 500));
+        assert!(!prior_complexity_coverage_is_usable(50, 0));
     }
 }

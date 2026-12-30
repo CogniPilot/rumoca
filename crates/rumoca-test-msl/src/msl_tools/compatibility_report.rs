@@ -1,3 +1,4 @@
+use super::band_table::collect_cohort_roster;
 use super::common::{MslPaths, unix_timestamp_seconds, write_pretty_json};
 use anyhow::{Context, Result};
 use clap::Args as ClapArgs;
@@ -85,7 +86,7 @@ pub fn run(args: Args) -> Result<()> {
     let msl = read_json(&msl_file)?;
     let omc = read_json_if_present(&omc_file)?;
     let trace_models = load_trace_models(omc.as_ref());
-    let packages = build_package_stats(&msl, omc.as_ref(), &trace_models);
+    let packages = build_package_stats(&msl, omc.as_ref(), &trace_models)?;
     let top_trace_deviations =
         build_top_trace_deviations(&trace_models, &omc_flat_dir, &rumoca_flat_dir);
     let payload = json!({
@@ -127,7 +128,8 @@ fn build_package_stats(
     msl: &Value,
     omc: Option<&Value>,
     trace_models: &BTreeMap<String, Value>,
-) -> BTreeMap<String, PackageStats> {
+) -> Result<BTreeMap<String, PackageStats>> {
+    let targets = collect_cohort_roster(msl)?;
     let omc_models = omc.and_then(|payload| payload.get("models"));
     let mut packages = BTreeMap::new();
     for model in msl
@@ -139,6 +141,9 @@ fn build_package_stats(
         let Some(model_name) = model.get("model_name").and_then(Value::as_str) else {
             continue;
         };
+        if !targets.contains(model_name) {
+            continue;
+        }
         let package = package_key(model_name);
         let stats = packages
             .entry(package)
@@ -176,7 +181,7 @@ fn build_package_stats(
             }
         }
     }
-    packages
+    Ok(packages)
 }
 
 fn build_top_trace_deviations(
@@ -513,7 +518,11 @@ mod tests {
     #[test]
     fn compatibility_stats_aggregate_by_package() {
         let msl = json!({
+            "sim_target_models": [
+                "Modelica.Blocks.Examples.A", "Modelica.Blocks.Examples.B", "Modelica.Blocks.Examples.C"
+            ],
             "model_results": [
+                {"model_name": "Modelica.Blocks.Examples.Template", "phase_reached": "Success", "is_partial": true},
                 {
                     "model_name": "Modelica.Blocks.Examples.A",
                     "phase_reached": "Success",
@@ -542,7 +551,7 @@ mod tests {
         });
 
         let trace_models = BTreeMap::new();
-        let stats = build_package_stats(&msl, Some(&omc), &trace_models);
+        let stats = build_package_stats(&msl, Some(&omc), &trace_models).unwrap();
         let blocks = stats.get("Modelica.Blocks").expect("Modelica.Blocks");
 
         assert_eq!(blocks.models, 3);

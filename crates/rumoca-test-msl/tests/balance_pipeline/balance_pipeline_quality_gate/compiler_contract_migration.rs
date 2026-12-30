@@ -32,24 +32,36 @@ pub(super) struct MslCompilerContractStageCounts {
     pub(super) sim_ok: usize,
 }
 
+const CHECKED_DAE_COMPILED: usize = 228;
+const CHECKED_DAE_FAILURES: [(&str, usize); 5] = [
+    ("Flatten", 82),
+    ("Instantiate", 9),
+    ("Resolve", 25),
+    ("ToDae", 216),
+    ("Typecheck", 6),
+];
+
+/// The two historical migrations used the same complete compiler census.
+pub(super) fn reviewed_compiler_census_size() -> usize {
+    CHECKED_DAE_COMPILED
+        + CHECKED_DAE_FAILURES
+            .iter()
+            .map(|(_, count)| count)
+            .sum::<usize>()
+}
+
 pub(super) fn checked_dae_compiler_contract_migration() -> MslCompilerContractMigration {
     MslCompilerContractMigration {
         from_contract: "permissive-dae-v1".to_string(),
         to_contract: "checked-dae-v1".to_string(),
         evidence_git_commit: "3fc9a6cb9c60e1137eb6151f29cb87e9ad35064b".to_string(),
-        sim_target_models: 566,
+        sim_target_models: reviewed_compiler_census_size(),
         stage_counts_before: compiler_contract_stage_counts_before(),
         stage_counts_after: compiler_contract_stage_counts_after(),
-        phase_failure_counts_after: [
-            ("Flatten", 82),
-            ("Instantiate", 9),
-            ("Resolve", 25),
-            ("ToDae", 216),
-            ("Typecheck", 6),
-        ]
-        .into_iter()
-        .map(|(phase, count)| (phase.to_string(), count))
-        .collect(),
+        phase_failure_counts_after: CHECKED_DAE_FAILURES
+            .into_iter()
+            .map(|(phase, count)| (phase.to_string(), count))
+            .collect(),
         error_code_counts_after: [
             ("ED001", 24),
             ("ED008", 7),
@@ -86,7 +98,7 @@ pub(super) fn checked_dae_compiler_contract_migration() -> MslCompilerContractMi
 
 fn compiler_contract_stage_counts_before() -> MslCompilerContractStageCounts {
     MslCompilerContractStageCounts {
-        parse_models: 566,
+        parse_models: reviewed_compiler_census_size(),
         flatten_models: 555,
         dae_models: 545,
         compiled_models: 545,
@@ -107,10 +119,10 @@ fn compiler_contract_stage_counts_before() -> MslCompilerContractStageCounts {
 
 fn compiler_contract_stage_counts_after() -> MslCompilerContractStageCounts {
     MslCompilerContractStageCounts {
-        parse_models: 566,
+        parse_models: reviewed_compiler_census_size(),
         flatten_models: 444,
         dae_models: 228,
-        compiled_models: 228,
+        compiled_models: CHECKED_DAE_COMPILED,
         solve_models: 202,
         balanced_models: 217,
         unbalanced_models: 0,

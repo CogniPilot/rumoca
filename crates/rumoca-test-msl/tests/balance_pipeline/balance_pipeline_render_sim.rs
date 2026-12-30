@@ -25,20 +25,11 @@ pub(super) struct RenderSimSetup {
 }
 
 impl RenderSimSetup {
-    fn new_from_compile_scope(compile_scope_names: &[String], run_simulation: bool) -> Self {
-        let sim_target_names =
-            select_sim_target_names_from_compile_scope(compile_scope_names, run_simulation);
-        let sim_target_models = match sim_target_names.as_ref() {
-            Some(names) => names.clone(),
-            None => Vec::new(),
-        };
-        let sim_target_name_set = sim_target_models.iter().cloned().collect();
+    fn new(sim_target_models: Vec<String>, run_simulation: bool) -> Self {
         let total_sim_targets = sim_target_models.len();
+        let sim_target_names = run_simulation.then(|| sim_target_models.iter().cloned().collect());
         if run_simulation {
-            println!(
-                "Selected parity targets including diagnostics: {}",
-                total_sim_targets
-            );
+            println!("Selected standalone simulation targets: {total_sim_targets}");
         }
 
         Self {
@@ -49,11 +40,7 @@ impl RenderSimSetup {
             sim_timeout_live: AtomicUsize::new(0),
             sim_solver_fail_live: AtomicUsize::new(0),
             sim_balance_fail_live: AtomicUsize::new(0),
-            sim_target_names: if run_simulation {
-                Some(sim_target_name_set)
-            } else {
-                None
-            },
+            sim_target_names,
             sim_target_models,
             total_sim_targets,
         }
@@ -91,28 +78,11 @@ impl RenderSimSetup {
     }
 }
 
-fn select_sim_target_names_from_compile_scope(
-    compile_scope_names: &[String],
-    run_simulation: bool,
-) -> Option<Vec<String>> {
-    if !run_simulation {
-        return None;
-    }
-
-    let mut names: Vec<String> = compile_scope_names.to_vec();
-    let subset_requested = apply_sim_subset_filters(&mut names, "Simulation");
-    if !subset_requested {
-        apply_default_sim_set_mode_selection(&mut names);
-    }
-
-    Some(names)
-}
-
 fn apply_default_sim_set_mode_selection(names: &mut Vec<String>) {
     let mode = sim_set_mode();
     if mode == SimSetMode::Full {
         println!(
-            "Simulation set mode ({mode}): keeping all {} compile-scope models",
+            "Simulation set mode ({mode}): keeping all {} standalone examples",
             names.len()
         );
         return;
@@ -121,7 +91,7 @@ fn apply_default_sim_set_mode_selection(names: &mut Vec<String>) {
     let limit = sim_set_limit();
     if limit >= names.len() {
         println!(
-            "Simulation set mode ({mode}) selected {}/{} compile-scope models (sim_set_limit={})",
+            "Simulation set mode ({mode}) selected {}/{} standalone examples (sim_set_limit={})",
             names.len(),
             names.len(),
             limit
@@ -147,8 +117,12 @@ fn apply_lexical_mode_limit(names: &mut Vec<String>, mode: SimSetMode, limit: us
 }
 
 pub(super) fn begin_chunked_render_sim_setup(
-    compile_scope_names: &[String],
+    mut names: Vec<String>,
+    focused: bool,
     run_simulation: bool,
 ) -> RenderSimSetup {
-    RenderSimSetup::new_from_compile_scope(compile_scope_names, run_simulation)
+    if run_simulation && !focused {
+        apply_default_sim_set_mode_selection(&mut names);
+    }
+    RenderSimSetup::new(names, run_simulation)
 }
