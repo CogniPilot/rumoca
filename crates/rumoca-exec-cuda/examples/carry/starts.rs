@@ -23,6 +23,53 @@ pub(super) fn upload(pool: &mut Pool<'_>, data: &[f32]) -> Result<CUdeviceptr> {
     Ok(storage)
 }
 
+const CHANNELS: usize = 11;
+const LABEL_UNION: &str = "carry_label_union";
+
+fn label_union(labels: &[f32]) -> Result<u32> {
+    if labels.len() != FRAMES * CHANNELS {
+        return Err("expected the complete reference label table".into());
+    }
+    let mut mask = 0;
+    for (i, &flag) in labels.iter().enumerate() {
+        match flag {
+            0.0 => (),
+            1.0 => mask |= 1 << (i % CHANNELS),
+            _ => return Err(format!("invalid contact label at index {i}").into()),
+        }
+    }
+    Ok(mask)
+}
+
+// A fresh module starts unbound. Never change a library already bound to
+// graphs, and only permit legacy modules with their original G1 channels.
+fn needs_binding(current: Option<u32>, mask: u32) -> Result<bool> {
+    match current {
+        Some(u32::MAX) => Ok(true),
+        Some(bound) if bound == mask => Ok(false),
+        None if mask == 0x1ff => Ok(false),
+        _ => Err("carry task and reference contact masks differ, rebuild the task module".into()),
+    }
+}
+
+pub(super) fn upload_labels(
+    pool: &mut Pool<'_>,
+    task: CUmodule,
+    dir: &Path,
+) -> Result<CUdeviceptr> {
+    let labels = floats(dir, "labels.f32", FRAMES * CHANNELS)?;
+    let mask = label_union(&labels)?;
+    let driver = pool.driver();
+    if needs_binding(driver.optional_global_u32(task, LABEL_UNION)?, mask)? {
+        let (address, _) = driver.module_global(task, LABEL_UNION)?;
+        driver.copy_bytes_h2d(address, &mask.to_le_bytes())?;
+        if driver.optional_global_u32(task, LABEL_UNION)? != Some(mask) {
+            return Err("failed to bind carry contact labels".into());
+        }
+    }
+    upload(pool, &labels)
+}
+
 pub(super) fn launch(
     pool: &Pool<'_>,
     module: CUmodule,
@@ -256,6 +303,33 @@ pub(crate) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_include_the_final_frame_even_when_it_is_not_a_start() -> Result<()> {
+        let mut labels = vec![0.; FRAMES * CHANNELS];
+        labels[..6].fill(1.);
+        assert_eq!(label_union(&labels)?, 0x3f);
+        labels[(FRAMES - 1) * CHANNELS + 10] = 1.;
+        assert_eq!(label_union(&labels)?, 0x43f);
+        assert!(label_union(&labels[..(FRAMES - 1) * CHANNELS]).is_err());
+        for bad in [-1., 0.5, f32::NAN] {
+            labels[0] = bad;
+            assert!(label_union(&labels).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_g1_labels_can_reuse_a_legacy_nine_channel_task() -> Result<()> {
+        let mut labels = vec![0.; FRAMES * CHANNELS];
+        labels[..9].fill(1.);
+        assert!(!needs_binding(None, label_union(&labels)?)?);
+        assert!(needs_binding(None, 0x3f).is_err());
+        assert!(needs_binding(Some(u32::MAX), 0x3f)?);
+        assert!(!needs_binding(Some(0x3f), 0x3f)?);
+        assert!(needs_binding(Some(0x1ff), 0x3f).is_err());
+        Ok(())
+    }
 
     #[test]
     fn probe_holds_the_load_and_controls_but_advances_both_warm_starts() {

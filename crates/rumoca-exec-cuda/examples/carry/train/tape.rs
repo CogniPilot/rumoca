@@ -6,7 +6,10 @@ use super::{
     A, Args, Blas, CudaDriver, CudaGraph, H, Modules, Plan, Pool, Ptr, Result, Rng, Session, U,
     rollout::Rollout,
 };
-use crate::carry::{floats, starts::upload};
+use crate::carry::{
+    floats,
+    starts::{upload, upload_labels},
+};
 use crate::training_host;
 use std::fs;
 
@@ -237,8 +240,8 @@ impl Tape {
         }
         let mut table = |name, width: usize| upload(pool, &floats(&args.task, name, 657 * width)?);
         let motion = table("motion.f32", 84)?;
-        let labels = table("labels.f32", 11)?;
         let goals = table("goal.f32", 68)?;
+        let labels = upload_labels(pool, modules.task, &args.task)?;
         let links = pool.bytes(4 * 657 * 390)?;
         let scale = pool.bytes(4 * 29)?;
         let states = pool.rows(4 * layout.state_words() * (H + 1) as usize)?;

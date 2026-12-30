@@ -18,6 +18,7 @@ mod g1;
 mod g1_carry;
 mod g1_deployment;
 mod g1_hoi;
+pub(super) use g1_hoi::assess_carry;
 mod g1_ppo;
 mod g1_pullback;
 mod machine_code;
@@ -184,6 +185,8 @@ pub(crate) struct Args {
     pub(super) cudart_dir: PathBuf,
     #[arg(long, default_value = "nvcc")]
     pub(super) nvcc: PathBuf,
+    #[arg(long, default_value = "sm_86")]
+    pub(super) arch: String,
     #[arg(long)]
     pub(super) check: bool,
     /// Include the complete Rumoca and MSL trees even for standalone Newton stages.
@@ -278,7 +281,8 @@ fn digit_overlay(cccl: &Path, overlay: &Path, generated: &Path) -> Result<()> {
 fn nvcc(args: &Args, generated: &Path, overlay: Option<&Path>) -> Command {
     let mut command = Command::new(&args.nvcc);
     command
-        .args(["-arch=sm_86", "--std=c++17", "-O3"])
+        .arg(format!("-arch={}", args.arch))
+        .args(["--std=c++17", "-O3"])
         .arg("-I")
         .arg(generated);
     if let Some(overlay) = overlay {

@@ -225,12 +225,14 @@ model G1CarryTask "Contact labels, reset probes, rewards and observations for th
 
   function cost "Nominal tracking rewards, hazard penalty, total and termination"
     input Real x[84], links[30,13], previous[29], applied[29];
-    input Real ref[84], targetLinks[30,13], contact[22];
+    input Real ref[84], targetLinks[30,13], contact[33]
+      "Current contacts, reference labels, and channels present anywhere in the clip";
     output Real terms[14];
   protected
     Real anchor[3,3], desired[3,3], yaw, c, s, turn[3,3], center[3];
     Real root[3,3], targetRoot[3,3], pos, ori, lin, ang, limit, lower, upper, z, tilt, boxError;
     Real actualBox[3,3], targetBox[3,3], errorR[3,3], sine[3], angle;
+    Real weights[11];
     Integer j;
   algorithm
     anchor := rotation(links[16,4:7]);
@@ -275,7 +277,9 @@ model G1CarryTask "Contact labels, reset probes, rewards and observations for th
     terms[6] := 0.02*exp(-ang/14/3.14^2);
     terms[7] := -0.002*sum((applied-previous).^2.0);
     terms[8] := -0.04*limit;
-    terms[9] := 0.01*(1-sum((contact[1:9]-contact[12:20]).^2.0)/9);
+    // Hands and wrists are required even when absent from the reference motion.
+    weights := cat(1,ones(4),contact[27:33]);
+    terms[9] := 0.01*(1-sum(weights.*(contact[1:11]-contact[12:22]).^2.0)/sum(weights));
     terms[10] := 0.02*exp(-boxError/0.15^2);
     terms[11] := 0.005*(exp(-0.5*sum((actualBox-targetBox).^2.0)/0.16)+1-angle/3.141592653589793);
     terms[12] := -0.04*((max(z-0.08,0.0)/0.17)^2+(max(tilt-0.1,0.0)/0.7)^2);
@@ -412,7 +416,7 @@ model G1CarryTask "Contact labels, reset probes, rewards and observations for th
   output Real features[52];
   input Real seed[30,13]=zeros(30,13), direct[84]=zeros(84);
   output Real gradient[84];
-  input Real frame[84]=zeros(84), expected[30,13]=zeros(30,13), contact[22]=zeros(22);
+  input Real frame[84]=zeros(84), expected[30,13]=zeros(30,13), contact[33]=zeros(33);
   input Real previous[29]=zeros(29), applied[29]=zeros(29);
   output Real terms[14];
   input Real payload[7]=zeros(7);

@@ -109,6 +109,7 @@ extern "C" __global__ void carry_table(const CarryTape* tape) {
     void* out[]={tape->links+390*i};
     if (RMC_HOI_BODIES(in,out,nullptr)) atomicOr(tape->error,1u);
     if (i==0) {
+        if (!carry_labels_bound()) atomicOr(tape->error,1u);
         float scale=0.25f;
         const void* a[]={&scale};
         void* b[]={tape->scale};
@@ -357,11 +358,9 @@ extern "C" __global__ void carry_command(const CarryTape* p, unsigned n, const f
 
 __device__ int carry_reward(const CarryTape& d, const CarryView& view, unsigned f, const float* x,
                             const float* prev, const float* applied, float* terms) {
-    float contact[22];
-    for (int j=0;j<11;++j) {
-        contact[j]=view.gaps[j]<0.03f;
-        contact[11+j]=d.labels[11*f+j];
-    }
+    float contact[33];
+    for (int j=0;j<11;++j) contact[j]=view.gaps[j]<0.03f;
+    carry_contact_labels(contact,d.labels,f);
     const void* in[]={x,view.links,prev,applied,d.motion+84*f,d.links+390*f,contact};
     void* out[]={terms};
     return RMC_HOI_COST(in,out,nullptr);
@@ -465,12 +464,10 @@ extern "C" __global__ void carry_cost_pull(
     const float* links=x+97;
     const float* applied=d.commands[row].motor+29;
     auto& bar=result[row];
-    float dx[84], ds[390], contact[22], seed[14]={};
+    float dx[84], ds[390], contact[33], seed[14]={};
     seed[12]=-d.metrics[8*row+4]/n;
-    for (int j=0;j<11;++j) {
-        contact[j]=x[498+j]<0.03f;
-        contact[11+j]=d.labels[11*f+j];
-    }
+    for (int j=0;j<11;++j) contact[j]=x[498+j]<0.03f;
+    carry_contact_labels(contact,d.labels,f);
     const void* in[]={x,links,s.prev,applied,d.motion+84*f,d.links+390*f,contact,seed};
     void* out[]={nullptr,dx,ds,bar.previous,bar.motor,nullptr,nullptr,nullptr};
     int rc=RMC_HOI_COST_VJP_PRIVATE(in,out,nullptr);

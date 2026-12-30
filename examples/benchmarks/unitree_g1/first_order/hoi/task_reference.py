@@ -51,6 +51,14 @@ def distance_reference(env, obj, q, v, seed):
 
 
 def record(run, directory):
+    e = RunEvaluator(str(run), "hoi_box_nominal").ev.env
+    if not np.array_equal(np.asarray(e.w_pair), [1] * 9 + [0, 0]):
+        raise ValueError("unexpected G1 contact weights")
+    record_task(e, directory)
+
+
+def record_task(e, directory, raw_actions=None):
+    """Reuse the task and VJP checks on held actor commands or raw control probes."""
     metadata = tomllib.loads((directory / "capture.toml").read_text())
     if metadata["order"] != "ordered" or os.environ.get("DK_DEFER_BOX") != "1":
         raise ValueError("expected sorted box contacts")
@@ -64,9 +72,8 @@ def record(run, directory):
         a.tofile(directory / f"{name}.f32")
         digests[name] = sha256(a.tobytes()).hexdigest()
 
-    e = RunEvaluator(str(run), "hoi_box_nominal").ev.env
-    if e.n_frames != 657 or not np.array_equal(np.asarray(e.w_pair), [1] * 9 + [0, 0]):
-        raise ValueError("unexpected clip or contact labels")
+    if e.n_frames != 657 or (raw_actions is None) != ("actor" in metadata):
+        raise ValueError("unexpected clip or command source")
     data = (directory / "input.bin").read_bytes()
     if sha256(data).hexdigest() != digests["input"]:
         raise ValueError("ordered state input changed")
@@ -79,10 +86,19 @@ def record(run, directory):
         raise ValueError("reference task and physics replay disagree")
     force, touch = e.contact_outputs(contacts)
     save("force", force, touch)
-    # This tests residuals reconstructed from the held targets. It cannot
-    # recover raw over-limit actions or the policy's original history.
-    action = (u - e.ref_qpos[f + 1, 7:36]) / e.action_scale
-    previous = jnp.concatenate([jnp.zeros_like(action[:4]), action[:-4]])
+    # The actor capture only has held targets. The synthetic probes retain
+    # raw residuals to exercise the command clip and its pullback.
+    if raw_actions is None:
+        action = (u - e.ref_qpos[f + 1, 7:36]) / e.action_scale
+        applied_history = action
+    else:
+        action = jnp.asarray(raw_actions)
+        held = jax.vmap(e.ctrl_of)(action, f)
+        np.testing.assert_array_equal(np.asarray(held), np.asarray(u))
+        applied_history = jax.vmap(e.applied_action)(action, f)
+        raw = e.ref_qpos[f + 1, 7:36] + e.action_scale * action
+        print("Saturated command probes", np.count_nonzero(np.asarray(raw) != np.asarray(u)))
+    previous = jnp.concatenate([jnp.zeros_like(action[:4]), applied_history[:-4]])
     initial = jax.jit(jax.vmap(e.reset))(jax.random.split(jax.random.PRNGKey(0), n), f)
     x = jnp.concatenate([q2, v2, previous, action], 1)
     save("data", x)

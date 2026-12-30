@@ -311,6 +311,15 @@ fn save(driver: &CudaDriver, net: &Weights, addr: Ptr, path: PathBuf) -> Result<
 }
 
 impl Session<'_, '_> {
+    fn save_average(&self, args: &Args, update: u32) -> Result<()> {
+        save(
+            self.driver,
+            self.actor,
+            self.actor.average,
+            args.output.join(format!("ema-{update:04}.f32")),
+        )
+    }
+
     fn export(&self, args: &Args, since_start: Instant) -> Result<()> {
         for (name, net, addr) in [
             ("actor", self.actor, self.actor.values),
@@ -325,6 +334,14 @@ impl Session<'_, '_> {
             )?;
         }
         let wall = since_start.elapsed().as_secs_f64();
+        // Close the clock after the final export, before writing its measurement.
+        let mut summary = fs::File::create(args.output.join("training.tsv"))?;
+        writeln!(summary, "worlds\thorizon\tupdates\tbatch\tseed\tseconds")?;
+        writeln!(
+            summary,
+            "{}\t{H}\t{}\t{}\t{}\t{wall}",
+            self.t.n, args.updates, args.batch, args.seed
+        )?;
         println!(
             "training and final exports in {wall:.3} s, {:.0} learner transitions/s",
             f64::from(args.updates) * f64::from(H * self.t.n) / wall
@@ -378,6 +395,9 @@ impl Session<'_, '_> {
         since_start: Instant,
     ) -> Result<std::time::Duration> {
         let t = self.t;
+        if args.probe_updates.is_none() {
+            self.save_average(args, 0)?;
+        }
         let mut file = fs::File::create(args.output.join("updates.tsv"))?;
         writeln!(
             file,
@@ -431,13 +451,15 @@ impl Session<'_, '_> {
                 "{}\t{elapsed}\t{rate}\t{reward}\t{term}\t{active}\t{pl}\t{vl}",
                 it + 1
             )?;
-            if (it + 1) % 100 == 0 {
-                save(
-                    self.driver,
-                    self.actor,
-                    self.actor.average,
-                    args.output.join(format!("ema-{:04}.f32", it + 1)),
+            if it == 0 && args.probe_updates.is_none() {
+                let first = since_start.elapsed().as_secs_f64();
+                fs::write(
+                    args.output.join("first-update.tsv"),
+                    format!("seconds\n{first}\n"),
                 )?;
+            }
+            if (it + 1) % 100 == 0 {
+                self.save_average(args, it + 1)?;
                 let wall = since_start.elapsed().as_secs_f64();
                 println!(
                     "checkpoint {} after {wall:.3} s including logging and weights, {:.0} learner transitions/s",
