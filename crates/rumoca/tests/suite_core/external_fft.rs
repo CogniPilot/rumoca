@@ -264,14 +264,14 @@ algorithm
     if count == 6 then
       (status, levels) := Signal.spectrum(samples);
       assert(status == 0, "Sampled transform failed");
-      Results.logAt("levels.mat", time, levels);
+      Results.logAt("levels.mat", time, levels, version="6");
     end if;
   end when;
   when terminal() then
     if count >= 6 then
       (info, magnitude, phase) := Signal.spectrum(samples);
       assert(info == 0, "Terminal transform failed");
-      Results.logAt(destination, 5*0.125, magnitude, phase);
+      Results.logAt(destination, 5*0.125, magnitude, phase, version="7");
     end if;
   end when;
 end Capture;
@@ -299,6 +299,15 @@ end Capture;
         );
         let levels = &sim.matrix_outputs["levels.mat"];
         let matrix = &sim.matrix_outputs["spectrum.mat"];
+        for (output, tag) in [(levels, 14), (matrix, 15)] {
+            assert!(output.mat_bytes().is_none());
+            let bytes = output.encode_mat().unwrap();
+            assert_eq!(bytes[128], tag);
+            let decoded = rumoca_mat::read_matrix(&bytes, "values").unwrap();
+            assert_eq!(decoded.rows(), 12);
+            assert_eq!(decoded.cols(), output.shape[1] as usize);
+            assert!(output.mat_bytes().is_none());
+        }
         assert_eq!(levels.time, 0.625);
         assert_eq!(matrix.time, levels.time);
         assert_eq!(levels.shape, [12, 2]);

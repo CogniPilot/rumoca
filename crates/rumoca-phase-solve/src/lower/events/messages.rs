@@ -6,7 +6,7 @@
 mod matrix;
 
 use super::*;
-pub(super) use matrix::push_invocation;
+pub(super) use matrix::{Receipts, push_invocation};
 
 #[derive(Clone, Copy)]
 pub(super) struct MessageActionContext<'borrow, 'dae> {

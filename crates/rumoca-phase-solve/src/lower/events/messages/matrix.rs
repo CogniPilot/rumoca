@@ -3,12 +3,16 @@
 //! cleanup must leave the slot empty whether or not a value was present.
 //! No path or external entry point is passed to the runtime.
 
+mod receipts;
+
 use super::*;
 use crate::lower::message_text;
 use dae::{
     CoordinateView, DaeLiteral, ExpressionOperation as Op, FunctionStatementView as Statement,
     IoInterface as Io,
 };
+pub(in crate::lower::events) use receipts::Receipts;
+use solve::SolveMatrixWrite;
 
 pub(in crate::lower::events) fn push_invocation<'dae>(
     context: MessageActionContext<'_, 'dae>,
@@ -26,6 +30,7 @@ pub(in crate::lower::events) fn push_invocation<'dae>(
             operands.clock,
             (action.trigger(), action.guard(), call, memory),
         );
+    let receiver = context.layout.receipts.receiver(call);
     let Some(source) = Replacement::prove(context.view, call) else {
         return compiler.schedule_discarded_call(call);
     };
@@ -37,8 +42,17 @@ pub(in crate::lower::events) fn push_invocation<'dae>(
         source.span,
     )?;
     let message = source.message(operands, call)?;
-    let output = solve::SolveMatrixOutput::checked(source.label, source.name, program)
-        .map_err(|reason| LowerError::unsupported(reason, source.span))?;
+    let output = solve::SolveMatrixOutput::checked(
+        source.label,
+        source.name,
+        program,
+        source.write,
+        receiver,
+    )
+    .map_err(|reason| LowerError::unsupported(reason, source.span))?;
+    if receiver.is_some() {
+        return receipts::push(context, output, action, actions, conditions);
+    }
     if actions.iter().any(|prior| {
         matches!(&prior.kind, solve::SolveEventActionKind::Matrix(previous)
         if previous.label() == output.label())
@@ -63,6 +77,7 @@ struct Replacement<'dae> {
     function: dae::FunctionView<'dae>,
     statements: Vec<Statement<'dae>>,
     matrix: dae::ExprId<'dae>,
+    write: SolveMatrixWrite,
     label: String,
     name: String,
     span: Span,
@@ -93,16 +108,20 @@ fn destination<'dae>(
     view: dae::DaeView<'dae>,
     args: dae::ExpressionOperands<'dae>,
     frames: &[dae::ExprId<'dae>],
-) -> Option<(String, String)> {
+) -> Option<(String, String, SolveMatrixWrite)> {
     let text = |i| message_text::resolve(view, args.get(i)?, frames);
-    if !matches!(
-        view.expression(args.get(3)?)?.operation(),
-        Op::Literal(DaeLiteral::Boolean(false))
-    ) || text(4)? != "4"
-    {
+    let Op::Literal(DaeLiteral::Boolean(append)) = view.expression(args.get(3)?)?.operation()
+    else {
         return None;
-    }
-    Some((text(0)?, text(1)?))
+    };
+    let write = match (append, text(4)?.as_str()) {
+        (false, "4") => SolveMatrixWrite::Replace4,
+        (true, "4") => SolveMatrixWrite::Append4,
+        (false, "6") => SolveMatrixWrite::Replace6,
+        (false, "7") => SolveMatrixWrite::Replace7,
+        _ => return None,
+    };
+    Some((text(0)?, text(1)?, write))
 }
 
 impl<'dae> Replacement<'dae> {
@@ -113,7 +132,7 @@ impl<'dae> Replacement<'dae> {
         let function = view.function(function)?;
         if let Some(external) = function.external() {
             let args = external_call(view, call, Io::WriteRealMatrix)?;
-            let (label, name) = destination(view, args, &[])?;
+            let (label, name, write) = destination(view, args, &[])?;
             // The checked ABI's matrix input is a coordinate of this
             // function. Forward that coordinate through the usual call frame.
             let dae::ExternalArgumentView::Input(matrix) = external.arguments().nth(2)? else {
@@ -125,6 +144,7 @@ impl<'dae> Replacement<'dae> {
                 matrix,
                 label,
                 name,
+                write,
                 span: view.expression(call)?.provenance().span(),
                 print: None,
             });
@@ -149,7 +169,7 @@ impl<'dae> Replacement<'dae> {
         if definition.id() != result.id() {
             return None;
         }
-        let (label, name) = destination(view, args, &[call])?;
+        let (label, name, write) = destination(view, args, &[call])?;
         let matrix = args.get(2)?;
         let reset = statements
             .iter()
@@ -177,6 +197,7 @@ impl<'dae> Replacement<'dae> {
             matrix,
             label,
             name,
+            write,
             span: definition.provenance().span(),
             print,
         })

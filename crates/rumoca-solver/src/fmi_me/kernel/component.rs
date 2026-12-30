@@ -1319,6 +1319,11 @@ impl SolveMeKernel {
     /// [`MeStage::Initialization`].
     pub(super) fn exit_initialization_mode_inner(&mut self) -> Result<(), MeError> {
         let mut solver_y = self.initialization_solver_y()?;
+        self.runtime.publish_initial_matrices(
+            &solver_y,
+            Rc::make_mut(&mut self.params).as_mut_slice(),
+            self.time,
+        )?;
         #[cfg(feature = "native-wasm")]
         if self.native_transport.is_some() {
             solver_y = self.native_coordinate(self.time, &solver_y, &self.params)?;

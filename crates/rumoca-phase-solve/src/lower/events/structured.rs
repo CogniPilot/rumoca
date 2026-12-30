@@ -16,6 +16,9 @@ pub(super) fn lower_discrete_value_owners<'dae>(
         let owner = view
             .discrete_value_owner(id)
             .expect("checked B.1c owner resolves");
+        if layout.receipts.owns(index) {
+            continue;
+        }
         let first = owner
             .branches()
             .get(0)
@@ -469,7 +472,11 @@ fn lower_structured_discrete_value_owner<'dae>(
                 integrator_history_effect: solve::IntegratorHistoryEffect::Restart,
                 clock_owner: clock.map(|(_, solve)| solve),
             });
-        rows.claim_structured_event_owner(variable, update_index, span)?;
+        rows.claim_whole_event_owner(
+            variable.index() as usize,
+            super::EventIterationOwnerClaim::StructuredUpdate { update_index },
+            span,
+        )?;
         if let Some((_, clock_owner)) = clock {
             rows.record_clocked_producer(
                 PendingClockedStep::StructuredUpdate { update_index },

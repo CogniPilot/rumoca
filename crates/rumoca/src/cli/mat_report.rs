@@ -27,13 +27,7 @@ pub(super) fn write(
     destination: &Path,
 ) -> Result<()> {
     let output = select(outputs, label)?;
-    let [rows, cols] = output.shape;
-    let bytes = rumoca_mat::level4_write::encode_level4_matrix(
-        &output.name,
-        rows as usize,
-        cols as usize,
-        &output.values,
-    )?;
+    let bytes = output.encode_mat()?;
     let directory = super::parent_dir_or_current(destination);
     let mut staged = tempfile::NamedTempFile::new_in(directory)
         .with_context(|| format!("prepare MAT output in {}", directory.display()))?;

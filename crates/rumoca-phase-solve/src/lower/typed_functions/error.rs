@@ -107,8 +107,8 @@ impl std::fmt::Display for CallLoweringError {
                 formatter.write_str(match io_interface {
                     Some(IoInterface::WriteRealMatrix) => {
                         "which requires an ordered MAT write. Solve supports in-memory \
-                         MAT v4 replacement at a model event with a local label and an \
-                         unused Boolean result"
+                         MAT v4, v6 and v7 event capture with a local label. A Boolean result requires \
+                         a direct initial() write of a fixed Real matrix parameter"
                     }
                     Some(IoInterface::ReadMatrix(_)) => {
                         "which requires a runtime MAT read unavailable in Solve"

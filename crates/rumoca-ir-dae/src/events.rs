@@ -139,7 +139,8 @@ pub enum EventActionOperation<'dae> {
         message: ExprId<'dae>,
     },
     /// Execute a function statement for its effects. Its original call
-    /// occurrence owns the arguments, and no variable receives the result.
+    /// occurrence owns the arguments. An initialization writer may also
+    /// bind that occurrence to a Boolean definition in B.1c.
     Invoke {
         call: ExprId<'dae>,
     },

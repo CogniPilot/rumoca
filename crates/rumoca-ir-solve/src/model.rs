@@ -32,7 +32,7 @@ pub use event_transaction::*;
 pub use guarded_assignment::{GuardedAssignmentProgram, GuardedAssignmentTargetRange};
 pub use jacobian_order::{StoredStateJacobianOrderError, StoredStateJacobianOutputOrder};
 pub use jacobian_outputs::*;
-pub use matrix_output::SolveMatrixOutput;
+pub use matrix_output::{SolveMatrixOutput, SolveMatrixWrite};
 pub use seeded_clock_intermediates::SeededClockLiteral;
 pub use variable_storage::{
     SolveLayout, SolveVariableDeclaration, SolveVariableDeclarationError, SolveVariableStorageRole,
@@ -1004,6 +1004,10 @@ pub enum EventIterationValueKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum EventIterationOwner {
     Hold,
+    /// An initialization action produces this entire Boolean value.
+    MatrixReceipt {
+        action_index: usize,
+    },
     ScalarRows {
         start_row: usize,
     },
@@ -1260,7 +1264,7 @@ impl DiscreteSolveSystem {
         owner: EventIterationOwner,
     ) -> Result<&[PeriodicClockId], &'static str> {
         match owner {
-            EventIterationOwner::Hold => Ok(&[]),
+            EventIterationOwner::Hold | EventIterationOwner::MatrixReceipt { .. } => Ok(&[]),
             EventIterationOwner::ScalarRows { start_row } => self
                 .clock_owners
                 .get(start_row)

@@ -18,6 +18,7 @@ indexmap = { workspace = true }
 rumoca-core = { workspace = true }
 rumoca-eval-solve = { workspace = true }
 rumoca-ir-solve = { workspace = true }
+rumoca-mat = { workspace = true }
 rumoca-exec-wasm = { workspace = true, optional = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

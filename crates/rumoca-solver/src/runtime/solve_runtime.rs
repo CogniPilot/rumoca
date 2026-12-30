@@ -129,6 +129,7 @@ mod visible_values;
 pub use reference_reverse::ReferenceReverseExecution;
 mod repeated_start;
 pub use repeated_start::{RepeatedStartSolves, take_repeated_start_solves};
+mod matrix_outputs;
 pub(crate) mod request_cache;
 mod seed_linearization;
 mod sensitivity;

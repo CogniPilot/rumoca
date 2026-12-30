@@ -6,8 +6,8 @@
 # Generated sources (under a generated/ folder) are not counted.
 # lines	path
 4087	crates/rumoca-eval-solve/src/lib.rs
-9080	crates/rumoca-exec-cranelift/src/emit.rs
-3074	crates/rumoca-ir-solve/src/lib.rs
+8756	crates/rumoca-exec-cranelift/src/emit.rs
+3009	crates/rumoca-ir-solve/src/lib.rs
 3262	crates/rumoca-ir-solve/src/linear_op.rs
 4389	crates/rumoca-ir-solve/src/structural_pattern.rs
 2507	crates/rumoca-ir-solve/src/tests.rs

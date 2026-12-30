@@ -400,6 +400,31 @@ pub struct SimMatrixOutput {
     pub shape: [u32; 2],
     /// Row-major elements, in the order of the Modelica array.
     pub values: std::sync::Arc<[f64]>,
+    pub(crate) format: rumoca_mat::MatVersion,
+    pub(crate) encoded: Option<std::sync::Arc<rumoca_mat::MatBuffer>>,
+}
+
+impl SimMatrixOutput {
+    pub(crate) fn encode_values(
+        &self,
+    ) -> Result<rumoca_mat::MatBuffer, rumoca_mat::MatEncodeError> {
+        let [rows, cols] = self.shape.map(|n| n as usize);
+        rumoca_mat::MatBuffer::encode(self.format, &self.name, rows, cols, &self.values)
+    }
+
+    /// Export the whole buffer. A numeric event capture is encoded only on request.
+    pub fn encode_mat(&self) -> Result<std::borrow::Cow<'_, [u8]>, rumoca_mat::MatEncodeError> {
+        match self.mat_bytes() {
+            Some(bytes) => Ok(std::borrow::Cow::Borrowed(bytes)),
+            None => Ok(std::borrow::Cow::Owned(self.encode_values()?.into_bytes())),
+        }
+    }
+
+    /// Bytes of an explicit initialization write, including earlier v4 records
+    /// retained by append. An event capture holds only its numeric array.
+    pub fn mat_bytes(&self) -> Option<&[u8]> {
+        self.encoded.as_deref().map(rumoca_mat::MatBuffer::as_bytes)
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -69,6 +69,7 @@ pub(super) fn lower_discrete_and_events<'dae>(
     LowerError,
 > {
     let context = EventCompilationContext {
+        receipts: messages::Receipts::derive(view)?,
         layout,
         derivatives,
     };
@@ -96,6 +97,15 @@ pub(super) fn lower_discrete_and_events<'dae>(
         &mut event_actions,
         &mut action_conditions,
     )?;
+    for (action_index, action) in event_actions.iter().enumerate() {
+        if let Some(variable) = action.matrix_receiver() {
+            discrete.claim_whole_event_owner(
+                variable,
+                EventIterationOwnerClaim::MatrixReceipt { action_index },
+                action.span,
+            )?;
+        }
+    }
     lower_condition_memory(view, layout, clocks, &mut discrete)?;
     let roots = lower_roots(view, layout, clocks)?;
     let (scheduled_time_events, dynamic_time_event_rhs) = lower_time_events(view, layout)?;
@@ -440,6 +450,9 @@ fn pending_integrator_history_effect(
 
 #[derive(Clone, Copy)]
 enum EventIterationOwnerClaim {
+    MatrixReceipt {
+        action_index: usize,
+    },
     ScalarRows {
         start_row: usize,
         base: solve::ScalarSlot,
@@ -551,21 +564,9 @@ impl<'dae> DiscreteRows<'dae> {
                 }
                 *claimed += 1;
             }
-            Some(EventIterationOwnerClaim::StructuredUpdate { .. }) => {
+            Some(_) => {
                 return Err(LowerError::contract(
-                    "event coordinate has both scalar and structured owners",
-                    span,
-                ));
-            }
-            Some(EventIterationOwnerClaim::GuardedAssignment { .. }) => {
-                return Err(LowerError::contract(
-                    "event coordinate has both scalar and guarded owners",
-                    span,
-                ));
-            }
-            Some(EventIterationOwnerClaim::EventTransaction { .. }) => {
-                return Err(LowerError::contract(
-                    "event coordinate has both scalar and transaction owners",
+                    "event coordinate has both scalar and non-scalar producer owners",
                     span,
                 ));
             }
@@ -573,29 +574,25 @@ impl<'dae> DiscreteRows<'dae> {
         Ok(())
     }
 
-    fn claim_structured_event_owner(
+    fn claim_whole_event_owner(
         &mut self,
-        variable: dae::VariableId<'dae>,
-        update_index: usize,
+        variable: usize,
+        owner: EventIterationOwnerClaim,
         span: Span,
     ) -> Result<(), LowerError> {
-        if self.selected_event_owners.contains_key(&variable.index()) {
-            return Err(LowerError::contract(
-                "event coordinate has both selected and structured producer owners",
-                span,
-            ));
-        }
+        let id = u32::try_from(variable)
+            .map_err(|_| LowerError::contract("invalid event owner variable", span))?;
         let claim = self
             .event_iteration_owners
-            .get_mut(variable.index() as usize)
+            .get_mut(variable)
             .ok_or_else(|| LowerError::contract("event owner variable is out of bounds", span))?;
-        if claim.is_some() {
+        if claim.is_some() || self.selected_event_owners.contains_key(&id) {
             return Err(LowerError::contract(
                 "event coordinate has more than one producer owner",
                 span,
             ));
         }
-        *claim = Some(EventIterationOwnerClaim::StructuredUpdate { update_index });
+        *claim = Some(owner);
         Ok(())
     }
 
@@ -622,21 +619,14 @@ impl<'dae> DiscreteRows<'dae> {
                 span,
             );
         }
-        let claim = self
-            .event_iteration_owners
-            .get_mut(variable.index() as usize)
-            .ok_or_else(|| LowerError::contract("event owner variable is out of bounds", span))?;
-        if claim.is_some() {
-            return Err(LowerError::contract(
-                "event coordinate has more than one producer owner",
-                span,
-            ));
-        }
-        *claim = Some(EventIterationOwnerClaim::GuardedAssignment {
-            program_index,
-            target_range_index,
-        });
-        Ok(())
+        self.claim_whole_event_owner(
+            variable.index() as usize,
+            EventIterationOwnerClaim::GuardedAssignment {
+                program_index,
+                target_range_index,
+            },
+            span,
+        )
     }
 
     fn claim_event_transaction(
@@ -693,6 +683,12 @@ impl<'dae> DiscreteRows<'dae> {
                 Some(EventIterationOwnerClaim::ScalarRows { .. }) => {
                     return Err(LowerError::contract(
                         "transaction target does not exactly cover its scalar producer",
+                        span,
+                    ));
+                }
+                Some(EventIterationOwnerClaim::MatrixReceipt { .. }) => {
+                    return Err(LowerError::unsupported(
+                        "a matrix receipt cannot be a transaction target",
                         span,
                     ));
                 }
@@ -846,6 +842,9 @@ impl<'dae> DiscreteRows<'dae> {
                 "event owner does not cover the complete variable",
                 span,
             )),
+            Some(EventIterationOwnerClaim::MatrixReceipt { action_index }) => {
+                Ok(solve::EventIterationOwner::MatrixReceipt { action_index })
+            }
             Some(EventIterationOwnerClaim::StructuredUpdate { update_index }) => {
                 Ok(solve::EventIterationOwner::StructuredUpdate { update_index })
             }

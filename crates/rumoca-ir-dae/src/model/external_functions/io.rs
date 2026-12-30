@@ -27,6 +27,46 @@ impl IoInterface {
     pub const PRINT_SYMBOL: &str = "ModelicaInternal_print";
 }
 
+impl<'dae> Events<'_, 'dae> {
+    /// Retain statement order before the algorithm's scalar definitions
+    /// become independent B.1c owners. The invocation and the receiver
+    /// reference the very same call, including on wire replay.
+    pub fn retain_initial_writer(
+        &mut self,
+        trigger: ConditionId<'dae>,
+        guard: ConditionId<'dae>,
+        call: ExprId<'dae>,
+        at: DaeProvenance,
+    ) -> Result<(), DaeConstructionError> {
+        if trigger != guard
+            || !matches!(
+                self.storage
+                    .conditions
+                    .get(trigger.index() as usize)
+                    .and_then(|c| c.node.as_ref()),
+                Some(crate::conditions::ConditionNode::Initial)
+            )
+        {
+            return Ok(());
+        }
+        let Some(ExprNode::Call { function, .. }) =
+            self.storage.expressions.nodes.get(call.index() as usize)
+        else {
+            return Ok(());
+        };
+        let interface = self.storage.functions[*function as usize]
+            .definition
+            .as_ref()
+            .and_then(FunctionBodyEntry::external)
+            .and_then(|external| external.io_interface);
+        if interface == Some(IoInterface::WriteRealMatrix) {
+            let provenance = self.storage.expr_provenance(call, at)?;
+            self.invoke(trigger, guard, call, provenance)?;
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn proven_interface(
     storage: &Storage,
     function: FunctionId<'_>,

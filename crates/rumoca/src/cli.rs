@@ -554,7 +554,7 @@ pub struct SimCommandArgs {
     #[arg(short, long)]
     pub output: Option<String>,
 
-    /// Select one of several model outputs for a direct simulation with -o FILE.mat.
+    /// Select a complete output by LABEL for -o FILE.mat in the requested MAT version.
     #[arg(long, value_name = "LABEL", requires = "output", conflicts_with_all = ["inspect", "serve_stdio", "config"])]
     pub matrix: Option<String>,
 

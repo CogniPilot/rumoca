@@ -55,17 +55,26 @@ matrix and writes no file.
 To publish a spectrum, call `realFFTwriteToFile` as a separate statement at
 a sample or terminal event. Rumoca keeps the latest matrix in memory under
 the label supplied by the model. The label grants no access to host files.
-This form supports MAT v4 replacement and requires leaving the Boolean
-return value unassigned.
+Leave the Boolean return value unassigned. The default MAT format is v4.
+You can specify `format="6"` or `format="7"` in the call. Rumoca encodes
+this array only when you request an export.
 
-To save the final matrix as a new MAT v4 file, choose a destination on the
-command line.
+To save the final spectrum, choose a new file on the command line.
 
 ```bash
 rumoca sim Spectrum.mo -o analysis.mat
 ```
 
-If the model publishes several matrices, select one by its label.
+For an explicit `Modelica.Utilities.Streams.writeRealMatrix` call in a
+`when initial()` algorithm, you can assign the result to a Boolean.
+Pass a fixed Real matrix parameter and a local output label. The Boolean
+becomes true once the simulation holds the encoded MAT v4, v6 or v7
+buffer. To add another matrix to a v4 buffer, use the same label and
+`append=true` in the same branch. A matching matrix name replaces that
+record. The other records remain available.
+
+When the model publishes several labels, select one to export its complete
+buffer in the requested format.
 
 ```bash
 rumoca sim Spectrum.mo --matrix current.mat -o analysis-current.mat

@@ -66,6 +66,11 @@ fn lower_algorithm_definition<'dae>(
         provenance,
     } = definition;
     let coordinate = context.coordinates[target];
+    if !guard.always && coordinate.discrete_value().is_some() {
+        construction.events(|events| {
+            events.retain_initial_writer(guard.trigger, guard.condition, value, provenance)
+        })?;
+    }
     if let (Coordinate::DiscreteReal(_), Some(deferred)) = (coordinate, context.deferred_reals) {
         let mut deferred = deferred.borrow_mut();
         if !deferred.iter().any(|(name, _)| name == target) {

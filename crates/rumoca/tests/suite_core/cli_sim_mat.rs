@@ -19,6 +19,10 @@ fn simulate(dir: &Path, statements: &str, args: &[&str]) -> Output {
         end Capture;",
         include_str!("fixtures/matrix_output.mo")
     );
+    run(dir, &model, args)
+}
+
+fn run(dir: &Path, model: &str, args: &[&str]) -> Output {
     fs::write(dir.join("Capture.mo"), model).unwrap();
     Command::new(env!("CARGO_BIN_EXE_rumoca"))
         .env_remove("MODELICAPATH")
@@ -113,4 +117,33 @@ fn a_mat_report_requires_a_published_matrix() {
         "{output:?}"
     );
     assert!(!base.join("absent.mat").exists());
+}
+
+#[test]
+fn explicit_report_exports_the_complete_buffer_in_the_requested_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let model = format!(
+        "{}\n{}",
+        include_str!("fixtures/matrix_output.mo"),
+        include_str!("fixtures/matrix_initial.mo").replace("Series", "Capture")
+    );
+    fs::write(base.join("first.mat"), b"unrelated host data").unwrap();
+    for (label, path) in [("first.mat", "pair.mat"), ("last.mat", "compressed.mat")] {
+        let export = run(base, &model, &["--matrix", label, "-o", path]);
+        assert!(export.status.success(), "{export:?}");
+    }
+    assert_eq!(
+        fs::read(base.join("first.mat")).unwrap(),
+        b"unrelated host data"
+    );
+    assert!(!base.join("second.mat").exists());
+    assert!(!base.join("last.mat").exists());
+    let pair = fs::read(base.join("pair.mat")).unwrap();
+    let compressed = fs::read(base.join("compressed.mat")).unwrap();
+    assert_eq!(compressed[128], 15);
+    let matrix = rumoca_mat::read_matrix(&compressed, "other").unwrap();
+    for name in ["xx", "yy"] {
+        assert_eq!(rumoca_mat::read_matrix(&pair, name).unwrap(), matrix);
+    }
 }

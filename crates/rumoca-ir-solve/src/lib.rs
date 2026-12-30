@@ -1309,6 +1309,7 @@ const fn linear_op_slice_span(kind: LinearOpSliceKind) -> Option<Span> {
 #[derive(Default)]
 struct EventIterationClaims {
     partitions: BTreeSet<usize>,
+    matrix_actions: BTreeSet<usize>,
     covered_variables: BTreeSet<usize>,
     covered_bindings: BTreeSet<usize>,
     current_indices: BTreeSet<usize>,
@@ -1355,6 +1356,20 @@ fn validate_event_iteration_plan(
             "event-iteration partition table contains unclaimed entries",
         ));
     }
+    if problem
+        .events
+        .actions
+        .iter()
+        .enumerate()
+        .any(|(row, action)| {
+            action.matrix_receiver().is_some() && !claims.matrix_actions.contains(&row)
+        })
+    {
+        return Err(event_iteration_contract(
+            0,
+            "unclaimed initialization matrix receipt",
+        ));
+    }
     validate_scalar_event_producers(problem, &claims.scalar_rows)?;
     quotient_memory::validate(problem)?;
     validate_structured_event_producers(problem, &claims.structured_updates)?;
@@ -1389,7 +1404,7 @@ fn validate_event_iteration_run(
         return Err(event_iteration_contract(row, "run is empty"));
     }
     let current_base = validate_event_iteration_bindings(problem, row, run, *storage, claims)?;
-    validate_event_iteration_owner(problem, row, run, *storage, current_base, claims)
+    event_iteration::validate_owner(problem, row, run, *storage, current_base, claims)
 }
 
 fn validate_event_iteration_bindings(
@@ -1478,84 +1493,6 @@ fn validate_event_iteration_bindings(
         ));
     }
     Ok(current_base)
-}
-
-fn validate_event_iteration_owner(
-    problem: &SolveProblem,
-    row: usize,
-    run: &EventIterationRun,
-    storage: SolveVariableStorageRun,
-    current_base: usize,
-    claims: &mut EventIterationClaims,
-) -> Result<(), SolveProblemShapeContractError> {
-    match run.owner {
-        EventIterationOwner::Partitioned {
-            first_partition,
-            partition_count,
-        } => {
-            event_iteration::validate_partitioned_owner(
-                problem,
-                row,
-                run,
-                storage,
-                current_base,
-                (first_partition, partition_count),
-                claims,
-            )?;
-        }
-        EventIterationOwner::Hold => {
-            if storage.role != SolveVariableStorageRole::DiscreteReal {
-                return Err(event_iteration_contract(
-                    row,
-                    "only ordinary discrete Real runs may hold",
-                ));
-            }
-        }
-        EventIterationOwner::ScalarRows { start_row } => {
-            validate_scalar_event_owner(
-                problem,
-                row,
-                start_row,
-                storage.scalar_count,
-                current_base,
-                &mut claims.scalar_rows,
-            )?;
-        }
-        EventIterationOwner::StructuredUpdate { update_index } => {
-            validate_structured_event_owner(
-                problem,
-                row,
-                update_index,
-                storage,
-                &mut claims.structured_updates,
-            )?;
-        }
-        EventIterationOwner::GuardedAssignment {
-            program_index,
-            target_range_index,
-        } => {
-            validate_guarded_event_owner(
-                problem,
-                row,
-                program_index,
-                target_range_index,
-                storage,
-                &mut claims.guarded_ranges,
-            )?;
-        }
-        EventIterationOwner::EventTransaction {
-            program_index,
-            target_index,
-        } => validate_event_transaction_owner(
-            problem,
-            row,
-            program_index,
-            target_index,
-            storage,
-            &mut claims.transaction_targets,
-        )?,
-    }
-    Ok(())
 }
 
 fn validate_event_transaction_owner(
@@ -2743,7 +2680,7 @@ fn validate_event_partition_shape(
     {
         validate_indices("events.actions.clock_owner", &[owner.index()], clock_count)?;
     }
-    model::matrix_output::validate_outputs(events)?;
+    model::matrix_output::validate_outputs(problem)?;
     validate_terminal_event_shape(problem)?;
     validate_delay_partition_shape(problem)
 }

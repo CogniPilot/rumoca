@@ -119,7 +119,10 @@ impl ScalarExecutionView<'_> {
         let actions = &self.model.problem.events.actions;
         let mut log = self.event_reports.borrow_mut();
         for (row, (action, value)) in actions.iter().zip(values).enumerate() {
-            if !action.kind.publishes_output() || *value <= 0.5 {
+            if !action.kind.publishes_output()
+                || action.matrix_receiver().is_some()
+                || *value <= 0.5
+            {
                 continue;
             }
             let point = if action.clock_owner.is_some() {
@@ -146,40 +149,6 @@ impl ScalarExecutionView<'_> {
             });
         }
         Ok(())
-    }
-
-    fn evaluate_matrix(
-        &self,
-        row: usize,
-        output: &solve::SolveMatrixOutput,
-        point: RowEvalPoint<'_>,
-        time: f64,
-    ) -> Result<crate::SimMatrixOutput, RuntimeSolveError> {
-        let program = output.program();
-        let mut values = zero_runtime_values(program.output_count(), "event matrix output")?;
-        match &self.scalar.expressions {
-            PreparedExpressions::Compiled(code) => code.messages.matrix(row)?.call(
-                point.y,
-                point.p,
-                point.t,
-                self.model.external_tables.as_slice(),
-                &mut values,
-            )?,
-            PreparedExpressions::Reference => solve_eval::eval_scalar_program_block_with_context(
-                program,
-                point.y,
-                point.p,
-                point.t,
-                self.row_eval_context(),
-                &mut values,
-            )?,
-        }
-        Ok(crate::SimMatrixOutput {
-            name: output.name().to_owned(),
-            shape: output.shape(),
-            time,
-            values: values.into(),
-        })
     }
 
     /// Observe the unclocked warning actions at one accepted output point.

@@ -3,6 +3,7 @@ use super::*;
 /// A single borrowed structural derivative authority for all event programs.
 /// Storage remains owned by the same lowered layout; no row matching is repeated.
 pub(super) struct EventCompilationContext<'layout, 'dae> {
+    pub(super) receipts: messages::Receipts<'dae>,
     pub(super) layout: &'layout LoweredLayout<'dae>,
     pub(super) derivatives: &'layout super::super::ContinuousRowIndex<'dae>,
 }
