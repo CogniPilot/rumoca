@@ -2,6 +2,7 @@
 //! it returns the error with `y` as the path found it.
 
 use super::*;
+use std::cell::RefCell;
 
 /// Rows `y[i] - 5` whose evaluation fails once `y[0]` reaches the trial value
 /// 5; row 0 is not finite at 1 when `nan_at_start` is set, which sends the
@@ -10,6 +11,7 @@ struct TrialFault {
     plan: solve::AlgebraicProjectionPlan,
     isolates: bool,
     nan_at_start: bool,
+    row_buffers: RefCell<Vec<*const f64>>,
 }
 
 impl TrialFault {
@@ -25,6 +27,7 @@ impl TrialFault {
             },
             isolates,
             nan_at_start,
+            row_buffers: RefCell::default(),
         }
     }
 
@@ -51,6 +54,16 @@ fn block(n: usize, tearing: Option<solve::BlockTearing>) -> solve::AlgebraicProj
 }
 
 impl ImplicitProjectionModel for TrialFault {
+    fn eval_implicit_residual_rows(
+        &self,
+        _rows: &[usize],
+        _point: (&[f64], &[f64], f64),
+        out: &mut [f64],
+    ) -> Result<bool, RuntimeSolveError> {
+        self.row_buffers.borrow_mut().push(out.as_ptr());
+        Ok(false)
+    }
+
     fn eval_residual(
         &self,
         y: &[f64],
@@ -117,7 +130,8 @@ fn project(model: &TrialFault, incoming: &[f64]) -> (RuntimeSolveError, Vec<f64>
         0.0,
         block,
         0,
-        AlgebraicBlockProjectionPolicy {
+        AlgebraicBlockContext {
+            work: &mut ResidualBlockWork::default(),
             tolerance: 1.0e-12,
             step_limit: StepLimit::None,
             certify_coordinates: false,
@@ -159,7 +173,11 @@ fn a_failed_seed_trial_restores_its_coordinate() {
 /// The dense Newton step lands on the failing point.
 #[test]
 fn a_failed_dense_step_restores_its_coordinate() {
-    assert_restored(&TrialFault::new(2, None, false, false), &[1.0, 0.0]);
+    let model = TrialFault::new(2, None, false, false);
+    assert_restored(&model, &[1.0, 0.0]);
+    let buffers = model.row_buffers.borrow();
+    assert_eq!(buffers.len(), 2);
+    assert_eq!(buffers[0], buffers[1], "trial reuses the block residual");
 }
 
 #[test]

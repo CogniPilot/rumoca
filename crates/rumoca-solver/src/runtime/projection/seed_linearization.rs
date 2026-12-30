@@ -119,18 +119,10 @@ impl SeedBlockLinearization {
     ) -> Result<Self, RuntimeSolveError> {
         let structure = model.algebraic_projection_block_structure(block_index);
         let (storage, torn) = previous.map_or((None, None), Self::retire);
-        let storage = initial::projection_storage(
-            block.rows.len(),
-            block.y_indices.len(),
-            structure,
-            storage,
-        );
-        let jacobian = initial::algebraic_block_jacobian_in(
+        let (jacobian, _) = initial::algebraic_block_jacobian(
             model,
-            y,
-            args.parameters,
-            args.time,
-            (&block.rows, &block.y_indices),
+            (y, args.parameters, args.time),
+            block,
             structure,
             storage,
         )?;
@@ -187,7 +179,9 @@ impl SeedBlockLinearization {
         }
         let structure = model.algebraic_projection_block_structure(block_index);
         let pattern = structure.map(solve::ColoredJacobianStructure::pattern);
-        out.extend(algebraic_block_scales(model, seed, (block, owner), &self.jacobian, pattern).0)
+        let mut scales = scaling::BlockScales::default();
+        let (rows, _) = scales.evaluate(model, seed, (block, owner), &self.jacobian, pattern);
+        out.extend_from_slice(rows);
     }
 
     pub(super) fn solve_into(&self, rhs: &[f64], solution: &mut Vec<f64>) -> bool {

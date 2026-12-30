@@ -62,14 +62,12 @@ impl ColoredRows {
         let block = &self.plan.blocks.scalar_blocks()[0];
         initial::algebraic_block_jacobian(
             self,
-            &[0.0; 5],
-            &[11.0],
-            0.0,
-            &block.rows,
-            &block.y_indices,
+            (&[0.0; 5], &[11.0], 0.0),
+            block,
             Some(&self.structure),
+            None,
         )
-        .map(|jacobian| jacobian.as_dense().into_owned())
+        .map(|(jacobian, _)| jacobian.as_dense().into_owned())
     }
 }
 
@@ -349,17 +347,36 @@ fn seed_projection_uses_coloring_and_preserves_known_directions() {
 }
 
 #[test]
+fn refilling_a_jacobian_clears_old_entries_and_rechecks_the_layout() {
+    let model = ColoredRows::new();
+    let block = &model.plan.blocks.scalar_blocks()[0];
+    let mut storage = BlockJacobian::zeros(1, 1);
+    let compact = Some(&model.structure);
+    for structure in [None, None, compact, compact, None] {
+        storage.storage_mut().fill(f64::NAN);
+        (storage, _) = initial::algebraic_block_jacobian(
+            &model,
+            (&[0.0; 5], &[11.0], 0.0),
+            block,
+            structure,
+            Some(storage),
+        )
+        .unwrap();
+        assert_eq!(storage.compact_storage().is_some(), structure.is_some());
+        assert_eq!(storage.as_dense().as_ref(), &expected_jacobian());
+    }
+}
+
+#[test]
 fn a_structured_block_jacobian_stores_only_its_pattern_entries() {
     let model = ColoredRows::new();
     let block = &model.plan.blocks.scalar_blocks()[0];
-    let mut jacobian = initial::algebraic_block_jacobian(
+    let (mut jacobian, _) = initial::algebraic_block_jacobian(
         &model,
-        &[0.0; 5],
-        &[11.0],
-        0.0,
-        &block.rows,
-        &block.y_indices,
+        (&[0.0; 5], &[11.0], 0.0),
+        block,
         Some(&model.structure),
+        None,
     )
     .unwrap();
     assert!(jacobian.is_stored_in(model.structure.compact_layout()));

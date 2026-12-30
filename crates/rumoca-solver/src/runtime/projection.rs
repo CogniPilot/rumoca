@@ -50,10 +50,9 @@ pub(crate) use initial::{
 use initial_diagnostics::initial_projection_error;
 pub(crate) use initial_directions::{InitialDirections, InitialProductSink};
 use scaling::{
-    OriginRowScales, algebraic_block_measures, algebraic_block_scales, algebraic_plan_row_scales,
-    fallback_targets, initial_block_coordinate_scales, initial_block_row_scales,
-    initial_residual_scales, model_variable_scale, origin_bounded_residual_converged,
-    scaled_residual_converged,
+    OriginRowScales, algebraic_block_measures, algebraic_plan_row_scales, fallback_targets,
+    initial_block_coordinate_scales, initial_block_row_scales, initial_residual_scales,
+    model_variable_scale, origin_bounded_residual_converged, scaled_residual_converged,
 };
 pub(crate) use scaling::{ScaledNewtonSystem, scaled_newton_delta, scaled_newton_delta_with_cache};
 pub(super) use scaling::{jacobian_row_scales, scaled_residual_norm, valid_variable_scale};
@@ -762,6 +761,7 @@ fn project_algebraics_with_plan_inner<M: ImplicitProjectionModel>(
     step_limit: StepLimit,
     certify_coordinates: bool,
 ) -> Result<(), RuntimeSolveError> {
+    let mut work = ResidualBlockWork::default();
     for iteration in 0..max_iters {
         seed_nonfinite_projection_unknowns(y, plan);
         let mut changed = false;
@@ -784,7 +784,8 @@ fn project_algebraics_with_plan_inner<M: ImplicitProjectionModel>(
                 args.time,
                 block,
                 block_index,
-                AlgebraicBlockProjectionPolicy {
+                AlgebraicBlockContext {
+                    work: &mut work,
                     tolerance: args.tolerance,
                     step_limit,
                     certify_coordinates,
@@ -867,9 +868,8 @@ fn project_algebraics_with_plan_inner<M: ImplicitProjectionModel>(
     ))
 }
 
-/// Evaluate a block's selected residual, seeding non-finite rows once from the
-/// constructor's exact assignments. Returns `None` when the residual stays
-/// non-finite, in which case the caller leaves the block unsettled.
+/// Write the selected residual and report whether seeding changed the point.
+/// A declined singleton's known residual already belongs to this point.
 fn block_residual_or_seed<M: ImplicitProjectionModel>(
     model: &M,
     y: &mut [f64],
@@ -877,25 +877,31 @@ fn block_residual_or_seed<M: ImplicitProjectionModel>(
     block: &solve::AlgebraicProjectionBlock,
     tol: f64,
     known: Option<f64>,
-    changed: &mut bool,
-) -> Result<Option<Vec<f64>>, RuntimeSolveError> {
-    // `eval_implicit_residual_rows` yields exactly the per-row values, so a
-    // row the singleton assignment evaluated at `y` is this block's residual.
-    let mut residual = match known {
-        Some(value) if block.rows.len() == 1 => vec![value],
-        _ => {
-            implicit_selected_residuals(model, y, p, t, &block.rows, "algebraic projection block")?
-        }
-    };
-    if !residual.iter().all(|value| value.is_finite()) {
-        *changed |= seed_algebraic_block_assignments(model, y, p, t, block, tol)?;
-        residual =
-            implicit_selected_residuals(model, y, p, t, &block.rows, "seeded algebraic block")?;
+    residual: &mut [f64],
+) -> Result<bool, RuntimeSolveError> {
+    if let (Some(value), [slot]) = (known, &mut *residual) {
+        *slot = value;
+    } else {
+        write_selected_residual_rows(
+            model,
+            (y, p, t),
+            &block.rows,
+            "algebraic projection block",
+            residual,
+        )?;
     }
-    Ok(residual
-        .iter()
-        .all(|value| value.is_finite())
-        .then_some(residual))
+    if residual.iter().all(|value| value.is_finite()) {
+        return Ok(false);
+    }
+    let changed = seed_algebraic_block_assignments(model, y, p, t, block, tol)?;
+    write_selected_residual_rows(
+        model,
+        (y, p, t),
+        &block.rows,
+        "seeded algebraic block",
+        residual,
+    )?;
+    Ok(changed)
 }
 
 /// Count a fallback at a block's canonical projection site (`None` leaves it
@@ -948,9 +954,9 @@ fn project_algebraic_block<M: ImplicitProjectionModel>(
     t: f64,
     block: &solve::AlgebraicProjectionBlock,
     block_index: usize,
-    policy: AlgebraicBlockProjectionPolicy<'_>,
+    policy: AlgebraicBlockContext<'_>,
 ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
-    let AlgebraicBlockProjectionPolicy {
+    let AlgebraicBlockContext {
         tolerance: tol,
         certify_coordinates,
         ..
@@ -1066,23 +1072,25 @@ fn project_algebraic_residual_block<M: ImplicitProjectionModel>(
     p: &[f64],
     t: f64,
     (block, block_index): (&solve::AlgebraicProjectionBlock, usize),
-    policy: AlgebraicBlockProjectionPolicy<'_>,
+    policy: AlgebraicBlockContext<'_>,
     known: Option<f64>,
 ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
-    let AlgebraicBlockProjectionPolicy {
+    let AlgebraicBlockContext {
         tolerance: tol,
         step_limit,
         certify_coordinates,
         owner,
+        work,
     } = policy;
-    let mut changed = false;
-    let Some(residual) = block_residual_or_seed(model, y, (p, t), block, tol, known, &mut changed)?
-    else {
+    work.residual.resize(block.rows.len(), 0.0);
+    let residual = work.residual.as_mut_slice();
+    let mut changed = block_residual_or_seed(model, y, (p, t), block, tol, known, residual)?;
+    if !residual.iter().all(|value| value.is_finite()) {
         return Ok(ProjectionBlockUpdate {
             changed,
             settled: false,
         });
-    };
+    }
     // Exact zero satisfies every positive scaled tolerance, independent of
     // Jacobian-derived row scaling. Runtime callers frequently project an
     // already canonical algebraic view (for example around event queries), so
@@ -1096,86 +1104,76 @@ fn project_algebraic_residual_block<M: ImplicitProjectionModel>(
         });
     }
     let structure = model.algebraic_projection_block_structure(block_index);
-    let jacobian =
-        algebraic_block_jacobian(model, y, p, t, &block.rows, &block.y_indices, structure)?;
+    let (matrix, _) =
+        algebraic_block_jacobian(model, (y, p, t), block, structure, work.jacobian.take())?;
+    let jacobian = work.jacobian.insert(matrix);
     let pattern = structure.map(solve::ColoredJacobianStructure::pattern);
     let (row_scales, variable_scales) =
-        algebraic_block_scales(model, y, (block, owner), &jacobian, pattern);
-    let residual_converged = scaled_residual_converged(&residual, &row_scales, tol);
+        work.scales
+            .evaluate(model, y, (block, owner), jacobian, pattern);
+    let residual_converged = scaled_residual_converged(residual, row_scales, tol);
     if residual_converged && !certify_coordinates {
         return Ok(ProjectionBlockUpdate {
             changed,
             settled: true,
         });
     }
-    let before_norm = scaled_residual_norm(&residual, &row_scales);
+    let before_norm = scaled_residual_norm(residual, row_scales);
     let delta = model.solve_algebraic_newton_delta(
         block_index,
         ScaledNewtonSystem {
             revision: None,
-            jacobian: &jacobian,
-            residual: &residual,
-            row_scales: &row_scales,
-            variable_scales: &variable_scales,
+            jacobian,
+            residual,
+            row_scales,
+            variable_scales,
             structure: pattern,
             tolerance: tol,
         },
     );
-    let Some(delta) = delta else {
+    let update = if let Some(delta) = delta {
+        if residual_converged
+            && let Some(correction) = ConvergedCorrection::check(&delta, variable_scales, tol)
+        {
+            return correction.apply(y, block, changed);
+        }
+
+        accept_algebraic_block_delta(
+            AlgebraicBlockDeltaContext {
+                model,
+                parameters: p,
+                time: t,
+                block,
+                before: before_norm,
+                tolerance: tol,
+                row_scales,
+                variable_scales,
+                step_limit,
+            },
+            y,
+            delta.as_slice(),
+            residual,
+        )?
+    } else {
         note_block_fallback(
             model.projection_site(block_index),
             ProjectionFallback::JacobianDeclined,
         );
-        if !residual_converged
-            && nudge_singular_zero_seed(y, &block.y_indices, &jacobian.as_dense(), &variable_scales)
-        {
-            return Ok(ProjectionBlockUpdate {
-                changed: true,
-                settled: false,
-            });
-        }
-        return Ok(ProjectionBlockUpdate {
-            changed,
+        ProjectionBlockUpdate {
+            changed: false,
             settled: false,
-        });
+        }
     };
-    if residual_converged
-        && let Some(correction) = ConvergedCorrection::check(&delta, &variable_scales, tol)
-    {
-        return correction.apply(y, block, changed);
-    }
-
-    let update = accept_algebraic_block_delta(
-        AlgebraicBlockDeltaContext {
-            model,
-            parameters: p,
-            time: t,
-            block,
-            before: before_norm,
-            tolerance: tol,
-            row_scales: &row_scales,
-            variable_scales: &variable_scales,
-            step_limit,
-        },
-        y,
-        delta.as_slice(),
-    )?;
-    changed |= update.changed;
     // A nonlinear unknown can rest on a singular seed whose Jacobian column
     // vanishes, leaving Newton no direction to accept and the residual still
     // open. Advance it off the critical point so the next sweep linearizes at a
     // regular iterate instead of reporting a false non-convergence.
-    if !update.changed
-        && !residual_converged
-        && nudge_singular_zero_seed(y, &block.y_indices, &jacobian.as_dense(), &variable_scales)
-    {
-        return Ok(ProjectionBlockUpdate {
-            changed: true,
-            settled: false,
-        });
+    if !update.changed && !residual_converged {
+        changed |=
+            nudge_singular_zero_seed(y, &block.y_indices, &jacobian.as_dense(), variable_scales);
     }
     Ok(ProjectionBlockUpdate {
-        changed,
+        changed: changed || update.changed,
         settled: update.settled,
     })
 }
@@ -1459,6 +1457,7 @@ fn accept_algebraic_block_delta<M: ImplicitProjectionModel>(
     context: AlgebraicBlockDeltaContext<'_, M>,
     y: &mut [f64],
     delta: &[f64],
+    residual: &mut [f64],
 ) -> Result<ProjectionBlockUpdate, RuntimeSolveError> {
     let AlgebraicBlockDeltaContext {
         model,
@@ -1486,14 +1485,14 @@ fn accept_algebraic_block_delta<M: ImplicitProjectionModel>(
         at_resolution,
     } = trial.propose(alpha, delta)?
     {
-        let after = algebraic_selected_residual_norm(
+        write_selected_residual_rows(
             model,
-            point,
-            parameters,
-            time,
+            (point, parameters, time),
             &block.rows,
-            row_scales,
+            "selected algebraic projection rows",
+            residual,
         )?;
+        let after = scaled_residual_norm(residual, row_scales);
         if after.is_finite() && (after <= tolerance || (!at_resolution && after < before)) {
             trial.commit();
             return Ok(ProjectionBlockUpdate {
@@ -1514,19 +1513,6 @@ fn accept_algebraic_block_delta<M: ImplicitProjectionModel>(
         changed: false,
         settled: false,
     })
-}
-
-fn algebraic_selected_residual_norm<M: ImplicitProjectionModel>(
-    model: &M,
-    y: &[f64],
-    p: &[f64],
-    t: f64,
-    rows: &[usize],
-    row_scales: &[f64],
-) -> Result<f64, RuntimeSolveError> {
-    let residual =
-        implicit_selected_residuals(model, y, p, t, rows, "selected algebraic projection rows")?;
-    Ok(scaled_residual_norm(&residual, row_scales))
 }
 
 fn implicit_selected_residuals<M: ImplicitProjectionModel + ?Sized>(
@@ -1610,8 +1596,17 @@ struct ProjectionBlockUpdate {
     settled: bool,
 }
 
-#[derive(Clone, Copy)]
-struct AlgebraicBlockProjectionPolicy<'a> {
+/// One projection call owns its buffers across blocks and Newton sweeps.
+/// Every evaluation replaces the values, even for an equal-sized block.
+#[derive(Default)]
+struct ResidualBlockWork {
+    residual: Vec<f64>,
+    jacobian: Option<BlockJacobian>,
+    scales: scaling::BlockScales,
+}
+
+struct AlgebraicBlockContext<'a> {
+    work: &'a mut ResidualBlockWork,
     tolerance: f64,
     step_limit: StepLimit,
     certify_coordinates: bool,

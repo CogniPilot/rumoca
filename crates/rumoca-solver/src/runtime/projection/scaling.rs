@@ -66,44 +66,63 @@ pub(super) fn fallback_targets<M: ImplicitProjectionModel + ?Sized>(
     owner: Option<&solve::ProjectionBlocks>,
     block: &solve::AlgebraicProjectionBlock,
 ) -> Vec<Option<usize>> {
+    let mut targets = Vec::new();
+    write_fallback_targets(model, owner, block, &mut targets);
+    targets
+}
+
+fn write_fallback_targets<M: ImplicitProjectionModel + ?Sized>(
+    model: &M,
+    owner: Option<&solve::ProjectionBlocks>,
+    block: &solve::AlgebraicProjectionBlock,
+    targets: &mut Vec<Option<usize>>,
+) {
+    targets.clear();
     if let Some(bound) = owner
         .zip(model.implicit_row_targets())
         .and_then(|(owner, targets)| owner.bound_row_targets(block, targets))
     {
         debug_assert_eq!(bound.len(), block.rows.len());
-        return bound
-            .iter()
-            .map(|slot| slot.and_then(y_index_for_slot))
-            .collect();
+        targets.extend(bound.iter().map(|slot| slot.and_then(y_index_for_slot)));
+    } else {
+        targets.extend(
+            block
+                .rows
+                .iter()
+                .map(|&row| model.implicit_target(row).and_then(y_index_for_slot)),
+        );
     }
-    let mut targets = Vec::with_capacity(block.rows.len());
-    for &row in &block.rows {
-        targets.push(match model.implicit_target(row) {
-            Some(slot) => y_index_for_slot(slot),
-            None => None,
-        });
-    }
-    targets
 }
 
-pub(super) fn algebraic_block_scales<M: ImplicitProjectionModel + ?Sized>(
-    model: &M,
-    y: &[f64],
-    (block, owner): (
-        &solve::AlgebraicProjectionBlock,
-        Option<&solve::ProjectionBlocks>,
-    ),
-    jacobian: &BlockJacobian,
-    structure: Option<&solve::StructuralPattern>,
-) -> (Vec<f64>, Vec<f64>) {
-    let targets = fallback_targets(model, owner, block);
-    let measures = algebraic_block_measures(model, y, (block, &targets), jacobian, structure);
-    (measures.row_scales, measures.variable_scales)
+/// Temporary scales for nonlinear blocks. Only the storage survives a new point.
+#[derive(Default)]
+pub(super) struct BlockScales {
+    targets: Vec<Option<usize>>,
+    measures: BlockMeasures,
+}
+
+impl BlockScales {
+    pub(super) fn evaluate<M: ImplicitProjectionModel + ?Sized>(
+        &mut self,
+        model: &M,
+        y: &[f64],
+        (block, owner): (
+            &solve::AlgebraicProjectionBlock,
+            Option<&solve::ProjectionBlocks>,
+        ),
+        jacobian: &BlockJacobian,
+        structure: Option<&solve::StructuralPattern>,
+    ) -> (&[f64], &[f64]) {
+        write_fallback_targets(model, owner, block, &mut self.targets);
+        self.measures
+            .reset(model, y, (block, &self.targets), jacobian, structure);
+        (&self.measures.row_scales, &self.measures.variable_scales)
+    }
 }
 
 /// A block's scales at one point with what its origin-bounded certificate
 /// reads of the same Jacobian, each row measured once.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct BlockMeasures {
     /// Each row's scale: its largest contribution, or its fallback's scale.
     pub(super) row_scales: Vec<f64>,
@@ -119,6 +138,30 @@ pub(super) struct BlockMeasures {
 }
 
 impl BlockMeasures {
+    fn reset<M: ImplicitProjectionModel + ?Sized>(
+        &mut self,
+        model: &M,
+        y: &[f64],
+        (block, targets): (&solve::AlgebraicProjectionBlock, &[Option<usize>]),
+        jacobian: &BlockJacobian,
+        structure: Option<&solve::StructuralPattern>,
+    ) {
+        self.variable_scales.clear();
+        self.variable_scales.extend(
+            block
+                .y_indices
+                .iter()
+                .map(|&index| model_variable_scale(model, index, y[index])),
+        );
+        let rows = jacobian.nrows();
+        self.row_scales.resize(rows, 0.0);
+        self.row_magnitudes.resize(rows, 0.0);
+        self.row_derived.clear();
+        self.row_derived.resize(rows, false);
+        self.fallback_count = rows;
+        self.remeasure(model, y, targets, jacobian, structure, 0..rows);
+    }
+
     pub(super) fn all_derived(&self) -> bool {
         debug_assert_eq!(
             self.fallback_count,
@@ -183,20 +226,8 @@ pub(super) fn algebraic_block_measures<M: ImplicitProjectionModel + ?Sized>(
     jacobian: &BlockJacobian,
     structure: Option<&solve::StructuralPattern>,
 ) -> BlockMeasures {
-    let variable_scales = block
-        .y_indices
-        .iter()
-        .map(|&index| model_variable_scale(model, index, y[index]))
-        .collect::<Vec<_>>();
-    let rows = jacobian.nrows();
-    let mut measures = BlockMeasures {
-        row_scales: vec![0.0; rows],
-        variable_scales,
-        row_magnitudes: vec![0.0; rows],
-        row_derived: vec![false; rows],
-        fallback_count: rows,
-    };
-    measures.remeasure(model, y, targets, jacobian, structure, 0..rows);
+    let mut measures = BlockMeasures::default();
+    measures.reset(model, y, (block, targets), jacobian, structure);
     measures
 }
 
@@ -322,20 +353,20 @@ pub(super) fn algebraic_plan_row_scales<M: ImplicitProjectionModel>(
     plan: &solve::AlgebraicProjectionPlan,
 ) -> Result<Vec<f64>, RuntimeSolveError> {
     let mut scales = Vec::new();
+    let mut work = BlockScales::default();
+    let mut retained = None;
     for (block_index, block) in plan.blocks.scalar_blocks().iter().enumerate() {
         let structure = model.algebraic_projection_block_structure(block_index);
-        let jacobian =
-            algebraic_block_jacobian(model, y, p, t, &block.rows, &block.y_indices, structure)?;
-        scales.extend(
-            algebraic_block_scales(
-                model,
-                y,
-                (block, Some(&plan.blocks)),
-                &jacobian,
-                structure.map(solve::ColoredJacobianStructure::pattern),
-            )
-            .0,
+        let (jacobian, _) = algebraic_block_jacobian(model, (y, p, t), block, structure, retained)?;
+        let (rows, _) = work.evaluate(
+            model,
+            y,
+            (block, Some(&plan.blocks)),
+            &jacobian,
+            structure.map(solve::ColoredJacobianStructure::pattern),
         );
+        scales.extend_from_slice(rows);
+        retained = Some(jacobian);
     }
     Ok(scales)
 }
@@ -723,7 +754,7 @@ fn declared_variable_scale(declared: f64, current_value: f64) -> f64 {
     kernels::array_coordinate(declared, current_value, 0.0)
 }
 
-/// Whether `residual` converges under the row scales [`algebraic_block_scales`]
+/// Whether `residual` converges under the row scales [`BlockScales::evaluate`]
 /// gives at `y`, decided without forming every row scale.
 ///
 /// A block unknown's scale `max(nominal, |y|)` never falls below its origin

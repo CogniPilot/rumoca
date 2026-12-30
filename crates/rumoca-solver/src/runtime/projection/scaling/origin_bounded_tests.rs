@@ -6,9 +6,9 @@ use rumoca_ir_solve as solve;
 
 use super::super::{BlockJacobian, ImplicitProjectionModel, RuntimeSolveError};
 use super::{
-    BlockMeasures, OriginRowScales, algebraic_block_measures, algebraic_block_scales,
-    fallback_targets, origin_bounded_residual_converged, scaled_newton_rhs,
-    scaled_residual_converged, scaled_residual_norm, unscale_newton_delta,
+    BlockMeasures, BlockScales, OriginRowScales, algebraic_block_measures, fallback_targets,
+    origin_bounded_residual_converged, scaled_newton_rhs, scaled_residual_converged,
+    scaled_residual_norm, unscale_newton_delta,
 };
 
 #[test]
@@ -138,7 +138,8 @@ fn origin_bounded_certificate_decides_as_the_full_row_scales() {
             y[index] = (random.unit() - 0.5) * [1.0, 1e3, 1e10][random.choose(3)];
         }
         let measures = origin_measures(&model, &origin_y, &block, &jacobian);
-        let (scales, _) = algebraic_block_scales(&model, &y, (&block, None), &jacobian, None);
+        let mut work = BlockScales::default();
+        let (scales, _) = work.evaluate(&model, &y, (&block, None), &jacobian, None);
         let tol = 1e-8;
         let residual = scales
             .iter()
@@ -152,7 +153,7 @@ fn origin_bounded_certificate_decides_as_the_full_row_scales() {
             fallbacks: &fallback_targets(&model, None, &block),
         };
         let bounded = origin_bounded_residual_converged(&model, &y, &origin, &residual, tol);
-        let full = scaled_residual_converged(&residual, &scales, tol);
+        let full = scaled_residual_converged(&residual, scales, tol);
         disagreements += usize::from(bounded != full);
         if full {
             accepted += 1;
@@ -195,7 +196,8 @@ fn an_underflowed_origin_contribution_does_not_bound_the_row_scale() {
         "the origin contribution underflows to zero"
     );
     assert_eq!(measures.row_derived, [false]);
-    let (scales, _) = algebraic_block_scales(&model, &y, (&block, None), &jacobian, None);
+    let mut work = BlockScales::default();
+    let (scales, _) = work.evaluate(&model, &y, (&block, None), &jacobian, None);
     let (residual, tol) = ([1e-12], 1e-8);
     let origin = OriginRowScales {
         jacobian: &jacobian,
@@ -204,7 +206,7 @@ fn an_underflowed_origin_contribution_does_not_bound_the_row_scale() {
         unknowns: &block.y_indices,
         fallbacks: &fallback_targets(&model, None, &block),
     };
-    let full = scaled_residual_converged(&residual, &scales, tol);
+    let full = scaled_residual_converged(&residual, scales, tol);
     assert!(!full, "the full row scale at y rejects the residual");
     assert_eq!(
         origin_bounded_residual_converged(&model, &y, &origin, &residual, tol),
@@ -239,12 +241,13 @@ fn overflowing_contributions_use_the_target_or_the_owning_coordinate() {
     // Both products overflow at the candidate. Row zero falls back to the
     // external target, row one to the block's second unknown (y[0]).
     let y = [3.0, 7.0, 11.0];
-    let (scales, _) = algebraic_block_scales(&model, &y, (&block, None), &jacobian, None);
+    let mut work = BlockScales::default();
+    let (scales, _) = work.evaluate(&model, &y, (&block, None), &jacobian, None);
     assert_eq!(scales, [7.0, 3.0]);
     for residual in [[7.0, 3.0], [7.1, 3.0], [7.0, 3.1], [f64::NAN, 0.0]] {
         assert_eq!(
             origin_bounded_residual_converged(&model, &y, &origin, &residual, 1.0),
-            scaled_residual_converged(&residual, &scales, 1.0)
+            scaled_residual_converged(&residual, scales, 1.0)
         );
     }
 }
@@ -281,8 +284,8 @@ fn block_measures_give_each_row_its_scale_magnitude_and_derived_flag() {
     assert_eq!(measures.row_scales, [2.0, 0.5, 5e-4, 7.0]);
     assert_eq!(measures.row_magnitudes, [3.0, 0.0, 1e-3, 0.0]);
     assert_eq!(measures.row_derived, [true, false, true, false]);
-    let (row_scales, variable_scales) =
-        algebraic_block_scales(&model, &y, (&block, None), &jacobian, None);
+    let mut work = BlockScales::default();
+    let (row_scales, variable_scales) = work.evaluate(&model, &y, (&block, None), &jacobian, None);
     assert_eq!(row_scales, measures.row_scales);
     assert_eq!(variable_scales, measures.variable_scales);
 }

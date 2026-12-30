@@ -998,53 +998,48 @@ pub(super) fn y_index_for_slot(slot: solve::ScalarSlot) -> Option<usize> {
     }
 }
 
-pub(super) fn projection_storage(
+fn projection_storage(
     rows: usize,
     columns: usize,
     structure: Option<&solve::ColoredJacobianStructure>,
     retained: Option<BlockJacobian>,
 ) -> BlockJacobian {
-    match (retained, structure) {
-        (Some(mut stored), Some(structure)) if stored.is_stored_in(structure.compact_layout()) => {
+    if let Some(mut stored) = retained {
+        let compatible = match structure {
+            Some(structure) => stored.is_stored_in(structure.compact_layout()),
+            None => stored.compact_storage().is_none() && stored.shape() == (rows, columns),
+        };
+        if compatible {
             stored.clear();
-            stored
+            return stored;
         }
-        (_, Some(structure)) => BlockJacobian::compact(structure.compact_layout()),
-        (_, None) => BlockJacobian::zeros(rows, columns),
+    }
+    match structure {
+        Some(structure) => BlockJacobian::compact(structure.compact_layout()),
+        None => BlockJacobian::zeros(rows, columns),
     }
 }
 
+/// Fill a fresh Jacobian at this point. Reuse only storage matching the
+/// block's current layout, cleared even when the pattern has not changed.
 pub(super) fn algebraic_block_jacobian(
     model: &dyn ImplicitProjectionModel,
-    y: &[f64],
-    p: &[f64],
-    t: f64,
-    rows: &[usize],
-    y_indices: &[usize],
+    point: (&[f64], &[f64], f64),
+    block: &solve::AlgebraicProjectionBlock,
     structure: Option<&solve::ColoredJacobianStructure>,
-) -> Result<BlockJacobian, RuntimeSolveError> {
-    let jacobian = projection_storage(rows.len(), y_indices.len(), structure, None);
-    algebraic_block_jacobian_in(model, y, p, t, (rows, y_indices), structure, jacobian)
+    retained: Option<BlockJacobian>,
+) -> Result<(BlockJacobian, bool), RuntimeSolveError> {
+    let jacobian = projection_storage(block.rows.len(), block.y_indices.len(), structure, retained);
+    algebraic_block_jacobian_by_rows_in(
+        model,
+        point,
+        (&block.rows, &block.y_indices),
+        structure,
+        jacobian,
+    )
 }
 
-/// [`algebraic_block_jacobian`] filled into `jacobian`, which must be block-shaped
-/// and zero at every entry it stores. A structured block's matrix is stored
-/// in its pattern's compact layout, the storage a compiled projection
-/// Jacobian writes; every structured writer writes only pattern entries.
-pub(super) fn algebraic_block_jacobian_in(
-    model: &dyn ImplicitProjectionModel,
-    y: &[f64],
-    p: &[f64],
-    t: f64,
-    coordinates: (&[usize], &[usize]),
-    structure: Option<&solve::ColoredJacobianStructure>,
-    jacobian: BlockJacobian,
-) -> Result<BlockJacobian, RuntimeSolveError> {
-    algebraic_block_jacobian_by_rows_in(model, (y, p, t), coordinates, structure, jacobian)
-        .map(|(jacobian, _)| jacobian)
-}
-
-/// [`algebraic_block_jacobian_in`], and whether every row was filled from its
+/// Fill zeroed storage and report whether every row was filled from its
 /// own reverse gradient, the formation [`refill_reverse_rows`] repeats.
 pub(super) fn algebraic_block_jacobian_by_rows_in(
     model: &dyn ImplicitProjectionModel,

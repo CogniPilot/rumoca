@@ -390,7 +390,7 @@ impl AffineLinearization {
         } = point;
         let storage = held.as_mut().and_then(|held| held.spare.take());
         let (jacobian, by_rows) =
-            affine_block_jacobian(model, candidate, (p, t), block, structure, storage)?;
+            algebraic_block_jacobian(model, (candidate, p, t), block, structure, storage)?;
         let pattern = structure.map(solve::ColoredJacobianStructure::pattern);
         // A reuse refills its uncertified rows from reverse gradients, which
         // stands for the formation only when the formation also filled them
@@ -532,33 +532,6 @@ impl AffineLinearization {
         assert_eq!(fresh.measures.derivations(), self.measures.derivations());
         Ok(())
     }
-}
-
-/// The block Jacobian at `candidate`, refilled into `storage`, the compact
-/// matrix the previous solve of this block retained, when it is stored in the
-/// block's structural pattern, so a projection allocates nothing proportional
-/// to the block; and whether every row was filled from its reverse gradient.
-fn affine_block_jacobian<M: ImplicitProjectionModel>(
-    model: &M,
-    candidate: &[f64],
-    (p, t): (&[f64], f64),
-    block: &solve::AlgebraicProjectionBlock,
-    structure: Option<&solve::ColoredJacobianStructure>,
-    storage: Option<BlockJacobian>,
-) -> Result<(BlockJacobian, bool), RuntimeSolveError> {
-    let storage = super::initial::projection_storage(
-        block.rows.len(),
-        block.y_indices.len(),
-        structure,
-        storage,
-    );
-    super::initial::algebraic_block_jacobian_by_rows_in(
-        model,
-        (candidate, p, t),
-        (&block.rows, &block.y_indices),
-        structure,
-        storage,
-    )
 }
 
 struct AffineBlockSystem<'a, M> {
