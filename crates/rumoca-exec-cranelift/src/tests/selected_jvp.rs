@@ -92,7 +92,7 @@ fn grouped_native_jvp_checks_extents_and_external_tables() {
     assert_eq!(out, [9.0, 8.0]);
     let tables = [ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
@@ -188,7 +188,7 @@ fn selected_native_jvp_preserves_external_tables_and_sparse_full_output_placemen
     let compiled = compile_jacobian_scalar_program_block(&aggregate_and_table()).unwrap();
     let tables = [ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
@@ -248,7 +248,7 @@ fn native_jvp_outputs_at_coordinates_match_one_call_each_and_prevalidate() {
     let compiled = compile_jacobian_scalar_program_block(&aggregate_and_table()).unwrap();
     let tables = [ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,

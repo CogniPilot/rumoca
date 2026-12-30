@@ -1,6 +1,9 @@
 //! Native interpolation and table events shared by DAE and Solve evaluation.
 
 pub mod akima;
+mod rows;
+
+pub use rows::TableRows;
 
 use crate::{ExternalTableData, TableAxis};
 

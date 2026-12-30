@@ -577,7 +577,7 @@ fn slope_tangent_uses_the_active_interval_and_rejects_a_third_derivative() {
 fn table_lookup_tangent_is_the_slope_times_the_input_tangent() {
     let tables = [rumoca_core::ExternalTableData {
         id: 1,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,

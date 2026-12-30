@@ -171,7 +171,7 @@ fn table_fault_scopes_restore_outer_tables_and_pending_errors() {
     use rumoca_core::table_runtime::TableRuntimeError;
     let tables = [rumoca_core::ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
@@ -211,7 +211,7 @@ fn table_fault_scope_restores_context_after_unwind() {
     use super::{rumoca_host_table_lookup, take_table_fault, with_active_external_tables};
     let tables = [rumoca_core::ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,

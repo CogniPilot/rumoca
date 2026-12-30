@@ -32,7 +32,7 @@ fn dae_template_context_is_a_semantic_projection_not_wire_storage() {
 fn dae_template_retains_loaded_external_table_descriptors() {
     let table = rumoca_core::ExternalTableData {
         id: 9_007_199_254_740_993,
-        data: vec![vec![0.0, 10.0, 20.0], vec![1.0, 12.0, 24.0]],
+        data: vec![vec![0.0, 10.0, 20.0], vec![1.0, 12.0, 24.0]].into(),
         columns: vec![3, 2],
         smoothness: 1,
         extrapolation: 2,

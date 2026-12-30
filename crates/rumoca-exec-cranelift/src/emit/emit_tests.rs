@@ -343,7 +343,7 @@ fn compiled_table_row_invokes_jit_with_active_external_tables() {
     let table_id = 7.0;
     let tables = [ExternalTableData {
         id: table_id as u64,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
@@ -415,7 +415,7 @@ fn general_runtime_table_lookup_invalid_column_is_error_not_clamped() {
     let table_id = 7.0;
     let tables = [ExternalTableData {
         id: table_id as u64,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
@@ -706,7 +706,7 @@ fn cranelift_panics_are_typed_backend_errors_at_the_adapter_boundary() {
 fn assignment_table_fault_is_decoded_inside_its_invocation_scope() {
     let tables = [ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,
@@ -834,7 +834,7 @@ fn native_tensor_table_dual_load_preserves_values_seeds_and_preflight() {
     use rumoca_ir_solve::TensorInputKind;
     let tables = [ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,

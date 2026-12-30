@@ -34,7 +34,7 @@ fn native_table_transaction_source() -> ScalarProgramBlock {
 fn native_table_transaction_data() -> [ExternalTableData; 1] {
     [ExternalTableData {
         id: 42,
-        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]],
+        data: vec![vec![0.0, 10.0], vec![2.0, 14.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 1,

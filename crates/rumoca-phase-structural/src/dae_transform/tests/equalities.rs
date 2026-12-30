@@ -1375,7 +1375,7 @@ fn is_signed_definition<'dae>(
 fn structural_reconstruction_preserves_retained_table_resources() {
     let model = alias_chain_model().with_external_tables(vec![rumoca_core::ExternalTableData {
         id: 1,
-        data: vec![vec![0.0, 2.0], vec![1.0, 4.0]],
+        data: vec![vec![0.0, 2.0], vec![1.0, 4.0]].into(),
         columns: vec![2],
         smoothness: 1,
         extrapolation: 2,
