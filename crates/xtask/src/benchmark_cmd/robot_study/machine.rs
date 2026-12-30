@@ -75,16 +75,44 @@ fn host() -> Result<Host> {
 }
 
 pub(super) fn nvcc() -> Result<PathBuf> {
-    let name = env::var_os("NVCC").unwrap_or_else(|| "nvcc".into());
-    let path = Path::new(&name);
-    let candidate = if path.components().count() > 1 {
-        path.to_path_buf()
+    let explicit = env::var_os("NVCC").map(PathBuf::from);
+    let paths = env::var_os("PATH").unwrap_or_default();
+    let roots = ["CUDA_HOME", "CUDA_PATH"]
+        .into_iter()
+        .filter_map(env::var_os)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .chain([PathBuf::from("/usr/local/cuda")]);
+    resolve_nvcc(explicit.as_deref(), env::split_paths(&paths), roots)
+}
+
+fn resolve_nvcc(
+    explicit: Option<&Path>,
+    paths: impl Iterator<Item = PathBuf>,
+    roots: impl Iterator<Item = PathBuf>,
+) -> Result<PathBuf> {
+    let name = explicit.unwrap_or_else(|| Path::new("nvcc"));
+    let candidate = if name.components().count() > 1 {
+        name.to_owned()
     } else {
-        env::split_paths(&env::var_os("PATH").unwrap_or_default())
-            .map(|dir| dir.join(path))
+        // An explicit selector must never silently switch toolkits.
+        paths
+            .map(|dir| dir.join(name))
+            .chain(
+                roots
+                    .filter(|_| explicit.is_none())
+                    .map(|root| root.join("bin/nvcc")),
+            )
             .find(|path| path.is_file())
-            .context("set NVCC to a CUDA toolkit nvcc executable or add it to PATH")?
+            .context(
+                "set NVCC to a CUDA toolkit nvcc executable, add it to PATH or set CUDA_HOME",
+            )?
     };
+    ensure!(
+        candidate.is_file(),
+        "missing CUDA compiler {}",
+        candidate.display()
+    );
     candidate
         .canonicalize()
         .with_context(|| format!("resolve CUDA compiler {}", candidate.display()))
@@ -163,7 +191,28 @@ pub(in crate::benchmark_cmd) fn device_uuid() -> Result<String> {
     Ok(select_uuid(&devices, visible.as_deref(), pci_address)?.to_owned())
 }
 
+impl super::Context {
+    // Alternate compilers bypass detect(). Check each before its first build.
+    pub(super) fn verify_nvcc(&self, path: &Path, release: &str, log: &str) -> Result<()> {
+        self.exec(self.command(path).arg("--version"), log)?;
+        let version = fs::read_to_string(self.out.join(log))?;
+        let targets = output(self.command(path).arg("--list-gpu-code"))?;
+        self.machine
+            .check_toolkit(&version, &targets, release)
+            .with_context(|| format!("verify CUDA compiler {}", path.display()))
+    }
+}
+
 impl Machine {
+    fn check_toolkit(&self, version: &str, targets: &str, expected: &str) -> Result<()> {
+        let actual = toolkit(version, targets, &self.arch, &self.driver)?;
+        ensure!(
+            actual == expected,
+            "expected CUDA {expected}, found {actual}"
+        );
+        Ok(())
+    }
+
     pub(super) fn check_driver_for_cuda13(&self) -> Result<()> {
         check_driver(&self.driver, 13, &self.arch)
     }

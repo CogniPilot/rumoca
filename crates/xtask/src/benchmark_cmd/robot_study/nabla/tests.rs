@@ -5,6 +5,27 @@ use super::*;
 use std::collections::BTreeMap;
 
 #[test]
+fn uniform_carry_is_a_distinct_plan_with_the_same_cases() -> Result<()> {
+    use super::super::{Args, Plan};
+
+    let mut settings = Args::default();
+    let legacy = Plan::new(&settings)?;
+    let old = serde_json::to_value(&legacy)?;
+    assert!(old.get("carry_resets").is_none());
+    assert_eq!(serde_json::from_value::<Plan>(old)?, legacy);
+
+    let mut matched = legacy.clone();
+    matched.uniform_carry(&mut settings);
+    assert_eq!(matched.cases, legacy.cases);
+    assert_ne!(matched, legacy);
+    assert_eq!(Plan::new(&settings)?, matched);
+    let value = serde_json::to_value(&matched)?;
+    assert_eq!(value["carry_resets"], "uniform-valid-frames");
+    assert_eq!(serde_json::from_value::<Plan>(value)?, matched);
+    Ok(())
+}
+
+#[test]
 fn nominal_quality_preserves_threshold_crossing_and_final_score() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let raw = serde_json::json!({

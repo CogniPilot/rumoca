@@ -6,6 +6,11 @@
 
 mod inputs;
 #[cfg(test)]
+pub(super) use inputs::models as test_models;
+mod validate;
+pub(super) use validate::append_timings;
+pub(super) const METRIC: &str = "Cold Modelica to CUDA source, wall seconds per prepared workload";
+#[cfg(test)]
 mod tests;
 
 use super::{Method, Robot, Scale};
@@ -15,7 +20,7 @@ use crate::benchmark_cmd::{
     microduck_cuda::hash,
 };
 use anyhow::{Context, Result, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs,
@@ -95,20 +100,20 @@ impl Stage {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Pass {
     wall_seconds: f64,
     stage_seconds: Vec<f64>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Product {
     stage: PathBuf,
     model: String,
     sha256: BTreeMap<String, String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Measurement {
     stages: Vec<Product>,
     passes: Vec<Pass>,
@@ -116,9 +121,9 @@ struct Measurement {
     max_seconds: f64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Report {
-    metric: &'static str,
+    metric: String,
     compiler_sha256: String,
     reference_compiler_sha256: Option<String>,
     build_jobs: usize,
@@ -202,6 +207,32 @@ fn measure(stages: &[Stage], args: &Args, base: &Path) -> Result<Measurement> {
     })
 }
 
+pub(super) fn benchmark(
+    root: &Path,
+    study: &Path,
+    compiler: PathBuf,
+    output: PathBuf,
+    smoke: bool,
+) -> Result<()> {
+    run(
+        root,
+        &Args {
+            study: study.to_owned(),
+            compiler,
+            output,
+            scale: Scale::Both,
+            build_jobs: NonZeroUsize::new(10).unwrap(),
+            repeats: NonZeroUsize::new(if smoke { 1 } else { 3 }).unwrap(),
+            robot: vec![],
+            method: vec![],
+            reference_compiler: None,
+            velocity2_physics: None,
+            velocity2_learner: None,
+            max_seconds: None,
+        },
+    )
+}
+
 pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     ensure!(!args.output.exists(), "choose a new report file");
     let parent = args
@@ -214,7 +245,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     let cases = inputs::workloads(root, args, scratch.path())?;
     ensure!(!cases.is_empty(), "no selected workloads");
     let mut report = Report {
-        metric: "Cold Modelica to CUDA source, wall seconds per prepared workload",
+        metric: METRIC.to_owned(),
         compiler_sha256: hash(&args.compiler)?,
         reference_compiler_sha256: args.reference_compiler.as_deref().map(hash).transpose()?,
         build_jobs: args.build_jobs.get(),

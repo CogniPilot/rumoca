@@ -1,22 +1,81 @@
-# GPU robot dynamics review draft
+# GPU robot training benchmark
 
-Start with the [current acquisition protocol](STUDY.md) for the three
-robots and two training methods. The [RTX 5090 handoff](RTX-5090.md)
-contains the commands for a second machine.
+From a clean checkout on a prepared Linux NVIDIA machine, run
 
-Build the nine-page paper with TeX Live. Run the following in this directory.
-
-```sh
-mkdir -p build
-pdflatex -halt-on-error -output-directory=build paper.tex
-pdflatex -halt-on-error -output-directory=build paper.tex
+```bash
+cargo xtask verify robot-bench
 ```
 
-The draft reports the December 26, 2026 RTX 3090 measurements.
-It is a snapshot of the experimental builds. The repository also contains
-newer changes. Rerun the acquisition on the publication revision.
+The command measures training and cold Modelica compilation, verifies the
+recorded results, then prints the path and SHA-256 of a ZIP to share. The
+[RTX 5090 guide](RTX-5090.md) covers prerequisites and returning results.
+Use the same commit and command on the RTX 3090. The [protocol](STUDY.md)
+explains the workload, controls and lower-level commands.
 
-## Inspect the evidence
+| Task | Reference | Worlds per implementation |
+| --- | --- | --- |
+| Unitree G1 PPO | NablaEngine | 1 and 4,096 |
+| AgiBot SONIC 089 PPO | MuJoCo Warp | 1 and 8,192 |
+| MicroDuck flat PPO | MuJoCo Warp | 1 and 8,192 |
+| Unitree G1 box carry ∇PO | NablaEngine | 1 and 2,048 |
+| AgiBot A3 Ultra box carry ∇PO | NablaEngine | 1 and 2,560 |
+| MicroDuck experimental walk ∇PO | NablaEngine | 1 and 512 |
+
+The PPO comparisons share the learner within each pair. The carry tests
+compare training implementations and evaluate checkpoints independently.
+The MicroDuck tests use different tasks. Read the separate
+[Velocity2 teacher instructions](../../../infra/benchmarks/microduck/README.md#velocity2-walking-teacher)
+to reproduce Pollen's walking curriculum.
+
+## Check results without a GPU
+
+```bash
+cargo xtask verify robot-bench --check
+cargo xtask verify robot-bench --report /path/to/3090.zip /path/to/5090.zip
+```
+
+The first command checks the archived measurements below. The second
+recomputes the reports from two returned archives, with separate rows per
+machine. It rejects mismatched plans, source revisions, missing cases,
+inconsistent timings and file digest failures. Use one input to check one
+run. A checksum can detect accidental corruption. Verify the sender and
+the supplied file digest separately.
+
+## What the earlier RTX 3090 runs measured
+
+These are development runs. The [carry records and compiler timings](data/rtx3090/)
+come from separate experiments. The archived PPO ratios at batch width
+were 1.130× for G1, 1.106× for AgiBot and 1.681× for MicroDuck. They
+measure aggregate policy decisions per second. They do not establish a
+common training speedup or time to a useful policy.
+
+| ∇PO, one seed, 600 updates | Rumoca decisions/s | NablaEngine decisions/s | Ratio | Final successes out of 256, Rumoca / reference |
+| --- | ---: | ---: | ---: | ---: |
+| G1 | 182,051 | 96,055 | 1.895× | 256 / 255 |
+| A3 Ultra | 208,393 | 102,934 | 2.025× | 107 / 42 |
+
+Both G1 runs first exceeded 90% at the update-400 evaluation, at 4 min
+48 s and 9 min 9 s respectively. Neither A3 run reached that threshold.
+The historical runs used different reset distributions. Rumoca sampled
+valid frames uniformly and NablaPO adapted weights across one-second
+bins. Some JAX compilation and the checkpoint schedules also differed.
+These timings alone cannot isolate a compiler effect. Both comparisons
+used development checkouts, a display-attached GPU and one seed.
+The fixed benchmark uses 2,048 G1 carry worlds because the larger
+reference run exceeded available memory on that GPU.
+
+The archived compile measurements cover three passes of 13 prepared
+workloads. The slowest pass took 6.494 seconds. This measures fresh
+Modelica-to-CUDA source generation with ten workers. It excludes model
+assembly, NVIDIA compilation, linking, startup and evaluation. The archived
+G1 batch compilation used 2,560 worlds. Fresh benchmarks compile at
+their measured widths and report the 12 workloads in the table.
+
+## Inspect the earlier dynamics experiments
+
+The earlier [technical draft](paper.tex) describes the December 26, 2026
+measurements. Its tables use these archived files.
+
 
 - Table 2 and Figure 4 use `data/{agibot,microduck}-samples.tsv` and the
   corresponding `-rates.tsv` files. The primary modes are `warp_default`

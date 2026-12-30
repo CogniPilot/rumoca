@@ -369,7 +369,7 @@ Allow about 8.5 GiB of storage for the two large rollouts. This checks
 numerical agreement with grouped deterministic physics. Use the original
 full-width default Warp graph for launch analysis and performance results.
 It has a different reduction order and a shared contact pool.
-See the [RTX 3090 checks](robot-paper/PROGRESS.md#agibot-sonic-089-ppo)
+See the [RTX 3090 checks](robot-training/PROGRESS.md#agibot-sonic-089-ppo)
 for the byte comparisons at 32 and 512 worlds, the 8,192-world learner
 and the separate full-width launch audit.
 

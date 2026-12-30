@@ -1,9 +1,9 @@
 # Robot training and physics comparisons
 
 Run `cargo xtask verify robot-study --plan` for current coverage. The
-[acquisition protocol](robot-paper/STUDY.md) describes the paired runs,
+[acquisition protocol](robot-training/STUDY.md) describes the paired runs,
 the independent evaluation and the evidence returned by the
-[RTX 5090 runner](robot-paper/RTX-5090.md).
+[RTX 5090 runner](robot-training/RTX-5090.md).
 
 Track MuJoCo Warp and NablaEngine separately. Use the same GPU, task, world
 count, time step, solver settings, precision and update schedule within a
@@ -17,7 +17,7 @@ live numerical errors with repeat runs.
 
 ## Paired review results on the RTX 3090
 
-The [review paper and measurements](robot-paper/README.md) include two
+The [training benchmark and measurements](robot-training/README.md) include two
 engine orders per seed and eight seeds per training task. These short
 runs on a shared desktop measure throughput. An independent rerun and
 a time-to-quality comparison are still needed. The older pilots below
@@ -25,9 +25,9 @@ remain available for comparison with earlier builds.
 
 | Training task | Worlds | Reference transitions/s | Rumoca transitions/s | Rumoca / reference |
 |---|---:|---:|---:|---:|
-| [AgiBot SONIC](robot-paper/data/agibot-rates.tsv), MJLab with Warp 4.1 and RSL-RL | 1 | 74.14 | 292.00 | 3.938× |
+| [AgiBot SONIC](robot-training/data/agibot-rates.tsv), MJLab with Warp 4.1 and RSL-RL | 1 | 74.14 | 292.00 | 3.938× |
 | AgiBot SONIC, same stack | 8,192 | 73,380 | 81,125 | 1.106× |
-| [MicroDuck](robot-paper/data/microduck-rates.tsv), shared learner with Warp 4.1 | 1 | 397.54 | 602.63 | 1.516× |
+| [MicroDuck](robot-training/data/microduck-rates.tsv), shared learner with Warp 4.1 | 1 | 397.54 | 602.63 | 1.516× |
 | MicroDuck, same learner | 8,192 | 168,893 | 283,911 | 1.681× |
 
 These results use Warp's default reductions and Rumoca's nondeterministic
@@ -40,8 +40,8 @@ corpus, the measured speed ratios were as follows.
 
 | Worlds | Free | S0 | S1 | S2 | S3 |
 |---|---:|---:|---:|---:|---:|
-| [1](robot-paper/data/g1-development-1.tsv) | 1.407× | 1.216× | 1.069× | [1.045×](robot-paper/data/g1-validation-1.tsv) | 1.078× |
-| [4,096](robot-paper/data/g1-development-4096.tsv) | 1.290× | 1.127× | 1.125× | [1.134×](robot-paper/data/g1-validation-4096.tsv) | 1.139× |
+| [1](robot-training/data/g1-development-1.tsv) | 1.407× | 1.216× | 1.069× | [1.045×](robot-training/data/g1-validation-1.tsv) | 1.078× |
+| [4,096](robot-training/data/g1-development-4096.tsv) | 1.290× | 1.127× | 1.125× | [1.134×](robot-training/data/g1-validation-4096.tsv) | 1.139× |
 
 The free column uses the S0/S1 sessions. Repeating the control with
 S2/S3 produced 1.432× and 1.291× respectively. We checked every

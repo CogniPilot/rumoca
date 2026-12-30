@@ -36,6 +36,11 @@ impl<'a> Fixture<'a> {
                 .clone()
                 .unwrap_or_else(|| ctx.cache.join("ppo")),
         )?;
+        if robot != Robot::Microduck {
+            let learner = ext.ppo_learner_nvcc.as_deref().unwrap_or(&ctx.nvcc);
+            ctx.verify_nvcc(learner, "12.9.86", "ppo-learner-nvcc.log")
+                .context("MJLab requires --ppo-learner-nvcc from CUDA 12.9.86")?;
+        }
         let mut cmd = ctx.command("bash");
         cmd.arg("infra/benchmarks/robot-ppo.sh")
             .arg(&refs)
@@ -70,7 +75,8 @@ impl<'a> Fixture<'a> {
             "expected CUDA 13.4.92 and CCCL 3.4.3 under {}",
             root.display()
         );
-        ctx.exec(ctx.command(&nvcc).arg("--version"), "ppo-nvcc.log")?;
+        ctx.verify_nvcc(&nvcc, "13.4.92", "ppo-nvcc.log")
+            .context("PPO physics requires --ppo-nvcc from CUDA 13.4.92")?;
         Ok(Self {
             ctx,
             refs,

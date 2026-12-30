@@ -313,6 +313,6 @@ outside that support, so the solver still factors a dense triangle.
 The deployment tuner times these choices together with scheduling
 parameters on a complete physics graph. The objective includes the cost of
 the cache, register pressure and their effect on other operations. The
-[paired G1 study](../../../../examples/benchmarks/robot-paper/README.md)
+[paired G1 study](../../../../examples/benchmarks/robot-training/README.md)
 records the winning configuration and measures a separate comparison with
 PPO included.

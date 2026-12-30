@@ -37,7 +37,7 @@ fn timing_requires_nonzero_trials_and_complete_teacher() {
 }
 
 #[test]
-fn paper_inventory_covers_both_scales_without_reference_engines() -> Result<()> {
+fn benchmark_inventory_covers_both_scales_without_reference_engines() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let groups: BTreeMap<String, BTreeMap<String, String>> = toml::from_str(inputs::INVENTORY)?;
     let counts = |keys: &[&str]| keys.iter().map(|k| groups[*k].len()).sum::<usize>();

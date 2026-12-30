@@ -67,13 +67,13 @@ cargo xtask verify cuda-g1 "$out/trace" "$out/states-1" --compile-only \
 cargo xtask verify cuda-g1 "$out/forward" "$out/states-1" --check-only \
   --compiler "$RUMOCA" --msl "$MSL_ROOT" --nvcc "$NVCC" \
   --trace-build "$out/trace" --split --tiled --tree --parallel-build \
-  --deployment examples/benchmarks/robot-paper/data/g1-deployment.toml
+  --deployment examples/benchmarks/robot-training/data/g1-deployment.toml
 cargo xtask verify cuda-g1-ppo build "$out/task" --compiler "$RUMOCA" \
   --msl "$MSL_ROOT" --nvcc "$NVCC"
 ```
 
 For the later experiment E, substitute
-`examples/benchmarks/robot-paper/data/g1-jacobian-cache.toml` in the
+`examples/benchmarks/robot-training/data/g1-jacobian-cache.toml` in the
 forward build. For F, use that deployment and add
 `--integer-deployment compact` to the same command. This lets the
 compiler select the smallest signed cell that contains every entry
@@ -108,7 +108,7 @@ fresh output directory for the tuner. Keep the published baseline unchanged.
 cargo xtask verify cuda-g1 "$out/tuning" "$out/states-4096" --check-only \
   --compiler "$RUMOCA" --msl "$MSL_ROOT" --nvcc "$NVCC" \
   --trace-build "$out/trace" --split --tiled --tree --parallel-build \
-  --deployment examples/benchmarks/robot-paper/data/g1-deployment.toml \
+  --deployment examples/benchmarks/robot-training/data/g1-deployment.toml \
   --tune 18 --tune-reference "$out/states-1"
 ```
 
@@ -228,7 +228,7 @@ cargo xtask verify cuda-g1-ppo run "$out/states-4096" "$out/task" \
 cargo xtask verify cuda-g1 "$out/tuning-live" "$out/states-4096" --check-only \
   --compiler "$RUMOCA" --msl "$MSL_ROOT" --nvcc "$NVCC" \
   --trace-build "$out/trace" --split --tiled --tree --parallel-build \
-  --deployment examples/benchmarks/robot-paper/data/g1-jacobian-cache.toml \
+  --deployment examples/benchmarks/robot-training/data/g1-jacobian-cache.toml \
   --integer-deployment compact --tune 18 --tune-reference "$out/states-1" \
   --profile-rollout "$out/calibration/intervals"
 ```
@@ -350,6 +350,6 @@ and seeds to evaluate a published deployment.
    An identical trace can still be a poor policy. In these measurements
    both arms averaged two falls per world across the six updates.
 
-See [the review data](../robot-paper/README.md) for the two measurement
+See [the review data](../robot-training/README.md) for the two measurement
 series. The independent MuJoCo Warp replay changed G1 contact membership,
 so the G1 training table has no Warp ratio.

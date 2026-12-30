@@ -1,14 +1,27 @@
-# Robot training study
+# Robot training benchmark protocol
 
-Run the study with `cargo xtask verify robot-study` from the repository root.
-For a second machine use the [RTX 5090 handoff](RTX-5090.md). Both participants
-must use the same clean commit and command options. The published unit is
-**aggregate environment decisions per wall-clock second**, including the
-training updates. Count one policy decision once for each world. For example,
+Use **`cargo xtask verify robot-bench`** for the fixed, two-machine
+comparison. See the [RTX 5090 setup](RTX-5090.md). Both participants
+must use the same clean commit. The benchmark measures
+**aggregate environment decisions per wall-clock second**, including
+training updates. Count a decision once for each learner world. For example,
 2,560 worlds × 64 decisions × 600 updates is 98,304,000 decisions. Physics
 substeps, contact iterations and gradient evaluations do not add decisions.
 
-## Run the comparison
+The fixed command selects both widths, eight PPO seeds and four ∇PO seeds
+(0–3). G1 carry uses 2,048 worlds for the batched pair on both machines.
+Humanoid carry uses uniform sampling over valid reset frames in both
+trainers. This changes the upstream default of adaptive bin weighting.
+The report records that choice. The benchmark archives evidence, repeats
+fresh compilation three times and verifies the ZIP from scratch.
+Use `--check` to audit the earlier, separate development measurements.
+Use `--report run1.zip run2.zip` for the returned files.
+
+## Run a custom experiment
+
+`cargo xtask verify robot-study` is the lower-level command. Its defaults
+retain the earlier 2,560-world G1 width, three ∇PO seeds and upstream
+reset sampler. Keep its results separate from the fixed benchmark.
 
 Use a single visible NVIDIA GPU, full CUDA toolkit, cuBLAS and the Linux build
 dependencies in the handoff. Review the plan before downloading the datasets
@@ -19,7 +32,7 @@ Reserve the last command for a quiet machine.
 ```bash
 cargo xtask verify robot-study --plan
 cargo xtask verify robot-study --smoke --scale both --output target/check-both
-cargo xtask verify robot-study --output target/paper-run
+cargo xtask verify robot-study --output target/custom-run
 ```
 
 A full run includes both widths. To limit the scope, specify the same filters
@@ -84,11 +97,11 @@ batch column gives the prespecified throughput experiment on both GPUs.
 
 | Robot and method | Batch | Reference | Measured work per world |
 |---|---:|---|---|
-| AgiBot A3 Ultra PPO | 8,192 | MuJoCo Warp 4.1 with mjlab | SONIC velocity tracking, 2 consecutive updates × 24 decisions |
+| AgiBot SONIC 089 PPO | 8,192 | MuJoCo Warp 4.1 with mjlab | SONIC velocity tracking, 2 consecutive updates × 24 decisions |
 | Unitree G1 PPO | 4,096 | NablaEngine | Forward physics comparison with the same CUDA learner, 6 updates × 24 decisions |
 | MicroDuck PPO | 8,192 | MuJoCo Warp 4.1 | Pollen flat walking, 6 decisions with four substeps each and a five-epoch shared linear PPO update |
 | AgiBot A3 Ultra ∇PO | 2,560 | NablaEngine with the AgiBot task adapter | Retargeted box carry, 600 updates × 64 decisions |
-| Unitree G1 ∇PO | 2,560 | NablaEngine with NablaPO | G1 box carry, 600 updates × 64 decisions |
+| Unitree G1 ∇PO | 2,048 (2,560 for custom runs by default) | NablaEngine with NablaPO | G1 box carry, 600 updates × 64 decisions |
 | MicroDuck ∇PO | 512 | NablaEngine with NablaPO | Velocity tracking with BAM actuators, 600 updates × 8 decisions |
 
 **Interpretation.** PPO measures repeated training intervals. It does not
@@ -151,7 +164,7 @@ in the results. Changing an iteration budget requires a new experiment.
   of five timed repeats in that order. The eight seeds are 101, 203, 307,
   409, 503, 607, 709 and 811. Retain the separate order results to check
   for thermal drift and startup artifacts.
-- For ∇PO, the engines alternate first position across seeds 0, 1 and 2.
+- For ∇PO, the engines alternate first position across seeds 0–3 (0–2 for custom runs by default).
   The training timer includes the learner, its simulation rollouts and
   scheduled checkpoint work. Preserve first-update costs included by the
   trainer. Inspect the process wall times separately for end-to-end
@@ -193,7 +206,7 @@ in the results. Changing an iteration budget requires a new experiment.
 ## Reconstruct the tables
 
 ```bash
-cargo xtask verify robot-study --report target/paper-run --output target/rechecked
+cargo xtask verify robot-study --report target/custom-run --output target/rechecked
 cargo xtask verify robot-study --report /path/to/3090 /path/to/5090 --output target/comparison
 ```
 
@@ -214,7 +227,7 @@ the receipts instead of editing the generated tables.
 | `commands.jsonl` inside a case | Invocation, wall-clock start, duration and exit status |
 
 Inspect GPU telemetry, other compute processes and host load before including
-any run in a paper. Telemetry is sampled and can miss short spikes. Record
+any benchmark run. Telemetry is sampled and can miss short spikes. Record
 power limits, clocks, driver, toolkit and competing processes for each host.
 Retain all exclusions and rerun contaminated cases under the same protocol.
 Hashes help detect corruption. They do not establish that a machine was

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CogniPilot Foundation.
 
-//! Bind the study's prepared templates and Modelica files to the paper workload.
+//! Bind the study's prepared templates and Modelica files to the benchmark workload.
 //! Require exact coverage so a missing or newly added stage cannot silently
 //! change the workload of the compilation benchmark.
 
@@ -20,13 +20,19 @@ use std::{
 pub(super) const INVENTORY: &str = include_str!("stages.toml");
 type Groups = BTreeMap<String, BTreeMap<String, String>>;
 
-fn run_directory(dir: &Path) -> Result<PathBuf> {
+fn run_directory(dir: &Path, recorded: &Path) -> Result<PathBuf> {
     let mut runs = Vec::new();
     for file in fs::read_dir(dir).with_context(|| dir.display().to_string())? {
         let file = file?;
         if file.file_name().to_string_lossy().starts_with("run-") && file.file_type()?.is_dir() {
             runs.push(file.path());
         }
+    }
+    // An interrupted PPO case can leave several attempts. Only the accepted
+    // one has the command log retained with the verified sample.
+    if runs.len() > 1 && recorded.is_file() {
+        let log = fs::read(recorded)?;
+        runs.retain(|run| fs::read(run.join("commands.jsonl")).is_ok_and(|b| b == log));
     }
     ensure!(
         runs.len() == 1,
@@ -36,22 +42,21 @@ fn run_directory(dir: &Path) -> Result<PathBuf> {
     Ok(runs.remove(0))
 }
 
-fn groups(study: &Path, case: &Case) -> Result<Vec<(PathBuf, &'static str)>> {
+fn layout(study: &Path, case: &Case, run: PathBuf) -> Vec<(PathBuf, &'static str)> {
     let modules = study.join("modules");
     let robot = format!("{:?}", case.robot).to_ascii_lowercase();
     if case.method == Method::NablaPo {
-        return Ok(if case.robot == Robot::Microduck {
+        return if case.robot == Robot::Microduck {
             vec![(modules.join(robot), "microduck")]
         } else {
             vec![
                 (modules.join(robot), "carry"),
                 (modules.join("learner"), "learner"),
             ]
-        });
+        };
     }
-    let run = run_directory(&study.join("raw").join(case.id()))?;
     let binned = (modules.join("ppo-binned"), "ppo-binned");
-    Ok(match case.robot {
+    match case.robot {
         Robot::Agibot => vec![
             (modules.join("ppo-agibot"), "ppo-agibot"),
             binned,
@@ -60,7 +65,37 @@ fn groups(study: &Path, case: &Case) -> Result<Vec<(PathBuf, &'static str)>> {
         ],
         Robot::G1 => vec![(run.clone(), "ppo-g1-run"), (run, "mlp")],
         Robot::Microduck => vec![(run, "ppo-microduck-run"), binned],
-    })
+    }
+}
+
+pub(in super::super) fn models(case: &Case) -> Result<Vec<String>> {
+    let groups: Groups = toml::from_str(INVENTORY)?;
+    let mut models = Vec::new();
+    for (_, key) in layout(Path::new(""), case, PathBuf::new()) {
+        models.extend(
+            groups
+                .get(key)
+                .context("unknown stage group")?
+                .values()
+                .cloned(),
+        );
+    }
+    Ok(models)
+}
+
+fn groups(study: &Path, case: &Case) -> Result<Vec<(PathBuf, &'static str)>> {
+    let run = if case.method == Method::Ppo {
+        run_directory(
+            &study.join("raw").join(case.id()),
+            &study
+                .join("evidence")
+                .join(case.id())
+                .join("commands.jsonl"),
+        )?
+    } else {
+        PathBuf::new()
+    };
+    Ok(layout(study, case, run))
 }
 
 fn check_inventory(base: &Path, expected: &BTreeSet<PathBuf>) -> Result<()> {
@@ -177,13 +212,27 @@ pub(super) fn workloads(
 ) -> Result<BTreeMap<String, Vec<Stage>>> {
     let study = args.study.canonicalize()?;
     let inventory = toml::from_str(INVENTORY)?;
-    let plan = Plan::new(&robot_study::Args {
+    let mut plan = Plan::new(&robot_study::Args {
         smoke: true,
         scale: Some(args.scale),
         robot: args.robot.clone(),
         method: args.method.clone(),
         ..Default::default()
     })?;
+    let evidence = study.join("evidence");
+    if evidence.join("manifest.json").is_file() {
+        let saved = robot_study::capture::load_manifest(&evidence)?;
+        for case in &mut plan.cases {
+            if let Some(matched) = saved.plan.cases.iter().find(|c| {
+                c.robot == case.robot
+                    && c.method == case.method
+                    && (c.worlds == 1) == (case.worlds == 1)
+                    && c.engines.contains(&Engine::Rumoca)
+            }) {
+                case.worlds = matched.worlds;
+            }
+        }
+    }
     let mut requests = BTreeMap::new();
     for case in plan
         .cases

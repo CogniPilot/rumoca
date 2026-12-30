@@ -21,7 +21,7 @@ unavailable**. Use `--site PATH` for an existing full Lab build containing
 `library/index.html`. Use `--port` to change the loopback port.
 
 To enable a native task, point `--study` at your local
-[robot study](../../../examples/benchmarks/robot-paper/) output, including
+[robot study](../../../examples/benchmarks/robot-training/) output, including
 `modules` and `raw`. Use products compiled for this GPU and this checkout.
 A partial study is sufficient. For example, after preparing the study's
 reference dependencies in the CUDA development environment, run

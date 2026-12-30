@@ -3,6 +3,7 @@
 
 //! Acquire matched robot training measurements and audit them without a GPU.
 
+pub(crate) mod bench;
 mod capture;
 mod clock;
 pub(crate) mod compile;
@@ -61,7 +62,7 @@ pub(crate) struct Args {
     /// Override the ∇PO batch width for a separate matched-width experiment.
     #[arg(long, value_name = "N", value_parser=clap::value_parser!(u32).range(2..=65536))]
     carry_worlds: Option<u32>,
-    /// Select independent ∇PO seeds. Default 0,1,2. PPO uses the eight fixed paper seeds.
+    /// Select independent ∇PO seeds. Default 0,1,2. PPO uses the eight fixed benchmark seeds.
     #[arg(long, value_delimiter = ',', conflicts_with = "smoke")]
     carry_seeds: Vec<u32>,
     /// Train only the Rumoca ∇PO backend, skipping the external trainer and evaluator.
@@ -238,6 +239,11 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
     if args.plan {
         return Ok(());
     }
+    acquire(&root, &base, args, plan)?;
+    Ok(())
+}
+
+fn acquire(root: &Path, base: &Path, args: &Args, plan: Plan) -> Result<(PathBuf, PathBuf)> {
     ensure!(
         !plan.cases.is_empty(),
         "no measured backend for this selection"
@@ -248,7 +254,8 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         .clone()
         .unwrap_or_else(|| base.join("runs").join(time.to_string()));
     let out = capture::directory(&dir, args.resume)?;
-    let mut context = setup::prepare(&root, &out, &base, args, &plan)?;
+    println!("Study directory {}", out.display());
+    let mut context = setup::prepare(root, &out, base, args, &plan)?;
     let lock = fs::File::create(out.join("study.lock"))?;
     lock.try_lock()
         .context("another study is writing this run")?;
@@ -264,5 +271,5 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         report::write(&bundle, &manifest, &completed)?;
     }
     println!("Verified report at {}", bundle.join("report.md").display());
-    Ok(())
+    Ok((out, context.compiler))
 }

@@ -1,0 +1,3 @@
+run	cell	engine	seed	order	transitions	seconds	steps_s	evidence
+1	g1-nablapo-2048-nabla-seed0	NablaEngine	0	full	78643200	818.7344646453857	96054.58594449463	g1-nablapo-2048-nabla-seed0/seed-0/eval_hoi_box_nominal.json
+1	g1-nablapo-2048-rumoca-seed0	Rumoca	0	full	78643200	431.98525694	182050.65736982555	g1-nablapo-2048-rumoca-seed0/training/training.tsv

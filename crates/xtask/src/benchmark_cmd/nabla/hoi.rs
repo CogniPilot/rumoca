@@ -57,6 +57,9 @@ pub(super) struct Run {
     updates: u32,
     #[arg(long, default_value_t = 0)]
     seed: u32,
+    /// Match the native carry reset distribution over all admissible frames.
+    #[arg(long, conflicts_with_all = ["capture_controls", "replay_with", "score_native"])]
+    uniform_frame_resets: bool,
     /// Replay the final actor from a completed run. Supply the Rumoca CLI executable.
     #[arg(long, value_name = "RUMOCA")]
     pub(super) replay_with: Option<PathBuf>,
@@ -275,6 +278,32 @@ impl Run {
         Ok(())
     }
 
+    fn reset_settings(&self) -> [(&'static str, &'static str); 3] {
+        let (reset, uniform_over) = if self.uniform_frame_resets {
+            ("uniform", "frames")
+        } else {
+            ("std", "bins")
+        };
+        [
+            ("sampler.reset", reset),
+            ("sampler.uniform_over", uniform_over),
+            ("sampler.draw", "frames"),
+        ]
+    }
+
+    fn validate_resets(&self, cfg: &serde_json::Value) -> Result<()> {
+        for (key, expected) in self.reset_settings() {
+            ensure!(cfg[key] == expected, "expected {key}={expected}");
+        }
+        ensure!(
+            cfg["sampler.start"] == "uniform"
+                && cfg["sampler.probe_share"] == 0.0
+                && cfg["sampler.exams.frac"] == serde_json::json!([]),
+            "unexpected window starts or additional reset curriculum"
+        );
+        Ok(())
+    }
+
     pub(super) fn invoke(&self, mut cmd: Command, dir: &Path, out: &Path) -> Result<()> {
         self.prepare(&mut cmd, dir)?;
         if let Some(task) = &self.agibot_task {
@@ -292,6 +321,11 @@ impl Run {
         if !self.actor.is_reference() {
             cmd.arg(format!("learner.actor.hidden=[{}]", self.actor.csv()));
         }
+        if self.uniform_frame_resets {
+            for (key, value) in self.reset_settings() {
+                cmd.arg(format!("{key}={value}"));
+            }
+        }
         checked(&mut cmd)
     }
 
@@ -299,6 +333,7 @@ impl Run {
         let config: serde_json::Value =
             serde_json::from_slice(&fs::read(out.join("config.json"))?)?;
         let cfg = &config["values"];
+        self.validate_resets(cfg)?;
         ensure!(
             cfg["task.family"] == "hoi"
                 && cfg["task.object_mass"] == 2.0
@@ -383,6 +418,42 @@ fn learner_rate(update: u32, learners: u32, seconds: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uniform_frames_excludes_the_adaptive_curriculum() {
+        use clap::Parser;
+
+        #[derive(clap::Parser)]
+        struct Options {
+            #[command(flatten)]
+            run: Run,
+        }
+
+        let parse = |extra: &[&str]| {
+            Options::try_parse_from(
+                ["hoi", "--clips", "."]
+                    .into_iter()
+                    .chain(extra.iter().copied()),
+            )
+        };
+        let legacy = parse(&[]).unwrap().run;
+        let matched = parse(&["--uniform-frame-resets"]).unwrap().run;
+        assert!(parse(&["--uniform-frame-resets", "--score-native", "ema"]).is_err());
+        let mut cfg = serde_json::json!({
+            "sampler.reset": "std", "sampler.uniform_over": "bins", "sampler.draw": "frames",
+            "sampler.start": "uniform", "sampler.probe_share": 0.0, "sampler.exams.frac": []
+        });
+        legacy.validate_resets(&cfg).unwrap();
+        assert!(matched.validate_resets(&cfg).is_err());
+        cfg["sampler.reset"] = "uniform".into();
+        assert!(matched.validate_resets(&cfg).is_err());
+        cfg["sampler.uniform_over"] = "frames".into();
+        matched.validate_resets(&cfg).unwrap();
+        assert!(legacy.validate_resets(&cfg).is_err());
+        cfg["sampler.probe_share"] = 0.1.into();
+        assert!(matched.validate_resets(&cfg).is_err());
+    }
+
     #[test]
     fn smoke_keeps_a_final_evaluation_and_rejects_zero_updates() {
         use clap::Parser;

@@ -109,11 +109,29 @@ fn unavailable(robot: Robot, method: Method, engine: Engine) -> Option<&'static 
     }
 }
 
+/// The native carry trainer samples eligible frames uniformly. Historical
+/// studies left NablaPO on its adaptive bin curriculum.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum CarryResets {
+    #[default]
+    Legacy,
+    UniformValidFrames,
+}
+
+impl CarryResets {
+    fn is_legacy(&self) -> bool {
+        *self == Self::Legacy
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct Plan {
     pub(super) smoke: bool,
     pub(super) native_only: bool,
     pub(super) mapped_replay: bool,
+    #[serde(default, skip_serializing_if = "CarryResets::is_legacy")]
+    pub(super) carry_resets: CarryResets,
     pub(super) cases: Vec<Case>,
     pub(super) gaps: Vec<Gap>,
 }
@@ -155,6 +173,7 @@ impl Plan {
             smoke: args.smoke,
             native_only: args.native_only,
             mapped_replay: args.mapped_replay,
+            carry_resets: args.nabla.carry_resets,
             cases: vec![],
             gaps: vec![],
         };
@@ -191,6 +210,11 @@ impl Plan {
             }
         }
         Ok(plan)
+    }
+
+    pub(super) fn uniform_carry(&mut self, args: &mut Args) {
+        self.carry_resets = CarryResets::UniformValidFrames;
+        args.nabla.carry_resets = self.carry_resets;
     }
 
     fn add(&mut self, args: &Args, robot: Robot, method: Method, carry: &[u64]) {
@@ -266,6 +290,9 @@ impl Plan {
     pub(super) fn show(&self) {
         if self.smoke {
             println!("Smoke check only. Do not use these timings for a paper.");
+        }
+        if self.carry_resets == CarryResets::UniformValidFrames {
+            println!("Carry resets sample valid clip frames uniformly on both engines.");
         }
         for case in &self.cases {
             println!(
