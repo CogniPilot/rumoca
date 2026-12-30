@@ -28,8 +28,42 @@ impl Scene {
     }
 
     const fn record_words(self, retained: usize, q_words: usize) -> usize {
-        let factors = triangle(self.velocity()) + q_words;
-        (factors + self.output() + 3 + 2 * CONTACTS + 13 * retained).next_multiple_of(4)
+        RecordLayout::new(self, retained, q_words).words()
+    }
+}
+
+/// Locations in a SavedStep record. Two different factor layouts can have
+/// equal aligned strides when they cache different numbers of contacts.
+#[derive(Clone, Copy)]
+pub(crate) struct RecordLayout {
+    words: usize,
+    counters: usize,
+    active: usize,
+}
+
+impl RecordLayout {
+    const fn new(scene: Scene, retained: usize, q_words: usize) -> Self {
+        let factors = triangle(scene.velocity()) + q_words;
+        let counters = factors + scene.state() + scene.velocity();
+        let active = factors + scene.output() + 1;
+        let words = (active + 2 + 2 * CONTACTS + 13 * retained).next_multiple_of(4);
+        Self {
+            words,
+            counters,
+            active,
+        }
+    }
+
+    pub(crate) const fn words(self) -> usize {
+        self.words
+    }
+
+    pub(crate) fn counters(self) -> usize {
+        self.counters
+    }
+
+    pub(crate) fn active(self) -> usize {
+        self.active
     }
 }
 
@@ -46,43 +80,47 @@ pub(crate) struct Checkpoint {
 
 // Different witness counts can give the two Q layouts the same stride.
 // Require an exact root partition and witness prefix in the packed ABI.
-fn root_checkpoint_words(scene: Scene, bytes: &[u8]) -> Result<usize> {
+fn root_layout(scene: Scene, bytes: &[u8]) -> Result<RecordLayout> {
     let tree = Scene::ROBOT.velocity();
     let extra = scene.velocity() - tree;
     if scene.roots() != 2 {
         return Err("root-block checkpoint needs a second free root".into());
     }
     for retained in 1..=CONTACTS {
-        let words = scene.record_words(retained, triangle(tree) + triangle(extra));
+        let layout = RecordLayout::new(scene, retained, triangle(tree) + triangle(extra));
         let expected = [
             ROOT_BLOCK_ABI,
-            4 * words as u32,
+            4 * layout.words() as u32,
             tree as u32,
             extra as u32,
             retained as u32,
         ]
         .map(u32::to_le_bytes);
         if bytes == expected.as_flattened() {
-            return Ok(words);
+            return Ok(layout);
         }
     }
     Err("incompatible root-block checkpoint ABI".into())
 }
 
 pub(crate) fn checkpoint_words(scene: Scene, bytes: &[u8]) -> Result<usize> {
+    Ok(record_layout(scene, bytes)?.words())
+}
+
+pub(crate) fn record_layout(scene: Scene, bytes: &[u8]) -> Result<RecordLayout> {
     if bytes.len() == 20 {
-        return root_checkpoint_words(scene, bytes);
+        return root_layout(scene, bytes);
     }
     // The inline prefix changes the aligned stride, while every variant
     // reserves the complete ticket table for uncached witnesses.
     for retained in 1..=CONTACTS {
-        let words = scene.words_for(retained);
+        let layout = RecordLayout::new(scene, retained, triangle(scene.velocity()));
         let expected = [
             CHECKPOINT_ABI.to_le_bytes(),
-            (4 * words as u32).to_le_bytes(),
+            (4 * layout.words() as u32).to_le_bytes(),
         ];
         if bytes == expected.as_flattened() {
-            return Ok(words);
+            return Ok(layout);
         }
     }
     Err("incompatible physics checkpoint ABI".into())
@@ -275,6 +313,27 @@ mod tests {
             let mut bad = header;
             bad[index][0] ^= 1;
             assert!(super::checkpoint_words(scene, bad.as_flattened()).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn equal_strides_keep_their_distinct_solver_predicates() -> Result<()> {
+        let scene = Scene::new(true);
+        let size = 4 * scene.words_for(48) as u32;
+        let whole = [5, size].map(u32::to_le_bytes);
+        let split = [6, size, 35, 6, 64].map(u32::to_le_bytes);
+        let full = super::record_layout(scene, whole.as_flattened())?;
+        let packed = super::record_layout(scene, split.as_flattened())?;
+        assert_eq!(full.words(), packed.words());
+        let cross = 35 * 6;
+        assert_eq!(packed.active() + cross, full.active());
+        assert_eq!(packed.counters() + cross, full.counters());
+        for layout in [full, packed] {
+            assert_eq!(
+                layout.counters() + 4 + scene.velocity() + 1,
+                layout.active()
+            );
         }
         Ok(())
     }

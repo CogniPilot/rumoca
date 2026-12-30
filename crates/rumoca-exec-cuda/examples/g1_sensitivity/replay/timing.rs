@@ -19,7 +19,8 @@ pub(super) fn run(
 ) -> Result<()> {
     let n = initial.len() / INPUT;
     let mut interval = Interval::new(driver, module, n, TICKS)?;
-    let (saved, _, words) = checkpoint(&mut interval)?;
+    let (saved, _, layout) = checkpoint(&mut interval)?;
+    let words = layout.words();
     driver.copy_h2d(interval.frames[0].x, initial)?;
     driver.copy_h2d(interval.seed, seed)?;
     let mut ops = Vec::new();

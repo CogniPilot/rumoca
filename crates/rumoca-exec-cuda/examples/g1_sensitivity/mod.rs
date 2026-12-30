@@ -12,7 +12,7 @@ pub(crate) mod window;
 
 use crate::g1_plant::{
     BODY_ROWS, DIFF, INPUT, Interval, NQ, NU, NV, OBSERVATION, OUTPUT, Result, Rule, STATE,
-    checkpoint::{Checkpoint, ReverseLaunch, checkpoint_words},
+    checkpoint::{Checkpoint, RecordLayout, ReverseLaunch, checkpoint_words, record_layout},
 };
 use rumoca_exec_cuda::{CUdeviceptr as Ptr, CUmodule, CUstream, CudaDriver};
 
@@ -23,10 +23,12 @@ impl Interval<'_> {
 }
 
 /// Own one interval of recorded physics, including the graph's indirection slot.
-pub(crate) fn checkpoint(physics: &mut Interval<'_>) -> Result<(Checkpoint, Ptr, usize)> {
-    let words = physics.bind_variable_checkpoint(ReverseLaunch::default())?;
+pub(crate) fn checkpoint(physics: &mut Interval<'_>) -> Result<(Checkpoint, Ptr, RecordLayout)> {
+    let layout = physics.bind_checkpoint(ReverseLaunch::default(), record_layout)?;
     let ticks = physics.frames.len();
-    let bytes = ticks.checked_mul(4 * words).ok_or("record overflow")?;
+    let bytes = ticks
+        .checked_mul(4 * layout.words())
+        .ok_or("record overflow")?;
     let base = physics.pool.rows(bytes)?;
     let slot = physics.pool.bytes(size_of_val(&base))?;
     physics
@@ -42,7 +44,7 @@ pub(crate) fn checkpoint(physics: &mut Interval<'_>) -> Result<(Checkpoint, Ptr,
             status: physics.status,
         },
         base,
-        words,
+        layout,
     ))
 }
 
