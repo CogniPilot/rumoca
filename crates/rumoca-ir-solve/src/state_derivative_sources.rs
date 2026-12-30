@@ -1,4 +1,4 @@
-//! One source-output and register-version walk for Cartesian and quaternion relations.
+//! One source-output and register-version walk for kinematics and steady starts.
 use crate::{ComputeBlock, ComputeNode, LinearOp, TensorInputKind};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StateSource {
@@ -30,22 +30,46 @@ impl StateSource {
         }
     }
 }
+impl ComputeBlock {
+    /// For each output, identify its exact Y slot through gathers and copies.
+    /// A complete, unique placement is required. A computed output has no
+    /// identity. Algebraic rate slots may lie beyond the state outputs.
+    pub fn direct_y_reads(
+        &self,
+        output_count: usize,
+        y_count: usize,
+    ) -> Option<Vec<Option<usize>>> {
+        Some(
+            derive(self, output_count, y_count, None)?
+                .rows
+                .into_iter()
+                .map(|source| source.and_then(StateSource::direct))
+                .collect(),
+        )
+    }
+}
+
 pub(crate) fn derive(
     block: &ComputeBlock,
-    state_count: usize,
+    output_count: usize,
+    y_count: usize,
     calls: Option<&crate::SolvePureCallTable>,
 ) -> Option<StateDerivativeSources> {
-    block.checked_source_view("state derivative sources").ok()?;
-    let mut reads = vec![None; state_count];
+    let source = block.checked_source_view("direct Y sources").ok()?;
+    if source.output_count() != output_count {
+        return None;
+    }
+    let mut reads = vec![None; output_count];
     let mut quaternions = Vec::new();
-    let mut covered = vec![false; state_count];
+    let mut covered = vec![false; output_count];
     let mut cursor = 0usize;
     for (node_index, node) in block.nodes.iter().enumerate() {
         let (indices, sources) = node_reads(
             node,
             node_index,
             cursor,
-            state_count,
+            output_count,
+            y_count,
             &mut quaternions,
             calls,
         )?;
@@ -54,10 +78,10 @@ pub(crate) fn derive(
             if std::mem::replace(claimed, true) {
                 return None;
             }
-            reads[index] = source.filter(|source| source.in_bounds(state_count, &quaternions));
+            reads[index] = source.filter(|source| source.in_bounds(y_count, &quaternions));
         }
         cursor = crate::tensor::advance_compute_output_cursor(
-            "Cartesian kinematics",
+            "direct Y sources",
             node_index,
             node,
             cursor,
@@ -76,7 +100,8 @@ fn node_reads(
     node: &ComputeNode,
     node_index: usize,
     cursor: usize,
-    state_count: usize,
+    output_count: usize,
+    y_count: usize,
     quaternions: &mut Vec<QuaternionBinding>,
     calls: Option<&crate::SolvePureCallTable>,
 ) -> Option<(Vec<usize>, Vec<Option<StateSource>>)> {
@@ -85,7 +110,7 @@ fn node_reads(
             domain, output_map, ..
         } => {
             if let Some((indices, sources)) =
-                crate::cartesian_pairs::identity_map_reads(node, state_count)
+                crate::cartesian_pairs::identity_map_reads(node, output_count, y_count)
             {
                 return Some((
                     indices,
@@ -103,14 +128,14 @@ fn node_reads(
         }
         ComputeNode::LinSolve { n, .. } => {
             let end = cursor.checked_add(*n)?;
-            if end > state_count {
+            if end > output_count {
                 return None;
             }
             Some(((cursor..end).collect(), vec![None; *n]))
         }
         ComputeNode::ScalarPrograms(rows) => {
             let indices = rows
-                .compute_block_output_indices("Cartesian kinematics", node_index, cursor)
+                .compute_block_output_indices("direct Y sources", node_index, cursor)
                 .ok()?;
             let outputs = rows.programs().iter().enumerate().try_fold(
                 Vec::new(),
@@ -139,24 +164,19 @@ fn program_sources(
     let mut registers = vec![None; register_count];
     let mut outputs = Vec::new();
     for op in program {
+        if let Some(run) = op.storage_run()
+            && run.input == TensorInputKind::Y
+            && let Some(start) = run.registers
+        {
+            let start = start as usize;
+            let range = registers.get_mut(start..start.checked_add(run.count)?)?;
+            for (offset, slot) in range.iter_mut().enumerate() {
+                *slot = Some(StateSource::Direct(run.first.checked_add(offset)?));
+            }
+            continue;
+        }
         match *op {
-            LinearOp::LoadY { dst, index } => {
-                registers[dst as usize] = Some(StateSource::Direct(index))
-            }
             LinearOp::Move { dst, src } => registers[dst as usize] = registers[src as usize],
-            LinearOp::TensorLoad {
-                dst_start,
-                input: TensorInputKind::Y,
-                input_start,
-                count,
-                seed_start: None,
-                lanes: 1,
-            } => {
-                for offset in 0..count {
-                    registers[dst_start as usize + offset] =
-                        Some(StateSource::Direct(input_start.checked_add(offset)?));
-                }
-            }
             LinearOp::StoreOutput { src } => outputs.push(registers[src as usize]),
             LinearOp::StoreOutputRange {
                 start,

@@ -72,13 +72,7 @@ pub fn direct_state_derivative_reads(
     block: &ComputeBlock,
     state_count: usize,
 ) -> Option<Vec<Option<usize>>> {
-    Some(
-        crate::state_derivative_sources::derive(block, state_count, None)?
-            .rows
-            .into_iter()
-            .map(|source| source.and_then(|source| source.direct()))
-            .collect(),
-    )
+    block.direct_y_reads(state_count, state_count)
 }
 
 /// This query proves only a single direct state read per affine invocation.
@@ -86,7 +80,8 @@ pub fn direct_state_derivative_reads(
 /// turn a Map into backend scalar programs or infer physical coordinates.
 pub(crate) fn identity_map_reads(
     node: &ComputeNode,
-    state_count: usize,
+    output_count: usize,
+    y_count: usize,
 ) -> Option<(Vec<usize>, Vec<usize>)> {
     use std::collections::BTreeMap;
     let ComputeNode::Map {
@@ -102,7 +97,7 @@ pub(crate) fn identity_map_reads(
     };
     node.validate_shape_contract("Cartesian identity Map", 0)
         .ok()?;
-    if domain.scalar_count().ok()? > state_count || !const_strides.is_empty() {
+    if domain.scalar_count().ok()? > output_count || !const_strides.is_empty() {
         return None;
     }
     crate::RegisterVersionProgram::derive(base_ops)?;
@@ -119,7 +114,7 @@ pub(crate) fn identity_map_reads(
                         .map(|s| s.terms.clone())
                         .unwrap_or_default(),
                 };
-                if map.output_count(domain).ok()? > state_count {
+                if map.output_count(domain).ok()? > y_count {
                     return None;
                 }
                 registers.insert(dst, map);
@@ -193,6 +188,21 @@ mod tests {
             let pairs = PairRuns::from_entries(pairs);
             assert!(CartesianPairPlan::checked(2, pairs, &rhs).is_err());
         }
+    }
+
+    #[test]
+    fn algebraic_rate_reads_do_not_become_state_pairs() {
+        let rhs = derivative(vec![
+            LinearOp::LoadY { dst: 0, index: 2 },
+            LinearOp::StoreOutput { src: 0 },
+        ]);
+        assert_eq!(rhs.direct_y_reads(2, 3), Some(vec![Some(1), Some(2)]));
+        assert_eq!(
+            direct_state_derivative_reads(&rhs, 2),
+            Some(vec![Some(1), None])
+        );
+        assert!(rhs.direct_y_reads(3, 3).is_none());
+        assert!(rhs.direct_y_reads(1, 3).is_none());
     }
 
     #[test]

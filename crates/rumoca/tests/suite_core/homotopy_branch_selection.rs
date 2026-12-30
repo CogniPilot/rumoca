@@ -155,6 +155,40 @@ end Equilibrium;"#;
     Ok(())
 }
 
+#[test]
+fn coupled_steady_start_is_independent_of_derivative_grouping()
+-> Result<(), Box<dyn std::error::Error>> {
+    // The simplified pressure is outside sqrt's domain. At the actual
+    // start the two gradients are opposite. Both spellings must retain
+    // the same steady-state continuation through the rate variables.
+    for equations in [
+        "der(x[1]) = rate[1]; der(x[2]) = rate[2];",
+        "der(x) = rate;",
+    ] {
+        let source = format!(
+            r#"model Coupled
+  Real p(start=1);
+  Real x[2](each start=0, each fixed=false);
+  Real rate[2];
+initial equation
+  der(x) = zeros(2);
+equation
+  0 = homotopy(p-1, p+2);
+  rate[1] = sqrt(p) - x[1]^3 + x[2] - x[1];
+  rate[2] = sqrt(p) - x[2]^3 + x[1] - x[2];
+  {equations}
+  assert(p > 0, "pressure must be positive");
+end Coupled;"#
+        );
+        let sim = simulate(&source, "Coupled", 0.1)?;
+        for name in ["x[1]", "x[2]"] {
+            assert_close(first(&sim, name), 1.0, 1e-6, name);
+            assert_close(last(&sim, name), 1.0, 1e-6, name);
+        }
+    }
+    Ok(())
+}
+
 // At the simplified endpoint the two algebraic rows have dependent
 // gradients in (a, z). The actual block is regular exactly when gain != 1.
 fn feedback_loop(gain: f64) -> String {
