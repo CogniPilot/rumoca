@@ -4117,6 +4117,7 @@ dependencies = [
  "rumoca-eval-solve",
  "rumoca-exec-wasm",
  "rumoca-ir-solve",
+ "rumoca-mat",
  "rustc-hash 2.1.5",
  "serde",
  "serde_json",
