@@ -36,34 +36,33 @@ impl Scene {
 /// equal aligned strides when they cache different numbers of contacts.
 #[derive(Clone, Copy)]
 pub(crate) struct RecordLayout {
-    words: usize,
     counters: usize,
-    active: usize,
+    output_tail: usize,
+    retained: usize,
 }
 
 impl RecordLayout {
     const fn new(scene: Scene, retained: usize, q_words: usize) -> Self {
         let factors = triangle(scene.velocity()) + q_words;
-        let counters = factors + scene.state() + scene.velocity();
-        let active = factors + scene.output() + 1;
-        let words = (active + 2 + 2 * CONTACTS + 13 * retained).next_multiple_of(4);
+        let prefix = scene.state() + scene.velocity();
         Self {
-            words,
-            counters,
-            active,
+            counters: factors + prefix,
+            output_tail: scene.output() - prefix,
+            retained,
         }
     }
 
-    pub(crate) const fn words(self) -> usize {
-        self.words
-    }
-
-    pub(crate) fn counters(self) -> usize {
+    pub(crate) const fn counters(self) -> usize {
         self.counters
     }
 
-    pub(crate) fn active(self) -> usize {
-        self.active
+    pub(crate) const fn active(self) -> usize {
+        // The step duration follows the remaining output and precedes the limit masks.
+        self.counters() + self.output_tail + 1
+    }
+
+    pub(crate) const fn words(self) -> usize {
+        (self.active() + 2 + 2 * CONTACTS + 13 * self.retained).next_multiple_of(4)
     }
 }
 
@@ -266,15 +265,23 @@ mod tests {
         for scene in [Scene::ROBOT, Scene::new(true)] {
             let other = Scene::new(scene.roots() == 1);
             for retained in 0..=super::CONTACTS + 1 {
-                let words = scene.words_for(retained);
+                let factors = 2 * super::triangle(scene.velocity());
+                let active = factors + scene.output() + 1;
+                let words = (active + 2 + 2 * super::CONTACTS + 13 * retained).next_multiple_of(4);
                 let header = [
                     CHECKPOINT_ABI.to_le_bytes(),
                     (4 * words as u32).to_le_bytes(),
                 ];
                 let bytes = header.as_flattened();
-                let result = super::checkpoint_words(scene, bytes);
+                let result = super::record_layout(scene, bytes);
                 if (1..=super::CONTACTS).contains(&retained) {
-                    assert_eq!(result?, words);
+                    let layout = result?;
+                    assert_eq!(layout.words(), words);
+                    assert_eq!(layout.active(), active);
+                    assert_eq!(
+                        layout.counters(),
+                        factors + scene.state() + scene.velocity()
+                    );
                     assert!(super::checkpoint_words(other, bytes).is_err());
                     assert!(scene.words_for(retained - 1) < words);
                 } else {
