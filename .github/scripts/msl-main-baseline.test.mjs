@@ -207,6 +207,21 @@ test('the parity run and its refresh cover the same complete set of stripes', ()
   assert.deepEqual(runs.map(match => match[1]), [stripe, stripe]);
 });
 
+test('imported tools stay under the build directory while shards record source provenance', () => {
+  const ci = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  const shards = job(ci, 'msl-shards');
+  const links = new Map([...shards.matchAll(/link-imported-nix-output\.sh (\S+) (\S+)/g)]
+    .map(([, name, link]) => [name, link]));
+  for (const name of ['openmodelica-cli', 'msl-artifacts']) {
+    assert.match(links.get(name), /^target\//, name);
+  }
+  assert.ok(shards.includes('$PWD/' + links.get('openmodelica-cli') + '/bin" >> "$GITHUB_PATH"'));
+  assert.ok(shards.includes('MSL_BIN=$PWD/' + links.get('msl-artifacts') + '/bin" >> "$GITHUB_ENV"'));
+  const binaries = [...shards.matchAll(/--prebuilt-\S+ "([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(binaries, Array(3).fill(['$MSL_BIN/msl_tests', '$MSL_BIN/rumoca-worker',
+    '$MSL_BIN/rumoca-sim-worker']).flat());
+});
+
 test('each shard re-measures on its own runner from the one lookup', () => {
   const ci = fs.readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
   const shards = job(ci, 'msl-shards');
