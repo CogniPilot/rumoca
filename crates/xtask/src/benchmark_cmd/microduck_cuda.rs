@@ -26,7 +26,7 @@ pub(crate) struct MicroduckCudaArgs {
     replay: super::CudaReplayArgs,
     #[command(flatten)]
     build: BuildOptions,
-    /// Run both pinned scenes against MuJoCo Warp on an RTX 3090.
+    /// Run both pinned scenes against MuJoCo Warp on an RTX 3090 or 5090.
     #[arg(long, requires = "python")]
     compare_warp: bool,
     /// Isolate free-flight fusion at 1024 and 8192 worlds. Does not run the contact gate.
@@ -154,7 +154,7 @@ fn log(command: &mut Command, path: &Path) -> Result<()> {
 }
 
 pub(super) fn cuda_runtime(command: &mut Command) -> Result<&mut Command> {
-    command.env("CUDA_VISIBLE_DEVICES", "0");
+    // Keep the caller’s visibility mask. Ordinal zero may be a different physical device.
     let driver = Path::new(NIX_CUDA_DRIVER);
     if driver.join("libcuda.so.1").exists() {
         let previous = env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
@@ -753,15 +753,31 @@ fn native_arch(description: &str) -> Result<String> {
     Ok(format!("sm_{major}{minor}"))
 }
 
+fn pinned_target(description: &str, requested: &str) -> Result<bool> {
+    let arch = native_arch(description)?;
+    let model = description
+        .split_once(',')
+        .context("missing NVIDIA device name")?
+        .0
+        .trim();
+    Ok(requested == arch
+        && matches!(
+            (model, arch.as_str()),
+            ("NVIDIA GeForce RTX 3090", "sm_86") | ("NVIDIA GeForce RTX 5090", "sm_120")
+        ))
+}
+
 fn hardware(bench: &mut Benchmark, out: &Path, native: bool) -> Result<()> {
+    let uuid = super::robot_study::machine::device_uuid()?;
     let gpu = Command::new("nvidia-smi")
+        .arg("--id")
+        .arg(uuid)
         .args([
-            "--id=0",
             "--query-gpu=name,driver_version,compute_cap",
             "--format=csv,noheader",
         ])
         .output()
-        .context("identify NVIDIA device 0")?;
+        .context("identify selected NVIDIA device")?;
     ensure!(
         gpu.status.success(),
         "nvidia-smi exited with {}",
@@ -777,8 +793,8 @@ fn hardware(bench: &mut Benchmark, out: &Path, native: bool) -> Result<()> {
         );
     } else {
         ensure!(
-            description.starts_with("NVIDIA GeForce RTX 3090, "),
-            "the pinned comparison requires an RTX 3090 as device 0"
+            pinned_target(description, &bench.arch)?,
+            "select a matching GPU and --cuda-arch for the comparison (RTX 3090 sm_86, RTX 5090 sm_120)"
         );
     }
     let nvcc = Command::new(&bench.nvcc).arg("--version").output()?;
@@ -897,8 +913,8 @@ fn compare(root: &Path, bench: &mut Benchmark, args: &MicroduckCudaArgs) -> Resu
 
 pub(crate) fn run(root: &Path, args: MicroduckCudaArgs) -> Result<()> {
     ensure!(
-        !args.compare_warp || args.cuda_arch == "sm_86",
-        "comparison requires sm_86"
+        args.archived_contact.is_none() || args.cuda_arch == "sm_86",
+        "archived contact cubin requires sm_86"
     );
     let benchmarks = root.join("examples/benchmarks");
     let mut bench = Benchmark {
@@ -952,7 +968,16 @@ pub(crate) fn run(root: &Path, args: MicroduckCudaArgs) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MicroduckCudaArgs, native_arch};
+    use super::{MicroduckCudaArgs, native_arch, pinned_target};
+
+    #[test]
+    fn comparison_requires_matching_gpu_and_native_target() {
+        let card = "NVIDIA GeForce RTX 5090, 600.1, 12.0";
+        assert!(pinned_target(card, "sm_120").unwrap());
+        assert!(!pinned_target(card, "sm_86").unwrap());
+        assert!(pinned_target("NVIDIA GeForce RTX 3090, 595.71.05, 8.6", "sm_86").unwrap());
+        assert!(!pinned_target("NVIDIA GeForce RTX 3090 Ti, 595.71.05, 8.6", "sm_86").unwrap());
+    }
     use clap::Parser;
 
     #[test]

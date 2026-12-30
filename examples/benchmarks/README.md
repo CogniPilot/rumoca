@@ -2,6 +2,10 @@
 
 This directory contains reproducible comparison scripts for the example models.
 
+Use `cargo xtask verify robot-study --plan` to list the paired training
+benchmarks. See the [study protocol](robot-paper/STUDY.md) and the
+[standalone RTX 5090 instructions](robot-paper/RTX-5090.md).
+
 See [robot training and physics comparisons](robot-comparisons.md) for
 the MuJoCo Warp and NablaEngine baselines, timing rules and remaining checks.
 

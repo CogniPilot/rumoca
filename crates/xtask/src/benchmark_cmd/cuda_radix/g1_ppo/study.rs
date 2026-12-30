@@ -37,6 +37,9 @@ pub(super) struct Study {
         default_value = "101,203,307,409,503,607,709,811"
     )]
     seeds: Vec<u32>,
+    /// Validate a single seed and write both order blocks without population estimates.
+    #[arg(long)]
+    smoke: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -331,8 +334,9 @@ impl Study {
     pub(super) fn run(&self, root: &Path) -> Result<()> {
         let n = self.seeds.len();
         ensure!(
-            n >= 4 && self.seeds.iter().collect::<BTreeSet<_>>().len() == n,
-            "at least four distinct seeds required"
+            (if self.smoke { n == 1 } else { n >= 4 })
+                && self.seeds.iter().collect::<BTreeSet<_>>().len() == n,
+            "use one seed for --smoke, otherwise at least four distinct seeds"
         );
         let worlds = worlds(&self.workload.reference)?;
         ensure!(self.workload.samples >= 5, "at least five samples per arm");
@@ -364,6 +368,9 @@ impl Study {
             original == self.inputs()?,
             "deployment changed during study"
         );
+        if self.smoke {
+            return Ok(());
+        }
         let [lo, hi] = interval(&ratios);
         let summary = format!(
             "worlds\tseeds\tnabla_steps_s\trumoca_steps_s\tratio\tlo95\thi95\n{worlds}\t{n}\t{:.6}\t{:.6}\t{:.8}\t{lo:.8}\t{hi:.8}\n",

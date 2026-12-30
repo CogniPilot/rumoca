@@ -57,7 +57,13 @@ fn read_output(handle: &Handle, size: Size, read: Read) -> Result<Vec<u8>> {
     Ok(output)
 }
 
-fn compile(lib: &Library, path: &Path, publish_factors: bool, compact: bool) -> Result<Vec<u8>> {
+fn compile(
+    lib: &Library,
+    path: &Path,
+    publish_factors: bool,
+    compact: bool,
+    arch: &str,
+) -> Result<Vec<u8>> {
     let mut major = 0;
     let mut minor = 0;
     let version = unsafe { lib.get::<Version>(b"nvrtcVersion\0")? };
@@ -87,8 +93,9 @@ fn compile(lib: &Library, path: &Path, publish_factors: bool, compact: bool) -> 
     let mut include = OsString::from("--include-path=");
     include.push(path.parent().ok_or("missing source directory")?);
     let flags = CString::new(include.as_encoded_bytes())?;
+    let target = CString::new(format!("--gpu-architecture={arch}"))?;
     let mut options = vec![
-        c"--gpu-architecture=sm_86",
+        target.as_c_str(),
         c"--std=c++17",
         c"--Ofast-compile=0",
         c"--define-macro=NDEBUG",
@@ -132,12 +139,13 @@ enum LinkOutput {
     Ptx,
 }
 
-fn link(lib: &Library, inputs: &[Vec<u8>], output: LinkOutput) -> Result<Vec<u8>> {
+fn link(lib: &Library, inputs: &[Vec<u8>], output: LinkOutput, arch: &str) -> Result<Vec<u8>> {
     let create = unsafe { lib.get::<CreateLinker>(b"__nvJitLinkCreate_13_4\0")? };
     let destroy = unsafe { lib.get::<Destroy>(b"__nvJitLinkDestroy_13_4\0")? };
     let add = unsafe { lib.get::<AddCode>(b"__nvJitLinkAddData_13_4\0")? };
     let complete = unsafe { lib.get::<Complete>(b"__nvJitLinkComplete_13_4\0")? };
-    let mut options = vec![c"-dlto".as_ptr(), c"-arch=sm_86".as_ptr()];
+    let target = CString::new(format!("-arch={arch}"))?;
+    let mut options = vec![c"-dlto".as_ptr(), target.as_ptr()];
     if matches!(output, LinkOutput::Ptx) {
         options.push(c"-ptx".as_ptr());
     }
@@ -196,7 +204,13 @@ fn open_library(toolkit: &Path, name: &str) -> Result<Library> {
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let (compact, args) = match args.as_slice() {
+    let (arch, args) = match args.as_slice() {
+        [flag, target, rest @ ..] if flag == "--arch" => {
+            (target.to_str().ok_or("invalid architecture")?, rest)
+        }
+        rest => ("sm_86", rest),
+    };
+    let (compact, args) = match args {
         [mode, args @ ..] if mode == "--compact-inertia" => (true, args),
         args => (false, args),
     };
@@ -206,7 +220,7 @@ fn main() -> Result<()> {
         args => (false, false, args),
     };
     let [toolkit, output, launch, factor, substitution] = args else {
-        return Err("usage: sonic_inertia_compile [--compact-inertia] [--publish-factors | --emit-linked-ptx] <cuda-library-directory> <cubin> <launch.cu> <factor.cu> <substitution.cu>".into());
+        return Err("usage: sonic_inertia_compile [--arch SM] [--compact-inertia] [--publish-factors | --emit-linked-ptx] <cuda-library-directory> <cubin> <launch.cu> <factor.cu> <substitution.cu>".into());
     };
     let cubin = Path::new(output);
     let ptx = emit_linked_ptx.then(|| cubin.with_extension("ptx"));
@@ -218,13 +232,13 @@ fn main() -> Result<()> {
     let nvrtc = open_library(toolkit, "libnvrtc.so.13")?;
     let linker = open_library(toolkit, "libnvJitLink.so.13")?;
     let inputs = [
-        compile(&nvrtc, Path::new(launch), publish_factors, compact)?,
-        compile(&nvrtc, Path::new(factor), false, false)?,
-        compile(&nvrtc, Path::new(substitution), false, false)?,
+        compile(&nvrtc, Path::new(launch), publish_factors, compact, arch)?,
+        compile(&nvrtc, Path::new(factor), false, false, arch)?,
+        compile(&nvrtc, Path::new(substitution), false, false, arch)?,
     ];
-    fs::write(cubin, link(&linker, &inputs, LinkOutput::Cubin)?)?;
+    fs::write(cubin, link(&linker, &inputs, LinkOutput::Cubin, arch)?)?;
     if let Some(ptx) = ptx {
-        fs::write(ptx, link(&linker, &inputs, LinkOutput::Ptx)?)?;
+        fs::write(ptx, link(&linker, &inputs, LinkOutput::Ptx, arch)?)?;
     }
     Ok(())
 }

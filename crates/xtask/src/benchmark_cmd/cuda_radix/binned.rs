@@ -88,12 +88,18 @@ fn emit_schedule(root: &Path, args: &Args, fixture: &Path, output: &Path) -> Res
     stage_bridges(root, &generated)
 }
 
+pub(crate) const GRADIENT_HEADERS: [&str; 4] = [
+    "binned_encoding.cuh",
+    "binned_reduce.cuh",
+    "binned_round.cuh",
+    "binned_apply.cuh",
+];
+
 /// Both resident gradient kernels use the same generated arithmetic and device bridges.
 pub(crate) fn stage_gradient_headers(root: &Path, binned: &Path, generated: &Path) -> Result<()> {
     fs::create_dir_all(generated)?;
-    for owner in ["encoding", "reduce", "round", "apply"] {
-        let name = format!("binned_{owner}.cuh");
-        let source = binned.join("generated").join(&name);
+    for name in GRADIENT_HEADERS {
+        let source = binned.join("generated").join(name);
         fs::copy(&source, generated.join(name)).with_context(|| {
             format!(
                 "build {} with cargo xtask verify cuda-binned",

@@ -206,7 +206,6 @@ impl Benchmark<'_> {
             ("OMP_NUM_THREADS", "1"),
             ("OPENBLAS_NUM_THREADS", "1"),
             ("RAYON_NUM_THREADS", "1"),
-            ("CUDA_VISIBLE_DEVICES", "0"),
         ]);
         let driver = Path::new("/run/opengl-driver/lib");
         if driver.join("libcuda.so.1").is_file() {

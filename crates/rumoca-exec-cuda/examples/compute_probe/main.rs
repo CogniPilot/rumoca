@@ -24,6 +24,8 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Parser)]
 enum Args {
+    /// Resolve logical CUDA device zero without launching a kernel.
+    Pci,
     Device {
         dir: PathBuf,
     },
@@ -231,6 +233,11 @@ fn main() -> Result<()> {
     let (major, minor) = device.compute_capability()?;
     let arch = format!("sm_{major}{minor}");
     match args {
+        Args::Pci => {
+            let (domain, bus, slot) = device.pci_address()?;
+            println!("{domain:08x}:{bus:02x}:{slot:02x}.0");
+            Ok(())
+        }
         Args::Device { dir } => {
             writeln!(File::create_new(dir.join("architecture"))?, "{arch}")?;
             Ok(())

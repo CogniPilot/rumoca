@@ -109,7 +109,10 @@ pub(super) fn validate(args: &MicroduckCudaArgs) -> Result<()> {
             .walking_policy_build
             .as_ref()
             .context("missing policy output")?;
-        ensure!(args.cuda_arch == "sm_86", "walking policy requires sm_86");
+        ensure!(
+            matches!(args.cuda_arch.as_str(), "sm_86" | "sm_120"),
+            "walking policy requires sm_86 or sm_120"
+        );
         ensure!(
             !output.try_exists()?,
             "expected a fresh --walking-policy-build directory"
@@ -150,6 +153,7 @@ pub(super) fn new_policy(
             .context("missing --cccl-include")?,
         cudart_dir: args.cudart_dir.clone().context("missing --cudart-dir")?,
         nvcc: benchmark.nvcc.clone().into(),
+        arch: benchmark.arch.clone(),
         full_source_roots: benchmark.full_source_roots,
         check: false,
     };

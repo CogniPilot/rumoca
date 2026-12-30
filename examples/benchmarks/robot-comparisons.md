@@ -1,5 +1,10 @@
 # Robot training and physics comparisons
 
+Run `cargo xtask verify robot-study --plan` for current coverage. The
+[acquisition protocol](robot-paper/STUDY.md) describes the paired runs,
+the independent evaluation and the evidence returned by the
+[RTX 5090 runner](robot-paper/RTX-5090.md).
+
 Track MuJoCo Warp and NablaEngine separately. Use the same GPU, task, world
 count, time step, solver settings, precision and update schedule within a
 row. For rates divide Rumoca by the reference. For times divide reference
