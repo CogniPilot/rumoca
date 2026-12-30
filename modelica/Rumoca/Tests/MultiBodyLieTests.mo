@@ -550,6 +550,15 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
       "The gyroscopic load must be the gradient of the bias derivative");
   end FreeBodyBias;
 
+  model BoxScenePairOrder "Mixed contacts use the sphere first without moving the source row"
+    import Box = Rumoca.MultiBodyLie.BoxManifold;
+    final parameter Integer table[8,3] = Box.appendBody({1,2,3},[0,1;1,2;1,3;2,3],
+      {0.075,0,0.04});
+    final parameter Integer expected[8,3] = [0,1,1;0,4,0;2,1,2;1,3,3;1,4,0;2,3,4;2,4,0;3,4,0];
+  equation
+    assert(max(abs(table-expected)) == 0,"A mixed contact must preserve its ID, material and body order");
+  end BoxScenePairOrder;
+
   model BoxPoseDirections "Rotating a box or a capsule turns its axes, and a corner force has its moment"
     import Box = Rumoca.MultiBodyLie.BoxManifold;
     parameter Real frame[15]={1,2,3,0.36,0.48,-0.8,-0.8,0.6,0,0.48,0.64,0.6,0.5,0.25,0.125};
@@ -587,6 +596,7 @@ package MultiBodyLieTests "Gravity field, orientation residue, tree dynamics and
     ArticulatedMixedMotion mixedMotion;
     TreeConstraintResponse treeConstraints;
     FreeBodyBias freeBodyBias;
+    BoxScenePairOrder boxScenePairOrder;
     BoxPoseDirections boxPoseDirections;
     annotation(experiment(StartTime=0,StopTime=0.01,Interval=0.01,Tolerance=1e-8));
   end NumericalSuite;

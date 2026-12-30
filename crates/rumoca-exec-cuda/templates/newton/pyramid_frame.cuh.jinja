@@ -364,8 +364,43 @@ __device__ __forceinline__ void gatherFace(ReverseTree& tree,const FaceBar& face
     if(lane+1==face.b) for(int k=0;k<6;++k) bar[k]=add(bar[k],face.poseB[k]);
 }
 
+__device__ __forceinline__ Vector<4> driveInput(const Sample& x,int lane) {
+    const int i=5+lane;
+    return { {x.q[i+1],x.v[i],x.u[lane-1],x.v[i]} };
+}
+
 template<class Source>
-static __device__ {{ "__noinline__" if reverse_plan.separate_contacts else "__forceinline__" }} bool contactsBack(ReverseTree& tree,const Source& e,bool regularize,int lane) {
+__device__ __forceinline__ bool limitBack(const ReverseTree& tree,const Sample& x,const Source& e,
+                                         bool regularize,int lane,float& angle,float& rate) {
+    const bool child=lane>0 && lane<bodies;
+    const int i=5+lane;
+    Vector<6> motor={};
+    if(child) {
+        const int64_t id=lane;
+        const bool affine=roots>1 || regularize;
+        const auto input=driveInput(x,lane);
+        motor=apply<6,RMC_PYRAMID_JOINTLAW>(&id,input.v,&affine);
+    }
+    const bool limit=child && motor[2]<0;
+    const unsigned members=__ballot_sync(mask,limit);
+    if(__popc(members)!=limitCount(e)) return false;
+    if(limit) {
+        float motion[9]={},delta[11];
+        #pragma unroll
+        for(int k=0;k<3;++k) motion[3*k]=mul(motor[3],tree.directions[i][k]);
+        float gap;
+        const auto active=limitSeed(e,prefix(members,lane));
+        if(!rowBack(active.v,motion,motor.v+2,motor.v+4,0,false,true,delta,gap))
+            return false;
+        angle=mul(motor[3],gap);
+        rate=mul(motor[3],delta[6]);
+    }
+    return true;
+}
+
+template<class Source>
+static __device__ {{ "__noinline__" if reverse_plan.separate_contacts else "__forceinline__" }} bool contactsBack(
+        ReverseTree& tree,const Sample& x,const Source& e,bool regularize,int lane,float& angle) {
     const int contacts=hitCount(e);
     if(warpError(contacts<0 || contacts>maxHits)) return false;
 {% if parallel_box %}
@@ -377,6 +412,8 @@ static __device__ {{ "__noinline__" if reverse_plan.separate_contacts else "__fo
         for(int j=0;j<15;++j) tree.contact.placement[j]=frame[j];
     }
 {% endif %}
+    float rate=0;
+    if(!__all_sync(mask,limitBack(tree,x,e,regularize,lane,angle,rate))) return false;
     for(int k=lane;k<n;k+=32) tree.contactRate[k]=0;
     __syncwarp();
     for(int i=0;i<contacts;i+=32) {
@@ -425,6 +462,9 @@ static __device__ {{ "__noinline__" if reverse_plan.separate_contacts else "__fo
                 if(!lane) contact[k]=add(contact[k],add(y[k],z[k]));
             }
         }
+        // forest_engine/adjoint.py adds the joint limit first, then one
+        // velocity subtotal per batch. Each subtotal starts from zero.
+        if(!i && lane>0 && lane<bodies) tree.contactRate[lane+5]=add(rate,tree.contactRate[lane+5]);
         if constexpr(roots>1) if(i) {
             for(int k=lane;k<n;k+=32) tree.contactRate[k]=add(previous[k/32],tree.contactRate[k]);
         }
@@ -435,6 +475,7 @@ static __device__ {{ "__noinline__" if reverse_plan.separate_contacts else "__fo
 {% endif %}
         __syncwarp();
     }
+    if(!contacts && lane>0 && lane<bodies) tree.contactRate[lane+5]=rate;
     return true;
 }
 }

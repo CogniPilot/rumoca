@@ -14,15 +14,21 @@ package BoxManifold "Contact witnesses on oriented boxes"
   import fma = Rumoca.MathUtilities.fusedMultiplyAdd;
   import rotation = Rumoca.LieGroups.SO3.Quat.to_DCM;
 
-  function appendBody "Interleave the floor and a free body's contacts by first body"
+  // NablaEngine 1.0.5 forest_engine/step.py pair_order uses the MuJoCo
+  // collision table order. Orient each mixed pair after locating its row,
+  // preserving the source material and the original body grouping.
+  function appendBody "Interleave a free body's contacts and orient spheres before capsules"
     input Integer body[:] "Ordered body ids for non-floor shapes";
     input Integer pair[:,2] "Rows grouped by first body, floor zero";
+    input Real halfLength[size(body,1)] = zeros(size(body,1)) "Zero for spheres, positive for capsules";
     output Integer table[size(pair,1)+size(body,1)+1,3] "Pair, followed by original row or zero";
   protected
-    Integer owner[size(body,1)+1], source, target, extra;
+    Integer owner[size(body,1)+1], source, target, extra, a, b;
+    Real lengths[size(body,1)+1];
   algorithm
     table := fill(0,size(pair,1)+size(body,1)+1,3);
     owner := cat(1,{0},body);
+    lengths := cat(1,{0.0},halfLength);
     source := 1;
     target := 1;
     extra := size(body,1)+1;
@@ -31,7 +37,10 @@ package BoxManifold "Contact witnesses on oriented boxes"
         if owner[1+pair[source,1]] <> owner[i] then
           break;
         end if;
-        table[target,:] := {pair[source,1],pair[source,2],source};
+        a := pair[source,1];
+        b := pair[source,2];
+        table[target,:] := if lengths[a+1] > 0 and lengths[b+1] == 0 then
+          {b,a,source} else {a,b,source};
         source := source+1;
         target := target+1;
       end while;

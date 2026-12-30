@@ -14,7 +14,7 @@ model G1Carry "G1 and the free 2 kg cuboid from the contact-start task"
   import Rig = HingeRig;
   extends G1Sensitivity(redeclare package Scene = G1CarryData);
 
-  final parameter Integer sceneTable[536,3] = Box.appendBody(Rig.body,Rig.pair);
+  final parameter Integer sceneTable[536,3] = Box.appendBody(Rig.body,Rig.pair,Load.geomHalfLength);
 
   function boxPose "Geometry frame of the box relative to its free joint"
     input Real body[7];
@@ -80,7 +80,7 @@ model G1Carry "G1 and the free 2 kg cuboid from the contact-start task"
     Real shapes[33,9], origins[31,3], geometry[12], shape[11], point[64,3], basis[64,3,3], gap[64], material[2], friction[64];
     Integer owner, ids[64], pairs[64,2], dimension[64], table[536,3];
   algorithm
-    table := Box.appendBody(Rig.body,Rig.pair);
+    table := Box.appendBody(Rig.body,Rig.pair,Load.geomHalfLength);
     for i in 1:33 loop
       owner := Rig.body[i];
       shape := geomData(i);
