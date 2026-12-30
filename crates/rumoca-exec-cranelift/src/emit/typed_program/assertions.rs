@@ -96,8 +96,7 @@ impl ProgramLowerer<'_, '_> {
         if self.observation.is_none() {
             return Ok(());
         }
-        // SAFETY: the immutable source table retained beside generated code pins this operation.
-        let operation = unsafe { self.operation.as_ref() };
+        let operation = Some(self.operation());
         super::super::observation_carrier::emit(
             self.module,
             self.builder,

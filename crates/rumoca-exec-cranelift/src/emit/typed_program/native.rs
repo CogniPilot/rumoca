@@ -43,7 +43,8 @@ impl ProgramLowerer<'_, '_> {
             .iconst(types::I64, native_body_code(body));
         let call = self.builder.ins().call(local, &[code, input, output]);
         let status = self.builder.inst_results(call)[0];
-        super::super::native_fault::emit_span(self.module, self.builder, self.operation)?;
+        let source = self.operation();
+        super::super::native_fault::emit_span(self.module, self.builder, source)?;
         status::propagate(self.builder, status);
         self.unpack_registers(output, destinations)
     }

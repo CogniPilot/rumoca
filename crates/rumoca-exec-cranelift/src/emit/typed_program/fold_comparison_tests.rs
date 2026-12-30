@@ -1,3 +1,5 @@
+mod entered_bounds;
+
 use super::*;
 use rumoca_core::{IndexBinderProvenance, Span, StructuredIndexBinder, StructuredIndexDomain};
 use rumoca_eval_solve::{PureCallInvocation, TypedValue, eval_pure_call};

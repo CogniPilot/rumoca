@@ -317,7 +317,8 @@ impl TableCompiler {
             functions: &self.functions,
             recursive_calls: None,
             flags: MemFlags::new(),
-            operation: std::ptr::null(),
+            intervals: owner.body().integer_intervals(),
+            ordinal: 0,
             observation: None,
             table: Some(table),
             trial_faults: &trial_faults,
@@ -329,7 +330,7 @@ impl TableCompiler {
             output_placement: None,
             issued_fold_carry: Vec::new(),
         };
-        lowerer.lower(owner.body())?;
+        lowerer.lower()?;
         status::succeed(&mut builder);
         scratch::finalize(builder);
         self.module.queue_function(function, &mut context)?;

@@ -145,8 +145,10 @@ impl ProgramLowerer<'_, '_> {
     }
 
     fn require_integer_domain(&mut self, value: Value, domain: solve::SolveIntegerDomain) {
-        let valid = self.integer_domain_is_valid(value, domain);
-        status::require_integer_arithmetic(self.builder, valid);
+        if domain != solve::SolveIntegerDomain::FULL {
+            let valid = self.integer_domain_is_valid(value, domain);
+            status::require_integer_arithmetic(self.builder, valid);
+        }
     }
 
     pub(super) fn checked_real_to_integer(
@@ -178,11 +180,12 @@ impl ProgramLowerer<'_, '_> {
     }
 
     fn require_integer_conversion(&mut self, valid: Value) -> Result<(), CompileError> {
+        let source = self.operation();
         super::super::native_fault::checked_integer_conversion(
             self.module,
             self.builder,
             valid,
-            self.operation,
+            source,
         )
     }
 

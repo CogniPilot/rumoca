@@ -1,9 +1,16 @@
 //! Address a checked tensor view once per operation, including all dynamic
 //! index checks. A slice is a view with a fixed span on every axis.
 
-use super::{CompileError, IntCC, ProgramLowerer, Value, ValueLocation, solve, status, types};
+use super::{CompileError, IntCC, ProgramLowerer, Value, ValueLocation, solve, types};
 use cranelift_codegen::ir::InstBuilder;
 use solve::SolveTensorViewAxis as Axis;
+
+/// An ordinary access exits on the first invalid axis. SelectElement
+/// instead combines unresolved axes into a single fallback predicate.
+pub(super) enum Bounds<'a> {
+    Require,
+    Select(&'a mut Option<Value>),
+}
 
 pub(super) enum Transfer {
     Read,
@@ -45,49 +52,60 @@ impl ProgramLowerer<'_, '_> {
         &mut self,
         index: solve::SolveRegisterId,
         extent: u32,
-        checked: bool,
-    ) -> Result<(Value, Value), CompileError> {
+        bounds: &mut Bounds<'_>,
+    ) -> Result<Value, CompileError> {
         let location = self.register(index)?.clone();
         let zero = self.builder.ins().iconst(types::I64, 0);
         let one_based = self.load_scalar(&location, zero)?;
         let coordinate = self.builder.ins().iadd_imm(one_based, -1);
+        if self
+            .intervals
+            .register(index)
+            .is_some_and(|range| range.within(1, i64::from(extent)))
+        {
+            return Ok(coordinate);
+        }
         // The full unsigned range above a u32 extent includes every
         // negative coordinate and the wrapped predecessor of i64::MIN.
         let valid =
             self.builder
                 .ins()
                 .icmp_imm(IntCC::UnsignedLessThan, coordinate, i64::from(extent));
-        if checked {
-            super::super::super::native_fault::checked_index(
-                self.module,
-                self.builder,
-                (valid, one_based, extent),
-                self.operation,
-            )?;
+        match bounds {
+            Bounds::Require => {
+                let source = self.operation();
+                super::super::super::native_fault::checked_index(
+                    self.module,
+                    self.builder,
+                    (valid, one_based, extent),
+                    source,
+                )?;
+            }
+            Bounds::Select(mask) => {
+                **mask = Some(mask.map_or(valid, |old| self.builder.ins().band(old, valid)));
+            }
         }
-        Ok((coordinate, valid))
+        Ok(coordinate)
     }
 
     pub(super) fn dynamic_row_major_offset(
         &mut self,
         dimensions: &[u32],
         indices: &[solve::SolveRegisterId],
-        checked: bool,
-    ) -> Result<(Value, Value), CompileError> {
+        mut bounds: Bounds<'_>,
+    ) -> Result<Value, CompileError> {
         if dimensions.len() != indices.len() {
             return Err(CompileError::Backend(
                 "checked dynamic projection rank differs".into(),
             ));
         }
         let mut offset = self.builder.ins().iconst(types::I64, 0);
-        let mut valid = self.builder.ins().iconst(types::I8, 1);
         for (&extent, &index) in dimensions.iter().zip(indices) {
-            let (coordinate, axis_valid) = self.dynamic_axis(index, extent, checked)?;
-            valid = self.builder.ins().band(valid, axis_valid);
+            let coordinate = self.dynamic_axis(index, extent, &mut bounds)?;
             offset = self.builder.ins().imul_imm(offset, i64::from(extent));
             offset = self.builder.ins().iadd(offset, coordinate);
         }
-        Ok((offset, valid))
+        Ok(offset)
     }
 
     fn view_layout(
@@ -102,7 +120,6 @@ impl ProgramLowerer<'_, '_> {
             ));
         }
         let mut origin = self.builder.ins().iconst(types::I64, 0);
-        let mut valid = None;
         let mut packed = part.iter().zip(strides(part)?);
         let mut coordinates = Vec::with_capacity(part.len());
         for ((axis, &width), stride) in axes.iter().zip(tensor).zip(strides(tensor)?) {
@@ -123,8 +140,7 @@ impl ProgramLowerer<'_, '_> {
                 }
             };
             if let Some((register, bound)) = start {
-                let (base, ok) = self.dynamic_axis(register, bound, true)?;
-                valid = Some(valid.map_or(ok, |old| self.builder.ins().band(old, ok)));
+                let base = self.dynamic_axis(register, bound, &mut Bounds::Require)?;
                 let distance = self.builder.ins().imul_imm(base, stride as i64);
                 origin = self.builder.ins().iadd(origin, distance);
             }
@@ -145,9 +161,6 @@ impl ProgramLowerer<'_, '_> {
         }
         if packed.next().is_some() {
             return Err(view_shape_error());
-        }
-        if let Some(valid) = valid {
-            status::require_index(self.builder, valid);
         }
         Ok((origin, coordinates))
     }
