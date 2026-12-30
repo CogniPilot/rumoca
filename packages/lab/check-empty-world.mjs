@@ -27,9 +27,11 @@ async function starter(page) {
     assert(requests.some(url => url.pathname.endsWith('/rumoca_scene_bg.wasm')));
     assert(!requests.some(url => /\/vendor\/(three|gltf-loader)/i.test(url.pathname)), 'Native scene loaded Three.js');
   }
+  // The ground grid's mesh comes from the scene runtime (assets/modelica-render), whichever renderer draws
+  // the page (viewer/empty-world.mjs). Nothing else comes from outside the local shell.
   assert.ok(requests.every(url => url.origin === base.origin &&
     url.pathname.startsWith(base.pathname) && (!/\/(runtime|assets)\/|\.wasm$/.test(url.pathname) ||
-      (native && /\/assets\/modelica-render\/[^/]+$/.test(url.pathname)))),
+      /\/assets\/modelica-render\/[^/]+$/.test(url.pathname))),
   'the starter uses only the local shell');
 }
 
