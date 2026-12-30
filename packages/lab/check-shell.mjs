@@ -66,6 +66,98 @@ const edits = new Map([
       '\nexport function isSpawnedModel(root){\n  return spawnedModels.has(root);\n}\n\nexport function addSpawnedModel(scene,root,{replaces}={}){\n'],
     ['  scene.add(root);\n',
       '  spawnedModels.add(root);\n  scene.add(root);\n'],
+    // The reveal's clock and span are the Modelica scene projections' (generated/scene-projections.mjs), and its
+    // shader is bound by threeMaterials (surface-appearance.mjs): the file keeps no shader text of its own.
+    ['// Register the visual root separately from scenery, camera targets and collision meshes.\n',
+      "import {threeMaterials} from './surface-appearance.mjs';\n"
+      + "import {revealClock,revealSpan} from './generated/scene-projections.mjs';\n"
+      + '\n'
+      + '// Register the visual root separately from scenery, camera targets and collision meshes.\n'],
+    ['const scanDuration=900;\n',
+      'const scan=revealClock(0,0,0);\n'],
+    ['  const offset=previous?.playhead??previous?.offset??(removing?scanDuration:0);\n',
+      '  const offset=previous?.playhead??previous?.offset??(removing?scan.durationMs:0);\n'],
+    ['    const base=bounds.min[upAxis]-origin[upAxis],height=Math.max(.01,bounds.max[upAxis]-bounds.min[upAxis]);\n',
+      '    const initial=origin[upAxis],low=bounds.min[upAxis],high=bounds.max[upAxis];\n'],
+    ['    const uniforms={scanUpper:{value:0},scanLower:{value:0},scanHeight:{value:height},scanTime:{value:0}};\n',
+      '    const uniforms={scanAxis:{value:up},scanUpper:{value:0},scanLower:{value:0},scanHeight:{value:0},scanTime:{value:0}};\n'],
+    ["        if(!shader.vertexShader.includes('#include <project_vertex>')||!shader.fragmentShader.includes('#include <opaque_fragment>'))return;\n"
+      + '        Object.assign(shader.uniforms,uniforms);\n'
+      + "        shader.vertexShader='varying float spawnLevel;\\n'+shader.vertexShader.replace('#include <project_vertex>',`#include <project_vertex>\n"
+      + '          vec4 spawnPosition=vec4(transformed,1.);\n'
+      + '          #ifdef USE_BATCHING\n'
+      + '            spawnPosition=batchingMatrix*spawnPosition;\n'
+      + '          #endif\n'
+      + '          #ifdef USE_INSTANCING\n'
+      + '            spawnPosition=instanceMatrix*spawnPosition;\n'
+      + '          #endif\n'
+      + '          spawnLevel=(modelMatrix*spawnPosition).${upAxis};`);\n'
+      + "        shader.fragmentShader='varying float spawnLevel; uniform float scanUpper, scanLower, scanHeight, scanTime;\\n'+\n"
+      + "          shader.fragmentShader.replace('#include <opaque_fragment>',(wire?`\n"
+      + '            float scanDistance=(scanUpper-spawnLevel)/scanHeight;\n'
+      + '            float band=1.-smoothstep(.006,.09,scanDistance);\n'
+      + '            float bands=.5+.5*cos((spawnLevel-scanLower)/scanHeight*246.+scanTime*13.);\n'
+      + '            float pulse=.88+.12*sin(scanTime*61.);\n'
+      + '            outgoingLight=mix(vec3(1.,.046,.002),vec3(1.,.90,.37),band)*(.64+.36*bands)*pulse;\n'
+      + '            diffuseColor.a=.74+.26*band;`:`\n'
+      + '            float hotEdge=1.-smoothstep(0.,.023,(scanLower-spawnLevel)/scanHeight);\n'
+      + "            outgoingLight+=hotEdge*vec3(1.,.37,.028);`)+'\\n#include <opaque_fragment>');\n",
+      '        threeMaterials.bindReveal(shader,uniforms,wire);\n'],
+    ['    // The wire frontier traverses the height in 0.6 s. The surface follows 0.3 s behind it.\n'
+      + '    const rise=t=>1-(1-Math.max(0,Math.min(1,t/.6)))**2;\n',
+      ''],
+    ['        const bottom=roots[0].getWorldPosition(origin)[upAxis]+base-height*.01,span=height*1.02;\n'
+      + '        wireTop.constant=bottom+span*rise(t);\n'
+      + '        solidTop.constant=bottom+span*rise(t-.3);\n'
+      + '        wireBottom.constant=-solidTop.constant;\n',
+      '        const span=revealSpan(low,high,initial,roots[0].getWorldPosition(origin)[upAxis],t);\n'
+      + '        wireTop.constant=span.wireTop;\n'
+      + '        solidTop.constant=span.solidTop;\n'
+      + '        wireBottom.constant=span.wireBottom;\n'
+      + '        uniforms.scanHeight.value=span.height;\n'],
+    ['    effect?.update(.45);\n',
+      '    effect?.update(scan.midpoint);\n'],
+    ['      const elapsed=now-entry.start;\n'
+      + '      const playhead=(entry.offset??0)+(entry.removing?-elapsed:elapsed);\n'
+      + '      if(entry.removing?playhead<=0:playhead>=scanDuration){\n',
+      '      const clock=revealClock(now-entry.start,entry.offset??0,entry.removing?1:0);\n'
+      + '      if(clock.finished>0){\n'],
+    ['      entry.playhead=playhead;\n'
+      + '      entry.effect.update(playhead/1000);\n',
+      '      entry.playhead=clock.playheadMs;\n'
+      + '      entry.effect.update(clock.seconds);\n'],
+  ]],
+  // The grid's neighbours and a hull section's edges are the Modelica scene projections' (generated/scene-projections.mjs).
+  ['physics-geometry.mjs', [
+    ["export const surfaceGridColor='#d8faff';\n",
+      "import {hullEdge,hullGrid,hullLayout} from './generated/scene-projections.mjs';\n"
+      + '\n'
+      + "export const surfaceGridColor='#d8faff';\n"],
+    ['  for(let row=0;row<rows;row++)for(let column=0;column<columns;column++){\n'
+      + '    const i=row*columns+column;\n'
+      + '    if(column+1<columns)edge(i,i+1,row);\n'
+      + '    if(row+1<rows){\n'
+      + '      edge(i,i+columns,column);\n'
+      + '      if(diagonals&&column+1<columns)edge(i,i+columns+1,-1);\n'
+      + '    }\n',
+      '  for(let i=0;i<columns*rows;i++){\n'
+      + '    const {row,column,across,along,diagonal}=hullGrid(columns,rows,i,Number(diagonals));\n'
+      + '    if(across>=0)edge(i,across,row);\n'
+      + '    if(along>=0)edge(i,along,column);\n'
+      + '    if(diagonal>=0)edge(i,diagonal,-1);\n'],
+    ['export function forEachHullSectionEdge(stations,fractions,section,offset,edge){\n',
+      'const {levels}=hullLayout(0);\n'
+      + 'export function forEachHullSectionEdge(stations,fractions,section,offset,edge){\n'],
+    ['  for(const side of [-1,1])for(let level=0;level<3;level++){\n'
+      + '    edge(x,offset+side*beam*fractions[level],stations[i+2+level],\n'
+      + '      offset+side*beam*fractions[level+1],stations[i+3+level]);\n',
+      '  for(const port of [false,true])for(let level=0;level<levels-1;level++){\n'
+      + '    const pair=hullEdge(offset,beam,fractions[level],fractions[level+1]);\n'
+      + '    edge(x,port?pair.portA:pair.starboardA,stations[i+2+level],\n'
+      + '      port?pair.portB:pair.starboardB,stations[i+3+level]);\n'],
+    ['  edge(x,offset-beam,stations[i+5],offset+beam,stations[i+5]);\n',
+      '  const top=hullEdge(offset,beam,1,1);\n'
+      + '  edge(x,top.starboardA,stations[i+5],top.portA,stations[i+5]);\n'],
   ]],
   // A page that does not draw with WebGL has no GPU timer.
   ['responsiveness.mjs', [
