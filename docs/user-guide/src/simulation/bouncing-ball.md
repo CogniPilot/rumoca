@@ -78,3 +78,93 @@ At the same time, the faster ball and the nominal ball have both bounced
 seven times. Their velocity difference gives `fd_v_v0 ≈ 1.0359`. Reduce
 `deltaV` to 0.01 m/s and compare again. The measured slope drops to
 `1.00359`, ten times closer to the analytical value of one.
+
+## A soft contact inside a control interval
+
+The time of contact also matters when position and velocity stay continuous.
+Try a gravity-compensated mass approaching a floor at 1 m/s from a gap of
+4 mm. A spring and damper push the mass upward from touchdown until the
+compressive force reaches zero. The observation time stays at 20 ms.
+
+```bash
+rumoca sim examples/models/ContactSensitivity.mo --source-root modelica \
+  --model ContactSensitivity.Comparison --output contact.csv
+```
+
+One call to `rollout` covers the whole interval. Read the first row of
+`contact.csv` to see the results. Touchdown occurs at **4 ms** and the
+force vanishes at **13.317848 ms**. The final gap is positive, so a test
+of the two endpoint gaps alone would miss the entire contact.
+
+| Derivative with respect to initial gap | Holding both event times fixed, `frozen` | Including timing, `fromGap` | Centered differences, `fdGap` |
+|---|---:|---:|---:|
+| Gap at 20 ms | −0.938716 | −0.571740 | −0.571740 |
+| Speed at 20 ms (1/s) | −68.6088 | ≈ 0 | ≈ 0 |
+
+Changing the initial gap shifts the entire contact in time. The speed
+entering contact and the time spent on the spring remain the same, which
+explains the zero speed derivative. The example recomputes both event
+times for every finite difference. It also checks the reverse gradient
+of a weighted sum of final state and both event times.
+
+### Use the same calculation on another model
+
+The standard Modelica package `Rumoca.DifferentialEquations.EventSensitivity`
+takes explicit inputs from your model. For each smooth segment, continue
+the incoming motion through a trial step. Give `firstCrossing` the value
+and rate of each guard at both ends. For a foot approaching a plane the
+guard could be the signed gap. After touchdown the active guard might
+instead be the compressive force. Refine the candidate against the
+trajectory, apply the event, then recompute the rest of the control interval.
+
+For a single transverse event with guard `g`, reset `R`, and vector fields
+`f⁻` and `f⁺`, form the incoming rate `r = g_x f⁻ + g_t` and the change
+`q = f⁺ − R_x f⁻ − R_t`. The following two operations implement the
+[saltation update](https://arxiv.org/abs/2306.06862) without building a
+dense matrix.
+
+- `forward` receives the fixed-time guard and reset tangents, including
+  direct parameter terms. It computes `dT = −dg/r` and returns
+  `dR − q dT` at the original clock.
+- `guardAdjoint` receives the outgoing state seed `λ` and a possible direct
+  time seed `w`. Add the guard pullback with seed `(λ·q − w)/r` to
+  the ordinary reset pullback with seed `λ`.
+
+At touchdown the damper jumps into action. At release the force is already
+zero, so the state correction vanishes even though release time still
+changes. For contact examples where the time of impact affects gradient
+accuracy, see [Zhong et al.](https://proceedings.mlr.press/v211/zhong23a.html).
+
+The cubic interpolant can find an entry and exit between samples, but it
+cannot certify the true motion between them. Use `guardHorizon` to defer a
+query only when you have bounds on approach speed and acceleration over
+the trial interval. Account for rotation and moving obstacles, reserve a
+margin for error, and recompute the bounds after a mode change.
+
+If both endpoints are already available, `clearInterval` can skip the
+cubic root search. It checks whether all four Bernstein control values
+stay strictly on the same side of zero, with an allowance for uncertainty
+and rounding at the executing precision. An inconclusive result requires a
+full search. A grazing or simultaneous event requires separate treatment.
+Check `surface` and `regular` before propagating a derivative.
+
+For a CPU timing comparison, run
+`cargo xtask verify contact-sensitivity /tmp/contact-timing` from the
+repository root with OpenModelica installed. Choose a fresh directory.
+Compare `samples.tsv` with `errors.tsv` to see how much time each method
+takes and how closely it matches the exact spring solution.
+Use `held-out.tsv` to check other touchdown phases and a release close to a tick.
+
+For a GPU comparison use the same example with NVCC and a fresh output directory.
+
+```bash
+cargo xtask verify cuda-contact-sensitivity /tmp/contact-cuda \
+  --compiler "$(command -v rumoca)" --nvcc "$(command -v nvcc)"
+```
+
+The CUDA benchmark compares direct event handling, packing possible contacts
+into a work queue and uniform sampling. Inspect `state_ok` and
+`dv_dgap_error` together. A small error in release time can coexist with a
+large error in the derivative of terminal velocity. The
+[benchmark protocol](https://github.com/CogniPilot/rumoca/tree/main/examples/benchmarks/contact_sensitivity)
+describes the inputs and timing boundaries.

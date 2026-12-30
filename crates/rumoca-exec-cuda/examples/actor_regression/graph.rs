@@ -9,7 +9,7 @@ use super::{
     network::Layer,
 };
 use rumoca_exec_cuda::{
-    CUfunction, CUmodule, CudaDriver, CudaGraph, CudaGraphSection, CudaGraphStage,
+    CUfunction, CUmodule, CUstream, CudaDriver, CudaGraph, CudaGraphSection, CudaGraphStage,
     CudaKernelArgument,
     CudaKernelArgument::{Address as A, Unsigned as U},
     CudaKernelStage,
@@ -51,8 +51,8 @@ struct Kernel {
 }
 
 pub(crate) struct Plan<'d> {
-    pub(crate) driver: &'d CudaDriver,
-    pub(crate) module: CUmodule,
+    pub(super) driver: &'d CudaDriver,
+    pub(super) module: CUmodule,
     kernels: Vec<Kernel>,
     products: Vec<([Matrix; 3], u32)>,
     order: Vec<Option<usize>>,
@@ -79,8 +79,18 @@ impl<'d> Plan<'d> {
         grid: [u32; 3],
         arguments: Vec<CudaKernelArgument>,
     ) -> Result<()> {
+        self.grid_shared(name, grid, 0, arguments)
+    }
+
+    pub(super) fn grid_shared(
+        &mut self,
+        name: &str,
+        grid: [u32; 3],
+        shared_bytes: u32,
+        arguments: Vec<CudaKernelArgument>,
+    ) -> Result<()> {
         let function = self.driver.get_function(self.module, name)?;
-        self.kernel(function, grid, [BLOCK, 1, 1], 0, arguments);
+        self.kernel(function, grid, [BLOCK, 1, 1], shared_bytes, arguments);
         Ok(())
     }
 
@@ -115,6 +125,15 @@ impl<'d> Plan<'d> {
     }
 
     pub(crate) fn capture(&self, blas: &Blas) -> Result<CudaGraph<'d>> {
+        self.capture_with(blas, |_, _| Ok(false))
+    }
+
+    /// An explicitly planned product may replace the ordinary GEMM at its ordinal.
+    pub(super) fn capture_with(
+        &self,
+        blas: &Blas,
+        mut replacement: impl FnMut(usize, CUstream) -> Result<bool>,
+    ) -> Result<CudaGraph<'d>> {
         let stages: Vec<_> = self
             .kernels
             .iter()
@@ -143,6 +162,9 @@ impl<'d> Plan<'d> {
         unsafe {
             self.driver
                 .build_graph_with_capture(&sections, |ordinal, stream| {
+                    if replacement(ordinal, stream)? {
+                        return Ok(());
+                    }
                     blas.bind(stream)?;
                     let (matrices, count) = self.products()[ordinal];
                     blas.grouped(matrices, count)

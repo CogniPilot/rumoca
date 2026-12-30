@@ -5,8 +5,10 @@
 //! This example only reads profiles. Device execution is separate.
 
 mod training_cost;
+mod training_host;
+mod training_layout;
 
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, Parser};
 use rumoca_pass_schedule::batch::{Choice, Estimate, Objective, Profile, Source, Trial};
 use serde::Serialize;
 use std::{
@@ -14,7 +16,7 @@ use std::{
     error::Error,
     fs,
     io::Write,
-    num::NonZeroU32,
+    num::{NonZeroU32, NonZeroU64},
     path::{Path, PathBuf},
 };
 use training_cost::{Measurement, MemoryBasis, SAMPLE};
@@ -36,11 +38,25 @@ struct Request {
     #[arg(long)]
     reserve_mib: u32,
     #[arg(long)]
+    mapped_replay: bool,
+    #[arg(long, requires = "mapped_replay")]
+    host_memory_mib: Option<NonZeroU32>,
+    #[arg(long)]
     candidates: Vec<Worlds>,
     #[arg(long)]
     measured_only: bool,
     #[arg(long)]
+    pair_caches: bool,
+    #[arg(long)]
+    fixed_update_ns: Option<NonZeroU64>,
+    #[arg(long)]
+    cache_bytes_per_world: Option<NonZeroU64>,
+    #[arg(long)]
     validate: Option<PathBuf>,
+    #[arg(long, conflicts_with = "measured_only")]
+    activation_costs: Vec<PathBuf>,
+    #[arg(long, default_value_t = 100_000)]
+    layout_budget: usize,
 }
 
 struct Experiment {
@@ -49,18 +65,54 @@ struct Experiment {
     horizon: NonZeroU32,
     sizes: BTreeSet<Worlds>,
     model: Profile<Key>,
+    controls: BTreeMap<(u32, Key), Vec<PathBuf>>,
 }
 
 impl Experiment {
     fn load(root: &Path) -> Result<Self> {
         let mut runs = Vec::new();
+        let mut controls = BTreeMap::<_, Vec<_>>::new();
         for entry in fs::read_dir(root)? {
             let dir = entry?.path();
             let path = dir.join(SAMPLE);
             let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            runs.push(toml::from_str::<Measurement>(&text)?);
+            let sample = toml::from_str::<Measurement>(&text)?;
+            if sample.schedule.get("cache_products") == Some(&1)
+                && !sample.schedule.contains_key("recompute_low")
+            {
+                controls
+                    .entry((sample.worlds, sample.schedule.clone()))
+                    .or_default()
+                    .push(dir);
+            }
+            runs.push(sample);
         }
-        Self::fit(runs)
+        let mut profile = Self::fit(runs)?;
+        profile.controls = controls;
+        Ok(profile)
+    }
+
+    fn pair_caches(&mut self, fixed: Option<NonZeroU64>, bytes: Option<NonZeroU64>) -> Result<()> {
+        let extended: Vec<_> = self
+            .model
+            .schedules()
+            .filter(|k| {
+                k.get("cache_products") == Some(&1)
+                    && !k.contains_key("recompute_low")
+                    && !k.contains_key("recompute_high")
+            })
+            .cloned()
+            .collect();
+        let mut count = 0;
+        for key in extended {
+            let mut base = key.clone();
+            base.remove("cache_products");
+            count += usize::from(self.model.pair(&base, &key, fixed, bytes)?);
+        }
+        if count == 0 {
+            return Err("expected a matched cache toggle at a common count or both --cache-bytes-per-world and --fixed-update-ns for disjoint counts".into());
+        }
+        Ok(())
     }
 
     fn fit(runs: Vec<Measurement>) -> Result<Self> {
@@ -91,6 +143,7 @@ impl Experiment {
             horizon,
             sizes,
             model: Profile::fit(trials)?,
+            controls: BTreeMap::new(),
         })
     }
 }
@@ -99,6 +152,7 @@ struct Search {
     objective: Objective,
     sizes: BTreeSet<Worlds>,
     budget: u64,
+    host_budget: Option<u64>,
     measured_only: bool,
 }
 
@@ -127,8 +181,35 @@ impl Search {
             objective,
             sizes,
             budget: u64::from(budget) << 20,
+            host_budget: req.mapped_replay.then(|| {
+                let live = training_host::budget().unwrap_or_else(|e| {
+                    eprintln!("Disabling host replay because headroom is unknown ({e})");
+                    0
+                });
+                req.host_memory_mib
+                    .map_or(live, |cap| live.min(u64::from(cap.get()) << 20))
+            }),
             measured_only: req.measured_only,
         })
+    }
+
+    fn host_cost(&self, n: Worlds, key: &Key) -> (Option<u64>, Option<&'static str>) {
+        // A placement flag without an exact byte stride cannot establish fit.
+        if key.contains_key("mapped_replay") {
+            return (None, Some("invalid_host_allocation"));
+        }
+        let Some(&stride) = key.get(training_host::STRIDE) else {
+            return (None, None);
+        };
+        let Some(bytes) = training_host::allocation(stride, u64::from(n.get())) else {
+            return (None, Some("invalid_host_allocation"));
+        };
+        let status = match self.host_budget {
+            None => Some("host_replay_disabled"),
+            Some(budget) if bytes > budget => Some("over_host_budget"),
+            Some(_) => None,
+        };
+        (Some(bytes), status)
     }
 
     fn pairs<'a>(&'a self, profile: &'a Experiment) -> impl Iterator<Item = (Worlds, &'a Key)> {
@@ -140,6 +221,7 @@ impl Search {
     fn select<'a>(&'a self, profile: &'a Experiment) -> Result<Choice<'a, Key>> {
         let admitted = self
             .pairs(profile)
+            .filter(|&(n, key)| self.host_cost(n, key).1.is_none())
             .filter(|&(n, k)| !self.measured_only || measured(&profile.model, k, n).is_some());
         profile
             .model
@@ -153,20 +235,26 @@ impl Search {
         self.pairs(fit)
             .map(|(worlds, schedule)| {
                 let price = fit.model.estimate(schedule, worlds);
-                let status = match price {
-                    None => "unpriced",
-                    Some(Estimate {
-                        source: Source::Interpolated { .. },
-                        ..
-                    }) if self.measured_only => "unmeasured",
-                    Some(p) if p.resident_bytes > self.budget => "over_budget",
-                    Some(p) if !p.fits(self.budget) => "within_memory_allowance",
-                    Some(_) => "eligible",
-                };
+                let (host_bytes, reason) = self.host_cost(worlds, schedule);
+                let status =
+                    reason.unwrap_or(match price {
+                        None => "unpriced",
+                        Some(Estimate {
+                            source:
+                                Source::Interpolated { .. }
+                                | Source::Paired { .. }
+                                | Source::Layout { .. },
+                            ..
+                        }) if self.measured_only => "unmeasured",
+                        Some(p) if p.resident_bytes > self.budget => "over_budget",
+                        Some(p) if !p.fits(self.budget) => "within_memory_allowance",
+                        Some(_) => "eligible",
+                    });
                 Candidate {
                     worlds,
                     schedule,
                     status,
+                    host_bytes,
                     ns_per_step: price.map(|estimate| {
                         Choice {
                             worlds,
@@ -194,21 +282,60 @@ struct Cost {
     resident_bytes: u64,
     allowance_bytes: u64,
     measured_runs: usize,
+    layout_evaluations: Option<usize>,
     interpolated_between: Option<[u32; 2]>,
+    paired: Option<Paired>,
+}
+
+#[derive(Serialize)]
+struct Paired {
+    common_memory_between: [u32; 2],
+    timing_worlds: u32,
+    cache_bytes_per_world: u64,
+    timing_basis: &'static str,
+    fixed_update_ns: Option<u64>,
 }
 
 impl From<Estimate> for Cost {
     fn from(value: Estimate) -> Self {
-        let (measured_runs, interpolated_between) = match value.source {
-            Source::Measured { runs } => (runs, None),
-            Source::Interpolated { lower, upper } => (0, Some([lower, upper])),
+        let (measured_runs, interpolated_between, paired) = match value.source {
+            Source::Measured { runs } => (runs, None, None),
+            Source::Layout { .. } => (0, None, None),
+            Source::Interpolated { lower, upper } => (0, Some([lower, upper]), None),
+            Source::Paired {
+                lower,
+                upper,
+                anchor,
+                extra_bytes_per_world,
+                fixed_update_ns,
+            } => (
+                0,
+                None,
+                Some(Paired {
+                    common_memory_between: [lower, upper],
+                    timing_worlds: anchor,
+                    cache_bytes_per_world: extra_bytes_per_world,
+                    timing_basis: if fixed_update_ns.is_some() {
+                        "fixed_update"
+                    } else {
+                        "paired_toggle"
+                    },
+                    fixed_update_ns,
+                }),
+            ),
         };
         Self {
             elapsed_ns: value.elapsed_ns,
             resident_bytes: value.resident_bytes,
             allowance_bytes: value.allowance_bytes,
             measured_runs,
+            layout_evaluations: if let Source::Layout { evaluations } = value.source {
+                Some(evaluations)
+            } else {
+                None
+            },
             interpolated_between,
+            paired,
         }
     }
 }
@@ -218,6 +345,7 @@ struct Candidate<'a> {
     worlds: Worlds,
     schedule: &'a Key,
     status: &'static str,
+    host_bytes: Option<u64>,
     ns_per_step: Option<f64>,
     cost: Option<Cost>,
 }
@@ -278,10 +406,13 @@ fn validate(
     let mut false_exclusions = 0;
     let mut actual = Vec::new();
     for (n, k) in search.pairs(fit) {
+        if search.host_cost(n, k).1.is_some() {
+            continue;
+        }
         let Some(expected) = fit.model.estimate(k, n) else {
             continue;
         };
-        if search.measured_only && matches!(expected.source, Source::Interpolated { .. }) {
+        if search.measured_only && !matches!(expected.source, Source::Measured { .. }) {
             continue;
         }
         let truth = measured(&test.model, k, n)
@@ -331,20 +462,41 @@ struct Report<'a> {
     horizon: NonZeroU32,
     requested_worlds: &'a str,
     budget_bytes: u64,
+    host_budget_bytes: Option<u64>,
     selected: Winner,
     candidates: Vec<Candidate<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    activation_choices: Vec<training_layout::Forecast>,
     validation: Option<Validation>,
 }
 
 fn main() -> Result<()> {
-    let req = Request::parse();
+    let mut matches = Request::command()
+        .subcommand(training_layout::Capture::command())
+        .subcommand_negates_reqs(true)
+        .args_conflicts_with_subcommands(true)
+        .get_matches();
+    if let Some((_, args)) = matches.remove_subcommand() {
+        return training_layout::Capture::from_arg_matches(&args)?.run();
+    }
+    let req = Request::from_arg_matches(&matches)?;
     if let Some(test) = &req.validate
         && test.canonicalize()? == req.input.canonicalize()?
     {
         return Err("validation requires separate measurements".into());
     }
-    let fit = Experiment::load(&req.input)?;
+    let mut fit = Experiment::load(&req.input)?;
+    if req.pair_caches || req.fixed_update_ns.is_some() || req.cache_bytes_per_world.is_some() {
+        fit.pair_caches(req.fixed_update_ns, req.cache_bytes_per_world)?;
+    }
     let search = Search::new(&req, &fit)?;
+    let mut activation_choices = Vec::new();
+    for path in &req.activation_costs {
+        if let Some(forecast) = training_layout::offer(&mut fit, &search, path, req.layout_budget)?
+        {
+            activation_choices.push(forecast);
+        }
+    }
     let selected = Winner::new(&search.select(&fit)?, fit.horizon);
     let validation = req
         .validate
@@ -357,8 +509,10 @@ fn main() -> Result<()> {
         horizon: fit.horizon,
         requested_worlds: &req.worlds,
         budget_bytes: search.budget,
+        host_budget_bytes: search.host_budget,
         selected,
         candidates: search.table(&fit),
+        activation_choices,
         validation,
     };
     let text = toml::to_string(&report)?;
@@ -420,6 +574,59 @@ mod tests {
     }
 
     #[test]
+    fn mixed_probes_respect_consent_and_both_memory_limits() -> Result<()> {
+        let device = row(4, 40, 4);
+        let mut host = row(4, 20, 2);
+        host.schedule.insert(training_host::STRIDE.into(), 1024);
+        let fit = Experiment::fit(vec![device, host])?;
+        let mut search = Search::new(&request("4"), &fit)?;
+        assert!(search.select(&fit)?.schedule.is_empty());
+        assert!(
+            search
+                .table(&fit)
+                .iter()
+                .any(|c| c.status == "host_replay_disabled")
+        );
+        search.host_budget = Some(4095);
+        assert!(search.select(&fit)?.schedule.is_empty());
+        assert!(
+            search
+                .table(&fit)
+                .iter()
+                .any(|c| c.status == "over_host_budget")
+        );
+        search.host_budget = Some(4096);
+        assert_eq!(search.select(&fit)?.schedule[training_host::STRIDE], 1024);
+        search.budget = 1 << 20;
+        assert!(search.select(&fit).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn interpolated_replay_counts_every_world_and_overflow_never_fits() -> Result<()> {
+        let mut a = row(2, 100, 1);
+        let mut b = row(6, 200, 2);
+        for sample in [&mut a, &mut b] {
+            sample.schedule.insert(training_host::STRIDE.into(), 1024);
+        }
+        let fit = Experiment::fit(vec![a, b])?;
+        let mut search = Search::new(&request("3"), &fit)?;
+        search.host_budget = Some(3071);
+        assert!(search.select(&fit).is_err());
+        search.host_budget = Some(3072);
+        assert_eq!(search.select(&fit)?.worlds.get(), 3);
+        let stale = Key::from([("mapped_replay".into(), 1)]);
+        let invalid = search.host_cost(Worlds::new(2).unwrap(), &stale);
+        assert_eq!(invalid.1, Some("invalid_host_allocation"));
+        for stride in [0, 1 << 62, u64::MAX] {
+            let invalid = Key::from([(training_host::STRIDE.into(), stride)]);
+            let (_, reason) = search.host_cost(Worlds::new(2).unwrap(), &invalid);
+            assert_eq!(reason, Some("invalid_host_allocation"));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn validation_reports_a_false_fit_without_changing_the_prediction() -> Result<()> {
         let fit = Experiment::fit(vec![row(1, 12, 1), row(5, 28, 5)])?;
         let test = Experiment::fit(vec![row(2, 16, 2), row(4, 27, 6)])?;
@@ -470,6 +677,34 @@ mod tests {
         assert!(search.select(&fit).is_err());
         req.reserve_mib = req.memory_mib;
         assert!(Search::new(&req, &fit).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn paired_cache_validation_keeps_unrelated_launches_out() -> Result<()> {
+        let cached = |n, time, mem| {
+            let mut sample = row(n, time, mem);
+            sample.schedule.insert("cache_products".into(), 1);
+            sample
+        };
+        let mut unrelated = cached(4, 11, 3);
+        unrelated.schedule.insert("block".into(), 32);
+        let fixed = NonZeroU64::new(10);
+        let mut fit = Experiment::fit(vec![row(4, 50, 4), cached(2, 20, 4), unrelated])?;
+        assert!(fit.pair_caches(fixed, None).is_err());
+        fit.pair_caches(fixed, NonZeroU64::new(1 << 20))?;
+        let mut req = request("3");
+        req.memory_mib = 7;
+        let search = Search::new(&req, &fit)?;
+        let pick = Winner::new(&search.select(&fit)?, fit.horizon);
+        assert_eq!(pick.cost.elapsed_ns, 25);
+        assert_eq!(pick.cost.paired.as_ref().unwrap().timing_worlds, 2);
+        let test = Experiment::fit(vec![row(3, 40, 3), cached(3, 25, 6)])?;
+        let score = validate(&search, &fit, &pick, &test)?;
+        assert_eq!(score.matched, 2);
+        assert_eq!(score.extra_time_pct, Some(0.));
+        req.measured_only = true;
+        assert!(Search::new(&req, &fit)?.select(&fit).is_err());
         Ok(())
     }
 }

@@ -84,18 +84,29 @@ static __device__ __noinline__ void triangular(int lane) {
 
 // Each triangular pass visits one orientation of the packed rows. Stage
 // both from a single coalesced read, with the same pivot and division order.
-template<class Storage>
-__device__ __forceinline__ void solveDual(const float* __restrict__ src,int lane) {
+template<class Storage,int width>
+__device__ __forceinline__ void solveDual(const float (&src)[width],int lane) {
+    static_assert(width==packed || width==RootBlocks::savedWords);
+    constexpr int flat=width==packed ? packed : RootBlocks::firstWords;
     auto* factor=blockStorage<Storage>().solve.factor;
     // A captured graph reads an indirectly bound, immutable checkpoint.
     // Issue the full rows together before writing the shared tile.
-    constexpr int rows=packed/32;
+    constexpr int rows=flat/32;
     float stripe[rows ? rows : 1];
     #pragma unroll
     for(int r=0;r<rows;++r) stripe[r]=__ldg(src+32*r+lane);
     #pragma unroll
     for(int r=0;r<rows;++r) factor[32*r+lane]=stripe[r];
-    if(rows*32+lane<packed) factor[rows*32+lane]=__ldg(src+rows*32+lane);
+    if(rows*32+lane<flat) factor[rows*32+lane]=__ldg(src+rows*32+lane);
+    if constexpr(width!=packed) {
+        #pragma unroll
+        for(int i=treeDofs;i<n;++i) {
+            #pragma unroll
+            for(int j=lane;j<treeDofs;j+=32) factor[lower(i,j)]=0;
+        }
+        if(lane<RootBlocks::lastWords)
+            factor[RootBlocks::fullIndex(lane)]=__ldg(src+flat+lane);
+    }
     triangular<false,Storage>(lane);
     triangular<true,Storage>(lane);
 }
@@ -114,7 +125,11 @@ __device__ __forceinline__ bool dualSystem(const FactorSource& factors,const Sam
         #pragma unroll
         for(int i=0;i<6;++i) {
             #pragma unroll
-            for(int j=0;j<=i;++j) triangle[lower(i,j)]=factors.q[lower(treeDofs+i,treeDofs+j)];
+            for(int j=0;j<=i;++j) {
+                constexpr bool full=sizeof(factors.q)==packed*sizeof(float);
+                const int slot=lower(i,j);
+                triangle[slot]=factors.q[full ? lower(treeDofs+i,treeDofs+j) : RootBlocks::firstWords+slot];
+            }
             state[3+i]=rhs[treeDofs+i];
         }
         for(int i=0;i<3;++i) state[i]=x.v[treeDofs+3+i];

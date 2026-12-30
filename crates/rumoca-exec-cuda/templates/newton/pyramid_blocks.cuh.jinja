@@ -165,20 +165,65 @@ __device__ __forceinline__ void partials(Layout<E>& s,const E& e,int lane,int ba
 }
 
 template<class E>
-__device__ __forceinline__ float accumulateColumn(const Layout<E>& s,const E& e,int base,
-                                                 int g,unsigned long long bit,float value) {
+__device__ __forceinline__ float addColumn(const Layout<E>& s,const E& e,int base,
+                                          int g,int k,float value) {
     constexpr int width=Layout<E>::width;
-    const auto bits=s.maskAt(e,g);
-    if(!(bits&bit)) return value;
-    const int k=__popcll(bits&(bit-1));
     const auto* j=s.axisAt(e,3*g)+k;
     const auto* f=s.sums[g-base];
     return add(value,point<RMC_PYRAMID_TRANSPOSETERM,1>(
         f[0],f[1],f[2],j[0],j[width],j[2*width])[0]);
 }
 
+{% set fold_runs = pair_launch.triangle_rows and pair_inputs[1][0] > 32 %}
+{% if fold_runs %}
+// One warp owns the solve. Each support contains at most 32 distinct
+// sorted columns, even if the full vector spans two warps of indices.
+// Adjacent equal masks assign the same column to the same lane. Fold
+// groups in order, then fence before a different lane can take ownership.
+template<class E>
+__device__ __forceinline__ void foldRuns(Layout<E>& s,const E& e,int base,int lane) {
+    const int count=min(32,s.groups-base);
+    const auto bits=lane<count ? s.maskAt(e,base+lane) : 0ull;
+    const auto previous=__shfl_up_sync(mask,bits,1);
+    unsigned runs=__ballot_sync(mask,lane<count && (!lane || bits!=previous));
+    while(sharedDecision(runs!=0)) {
+        const int begin=__ffs(runs)-1;
+        runs &= runs-1;
+        const int end=runs ? __ffs(runs)-1 : count;
+        const auto active=__shfl_sync(mask,bits,begin);
+        if(lane<__popcll(active)) {
+            const int column=e.slot4[(base+begin)*Layout<E>::width+lane]-1;
+            float value=s.direction[column];
+            #pragma unroll 1
+            for(int h=begin;h<end;++h)
+                value=addColumn(s,e,base,base+h,lane,value);
+            s.direction[column]=value;
+        }
+        __syncwarp();
+    }
+}
+{% else %}
+template<class E>
+__device__ __forceinline__ float accumulateColumn(const Layout<E>& s,const E& e,int base,
+                                                 int g,unsigned long long bit,float value) {
+    const auto bits=s.maskAt(e,g);
+    if(!(bits&bit)) return value;
+    return addColumn(s,e,base,g,__popcll(bits&(bit-1)),value);
+}
+{% endif %}
+
 template<class E>
 __device__ __forceinline__ float gradient(Layout<E>& s,const E& e,int lane) {
+{% if fold_runs %}
+    // start or move has consumed the old direction. Reuse its shared
+    // vector until the original lane assignment resumes for the norm.
+    for(int i=lane;i<n;i+=32) s.direction[i]=0;
+    __syncwarp();
+    for(int base=0;sharedDecision(base<s.groups);base+=32) {
+        partials<false>(s,e,lane,base);
+        foldRuns(s,e,base,lane);
+    }
+{% else %}
     float values[(n+31)/32]={};
     for(int base=0;sharedDecision(base<s.groups);base+=32) {
         partials<false>(s,e,lane,base);
@@ -204,12 +249,13 @@ __device__ __forceinline__ float gradient(Layout<E>& s,const E& e,int lane) {
         }
         __syncwarp();
     }
+{% endif %}
     float norm=0;
     #pragma unroll
     for(int start=0;start<n;start+=32) {
         const int i=start+lane;
         if(i<n) {
-            const float v=sub(sub(s.momentum[i],e.slot1[i]),values[start/32]);
+            const float v=sub(sub(s.momentum[i],e.slot1[i]),{% if fold_runs %}s.direction[i]{% else %}values[start/32]{% endif %});
             norm=inc(v,v,norm);
             s.direction[i]=mul(-1.0f,v);
         }
@@ -221,18 +267,32 @@ __device__ __forceinline__ float gradient(Layout<E>& s,const E& e,int lane) {
 // Each (k,l) cell has a single writer across the group. The addition to
 // the old Hessian is outside its ordered reduction, including singleton groups.
 {% set side = fields[4].value_type.dimensions[-1] %}
+{% set preload = pair_launch.preload_triangle|default(false) %}
+{% set panel = pair_launch.singleton_panel|default(0) %}
+{% if panel > side or (preload and not pair_launch.triangle_rows) %}
+{{ fail("A singleton panel must fit the support and preloading needs a tile map") }}
+{% endif %}
 extern "C" {
 __device__ __constant__ unsigned {{ model_name }}_triangle_side = {{ side }}u;
 }
 {% if pair_launch.triangle_rows %}
 {% set tiles = cuda_triangle_tiles(side,pair_launch.triangle_rows) %}
-static __device__ __constant__ unsigned tileMap[{{ tiles|length }}][32] = {
+static __device__ {% if not preload %}__constant__ {% endif %}unsigned tileMap[{{ tiles|length }}][32] = {
     {% for tile in tiles %}{ {{ tile.lanes|join(", ") }} },
     {% endfor %}
 };
+{% if preload %}
+struct TileJobs {
+    unsigned slots[{{ tiles|length }}];
+    __device__ __forceinline__ void load(int lane) {
+        #pragma unroll
+        for(int i=0;i<{{ tiles|length }};++i) slots[i]=__ldg(tileMap[i]+lane);
+    }
+};
+{% endif %}
 {% endif %}
 
-template<int steps,int end,class E>
+template<{% if panel %}bool single,{% endif %}int steps,int end,class E>
 __device__ __forceinline__ void accumulateBand(Layout<E>& s,const E& e,int base,
                                      int g,unsigned group,int count,int l,int firstRow,int stride) {
     constexpr int width=Layout<E>::width;
@@ -240,7 +300,7 @@ __device__ __forceinline__ void accumulateBand(Layout<E>& s,const E& e,int base,
     if(firstRow<bound) {
         float sums[steps] = {};
         while(group) {
-            const int h = base+__ffs(group)-1;
+            const int h = {% if panel %}single ? g : {% endif %}base+__ffs(group)-1;
             group &= group-1;
             const auto* j=s.axisAt(e,3*h);
             const auto* w=s.sums[h-base];
@@ -252,6 +312,9 @@ __device__ __forceinline__ void accumulateBand(Layout<E>& s,const E& e,int base,
                 if(k<bound) sums[t]=point<RMC_PYRAMID_RANKUPDATE,1>(
                     j[k],j[width+k],j[2*width+k],c[0],c[1],c[2],sums[t])[0];
             }
+{% if panel %}
+            if constexpr(single) break;
+{% endif %}
         }
         const int col=e.slot4[g*width+l]-1;
         #pragma unroll
@@ -266,18 +329,36 @@ __device__ __forceinline__ void accumulateBand(Layout<E>& s,const E& e,int base,
     }
 }
 
-template<class E>
+template<{% if panel %}bool single,{% endif %}class E>
 __device__ __forceinline__ void block(Layout<E>& s,const E& e,int base,
-                                     unsigned group,int lane) {
+                                     unsigned group,int lane{% if preload %},const TileJobs& tiles{% endif %}) {
     const int g=base+__ffs(group)-1;
     const int count=__popcll(s.maskAt(e,g));
     constexpr int width=Layout<E>::width;
+{% if panel %}
+    if constexpr(single) {
+        constexpr int middle={{ panel }};
+        constexpr int span=2*middle-32>(middle+1)/2 ? 2*middle-32 : (middle+1)/2;
+        static_assert(middle>=1 && middle<=width && width<=32);
+        // The first middle lanes own the head of each lower column.
+        // At most 32-middle columns need a second lane, and no column
+        // exceeds twice the span. The tail starts at row middle.
+        const int l=lane<middle ? lane : lane-middle;
+        const int k=l+(lane<middle ? 0 : span);
+        accumulateBand<true,span,middle>(s,e,base,g,group,count,l,k,1);
+{% if panel < side %}
+        if(count>middle) {
+            accumulateBand<true,width-middle,width>(s,e,base,g,group,count,lane,max(lane,middle),1);
+        }
+{% endif %}
+    } else {
+{% endif %}
     {% if pair_launch.triangle_rows %}
     static_assert(width=={{ side }});
     {% for tile in tiles %}
     if(count>{{ tile.begin }}) {
-        const unsigned job=tileMap[{{ loop.index0 }}][lane];
-        accumulateBand<{{ tile.rows }},{{ tile.end }}>(s,e,base,g,group,count,
+        const unsigned job={% if preload %}tiles.slots[{{ loop.index0 }}]{% else %}tileMap[{{ loop.index0 }}][lane]{% endif %};
+        accumulateBand<{% if panel %}single,{% endif %}{{ tile.rows }},{{ tile.end }}>(s,e,base,g,group,count,
             job&255,(job>>8)&255,job>>16);
     }
     {% endfor %}
@@ -287,12 +368,15 @@ __device__ __forceinline__ void block(Layout<E>& s,const E& e,int base,
     const int partition=lane/width;
     const int column=lane%width;
     if(partition<rows)
-        accumulateBand<steps,width>(s,e,base,g,group,count,column,column+partition,rows);
+        accumulateBand<{% if panel %}single,{% endif %}steps,width>(s,e,base,g,group,count,column,column+partition,rows);
     {% endif %}
+{% if panel %}
+    }
+{% endif %}
     __syncwarp();
 }
 template<class E>
-__device__ __forceinline__ void hessian(Layout<E>& s,const E& e,int lane) {
+__device__ __forceinline__ void hessian(Layout<E>& s,const E& e,int lane{% if preload %},const TileJobs& tiles{% endif %}) {
 
     // Leading hinge limits arrive in DOF order with one distinct diagonal per entry.
     for(int g=lane;g<s.limits;g+=32) {
@@ -320,7 +404,14 @@ __device__ __forceinline__ void hessian(Layout<E>& s,const E& e,int lane) {
             unsigned pending=__ballot_sync(mask,live);
             while(sharedDecision(pending!=0)) {
                 const unsigned next=__shfl_sync(mask,matches,__ffs(pending)-1);
-                block(s,e,base,next&pending,lane);
+{% if panel %}
+                // On the second pass matches contains exactly one bit,
+                // that of the still-pending lane selected above.
+                if(pass) block<true>(s,e,base,next&pending,lane{% if preload %},tiles{% endif %});
+                else block<false>(s,e,base,next&pending,lane{% if preload %},tiles{% endif %});
+{% else %}
+                block(s,e,base,next&pending,lane{% if preload %},tiles{% endif %});
+{% endif %}
                 pending &= ~next;
             }
         }

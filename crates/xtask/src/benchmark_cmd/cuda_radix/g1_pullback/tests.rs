@@ -75,3 +75,11 @@ fn interpolating_requires_a_profile_and_cannot_change_calibration() {
     assert!(parse(&format!("{flags} --checkpoint-span 1 --interpolate-slopes")).is_err());
     assert!(parse(&format!("{select} --interpolate-slopes --slope-mib 20")).is_err());
 }
+
+#[test]
+fn timing_requires_the_checked_interval() {
+    assert!(parse("--time-interval --step --reference data --replay").is_ok());
+    assert!(parse("--time-interval --step").is_err());
+    assert!(parse("--time-interval --objective --reference data").is_err());
+    assert!(parse("--time-interval --step --reference data --compile-only").is_err());
+}

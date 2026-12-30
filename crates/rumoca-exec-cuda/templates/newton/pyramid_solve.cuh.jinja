@@ -33,8 +33,17 @@ struct Product {
         #pragma unroll
         for(int offset=0;offset<front;offset+=32)
             if(offset+lane<front) lowerPanel[offset/32]=s.factor[offset+lane];
+{% if compact_tail %}
+        if(lane<tail) {
+            const int i=first+lane;
+            #pragma unroll
+            for(int j=0;j<n;++j) if(tailMask & (1ull<<j))
+                s.mass[tailCell(lane,j)]=s.factor[i>=j ? lower(i,j) : lower(j,i)];
+        }
+{% else %}
         #pragma unroll
         for(int j=lane;j<packed-front;j+=32) s.mass[j]=s.factor[front+j];
+{% endif %}
         __syncwarp();
 {% endif %}
         if(lane>=n) return;
@@ -51,8 +60,20 @@ struct Product {
         for(int offset=0;offset<front;offset+=32)
             if(offset+lane<front) s.factor[offset+lane]=lowerPanel[offset/32];
 {% endif %}
+{% if compact_tail %}
+        // The first warp already holds the entire cross block, including
+        // signed zeros outside the matvec support. Recover the remaining
+        // triangle from the consecutive suffix of each compact row.
+        #pragma unroll
+        for(int t=0;t<tail;++t) {
+            s.factor[lower(first+t,lane)]=row[first+t];
+            if(lane<=t)
+                s.factor[lower(first+t,first+lane)]=s.mass[t*tailWidth+tailWidth-tail+lane];
+        }
+{% else %}
         #pragma unroll
         for(int j=lane;j<packed-front;j+=32) s.factor[front+j]=s.mass[j];
+{% endif %}
         __syncwarp();
     }
 };
@@ -75,7 +96,11 @@ __device__ __forceinline__ void matvec(const Product& plan,Layout<E>& s,const fl
 {% if sparse_panels %}
             if(!(support[start/32] & (1ull<<j))) continue;
 {% endif %}
+{% if compact_tail %}
+            const float value=start==0 ? plan.row[j] : s.mass[tailCell(lane,j)];
+{% else %}
             const float value={% if cached_panels %}start==0 ? plan.row[j] : {% endif %}s.mass[(i>=j ? lower(i,j) : lower(j,i))-front];
+{% endif %}
             if(j&1) {
                 b=inc(value,x[j],b);
                 if constexpr(warmPair) d=inc(value,s.direction[j],d);
@@ -203,6 +228,53 @@ __device__ __forceinline__ bool move(Layout<E>& s,const E& e,float alpha,int lan
 }
 
 {% if (tree_adjoint|default(false) or tree_box|default(false)) %}
+// Free roots have separate inertia blocks. Damping changes only the
+// diagonal, so the implicit Q factor can omit the rectangle below the
+// first triangle. Contact rows can couple roots, so H stays complete.
+struct RootBlocks {
+    static constexpr int firstWords=treeDofs*(treeDofs+1)/2;
+    static constexpr int extra=n-treeDofs;
+    static constexpr int lastWords=extra*(extra+1)/2;
+#if defined(RMC_PACK_ROOT_Q)
+    static_assert(roots==2 && extra==6 && lastWords<=32);
+    static constexpr int savedWords=firstWords+lastWords;
+    static_assert(savedWords+treeDofs*extra==packed);
+#else
+    static constexpr int savedWords=packed;
+#endif
+
+    // Enumerate the second triangle in the same row order on both passes.
+    static constexpr __device__ int fullIndex(int slot) {
+        int index=firstWords+slot;
+        #pragma unroll
+        for(int row=0;row<extra;++row)
+            if(slot>=lower(row,0)) index+=treeDofs;
+        return index;
+    }
+
+    template<int width>
+    static __device__ __forceinline__ bool save(float (&dst)[width],const float* src,int lane) {
+        static_assert(width==packed || width==savedWords);
+        constexpr int flat=width==packed ? packed : firstWords;
+        #pragma unroll
+        for(int k=lane;k<flat;k+=32) dst[k]=src[k];
+        if constexpr(width!=packed) {
+            if(lane<lastWords) dst[firstWords+lane]=src[fullIndex(lane)];
+            // Fail the whole step if reconstruction would change any bit,
+            // including a signed zero. No tolerance or threshold is valid.
+            unsigned bad=0;
+            #pragma unroll
+            for(int i=treeDofs;i<n;++i) {
+                #pragma unroll
+                for(int j=lane;j<treeDofs;j+=32)
+                    bad|=__float_as_uint(src[lower(i,j)]);
+            }
+            return !__any_sync(mask,bad!=0);
+        }
+        return true;
+    }
+};
+
 // The active row test belongs to the accepted Newton residual. Recomputing
 // J a - r after convergence may select the other branch near zero.
 template<int rows,int groups>
@@ -217,8 +289,9 @@ struct Factors {
     }
 };
 {% endif %}
+{% set preload = pair_launch.preload_triangle|default(false) %}
 template<class E>
-__device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane{% if (tree_adjoint|default(false) or tree_box|default(false)) %},bool& stable{% endif %}) {
+__device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E& e,const float* warm,int lane{% if (tree_adjoint|default(false) or tree_box|default(false)) %},bool& stable{% endif %}{% if preload %},const TileJobs& tiles{% endif %}) {
     float cost=start(plan,s,e,warm,lane);
     gradient(s,e,lane);
     const int maxIterations=static_cast<int>(s.parameters[n-3]);
@@ -228,7 +301,7 @@ __device__ __forceinline__ int minimize(const Product& plan,Layout<E>& s,const E
         if(sharedDecision(reuse)) solve<Layout<E>,true>(lane);
         else {
             plan.restore(s,lane);
-            hessian(s,e,lane);
+            hessian(s,e,lane{% if preload %},tiles{% endif %});
             solve<Layout<E>,false>(lane);
         }
         matvec(plan,s,s.direction,s.product,lane);
@@ -301,9 +374,15 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
 {% endif %}
 {% if (tree_adjoint|default(false) or tree_box|default(false)) %}
     bool stable=false;
-    int steps=minimize(plan,s,e,warm,lane,stable);
+{% endif %}
+{% if preload %}
+    TileJobs tiles;
+    tiles.load(lane);
+{% endif %}
+{% if (tree_adjoint|default(false) or tree_box|default(false)) %}
+    int steps=minimize(plan,s,e,warm,lane,stable{% if preload %},tiles{% endif %});
 {% else %}
-    int steps=minimize(plan,s,e,warm,lane);
+    int steps=minimize(plan,s,e,warm,lane{% if preload %},tiles{% endif %});
 {% endif %}
 {% if pair_launch.uniform_control %}
     if(steps<0) return 1;
@@ -312,7 +391,7 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
     if(tape) {
         if(!stable) {
             plan.restore(s,lane);
-            hessian(s,e,lane);
+            hessian(s,e,lane{% if preload %},tiles{% endif %});
             solve<Layout<E>,false>(lane);
         }
         for(int j=lane;j<packed;j+=32) tape->h[j]=s.factor[j];
@@ -329,7 +408,7 @@ __device__ __forceinline__ int advance(const E& e,const float* q,const float* v,
     __syncwarp();
     solve<Layout<E>,false>(lane);
 {% if (tree_adjoint|default(false) or tree_box|default(false)) %}
-    if(tape) for(int j=lane;j<packed;j+=32) tape->q[j]=s.factor[j];
+    if(tape && !RootBlocks::save(tape->q,s.factor,lane)) return 1;
 {% endif %}
 {% if tree_box|default(false) %}
     bool freeValid=true;

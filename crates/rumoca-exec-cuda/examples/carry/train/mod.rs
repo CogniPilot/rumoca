@@ -2,11 +2,13 @@
 // Copyright 2026 CogniPilot Foundation.
 
 //! End-to-end native learner for a single screened, coupled motion clip.
+mod calibration;
 mod fit;
+mod policy;
 mod preview;
 mod rollout;
 mod tape;
-mod worlds;
+mod workspace;
 
 use super::{CUmodule, CUstream, CudaDriver, PathBuf, Result, fs};
 use crate::{
@@ -15,8 +17,9 @@ use crate::{
         graph::Plan,
         network::Network,
         normalized::{Optimizer, Pass, Weights},
+        region::{Search, SliceId},
     },
-    g1_plant::{Interval, Pool, Scene},
+    g1_plant::{Interval, Pool, Scene, checkpoint::ReverseLaunch},
 };
 use clap::Parser;
 use rollout::Session;
@@ -26,7 +29,15 @@ use rumoca_exec_cuda::{
 };
 use std::{ffi::OsString, io::Write, time::Instant};
 use tape::Tape;
+use workspace::Checkpoints;
 const H: u32 = 64;
+// The longest flat unsigned learner row is the per-decision history.
+// The module-specific physics record byte stride is checked at allocation.
+const HISTORY: u32 = crate::training_cost::actor::Ports::carry().history;
+// carry_shift reads only the observation between the motion clip and its contact labels.
+const GOALS: u32 = crate::training_cost::actor::Ports::carry().goals;
+const LIVE_GOALS: std::ops::Range<u32> = 10 * 68..GOALS - 5 * 11;
+const MAX_WORLDS: u32 = u32::MAX / H / HISTORY;
 
 #[derive(Parser)]
 struct Args {
@@ -35,16 +46,42 @@ struct Args {
     fit: PathBuf,
     targets: PathBuf,
     cublas: PathBuf,
-    #[arg(value_parser=clap::value_parser!(u32).range(1..=4096))]
+    #[arg(value_parser=clap::value_parser!(u32).range(1..=i64::from(MAX_WORLDS)))]
     worlds: u32,
     #[arg(value_parser=clap::value_parser!(u32).range(1..=600))]
     updates: u32,
     #[arg(value_parser=clap::value_parser!(u32).range(1..=32768))]
     batch: u32,
     seed: u32,
+    #[command(flatten)]
+    actor: policy::Shape,
     /// Time a short run with the full replay allocation. Do not save weights.
     #[arg(long, value_parser=clap::value_parser!(u32).range(2..=32), conflicts_with="preview_checkpoint")]
     probe_updates: Option<u32>,
+    #[arg(long, requires = "execution_id", conflicts_with = "preview_checkpoint")]
+    execution_plan: Option<PathBuf>,
+    #[arg(long, requires = "physics_id", conflicts_with = "initial_policy")]
+    execution_id: Option<String>,
+    #[arg(long, requires = "execution_id")]
+    physics_id: Option<String>,
+    #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
+    cache_products: bool,
+    /// Pin replay in host memory, or permit a measured plan to do so.
+    #[arg(long, conflicts_with = "preview_checkpoint")]
+    mapped_replay: bool,
+    /// Bit i recomputes hidden layer i of the frozen actor during the input pullback.
+    #[arg(long, requires = "cache_products", default_value_t = 0)]
+    recompute_mask: u64,
+    #[arg(long, conflicts_with_all = ["execution_plan", "preview_checkpoint"])]
+    checked_input_slice: bool,
+    #[arg(long, conflicts_with = "execution_plan")]
+    serial_sampling: bool,
+    #[arg(long, default_value_t = 32, value_parser=clap::value_parser!(u32).range(1..=32))]
+    task_worlds_per_block: u32,
+    #[arg(long, value_parser=clap::value_parser!(u32).range(0..=4))]
+    checkpoint_span: Option<u32>,
+    #[arg(long, default_value_t = 0)]
+    checkpoint_blocks_per_sm: u32,
     /// Stream this many sampled training worlds to poses.bin (off by default).
     #[arg(long, default_value_t=0, value_parser=clap::value_parser!(u32).range(0..=4096))]
     preview_worlds: u32,
@@ -63,6 +100,16 @@ struct Modules {
     targets: CUmodule,
 }
 
+impl Modules {
+    fn load(driver: &CudaDriver, args: &Args) -> Result<Self> {
+        Ok(Self {
+            task: driver.load_cubin(&args.task.join("task.cubin"))?,
+            fit: driver.load_cubin(&args.fit)?,
+            targets: driver.load_cubin(&args.targets)?,
+        })
+    }
+}
+
 fn enqueue(graph: &CudaGraph<'_>) -> Result<()> {
     // SAFETY: the run owns the pools, libraries and modules until the stream drains.
     unsafe {
@@ -76,6 +123,14 @@ struct Rng {
     spare: Option<f32>,
 }
 impl Rng {
+    fn seeded(seed: u32) -> Self {
+        let mut rng = Self {
+            state: 0x9e3779b97f4a7c15 ^ u64::from(seed),
+            spare: None,
+        };
+        rng.next();
+        rng
+    }
     fn next(&mut self) -> u32 {
         let x = self.state;
         self.state = x
@@ -108,17 +163,29 @@ impl Rng {
     }
 }
 
-fn parse(args: impl Iterator<Item = OsString>) -> Result<Args> {
+fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Args> {
     let args = Args::try_parse_from(std::iter::once(OsString::from("carry-train")).chain(args))?;
     if args.probe_updates.is_some_and(|count| count > args.updates) {
         return Err("probe length exceeds learner schedule".into());
     }
+    Ok(args)
+}
+
+fn prepare_output(args: &Args) -> Result<Network> {
     if args.preview_worlds > args.worlds
         || (args.preview_checkpoint.is_some() && args.preview_worlds == 0)
     {
         return Err("expected 1..=min(worlds,4096) preview worlds for replay".into());
     }
-    Ok(args)
+    let actor = args.actor.network(args.worlds.max(args.batch))?;
+    let checkpoint = args
+        .preview_checkpoint
+        .as_deref()
+        .or(args.initial_policy.as_deref());
+    args.actor.validate(checkpoint)?;
+    fs::create_dir(&args.output)?;
+    args.actor.save(&args.output)?;
+    Ok(actor)
 }
 
 pub(crate) fn run(
@@ -126,33 +193,32 @@ pub(crate) fn run(
     physics: CUmodule,
     args: impl Iterator<Item = OsString>,
 ) -> Result<()> {
-    let args = parse(args)?;
-    fs::create_dir(&args.output)?;
+    let mut args = parse_args(args)?;
+    let mut budget = calibration::Budget::apply(driver, &mut args)?;
+    let actor_network = prepare_output(&args)?;
+    let mut recording = calibration::Recording::start(driver, &args)?;
+    let launch = ReverseLaunch::new(
+        args.checkpoint_span.map(|v| v as usize),
+        args.checkpoint_blocks_per_sm,
+    )?;
     let start = Instant::now();
-    let m = Modules {
-        task: driver.load_cubin(&args.task.join("task.cubin"))?,
-        fit: driver.load_cubin(&args.fit)?,
-        targets: driver.load_cubin(&args.targets)?,
-    };
+    let m = Modules::load(driver, &args)?;
     let blas = Blas::open(driver, &args.cublas, true)?;
-    let mut rng = Rng {
-        state: 0x9e3779b97f4a7c15 ^ u64::from(args.seed),
-        spare: None,
-    };
-    rng.next();
+    let selected = budget.as_ref().and_then(|b| b.slice);
+    let search = Search::request(
+        &args.cublas,
+        selected,
+        args.checked_input_slice,
+        args.worlds,
+        GOALS,
+    )?;
+    let mut rng = Rng::seeded(args.seed);
     let n = args.worlds as usize;
     let mut pool = Pool::new(driver, n);
     let mut physics = Interval::for_scene(driver, physics, Scene::new(true), n, 4)?;
-    let words = physics.bind_variable_checkpoint(Default::default())?;
-    let t = Tape::new(&mut pool, &args)?;
-    let actor = Weights::new(
-        &mut pool,
-        Network::new(
-            &[786, 2048, 1024, 512, 256, 32],
-            &[989, 2048, 1024, 512, 256, 29],
-        )?,
-        || rng.normal(),
-    )?;
+    let words = physics.bind_variable_checkpoint(launch)?;
+    let t = Tape::new(&mut pool, &args, m)?;
+    let actor = Weights::new(&mut pool, actor_network, || rng.normal())?;
     let critic = Weights::new(&mut pool, Network::value(&[918, 256, 128, 1])?, || {
         rng.normal()
     })?;
@@ -171,31 +237,22 @@ pub(crate) fn run(
         "Native carry, {n} worlds x {H}, {} actor parameters, {} critic parameters, {} replay slots",
         actor.len(),
         critic.len(),
-        t.capacity
+        t.replay.capacity()
     );
-    let rollout = session.capture(&mut pool, words)?;
+    let checkpoints = Checkpoints::new(&mut pool, words, physics.frames.len())?;
+    let rollout = session.capture(
+        &mut pool,
+        &checkpoints,
+        args.cache_products,
+        args.recompute_mask,
+        search.as_ref(),
+    )?;
     let fit = if args.preview_checkpoint.is_some() {
         None
     } else {
-        Some(session.fit(&mut pool, args.batch)?)
+        Some(session.fit(&mut pool, args.batch, &checkpoints)?)
     };
-    if let Some(path) = args
-        .preview_checkpoint
-        .as_ref()
-        .or(args.initial_policy.as_ref())
-    {
-        preview::restore(driver, &actor, path)?;
-    }
-    let mut init = Plan::new(driver, m.fit);
-    actor.pack(&mut init, false)?;
-    critic.pack(&mut init, false)?;
-    let pack = init.capture(&blas)?;
-    let table = t.init(driver, m, &blas)?;
-    enqueue(&pack)?;
-    enqueue(&table)?;
-    t.begin(driver, m, 0, 0, 0, &mut rng)?;
-    driver.synchronize()?;
-    session.check()?;
+    session.initialize(&args, &mut rng)?;
     println!(
         "Modules, weights, replay and graphs ready after {:.3} s",
         start.elapsed().as_secs_f64()
@@ -210,17 +267,27 @@ pub(crate) fn run(
         preview::publish(&args, &t, driver, 0, &metrics)?;
         return preview::clip(&args, &session, &rollout, &mut rng, false);
     }
-    session.learn(&args, &rollout, &fit.ok_or("missing optimizer")?, &mut rng)?;
+    let fit = fit.ok_or("missing optimizer")?;
+    if let Some(check) = &mut budget {
+        check.verify(driver)?;
+    }
+    if let Some(recording) = &mut recording {
+        recording.observe(driver)?;
+    }
+    let since_start = Instant::now();
+    let warmed = session.learn(&args, &rollout, &fit, &mut rng, since_start)?;
+    if let Some(recording) = &mut recording {
+        recording.finish(driver, &args, warmed, rollout.slice)?;
+    }
+    if let Some(check) = &mut budget {
+        check.verify(driver)?;
+    }
+    // Both samples must include the learner graphs, even after the final update.
+    drop(fit);
     if args.probe_updates.is_some() {
         return Ok(());
     }
-    for (name, net, addr) in [
-        ("actor", &actor, actor.values),
-        ("ema", &actor, actor.average),
-        ("critic", &critic, critic.values),
-    ] {
-        save(driver, net, addr, args.output.join(format!("{name}.f32")))?;
-    }
+    session.export(&args, since_start)?;
     if args.preview_worlds > 0 {
         preview::clip(&args, &session, &rollout, &mut rng, true)?;
     }
@@ -244,6 +311,48 @@ fn save(driver: &CudaDriver, net: &Weights, addr: Ptr, path: PathBuf) -> Result<
 }
 
 impl Session<'_, '_> {
+    fn export(&self, args: &Args, since_start: Instant) -> Result<()> {
+        for (name, net, addr) in [
+            ("actor", self.actor, self.actor.values),
+            ("ema", self.actor, self.actor.average),
+            ("critic", self.critic, self.critic.values),
+        ] {
+            save(
+                self.driver,
+                net,
+                addr,
+                args.output.join(format!("{name}.f32")),
+            )?;
+        }
+        let wall = since_start.elapsed().as_secs_f64();
+        println!(
+            "training and final exports in {wall:.3} s, {:.0} learner transitions/s",
+            f64::from(args.updates) * f64::from(H * self.t.n) / wall
+        );
+        Ok(())
+    }
+
+    fn initialize(&self, args: &Args, rng: &mut Rng) -> Result<()> {
+        let driver = self.driver;
+        if let Some(path) = args
+            .preview_checkpoint
+            .as_ref()
+            .or(args.initial_policy.as_ref())
+        {
+            preview::restore(driver, self.actor, path)?;
+        }
+        let mut init = Plan::new(driver, self.m.fit);
+        self.actor.pack(&mut init, false)?;
+        self.critic.pack(&mut init, false)?;
+        let pack = init.capture(self.blas)?;
+        let table = self.t.init(driver, self.m, self.blas)?;
+        enqueue(&pack)?;
+        enqueue(&table)?;
+        self.t.begin(driver, self.m, 0, 0, 0, rng)?;
+        driver.synchronize()?;
+        self.check()
+    }
+
     fn check(&self) -> Result<()> {
         for (stage, ptr) in [
             ("task", self.t.error),
@@ -266,7 +375,8 @@ impl Session<'_, '_> {
         rollout: &rollout::Rollout<'_>,
         fit: &fit::Fit<'_>,
         rng: &mut Rng,
-    ) -> Result<()> {
+        since_start: Instant,
+    ) -> Result<std::time::Duration> {
         let t = self.t;
         let mut file = fs::File::create(args.output.join("updates.tsv"))?;
         writeln!(
@@ -274,21 +384,20 @@ impl Session<'_, '_> {
             "update\tseconds\tsteps_per_s\treward\tterminations\tactive\tpolicy_loss\tcritic_loss"
         )?;
         let mut metrics = vec![0f32; 8 * (H * t.n) as usize];
-        let mut slot = 0;
-        let mut filled = 1;
+        let mut pending = None;
         let mut total = 0.;
+        let mut warmed = std::time::Duration::ZERO;
         let updates = args.probe_updates.unwrap_or(args.updates);
         for it in 0..updates {
             let start = Instant::now();
-            let k = 2 + it % 2;
-            t.begin(self.driver, self.m, 1, slot, filled, rng)?;
-            rollout.forward(k, false)?;
-            slot = (slot + k) % t.capacity;
-            filled = t.capacity.min(filled + k);
-            t.begin(self.driver, self.m, 2, slot, filled, rng)?;
-            rollout.forward(H, false)?;
+            let window = pending.take().unwrap_or_else(|| t.window(it, false, rng));
+            window.forward(self, rollout, rng)?;
             rollout.reverse()?;
             fit.update(self.driver, it, rng)?;
+            // The optimizer has consumed all its random numbers and is now queued.
+            if !args.serial_sampling && it + 1 < updates {
+                pending = Some(t.window(it + 1, true, rng));
+            }
             self.driver.synchronize()?;
             self.check()?;
             let (active, pl, vl) = fit.report(self.driver)?;
@@ -296,7 +405,11 @@ impl Session<'_, '_> {
             if args.preview_worlds > 0 {
                 preview::publish(args, t, self.driver, it + 1, &metrics)?;
             }
-            let elapsed = start.elapsed().as_secs_f64();
+            let duration = start.elapsed();
+            if it > 0 {
+                warmed += duration;
+            }
+            let elapsed = duration.as_secs_f64();
             total += elapsed;
             let rows = (H * t.n) as f64;
             let reward = metrics
@@ -325,6 +438,12 @@ impl Session<'_, '_> {
                     self.actor.average,
                     args.output.join(format!("ema-{:04}.f32", it + 1)),
                 )?;
+                let wall = since_start.elapsed().as_secs_f64();
+                println!(
+                    "checkpoint {} after {wall:.3} s including logging and weights, {:.0} learner transitions/s",
+                    it + 1,
+                    rows * f64::from(it + 1) / wall
+                );
             }
             if it < 5 || (it + 1) % 10 == 0 {
                 println!(
@@ -338,6 +457,6 @@ impl Session<'_, '_> {
             updates,
             f64::from(t.n * H * updates) / total
         );
-        Ok(())
+        Ok(warmed)
     }
 }

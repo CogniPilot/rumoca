@@ -8,23 +8,51 @@ mod cache;
 mod modelica;
 
 use anyhow::{Context, Result, ensure};
+use blake3::{Hash, Hasher};
 use std::{
     cell::OnceCell,
+    collections::BTreeMap,
+    fs,
     num::NonZeroUsize,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Mutex, mpsc},
+    sync::{Arc, Mutex, mpsc},
     thread,
 };
 
 // Each queue creates private, short-lived workers. Keep caches scoped
 // to this queue, including when two benchmarks run in the same process.
+#[derive(Debug)]
+struct Cache {
+    directory: PathBuf,
+    binaries: Mutex<BTreeMap<PathBuf, Hash>>,
+}
+
 thread_local! {
-    static CACHE: OnceCell<PathBuf> = const { OnceCell::new() };
+    static CACHE: OnceCell<Arc<Cache>> = const { OnceCell::new() };
 }
 
 fn cache_dir() -> Option<PathBuf> {
-    CACHE.with(|path| path.get().cloned())
+    CACHE.with(|slot| slot.get().map(|cache| cache.directory.clone()))
+}
+
+// Pin tools only for the lifetime of one queue. Another build can replace a
+// compiler or assembler in place, even in the same xtask process.
+fn fingerprint(file: &Path) -> Result<Hash> {
+    let read = || -> Result<Hash> {
+        let input = fs::File::open(file).with_context(|| file.display().to_string())?;
+        Ok(Hasher::new().update_reader(input)?.finalize())
+    };
+    let Some(cache) = CACHE.with(|slot| slot.get().cloned()) else {
+        return read();
+    };
+    let mut hashes = cache.binaries.lock().expect("compiler fingerprints");
+    if let Some(digest) = hashes.get(file) {
+        return Ok(*digest);
+    }
+    let digest = read()?;
+    hashes.insert(file.to_owned(), digest);
+    Ok(digest)
 }
 
 /// A training build already runs several Rumoca processes concurrently.
@@ -118,9 +146,51 @@ pub(super) struct BuildOptions {
     /// up to 16, or one when compiling with full source roots.
     #[arg(long)]
     build_jobs: Option<NonZeroUsize>,
-    /// Reuse unchanged stages in this trusted local directory. Omit for fresh builds.
+    #[command(flatten)]
+    cache: CacheOptions,
+}
+
+#[derive(clap::Args, Clone, Debug, Default, Eq, PartialEq)]
+struct CacheOptions {
+    /// Reuse unchanged stages in a trusted local directory. Use absolute compiler and output paths.
     #[arg(long, value_name = "DIR")]
     build_cache: Option<PathBuf>,
+}
+
+/// Compile one generated CUDA module with the same cache as multi-stage builds.
+#[derive(clap::Args, Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct ModuleBuild {
+    #[command(flatten)]
+    cache: CacheOptions,
+    /// Parallelize NVCC optimization. Register allocation and timings can change.
+    #[arg(long)]
+    split_compile: bool,
+}
+
+impl ModuleBuild {
+    pub(super) fn run(&self, nvcc: &Path, stage: impl FnOnce() -> Result<()> + Send) -> Result<()> {
+        if self.cache.build_cache.is_none() {
+            return stage();
+        }
+        let options = BuildOptions {
+            cache: self.cache.clone(),
+            ..Default::default()
+        };
+        let mut jobs = Builds::default();
+        jobs.prefetch_toolkit(&options, nvcc);
+        let job = jobs.submit(stage);
+        jobs.run(&options, false);
+        job.finish()
+    }
+
+    pub(super) fn cubin(&self, nvcc: &Path, arch: &str) -> Command {
+        let mut command = Command::new(nvcc);
+        if self.split_compile {
+            split_compile(&mut command);
+        }
+        command.args(["-x", "cu", "-arch", arch, "--fmad=false", "--cubin"]);
+        command
+    }
 }
 
 #[derive(Default)]
@@ -140,7 +210,7 @@ impl<'a> Builds<'a> {
     /// Fingerprint the toolkit while independent stages generate their sources.
     /// This is speculative. Each eligible compile still checks the result.
     pub(super) fn prefetch_toolkit(&mut self, options: &BuildOptions, nvcc: &'a Path) {
-        if options.build_cache.is_some() && nvcc.is_absolute() {
+        if options.cache.build_cache.is_some() && nvcc.is_absolute() {
             self.tasks.push(Box::new(move || {
                 let _ = cache::toolkit(nvcc);
             }));
@@ -169,9 +239,15 @@ impl<'a> Builds<'a> {
         let count = workers.min(self.tasks.len());
         let tasks = Mutex::new(self.tasks.into_iter());
         let next = || tasks.lock().expect("CUDA build queue").next();
+        let cache = options.cache.build_cache.as_ref().map(|directory| {
+            Arc::new(Cache {
+                directory: directory.clone(),
+                binaries: Mutex::default(),
+            })
+        });
         let drain = || {
-            if let Some(path) = &options.build_cache {
-                CACHE.with(|slot| slot.set(path.clone()).expect("new build worker"));
+            if let Some(cache) = &cache {
+                CACHE.with(|slot| slot.set(Arc::clone(cache)).expect("new build worker"));
             }
             while let Some(build) = next() {
                 build();

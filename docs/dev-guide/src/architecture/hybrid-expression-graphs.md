@@ -85,8 +85,20 @@ on 384 six-region graphs and verifies the cost of the reconstructed plan
 against the true minimum. A wide graph can exhaust the transition
 budget. Exhaustion gives the caller an error and no suggested replacement.
 
-This first version requires storage for all retained copies and admits only
-direct conversions. It cannot price eviction, aliasing writes or overlap.
+With a storage cap, `plan_resident` keeps the undominated pairs of time
+and bytes for each state. A faster prefix that uses more memory cannot
+eliminate a slower prefix that might be the only one to fit later.
+`analyze_resident` also traverses the cuts backwards. For each region
+and implementation it joins compatible prefixes and suffixes under the
+same cap. The result is the least time achievable with that choice
+forced and all other choices free. Subtracting the optimum gives the
+minimum saving needed to break even. An unavailable alternative has no
+cost or witness. This calculation is exact for the supplied prices and
+frontiers. A timing prediction can still be wrong.
+
+The capacity applies to persistent allocations. A caller reserves common
+workspace separately. This model admits only direct conversions. It
+cannot price eviction, aliasing writes or overlap.
 A changing matrix produces a new value at every write. For concurrent
 resources, construct explicit conversion and dependency groups and compare
 makespan using the [execution time model](execution-time-model.md). Adding

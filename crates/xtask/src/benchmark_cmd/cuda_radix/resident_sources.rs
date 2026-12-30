@@ -252,7 +252,7 @@ pub(in crate::benchmark_cmd) fn local_entry(
             | "G1NewtonCheck.mo"
             | "G1ContactCheck.mo",
         ) => &["DeviceRounding.mo"],
-        Some("G1Carry.mo" | "G1CarryTask.mo") => &[
+        Some("G1Carry.mo" | "G1CarryTask.mo" | "G1FootGuards.mo") => &[
             "G1Sensitivity.mo",
             "G1Tree.mo",
             "G1Tiles.mo",
@@ -278,6 +278,9 @@ pub(in crate::benchmark_cmd) fn local_entry(
     fs::create_dir(&local)?;
     copy(fixture, &local, Path::new(file))?;
     subset(fixture, &local, siblings)?;
+    if file == "G1FootGuards.mo" {
+        subset(fixture, &local, &["G1CarryTask.mo"])?;
+    }
     if file == "G1Tiles.mo" || siblings.contains(&"G1Tiles.mo") {
         subset(fixture, &local, &["HingeRig.mo"])?;
     }
@@ -294,10 +297,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn both_carry_entries_include_the_g1_neutral_pose() -> Result<()> {
+    fn carry_entries_include_the_g1_neutral_pose() -> Result<()> {
         let fixture =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/benchmarks/unitree_g1");
-        for model in ["G1Carry.mo", "G1CarryTask.mo"] {
+        for model in ["G1Carry.mo", "G1CarryTask.mo", "G1FootGuards.mo"] {
             let output = tempfile::tempdir()?;
             let entry = local_entry(&fixture.join(model), output.path(), None)?;
             for dependency in ["HingeRig.mo", "G1CarryData.mo", "G1Joystick.mo"] {

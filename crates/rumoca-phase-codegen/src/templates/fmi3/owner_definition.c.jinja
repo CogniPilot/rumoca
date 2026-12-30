@@ -1,2 +1,3 @@
+{%- set cuda_owner_plan = options.cuda|default(none) -%}
 {%- from "fmi-typed-functions.jinja" import owner_definition -%}
 {{ owner_definition(item, options.kind, options.device, options.workspace) -}}

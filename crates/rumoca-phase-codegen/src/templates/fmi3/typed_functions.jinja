@@ -175,13 +175,24 @@ bool fold_continue[1]; int status={{ region_name }}_continue({{ fold_inputs(op) 
 {%- macro fold_target(output, position, deferred) -%}
 {{ "carry" if position in deferred else "r" }}{{ output }}
 {%- endmacro %}
-{%- macro counted_fold(binder, limit, destinations) -%}
+{%- macro scalar_axis(binder, extent) -%}
+#pragma unroll
+for (int64_t ordinal={{ integer(binder.lower) }}; ordinal<={{ extent }}; ++ordinal) {
+int64_t b0[1]={ordinal};
+{% endmacro %}
+{%- macro counted_fold(binder, limit, destinations, extent) -%}
 {% set bound = limit.bound.operand -%}
 int64_t fold_bound = {% if bound.kind == "capture" %}r{{ bound.value }}[0]{% else %}{{ integer(bound.value) }}{% endif %};
 {% if limit.bound.adjustment -%}
 int64_t fold_adjustment = {{ integer(limit.bound.adjustment.amount) }};
 {{ integer_binary(limit.bound.adjustment.operator, "fold_bound", "fold_bound", "fold_adjustment") -}}
 {% endif -%}
+{% if extent and not limit.span and binder.step == 1 and binder.lower >= 1 and limit.end == extent + 1 and limit.comparison == "less_equal" -%}
+{# The guard is a capture and the bound is immutable. The disabled
+   suffix cannot reactivate and never evaluates its loop body. -#}
+{{ scalar_axis(binder, extent) -}}
+if (!({% if limit.guard is not none %}r{{ limit.guard }}[0] && {% endif %}b0[0] <= fold_bound)) continue;
+{% else -%}
 int64_t b0[1]={ {{ integer(binder.lower) }} };
 {% if limit.span -%}
 {% set cursor = "r" ~ destinations[limit.span.cursor] ~ "[0]" -%}
@@ -202,6 +213,7 @@ for (; b0[0]<=fold_count; ++b0[0]) {
 {% else -%}
 {% set tests = {"less":"<", "less_equal":"<=", "greater":">", "greater_equal":">="} -%}
 for (; {% if limit.guard is not none %}r{{ limit.guard }}[0] && {% endif %}b0[0] {{ "<" if binder.step > 0 else ">" }} {{ integer(limit.end) }} && b0[0] {{ tests[limit.comparison] }} fold_bound; b0[0] += {{ integer(binder.step) }}) {
+{% endif -%}
 {% endif -%}
 {% endmacro %}
 {%- macro operation(op, program, region_name, prefix="rumoca_pure_", assertion_outputs=[], source_predicate_outputs={}, device=false, fold_edit=none, edit=none, roots=[], direct_registers=[], limit=none, state_borrows=[], state_projections=[], axis_ends=[], assigned_dispatch=none, state_publications=[], checked_span=false, deferred=[], retained_branch=none, retained_fold=none, forwarded_output=none, bound_update=false, output_abi="device", consumed_deferred={}, reuse_rank_carry=none, row_update=none, row_steps=[]) -%}
@@ -237,6 +249,13 @@ if (!r{{ op.condition }}[0]) {
 {{ arithmetic({"operation": "constant", "destination": destination, "value": inactive_assertion_message(program.register_types[destination].scalar)}, program) -}}
 {% endfor -%}
 }
+{% elif device and device != "host_unit" and op.cuda_positive_max|default(false) -%}
+r{{ op.destination }}[0] = fmaxf(r{{ op.lhs }}[0],r{{ op.rhs }}[0]);
+{% elif device and device != "host_unit" and op.cuda_normal_rsqrt|default(false) -%}
+{# A positive normal lower bound excludes NaN, both zeros and subnormals.
+   The reciprocal square root has normal magnitude or is +0 for +infinity.
+   Thus no value can flush. This is the normal branch of rsqrtf. -#}
+asm("rsqrt.approx.ftz.f32 %0, %1;" : "=f"(r{{ op.destinations[0] }}[0]) : "f"(r{{ op.arguments[0] }}[0]));
 {% elif op.operation == "native" -%}
 {{ native_operation(op, program) -}}
 {% elif op.operation in ["constant", "unary", "binary", "broadcast_binary", "compare", "convert"] -%}
@@ -306,6 +325,7 @@ const RmcAssertionObserver* observer=forwarding.parent ? &forwarded : NULL;
 {{ typed_call(prefix, op, device, forwarded_output, output_abi, reuse_rank_carry) -}}
 {% endif -%}
 {% elif op.operation == "fold" -%}
+{% set extent = cuda_owner_plan.extent if cuda_owner_plan|default(none) and device and device != "host_unit" else 0 -%}
 {% set borrowed = retained_fold.borrowed if retained_fold else {} -%}
 {% set parallel = op.parallel|default(none) if not device else none -%}
 {% set fail = "{ RMC_PASS_FAILED(pass_status, pass, status) }" if parallel else "return status;" -%}
@@ -316,7 +336,15 @@ const RmcAssertionObserver* observer=forwarding.parent ? &forwarded : NULL;
 {% if loop.index0 in deferred -%}
 {% if dst|string not in consumed_deferred %}r{{ dst }}=r{{ src }};
 {% endif -%}
-{% elif dst not in direct_registers and roots[dst]|default(dst) != roots[src]|default(src) %}{{ copy("r" ~ dst, "r" ~ src, program.register_types[dst].scalar_count, device) }}{% endif -%}
+{% elif dst not in direct_registers and roots[dst]|default(dst) != roots[src]|default(src) -%}
+{% set initial_type = program.register_types[dst] -%}
+{% if extent and initial_type.dimensions == [extent, extent] and initial_type.scalar.kind == "real"
+    and (initial_type.scalar_count < device_wide_copy_min_cells or
+         initial_type.scalar_count * (4 if binary32(initial_type) else 8) <= cuda_owner_plan.inline_copy_bytes) -%}
+#pragma unroll
+for(size_t k=0;k<{{ initial_type.scalar_count }};++k) r{{ dst }}[k]=r{{ src }}[k];
+{% else %}{{ copy("r" ~ dst, "r" ~ src, initial_type.scalar_count, device) }}{% endif -%}
+{% endif -%}
 {% endfor -%}
 {% if op.packed_accumulation is defined -%}
 {% set packed = op.packed_accumulation -%}
@@ -329,7 +357,7 @@ for (int32_t row=0; row<{{ packed.rows }}; ++row) {
 r{{ op.destinations[1] }}[0]={{ integer(packed.final_cursor) }};
 {% else -%}
 {% if limit -%}
-{{ counted_fold(op.domain.binders[0], limit, op.destinations) -}}
+{{ counted_fold(op.domain.binders[0], limit, op.destinations, extent) -}}
 {% else -%}
 {% set once = op.invariant_continuation|default(false) -%}
 {% if once -%}
@@ -351,7 +379,12 @@ int64_t b0[1]={ {{ integer(binder.lower) }}+pass*{{ integer(binder.step) }} };
 {% else -%}
 {% set device_continuation = device and device != "host_unit" and op.continuation and not once -%}
 {% for binder in op.domain.binders -%}
+{% if extent and not once and loop.length == 1 and binder.step == 1 and binder.lower == 1 and axis_ends[0]|default(none) == extent + 1 -%}
+{{ scalar_axis(binder, extent) -}}
+if (fold_done) continue;
+{% else -%}
 {{ static_axis(binder, loop.index0, axis_ends[loop.index0]|default(none), "" if once else " && !fold_done", once, device_continuation) }}
+{% endif -%}
 {% endfor -%}
 {% endif -%}
 {% if op.continuation and not once -%}
@@ -1193,8 +1226,9 @@ __attribute__((unused))
 {% endif -%}
 {% for owner in table.owners %}{{ owner_prototype(owner, "", device) -}}{% endfor %}
 {% for owner in directional %}{{ owner_prototype(owner, "directional_", device) -}}{% endfor %}
-{{ render_items_in_order("fmi-owner-definition.c.jinja", table.owners, {"kind": "", "device": device, "workspace": workspace}) }}
-{{ render_items_in_order("fmi-owner-definition.c.jinja", directional, {"kind": "directional_", "device": device, "workspace": workspace}) }}
+{% set cuda = {"extent": table.cuda_scalarize_extent|default(0), "inline_copy_bytes": table.cuda_inline_copy_bytes|default(0)} if device and device != "host_unit" else none -%}
+{{ render_items_in_order("fmi-owner-definition.c.jinja", table.owners, {"kind": "", "device": device, "workspace": workspace, "cuda": cuda}) }}
+{{ render_items_in_order("fmi-owner-definition.c.jinja", directional, {"kind": "directional_", "device": device, "workspace": workspace, "cuda": cuda}) }}
 #undef RMC_TYPED_OUTPUT
 #undef RMC_PRESENT_OUTPUT
 {% if not device and table.owners|length > 0 -%}

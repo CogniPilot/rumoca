@@ -40,6 +40,9 @@ pub(super) struct Options {
     pub(super) diagnostics: bool,
     #[command(flatten)]
     pub(super) graph: plans::Request,
+    /// Use a gradient to shortlist this many legal CUDA layouts per map, including the baseline.
+    #[arg(long, requires = "modelica", value_parser = clap::value_parser!(u32).range(2..))]
+    pub(super) map_shortlist: Option<u32>,
     /// Device parameter overrides in TOML. Defaults to the RTX 3090 model.
     #[arg(long)]
     pub(super) profile: Option<PathBuf>,
@@ -231,6 +234,9 @@ pub(super) fn run(root: &Path, args: &Args) -> Result<()> {
     });
     if args.options.diagnostics {
         run.arg("--diagnostics");
+    }
+    if let Some(k) = args.options.map_shortlist {
+        run.arg("--map-shortlist").arg(k.to_string());
     }
     for input in std::iter::once(&args.input).chain(&args.replay) {
         run.arg(

@@ -18,6 +18,7 @@ model ChainGrid "Strided launches of the generated arithmetic probe"
   parameter Real chainCycles=24, loadCycles=220;
   parameter Real bandwidthFraction=0.65;
   output Real shape[12] "Dimensionless, fixed scales independent of the sample set";
+  output Real service[11] "Map service descriptors for basis, independent of the measured times";
   output Real issueNs;
   output Real memoryNs;
   output Real dependencyNs;
@@ -27,6 +28,45 @@ protected
   replaceable model Deployment
     extends Rumoca.Compute.Execution.WarpGrid(
       redeclare model Device = Rumoca.Compute.Hardware.Rtx3090);
+    input Real loopIssue "Arithmetic cycles per active warp visit";
+    input Real loopLatency "Dependent arithmetic cycles per visit";
+    input Real setupIssue "Setup cycles per launched warp";
+    input Real scatter "Pressure from strided teams sharing a warp";
+    output Real serviceDuration, serviceIssue, serviceMemory, serviceDependency;
+    output Real admission, setupCost, roundFill, arithmeticFraction, chainFraction;
+  protected
+    Real issueFull, issueTail, memoryFull, memoryTail, latency;
+    Real waveTime, tailService;
+    Real firstWarps, idleWarps, rounds, nsPerCycle;
+  equation
+    // Price an alternative to independent scheduler partitions. The
+    // generated loop includes a wide counter conversion even in a binary32
+    // map. Fit the effective contention from timings, without assigning
+    // that instruction to any particular hardware pipe.
+    nsPerCycle = 1/max(1e-12,clockGHz);
+    issueFull = max(perWave,busiestWarps*loopIssue*nsPerCycle);
+    issueTail = max(tail,lastWarps*loopIssue*nsPerCycle);
+    latency = passNs + passes*(partitions-1)*loopLatency*nsPerCycle;
+    memoryFull = waveCapacity*groupsPerBlock*bytesNs*scatter;
+    memoryTail = (groups-fullWaves*waveCapacity*groupsPerBlock)*bytesNs*scatter;
+    waveTime = max(latency,max(issueFull,memoryFull));
+    tailService = max(latency,max(issueTail,memoryTail));
+
+    // A block consumes admission bandwidth even when most warps exit
+    // immediately. Count setup only for warps missing from the first pass.
+    admission = blocks*nsPerCycle;
+    firstWarps = if noEvent(passes>1) then (blocks-1)*warpsPerBlock+
+      noEvent(ceil(lastGroups*lanes/warp)) else warpIterations;
+    idleWarps = max(0,blocks*warpsPerBlock-firstWarps);
+    rounds = fullWaves*fullRounds+tailRounds;
+    serviceDuration = dispatchNs+max(admission,fullWaves*waveTime+tailService);
+    serviceIssue = fullWaves*issueFull+issueTail;
+    serviceMemory = memoryNs*scatter;
+    serviceDependency = waves*latency;
+    setupCost = idleWarps*setupIssue*nsPerCycle/(gpu.multiprocessors*partitions);
+    roundFill = warpIterations/max(1,gpu.multiprocessors*partitions*rounds);
+    arithmeticFraction = loopIssue/max(1,cyclesPerIssue);
+    chainFraction = loopLatency/max(1,dependencyCycles);
   end Deployment;
   Deployment grid;
   Real words;
@@ -36,6 +76,7 @@ protected
   Real setupWeight;
   Real fill;
   Real activeWarps;
+  Real sectorTeams;
 equation
   grid.groups = groups;
   grid.points = points;
@@ -69,6 +110,27 @@ equation
   grid.missFraction = min(1,workingSet/max(1,grid.gpu.cacheBytes))*
     points/max(1,sectors*words);
   grid.sustainedFraction = bandwidthFraction;
+
+  grid.loopIssue = loops*max(loopFp+loopInt+loopOther,
+    max(grid.gpu.warpSize*(loopFp+loopInt)/grid.gpu.fp32Slots,
+        grid.gpu.warpSize*loopInt/grid.gpu.int32Slots));
+  grid.loopLatency = loops*chainCycles;
+  grid.setupIssue = max(setupInt+setupOther,grid.gpu.warpSize*setupInt/grid.gpu.int32Slots);
+  // Interpolate in log time between contiguous service and independently
+  // serviced sector-sized teams. Narrower teams already increase sectors.
+  sectorTeams = max(1,min(grid.gpu.warpSize,points)/max(words,lanes));
+  grid.scatter = sqrt(sectorTeams);
+  service[1] = grid.estimatedNs;
+  service[2] = grid.serviceDuration;
+  service[3] = grid.serviceIssue;
+  service[4] = grid.serviceMemory;
+  service[5] = grid.serviceDependency;
+  service[6] = grid.admission;
+  service[7] = grid.setupCost;
+  service[8] = grid.roundFill;
+  service[9] = grid.arithmeticFraction;
+  service[10] = grid.chainFraction;
+  service[11] = grid.gpu.schedulersPerSm;
   resident = grid.resident;
   issueNs = grid.issueNs;
   memoryNs = grid.memoryNs;

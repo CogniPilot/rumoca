@@ -3,8 +3,10 @@
 mod pair;
 mod panels;
 mod pullback;
+mod scene;
 pub(crate) use pair::triangle_tiles;
 pub(crate) use panels::mass_panels;
+pub(crate) use scene::scene_table;
 
 pub use pair::{BucketOrder, CudaPairLaunch, MassProduct};
 pub use pullback::{CudaPullback, CudaPullbackTiming};
@@ -13,6 +15,15 @@ use serde::Deserialize;
 use std::{collections::BTreeSet, num::NonZeroU32};
 
 use crate::CodegenError;
+
+// Scalar starts in the typed template view are canonical real literals.
+fn unsigned_start(value: &str, maximum: u32) -> Option<u32> {
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|v| (0.0..=f64::from(maximum)).contains(v) && v.fract() == 0.0)
+        .map(|v| v as u32)
+}
 
 /// Target manifest settings for device-resident CUDA Map stages.
 #[derive(Clone, Debug, Deserialize)]
@@ -33,6 +44,12 @@ pub struct CudaMapLaunch {
     pub inline_copy_bytes: u32,
     /// Independent transfers per loop iteration in the counted copy path.
     pub copy_unroll: u32,
+    /// Specialize small square temporaries, their indexed vectors, and
+    /// one-based folds at this exact extent. Zero preserves dynamic access.
+    pub scalarize_extent: u32,
+    /// Select the normal-input reciprocal square root only after a proven
+    /// positive normal clamp in the same scalar Binary32 program.
+    pub clamped_rsqrt: bool,
     /// Costs for the same model, target, device and deployment batch.
     pub timings: Vec<CudaMapTiming>,
     /// Two independent batch regions ordered by an intermediate count.
@@ -69,6 +86,8 @@ impl Default for CudaMapLaunch {
             warp_local_bytes: None,
             inline_copy_bytes: 0,
             copy_unroll: 1,
+            scalarize_extent: 0,
+            clamped_rsqrt: false,
             timings: Vec::new(),
             pair: None,
             pullback: CudaPullback::default(),
@@ -91,6 +110,11 @@ impl CudaMapLaunch {
         check_width(self.block_threads)?;
         if !(1..=32).contains(&self.copy_unroll) {
             return Err(CodegenError::template("CUDA copy_unroll must be in 1..=32"));
+        }
+        if self.scalarize_extent == 1 || self.scalarize_extent > 8 {
+            return Err(CodegenError::template(
+                "CUDA scalarize_extent must be zero or in 2..=8",
+            ));
         }
         self.pullback.validate(self.pair)?;
         if let Some(pair) = self.pair {

@@ -93,7 +93,7 @@ impl CudaDriver {
         })
     }
 
-    fn device_limit(&self, key: i32) -> Result<u32, CudaError> {
+    pub(super) fn device_limit(&self, key: i32) -> Result<u32, CudaError> {
         let mut value = 0;
         cuda_check(
             unsafe { (self.device_attribute)(&mut value, key, self.device) },

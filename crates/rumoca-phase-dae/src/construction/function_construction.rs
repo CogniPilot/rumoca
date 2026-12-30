@@ -619,12 +619,6 @@ fn record_staging_fields(plan: &FunctionPlan) -> Vec<(VarName, VarName)> {
         FunctionPlan::Statements { statements, .. } => {
             collect_record_staging_fields(statements, &mut fields)
         }
-        FunctionPlan::GuardedReturn { branches, tail, .. } => {
-            for branch in branches {
-                collect_record_staging_fields(branch, &mut fields);
-            }
-            collect_record_staging_fields(tail, &mut fields);
-        }
         FunctionPlan::IntegerReduction { initial, .. } => {
             collect_record_staging_fields(initial, &mut fields)
         }
@@ -717,19 +711,6 @@ fn lower_function_plan<'dae>(
             )?;
             Ok(body)
         }
-        FunctionPlan::GuardedReturn {
-            branches,
-            tail,
-            targets,
-        } => lower_guarded_function_return(
-            construction,
-            symbols,
-            body,
-            function,
-            branches,
-            tail,
-            targets,
-        ),
         FunctionPlan::IntegerReduction {
             initial,
             result,

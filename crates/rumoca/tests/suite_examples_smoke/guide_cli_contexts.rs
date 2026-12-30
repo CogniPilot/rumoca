@@ -69,6 +69,7 @@ fn reviewed(entry: &Entry) -> bool {
                 | "codegen/targets.md"
                 | "fea/aca01.md"
                 | "getting-started/first-model.md"
+                | "simulation/bouncing-ball.md"
                 | "simulation/canyon-run.md"
                 | "simulation/cartpole.md"
                 | "simulation/interactive.md"
@@ -104,7 +105,7 @@ fn reviewed(entry: &Entry) -> bool {
 
 #[test]
 fn bash_sources_have_valid_syntax() {
-    assert_eq!(entries("syntax").len(), 87);
+    assert_eq!(entries("syntax").len(), 93);
 }
 
 #[test]
@@ -137,7 +138,7 @@ fn cli_commands_use_declared_teaching_contexts() {
             parsed += 1;
         }
     }
-    assert_eq!(parsed, 83, "review changes to the original CLI argv roster");
+    assert_eq!(parsed, 84, "review changes to the original CLI argv roster");
     teaching_projects::execute(&entries);
     teaching_projects::first_model();
     teaching_projects::aca01(&entries);
@@ -165,6 +166,9 @@ fn execution_owner(entry: &Entry) -> &'static str {
         }
         ("codegen/compute-identification.md", _) => {
             "device calibration on the reader's CPU or GPU: xtask argv, no CLI argv to parse here"
+        }
+        ("simulation/bouncing-ball.md", _) => {
+            "ContactSensitivity CLI arguments and shell syntax for the optional CUDA benchmark"
         }
         ("simulation/stdio-session.md", _) => "actual exact Python controller and JSON transcript",
         ("language/neural-odes.md", "executable-benchmark-bash") => {

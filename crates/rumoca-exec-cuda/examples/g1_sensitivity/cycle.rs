@@ -52,7 +52,7 @@ fn check_layout(driver: &CudaDriver, module: CUmodule) -> Result<()> {
     verify_layout(driver, module, "rmc_cycle_layout", &WORDS)
 }
 
-pub(super) fn verify_layout(
+pub(crate) fn verify_layout(
     driver: &CudaDriver,
     module: CUmodule,
     name: &str,

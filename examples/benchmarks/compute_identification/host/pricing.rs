@@ -8,6 +8,7 @@ use super::{
     data::{Layout, Work},
     graph::{MAPS, WORLDS},
     model::{Machine, Method, Predictors},
+    sensitivity::shortlist,
 };
 use std::{
     fs::{self, File},
@@ -21,6 +22,7 @@ fn price(
     model: &Predictors,
     method: Method,
     layouts: &[Layout],
+    limit: Option<usize>,
     output: &mut impl Write,
 ) -> Result<()> {
     if work.groups > 8192 || work.points > 256 {
@@ -28,15 +30,24 @@ fn price(
             "warning: map {family} outside calibration range, validate its timing before use"
         );
     }
-    for (idx, &layout) in layouts.iter().enumerate() {
-        let predictor = match method {
-            Method::Fixed if idx != model.fixed => continue,
-            Method::Fixed => Method::Parametric,
-            other => other,
-        };
-        let inputs = machine.describe(work, layout)?;
-        let ns = model.estimate(predictor, &inputs)?.round().max(1.);
-        if ns > i64::MAX as f64 {
+    let priced = if method == Method::Fixed {
+        let x = machine.describe(work, layouts[model.fixed])?;
+        vec![(model.fixed, model.estimate(Method::Parametric, &x)?)]
+    } else {
+        let points = layouts
+            .iter()
+            .map(|&layout| machine.sample(work, layout))
+            .collect::<Result<Vec<_>>>()?;
+        let k = limit.unwrap_or(layouts.len());
+        if method == Method::Raw && k < layouts.len() {
+            return Err("raw grid times lack a fitted pullback, omit --map-shortlist".into());
+        }
+        shortlist(model, method, &points, k)?
+    };
+    for (i, value) in priced {
+        let layout = layouts[i];
+        let ns = value.round().max(1.);
+        if !(value > 0. && ns < (1u64 << 63) as f64) {
             return Err("predicted duration outside TOML range".into());
         }
         writeln!(
@@ -53,6 +64,7 @@ pub fn emit(
     model: &Predictors,
     method: Method,
     layouts: &[Layout],
+    limit: Option<usize>,
 ) -> Result<()> {
     if MAPS.is_empty() {
         return Ok(());
@@ -91,6 +103,7 @@ pub fn emit(
             model,
             method,
             layouts,
+            limit,
             &mut output,
         )?;
     }

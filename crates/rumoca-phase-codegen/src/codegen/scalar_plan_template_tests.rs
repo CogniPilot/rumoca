@@ -593,3 +593,55 @@ fn the_c_kernel_register_file_excludes_the_tables_a_pure_call_reads_in_place() {
         "{registers:?} outside r[{temps}]"
     );
 }
+
+#[test]
+fn typed_rust_indices_follow_signed_modelica_ranges() {
+    let mut env = minijinja::Environment::new();
+    env.add_template(
+        "owners",
+        builtin_template("rust-ode", "typed_owners.rs.jinja"),
+    )
+    .unwrap();
+    let source = env
+        .render_str(
+            r#"{% from "owners" import indices %}
+fn main() {
+{% for lower, step, upper, expected in cases %}
+    let values: Vec<i64> = {{ indices({"lower": lower, "step": step, "upper": upper}) }}.collect();
+    assert_eq!(values.as_slice(), &{{ expected }});
+{% endfor %}
+}"#,
+            minijinja::context! { cases => [
+                (1i64, 3i64, 9i64, "[1i64,4,7]"),
+                (9, -3, 1, "[9i64,6,3]"),
+                (-2, -3, -9, "[-2i64,-5,-8]"),
+                (3, -1, 3, "[3i64]"),
+                (1, -2, 5, "[0i64; 0]"),
+                (5, 2, 1, "[0i64; 0]"),
+                (0, i64::MIN, i64::MIN, "[0i64,i64::MIN]"),
+            ]},
+        )
+        .expect("render signed binders");
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("ranges.rs");
+    let binary = dir.path().join("ranges");
+    std::fs::write(&input, source).unwrap();
+    let compile = std::process::Command::new("rustc")
+        .arg("--edition=2024")
+        .arg(input)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(
+        std::process::Command::new(binary)
+            .status()
+            .unwrap()
+            .success()
+    );
+}

@@ -73,9 +73,6 @@ fn certify_function(
     if function.external.is_some() {
         return validate_external_body(function, context);
     }
-    if let Some(plan) = validate_guarded_function_return(function, context)? {
-        return Ok(plan);
-    }
     if let Some(plan) = validate_integer_reduction(function, context)? {
         return Ok(plan);
     }
@@ -461,18 +458,6 @@ fn require_total_outputs(
         }
     }
     Ok(())
-}
-
-/// Plan one statement sequence and prove its definedness certificate.
-pub(super) fn validate_function_statements(
-    statements: &[rumoca_core::Statement],
-    context: FunctionValidationContext<'_>,
-    definitions: &mut FunctionDefinitions,
-) -> Result<Vec<FunctionStatementPlan>, ToDaeError> {
-    let mut plans = plan_function_statements(statements, context)?;
-    annotate_iteration_locals(statements, &mut plans, context)?;
-    resolve_function_definitions(statements, &mut plans, context, definitions)?;
-    Ok(plans)
 }
 
 /// Separate nonescaping per-iteration scratch from the fold's carried tuple.

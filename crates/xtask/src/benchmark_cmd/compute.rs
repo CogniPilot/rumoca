@@ -4,6 +4,7 @@
 //! Run the same Modelica system identification workloads on a deployment device.
 
 mod fit;
+mod footprint;
 mod launches;
 mod machine;
 mod plans;
@@ -35,12 +36,16 @@ enum Action {
     Fit(fit::Args),
     /// Fit linear kernel launch costs and propose a checked map target.
     RankLaunches(launches::Args),
+    /// Measure hidden-layer storage and replay costs from matched Nsight exports.
+    ActivationCosts(schedule::ActivationCosts),
     /// Choose a schedule for a fixed batch or maximize aggregate training throughput.
     Schedule(schedule::Args),
     /// Check reverse sequence timing estimates against captured training runs.
     MeasureSequence(sequence::Args),
     /// Time schedule selection on previously recorded GPU trials.
     ReplaySearch(tune::replay::Args),
+    /// Check matched compiled-stage estimates against reserved measurements.
+    ReplayFootprint(footprint::Args),
     /// Replay all placements of a binary64 graph using measured CPU, GPU and link costs.
     VerifyPlacement(machine::Verify),
 }
@@ -236,9 +241,11 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<()> {
         }
         Action::Fit(config) => fit::run(root, config),
         Action::RankLaunches(config) => launches::run(root, config),
+        Action::ActivationCosts(config) => schedule::activation_costs(root, config),
         Action::Schedule(config) => schedule::run(root, config),
         Action::MeasureSequence(config) => sequence::run(config),
         Action::ReplaySearch(config) => tune::replay::run(root, config),
+        Action::ReplayFootprint(config) => footprint::run(root, config),
         Action::VerifyPlacement(config) => machine::verify(root, config),
     }
 }

@@ -7,76 +7,7 @@ mod tests;
 mod exit_states;
 pub(super) use exit_states::{contains_break, nest_breaking_iterators, statements_break};
 
-pub(super) fn validate_guarded_function_return(
-    function: &rumoca_core::Function,
-    context: FunctionValidationContext<'_>,
-) -> Result<Option<FunctionPlan>, ToDaeError> {
-    let Some((first, tail)) = function.body.split_first() else {
-        return Ok(None);
-    };
-    let Some((cond_blocks, span)) = guarded_return(first) else {
-        return Ok(None);
-    };
-    // This owner lowers its tail as written. A tail holding a conditional that
-    // owns a loop needs the normalized source of `validate_statement_function`,
-    // which owns leading returns as well.
-    if tail.is_empty()
-        || contains_return(tail)
-        || contains_break(&function.body)
-        || super::branch_snapshots::contains_loop_conditional(tail)
-    {
-        return Ok(None);
-    }
-    require_span(span, "function return conditional")?;
-
-    let targets = function
-        .outputs
-        .iter()
-        .map(|output| VarName::new(&output.name))
-        .collect::<Vec<_>>();
-    let mut branches = Vec::with_capacity(cond_blocks.len());
-    for block in cond_blocks {
-        validate_function_expression_with_roles(
-            &block.cond,
-            context.roles,
-            context.flat,
-            context.shapes,
-        )?;
-        let Some((rumoca_core::Statement::Return { span }, statements)) = block.stmts.split_last()
-        else {
-            return unsupported_return_shape(function, first);
-        };
-        require_span(*span, "function return statement")?;
-        // A returning branch runs from the entry state, so it proves its own
-        // definedness certificate independently of the non-returning path.
-        let mut branch_definitions = FunctionDefinitions::new(function);
-        let plans = validate_function_statements(statements, context, &mut branch_definitions)?;
-        validate_return_definitions(function, statements, &plans, &targets, *span)?;
-        branches.push(plans);
-    }
-    let mut definitions = FunctionDefinitions::new(function);
-    let tail = validate_function_statements(tail, context, &mut definitions)?;
-    if targets
-        .iter()
-        .any(|target| !sequence_defines_target(&tail, target))
-    {
-        return Err(ToDaeError::unsupported_flat(
-            "function return",
-            format!(
-                "`{}` must define every output on its non-returning path",
-                function.name
-            ),
-            span,
-        ));
-    }
-    Ok(Some(FunctionPlan::GuardedReturn {
-        branches,
-        tail,
-        targets,
-    }))
-}
-
-/// Convert non-leading early returns into lexical conditional continuations.
+/// Convert early returns into lexical conditional continuations.
 ///
 /// Each returning branch owns the statements before its `return`; the
 /// non-returning path owns the remaining sequence exactly once. More complex
@@ -187,6 +118,21 @@ pub(super) fn normalize_function_returns(
         return exit_states::normalize(statements, function_span);
     }
     let statements = reachable_prefix(statements);
+    // MLS §11.2.5: a leading return with a return-free continuation is
+    // one ordered conditional. Its fallback owns the entire continuation,
+    // including calls and assertion actions. The conditional proves the
+    // outputs on each path, so no separate return guard or seed is needed.
+    if let Some((first, tail)) = statements.split_first()
+        && let Some(branches) = branch_return(first)
+        && !contains_return(tail)
+    {
+        return Ok(NormalizedFunctionReturns {
+            statements: vec![branches.continued_by(tail)],
+            guards: Vec::new(),
+            loop_selections: Vec::new(),
+            has_returns: false,
+        });
+    }
     let has_returns = contains_return(statements);
     let mut normalized = Vec::new();
     let mut guards = Vec::new();
@@ -382,97 +328,6 @@ pub(super) fn and_condition(left: Expression, right: Expression, span: Span) -> 
     }
 }
 
-fn validate_return_definitions(
-    function: &rumoca_core::Function,
-    statements: &[rumoca_core::Statement],
-    plans: &[FunctionStatementPlan],
-    targets: &[VarName],
-    span: Span,
-) -> Result<(), ToDaeError> {
-    let mut assigned = HashSet::new();
-    let mutable = function
-        .outputs
-        .iter()
-        .chain(&function.locals)
-        .map(|value| VarName::new(&value.name))
-        .collect::<HashSet<_>>();
-    for (statement, plan) in statements.iter().zip(plans) {
-        let statement_span =
-            required_statement_span(statement, "guarded function return definition")?;
-        let (values, assignments): (Vec<&Expression>, Vec<&FunctionAssignmentPlan>) =
-            match (statement, plan) {
-                (
-                    rumoca_core::Statement::Assignment { value, .. },
-                    FunctionStatementPlan::Assignment(assignment),
-                ) => (vec![value], vec![assignment]),
-                (
-                    rumoca_core::Statement::FunctionCall { args, .. },
-                    FunctionStatementPlan::MultiOutputCall { outputs, .. },
-                ) => (args.iter().collect(), outputs.iter().flatten().collect()),
-                _ => return unsupported_return_shape(function, statement),
-            };
-        let mut references = Vec::new();
-        for value in values {
-            value.collect_var_refs(crate::construction::FUNCTION_BODY_CALLS, &mut references);
-        }
-        if references
-            .iter()
-            .any(|reference| mutable.contains(reference))
-        {
-            return Err(ToDaeError::unsupported_flat(
-                "function return",
-                format!(
-                    "`{}` requires independent whole-output definitions before return",
-                    function.name
-                ),
-                statement_span,
-            ));
-        };
-        for assignment in assignments {
-            let target = assignment.target();
-            if !assignment.is_whole()
-                || !targets.contains(target)
-                || !assigned.insert(target.clone())
-            {
-                return Err(ToDaeError::unsupported_flat(
-                    "function return",
-                    format!(
-                        "`{}` requires independent whole-output definitions before return",
-                        function.name
-                    ),
-                    statement_span,
-                ));
-            }
-        }
-    }
-    if assigned.len() != targets.len() {
-        return Err(ToDaeError::unsupported_flat(
-            "function return",
-            format!(
-                "`{}` must define every output before returning",
-                function.name
-            ),
-            span,
-        ));
-    }
-    Ok(())
-}
-
-fn sequence_defines_target(plans: &[FunctionStatementPlan], target: &VarName) -> bool {
-    plans.iter().any(|plan| match plan {
-        FunctionStatementPlan::Assignment(assignment) if assignment.is_whole() => {
-            assignment.target() == target
-        }
-        FunctionStatementPlan::If { targets, .. } => targets.contains(target),
-        // A proven branch runs unconditionally, so it defines exactly what its
-        // own statement sequence defines.
-        FunctionStatementPlan::ProvenBranch { statements, .. } => {
-            sequence_defines_target(statements, target)
-        }
-        _ => false,
-    })
-}
-
 pub(super) fn contains_return(statements: &[rumoca_core::Statement]) -> bool {
     statements.iter().any(|statement| match statement {
         rumoca_core::Statement::Return { .. } => true,
@@ -490,21 +345,6 @@ pub(super) fn contains_return(statements: &[rumoca_core::Statement]) -> bool {
         }
         _ => false,
     })
-}
-
-fn unsupported_return_shape<T>(
-    function: &rumoca_core::Function,
-    statement: &rumoca_core::Statement,
-) -> Result<T, ToDaeError> {
-    Err(unsupported_statement(
-        statement,
-        "unsupported guarded function return statement",
-        "function return",
-        format!(
-            "`{}` requires a leading guarded return with total output definitions",
-            function.name
-        ),
-    ))
 }
 
 /// An `if` statement some of whose branches end in `return` (MLS 3.7

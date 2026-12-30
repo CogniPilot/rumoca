@@ -1,4 +1,4 @@
-use rumoca_core::{Reference, ResolvedFunctionReference, TypeId};
+use rumoca_core::{Reference, ResolvedFunctionReference, Statement, StatementBlock, TypeId};
 
 use super::super::*;
 use super::support::*;
@@ -529,6 +529,74 @@ fn assertion_only_input_retains_its_call_scoped_action() {
         assert!(matches!(
             statements[1],
             dae::FunctionStatementView::Assignment { .. }
+        ));
+    });
+}
+
+#[test]
+fn a_leading_return_keeps_the_tail_assertion_inside_the_fallback() {
+    let source = TestSource::new(
+        "function positive input Integer i; output Integer y; algorithm \
+         if i < 0 then y := 0; return; end if; \
+         assert(i >= 1, \"i must be positive\"); y := i; end positive; 1.0 * positive(-2);",
+    );
+    let mut function = integer_assertion_function(&source);
+    let condition = source.span("i < 0", 0);
+    let zero = |span| Expression::Literal {
+        value: Literal::Integer(0),
+        span,
+    };
+    function.body.insert(
+        0,
+        Statement::If {
+            cond_blocks: vec![StatementBlock {
+                cond: Expression::Binary {
+                    op: OpBinary::Lt,
+                    lhs: Box::new(Expression::VarRef {
+                        name: Reference::new("i"),
+                        subscripts: Vec::new(),
+                        span: condition,
+                    }),
+                    rhs: Box::new(zero(condition)),
+                    span: condition,
+                },
+                stmts: vec![
+                    Statement::Assignment {
+                        comp: test_component_reference("y", source.span("y := 0", 0)),
+                        value: zero(source.span("0", 1)),
+                        span: source.span("y := 0", 0),
+                    },
+                    Statement::Return {
+                        span: source.span("return", 0),
+                    },
+                ],
+            }],
+            else_block: None,
+            span: source.span("if i < 0 then y := 0; return; end if", 0),
+        },
+    );
+    let expected = source.span("assert(i >= 1, \"i must be positive\")", 0);
+    let mut model = test_model();
+    model.add_function(function);
+    model.is_partial = true;
+    add_integer_assertion_call(
+        &mut model,
+        &source,
+        Expression::Literal {
+            value: Literal::Integer(-2),
+            span: source.span("-2", 0),
+        },
+    );
+    let dae = construct(&model, source.map).expect("both paths define y");
+    dae.inspect(|view| {
+        let function = view.function(view.function_id(0).unwrap()).unwrap();
+        let statements = function.statements().collect::<Vec<_>>();
+        let [dae::FunctionStatementView::Conditional {conditional}] = &statements[..] else {
+            panic!("the guarded return must own the complete continuation")
+        };
+        assert!(matches!(
+            conditional.fallback().statements().next(),
+            Some(dae::FunctionStatementView::Assertion { provenance, .. }) if provenance.span() == expected
         ));
     });
 }

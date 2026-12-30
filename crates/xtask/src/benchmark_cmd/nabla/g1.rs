@@ -57,7 +57,7 @@ type Fields = BTreeMap<String, String>;
 
 /// The G1 experiment targets the same physical device across three processes.
 /// Bind by UUID, since the CUDA and nvidia-smi ordinal orders can differ.
-fn device_stamp(command: &mut Command) -> Result<String> {
+pub(in crate::benchmark_cmd) fn device_stamp(command: &mut Command) -> Result<String> {
     let device = Command::new("nvidia-smi")
         .args([
             "--id=0",

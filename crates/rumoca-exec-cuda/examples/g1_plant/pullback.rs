@@ -60,15 +60,39 @@ impl Plan {
     }
 }
 
-pub(super) fn plan(words: &[usize], worlds: usize, ticks: usize) -> Result<Plan> {
+/// Only complete implementations may participate in a measured schedule.
+#[derive(Clone, Copy)]
+pub(super) enum Kernels {
+    Split,
+    Joined,
+    Both,
+}
+
+impl Kernels {
+    pub(super) fn checked(dual: bool, gradient: bool, joined: bool) -> Result<Self> {
+        Ok(match (dual, gradient, joined) {
+            (true, true, true) => Self::Both,
+            (true, true, false) => Self::Split,
+            (false, false, true) => Self::Joined,
+            _ => return Err("incomplete checkpoint pullback implementation".into()),
+        })
+    }
+}
+
+pub(super) fn plan(words: &[usize], worlds: usize, ticks: usize, kernels: Kernels) -> Result<Plan> {
     let &[width, count, ref rows @ ..] = words else {
         return Err("missing pullback header".into());
     };
     if width > 1024 || count > MAX_ROWS || rows.len() != count * 3 {
         return Err("invalid pullback timing dimensions".into());
     }
+    let split = !matches!(kernels, Kernels::Joined);
+    if (width > 0 && matches!(kernels, Kernels::Split)) || (!split && (width == 0 || count > 0)) {
+        return Err("pullback header requires missing checkpoint kernels".into());
+    }
     if count == 0 {
-        return Ok(Plan::unpriced(ticks, width, width, width == 0));
+        let fallback = if split { 0 } else { width };
+        return Ok(Plan::unpriced(ticks, fallback, width, split));
     }
     let profile = Profile::new(
         width,
@@ -112,9 +136,42 @@ pub(super) fn plan(words: &[usize], worlds: usize, ticks: usize) -> Result<Plan>
 #[cfg(test)]
 mod tests {
     use super::{
+        Kernels, Plan, Result,
         Span::{Joined, Split},
-        plan,
     };
+
+    fn plan(words: &[usize], worlds: usize, ticks: usize) -> Result<Plan> {
+        let kernels = match words {
+            [0, ..] => Kernels::Split,
+            [_, 0] => Kernels::Joined,
+            _ => Kernels::Both,
+        };
+        super::plan(words, worlds, ticks, kernels)
+    }
+
+    #[test]
+    fn an_unpriced_module_can_offer_both_implementations() {
+        let kernels = Kernels::checked(true, true, true).unwrap();
+        let mut unpriced = super::plan(&[4, 0], 128, 4, kernels).unwrap();
+        assert_eq!(unpriced.estimated_ns, None);
+        assert_eq!(unpriced.spans, [Split(3), Split(2), Split(1), Split(0)]);
+        unpriced.use_width(4, 2).unwrap();
+        assert_eq!(unpriced.spans.len(), 2);
+        unpriced.use_width(4, 0).unwrap();
+        assert_eq!(unpriced.spans.last(), Some(&Split(0)));
+    }
+
+    #[test]
+    fn reject_missing_exports_before_scheduling() {
+        for joined in [true, false] {
+            assert!(Kernels::checked(true, false, joined).is_err());
+            assert!(Kernels::checked(false, true, joined).is_err());
+        }
+        assert!(Kernels::checked(false, false, false).is_err());
+        assert!(super::plan(&[4, 0], 1, 4, Kernels::Split).is_err());
+        assert!(super::plan(&[0, 0], 1, 4, Kernels::Joined).is_err());
+        assert!(super::plan(&[4, 1, 1, 0, 42], 1, 4, Kernels::Joined).is_err());
+    }
 
     #[test]
     fn explicit_width_covers_remainder_in_reverse_order() {
