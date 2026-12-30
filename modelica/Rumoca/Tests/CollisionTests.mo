@@ -487,14 +487,14 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     parameter Real radius(unit="m")=0.01;
     parameter Real centre[2,3](each unit="m")={{0.02,0,0},{-0.02,0.01,0}};
     inner MultiBodyLie.World world(n={0,0,-1},enableAnimation=false);
-    inner Collision.Scene scene(k={1e4});
+    inner Simulation.Robotics.Scene scene(k={1e4});
     MultiBodyLie.Parts.Body table(m=0.2,r_CM={0.001,0.002,0},I_11=1e-4,I_22=2e-4,I_33=1.5e-4,
       r_0(start={0,0,0.02},each fixed=true),v_0(start={0.1,0,0},each fixed=true),
       angles_fixed=true,w_0_fixed=true,w_0_start={0.5,-0.2,0.1});
     MultiBodyLie.Parts.Body spheres(m=0.2,r_CM={0.001,0.002,0},I_11=1e-4,I_22=2e-4,I_33=1.5e-4,
       r_0(start={0,0,0.02},each fixed=true),v_0(start={0.1,0,0},each fixed=true),
       angles_fixed=true,w_0_fixed=true,w_0_start={0.5,-0.2,0.1});
-    Collision.BodyShapes shapes(n=2,r=centre,size={{radius,0,0} for i in 1:2});
+    Simulation.Robotics.BodyShapes shapes(n=2,r=centre,size={{radius,0,0} for i in 1:2});
     MultiBodyLie.Contact.GroundContactBody ground(n=2,centre=centre,radius=fill(radius,2),k=1e4);
   equation
     connect(table.frame_a,shapes.frame_a);
@@ -870,14 +870,14 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
     parameter Real vA0[3](each unit="m/s")={0.5,0,0} "a moves towards b at the start";
     parameter Real wB0[3](each unit="rad/s")={0.3,-0.2,0.1} "b spins at the start";
     inner MultiBodyLie.World world(g=0,enableAnimation=false);
-    inner Collision.Scene scene(k={1e4});
+    inner Simulation.Robotics.Scene scene(k={1e4});
     MultiBodyLie.Parts.Body a(m=mA,I_11=IA[1],I_22=IA[2],I_33=IA[3],
       r_0(start={0,0,0},each fixed=true),v_0(start=vA0,each fixed=true),
       angles_fixed=true,w_0_fixed=true,w_0_start={0,0,0});
     MultiBodyLie.Parts.Body b(m=mB,I_11=IB[1],I_22=IB[2],I_33=IB[3],
       r_0(start={0.1,0.02,0.01},each fixed=true),v_0(start={0,0,0},each fixed=true),
       angles_fixed=true,w_0_fixed=true,w_0_start=wB0);
-    Collision.BodyPair pair(nA=1,sizeA={{0.03,0,0}},nB=1,sizeB={{0.02,0,0}}) "A sphere of 30 mm against a sphere of 20 mm";
+    Simulation.Robotics.BodyPair pair(nA=1,sizeA={{0.03,0,0}},nB=1,sizeB={{0.02,0,0}}) "A sphere of 30 mm against a sphere of 20 mm";
     Real p[3](each unit="kg.m/s") "Total momentum";
     Real L[3](each unit="kg.m2/s") "Total angular momentum about the world origin";
   equation
@@ -898,7 +898,7 @@ package CollisionTests "Collision scene tables, the plane-sphere pair and the sh
 
   model SceneTables "A scene's default tables are the ground plane, one material and one group"
     import Rumoca.MultiBodyLie.Collision;
-    Collision.Scene scene;
+    Simulation.Robotics.Scene scene;
   equation
     assert(scene.nStatic==1 and scene.staticKind[1]==Collision.ShapeKind.Plane,
       "The default scene is the ground plane");
