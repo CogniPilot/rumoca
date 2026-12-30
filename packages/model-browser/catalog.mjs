@@ -1,4 +1,4 @@
-import {discover,mountTraining} from './training.mjs';
+import {discover,mountTraining,openTraining} from './training.mjs';
 import {discoverable, displayTags} from './gui-launcher.mjs';
 import {installedCatalog} from './catalog-worlds.mjs';
 import {browserWidgets as gui, browserChoices} from './gui-browser.mjs';
@@ -241,6 +241,7 @@ function selectTab() {
 }
 
 async function init() {
+  if (inSim && address.searchParams.has('train')) return openTraining($('browser'));
   document.title=$('browserTitle').textContent=training?'Rumoca Lab · Training':inSim?gui.launch.label:gui.title.label+' · Rumoca';
   $('closeDetails').textContent=gui.closeDetails.label;
   $('closeDetails').setAttribute('aria-label',gui.details.activeLabel);
@@ -248,7 +249,7 @@ async function init() {
   const response=await fetch('./catalog.json');
   if (!response.ok) throw Error('The catalog could not be loaded.');
   items=installedCatalog((await response.json()).filter(discoverable));
-  if(training) tasks=await discover();
+  if(training || inSim) tasks=await discover();
   const core=await fetch('./documentation/catalog.json');
   if (core.ok) items.push(...await core.json());
   filters();
@@ -273,4 +274,4 @@ async function init() {
   });
   if (selected) details(selected);
 }
-init().catch(error=>{ $('count').textContent=error.message;console.error(error); });
+init().catch(error=>{ ($('count')??$('training')).textContent=error.message;console.error(error); });

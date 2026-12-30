@@ -445,7 +445,7 @@ built Lab `SITE` as described below.
 node "$B/replay.mjs" --site "$SITE" --training "$BUILD/train" --port 48660
 ```
 
-Open [the Lab monitor](http://127.0.0.1:48660/training/?task=train-rumoca).
+Open [the Lab monitor](http://127.0.0.1:48660/library/?sim=1&train=train-rumoca).
 The viewer shows a sample and reports full-batch rewards, terminations and
 throughput. Omitting `--record-worlds` disables pose recording in `train.py`.
 A 300-update run is a short pilot. To continue from an update boundary, run
@@ -492,7 +492,7 @@ Pass `--views DIR` to reuse generated training views for this checkout.
 node "$B/replay.mjs" --site "$SITE" --run "$BUILD/walk" --control "$BUILD/zero" --port 48659
 ```
 
-Open the [Rumoca replay](http://127.0.0.1:48659/training/?task=walk-rumoca)
+Open the [Rumoca replay](http://127.0.0.1:48659/library/?sim=1&train=walk-rumoca)
 and switch between engines and speed commands under **Training task**.
 Each 10-second trial has 500 policy decisions and 2,000 physics ticks.
 Speed projects each displacement onto the current body heading. Forward

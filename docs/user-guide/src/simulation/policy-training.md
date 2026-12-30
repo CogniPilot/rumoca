@@ -23,7 +23,9 @@ cargo xtask web train
 
 Open [Rumoca Lab](http://127.0.0.1:48652/) and choose an entity. Lab finds
 the training worlds and tasks published by its Modelica pack. If you use
-the full model library, click **Set up training** in the entity dialog.
+the full model library, click **Train** beside the simulation or preview
+button. This opens the training workspace for that robot without launching
+a run. Use **Watch training** to return to a running task.
 
 To run a task, start Lab with its local trainer. For example, use
 `cargo xtask web train --study target/duck-study` after preparing a
@@ -31,7 +33,8 @@ MicroDuck ∇PO study. The [Lab setup instructions](https://github.com/CogniPilo
 also cover Pollen PPO, G1 and AgiBot carry, and installing your own trainer.
 Tasks without an installed trainer stay visible for inspection.
 
-Select a **World** and **Training task**, then click **Train**. Choose
+To choose a task before opening the workspace, select a training **World**
+and **Training task**, then click **Train**. Choose
 a fixed number of worlds or let [Auto size worlds](../codegen/compute-identification.md#choose-a-training-schedule-and-world-count)
 measure the deployment. Review the recommendation and press **Go**.
 **Live view** records poses for replay. **Benchmark** skips pose recording.

@@ -27,6 +27,7 @@ export function mountSidebar(root, definition, widgets, active) {
   const members = Object.values(widgets).filter(w=>w.section===id).sort((a,b)=>a.row-b.row);
   root.dataset.edge=edge;
   const simulation = new URLSearchParams(location.search).get('sim')==='1';
+  const training = simulation && new URLSearchParams(location.search).has('train');
   const name = simulation ? widgets.launch.label : 'Rumoca';
   const brand = element('a');
   brand.href=simulation?'./?sim=1':'./';
@@ -74,7 +75,7 @@ export function mountSidebar(root, definition, widgets, active) {
     const tab=active==='catalog' && w.role==='tab';
     // Catalog fragments select views. They must not scroll to a sticky sidebar link.
     link.id=tab?'nav-'+w.id:w.id;
-    link.href=tab?'#'+w.id:w.href??'';
+    link.href=tab?(training?'./?sim=1':'')+'#'+w.id:w.href??'';
     if (simulation && (w.role==='link' || w.role==='tab') && w.id!=='launch' && !tab) {
       const destination = new URL(link.href);
       destination.searchParams.set('sim','1');

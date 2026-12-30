@@ -2,6 +2,8 @@
 // Copyright 2026 CogniPilot Foundation.
 
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {preferredTask,trainingUrl,taskLabel} from '../../model-browser/training.mjs';
 import {once} from 'node:events';
 import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -158,6 +160,35 @@ async function host(t){
   }
   return {origin,api,post,state};
 }
+
+test('Train opens a runnable learner first and attaches to an active session',()=>{
+  const disabled={...declaration,available:false};
+  const recording={...disabled,available:true,replayOnly:true,phase:'Replay'};
+  const idle={...disabled,available:true,phase:'Replay'};
+  const active={...idle,phase:'Training'};
+  assert.equal(preferredTask([disabled]),disabled);
+  assert.equal(preferredTask([disabled,recording]),recording);
+  assert.equal(preferredTask([recording,idle]),idle);
+  assert.equal(preferredTask([idle,active]),active);
+});
+
+test('legacy routes and task links open the same Lab library and shared training panel',async t=>{
+  const {origin}=await host(t);
+  const target=new URL(trainingUrl('reach'),origin+'/library/');
+  assert.equal(target.href,origin+'/library/?sim=1&train=reach#entities');
+  for(const route of ['/training','/training/','/training/index.html']){
+    const response=await fetch(origin+route+'?task=reach',{redirect:'manual'});
+    assert.equal(response.status,302);
+    assert.equal(new URL(response.headers.get('location'),origin).href,target.href);
+  }
+  const icon=await fetch(origin+'/library/rumoca.svg');
+  assert.equal(await icon.text(),await readFile(new URL('../viewer/rumoca-tab.svg',import.meta.url),'utf8'));
+  const panel=await (await fetch(origin+'/training/panel.html')).text();
+  assert.match(panel,/id="trainingTitle"/);
+  assert.match(panel,/id="stage"/);
+  assert.doesNotMatch(panel,/<!doctype|<html|<body|<iframe/i);
+  assert.equal(taskLabel(declaration),'Reach · PPO · CPU');
+});
 
 test('the loopback catalog distinguishes installed tasks and explains unavailable tasks',async t=>{
   const {api,post}=await host(t);

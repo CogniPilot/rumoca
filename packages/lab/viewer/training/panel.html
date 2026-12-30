@@ -1,19 +1,9 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Training · Rumoca Lab</title>
-<link rel="icon" href="/library/rumoca.svg">
-<link rel="stylesheet" href="style.css">
-</head>
-<body>
 <header>
-  <a href="/library/?sim=1#entities"><img src="/library/rumoca.svg" alt="">Rumoca Lab</a>
-  <h1>Training</h1>
+  <a id="returnToEntity" href="./?sim=1#entities">‹ Entity setup</a>
+  <h1 id="trainingTitle">Training</h1>
   <span id="phase" role="status">Connecting</span>
 </header>
-<main>
+<div class="training-layout">
   <section id="stage" aria-label="Training worlds">
     <canvas aria-label="Training worlds. Drag to orbit and scroll to zoom."></canvas>
     <div id="pending"><strong>Connecting to learner</strong></div>
@@ -40,7 +30,7 @@
     </div>
     <div id="source"></div>
   </section>
-  <aside>
+  <div class="training-inspector" role="complementary" aria-label="Training details">
     <div id="inspector">
     <small id="method"></small>
     <h2>Loading robot…</h2>
@@ -102,8 +92,5 @@
       <button id="go" hidden>Go</button>
       <button id="stop" hidden>Stop</button>
     </div>
-  </aside>
-</main>
-<script type="module" src="start.mjs"></script>
-</body>
-</html>
+  </div>
+</div>

@@ -30,7 +30,7 @@ const {automatic:auto,watching:watch}=sizing;
 const choice=()=>auto()?(state.planning?.watch===watch()?state.recommendation:null):Number(el('count').value);
 
 const bar=document.querySelector('progress');
-const nav=document.querySelector('nav');
+const nav=document.querySelector('#stage nav');
 function explain(){
   if(state.readOnly){
     el('modeNote').textContent='Showing '+format(state.worlds)+' recorded worlds. Metrics cover all '+format(state.trainingWorlds)+' worlds.';
@@ -113,7 +113,7 @@ function controls(){
   el('task').disabled=running;
   sizing.displayPlan(state,running,auto());
   el('transport').hidden=!frames();
-  nav.hidden=state.sizing||!state.watch&&running;
+  nav.hidden=state.worlds===1||state.sizing||!state.watch&&running;
   el('pause').hidden=el('sound').hidden=true;
   el('playSpeed').hidden=false;
   if(!state.evaluation)explain();

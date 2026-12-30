@@ -110,6 +110,9 @@ dialog:has(#details){width:min(49rem,94vw);max-height:91dvh;padding:1.4rem 1.65r
 #shortcuts output{max-width:22rem;font-size:.88rem;color:var(--gui-muted)}
 .actions > *{font-size:.9rem}
 .actions .primary,.actions .match{width:100%;text-align:center}
+.actions:has(#trainEntity) :is(#launchFleet,#trainEntity){flex:1 1 8.5rem;min-height:2.75rem}
+.actions #trainEntity{border-color:var(--gui-accent);color:var(--gui-accent)}
+.actions #trainEntity:hover:enabled{background:color-mix(in srgb,var(--gui-accent) 12%,var(--gui-panel))}
 .actions .primary{background:var(--gui-accent);color:var(--gui-onAccent);border-color:transparent;font-weight:650}
 .actions .primary:hover{filter:brightness(1.1)}
 .actions .match{color:var(--gui-highlight);font-weight:600}
