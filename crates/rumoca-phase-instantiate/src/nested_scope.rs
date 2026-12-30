@@ -13,6 +13,7 @@ pub(super) type NestedTypeOverrides = (ast::ClassOverrideMap, bool, TypeOverride
 pub(super) type SelectedClassModifiers = IndexMap<DefId, ClassModifierValues>;
 
 pub(super) struct NestedClassTypeSelection<'a> {
+    pub(super) enclosing: &'a TypeOverrideMap,
     pub(super) overrides: &'a TypeOverrideMap,
     pub(super) redeclarations: &'a ast::ClassOverrideMap,
     pub(super) selected_class_modifiers: Option<&'a ClassModifierValues>,
@@ -70,7 +71,7 @@ pub(super) fn prepare_nested_class_modifiers(
     let mut selections = nested_types.overrides.clone();
     capture_redeclared_class_modifiers(
         &mut selections,
-        ctx.active_type_overrides.last(),
+        nested_types.enclosing,
         nested_types.redeclarations,
         declared,
         tree,
@@ -83,7 +84,7 @@ pub(super) fn prepare_nested_class_modifiers(
 /// and source scopes through its exact referenced declaration.
 fn capture_redeclared_class_modifiers(
     selections: &mut TypeOverrideMap,
-    enclosing: Option<&TypeOverrideMap>,
+    enclosing: &TypeOverrideMap,
     class_overrides: &ast::ClassOverrideMap,
     mut declared: SelectedClassModifiers,
     tree: &ast::ClassTree,
@@ -104,7 +105,7 @@ fn capture_redeclared_class_modifiers(
             .target_ref
             .as_ref()
             .and_then(ast::ComponentReference::target_def_id)
-            .and_then(|alias| enclosing?.class_modifier_values(alias));
+            .and_then(|alias| enclosing.class_modifier_values(alias));
         if let Some(forwarded) = forwarded {
             add_class_modifier_defaults(
                 &mut values.bindings,

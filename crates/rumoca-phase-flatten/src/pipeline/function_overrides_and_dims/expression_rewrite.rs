@@ -232,7 +232,7 @@ impl<'a> FunctionOverrideExpressionRewriter<'a> {
         } else {
             match append_replaceable_function_modifier_args(
                 name,
-                rewrite.selection,
+                rewrite,
                 args.clone(),
                 self.ctx,
                 span,

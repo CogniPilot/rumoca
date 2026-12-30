@@ -19,6 +19,9 @@ pub(super) enum CallOccurrenceIdentity {
 pub(super) struct ResolvedFunctionRewrite {
     pub(super) display_name: String,
     pub(super) selection: FunctionSelection,
+    /// The exact replaceable function slot whose modifier arguments the
+    /// projection must use. Several slots can select one implementation.
+    pub(super) modifier_slot: Option<rumoca_core::DefId>,
     pub(super) occurrence_identity: CallOccurrenceIdentity,
     pub(super) exposed_package: Option<(String, rumoca_core::DefId)>,
     /// Respell the occurrence as the selected implementation's own qualified
@@ -242,6 +245,7 @@ fn resolved_function_rewrite(
     Ok(ResolvedFunctionRewrite {
         display_name: display_name.unwrap_or_else(|| reference.as_str().to_string()),
         selection,
+        modifier_slot: None,
         occurrence_identity: CallOccurrenceIdentity::SelectedImplementation,
         exposed_package: None,
         spell_exact_target: false,
@@ -394,6 +398,7 @@ fn exact_redeclared_function_rewrite(
         span,
         "redeclared function implementation has no canonical display entry",
     )?;
+    rewrite.modifier_slot = Some(selection.exposure);
     rewrite.spell_exact_target = true;
     Ok(Some(rewrite))
 }

@@ -234,6 +234,7 @@ fn an_extends_modification_is_written_to_the_inventory_of_its_type_only() {
             ("q.p", plain.extends[0].base_def_id),
             &modification.expr,
             "L.Plain",
+            "q.p",
             &mut ctx,
         );
     }

@@ -5,20 +5,21 @@
 //! class replacement without the `redeclare` keyword is rejected instead of
 //! being inferred from the modifier shape.
 
+use super::ClassModifierValues;
 use super::redeclare_modifiers::class_redeclare_alias_ref;
 use super::redeclare_values::resolve_redeclare_value_def_id;
 use crate::{InstantiateError, InstantiateResult, location_to_span};
 use rumoca_core::DefId;
 use rumoca_ir_ast as ast;
 
-/// Extract active class/package redeclare overrides from a component's modifiers.
-///
+/// Validate the effective selection, including any modifiers already on the RHS.
 pub(crate) fn validate_component_class_redeclare_target(
     tree: &ast::ClassTree,
     target_name: &str,
     nested_class: &ast::ClassDef,
     mod_expr: &ast::Expression,
     replacement_def_id: DefId,
+    inherited: Option<&ClassModifierValues>,
 ) -> InstantiateResult<()> {
     let Some(target_ref) = class_redeclare_alias_ref(mod_expr) else {
         return Err(Box::new(InstantiateError::redeclare_error(
@@ -67,10 +68,9 @@ pub(crate) fn validate_component_class_redeclare_target(
         nested_class,
         replacement_def_id,
         mod_expr,
+        inherited,
         span,
-    )?;
-
-    Ok(())
+    )
 }
 
 fn validate_component_redeclare_constraint(
@@ -79,6 +79,7 @@ fn validate_component_redeclare_constraint(
     nested_class: &ast::ClassDef,
     replacement_def_id: DefId,
     mod_expr: &ast::Expression,
+    inherited: Option<&ClassModifierValues>,
     span: rumoca_core::Span,
 ) -> InstantiateResult<()> {
     let Some(constraint_def_id) = component_redeclare_constraint_def_id(nested_class) else {
@@ -125,6 +126,7 @@ fn validate_component_redeclare_constraint(
             replacement_def_id,
             constraint_def_id,
             &super::redeclare_modifiers::class_redeclare_modifier_args(mod_expr),
+            inherited,
         )
     } else {
         crate::inheritance::is_type_subtype(tree, &replacement_name, &constraint_name)

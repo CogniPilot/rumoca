@@ -6,6 +6,7 @@
 //! its constraint before exposing that interface.
 
 use super::*;
+use crate::type_overrides::ClassModifierValues;
 
 #[derive(Clone)]
 struct FunctionInterface {
@@ -86,7 +87,7 @@ impl FunctionInterfaces {
             };
             let mut interface =
                 self.reference(tree, base.base_def_id.or(base.base_name.def_id)?)?;
-            apply_alias_modifiers(tree, &mut interface, base)?;
+            apply_alias_modifiers(tree, &mut interface, base, None)?;
             if class.purity_declared {
                 interface.pure &= class.pure;
             }
@@ -108,11 +109,24 @@ fn apply_alias_modifiers(
     tree: &ast::ClassTree,
     interface: &mut FunctionInterface,
     extend: &ast::Extend,
+    inherited: Option<&ClassModifierValues>,
 ) -> Option<()> {
-    if extend.modifications.is_empty() {
+    if extend.modifications.is_empty() && inherited.is_none() {
         return Some(());
     }
+    // A previously bound input is optional in the forwarded interface
+    // (MLS §6.6). Attribute and field modifiers do not bind the input.
     let mut values = IndexMap::default();
+    if let Some(inherited) = inherited {
+        for (path, binding) in &inherited.bindings {
+            if let [(name, indices)] = path.parts.as_slice()
+                && indices.is_empty()
+                && interface.members.contains_key(name)
+            {
+                values.insert(name.clone(), (binding.value.clone(), binding.final_));
+            }
+        }
+    }
     let mut valid = true;
     walk_extend_modifications(extend, |modification| {
         let Some(name) = extract_extend_modification_target(extend, &modification.expr) else {
@@ -153,6 +167,7 @@ pub(crate) fn function_reference_compatible(
     replacement: DefId,
     constraint: DefId,
     modifiers: &[ast::Expression],
+    inherited: Option<&ClassModifierValues>,
 ) -> bool {
     let mut interfaces = FunctionInterfaces::default();
     let Some(mut replacement_interface) = interfaces.reference(tree, replacement) else {
@@ -161,7 +176,7 @@ pub(crate) fn function_reference_compatible(
     let Some(constraint_interface) = interfaces.reference(tree, constraint) else {
         return false;
     };
-    if !modifiers.is_empty() {
+    if !modifiers.is_empty() || inherited.is_some() {
         let Some(class) = tree.get_class_by_def_id(replacement) else {
             return false;
         };
@@ -180,7 +195,7 @@ pub(crate) fn function_reference_compatible(
                 .collect(),
             ..Default::default()
         };
-        if apply_alias_modifiers(tree, &mut replacement_interface, &extend).is_none() {
+        if apply_alias_modifiers(tree, &mut replacement_interface, &extend, inherited).is_none() {
             return false;
         }
     }

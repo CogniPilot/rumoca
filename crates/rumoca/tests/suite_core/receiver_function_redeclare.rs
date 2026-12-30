@@ -40,6 +40,29 @@ package P
     Assembly first(gain=3);
     Assembly second(gain=5);
   end Siblings;
+  model Kernel
+    replaceable function F = Double constrainedby PartialF;
+    Real y = F(time + 1);
+  end Kernel;
+  model Link
+    replaceable function H = Double constrainedby PartialF;
+    parameter Real gain = 17;
+    Kernel passed(redeclare function F = H);
+  end Link;
+  model Relay
+    parameter Real gain = 2;
+    Link viaComponent(redeclare function H = Scale(gain = gain));
+  end Relay;
+  model Inherited
+    parameter Real amount = 4;
+    extends Link(redeclare function H = Scale(gain = amount));
+  end Inherited;
+  model Forwarded
+    Relay first;
+    Relay second(gain = 3);
+    Inherited third;
+    Inherited fourth(amount = 5);
+  end Forwarded;
 end P;
 "#;
 
@@ -84,6 +107,19 @@ fn nested_instances_keep_distinct_redeclare_modifier_values() {
             ("first.body.y", 3.0),
             ("second.direct", 5.0),
             ("second.body.y", 5.0),
+        ],
+    );
+}
+
+#[test]
+fn forwarded_actuals_use_the_body_that_wrote_each_modifier() {
+    check(
+        "P.Forwarded",
+        &[
+            ("first.viaComponent.passed.y", 2.0),
+            ("second.viaComponent.passed.y", 3.0),
+            ("third.passed.y", 4.0),
+            ("fourth.passed.y", 5.0),
         ],
     );
 }

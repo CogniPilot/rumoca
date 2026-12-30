@@ -406,6 +406,7 @@ fn record_extends_modification(
         (prefix, base),
         expr,
         resolve_context,
+        prefix,
         ctx,
     ) && let ast::Expression::Modification { target, .. } = expr
     {
@@ -901,13 +902,16 @@ fn apply_redeclared_package_constants(
 }
 
 /// Walk an extends-modification expression and record scalar/dimension overrides
-/// in `prefix`. `base` is the type the clause extends.
+/// in `prefix`. `base` is the type the clause extends. A forwarded class
+/// modifier reads in the original `written` occurrence and writes its
+/// value into the selected package of the receiving occurrence (MLS §7.2).
 pub(crate) fn extract_extends_modification_expr(
     tree: &ast::ClassTree,
     class_index: &ast::ClassDefIndex<'_>,
     (prefix, base): (&str, Option<rumoca_core::DefId>),
     expr: &ast::Expression,
     resolve_context: &str,
+    written: &str,
     ctx: &mut Context,
 ) -> Option<(rumoca_core::DefId, rumoca_core::Expression)> {
     let (def_id, value) = extract_extends_modification_value(
@@ -916,6 +920,7 @@ pub(crate) fn extract_extends_modification_expr(
         (prefix, base),
         expr,
         resolve_context,
+        written,
         ctx,
     )?;
     Some((def_id?, value))
@@ -930,6 +935,7 @@ fn extract_extends_modification_value(
     (prefix, base): (&str, Option<rumoca_core::DefId>),
     expr: &ast::Expression,
     resolve_context: &str,
+    written: &str,
     ctx: &mut Context,
 ) -> Option<(Option<rumoca_core::DefId>, rumoca_core::Expression)> {
     if let ast::Expression::Modification { target, value, .. } = expr {
@@ -953,6 +959,7 @@ fn extract_extends_modification_value(
             (prefix, &target_name, &full_name),
             declared,
             &qualified_value,
+            written,
         );
         extract_extends_constant_modification(
             ctx,
@@ -960,6 +967,7 @@ fn extract_extends_modification_value(
             &target_name,
             &full_name,
             &qualified_value,
+            written,
         );
         extract_extends_shape_and_alias_modification(
             ctx,
@@ -968,6 +976,7 @@ fn extract_extends_modification_value(
             &full_name,
             &qualified_value,
             alias_ref,
+            written,
         );
         // A record value given as a constructor (`i = Inner(x = 9)`, or
         // `Inner(9)` and `Inner(9, y = 1)`, MLS 3.7 §12.6) is extracted as a
@@ -975,16 +984,21 @@ fn extract_extends_modification_value(
         let value = crate::pipeline::try_lower_positional_record_value(
             &qualified_value,
             ctx,
-            prefix,
+            written,
             &full_name,
         )
         .or_else(|| {
             (!crate::pipeline::is_record_constructor_call(&qualified_value, ctx))
-                .then(|| try_eval_const_flat_expr_with_scope(&qualified_value, ctx, prefix))
+                .then(|| try_eval_const_flat_expr_with_scope(&qualified_value, ctx, written))
                 .flatten()
         })
         .or_else(|| {
-            try_extract_named_record_constructor_constant(&qualified_value, ctx, prefix, &full_name)
+            try_extract_named_record_constructor_constant(
+                &qualified_value,
+                ctx,
+                written,
+                &full_name,
+            )
         });
         // A record constructor value that cannot be lowered is refused, not
         // dropped: the field would keep its old value (EF038).
@@ -1030,6 +1044,7 @@ pub(crate) fn extract_class_occurrence_modifiers(
                 (prefix, base),
                 &modification.expr,
                 resolve_context,
+                prefix,
                 ctx,
             ) {
                 ctx.constant_values_by_occurrence
@@ -1083,9 +1098,10 @@ fn extract_extends_numeric_modification(
     (prefix, target_name, full_name): (&str, &str, &str),
     declared: DeclaredType,
     qualified_value: &ast::Expression,
+    written: &str,
 ) {
     if declared.is(DeclaredScalar::Integer)
-        && let Some(val) = try_eval_const_integer_with_scope(qualified_value, ctx, prefix)
+        && let Some(val) = try_eval_const_integer_with_scope(qualified_value, ctx, written)
     {
         insert_with_prefix(
             ctx.values.integers_mut(),
@@ -1096,7 +1112,7 @@ fn extract_extends_numeric_modification(
         );
     }
     if declared.is(DeclaredScalar::Boolean)
-        && let Some(val) = try_eval_const_boolean_with_scope(qualified_value, ctx, prefix)
+        && let Some(val) = try_eval_const_boolean_with_scope(qualified_value, ctx, written)
     {
         insert_with_prefix(
             ctx.values.booleans_mut(),
@@ -1107,7 +1123,7 @@ fn extract_extends_numeric_modification(
         );
     }
     if declared.is(DeclaredScalar::Real)
-        && let Some(val) = try_eval_const_real_with_scope(qualified_value, ctx, prefix)
+        && let Some(val) = try_eval_const_real_with_scope(qualified_value, ctx, written)
         && val.is_finite()
     {
         insert_with_prefix(ctx.values.reals_mut(), prefix, target_name, full_name, val);
@@ -1120,8 +1136,9 @@ fn extract_extends_constant_modification(
     target_name: &str,
     full_name: &str,
     qualified_value: &ast::Expression,
+    written: &str,
 ) {
-    if let Some(val) = try_eval_const_flat_expr_with_scope(qualified_value, ctx, prefix) {
+    if let Some(val) = try_eval_const_flat_expr_with_scope(qualified_value, ctx, written) {
         insert_with_prefix(
             &mut ctx.constant_values,
             prefix,
@@ -1130,7 +1147,7 @@ fn extract_extends_constant_modification(
             val,
         );
     } else if let Some(val) =
-        try_extract_record_array_constructor_constant(qualified_value, ctx, prefix, full_name)
+        try_extract_record_array_constructor_constant(qualified_value, ctx, written, full_name)
     {
         insert_with_prefix(
             &mut ctx.constant_values,
@@ -1140,7 +1157,7 @@ fn extract_extends_constant_modification(
             val,
         );
     } else if let Some(val) =
-        try_extract_named_record_constructor_constant(qualified_value, ctx, prefix, full_name)
+        try_extract_named_record_constructor_constant(qualified_value, ctx, written, full_name)
     {
         insert_with_prefix(
             &mut ctx.constant_values,
@@ -1172,8 +1189,9 @@ fn extract_extends_shape_and_alias_modification(
     full_name: &str,
     qualified_value: &ast::Expression,
     alias_ref: Option<String>,
+    written: &str,
 ) {
-    if let Some(val) = try_eval_const_enum_with_scope(qualified_value, ctx, prefix) {
+    if let Some(val) = try_eval_const_enum_with_scope(qualified_value, ctx, written) {
         insert_with_prefix(
             ctx.values.enumerations_mut(),
             prefix,
@@ -1182,7 +1200,7 @@ fn extract_extends_shape_and_alias_modification(
             val,
         );
     }
-    if let Some(dims) = infer_dims_from_expr(qualified_value, ctx, prefix) {
+    if let Some(dims) = infer_dims_from_expr(qualified_value, ctx, written) {
         insert_with_prefix(
             ctx.values.dimensions_mut(),
             prefix,

@@ -2,12 +2,6 @@
 //! written or handed on with `redeclare ... = M`, written in a component
 //! modifier or an extends clause, for packages, functions and models. Every
 //! row is the value OpenModelica 1.28 computes.
-//!
-//! Still silently wrong, so not rows here: a replacement handed on through an
-//! extends clause, `T9_ExtendsInline` (`i.y` and `ym` read 10),
-//! `U5_FuncExtendsForward` (`i.y` reads 1) and `V4_ModelExtendsForward`
-//! (`v.h.k` reads 1), and a function handed on into a component,
-//! `U2_FuncForward` (`m.i.y` reads 1); OpenModelica gives 30 for each.
 
 use rumoca_core::{Expression, Literal, VarName, WithoutCallResults};
 use rumoca_ir_ast as ast;
@@ -16,7 +10,7 @@ use rumoca_ir_flat as flat;
 const PACKAGES: &str = r#"
 package Fwd
   package P constant Real c = 10; end P;
-  model Inner replaceable package M = P; Real y = M.c; end Inner;
+  model Inner replaceable package M = P; constant Real value = 99; Real y = M.c; end Inner;
   model Mid replaceable package M = P; Inner i(redeclare package M = M); Real ym = M.c; end Mid;
   model Top replaceable package M = P; Mid m(redeclare package M = M); Real yt = M.c; end Top;
   model MidE extends Inner; end MidE;
@@ -38,6 +32,32 @@ package Fwd
   model TD_GlobalAlias Mid m(redeclare package M = Q); end TD_GlobalAlias;
   package R extends P(c = 30); end R;
   model TE_GlobalExtends Mid m(redeclare package M = R); end TE_GlobalExtends;
+  model Relay
+    replaceable package Data = P;
+    Real c = Data.c;
+    Inner through(redeclare package M = Data);
+    Inner other(redeclare package M = P);
+  end Relay;
+  model Inherited
+    extends Relay(redeclare replaceable package Data = P(c = 30) constrainedby P);
+  end Inherited;
+  model Twice extends Inherited; end Twice;
+  model Independent
+    Twice kept;
+    Twice changed(redeclare package Data = P(c = 12));
+    Twice reset(redeclare package Data = P);
+    Relay plain;
+  end Independent;
+  model Local
+    constant Real value = 30;
+    extends Relay(redeclare package Data = P(c = value));
+  end Local;
+  model Scoped
+    constant Real value = 10;
+    Local a;
+    Local b(value = 15);
+    Relay d(redeclare package Data = P(c = value));
+  end Scoped;
 end Fwd;
 "#;
 
@@ -127,6 +147,7 @@ fn a_replacement_with_modifiers_keeps_them_where_used_and_handed_on() {
             ("Fwd.T6_ReplOwnDefTwoHops", &["m.i.y", "m.ym"]),
             ("Fwd.T7_ThreeHops", &["t.m.i.y", "t.m.ym", "t.yt"]),
             ("Fwd.T8_InlineThreeHops", &["t.m.i.y", "t.m.ym", "t.yt"]),
+            ("Fwd.T9_ExtendsInline", &["i.y", "ym"]),
             ("Fwd.TA_ExtendsOwnDef", &["i.y", "ym"]),
             ("Fwd.TB_InheritedComp", &["i.y"]),
             ("Fwd.TC_ForwardByExtends", &["m.y"]),
@@ -139,15 +160,51 @@ fn a_replacement_with_modifiers_keeps_them_where_used_and_handed_on() {
         FUNCTIONS_AND_MODELS,
         &[
             ("Fwd2.U1_FuncDirect", &["i.y"]),
-            ("Fwd2.U2_FuncForward", &["m.ym"]),
+            ("Fwd2.U2_FuncForward", &["m.ym", "m.i.y"]),
             ("Fwd2.U3_FuncExtends", &["y"]),
             ("Fwd2.U4_FuncExtendsRepl", &["y"]),
-            ("Fwd2.U5_FuncExtendsForward", &["ym"]),
+            ("Fwd2.U5_FuncExtendsForward", &["ym", "i.y"]),
             ("Fwd2.V1_ModelDirect", &["v.h.k"]),
             ("Fwd2.V2_ModelForward", &["w.v.h.k"]),
             ("Fwd2.V3_ModelExtends", &["h.k"]),
+            ("Fwd2.V4_ModelExtendsForward", &["v.h.k"]),
         ],
         &mut wrong,
     );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn an_inherited_inline_modifier_belongs_only_to_its_selected_package() {
+    let flat = flatten(PACKAGES, "Fwd.Independent");
+    for (name, expected) in [
+        ("kept", 30.0),
+        ("changed", 12.0),
+        ("reset", 10.0),
+        ("plain", 10.0),
+    ] {
+        for (member, value) in [("c", expected), ("through.y", expected), ("other.y", 10.0)] {
+            let variable = format!("{name}.{member}");
+            assert_eq!(
+                binding_constants(&flat, &variable),
+                Some(vec![value]),
+                "{variable}"
+            );
+        }
+    }
+}
+
+#[test]
+fn forwarded_constants_are_read_in_the_occurrence_that_wrote_the_modifier() {
+    let flat = flatten(PACKAGES, "Fwd.Scoped");
+    for (name, expected) in [("a", 30.0), ("b", 15.0), ("d", 10.0)] {
+        for member in ["c", "through.y"] {
+            let variable = format!("{name}.{member}");
+            assert_eq!(
+                binding_constants(&flat, &variable),
+                Some(vec![expected]),
+                "{variable}"
+            );
+        }
+    }
 }

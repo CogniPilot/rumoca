@@ -54,7 +54,7 @@ use duplicate_identity::{
 use extends_redeclarations::*;
 use nested_modifications::merge_nested_extends_modifications;
 pub(crate) use nested_modifications::{
-    insert_nested_modification, preserve_nested_source_argument,
+    insert_nested_modification, preserve_nested_source_argument, source_index,
 };
 use redeclaration::*;
 
@@ -361,7 +361,7 @@ fn validate_class_redeclaration(
             replacement
                 .zip(constraint)
                 .is_some_and(|(replacement, constraint)| {
-                    function_reference_compatible(tree, replacement, constraint, modifiers)
+                    function_reference_compatible(tree, replacement, constraint, modifiers, None)
                 })
         } else {
             is_type_subtype(tree, &resolved_new_type, &constraint_type)
