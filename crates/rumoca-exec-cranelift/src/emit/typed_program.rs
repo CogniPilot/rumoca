@@ -1821,7 +1821,7 @@ impl<'a> ProgramLowerer<'a, '_> {
     }
 }
 
-fn is_binary64(scalar: solve::SolveScalarType) -> bool {
+pub(crate) fn is_binary64(scalar: solve::SolveScalarType) -> bool {
     matches!(
         scalar,
         solve::SolveScalarType::Real {

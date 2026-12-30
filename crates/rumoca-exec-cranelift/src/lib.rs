@@ -26,6 +26,7 @@ pub use compute_block::{
     compile_jacobian_compute_block,
 };
 
+use emit::typed_program::is_binary64;
 use rumoca_core::ExternalTableData;
 use rumoca_ir_solve::{LinearOp, ScalarProgramBlock};
 use std::{cell::RefCell, rc::Rc};
@@ -163,11 +164,17 @@ impl CompiledPureCallTable {
     ) -> Result<(), CompileError> {
         let mut checked_offset = 0;
         for value in site.outputs() {
-            let end = checked_offset + value.value_type().scalar_count() as usize;
-            for &cell in &output_cells[checked_offset..end] {
-                checked_typed_scalar(value.value_type(), cell)?;
+            let value_type = value.value_type();
+            let start = checked_offset;
+            checked_offset += value_type.scalar_count() as usize;
+            // Every Binary64 pattern is transportable. Validate the other
+            // results before publishing any part of a mixed call.
+            if is_binary64(value_type.element_type()) {
+                continue;
             }
-            checked_offset = end;
+            for &cell in &output_cells[start..checked_offset] {
+                checked_typed_scalar(value_type, cell)?;
+            }
         }
         let mut output_offset = 0usize;
         for value in site.outputs() {
@@ -190,6 +197,10 @@ fn encode_typed_cells(
     cells: &mut Vec<u64>,
 ) -> Result<(), CompileError> {
     use rumoca_ir_solve::SolveValueKind;
+    if is_binary64(value_type.element_type()) {
+        cells.extend(values.iter().copied().map(f64::to_bits));
+        return Ok(());
+    }
     for &value in values {
         let value = rumoca_eval_solve::typed_kind_from_scalar(value, value_type)
             .map_err(|error| CompileError::Input(error.to_string()))?;
@@ -208,8 +219,15 @@ fn decode_typed_cells(
     cells: &[u64],
     values: &mut [f64],
 ) -> Result<(), CompileError> {
-    for (value, cell) in values.iter_mut().zip(cells) {
-        *value = checked_typed_scalar(value_type, *cell)?;
+    let pairs = values.iter_mut().zip(cells);
+    if is_binary64(value_type.element_type()) {
+        for (value, &bits) in pairs {
+            *value = f64::from_bits(bits);
+        }
+    } else {
+        for (value, &cell) in pairs {
+            *value = checked_typed_scalar(value_type, cell)?;
+        }
     }
     Ok(())
 }
@@ -921,28 +939,43 @@ mod tests {
             rumoca_ir_solve::SolveRealFormat::Binary64,
             integer_domain,
         );
+        let reals = [
+            1.25,
+            -2.5,
+            -0.0,
+            f64::from_bits(1),
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::from_bits(0xfff8_0042_1234_5678),
+        ];
         let tensor = rumoca_ir_solve::SolveValueType::tensor(
             rumoca_ir_solve::SolveScalarType::real(profile),
-            vec![2],
+            vec![reals.len() as u32],
         )
         .unwrap();
+        let integer = rumoca_ir_solve::SolveValueType::scalar(
+            rumoca_ir_solve::SolveScalarType::integer(profile),
+        );
         let boolean =
             rumoca_ir_solve::SolveValueType::scalar(rumoca_ir_solve::SolveScalarType::Boolean);
         let mut owner_id = None;
         let table = rumoca_ir_solve::SolvePureCallTable::construct(profile, |table| {
             owner_id = Some(table.add_owner(
                 rumoca_ir_solve::SolvePureCallIdentity::issued(NonZeroU64::new(2).unwrap()),
-                vec![tensor.clone(), boolean.clone()],
+                vec![tensor.clone(), integer.clone(), boolean],
                 vec![
-                    rumoca_ir_solve::SolvePureCallOutput::result(tensor.clone()),
+                    rumoca_ir_solve::SolvePureCallOutput::result(tensor),
+                    rumoca_ir_solve::SolvePureCallOutput::result(integer),
                     rumoca_ir_solve::SolvePureCallOutput::assertion_predicate(),
                 ],
                 span,
                 |program, inputs, outputs| {
                     let tensor = program.load(inputs[0], span)?;
-                    let predicate = program.load(inputs[1], span)?;
+                    let integer = program.load(inputs[1], span)?;
+                    let predicate = program.load(inputs[2], span)?;
                     program.store(outputs[0], tensor, span)?;
-                    program.store(outputs[1], predicate, span)
+                    program.store(outputs[1], integer, span)?;
+                    program.store(outputs[2], predicate, span)
                 },
             )?);
             Ok(())
@@ -953,23 +986,38 @@ mod tests {
             .expect("owner resolves")
             .call_site();
         let compiled = compile_pure_call_table(&table).unwrap();
-        let mut output = [0.0; 3];
+        let invocation = rumoca_eval_solve::PureCallInvocation::Primal(&site);
+        let mut input = reals.to_vec();
+        input.extend([-19.0, 1.0]);
+        let mut output = vec![0.0; input.len()];
         let mut input_cells = Vec::new();
         let mut output_cells = Vec::new();
 
         compiled
             .call_scalar_payload(
-                rumoca_eval_solve::PureCallInvocation::Primal(&site),
-                &[1.25, -2.5, 1.0],
+                invocation,
+                &input,
                 &mut output,
                 &mut input_cells,
                 &mut output_cells,
             )
             .unwrap();
 
-        assert_eq!(output, [1.25, -2.5, 1.0]);
-        assert_eq!(input_cells.len(), 3);
-        assert_eq!(output_cells.len(), 3);
+        assert_eq!(input_cells.len(), input.len());
+        assert_eq!(output_cells.len(), input.len());
+        assert_eq!(input_cells[..reals.len()], reals.map(f64::to_bits));
+        assert_eq!(output_cells, input_cells);
+        for (got, expected) in output.iter().zip(&input) {
+            assert_eq!(got.to_bits(), expected.to_bits());
+        }
+
+        // A later inexact Integer must prevent publication of the Real prefix.
+        output_cells[reals.len()] = 9_007_199_254_740_993;
+        output.fill(77.0);
+        let err = CompiledPureCallTable::decode_payload(invocation, &mut output, &output_cells)
+            .unwrap_err();
+        assert!(err.to_string().contains("not exactly representable"));
+        assert!(output.iter().all(|&value| value == 77.0));
     }
 
     #[test]
